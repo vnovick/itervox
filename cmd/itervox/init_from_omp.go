@@ -1,0 +1,538 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/vnovick/itervox/internal/atomicfs"
+	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/playbook"
+	"github.com/vnovick/itervox/internal/workflow"
+	"gopkg.in/yaml.v3"
+)
+
+// ompImportOptions configures `itervox init --from-omp`.
+type ompImportOptions struct {
+	WorkflowPath string
+	// OmpUser also reads omp's user agent dir (~/.omp/agent, honouring
+	// OMP_PROFILE / PI_CODING_AGENT_DIR).
+	OmpUser   bool
+	Home      string
+	LookupEnv func(string) (string, bool)
+	DryRun    bool
+	// Force lets the import replace a stale WORKFLOW.md.bak.
+	Force bool
+	// KeepDefault (--keep-default) leaves the project's default agent
+	// (agent.command / agent.backend) as it is and adds an omp-worker
+	// profile instead of making omp the default.
+	KeepDefault bool
+	// Fresh: WORKFLOW.md was just scaffolded by this init, so no backup is
+	// kept.
+	Fresh bool
+	// Planned is the project a dry run of a fresh init would scaffold (no
+	// WORKFLOW.md exists yet); nil reads the existing project.
+	Planned *ompTargetState
+}
+
+const ompCmd = "itervox init --from-omp"
+
+// initFromOmp imports an Oh My Pi (omp) configuration into the itervox
+// project of opts.WorkflowPath: the default agent becomes omp (unless
+// KeepDefault), omp agents become profiles, model roles set their models,
+// commands become playbooks, the approval mode becomes a permission mode and
+// restricted folders join the human lane. Existing profiles and playbooks
+// are never overwritten. With DryRun it prints the plan and writes nothing.
+func initFromOmp(opts ompImportOptions, out io.Writer) error {
+	projectRoot := filepath.Dir(opts.WorkflowPath)
+	userDir := ""
+	if opts.OmpUser {
+		userDir = ompUserAgentDir(opts.Home, opts.LookupEnv)
+	}
+	in, err := readOmpInput(projectRoot, opts.Home, userDir)
+	if err != nil {
+		return err
+	}
+	var st ompTargetState
+	if opts.Planned != nil {
+		st = *opts.Planned
+	} else if st, err = readOmpTargetState(opts.WorkflowPath); err != nil {
+		return err
+	}
+	plan := planOmpImport(in, st, projectRoot, opts.Home, opts.KeepDefault)
+	plan.Default.SettingsFile = displayOmpPath(settingsSaveLayer(opts.WorkflowPath, ompDefaultAgentSettings(plan.Default)), projectRoot)
+	printOmpPlan(out, in, plan, projectRoot, opts.DryRun)
+	if opts.DryRun {
+		_, _ = fmt.Fprintf(out, "%s: dry run, nothing written\n", ompCmd)
+		return nil
+	}
+	return applyOmpImport(opts, st, plan, out)
+}
+
+// readOmpTargetState reads what the existing project has: WORKFLOW.md's
+// profiles and guardrails, the merged reviewer profile and playbooks dir,
+// and the agent and playbook files on disk.
+func readOmpTargetState(workflowPath string) (ompTargetState, error) {
+	st := ompTargetState{Profiles: map[string]bool{}, Playbooks: map[string]bool{}}
+	raw, err := os.ReadFile(workflowPath)
+	if err != nil {
+		return st, err
+	}
+	front, _, ok := splitWorkflowFrontMatter(string(raw))
+	if !ok {
+		return st, fmt.Errorf("%s has no YAML front matter", workflowPath)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(front), &doc); err != nil {
+		return st, fmt.Errorf("parse %s: %w", workflowPath, err)
+	}
+	st.WorkflowProfiles = map[string]bool{}
+	for _, key := range ompDefaultAgentKeys {
+		if v, set := yamlMap(doc["agent"])[strings.TrimPrefix(key, "agent.")]; set && v != nil {
+			st.WorkflowDefaultKeys = append(st.WorkflowDefaultKeys, key)
+		}
+	}
+	for name := range yamlMap(yamlMap(doc["agent"])["profiles"]) {
+		st.Profiles[name] = true
+		st.WorkflowProfiles[name] = true
+	}
+	st.HumanLane = config.DefaultGuardrailHumanLane
+	if g := yamlMap(doc["guardrails"]); g != nil {
+		if b, isBool := g["enabled"].(bool); isBool && !b {
+			st.GuardrailsOff = true
+		}
+		if v, set := yamlMap(g["lanes"])["human"]; set && v != nil {
+			st.HumanLaneSet = true
+			st.HumanLane = nil
+			if list, isList := v.([]any); isList {
+				for _, item := range list {
+					if s, isStr := item.(string); isStr {
+						st.HumanLane = append(st.HumanLane, strings.TrimSpace(s))
+					}
+				}
+			}
+		}
+	}
+	merged, _, err := config.MergedFrontMatter(workflowPath)
+	if err != nil {
+		return st, err
+	}
+	mergedAgent := yamlMap(merged["agent"])
+	if v, set := mergedAgent["command"]; set && v != nil {
+		st.DefaultCommand, st.DefaultCommandSet = strings.TrimSpace(yamlString(v)), true
+	}
+	if v, set := mergedAgent["backend"]; set && v != nil {
+		st.DefaultBackend, st.DefaultBackendSet = strings.TrimSpace(yamlString(v)), true
+	}
+	st.ReviewerProfile = strings.TrimSpace(yamlString(mergedAgent["reviewer_profile"]))
+	dir := strings.TrimSpace(yamlString(yamlMap(mergedAgent["playbooks"])["dir"]))
+	if dir == "" {
+		dir = config.DefaultPlaybooksDir
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(filepath.Dir(workflowPath), dir)
+	}
+	st.PlaybooksDir = dir
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, e := range entries {
+			if name, isMD := strings.CutSuffix(e.Name(), ".md"); isMD {
+				st.Playbooks[name] = true
+			}
+		}
+	}
+	if entries, err := os.ReadDir(filepath.Join(filepath.Dir(workflowPath), ".itervox", "agents")); err == nil {
+		for _, e := range entries {
+			st.Profiles[e.Name()] = true
+		}
+	}
+	return st, nil
+}
+
+// plannedOmpTargetState is the project a fresh `itervox init` would write,
+// for a dry run before WORKFLOW.md exists.
+func plannedOmpTargetState(workflowPath, trackerKind, runner string, opts initOptions) ompTargetState {
+	p := planWorkflow(trackerKind, runner, opts)
+	st := ompTargetState{
+		Profiles:     map[string]bool{},
+		Playbooks:    map[string]bool{},
+		PlaybooksDir: filepath.Join(filepath.Dir(workflowPath), config.DefaultPlaybooksDir),
+		HumanLane:    config.DefaultGuardrailHumanLane,
+		// init writes agent.command (the runner) to .itervox/settings.jsonc.
+		DefaultCommand:    runner,
+		DefaultCommandSet: true,
+	}
+	for _, pp := range p.profiles {
+		st.Profiles[pp.name] = true
+	}
+	switch {
+	case p.review == presetCrossReview:
+		st.ReviewerProfile = crossReviewerProfile(runner)
+	case p.has("reviewer"):
+		st.ReviewerProfile = "reviewer"
+	}
+	for _, n := range playbook.TemplateNames {
+		st.Playbooks[n] = true
+	}
+	return st
+}
+
+// printOmpPlan prints what the import does (or, dry, would do).
+func printOmpPlan(out io.Writer, in ompInput, plan ompImportPlan, projectRoot string, dry bool) {
+	w := func(format string, a ...any) { _, _ = fmt.Fprintf(out, format, a...) }
+	verb := "adds"
+	if dry {
+		verb = "would add"
+	}
+	for _, d := range []string{in.ProjectDir, in.UserDir} {
+		if d != "" {
+			w("%s: reading %s\n", ompCmd, displayOmpPath(d, projectRoot))
+		}
+	}
+	for _, warn := range in.Warnings {
+		w("  warning: %s\n", warn)
+	}
+	printOmpDefaultAgent(w, plan.Default, dry)
+	w("Profiles (%s, backend omp):\n", verb)
+	for _, p := range plan.Profiles {
+		w("  %-16s %s  (from %s)\n", p.Name, p.Command(), p.From)
+		for _, n := range p.Notes {
+			w("  %-16s   %s\n", "", n)
+		}
+	}
+	if plan.SetReviewerProfile != "" {
+		w("  agent.reviewer_profile: %s (the project has none)\n", plan.SetReviewerProfile)
+	}
+	if len(plan.Roles) > 0 {
+		w("Model roles (modelRoles):\n")
+		for _, r := range plan.Roles {
+			w("  %-8s %-30s → %s\n", r.Role, r.Value, r.Target)
+		}
+	} else {
+		w("Model roles: none set in config.yml\n")
+	}
+	if len(plan.Playbooks) > 0 {
+		w("Playbooks (%s, from omp commands):\n", verb)
+		for _, pb := range plan.Playbooks {
+			w("  %-16s from %s\n", pb.Name, pb.From)
+			if pb.Note != "" {
+				w("  %-16s   %s\n", "", pb.Note)
+			}
+		}
+	} else {
+		w("Playbooks: no omp commands found\n")
+	}
+	w("Approval: %s\n", plan.ApprovalLine)
+	switch {
+	case len(plan.LaneAdd) > 0:
+		w("Lanes: tools.restrictedFolders → guardrails.lanes.human %s %s (kept: the %d existing patterns)\n", verb, strings.Join(plan.LaneAdd, ", "), len(plan.LaneBase))
+	case len(in.Settings.RestrictedFolders) == 0:
+		w("Lanes: no tools.restrictedFolders\n")
+	default:
+		w("Lanes: nothing to add to guardrails.lanes.human\n")
+	}
+	for _, n := range plan.LaneNotes {
+		w("  %s\n", n)
+	}
+	for _, n := range plan.Notes {
+		w("Note: %s\n", n)
+	}
+	mcp := "omp has no MCP config here"
+	if in.HasMCP {
+		mcp = "nothing to copy — omp keeps reading its own .omp/mcp.json when itervox runs it"
+	}
+	w("MCP: %s\n", mcp)
+	skills := "nothing to copy — omp keeps reading its own skills"
+	if in.HasSkills {
+		skills = "nothing to copy — omp keeps reading its own skills (the Skills inventory lists them)"
+	}
+	w("Skills: %s\n", skills)
+	w("Stays in omp: logins and credentials, sessions and agent.db, skills, MCP servers\n")
+}
+
+// printOmpDefaultAgent prints the default-agent line of the plan.
+func printOmpDefaultAgent(w func(string, ...any), d ompDefaultAgentPlan, dry bool) {
+	switch {
+	case d.Keep:
+		w("Default agent: %s (kept: --keep-default; the omp-worker profile runs issues on omp)\n", d.Old)
+	case d.Already:
+		w("Default agent: %s (already omp; no change)\n", d.Old)
+	default:
+		w("Default agent: %s → %s\n", d.Old, d.Command)
+		where := fmt.Sprintf("agent.command: %s and agent.backend: %s to %s", d.Command, config.BackendOMP, d.SettingsFile)
+		if dry {
+			where = "would write " + where
+		} else {
+			where = "writes " + where
+		}
+		if len(d.FromWorkflow) > 0 {
+			where += "; removes " + strings.Join(d.FromWorkflow, ", ") + " from WORKFLOW.md (backed up to WORKFLOW.md.bak)"
+		}
+		w("  %s; --keep-default leaves it\n", where)
+	}
+	for _, n := range d.Notes {
+		w("  %s\n", n)
+	}
+}
+
+// ompDefaultAgentSettings are the settings that switch the default agent.
+func ompDefaultAgentSettings(d ompDefaultAgentPlan) []setting {
+	return []setting{
+		{Key: "agent.command", Value: d.Command},
+		{Key: "agent.backend", Value: config.BackendOMP},
+	}
+}
+
+// ompRestoreHint says how to put the previous default agent back.
+func ompRestoreHint(d ompDefaultAgentPlan, settingsPath string) string {
+	var set, unset []string
+	for _, kv := range []struct {
+		key, val string
+		isSet    bool
+	}{{"agent.command", d.OldCommand, d.OldCommandSet}, {"agent.backend", d.OldBackend, d.OldBackendSet}} {
+		if kv.isSet {
+			set = append(set, fmt.Sprintf("%s: %q", kv.key, kv.val))
+		} else {
+			unset = append(unset, kv.key)
+		}
+	}
+	var parts []string
+	if len(set) > 0 {
+		parts = append(parts, "set "+strings.Join(set, ", "))
+	}
+	if len(unset) > 0 {
+		parts = append(parts, "remove "+strings.Join(unset, ", "))
+	}
+	return fmt.Sprintf("to restore it, %s in %s", strings.Join(parts, " and "), settingsPath)
+}
+
+// applyOmpImport writes the plan: agent files, then WORKFLOW.md (profiles
+// and lanes, with a .bak unless the workflow is fresh), then the default
+// agent (through the settings layer, which removes the keys from WORKFLOW.md
+// after the same backup), then the reviewer setting, then the playbooks.
+// Files that exist are never replaced.
+func applyOmpImport(opts ompImportOptions, st ompTargetState, plan ompImportPlan, out io.Writer) error {
+	base := filepath.Dir(opts.WorkflowPath)
+	itervoxDir := filepath.Join(base, ".itervox")
+	// Refuse a stale backup before anything is written.
+	if bak := opts.WorkflowPath + ".bak"; plan.touchesWorkflow() && !opts.Fresh && !opts.Force && !fileMissing(bak) {
+		return fmt.Errorf("%s already exists; rerun with --force to overwrite it, or move/delete it first", bak)
+	}
+	for _, p := range plan.Profiles {
+		if p.Existing {
+			continue
+		}
+		dir := filepath.Join(itervoxDir, "agents", p.Name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("%s: create %s: %w", ompCmd, dir, err)
+		}
+		if err := writeFileIfMissing(filepath.Join(dir, "SOUL.md"), p.Soul); err != nil {
+			return err
+		}
+		if err := writeFileIfMissing(filepath.Join(dir, "INSTRUCTIONS.md"), p.Instr); err != nil {
+			return err
+		}
+	}
+	backedUp := false
+	if plan.changesWorkflow() {
+		backup := ""
+		err := workflow.WithEditLock(opts.WorkflowPath, func() error {
+			var err error
+			backup, err = writeOmpWorkflowLocked(opts, st, plan)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		backedUp = backup != ""
+		_, _ = fmt.Fprintf(out, "%s: wrote %d profile(s) and %d lane pattern(s) to %s\n", ompCmd, len(ompWrittenProfiles(plan)), len(plan.LaneAdd), opts.WorkflowPath)
+		if backup != "" {
+			_, _ = fmt.Fprintf(out, "%s: backup written to %s — remove it once the import is confirmed\n", ompCmd, backup)
+		}
+	}
+	if plan.Default.Changes() {
+		if len(plan.Default.FromWorkflow) > 0 && !opts.Fresh && !backedUp {
+			backup := opts.WorkflowPath + ".bak"
+			err := workflow.WithEditLock(opts.WorkflowPath, func() error {
+				return writeOmpBackup(opts.WorkflowPath, opts.Force)
+			})
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(out, "%s: backup written to %s — remove it once the import is confirmed\n", ompCmd, backup)
+		}
+		settings := ompDefaultAgentSettings(plan.Default)
+		path := settingsSaveLayer(opts.WorkflowPath, settings)
+		if err := persistSettings(opts.WorkflowPath, settings); err != nil {
+			return fmt.Errorf("%s: set the default agent: %w", ompCmd, err)
+		}
+		_, _ = fmt.Fprintf(out, "%s: default agent is now %s (agent.command, agent.backend: omp in %s", ompCmd, plan.Default.Command, path)
+		if len(plan.Default.FromWorkflow) > 0 {
+			_, _ = fmt.Fprintf(out, "; removed %s from %s", strings.Join(plan.Default.FromWorkflow, ", "), opts.WorkflowPath)
+		}
+		_, _ = fmt.Fprintf(out, ")\n%s: the default agent was %s; %s\n", ompCmd, plan.Default.Old, ompRestoreHint(plan.Default, path))
+	}
+	if plan.SetReviewerProfile != "" {
+		path := config.ProjectSettingsPath(opts.WorkflowPath)
+		if err := config.SetSetting(path, "agent.reviewer_profile", plan.SetReviewerProfile); err != nil {
+			return fmt.Errorf("%s: set agent.reviewer_profile: %w", ompCmd, err)
+		}
+		_, _ = fmt.Fprintf(out, "%s: set agent.reviewer_profile to %s in %s\n", ompCmd, plan.SetReviewerProfile, path)
+	}
+	if len(plan.Playbooks) > 0 {
+		dir := st.PlaybooksDir
+		if dir == "" {
+			dir = filepath.Join(base, config.DefaultPlaybooksDir)
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("%s: create %s: %w", ompCmd, dir, err)
+		}
+		for _, pb := range plan.Playbooks {
+			if err := writeFileIfMissing(filepath.Join(dir, pb.Name+".md"), pb.Content); err != nil {
+				return err
+			}
+		}
+		_, _ = fmt.Fprintf(out, "%s: wrote %d playbook(s) to %s\n", ompCmd, len(plan.Playbooks), dir)
+	}
+	if err := finalizeItervoxGitignore(itervoxDir); err != nil {
+		_, _ = fmt.Fprintf(out, "%s: warning: %v\n", ompCmd, err)
+	}
+	_, _ = fmt.Fprintf(out, "%s: done. Run \"itervox doctor\" to check that omp is on PATH before the first run.\n", ompCmd)
+	return nil
+}
+
+// writeOmpWorkflowLocked adds the plan's profiles and lane patterns to
+// WORKFLOW.md's front matter (comments and key order kept, as in
+// `init --update`). Runs under workflow.WithEditLock. Returns the backup
+// path ("" for a fresh workflow).
+func writeOmpWorkflowLocked(opts ompImportOptions, st ompTargetState, plan ompImportPlan) (string, error) {
+	path := opts.WorkflowPath
+	original, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", path, err)
+	}
+	front, body, ok := splitWorkflowFrontMatter(string(original))
+	if !ok {
+		return "", fmt.Errorf("%s has no YAML front matter", path)
+	}
+	docNode, root, err := parseFrontMatterNode(front)
+	if err != nil {
+		return "", fmt.Errorf("parse %s: %w", path, err)
+	}
+	profilesNode := yamlNodeEnsureMap(yamlNodeEnsureMap(root, "agent"), "profiles")
+	want := map[string]any{}
+	var names []string
+	for _, p := range plan.Profiles {
+		if p.Existing {
+			continue
+		}
+		if yamlNodeGet(profilesNode, p.Name) != nil {
+			return "", fmt.Errorf("%s: profile %q appeared in %s meanwhile; nothing written", ompCmd, p.Name, path)
+		}
+		node := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		entry := map[string]any{}
+		set := func(k, v string) {
+			yamlNodeSet(node, k, yamlStringNode(v))
+			entry[k] = v
+		}
+		set("command", p.Command())
+		set("backend", config.BackendOMP)
+		set("soul_file", filepath.ToSlash(filepath.Join(".itervox", "agents", p.Name, "SOUL.md")))
+		set("instructions_file", filepath.ToSlash(filepath.Join(".itervox", "agents", p.Name, "INSTRUCTIONS.md")))
+		if plan.PermissionMode != "" {
+			set("permission_mode", plan.PermissionMode)
+		}
+		yamlNodeSet(profilesNode, p.Name, node)
+		want[p.Name] = entry
+		names = append(names, p.Name)
+	}
+	if len(plan.LaneAdd) > 0 {
+		if yamlNodeGet(root, "guardrails") == nil {
+			appendGuardrailsBlock(root)
+		}
+		lanes := yamlNodeEnsureMap(yamlNodeEnsureMap(root, "guardrails"), "lanes")
+		human := yamlNodeGet(lanes, "human")
+		if human == nil || human.Kind != yaml.SequenceNode {
+			// The built-in default list is in effect: write it out, since a
+			// list replaces it.
+			human = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+			for _, p := range st.HumanLane {
+				human.Content = append(human.Content, yamlDoubleQuoted(p))
+			}
+			yamlNodeSet(lanes, "human", human)
+		}
+		for _, p := range plan.LaneAdd {
+			if !slices.ContainsFunc(human.Content, func(n *yaml.Node) bool { return n.Value == p }) {
+				human.Content = append(human.Content, yamlDoubleQuoted(p))
+			}
+		}
+	}
+	encoded, err := encodeFrontMatterNode(docNode, detectFrontMatterIndent(front))
+	if err != nil {
+		return "", fmt.Errorf("marshal %s: %w", path, err)
+	}
+	if err := checkMigratedProfiles(encoded, want, names); err != nil {
+		return "", fmt.Errorf("%s left unchanged: %w", path, err)
+	}
+	backup := ""
+	if !opts.Fresh {
+		backup = path + ".bak"
+		if err := writeOmpBackupOf(path, original, opts.Force); err != nil {
+			return "", err
+		}
+	}
+	var b bytes.Buffer
+	b.WriteString("---\n")
+	b.WriteString(restoreTopLevelBlankLines(front, string(encoded)))
+	b.WriteString("---\n")
+	b.WriteString(body)
+	if body != "" && !strings.HasSuffix(body, "\n") {
+		b.WriteByte('\n')
+	}
+	if err := atomicfs.WriteFile(path, b.Bytes(), 0o644); err != nil {
+		return backup, fmt.Errorf("write %s: %w", path, err)
+	}
+	return backup, nil
+}
+
+// writeOmpBackup copies WORKFLOW.md to WORKFLOW.md.bak (refused over an
+// existing backup without force). Runs under workflow.WithEditLock.
+func writeOmpBackup(path string, force bool) error {
+	original, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	return writeOmpBackupOf(path, original, force)
+}
+
+// writeOmpBackupOf writes original to path's .bak.
+func writeOmpBackupOf(path string, original []byte, force bool) error {
+	backup := path + ".bak"
+	if !force && !fileMissing(backup) {
+		return fmt.Errorf("%s already exists; rerun with --force to overwrite it, or move/delete it first", backup)
+	}
+	if err := atomicfs.WriteFile(backup, original, 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", backup, err)
+	}
+	return nil
+}
+
+// ompWrittenProfiles are the profiles the plan writes.
+func ompWrittenProfiles(plan ompImportPlan) []string {
+	var out []string
+	for _, p := range plan.Profiles {
+		if !p.Existing {
+			out = append(out, p.Name)
+		}
+	}
+	return out
+}
+
+func yamlDoubleQuoted(s string) *yaml.Node {
+	n := yamlStringNode(s)
+	n.Style = yaml.DoubleQuotedStyle
+	return n
+}

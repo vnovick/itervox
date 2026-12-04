@@ -305,7 +305,10 @@ func runInit(args []string) {
 	dir := fs.String("dir", ".", "directory to scan for repo metadata")
 	force := fs.Bool("force", false, "overwrite output file if it already exists")
 	update := fs.Bool("update", false, "migrate an existing WORKFLOW.md to the latest schema and move its layered settings to .itervox/settings.jsonc")
-	dryRun := fs.Bool("dry-run", false, "for --update: print what would change (the new .itervox/settings.jsonc and the keys leaving WORKFLOW.md) and write nothing")
+	dryRun := fs.Bool("dry-run", false, "for --update and --from-omp: print what would change and write nothing")
+	fromOmp := fs.Bool("from-omp", false, "import an Oh My Pi (omp) setup from .omp/: the default agent becomes omp (agent.command: omp --model <modelRoles task, else default>, agent.backend: omp, in .itervox/settings.jsonc; the previous value is printed), agents become omp profiles, modelRoles set their models, commands become playbooks, tools.approvalMode sets permission_mode and tools.restrictedFolders join guardrails.lanes.human. Never overwrites a profile or playbook; works on an existing WORKFLOW.md or with --tracker on a new one")
+	ompUser := fs.Bool("omp-user", false, "for --from-omp: also read omp's user directory (~/.omp/agent, honouring OMP_PROFILE and PI_CODING_AGENT_DIR)")
+	keepDefault := fs.Bool("keep-default", false, "for --from-omp: leave the default agent (agent.command / agent.backend) as it is and add an omp-worker profile instead")
 	templateName := fs.String("template", "", templateFlagUsage())
 	// --server-port is opt-in for --update. When set (>= 0), the migration
 	// rewrites server.port in WORKFLOW.md. The recommended value for the
@@ -333,6 +336,42 @@ func runInit(args []string) {
 	if *templateName != "" && !IsKnownTemplateName(*templateName) {
 		fmt.Fprintf(os.Stderr, "itervox init: unknown --template %q (valid: %s)\n", *templateName, strings.Join(KnownTemplateNames(), ", "))
 		fatalExit(2)
+	}
+
+	if *fromOmp && *update {
+		fmt.Fprintln(os.Stderr, "itervox init: --from-omp and --update are separate steps; run --update first, then --from-omp")
+		fatalExit(2)
+	}
+	if *ompUser && !*fromOmp {
+		fmt.Fprintln(os.Stderr, "itervox init: --omp-user needs --from-omp")
+		fatalExit(2)
+	}
+	if *keepDefault && !*fromOmp {
+		fmt.Fprintln(os.Stderr, "itervox init: --keep-default needs --from-omp")
+		fatalExit(2)
+	}
+	ompWorkflow := *output
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "workflow" {
+			ompWorkflow = *workflowPath
+		}
+	})
+	home, _ := os.UserHomeDir()
+	ompOpts := ompImportOptions{WorkflowPath: ompWorkflow, OmpUser: *ompUser, Home: home, DryRun: *dryRun, Force: *force, KeepDefault: *keepDefault}
+	if *fromOmp && *trackerKind == "" {
+		// An existing project: import only.
+		if _, err := os.Stat(ompWorkflow); err != nil {
+			fmt.Fprintf(os.Stderr, "itervox init --from-omp: %s not found; pass --tracker (linear, github or local) to create it and import in one step\n", ompWorkflow)
+			fatalExit(1)
+		}
+		if !*dryRun {
+			warnIfDaemonRunning(ompWorkflow, "`itervox init --from-omp`")
+		}
+		if err := initFromOmp(ompOpts, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "itervox init --from-omp: %v\n", err)
+			fatalExit(1)
+		}
+		return
 	}
 
 	if *update {
@@ -367,17 +406,42 @@ func runInit(args []string) {
 		fatalExit(1)
 	}
 
-	// Validate that the selected runner CLI is available on PATH.
+	if *fromOmp {
+		if _, err := os.Stat(*output); err == nil && !*force {
+			// The workflow exists: import into it (--tracker is not needed;
+			// --force scaffolds it again instead).
+			if !*dryRun {
+				warnIfDaemonRunning(*output, "`itervox init --from-omp`")
+			}
+			if err := initFromOmp(ompOpts, os.Stdout); err != nil {
+				fmt.Fprintf(os.Stderr, "itervox init --from-omp: %v\n", err)
+				fatalExit(1)
+			}
+			return
+		}
+		if *dryRun {
+			// Nothing exists yet: plan against what init would scaffold.
+			planned := plannedOmpTargetState(*output, *trackerKind, *runner, initOptions{Template: *templateName, Preset: *preset})
+			ompOpts.Planned = &planned
+			_, _ = fmt.Fprintf(os.Stdout, "itervox init --from-omp: %s does not exist; without --dry-run init writes it (tracker %s, runner %s), then imports\n", *output, *trackerKind, *runner)
+			if err := initFromOmp(ompOpts, os.Stdout); err != nil {
+				fmt.Fprintf(os.Stderr, "itervox init --from-omp: %v\n", err)
+				fatalExit(1)
+			}
+			return
+		}
+	}
+
+	// Validate that the selected runner CLI is available on PATH. With
+	// --from-omp the agents run on omp, so a missing runner CLI is a warning.
 	switch *runner {
 	case "claude":
 		if err := agent.ValidateClaudeCLI(); err != nil {
-			fmt.Fprintf(os.Stderr, "itervox init: %v\n", err)
-			fatalExit(1)
+			runnerCLIMissing(err, *fromOmp)
 		}
 	case "codex":
 		if err := agent.ValidateCodexCLI(); err != nil {
-			fmt.Fprintf(os.Stderr, "itervox init: %v\n", err)
-			fatalExit(1)
+			runnerCLIMissing(err, *fromOmp)
 		}
 	}
 
@@ -392,7 +456,7 @@ func runInit(args []string) {
 		fmt.Fprintf(os.Stderr, "itervox init: unknown --preset %q (valid: %s)\n", *preset, presetCrossReview)
 		fatalExit(2)
 	}
-	if *preset == "" {
+	if *preset == "" && !*fromOmp {
 		*preset = offerCrossReviewPreset(*runner, stdinIsTerminal(), bufio.NewReader(os.Stdin), os.Stdout)
 	}
 
@@ -420,6 +484,14 @@ func runInit(args []string) {
 		fmt.Fprintf(os.Stderr, "itervox init: %v\n", err)
 	}
 	scaffoldPlaybooks(envDir, "itervox init", os.Stdout) // #218
+	if *fromOmp {
+		ompOpts.WorkflowPath = *output
+		ompOpts.Fresh = true
+		if err := initFromOmp(ompOpts, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "itervox init --from-omp: %v\n", err)
+			fatalExit(1)
+		}
+	}
 
 	// #83 — after every file init needs is written, so an interrupted
 	// prompt never leaves a half-initialised project. Asked only on a
@@ -494,6 +566,17 @@ func printInitNextSteps(w io.Writer, trackerKind, envDir, envPath, output string
 		nextStep++
 	}
 	_, _ = fmt.Fprintf(w, "  %d. Run \"itervox doctor\" to validate agent commands, tracker credentials, and config before the first real dispatch\n", nextStep)
+}
+
+// runnerCLIMissing reports a runner CLI init cannot find: fatal, except with
+// --from-omp, whose imported profiles run on omp.
+func runnerCLIMissing(err error, fromOmp bool) {
+	if fromOmp {
+		fmt.Fprintf(os.Stderr, "itervox init: warning: %v (the profiles init scaffolds use it; the imported omp profiles do not)\n", err)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "itervox init: %v\n", err)
+	fatalExit(1)
 }
 
 func existingWorkflowInitMessage(output string) string {
