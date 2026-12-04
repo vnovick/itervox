@@ -374,6 +374,26 @@ func TestBackendCostIsCumulativePerSession(t *testing.T) {
 	assert.InDelta(t, 0.5, last, 1e-9)
 }
 
+// TestOMPRunTurnCountsSubagentCost: an omp turn's TurnResult carries its
+// subagents' spend (testdata/backends/omp.jsonl: 0.02 main agent + 0.036
+// subagents) in the session's cumulative cost, and their tokens.
+func TestOMPRunTurnCountsSubagentCost(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "backends", "omp.jsonl"))
+	require.NoError(t, err)
+	f := writeFakeBackendCLI(t, string(data), 0, false)
+	r := NewOMPRunner()
+	var res TurnResult
+	for range 2 {
+		res, err = r.RunTurn(context.Background(), slog.Default(), nil, nil,
+			"p", t.TempDir(), f.exe, "", "", 10000, 30000, PermissionBypass)
+		assertSucceeded(t, res, err)
+	}
+	require.NotNil(t, res.CostUSD)
+	assert.InDelta(t, 2*0.056, *res.CostUSD, 1e-9, "cumulative per session, each turn's subagents once")
+	assert.Equal(t, 3300, res.InputTokens)
+	assert.Equal(t, 160, res.OutputTokens)
+}
+
 // TestCursorShellPromptArgHasLeadingDash: a prompt that starts with "-"
 // reaches the Cursor CLI as the operand after "--", on both paths.
 func TestCursorShellPromptArgHasLeadingDash(t *testing.T) {

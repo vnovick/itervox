@@ -152,8 +152,24 @@ omp [your flags] -p --mode json --no-title [--session-id <id>] --approval-mode y
 - **Tokens and cost.** Each completed assistant message carries its usage
   and omp's own cost estimate (`usage.cost.total`); Itervox sums them per
   turn (cache reads as cached input) and reports the session's running
-  cost, like Claude's. Spend by omp subagents is not in the main session's
-  stream, so it is not counted.
+  cost, like Claude's.
+- **Subagent spend.** omp's subagents (its `task` tool) run as their own
+  sessions, so their messages are not in the stream; the `task` tool's
+  results are, and Itervox counts them, each subagent once per turn:
+  - a subagent that ran inline (the call waited for it): its cost and
+    tokens, from the call's result, including the subagents it spawned
+    itself the same way;
+  - a background subagent (omp's default with `async.enabled`): its cost
+    once it finishes, from the call's progress updates. omp reports no
+    token breakdown there, so its tokens are not counted.
+
+  Not counted, because omp does not put them in the JSON stream: the
+  advisor/watchdog, omp's side model calls (compaction, judgments and the
+  other `model_usage` entries in its session file), a background agent's
+  later turns after you or the agent message it again, background
+  subagents that a subagent spawned, and anything still running when the
+  turn ends. `omp stats` reads the session files and shows the full
+  figure.
 - **Failures.** A failed turn is the last assistant message stopping with
   `error`, and omp exits nonzero; its `errorMessage` is the failure text
   (usage limits and HTTP 429s feed the backend breaker as for OpenCode). A
