@@ -57,11 +57,14 @@ func scanMCPServers(projectDir, homeDir string) ([]MCPServer, error) {
 }
 
 // mcpServerEntry is the JSON shape of one MCP server registration. Both
-// stdio (command + args) and remote (transport + url) shapes are tolerated.
+// stdio (command + args) and remote (transport or type + url) shapes are
+// tolerated. `env` and `headers` are deliberately not decoded: their values
+// can be secrets and never reach the inventory.
 type mcpServerEntry struct {
 	Command   string   `json:"command"`
 	Args      []string `json:"args"`
 	Transport string   `json:"transport"`
+	Type      string   `json:"type"` // omp and Claude's .mcp.json name the transport here
 	URL       string   `json:"url"`
 	Tools     []string `json:"tools"`
 }
@@ -90,6 +93,9 @@ func readMCPServersFromJSON(path, source string) ([]MCPServer, error) {
 	out := make([]MCPServer, 0, len(env.MCPServers))
 	for name, entry := range env.MCPServers {
 		transport := entry.Transport
+		if transport == "" {
+			transport = entry.Type
+		}
 		if transport == "" {
 			if entry.URL != "" {
 				transport = "http"

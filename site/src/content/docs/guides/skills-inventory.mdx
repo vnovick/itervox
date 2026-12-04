@@ -31,6 +31,14 @@ The two halves combine into a single dashboard surface. Understanding the differ
 | MCP servers | `<project>/.claude/settings.json`, `~/.claude/settings.json`, `<project>/.mcp.json` | claude |
 | Hooks | `<project>/.claude/settings.json::hooks`, `~/.claude/settings.json::hooks` (flat or nested form) | claude |
 | Instructions | `<project>/CLAUDE.md`, nested `<project>/**/CLAUDE.md`, `~/.claude/CLAUDE.md`, `<project>/AGENTS.md` | shared |
+| omp skills | `<project>/.omp/skills/<name>/SKILL.md`, `<omp agent dir>/skills/<name>/SKILL.md` (one level, `description` required) | omp |
+| omp agents | `<project>/.omp/agents/*.md`, `<omp agent dir>/agents/*.md` (listed as subagents) | omp |
+| omp commands | `<project>/.omp/commands/*.md`, `<omp agent dir>/commands/*.md` (run as `/<name>`, listed in `Commands`) | omp |
+| omp MCP servers | `mcp.json`, then `.mcp.json`, in `<project>/.omp/` and the omp agent dir | omp |
+| omp hooks | `hooks/pre/*` and `hooks/post/*` in `<project>/.omp/` and the omp agent dir | omp |
+| omp instructions | `AGENTS.md`, `RULES.md`, `SYSTEM.md` in `<project>/.omp/` and the omp agent dir | omp |
+
+The omp agent dir is the one [Oh My Pi](https://github.com/can1357/oh-my-pi) uses: `~/.omp/agent/`, or `~/.omp/profiles/<name>/agent/` when the daemon's environment sets `OMP_PROFILE` (or `PI_PROFILE`), or the absolute path in `PI_CODING_AGENT_DIR`. The scan only reads files; it never runs omp, and MCP `env` and `headers` values are never read. A profile that runs on omp resolves omp skills and agents plus the repository's `.claude/skills/` and `~/.agents/skills/`, which omp also loads.
 
 Each source is projected into a common inventory snapshot so cross-cutting checks (e.g. "this skill exists in both project and user scopes") work uniformly. The normalized capability graph shape is reserved for a later release; v0.2.0 exposes direct inventory and recommendation data.
 
@@ -47,7 +55,7 @@ Ten production rules ship today in `internal/skills/analyze.go`. They run synchr
 | `UNUSED_PROFILE` | info | Profile defined in `WORKFLOW.md` but absent from recent dispatch history |
 | `BLOATED_PROFILE` | warn | Inventory carries more than 20 MCP servers or more than 15 skills, and every profile inherits that surface |
 | `LARGE_CONTEXT` | warn | Estimated profile context cost exceeds the default 50K-token threshold |
-| `INSTRUCTION_SHADOWING` | info | Same instruction filename in multiple scopes |
+| `INSTRUCTION_SHADOWING` | info | Same instruction filename for the same provider in multiple scopes |
 | `ORPHAN_MCP` | info | Configured MCP server name never referenced in any skill name, description, or body |
 | `MISSING_SKILL_REF` | warn | A profile's `SOUL.md` / `INSTRUCTIONS.md` names a skill that is not found for that profile's backend (see [Agent Profiles → Skills and subagents in prompts](/guides/agent-profiles/#skills-and-subagents-in-prompts)) |
 | `MISSING_SUBAGENT_REF` | warn | A profile prompt names a subagent that is not found, or any subagent from a Codex profile |
@@ -111,7 +119,7 @@ Scanner failures are best-effort. If one source fails but another succeeds, Iter
 
 Repo Analysis → Capabilities shows the last scan timestamp plus a status badge next to **Re-scan**. `Tracked files current` means the core config files and discovered inventory files watched during the previous scan have not changed. `Stale` means at least one tracked capability file changed or disappeared since the last scan, or a watched file that was missing then has appeared (a file missing then and now does not count); click **Re-scan** to refresh the inventory and recommendations.
 
-Automatic stale detection covers only the files the scanner tracks from known roots. Subagents are the exception: every `.claude/agents` directory (and each subfolder in it) is watched, so adding an agent file marks the inventory stale. Newly-created skill files in previously-untracked directories can still require a manual **Re-scan**. Full directory-mtime tracking and periodic background rescans are deferred to avoid a noisy watcher in the launch release.
+Automatic stale detection covers only the files the scanner tracks from known roots. Subagents are the exception: every `.claude/agents` directory (and each subfolder in it) is watched, so adding an agent file marks the inventory stale. The omp directories (`.omp/` and the omp agent dir, with their `skills/`, `agents/`, `commands/` and hook directories) are watched the same way. Newly-created skill files in previously-untracked directories can still require a manual **Re-scan**. Full directory-mtime tracking and periodic background rescans are deferred to avoid a noisy watcher in the launch release.
 
 ---
 

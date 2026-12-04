@@ -1,7 +1,7 @@
 // Package skills implements the read-mostly skills inventory + runtime
-// analytics surface. It scans Claude / Codex skill, plugin, hook, MCP, and
-// instruction-doc layouts under both the project working directory and the
-// user home, then surfaces static issues plus runtime analytics. Capability
+// analytics surface. It scans Claude / Codex / Oh My Pi (omp) skill, plugin,
+// hook, MCP, and instruction-doc layouts under both the project working
+// directory and the user home, then surfaces static issues plus runtime analytics. Capability
 // graph fields are reserved for a future phase; current callers should treat
 // Inventory as direct inventory/recommendation data.
 //
@@ -21,9 +21,10 @@ type Inventory struct {
 	Stale        bool                           // true when tracked capability files changed or disappeared since ScanTime
 	Profiles     map[string]ProfileCapabilities // reserved daemon-managed profile graph
 	Capabilities []Capability                   // reserved normalized graph nodes
-	Skills       []Skill                        // Claude + Codex + shared
-	Subagents    []Subagent                     // Claude Code subagents: .claude/agents (project, user) + plugin agents
+	Skills       []Skill                        // Claude + Codex + omp + shared
+	Subagents    []Subagent                     // Claude Code subagents: .claude/agents (project, user) + plugin agents; omp task agents: .omp/agents, ~/.omp/agent/agents
 	Prompts      []Prompt                       // Codex custom prompts: ~/.codex/prompts/*.md (#123)
+	Commands     []SlashCommand                 // omp slash commands: .omp/commands, ~/.omp/agent/commands
 	Plugins      []Plugin
 	MCPServers   []MCPServer
 	Hooks        []HookEntry
@@ -33,11 +34,12 @@ type Inventory struct {
 	Runtime      *RuntimeEvidenceSnapshot
 	Analytics    *AnalyticsSnapshot
 	Issues       []InventoryIssue
-	// WatchDirs are directories whose mtime gates the cache's staleness check
-	// (every directory the subagent scanner walked, plus the agents roots it
-	// looked for), so an agent file added to an existing — even empty —
-	// directory, or a root that appears later, marks the inventory stale.
-	// Not part of the API payload.
+	// WatchDirs are directories (and optional files) whose mtime gates the
+	// cache's staleness check (every directory the subagent scanner walked,
+	// plus the agents roots it looked for, and the omp config directories
+	// and files, present or not), so an agent file added to an existing —
+	// even empty — directory, or a root that appears later, marks the
+	// inventory stale. Not part of the API payload.
 	WatchDirs []string `json:"-"`
 }
 
@@ -46,8 +48,8 @@ type Inventory struct {
 type Skill struct {
 	Name            string
 	Description     string
-	Provider        string // "claude" | "codex" | "shared"
-	Source          string // "project" | "user" | "system" | "plugin:{name}"
+	Provider        string // "claude" | "codex" | "omp" | "shared"
+	Source          string // "project" | "user" | "system" | "plugin:{name}" | "project-omp" | "user-omp" | ...
 	FilePath        string
 	ApproxTokens    int
 	TriggerPatterns []string
@@ -56,14 +58,16 @@ type Skill struct {
 
 // Subagent is a Claude Code subagent definition: a Markdown file with YAML
 // frontmatter under `.claude/agents/` (project or user) or one declared by a
-// plugin manifest (#86). Codex has no subagent concept.
+// plugin manifest (#86); or an omp task agent from `.omp/agents/` or the
+// omp user agent directory's `agents/` (Provider "omp"). Codex has no
+// subagent concept.
 type Subagent struct {
 	Name         string
 	Description  string
 	Tools        []string // from the `tools` frontmatter; empty means "inherits all tools"
-	Model        string   // from the `model` frontmatter; empty means "inherit"
-	Provider     string   // always "claude"
-	Source       string   // "project" | "user" | "plugin:{name}"
+	Model        string   // from the `model` frontmatter; empty means "inherit" (omp: its selector list joined with ", ")
+	Provider     string   // "claude" | "omp"
+	Source       string   // "project" | "user" | "plugin:{name}" | "project-omp" | "user-omp"
 	FilePath     string
 	ApproxTokens int
 }
@@ -77,6 +81,19 @@ type Prompt struct {
 	Description  string
 	Provider     string // always "codex"
 	Source       string // "user-codex"
+	FilePath     string
+	ApproxTokens int
+}
+
+// SlashCommand is an omp custom slash command: a Markdown file directly
+// under `.omp/commands/` or the omp user agent directory's `commands/`, run
+// as `/<name>`. The description is the frontmatter `description`, else the
+// body's first non-empty line.
+type SlashCommand struct {
+	Name         string
+	Description  string
+	Provider     string // "omp"
+	Source       string // "project-omp" | "user-omp"
 	FilePath     string
 	ApproxTokens int
 }
@@ -98,7 +115,7 @@ type Capability struct {
 // InstructionDoc captures CLAUDE.md / AGENTS.md / system instruction layers.
 type InstructionDoc struct {
 	Name         string
-	Provider     string // "claude" | "codex" | "shared"
+	Provider     string // "claude" | "codex" | "omp" | "shared"
 	Scope        string // "project" | "user" | "system"
 	FilePath     string
 	ApproxTokens int
@@ -137,7 +154,7 @@ type HookEntry struct {
 	Event        string
 	Matcher      string // optional — e.g. "Bash", "Read|Edit"
 	Command      string
-	Provider     string // "claude" | "codex" | "daemon"
+	Provider     string // "claude" | "codex" | "omp" | "daemon"
 	Source       string
 	ApproxTokens int
 }
