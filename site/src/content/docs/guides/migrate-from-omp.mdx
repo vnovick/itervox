@@ -1,0 +1,114 @@
+---
+title: Migrate from Oh My Pi (omp)
+description: itervox init --from-omp turns an Oh My Pi (omp) setup — task agents, model roles, slash commands, the approval mode and restricted folders — into itervox profiles, playbooks and guardrails, and leaves the rest where omp reads it.
+sidebar:
+  order: 4
+---
+
+If you already run [Oh My Pi (omp)](https://github.com/can1357/oh-my-pi) in a
+repository, one command brings its setup into itervox. Itervox then runs your
+issues on omp (the [`omp` backend](/guides/backends/#oh-my-pi-omp)) with the
+agents, models and commands you already have.
+
+```bash
+itervox init --from-omp --dry-run   # print the whole plan, write nothing
+itervox init --from-omp             # import into the existing WORKFLOW.md
+itervox init --from-omp --tracker github   # no WORKFLOW.md yet: create it, then import
+itervox init --from-omp --omp-user  # also read ~/.omp/agent
+```
+
+## What it reads
+
+| omp file | Where |
+|---|---|
+| Task agents | `.omp/agents/*.md` |
+| Slash commands | `.omp/commands/*.md` |
+| Settings | `.omp/config.yml` (or `config.yaml`): only `modelRoles`, `tools.approvalMode` and `tools.restrictedFolders` |
+| With `--omp-user` | the same files in omp's user directory: `~/.omp/agent`, or `~/.omp/profiles/<name>/agent` when `OMP_PROFILE` (or `PI_PROFILE`) names a profile, or `PI_CODING_AGENT_DIR` |
+
+As in omp, a project agent or command replaces a user one of the same name,
+and project settings win over user settings. Files omp itself would not load
+— an agent without `name` or `description`, or named `main` or `sub` — are
+skipped with a warning.
+
+## Agents → profiles
+
+Each agent becomes one itervox profile with `backend: omp`:
+
+| omp agent | itervox profile |
+|---|---|
+| file `name` | profile name (lower case; a name already in use gets `-omp`, then `-omp-2`, …) |
+| body | `.itervox/agents/<name>/INSTRUCTIONS.md`, followed by the itervox handoff protocol |
+| `name` + `description` | a short generated `.itervox/agents/<name>/SOUL.md` |
+| `model: provider/id` | `command: omp --model provider/id` |
+| `model: "@role"` | the role's value from `modelRoles`; left as `--model @role` when the role is not set (omp resolves it at run time) |
+| a model list or comma list | its first entry |
+| `tools`, `spawns`, `thinking-level`, … | not imported; listed in the output |
+
+The import also adds an **`omp-worker`** profile — the generic omp worker you
+pick for an issue — with itervox's implementer instructions.
+
+## Model roles
+
+| `modelRoles` | itervox |
+|---|---|
+| `task` | `omp-worker`'s `--model` |
+| `default` | `omp-worker`'s `--model` when `task` is not set |
+| `plan` | the imported `plan` or `planner` agent's `--model`, if one is imported and sets no model of its own |
+| `advisor` | the imported `reviewer` agent's `--model`, if it sets no model of its own; with no imported reviewer, a new `reviewer` profile on omp — unless the project already has a `reviewer` profile, which is left unchanged |
+| `smol` | not mapped yet; the output notes it fits cheap jobs (triage, input responder, dependency analysis) |
+| any other role | not mapped; `--model @role` still works in a profile command |
+
+An imported reviewer becomes `agent.reviewer_profile` only when the project has
+none. Every mapping is printed.
+
+## Commands → playbooks
+
+Each command becomes `.itervox/playbooks/<name>.md`, a
+[playbook](/guides/playbooks/): its `description` is the command's frontmatter
+`description`, or else its first line; its keywords are the words of its name;
+its body is kept. omp's argument placeholders (`$ARGUMENTS`, `$1`, …) are left
+as written with a short note — itervox fills nothing in, so the issue is the
+argument.
+
+## Approval mode and restricted folders
+
+| omp | itervox |
+|---|---|
+| `tools.approvalMode: yolo` | `permission_mode: bypass` on the imported profiles (`--approval-mode yolo`) |
+| `write`, `always-ask`, `always-ask-cached` | `permission_mode: sandbox` (`--approval-mode write`) |
+| not set | nothing written (bypass is the default) |
+| `tools.restrictedFolders` | each folder inside the repository joins [`guardrails.lanes.human`](/guides/lanes/) as `<folder>/**` |
+
+itervox runs omp without a terminal, so nobody can answer an approval prompt.
+In sandbox, a call omp would ask about — `exec`-tier tools such as `bash`,
+unless your omp `tools.approval` policy allows them — is refused, and the model
+is told. Restricted folders become lane patterns instead: a push that changes
+one waits for a human approval. The patterns are added to the lane in effect
+(the built-in list when `WORKFLOW.md` sets none), never in place of it. `~` and
+relative paths resolve as omp resolves them; a folder outside the repository
+is skipped and named, since lanes cover repository paths only.
+
+## What stays in omp
+
+| | |
+|---|---|
+| Logins and credentials | omp's own; `agent.db` and auth files are never read or copied |
+| Sessions | omp keeps them; itervox resumes its own runs with `--session-id` |
+| Skills | omp reads its own skills; nothing is copied |
+| MCP servers | omp keeps reading `.omp/mcp.json`; nothing is copied |
+
+## Safety
+
+- `--dry-run` prints the whole plan and writes nothing.
+- An existing profile, `.itervox/agents/<name>/` directory or playbook is never
+  overwritten: the import takes a suffixed name and says so. Run it again and
+  anything already imported is reported and left as it is.
+- `WORKFLOW.md` is backed up to `WORKFLOW.md.bak` first (an existing backup is
+  not replaced without `--force`); comments and key order are kept.
+- Secrets are never written: only the three settings above are read from
+  `config.yml`, and a value in an agent or command body that looks like a
+  secret is redacted and reported.
+
+Then run `itervox doctor` to check that `omp` is on `PATH`; `itervox doctor
+--deploy` says how to confirm its login on the daemon's machine.

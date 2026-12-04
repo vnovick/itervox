@@ -1,0 +1,426 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vnovick/itervox/internal/agent"
+	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/playbook"
+)
+
+// The fixtures below follow shapes from Oh My Pi's (omp) own docs:
+//   - agents: docs/task-agent-discovery.md ("Agent definition shape", the
+//     role-backed `reviewer` with `model: "@review"`; `model` as a list;
+//     `main`/`sub` reserved);
+//   - modelRoles with `@role` values and `:high` suffixes: docs/models.md
+//     ("Role aliases and settings");
+//   - commands with `description` frontmatter and `$ARGUMENTS`:
+//     docs/slash-command-internals.md (the `sitrep` example);
+//   - tools.approvalMode / tools.restrictedFolders: docs/approval-mode.md.
+
+const ompTestSecret = "sk-ant-api03-" + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+}
+
+// writeOmpFixture writes a project .omp/ directory.
+func writeOmpFixture(t *testing.T, project string) {
+	t.Helper()
+	omp := filepath.Join(project, ".omp")
+	writeTestFile(t, filepath.Join(omp, "agents", "reviewer.md"), `---
+name: reviewer
+description: Review a change for correctness.
+model: "@review"
+---
+
+Review the assigned change and report concrete findings.
+`)
+	writeTestFile(t, filepath.Join(omp, "agents", "planner.md"), `---
+name: planner
+description: Plan the change before anyone edits.
+tools: read, grep
+thinking-level: high
+---
+Write a numbered plan.
+`)
+	writeTestFile(t, filepath.Join(omp, "agents", "scout.md"), `---
+name: Scout Fast
+description: Look around quickly.
+model: [anthropic/claude-haiku-4-5, openai/gpt-5-mini]
+---
+Find the files that matter. Use token `+ompTestSecret+` for nothing.
+`)
+	writeTestFile(t, filepath.Join(omp, "agents", "implementer.md"), `---
+name: implementer
+description: Writes the code.
+---
+Implement it.
+`)
+	writeTestFile(t, filepath.Join(omp, "agents", "sub.md"), "---\nname: sub\ndescription: reserved\n---\nx\n")
+	writeTestFile(t, filepath.Join(omp, "agents", "nofront.md"), "no frontmatter here\n")
+
+	writeTestFile(t, filepath.Join(omp, "commands", "sitrep.md"), `---
+description: Situation report for this session
+---
+Situation report. Focus on $ARGUMENTS if given, else the whole session.
+`)
+	writeTestFile(t, filepath.Join(omp, "commands", "bug-fix.md"), "---\ndescription: Our own bug-fix flow\n---\nReproduce first.\n")
+	writeTestFile(t, filepath.Join(omp, "commands", "release-notes.md"), "Draft release notes from the merged PRs.\n\nGroup them by area.\n")
+
+	writeTestFile(t, filepath.Join(omp, "config.yml"), `modelRoles:
+  default: anthropic/claude-sonnet-4-5
+  task: "@slow"
+  slow: anthropic/claude-opus-4-5:high
+  plan: openai/gpt-5.4
+  advisor: openai/gpt-5.4:high
+  smol: openai/gpt-5-mini
+  review: openai/gpt-5.4:high
+tools:
+  approvalMode: write
+  restrictedFolders:
+    - secrets
+    - ~/elsewhere
+    - /etc/omp-outside
+providers:
+  anthropic:
+    apiKey: `+ompTestSecret+`
+`)
+	writeTestFile(t, filepath.Join(omp, "mcp.json"), `{"mcpServers": {"x": {"command": "x", "env": {"TOKEN": "`+ompTestSecret+`"}}}}`)
+}
+
+// writeAgentFilesFor writes a profile's SOUL.md and INSTRUCTIONS.md.
+func writeAgentFilesFor(t *testing.T, project, name string) {
+	t.Helper()
+	for _, f := range []string{"SOUL.md", "INSTRUCTIONS.md"} {
+		writeTestFile(t, filepath.Join(project, ".itervox", "agents", name, f), "# "+name+"\n")
+	}
+}
+
+// scaffoldOmpTestProject writes a fresh local-tracker itervox project.
+func scaffoldOmpTestProject(t *testing.T) (project, workflowPath string) {
+	t.Helper()
+	t.Setenv(config.UserSettingsEnv, "off")
+	origClaude, origCodex := listClaudeModels, listCodexModels
+	listClaudeModels = func() []agent.ModelOption { return nil }
+	listCodexModels = func() []agent.ModelOption { return nil }
+	t.Cleanup(func() { listClaudeModels, listCodexModels = origClaude, origCodex })
+	project = t.TempDir()
+	workflowPath = filepath.Join(project, "WORKFLOW.md")
+	require.NoError(t, scaffoldWorkflow(workflowPath, project, "local", "claude", initOptions{}, io.Discard))
+	scaffoldPlaybooks(filepath.Join(project, ".itervox"), "itervox init", io.Discard)
+	return project, workflowPath
+}
+
+// snapshotTree reads every file under dir.
+func snapshotTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		out[path] = string(data)
+		return nil
+	}))
+	return out
+}
+
+// TestInitFromOmpImportsAgentsRolesCommandsAndApproval: every mapping lands
+// in a project that loads — agents become omp profiles (an `@role` model
+// resolved, a list's first model, a taken name suffixed, reserved and
+// frontmatter-less files skipped), the model roles set the worker and the
+// planner, commands become playbooks that parse, the approval mode becomes
+// permission_mode sandbox, and a restricted folder inside the repo joins
+// the human lane next to the defaults.
+func TestInitFromOmpImportsAgentsRolesCommandsAndApproval(t *testing.T) {
+	project, wf := scaffoldOmpTestProject(t)
+	writeOmpFixture(t, project)
+	home := t.TempDir()
+
+	var out bytes.Buffer
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: home, Fresh: true}, &out))
+	text := out.String()
+
+	cfg, err := config.Load(wf)
+	require.NoError(t, err)
+	require.NoError(t, config.ValidateDispatch(cfg))
+	profiles := cfg.Agent.Profiles
+
+	for name, cmd := range map[string]string{
+		"reviewer-omp":    "omp --model openai/gpt-5.4:high",            // @review resolved
+		"planner":         "omp --model openai/gpt-5.4",                 // modelRoles.plan
+		"scout-fast":      "omp --model anthropic/claude-haiku-4-5",     // first of the list
+		"implementer-omp": "omp",                                        // name taken by the scaffold
+		"omp-worker":      "omp --model anthropic/claude-opus-4-5:high", // task → @slow
+	} {
+		p, ok := profiles[name]
+		require.True(t, ok, "profile %s imported; output:\n%s", name, text)
+		assert.Equal(t, cmd, p.Command, name)
+		assert.Equal(t, config.BackendOMP, p.Backend, name)
+		assert.Equal(t, "sandbox", p.PermissionMode, name)
+		assert.Equal(t, ".itervox/agents/"+name+"/INSTRUCTIONS.md", p.InstructionsFile, name)
+		_, err := os.Stat(filepath.Join(project, ".itervox", "agents", name, "SOUL.md"))
+		require.NoError(t, err, name)
+	}
+	assert.NotContains(t, profiles, "sub", "a reserved omp name is not imported")
+	assert.NotContains(t, profiles, "reviewer-omp-2")
+	assert.Equal(t, "claude", config.BackendForBinary(strings.Fields(profiles["implementer"].Command)[0]), "the scaffold's implementer is untouched")
+	assert.Equal(t, "reviewer", cfg.Agent.ReviewerProfile, "the project's reviewer_profile is kept")
+
+	instr := readString(t, filepath.Join(project, ".itervox", "agents", "reviewer-omp", "INSTRUCTIONS.md"))
+	assert.Contains(t, instr, "Review the assigned change and report concrete findings.")
+	assert.Contains(t, instr, "## Handoff Protocol")
+
+	// Model roles, printed.
+	for _, want := range []string{
+		"default  anthropic/claude-sonnet-4-5    → not used: the task role sets omp-worker",
+		"task     @slow",
+		"plan     openai/gpt-5.4                 → planner (--model openai/gpt-5.4)",
+		"advisor  openai/gpt-5.4:high            → not mapped: reviewer-omp sets its own model",
+		"smol     openai/gpt-5-mini              → not mapped yet: it fits cheap jobs",
+		"not imported (omp-only): thinking-level, tools",
+		"MCP: nothing to copy",
+		"Skills: nothing to copy",
+		"exec-tier calls such as bash are refused",
+		`restricted folder "~/elsewhere" skipped: outside the repository`,
+		`restricted folder "/etc/omp-outside" skipped: outside the repository`,
+	} {
+		assert.Contains(t, text, want)
+	}
+
+	// Commands → playbooks.
+	set, errs := playbook.Load(filepath.Join(project, ".itervox", "playbooks"))
+	assert.Empty(t, errs)
+	sitrep, ok := set.Get("sitrep")
+	require.True(t, ok)
+	assert.Equal(t, "Situation report for this session", sitrep.Description)
+	assert.Contains(t, sitrep.Body, "$ARGUMENTS", "the placeholder is kept")
+	assert.Contains(t, sitrep.Body, "Itervox fills nothing in")
+	notes, ok := set.Get("release-notes")
+	require.True(t, ok)
+	assert.Equal(t, "Draft release notes from the merged PRs.", notes.Description, "first body line")
+	assert.Equal(t, []string{"release", "notes"}, notes.Keywords)
+	mine, ok := set.Get("bug-fix-omp")
+	require.True(t, ok, "a taken playbook name is suffixed")
+	assert.Equal(t, "Our own bug-fix flow", mine.Description)
+	scaffolded, _ := playbook.Template("bug-fix")
+	assert.Equal(t, scaffolded, readString(t, filepath.Join(project, ".itervox", "playbooks", "bug-fix.md")), "the scaffolded playbook is untouched")
+
+	// Lanes: merged with the defaults.
+	assert.Contains(t, cfg.Guardrails.Lanes.Human, "secrets/**")
+	for _, d := range config.DefaultGuardrailHumanLane {
+		assert.Contains(t, cfg.Guardrails.Lanes.Human, d)
+	}
+	_, err = os.Stat(wf + ".bak")
+	assert.ErrorIs(t, err, os.ErrNotExist, "a fresh workflow has nothing to back up")
+}
+
+// TestInitFromOmpCreatesReviewerFromAdvisor: in a project with no reviewer
+// profile, the advisor role becomes a new omp `reviewer`, and
+// agent.reviewer_profile is set because the project has none; an existing
+// workflow is backed up before it changes.
+func TestInitFromOmpCreatesReviewerFromAdvisor(t *testing.T) {
+	t.Setenv(config.UserSettingsEnv, "off")
+	project := t.TempDir()
+	wf := filepath.Join(project, "WORKFLOW.md")
+	original := "---\nitervox_schema_version: 2\ntracker:\n  kind: local\nagent:\n  # my profiles\n  profiles:\n    coder:\n      command: claude\n      soul_file: .itervox/agents/coder/SOUL.md\n      instructions_file: .itervox/agents/coder/INSTRUCTIONS.md\n---\nDo {{ issue.title }}\n"
+	writeTestFile(t, wf, original)
+	writeAgentFilesFor(t, project, "coder")
+	writeTestFile(t, filepath.Join(project, ".omp", "config.yml"), "modelRoles:\n  advisor: openai/gpt-5.4:high\n  default: anthropic/claude-sonnet-4-5\ntools:\n  approvalMode: yolo\n")
+
+	var out bytes.Buffer
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir()}, &out))
+	cfg, err := config.Load(wf)
+	require.NoError(t, err, out.String())
+	assert.Equal(t, "reviewer", cfg.Agent.ReviewerProfile)
+	assert.Equal(t, "omp --model openai/gpt-5.4:high", cfg.Agent.Profiles["reviewer"].Command)
+	assert.Equal(t, "omp --model anthropic/claude-sonnet-4-5", cfg.Agent.Profiles["omp-worker"].Command, "default role → the worker when task is unset")
+	assert.Equal(t, "bypass", cfg.Agent.Profiles["omp-worker"].PermissionMode)
+	assert.Equal(t, "claude", cfg.Agent.Profiles["coder"].Command)
+	assert.Equal(t, original, readString(t, wf+".bak"))
+	assert.Contains(t, readString(t, wf), "# my profiles", "comments are kept")
+	assert.Contains(t, out.String(), "advisor  openai/gpt-5.4:high            → reviewer (new omp reviewer, --model openai/gpt-5.4:high)")
+	assert.Contains(t, out.String(), "Lanes: no tools.restrictedFolders")
+
+	// A second run adds nothing, and does not touch the workflow or its
+	// backup.
+	before := snapshotTree(t, project)
+	out.Reset()
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir()}, &out))
+	assert.Equal(t, before, snapshotTree(t, project), out.String())
+	assert.Contains(t, out.String(), "already imported; left as it is")
+}
+
+// TestInitFromOmpDryRunWritesNothing: --dry-run prints the whole plan and
+// leaves every file as it was, for an existing project and for a fresh one
+// (no WORKFLOW.md yet).
+func TestInitFromOmpDryRunWritesNothing(t *testing.T) {
+	project, wf := scaffoldOmpTestProject(t)
+	writeOmpFixture(t, project)
+	before := snapshotTree(t, project)
+	var out bytes.Buffer
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir(), DryRun: true}, &out))
+	assert.Equal(t, before, snapshotTree(t, project), "a dry run writes nothing")
+	for _, want := range []string{"Profiles (would add, backend omp):", "reviewer-omp", "Playbooks (would add", "would add secrets/**", "dry run, nothing written"} {
+		assert.Contains(t, out.String(), want)
+	}
+	t.Logf("dry-run output:\n%s", out.String())
+
+	fresh := t.TempDir()
+	writeOmpFixture(t, fresh)
+	freshWF := filepath.Join(fresh, "WORKFLOW.md")
+	before = snapshotTree(t, fresh)
+	planned := plannedOmpTargetState(freshWF, "local", "claude", initOptions{})
+	out.Reset()
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: freshWF, Home: t.TempDir(), DryRun: true, Planned: &planned}, &out))
+	assert.Equal(t, before, snapshotTree(t, fresh))
+	assert.Contains(t, out.String(), "implementer-omp", "planned against the profiles init would scaffold")
+	assert.Contains(t, out.String(), "bug-fix-omp", "and its playbooks")
+}
+
+// TestInitFromOmpNeverOverwrites: a profile, an agents directory and a
+// playbook that already exist under an imported name are left byte for byte;
+// the import takes a suffixed name and says so. A stale WORKFLOW.md.bak is
+// refused without --force.
+func TestInitFromOmpNeverOverwrites(t *testing.T) {
+	t.Setenv(config.UserSettingsEnv, "off")
+	project := t.TempDir()
+	wf := filepath.Join(project, "WORKFLOW.md")
+	writeTestFile(t, wf, "---\nitervox_schema_version: 2\ntracker:\n  kind: local\nagent:\n  profiles:\n    planner:\n      command: codex\n      soul_file: .itervox/agents/planner/SOUL.md\n      instructions_file: .itervox/agents/planner/INSTRUCTIONS.md\n---\nbody\n")
+	writeAgentFilesFor(t, project, "planner")
+	ownAgent := filepath.Join(project, ".itervox", "agents", "scout-fast", "INSTRUCTIONS.md")
+	writeTestFile(t, ownAgent, "my own scout\n")
+	ownPlaybook := filepath.Join(project, ".itervox", "playbooks", "sitrep.md")
+	writeTestFile(t, ownPlaybook, "---\ndescription: mine\n---\nmine\n")
+	writeOmpFixture(t, project)
+	writeTestFile(t, wf+".bak", "stale")
+
+	var out bytes.Buffer
+	err := initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir()}, &out)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "WORKFLOW.md.bak already exists")
+	assert.Equal(t, "stale", readString(t, wf+".bak"))
+
+	out.Reset()
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir(), Force: true}, &out))
+	cfg, err := config.Load(wf)
+	require.NoError(t, err)
+	assert.Equal(t, "codex", cfg.Agent.Profiles["planner"].Command, "the existing profile is not overwritten")
+	assert.Equal(t, "omp --model openai/gpt-5.4", cfg.Agent.Profiles["planner-omp"].Command, "the plan role follows the import")
+	assert.Contains(t, cfg.Agent.Profiles, "scout-fast-omp")
+	assert.Equal(t, "my own scout\n", readString(t, ownAgent))
+	assert.Equal(t, "---\ndescription: mine\n---\nmine\n", readString(t, ownPlaybook))
+	assert.Contains(t, readString(t, filepath.Join(project, ".itervox", "playbooks", "sitrep-omp.md")), "Situation report")
+	assert.Contains(t, out.String(), `"planner" is taken; imported as "planner-omp"`)
+	assert.Contains(t, out.String(), `"sitrep" is taken; imported as "sitrep-omp"`)
+	assert.Equal(t, "reviewer", cfg.Agent.ReviewerProfile, "an imported reviewer fills an unset reviewer_profile")
+}
+
+// TestInitFromOmpNeverWritesSecrets: a secret in an agent body is redacted,
+// one in config.yml or mcp.json is never read into anything, and omp's
+// agent.db and auth files in the user dir are never copied.
+func TestInitFromOmpNeverWritesSecrets(t *testing.T) {
+	project, wf := scaffoldOmpTestProject(t)
+	writeOmpFixture(t, project)
+	home := t.TempDir()
+	userDir := filepath.Join(home, ".omp", "agent")
+	writeTestFile(t, filepath.Join(userDir, "agent.db"), "DBSECRET-"+ompTestSecret)
+	writeTestFile(t, filepath.Join(userDir, "auth.json"), `{"token":"AUTHSECRET-`+ompTestSecret+`"}`)
+	writeTestFile(t, filepath.Join(userDir, "agents", "helper.md"), "---\nname: helper\ndescription: A user-level helper.\n---\nHelp.\n")
+	env := func(string) (string, bool) { return "", false }
+
+	before := snapshotTree(t, project)
+	var out bytes.Buffer
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: home, LookupEnv: env, OmpUser: true, Fresh: true}, &out))
+	assert.NotContains(t, out.String(), ompTestSecret)
+	assert.Contains(t, out.String(), "looks like a secret was redacted")
+	for path, content := range snapshotTree(t, project) {
+		if before[path] == content || strings.HasPrefix(path, filepath.Join(project, ".omp")) {
+			continue
+		}
+		assert.NotContains(t, content, ompTestSecret, path)
+		assert.NotContains(t, content, "DBSECRET", path)
+		assert.NotContains(t, content, "AUTHSECRET", path)
+	}
+	cfg, err := config.Load(wf)
+	require.NoError(t, err)
+	assert.Contains(t, cfg.Agent.Profiles, "helper", "--omp-user reads the user's agents")
+}
+
+// TestResolveOmpModel: concrete selectors pass, `@role` resolves through
+// modelRoles (chained), an unset role or one with its own suffix stays a
+// role, `*` is @default, and anything a command line cannot carry is
+// dropped.
+func TestResolveOmpModel(t *testing.T) {
+	roles := map[string]string{"default": "a/b", "slow": "@default", "fast": "x/y, z/w", "bad": "a b;c"}
+	for sel, want := range map[string]string{
+		"openai/gpt-5.4:high": "openai/gpt-5.4:high",
+		"@slow":               "a/b",
+		"*":                   "a/b",
+		"@missing":            "@missing",
+		"@slow:high":          "@slow:high",
+		"@fast":               "x/y",
+		"@bad":                "",
+		"a/b,c/d":             "a/b",
+		"$(rm)":               "",
+	} {
+		got, _ := resolveOmpModel(sel, roles)
+		assert.Equal(t, want, got, sel)
+	}
+}
+
+// TestRestrictedFolderGlob: repo-relative globs for folders inside the
+// project; outside folders and Windows drive paths are skipped.
+func TestRestrictedFolderGlob(t *testing.T) {
+	project := t.TempDir()
+	home := t.TempDir()
+	for folder, want := range map[string]string{
+		"secrets":                               "secrets/**",
+		"./a/b/":                                "a/b/**",
+		filepath.Join(project, "infra", "prod"): "infra/prod/**",
+		"../elsewhere":                          "",
+		"~/x":                                   "",
+		"/etc":                                  "",
+		".":                                     "**",
+	} {
+		got, _ := restrictedFolderGlob(folder, project, home)
+		assert.Equal(t, want, got, folder)
+	}
+	if filepath.Separator == '/' {
+		got, note := restrictedFolderGlob("C:/work/payments", project, home)
+		assert.Empty(t, got)
+		assert.Contains(t, note, "outside the repository")
+	}
+}
+
+// TestOmpUserAgentDir: the default profile, a named profile and
+// PI_CODING_AGENT_DIR resolve the way omp's getAgentDir does
+// (docs/settings.md "Where settings live").
+func TestOmpUserAgentDir(t *testing.T) {
+	env := func(m map[string]string) func(string) (string, bool) {
+		return func(k string) (string, bool) { v, ok := m[k]; return v, ok }
+	}
+	home := "/h"
+	assert.Equal(t, filepath.Join(home, ".omp", "agent"), ompUserAgentDir(home, env(nil)))
+	assert.Equal(t, filepath.Join(home, ".omp", "profiles", "work", "agent"), ompUserAgentDir(home, env(map[string]string{"OMP_PROFILE": "work", "PI_CODING_AGENT_DIR": "/elsewhere"})))
+	assert.Equal(t, filepath.Join(home, ".omp", "profiles", "alt", "agent"), ompUserAgentDir(home, env(map[string]string{"PI_PROFILE": "alt"})))
+	assert.Equal(t, filepath.Join(home, ".omp", "agent"), ompUserAgentDir(home, env(map[string]string{"OMP_PROFILE": "default"})))
+	abs := filepath.Join(t.TempDir(), "agentdir")
+	assert.Equal(t, abs, ompUserAgentDir(home, env(map[string]string{"PI_CODING_AGENT_DIR": abs})))
+}
