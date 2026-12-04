@@ -184,7 +184,7 @@ func matchSessionPanes(sessions []extsessions.Session, procs []extsessions.Proce
 	owner := map[string]int{} // pane id -> session index
 	for i := range sessions {
 		s := &sessions[i]
-		if s.PID <= 0 {
+		if s.PID <= 0 || !tmuxControllableBackend(s.Backend) {
 			continue
 		}
 		pane, ok := tmuxctl.MatchPane(panes, s.PID, extsessions.Ancestors(procs, s.PID), s.Cwd)
@@ -199,6 +199,14 @@ func matchSessionPanes(sessions []extsessions.Session, procs []extsessions.Proce
 		owner[pane.ID] = i
 		s.TmuxPane = paneRef(pane)
 	}
+}
+
+// tmuxControllableBackend reports whether a hand-started session of
+// backend may be controlled through its tmux pane: Claude Code and Codex,
+// whose keys itervox knows. Other CLIs' sessions (omp) stay read-only even
+// in a pane.
+func tmuxControllableBackend(backend string) bool {
+	return backend == extsessions.BackendClaude || backend == extsessions.BackendCodex
 }
 
 // sessionPane returns the first pane (lowest window, then pane index) of

@@ -40,7 +40,7 @@ type Liveness struct {
 	PID int
 }
 
-// ProcessBackend is "claude" or "codex" when p runs that CLI — its
+// ProcessBackend is "claude", "codex" or "omp" when p runs that CLI — its
 // executable, or the script an interpreter (node, bun, deno, or a shell
 // running a wrapper script) runs — and "" otherwise. The shells matter on
 // macOS: ps reports a script started through its shebang as
@@ -67,6 +67,11 @@ func ProcessBackend(p Process) string {
 			return BackendClaude
 		case base == "codex" || strings.Contains(c, "@openai/codex") || base == "codex.js":
 			return BackendCodex
+		case base == "omp" || base == "omp.exe" || strings.Contains(c, "pi-coding-agent"):
+			// omp is a Bun program: a compiled `omp` binary, or
+			// `bun …/@oh-my-pi/pi-coding-agent/src/cli.ts`; it also sets its
+			// process title to "omp" (packages/coding-agent/src/cli.ts).
+			return BackendOmp
 		}
 	}
 	return ""
@@ -90,6 +95,10 @@ func CheckLiveness(s Session, procs []Process, listErr error, now time.Time) Liv
 		if slices.ContainsFunc(p.Files, func(f string) bool { return canonical(f) == path }) {
 			return Liveness{Running: true, Certain: true, PID: p.PID, Reason: fmt.Sprintf(
 				"%s process %d has the transcript open", s.Backend, p.PID)}
+		}
+		if s.Backend == BackendOmp && slices.ContainsFunc(p.Files, func(f string) bool { return isOmpLease(f, s.ID) }) {
+			return Liveness{Running: true, Certain: true, PID: p.PID, Reason: fmt.Sprintf(
+				"omp process %d holds the session's ownership lease", p.PID)}
 		}
 		if slices.ContainsFunc(p.Args, func(a string) bool { return strings.Contains(a, s.ID) }) {
 			return Liveness{Running: true, Certain: true, PID: p.PID, Reason: fmt.Sprintf(

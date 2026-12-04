@@ -1,0 +1,260 @@
+package extsessions
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The omp fixtures under testdata/omp follow the shapes in omp's source
+// (github.com/can1357/oh-my-pi, packages/coding-agent/src/session/):
+// session-title-slot.ts (the 256-byte title slot), session-entries.ts
+// (SessionHeader, SessionEntryBase with activeLeafId, the entry types),
+// packages/ai/src/types.ts (user/assistant/toolResult messages, toolCall
+// blocks) and session/transcript/messages.ts (bashExecution).
+const (
+	idOmpApp  = "019c625b-b900-7000-8000-000000000001"
+	idOmpElse = "019c625b-b900-7000-8000-000000000002"
+	idOmpBad  = "019c625b-b900-7000-8000-000000000003"
+	idOmpSub  = "019c625b-b900-7000-8000-0000000000ff"
+)
+
+func ompFixtures(t *testing.T, now time.Time) string {
+	t.Helper()
+	claude, _ := fixtures(t, now)
+	return filepath.Join(filepath.Dir(filepath.Dir(claude)), "omp", "agent", "sessions")
+}
+
+// Hand-started omp sessions are discovered with their metadata: the id,
+// cwd and start time from the header, the current title from the title
+// slot (not the header's stale one), the omp version from the first entry.
+// Sub-agent transcripts, rewrite temps and a file without a header are not
+// sessions, and project scope applies as for the other CLIs.
+func TestDiscoverFindsOmpSessions(t *testing.T) {
+	now := time.Now()
+	omp := ompFixtures(t, now)
+	got, err := Discover(Options{OmpSessionsDir: omp, Window: 24 * time.Hour, Roots: []string{"/work/app"}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := ids(got); !slices.Equal(g, []string{idOmpApp}) {
+		t.Fatalf("discovered %v, want [%s]", g, idOmpApp)
+	}
+	s := got[0]
+	if s.Backend != BackendOmp || s.Format != FormatOmpJSONL || s.Cwd != "/work/app" ||
+		s.Title != "Fix login redirect" || s.CLIVersion != "17.3.0" ||
+		!s.StartedAt.Equal(time.Date(2026, 10, 15, 9, 0, 0, 0, time.UTC)) {
+		t.Fatalf("omp session metadata = %+v", s)
+	}
+	all, err := Discover(Options{OmpSessionsDir: omp, Window: 24 * time.Hour, Scope: ScopeAll}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := ids(all); !slices.Equal(g, []string{idOmpApp, idOmpElse}) {
+		t.Fatalf("scope all discovered %v (the sub-agent %s, temp and headerless %s must not be)", g, idOmpSub, idOmpBad)
+	}
+	if legacy := find(t, all, idOmpElse); legacy.Title != "Other project" || legacy.Cwd != "/elsewhere" || legacy.CLIVersion != "" {
+		t.Fatalf("legacy (no title slot) session = %+v", legacy)
+	}
+	if none, _ := Discover(Options{OmpSessionsDir: filepath.Join(omp, "missing"), Window: time.Hour, Scope: ScopeAll}, now); len(none) != 0 {
+		t.Fatalf("a missing omp directory listed %v", ids(none))
+	}
+}
+
+// The transcript is the active branch only: from the leaf the last entry
+// names (activeLeafId on an entry written off the branch) back to the root,
+// skipping the abandoned reply on the other branch, the synthetic
+// auto-continue, thinking, images and state entries; text is redacted.
+func TestReadTranscriptOmpFollowsTheActiveBranch(t *testing.T) {
+	now := time.Now()
+	all, err := Discover(Options{OmpSessionsDir: ompFixtures(t, now), Window: 24 * time.Hour, Scope: ScopeAll}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := find(t, all, idOmpApp)
+	page, err := ReadTranscript(s, -1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(summary(page.Entries), "\n")
+	want := strings.Join([]string{
+		"user/text:Fix the login redirect",
+		"assistant/text:Looking at auth.go.",
+		"assistant/tool:read",
+		"user/tool_result:package auth; MY_API_KEY=***",
+		"user/text:Try the middleware instead",
+		"assistant/text:Done: redirect fixed.",
+		"user/tool:bash",
+		"user/tool_result:FAIL\n(exit 1)",
+	}, "\n")
+	if got != want {
+		t.Fatalf("omp transcript:\n%s\nwant:\n%s", got, want)
+	}
+	if page.HasMore || page.Size == 0 {
+		t.Fatalf("page = %+v", page)
+	}
+	for _, leak := range []string{"Abandoned", "private reasoning", "auto-continue", "abcdef123456"} {
+		if strings.Contains(got, leak) {
+			t.Fatalf("%q leaked into the transcript", leak)
+		}
+	}
+	// Small pages chain through the branch and together give the same
+	// transcript.
+	var pages [][]Entry
+	before := int64(-1)
+	for range 20 {
+		p, err := ReadTranscript(s, before, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages = append(pages, p.Entries)
+		if !p.HasMore {
+			break
+		}
+		before = p.Before
+	}
+	var chained []Entry
+	for i := len(pages) - 1; i >= 0; i-- {
+		chained = append(chained, pages[i]...)
+	}
+	if g := strings.Join(summary(chained), "\n"); g != want {
+		t.Fatalf("paged transcript (%d pages):\n%s\nwant:\n%s", len(pages), g, want)
+	}
+}
+
+// A long linear branch pages backwards exactly once, and a cleared leaf
+// (activeLeafId null on the last entry) shows nothing.
+func TestReadTranscriptOmpPaginatesAndHonoursAClearedLeaf(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "2026_x.jsonl")
+	var b strings.Builder
+	b.WriteString(`{"type":"session","version":3,"id":"sess-omp-1","timestamp":"2026-10-15T09:00:00Z","cwd":"/w"}` + "\n")
+	parent := "null"
+	for i := range 250 {
+		id := fmt.Sprintf("e%07d", i)
+		fmt.Fprintf(&b, `{"type":"message","id":%q,"parentId":%s,"timestamp":"2026-10-15T09:00:01Z","message":{"role":"user","content":"msg %03d"}}`+"\n", id, parent, i)
+		// An abandoned sibling after every entry.
+		fmt.Fprintf(&b, `{"type":"message","id":"x%07d","parentId":%s,"timestamp":"2026-10-15T09:00:01Z","message":{"role":"user","content":"off %03d"}}`+"\n", i, parent, i)
+		parent = fmt.Sprintf("%q", id)
+	}
+	fmt.Fprintf(&b, `{"type":"label","id":"lab00001","parentId":"x0000249","timestamp":"2026-10-15T09:00:02Z","activeLeafId":"e0000249"}`+"\n")
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := Session{ID: "sess-omp-1", Backend: BackendOmp, Path: path}
+	var seen []string
+	var pages int
+	before := int64(-1)
+	for range 10 {
+		p, err := ReadTranscript(s, before, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages++
+		for i := len(p.Entries) - 1; i >= 0; i-- {
+			seen = append(seen, p.Entries[i].Text)
+		}
+		if !p.HasMore {
+			break
+		}
+		before = p.Before
+	}
+	slices.Reverse(seen)
+	if pages != 3 || len(seen) != 250 || seen[0] != "msg 000" || seen[249] != "msg 249" ||
+		slices.ContainsFunc(seen, func(t string) bool { return strings.HasPrefix(t, "off") }) {
+		t.Fatalf("%d pages, %d entries: first %q last %q", pages, len(seen), seen[0], seen[len(seen)-1])
+	}
+
+	cleared := filepath.Join(dir, "2026_y.jsonl")
+	body := b.String() + `{"type":"custom","id":"cus00001","parentId":null,"timestamp":"2026-10-15T09:00:03Z","activeLeafId":null}` + "\n"
+	if err := os.WriteFile(cleared, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ReadTranscript(Session{ID: "sess-omp-2", Backend: BackendOmp, Path: cleared}, -1, 0)
+	if err != nil || len(p.Entries) != 0 || p.HasMore {
+		t.Fatalf("cleared leaf: %d entries, more=%v, err %v", len(p.Entries), p.HasMore, err)
+	}
+}
+
+func TestOmpEntriesTolerateMalformedAndUnknownRecords(t *testing.T) {
+	for _, r := range []ompRecord{
+		{Type: "message"},
+		{Type: "message", Message: []byte(`{"role":"user","content":42}`)},
+		{Type: "message", Message: []byte(`{"role":"developer","content":"x"}`)},
+		{Type: "message", Message: []byte(`{"role":"assistant","content":[{"type":"image"},{"type":"thinking","thinking":"t"}]}`)},
+		{Type: "compaction"}, {Type: "future_entry", Message: []byte(`{"role":"user","content":"x"}`)},
+	} {
+		if es := ompEntries(r); len(es) != 0 {
+			t.Fatalf("%+v yielded %v", r, es)
+		}
+	}
+}
+
+// The sessions directory resolves as omp resolves it (packages/utils/src/
+// dirs.ts): default, profile, relocated agent dir, config dir name, XDG.
+func TestOmpSessionsDirFollowsOmpsResolution(t *testing.T) {
+	home := t.TempDir()
+	xdg := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(xdg, "omp", "profiles", "work"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	emptyXDG := t.TempDir()
+	cases := []struct {
+		name string
+		env  map[string]string
+		goos string
+		want string
+	}{
+		{"default", nil, "linux", filepath.Join(home, ".omp", "agent", "sessions")},
+		{"profile", map[string]string{"OMP_PROFILE": "work"}, "linux", filepath.Join(home, ".omp", "profiles", "work", "agent", "sessions")},
+		{"legacy profile var", map[string]string{"PI_PROFILE": "work"}, "linux", filepath.Join(home, ".omp", "profiles", "work", "agent", "sessions")},
+		{"empty OMP_PROFILE wins over PI_PROFILE", map[string]string{"OMP_PROFILE": "", "PI_PROFILE": "work"}, "linux", filepath.Join(home, ".omp", "agent", "sessions")},
+		{"invalid profile", map[string]string{"OMP_PROFILE": "../x"}, "linux", filepath.Join(home, ".omp", "agent", "sessions")},
+		{"agent dir", map[string]string{"PI_CODING_AGENT_DIR": filepath.Join(home, "custom")}, "linux", filepath.Join(home, "custom", "sessions")},
+		{"agent dir ignored under a profile", map[string]string{"OMP_PROFILE": "work", "PI_CODING_AGENT_DIR": filepath.Join(home, "custom")}, "linux", filepath.Join(home, ".omp", "profiles", "work", "agent", "sessions")},
+		{"config dir name", map[string]string{"PI_CONFIG_DIR": ".pi"}, "linux", filepath.Join(home, ".pi", "agent", "sessions")},
+		{"xdg", map[string]string{"XDG_DATA_HOME": xdg}, "linux", filepath.Join(xdg, "omp", "sessions")},
+		{"xdg profile", map[string]string{"XDG_DATA_HOME": xdg, "OMP_PROFILE": "work"}, "darwin", filepath.Join(xdg, "omp", "profiles", "work", "sessions")},
+		{"xdg not migrated", map[string]string{"XDG_DATA_HOME": emptyXDG}, "linux", filepath.Join(home, ".omp", "agent", "sessions")},
+		{"xdg not on windows", map[string]string{"XDG_DATA_HOME": xdg}, "windows", filepath.Join(home, ".omp", "agent", "sessions")},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			lookup := func(k string) (string, bool) { v, ok := c.env[k]; return v, ok }
+			if got := ompSessionsDir(lookup, home, c.goos); got != c.want {
+				t.Fatalf("sessions dir = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// An omp process is recognised however it runs, and holding the session's
+// ownership lease ties it to the session for certain.
+func TestOmpLiveness(t *testing.T) {
+	for _, p := range []Process{
+		{Name: "omp", Args: []string{"/home/u/.local/bin/omp"}},
+		{Name: "bun", Args: []string{"bun", "/home/u/.bun/install/global/node_modules/@oh-my-pi/pi-coding-agent/src/cli.ts"}},
+		{Name: "omp.exe", Args: []string{`C:\omp\omp.exe`}},
+	} {
+		if got := ProcessBackend(p); got != BackendOmp {
+			t.Fatalf("ProcessBackend(%v) = %q, want omp", p.Args, got)
+		}
+	}
+	now := time.Now()
+	s := Session{ID: idOmpApp, Backend: BackendOmp, Cwd: "/work/app", Path: "/nonexistent/s.jsonl", UpdatedAt: now.Add(-time.Hour)}
+	lease := Process{PID: 21, Name: "omp", Args: []string{"omp"}, Cwd: "/elsewhere",
+		Files: []string{"/home/u/.omp/run/session-owners/" + idOmpApp + ".lock"}}
+	if l := CheckLiveness(s, []Process{lease}, nil, now); !l.Running || !l.Certain || l.PID != 21 || !strings.Contains(l.Reason, "ownership lease") {
+		t.Fatalf("lease liveness = %+v", l)
+	}
+	other := lease
+	other.Files = []string{"/home/u/.omp/run/session-owners/another-session-id.lock"}
+	claude := Process{PID: 22, Name: "claude", Args: []string{"claude"}, Cwd: "/work/app"}
+	if l := CheckLiveness(s, []Process{other, claude}, nil, now); l.Running {
+		t.Fatalf("an omp process of another session and a claude process kept it running: %+v", l)
+	}
+}
