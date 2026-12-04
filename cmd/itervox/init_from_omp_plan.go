@@ -16,10 +16,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ompWorkerProfileName is the omp worker profile the import always adds: the
-// profile an operator picks to run an issue on omp, with omp's task (else
-// default) model role.
+// ompWorkerProfileName is the omp worker profile the import adds with
+// --keep-default (the default agent is left as it is, so the import still
+// needs a worker on omp), with omp's task (else default) model role.
+// Without it the default agent itself becomes omp and no worker profile is
+// added.
 const ompWorkerProfileName = "omp-worker"
+
+// ompDefaultAgentKeys are the settings that make up the default agent: the
+// command and backend a run with no profile uses.
+var ompDefaultAgentKeys = []string{"agent.command", "agent.backend"}
 
 // ompTargetState is what the itervox project already has, as far as the
 // import needs to know: the names it must not take and the settings it only
@@ -38,6 +44,64 @@ type ompTargetState struct {
 	HumanLane     []string
 	HumanLaneSet  bool
 	GuardrailsOff bool
+	// DefaultCommand / DefaultBackend are the default agent in effect
+	// (agent.command / agent.backend over every layer); the *Set fields say
+	// a layer sets them (else the built-in default, claude, is in effect).
+	DefaultCommand    string
+	DefaultBackend    string
+	DefaultCommandSet bool
+	DefaultBackendSet bool
+	// WorkflowDefaultKeys are the default-agent keys WORKFLOW.md's front
+	// matter writes; switching the default removes them there.
+	WorkflowDefaultKeys []string
+}
+
+// ompDefaultAgentPlan is the change to the project's default agent: the
+// command and backend a run with no profile uses (agent.command,
+// agent.backend).
+type ompDefaultAgentPlan struct {
+	// Keep: --keep-default; nothing changes.
+	Keep bool
+	// Already: the default agent runs omp already; nothing changes.
+	Already bool
+	// Old is the default agent before the import, for the report.
+	Old string
+	// Command is the new agent.command (backend omp).
+	Command string
+	Notes   []string
+	// Previous values, for the restore hint.
+	OldCommand, OldBackend       string
+	OldCommandSet, OldBackendSet bool
+	// FromWorkflow are the keys the switch removes from WORKFLOW.md.
+	FromWorkflow []string
+	// SettingsFile is the settings file the switch writes, for the report
+	// (set by initFromOmp; persistSettings picks the same file).
+	SettingsFile string
+}
+
+// Changes reports whether the import rewrites the default agent.
+func (d ompDefaultAgentPlan) Changes() bool { return !d.Keep && !d.Already }
+
+// describeDefaultAgent renders a default agent for the report.
+func describeDefaultAgent(command, backend string, commandSet, backendSet bool) string {
+	if !commandSet && !backendSet {
+		return "built-in default (claude)"
+	}
+	if !commandSet {
+		command = "claude"
+	}
+	if backendSet && backend != "" && backend != config.BackendFromCommand(command) {
+		return fmt.Sprintf("%s (backend %s)", command, backend)
+	}
+	return command
+}
+
+// defaultAgentIsOmp reports whether the default agent already runs omp.
+func defaultAgentIsOmp(st ompTargetState) bool {
+	if st.DefaultBackendSet && st.DefaultBackend != "" {
+		return st.DefaultBackend == config.BackendOMP
+	}
+	return st.DefaultCommandSet && config.BackendFromCommand(st.DefaultCommand) == config.BackendOMP
 }
 
 // ompPlanProfile is one profile the import adds.
@@ -89,11 +153,19 @@ type ompImportPlan struct {
 	LaneNotes          []string
 	SetReviewerProfile string
 	Notes              []string // skipped/renamed/other notes
+	Default            ompDefaultAgentPlan
 }
 
-// changesWorkflow reports whether WORKFLOW.md is rewritten.
+// changesWorkflow reports whether WORKFLOW.md's profiles or lanes are
+// rewritten.
 func (p ompImportPlan) changesWorkflow() bool {
 	return slices.ContainsFunc(p.Profiles, func(pp ompPlanProfile) bool { return !pp.Existing }) || len(p.LaneAdd) > 0
+}
+
+// touchesWorkflow reports whether WORKFLOW.md changes at all: its profiles
+// or lanes, or a default-agent key removed from its front matter.
+func (p ompImportPlan) touchesWorkflow() bool {
+	return p.changesWorkflow() || (p.Default.Changes() && len(p.Default.FromWorkflow) > 0)
 }
 
 // ompSafeModel is what a --model value may hold in a profile command: the
@@ -197,8 +269,10 @@ func fileHolds(path, content string) bool {
 var ompArgsRe = regexp.MustCompile(`\$(ARGUMENTS|@|[1-9])`)
 
 // planOmpImport decides what to write. home expands `~` in restricted
-// folders; projectRoot is the directory holding WORKFLOW.md.
-func planOmpImport(in ompInput, st ompTargetState, projectRoot, home string) ompImportPlan {
+// folders; projectRoot is the directory holding WORKFLOW.md. Unless
+// keepDefault (--keep-default), the default agent becomes omp; with it the
+// default is left as it is and an omp-worker profile is added instead.
+func planOmpImport(in ompInput, st ompTargetState, projectRoot, home string, keepDefault bool) ompImportPlan {
 	var plan ompImportPlan
 	roles := in.Settings.ModelRoles
 	taken := map[string]bool{}
@@ -278,21 +352,8 @@ func planOmpImport(in ompInput, st ompTargetState, projectRoot, home string) omp
 		})
 	}
 
-	// The omp worker: task role, else default.
-	workerInstr := func(name string) string {
-		return strings.Replace(initInstructionsContent("implementer", config.BackendOMP), "# implementer INSTRUCTIONS", "# "+name+" INSTRUCTIONS", 1)
-	}
-	workerName, workerExists := claimName(ompWorkerProfileName, taken, sameInstr(workerInstr))
-	workerExists = workerExists && st.WorkflowProfiles[workerName]
-	worker := ompPlanProfile{Name: workerName, From: "generated", Existing: workerExists}
-	worker.Soul = strings.Replace(initSoulContent("implementer"), "# implementer SOUL", "# "+worker.Name+" SOUL", 1)
-	worker.Instr = workerInstr(worker.Name)
-	switch {
-	case workerExists:
-		worker.Notes = append(worker.Notes, "already imported; left as it is")
-	case worker.Name != ompWorkerProfileName:
-		worker.Notes = append(worker.Notes, fmt.Sprintf("%q is taken; added as %q", ompWorkerProfileName, worker.Name))
-	}
+	// The omp model a run with no profile gets (task role, else default
+	// role): the default agent's, or with --keep-default the omp-worker's.
 	workerRole := ""
 	for _, r := range []string{"task", "default"} {
 		if roles[r] != "" {
@@ -300,14 +361,51 @@ func planOmpImport(in ompInput, st ompTargetState, projectRoot, home string) omp
 			break
 		}
 	}
+	workerModel, workerNote := "", ""
 	if workerRole != "" {
-		model, note := resolveOmpModel("@"+workerRole, roles)
-		worker.Model = model
-		if note != "" {
-			worker.Notes = append(worker.Notes, note)
+		workerModel, workerNote = resolveOmpModel("@"+workerRole, roles)
+	}
+	roleTarget := "the default agent"
+	if keepDefault {
+		workerInstr := func(name string) string {
+			return strings.Replace(initInstructionsContent("implementer", config.BackendOMP), "# implementer INSTRUCTIONS", "# "+name+" INSTRUCTIONS", 1)
+		}
+		workerName, workerExists := claimName(ompWorkerProfileName, taken, sameInstr(workerInstr))
+		workerExists = workerExists && st.WorkflowProfiles[workerName]
+		worker := ompPlanProfile{Name: workerName, From: "generated", Existing: workerExists, Model: workerModel}
+		worker.Soul = strings.Replace(initSoulContent("implementer"), "# implementer SOUL", "# "+worker.Name+" SOUL", 1)
+		worker.Instr = workerInstr(worker.Name)
+		switch {
+		case workerExists:
+			worker.Notes = append(worker.Notes, "already imported; left as it is")
+		case worker.Name != ompWorkerProfileName:
+			worker.Notes = append(worker.Notes, fmt.Sprintf("%q is taken; added as %q", ompWorkerProfileName, worker.Name))
+		}
+		if workerNote != "" {
+			worker.Notes = append(worker.Notes, workerNote)
+		}
+		plan.Profiles = append(plan.Profiles, worker)
+		roleTarget = worker.Name
+	}
+	plan.Default = ompDefaultAgentPlan{
+		Keep:          keepDefault,
+		Already:       !keepDefault && defaultAgentIsOmp(st),
+		Old:           describeDefaultAgent(st.DefaultCommand, st.DefaultBackend, st.DefaultCommandSet, st.DefaultBackendSet),
+		OldCommand:    st.DefaultCommand,
+		OldBackend:    st.DefaultBackend,
+		OldCommandSet: st.DefaultCommandSet,
+		OldBackendSet: st.DefaultBackendSet,
+		FromWorkflow:  st.WorkflowDefaultKeys,
+	}
+	if plan.Default.Changes() {
+		plan.Default.Command = ompPlanProfile{Model: workerModel}.Command()
+		if workerNote != "" {
+			plan.Default.Notes = append(plan.Default.Notes, workerNote)
+		}
+		if plan.PermissionMode == "sandbox" {
+			plan.Default.Notes = append(plan.Default.Notes, "the default agent has no permission_mode, so it runs omp with --approval-mode yolo; for a sandboxed run, pick an imported profile (permission_mode: sandbox) for the issue")
 		}
 	}
-	plan.Profiles = append(plan.Profiles, worker)
 
 	addRole := func(role, target string) {
 		plan.Roles = append(plan.Roles, ompRoleLine{Role: role, Value: roles[role], Target: target})
@@ -316,15 +414,22 @@ func planOmpImport(in ompInput, st ompTargetState, projectRoot, home string) omp
 		m, _ := resolveOmpModel("@"+role, roles)
 		return m
 	}
+	workerTarget := roleTarget + " (--model " + workerModel + ")"
+	if plan.Default.Already {
+		workerTarget = "not used: the default agent already runs omp (left as it is)"
+	}
 	if roles["default"] != "" {
-		if workerRole == "default" {
-			addRole("default", worker.Name+" (--model "+worker.Model+")")
-		} else {
-			addRole("default", "not used: the task role sets "+worker.Name)
+		switch {
+		case workerRole == "default":
+			addRole("default", workerTarget)
+		case plan.Default.Already:
+			addRole("default", workerTarget)
+		default:
+			addRole("default", "not used: the task role sets "+roleTarget)
 		}
 	}
 	if roles["task"] != "" {
-		addRole("task", worker.Name+" (--model "+worker.Model+")")
+		addRole("task", workerTarget)
 	}
 	if roles["plan"] != "" {
 		switch i := findImported("plan", "planner"); {

@@ -306,8 +306,9 @@ func runInit(args []string) {
 	force := fs.Bool("force", false, "overwrite output file if it already exists")
 	update := fs.Bool("update", false, "migrate an existing WORKFLOW.md to the latest schema and move its layered settings to .itervox/settings.jsonc")
 	dryRun := fs.Bool("dry-run", false, "for --update and --from-omp: print what would change and write nothing")
-	fromOmp := fs.Bool("from-omp", false, "import an Oh My Pi (omp) setup from .omp/: agents become omp profiles, modelRoles set their models, commands become playbooks, tools.approvalMode sets permission_mode and tools.restrictedFolders join guardrails.lanes.human. Never overwrites a profile or playbook; works on an existing WORKFLOW.md or with --tracker on a new one")
+	fromOmp := fs.Bool("from-omp", false, "import an Oh My Pi (omp) setup from .omp/: the default agent becomes omp (agent.command: omp --model <modelRoles task, else default>, agent.backend: omp, in .itervox/settings.jsonc; the previous value is printed), agents become omp profiles, modelRoles set their models, commands become playbooks, tools.approvalMode sets permission_mode and tools.restrictedFolders join guardrails.lanes.human. Never overwrites a profile or playbook; works on an existing WORKFLOW.md or with --tracker on a new one")
 	ompUser := fs.Bool("omp-user", false, "for --from-omp: also read omp's user directory (~/.omp/agent, honouring OMP_PROFILE and PI_CODING_AGENT_DIR)")
+	keepDefault := fs.Bool("keep-default", false, "for --from-omp: leave the default agent (agent.command / agent.backend) as it is and add an omp-worker profile instead")
 	templateName := fs.String("template", "", templateFlagUsage())
 	// --server-port is opt-in for --update. When set (>= 0), the migration
 	// rewrites server.port in WORKFLOW.md. The recommended value for the
@@ -345,6 +346,10 @@ func runInit(args []string) {
 		fmt.Fprintln(os.Stderr, "itervox init: --omp-user needs --from-omp")
 		fatalExit(2)
 	}
+	if *keepDefault && !*fromOmp {
+		fmt.Fprintln(os.Stderr, "itervox init: --keep-default needs --from-omp")
+		fatalExit(2)
+	}
 	ompWorkflow := *output
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "workflow" {
@@ -352,7 +357,7 @@ func runInit(args []string) {
 		}
 	})
 	home, _ := os.UserHomeDir()
-	ompOpts := ompImportOptions{WorkflowPath: ompWorkflow, OmpUser: *ompUser, Home: home, DryRun: *dryRun, Force: *force}
+	ompOpts := ompImportOptions{WorkflowPath: ompWorkflow, OmpUser: *ompUser, Home: home, DryRun: *dryRun, Force: *force, KeepDefault: *keepDefault}
 	if *fromOmp && *trackerKind == "" {
 		// An existing project: import only.
 		if _, err := os.Stat(ompWorkflow); err != nil {

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -144,7 +145,8 @@ func snapshotTree(t *testing.T, dir string) map[string]string {
 // TestInitFromOmpImportsAgentsRolesCommandsAndApproval: every mapping lands
 // in a project that loads — agents become omp profiles (an `@role` model
 // resolved, a list's first model, a taken name suffixed, reserved and
-// frontmatter-less files skipped), the model roles set the worker and the
+// frontmatter-less files skipped), the default agent becomes omp with the
+// task role's model (no omp-worker profile), the plan role sets the
 // planner, commands become playbooks that parse, the approval mode becomes
 // permission_mode sandbox, and a restricted folder inside the repo joins
 // the human lane next to the defaults.
@@ -163,11 +165,10 @@ func TestInitFromOmpImportsAgentsRolesCommandsAndApproval(t *testing.T) {
 	profiles := cfg.Agent.Profiles
 
 	for name, cmd := range map[string]string{
-		"reviewer-omp":    "omp --model openai/gpt-5.4:high",            // @review resolved
-		"planner":         "omp --model openai/gpt-5.4",                 // modelRoles.plan
-		"scout-fast":      "omp --model anthropic/claude-haiku-4-5",     // first of the list
-		"implementer-omp": "omp",                                        // name taken by the scaffold
-		"omp-worker":      "omp --model anthropic/claude-opus-4-5:high", // task → @slow
+		"reviewer-omp":    "omp --model openai/gpt-5.4:high",        // @review resolved
+		"planner":         "omp --model openai/gpt-5.4",             // modelRoles.plan
+		"scout-fast":      "omp --model anthropic/claude-haiku-4-5", // first of the list
+		"implementer-omp": "omp",                                    // name taken by the scaffold
 	} {
 		p, ok := profiles[name]
 		require.True(t, ok, "profile %s imported; output:\n%s", name, text)
@@ -179,6 +180,9 @@ func TestInitFromOmpImportsAgentsRolesCommandsAndApproval(t *testing.T) {
 		require.NoError(t, err, name)
 	}
 	assert.NotContains(t, profiles, "sub", "a reserved omp name is not imported")
+	assert.NotContains(t, profiles, ompWorkerProfileName, "the default agent is the worker")
+	assert.Equal(t, "omp --model anthropic/claude-opus-4-5:high", cfg.Agent.Command, "task → @slow")
+	assert.Equal(t, config.BackendOMP, cfg.Agent.Backend)
 	assert.NotContains(t, profiles, "reviewer-omp-2")
 	assert.Equal(t, "claude", config.BackendForBinary(strings.Fields(profiles["implementer"].Command)[0]), "the scaffold's implementer is untouched")
 	assert.Equal(t, "reviewer", cfg.Agent.ReviewerProfile, "the project's reviewer_profile is kept")
@@ -189,8 +193,10 @@ func TestInitFromOmpImportsAgentsRolesCommandsAndApproval(t *testing.T) {
 
 	// Model roles, printed.
 	for _, want := range []string{
-		"default  anthropic/claude-sonnet-4-5    → not used: the task role sets omp-worker",
-		"task     @slow",
+		"Default agent: claude → omp --model anthropic/claude-opus-4-5:high",
+		"the default agent has no permission_mode, so it runs omp with --approval-mode yolo",
+		"default  anthropic/claude-sonnet-4-5    → not used: the task role sets the default agent",
+		"task     @slow                          → the default agent (--model anthropic/claude-opus-4-5:high)",
 		"plan     openai/gpt-5.4                 → planner (--model openai/gpt-5.4)",
 		"advisor  openai/gpt-5.4:high            → not mapped: reviewer-omp sets its own model",
 		"smol     openai/gpt-5-mini              → not mapped yet: it fits cheap jobs",
@@ -233,8 +239,9 @@ func TestInitFromOmpImportsAgentsRolesCommandsAndApproval(t *testing.T) {
 
 // TestInitFromOmpCreatesReviewerFromAdvisor: in a project with no reviewer
 // profile, the advisor role becomes a new omp `reviewer`, and
-// agent.reviewer_profile is set because the project has none; an existing
-// workflow is backed up before it changes.
+// agent.reviewer_profile is set because the project has none; the default
+// role sets the default agent (built-in claude before); an existing
+// workflow is backed up before it changes. A second run changes nothing.
 func TestInitFromOmpCreatesReviewerFromAdvisor(t *testing.T) {
 	t.Setenv(config.UserSettingsEnv, "off")
 	project := t.TempDir()
@@ -250,8 +257,12 @@ func TestInitFromOmpCreatesReviewerFromAdvisor(t *testing.T) {
 	require.NoError(t, err, out.String())
 	assert.Equal(t, "reviewer", cfg.Agent.ReviewerProfile)
 	assert.Equal(t, "omp --model openai/gpt-5.4:high", cfg.Agent.Profiles["reviewer"].Command)
-	assert.Equal(t, "omp --model anthropic/claude-sonnet-4-5", cfg.Agent.Profiles["omp-worker"].Command, "default role → the worker when task is unset")
-	assert.Equal(t, "bypass", cfg.Agent.Profiles["omp-worker"].PermissionMode)
+	assert.Equal(t, "omp --model anthropic/claude-sonnet-4-5", cfg.Agent.Command, "default role → the default agent when task is unset")
+	assert.Equal(t, config.BackendOMP, cfg.Agent.Backend)
+	assert.NotContains(t, cfg.Agent.Profiles, ompWorkerProfileName)
+	assert.Equal(t, "bypass", cfg.Agent.Profiles["reviewer"].PermissionMode)
+	assert.Contains(t, out.String(), "Default agent: built-in default (claude) → omp --model anthropic/claude-sonnet-4-5")
+	assert.Contains(t, out.String(), "the default agent was built-in default (claude); to restore it, remove agent.command, agent.backend in")
 	assert.Equal(t, "claude", cfg.Agent.Profiles["coder"].Command)
 	assert.Equal(t, original, readString(t, wf+".bak"))
 	assert.Contains(t, readString(t, wf), "# my profiles", "comments are kept")
@@ -264,7 +275,8 @@ func TestInitFromOmpCreatesReviewerFromAdvisor(t *testing.T) {
 	out.Reset()
 	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir()}, &out))
 	assert.Equal(t, before, snapshotTree(t, project), out.String())
-	assert.Contains(t, out.String(), "already imported; left as it is")
+	assert.Contains(t, out.String(), "Default agent: omp --model anthropic/claude-sonnet-4-5 (already omp; no change)")
+	assert.NotContains(t, out.String(), "default agent is now")
 }
 
 // TestInitFromOmpDryRunWritesNothing: --dry-run prints the whole plan and
@@ -277,7 +289,11 @@ func TestInitFromOmpDryRunWritesNothing(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir(), DryRun: true}, &out))
 	assert.Equal(t, before, snapshotTree(t, project), "a dry run writes nothing")
-	for _, want := range []string{"Profiles (would add, backend omp):", "reviewer-omp", "Playbooks (would add", "would add secrets/**", "dry run, nothing written"} {
+	for _, want := range []string{
+		"Default agent: claude → omp --model anthropic/claude-opus-4-5:high",
+		"would write agent.command: omp --model anthropic/claude-opus-4-5:high and agent.backend: omp to .itervox/settings.jsonc; --keep-default leaves it",
+		"Profiles (would add, backend omp):", "reviewer-omp", "Playbooks (would add", "would add secrets/**", "dry run, nothing written",
+	} {
 		assert.Contains(t, out.String(), want)
 	}
 	t.Logf("dry-run output:\n%s", out.String())
@@ -292,6 +308,7 @@ func TestInitFromOmpDryRunWritesNothing(t *testing.T) {
 	assert.Equal(t, before, snapshotTree(t, fresh))
 	assert.Contains(t, out.String(), "implementer-omp", "planned against the profiles init would scaffold")
 	assert.Contains(t, out.String(), "bug-fix-omp", "and its playbooks")
+	assert.Contains(t, out.String(), "Default agent: claude → omp --model anthropic/claude-opus-4-5:high", "the runner init would write")
 }
 
 // TestInitFromOmpNeverOverwrites: a profile, an agents directory and a
@@ -423,4 +440,138 @@ func TestOmpUserAgentDir(t *testing.T) {
 	assert.Equal(t, filepath.Join(home, ".omp", "agent"), ompUserAgentDir(home, env(map[string]string{"OMP_PROFILE": "default"})))
 	abs := filepath.Join(t.TempDir(), "agentdir")
 	assert.Equal(t, abs, ompUserAgentDir(home, env(map[string]string{"PI_CODING_AGENT_DIR": abs})))
+}
+
+// writeOmpRolesOnly writes a .omp/config.yml with only modelRoles.
+func writeOmpRolesOnly(t *testing.T, project, roles string) {
+	t.Helper()
+	writeTestFile(t, filepath.Join(project, ".omp", "config.yml"), "modelRoles:\n"+roles)
+}
+
+// TestInitFromOmpSwitchesDefaultSetInSettings: a default agent the project
+// settings file sets is switched there, the previous value is printed with
+// how to restore it, and a second run reports no change and writes nothing.
+func TestInitFromOmpSwitchesDefaultSetInSettings(t *testing.T) {
+	t.Setenv(config.UserSettingsEnv, "off")
+	project := t.TempDir()
+	wf := filepath.Join(project, "WORKFLOW.md")
+	original := "---\nitervox_schema_version: 2\ntracker:\n  kind: local\n---\nDo {{ issue.title }}\n"
+	writeTestFile(t, wf, original)
+	settingsPath := config.ProjectSettingsPath(wf)
+	writeTestFile(t, settingsPath, "// mine\n{\n  \"agent\": {\"command\": \"codex\", \"max_turns\": 7},\n}\n")
+	writeOmpRolesOnly(t, project, "  default: anthropic/claude-sonnet-4-5\n")
+
+	var out bytes.Buffer
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir()}, &out))
+	cfg, err := config.Load(wf)
+	require.NoError(t, err, out.String())
+	assert.Equal(t, "omp --model anthropic/claude-sonnet-4-5", cfg.Agent.Command)
+	assert.Equal(t, config.BackendOMP, cfg.Agent.Backend)
+	assert.Equal(t, 7, cfg.Agent.MaxTurns, "other settings are kept")
+	assert.Contains(t, readString(t, settingsPath), "// mine", "comments are kept")
+	assert.Equal(t, original, readString(t, wf), "WORKFLOW.md does not hold the keys: untouched")
+	assert.True(t, fileMissing(wf+".bak"), "nothing in WORKFLOW.md changed, so no backup")
+	assert.NotContains(t, cfg.Agent.Profiles, ompWorkerProfileName)
+	assert.Contains(t, out.String(), "Default agent: codex → omp --model anthropic/claude-sonnet-4-5")
+	assert.Contains(t, out.String(), `the default agent was codex; to restore it, set agent.command: "codex" and remove agent.backend in `+settingsPath)
+
+	before := snapshotTree(t, project)
+	out.Reset()
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir()}, &out))
+	assert.Equal(t, before, snapshotTree(t, project), out.String())
+	assert.Contains(t, out.String(), "(already omp; no change)")
+}
+
+// TestInitFromOmpSwitchesDefaultSetInWorkflow: a default agent WORKFLOW.md's
+// front matter sets is written to the settings file and removed from the
+// front matter (as a settings save does), after WORKFLOW.md.bak. The dry run
+// before it shows the change and writes nothing.
+func TestInitFromOmpSwitchesDefaultSetInWorkflow(t *testing.T) {
+	t.Setenv(config.UserSettingsEnv, "off")
+	project := t.TempDir()
+	wf := filepath.Join(project, "WORKFLOW.md")
+	original := "---\nitervox_schema_version: 2\ntracker:\n  kind: local\nagent:\n  # the runner\n  command: codex\n  backend: codex\n  max_turns: 5\n---\nDo {{ issue.title }}\n"
+	writeTestFile(t, wf, original)
+	writeOmpRolesOnly(t, project, "  task: openai/gpt-5.4\n  default: anthropic/claude-sonnet-4-5\n")
+
+	var dry bytes.Buffer
+	before := snapshotTree(t, project)
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir(), DryRun: true}, &dry))
+	assert.Contains(t, dry.String(), "Default agent: codex → omp --model openai/gpt-5.4")
+	assert.Contains(t, dry.String(), "removes agent.command, agent.backend from WORKFLOW.md (backed up to WORKFLOW.md.bak)")
+	assert.Equal(t, before, snapshotTree(t, project), "a dry run writes nothing")
+
+	var out bytes.Buffer
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir()}, &out))
+	cfg, err := config.Load(wf)
+	require.NoError(t, err, out.String())
+	assert.Equal(t, "omp --model openai/gpt-5.4", cfg.Agent.Command, "task beats default")
+	assert.Equal(t, config.BackendOMP, cfg.Agent.Backend)
+	assert.Equal(t, 5, cfg.Agent.MaxTurns)
+	assert.Equal(t, original, readString(t, wf+".bak"))
+	front := readString(t, wf)
+	assert.NotContains(t, front, "command:")
+	assert.NotContains(t, front, "backend:")
+	assert.Contains(t, front, "max_turns: 5")
+	assert.Contains(t, readString(t, config.ProjectSettingsPath(wf)), `"omp --model openai/gpt-5.4"`)
+	assert.Empty(t, cfg.FrontMatter.Conflicts, "nothing left to conflict")
+	assert.Contains(t, out.String(), `the default agent was codex; to restore it, set agent.command: "codex", agent.backend: "codex" in`)
+}
+
+// TestInitFromOmpKeepDefault: --keep-default leaves the default agent and
+// adds the omp-worker profile with the task (else default) model.
+func TestInitFromOmpKeepDefault(t *testing.T) {
+	project, wf := scaffoldOmpTestProject(t)
+	writeOmpFixture(t, project)
+	settingsBefore := readString(t, config.ProjectSettingsPath(wf))
+
+	var out bytes.Buffer
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir(), Fresh: true, KeepDefault: true}, &out))
+	cfg, err := config.Load(wf)
+	require.NoError(t, err, out.String())
+	assert.Equal(t, "claude", cfg.Agent.Command, "the default agent is kept")
+	assert.Empty(t, cfg.Agent.Backend)
+	worker, ok := cfg.Agent.Profiles[ompWorkerProfileName]
+	require.True(t, ok, out.String())
+	assert.Equal(t, "omp --model anthropic/claude-opus-4-5:high", worker.Command)
+	assert.Equal(t, config.BackendOMP, worker.Backend)
+	assert.Equal(t, "sandbox", worker.PermissionMode)
+	assert.Contains(t, out.String(), "Default agent: claude (kept: --keep-default")
+	assert.Contains(t, out.String(), "task     @slow                          → omp-worker (--model anthropic/claude-opus-4-5:high)")
+	assert.NotContains(t, out.String(), "default agent is now")
+	assert.Equal(t, settingsBefore, readString(t, config.ProjectSettingsPath(wf)), "the settings file is untouched")
+}
+
+// TestOmpDefaultAgentModelMapping: the default agent's model is the task
+// role, else the default role, else none (plain omp); a default that
+// already runs omp is left as it is.
+func TestOmpDefaultAgentModelMapping(t *testing.T) {
+	st := ompTargetState{Profiles: map[string]bool{}, Playbooks: map[string]bool{}}
+	for name, tc := range map[string]struct {
+		roles map[string]string
+		want  string
+	}{
+		"task wins":    {map[string]string{"task": "a/task", "default": "a/default"}, "omp --model a/task"},
+		"default only": {map[string]string{"default": "a/default", "smol": "a/smol"}, "omp --model a/default"},
+		"none":         {map[string]string{"smol": "a/smol"}, "omp"},
+		"no roles":     {nil, "omp"},
+	} {
+		plan := planOmpImport(ompInput{Settings: ompSettings{ModelRoles: tc.roles}}, st, t.TempDir(), "", false)
+		assert.True(t, plan.Default.Changes(), name)
+		assert.Equal(t, tc.want, plan.Default.Command, name)
+		assert.Equal(t, "built-in default (claude)", plan.Default.Old, name)
+		assert.False(t, slices.ContainsFunc(plan.Profiles, func(p ompPlanProfile) bool { return p.Name == ompWorkerProfileName }), name)
+
+		kept := planOmpImport(ompInput{Settings: ompSettings{ModelRoles: tc.roles}}, st, t.TempDir(), "", true)
+		assert.False(t, kept.Default.Changes(), name)
+		i := slices.IndexFunc(kept.Profiles, func(p ompPlanProfile) bool { return p.Name == ompWorkerProfileName })
+		require.GreaterOrEqual(t, i, 0, name)
+		assert.Equal(t, tc.want, kept.Profiles[i].Command(), name)
+	}
+	omp := ompTargetState{Profiles: map[string]bool{}, DefaultCommand: "/opt/bin/omp --model x/y", DefaultCommandSet: true}
+	assert.True(t, planOmpImport(ompInput{}, omp, t.TempDir(), "", false).Default.Already, "an omp command is already omp")
+	wrapped := ompTargetState{Profiles: map[string]bool{}, DefaultCommand: "my-wrapper", DefaultCommandSet: true, DefaultBackend: "omp", DefaultBackendSet: true}
+	assert.True(t, planOmpImport(ompInput{}, wrapped, t.TempDir(), "", false).Default.Already, "backend omp is already omp")
+	other := ompTargetState{Profiles: map[string]bool{}, DefaultCommand: "omp", DefaultCommandSet: true, DefaultBackend: "claude", DefaultBackendSet: true}
+	assert.False(t, planOmpImport(ompInput{}, other, t.TempDir(), "", false).Default.Already, "an explicit other backend is not omp")
 }

@@ -27,6 +27,10 @@ type ompImportOptions struct {
 	DryRun    bool
 	// Force lets the import replace a stale WORKFLOW.md.bak.
 	Force bool
+	// KeepDefault (--keep-default) leaves the project's default agent
+	// (agent.command / agent.backend) as it is and adds an omp-worker
+	// profile instead of making omp the default.
+	KeepDefault bool
 	// Fresh: WORKFLOW.md was just scaffolded by this init, so no backup is
 	// kept.
 	Fresh bool
@@ -38,11 +42,11 @@ type ompImportOptions struct {
 const ompCmd = "itervox init --from-omp"
 
 // initFromOmp imports an Oh My Pi (omp) configuration into the itervox
-// project of opts.WorkflowPath: omp agents become profiles, model roles set
-// their models, commands become playbooks, the approval mode becomes a
-// permission mode and restricted folders join the human lane. Existing
-// profiles and playbooks are never overwritten. With DryRun it prints the
-// plan and writes nothing.
+// project of opts.WorkflowPath: the default agent becomes omp (unless
+// KeepDefault), omp agents become profiles, model roles set their models,
+// commands become playbooks, the approval mode becomes a permission mode and
+// restricted folders join the human lane. Existing profiles and playbooks
+// are never overwritten. With DryRun it prints the plan and writes nothing.
 func initFromOmp(opts ompImportOptions, out io.Writer) error {
 	projectRoot := filepath.Dir(opts.WorkflowPath)
 	userDir := ""
@@ -59,7 +63,8 @@ func initFromOmp(opts ompImportOptions, out io.Writer) error {
 	} else if st, err = readOmpTargetState(opts.WorkflowPath); err != nil {
 		return err
 	}
-	plan := planOmpImport(in, st, projectRoot, opts.Home)
+	plan := planOmpImport(in, st, projectRoot, opts.Home, opts.KeepDefault)
+	plan.Default.SettingsFile = displayOmpPath(settingsSaveLayer(opts.WorkflowPath, ompDefaultAgentSettings(plan.Default)), projectRoot)
 	printOmpPlan(out, in, plan, projectRoot, opts.DryRun)
 	if opts.DryRun {
 		_, _ = fmt.Fprintf(out, "%s: dry run, nothing written\n", ompCmd)
@@ -86,6 +91,11 @@ func readOmpTargetState(workflowPath string) (ompTargetState, error) {
 		return st, fmt.Errorf("parse %s: %w", workflowPath, err)
 	}
 	st.WorkflowProfiles = map[string]bool{}
+	for _, key := range ompDefaultAgentKeys {
+		if v, set := yamlMap(doc["agent"])[strings.TrimPrefix(key, "agent.")]; set && v != nil {
+			st.WorkflowDefaultKeys = append(st.WorkflowDefaultKeys, key)
+		}
+	}
 	for name := range yamlMap(yamlMap(doc["agent"])["profiles"]) {
 		st.Profiles[name] = true
 		st.WorkflowProfiles[name] = true
@@ -112,6 +122,12 @@ func readOmpTargetState(workflowPath string) (ompTargetState, error) {
 		return st, err
 	}
 	mergedAgent := yamlMap(merged["agent"])
+	if v, set := mergedAgent["command"]; set && v != nil {
+		st.DefaultCommand, st.DefaultCommandSet = strings.TrimSpace(yamlString(v)), true
+	}
+	if v, set := mergedAgent["backend"]; set && v != nil {
+		st.DefaultBackend, st.DefaultBackendSet = strings.TrimSpace(yamlString(v)), true
+	}
 	st.ReviewerProfile = strings.TrimSpace(yamlString(mergedAgent["reviewer_profile"]))
 	dir := strings.TrimSpace(yamlString(yamlMap(mergedAgent["playbooks"])["dir"]))
 	if dir == "" {
@@ -145,6 +161,9 @@ func plannedOmpTargetState(workflowPath, trackerKind, runner string, opts initOp
 		Playbooks:    map[string]bool{},
 		PlaybooksDir: filepath.Join(filepath.Dir(workflowPath), config.DefaultPlaybooksDir),
 		HumanLane:    config.DefaultGuardrailHumanLane,
+		// init writes agent.command (the runner) to .itervox/settings.jsonc.
+		DefaultCommand:    runner,
+		DefaultCommandSet: true,
 	}
 	for _, pp := range p.profiles {
 		st.Profiles[pp.name] = true
@@ -176,6 +195,7 @@ func printOmpPlan(out io.Writer, in ompInput, plan ompImportPlan, projectRoot st
 	for _, warn := range in.Warnings {
 		w("  warning: %s\n", warn)
 	}
+	printOmpDefaultAgent(w, plan.Default, dry)
 	w("Profiles (%s, backend omp):\n", verb)
 	for _, p := range plan.Profiles {
 		w("  %-16s %s  (from %s)\n", p.Name, p.Command(), p.From)
@@ -233,14 +253,72 @@ func printOmpPlan(out io.Writer, in ompInput, plan ompImportPlan, projectRoot st
 	w("Stays in omp: logins and credentials, sessions and agent.db, skills, MCP servers\n")
 }
 
+// printOmpDefaultAgent prints the default-agent line of the plan.
+func printOmpDefaultAgent(w func(string, ...any), d ompDefaultAgentPlan, dry bool) {
+	switch {
+	case d.Keep:
+		w("Default agent: %s (kept: --keep-default; the omp-worker profile runs issues on omp)\n", d.Old)
+	case d.Already:
+		w("Default agent: %s (already omp; no change)\n", d.Old)
+	default:
+		w("Default agent: %s → %s\n", d.Old, d.Command)
+		where := fmt.Sprintf("agent.command: %s and agent.backend: %s to %s", d.Command, config.BackendOMP, d.SettingsFile)
+		if dry {
+			where = "would write " + where
+		} else {
+			where = "writes " + where
+		}
+		if len(d.FromWorkflow) > 0 {
+			where += "; removes " + strings.Join(d.FromWorkflow, ", ") + " from WORKFLOW.md (backed up to WORKFLOW.md.bak)"
+		}
+		w("  %s; --keep-default leaves it\n", where)
+	}
+	for _, n := range d.Notes {
+		w("  %s\n", n)
+	}
+}
+
+// ompDefaultAgentSettings are the settings that switch the default agent.
+func ompDefaultAgentSettings(d ompDefaultAgentPlan) []setting {
+	return []setting{
+		{Key: "agent.command", Value: d.Command},
+		{Key: "agent.backend", Value: config.BackendOMP},
+	}
+}
+
+// ompRestoreHint says how to put the previous default agent back.
+func ompRestoreHint(d ompDefaultAgentPlan, settingsPath string) string {
+	var set, unset []string
+	for _, kv := range []struct {
+		key, val string
+		isSet    bool
+	}{{"agent.command", d.OldCommand, d.OldCommandSet}, {"agent.backend", d.OldBackend, d.OldBackendSet}} {
+		if kv.isSet {
+			set = append(set, fmt.Sprintf("%s: %q", kv.key, kv.val))
+		} else {
+			unset = append(unset, kv.key)
+		}
+	}
+	var parts []string
+	if len(set) > 0 {
+		parts = append(parts, "set "+strings.Join(set, ", "))
+	}
+	if len(unset) > 0 {
+		parts = append(parts, "remove "+strings.Join(unset, ", "))
+	}
+	return fmt.Sprintf("to restore it, %s in %s", strings.Join(parts, " and "), settingsPath)
+}
+
 // applyOmpImport writes the plan: agent files, then WORKFLOW.md (profiles
-// and lanes, with a .bak unless the workflow is fresh), then the reviewer
-// setting, then the playbooks. Files that exist are never replaced.
+// and lanes, with a .bak unless the workflow is fresh), then the default
+// agent (through the settings layer, which removes the keys from WORKFLOW.md
+// after the same backup), then the reviewer setting, then the playbooks.
+// Files that exist are never replaced.
 func applyOmpImport(opts ompImportOptions, st ompTargetState, plan ompImportPlan, out io.Writer) error {
 	base := filepath.Dir(opts.WorkflowPath)
 	itervoxDir := filepath.Join(base, ".itervox")
 	// Refuse a stale backup before anything is written.
-	if bak := opts.WorkflowPath + ".bak"; plan.changesWorkflow() && !opts.Fresh && !opts.Force && !fileMissing(bak) {
+	if bak := opts.WorkflowPath + ".bak"; plan.touchesWorkflow() && !opts.Fresh && !opts.Force && !fileMissing(bak) {
 		return fmt.Errorf("%s already exists; rerun with --force to overwrite it, or move/delete it first", bak)
 	}
 	for _, p := range plan.Profiles {
@@ -258,6 +336,7 @@ func applyOmpImport(opts ompImportOptions, st ompTargetState, plan ompImportPlan
 			return err
 		}
 	}
+	backedUp := false
 	if plan.changesWorkflow() {
 		backup := ""
 		err := workflow.WithEditLock(opts.WorkflowPath, func() error {
@@ -268,10 +347,33 @@ func applyOmpImport(opts ompImportOptions, st ompTargetState, plan ompImportPlan
 		if err != nil {
 			return err
 		}
+		backedUp = backup != ""
 		_, _ = fmt.Fprintf(out, "%s: wrote %d profile(s) and %d lane pattern(s) to %s\n", ompCmd, len(ompWrittenProfiles(plan)), len(plan.LaneAdd), opts.WorkflowPath)
 		if backup != "" {
 			_, _ = fmt.Fprintf(out, "%s: backup written to %s — remove it once the import is confirmed\n", ompCmd, backup)
 		}
+	}
+	if plan.Default.Changes() {
+		if len(plan.Default.FromWorkflow) > 0 && !opts.Fresh && !backedUp {
+			backup := opts.WorkflowPath + ".bak"
+			err := workflow.WithEditLock(opts.WorkflowPath, func() error {
+				return writeOmpBackup(opts.WorkflowPath, opts.Force)
+			})
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(out, "%s: backup written to %s — remove it once the import is confirmed\n", ompCmd, backup)
+		}
+		settings := ompDefaultAgentSettings(plan.Default)
+		path := settingsSaveLayer(opts.WorkflowPath, settings)
+		if err := persistSettings(opts.WorkflowPath, settings); err != nil {
+			return fmt.Errorf("%s: set the default agent: %w", ompCmd, err)
+		}
+		_, _ = fmt.Fprintf(out, "%s: default agent is now %s (agent.command, agent.backend: omp in %s", ompCmd, plan.Default.Command, path)
+		if len(plan.Default.FromWorkflow) > 0 {
+			_, _ = fmt.Fprintf(out, "; removed %s from %s", strings.Join(plan.Default.FromWorkflow, ", "), opts.WorkflowPath)
+		}
+		_, _ = fmt.Fprintf(out, ")\n%s: the default agent was %s; %s\n", ompCmd, plan.Default.Old, ompRestoreHint(plan.Default, path))
 	}
 	if plan.SetReviewerProfile != "" {
 		path := config.ProjectSettingsPath(opts.WorkflowPath)
@@ -378,11 +480,8 @@ func writeOmpWorkflowLocked(opts ompImportOptions, st ompTargetState, plan ompIm
 	backup := ""
 	if !opts.Fresh {
 		backup = path + ".bak"
-		if !opts.Force && !fileMissing(backup) {
-			return "", fmt.Errorf("%s already exists; rerun with --force to overwrite it, or move/delete it first", backup)
-		}
-		if err := atomicfs.WriteFile(backup, original, 0o644); err != nil {
-			return "", fmt.Errorf("write %s: %w", backup, err)
+		if err := writeOmpBackupOf(path, original, opts.Force); err != nil {
+			return "", err
 		}
 	}
 	var b bytes.Buffer
@@ -397,6 +496,28 @@ func writeOmpWorkflowLocked(opts ompImportOptions, st ompTargetState, plan ompIm
 		return backup, fmt.Errorf("write %s: %w", path, err)
 	}
 	return backup, nil
+}
+
+// writeOmpBackup copies WORKFLOW.md to WORKFLOW.md.bak (refused over an
+// existing backup without force). Runs under workflow.WithEditLock.
+func writeOmpBackup(path string, force bool) error {
+	original, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	return writeOmpBackupOf(path, original, force)
+}
+
+// writeOmpBackupOf writes original to path's .bak.
+func writeOmpBackupOf(path string, original []byte, force bool) error {
+	backup := path + ".bak"
+	if !force && !fileMissing(backup) {
+		return fmt.Errorf("%s already exists; rerun with --force to overwrite it, or move/delete it first", backup)
+	}
+	if err := atomicfs.WriteFile(backup, original, 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", backup, err)
+	}
+	return nil
 }
 
 // ompWrittenProfiles are the profiles the plan writes.

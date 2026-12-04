@@ -15,7 +15,35 @@ itervox init --from-omp --dry-run   # print the whole plan, write nothing
 itervox init --from-omp             # import into the existing WORKFLOW.md
 itervox init --from-omp --tracker github   # no WORKFLOW.md yet: create it, then import
 itervox init --from-omp --omp-user  # also read ~/.omp/agent
+itervox init --from-omp --keep-default   # keep the default agent; add an omp-worker profile
 ```
+
+## The default agent becomes omp
+
+A run with no profile uses the default agent (`agent.command` and
+`agent.backend`). The import makes it omp:
+
+```text
+Default agent: claude → omp --model anthropic/claude-opus-4-5
+```
+
+It writes `agent.command: omp --model <model>` and `agent.backend: omp` to
+`.itervox/settings.jsonc` (or to `.itervox/settings.local.jsonc` when that file
+already sets them), the same way the Settings page saves them. The model is
+omp's `task` role, else its `default` role; with neither, the command is plain
+`omp`. If `WORKFLOW.md`'s front matter sets either key, it is removed there
+after `WORKFLOW.md` is backed up to `WORKFLOW.md.bak`. The previous value is
+printed with how to put it back. A default agent that already runs omp is left
+as it is.
+
+The default agent has no `permission_mode`, so it runs omp with
+`--approval-mode yolo`. When your omp `tools.approvalMode` is stricter, the
+output says so: for a sandboxed run, pick one of the imported profiles, which
+carry `permission_mode: sandbox`, for the issue.
+
+With `--keep-default` the default agent is left as it is, and the import adds
+an **`omp-worker`** profile instead — the generic omp worker you pick for an
+issue — with itervox's implementer instructions and the same model.
 
 ## What it reads
 
@@ -45,15 +73,12 @@ Each agent becomes one itervox profile with `backend: omp`:
 | a model list or comma list | its first entry |
 | `tools`, `spawns`, `thinking-level`, … | not imported; listed in the output |
 
-The import also adds an **`omp-worker`** profile — the generic omp worker you
-pick for an issue — with itervox's implementer instructions.
-
 ## Model roles
 
 | `modelRoles` | itervox |
 |---|---|
-| `task` | `omp-worker`'s `--model` |
-| `default` | `omp-worker`'s `--model` when `task` is not set |
+| `task` | the default agent's `--model` (with `--keep-default`, `omp-worker`'s) |
+| `default` | the same, when `task` is not set |
 | `plan` | the imported `plan` or `planner` agent's `--model`, if one is imported and sets no model of its own |
 | `advisor` | the imported `reviewer` agent's `--model`, if it sets no model of its own; with no imported reviewer, a new `reviewer` profile on omp — unless the project already has a `reviewer` profile, which is left unchanged |
 | `smol` | not mapped yet; the output notes it fits cheap jobs (triage, input responder, dependency analysis) |
@@ -106,6 +131,8 @@ is skipped and named, since lanes cover repository paths only.
   anything already imported is reported and left as it is.
 - `WORKFLOW.md` is backed up to `WORKFLOW.md.bak` first (an existing backup is
   not replaced without `--force`); comments and key order are kept.
+- The previous default agent is printed with the keys to set (or remove) to
+  restore it; `--keep-default` leaves it alone.
 - Secrets are never written: only the three settings above are read from
   `config.yml`, and a value in an agent or command body that looks like a
   secret is redacted and reported.
