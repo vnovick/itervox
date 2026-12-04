@@ -71,7 +71,9 @@ From strongest to weakest:
 3. **`permission_mode: sandbox`.** It limits what the agent does without asking:
    - on Codex, it writes only to the workspace;
    - on Claude, it auto-accepts edits only;
-   - on OpenCode, only what its permission config allows.
+   - on OpenCode, only what its permission config allows;
+   - on omp, reads, file edits and MCP tools; shell and other `exec`-tier
+     calls are refused.
 
    It does not confine the process, and on Cursor and custom backends it
    changes nothing.

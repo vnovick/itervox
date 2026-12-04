@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Fake-CLI end-to-end tests for the OpenCode, Cursor and custom runners.
+// Fake-CLI end-to-end tests for the OpenCode, Cursor, omp and custom runners.
 // No real agent CLI runs: each fake is a shell script that records its
 // argv, environment and prompt and prints a scripted event stream.
 
@@ -157,6 +157,61 @@ func backendRunnerCases() []backendRunnerCase {
 			},
 		},
 		{
+			name: "omp", runner: func() Runner { return NewOMPRunner() },
+			resumeCheck: func(t *testing.T, f fakeBackendCLI) {
+				assert.Equal(t, []string{"-p", "--mode", "json", "--no-title", "--session-id", "ses_prev", "--approval-mode", "yolo"}, f.argv(t))
+			},
+			scenarios: map[string]backendScenario{
+				"success": {stream: `{"type":"session","version":3,"id":"omp-1"}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"all done"}],"usage":{"input":10,"output":5,"cacheRead":2,"cost":{"total":0.5}},"stopReason":"stop"}}
+{"type":"agent_end","messages":[],"isTerminal":true,"yielded":true}
+`, check: func(t *testing.T, res TurnResult, err error) {
+					assertSucceeded(t, res, err)
+					assert.Equal(t, "omp-1", res.SessionID)
+					assert.Equal(t, "all done", res.LastText)
+					assert.Equal(t, "all done", res.ResultText)
+					assert.Equal(t, 15, res.TotalTokens)
+					require.NotNil(t, res.CostUSD)
+					assert.InDelta(t, 0.5, *res.CostUSD, 1e-9)
+				}},
+				"question": {stream: `{"type":"session","version":3,"id":"omp-1"}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Which port?\n` + `<!-- itervox:needs-input -->"}],"stopReason":"stop"}}
+{"type":"agent_end","messages":[],"isTerminal":true,"yielded":true}
+`, check: assertInputRequired},
+				"failure": {stream: `{"type":"session","version":3,"id":"omp-1"}
+{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"provider exploded"}}
+{"type":"agent_end","messages":[],"isTerminal":true,"yielded":true}
+`, exit: 1, check: assertFailedWith("provider exploded")},
+				"failure_without_end": {stream: `{"type":"session","version":3,"id":"omp-1"}
+{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"provider exploded"}}
+`, exit: 1, check: assertFailedWith("provider exploded")},
+				"rate_limit": {stream: `{"type":"session","version":3,"id":"omp-1"}
+{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"` + usageLimit + `","errorStatus":429}}
+{"type":"agent_end","messages":[],"isTerminal":true,"yielded":true}
+`, exit: 1, check: assertQuotaLimited},
+				"rate_limit_without_end": {stream: `{"type":"session","version":3,"id":"omp-1"}
+{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"` + usageLimit + `","errorStatus":429}}
+`, exit: 1, check: assertQuotaLimited},
+				"cost_cap": {stream: `{"type":"session","version":3,"id":"omp-1"}
+{"type":"notice","level":"error","message":"Session spend $1.02 reached the $1.00 cap","source":"cost-gate"}
+{"type":"agent_end","messages":[],"isTerminal":true,"yielded":true}
+`, exit: 3, check: func(t *testing.T, res TurnResult, err error) {
+					assertFailedWith("reached the $1.00 cap")(t, res, err)
+					assert.Nil(t, res.LastLimit, "the operator's own cap is not a vendor limit")
+				}},
+				"retried_error_recovers": {stream: `{"type":"session","version":3,"id":"omp-1"}
+{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"overloaded"}}
+{"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":10,"errorMessage":"overloaded"}
+{"type":"agent_end","messages":[],"isTerminal":false,"yielded":false}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"recovered"}],"stopReason":"stop"}}
+{"type":"agent_end","messages":[],"isTerminal":true,"yielded":true}
+`, check: func(t *testing.T, res TurnResult, err error) {
+					assertSucceeded(t, res, err)
+					assert.Equal(t, "recovered", res.ResultText)
+				}},
+			},
+		},
+		{
 			name: "custom", runner: func() Runner { return NewCustomRunner() },
 			resumeCheck: func(t *testing.T, f fakeBackendCLI) {
 				env := f.read(t, "env")
@@ -224,7 +279,7 @@ func TestBackendRunnersFakeCLIScenarios(t *testing.T) {
 
 // TestBackendRunnersResumeWithSessionID: a continuation passes the stored
 // session id the way each CLI resumes (OpenCode --session, Cursor --resume,
-// custom ITERVOX_SESSION_ID), and the result keeps that id when the stream
+// omp --session-id, custom ITERVOX_SESSION_ID), and the result keeps that id when the stream
 // does not repeat it.
 func TestBackendRunnersResumeWithSessionID(t *testing.T) {
 	for _, bc := range backendRunnerCases() {
@@ -258,6 +313,24 @@ func TestOpenCodeCommandFlagsBelongToRun(t *testing.T) {
 		"p", t.TempDir(), f.exe+" --model prov/m", "", "", 10000, 30000, PermissionSandbox)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"run", "--model", "prov/m", "--format", "json"}, f.argv(t))
+}
+
+// TestOMPCommandFlags: flags in the configured command (--model) stay
+// where the operator put them and the turn's own flags follow; sandbox
+// mode is --approval-mode write.
+func TestOMPCommandFlags(t *testing.T) {
+	assert.Equal(t, "FOO=1 omp --model a/b -p --mode json --no-title --approval-mode write",
+		ompTurn("FOO=1 omp --model a/b", nil, PermissionSandbox, &ompStream{}).shellCmd(""))
+	assert.Equal(t, "omp -p --mode json --no-title --session-id 'a b' --approval-mode yolo",
+		ompTurn("", ptr("a b"), PermissionBypass, &ompStream{}).shellCmd(""))
+
+	f := writeFakeBackendCLI(t, "", 0, false)
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("HOME", t.TempDir())
+	_, err := NewOMPRunner().RunTurn(context.Background(), slog.Default(), nil, nil,
+		"p", t.TempDir(), f.exe+" --model @slow", "", "", 10000, 30000, PermissionSandbox)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"--model", "@slow", "-p", "--mode", "json", "--no-title", "--approval-mode", "write"}, f.argv(t))
 }
 
 // TestCustomRunnerNeedsACommand: a custom backend with no command fails
@@ -325,7 +398,7 @@ func TestCursorShellPromptArgHasLeadingDash(t *testing.T) {
 func TestMultiRunnerRoutesNewBackends(t *testing.T) {
 	rec := map[string]*recordingRunner{}
 	runners := map[string]Runner{}
-	for _, b := range []string{"codex", "opencode", "cursor", "custom"} {
+	for _, b := range []string{"codex", "opencode", "cursor", "omp", "custom"} {
 		rec[b] = &recordingRunner{}
 		runners[b] = rec[b]
 	}
@@ -334,6 +407,7 @@ func TestMultiRunnerRoutesNewBackends(t *testing.T) {
 	cases := []struct{ command, want, gotCommand string }{
 		{"opencode --model a/b", "opencode", "opencode --model a/b"},
 		{"/usr/local/bin/cursor-agent", "cursor", "/usr/local/bin/cursor-agent"},
+		{"omp --model anthropic/m", "omp", "omp --model anthropic/m"},
 		{"@@itervox-backend=custom ./my-agent.sh --x", "custom", "./my-agent.sh --x"},
 		{"@@itervox-backend=cursor agent", "cursor", "agent"},
 		{"@@itervox-backend=nope ./x", "default", "./x"},
@@ -355,7 +429,7 @@ func TestMultiRunnerRoutesNewBackends(t *testing.T) {
 		}
 		def.command = ""
 	}
-	assert.Len(t, BackendRunners(), 4, "every backend but claude has a runner")
+	assert.Len(t, BackendRunners(), 5, "every backend but claude has a runner")
 }
 
 type recordingRunner struct{ command string }
@@ -394,6 +468,30 @@ func TestCustomExampleWrapperSpeaksProtocol(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, res.Failed)
 	assert.Contains(t, res.FailureText, "exit 3 exited 3")
+}
+
+// TestListOMPModelsFromCLI: `omp models --json` rows become the model list
+// by their provider/id selector, named by their name, sorted and
+// de-duplicated; a missing or failing CLI, or output that is not the
+// listing, gives none.
+func TestListOMPModelsFromCLI(t *testing.T) {
+	dir := t.TempDir()
+	listing := `{"models":[{"provider":"openai","id":"gpt-5","selector":"openai/gpt-5","name":"GPT-5"},` +
+		`{"provider":"anthropic","id":"m","selector":"anthropic/m","name":""},` +
+		`{"provider":"x","id":"bad","selector":"no-slash"},` +
+		`{"provider":"openai","id":"gpt-5","selector":"openai/gpt-5","name":"GPT-5"}]}`
+	script := "#!/bin/sh\n[ \"$1 $2\" = 'models --json' ] || exit 2\ncat <<'EOF'\n" + listing + "\nEOF\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "omp"), []byte(script), 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	assert.Equal(t, []ModelOption{
+		{ID: "anthropic/m", Label: "anthropic/m"},
+		{ID: "openai/gpt-5", Label: "GPT-5"},
+	}, ListOMPModels())
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "omp"), []byte("#!/bin/sh\necho 'not json'\n"), 0o755))
+	assert.Nil(t, ListOMPModels())
+	t.Setenv("PATH", t.TempDir())
+	assert.Nil(t, ListOMPModels())
 }
 
 // TestListOpenCodeModelsFromCLI: `opencode models` output (provider/model

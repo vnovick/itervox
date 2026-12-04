@@ -1,11 +1,11 @@
 ---
 title: Agent backends
-description: Run issues on Claude Code, Codex, OpenCode, the Cursor CLI, or any command that speaks the itervox agent protocol — how each backend is launched, resumed, and mapped onto permission modes, and the JSON-lines protocol for your own agent.
+description: Run issues on Claude Code, Codex, OpenCode, the Cursor CLI, Oh My Pi, or any command that speaks the itervox agent protocol — how each backend is launched, resumed, and mapped onto permission modes, and the JSON-lines protocol for your own agent.
 sidebar:
   order: 9
 ---
 
-A **backend** is the agent CLI a run executes on. Itervox ships five:
+A **backend** is the agent CLI a run executes on. Itervox ships six:
 
 | Backend | Program | Selected by |
 |---|---|---|
@@ -13,6 +13,7 @@ A **backend** is the agent CLI a run executes on. Itervox ships five:
 | `codex` | `codex` | a command whose program is `codex` |
 | `opencode` | `opencode` | a command whose program is `opencode` |
 | `cursor` | `cursor-agent` (Cursor CLI) | a command whose program is `cursor-agent` |
+| `omp` | `omp` ([Oh My Pi](https://github.com/can1357/oh-my-pi)) | a command whose program is `omp` |
 | `custom` | your command | `backend: custom` only |
 
 The backend comes from the command's program name, or from `backend:` on
@@ -28,6 +29,8 @@ agent:
       command: opencode --model anthropic/claude-sonnet-4-5
     coder-cursor:
       command: cursor-agent --model gpt-5
+    coder-omp:
+      command: omp --model anthropic/claude-sonnet-4-5
     coder-mine:
       command: ./scripts/my-agent.sh
       backend: custom
@@ -46,7 +49,7 @@ text) and the dashboard's backend selectors.
 At startup the daemon checks each configured CLI with `--version` (a custom
 command only needs to be found; it is not run). `itervox doctor` lists each
 agent program it finds on `PATH`, and `itervox doctor --deploy` says how to
-confirm the OpenCode and Cursor logins on the daemon's machine.
+confirm the OpenCode, Cursor and omp logins on the daemon's machine.
 
 > **Check each tool's terms.** Itervox starts the CLI exactly as you
 > configure it. Whether unattended, automated use is allowed on your account
@@ -101,7 +104,7 @@ cursor-agent [your flags] -p --output-format stream-json [--resume <id>] --force
   login shell expands it from a file descriptor and over SSH from a shell
   variable, so it is never re-parsed — but the operating system still limits
   a single argument (128 KiB on Linux). Long prompts with many prior handoffs
-  can exceed it; Claude, Codex, OpenCode and custom take the prompt on stdin
+  can exceed it; Claude, Codex, OpenCode, omp and custom take the prompt on stdin
   and have no such limit.
 - **Edits need `--force`.** Without it the Cursor CLI only *proposes* file
   changes in print mode, so both permission modes pass `--force` (and
@@ -119,6 +122,54 @@ cursor-agent [your flags] -p --output-format stream-json [--resume <id>] --force
   `edit`, `shell`, …). Token usage is read from the result line when the CLI
   reports it; Cursor reports no cost.
 - **Questions:** as for OpenCode, only the sentinel parks an issue.
+
+## Oh My Pi (omp)
+
+Each turn runs omp in print mode:
+
+```sh
+omp [your flags] -p --mode json --no-title [--session-id <id>] --approval-mode yolo|write   # prompt on stdin
+```
+
+- **Model.** Choose one with `--model provider/id` (or a role such as
+  `--model @slow`) in your command; other launch flags you put there
+  (`--thinking high`, `--max-cost 5`) are passed as written.
+- **Resume.** The stream's first line is the session header; its `id` (a
+  UUID) is passed back with `--session-id` on the next turn and when an
+  answered question resumes the run, which reopens that saved session.
+  `--no-title` skips the session-title model call each run would make.
+- **Permissions.** Print mode has no approval dialog: a call the approval
+  mode would prompt for is refused and the model is told — the run never
+  waits. `permission_mode: bypass` (the default) passes
+  `--approval-mode yolo`: every tool tier is approved. `permission_mode:
+  sandbox` passes `--approval-mode write`: reads, file edits and MCP tools
+  are approved, and `exec`-tier calls (`bash`, `eval`, browser, subagents)
+  are refused unless your omp `tools.approval` policy allows them. omp has
+  no filesystem sandbox of its own, so this bounds what the agent may do,
+  not what the process can reach. Use `isolation: process` for real
+  containment; it lets omp write its state under `~/.omp` (and the XDG
+  `~/.local/share/omp`, `~/.local/state/omp` when you use them).
+- **Tokens and cost.** Each completed assistant message carries its usage
+  and omp's own cost estimate (`usage.cost.total`); Itervox sums them per
+  turn (cache reads as cached input) and reports the session's running
+  cost, like Claude's. Spend by omp subagents is not in the main session's
+  stream, so it is not counted.
+- **Failures.** A failed turn is the last assistant message stopping with
+  `error`, and omp exits nonzero; its `errorMessage` is the failure text
+  (usage limits and HTTP 429s feed the backend breaker as for OpenCode). A
+  request omp retries itself and then completes is not a failure. A
+  `--max-cost` stop exits `3` with the `cost-gate` notice as the failure
+  text.
+- **Long runs.** omp keeps a print-mode run alive while background jobs it
+  started (`async.printWake`) are still running; Itervox's
+  `agent.turn_timeout_ms` bounds the turn as for every backend.
+- **Steering.** Messages you send from the Sessions panel reach omp on the
+  next turn's prompt (resume), as for Codex and OpenCode; omp's RPC mode
+  (live steering) is not used.
+- **Questions:** as for OpenCode, only the sentinel parks an issue.
+- **Models.** `itervox models refresh --backend omp` (and the dashboard's
+  Refresh) fills `agent.available_models.omp` from `omp models --json`. It
+  is part of `--backend all` when the CLI is installed.
 
 ## Custom backends: the itervox agent protocol
 
@@ -184,5 +235,6 @@ as one tool call, turns each output line into a text event, and ends with
 Itervox's tests drive every backend with fake CLIs that print the documented
 formats. Before relying on a backend, run one issue end to end and check:
 OpenCode's `--auto` flag name on your version (older releases may differ);
-that your Cursor CLI accepts `--trust` and `--` before the prompt; and that
+that your Cursor CLI accepts `--trust` and `--` before the prompt; that your
+omp version accepts `--session-id` and `--approval-mode`; and that
 the session id each CLI prints resumes the session it belongs to.

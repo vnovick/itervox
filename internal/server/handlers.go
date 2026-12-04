@@ -1042,7 +1042,7 @@ func (s *Server) handleListModels(w http.ResponseWriter, _ *http.Request) {
 // catalog and rewrites agent.available_models in WORKFLOW.md. The dashboard
 // model picker will pick up the change on the next snapshot refresh.
 // POST /api/v1/settings/models/refresh
-// Body: {"backend": "claude" | "codex" | "opencode" | "all"}  (default: "all")
+// Body: {"backend": "claude" | "codex" | "opencode" | "omp" | "all"}  (default: "all")
 func (s *Server) handleRefreshModels(w http.ResponseWriter, r *http.Request) {
 	if refresher, ok := s.client.(ModelRefresher); ok {
 		var body struct {

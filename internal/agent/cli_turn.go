@@ -17,7 +17,7 @@ import (
 
 // cliTurn describes one headless turn of an agent CLI that runs to
 // completion per invocation and prints a JSON-lines event stream: the
-// OpenCode, Cursor and custom-protocol runners. runCLITurn launches it on
+// OpenCode, Cursor, omp and custom-protocol runners. runCLITurn launches it on
 // exactly the paths the Claude and Codex runners use — a clean absolute
 // path directly, anything else through the login shell, an SSH worker
 // through the remote bash wrapper — and through agentCommand, so process

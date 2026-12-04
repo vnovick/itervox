@@ -1,0 +1,121 @@
+package agent
+
+import (
+	"context"
+
+	"github.com/vnovick/itervox/internal/logging"
+)
+
+// OMPRunner runs an Oh My Pi turn: `omp` in print mode with its JSON event
+// stream on stdout (omp_events.go) and the prompt on stdin (a non-TTY stdin
+// is read to EOF as the prompt; docs/cli-reference.md of oh-my-pi 19.4.2,
+// "Headless / print mode").
+//
+// Fresh turn (sessionID == nil):
+//
+//	<command> -p --mode json --no-title --approval-mode <mode> < prompt
+//
+// Continuation:
+//
+//	<command> -p --mode json --no-title --session-id <id> --approval-mode <mode> < prompt
+//
+// --session-id opens the saved session with that id (the previous turn's
+// header id, a lowercase UUID) as --resume does. --no-title skips the
+// session-title model call. A model is chosen with --model provider/id (or
+// a role such as @slow) in the configured command. One process is one turn:
+// omp's own background jobs keep the process alive until they finish
+// (async.printWake), and itervox's turn timeout bounds that.
+type OMPRunner struct {
+	costs sessionCostLedger
+}
+
+// NewOMPRunner constructs an OMPRunner.
+func NewOMPRunner() *OMPRunner {
+	return &OMPRunner{}
+}
+
+// ValidateOMPCLICommand checks that the program the command names (or
+// `omp` for an empty command) runs `--version`.
+func ValidateOMPCLICommand(command string) error {
+	return validateCLI(programOf(command, "omp"), "ensure Oh My Pi ('omp') is installed and on PATH")
+}
+
+// ompPermissionFlags maps a permission mode onto omp's --approval-mode
+// (docs/approval-mode.md). Print mode has no approval dialog, so a call the
+// mode would prompt for is refused and the model is told — never a hang.
+// Bypass is yolo: read, write and exec tiers are approved. Sandbox is
+// write: reads, workspace edits and MCP tools (which omp declares write)
+// are approved, exec-tier calls (bash, eval, browser, subagents) are
+// refused unless the project's omp config allows them. omp has
+// no filesystem sandbox of its own, so sandbox mode bounds what the agent
+// may do, not what the process can reach — use isolation: process for that.
+func ompPermissionFlags(mode PermissionMode) []string {
+	if mode == PermissionSandbox {
+		return []string{"--approval-mode", "write"}
+	}
+	return []string{"--approval-mode", "yolo"}
+}
+
+// ompArgs are the turn's arguments after the command.
+func ompArgs(sessionID *string, mode PermissionMode) []string {
+	args := []string{"-p", "--mode", "json", "--no-title"}
+	if sessionID != nil && *sessionID != "" {
+		args = append(args, "--session-id", *sessionID)
+	}
+	return append(args, ompPermissionFlags(mode)...)
+}
+
+// ompTurn is the cliTurn for one omp turn.
+func ompTurn(command string, sessionID *string, mode PermissionMode, stream *ompStream) cliTurn {
+	return cliTurn{
+		name: "omp", fallback: "omp", command: command,
+		args: ompArgs(sessionID, mode), parse: stream.parse,
+	}
+}
+
+// RunTurn runs a single omp turn (see the type comment). Session cost is
+// reported cumulatively per session (CORE-091), summed from the assistant
+// messages' usage.cost.total across this daemon's turns of that session.
+func (r *OMPRunner) RunTurn(
+	ctx context.Context,
+	log Logger,
+	onProgress func(TurnResult),
+	sessionID *string,
+	prompt, workspacePath, command, workerHost, _ string,
+	readTimeoutMs, turnTimeoutMs int,
+	permissionMode PermissionMode,
+) (TurnResult, error) {
+	stream := &ompStream{}
+	result, _, err := runCLITurn(ctx, log, onProgress, ompTurn(command, sessionID, permissionMode, stream),
+		prompt, workspacePath, workerHost, readTimeoutMs, turnTimeoutMs)
+	if result.SessionID == "" {
+		result.SessionID = stream.sessionID
+	}
+	if result.SessionID == "" && sessionID != nil {
+		result.SessionID = *sessionID
+	}
+	if result.Failed && !stream.sawEnd {
+		// The run's end was not read (the process died, or its agent_end
+		// was over the stream's line cap): put the turn's own failure
+		// ahead of stderr, as a result event would have.
+		if msg := stream.failureMessage(); msg != "" {
+			result.FailureText = prependFailure(msg, result.FailureText)
+			result.LastLimit = mergeLimit(result.LastLimit, stream.limit(msg))
+		}
+	}
+	if stream.costKnown {
+		c := r.costs.add(result.SessionID, stream.cost)
+		result.CostUSD = &c
+	}
+	return result, err
+}
+
+// prependFailure puts an agent-reported failure ahead of a FailureText that
+// has none (stderr or the exit status), within the FailureText bounds.
+func prependFailure(agentFailure, failureText string) string {
+	agentFailure = keepHead(logging.RedactString(agentFailure), maxAgentFailureBytes)
+	if failureText == "" {
+		return agentFailure
+	}
+	return keepHead(agentFailure+failureTextSeparator+failureText, maxFailureTextBytes)
+}
