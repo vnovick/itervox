@@ -38,6 +38,19 @@ oh-my-pi 19.4.2 (paths under `packages/`):
   `index.ts:1317-1334`). Print mode writes the update unchanged
   (`coding-agent/src/modes/print-mode.ts:125-126`).
 
+The omp session-file fixtures are built in `internal/agent/omp_session_test.go`
+(`writeOMPSessionTree`), also SYNTHETIC, in the shapes of oh-my-pi 19.4.2:
+`docs/session.md` "File Format" (256-byte title slot, header, entries with
+`id`/`parentId`/`timestamp`), "message" and "model_usage"; the subagent
+transcript `<artifacts>/<id>.jsonl` (`coding-agent/src/task/executor.ts:5130`)
+with the artifacts folder being the session file without `.jsonl`
+(`coding-agent/src/session/session-manager.ts:199-202`); the advisor's
+`__advisor.jsonl` (`docs/advisor-watchdog.md`, "Transcript persistence and
+observability"); and what counts as billed, from `omp stats`
+(`stats/src/parser.ts:86-99` assistant messages and `model_usage` entries with
+an id, `parser.ts:1059-1076` every `.jsonl` file of the tree except
+`.omp-gc-compress-*` scratch copies).
+
 The Cursor docs host was not reachable from the environment the parsers were
 written in; the Cursor format was taken from the published docs pages' text
 as indexed by search and from the Claude stream-json parser it mirrors.

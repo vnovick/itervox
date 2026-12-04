@@ -74,8 +74,10 @@ func ompTurn(command string, sessionID *string, mode PermissionMode, stream *omp
 }
 
 // RunTurn runs a single omp turn (see the type comment). Session cost is
-// reported cumulatively per session (CORE-091), summed from the assistant
-// messages' usage.cost.total across this daemon's turns of that session.
+// reported cumulatively per session (CORE-091) across this daemon's turns
+// of that session. A turn's spend is the stream's (omp_events.go,
+// omp_subagents.go) or, on a local worker, what omp recorded in the
+// session's files during the turn when that is more (omp_session.go).
 func (r *OMPRunner) RunTurn(
 	ctx context.Context,
 	log Logger,
@@ -86,6 +88,7 @@ func (r *OMPRunner) RunTurn(
 	permissionMode PermissionMode,
 ) (TurnResult, error) {
 	stream := &ompStream{}
+	files := beginOMPSessionSpend(ctx, log, sessionID, command, workspacePath, workerHost)
 	result, _, err := runCLITurn(ctx, log, onProgress, ompTurn(command, sessionID, permissionMode, stream),
 		prompt, workspacePath, workerHost, readTimeoutMs, turnTimeoutMs)
 	if result.SessionID == "" {
@@ -103,8 +106,8 @@ func (r *OMPRunner) RunTurn(
 			result.LastLimit = mergeLimit(result.LastLimit, stream.limit(msg))
 		}
 	}
-	if stream.costKnown {
-		c := r.costs.add(result.SessionID, stream.cost)
+	if cost, known := files.apply(log, &result, stream.cost, stream.costKnown); known {
+		c := r.costs.add(result.SessionID, cost)
 		result.CostUSD = &c
 	}
 	return result, err
