@@ -301,10 +301,10 @@ func TestPaneMatchedToSessionByProcessAncestry(t *testing.T) {
 	procs := []extsessions.Process{{PID: 10, PPID: 1}, {PID: 11, PPID: 10}, {PID: 12, PPID: 11}, {PID: 20, PPID: 1}, {PID: 21, PPID: 20}}
 	panes := []tmuxctl.Pane{{ID: "%1", PID: 10, Cwd: dir, Session: "a"}, {ID: "%2", PID: 20, Cwd: other, Session: "b"}}
 	sessions := []extsessions.Session{
-		{ID: "newer", Cwd: dir, PID: 12, UpdatedAt: now},
-		{ID: "older", Cwd: dir, PID: 12, UpdatedAt: now.Add(-time.Hour)},
-		{ID: "elsewhere", Cwd: dir, PID: 21, UpdatedAt: now},
-		{ID: "no-process", Cwd: dir, UpdatedAt: now},
+		{ID: "newer", Backend: "claude", Cwd: dir, PID: 12, UpdatedAt: now},
+		{ID: "older", Backend: "claude", Cwd: dir, PID: 12, UpdatedAt: now.Add(-time.Hour)},
+		{ID: "elsewhere", Backend: "codex", Cwd: dir, PID: 21, UpdatedAt: now},
+		{ID: "no-process", Backend: "claude", Cwd: dir, UpdatedAt: now},
 	}
 	matchSessionPanes(sessions, procs, panes)
 	assert.Equal(t, extsessions.TmuxPane{ID: "%1", Label: "a:0.0", Session: "a"}, sessions[0].TmuxPane)
@@ -317,6 +317,11 @@ func TestPaneMatchedToSessionByProcessAncestry(t *testing.T) {
 	assert.Equal(t, "%1", swapped[1].TmuxPane.ID)
 	assert.Empty(t, sessions[2].TmuxPane.ID, "a pane in another directory is not matched")
 	assert.Empty(t, sessions[3].TmuxPane.ID)
+
+	// An omp session stays read-only: it is never given the pane it runs in.
+	omp := []extsessions.Session{{ID: "omp", Backend: extsessions.BackendOmp, Cwd: dir, PID: 12, UpdatedAt: now}}
+	matchSessionPanes(omp, procs, panes)
+	assert.Empty(t, omp[0].TmuxPane.ID, "an omp session is not controllable through tmux")
 }
 
 // With sessions.tmux_control on, a message to a hand-started session in a

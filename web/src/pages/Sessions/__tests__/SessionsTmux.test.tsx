@@ -297,6 +297,22 @@ describe('Sessions panel — tmux', () => {
     expect(screen.queryByTestId('session-badge-tmux')).toBeNull();
   });
 
+  it('keeps a hand-started omp session read-only without a tmux hint, naming its CLI', () => {
+    mocks.sessions = [{ ...HAND_PLAIN, backend: 'omp', status: 'running' }];
+    const { unmount } = renderAt();
+    expect(screen.getByTestId('session-readonly')).toHaveTextContent('read-only');
+    expect(screen.queryByTestId('session-tmux-hint')).toBeNull();
+    expect(screen.getByTestId('session-tab-detail')).toHaveTextContent(
+      'started outside itervox · omp',
+    );
+    expect(screen.queryByRole('textbox')).toBeNull();
+    unmount();
+    mocks.tmux = MISSING;
+    renderAt();
+    expect(screen.queryByTestId('tmux-missing-composer')).toBeNull();
+    expect(screen.getByTestId('session-readonly')).toBeInTheDocument();
+  });
+
   it('warns in a banner and in the composer, and disables New session, when tmux is missing', async () => {
     const user = userEvent.setup();
     mocks.tmux = MISSING;

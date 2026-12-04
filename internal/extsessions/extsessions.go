@@ -1,7 +1,9 @@
 // Package extsessions discovers agent CLI sessions started by hand on the
 // daemon's host (#178 step 3): Claude Code transcripts under
 // ~/.claude/projects/<encoded-cwd>/<session-id>.jsonl and Codex rollouts
-// under ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl. It reads them
+// under ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl, and omp (Oh My Pi)
+// sessions under ~/.omp/agent/sessions/<encoded-cwd>/<time>_<id>.jsonl
+// (omp.go). It reads them
 // read-only, tails their transcripts for the Sessions panel and decides,
 // without touching the process, whether the CLI that wrote one may still be
 // running.
@@ -33,6 +35,7 @@ import (
 const (
 	BackendClaude = "claude"
 	BackendCodex  = "codex"
+	BackendOmp    = "omp"
 )
 
 // Formats a transcript was read as.
@@ -47,6 +50,10 @@ const (
 	// ({"id","timestamp","instructions"}) followed by bare response items.
 	// It records no working directory.
 	FormatCodexLegacy = "codex-rollout/1"
+	// FormatOmpJSONL is omp's session JSONL: a 256-byte title slot, a
+	// {"type":"session","version":3,…} header, then entries forming a tree
+	// through parentId (older versions share the shapes read here).
+	FormatOmpJSONL = "omp-jsonl/3"
 )
 
 // Scope values of Options.Scope.
@@ -58,8 +65,8 @@ const (
 // Session is one discovered session. It holds no reference fields so it can
 // be copied by value (it lives in orchestrator.State).
 type Session struct {
-	// ID is the CLI's own session ID (what `claude --resume` and
-	// `codex exec resume` take).
+	// ID is the CLI's own session ID (what `claude --resume`,
+	// `codex exec resume` and `omp --resume` take).
 	ID      string
 	Backend string
 	// Cwd is the working directory the session ran in; "" when the
@@ -100,6 +107,8 @@ type Options struct {
 	ClaudeProjectsDir string
 	// CodexSessionsDir is Codex's sessions directory; "" skips Codex.
 	CodexSessionsDir string
+	// OmpSessionsDir is omp's sessions directory; "" skips omp.
+	OmpSessionsDir string
 	// Window is how far back a session's last write may be.
 	Window time.Duration
 	// Scope is ScopeProject (default) or ScopeAll.
@@ -169,6 +178,11 @@ func Discover(opts Options, now time.Time) ([]Session, error) {
 	}
 	if opts.CodexSessionsDir != "" {
 		s, err := discoverCodex(opts.CodexSessionsDir, since)
+		out = append(out, s...)
+		errs = append(errs, err)
+	}
+	if opts.OmpSessionsDir != "" {
+		s, err := discoverOmp(opts.OmpSessionsDir, since)
 		out = append(out, s...)
 		errs = append(errs, err)
 	}

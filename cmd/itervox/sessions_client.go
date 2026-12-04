@@ -240,6 +240,7 @@ func externalSessionOptions(cfg *config.Config, workflowPath string) extsessions
 	return extsessions.Options{
 		ClaudeProjectsDir: extsessions.DefaultClaudeProjectsDir(),
 		CodexSessionsDir:  extsessions.DefaultCodexSessionsDir(),
+		OmpSessionsDir:    extsessions.DefaultOmpSessionsDir(),
 		Window:            time.Duration(cfg.Sessions.ExternalWindowHours) * time.Hour,
 		Scope:             cfg.Sessions.ExternalScope,
 		Roots:             roots,

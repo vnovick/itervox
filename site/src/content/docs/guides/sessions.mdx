@@ -53,19 +53,20 @@ It changes how every local Claude turn is started: the prompt goes to the CLI as
 
 ## Sessions started by hand
 
-Claude Code and Codex sessions you start yourself in a terminal on the daemon's host are listed too, read-only. The daemon finds them in the CLIs' own transcript directories:
+Claude Code, Codex and [omp (Oh My Pi)](https://github.com/can1357/oh-my-pi) sessions you start yourself in a terminal on the daemon's host are listed too, read-only. The daemon finds them in the CLIs' own transcript directories:
 
 - Claude Code: `~/.claude/projects/<encoded directory>/<session id>.jsonl` (under `$CLAUDE_CONFIG_DIR/projects` when that is set);
-- Codex: `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl` (under `$CODEX_HOME/sessions` when set), both the current layout with a `session_meta` header and the earlier one.
+- Codex: `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl` (under `$CODEX_HOME/sessions` when set), both the current layout with a `session_meta` header and the earlier one;
+- omp: `~/.omp/agent/sessions/<encoded directory>/<time>_<session id>.jsonl` — under `~/.omp/profiles/<name>/agent/sessions` when `OMP_PROFILE` is set in the daemon's environment, under `$PI_CODING_AGENT_DIR/sessions` when that is set, and under `$XDG_DATA_HOME/omp/sessions` once omp has moved its data there. The title is omp's current session title; an omp session can branch (`/tree`), and its transcript shows the active branch only.
 
 These are the CLIs' private file formats, not APIs. The daemon reads them tolerantly — it skips records it does not know — and if a future CLI release changes the layout, sessions simply stop appearing rather than showing garbage.
 
 **What is listed (privacy).** Only sessions written to within the last 24 hours, and — by default — only sessions whose working directory is inside the project: the directory of `WORKFLOW.md`, plus any `sessions.external_roots`. Sessions from unrelated directories are never read or shown unless you set `sessions.external_scope: all`. Itervox's own sessions are never listed as hand-started: not its running or waiting runs, and nothing under its workspace root. A remote daemon lists the sessions on its own host. Turn discovery off with `sessions.external: false` (see [Configuration → sessions](/configuration/#sessions)). Transcripts are served only to clients holding the daemon's API token, like logs.
 
-**Still running?** A hand-started session's tab says **running** while the CLI that started it may still be running — hover it, or open it, to see why — and **exited** once it is not. Either way the session stays read-only. The daemon decides this without touching the process — it only inspects: on Linux it reads `/proc` (each `claude` or `codex` process's working directory and open files); on macOS it runs `ps` and `lsof` on your own processes, which needs no privacy permission. A session counts as **running** when:
+**Still running?** A hand-started session's tab says **running** while the CLI that started it may still be running — hover it, or open it, to see why — and **exited** once it is not. Either way the session stays read-only. The daemon decides this without touching the process — it only inspects: on Linux it reads `/proc` (each `claude`, `codex` or `omp` process's working directory and open files); on macOS it runs `ps` and `lsof` on your own processes, which needs no privacy permission. A session counts as **running** when:
 
-- a `claude` / `codex` process has its transcript open, or was started with its session ID (for example `claude --resume <id>`);
-- a `claude` / `codex` process is running in the session's directory — Claude Code does not keep its transcript open, so itervox cannot tell which of several sessions in that directory the process belongs to and assumes it might be this one;
+- a `claude` / `codex` / `omp` process has its transcript open, holds omp's ownership lease of the session (`~/.omp/run/session-owners/<session id>.lock`), or was started with its session ID (for example `claude --resume <id>`);
+- a `claude` / `codex` / `omp` process is running in the session's directory — Claude Code does not keep its transcript open, so itervox cannot tell which of several sessions in that directory the process belongs to and assumes it might be this one;
 - the process list could not be read; or
 - the transcript was written to within the last two minutes.
 
@@ -84,7 +85,7 @@ sessions:
   tmux_control: true
 ```
 
-Then run `claude` (or `codex`) inside a tmux pane in the project directory. On every discovery pass (every 15 s) the daemon lists tmux's panes and matches a hand-started session to the pane its CLI runs in: the `claude`/`codex` process the liveness check found must be the pane's own process or a descendant of it, **and** the pane's current directory must be the session's. Only sessions the panel already lists (the privacy scope above) are ever matched. When several sessions of one directory point at the same process, the most recently written one gets the pane. The tab shows a **tmux** badge with the pane (`session:window.pane`) and, when it is controllable, **controllable**.
+Then run `claude` (or `codex`) inside a tmux pane in the project directory. (omp sessions are not controlled through tmux: they stay read-only even in a pane.) On every discovery pass (every 15 s) the daemon lists tmux's panes and matches a hand-started session to the pane its CLI runs in: the `claude`/`codex` process the liveness check found must be the pane's own process or a descendant of it, **and** the pane's current directory must be the session's. Only sessions the panel already lists (the privacy scope above) are ever matched. When several sessions of one directory point at the same process, the most recently written one gets the pane. The tab shows a **tmux** badge with the pane (`session:window.pane`) and, when it is controllable, **controllable**.
 
 A controllable session's tab shows the pane's screen instead of the transcript — captured as plain text about once a second while the tab is visible — with:
 

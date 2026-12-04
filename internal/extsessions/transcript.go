@@ -57,6 +57,9 @@ func ReadTranscript(s Session, before int64, limit int) (Page, error) {
 		limit = DefaultPageEntries
 	}
 	limit = min(limit, MaxPageEntries)
+	if s.Backend == BackendOmp {
+		return readOmpTranscript(s, before, limit)
+	}
 	parse := claudeEntries
 	if s.Backend == BackendCodex {
 		parse = codexEntries
