@@ -81,7 +81,7 @@ const (
 
 // syntheticVerdictReasons are reasons the daemon itself writes into a
 // verdict; they are not a reviewer's request.
-var syntheticVerdictReasons = []string{"no parseable verdict recorded", "reviewer changed the branch"}
+var syntheticVerdictReasons = []string{"no parseable verdict recorded", "reviewer changed the branch", p0ApproveReason}
 
 // reviewAsks is what a blocking verdict asked for: its reasons and its
 // line comments, without the daemon's own reasons, redacted and bounded.

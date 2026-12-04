@@ -62,18 +62,35 @@ and the two reviewer profile directories.
    ```json
    {"verdict": "block",
     "reasons": ["missing test for the empty config"],
-    "comments": [{"path": "internal/foo.go", "line": 7, "body": "nil map write when cfg is empty"}]}
+    "comments": [{"path": "internal/foo.go", "line": 7, "priority": "P0", "body": "nil map write when cfg is empty"}]}
    ```
 
    `verdict` is `approve` or `block`; anything else, or no file at all,
-   counts as `block`.
+   counts as `block`. Each comment may carry an optional `priority`:
+
+   | Priority | Meaning |
+   |---|---|
+   | `P0` | Must fix; blocks merge |
+   | `P1` | Should fix before merge |
+   | `P2` | Fix soon; can follow in another change |
+   | `P3` | Nit |
+
+   Case is ignored (`p0` reads as `P0`); any other value, or none, leaves the
+   comment unprioritised. **An `approve` with a `P0` comment counts as a
+   `block`**: a reviewer cannot approve while reporting a merge-blocking
+   finding. The recorded verdict becomes `block` with the reason "approved
+   with a P0 finding, which blocks merge: counted as a block". Verdict files
+   without priorities read exactly as before.
 5. Itervox posts each verdict on the issue, then the combined result:
 
    > **Review by `reviewer-codex` (codex): ❌ changes requested**
    > - missing test for the empty config
    >
    > **Line comments**
-   > - `internal/foo.go:7` nil map write when cfg is empty
+   > - **P0** `internal/foo.go:7` nil map write when cfg is empty
+
+   Line comments are listed by priority, `P0` first and unprioritised last;
+   the issue detail panel orders them the same way and shows the label.
 
    > **Review result: ❌ changes requested** (1 approve / 1 block, quorum `any_block`)
 
