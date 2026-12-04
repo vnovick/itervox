@@ -35,6 +35,9 @@ import (
 //   - agent_end {messages, isTerminal, yielded} — one per stopped model
 //     loop; isTerminal is false while the run goes on (a background-job
 //     result or a retry resumes it). The last one ends the run.
+//   - tool_execution_update {toolCallId, toolName, args, partialResult} —
+//     a running call's progress; only a task call's is read, for its
+//     subagents' spend (omp_subagents.go), and it is never an event.
 //   - notice {level, message, source?} — level "error" with source
 //     "cost-gate" (src/session/cost-gate.ts) is a --max-cost refusal; the
 //     run then exits 3.
@@ -197,9 +200,9 @@ func ompToolInput(args json.RawMessage, status string) json.RawMessage {
 }
 
 // ompStream is one turn's parse state: the session id from the header,
-// the summed request cost, each running tool call's arguments (the end
-// event carries none), the last assistant message's outcome, and whether
-// the run's end was seen.
+// the summed request cost (the main agent's and its subagents'), each
+// running tool call's arguments (the end event carries none), the last
+// assistant message's outcome, and whether the run's end was seen.
 type ompStream struct {
 	sessionID string
 	cost      float64
@@ -212,11 +215,19 @@ type ompStream struct {
 	lastStatus int    // its errorStatus
 	costCapMsg string // a cost-gate refusal notice
 	sawEnd     bool   // a terminal agent_end became the turn's result
+
+	// Subagent spend (omp_subagents.go): subagents already counted, and
+	// settled progress rows of task calls still running, by call id.
+	subCounted map[string]bool
+	subPending map[string]*ompPendingRows
 }
 
 func (s *ompStream) parse(line []byte) (StreamEvent, error) {
 	ev, err := ParseOMPLine(line)
 	if err != nil {
+		// A task call's progress (skipped as an event) can carry the spend
+		// of its finished background subagents.
+		s.observeTaskUpdate(line)
 		return ev, err
 	}
 	if s.sessionID == "" && ev.SessionID != "" {
@@ -231,6 +242,9 @@ func (s *ompStream) parse(line []byte) (StreamEvent, error) {
 			s.costCapMsg = ev.Message
 		}
 	case ev.Type == EventAssistant && len(ev.ToolCalls) == 1:
+		if !ev.InProgress && ev.ToolCalls[0].Name == "task" {
+			s.observeTaskEnd(line, &ev)
+		}
 		s.pairToolCall(line, &ev)
 	case ev.Type == EventAssistant:
 		s.observeAssistant(line, ev)

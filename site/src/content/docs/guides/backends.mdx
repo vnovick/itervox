@@ -152,8 +152,47 @@ omp [your flags] -p --mode json --no-title [--session-id <id>] --approval-mode y
 - **Tokens and cost.** Each completed assistant message carries its usage
   and omp's own cost estimate (`usage.cost.total`); Itervox sums them per
   turn (cache reads as cached input) and reports the session's running
-  cost, like Claude's. Spend by omp subagents is not in the main session's
-  stream, so it is not counted.
+  cost, like Claude's.
+- **Everything omp bills, on a local worker.** After each turn Itervox
+  reads the run's own omp session files, read-only, and counts what
+  `omp stats` counts: every assistant message and every `model_usage`
+  entry in the session file, in each subagent's session file (nested ones
+  too) and in the advisor/watchdog transcripts in the session's artifacts
+  folder. That covers the main agent, all subagents (inline and
+  background, every turn, with their tokens), the advisor, and omp's side
+  model calls (compaction, judgments, titles, discarded turns, …).
+  Itervox reads the files before and after the turn, so a turn counts only
+  what omp recorded during it. The turn's spend is the larger of that and
+  what the JSON stream reported (below), never the sum, so nothing is
+  counted twice.
+  - Itervox finds the files the way omp does: `OMP_PROFILE` /
+    `PI_PROFILE`, `PI_CODING_AGENT_DIR`, `PI_CONFIG_DIR`, `XDG_DATA_HOME`
+    (from the daemon's environment, the run's environment and leading
+    `NAME=value` words in your command; not variables your login shell
+    profile exports) and `--session-dir` in your command.
+  - Under `isolation: process` Itervox reads them only inside a path the
+    sandbox let omp write, and never inside a denied path.
+  - Bounds: 64 MiB per file and 256 files per session. A missing,
+    unreadable or partial file adds nothing (logged at debug level), and
+    the stream's figure stands. So does `--no-session`, and a turn in which
+    omp moved the session to a new id because another omp process held it.
+- **From the stream** (SSH workers, or when the files cannot be read).
+  omp's subagents (its `task` tool) run as their own sessions, so their
+  messages are not in the stream. The `task` tool's results are, and
+  Itervox counts them, each subagent once per turn:
+  - a subagent that ran inline (the call waited for it): its cost and
+    tokens, from the call's result, including the subagents it spawned
+    itself the same way;
+  - a background subagent (omp's default with `async.enabled`): its cost
+    once it finishes, from the call's progress updates (no tokens: omp
+    reports no breakdown there).
+
+  On an **SSH worker** the session files are on that host and are not
+  read, so the spend the stream does not carry is not counted there: the
+  advisor/watchdog, omp's side model calls, background subagents' tokens,
+  a background agent's later turns after it is messaged again, and
+  background subagents that a subagent spawned. `omp stats` on that host
+  shows the full figure.
 - **Failures.** A failed turn is the last assistant message stopping with
   `error`, and omp exits nonzero; its `errorMessage` is the failure text
   (usage limits and HTTP 429s feed the backend breaker as for OpenCode). A
