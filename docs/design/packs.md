@@ -6,8 +6,8 @@
 A pack is a directory, or a zip of one, that installs a ready-made agent crew
 into an Itervox project: profiles, playbooks, rules, skills, automations and
 `verify` checks, plus a **permissions envelope** that the daemon enforces.
-One pack runs on every backend Itervox drives: Claude Code, Codex, Cursor CLI
-and OpenCode.
+One pack runs on every backend Itervox drives: Claude Code, Codex, Cursor CLI,
+OpenCode and Oh My Pi (`omp`).
 
 Packs are content, not code. Itervox runs nothing from a pack except its
 `verify` checks, which run in the run's worktree (inside the run's sandbox when
@@ -18,14 +18,14 @@ the envelope requires `isolation: process`).
 Goals:
 
 - One format for every backend. A pack written once runs under `claude`,
-  `codex`, `cursor` and `opencode`; switching an issue's backend (by hand or by
+  `codex`, `cursor`, `opencode` and `omp`; switching an issue's backend (by hand or by
   `agent.backend_fallback`) keeps the pack working.
 - Safe to run unattended. The envelope bounds what a pack's agents may do, and
   a project cannot loosen it by accident.
 - Reproducible. A team gets the same pack bytes (lock file), and every run
   records which pack and version it used.
-- Import, not rewrite. Existing Claude Code plugins, Codex skills, Cursor rules
-  and OpenCode agents can be turned into packs.
+- Import, not rewrite. Existing Claude Code plugins, Codex skills, Cursor rules,
+  OpenCode agents and omp plugins can be turned into packs.
 
 Non-goals for v1: a registry, signatures, git or daemon hooks shipped by a pack,
 and backend-native subagents as the unit of a crew (see §6).
@@ -73,7 +73,8 @@ Every file format is one Itervox already reads: profile files follow schema 2
     "claude":   "native",
     "codex":    "native",
     "cursor":   "native",
-    "opencode": "native"
+    "opencode": "native",
+    "omp":      "native"
   },
 
   "provides": {
@@ -150,7 +151,7 @@ A pack's `permissions` are a ceiling, not a suggestion.
   `itervox doctor` and the evidence report both show.
 - **Backend-independent.** The envelope is enforced around the agent process
   (sandbox, egress proxy, guardrail shims, pre-push hook, `push: daemon`), so it
-  holds on all four backends. Per-backend permission flags are derived from
+  holds on every backend. Per-backend permission flags are derived from
   `permission_mode` by the existing runners (`internal/agent/permission.go`).
 - **Install-time review.** `itervox pack install` prints the envelope, the
   exact `verify` commands (they run code in the worktree), the MCP servers and
@@ -180,12 +181,12 @@ does not list.
 Skills live once under `skills/<name>/SKILL.md`. At run time the worker
 materialises the profile's skills into the worktree under a namespaced name
 (`<pack>.<skill>`, e.g. `secfix.sarif-reading`) in two directories, which
-between them cover all four backends:
+between them cover every backend:
 
 | Directory | Read by |
 |---|---|
-| `.agents/skills/` | Codex, Cursor CLI, OpenCode |
-| `.claude/skills/` | Claude Code, Cursor CLI, OpenCode |
+| `.agents/skills/` | Codex, Cursor CLI, OpenCode, omp |
+| `.claude/skills/` | Claude Code, Cursor CLI, OpenCode, omp |
 
 The copies are written into the worktree's `info/exclude` so they never reach a
 commit, and are removed when the run exits. A project's own skill with the same
@@ -217,6 +218,7 @@ flags, so nothing is written into the repository's own config:
 | Codex | `-c mcp_servers.<name>.command=...` overrides (a project `.codex/config.toml` is ignored when the project is untrusted, so flags are the reliable route) |
 | OpenCode | `OPENCODE_CONFIG_CONTENT` (inline JSON config, merged above the project's `opencode.json` and below managed settings) carrying `mcp.servers.<pack>.<name>` entries (`type: local`, `command`, `environment` values as `{env:NAME}`); nothing is written to disk, and namespaced names never replace the repo's own servers |
 | Cursor CLI | no config-path flag; the run writes the servers into the worktree's `.cursor/mcp.json` (`mcpServers`, values as `${env:NAME}` interpolation, so no secret reaches the file) and passes `--approve-mcps`, only when the repo has no `.cursor/mcp.json` of its own (see below); the file is removed when the run exits |
+| omp | no config-path flag found; omp loads project MCP files without asking, so the run writes the pack's servers (`mcpServers` shape) into the worktree's `.omp/mcp.json`, merged into a copy of the repo's own file when it has one, and restores or removes it when the run exits; secret values are passed from the daemon's environment, never written. omp already loads the repo's own servers, so this widens nothing |
 
 A backend with no confirmed delivery route makes `validate` downgrade that
 backend to "no MCP" and say so; a profile that requires an MCP server is then
@@ -251,9 +253,9 @@ wins.
 
 ## 6. Crews are Itervox profiles
 
-Claude Code, Codex, Cursor CLI and OpenCode each have their own subagent format
-(`.claude/agents/*.md`, `.codex/agents/*.toml`, `.cursor/agents/*.md`,
-`.opencode/agents/*.md`) and they do not behave alike non-interactively. A
+Claude Code, Codex, Cursor CLI, OpenCode and omp each have their own subagent
+format (`.claude/agents/*.md`, `.codex/agents/*.toml`, `.cursor/agents/*.md`,
+`.opencode/agents/*.md`, `.omp/agents/*.md`) and they do not behave alike non-interactively. A
 pack's crew is therefore expressed with what Itervox already runs on every
 backend: profiles, `reviewer_chain` and playbooks. Backend-native subagents are
 out of scope for v1; a later version may let a Claude-only profile carry them
@@ -299,10 +301,10 @@ review:
 | Source | Becomes |
 |---|---|
 | Claude Code plugin: `.claude-plugin/plugin.json` | manifest name, version, description, authors |
-| `agents/*.md` (Claude Code, Cursor CLI, OpenCode) / `agents/*.toml` (Codex) | a profile each: body → `INSTRUCTIONS.md`, description → generated `SOUL.md`, model → `models.<backend>` |
+| `agents/*.md` (Claude Code, Cursor CLI, OpenCode, omp) / `agents/*.toml` (Codex) | a profile each: body → `INSTRUCTIONS.md`, description → generated `SOUL.md`, model → `models.<backend>` |
 | `skills/*/SKILL.md` (any) | `provides.skills` |
-| `commands/*.md` (Claude Code, Cursor CLI, OpenCode) | playbooks |
-| `.mcp.json` / `[mcp_servers]` / `opencode.json` `mcp` | `mcp.jsonc` (secret values dropped, names kept) |
+| `commands/*.md` (Claude Code, Cursor CLI, OpenCode, omp) | playbooks |
+| `.mcp.json` / `.omp/mcp.json` / `[mcp_servers]` / `opencode.json` `mcp` | `mcp.jsonc` (secret values dropped, names kept) |
 | `.cursor/rules/*.mdc`, `AGENTS.md` | `rules.json` entries or INSTRUCTIONS.md text (operator chooses) |
 | hooks of any kind | not imported; listed in the report |
 
@@ -326,7 +328,7 @@ versions.
 ## 12. Rollout
 
 1. **v1:** local directories and zips, import, lock file, envelope,
-   provenance, skills delivery for all four backends, MCP for all four.
+   provenance, skills and MCP delivery for every backend.
 2. **v2:** a registry (`itervox pack install acme/secfix`), Ed25519 signatures
    and a trust store.
 
