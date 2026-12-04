@@ -1,7 +1,8 @@
 // SubagentsList — the expanded "Subagents" section of SkillsCard (#86), on
 // the Repo Analysis page's Capabilities section (#200). Lists Claude Code
-// subagents from .claude/agents (project, user) and plugin manifests, with
-// their source, model, tools and file size.
+// subagents from .claude/agents (project, user) and plugin manifests, and omp
+// task agents from .omp/agents and the omp agent directory, with their
+// source, model, tools and file size.
 
 import type { Subagent } from '../../../types/schemas';
 
@@ -10,6 +11,8 @@ const EMPTY_SUBAGENTS: readonly Subagent[] = [];
 function sourceLabel(source: string): string {
   if (source === 'project') return 'project';
   if (source === 'user') return 'user';
+  if (source === 'project-omp') return 'omp project';
+  if (source === 'user-omp') return 'omp user';
   if (source.startsWith('plugin:')) return `plugin ${source.slice('plugin:'.length)}`;
   return source;
 }
@@ -30,7 +33,7 @@ export function SubagentsList({ subagents }: { subagents?: readonly Subagent[] |
           title={a.Description ?? a.FilePath}
         >
           <span className="text-theme-text font-mono" title={a.FilePath}>
-            @agent-{a.Name}
+            {a.Provider === 'omp' ? a.Name : `@agent-${a.Name}`}
           </span>
           <span className="text-theme-muted truncate">
             {sourceLabel(a.Source)}

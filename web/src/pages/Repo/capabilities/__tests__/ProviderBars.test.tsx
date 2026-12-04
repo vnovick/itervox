@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ContextBudget } from '../ContextBudget';
 import { ProviderBreakdown } from '../ProviderBreakdown';
+import { classifyProvider, labelSource } from '../skillsFormat';
 import type { SkillsInventory } from '../../../../types/schemas';
 
 const skill = (Name: string, Provider: string, Source: string, ApproxTokens: number) => ({
@@ -44,5 +45,18 @@ describe('Repo bars are coloured per series', () => {
     );
     expect(new Set(fills).size).toBe(6);
     expect(fills.every((c) => c?.startsWith('bg-theme-series-') === true)).toBe(true);
+  });
+
+  it('counts omp skills in their own series and labels omp sources', () => {
+    const withOmp = {
+      ScanTime: '2026-05-07T10:00:00Z',
+      Skills: [skill('deploy', 'claude', 'project', 400), skill('pg', 'omp', 'project-omp', 200)],
+    } as unknown as SkillsInventory;
+    render(<ProviderBreakdown inventory={withOmp} />);
+    expect(screen.getByTestId('provider-bar-omp')).toHaveClass('bg-theme-series-4');
+    expect(screen.getByTestId('provider-bar-omp')).toHaveStyle({ width: '50%' });
+    expect(labelSource('project-omp')).toBe('omp (project)');
+    expect(labelSource('user-omp')).toBe('omp (user)');
+    expect(classifyProvider({ Provider: 'omp', Source: 'user-omp' })).toBe('omp');
   });
 });

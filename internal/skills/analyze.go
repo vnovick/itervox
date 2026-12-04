@@ -229,13 +229,17 @@ func detectStaleSchedule(inv *Inventory, in AnalyzeInputs) []InventoryIssue {
 }
 
 func detectInstructionShadowing(inv *Inventory) []InventoryIssue {
-	byBaseName := make(map[string][]InstructionDoc)
+	// Grouped per provider too: omp's ~/.omp/agent/AGENTS.md does not
+	// shadow the repository's AGENTS.md that Codex reads.
+	type key struct{ provider, base string }
+	byBaseName := make(map[key][]InstructionDoc)
 	for _, d := range inv.Instructions {
-		base := filepath.Base(d.FilePath)
-		byBaseName[base] = append(byBaseName[base], d)
+		k := key{d.Provider, filepath.Base(d.FilePath)}
+		byBaseName[k] = append(byBaseName[k], d)
 	}
 	var out []InventoryIssue
-	for base, docs := range byBaseName {
+	for k, docs := range byBaseName {
+		base := k.base
 		if len(docs) <= 1 {
 			continue
 		}

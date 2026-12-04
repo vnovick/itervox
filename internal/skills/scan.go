@@ -14,9 +14,15 @@ type ScanOptions struct {
 	SkipCodex bool
 	// SkipPlugins disables the plugin scanner.
 	SkipPlugins bool
+	// SkipOmp disables the Oh My Pi (omp) scanner.
+	SkipOmp bool
+
+	// lookupEnv resolves omp's profile and agent-dir variables (tests);
+	// nil means os.LookupEnv.
+	lookupEnv func(string) (string, bool)
 }
 
-// Scan walks the project + user-home Claude/Codex layout and returns a
+// Scan walks the project + user-home Claude/Codex/omp layout and returns a
 // populated Inventory. Stitches the per-component scanners (T-78..T-83)
 // together; analytics (T-100) and runtime evidence (T-98..T-99) are populated
 // later by the orchestrator.
@@ -108,6 +114,21 @@ func Scan(projectDir, homeDir string, opts ScanOptions) (*Inventory, error) {
 		if promptsDir != "" {
 			inv.WatchDirs = append(inv.WatchDirs, promptsDir)
 		}
+	}
+
+	// Oh My Pi (omp): .omp/ and the omp user agent directory.
+	if !opts.SkipOmp {
+		omp, err := scanOmp(projectDir, effectiveHome, ompUserAgentDir(effectiveHome, opts.lookupEnv))
+		if err != nil {
+			errs = append(errs, err)
+		}
+		inv.Skills = append(inv.Skills, omp.Skills...)
+		inv.Subagents = append(inv.Subagents, omp.Subagents...)
+		inv.Commands = append(inv.Commands, omp.Commands...)
+		inv.MCPServers = append(inv.MCPServers, omp.MCPServers...)
+		inv.Hooks = append(inv.Hooks, omp.Hooks...)
+		inv.Instructions = append(inv.Instructions, omp.Instructions...)
+		inv.WatchDirs = append(inv.WatchDirs, omp.Watch...)
 	}
 
 	if len(errs) > 0 {

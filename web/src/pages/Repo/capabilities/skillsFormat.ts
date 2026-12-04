@@ -40,6 +40,8 @@ const SOURCE_LABELS: Record<string, string> = {
   superpowers: 'Codex (superpowers)',
   'shared-agents': 'Shared (~/.agents)',
   system: 'Claude (system)',
+  'project-omp': 'omp (project)',
+  'user-omp': 'omp (user)',
 };
 
 export function labelSource(source: string): string {
@@ -50,11 +52,17 @@ export function labelSource(source: string): string {
   return source;
 }
 
-/** Bar fill per provider: claude, shared and codex keep one colour across the page. */
-export const PROVIDER_FILL: Record<'claude' | 'codex' | 'shared', string> = {
+/** The providers the skill cost split shows, in display order. */
+export const SKILL_PROVIDERS = ['claude', 'codex', 'omp', 'shared'] as const;
+
+export type SkillProvider = (typeof SKILL_PROVIDERS)[number];
+
+/** Bar fill per provider: claude, shared, codex and omp keep one colour across the page. */
+export const PROVIDER_FILL: Record<SkillProvider, string> = {
   claude: 'bg-theme-series-1',
   shared: 'bg-theme-series-2',
   codex: 'bg-theme-series-3',
+  omp: 'bg-theme-series-4',
 };
 
 /** Bar fill per capability kind (context budget), one data series each. */
@@ -67,11 +75,9 @@ export const SECTION_FILL: Record<SectionKey, string> = {
   instructions: 'bg-theme-series-6',
 };
 
-export function classifyProvider(s: {
-  Provider: string;
-  Source: string;
-}): 'claude' | 'codex' | 'shared' {
+export function classifyProvider(s: { Provider: string; Source: string }): SkillProvider {
   // Trust Source first — it carries higher-resolution truth than Provider.
+  if (s.Provider === 'omp' || s.Source.endsWith('-omp')) return 'omp';
   if (s.Source.includes('codex') || s.Source === 'superpowers') return 'codex';
   if (s.Source === 'shared-agents') return 'shared';
   return s.Provider === 'codex' ? 'codex' : 'claude';
