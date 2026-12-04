@@ -30,7 +30,7 @@ func writeBackendProbe(t *testing.T, dir, outDir, stream string, promptArg bool)
 	return exe
 }
 
-// TestBackendRunnersSSHLaunchPath: an OpenCode, Cursor or custom turn on an
+// TestBackendRunnersSSHLaunchPath: an OpenCode, Cursor, omp or custom turn on an
 // SSH worker runs through the same remote wrapper as claude/codex: in the
 // workspace, with the ITERVOX_AGENT marker (and the custom protocol's
 // variables) exported, the prompt delivered (stdin, or Cursor's last
@@ -50,6 +50,9 @@ func TestBackendRunnersSSHLaunchPath(t *testing.T) {
 		{"cursor", agent.NewCursorRunner(), true,
 			`{"type":"result","is_error":false,"result":"remote ok","session_id":"cur_r"}`,
 			[]string{"-p", "--output-format", "stream-json", "--resume", "sid-1", "--force", "--trust", "--", "it's a \"prompt\"\nline 2"}, nil},
+		{"omp", agent.NewOMPRunner(), false,
+			`{"type":"session","version":3,"id":"sid-1"}` + "\n" + `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"remote ok"}],"stopReason":"stop"}}`,
+			[]string{"-p", "--mode", "json", "--no-title", "--session-id", "sid-1", "--approval-mode", "yolo"}, nil},
 		{"custom", agent.NewCustomRunner(), false,
 			`{"type":"session","session_id":"cus_r"}` + "\n" + `{"type":"done","result":"remote ok"}`,
 			nil, []string{"ITERVOX_AGENT_PROTOCOL=1", "ITERVOX_SESSION_ID=sid-1", "ITERVOX_PERMISSION_MODE=bypass"}},

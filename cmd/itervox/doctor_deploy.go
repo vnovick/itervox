@@ -150,11 +150,12 @@ func runDeployChecks(ctx context.Context, cfg *config.Config, workflowPath strin
 var unprobedCredentialHints = map[string]string{
 	config.BackendOpenCode: "not probed — run `opencode auth list` as the daemon's user to confirm a provider is logged in",
 	config.BackendCursor:   "not probed — run `cursor-agent status` as the daemon's user (or set CURSOR_API_KEY)",
+	config.BackendOMP:      "not probed — run `omp usage` as the daemon's user to list the logged-in providers (`omp login` adds one)",
 	config.BackendCustom:   "not probed — a custom backend's command owns its credentials",
 }
 
 // unprobedCredentialChecks lists, as skipped, the credentials of each
-// OpenCode, Cursor or custom backend in use.
+// OpenCode, Cursor, omp or custom backend in use.
 func unprobedCredentialChecks(used map[string]bool) []deployCheck {
 	var out []deployCheck
 	for _, b := range config.SupportedBackends {

@@ -829,9 +829,10 @@ var errStreamLineTooLong = fmt.Errorf("agent: stream line exceeds %d MiB cap", m
 // isTerminalStreamType reports whether a top-level "type" ends a turn for
 // any parser: Claude and Cursor "result" (ParseLine), Codex
 // "turn.completed" / "turn.failed" (ParseCodexLine), the custom protocol's
-// "done" / "failed" (ParseCustomLine; OpenCode has no terminal line). One set serves both runners — a
-// Claude-only type on the Codex stream merely buffers and is then ignored by
-// ParseCodexLine.
+// "done" / "failed" (ParseCustomLine; OpenCode has no terminal line, and
+// omp's agent_end carries every message of the loop, so it stays a
+// skippable line). One set serves both runners — a Claude-only type on
+// the Codex stream merely buffers and is then ignored by ParseCodexLine.
 func isTerminalStreamType(t string) bool {
 	switch t {
 	case "result", "turn.completed", "turn.failed", "done", "failed":
