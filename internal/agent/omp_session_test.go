@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -179,18 +181,67 @@ func TestOMPSessionSpendMissingFile(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// TestOMPSessionSpendSkipsSSH: on an SSH worker the session files are on
-// that host; nothing local is read even when a matching tree exists here.
-func TestOMPSessionSpendSkipsSSH(t *testing.T) {
+// TestOMPRemoteTotalsScriptMatchesLocal: the read-only script an SSH
+// worker runs finds the session file the way omp does (here run by a
+// local bash in place of the worker's) and its output sums to the same
+// totals as the local reader: every billed entry of the tree, each once,
+// not the gc scratch copy or a rewrite temp.
+func TestOMPRemoteTotalsScriptMatchesLocal(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil || runtime.GOOS == "windows" {
+		t.Skip("needs a unix bash, as on an SSH worker")
+	}
 	home := ompIsolateEnv(t)
-	writeOMPSessionTree(t, home)
-	spend := beginOMPSessionSpend(context.Background(), slog.Default(), nil, "omp", "/ws", "worker-1")
-	assert.Nil(t, spend)
-	res := TurnResult{SessionID: ompFixtureSessionID}
-	cost, known := spend.apply(slog.Default(), &res, 0.056, true)
-	assert.True(t, known)
-	assert.InDelta(t, 0.056, cost, 1e-12)
-	assert.Zero(t, res.InputTokens)
+	main := writeOMPSessionTree(t, home)
+	want, ok := readOMPSessionTotals(main)
+	require.True(t, ok)
+	ws := t.TempDir()
+	run := func(command string, env ...string) (ompSessionTotals, bool, error) {
+		script := ompRemoteTotalsScript(parseOMPCommand(command), ws, ompFixtureSessionID)
+		cmd := exec.Command("bash", "-c", "echo 'motd from a login profile'; "+script)
+		cmd.Env = append(os.Environ(), env...)
+		out, err := cmd.Output()
+		require.NoError(t, err)
+		return parseRemoteOMPTotals(strings.NewReader(string(out)))
+	}
+	got, found, err := run("omp --model a/b")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.InDelta(t, want.cost, got.cost, 1e-12)
+	assert.True(t, got.costKnown)
+	assert.Equal(t, want.usage, got.usage)
+
+	// A profile from the command's assignment, PI_CONFIG_DIR from the
+	// environment, and --session-dir relative to the workspace.
+	prof := filepath.Join(home, ".pi", "profiles", "work", "agent", "sessions", "b", "x_"+ompFixtureSessionID+".jsonl")
+	writeOMPFile(t, prof, ompHeader(ompFixtureSessionID), ompAssistantEntry("p0000001", 10, 1, 0, 0.25))
+	got, found, err = run("OMP_PROFILE=work omp", "PI_CONFIG_DIR=.pi")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.InDelta(t, 0.25, got.cost, 1e-12)
+	rel := filepath.Join(ws, "sd", "x_"+ompFixtureSessionID+".jsonl")
+	writeOMPFile(t, rel, ompHeader(ompFixtureSessionID), ompAssistantEntry("r0000001", 10, 1, 0, 0.5))
+	got, found, err = run("omp --session-dir sd")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.InDelta(t, 0.5, got.cost, 1e-12)
+
+	_, found, err = run("omp", "HOME="+t.TempDir())
+	require.NoError(t, err)
+	assert.False(t, found, "no session file on the worker")
+}
+
+// TestParseRemoteOMPTotalsBounds: output cut before the marker, and
+// output over the byte cap, are errors (the stream's figure then stands).
+func TestParseRemoteOMPTotalsBounds(t *testing.T) {
+	_, _, err := parseRemoteOMPTotals(strings.NewReader("profile noise\n"))
+	require.Error(t, err)
+	big := ompSSHMarker + "found\n" + strings.Repeat(ompAssistantEntry("a0000001", 1, 1, 0, 0.1), ompSSHMaxBytes/400+1)
+	_, _, err = parseRemoteOMPTotals(strings.NewReader(big))
+	require.Error(t, err)
+	tot, found, err := parseRemoteOMPTotals(strings.NewReader(ompSSHMarker + "found\n" + ompAssistantEntry("a0000001", 1, 1, 0, 0.1)))
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.InDelta(t, 0.1, tot.cost, 1e-12)
 }
 
 // TestOMPSessionLocatorFollowsOmpResolution: the sessions directory comes

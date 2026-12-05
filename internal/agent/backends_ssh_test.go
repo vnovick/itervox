@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -89,4 +90,73 @@ func TestBackendRunnersSSHLaunchPath(t *testing.T) {
 			assert.Contains(t, res.LastText+res.ResultText, "remote ok")
 		})
 	}
+}
+
+// ompSSHEntry is a billed assistant entry of an omp session file
+// (docs/session.md "File Format" of oh-my-pi 19.4.2).
+func ompSSHEntry(id string, in, out int, cost float64) string {
+	return fmt.Sprintf(`{"type":"message","id":%q,"parentId":null,"timestamp":"2026-11-30T10:20:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"x"}],"usage":{"input":%d,"output":%d,"cacheRead":0,"cacheWrite":0,"totalTokens":%d,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":%g}},"stopReason":"stop"}}`+"\n",
+		id, in, out, in+out, cost)
+}
+
+// TestOMPSSHCountsRemoteSessionFileSpend: on an SSH worker the session
+// tree's totals are read on that host through the same ssh transport,
+// before and after a resumed turn; the turn's spend is the larger of that
+// delta and the stream's sum. The remote omp records an advisor call the
+// stream does not carry. When the files cannot be found on the worker the
+// stream's figure stands. Live steering is not used on SSH: the turn stays
+// in print mode.
+func TestOMPSSHCountsRemoteSessionFileSpend(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake ssh runs a unix bash")
+	}
+	installFaithfulFakeSSH(t, "/bin/bash")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, k := range []string{"OMP_PROFILE", "PI_PROFILE", "PI_CODING_AGENT_DIR", "PI_CONFIG_DIR", "XDG_DATA_HOME"} {
+		t.Setenv(k, "")
+	}
+	sid := "019c625b-b900-7000-8000-0000000055a1"
+	main := filepath.Join(home, ".omp", "agent", "sessions", "-ws", "2026_"+sid+".jsonl")
+	advisor := filepath.Join(strings.TrimSuffix(main, ".jsonl"), "__advisor.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(advisor), 0o755))
+	// Earlier turns: 1.0 in the session, 0.5 by the advisor.
+	require.NoError(t, os.WriteFile(main, []byte(`{"type":"session","version":3,"id":"`+sid+`"}`+"\n"+ompSSHEntry("a0000001", 1000, 100, 1.0)), 0o644))
+	require.NoError(t, os.WriteFile(advisor, []byte(ompSSHEntry("v0000001", 500, 50, 0.5)), 0o644))
+
+	// The remote omp's turn: one request the stream reports (0.01) and an
+	// advisor call (0.004) only the files hold.
+	bin, out, ws := t.TempDir(), t.TempDir(), t.TempDir()
+	stream := `{"type":"session","version":3,"id":"` + sid + `"}` + "\n" +
+		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"remote ok"}],"usage":{"input":40,"output":4,"cacheRead":0,"cost":{"total":0.01}},"stopReason":"stop"}}` + "\n" +
+		`{"type":"agent_end","messages":[],"isTerminal":true}`
+	exe := writeBackendProbe(t, bin, out, stream, false)
+	turn := filepath.Join(bin, "omp-turn")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s' %s >> %s\nprintf '%%s' %s >> %s\nexec %s \"$@\"\n",
+		agent.ShellQuote(ompSSHEntry("a0000002", 40, 4, 0.01)), agent.ShellQuote(main),
+		agent.ShellQuote(ompSSHEntry("v0000002", 20, 2, 0.004)), agent.ShellQuote(advisor), exe)
+	require.NoError(t, os.WriteFile(turn, []byte(script), 0o755))
+
+	inbox := make(chan agent.SteerMessage, 1)
+	ctx := agent.WithSteering(context.Background(), agent.NewSteering(inbox, true, nil))
+	res, err := agent.NewOMPRunner().RunTurn(ctx, slog.Default(), nil, &sid, "p", ws, turn,
+		"worker.example.test", "", 30000, 60000, agent.PermissionBypass)
+	require.NoError(t, err)
+	require.False(t, res.Failed, res.FailureText)
+	require.NotNil(t, res.CostUSD)
+	assert.InDelta(t, 0.014, *res.CostUSD, 1e-9, "the remote files' delta: the request and the advisor call")
+	assert.Equal(t, 60, res.InputTokens)
+	assert.Equal(t, 6, res.OutputTokens)
+	argv, err := os.ReadFile(filepath.Join(out, "argv"))
+	require.NoError(t, err)
+	assert.Equal(t, "-p\n--mode\njson\n--no-title\n--session-id\n"+sid+"\n--approval-mode\nyolo\n", string(argv),
+		"print mode on SSH, live steering or not")
+
+	// The files cannot be found on the worker: the stream's figure stands.
+	t.Setenv("HOME", t.TempDir())
+	res, err = agent.NewOMPRunner().RunTurn(context.Background(), slog.Default(), nil, &sid, "p", ws, exe,
+		"worker.example.test", "", 30000, 60000, agent.PermissionBypass)
+	require.NoError(t, err)
+	require.NotNil(t, res.CostUSD)
+	assert.InDelta(t, 0.01, *res.CostUSD, 1e-9)
 }

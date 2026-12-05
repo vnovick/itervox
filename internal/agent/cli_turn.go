@@ -45,6 +45,25 @@ type cliTurn struct {
 	env []string
 	// parse maps one stdout line to a StreamEvent.
 	parse func([]byte) (StreamEvent, error)
+	// input, when set, owns the agent's stdin for the whole turn in place
+	// of the prompt file: a protocol the runner speaks while the turn runs
+	// (omp's RPC mode, omp_rpc.go). Local turns only.
+	input cliTurnInput
+}
+
+// cliTurnInput is a turn's stdin when the runner talks to the agent while
+// it runs. runCLITurn opens it before the agent starts, starts it once the
+// agent is running, and closes it on every return.
+type cliTurnInput interface {
+	// open returns the agent's end of a new pipe: its stdin (direct exec)
+	// or fd 3 (login shell, see localPromptRedirect).
+	open() (*os.File, error)
+	// start begins writing. The parent's copy of the agent's end is
+	// closed, so the agent's exit makes writes fail instead of block.
+	start()
+	// close ends the input and waits for its writer; started reports
+	// whether start ran (the agent started).
+	close(started bool)
 }
 
 // shellSafeWord matches an argument bash reads literally without quotes.
@@ -186,10 +205,19 @@ func runCLITurn(ctx context.Context, log Logger, onProgress func(TurnResult), t 
 		}
 	}
 	defer cancel()
+	if t.input != nil && workerHost != "" {
+		err := fmt.Errorf("%s: a live input needs a local turn", t.name)
+		return TurnResult{Failed: true, FailureText: err.Error()}, out, err
+	}
 
 	var cmd *exec.Cmd
 	var stdinFeed *remoteStdin // SSH only: the script, then held open (CORE-155)
-	var promptIn *os.File      // local only: the prompt, for the CLI's stdin or fd 3 (CORE-156)
+	var liveIn *os.File        // local only: t.input's end for the agent
+	inputStarted := false
+	if t.input != nil {
+		defer func() { t.input.close(inputStarted) }()
+	}
+	var promptIn *os.File // local only: the prompt, for the CLI's stdin or fd 3 (CORE-156)
 	defer func() { closePromptFile(promptIn) }()
 	if workerHost != "" {
 		shellCmd := remotePromptAssignment(prompt) + t.shellCmd(t.remotePromptTail())
@@ -212,6 +240,11 @@ func runCLITurn(ctx context.Context, log Logger, onProgress func(TurnResult), t 
 	} else {
 		shell := loginShell()
 		var err error
+		if t.input != nil {
+			if liveIn, err = t.input.open(); err != nil {
+				return TurnResult{Failed: true, FailureText: err.Error()}, out, err
+			}
+		}
 		if name, head, direct := directInvocation(t.command, shell, t.fallback); direct {
 			argv := []string{name}
 			if t.subcommand != "" {
@@ -221,15 +254,19 @@ func runCLITurn(ctx context.Context, log Logger, onProgress func(TurnResult), t 
 			if cmd, err = agentCommand(ctx, turnCtx, argv); err != nil { // #258: sandboxed when the run asks
 				return TurnResult{Failed: true, FailureText: err.Error()}, out, err
 			}
-			if !t.promptArg {
+			if liveIn != nil {
+				cmd.Stdin = liveIn
+			} else if !t.promptArg {
 				if promptIn, err = promptFile(prompt); err != nil {
 					return TurnResult{Failed: true, FailureText: err.Error()}, out, err
 				}
 				setPromptStdin(cmd, promptIn)
 			}
 		} else {
-			if promptIn, err = promptFile(prompt); err != nil {
-				return TurnResult{Failed: true, FailureText: err.Error()}, out, err
+			if liveIn == nil {
+				if promptIn, err = promptFile(prompt); err != nil {
+					return TurnResult{Failed: true, FailureText: err.Error()}, out, err
+				}
 			}
 			// fd 3, not stdin: a login profile that reads stdin cannot
 			// eat the prompt (see ClaudeRunner.RunTurn).
@@ -237,7 +274,11 @@ func runCLITurn(ctx context.Context, log Logger, onProgress func(TurnResult), t 
 			if cmd, err = agentCommand(ctx, turnCtx, argv); err != nil { // #258
 				return TurnResult{Failed: true, FailureText: err.Error()}, out, err
 			}
-			setPromptFD3(cmd, promptIn)
+			if liveIn != nil {
+				setPromptFD3(cmd, liveIn)
+			} else {
+				setPromptFD3(cmd, promptIn)
+			}
 		}
 	}
 	setProcessGroup(cmd)
@@ -263,6 +304,10 @@ func runCLITurn(ctx context.Context, log Logger, onProgress func(TurnResult), t 
 		return TurnResult{Failed: true}, out, fmt.Errorf("%s: start: %w", t.name, err)
 	}
 	stdinFeed.start()
+	if t.input != nil {
+		inputStarted = true
+		t.input.start()
+	}
 	if workerHost == "" {
 		defer procgroup.Track(ctx, cmd)() // CORE-042
 	}

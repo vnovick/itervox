@@ -214,6 +214,7 @@ type ompStream struct {
 	lastError  string // its errorMessage
 	lastStatus int    // its errorStatus
 	costCapMsg string // a cost-gate refusal notice
+	errNotice  string // the last other error notice (a failure text when the run's end was not read)
 	sawEnd     bool   // a terminal agent_end became the turn's result
 
 	// Subagent spend (omp_subagents.go): subagents already counted, and
@@ -238,8 +239,11 @@ func (s *ompStream) parse(line []byte) (StreamEvent, error) {
 	case ev.Type == EventSystem && ev.Subtype == ompSubtypeTurnEnd:
 		return s.result(), nil
 	case ev.Type == EventError:
-		if ev.Subtype == "cost-gate" && ev.Message != "" {
+		switch {
+		case ev.Subtype == "cost-gate" && ev.Message != "":
 			s.costCapMsg = ev.Message
+		case ev.Message != "":
+			s.errNotice = ev.Message
 		}
 	case ev.Type == EventAssistant && len(ev.ToolCalls) == 1:
 		if !ev.InProgress && ev.ToolCalls[0].Name == "task" {

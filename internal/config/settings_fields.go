@@ -75,7 +75,7 @@ var SettingFields = []SettingField{
 		Description: "Default for profiles that do not set push: agent (the agent pushes, under the guardrails), or daemon (patches only: the agent gets no forge credentials and Itervox pushes after its checks; needs guardrails.enabled). Read at load time."},
 	{Key: "agent.live_steering", Type: TypeBoolean, Group: "Core", Default: false,
 		Label:       "Live steering",
-		Description: "Lets a Sessions-panel message reach a running local Claude turn mid-turn (stream-json stdin). Off, and always for Codex and SSH workers, a message is delivered as the next turn's prompt. Keep off when agent.command is a wrapper script that reads stdin to EOF. Read at startup."},
+		Description: "Lets a Sessions-panel message reach a running local Claude turn (stream-json stdin) or omp turn (RPC mode) mid-turn. Off, and always for other backends and SSH workers, a message is delivered as the next turn's prompt. Keep off when agent.command is a wrapper script that reads stdin to EOF. Read at startup."},
 	{Key: "agent.max_automation_queue_length", Type: TypeInteger, Group: "Capacity", Default: 100, Minimum: ptr(1),
 		Label:       "Automation queue length",
 		Description: "Most automation dispatches waiting for capacity or dependencies."},

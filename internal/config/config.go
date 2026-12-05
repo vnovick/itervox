@@ -671,7 +671,8 @@ type AgentConfig struct {
 	// LiveSteering (#178) lets an operator message from the Sessions panel
 	// reach a running local Claude turn mid-turn: the turn runs with
 	// `--input-format stream-json` and the message is written into its
-	// stdin. Off (default), and always for Codex and SSH workers, a message
+	// stdin (an omp turn runs in RPC mode and gets it as a steer command).
+	// Off (default), and always for other backends and SSH workers, a message
 	// waits for the current turn to end and is delivered as the prompt of
 	// the next turn, which resumes the same session. Opt-in because a
 	// wrapper script that reads its stdin to EOF before starting never sees

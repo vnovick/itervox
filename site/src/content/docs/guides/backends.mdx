@@ -131,16 +131,26 @@ Each turn runs omp in print mode:
 omp [your flags] -p --mode json --no-title [--session-id <id>] --approval-mode yolo|write   # prompt on stdin
 ```
 
+With [`agent.live_steering: true`](/guides/sessions/#live-steering), a turn
+on a local worker runs in omp's RPC mode instead, so Sessions-panel messages
+reach the running turn (see **Steering** below):
+
+```sh
+omp [your flags] --mode rpc --no-ui --no-title [--session-id <id>] --approval-mode yolo|write   # commands on stdin
+```
+
 - **Model.** Choose one with `--model provider/id` (or a role such as
   `--model @slow`) in your command; other launch flags you put there
   (`--thinking high`, `--max-cost 5`) are passed as written.
 - **Resume.** The stream's first line is the session header; its `id` (a
   UUID) is passed back with `--session-id` on the next turn and when an
-  answered question resumes the run, which reopens that saved session.
+  answered question resumes the run, which reopens that saved session. (In
+  RPC mode the id comes from omp's `get_session_stats` answer.)
   `--no-title` skips the session-title model call each run would make.
 - **Permissions.** Print mode has no approval dialog: a call the approval
   mode would prompt for is refused and the model is told — the run never
-  waits. `permission_mode: bypass` (the default) passes
+  waits. RPC mode runs with `--no-ui`, which refuses those calls the same
+  way; any dialog request omp sends anyway is answered as cancelled. `permission_mode: bypass` (the default) passes
   `--approval-mode yolo`: every tool tier is approved. `permission_mode:
   sandbox` passes `--approval-mode write`: reads, file edits and MCP tools
   are approved, and `exec`-tier calls (`bash`, `eval`, browser, subagents)
@@ -153,7 +163,7 @@ omp [your flags] -p --mode json --no-title [--session-id <id>] --approval-mode y
   and omp's own cost estimate (`usage.cost.total`); Itervox sums them per
   turn (cache reads as cached input) and reports the session's running
   cost, like Claude's.
-- **Everything omp bills, on a local worker.** After each turn Itervox
+- **Everything omp bills.** After each turn Itervox
   reads the run's own omp session files, read-only, and counts what
   `omp stats` counts: every assistant message and every `model_usage`
   entry in the session file, in each subagent's session file (nested ones
@@ -176,7 +186,16 @@ omp [your flags] -p --mode json --no-title [--session-id <id>] --approval-mode y
     unreadable or partial file adds nothing (logged at debug level), and
     the stream's figure stands. So does `--no-session`, and a turn in which
     omp moved the session to a new id because another omp process held it.
-- **From the stream** (SSH workers, or when the files cannot be read).
+  - On an **SSH worker** the files are read on that host, over the same
+    `ssh` connection settings the turn uses, by a short read-only script
+    (`ls`, `find`, `cat`, `grep`, `head` under `bash -l`; nothing is
+    written there). It resolves the sessions directory from the worker's
+    login environment the same way, plus the `NAME=value` words and
+    `--session-dir` in your command, and sends back only the lines that can
+    be billed entries. Bounds: 15 seconds and 32 MiB of output per read,
+    255 artifact files. A failed, slow or oversized read leaves the
+    stream's figure, as does a worker without `grep`.
+- **From the stream** (when the files cannot be read).
   omp's subagents (its `task` tool) run as their own sessions, so their
   messages are not in the stream. The `task` tool's results are, and
   Itervox counts them, each subagent once per turn:
@@ -187,24 +206,43 @@ omp [your flags] -p --mode json --no-title [--session-id <id>] --approval-mode y
     once it finishes, from the call's progress updates (no tokens: omp
     reports no breakdown there).
 
-  On an **SSH worker** the session files are on that host and are not
-  read, so the spend the stream does not carry is not counted there: the
-  advisor/watchdog, omp's side model calls, background subagents' tokens,
-  a background agent's later turns after it is messaged again, and
-  background subagents that a subagent spawned. `omp stats` on that host
-  shows the full figure.
+  When only the stream counts, the spend it does not carry is missing:
+  the advisor/watchdog, omp's side model calls, background subagents'
+  tokens, a background agent's later turns after it is messaged again, and
+  background subagents that a subagent spawned. `omp stats` shows the full
+  figure.
 - **Failures.** A failed turn is the last assistant message stopping with
   `error`, and omp exits nonzero; its `errorMessage` is the failure text
   (usage limits and HTTP 429s feed the backend breaker as for OpenCode). A
   request omp retries itself and then completes is not a failure. A
   `--max-cost` stop exits `3` with the `cost-gate` notice as the failure
-  text.
+  text. In RPC mode the failure is the prompt's `prompt_result` with
+  `status: "error"` (its `error.message`, an `httpStatus` of 429 as a
+  rate limit, `code: "cost_cap"` for `--max-cost`).
 - **Long runs.** omp keeps a print-mode run alive while background jobs it
-  started (`async.printWake`) are still running; Itervox's
+  started (`async.printWake`) are still running; in RPC mode the turn ends
+  at the prompt's `prompt_result` when omp reports the session settled,
+  else at the `session_settled` that follows its background work. Itervox's
   `agent.turn_timeout_ms` bounds the turn as for every backend.
-- **Steering.** Messages you send from the Sessions panel reach omp on the
-  next turn's prompt (resume), as for Codex and OpenCode; omp's RPC mode
-  (live steering) is not used.
+- **Steering.** With `agent.live_steering` on a local worker, the prompt is
+  an RPC `prompt` command and each message you send from the Sessions panel
+  is an RPC `steer` command written while the run lasts: omp adds it at its
+  next turn or tool-call boundary, and the panel marks it delivered (live)
+  once the run takes it. When the prompt's result arrives Itervox asks omp
+  for the session id once more (omp can move a session to a new id when
+  another process holds it; the next turn then resumes the new id, and this
+  turn counts the stream's spend only), closes omp's stdin, and omp exits.
+  A message that arrives after the run's end, or that omp refuses, is
+  delivered on the next turn instead. So is one omp queued just as the run
+  ended: if no new run starts to take it within 3 seconds, Itervox
+  withdraws it with omp's `abort_and_restore_queue` and ends the turn
+  rather than waiting for the timeout (this also stops any background job
+  omp still had running). Without live
+  steering, and always on SSH workers (the ssh connection's stdin carries
+  the remote script), messages reach omp as the next turn's prompt
+  (resume), as for Codex and OpenCode. As for Claude, keep live steering
+  off when your command is a wrapper script that reads its stdin to the
+  end before starting omp.
 - **Questions:** as for OpenCode, only the sentinel parks an issue.
 - **Models.** `itervox models refresh --backend omp` (and the dashboard's
   Refresh) fills `agent.available_models.omp` from `omp models --json`. It

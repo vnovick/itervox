@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -140,6 +141,35 @@ func newOMPSessionLocator(ctx context.Context, command, workspace string) ompSes
 	for _, k := range runEnv.Unset {
 		delete(env, k)
 	}
+	cmd := parseOMPCommand(command)
+	for _, kv := range cmd.assign {
+		env[kv[0]] = kv[1]
+	}
+	l := ompSessionLocator{
+		lookup:     func(k string) (string, bool) { v, ok := env[k]; return v, ok },
+		goos:       runtime.GOOS,
+		workspace:  workspace,
+		iso:        IsolationFrom(ctx),
+		sessionDir: cmd.sessionDir,
+		noSession:  cmd.noSession,
+	}
+	l.home = env["HOME"]
+	if l.home == "" {
+		l.home, _ = os.UserHomeDir()
+	}
+	return l
+}
+
+// ompCommand is what the configured command says about omp's session
+// files: its leading NAME=value assignments, --session-dir, --no-session.
+type ompCommand struct {
+	assign     [][2]string
+	sessionDir string
+	noSession  bool
+}
+
+func parseOMPCommand(command string) ompCommand {
+	var c ompCommand
 	fields := strings.Fields(command)
 	i := 0
 	for ; i < len(fields); i++ {
@@ -147,29 +177,19 @@ func newOMPSessionLocator(ctx context.Context, command, workspace string) ompSes
 		if !ok || !shellIdentifier(k) {
 			break
 		}
-		env[k] = unquoteSimple(v)
-	}
-	l := ompSessionLocator{
-		lookup:    func(k string) (string, bool) { v, ok := env[k]; return v, ok },
-		goos:      runtime.GOOS,
-		workspace: workspace,
-		iso:       IsolationFrom(ctx),
-	}
-	l.home = env["HOME"]
-	if l.home == "" {
-		l.home, _ = os.UserHomeDir()
+		c.assign = append(c.assign, [2]string{k, unquoteSimple(v)})
 	}
 	for j := i; j < len(fields); j++ {
 		switch f := fields[j]; {
 		case f == "--no-session":
-			l.noSession = true
+			c.noSession = true
 		case f == "--session-dir" && j+1 < len(fields):
-			l.sessionDir = unquoteSimple(fields[j+1])
+			c.sessionDir = unquoteSimple(fields[j+1])
 		case strings.HasPrefix(f, "--session-dir="):
-			l.sessionDir = unquoteSimple(strings.TrimPrefix(f, "--session-dir="))
+			c.sessionDir = unquoteSimple(strings.TrimPrefix(f, "--session-dir="))
 		}
 	}
-	return l
+	return c
 }
 
 func shellIdentifier(s string) bool {
@@ -322,14 +342,21 @@ func (t *ompSessionTotals) addFile(path string, seen map[string]bool) bool {
 	}
 	defer func() { _ = f.Close() }() // read-only: nothing to flush
 	t.files++
-	r := bufio.NewReaderSize(io.LimitReader(f, ompSessionMaxFileBytes), 64<<10)
+	t.addLines(io.LimitReader(f, ompSessionMaxFileBytes), seen)
+	return true
+}
+
+// addLines adds the billed entries of a JSONL stream; a partial last line
+// is skipped.
+func (t *ompSessionTotals) addLines(in io.Reader, seen map[string]bool) {
+	r := bufio.NewReaderSize(in, 64<<10)
 	for {
 		line, err := r.ReadBytes('\n')
 		if len(line) > 0 && err == nil { // a partial last line is skipped
 			t.addLine(line, seen)
 		}
 		if err != nil {
-			return true
+			return
 		}
 	}
 }
@@ -380,10 +407,33 @@ func (t ompSessionTotals) since(before ompSessionTotals) ompSessionTotals {
 	return d
 }
 
-// ompSessionSpend reads a local turn's session tree before and after the
-// turn. Nil for an SSH worker: the files are on that host.
+// ompTotalsReader reads a session tree's totals by session id: found is
+// false when the session file does not exist (or may not be read), err is
+// set when it exists but could not be read in full.
+type ompTotalsReader func(id string) (t ompSessionTotals, found bool, err error)
+
+// errOMPSessionUnreadable reports a session file that could not be opened.
+var errOMPSessionUnreadable = errors.New("omp: session file unreadable")
+
+// localOMPTotals reads the tree on this machine (newOMPSessionLocator).
+func localOMPTotals(loc ompSessionLocator) ompTotalsReader {
+	return func(id string) (ompSessionTotals, bool, error) {
+		file := loc.sessionFile(id)
+		if file == "" {
+			return ompSessionTotals{}, false, nil
+		}
+		t, ok := readOMPSessionTotals(file)
+		if !ok {
+			return t, true, errOMPSessionUnreadable
+		}
+		return t, true, nil
+	}
+}
+
+// ompSessionSpend reads a turn's session tree before and after the turn:
+// on this machine, or over SSH on the worker (omp_session_ssh.go).
 type ompSessionSpend struct {
-	loc      ompSessionLocator
+	read     ompTotalsReader
 	resumeID string // the resumed session's id ("" for a fresh turn)
 	before   ompSessionTotals
 	usable   bool // before is a valid baseline
@@ -392,24 +442,26 @@ type ompSessionSpend struct {
 // beginOMPSessionSpend takes the baseline: the resumed session's totals,
 // or zero for a fresh session.
 func beginOMPSessionSpend(ctx context.Context, log Logger, sessionID *string, command, workspace, workerHost string) *ompSessionSpend {
+	s := &ompSessionSpend{usable: true}
 	if workerHost != "" {
-		return nil
+		s.read = remoteOMPTotals(ctx, workerHost, command, workspace)
+	} else {
+		s.read = localOMPTotals(newOMPSessionLocator(ctx, command, workspace))
 	}
-	s := &ompSessionSpend{loc: newOMPSessionLocator(ctx, command, workspace), usable: true}
 	if sessionID == nil || *sessionID == "" {
 		return s
 	}
 	s.resumeID = *sessionID
-	file := s.loc.sessionFile(s.resumeID)
-	if file == "" {
-		return s // omp starts a new session under this id: zero baseline
-	}
-	before, ok := readOMPSessionTotals(file)
-	if !ok {
-		log.Debug("omp: session file unreadable before the turn; counting the stream's spend only", "path", file)
+	before, found, err := s.read(s.resumeID)
+	switch {
+	case err != nil:
+		log.Debug("omp: session files unreadable before the turn; counting the stream's spend only", "session_id", s.resumeID, "error", err)
 		s.usable = false
+	case !found:
+		// omp starts a new session under this id: zero baseline.
+	default:
+		s.before = before
 	}
-	s.before = before
 	return s
 }
 
@@ -426,9 +478,9 @@ func (s *ompSessionSpend) apply(log Logger, result *TurnResult, streamCost float
 		log.Debug("omp: session id changed during the turn; counting the stream's spend only", "session_id", result.SessionID)
 		return streamCost, streamKnown
 	}
-	after, ok := readOMPSessionTotals(s.loc.sessionFile(result.SessionID))
-	if !ok {
-		log.Debug("omp: session file not found or unreadable; counting the stream's spend only", "session_id", result.SessionID)
+	after, found, err := s.read(result.SessionID)
+	if err != nil || !found {
+		log.Debug("omp: session files not found or unreadable; counting the stream's spend only", "session_id", result.SessionID, "error", err)
 		return streamCost, streamKnown
 	}
 	d := after.since(s.before)

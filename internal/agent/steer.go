@@ -25,7 +25,9 @@ import (
 //     runs; stdin is closed when the turn's result event arrives, so the CLI
 //     finishes whatever it has read and exits. Opt-in (agent.live_steering):
 //     a wrapper script that reads stdin to EOF before it starts would never
-//     see EOF in this mode.
+//     see EOF in this mode. A local omp turn is live the same way through
+//     omp's RPC mode: the prompt and each message are RPC commands, and a
+//     message counts as delivered when omp accepts it (omp_rpc.go).
 //   - resume: everywhere else (codex `exec` cannot take input mid-run; SSH
 //     workers; live steering off) the message waits for the current turn to
 //     end and is delivered as the prompt of the next turn, which resumes the
@@ -51,8 +53,9 @@ type Steering struct {
 }
 
 // NewSteering returns the steering of one run. live enables writing into a
-// local claude turn's stdin; delivered is called after a message was written
-// into the live session (from the runner's writer goroutine).
+// local claude or omp turn's stdin; delivered is called after a message was
+// written into the live session (claude: from the runner's writer goroutine;
+// omp: from the stream reader, on omp's acceptance).
 func NewSteering(inbox <-chan SteerMessage, live bool, delivered func(SteerMessage)) *Steering {
 	return &Steering{inbox: inbox, live: live, delivered: delivered}
 }
