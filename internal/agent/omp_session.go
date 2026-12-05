@@ -73,8 +73,11 @@ var ompProfileName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 // PI_CODING_AGENT_DIR/sessions for a relocated agent directory,
 // PI_CONFIG_DIR in place of .omp, and $XDG_DATA_HOME/omp/sessions on Linux
 // and macOS once that directory exists. The same resolution as the
-// Sessions panel's discovery of hand-started omp sessions.
-func ompSessionsDir(lookup func(string) (string, bool), home, goos string) string {
+// Sessions panel's discovery of hand-started omp sessions. A relative
+// PI_CODING_AGENT_DIR is resolved against cwd, the agent's working
+// directory (omp's path.resolve, dirs.ts:398); "" leaves it to the
+// daemon's.
+func ompSessionsDir(lookup func(string) (string, bool), home, goos, cwd string) string {
 	env := func(k string) string { v, _ := lookup(k); return v }
 	profile, set := lookup("OMP_PROFILE")
 	if !set {
@@ -92,6 +95,9 @@ func ompSessionsDir(lookup func(string) (string, bool), home, goos string) strin
 	defaultAgent := filepath.Join(root, "agent")
 	agent := defaultAgent
 	if d := env("PI_CODING_AGENT_DIR"); d != "" && profile == "" {
+		if !filepath.IsAbs(d) && cwd != "" {
+			d = filepath.Join(cwd, d)
+		}
 		if abs, err := filepath.Abs(d); err == nil {
 			agent = abs
 		}
@@ -217,7 +223,7 @@ func (l ompSessionLocator) sessionFile(id string) string {
 	if l.noSession || !ompSessionIDPattern.MatchString(id) || l.home == "" {
 		return ""
 	}
-	pattern := filepath.Join(ompSessionsDir(l.lookup, l.home, l.goos), "*", "*_"+id+".jsonl")
+	pattern := filepath.Join(ompSessionsDir(l.lookup, l.home, l.goos, l.workspace), "*", "*_"+id+".jsonl")
 	if l.sessionDir != "" {
 		dir := l.sessionDir
 		if !filepath.IsAbs(dir) && l.workspace != "" {

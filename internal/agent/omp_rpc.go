@@ -41,18 +41,21 @@ import (
 //     takes it at the next turn or tool-batch boundary, re-polling at the
 //     stop boundary before it yields (packages/agent/src/agent-loop.ts
 //     2009-2020). It is written only after the prompt's success response
-//     (the turn started) and before the run's terminal agent_end. omp's
-//     success response means it is queued; it is reported delivered (live)
-//     once the run takes it: its user message_end, or the end of a turn
-//     whose session settled (nothing left queued).
+//     (the turn started) and before the run's terminal agent_end. omp
+//     answers success even for input it never queued (rpc-mode.ts:2358-2361
+//     ignores dispatchOrderedUserInput's "local"/"cancelled" outcomes,
+//     :2191-2208), so a steer is reported delivered (live) only when the
+//     run takes it: its user message_end. Every other steer goes out as
+//     the next turn's prompt.
 //   - Late steer: one omp queued after the loop's last check leaves the
 //     session unsettled with no run to take it. After a terminal agent_end
 //     with such a steer outstanding, omp gets ompRPCLateSteerGrace to start
 //     a run (agent_start); otherwise itervox sends abort_and_restore_queue
 //     (rpc-types.ts:63, rpc-mode.ts:2392; docs/rpc.md "abort_and_restore_queue
 //     payload"), which withdraws the queued user input atomically and starts
-//     no turn. The withdrawn steers (data.steering, oldest first) are not
-//     delivered: they go out as the next turn's prompt. The turn then ends.
+//     no turn. Every steer not seen taken (listed in data.steering or not:
+//     the reply can be truncated) goes out as the next turn's prompt. The
+//     turn then ends.
 //     Without an answer within ompRPCRestoreWait, stdin is closed and the
 //     turn ends anyway, every steer not seen taken waiting for the next.
 //   - The turn ends with the prompt's prompt_result {id, agentInvoked,
@@ -454,12 +457,12 @@ func (r *ompRPC) parse(line []byte) (StreamEvent, error) {
 		}
 		r.overOnce.Do(func() { close(r.runOver) })
 		if f.SessionSettled {
-			return r.finish(true)
+			return r.finish()
 		}
 		return StreamEvent{}, fmt.Errorf("omp: prompt over; session not settled")
 	case "session_settled":
 		if r.promptDone {
-			return r.finish(true)
+			return r.finish()
 		}
 		return StreamEvent{}, fmt.Errorf("omp: session settled before the prompt's result")
 	case "agent_start":
@@ -541,8 +544,8 @@ func (r *ompRPC) response(f ompRPCFrame) (StreamEvent, error) {
 		}
 		r.endInput() // the turn is over: omp may exit
 	case f.ID == ompRPCRestoreID:
-		r.restored(f, ok)
-		return r.finish(false)
+		r.restored()
+		return r.finish()
 	case f.ID == ompRPCPromptID && !ok:
 		// Refused before it reached the agent.
 		var msg string
@@ -551,7 +554,7 @@ func (r *ompRPC) response(f ompRPCFrame) (StreamEvent, error) {
 		}
 		r.promptDone, r.status, r.errMsg = true, "error", msg
 		r.overOnce.Do(func() { close(r.runOver) })
-		return r.finish(false)
+		return r.finish()
 	case f.ID == ompRPCPromptID:
 		var data struct {
 			AgentInvoked *bool `json:"agentInvoked"`
@@ -560,7 +563,7 @@ func (r *ompRPC) response(f ompRPCFrame) (StreamEvent, error) {
 			// Finished locally (a slash command): no prompt_result follows.
 			r.promptDone, r.status = true, "completed"
 			r.overOnce.Do(func() { close(r.runOver) })
-			return r.finish(false)
+			return r.finish()
 		}
 		r.ackOnce.Do(func() { close(r.promptAck) })
 	case strings.HasPrefix(f.ID, ompRPCSteerPrefix):
@@ -580,58 +583,32 @@ func (r *ompRPC) response(f ompRPCFrame) (StreamEvent, error) {
 	return StreamEvent{}, fmt.Errorf("omp: rpc response %q", f.ID)
 }
 
-// restored applies the abort_and_restore_queue answer: the withdrawn
-// steers (matched by text, else oldest first) wait for the next turn; the
-// rest were taken before the run ended. On a refusal nothing is known to
-// have been taken, so every outstanding steer waits.
-func (r *ompRPC) restored(f ompRPCFrame, ok bool) {
-	var data struct {
-		Steering []struct {
-			Text string `json:"text"`
-		} `json:"steering"`
-	}
-	if !ok || json.Unmarshal(f.Data, &data) != nil {
-		for _, m := range r.accepted {
-			r.steer.hold(m)
-		}
-		r.accepted = nil
-		return
-	}
-	unmatched := 0
-	var held []SteerMessage
-	for _, w := range data.Steering {
-		if m, found := r.takeAccepted(w.Text); found {
-			held = append(held, m)
-		} else {
-			unmatched++
-		}
-	}
-	for ; unmatched > 0 && len(r.accepted) > 0; unmatched-- {
-		held = append(held, r.accepted[0])
-		r.accepted = r.accepted[1:]
-	}
-	for _, m := range held {
+// restored applies the abort_and_restore_queue answer: every accepted
+// steer the run was not seen taking waits for the next turn, listed in the
+// reply or not. The reply cannot vouch for the rest: it can be truncated
+// (data.truncated drops entries, rpc-mode.ts:793-799), and omp's steer
+// answer is a success even for input it never queued.
+func (r *ompRPC) restored() {
+	for _, m := range r.accepted {
 		r.steer.hold(m)
 	}
-	r.deliver(r.accepted)
 	r.accepted = nil
 }
 
 // finish builds the turn's result event once and starts the close: the
 // writer asks get_session_stats once more, then stdin is closed so omp
-// drains, disposes the session and exits. settled reports a settled
-// session: every steer omp queued was taken.
-func (r *ompRPC) finish(settled bool) (StreamEvent, error) {
+// drains, disposes the session and exits. A steer is delivered only when
+// its user message_end was seen; whatever is still accepted is held for
+// the next turn by close (a settled session does not prove omp queued it:
+// rpc-mode.ts:2358-2361 answers success whatever dispatchOrderedUserInput
+// did with it, e.g. an input handler consuming it, :2200-2208).
+func (r *ompRPC) finish() (StreamEvent, error) {
 	if r.finished {
 		return StreamEvent{}, fmt.Errorf("omp: turn already over")
 	}
 	r.finished = true
 	r.disarmLateSteer()
 	r.endOnce.Do(func() { close(r.ended) })
-	if settled {
-		r.deliver(r.accepted)
-		r.accepted = nil
-	}
 	ev := r.stream.result()
 	switch r.status {
 	case "error":
@@ -662,7 +639,7 @@ func (r *ompRPC) unansweredRestore() (StreamEvent, bool) {
 	if !r.restoreTimedOut || r.finished {
 		return StreamEvent{}, false
 	}
-	ev, _ := r.finish(false)
+	ev, _ := r.finish()
 	return ev, true
 }
 
