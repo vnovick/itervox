@@ -85,12 +85,14 @@ sessions:
   tmux_control: true
 ```
 
-Then run `claude` (or `codex`) inside a tmux pane in the project directory. (omp sessions are not controlled through tmux: they stay read-only even in a pane.) On every discovery pass (every 15 s) the daemon lists tmux's panes and matches a hand-started session to the pane its CLI runs in: the `claude`/`codex` process the liveness check found must be the pane's own process or a descendant of it, **and** the pane's current directory must be the session's. Only sessions the panel already lists (the privacy scope above) are ever matched. When several sessions of one directory point at the same process, the most recently written one gets the pane. The tab shows a **tmux** badge with the pane (`session:window.pane`) and, when it is controllable, **controllable**.
+Then run `claude`, `codex` or `omp` inside a tmux pane in the project directory. On every discovery pass (every 15 s) the daemon lists tmux's panes and matches a hand-started session to the pane its CLI runs in: the `claude`/`codex`/`omp` process the liveness check found must be the pane's own process or a descendant of it, **and** the pane's current directory must be the session's. Only sessions the panel already lists (the privacy scope above) are ever matched. When several sessions of one directory point at the same process, the most recently written one gets the pane. The tab shows a **tmux** badge with the pane (`session:window.pane`) and, when it is controllable, **controllable**.
 
 A controllable session's tab shows the pane's screen instead of the transcript — captured as plain text about once a second while the tab is visible — with:
 
 - a text box: **Send** pastes the text (as a bracketed paste) and presses Enter; **Type without Enter** only pastes it;
 - key buttons: **Esc**, **Enter**, **↑**, **↓**, **1**, **2**, **3** (for a CLI's numbered permission prompt) and **Ctrl-C** (asks first). The daemon accepts only Enter, Escape, Up, Down, Left, Right, Tab, C-c and the digits 1–9.
+
+For omp, Enter submits the draft and **Esc** stops a running turn; **Ctrl-C** only clears omp's draft, and a second one quits omp. One limit: a message of `paste.largeMenuThreshold` lines or more (omp's default is 100) opens omp's large-paste menu, and the Enter that **Send** presses after the paste picks the menu's first choice — the message then waits in omp's draft; press **Enter** to send it.
 
 Before every write the daemon checks again that the pane still exists and still runs that session's process; if not, the write is refused (`409 pane_gone`). Without `tmux_control`, a session in tmux is still badged but stays read-only, and its tab says: *Run claude inside tmux and enable sessions.tmux_control to control it from here.*
 
@@ -139,7 +141,8 @@ Guardrails of a re-adopted session: its shims and pre-push hook were prepared by
 
 - **A session itervox started** (including a re-adopted one): itervox presses the CLI's interrupt — Ctrl-C twice, 0.4 s apart, for Claude Code; Ctrl-C once for Codex — then waits up to 5 seconds for the tmux session to end, and runs `tmux kill-session` if it is still there. The result is *stopped* (the CLI quit) or *killed*. **Force stop** runs `tmux kill-session` at once.
 - **A session started by hand, in a tmux pane, with `sessions.tmux_control` on**: Stop presses the same interrupt keys and waits up to 5 seconds for the CLI's process to exit. It never kills a tmux session or pane itervox did not start: a CLI that ignores Ctrl-C keeps running (*interrupted*). There is no Force stop (`403 not_owned`).
-- **Any other session started by hand**: itervox does not stop it (`403 not_controllable`). A running one's tab says how: *Stop it in its own terminal: Ctrl-C, or kill &lt;pid&gt;.*
+  For **omp**, Stop presses **Esc** once, which stops omp's running turn; omp itself keeps running, so the outcome is always *interrupted* and Stop does not wait. If omp's **Confirm Stopping a Turn** setting (`input.confirmInterrupt`) is on, Esc opens omp's *Stop current turn?* dialog instead, and with omp's Vim mode in Insert mode the first Esc only leaves Insert mode: itervox never answers a dialog, so confirm it in the pane yourself or press **Esc** again.
+- **Any other session started by hand**: itervox does not stop it (`403 not_controllable`). A running one's tab says how: *Stop it in its own terminal: Ctrl-C, or kill &lt;pid&gt;* (for omp: *Esc stops its turn, Ctrl-C twice quits omp*).
 
 Every stop is logged (`sessions: session stopped` with the session, backend, mode and outcome; each key as `sessions: tmux send`) and recorded in the event feed as `session_stopped` (outcome `stopped`, `killed` or `interrupted`).
 

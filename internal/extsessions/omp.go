@@ -207,14 +207,29 @@ func isOmpLease(file, id string) bool {
 	return filepath.Base(file) == id+".lock" && filepath.Base(filepath.Dir(file)) == "session-owners"
 }
 
+// ompMaxScanBytes bounds how far one page of an omp transcript reads
+// backwards looking for the next entry of the active branch. Entries of
+// other branches (abandoned siblings, late usage records) between two
+// branch entries are skipped in rounds of pageScanBytes; when more than
+// ompMaxScanBytes of them separate two branch entries, the transcript ends
+// there (the page reports no more), since a byte-offset cursor cannot
+// resume a branch from a line that is not on it.
+const ompMaxScanBytes = 16 * pageScanBytes
+
 // readOmpTranscript reads a page of an omp session's active branch, newest
 // last. Reading backwards from the end, the last entry gives the leaf and
 // each branch entry its parent; entries of other branches are skipped. A
-// page stops at a branch entry, so the cursor it returns starts at one and
-// the next page continues from that entry's id. (When no branch entry falls
-// within the scan bound the branch cannot be resumed from a byte offset, and
-// the page reports no more.) A leaf an entry captured that no longer exists
-// shows an empty transcript, where omp falls back to the newest entry.
+// page takes the branch entries within pageScanBytes of where it starts,
+// then stops at the next branch entry however far back it is (up to
+// ompMaxScanBytes), so the cursor it returns starts at a branch entry and
+// the next page continues from that entry's id.
+//
+// A leaf the last entry captured (activeLeafId) that no longer exists —
+// rolled back or rewritten away — falls back to the newest entry that
+// selects itself on replay, as omp does when it loads the session
+// (session-entries.ts resolveSessionLeafId and lastSelfSelectedLeafId,
+// session-manager.ts SessionIndex.rebuild). That is known only once the
+// whole file was read without finding the leaf.
 func readOmpTranscript(s Session, before int64, limit int) (Page, error) {
 	size, err := fileSize(s.Path)
 	if err != nil {
@@ -224,58 +239,98 @@ func readOmpTranscript(s Session, before int64, limit int) (Page, error) {
 	if end < 0 || end > size {
 		end = size
 	}
-	var (
-		want    string // the next branch entry's id, newest first
-		known   bool   // want has been set
-		done    bool   // the root was reached, or the leaf is cleared
-		refused bool   // stopped at a branch entry
-		rev     [][]Entry
-		n       int
-	)
-	stop, err := tailLines(s.Path, before, 2*pageScanBytes, func(line []byte, start int64) bool {
-		if !bytes.Contains(line, []byte(`"id"`)) {
-			return true
-		}
-		var r ompRecord
-		if json.Unmarshal(line, &r) != nil || r.ID == "" || r.Type == "title" || r.Type == "session" {
-			return true
-		}
-		if !known {
-			known = true
-			want = r.ID // a page cursor starts at a branch entry
-			if before < 0 || before >= size {
-				want = r.leaf()
-			}
-			if want == "" {
-				done = true
-				return false
-			}
-		}
-		if r.ID != want {
-			return true
-		}
-		if n >= limit || end-start > pageScanBytes {
-			refused = true
-			return false
-		}
-		if es := ompEntries(r); len(es) > 0 {
-			rev = append(rev, es)
-			n += len(es)
-		}
-		want = r.ParentID
-		done = want == ""
-		return !done
-	})
+	first := before < 0 || before >= size // the page that resolves the leaf
+	sc := &ompScan{end: end, limit: limit, first: first}
+	stop, err := sc.run(s.Path)
 	if err != nil {
 		return Page{}, err
 	}
-	page := Page{Before: stop, HasMore: refused && stop > 0, Size: size}
-	for i := len(rev) - 1; i >= 0; i-- {
-		for _, e := range rev[i] {
+	if first && stop == 0 && !sc.matched && sc.want != "" && sc.fallback != "" {
+		sc = &ompScan{end: end, limit: limit, want: sc.fallback, known: true}
+		if stop, err = sc.run(s.Path); err != nil {
+			return Page{}, err
+		}
+	}
+	page := Page{Before: stop, HasMore: sc.refused && stop > 0, Size: size}
+	for i := len(sc.rev) - 1; i >= 0; i-- {
+		for _, e := range sc.rev[i] {
 			page.Entries = append(page.Entries, abbreviate(e))
 		}
 	}
 	return page, nil
+}
+
+// ompScan is one backwards pass of readOmpTranscript over a page.
+type ompScan struct {
+	end   int64 // where the page starts (exclusive)
+	limit int
+	first bool // the page resolves the leaf from the last entry
+
+	want     string // the next branch entry's id, newest first
+	known    bool   // want has been set
+	matched  bool   // an entry with the wanted id was found
+	done     bool   // the root was reached, or the leaf is cleared
+	refused  bool   // stopped at a branch entry
+	fallback string // the newest self-selecting entry seen (first page)
+	rev      [][]Entry
+	n        int
+}
+
+// run scans backwards from sc.end in rounds of pageScanBytes until the
+// branch is done, the page stops at a branch entry, or it reaches the start
+// of the file or ompMaxScanBytes, and returns the offset it stopped at.
+func (sc *ompScan) run(path string) (int64, error) {
+	pos := sc.end
+	for {
+		stop, err := tailLines(path, pos, pageScanBytes, sc.line)
+		if err != nil {
+			return 0, err
+		}
+		if sc.done || sc.refused || stop == 0 || stop >= pos || sc.end-stop >= ompMaxScanBytes {
+			return stop, nil
+		}
+		pos = stop
+	}
+}
+
+// line takes one line of the backwards scan (tailLines' callback).
+func (sc *ompScan) line(line []byte, start int64) bool {
+	if !bytes.Contains(line, []byte(`"id"`)) {
+		return true
+	}
+	var r ompRecord
+	if json.Unmarshal(line, &r) != nil || r.ID == "" || r.Type == "title" || r.Type == "session" {
+		return true
+	}
+	if sc.first && sc.fallback == "" && r.leaf() == r.ID {
+		sc.fallback = r.ID
+	}
+	if !sc.known {
+		sc.known = true
+		sc.want = r.ID // a page cursor starts at a branch entry
+		if sc.first {
+			sc.want = r.leaf()
+		}
+		if sc.want == "" {
+			sc.done = true
+			return false
+		}
+	}
+	if r.ID != sc.want {
+		return true
+	}
+	sc.matched = true
+	if sc.n >= sc.limit || sc.end-start > pageScanBytes {
+		sc.refused = true
+		return false
+	}
+	if es := ompEntries(r); len(es) > 0 {
+		sc.rev = append(sc.rev, es)
+		sc.n += len(es)
+	}
+	sc.want = r.ParentID
+	sc.done = sc.want == ""
+	return !sc.done
 }
 
 // ompEntries turns one branch entry into transcript entries: user text

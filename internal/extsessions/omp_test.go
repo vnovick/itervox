@@ -180,6 +180,71 @@ func TestReadTranscriptOmpPaginatesAndHonoursAClearedLeaf(t *testing.T) {
 	}
 }
 
+// readOmpPages reads every page of s's transcript, oldest entry first.
+func readOmpPages(t *testing.T, s Session, limit int) (texts []string, pages int) {
+	t.Helper()
+	before := int64(-1)
+	for range 20 {
+		p, err := ReadTranscript(s, before, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages++
+		for i := len(p.Entries) - 1; i >= 0; i-- {
+			texts = append(texts, p.Entries[i].Text)
+		}
+		if !p.HasMore {
+			break
+		}
+		before = p.Before
+	}
+	slices.Reverse(texts)
+	return texts, pages
+}
+
+// A leaf the last entry captured that no longer exists (rolled back or
+// rewritten away) falls back to the newest entry that selects itself on
+// replay — not the newest entry — as omp does (session-entries.ts
+// resolveSessionLeafId / lastSelfSelectedLeafId).
+func TestReadTranscriptOmpDanglingLeafFallsBackToNewestSelfSelectedEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "2026_d.jsonl")
+	body := strings.Join([]string{
+		`{"type":"session","version":3,"id":"sess-d","timestamp":"2026-10-15T09:00:00Z","cwd":"/w"}`,
+		`{"type":"message","id":"e1","parentId":null,"timestamp":"2026-10-15T09:00:01Z","message":{"role":"user","content":"first"}}`,
+		`{"type":"message","id":"e2","parentId":"e1","timestamp":"2026-10-15T09:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"second"}]}}`,
+		`{"type":"message","id":"x1","parentId":"e1","timestamp":"2026-10-15T09:00:03Z","activeLeafId":"e2","message":{"role":"user","content":"routed off the branch"}}`,
+		`{"type":"model_usage","id":"u1","parentId":"e2","timestamp":"2026-10-15T09:00:04Z","activeLeafId":"rolled-back"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, pages := readOmpPages(t, Session{ID: "sess-d", Backend: BackendOmp, Path: path}, 100)
+	if !slices.Equal(got, []string{"first", "second"}) || pages != 1 {
+		t.Fatalf("dangling leaf: %d pages %q, want [first second]", pages, got)
+	}
+}
+
+// Pages continue past more than the old 16 MiB scan bound of other-branch
+// lines between two entries of the active branch.
+func TestReadTranscriptOmpPagesPastALongRunOfOtherBranchLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "2026_g.jsonl")
+	var b strings.Builder
+	b.WriteString(`{"type":"session","version":3,"id":"sess-g","timestamp":"2026-10-15T09:00:00Z","cwd":"/w"}` + "\n")
+	b.WriteString(`{"type":"message","id":"a1","parentId":null,"timestamp":"2026-10-15T09:00:01Z","message":{"role":"user","content":"first"}}` + "\n")
+	filler := strings.Repeat("z", 256*1024)
+	for i := 0; i*len(filler) < 2*pageScanBytes+4*1024*1024; i++ {
+		fmt.Fprintf(&b, `{"type":"message","id":"y%06d","parentId":"a1","timestamp":"2026-10-15T09:00:01Z","message":{"role":"user","content":"%s"}}`+"\n", i, filler)
+	}
+	b.WriteString(`{"type":"message","id":"a2","parentId":"a1","timestamp":"2026-10-15T09:00:02Z","message":{"role":"user","content":"second"}}` + "\n")
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, pages := readOmpPages(t, Session{ID: "sess-g", Backend: BackendOmp, Path: path}, 100)
+	if !slices.Equal(got, []string{"first", "second"}) || pages != 2 {
+		t.Fatalf("long gap: %d pages %q, want 2 pages [first second]", pages, got)
+	}
+}
+
 func TestOmpEntriesTolerateMalformedAndUnknownRecords(t *testing.T) {
 	for _, r := range []ompRecord{
 		{Type: "message"},

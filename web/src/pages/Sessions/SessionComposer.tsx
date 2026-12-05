@@ -23,14 +23,21 @@ export const TMUX_CONTROL_HINT =
   'Run claude inside tmux and enable sessions.tmux_control to control it from here.';
 
 /**
- * The CLIs whose hand-started sessions tmux control can drive; the others
- * (omp) stay read-only even in a tmux pane, so no tmux notice applies.
+ * The CLIs whose hand-started sessions tmux control can drive (the
+ * daemon's cliPaneKeys); another CLI's session stays read-only even in a
+ * tmux pane, so no tmux notice applies.
  */
-const TMUX_CONTROL_BACKENDS: ReadonlySet<string> = new Set(['claude', 'codex']);
+const TMUX_CONTROL_BACKENDS: ReadonlySet<string> = new Set(['claude', 'codex', 'omp']);
 
 function tmuxCanControl(session: SessionRow): boolean {
   if (session.owner === 'itervox') return session.kind === 'tmux';
   return session.backend === undefined || TMUX_CONTROL_BACKENDS.has(session.backend);
+}
+
+/** The tmux hint naming the session's own CLI (claude when unknown). */
+function tmuxControlHint(backend: string | undefined): string {
+  if (!backend || backend === 'claude') return TMUX_CONTROL_HINT;
+  return TMUX_CONTROL_HINT.replace('Run claude', `Run ${backend}`);
 }
 
 /**
@@ -68,7 +75,7 @@ export function SessionComposer({ session, inlineInput, tmux }: SessionComposerP
         <ExternalStopHint session={session} />
         {tmux && tmuxSession && (
           <p data-testid="session-tmux-hint" className="text-theme-muted text-xs">
-            {TMUX_CONTROL_HINT}
+            {tmuxControlHint(session.backend)}
           </p>
         )}
       </div>

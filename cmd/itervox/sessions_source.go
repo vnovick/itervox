@@ -202,11 +202,12 @@ func matchSessionPanes(sessions []extsessions.Session, procs []extsessions.Proce
 }
 
 // tmuxControllableBackend reports whether a hand-started session of
-// backend may be controlled through its tmux pane: Claude Code and Codex,
-// whose keys itervox knows. Other CLIs' sessions (omp) stay read-only even
-// in a pane.
+// backend may be controlled through its tmux pane: a CLI whose keys
+// itervox knows (cliPaneKeys: Claude Code, Codex, omp). Any other CLI's
+// session stays read-only even in a pane.
 func tmuxControllableBackend(backend string) bool {
-	return backend == extsessions.BackendClaude || backend == extsessions.BackendCodex
+	_, ok := cliPaneKeys[backend]
+	return ok
 }
 
 // sessionPane returns the first pane (lowest window, then pane index) of
