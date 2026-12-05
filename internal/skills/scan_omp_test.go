@@ -245,10 +245,10 @@ func TestOmpUserAgentDir(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, ompUserAgentDir(home, envMap(tc.env)))
+			assert.Equal(t, tc.want, resolveOmpUser(home, envMap(tc.env)).AgentDir)
 		})
 	}
-	assert.Empty(t, ompUserAgentDir("", envMap(map[string]string{"PI_CODING_AGENT_DIR": custom})))
+	assert.Empty(t, resolveOmpUser("", envMap(map[string]string{"PI_CODING_AGENT_DIR": custom})).AgentDir)
 }
 
 // TestScanOmpProfileAgentDir reads the profile's agent directory, not the

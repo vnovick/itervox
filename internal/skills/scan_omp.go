@@ -65,13 +65,6 @@ const (
 // ompProfileName is omp's profile name rule (dirs.ts PROFILE_NAME_RE).
 var ompProfileName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
-// ompUserAgentDir returns omp's user agent directory for homeDir, resolved
-// the way omp's getAgentDir does from the environment. homeDir == ""
-// disables the user scan and returns "".
-func ompUserAgentDir(homeDir string, lookupEnv func(string) (string, bool)) string {
-	return resolveOmpUser(homeDir, lookupEnv).AgentDir
-}
-
 // ompUser is omp's user scope: Root is the config root (`~/.omp`, renamed by
 // PI_CONFIG_DIR; dirs.ts getBaseConfigRoot) that holds `plugins/`, AgentDir
 // the active agent directory. Both are "" without a home directory.
