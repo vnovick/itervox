@@ -31,14 +31,23 @@ The two halves combine into a single dashboard surface. Understanding the differ
 | MCP servers | `<project>/.claude/settings.json`, `~/.claude/settings.json`, `<project>/.mcp.json` | claude |
 | Hooks | `<project>/.claude/settings.json::hooks`, `~/.claude/settings.json::hooks` (flat or nested form) | claude |
 | Instructions | `<project>/CLAUDE.md`, nested `<project>/**/CLAUDE.md`, `~/.claude/CLAUDE.md`, `<project>/AGENTS.md` | shared |
-| omp skills | `<project>/.omp/skills/<name>/SKILL.md`, `<omp agent dir>/skills/<name>/SKILL.md` (one level, `description` required) | omp |
-| omp agents | `<project>/.omp/agents/*.md`, `<omp agent dir>/agents/*.md` (listed as subagents) | omp |
+| omp skills | `.omp/skills/<name>/SKILL.md` in the project and every parent up to the repository root, `<omp agent dir>/skills/<name>/SKILL.md` (one level, `description` required) | omp |
+| omp agents | the nearest `.omp/agents/*.md` at or above the project, `<omp agent dir>/agents/*.md` (listed as subagents) | omp |
 | omp commands | `<project>/.omp/commands/*.md`, `<omp agent dir>/commands/*.md` (run as `/<name>`, listed in `Commands`) | omp |
+| omp prompts | `prompts/*.md` in `<project>/.omp/` and the omp agent dir (run as `/prompts:<name>`, listed in `Prompts`) | omp |
+| omp rules | `rules/*.md` and `*.mdc` in `<project>/.omp/` and the omp agent dir (listed in `Rules`) | omp |
+| omp custom tools | `tools/*` and `tools/<name>/index.ts` in `<project>/.omp/` and the omp agent dir (name and path only, never run) | omp |
+| omp extensions | `extensions/` and `settings.json` `extensions` in `<project>/.omp/` and the omp agent dir (name, path, project or user) | omp |
+| omp plugins | `~/.omp/plugins/installed_plugins.json` and the project's `.omp/plugins/installed_plugins.json` (`name@marketplace` and version only) | omp |
 | omp MCP servers | `mcp.json`, then `.mcp.json`, in `<project>/.omp/` and the omp agent dir | omp |
 | omp hooks | `hooks/pre/*` and `hooks/post/*` in `<project>/.omp/` and the omp agent dir | omp |
-| omp instructions | `AGENTS.md`, `RULES.md`, `SYSTEM.md` in `<project>/.omp/` and the omp agent dir | omp |
+| omp instructions | `AGENTS.md`, `RULES.md`, `SYSTEM.md`, `SYSTEM_TEMPLATE.md` in the nearest non-empty `.omp/` at or above the project and in the omp agent dir | omp |
 
 The omp agent dir is the one [Oh My Pi](https://github.com/can1357/oh-my-pi) uses: `~/.omp/agent/`, or `~/.omp/profiles/<name>/agent/` when the daemon's environment sets `OMP_PROFILE` (or `PI_PROFILE`), or the absolute path in `PI_CODING_AGENT_DIR`. The scan only reads files; it never runs omp, and MCP `env` and `headers` values are never read. A profile that runs on omp resolves omp skills and agents plus the repository's `.claude/skills/` and `~/.agents/skills/`, which omp also loads.
+
+A project in a monorepo subfolder sees the repository's `.omp/` the way omp does: skills from `.omp/skills/` in every parent up to the repository root (or up to, never including, the home directory when there is no repository); `AGENTS.md`, `RULES.md`, `SYSTEM.md` and `SYSTEM_TEMPLATE.md` from the nearest non-empty `.omp/` only; task agents from the nearest `.omp/agents/`. Commands, prompts, rules, tools, extensions, hooks and MCP files come from the project directory's own `.omp/` only.
+
+Custom tools and extensions are listed by name and path; the scanner never imports or runs them. omp loads a repository's `.omp/extensions/` and `.omp/hooks/` without asking whether the directory is trusted, so project-level extensions are marked "loads without a trust step" and the analyzer reports `OMP_PROJECT_CODE`.
 
 Each source is projected into a common inventory snapshot so cross-cutting checks (e.g. "this skill exists in both project and user scopes") work uniformly. The normalized capability graph shape is reserved for a later release; v0.2.0 exposes direct inventory and recommendation data.
 
@@ -46,7 +55,7 @@ Each source is projected into a common inventory snapshot so cross-cutting check
 
 ## Static analyzer rules (Phase 1)
 
-Ten production rules ship today in `internal/skills/analyze.go`. They run synchronously against the inventory the moment a scan completes.
+Eleven production rules ship today in `internal/skills/analyze.go`. They run synchronously against the inventory the moment a scan completes.
 
 | Rule | Severity | What it flags |
 |---|---|---|
@@ -60,6 +69,7 @@ Ten production rules ship today in `internal/skills/analyze.go`. They run synchr
 | `MISSING_SKILL_REF` | warn | A profile's `SOUL.md` / `INSTRUCTIONS.md` names a skill that is not found for that profile's backend (see [Agent Profiles → Skills and subagents in prompts](/guides/agent-profiles/#skills-and-subagents-in-prompts)) |
 | `MISSING_SUBAGENT_REF` | warn | A profile prompt names a subagent that is not found, or any subagent from a Codex profile |
 | `USER_SCOPE_REF_ON_SSH` | info | A referenced skill or subagent exists only in user scope or a user-installed plugin while SSH hosts are configured, so remote hosts may not have it |
+| `OMP_PROJECT_CODE` | info | The repository's `.omp/` holds extension or hook modules, which omp runs without a trust step |
 
 `STALE_SCHEDULE` remains in code as a reserved analyzer for future schedule inventory sources, but v0.2.0 does not populate schedules from the validated `WORKFLOW.md` automations config.
 
@@ -106,6 +116,8 @@ The **Repo Analysis → Capabilities** section (`/repo#capabilities`) and **Repo
 - `GET /api/v1/skills/analytics` — runtime evidence + per-profile cost projection.
 - `GET /api/v1/skills/analytics/recommendations` — runtime-side recommendation list.
 
+The capability tiles are Skills, Subagents, Plugins, MCP Servers, Hooks, Instructions, **Commands** and **Extensions**. Commands lists every slash command the inventory carries, per provider: omp commands (`/<name>`), Codex and omp prompt templates (`/prompts:<name>`), and commands Claude plugins declare. Extensions lists omp extension modules and custom tools; omp plugins show their version under Plugins. Commands and extensions are not part of the context budget.
+
 The card also exposes:
 
 - **Re-scan** button — forces a fresh file-system walk. Wired to `POST /api/v1/skills/scan`.
@@ -119,7 +131,7 @@ Scanner failures are best-effort. If one source fails but another succeeds, Iter
 
 Repo Analysis → Capabilities shows the last scan timestamp plus a status badge next to **Re-scan**. `Tracked files current` means the core config files and discovered inventory files watched during the previous scan have not changed. `Stale` means at least one tracked capability file changed or disappeared since the last scan, or a watched file that was missing then has appeared (a file missing then and now does not count); click **Re-scan** to refresh the inventory and recommendations.
 
-Automatic stale detection covers only the files the scanner tracks from known roots. Subagents are the exception: every `.claude/agents` directory (and each subfolder in it) is watched, so adding an agent file marks the inventory stale. The omp directories (`.omp/` and the omp agent dir, with their `skills/`, `agents/`, `commands/` and hook directories) are watched the same way. Newly-created skill files in previously-untracked directories can still require a manual **Re-scan**. Full directory-mtime tracking and periodic background rescans are deferred to avoid a noisy watcher in the launch release.
+Automatic stale detection covers only the files the scanner tracks from known roots. Subagents are the exception: every `.claude/agents` directory (and each subfolder in it) is watched, so adding an agent file marks the inventory stale. The omp directories (`.omp/` in the project and in each parent the walks look at, and the omp agent dir, with their `skills/`, `agents/`, `commands/`, `prompts/`, `rules/`, `tools/`, `extensions/` and hook directories, plus the plugin registries) are watched the same way. Newly-created skill files in previously-untracked directories can still require a manual **Re-scan**. Full directory-mtime tracking and periodic background rescans are deferred to avoid a noisy watcher in the launch release.
 
 ---
 

@@ -44,6 +44,7 @@ type AnalyzeInputs struct {
 //   - MISSING_SKILL_REF        — a profile prompt names a skill not found for its backend (#86)
 //   - MISSING_SUBAGENT_REF     — a profile prompt names a subagent not found (#86)
 //   - USER_SCOPE_REF_ON_SSH    — a referenced skill/subagent exists only outside the repo while SSH hosts are set (#86)
+//   - OMP_PROJECT_CODE         — a project-level omp extension or hook runs code in omp without a trust step
 //
 // The remaining design-draft rules (DUPLICATE_CROSS_RUNTIME_SKILL,
 // HOOK_CONFLICT, REDUNDANT_HOOK, MODEL_MISMATCH,
@@ -67,6 +68,7 @@ func Analyze(inv *Inventory, in AnalyzeInputs) []InventoryIssue {
 	issues = append(issues, detectStaleSchedule(inv, in)...)
 	issues = append(issues, detectInstructionShadowing(inv)...)
 	issues = append(issues, detectOrphanMCP(inv)...)
+	issues = append(issues, detectOmpProjectCode(inv)...)
 	issues = append(issues, ValidateProfileRefs(inv, in.Profiles, in.BackendDefaults, in.SSHHosts)...)
 
 	sort.SliceStable(issues, func(i, j int) bool { return issues[i].ID < issues[j].ID })

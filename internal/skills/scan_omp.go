@@ -35,10 +35,22 @@ import (
 //   - `AGENTS.md`, sticky `RULES.md` and `SYSTEM.md` directly in the config
 //     dir (builtin.ts loadContextFiles, loadRules, loadSystemPrompt);
 //   - hook modules `hooks/pre/*` and `hooks/post/*`, one per tool, named
-//     after the tool (`*` for every tool) (builtin.ts loadHooks).
+//     after the tool (`*` for every tool) (builtin.ts loadHooks);
+//   - `SYSTEM_TEMPLATE.md` next to SYSTEM.md (builtin.ts loadSystemPrompt;
+//     an empty template is ignored);
+//   - custom tools `tools/*`, extension modules `extensions/` plus
+//     settings.json `extensions`, rule files `rules/*.md|mdc`, prompt
+//     templates `prompts/*.md` (builtin.ts loadTools,
+//     loadExtensionModules, loadRules, loadPrompts; scan_omp_code.go);
+//   - marketplace plugin registries `~/.omp/plugins/installed_plugins.json`
+//     and the project's (docs/marketplace.md "On-disk layout").
 //
-// Read only, like every scanner here: nothing is executed and nothing is
-// written. MCP `env` and `headers` values are never read into the inventory.
+// Which project directories each kind is read from (the cwd's `.omp`, every
+// ancestor's, or the nearest one) is in scan_omp_walk.go.
+//
+// Read only, like every scanner here: nothing is executed or imported and
+// nothing is written. MCP `env` and `headers` values are never read into
+// the inventory; tools and extensions are listed by name and path only.
 
 // providerOmp is the Provider of everything the omp scanner reports.
 const providerOmp = "omp"
@@ -57,8 +69,22 @@ var ompProfileName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 // the way omp's getAgentDir does from the environment. homeDir == ""
 // disables the user scan and returns "".
 func ompUserAgentDir(homeDir string, lookupEnv func(string) (string, bool)) string {
+	return resolveOmpUser(homeDir, lookupEnv).AgentDir
+}
+
+// ompUser is omp's user scope: Root is the config root (`~/.omp`, renamed by
+// PI_CONFIG_DIR; dirs.ts getBaseConfigRoot) that holds `plugins/`, AgentDir
+// the active agent directory. Both are "" without a home directory.
+type ompUser struct {
+	Root     string
+	AgentDir string
+}
+
+// resolveOmpUser resolves omp's user root and agent directory for homeDir
+// from the environment (lookupEnv nil means os.LookupEnv).
+func resolveOmpUser(homeDir string, lookupEnv func(string) (string, bool)) ompUser {
 	if homeDir == "" {
-		return ""
+		return ompUser{}
 	}
 	if lookupEnv == nil {
 		lookupEnv = os.LookupEnv
@@ -68,7 +94,11 @@ func ompUserAgentDir(homeDir string, lookupEnv func(string) (string, bool)) stri
 		rootName = v
 	}
 	root := filepath.Join(homeDir, rootName)
+	return ompUser{Root: root, AgentDir: ompAgentDirUnder(root, lookupEnv)}
+}
 
+// ompAgentDirUnder is getAgentDir under the config root root.
+func ompAgentDirUnder(root string, lookupEnv func(string) (string, bool)) string {
 	profile, ok := lookupEnv("OMP_PROFILE")
 	if !ok {
 		profile, _ = lookupEnv("PI_PROFILE")
@@ -96,109 +126,95 @@ type ompResult struct {
 	MCPServers   []MCPServer
 	Hooks        []HookEntry
 	Instructions []InstructionDoc
+	Rules        []RuleFile
+	Prompts      []Prompt
+	Tools        []CustomTool
+	Extensions   []Extension
+	Plugins      []Plugin
 	// Watch are the directories and optional files whose mtime gates a
 	// rescan (present or not).
 	Watch []string
 }
 
-// scanOmp reads <projectDir>/.omp and the user agent directory userDir (""
-// skips the user scope). A missing directory or file contributes nothing.
+// scanOmp reads omp's project config for projectDir (the directories
+// resolveOmpWalk picks: the cwd's `.omp`, every ancestor's skills, the
+// nearest context files) and the user scope user (an empty AgentDir skips
+// it). A missing directory or file contributes nothing.
 //
-// homeDir is only compared with projectDir: omp never treats the home
-// directory as a project, because `~/.omp` is its user config root.
-func scanOmp(projectDir, homeDir, userDir string) (ompResult, error) {
+// homeDir bounds the project walk: omp never treats the home directory as
+// a project, because `~/.omp` is its user config root.
+func scanOmp(projectDir, homeDir string, user ompUser) (ompResult, error) {
 	var res ompResult
 	var errs []error
-	projectRoot := dirIf(projectDir, ".omp")
-	if projectDir != "" && homeDir != "" && filepath.Clean(projectDir) == filepath.Clean(homeDir) {
-		projectRoot = ""
+	collect := func(err error) {
+		if err != nil {
+			errs = append(errs, err)
+		}
 	}
-	for _, root := range []struct{ dir, source, scope string }{
-		{projectRoot, sourceOmpProject, "project"},
-		{userDir, sourceOmpUser, "user"},
-	} {
-		if root.dir == "" {
-			continue
-		}
-		res.Watch = append(res.Watch, root.dir)
-		if fi, err := os.Stat(root.dir); err != nil || !fi.IsDir() {
-			// Absent (or not a directory): nothing to read, but the
-			// watch above notices when it appears.
-			continue
-		}
+	walk := resolveOmpWalk(projectDir, homeDir, user)
+	res.Watch = append(res.Watch, walk.Watch...)
 
-		skills, watch, err := walkOmpSkills(filepath.Join(root.dir, "skills"), root.source)
+	// Project skills: every ancestor's .omp/skills, closest first.
+	for _, dir := range walk.SkillDirs {
+		skills, watch, err := walkOmpSkills(dir, sourceOmpProject)
 		res.Watch = append(res.Watch, watch...)
-		if err != nil {
-			errs = append(errs, err)
-		}
+		collect(err)
 		res.Skills = append(res.Skills, skills...)
-
-		agentsDir := filepath.Join(root.dir, "agents")
-		res.Watch = append(res.Watch, agentsDir)
-		agents, err := readOmpAgents(agentsDir, root.source)
-		if err != nil {
-			errs = append(errs, err)
-		}
+	}
+	// Project agents: the nearest .omp/agents.
+	if walk.AgentsDir != "" {
+		res.Watch = append(res.Watch, walk.AgentsDir)
+		agents, err := readOmpAgents(walk.AgentsDir, sourceOmpProject)
+		collect(err)
 		res.Subagents = append(res.Subagents, agents...)
-
-		commandsDir := filepath.Join(root.dir, "commands")
-		res.Watch = append(res.Watch, commandsDir)
-		commands, err := readOmpCommands(commandsDir, root.source)
-		if err != nil {
-			errs = append(errs, err)
+	}
+	// Project context files: the nearest non-empty .omp only.
+	if walk.Nearest != "" {
+		res.readOmpContextFiles(walk.Nearest, "project")
+	}
+	// Everything else: the cwd's .omp only.
+	if walk.Cwd != "" {
+		res.Watch = append(res.Watch, walk.Cwd)
+		if isDir(walk.Cwd) {
+			collect(res.readOmpConfigDir(walk.Cwd, "project", sourceOmpProject, projectDir, homeDir))
 		}
-		res.Commands = append(res.Commands, commands...)
+	}
 
-		seenMCP := map[string]bool{}
-		for _, name := range []string{"mcp.json", ".mcp.json"} {
-			path := filepath.Join(root.dir, name)
-			res.Watch = append(res.Watch, path)
-			servers, err := readMCPServersFromJSON(path, root.source)
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			for _, srv := range servers {
-				// omp reads mcp.json first; the first definition of a
-				// name wins within one scope.
-				if seenMCP[srv.Name] {
-					continue
-				}
-				seenMCP[srv.Name] = true
-				res.MCPServers = append(res.MCPServers, srv)
-			}
-		}
+	if user.AgentDir != "" {
+		res.Watch = append(res.Watch, user.AgentDir)
+		if isDir(user.AgentDir) {
+			skills, watch, err := walkOmpSkills(filepath.Join(user.AgentDir, "skills"), sourceOmpUser)
+			res.Watch = append(res.Watch, watch...)
+			collect(err)
+			res.Skills = append(res.Skills, skills...)
 
-		for _, event := range []string{"pre", "post"} {
-			dir := filepath.Join(root.dir, "hooks", event)
-			res.Watch = append(res.Watch, dir)
-			hooks, err := readOmpHooks(dir, event, root.source)
-			if err != nil {
-				errs = append(errs, err)
-			}
-			res.Hooks = append(res.Hooks, hooks...)
-		}
+			agentsDir := filepath.Join(user.AgentDir, "agents")
+			res.Watch = append(res.Watch, agentsDir)
+			agents, err := readOmpAgents(agentsDir, sourceOmpUser)
+			collect(err)
+			res.Subagents = append(res.Subagents, agents...)
 
-		for _, name := range []string{"AGENTS.md", "RULES.md", "SYSTEM.md"} {
-			path := filepath.Join(root.dir, name)
-			res.Watch = append(res.Watch, path)
-			if fi, err := os.Stat(path); err != nil || fi.Size() == 0 {
-				continue // omp ignores a missing or empty file
-			}
-			if d, ok := readInstructionDoc(path, providerOmp, root.scope); ok {
-				res.Instructions = append(res.Instructions, d)
-			}
+			res.readOmpContextFiles(user.AgentDir, "user")
+			collect(res.readOmpConfigDir(user.AgentDir, "user", sourceOmpUser, projectDir, homeDir))
 		}
+	}
+
+	// Marketplace plugin registries: the user's, then the project's.
+	userRegistry := ""
+	if user.Root != "" {
+		userRegistry = ompRegistryIn(user.Root)
+		res.Watch = append(res.Watch, userRegistry)
+		plugins, err := readOmpPluginRegistry(userRegistry, sourceOmpUser)
+		collect(err)
+		res.Plugins = append(res.Plugins, plugins...)
+	}
+	if walk.PluginRegistry != "" && walk.PluginRegistry != userRegistry {
+		res.Watch = append(res.Watch, walk.PluginRegistry)
+		plugins, err := readOmpPluginRegistry(walk.PluginRegistry, sourceOmpProject)
+		collect(err)
+		res.Plugins = append(res.Plugins, plugins...)
 	}
 	return res, errors.Join(errs...)
-}
-
-func dirIf(base, name string) string {
-	if base == "" {
-		return ""
-	}
-	return filepath.Join(base, name)
 }
 
 // readDirIfExists lists dir; a missing directory (or a file in its place)

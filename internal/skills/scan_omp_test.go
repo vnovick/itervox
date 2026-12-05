@@ -202,19 +202,21 @@ func TestScanOmpNeverExposesMCPSecrets(t *testing.T) {
 // read as a project (omp's findNearestProjectConfigDir).
 func TestScanOmpMissingAndHomeAsProject(t *testing.T) {
 	proj, home := t.TempDir(), t.TempDir()
-	res, err := scanOmp(proj, home, ompUserAgentDir(home, noEnv))
+	res, err := scanOmp(proj, home, resolveOmpUser(home, noEnv))
 	require.NoError(t, err)
 	assert.Empty(t, res.Skills)
-	assert.Equal(t, []string{filepath.Join(proj, ".omp"), filepath.Join(home, ".omp", "agent")}, res.Watch)
+	assert.Contains(t, res.Watch, filepath.Join(proj, ".omp"))
+	assert.Contains(t, res.Watch, filepath.Join(home, ".omp", "agent"))
+	assert.Contains(t, res.Watch, filepath.Join(home, ".omp", "plugins", "installed_plugins.json"))
 
 	// A file named .omp is not a config directory.
 	writeFile(t, filepath.Join(proj, ".omp"), "not a dir")
-	res, err = scanOmp(proj, "", "")
+	res, err = scanOmp(proj, "", ompUser{})
 	require.NoError(t, err)
 	assert.Empty(t, res.Skills)
 
 	writeOmpTree(t, filepath.Join(home, ".omp"), "h")
-	res, err = scanOmp(home, home, "")
+	res, err = scanOmp(home, home, ompUser{})
 	require.NoError(t, err)
 	assert.Empty(t, res.Skills, "the home directory is never an omp project")
 }

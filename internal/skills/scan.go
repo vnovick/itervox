@@ -118,13 +118,18 @@ func Scan(projectDir, homeDir string, opts ScanOptions) (*Inventory, error) {
 
 	// Oh My Pi (omp): .omp/ and the omp user agent directory.
 	if !opts.SkipOmp {
-		omp, err := scanOmp(projectDir, effectiveHome, ompUserAgentDir(effectiveHome, opts.lookupEnv))
+		omp, err := scanOmp(projectDir, effectiveHome, resolveOmpUser(effectiveHome, opts.lookupEnv))
 		if err != nil {
 			errs = append(errs, err)
 		}
 		inv.Skills = append(inv.Skills, omp.Skills...)
 		inv.Subagents = append(inv.Subagents, omp.Subagents...)
 		inv.Commands = append(inv.Commands, omp.Commands...)
+		inv.Prompts = append(inv.Prompts, omp.Prompts...)
+		inv.Tools = append(inv.Tools, omp.Tools...)
+		inv.Extensions = append(inv.Extensions, omp.Extensions...)
+		inv.Rules = append(inv.Rules, omp.Rules...)
+		inv.Plugins = append(inv.Plugins, omp.Plugins...)
 		inv.MCPServers = append(inv.MCPServers, omp.MCPServers...)
 		inv.Hooks = append(inv.Hooks, omp.Hooks...)
 		inv.Instructions = append(inv.Instructions, omp.Instructions...)

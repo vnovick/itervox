@@ -23,9 +23,12 @@ type Inventory struct {
 	Capabilities []Capability                   // reserved normalized graph nodes
 	Skills       []Skill                        // Claude + Codex + omp + shared
 	Subagents    []Subagent                     // Claude Code subagents: .claude/agents (project, user) + plugin agents; omp task agents: .omp/agents, ~/.omp/agent/agents
-	Prompts      []Prompt                       // Codex custom prompts: ~/.codex/prompts/*.md (#123)
+	Prompts      []Prompt                       // Codex custom prompts: ~/.codex/prompts/*.md (#123); omp prompt templates: .omp/prompts, ~/.omp/agent/prompts
 	Commands     []SlashCommand                 // omp slash commands: .omp/commands, ~/.omp/agent/commands
-	Plugins      []Plugin
+	Tools        []CustomTool                   // omp custom tools: .omp/tools, ~/.omp/agent/tools (listed, never run)
+	Extensions   []Extension                    // omp extension modules: .omp/extensions, ~/.omp/agent/extensions, settings.json "extensions"
+	Rules        []RuleFile                     // omp rule files: .omp/rules, ~/.omp/agent/rules (*.md, *.mdc)
+	Plugins      []Plugin                       // Claude / Codex plugins; omp marketplace plugins (name@marketplace + version only)
 	MCPServers   []MCPServer
 	Hooks        []HookEntry
 	Instructions []InstructionDoc
@@ -74,13 +77,15 @@ type Subagent struct {
 
 // Prompt is a Codex custom prompt: a Markdown file directly under
 // ~/.codex/prompts/ that Codex runs as the slash command
-// `/prompts:<name>` (#123). Claude Code has no equivalent, so Provider is
-// always "codex". The optional YAML frontmatter supplies a description.
+// `/prompts:<name>` (#123); or an omp prompt template (same format, same
+// `/prompts:` menu) from `.omp/prompts/` or the omp user agent directory's
+// `prompts/` (Provider "omp"). Claude Code has no equivalent. The optional
+// YAML frontmatter supplies a description.
 type Prompt struct {
 	Name         string
 	Description  string
-	Provider     string // always "codex"
-	Source       string // "user-codex"
+	Provider     string // "codex" | "omp"
+	Source       string // "user-codex" | "project-omp" | "user-omp"
 	FilePath     string
 	ApproxTokens int
 }
@@ -90,6 +95,44 @@ type Prompt struct {
 // as `/<name>`. The description is the frontmatter `description`, else the
 // body's first non-empty line.
 type SlashCommand struct {
+	Name         string
+	Description  string
+	Provider     string // "omp"
+	Source       string // "project-omp" | "user-omp"
+	FilePath     string
+	ApproxTokens int
+}
+
+// CustomTool is an omp custom tool: a file of a tool type (`.ts`, `.js`,
+// `.sh`, `.bash`, `.py`, `.json`, `.md`) directly under `tools/`, or a
+// `tools/<name>/index.ts` package. Only its name and path are read; the
+// inventory never imports or runs it.
+type CustomTool struct {
+	Name     string
+	Provider string // "omp"
+	Source   string // "project-omp" | "user-omp"
+	FilePath string
+}
+
+// Extension is an omp extension module (code loaded into the omp process):
+// a `*.ts` / `*.js` file or `<dir>/index.ts` under `extensions/`, a
+// package.json `omp.extensions` entry, or a `settings.json` `extensions`
+// entry. NoTrustStep is set for project-level modules: omp loads them
+// without asking whether the directory is trusted (omp docs/extensions.md:
+// isProjectTrusted() is always true).
+type Extension struct {
+	Name        string
+	Provider    string // "omp"
+	Source      string // "project-omp" | "user-omp"
+	Scope       string // "project" | "user"
+	FilePath    string
+	NoTrustStep bool
+}
+
+// RuleFile is an omp rule: a Markdown file (`.md` / `.mdc`) directly under
+// `rules/`, named after the file. Rules load on demand unless their
+// frontmatter says alwaysApply; the sticky RULES.md is an InstructionDoc.
+type RuleFile struct {
 	Name         string
 	Description  string
 	Provider     string // "omp"
@@ -124,8 +167,13 @@ type InstructionDoc struct {
 // Plugin is a Claude Code plugin (`.claude/plugins/<name>/plugin.json`) or a
 // Codex equivalent. Aggregates child skills/hooks/agents/commands so the UI
 // can present plugin-rooted views.
+//
+// An omp plugin (Provider "omp") comes from a marketplace registry
+// (`installed_plugins.json`): Name is its `name@marketplace` id, Version
+// its installed version, FilePath the registry file; nothing else is read.
 type Plugin struct {
 	Name         string
+	Version      string `json:",omitempty"`
 	Provider     string
 	FilePath     string
 	Skills       []Skill
