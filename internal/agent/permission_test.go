@@ -12,7 +12,7 @@ import (
 // long-standing behaviour. Changing this default would silently alter how every
 // existing deployment launches agents.
 func TestPermissionModeDefaultsToBypass(t *testing.T) {
-	assert.Equal(t, PermissionBypass, ParsePermissionMode(""))
+	assert.Equal(t, PermissionBypass, ResolvePermissionMode("", ""))
 	assert.Equal(t, PermissionBypass, DefaultPermissionMode)
 }
 
@@ -20,8 +20,8 @@ func TestPermissionModeDefaultsToBypass(t *testing.T) {
 // not stop a daemon from running queued work, and the fallback is what the
 // operator was already running — never MORE permissive than what they asked for.
 func TestPermissionModeUnknownFallsBackSoftly(t *testing.T) {
-	assert.Equal(t, PermissionBypass, ParsePermissionMode("sandboxed"))
-	assert.Equal(t, PermissionBypass, ParsePermissionMode("YOLO"))
+	assert.Equal(t, PermissionBypass, ResolvePermissionMode("sandboxed", ""))
+	assert.Equal(t, PermissionBypass, ResolvePermissionMode("YOLO", ""))
 }
 
 // TestResolvePermissionModeProfileThenAgentDefault: the run's mode is the
@@ -37,8 +37,8 @@ func TestResolvePermissionModeProfileThenAgentDefault(t *testing.T) {
 }
 
 func TestPermissionModeParsesKnownValues(t *testing.T) {
-	assert.Equal(t, PermissionSandbox, ParsePermissionMode("sandbox"))
-	assert.Equal(t, PermissionBypass, ParsePermissionMode("bypass"))
+	assert.Equal(t, PermissionSandbox, ResolvePermissionMode("sandbox", ""))
+	assert.Equal(t, PermissionBypass, ResolvePermissionMode("bypass", ""))
 }
 
 // TestSandboxModeEmitsNoDangerousFlagForEitherBackend is issue #66's headline

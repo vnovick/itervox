@@ -43,27 +43,6 @@ const (
 // is pinned to the pre-#66 behaviour.
 const DefaultPermissionMode = PermissionBypass
 
-// ParsePermissionMode resolves a configured string, falling back to the
-// default with a warning rather than failing startup.
-//
-// Fail-soft is the right call here: a typo in a permission mode should not
-// stop a daemon from running the work it already has queued, and the fallback
-// is the behaviour the operator had before they edited the field. A hard
-// failure would be defensible if the fallback were MORE permissive than the
-// requested mode — it is not; bypass is what they were already running.
-func ParsePermissionMode(s string) PermissionMode {
-	switch PermissionMode(s) {
-	case PermissionBypass, PermissionSandbox:
-		return PermissionMode(s)
-	case "":
-		return DefaultPermissionMode
-	default:
-		slog.Warn("agent: unknown permission_mode, falling back to the default",
-			"requested", s, "using", string(DefaultPermissionMode))
-		return DefaultPermissionMode
-	}
-}
-
 // ResolvePermissionMode is the mode a run's turns launch with: the
 // profile's permission_mode, else agent.permission_mode (defaultMode), else
 // DefaultPermissionMode (config.ResolvePermissionMode). An unknown profile
