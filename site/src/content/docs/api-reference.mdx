@@ -2659,7 +2659,8 @@ Important fields include:
   compatibility string-array form.
 - `review` (`GET /issues/{identifier}` only): the issue's latest review, when it
   has one. `verdicts` lists each finished reviewer (`profile`, `verdict`
-  `approve`/`block`, `reasons`, line `comments`, `recordedAt`); `outcome`
+  `approve`/`block`, `reasons`, line `comments` — each `path`, `line`,
+  `body` and an optional `priority` `P0`–`P3` — `recordedAt`); `outcome`
   (`blocked`, `approvals`, `blocks`, `quorum`) appears once every reviewer has
   run; `inProgress` is set while a multi-reviewer chain is still running.
 

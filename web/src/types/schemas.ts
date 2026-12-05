@@ -1256,6 +1256,8 @@ export const ReviewCommentSchema = z.object({
   path: z.string(),
   line: z.number().optional(),
   body: z.string(),
+  // "P0".."P3" (P0 blocks merge); absent when the reviewer gave none.
+  priority: z.string().optional(),
 });
 
 export const ReviewVerdictSchema = z.object({
