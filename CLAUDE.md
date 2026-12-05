@@ -280,8 +280,10 @@ only the event loop mutates them.
   goroutine) only classifies the target against `Snapshot()` and sends
   `EventSessionMessage`; the loop records the message and hands it to the run
   through `runHandle.steer` (non-blocking). The worker reports deliveries with
-  `EventSessionMessageDelivered` — live (written into a local Claude turn's
-  stream-json stdin, `agent.live_steering`) or on resume (the next turn's
+  `EventSessionMessageDelivered` — live (only with `agent.live_steering` and
+  only into a process itervox started: a local Claude turn's stream-json
+  stdin, or a local omp turn's RPC `steer` command, `internal/agent/omp_rpc.go`)
+  or on resume (the next turn's
   prompt, `--resume` / `exec resume`) — and the run's exit marks whatever it
   did not deliver `dropped`. Session-scoped, not persisted. Invariant:
   itervox writes only to agent processes it started (no TTY injection, no
@@ -297,7 +299,10 @@ only the event loop mutates them.
   the PTY package (`creack/pty`); tmuxctl runs nothing but a literal `tmux`,
   names `attach-session` exactly once (`AttachArgs`: exactly
   `attach-session [-r] -t <target>`) and starts exactly one PTY, on its own
-  `tmux` command.
+  `tmux` command. `os.Pipe` is allowed only for the live-steering stdin
+  (the test's `osPipeAllowed`): `internal/agent/steer.go` (Claude) and
+  `internal/agent/omp_rpc.go` (omp RPC), each a pipe to a process itervox
+  started.
 - **Live terminal (#298)** is not `State`: `internal/server/terminal*.go`
   mints a single-use, 30 s ticket (`POST /api/v1/sessions/{id}/terminal/ticket`,
   operator; mode `write` also needs admin AND `sessions.terminal_write`,

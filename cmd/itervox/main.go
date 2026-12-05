@@ -125,7 +125,7 @@ func validateBackend(backend, profileName string, validatedBackends map[string]s
 		} else {
 			slog.Info("codex CLI validated successfully")
 		}
-	case config.BackendOpenCode, config.BackendCursor, config.BackendCustom:
+	case config.BackendOpenCode, config.BackendCursor, config.BackendOMP, config.BackendCustom:
 		resolvedCmd := cfg.Agent.Command
 		if profileName != "" {
 			if p, ok := cfg.Agent.Profiles[profileName]; ok && p.Command != "" {
@@ -160,7 +160,7 @@ func validateBackend(backend, profileName string, validatedBackends map[string]s
 	return nil
 }
 
-// validateExtraBackendCLI checks the CLI of an OpenCode, Cursor or custom
+// validateExtraBackendCLI checks the CLI of an OpenCode, Cursor, omp or custom
 // backend. A var so tests can stub the checks.
 var validateExtraBackendCLI = func(backend, command string) error {
 	switch backend {
@@ -168,6 +168,8 @@ var validateExtraBackendCLI = func(backend, command string) error {
 		return agent.ValidateOpenCodeCLICommand(command)
 	case config.BackendCursor:
 		return agent.ValidateCursorCLICommand(command)
+	case config.BackendOMP:
+		return agent.ValidateOMPCLICommand(command)
 	default:
 		return agent.ValidateCustomCommand(command, exec.LookPath)
 	}

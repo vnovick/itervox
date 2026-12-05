@@ -142,9 +142,12 @@ var stdinHelpers = map[string]string{
 	"internal/agent/ssh.go:attachRemoteStdin":             "the script pipe of the ssh command RunTurn created",
 }
 
-// osPipeAllowed: the live-steering stdin of a claude turn RunTurn starts.
+// osPipeAllowed: the live-steering stdin of a claude or omp turn RunTurn
+// starts (omp: runCLITurn hands the read end only to the command it
+// created).
 var osPipeAllowed = map[string]string{
-	"internal/agent/steer.go": "newLiveInput: stdin of the claude turn RunTurn starts",
+	"internal/agent/steer.go":   "newLiveInput: stdin of the claude turn RunTurn starts",
+	"internal/agent/omp_rpc.go": "ompRPC.open: RPC stdin of the omp turn runCLITurn starts",
 }
 
 func relPath(path string) string {

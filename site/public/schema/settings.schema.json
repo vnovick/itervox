@@ -56,6 +56,7 @@
             "codex",
             "opencode",
             "cursor",
+            "omp",
             "custom"
           ],
           "title": "Backend",
@@ -185,7 +186,7 @@
         },
         "live_steering": {
           "default": false,
-          "description": "Lets a Sessions-panel message reach a running local Claude turn mid-turn (stream-json stdin). Off, and always for Codex and SSH workers, a message is delivered as the next turn's prompt. Keep off when agent.command is a wrapper script that reads stdin to EOF. Read at startup.",
+          "description": "Lets a Sessions-panel message reach a running local Claude turn (stream-json stdin) or omp turn (RPC mode) mid-turn. Off, and always for other backends and SSH workers, a message is delivered as the next turn's prompt. Keep off when agent.command is a wrapper script that reads stdin to EOF. Read at startup.",
           "title": "Live steering",
           "type": "boolean",
           "x-itervox-group": "Core"
