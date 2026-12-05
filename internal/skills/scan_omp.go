@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/vnovick/itervox/internal/logging"
 )
 
 // Oh My Pi (`omp`, https://github.com/can1357/oh-my-pi) support. The layout
@@ -296,7 +298,7 @@ func parseOmpSkillFile(path, dirName, source string) (Skill, bool) {
 	}
 	return Skill{
 		Name:            name,
-		Description:     fm.Description,
+		Description:     ompDescription(fm.Description),
 		Provider:        providerOmp,
 		Source:          source,
 		FilePath:        path,
@@ -351,7 +353,7 @@ func readOmpAgents(dir, source string) ([]Subagent, error) {
 		}
 		out = append(out, Subagent{
 			Name:         name,
-			Description:  fm.Description,
+			Description:  ompDescription(fm.Description),
 			Tools:        parseAgentTools(fm.Tools),
 			Model:        strings.Join(parseAgentTools(fm.Model), ", "),
 			Provider:     providerOmp,
@@ -399,7 +401,7 @@ func readOmpCommands(dir, source string) ([]SlashCommand, error) {
 			if err := yaml.Unmarshal(front, &fm); err != nil {
 				slog.Warn("skills: malformed omp command frontmatter", "path", path, "err", err)
 			} else {
-				cmd.Description = strings.TrimSpace(fm.Description)
+				cmd.Description = ompDescription(fm.Description)
 			}
 		}
 		if cmd.Description == "" {
@@ -411,14 +413,26 @@ func readOmpCommands(dir, source string) ([]SlashCommand, error) {
 	return out, nil
 }
 
+// ompDescription is the description the inventory serves for text taken
+// from an omp file's frontmatter: trimmed and passed through
+// logging.RedactString, because GET /api/v1/skills/inventory is a
+// viewer-scope route and the files are free text a person may have pasted a
+// token into.
+func ompDescription(s string) string {
+	return logging.RedactString(strings.TrimSpace(s))
+}
+
 // firstLineDescription is omp's fallback command description: the first
-// non-empty line, cut to 60 characters with "...".
+// non-empty line, cut to 60 characters with "...". The line is body text
+// (often a command line with a credential in it), so it is redacted before
+// it is cut: a secret cut in half no longer matches a redaction pattern.
 func firstLineDescription(text string) string {
 	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
+		line = logging.RedactString(line)
 		if r := []rune(line); len(r) > 60 {
 			return string(r[:60]) + "..."
 		}

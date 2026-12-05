@@ -321,7 +321,7 @@ func readOmpRules(dir, source string) ([]RuleFile, error) {
 				if fm.Enabled != nil && !*fm.Enabled {
 					continue
 				}
-				rule.Description = strings.TrimSpace(fm.Description)
+				rule.Description = ompDescription(fm.Description)
 			}
 		}
 		out = append(out, rule)
@@ -360,7 +360,7 @@ func readOmpPrompts(dir, source string) ([]Prompt, error) {
 		if front, _, ok := splitFrontmatter(body); ok {
 			var fm codexPromptFrontmatter
 			if yaml.Unmarshal(front, &fm) == nil {
-				p.Description = strings.TrimSpace(fm.Description)
+				p.Description = ompDescription(fm.Description)
 			}
 		}
 		out = append(out, p)
