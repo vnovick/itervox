@@ -115,7 +115,7 @@ func (c sessionsClient) SessionTranscript(id string, before int64, limit int) (s
 	if err != nil {
 		return server.TranscriptResponse{}, fmt.Errorf("cmd/itervox: read transcript: %w", err)
 	}
-	resp := server.TranscriptResponse{ID: s.ID, Backend: s.Backend, HasMore: page.HasMore, Size: page.Size,
+	resp := server.TranscriptResponse{ID: s.ID, Backend: s.Backend, HasMore: page.HasMore, Truncated: page.Truncated, Size: page.Size,
 		Entries: make([]server.TranscriptEntryRow, 0, len(page.Entries))}
 	if page.HasMore {
 		b := page.Before

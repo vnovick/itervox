@@ -27,7 +27,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -207,20 +209,49 @@ func isOmpLease(file, id string) bool {
 	return filepath.Base(file) == id+".lock" && filepath.Base(filepath.Dir(file)) == "session-owners"
 }
 
-// ompMaxScanBytes bounds how far one page of an omp transcript reads
-// backwards looking for the next entry of the active branch. Entries of
-// other branches (abandoned siblings, late usage records) between two
-// branch entries are skipped in rounds of pageScanBytes; when more than
-// ompMaxScanBytes of them separate two branch entries, the transcript ends
-// there (the page reports no more), since a byte-offset cursor cannot
-// resume a branch from a line that is not on it.
-const ompMaxScanBytes = 16 * pageScanBytes
+// ompPageBytes and ompMaxScanBytes bound one page of an omp transcript:
+// a page takes the branch entries within ompPageBytes of where it starts,
+// and reads backwards at most ompMaxScanBytes looking for the next entry
+// of the active branch. Entries of other branches (abandoned siblings,
+// late usage records) between two branch entries are skipped in rounds of
+// ompPageBytes; when more than ompMaxScanBytes of them separate two branch
+// entries, the page ends there and says so (Page.Truncated), since a
+// byte-offset cursor cannot resume a branch from a line that is not on it.
+// Variables only so tests can shrink them; never changed at run time.
+var (
+	ompPageBytes    int64 = pageScanBytes
+	ompMaxScanBytes int64 = 16 * pageScanBytes
+)
 
 // readOmpTranscript reads a page of an omp session's active branch, newest
-// last. Reading backwards from the end, the last entry gives the leaf and
-// each branch entry its parent; entries of other branches are skipped. A
-// page takes the branch entries within pageScanBytes of where it starts,
-// then stops at the next branch entry however far back it is (up to
+// last, through ompPages (see readOmpPage).
+func readOmpTranscript(s Session, before int64, limit int) (Page, error) {
+	st, err := os.Stat(s.Path)
+	if err != nil {
+		return Page{}, err
+	}
+	size := st.Size()
+	end := before
+	if end < 0 || end > size {
+		end = size
+	}
+	key := ompPageKey{end: end, first: before < 0 || before >= size, limit: limit}
+	if p, ok := ompPages.get(s.Path, size, st.ModTime(), key); ok {
+		return p, nil
+	}
+	p, err := readOmpPage(s.Path, size, key)
+	if err != nil {
+		return Page{}, err
+	}
+	ompPages.put(s.Path, size, st.ModTime(), key, p)
+	return p, nil
+}
+
+// readOmpPage reads one page of the file at path, size bytes long.
+// Reading backwards from key.end, the last entry gives the leaf and each
+// branch entry its parent; entries of other branches are skipped. A page
+// takes the branch entries within ompPageBytes of where it starts, then
+// stops at the next branch entry however far back it is (up to
 // ompMaxScanBytes), so the cursor it returns starts at a branch entry and
 // the next page continues from that entry's id.
 //
@@ -228,36 +259,108 @@ const ompMaxScanBytes = 16 * pageScanBytes
 // rolled back or rewritten away — falls back to the newest entry that
 // selects itself on replay, as omp does when it loads the session
 // (session-entries.ts resolveSessionLeafId and lastSelfSelectedLeafId,
-// session-manager.ts SessionIndex.rebuild). That is known only once the
-// whole file was read without finding the leaf.
-func readOmpTranscript(s Session, before int64, limit int) (Page, error) {
-	size, err := fileSize(s.Path)
+// session-manager.ts SessionIndex.rebuild). That is known for sure only
+// once the whole file was read without finding the leaf; when the scan
+// stopped at ompMaxScanBytes first, the fallback is taken over the entries
+// it read and the page is marked Truncated.
+func readOmpPage(path string, size int64, key ompPageKey) (Page, error) {
+	sc := &ompScan{end: key.end, limit: key.limit, first: key.first}
+	stop, err := sc.run(path)
 	if err != nil {
 		return Page{}, err
 	}
-	end := before
-	if end < 0 || end > size {
-		end = size
-	}
-	first := before < 0 || before >= size // the page that resolves the leaf
-	sc := &ompScan{end: end, limit: limit, first: first}
-	stop, err := sc.run(s.Path)
-	if err != nil {
-		return Page{}, err
-	}
-	if first && stop == 0 && !sc.matched && sc.want != "" && sc.fallback != "" {
-		sc = &ompScan{end: end, limit: limit, want: sc.fallback, known: true}
-		if stop, err = sc.run(s.Path); err != nil {
+	truncated := sc.capped(stop)
+	if key.first && !sc.matched && sc.want != "" && sc.fallback != "" && (stop == 0 || truncated) {
+		sc = &ompScan{end: key.end, limit: key.limit, want: sc.fallback, known: true}
+		if stop, err = sc.run(path); err != nil {
 			return Page{}, err
 		}
 	}
-	page := Page{Before: stop, HasMore: sc.refused && stop > 0, Size: size}
+	truncated = truncated || sc.capped(stop)
+	page := Page{Before: stop, HasMore: sc.refused && stop > 0, Truncated: truncated, Size: size}
 	for i := len(sc.rev) - 1; i >= 0; i-- {
 		for _, e := range sc.rev[i] {
 			page.Entries = append(page.Entries, abbreviate(e))
 		}
 	}
 	return page, nil
+}
+
+// ompPageKey identifies one page of a file: where it starts, whether it is
+// the page that resolves the leaf, and its entry limit.
+type ompPageKey struct {
+	end   int64
+	first bool
+	limit int
+}
+
+// ompPageCache keeps the pages computed for the most recently read omp
+// transcripts, so the Sessions panel re-reading every loaded page every
+// few seconds does not rescan a large file that has not changed. A file's
+// pages are valid while its size and modification time are those they
+// were computed at; any change drops them all.
+type ompPageCache struct {
+	mu    sync.Mutex
+	files map[string]*ompCachedFile
+	clock uint64
+}
+
+type ompCachedFile struct {
+	size  int64
+	mod   time.Time
+	used  uint64
+	pages map[ompPageKey]Page
+}
+
+// The cache's bounds: files kept, and pages kept per file.
+const (
+	ompCacheFiles = 8
+	ompCachePages = 32
+)
+
+var ompPages = &ompPageCache{files: map[string]*ompCachedFile{}}
+
+func (c *ompPageCache) get(path string, size int64, mod time.Time, key ompPageKey) (Page, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f := c.files[path]
+	if f == nil || f.size != size || !f.mod.Equal(mod) {
+		return Page{}, false
+	}
+	p, ok := f.pages[key]
+	if !ok {
+		return Page{}, false
+	}
+	c.clock++
+	f.used = c.clock
+	p.Entries = slices.Clone(p.Entries)
+	return p, true
+}
+
+func (c *ompPageCache) put(path string, size int64, mod time.Time, key ompPageKey, p Page) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f := c.files[path]
+	if f == nil || f.size != size || !f.mod.Equal(mod) {
+		if f == nil && len(c.files) >= ompCacheFiles {
+			oldest := ""
+			for k, v := range c.files {
+				if oldest == "" || v.used < c.files[oldest].used {
+					oldest = k
+				}
+			}
+			delete(c.files, oldest)
+		}
+		f = &ompCachedFile{size: size, mod: mod, pages: map[ompPageKey]Page{}}
+		c.files[path] = f
+	}
+	if _, ok := f.pages[key]; !ok && len(f.pages) >= ompCachePages {
+		clear(f.pages)
+	}
+	c.clock++
+	f.used = c.clock
+	p.Entries = slices.Clone(p.Entries)
+	f.pages[key] = p
 }
 
 // ompScan is one backwards pass of readOmpTranscript over a page.
@@ -276,13 +379,13 @@ type ompScan struct {
 	n        int
 }
 
-// run scans backwards from sc.end in rounds of pageScanBytes until the
+// run scans backwards from sc.end in rounds of ompPageBytes until the
 // branch is done, the page stops at a branch entry, or it reaches the start
 // of the file or ompMaxScanBytes, and returns the offset it stopped at.
 func (sc *ompScan) run(path string) (int64, error) {
 	pos := sc.end
 	for {
-		stop, err := tailLines(path, pos, pageScanBytes, sc.line)
+		stop, err := tailLines(path, pos, ompPageBytes, sc.line)
 		if err != nil {
 			return 0, err
 		}
@@ -291,6 +394,14 @@ func (sc *ompScan) run(path string) (int64, error) {
 		}
 		pos = stop
 	}
+}
+
+// capped reports whether a run that stopped at stop ended at its byte
+// bound (ompMaxScanBytes, or a line it could not read past) with older
+// lines left unread, rather than at the root, a cleared leaf, a branch
+// entry or the start of the file.
+func (sc *ompScan) capped(stop int64) bool {
+	return !sc.done && !sc.refused && stop > 0
 }
 
 // line takes one line of the backwards scan (tailLines' callback).
@@ -320,7 +431,7 @@ func (sc *ompScan) line(line []byte, start int64) bool {
 		return true
 	}
 	sc.matched = true
-	if sc.n >= sc.limit || sc.end-start > pageScanBytes {
+	if sc.n >= sc.limit || sc.end-start > ompPageBytes {
 		sc.refused = true
 		return false
 	}

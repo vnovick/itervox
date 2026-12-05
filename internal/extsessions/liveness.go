@@ -67,14 +67,23 @@ func ProcessBackend(p Process) string {
 			return BackendClaude
 		case base == "codex" || strings.Contains(c, "@openai/codex") || base == "codex.js":
 			return BackendCodex
-		case base == "omp" || base == "omp.exe" || strings.Contains(c, "pi-coding-agent"):
+		case base == "omp" || base == "omp.exe" || isOmpPackagePath(c):
 			// omp is a Bun program: a compiled `omp` binary, or
 			// `bun …/@oh-my-pi/pi-coding-agent/src/cli.ts`; it also sets its
 			// process title to "omp" (packages/coding-agent/src/cli.ts).
+			// Upstream pi (`@mariozechner/pi-coding-agent`,
+			// `@earendil-works/pi-coding-agent`) is a different CLI with
+			// its own session layout, so only omp's scope matches.
 			return BackendOmp
 		}
 	}
 	return ""
+}
+
+// isOmpPackagePath reports whether c names a file of omp's npm package,
+// @oh-my-pi/pi-coding-agent (either path separator).
+func isOmpPackagePath(c string) bool {
+	return strings.Contains(strings.ReplaceAll(c, `\`, "/"), "@oh-my-pi/pi-coding-agent/")
 }
 
 // CheckLiveness decides whether s may still be in use, from a process list
@@ -166,6 +175,7 @@ func (sc Scanner) Scan(now time.Time) ([]Session, []Process, error) {
 	for i := range sessions {
 		l := CheckLiveness(sessions[i], procs, listErr, now)
 		sessions[i].Running, sessions[i].RunningReason, sessions[i].PID = l.Running, l.Reason, l.PID
+		sessions[i].PIDCertain = l.Certain && l.PID > 0
 	}
 	if listErr != nil {
 		procs = nil

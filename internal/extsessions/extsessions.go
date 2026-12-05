@@ -89,6 +89,11 @@ type Session struct {
 	// PID is the claude/codex process liveness tied to the session (0:
 	// none). Used to find the tmux pane the session runs in.
 	PID int
+	// PIDCertain is true when PID is certainly this session's process (it
+	// has the transcript open, holds omp's ownership lease or was started
+	// for the session), false when liveness only guessed it (a process of
+	// the CLI runs in the session's directory).
+	PIDCertain bool
 	// TmuxPane is the tmux pane hosting PID, when one was matched (#178
 	// tmux control); zero otherwise. Filled outside this package.
 	TmuxPane TmuxPane

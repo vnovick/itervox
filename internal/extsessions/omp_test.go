@@ -323,3 +323,167 @@ func TestOmpLiveness(t *testing.T) {
 		t.Fatalf("an omp process of another session and a claude process kept it running: %+v", l)
 	}
 }
+
+// Upstream pi (`@mariozechner/pi-coding-agent`, now
+// `@earendil-works/pi-coding-agent`) is the CLI omp forked, with its own
+// session layout: it is not omp. Only omp's process title or its own
+// package (@oh-my-pi/pi-coding-agent, either path separator) is.
+func TestUpstreamPiIsNotOmp(t *testing.T) {
+	for _, args := range [][]string{
+		{"node", "/usr/lib/node_modules/@mariozechner/pi-coding-agent/dist/cli.js"},
+		{"node", "/usr/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js"},
+		{"bun", "/home/u/src/pi-coding-agent/src/cli.ts"},
+		{"pi"},
+	} {
+		if got := ProcessBackend(Process{Name: filepath.Base(args[0]), Args: args}); got == BackendOmp {
+			t.Errorf("ProcessBackend(%v) = %q, want not omp", args, got)
+		}
+	}
+	win := Process{Name: "bun.exe", Args: []string{"bun", `C:\Users\u\.bun\install\global\node_modules\@oh-my-pi\pi-coding-agent\src\cli.ts`}}
+	if got := ProcessBackend(win); got != BackendOmp {
+		t.Errorf("ProcessBackend(%v) = %q, want omp", win.Args, got)
+	}
+}
+
+// shrinkOmpScan lowers the omp page and scan bounds for one test, so the
+// large-file cases run on a few hundred KiB instead of 150 MiB. Never call
+// it from a parallel test.
+func shrinkOmpScan(t *testing.T, page, max int64) {
+	t.Helper()
+	oldPage, oldMax := ompPageBytes, ompMaxScanBytes
+	ompPageBytes, ompMaxScanBytes = page, max
+	t.Cleanup(func() { ompPageBytes, ompMaxScanBytes = oldPage, oldMax })
+}
+
+// A session longer than the scan bound whose last entry carries a dangling
+// activeLeafId (its target was rolled back): omp resumes on the newest
+// self-selecting entry (session-entries.ts resolveSessionLeafId), the
+// entry right before it. The scan stops at ompMaxScanBytes before reaching
+// the file's start, yet the page still shows that branch, and says older
+// history is not shown.
+func TestOmpDanglingLeafInLargeFile(t *testing.T) {
+	shrinkOmpScan(t, 64*1024, 4*64*1024)
+	path := filepath.Join(t.TempDir(), "2026-01-01T00-00-00-000Z_019c625b-b900-7000-8000-000000000009.jsonl")
+	var b strings.Builder
+	b.WriteString(`{"type":"session","version":3,"id":"019c625b-b900-7000-8000-000000000009","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/p"}` + "\n")
+	pad := strings.Repeat("x", 4*1024)
+	parent := "null"
+	for i := 0; int64(i*len(pad)) < 4*ompMaxScanBytes; i++ {
+		fmt.Fprintf(&b, `{"type":"message","id":"b%d","parentId":%s,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"toolResult","content":[{"type":"text","text":"%s"}]}}`+"\n", i, parent, pad)
+		parent = fmt.Sprintf(`"b%d"`, i)
+	}
+	fmt.Fprintf(&b, `{"type":"message","id":"last","parentId":%s,"timestamp":"2026-01-01T00:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"final answer"}]}}`+"\n", parent)
+	b.WriteString(`{"type":"usage","id":"u1","parentId":"gone","timestamp":"2026-01-01T00:00:03.000Z","activeLeafId":"gone"}` + "\n")
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ReadTranscript(Session{Backend: BackendOmp, Path: path}, -1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Entries) == 0 || p.Entries[len(p.Entries)-1].Text != "final answer" {
+		t.Fatalf("page = %d entries, HasMore=%v, Before=%d; want the branch ending in \"final answer\"", len(p.Entries), p.HasMore, p.Before)
+	}
+	if !p.Truncated {
+		t.Fatalf("a page whose leaf was resolved from a cut scan is not marked truncated: %+v", p)
+	}
+
+	// The same file read in full (the real bounds) is not truncated. The
+	// cache does not key on the bounds, so touch the file first.
+	ompPageBytes, ompMaxScanBytes = pageScanBytes, 16*pageScanBytes
+	touched := time.Now().Add(time.Minute)
+	if err := os.Chtimes(path, touched, touched); err != nil {
+		t.Fatal(err)
+	}
+	if p, err = ReadTranscript(Session{Backend: BackendOmp, Path: path}, -1, 10); err != nil || p.Truncated ||
+		len(p.Entries) == 0 || p.Entries[len(p.Entries)-1].Text != "final answer" {
+		t.Fatalf("full read: %+v, %v", p, err)
+	}
+}
+
+// A gap of other-branch lines longer than the scan bound ends the page
+// (no more pages), and the page says older history is not shown.
+func TestOmpScanCapMarksThePageTruncated(t *testing.T) {
+	shrinkOmpScan(t, 64*1024, 2*64*1024)
+	path := filepath.Join(t.TempDir(), "2026_cap.jsonl")
+	var b strings.Builder
+	b.WriteString(`{"type":"session","version":3,"id":"sess-c","timestamp":"2026-10-15T09:00:00Z","cwd":"/w"}` + "\n")
+	b.WriteString(`{"type":"message","id":"a1","parentId":null,"timestamp":"2026-10-15T09:00:01Z","message":{"role":"user","content":"first"}}` + "\n")
+	filler := strings.Repeat("z", 4*1024)
+	for i := 0; int64(i*len(filler)) < 2*ompMaxScanBytes; i++ {
+		fmt.Fprintf(&b, `{"type":"message","id":"y%06d","parentId":"a1","timestamp":"2026-10-15T09:00:01Z","message":{"role":"user","content":"%s"}}`+"\n", i, filler)
+	}
+	b.WriteString(`{"type":"message","id":"a2","parentId":"a1","timestamp":"2026-10-15T09:00:02Z","message":{"role":"user","content":"second"}}` + "\n")
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ReadTranscript(Session{Backend: BackendOmp, Path: path}, -1, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Entries) != 1 || p.Entries[0].Text != "second" || p.HasMore || !p.Truncated {
+		t.Fatalf("page = %+v; want [second], no more pages, truncated", p)
+	}
+}
+
+// Re-reading an unchanged omp transcript serves the computed page from the
+// cache (keyed by path, size and modification time); a change to the file
+// invalidates it, and the cache keeps a bounded number of files.
+func TestOmpTranscriptPagesAreCachedUntilTheFileChanges(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "2026_cache.jsonl")
+	write := func(text string, mod time.Time) {
+		t.Helper()
+		body := `{"type":"session","version":3,"id":"sess-k","timestamp":"2026-10-15T09:00:00Z","cwd":"/w"}` + "\n" +
+			`{"type":"message","id":"a1","parentId":null,"timestamp":"2026-10-15T09:00:01Z","message":{"role":"user","content":"` + text + `"}}` + "\n"
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const mark = " (changed by the caller)"
+	read := func() string {
+		t.Helper()
+		p, err := ReadTranscript(Session{Backend: BackendOmp, Path: path}, -1, 10)
+		if err != nil || len(p.Entries) != 1 {
+			t.Fatalf("page = %+v, %v", p, err)
+		}
+		got := p.Entries[0].Text
+		p.Entries[0].Text += mark // must not reach the cache
+		return got
+	}
+	mod := time.Now().Add(-time.Hour).Truncate(time.Second)
+	write("one", mod)
+	if got := read(); got != "one" {
+		t.Fatalf("first read = %q", got)
+	}
+	// Same size, same mtime: the cached page is served (the file is not
+	// read again, so the new text is not seen).
+	write("two", mod)
+	if got := read(); got != "one" {
+		t.Fatalf("unchanged size and mtime: read = %q, want the cached \"one\"", got)
+	}
+	// A new mtime invalidates the file's pages.
+	write("two", mod.Add(time.Second))
+	if got := read(); got != "two" {
+		t.Fatalf("after a change: read = %q, want \"two\"", got)
+	}
+
+	for i := range ompCacheFiles + 3 {
+		other := filepath.Join(dir, fmt.Sprintf("2026_%d.jsonl", i))
+		if err := os.WriteFile(other, []byte(`{"type":"session","version":3,"id":"s","timestamp":"2026-10-15T09:00:00Z"}`+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadTranscript(Session{Backend: BackendOmp, Path: other}, -1, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ompPages.mu.Lock()
+	n := len(ompPages.files)
+	ompPages.mu.Unlock()
+	if n > ompCacheFiles {
+		t.Fatalf("cache holds %d files, want at most %d", n, ompCacheFiles)
+	}
+}

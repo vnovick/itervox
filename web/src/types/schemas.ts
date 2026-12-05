@@ -1637,7 +1637,8 @@ export const SessionRowSchema = z.object({
 // POST /api/v1/sessions/{id}/stop — internal/server SessionStopResult.
 // "stopped": the CLI quit on its interrupt; "killed": tmux kill-session
 // (forced, or after the wait); "interrupted": the keys reached a
-// hand-started session that is still running.
+// hand-started session that is still running; "interrupt_sent": Esc was
+// sent to omp, which may or may not have stopped its turn.
 export const SessionStopResultSchema = z.object({
   id: z.string(),
   outcome: z.string(),
@@ -1709,6 +1710,9 @@ export const SessionTranscriptSchema = z.object({
   // Cursor of the next older page; present only when hasMore.
   before: z.number().optional(),
   hasMore: z.boolean(),
+  // The daemon stopped reading at its byte bound: history older than this
+  // page is not shown (omp transcripts only).
+  truncated: z.boolean().optional(),
   size: z.number(),
 });
 
