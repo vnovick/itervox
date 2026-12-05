@@ -83,6 +83,9 @@ type AgentPassInput struct {
 	// workspace root, is hidden), or not at all when no sandbox works.
 	DefaultIsolation string
 	ProjectDir       string
+	// DefaultPermissionMode is agent.permission_mode, used when the
+	// profile sets no permission_mode.
+	DefaultPermissionMode string
 }
 
 // RunAgentPass invokes the analyzer profile against the supplied issue set
@@ -120,7 +123,7 @@ func RunAgentPass(ctx context.Context, input AgentPassInput) ([]InferredEdge, er
 		input.LogDir,
 		input.ReadTimeoutMs,
 		input.TurnTimeoutMs,
-		agent.ParsePermissionMode(input.Profile.PermissionMode),
+		agent.ResolvePermissionMode(input.Profile.PermissionMode, input.DefaultPermissionMode),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrAnalyzerFailed, err)

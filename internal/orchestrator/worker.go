@@ -392,7 +392,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// Resolved once from the same cfgMu snapshot as the rest of the profile,
 	// so every turn of this run launches with a consistent permission mode
 	// even if the profile is edited mid-run (issue #66).
-	permissionMode := agent.ParsePermissionMode(profilesSnap[profileName].PermissionMode)
+	// A profile that leaves it empty (and a run with no profile) takes
+	// agent.permission_mode, load-time config read without cfgMu.
+	permissionMode := agent.ResolvePermissionMode(profilesSnap[profileName].PermissionMode, o.cfg.Agent.PermissionMode)
 	profileCreateIssueState := strings.TrimSpace(profilesSnap[profileName].CreateIssueState)
 	profileMoveIssueState := ""
 	if automation != nil && automation.Trigger.Type == config.AutomationTriggerBlockersResolved {

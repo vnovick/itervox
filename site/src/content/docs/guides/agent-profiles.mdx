@@ -589,6 +589,7 @@ agent:
 | `switch_revert_hours` | `0` | TTL after which auto-applied switches revert to the original profile/backend (`0` disables) |
 | `rate_limit_error_patterns` | `[]` | Custom substrings for detecting rate-limit errors in agent stderr |
 | `push` | `"agent"` | Default push mode for profiles that set none: `agent` or `daemon` (patches only) |
+| `permission_mode` | `""` (bypass) | Default [permission mode](/guides/agent-permissions/) for runs without a profile and profiles that set none: `bypass` or `sandbox` |
 
 ### Profile fields
 
@@ -602,4 +603,5 @@ agent:
 | `allowed_actions` | `[]` | Daemon-backed actions: `comment`, `comment_pr`, `create_issue`, `move_state`, `provide_input` |
 | `create_issue_state` | `""` | Tracker state for new issues (required when `create_issue` is in `allowed_actions`) |
 | `create_issue_labels` | `[]` | Labels `create_issue` may put on new issues (`--label`); any other label is refused |
+| `permission_mode` | inherits `agent.permission_mode` (`bypass`) | `sandbox` launches the agent non-interactive but confined (Claude `acceptEdits`, Codex `workspace-write`, omp `--approval-mode write`); `bypass` skips approvals. See [Agent permissions](/guides/agent-permissions/) |
 | `push` | inherits `agent.push` (`agent`) | `daemon` makes the profile patches only: the agent cannot push or open a pull request, and Itervox pushes after its checks. See [Patches only](#patches-only-the-daemon-pushes) |

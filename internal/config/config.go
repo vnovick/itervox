@@ -458,8 +458,8 @@ type AgentProfile struct {
 	// YAML key: create_issue_labels.
 	CreateIssueLabels []string
 	// PermissionMode selects the approval/sandbox flags this profile's agent
-	// turns launch with: "bypass" (default, the long-standing behaviour) or
-	// "sandbox". Both are non-interactive — itervox is headless, so a mode
+	// turns launch with: "bypass" or "sandbox". Empty inherits
+	// agent.permission_mode, else bypass (the long-standing behaviour). Both are non-interactive — itervox is headless, so a mode
 	// that can pause for approval hangs the turn until the timeout kills it.
 	// See internal/agent/permission.go (issue #66).
 	PermissionMode string
@@ -743,6 +743,12 @@ type AgentConfig struct {
 	// own: "agent" (the default) or "daemon" (patches only; see
 	// AgentProfile.Push). Read-only after startup.
 	Push string
+	// PermissionMode is agent.permission_mode: the permission mode for runs
+	// without a profile and for profiles that leave theirs empty
+	// ("bypass" or "sandbox"; a profile's own value wins). Empty means the
+	// built-in default (bypass for dispatched runs). Read-only after
+	// startup; see ResolvePermissionMode.
+	PermissionMode string
 	// AvailableModels maps backend names ("claude", "codex") to model options
 	// discovered at init time. The dashboard profile editor uses these for the
 	// model dropdown. When empty, the frontend falls back to a built-in default
@@ -1181,6 +1187,10 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath string) (*Config, error) {
 	}
 	cfg.Agent.Push = strings.TrimSpace(strField(agent, "push", PushAgent))
 	if err := ValidatePushMode("agent.push", cfg.Agent.Push, false); err != nil {
+		return nil, err
+	}
+	cfg.Agent.PermissionMode = strings.TrimSpace(strField(agent, "permission_mode", ""))
+	if err := ValidatePermissionMode("agent.permission_mode", cfg.Agent.PermissionMode); err != nil {
 		return nil, err
 	}
 	profiles, err := parseAgentProfiles(mapField(agent, "profiles"), cfg.SchemaVersion, workflowPath)

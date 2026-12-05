@@ -54,6 +54,13 @@ type ompTargetState struct {
 	// WorkflowDefaultKeys are the default-agent keys WORKFLOW.md's front
 	// matter writes; switching the default removes them there.
 	WorkflowDefaultKeys []string
+	// DefaultPermissionMode is agent.permission_mode in effect over every
+	// layer; DefaultPermissionModeSet says a layer sets it.
+	// WorkflowPermissionMode says WORKFLOW.md's front matter writes it
+	// (writing it to a settings file removes it there).
+	DefaultPermissionMode    string
+	DefaultPermissionModeSet bool
+	WorkflowPermissionMode   bool
 }
 
 // ompDefaultAgentPlan is the change to the project's default agent: the
@@ -68,10 +75,13 @@ type ompDefaultAgentPlan struct {
 	Old string
 	// Command is the new agent.command (backend omp).
 	Command string
-	Notes   []string
+	// PermissionMode is the agent.permission_mode the switch writes, from
+	// omp's tools.approvalMode; empty writes none.
+	PermissionMode string
+	Notes          []string
 	// Previous values, for the restore hint.
-	OldCommand, OldBackend       string
-	OldCommandSet, OldBackendSet bool
+	OldCommand, OldBackend, OldPermissionMode          string
+	OldCommandSet, OldBackendSet, OldPermissionModeSet bool
 	// FromWorkflow are the keys the switch removes from WORKFLOW.md.
 	FromWorkflow []string
 	// SettingsFile is the settings file the switch writes, for the report
@@ -290,7 +300,8 @@ func planOmpImport(in ompInput, st ompTargetState, projectRoot, home string, kee
 		return r
 	}
 
-	// Approval mode → permission_mode on every profile the import adds.
+	// Approval mode → permission_mode on every profile the import adds, and
+	// agent.permission_mode when the default agent switches to omp.
 	switch in.Settings.ApprovalMode {
 	case "":
 		plan.ApprovalLine = "tools.approvalMode not set (omp's default is yolo) → permission_mode left unset (bypass)"
@@ -396,14 +407,23 @@ func planOmpImport(in ompInput, st ompTargetState, projectRoot, home string, kee
 		OldCommandSet: st.DefaultCommandSet,
 		OldBackendSet: st.DefaultBackendSet,
 		FromWorkflow:  st.WorkflowDefaultKeys,
+
+		OldPermissionMode:    st.DefaultPermissionMode,
+		OldPermissionModeSet: st.DefaultPermissionModeSet,
 	}
 	if plan.Default.Changes() {
 		plan.Default.Command = ompPlanProfile{Model: workerModel}.Command()
 		if workerNote != "" {
 			plan.Default.Notes = append(plan.Default.Notes, workerNote)
 		}
-		if plan.PermissionMode == "sandbox" {
-			plan.Default.Notes = append(plan.Default.Notes, "the default agent has no permission_mode, so it runs omp with --approval-mode yolo; for a sandboxed run, pick an imported profile (permission_mode: sandbox) for the issue")
+		// The default agent runs omp in omp's approval mode, as the
+		// imported profiles do: agent.permission_mode is the default for
+		// runs without a profile (and profiles that set none).
+		if plan.PermissionMode != "" {
+			plan.Default.PermissionMode = plan.PermissionMode
+			if st.WorkflowPermissionMode {
+				plan.Default.FromWorkflow = append(slices.Clone(plan.Default.FromWorkflow), "agent.permission_mode")
+			}
 		}
 	}
 

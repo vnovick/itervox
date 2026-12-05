@@ -96,6 +96,9 @@ func readOmpTargetState(workflowPath string) (ompTargetState, error) {
 			st.WorkflowDefaultKeys = append(st.WorkflowDefaultKeys, key)
 		}
 	}
+	if v, set := yamlMap(doc["agent"])["permission_mode"]; set && v != nil {
+		st.WorkflowPermissionMode = true
+	}
 	for name := range yamlMap(yamlMap(doc["agent"])["profiles"]) {
 		st.Profiles[name] = true
 		st.WorkflowProfiles[name] = true
@@ -127,6 +130,9 @@ func readOmpTargetState(workflowPath string) (ompTargetState, error) {
 	}
 	if v, set := mergedAgent["backend"]; set && v != nil {
 		st.DefaultBackend, st.DefaultBackendSet = strings.TrimSpace(yamlString(v)), true
+	}
+	if v, set := mergedAgent["permission_mode"]; set && v != nil {
+		st.DefaultPermissionMode, st.DefaultPermissionModeSet = strings.TrimSpace(yamlString(v)), true
 	}
 	st.ReviewerProfile = strings.TrimSpace(yamlString(mergedAgent["reviewer_profile"]))
 	dir := strings.TrimSpace(yamlString(yamlMap(mergedAgent["playbooks"])["dir"]))
@@ -263,6 +269,9 @@ func printOmpDefaultAgent(w func(string, ...any), d ompDefaultAgentPlan, dry boo
 	default:
 		w("Default agent: %s → %s\n", d.Old, d.Command)
 		where := fmt.Sprintf("agent.command: %s and agent.backend: %s to %s", d.Command, config.BackendOMP, d.SettingsFile)
+		if d.PermissionMode != "" {
+			where = fmt.Sprintf("agent.command: %s, agent.backend: %s and agent.permission_mode: %s to %s", d.Command, config.BackendOMP, d.PermissionMode, d.SettingsFile)
+		}
 		if dry {
 			where = "would write " + where
 		} else {
@@ -280,19 +289,37 @@ func printOmpDefaultAgent(w func(string, ...any), d ompDefaultAgentPlan, dry boo
 
 // ompDefaultAgentSettings are the settings that switch the default agent.
 func ompDefaultAgentSettings(d ompDefaultAgentPlan) []setting {
-	return []setting{
+	s := []setting{
 		{Key: "agent.command", Value: d.Command},
 		{Key: "agent.backend", Value: config.BackendOMP},
 	}
+	if d.PermissionMode != "" {
+		s = append(s, setting{Key: "agent.permission_mode", Value: d.PermissionMode})
+	}
+	return s
+}
+
+// ompDefaultAgentKeysWritten names the keys ompDefaultAgentSettings writes,
+// for the report.
+func ompDefaultAgentKeysWritten(d ompDefaultAgentPlan) string {
+	if d.PermissionMode != "" {
+		return "agent.command, agent.backend: omp, agent.permission_mode: " + d.PermissionMode
+	}
+	return "agent.command, agent.backend: omp"
 }
 
 // ompRestoreHint says how to put the previous default agent back.
 func ompRestoreHint(d ompDefaultAgentPlan, settingsPath string) string {
-	var set, unset []string
-	for _, kv := range []struct {
+	type prev struct {
 		key, val string
 		isSet    bool
-	}{{"agent.command", d.OldCommand, d.OldCommandSet}, {"agent.backend", d.OldBackend, d.OldBackendSet}} {
+	}
+	keys := []prev{{"agent.command", d.OldCommand, d.OldCommandSet}, {"agent.backend", d.OldBackend, d.OldBackendSet}}
+	if d.PermissionMode != "" {
+		keys = append(keys, prev{"agent.permission_mode", d.OldPermissionMode, d.OldPermissionModeSet})
+	}
+	var set, unset []string
+	for _, kv := range keys {
 		if kv.isSet {
 			set = append(set, fmt.Sprintf("%s: %q", kv.key, kv.val))
 		} else {
@@ -369,7 +396,7 @@ func applyOmpImport(opts ompImportOptions, st ompTargetState, plan ompImportPlan
 		if err := persistSettings(opts.WorkflowPath, settings); err != nil {
 			return fmt.Errorf("%s: set the default agent: %w", ompCmd, err)
 		}
-		_, _ = fmt.Fprintf(out, "%s: default agent is now %s (agent.command, agent.backend: omp in %s", ompCmd, plan.Default.Command, path)
+		_, _ = fmt.Fprintf(out, "%s: default agent is now %s (%s in %s", ompCmd, plan.Default.Command, ompDefaultAgentKeysWritten(plan.Default), path)
 		if len(plan.Default.FromWorkflow) > 0 {
 			_, _ = fmt.Fprintf(out, "; removed %s from %s", strings.Join(plan.Default.FromWorkflow, ", "), opts.WorkflowPath)
 		}

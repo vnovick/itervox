@@ -183,6 +183,7 @@ func TestInitFromOmpImportsAgentsRolesCommandsAndApproval(t *testing.T) {
 	assert.NotContains(t, profiles, ompWorkerProfileName, "the default agent is the worker")
 	assert.Equal(t, "omp --model anthropic/claude-opus-4-5:high", cfg.Agent.Command, "task → @slow")
 	assert.Equal(t, config.BackendOMP, cfg.Agent.Backend)
+	assert.Equal(t, "sandbox", cfg.Agent.PermissionMode, "approvalMode write → agent.permission_mode for the default agent")
 	assert.NotContains(t, profiles, "reviewer-omp-2")
 	assert.Equal(t, "claude", config.BackendForBinary(strings.Fields(profiles["implementer"].Command)[0]), "the scaffold's implementer is untouched")
 	assert.Equal(t, "reviewer", cfg.Agent.ReviewerProfile, "the project's reviewer_profile is kept")
@@ -194,7 +195,7 @@ func TestInitFromOmpImportsAgentsRolesCommandsAndApproval(t *testing.T) {
 	// Model roles, printed.
 	for _, want := range []string{
 		"Default agent: claude → omp --model anthropic/claude-opus-4-5:high",
-		"the default agent has no permission_mode, so it runs omp with --approval-mode yolo",
+		"agent.permission_mode: sandbox to .itervox/settings.jsonc",
 		"default  anthropic/claude-sonnet-4-5    → not used: the task role sets the default agent",
 		"task     @slow                          → the default agent (--model anthropic/claude-opus-4-5:high)",
 		"plan     openai/gpt-5.4                 → planner (--model openai/gpt-5.4)",
@@ -209,6 +210,7 @@ func TestInitFromOmpImportsAgentsRolesCommandsAndApproval(t *testing.T) {
 	} {
 		assert.Contains(t, text, want)
 	}
+	assert.NotContains(t, text, "yolo;", "no note that the default agent runs yolo")
 
 	// Commands → playbooks.
 	set, errs := playbook.Load(filepath.Join(project, ".itervox", "playbooks"))
@@ -261,8 +263,9 @@ func TestInitFromOmpCreatesReviewerFromAdvisor(t *testing.T) {
 	assert.Equal(t, config.BackendOMP, cfg.Agent.Backend)
 	assert.NotContains(t, cfg.Agent.Profiles, ompWorkerProfileName)
 	assert.Equal(t, "bypass", cfg.Agent.Profiles["reviewer"].PermissionMode)
+	assert.Equal(t, "bypass", cfg.Agent.PermissionMode, "approvalMode yolo → agent.permission_mode bypass")
 	assert.Contains(t, out.String(), "Default agent: built-in default (claude) → omp --model anthropic/claude-sonnet-4-5")
-	assert.Contains(t, out.String(), "the default agent was built-in default (claude); to restore it, remove agent.command, agent.backend in")
+	assert.Contains(t, out.String(), "the default agent was built-in default (claude); to restore it, remove agent.command, agent.backend, agent.permission_mode in")
 	assert.Equal(t, "claude", cfg.Agent.Profiles["coder"].Command)
 	assert.Equal(t, original, readString(t, wf+".bak"))
 	assert.Contains(t, readString(t, wf), "# my profiles", "comments are kept")
@@ -291,7 +294,7 @@ func TestInitFromOmpDryRunWritesNothing(t *testing.T) {
 	assert.Equal(t, before, snapshotTree(t, project), "a dry run writes nothing")
 	for _, want := range []string{
 		"Default agent: claude → omp --model anthropic/claude-opus-4-5:high",
-		"would write agent.command: omp --model anthropic/claude-opus-4-5:high and agent.backend: omp to .itervox/settings.jsonc; --keep-default leaves it",
+		"would write agent.command: omp --model anthropic/claude-opus-4-5:high, agent.backend: omp and agent.permission_mode: sandbox to .itervox/settings.jsonc; --keep-default leaves it",
 		"Profiles (would add, backend omp):", "reviewer-omp", "Playbooks (would add", "would add secrets/**", "dry run, nothing written",
 	} {
 		assert.Contains(t, out.String(), want)
@@ -531,6 +534,7 @@ func TestInitFromOmpKeepDefault(t *testing.T) {
 	require.NoError(t, err, out.String())
 	assert.Equal(t, "claude", cfg.Agent.Command, "the default agent is kept")
 	assert.Empty(t, cfg.Agent.Backend)
+	assert.Empty(t, cfg.Agent.PermissionMode, "--keep-default leaves agent.permission_mode untouched")
 	worker, ok := cfg.Agent.Profiles[ompWorkerProfileName]
 	require.True(t, ok, out.String())
 	assert.Equal(t, "omp --model anthropic/claude-opus-4-5:high", worker.Command)
@@ -574,4 +578,65 @@ func TestOmpDefaultAgentModelMapping(t *testing.T) {
 	assert.True(t, planOmpImport(ompInput{}, wrapped, t.TempDir(), "", false).Default.Already, "backend omp is already omp")
 	other := ompTargetState{Profiles: map[string]bool{}, DefaultCommand: "omp", DefaultCommandSet: true, DefaultBackend: "claude", DefaultBackendSet: true}
 	assert.False(t, planOmpImport(ompInput{}, other, t.TempDir(), "", false).Default.Already, "an explicit other backend is not omp")
+}
+
+// TestOmpApprovalModeSetsAgentPermissionMode: when the default agent
+// switches to omp, omp's tools.approvalMode becomes agent.permission_mode
+// (yolo → bypass; write and the always-ask modes → sandbox; unset or
+// unknown → nothing written), and --keep-default or a default that
+// already runs omp writes none.
+func TestOmpApprovalModeSetsAgentPermissionMode(t *testing.T) {
+	st := ompTargetState{Profiles: map[string]bool{}, Playbooks: map[string]bool{}}
+	for approval, want := range map[string]string{
+		"yolo":              "bypass",
+		"write":             "sandbox",
+		"always-ask":        "sandbox",
+		"always-ask-cached": "sandbox",
+		"":                  "",
+		"bogus":             "",
+	} {
+		in := ompInput{Settings: ompSettings{ApprovalMode: approval}}
+		plan := planOmpImport(in, st, t.TempDir(), "", false)
+		require.True(t, plan.Default.Changes(), approval)
+		assert.Equal(t, want, plan.Default.PermissionMode, approval)
+		settings := ompDefaultAgentSettings(plan.Default)
+		hasKey := slices.ContainsFunc(settings, func(s setting) bool {
+			return s.Key == "agent.permission_mode" && s.Value == want
+		})
+		assert.Equal(t, want != "", hasKey, approval)
+		for _, n := range plan.Default.Notes {
+			assert.NotContains(t, n, "yolo", approval)
+		}
+
+		kept := planOmpImport(in, st, t.TempDir(), "", true)
+		assert.Empty(t, kept.Default.PermissionMode, "--keep-default: %s", approval)
+		assert.Len(t, ompDefaultAgentSettings(kept.Default), 2, approval)
+	}
+	already := ompTargetState{Profiles: map[string]bool{}, DefaultCommand: "omp", DefaultCommandSet: true}
+	assert.Empty(t, planOmpImport(ompInput{Settings: ompSettings{ApprovalMode: "write"}}, already, t.TempDir(), "", false).Default.PermissionMode,
+		"a default agent that already runs omp is left as it is")
+}
+
+// TestInitFromOmpMovesWorkflowPermissionMode: an agent.permission_mode in
+// WORKFLOW.md's front matter is replaced through the settings file (and
+// removed from the front matter after the backup); the restore hint names
+// its previous value.
+func TestInitFromOmpMovesWorkflowPermissionMode(t *testing.T) {
+	t.Setenv(config.UserSettingsEnv, "off")
+	project := t.TempDir()
+	wf := filepath.Join(project, "WORKFLOW.md")
+	original := "---\nitervox_schema_version: 2\ntracker:\n  kind: local\nagent:\n  permission_mode: bypass\n---\nDo {{ issue.title }}\n"
+	writeTestFile(t, wf, original)
+	writeTestFile(t, filepath.Join(project, ".omp", "config.yml"), "modelRoles:\n  default: a/b\ntools:\n  approvalMode: write\n")
+
+	var out bytes.Buffer
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir()}, &out))
+	cfg, err := config.Load(wf)
+	require.NoError(t, err, out.String())
+	assert.Equal(t, "sandbox", cfg.Agent.PermissionMode)
+	assert.Equal(t, original, readString(t, wf+".bak"))
+	assert.NotContains(t, readString(t, wf), "permission_mode")
+	assert.Empty(t, cfg.FrontMatter.Conflicts)
+	assert.Contains(t, out.String(), "removes agent.permission_mode from WORKFLOW.md")
+	assert.Contains(t, out.String(), `agent.permission_mode: "bypass"`)
 }

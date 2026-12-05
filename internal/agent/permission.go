@@ -1,6 +1,11 @@
 package agent
 
-import "log/slog"
+import (
+	"log/slog"
+	"strings"
+
+	"github.com/vnovick/itervox/internal/config"
+)
 
 // PermissionMode selects the approval/sandbox flags an agent turn is launched
 // with (issue #66).
@@ -32,7 +37,8 @@ const (
 	PermissionSandbox PermissionMode = "sandbox"
 )
 
-// DefaultPermissionMode is what an unset profile field resolves to. Changing
+// DefaultPermissionMode is what an unset profile field resolves to when
+// agent.permission_mode is unset too. Changing
 // it would silently alter how every existing deployment launches agents, so it
 // is pinned to the pre-#66 behaviour.
 const DefaultPermissionMode = PermissionBypass
@@ -56,6 +62,21 @@ func ParsePermissionMode(s string) PermissionMode {
 			"requested", s, "using", string(DefaultPermissionMode))
 		return DefaultPermissionMode
 	}
+}
+
+// ResolvePermissionMode is the mode a run's turns launch with: the
+// profile's permission_mode, else agent.permission_mode (defaultMode), else
+// DefaultPermissionMode (config.ResolvePermissionMode). An unknown profile
+// value is logged and resolves as if the profile left it empty — the
+// project-wide default is what the operator had before the edit;
+// agent.permission_mode itself is validated at load.
+func ResolvePermissionMode(profileMode, defaultMode string) PermissionMode {
+	if p := strings.TrimSpace(profileMode); p != "" &&
+		PermissionMode(p) != PermissionBypass && PermissionMode(p) != PermissionSandbox {
+		slog.Warn("agent: unknown permission_mode, falling back to the default",
+			"requested", p, "using", config.ResolvePermissionMode("", defaultMode))
+	}
+	return PermissionMode(config.ResolvePermissionMode(profileMode, defaultMode))
 }
 
 // claudePermissionFlags returns the approval flags for a claude invocation.

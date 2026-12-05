@@ -24,6 +24,18 @@ func TestPermissionModeUnknownFallsBackSoftly(t *testing.T) {
 	assert.Equal(t, PermissionBypass, ParsePermissionMode("YOLO"))
 }
 
+// TestResolvePermissionModeProfileThenAgentDefault: the run's mode is the
+// profile's, else agent.permission_mode, else the built-in bypass; a
+// profile typo falls back to agent.permission_mode, not past it.
+func TestResolvePermissionModeProfileThenAgentDefault(t *testing.T) {
+	assert.Equal(t, PermissionBypass, ResolvePermissionMode("bypass", "sandbox"), "profile wins")
+	assert.Equal(t, PermissionSandbox, ResolvePermissionMode("sandbox", "bypass"), "profile wins")
+	assert.Equal(t, PermissionSandbox, ResolvePermissionMode("", "sandbox"), "empty profile takes agent.permission_mode")
+	assert.Equal(t, PermissionBypass, ResolvePermissionMode("", ""), "built-in default")
+	assert.Equal(t, PermissionSandbox, ResolvePermissionMode("sandbx", "sandbox"), "a typo falls back to agent.permission_mode")
+	assert.Equal(t, PermissionBypass, ResolvePermissionMode("sandbx", ""))
+}
+
 func TestPermissionModeParsesKnownValues(t *testing.T) {
 	assert.Equal(t, PermissionSandbox, ParsePermissionMode("sandbox"))
 	assert.Equal(t, PermissionBypass, ParsePermissionMode("bypass"))

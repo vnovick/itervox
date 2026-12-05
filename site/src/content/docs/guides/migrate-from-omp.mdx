@@ -36,12 +36,16 @@ after `WORKFLOW.md` is backed up to `WORKFLOW.md.bak`. The previous value is
 printed with how to put it back. A default agent that already runs omp is left
 as it is.
 
-The default agent has no `permission_mode`, so it runs omp with
-`--approval-mode yolo`. When your omp `tools.approvalMode` is stricter, the
-output says so: for a sandboxed run, pick one of the imported profiles, which
-carry `permission_mode: sandbox`, for the issue.
+The default agent also takes omp's approval mode: the import writes
+[`agent.permission_mode`](/guides/agent-permissions/) next to it, from
+`tools.approvalMode` (see [below](#approval-mode-and-restricted-folders)), so a
+run with no profile uses the same `--approval-mode` as the imported profiles.
+With `tools.approvalMode` unset nothing is written and the default stays
+`bypass` (omp's own default, yolo). A previous `agent.permission_mode` is
+printed with the rest of the restore hint.
 
-With `--keep-default` the default agent is left as it is, and the import adds
+With `--keep-default` the default agent — and `agent.permission_mode` — is
+left as it is, and the import adds
 an **`omp-worker`** profile instead — the generic omp worker you pick for an
 issue — with itervox's implementer instructions and the same model.
 
@@ -100,8 +104,8 @@ argument.
 
 | omp | itervox |
 |---|---|
-| `tools.approvalMode: yolo` | `permission_mode: bypass` on the imported profiles (`--approval-mode yolo`) |
-| `write`, `always-ask`, `always-ask-cached` | `permission_mode: sandbox` (`--approval-mode write`) |
+| `tools.approvalMode: yolo` | `permission_mode: bypass` on the imported profiles, and `agent.permission_mode: bypass` when the default agent becomes omp (`--approval-mode yolo`) |
+| `write`, `always-ask`, `always-ask-cached` | `permission_mode: sandbox` on the imported profiles, and `agent.permission_mode: sandbox` when the default agent becomes omp (`--approval-mode write`) |
 | not set | nothing written (bypass is the default) |
 | `tools.restrictedFolders` | each folder inside the repository joins [`guardrails.lanes.human`](/guides/lanes/) as `<folder>/**` |
 
@@ -113,6 +117,53 @@ one waits for a human approval. The patterns are added to the lane in effect
 (the built-in list when `WORKFLOW.md` sets none), never in place of it. `~` and
 relative paths resolve as omp resolves them; a folder outside the repository
 is skipped and named, since lanes cover repository paths only.
+
+## Extensions registered per checkout
+
+If your omp setup uses a user-level extension that must be registered per
+checkout, register it in a hook: itervox runs each issue in a fresh git
+worktree under `workspace.root`, not in your checkout, so a registration you
+made by hand in your checkout does not carry over. Put the command in
+`hooks.after_create`, in `.itervox/settings.jsonc`:
+
+```jsonc
+{
+  "hooks": {
+    // Runs once in each new worktree, before the agent starts.
+    "after_create": "your-setup-command --register .",
+    "timeout_ms": 120000
+  }
+}
+```
+
+- **When and where.** The hook runs once, right after an issue's worktree is
+  created (after [`workspace.copy_files`](/configuration/#workspace-setup)) and
+  before the first agent turn; a later run of the same issue reuses the
+  worktree and does not run it again (unless the worktree was removed). It runs as `bash -lc` with the new
+  worktree as its working directory, so `.` is the worktree.
+- **Environment.** The daemon's own environment, as your user, with
+  `GIT_DIR`, `GIT_WORK_TREE` and the like removed (so `git` in the hook acts on
+  the worktree), plus `ITERVOX_PORT`. It is not sandboxed, even under
+  `isolation: process`.
+- **Timeout and failure.** It is bounded by `hooks.timeout_ms` (60 seconds by
+  default). A non-zero exit or a timeout fails the run: the worktree is
+  removed, the hook's output goes to the issue log, and the retry creates a
+  fresh worktree and runs the hook again.
+
+The extension itself still has to load when omp runs:
+
+- `isolation: process` keeps `~/.omp` (and `~/.local/share/omp`,
+  `~/.local/state/omp`) readable and writable, so user-level extensions load
+  and can keep their state. See [Process isolation](/guides/isolation/).
+- omp runs headless in itervox (print mode, no terminal), so a prompt an
+  extension or a tool call would show is refused, never left waiting: the run
+  goes on without the answer. An extension that needs a confirmation to do
+  its job needs a non-interactive setting for this.
+- itervox's own guardrails apply on top of whatever the extension enforces:
+  pushes only to the issue branch, no self-merge, and a human approval for
+  changes in the [human lane](/guides/lanes/). See
+  [Safety](/guides/safety/). `isolation: process` confines files, not the
+  network.
 
 ## What stays in omp
 
