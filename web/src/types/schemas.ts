@@ -1402,6 +1402,45 @@ export const PromptSchema = z.object({
   ApproxTokens: z.number(),
 });
 
+// omp slash command from .omp/commands or the omp agent directory, run as /<name>.
+export const SlashCommandSchema = z.object({
+  Name: z.string(),
+  Description: z.string().optional(),
+  Provider: z.string(),
+  Source: z.string(),
+  FilePath: z.string().optional(),
+  ApproxTokens: z.number(),
+});
+
+// omp custom tool (tools/*): listed by name and path, never run.
+export const CustomToolSchema = z.object({
+  Name: z.string(),
+  Provider: z.string(),
+  Source: z.string(),
+  FilePath: z.string(),
+});
+
+// omp extension module. NoTrustStep: a project-level module omp loads
+// without asking whether the directory is trusted.
+export const ExtensionSchema = z.object({
+  Name: z.string(),
+  Provider: z.string(),
+  Source: z.string(),
+  Scope: z.string(),
+  FilePath: z.string(),
+  NoTrustStep: z.boolean().optional(),
+});
+
+// omp rule file (rules/*.md, *.mdc).
+export const RuleFileSchema = z.object({
+  Name: z.string(),
+  Description: z.string().optional(),
+  Provider: z.string(),
+  Source: z.string(),
+  FilePath: z.string().optional(),
+  ApproxTokens: z.number(),
+});
+
 export const InstructionDocSchema = z.object({
   Name: z.string(),
   Provider: z.string(),
@@ -1430,6 +1469,7 @@ export const MCPServerSchema = z.object({
 
 export const PluginSchema = z.object({
   Name: z.string(),
+  Version: z.string().optional(), // omp marketplace plugins
   Provider: z.string(),
   FilePath: z.string().optional(),
   Source: z.string(),
@@ -1482,6 +1522,10 @@ export const InventorySchema = z.object({
   Skills: z.array(SkillSchema).nullable().optional(),
   Subagents: z.array(SubagentSchema).nullable().optional(),
   Prompts: z.array(PromptSchema).nullable().optional(),
+  Commands: z.array(SlashCommandSchema).nullable().optional(),
+  Tools: z.array(CustomToolSchema).nullable().optional(),
+  Extensions: z.array(ExtensionSchema).nullable().optional(),
+  Rules: z.array(RuleFileSchema).nullable().optional(),
   Plugins: z.array(PluginSchema).nullable().optional(),
   MCPServers: z.array(MCPServerSchema).nullable().optional(),
   Hooks: z.array(HookEntrySchema).nullable().optional(),
@@ -1523,6 +1567,10 @@ export type ProfileBackends = z.infer<typeof ProfileBackendsSchema>;
 export type CodexPrompt = z.infer<typeof PromptSchema>;
 export type Skill = z.infer<typeof SkillSchema>;
 export type Subagent = z.infer<typeof SubagentSchema>;
+export type SlashCommand = z.infer<typeof SlashCommandSchema>;
+export type CustomTool = z.infer<typeof CustomToolSchema>;
+export type OmpExtension = z.infer<typeof ExtensionSchema>;
+export type RuleFile = z.infer<typeof RuleFileSchema>;
 export type InstructionDocEntry = z.infer<typeof InstructionDocSchema>;
 export type HookEntry = z.infer<typeof HookEntrySchema>;
 export type MCPServer = z.infer<typeof MCPServerSchema>;
