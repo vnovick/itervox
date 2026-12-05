@@ -32,6 +32,7 @@ export default defineConfig({
             { label: 'The Orchestrated Coding Spec', slug: 'guides/orchestrated-coding' },
             { label: 'Migrating v0.1 → v0.2', slug: 'guides/migration-v01-to-v02' },
             { label: 'Moving settings out of WORKFLOW.md', slug: 'guides/settings-migration' },
+            { label: 'Migrate from Oh My Pi (omp)', slug: 'guides/migrate-from-omp' },
             { label: 'Linear Setup', slug: 'guides/linear-setup' },
             { label: 'GitHub Issues', slug: 'guides/github-issues' },
             { label: 'Local issues', slug: 'guides/local-issues' },

@@ -290,6 +290,18 @@
           "type": "array",
           "x-itervox-group": "Capacity"
         },
+        "permission_mode": {
+          "default": "",
+          "description": "Default for runs without a profile and for profiles that do not set permission_mode: bypass (approvals skipped), or sandbox (non-interactive but confined: claude acceptEdits, codex workspace-write, omp approval-mode write). Empty: bypass for dispatched runs, sandbox for New session in the Sessions panel. A profile's own value wins. Read at load time.",
+          "enum": [
+            "",
+            "bypass",
+            "sandbox"
+          ],
+          "title": "Permission mode",
+          "type": "string",
+          "x-itervox-group": "Core"
+        },
         "playbooks": {
           "additionalProperties": false,
           "properties": {

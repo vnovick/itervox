@@ -68,6 +68,10 @@ type tmuxSessions struct {
 	// the sandbox mechanism, nil meaning agent.DetectIsolation.
 	isolation       string
 	isolationDetect func() (agent.IsolationMechanism, error)
+	// permissionMode is agent.permission_mode, the mode for a session
+	// whose profile sets none when it is set; empty keeps the interactive
+	// default (sandbox).
+	permissionMode string
 	// stopWait is how long a graceful stop waits for the CLI to quit on
 	// its interrupt (<= 0: defaultStopWait).
 	stopWait time.Duration
@@ -269,6 +273,9 @@ func (t *tmuxSessions) start(req server.NewSessionRequest) (orchestrator.AgentSe
 		return orchestrator.AgentSession{}, err
 	}
 	configured, mode := t.agentCommand, agent.PermissionSandbox
+	if t.permissionMode != "" {
+		mode = agent.PermissionMode(t.permissionMode)
+	}
 	var profile config.AgentProfile
 	if req.Profile != "" {
 		p, ok := t.orch.AgentProfileCfg(req.Profile)
@@ -280,7 +287,7 @@ func (t *tmuxSessions) start(req server.NewSessionRequest) (orchestrator.AgentSe
 			configured = p.Command
 		}
 		if p.PermissionMode != "" {
-			mode = agent.ParsePermissionMode(p.PermissionMode)
+			mode = agent.ResolvePermissionMode(p.PermissionMode, t.permissionMode)
 		}
 	}
 	lookPath := t.lookPath

@@ -289,7 +289,7 @@ func runLiveScenario(ctx context.Context, cfg *config.Config, sc Scenario, opts 
 	// agent is reported as the budget timeout it is.
 	result, runErr := opts.Runner.RunTurn(turnCtx, slog.New(slog.NewTextHandler(opts.Log, nil)), onProgress, nil,
 		composed.Text, sb.Workspace, runnerCommand, "", "", 2*timeoutMs, timeoutMs,
-		agent.ParsePermissionMode(profile.PermissionMode))
+		agent.ResolvePermissionMode(profile.PermissionMode, cfg.Agent.PermissionMode))
 	run.Tokens = usedTokens(result)
 	if result.CostUSD != nil {
 		run.CostUSD = *result.CostUSD
