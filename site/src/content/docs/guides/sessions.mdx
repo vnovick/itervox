@@ -53,19 +53,20 @@ It changes how every local Claude turn is started: the prompt goes to the CLI as
 
 ## Sessions started by hand
 
-Claude Code and Codex sessions you start yourself in a terminal on the daemon's host are listed too, read-only. The daemon finds them in the CLIs' own transcript directories:
+Claude Code, Codex and [omp (Oh My Pi)](https://github.com/can1357/oh-my-pi) sessions you start yourself in a terminal on the daemon's host are listed too, read-only. The daemon finds them in the CLIs' own transcript directories:
 
 - Claude Code: `~/.claude/projects/<encoded directory>/<session id>.jsonl` (under `$CLAUDE_CONFIG_DIR/projects` when that is set);
-- Codex: `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl` (under `$CODEX_HOME/sessions` when set), both the current layout with a `session_meta` header and the earlier one.
+- Codex: `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl` (under `$CODEX_HOME/sessions` when set), both the current layout with a `session_meta` header and the earlier one;
+- omp: `~/.omp/agent/sessions/<encoded directory>/<time>_<session id>.jsonl` — under `~/.omp/profiles/<name>/agent/sessions` when `OMP_PROFILE` is set in the daemon's environment, under `$PI_CODING_AGENT_DIR/sessions` when that is set, and under `$XDG_DATA_HOME/omp/sessions` once omp has moved its data there. The title is omp's current session title; an omp session can branch (`/tree`), and its transcript shows the active branch only. An omp process is recognised by its `omp` executable (omp also sets that as its process title) or by omp's own package, `@oh-my-pi/pi-coding-agent`; upstream pi (`pi-coding-agent` from other publishers) is a different CLI and is not listed. A page of an omp transcript reads back at most 128 MiB; when a very large transcript hits that bound, the panel says *Older history not shown* above what it could read.
 
 These are the CLIs' private file formats, not APIs. The daemon reads them tolerantly — it skips records it does not know — and if a future CLI release changes the layout, sessions simply stop appearing rather than showing garbage.
 
 **What is listed (privacy).** Only sessions written to within the last 24 hours, and — by default — only sessions whose working directory is inside the project: the directory of `WORKFLOW.md`, plus any `sessions.external_roots`. Sessions from unrelated directories are never read or shown unless you set `sessions.external_scope: all`. Itervox's own sessions are never listed as hand-started: not its running or waiting runs, and nothing under its workspace root. A remote daemon lists the sessions on its own host. Turn discovery off with `sessions.external: false` (see [Configuration → sessions](/configuration/#sessions)). Transcripts are served only to clients holding the daemon's API token, like logs.
 
-**Still running?** A hand-started session's tab says **running** while the CLI that started it may still be running — hover it, or open it, to see why — and **exited** once it is not. Either way the session stays read-only. The daemon decides this without touching the process — it only inspects: on Linux it reads `/proc` (each `claude` or `codex` process's working directory and open files); on macOS it runs `ps` and `lsof` on your own processes, which needs no privacy permission. A session counts as **running** when:
+**Still running?** A hand-started session's tab says **running** while the CLI that started it may still be running — hover it, or open it, to see why — and **exited** once it is not. Either way the session stays read-only. The daemon decides this without touching the process — it only inspects: on Linux it reads `/proc` (each `claude`, `codex` or `omp` process's working directory and open files); on macOS it runs `ps` and `lsof` on your own processes, which needs no privacy permission. A session counts as **running** when:
 
-- a `claude` / `codex` process has its transcript open, or was started with its session ID (for example `claude --resume <id>`);
-- a `claude` / `codex` process is running in the session's directory — Claude Code does not keep its transcript open, so itervox cannot tell which of several sessions in that directory the process belongs to and assumes it might be this one;
+- a `claude` / `codex` / `omp` process has its transcript open, holds omp's ownership lease of the session (`~/.omp/run/session-owners/<session id>.lock`), or was started with its session ID (for example `claude --resume <id>`);
+- a `claude` / `codex` / `omp` process is running in the session's directory — Claude Code does not keep its transcript open, so itervox cannot tell which of several sessions in that directory the process belongs to and assumes it might be this one;
 - the process list could not be read; or
 - the transcript was written to within the last two minutes.
 
@@ -84,12 +85,14 @@ sessions:
   tmux_control: true
 ```
 
-Then run `claude` (or `codex`) inside a tmux pane in the project directory. On every discovery pass (every 15 s) the daemon lists tmux's panes and matches a hand-started session to the pane its CLI runs in: the `claude`/`codex` process the liveness check found must be the pane's own process or a descendant of it, **and** the pane's current directory must be the session's. Only sessions the panel already lists (the privacy scope above) are ever matched. When several sessions of one directory point at the same process, the most recently written one gets the pane. The tab shows a **tmux** badge with the pane (`session:window.pane`) and, when it is controllable, **controllable**.
+Then run `claude`, `codex` or `omp` inside a tmux pane in the project directory. On every discovery pass (every 15 s) the daemon lists tmux's panes and matches a hand-started session to the pane its CLI runs in: the `claude`/`codex`/`omp` process the liveness check found must be the pane's own process or a descendant of it, **and** the pane's current directory must be the session's. Only sessions the panel already lists (the privacy scope above) are ever matched. A session whose process is certain (it has the transcript open, holds omp's ownership lease, or was started with the session's ID) keeps its pane: a session that only *might* be that process's (a process of its CLI runs in its directory) is never matched through a process another session certainly owns, and never takes a pane from a certain one. When several such guesses point at the same pane, the most recently written one gets it. The tab shows a **tmux** badge with the pane (`session:window.pane`) and, when it is controllable, **controllable**.
 
 A controllable session's tab shows the pane's screen instead of the transcript — captured as plain text about once a second while the tab is visible — with:
 
 - a text box: **Send** pastes the text (as a bracketed paste) and presses Enter; **Type without Enter** only pastes it;
 - key buttons: **Esc**, **Enter**, **↑**, **↓**, **1**, **2**, **3** (for a CLI's numbered permission prompt) and **Ctrl-C** (asks first). The daemon accepts only Enter, Escape, Up, Down, Left, Right, Tab, C-c and the digits 1–9.
+
+For omp, Enter submits the draft and **Esc** stops a running turn; **Ctrl-C** only clears omp's draft, and a second one quits omp. One limit: a message of `paste.largeMenuThreshold` lines or more (omp's default is 100) opens omp's large-paste menu, and the Enter that **Send** presses after the paste picks the menu's first choice — the message then waits in omp's draft; press **Enter** to send it.
 
 Before every write the daemon checks again that the pane still exists and still runs that session's process; if not, the write is refused (`409 pane_gone`). Without `tmux_control`, a session in tmux is still badged but stays read-only, and its tab says: *Run claude inside tmux and enable sessions.tmux_control to control it from here.*
 
@@ -138,9 +141,10 @@ Guardrails of a re-adopted session: its shims and pre-push hook were prepared by
 
 - **A session itervox started** (including a re-adopted one): itervox presses the CLI's interrupt — Ctrl-C twice, 0.4 s apart, for Claude Code; Ctrl-C once for Codex — then waits up to 5 seconds for the tmux session to end, and runs `tmux kill-session` if it is still there. The result is *stopped* (the CLI quit) or *killed*. **Force stop** runs `tmux kill-session` at once.
 - **A session started by hand, in a tmux pane, with `sessions.tmux_control` on**: Stop presses the same interrupt keys and waits up to 5 seconds for the CLI's process to exit. It never kills a tmux session or pane itervox did not start: a CLI that ignores Ctrl-C keeps running (*interrupted*). There is no Force stop (`403 not_owned`).
-- **Any other session started by hand**: itervox does not stop it (`403 not_controllable`). A running one's tab says how: *Stop it in its own terminal: Ctrl-C, or kill &lt;pid&gt;.*
+  For **omp**, Stop presses **Esc** once and does not wait; omp itself keeps running. Esc stops omp's running turn only when nothing else in omp claims it first: an open completion popup closes, a draft addressed to an agent is dropped, an open command report is dismissed, a voice reply is cancelled, and while a sub-agent's view is focused Esc never stops the main turn. If omp's **Confirm Stopping a Turn** setting (`input.confirmInterrupt`) is on, Esc opens omp's *Stop current turn?* dialog instead, and with omp's Vim mode in Insert mode the first Esc only leaves Insert mode. So the outcome is *interrupt_sent* — the key was sent, not that a turn stopped: check the pane, confirm a dialog yourself or press **Esc** again.
+- **Any other session started by hand**: itervox does not stop it (`403 not_controllable`). A running one's tab says how: *Stop it in its own terminal: Ctrl-C, or kill &lt;pid&gt;* (for omp: *Esc stops its turn, Ctrl-C twice quits omp*).
 
-Every stop is logged (`sessions: session stopped` with the session, backend, mode and outcome; each key as `sessions: tmux send`) and recorded in the event feed as `session_stopped` (outcome `stopped`, `killed` or `interrupted`).
+Every stop is logged (`sessions: session stopped` with the session, backend, mode and outcome; each key as `sessions: tmux send`) and recorded in the event feed as `session_stopped` (outcome `stopped`, `killed` or `interrupted`). An Esc sent to omp is logged as `sessions: interrupt sent` and recorded as `session_interrupt_sent` (outcome `interrupt_sent`) instead, since it may not have stopped anything.
 
 In the [Mac app's Sessions window](/guides/desktop-app/#sessions-window), **New session…** under a daemon opens its dashboard at this form.
 

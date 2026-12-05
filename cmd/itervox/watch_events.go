@@ -77,6 +77,8 @@ func (w *watcher) eventText(ev server.FeedEvent) (line, command string) {
 		if pl.Outcome != "" {
 			what += ": " + pl.Outcome
 		}
+	case "session_interrupt_sent":
+		what = "interrupt sent to session"
 	case "terminal_attached", "terminal_detached":
 		what = "live terminal attached"
 		if ev.Kind == "terminal_detached" {
