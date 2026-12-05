@@ -125,9 +125,9 @@ func runOMPRPC(t *testing.T, command string, p *liveSteeringProbe, sessionID *st
 // TestOMPLiveSteeringDeliversSteerDuringTheTurn: with live steering a
 // local omp turn runs in RPC mode; after ready it sends the event filter,
 // get_session_stats and the prompt; an operator message is sent as a steer
-// command while the run lasts and reported delivered (live) on omp's
-// success response; the prompt_result ends the turn, stdin is closed and
-// omp exits.
+// command while the run lasts and reported delivered (live) when the run
+// takes it (its user message_end); the prompt_result ends the turn, stdin
+// is closed and omp exits.
 func TestOMPLiveSteeringDeliversSteerDuringTheTurn(t *testing.T) {
 	ompIsolateEnv(t)
 	t.Setenv("SHELL", "/bin/sh")
@@ -188,6 +188,51 @@ func TestOMPLiveSteeringLateSteerDoesNotHang(t *testing.T) {
 	assert.Empty(t, p.got(), "not delivered")
 	assert.Equal(t, []SteerMessage{{ID: "m1", Text: "use the staging db"}}, p.steer.Drain(), "re-queued for the next turn")
 	assert.Equal(t, "eof\n", f.read(t, "eof"))
+}
+
+// TestOMPLiveSteeringSteerNeverTakenIsKept: omp answers steer with
+// success even when it never queued it (an input handler consumed it, or a
+// session change cancelled it: rpc-mode.ts:2191-2208, 2358-2361). With no
+// user message_end for it, a settled end does not make it delivered: it is
+// kept for the next turn.
+func TestOMPLiveSteeringSteerNeverTakenIsKept(t *testing.T) {
+	ompIsolateEnv(t)
+	f := writeFakeOMPRPC(t, ompRPCScenario{
+		onPrompt: emits(rpcPromptOK, rpcAgentStart, rpcToolStart),
+		onSteer: emits(`{"id":"itervox-steer-1","type":"response","command":"steer","success":true}`,
+			rpcToolEnd, rpcAssistant("done", 0.01), rpcAgentEnd, rpcResultOK),
+	})
+	p := newLiveSteeringProbe(true)
+	p.inbox <- SteerMessage{ID: "m1", Text: "use the staging db"}
+	res, err := runOMPRPC(t, f.exe, p, nil)
+	assertSucceeded(t, res, err)
+	assert.Empty(t, p.got(), "never seen taken: not delivered")
+	assert.Equal(t, []SteerMessage{{ID: "m1", Text: "use the staging db"}}, p.steer.Drain(), "kept for the next turn")
+}
+
+// TestOMPLiveSteeringTruncatedRestoreKeepsSteers: an abort_and_restore_queue
+// reply that is truncated (rpc-mode.ts:793-799 drops entries) and lists
+// only the first steer does not vouch for the second: both are kept for
+// the next turn, neither is delivered.
+func TestOMPLiveSteeringTruncatedRestoreKeepsSteers(t *testing.T) {
+	ompIsolateEnv(t)
+	f := writeFakeOMPRPC(t, ompRPCScenario{
+		onPrompt: emits(rpcPromptOK, rpcAgentStart, rpcToolStart),
+		onSteer: `case "$line" in *itervox-steer-2*) ` +
+			emits(`{"id":"itervox-steer-2","type":"response","command":"steer","success":true}`,
+				rpcToolEnd, rpcAssistant("done", 0.01), rpcAgentEnd,
+				`{"type":"prompt_result","id":"itervox-prompt","agentInvoked":true,"status":"completed","sessionSettled":false}`) +
+			";; *) " + emits(`{"id":"itervox-steer-1","type":"response","command":"steer","success":true}`) + ";; esac; ",
+		onRestore: emits(`{"id":"itervox-restore","type":"response","command":"abort_and_restore_queue","success":true,"data":{"steering":[{"text":"one"}],"followUp":[],"truncated":true}}`),
+	})
+	p := newLiveSteeringProbe(true)
+	p.inbox <- SteerMessage{ID: "m1", Text: "one"}
+	p.inbox <- SteerMessage{ID: "m2", Text: "two"}
+	res, err := runOMPRPC(t, f.exe, p, nil)
+	assertSucceeded(t, res, err)
+	assert.Contains(t, f.read(t, "stdin"), `"type":"abort_and_restore_queue"`)
+	assert.Empty(t, p.got())
+	assert.Equal(t, []SteerMessage{{ID: "m1", Text: "one"}, {ID: "m2", Text: "two"}}, p.steer.Drain())
 }
 
 // TestOMPLiveSteeringRestoreUnanswered: an omp that never answers

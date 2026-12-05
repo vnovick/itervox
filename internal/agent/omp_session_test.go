@@ -274,6 +274,23 @@ func TestOMPSessionLocatorFollowsOmpResolution(t *testing.T) {
 	assert.Empty(t, loc.sessionFile("*"))
 }
 
+// TestOMPSessionLocatorRelativeAgentDirIsWorkspaceRelative: omp resolves a
+// relative PI_CODING_AGENT_DIR in its own working directory, the turn's
+// workspace (path.resolve, packages/utils/src/dirs.ts:398), not the
+// daemon's.
+func TestOMPSessionLocatorRelativeAgentDirIsWorkspaceRelative(t *testing.T) {
+	ompIsolateEnv(t)
+	ws := t.TempDir()
+	file := filepath.Join(ws, "omp-agent", "sessions", "b", "2026_"+ompFixtureSessionID+".jsonl")
+	writeOMPFile(t, file, ompHeader(ompFixtureSessionID))
+	daemonCwd := t.TempDir()
+	t.Chdir(daemonCwd)
+	ctx := WithRunEnv(context.Background(), RunEnv{Vars: []string{"PI_CODING_AGENT_DIR=omp-agent"}})
+	assert.Equal(t, file, newOMPSessionLocator(ctx, "omp", ws).sessionFile(ompFixtureSessionID))
+	assert.Equal(t, file, newOMPSessionLocator(context.Background(), "PI_CODING_AGENT_DIR=./omp-agent omp", ws).sessionFile(ompFixtureSessionID))
+	assert.Empty(t, newOMPSessionLocator(ctx, "omp", daemonCwd).sessionFile(ompFixtureSessionID), "not the daemon's directory")
+}
+
 // TestOMPSessionLocatorRespectsIsolation: under process isolation the
 // session file is read only inside a path the sandbox let the agent write
 // and outside every denied path.
