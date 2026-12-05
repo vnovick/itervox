@@ -130,6 +130,10 @@ func (r *OMPRunner) RunTurn(
 	}
 	result, _, err := runCLITurn(ctx, log, onProgress, turn, prompt, workspacePath, workerHost, readTimeoutMs, turnTimeoutMs)
 	if rpc != nil {
+		if ev, ok := rpc.unansweredRestore(); ok && err == nil {
+			result = FinalizeResult(ApplyEvent(result, ev))
+			result.TotalTokens = result.InputTokens + result.OutputTokens
+		}
 		if moved := rpc.movedSessionID(); moved != "" {
 			// omp moved the session to a new id during the turn (another
 			// process held it): resume that one; as in print mode, the

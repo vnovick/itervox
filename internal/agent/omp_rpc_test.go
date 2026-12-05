@@ -190,6 +190,39 @@ func TestOMPLiveSteeringLateSteerDoesNotHang(t *testing.T) {
 	assert.Equal(t, "eof\n", f.read(t, "eof"))
 }
 
+// TestOMPLiveSteeringRestoreUnanswered: an omp that never answers
+// abort_and_restore_queue does not hold the turn: after
+// ompRPCRestoreWait stdin is closed and the turn ends with the run's
+// result, the steer not delivered and kept for the next turn.
+func TestOMPLiveSteeringRestoreUnanswered(t *testing.T) {
+	ompIsolateEnv(t)
+	f := writeFakeOMPRPC(t, ompRPCScenario{
+		onPrompt: emits(rpcPromptOK, rpcAgentStart, rpcToolStart),
+		onSteer: emits(`{"id":"itervox-steer-1","type":"response","command":"steer","success":true}`,
+			rpcToolEnd, rpcAssistant("done", 0.01), rpcAgentEnd,
+			`{"type":"prompt_result","id":"itervox-prompt","agentInvoked":true,"status":"completed","sessionSettled":false}`),
+		onRestore: "true; ", // never answers
+	})
+	p := newLiveSteeringProbe(true)
+	p.inbox <- SteerMessage{ID: "m1", Text: "use the staging db"}
+	start := time.Now()
+	ctx := WithSteering(context.Background(), p.steer)
+	res, err := NewOMPRunner().RunTurn(ctx, slog.Default(), nil, nil, "fix the failing test", t.TempDir(),
+		f.exe, "", "", 60000, 120000, PermissionBypass)
+	elapsed := time.Since(start)
+	assertSucceeded(t, res, err)
+	assert.Contains(t, res.ResultText, "done")
+	assert.Equal(t, ompRPCFakeSessionID, res.SessionID)
+	require.NotNil(t, res.CostUSD)
+	assert.InDelta(t, 0.01, *res.CostUSD, 1e-12)
+	assert.GreaterOrEqual(t, elapsed, ompRPCLateSteerGrace+ompRPCRestoreWait)
+	assert.Less(t, elapsed, ompRPCLateSteerGrace+ompRPCRestoreWait+3*time.Second, "bounded, not the turn timeout")
+	assert.Contains(t, f.read(t, "stdin"), `"type":"abort_and_restore_queue"`)
+	assert.Empty(t, p.got(), "not delivered")
+	assert.Equal(t, []SteerMessage{{ID: "m1", Text: "use the staging db"}}, p.steer.Drain(), "kept for the next turn")
+	assert.Equal(t, "eof\n", f.read(t, "eof"), "stdin was closed and omp exited")
+}
+
 // TestOMPLiveSteeringLateSteerStartsATurn: a late steer that starts a new
 // run (agent_start within the grace) is streamed to completion: the turn
 // ends at session_settled, the steer is delivered, nothing is aborted.

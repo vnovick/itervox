@@ -53,6 +53,8 @@ import (
 //     payload"), which withdraws the queued user input atomically and starts
 //     no turn. The withdrawn steers (data.steering, oldest first) are not
 //     delivered: they go out as the next turn's prompt. The turn then ends.
+//     Without an answer within ompRPCRestoreWait, stdin is closed and the
+//     turn ends anyway, every steer not seen taken waiting for the next.
 //   - The turn ends with the prompt's prompt_result {id, agentInvoked,
 //     status: completed|aborted|error, error?: {message, httpStatus?,
 //     code?: "cost_cap"}, sessionSettled} (RpcPromptResultFrame,
@@ -87,6 +89,8 @@ const (
 	ompRPCLateSteerGrace = 3 * time.Second
 	// ompRPCEndStatsWait bounds the wait for the closing get_session_stats.
 	ompRPCEndStatsWait = 5 * time.Second
+	// ompRPCRestoreWait bounds the wait for abort_and_restore_queue's answer.
+	ompRPCRestoreWait = 5 * time.Second
 )
 
 // ompRPCEvents are the session events the RPC turn subscribes to: the ones
@@ -148,6 +152,9 @@ type ompRPC struct {
 	errStatus  int            // its error httpStatus
 	costCap    bool           // its error code is cost_cap
 	finished   bool           // the turn's result was produced
+
+	// Set by the writer before it returns; read after close joined it.
+	restoreTimedOut bool // abort_and_restore_queue went unanswered
 }
 
 func newOMPRPC(stream *ompStream, steer *Steering, prompt string) *ompRPC {
@@ -269,7 +276,7 @@ func (r *ompRPC) run() {
 		}
 	}
 	var inbox <-chan SteerMessage
-	var lateTimer, endTimer <-chan time.Time
+	var lateTimer, endTimer, restoreTimer <-chan time.Time
 	lateGen := 0
 	ack, over, ended := r.promptAck, r.runOver, r.ended
 	for {
@@ -299,9 +306,16 @@ func (r *ompRPC) run() {
 				if r.send(map[string]any{"id": ompRPCRestoreID, "type": "abort_and_restore_queue"}) != nil {
 					return
 				}
+				restoreTimer = time.After(ompRPCRestoreWait)
 			}
+		case <-restoreTimer:
+			// No answer: end the turn without it (RunTurn builds the
+			// result); every steer not seen taken waits for the next turn.
+			r.restoreTimedOut = true
+			r.endInput()
+			return
 		case <-ended:
-			ended, inbox, lateTimer = nil, nil, nil
+			ended, inbox, lateTimer, restoreTimer = nil, nil, nil, nil
 			if r.send(map[string]any{"id": ompRPCEndSessionID, "type": "get_session_stats"}) != nil {
 				return
 			}
@@ -638,6 +652,18 @@ func (r *ompRPC) finish(settled bool) (StreamEvent, error) {
 		}
 	}
 	return ev, nil
+}
+
+// unansweredRestore is the turn's result when abort_and_restore_queue went
+// unanswered for ompRPCRestoreWait and stdin was closed without it (call
+// after runCLITurn returned; close has then held every steer not seen
+// taken for the next turn).
+func (r *ompRPC) unansweredRestore() (StreamEvent, bool) {
+	if !r.restoreTimedOut || r.finished {
+		return StreamEvent{}, false
+	}
+	ev, _ := r.finish(false)
+	return ev, true
 }
 
 // movedSessionID is the session id omp reported at the turn's end when it
