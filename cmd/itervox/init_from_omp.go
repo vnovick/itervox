@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/vnovick/itervox/internal/atomicfs"
 	"github.com/vnovick/itervox/internal/config"
@@ -25,7 +26,9 @@ type ompImportOptions struct {
 	Home      string
 	LookupEnv func(string) (string, bool)
 	DryRun    bool
-	// Force lets the import replace a stale WORKFLOW.md.bak.
+	// Force lets the import write a new WORKFLOW.md.bak over a stale one,
+	// after moving the stale one aside to a timestamped name. With
+	// --from-omp it never re-scaffolds an existing WORKFLOW.md.
 	Force bool
 	// KeepDefault (--keep-default) leaves the project's default agent
 	// (agent.command / agent.backend) as it is and adds an omp-worker
@@ -134,6 +137,10 @@ func readOmpTargetState(workflowPath string) (ompTargetState, error) {
 	if v, set := mergedAgent["permission_mode"]; set && v != nil {
 		st.DefaultPermissionMode, st.DefaultPermissionModeSet = strings.TrimSpace(yamlString(v)), true
 	}
+	st.ProfileModes = map[string]string{}
+	for name, p := range yamlMap(mergedAgent["profiles"]) {
+		st.ProfileModes[name] = strings.TrimSpace(yamlString(yamlMap(p)["permission_mode"]))
+	}
 	st.ReviewerProfile = strings.TrimSpace(yamlString(mergedAgent["reviewer_profile"]))
 	dir := strings.TrimSpace(yamlString(yamlMap(mergedAgent["playbooks"])["dir"]))
 	if dir == "" {
@@ -171,8 +178,11 @@ func plannedOmpTargetState(workflowPath, trackerKind, runner string, opts initOp
 		DefaultCommand:    runner,
 		DefaultCommandSet: true,
 	}
+	// The scaffolded profiles set no permission_mode.
+	st.ProfileModes = map[string]string{}
 	for _, pp := range p.profiles {
 		st.Profiles[pp.name] = true
+		st.ProfileModes[pp.name] = ""
 	}
 	switch {
 	case p.review == presetCrossReview:
@@ -211,6 +221,16 @@ func printOmpPlan(out io.Writer, in ompInput, plan ompImportPlan, projectRoot st
 	}
 	if plan.SetReviewerProfile != "" {
 		w("  agent.reviewer_profile: %s (the project has none)\n", plan.SetReviewerProfile)
+	}
+	if len(plan.Pins) > 0 {
+		pinVerb := "pins"
+		if dry {
+			pinVerb = "would pin"
+		}
+		w("Existing profiles (%s permission_mode in WORKFLOW.md: agent.permission_mode becomes %s, and they set none):\n", pinVerb, plan.Default.PermissionMode)
+		for _, pin := range plan.Pins {
+			w("  %s: permission_mode %s (pinned so the import doesn't change it)\n", pin.Name, pin.Mode)
+		}
 	}
 	if len(plan.Roles) > 0 {
 		w("Model roles (modelRoles):\n")
@@ -344,9 +364,17 @@ func ompRestoreHint(d ompDefaultAgentPlan, settingsPath string) string {
 func applyOmpImport(opts ompImportOptions, st ompTargetState, plan ompImportPlan, out io.Writer) error {
 	base := filepath.Dir(opts.WorkflowPath)
 	itervoxDir := filepath.Join(base, ".itervox")
-	// Refuse a stale backup before anything is written.
-	if bak := opts.WorkflowPath + ".bak"; plan.touchesWorkflow() && !opts.Fresh && !opts.Force && !fileMissing(bak) {
-		return fmt.Errorf("%s already exists; rerun with --force to overwrite it, or move/delete it first", bak)
+	// A stale backup is refused before anything is written; with --force it
+	// is first moved aside to a timestamped name, never overwritten.
+	if bak := opts.WorkflowPath + ".bak"; plan.touchesWorkflow() && !opts.Fresh && !fileMissing(bak) {
+		if !opts.Force {
+			return staleOmpBackupError(bak)
+		}
+		aside, err := moveOmpBackupAside(bak, time.Now())
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(out, "%s: moved the existing %s to %s (--force)\n", ompCmd, bak, aside)
 	}
 	for _, p := range plan.Profiles {
 		if p.Existing {
@@ -376,6 +404,9 @@ func applyOmpImport(opts ompImportOptions, st ompTargetState, plan ompImportPlan
 		}
 		backedUp = backup != ""
 		_, _ = fmt.Fprintf(out, "%s: wrote %d profile(s) and %d lane pattern(s) to %s\n", ompCmd, len(ompWrittenProfiles(plan)), len(plan.LaneAdd), opts.WorkflowPath)
+		for _, pin := range plan.Pins {
+			_, _ = fmt.Fprintf(out, "%s: %s: permission_mode %s (pinned so the import doesn't change it)\n", ompCmd, pin.Name, pin.Mode)
+		}
 		if backup != "" {
 			_, _ = fmt.Fprintf(out, "%s: backup written to %s — remove it once the import is confirmed\n", ompCmd, backup)
 		}
@@ -476,6 +507,23 @@ func writeOmpWorkflowLocked(opts ompImportOptions, st ompTargetState, plan ompIm
 		want[p.Name] = entry
 		names = append(names, p.Name)
 	}
+	// Pin the existing profiles a new agent.permission_mode would change.
+	// A profile another layer declares gets a WORKFLOW.md entry holding only
+	// permission_mode, which the layers merge key by key.
+	for _, pin := range plan.Pins {
+		node := yamlNodeGet(profilesNode, pin.Name)
+		if node == nil {
+			node = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			yamlNodeSet(profilesNode, pin.Name, node)
+		}
+		if node.Kind != yaml.MappingNode {
+			return "", fmt.Errorf("%s: profile %q in %s is not a mapping; nothing written", ompCmd, pin.Name, path)
+		}
+		if cur := yamlNodeGet(node, "permission_mode"); cur != nil && strings.TrimSpace(cur.Value) != "" {
+			return "", fmt.Errorf("%s: profile %q gained a permission_mode in %s meanwhile; nothing written", ompCmd, pin.Name, path)
+		}
+		yamlNodeSet(node, "permission_mode", yamlStringNode(pin.Mode))
+	}
 	if len(plan.LaneAdd) > 0 {
 		if yamlNodeGet(root, "guardrails") == nil {
 			appendGuardrailsBlock(root)
@@ -535,16 +583,41 @@ func writeOmpBackup(path string, force bool) error {
 	return writeOmpBackupOf(path, original, force)
 }
 
-// writeOmpBackupOf writes original to path's .bak.
+// writeOmpBackupOf writes original to path's .bak. An existing backup is
+// refused without force, and with it moved aside first (never overwritten).
 func writeOmpBackupOf(path string, original []byte, force bool) error {
 	backup := path + ".bak"
-	if !force && !fileMissing(backup) {
-		return fmt.Errorf("%s already exists; rerun with --force to overwrite it, or move/delete it first", backup)
+	if !fileMissing(backup) {
+		if !force {
+			return staleOmpBackupError(backup)
+		}
+		if _, err := moveOmpBackupAside(backup, time.Now()); err != nil {
+			return err
+		}
 	}
 	if err := atomicfs.WriteFile(backup, original, 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", backup, err)
 	}
 	return nil
+}
+
+// staleOmpBackupError is the refusal for an existing WORKFLOW.md.bak.
+func staleOmpBackupError(backup string) error {
+	return fmt.Errorf("%s already exists (from an earlier run?); move or delete it, or rerun with --force to keep it under a timestamped name (%s.<time>) and write a new backup — --force never replaces WORKFLOW.md itself", backup, backup)
+}
+
+// moveOmpBackupAside renames an existing backup to <backup>.<UTC time>
+// (with a counter if that name is taken) and returns the new path.
+func moveOmpBackupAside(backup string, now time.Time) (string, error) {
+	base := backup + "." + now.UTC().Format("20060102T150405Z")
+	aside := base
+	for i := 2; !fileMissing(aside); i++ {
+		aside = fmt.Sprintf("%s-%d", base, i)
+	}
+	if err := os.Rename(backup, aside); err != nil {
+		return "", fmt.Errorf("%s: move %s aside: %w", ompCmd, backup, err)
+	}
+	return aside, nil
 }
 
 // ompWrittenProfiles are the profiles the plan writes.

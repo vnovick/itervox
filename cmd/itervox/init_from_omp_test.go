@@ -311,6 +311,7 @@ func TestInitFromOmpDryRunWritesNothing(t *testing.T) {
 	assert.Equal(t, before, snapshotTree(t, fresh))
 	assert.Contains(t, out.String(), "implementer-omp", "planned against the profiles init would scaffold")
 	assert.Contains(t, out.String(), "bug-fix-omp", "and its playbooks")
+	assert.Contains(t, out.String(), "implementer: permission_mode bypass (pinned so the import doesn't change it)", "and pins the profiles init would scaffold")
 	assert.Contains(t, out.String(), "Default agent: claude → omp --model anthropic/claude-opus-4-5:high", "the runner init would write")
 }
 
@@ -639,4 +640,144 @@ func TestInitFromOmpMovesWorkflowPermissionMode(t *testing.T) {
 	assert.Empty(t, cfg.FrontMatter.Conflicts)
 	assert.Contains(t, out.String(), "removes agent.permission_mode from WORKFLOW.md")
 	assert.Contains(t, out.String(), `agent.permission_mode: "bypass"`)
+}
+
+// effectivePermissionModes resolves every configured profile's permission
+// mode (its own, else agent.permission_mode, else bypass) and its command.
+func effectivePermissionModes(t *testing.T, wf string) map[string]string {
+	t.Helper()
+	cfg, err := config.Load(wf)
+	require.NoError(t, err)
+	out := map[string]string{}
+	for n, p := range cfg.Agent.Profiles {
+		out[n] = config.ResolvePermissionMode(p.PermissionMode, cfg.Agent.PermissionMode) + " cmd=" + p.Command
+	}
+	return out
+}
+
+// TestInitFromOmpKeepsExistingProfilesPermissionMode: approvalMode write
+// sets agent.permission_mode: sandbox for the default agent, but every
+// existing profile that set no permission_mode is pinned to the mode it
+// ran with before (bypass), so the import changes none of them; the pins
+// are listed, and the imported omp profiles carry sandbox explicitly.
+func TestInitFromOmpKeepsExistingProfilesPermissionMode(t *testing.T) {
+	project, wf := scaffoldOmpTestProject(t)
+	writeOmpFixture(t, project)
+	before := effectivePermissionModes(t, wf)
+	require.NotEmpty(t, before)
+
+	var out bytes.Buffer
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir(), Fresh: true}, &out))
+	after := effectivePermissionModes(t, wf)
+	for n, was := range before {
+		assert.Equal(t, was, after[n], "pre-existing profile %s changed; output:\n%s", n, out.String())
+	}
+	cfg, err := config.Load(wf)
+	require.NoError(t, err)
+	assert.Equal(t, "sandbox", cfg.Agent.PermissionMode)
+	assert.Equal(t, "bypass", cfg.Agent.Profiles["implementer"].PermissionMode, "pinned explicitly")
+	assert.Equal(t, "sandbox", cfg.Agent.Profiles["implementer-omp"].PermissionMode, "imported profiles get the omp mode explicitly")
+	assert.Contains(t, out.String(), "implementer: permission_mode bypass (pinned so the import doesn't change it)")
+	assert.Contains(t, out.String(), "Existing profiles (pins permission_mode in WORKFLOW.md: agent.permission_mode becomes sandbox")
+}
+
+// TestInitFromOmpDryRunListsPins: a dry run lists the profiles it would
+// pin and writes nothing.
+func TestInitFromOmpDryRunListsPins(t *testing.T) {
+	project, wf := scaffoldOmpTestProject(t)
+	writeOmpFixture(t, project)
+	before := snapshotTree(t, project)
+	var out bytes.Buffer
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir(), DryRun: true}, &out))
+	assert.Equal(t, before, snapshotTree(t, project), "a dry run writes nothing")
+	assert.Contains(t, out.String(), "Existing profiles (would pin permission_mode")
+	assert.Contains(t, out.String(), "implementer: permission_mode bypass (pinned so the import doesn't change it)")
+	assert.NotContains(t, out.String(), "implementer-omp: permission_mode", "imported profiles are not pinned")
+}
+
+// TestInitFromOmpRerunIsIdempotent: a second import into the same existing
+// project changes no file (the pins included) and pins nothing new.
+func TestInitFromOmpRerunIsIdempotent(t *testing.T) {
+	project, wf := scaffoldOmpTestProject(t)
+	writeOmpFixture(t, project)
+	home := t.TempDir()
+	var out bytes.Buffer
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: home}, &out), out.String())
+	require.Contains(t, out.String(), "(pinned so the import doesn't change it)")
+	before := snapshotTree(t, project)
+	out.Reset()
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: home}, &out), out.String())
+	assert.Equal(t, before, snapshotTree(t, project), out.String())
+	assert.NotContains(t, out.String(), "pinned so the import")
+}
+
+// TestInitFromOmpKeepDefaultPinsNothing: --keep-default writes no
+// agent.permission_mode, so no existing profile is pinned or changed.
+func TestInitFromOmpKeepDefaultPinsNothing(t *testing.T) {
+	project, wf := scaffoldOmpTestProject(t)
+	writeOmpFixture(t, project)
+	before := effectivePermissionModes(t, wf)
+	var out bytes.Buffer
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir(), Fresh: true, KeepDefault: true}, &out))
+	assert.NotContains(t, out.String(), "pinned so the import")
+	cfg, err := config.Load(wf)
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Agent.Profiles["implementer"].PermissionMode, "left unset")
+	after := effectivePermissionModes(t, wf)
+	for n, was := range before {
+		assert.Equal(t, was, after[n], n)
+	}
+}
+
+// TestInitFromOmpForceNeverRescaffoldsExistingWorkflow: `init --from-omp
+// --tracker local --force` on an existing project imports into the
+// WORKFLOW.md it has (its profiles intact) instead of scaffolding a new
+// one; --force only moves the stale WORKFLOW.md.bak aside to a timestamped
+// name before a fresh backup of the workflow is written.
+func TestInitFromOmpForceNeverRescaffoldsExistingWorkflow(t *testing.T) {
+	t.Setenv(config.UserSettingsEnv, "off")
+	project := t.TempDir()
+	wf := filepath.Join(project, "WORKFLOW.md")
+	original := "---\nitervox_schema_version: 2\ntracker:\n  kind: local\nagent:\n  # my profiles\n  profiles:\n    coder:\n      command: claude\n      soul_file: .itervox/agents/coder/SOUL.md\n      instructions_file: .itervox/agents/coder/INSTRUCTIONS.md\n---\nMy own prompt {{ issue.title }}\n"
+	writeTestFile(t, wf, original)
+	writeAgentFilesFor(t, project, "coder")
+	writeOmpFixture(t, project)
+	writeTestFile(t, wf+".bak", "stale backup\n")
+
+	stdout, _ := captureStdout(t, func() {
+		runInit([]string{"--from-omp", "--tracker", "local", "--force", "--output", wf})
+	})
+
+	text := readString(t, wf)
+	assert.Contains(t, text, "# my profiles", "WORKFLOW.md was imported into, not scaffolded again")
+	assert.Contains(t, text, "My own prompt {{ issue.title }}")
+	cfg, err := config.Load(wf)
+	require.NoError(t, err, stdout)
+	assert.Equal(t, "claude", cfg.Agent.Profiles["coder"].Command, "the existing profile is intact")
+	assert.Equal(t, "bypass", cfg.Agent.Profiles["coder"].PermissionMode, "pinned")
+	assert.Equal(t, config.BackendOMP, cfg.Agent.Profiles["reviewer"].Backend, "the import ran")
+	assert.Equal(t, config.BackendOMP, cfg.Agent.Profiles["implementer"].Backend, "implementer is omp's, not a scaffolded one")
+	assert.NotContains(t, cfg.Agent.Profiles, "implementer-omp", "no scaffolded profiles to collide with")
+	assert.Equal(t, original, readString(t, wf+".bak"), "a fresh backup of the existing workflow")
+
+	asides, err := filepath.Glob(wf + ".bak.*")
+	require.NoError(t, err)
+	require.Len(t, asides, 1, stdout)
+	assert.Equal(t, "stale backup\n", readString(t, asides[0]), "the stale backup is kept under a timestamped name")
+	assert.Contains(t, stdout, "moved the existing "+wf+".bak to "+asides[0]+" (--force)")
+}
+
+// TestInitFromOmpStaleBackupRefusal: without --force a stale backup is
+// refused with the --force meaning spelled out, and nothing moves.
+func TestInitFromOmpStaleBackupRefusal(t *testing.T) {
+	project, wf := scaffoldOmpTestProject(t)
+	writeOmpFixture(t, project)
+	writeTestFile(t, wf+".bak", "stale\n")
+	before := snapshotTree(t, project)
+	var out bytes.Buffer
+	err := initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir()}, &out)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "rerun with --force to keep it under a timestamped name")
+	assert.Contains(t, err.Error(), "--force never replaces WORKFLOW.md itself")
+	assert.Equal(t, before, snapshotTree(t, project))
 }

@@ -61,6 +61,17 @@ type ompTargetState struct {
 	DefaultPermissionMode    string
 	DefaultPermissionModeSet bool
 	WorkflowPermissionMode   bool
+	// ProfileModes are the configured profiles (agent.profiles over every
+	// layer) and the permission_mode each sets ("" = none: it follows
+	// agent.permission_mode).
+	ProfileModes map[string]string
+}
+
+// ompPermissionPin is an existing profile that sets no permission_mode and
+// would follow a new agent.permission_mode: the import writes its current
+// effective mode on it, so the profile runs as before.
+type ompPermissionPin struct {
+	Name, Mode string
 }
 
 // ompDefaultAgentPlan is the change to the project's default agent: the
@@ -164,12 +175,15 @@ type ompImportPlan struct {
 	SetReviewerProfile string
 	Notes              []string // skipped/renamed/other notes
 	Default            ompDefaultAgentPlan
+	// Pins are the existing profiles that get an explicit permission_mode
+	// because the import changes agent.permission_mode.
+	Pins []ompPermissionPin
 }
 
 // changesWorkflow reports whether WORKFLOW.md's profiles or lanes are
 // rewritten.
 func (p ompImportPlan) changesWorkflow() bool {
-	return slices.ContainsFunc(p.Profiles, func(pp ompPlanProfile) bool { return !pp.Existing }) || len(p.LaneAdd) > 0
+	return slices.ContainsFunc(p.Profiles, func(pp ompPlanProfile) bool { return !pp.Existing }) || len(p.LaneAdd) > 0 || len(p.Pins) > 0
 }
 
 // touchesWorkflow reports whether WORKFLOW.md changes at all: its profiles
@@ -424,6 +438,7 @@ func planOmpImport(in ompInput, st ompTargetState, projectRoot, home string, kee
 			if st.WorkflowPermissionMode {
 				plan.Default.FromWorkflow = append(slices.Clone(plan.Default.FromWorkflow), "agent.permission_mode")
 			}
+			plan.Pins = ompPermissionPins(st, plan.PermissionMode)
 		}
 	}
 
@@ -578,6 +593,25 @@ func planOmpImport(in ompInput, st ompTargetState, projectRoot, home string, kee
 		plan.LaneNotes = append(plan.LaneNotes, "guardrails.enabled is false in WORKFLOW.md: the lanes apply once guardrails are on")
 	}
 	return plan
+}
+
+// ompPermissionPins are the existing profiles a new agent.permission_mode
+// (newDefault) would change: each sets no permission_mode of its own, so it
+// is pinned to the mode it resolves to before the import. None when the
+// effective default does not change.
+func ompPermissionPins(st ompTargetState, newDefault string) []ompPermissionPin {
+	oldMode := config.ResolvePermissionMode("", st.DefaultPermissionMode)
+	if config.ResolvePermissionMode("", newDefault) == oldMode {
+		return nil
+	}
+	var pins []ompPermissionPin
+	for name, mode := range st.ProfileModes {
+		if strings.TrimSpace(mode) == "" {
+			pins = append(pins, ompPermissionPin{Name: name, Mode: oldMode})
+		}
+	}
+	sort.Slice(pins, func(i, j int) bool { return pins[i].Name < pins[j].Name })
+	return pins
 }
 
 // windowsAbsRe matches a Windows drive path, which omp accepts on Windows.

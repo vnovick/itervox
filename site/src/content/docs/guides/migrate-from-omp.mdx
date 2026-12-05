@@ -44,6 +44,22 @@ With `tools.approvalMode` unset nothing is written and the default stays
 `bypass` (omp's own default, yolo). A previous `agent.permission_mode` is
 printed with the rest of the restore hint.
 
+The import never changes how an existing profile runs. A profile that sets no
+`permission_mode` of its own follows `agent.permission_mode`, so before the
+new value is written, each such profile is pinned to the mode it runs with
+now (normally `bypass`): `permission_mode` is written on that profile in
+`WORKFLOW.md`, and the plan (and `--dry-run`) lists every pin:
+
+```text
+Existing profiles (pins permission_mode in WORKFLOW.md: agent.permission_mode becomes sandbox, and they set none):
+  implementer: permission_mode bypass (pinned so the import doesn't change it)
+```
+
+A profile that already sets `permission_mode` is left as it is, and nothing is
+pinned when `agent.permission_mode` keeps its effective value (yolo over a
+`bypass` default, or `--keep-default`, which writes none). The imported omp
+profiles get the omp-derived mode written on each of them.
+
 With `--keep-default` the default agent — and `agent.permission_mode` — is
 left as it is, and the import adds
 an **`omp-worker`** profile instead — the generic omp worker you pick for an
@@ -180,8 +196,15 @@ The extension itself still has to load when omp runs:
 - An existing profile, `.itervox/agents/<name>/` directory or playbook is never
   overwritten: the import takes a suffixed name and says so. Run it again and
   anything already imported is reported and left as it is.
-- `WORKFLOW.md` is backed up to `WORKFLOW.md.bak` first (an existing backup is
-  not replaced without `--force`); comments and key order are kept.
+- `WORKFLOW.md` is backed up to `WORKFLOW.md.bak` first; comments and key
+  order are kept. An existing `WORKFLOW.md.bak` stops the import. With
+  `--force` it is first moved aside to `WORKFLOW.md.bak.<UTC time>` and a new
+  backup is written — that is all `--force` does here: with `--from-omp` an
+  existing `WORKFLOW.md` is always imported into, never scaffolded again, even
+  with `--tracker` and `--force`.
+- Existing profiles keep their permission mode: the ones that set none are
+  pinned before `agent.permission_mode` changes (see
+  [above](#the-default-agent-becomes-omp)).
 - The previous default agent is printed with the keys to set (or remove) to
   restore it; `--keep-default` leaves it alone.
 - Secrets are never written: only the three settings above are read from

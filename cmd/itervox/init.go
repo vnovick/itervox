@@ -303,7 +303,7 @@ func runInit(args []string) {
 	output := fs.String("output", "WORKFLOW.md", "output file path")
 	workflowPath := fs.String("workflow", "WORKFLOW.md", "workflow path for --update")
 	dir := fs.String("dir", ".", "directory to scan for repo metadata")
-	force := fs.Bool("force", false, "overwrite output file if it already exists")
+	force := fs.Bool("force", false, "overwrite output file if it already exists; with --from-omp, never WORKFLOW.md: only a stale WORKFLOW.md.bak, moved aside to a timestamped name first")
 	update := fs.Bool("update", false, "migrate an existing WORKFLOW.md to the latest schema and move its layered settings to .itervox/settings.jsonc")
 	dryRun := fs.Bool("dry-run", false, "for --update and --from-omp: print what would change and write nothing")
 	fromOmp := fs.Bool("from-omp", false, "import an Oh My Pi (omp) setup from .omp/: the default agent becomes omp (agent.command: omp --model <modelRoles task, else default>, agent.backend: omp, in .itervox/settings.jsonc; the previous value is printed), agents become omp profiles, modelRoles set their models, commands become playbooks, tools.approvalMode sets permission_mode (and agent.permission_mode when the default agent switches) and tools.restrictedFolders join guardrails.lanes.human. Never overwrites a profile or playbook; works on an existing WORKFLOW.md or with --tracker on a new one")
@@ -407,9 +407,11 @@ func runInit(args []string) {
 	}
 
 	if *fromOmp {
-		if _, err := os.Stat(*output); err == nil && !*force {
-			// The workflow exists: import into it (--tracker is not needed;
-			// --force scaffolds it again instead).
+		if _, err := os.Stat(*output); err == nil {
+			// The workflow exists: import into it (--tracker is not needed).
+			// With --from-omp an existing WORKFLOW.md is never scaffolded
+			// again, whatever --force says: --force only lets the import
+			// move a stale WORKFLOW.md.bak aside and write a new backup.
 			if !*dryRun {
 				warnIfDaemonRunning(*output, "`itervox init --from-omp`")
 			}
