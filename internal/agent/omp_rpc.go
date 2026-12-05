@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Live steering for omp (#178): a local turn with agent.live_steering runs
@@ -40,8 +41,18 @@ import (
 //     takes it at the next turn or tool-batch boundary, re-polling at the
 //     stop boundary before it yields (packages/agent/src/agent-loop.ts
 //     2009-2020). It is written only after the prompt's success response
-//     (the turn started) and before the run's terminal agent_end; its
-//     success response is the delivery report (live).
+//     (the turn started) and before the run's terminal agent_end. omp's
+//     success response means it is queued; it is reported delivered (live)
+//     once the run takes it: its user message_end, or the end of a turn
+//     whose session settled (nothing left queued).
+//   - Late steer: one omp queued after the loop's last check leaves the
+//     session unsettled with no run to take it. After a terminal agent_end
+//     with such a steer outstanding, omp gets ompRPCLateSteerGrace to start
+//     a run (agent_start); otherwise itervox sends abort_and_restore_queue
+//     (rpc-types.ts:63, rpc-mode.ts:2392; docs/rpc.md "abort_and_restore_queue
+//     payload"), which withdraws the queued user input atomically and starts
+//     no turn. The withdrawn steers (data.steering, oldest first) are not
+//     delivered: they go out as the next turn's prompt. The turn then ends.
 //   - The turn ends with the prompt's prompt_result {id, agentInvoked,
 //     status: completed|aborted|error, error?: {message, httpStatus?,
 //     code?: "cost_cap"}, sessionSettled} (RpcPromptResultFrame,
@@ -50,8 +61,10 @@ import (
 //     it has, as print mode keeps running until its background jobs end. A
 //     prompt finished locally answers success with data.agentInvoked false
 //     and no prompt_result follows (docs/rpc.md "prompt payload").
-//   - Then itervox closes stdin: omp drains accepted work, disposes the
-//     session and exits 0 (rpc-mode.ts:3322-3342).
+//   - Then itervox asks get_session_stats once more (omp can move the
+//     session to a new id when another process holds it) and closes stdin
+//     on its answer, or after ompRPCEndStatsWait: omp drains accepted work,
+//     disposes the session and exits 0 (rpc-mode.ts:3322-3342).
 //   - --no-ui runs extensions headless: dialogs resolve to their defaults
 //     and tool approval prompts fail closed (rpc-mode.ts:2093, docs/rpc.md
 //     "Extension UI Sub-Protocol"), as in print mode. Should a dialog
@@ -60,15 +73,25 @@ import (
 
 // RPC command ids itervox uses; steer ids are ompRPCSteerPrefix + a number.
 const (
-	ompRPCFilterID    = "itervox-filter"
-	ompRPCSessionID   = "itervox-session"
-	ompRPCPromptID    = "itervox-prompt"
-	ompRPCSteerPrefix = "itervox-steer-"
+	ompRPCFilterID     = "itervox-filter"
+	ompRPCSessionID    = "itervox-session"
+	ompRPCPromptID     = "itervox-prompt"
+	ompRPCRestoreID    = "itervox-restore"
+	ompRPCEndSessionID = "itervox-session-end"
+	ompRPCSteerPrefix  = "itervox-steer-"
+)
+
+const (
+	// ompRPCLateSteerGrace is how long omp has, after a terminal agent_end
+	// with a queued steer outstanding, to start the run that takes it.
+	ompRPCLateSteerGrace = 3 * time.Second
+	// ompRPCEndStatsWait bounds the wait for the closing get_session_stats.
+	ompRPCEndStatsWait = 5 * time.Second
 )
 
 // ompRPCEvents are the session events the RPC turn subscribes to: the ones
-// ompStream reads.
-var ompRPCEvents = []string{"message_end", "tool_execution_start", "tool_execution_update", "tool_execution_end", "agent_end", "notice"}
+// ompStream reads, and agent_start (a run began).
+var ompRPCEvents = []string{"agent_start", "message_end", "tool_execution_start", "tool_execution_update", "tool_execution_end", "agent_end", "notice"}
 
 // ompRPCDialogs are the extension UI methods that wait for an answer.
 var ompRPCDialogs = map[string]bool{"select": true, "confirm": true, "input": true, "editor": true, "ask": true, "form": true}
@@ -84,6 +107,7 @@ type ompRPCFrame struct {
 	Success        *bool           `json:"success"`
 	Error          json.RawMessage `json:"error"` // a string in a response, an object in prompt_result
 	Data           json.RawMessage `json:"data"`
+	Message        json.RawMessage `json:"message"`
 	Method         string          `json:"method"`
 	Status         string          `json:"status"`
 	SessionSettled bool            `json:"sessionSettled"`
@@ -101,30 +125,37 @@ type ompRPC struct {
 
 	r, w *os.File // w is written by the writer goroutine only
 
-	ready, promptAck, runOver, stop, done             chan struct{}
-	readyOnce, ackOnce, overOnce, stopOnce, closeOnce sync.Once
+	ready, promptAck, runOver, stop, done, ended               chan struct{}
+	readyOnce, ackOnce, overOnce, stopOnce, closeOnce, endOnce sync.Once
 
 	mu      sync.Mutex
 	pending map[string]SteerMessage // written steers awaiting their response
 	seq     int
 	ui      []string      // dialog ids to cancel
 	uiKick  chan struct{} // cap 1: ui has entries
+	lateGen int           // bumped on every arm/disarm of the late-steer grace
+	late    bool          // the grace is armed (generation lateGen)
+	lateCh  chan int      // cap 1: arm the grace timer for this generation
 
 	// readLines goroutine only.
-	promptDone bool   // prompt_result seen
-	status     string // its status
-	errMsg     string // its error message
-	errStatus  int    // its error httpStatus
-	costCap    bool   // its error code is cost_cap
-	finished   bool   // the turn's result was produced
+	accepted   []SteerMessage // queued by omp, not yet seen taken
+	runEnded   bool           // a terminal agent_end with no agent_start since
+	startID    string         // the session id at the turn's start
+	endID      string         // the session id at its end
+	promptDone bool           // prompt_result seen
+	status     string         // its status
+	errMsg     string         // its error message
+	errStatus  int            // its error httpStatus
+	costCap    bool           // its error code is cost_cap
+	finished   bool           // the turn's result was produced
 }
 
 func newOMPRPC(stream *ompStream, steer *Steering, prompt string) *ompRPC {
 	return &ompRPC{
 		stream: stream, steer: steer, prompt: prompt,
 		ready: make(chan struct{}), promptAck: make(chan struct{}), runOver: make(chan struct{}),
-		stop: make(chan struct{}), done: make(chan struct{}),
-		pending: map[string]SteerMessage{}, uiKick: make(chan struct{}, 1),
+		stop: make(chan struct{}), done: make(chan struct{}), ended: make(chan struct{}),
+		pending: map[string]SteerMessage{}, uiKick: make(chan struct{}, 1), lateCh: make(chan int, 1),
 	}
 }
 
@@ -166,6 +197,9 @@ func (r *ompRPC) close(started bool) {
 	}
 	r.pending = map[string]SteerMessage{}
 	r.mu.Unlock()
+	// Queued but never seen taken, with no settled end to vouch for it.
+	left = append(left, r.accepted...)
+	r.accepted = nil
 	for _, m := range left {
 		r.steer.hold(m)
 	}
@@ -208,7 +242,8 @@ func isClosed(ch chan struct{}) bool {
 }
 
 // run is the writer: the opening commands once omp is ready, then each
-// operator message while the run lasts, and dialog cancellations.
+// operator message while the run lasts, dialog cancellations, the
+// late-steer abort, and the closing get_session_stats.
 func (r *ompRPC) run() {
 	defer close(r.done)
 	// The writer holds the turn's stdin: a panic (in the delivery callback,
@@ -234,7 +269,9 @@ func (r *ompRPC) run() {
 		}
 	}
 	var inbox <-chan SteerMessage
-	ack, over := r.promptAck, r.runOver
+	var lateTimer, endTimer <-chan time.Time
+	lateGen := 0
+	ack, over, ended := r.promptAck, r.runOver, r.ended
 	for {
 		select {
 		case <-r.stop:
@@ -250,6 +287,28 @@ func (r *ompRPC) run() {
 			}
 		case <-over:
 			over, inbox = nil, nil
+		case gen := <-r.lateCh:
+			lateGen, lateTimer = gen, time.After(ompRPCLateSteerGrace)
+		case <-lateTimer:
+			lateTimer = nil
+			r.mu.Lock()
+			fire := r.late && r.lateGen == lateGen
+			r.late = false
+			r.mu.Unlock()
+			if fire && !isClosed(r.ended) {
+				if r.send(map[string]any{"id": ompRPCRestoreID, "type": "abort_and_restore_queue"}) != nil {
+					return
+				}
+			}
+		case <-ended:
+			ended, inbox, lateTimer = nil, nil, nil
+			if r.send(map[string]any{"id": ompRPCEndSessionID, "type": "get_session_stats"}) != nil {
+				return
+			}
+			endTimer = time.After(ompRPCEndStatsWait)
+		case <-endTimer:
+			r.endInput() // no answer: close stdin anyway
+			return
 		case m, ok := <-inbox:
 			if !ok {
 				inbox = nil
@@ -287,6 +346,55 @@ func (r *ompRPC) sendUICancels() bool {
 		}
 	}
 	return true
+}
+
+// armLateSteer starts the grace when the run has ended with a steer omp
+// queued but no run has taken it; disarmLateSteer cancels it.
+func (r *ompRPC) armLateSteer() {
+	if !r.runEnded || len(r.accepted) == 0 || r.finished {
+		return
+	}
+	r.mu.Lock()
+	if r.late {
+		r.mu.Unlock()
+		return
+	}
+	r.lateGen++
+	r.late = true
+	gen := r.lateGen
+	r.mu.Unlock()
+	select {
+	case <-r.lateCh: // replace a stale generation
+	default:
+	}
+	r.lateCh <- gen
+}
+
+func (r *ompRPC) disarmLateSteer() {
+	r.mu.Lock()
+	r.lateGen++
+	r.late = false
+	r.mu.Unlock()
+}
+
+// deliver reports accepted steers delivered (live) and forgets them.
+func (r *ompRPC) deliver(ms []SteerMessage) {
+	for _, m := range ms {
+		if r.steer.delivered != nil {
+			r.steer.delivered(m)
+		}
+	}
+}
+
+// takeAccepted removes the first accepted steer with text, if any.
+func (r *ompRPC) takeAccepted(text string) (SteerMessage, bool) {
+	for i, m := range r.accepted {
+		if m.Text == text {
+			r.accepted = append(r.accepted[:i:i], r.accepted[i+1:]...)
+			return m, true
+		}
+	}
+	return SteerMessage{}, false
 }
 
 // parse maps one RPC stdout frame: protocol frames are handled here, the
@@ -332,23 +440,75 @@ func (r *ompRPC) parse(line []byte) (StreamEvent, error) {
 		}
 		r.overOnce.Do(func() { close(r.runOver) })
 		if f.SessionSettled {
-			return r.finish()
+			return r.finish(true)
 		}
 		return StreamEvent{}, fmt.Errorf("omp: prompt over; session not settled")
 	case "session_settled":
 		if r.promptDone {
-			return r.finish()
+			return r.finish(true)
 		}
 		return StreamEvent{}, fmt.Errorf("omp: session settled before the prompt's result")
+	case "agent_start":
+		// A run began (a background job's follow-up, or the run that takes
+		// a late steer): stream it to its end as before.
+		r.runEnded = false
+		r.disarmLateSteer()
+		return StreamEvent{}, fmt.Errorf("omp: rpc agent_start")
 	case "agent_end":
 		// The run's end is the prompt's result frame, not this one; a
-		// terminal, yielded agent_end only ends the window for steering.
+		// terminal, yielded agent_end ends the window for steering and
+		// starts the late-steer grace when a queued steer is outstanding.
 		if (f.IsTerminal == nil || *f.IsTerminal) && (f.Yielded == nil || *f.Yielded) {
 			r.overOnce.Do(func() { close(r.runOver) })
+			r.runEnded = true
+			r.armLateSteer()
 		}
 		return StreamEvent{}, fmt.Errorf("omp: rpc agent_end")
+	case "message_end":
+		if text, ok := ompUserText(f.Message); ok {
+			if m, ok := r.takeAccepted(text); ok {
+				r.deliver([]SteerMessage{m}) // the run took it
+			}
+		}
 	}
 	return r.stream.parse(line)
+}
+
+// ompUserText is a user message's text (string content, or its text blocks).
+func ompUserText(raw json.RawMessage) (string, bool) {
+	var m struct {
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &m) != nil || m.Role != "user" {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(m.Content, &s) == nil {
+		return s, true
+	}
+	var blocks []ompContent
+	if json.Unmarshal(m.Content, &blocks) != nil {
+		return "", false
+	}
+	var parts []string
+	for _, b := range blocks {
+		if b.Type == "text" {
+			parts = append(parts, b.Text)
+		}
+	}
+	return strings.Join(parts, ""), len(parts) > 0
+}
+
+// sessionIDOf reads a get_session_stats answer's sessionId.
+func sessionIDOf(data json.RawMessage) string {
+	var stats struct {
+		SessionID string `json:"sessionId"`
+	}
+	if json.Unmarshal(data, &stats) == nil && ompSessionIDPattern.MatchString(stats.SessionID) {
+		return stats.SessionID
+	}
+	return ""
 }
 
 // response handles a command response.
@@ -356,13 +516,19 @@ func (r *ompRPC) response(f ompRPCFrame) (StreamEvent, error) {
 	ok := f.Success != nil && *f.Success
 	switch {
 	case f.ID == ompRPCSessionID && ok:
-		var stats struct {
-			SessionID string `json:"sessionId"`
-		}
-		if json.Unmarshal(f.Data, &stats) == nil && ompSessionIDPattern.MatchString(stats.SessionID) {
-			header, _ := json.Marshal(map[string]string{"type": "session", "id": stats.SessionID})
+		if id := sessionIDOf(f.Data); id != "" {
+			r.startID = id
+			header, _ := json.Marshal(map[string]string{"type": "session", "id": id})
 			return r.stream.parse(header)
 		}
+	case f.ID == ompRPCEndSessionID:
+		if ok {
+			r.endID = sessionIDOf(f.Data)
+		}
+		r.endInput() // the turn is over: omp may exit
+	case f.ID == ompRPCRestoreID:
+		r.restored(f, ok)
+		return r.finish(false)
 	case f.ID == ompRPCPromptID && !ok:
 		// Refused before it reached the agent.
 		var msg string
@@ -371,7 +537,7 @@ func (r *ompRPC) response(f ompRPCFrame) (StreamEvent, error) {
 		}
 		r.promptDone, r.status, r.errMsg = true, "error", msg
 		r.overOnce.Do(func() { close(r.runOver) })
-		return r.finish()
+		return r.finish(false)
 	case f.ID == ompRPCPromptID:
 		var data struct {
 			AgentInvoked *bool `json:"agentInvoked"`
@@ -380,7 +546,7 @@ func (r *ompRPC) response(f ompRPCFrame) (StreamEvent, error) {
 			// Finished locally (a slash command): no prompt_result follows.
 			r.promptDone, r.status = true, "completed"
 			r.overOnce.Do(func() { close(r.runOver) })
-			return r.finish()
+			return r.finish(false)
 		}
 		r.ackOnce.Do(func() { close(r.promptAck) })
 	case strings.HasPrefix(f.ID, ompRPCSteerPrefix):
@@ -391,9 +557,8 @@ func (r *ompRPC) response(f ompRPCFrame) (StreamEvent, error) {
 		switch {
 		case !known:
 		case ok:
-			if r.steer.delivered != nil {
-				r.steer.delivered(m)
-			}
+			r.accepted = append(r.accepted, m) // queued: delivered once taken
+			r.armLateSteer()
 		default:
 			r.steer.hold(m) // refused: the next turn delivers it
 		}
@@ -401,14 +566,58 @@ func (r *ompRPC) response(f ompRPCFrame) (StreamEvent, error) {
 	return StreamEvent{}, fmt.Errorf("omp: rpc response %q", f.ID)
 }
 
-// finish builds the turn's result event once and closes omp's stdin, so omp
-// drains, disposes the session and exits.
-func (r *ompRPC) finish() (StreamEvent, error) {
+// restored applies the abort_and_restore_queue answer: the withdrawn
+// steers (matched by text, else oldest first) wait for the next turn; the
+// rest were taken before the run ended. On a refusal nothing is known to
+// have been taken, so every outstanding steer waits.
+func (r *ompRPC) restored(f ompRPCFrame, ok bool) {
+	var data struct {
+		Steering []struct {
+			Text string `json:"text"`
+		} `json:"steering"`
+	}
+	if !ok || json.Unmarshal(f.Data, &data) != nil {
+		for _, m := range r.accepted {
+			r.steer.hold(m)
+		}
+		r.accepted = nil
+		return
+	}
+	unmatched := 0
+	var held []SteerMessage
+	for _, w := range data.Steering {
+		if m, found := r.takeAccepted(w.Text); found {
+			held = append(held, m)
+		} else {
+			unmatched++
+		}
+	}
+	for ; unmatched > 0 && len(r.accepted) > 0; unmatched-- {
+		held = append(held, r.accepted[0])
+		r.accepted = r.accepted[1:]
+	}
+	for _, m := range held {
+		r.steer.hold(m)
+	}
+	r.deliver(r.accepted)
+	r.accepted = nil
+}
+
+// finish builds the turn's result event once and starts the close: the
+// writer asks get_session_stats once more, then stdin is closed so omp
+// drains, disposes the session and exits. settled reports a settled
+// session: every steer omp queued was taken.
+func (r *ompRPC) finish(settled bool) (StreamEvent, error) {
 	if r.finished {
 		return StreamEvent{}, fmt.Errorf("omp: turn already over")
 	}
 	r.finished = true
-	r.endInput()
+	r.disarmLateSteer()
+	r.endOnce.Do(func() { close(r.ended) })
+	if settled {
+		r.deliver(r.accepted)
+		r.accepted = nil
+	}
 	ev := r.stream.result()
 	switch r.status {
 	case "error":
@@ -429,4 +638,13 @@ func (r *ompRPC) finish() (StreamEvent, error) {
 		}
 	}
 	return ev, nil
+}
+
+// movedSessionID is the session id omp reported at the turn's end when it
+// differs from the one at its start ("" otherwise).
+func (r *ompRPC) movedSessionID() string {
+	if r.startID != "" && r.endID != "" && r.endID != r.startID {
+		return r.endID
+	}
+	return ""
 }

@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,6 +32,11 @@ const ompRPCFakeSessionID = "019c625b-b900-7000-8000-00000000abcd"
 // steer, or a UI response line.
 type ompRPCScenario struct {
 	onPrompt, onSteer, onUI string
+	// onRestore answers abort_and_restore_queue (default: nothing withdrawn).
+	onRestore string
+	// endSessionID is the closing get_session_stats' sessionId (default:
+	// unchanged).
+	endSessionID string
 }
 
 const (
@@ -60,6 +67,8 @@ func writeFakeOMPRPC(t *testing.T, sc ompRPCScenario) fakeBackendCLI {
 	t.Helper()
 	dir, out := t.TempDir(), t.TempDir()
 	o := func(name string) string { return ShellQuote(filepath.Join(out, name)) }
+	endID := cmp.Or(sc.endSessionID, ompRPCFakeSessionID)
+	onRestore := cmp.Or(sc.onRestore, emits(`{"id":"itervox-restore","type":"response","command":"abort_and_restore_queue","success":true,"data":{"steering":[],"followUp":[]}}`))
 	script := "#!/bin/bash\n" +
 		"printf '%s\\n' \"$@\" > " + o("argv") + "\n" +
 		emits(rpcReady) + "\n" +
@@ -67,6 +76,8 @@ func writeFakeOMPRPC(t *testing.T, sc ompRPCScenario) fakeBackendCLI {
 		"  printf '%s\\n' \"$line\" >> " + o("stdin") + "\n" +
 		"  case \"$line\" in\n" +
 		"    *'\"type\":\"set_event_filter\"'*) " + emits(`{"id":"itervox-filter","type":"response","command":"set_event_filter","success":true,"data":{"events":["message_end"],"messageUpdates":"full"}}`) + ";;\n" +
+		"    *'\"id\":\"itervox-session-end\"'*) " + emits(`{"id":"itervox-session-end","type":"response","command":"get_session_stats","success":true,"data":{"sessionId":"`+endID+`"}}`) + ";;\n" +
+		"    *'\"type\":\"abort_and_restore_queue\"'*) " + onRestore + ":;;\n" +
 		"    *'\"type\":\"get_session_stats\"'*) " + emits(`{"id":"itervox-session","type":"response","command":"get_session_stats","success":true,"data":{"sessionFile":"/nowhere/s.jsonl","sessionId":"`+ompRPCFakeSessionID+`","userMessages":0,"assistantMessages":0,"cost":0}}`) + ";;\n" +
 		"    *'\"type\":\"prompt\"'*) " + sc.onPrompt + ":;;\n" +
 		"    *'\"type\":\"steer\"'*) " + sc.onSteer + ":;;\n" +
@@ -140,12 +151,99 @@ func TestOMPLiveSteeringDeliversSteerDuringTheTurn(t *testing.T) {
 	assert.Empty(t, p.steer.Drain(), "nothing is left for the next turn")
 
 	lines := strings.Split(strings.TrimSpace(f.read(t, "stdin")), "\n")
-	require.Len(t, lines, 4)
+	require.Len(t, lines, 5)
 	assert.Contains(t, lines[0], `"type":"set_event_filter"`)
 	assert.Contains(t, lines[1], `"type":"get_session_stats"`)
 	assert.Equal(t, `{"id":"itervox-prompt","message":"fix the failing test","type":"prompt"}`, lines[2])
 	assert.Equal(t, `{"id":"itervox-steer-1","message":"use the staging db","type":"steer"}`, lines[3])
+	assert.Equal(t, `{"id":"itervox-session-end","type":"get_session_stats"}`, lines[4], "the session id is checked again at the end")
 	assert.Equal(t, "eof\n", f.read(t, "eof"), "stdin was closed and omp exited")
+}
+
+// TestOMPLiveSteeringLateSteerDoesNotHang: a steer omp queued after the
+// loop's last check (the run ends without taking it, the session does not
+// settle, and no run starts within the grace) is withdrawn with
+// abort_and_restore_queue; the turn ends at once instead of at a timeout,
+// and the steer is not delivered but waits for the next turn (resume).
+func TestOMPLiveSteeringLateSteerDoesNotHang(t *testing.T) {
+	ompIsolateEnv(t)
+	f := writeFakeOMPRPC(t, ompRPCScenario{
+		onPrompt: emits(rpcPromptOK, rpcAgentStart, rpcToolStart),
+		onSteer: emits(`{"id":"itervox-steer-1","type":"response","command":"steer","success":true}`,
+			rpcToolEnd, rpcAssistant("done", 0.01), rpcAgentEnd,
+			`{"type":"prompt_result","id":"itervox-prompt","agentInvoked":true,"status":"completed","sessionSettled":false}`),
+		onRestore: emits(`{"id":"itervox-restore","type":"response","command":"abort_and_restore_queue","success":true,"data":{"steering":[{"text":"use the staging db"}],"followUp":[]}}`),
+	})
+	p := newLiveSteeringProbe(true)
+	p.inbox <- SteerMessage{ID: "m1", Text: "use the staging db"}
+	start := time.Now()
+	ctx := WithSteering(context.Background(), p.steer)
+	res, err := NewOMPRunner().RunTurn(ctx, slog.Default(), nil, nil, "fix the failing test", t.TempDir(),
+		f.exe, "", "", 60000, 120000, PermissionBypass)
+	elapsed := time.Since(start)
+	assertSucceeded(t, res, err)
+	assert.Less(t, elapsed, ompRPCLateSteerGrace+3*time.Second, "the turn ends within the grace, not at a timeout")
+	assert.GreaterOrEqual(t, elapsed, ompRPCLateSteerGrace)
+	assert.Contains(t, f.read(t, "stdin"), `{"id":"itervox-restore","type":"abort_and_restore_queue"}`)
+	assert.Empty(t, p.got(), "not delivered")
+	assert.Equal(t, []SteerMessage{{ID: "m1", Text: "use the staging db"}}, p.steer.Drain(), "re-queued for the next turn")
+	assert.Equal(t, "eof\n", f.read(t, "eof"))
+}
+
+// TestOMPLiveSteeringLateSteerStartsATurn: a late steer that starts a new
+// run (agent_start within the grace) is streamed to completion: the turn
+// ends at session_settled, the steer is delivered, nothing is aborted.
+func TestOMPLiveSteeringLateSteerStartsATurn(t *testing.T) {
+	ompIsolateEnv(t)
+	f := writeFakeOMPRPC(t, ompRPCScenario{
+		onPrompt: emits(rpcPromptOK, rpcAgentStart, rpcToolStart),
+		onSteer: emits(`{"id":"itervox-steer-1","type":"response","command":"steer","success":true}`,
+			rpcToolEnd, rpcAssistant("done", 0.01), rpcAgentEnd,
+			`{"type":"prompt_result","id":"itervox-prompt","agentInvoked":true,"status":"completed","sessionSettled":false}`) +
+			"sleep 1; " +
+			emits(rpcAgentStart, rpcUserSteered, rpcAssistant("followed the steer", 0.02), rpcAgentEnd, `{"type":"session_settled"}`),
+	})
+	p := newLiveSteeringProbe(true)
+	p.inbox <- SteerMessage{ID: "m1", Text: "use the staging db"}
+	res, err := runOMPRPC(t, f.exe, p, nil)
+	assertSucceeded(t, res, err)
+	assert.Contains(t, res.ResultText, "followed the steer")
+	require.NotNil(t, res.CostUSD)
+	assert.InDelta(t, 0.03, *res.CostUSD, 1e-12)
+	assert.Equal(t, []SteerMessage{{ID: "m1", Text: "use the staging db"}}, p.got())
+	assert.Empty(t, p.steer.Drain())
+	assert.NotContains(t, f.read(t, "stdin"), "abort_and_restore_queue")
+}
+
+// TestOMPLiveSteeringSessionMoved: when the closing get_session_stats
+// reports another session id (omp moved the session because another
+// process held it), the turn resumes the new id next and, as in print
+// mode, counts only the stream's spend (the new file starts with a copy of
+// the old one).
+func TestOMPLiveSteeringSessionMoved(t *testing.T) {
+	home := ompIsolateEnv(t)
+	moved := "019c625b-b900-7000-8000-00000000beef"
+	writeOMPFile(t, filepath.Join(home, ".omp", "agent", "sessions", "-ws", "2026_"+moved+".jsonl"),
+		ompHeader(moved), ompAssistantEntry("a0000001", 9000, 900, 0, 5.0))
+	f := writeFakeOMPRPC(t, ompRPCScenario{
+		onPrompt:     emits(rpcPromptOK, rpcAgentStart, rpcAssistant("ok", 0.01), rpcAgentEnd, rpcResultOK),
+		endSessionID: moved,
+	})
+	res, err := runOMPRPC(t, f.exe, newLiveSteeringProbe(true), nil)
+	assertSucceeded(t, res, err)
+	assert.Equal(t, moved, res.SessionID)
+	require.NotNil(t, res.CostUSD)
+	assert.InDelta(t, 0.01, *res.CostUSD, 1e-12, "the stream's figure, not the moved file's")
+
+	// Unchanged id: the session-file rule applies to that session's file.
+	writeOMPFile(t, filepath.Join(home, ".omp", "agent", "sessions", "-ws", "2026_"+ompRPCFakeSessionID+".jsonl"),
+		ompHeader(ompRPCFakeSessionID), ompAssistantEntry("a0000001", 100, 20, 0, 0.01), ompModelUsageEntry("c0000001", "title", 5, 1, 0.002))
+	f = writeFakeOMPRPC(t, ompRPCScenario{onPrompt: emits(rpcPromptOK, rpcAgentStart, rpcAssistant("ok", 0.01), rpcAgentEnd, rpcResultOK)})
+	res, err = runOMPRPC(t, f.exe, newLiveSteeringProbe(true), nil)
+	assertSucceeded(t, res, err)
+	assert.Equal(t, ompRPCFakeSessionID, res.SessionID)
+	require.NotNil(t, res.CostUSD)
+	assert.InDelta(t, 0.012, *res.CostUSD, 1e-12, "the session file's delta: the request and the side call")
 }
 
 // TestOMPLiveSteeringWaitsForSessionSettled: a prompt_result with

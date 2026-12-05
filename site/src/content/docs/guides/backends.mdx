@@ -228,9 +228,16 @@ omp [your flags] --mode rpc --no-ui --no-title [--session-id <id>] --approval-mo
   an RPC `prompt` command and each message you send from the Sessions panel
   is an RPC `steer` command written while the run lasts: omp adds it at its
   next turn or tool-call boundary, and the panel marks it delivered (live)
-  once omp accepts it. When the prompt's result arrives Itervox closes
-  omp's stdin and omp exits. A message that arrives after the run's end, or
-  that omp refuses, is delivered on the next turn instead. Without live
+  once the run takes it. When the prompt's result arrives Itervox asks omp
+  for the session id once more (omp can move a session to a new id when
+  another process holds it; the next turn then resumes the new id, and this
+  turn counts the stream's spend only), closes omp's stdin, and omp exits.
+  A message that arrives after the run's end, or that omp refuses, is
+  delivered on the next turn instead. So is one omp queued just as the run
+  ended: if no new run starts to take it within 3 seconds, Itervox
+  withdraws it with omp's `abort_and_restore_queue` and ends the turn
+  rather than waiting for the timeout (this also stops any background job
+  omp still had running). Without live
   steering, and always on SSH workers (the ssh connection's stdin carries
   the remote script), messages reach omp as the next turn's prompt
   (resume), as for Codex and OpenCode. As for Claude, keep live steering

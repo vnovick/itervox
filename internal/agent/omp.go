@@ -123,10 +123,23 @@ func (r *OMPRunner) RunTurn(
 	stream := &ompStream{}
 	files := beginOMPSessionSpend(ctx, log, sessionID, command, workspacePath, workerHost)
 	turn := ompTurn(command, sessionID, permissionMode, stream)
+	var rpc *ompRPC
 	if steer := ompLiveSteering(ctx, workerHost); steer != nil {
-		turn = ompRPCTurn(command, sessionID, permissionMode, newOMPRPC(stream, steer, prompt))
+		rpc = newOMPRPC(stream, steer, prompt)
+		turn = ompRPCTurn(command, sessionID, permissionMode, rpc)
 	}
 	result, _, err := runCLITurn(ctx, log, onProgress, turn, prompt, workspacePath, workerHost, readTimeoutMs, turnTimeoutMs)
+	if rpc != nil {
+		if moved := rpc.movedSessionID(); moved != "" {
+			// omp moved the session to a new id during the turn (another
+			// process held it): resume that one; as in print mode, the
+			// new file starts with a copy of the old, so only the stream's
+			// spend counts for this turn.
+			log.Debug("omp: session id changed during the turn; counting the stream's spend only", "session_id", moved)
+			result.SessionID = moved
+			files = nil
+		}
+	}
 	if result.SessionID == "" {
 		result.SessionID = stream.sessionID
 	}
