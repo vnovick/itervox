@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 
 	"github.com/vnovick/itervox/internal/logging"
@@ -25,6 +26,12 @@ import (
 // a role such as @slow) in the configured command. One process is one turn:
 // omp's own background jobs keep the process alive until they finish
 // (async.printWake), and itervox's turn timeout bounds that.
+//
+// Live steering (#178, agent.live_steering, a local worker only): the turn
+// runs in RPC mode instead, the prompt and the operator's messages sent as
+// commands on stdin (omp_rpc.go):
+//
+//	<command> --mode rpc --no-ui --no-title [--session-id <id>] --approval-mode <mode>
 type OMPRunner struct {
 	costs sessionCostLedger
 }
@@ -65,6 +72,12 @@ func ompArgs(sessionID *string, mode PermissionMode) []string {
 	return append(args, ompPermissionFlags(mode)...)
 }
 
+// ompRPCArgs are a live-steered turn's arguments after the command: print
+// mode's, with RPC mode in place of `-p --mode json`.
+func ompRPCArgs(sessionID *string, mode PermissionMode) []string {
+	return append(append([]string{}, ompRPCFlags...), ompArgs(sessionID, mode)[3:]...)
+}
+
 // ompTurn is the cliTurn for one omp turn.
 func ompTurn(command string, sessionID *string, mode PermissionMode, stream *ompStream) cliTurn {
 	return cliTurn{
@@ -73,11 +86,31 @@ func ompTurn(command string, sessionID *string, mode PermissionMode, stream *omp
 	}
 }
 
+// ompRPCTurn is the cliTurn for one live-steered omp turn.
+func ompRPCTurn(command string, sessionID *string, mode PermissionMode, rpc *ompRPC) cliTurn {
+	return cliTurn{
+		name: "omp", fallback: "omp", command: command,
+		args: ompRPCArgs(sessionID, mode), parse: rpc.parse, input: rpc,
+	}
+}
+
+// ompLiveSteering returns the steering a local omp turn delivers live, or
+// nil when the turn runs in print mode: steering off or absent, or an SSH
+// worker (its stdin carries the remote script).
+func ompLiveSteering(ctx context.Context, workerHost string) *Steering {
+	s := steeringFrom(ctx)
+	if s == nil || !s.live || workerHost != "" {
+		return nil
+	}
+	return s
+}
+
 // RunTurn runs a single omp turn (see the type comment). Session cost is
 // reported cumulatively per session (CORE-091) across this daemon's turns
 // of that session. A turn's spend is the stream's (omp_events.go,
-// omp_subagents.go) or, on a local worker, what omp recorded in the
-// session's files during the turn when that is more (omp_session.go).
+// omp_subagents.go) or what omp recorded in the session's files during the
+// turn when that is more (omp_session.go; on an SSH worker read on that
+// host, omp_session_ssh.go).
 func (r *OMPRunner) RunTurn(
 	ctx context.Context,
 	log Logger,
@@ -89,8 +122,11 @@ func (r *OMPRunner) RunTurn(
 ) (TurnResult, error) {
 	stream := &ompStream{}
 	files := beginOMPSessionSpend(ctx, log, sessionID, command, workspacePath, workerHost)
-	result, _, err := runCLITurn(ctx, log, onProgress, ompTurn(command, sessionID, permissionMode, stream),
-		prompt, workspacePath, workerHost, readTimeoutMs, turnTimeoutMs)
+	turn := ompTurn(command, sessionID, permissionMode, stream)
+	if steer := ompLiveSteering(ctx, workerHost); steer != nil {
+		turn = ompRPCTurn(command, sessionID, permissionMode, newOMPRPC(stream, steer, prompt))
+	}
+	result, _, err := runCLITurn(ctx, log, onProgress, turn, prompt, workspacePath, workerHost, readTimeoutMs, turnTimeoutMs)
 	if result.SessionID == "" {
 		result.SessionID = stream.sessionID
 	}
@@ -101,7 +137,7 @@ func (r *OMPRunner) RunTurn(
 		// The run's end was not read (the process died, or its agent_end
 		// was over the stream's line cap): put the turn's own failure
 		// ahead of stderr, as a result event would have.
-		if msg := stream.failureMessage(); msg != "" {
+		if msg := cmp.Or(stream.failureMessage(), stream.errNotice); msg != "" {
 			result.FailureText = prependFailure(msg, result.FailureText)
 			result.LastLimit = mergeLimit(result.LastLimit, stream.limit(msg))
 		}

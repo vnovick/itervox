@@ -29,8 +29,8 @@ What the composer does depends on the session:
 
 - **Waiting for input** — the agent's question, and a reply box. **Reply & Resume Agent** sends your answer through the usual input-required path ([`POST /api/v1/issues/{identifier}/provide-input`](/api-reference/#per-issue-overrides-and-human-input-flow)): the same session resumes with your reply. With `agent.inline_input: true` you reply on the tracker instead.
 - **Running** — a message box. A message is an extra instruction for the agent while it works (“also update the docs”, “stop and summarise”). It is sent with `POST /api/v1/sessions/{id}/message` and reaches the session one of two ways:
-  - **Live** — a local Claude Code worker with [`agent.live_steering: true`](/configuration/#agent): the turn runs with `--input-format stream-json`, and the message is written into the running turn as a user message. The agent reads it while it works.
-  - **On resume** — Codex (`codex exec` takes no input while it runs), SSH workers, and Claude without live steering: the message waits for the current turn to end, then the same session is resumed (`claude --resume <id> -p`, `codex exec resume <id> -`) with your message as the prompt. Messages that arrive during one turn are delivered together.
+  - **Live** — a local Claude Code or Oh My Pi (omp) worker with [`agent.live_steering: true`](/configuration/#agent): a Claude turn runs with `--input-format stream-json`, and the message is written into the running turn as a user message; an omp turn runs in omp's RPC mode, and the message is sent as a `steer` command (see [Oh My Pi](/guides/backends/#oh-my-pi-omp)). The agent reads it while it works.
+  - **On resume** — Codex (`codex exec` takes no input while it runs), the other backends, SSH workers, and Claude or omp without live steering: the message waits for the current turn to end, then the same session is resumed (`claude --resume <id> -p`, `codex exec resume <id> -`) with your message as the prompt. Messages that arrive during one turn are delivered together.
 
   Each message shows where it is: **queued**, **delivered live**, **delivered on resume**, or **not delivered** with the reason — the run ended (finished, failed, or stopped to wait for input) before it could be delivered.
 
@@ -49,7 +49,7 @@ agent:
   live_steering: true
 ```
 
-It changes how every local Claude turn is started: the prompt goes to the CLI as the first stream-json message on its stdin, and stdin is closed when the turn's result arrives, so the CLI finishes and exits as before. If `agent.command` (or a profile's command) is a wrapper script that reads its stdin to the end before it starts Claude, keep live steering off: in streaming mode stdin stays open until the turn ends.
+It changes how every local Claude turn is started: the prompt goes to the CLI as the first stream-json message on its stdin, and stdin is closed when the turn's result arrives, so the CLI finishes and exits as before. Every local omp turn runs as `omp --mode rpc --no-ui` instead of print mode: the prompt is an RPC `prompt` command, and stdin is closed when the prompt's result arrives. If `agent.command` (or a profile's command) is a wrapper script that reads its stdin to the end before it starts Claude or omp, keep live steering off: in streaming mode stdin stays open until the turn ends.
 
 ## Sessions started by hand
 

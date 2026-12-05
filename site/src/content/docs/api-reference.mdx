@@ -1935,7 +1935,7 @@ by hand come last, most recently written first.
 | `attachCommand` | A session itervox started in tmux: the command that attaches a terminal to it. |
 | `startedAt` / `queuedAt` | When the run started / when it started waiting for input. |
 | `inputContext` | The agent's question while it waits. |
-| `steering` | Running sessions: `live` (a message is written into the running turn — local Claude with `agent.live_steering`) or `resume` (delivered as the prompt of the next turn, which resumes the session). |
+| `steering` | Running sessions: `live` (a message is written into the running turn — local Claude or omp with `agent.live_steering`) or `resume` (delivered as the prompt of the next turn, which resumes the session). |
 | `messages` | Operator messages sent to the issue's sessions, newest last (at most 20): `status` `queued`, `delivered` (with `delivery` `live` or `resume`) or `dropped` (with `reason`). |
 
 The response also carries `tmux` — `{"available": true, "version": "tmux 3.4",
