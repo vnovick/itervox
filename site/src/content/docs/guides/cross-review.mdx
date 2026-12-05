@@ -75,8 +75,10 @@ and the two reviewer profile directories.
    | `P2` | Fix soon; can follow in another change |
    | `P3` | Nit |
 
-   Case is ignored (`p0` reads as `P0`); any other value, or none, leaves the
-   comment unprioritised. **An `approve` with a `P0` comment counts as a
+   Case is ignored (`p0` reads as `P0`), and a bare integer `0`–`3` reads
+   as `P0`–`P3`; any other value (another number, a list, an object,
+   `true`/`false`, `null`), or none, leaves the comment unprioritised and
+   never makes the verdict file unreadable. **An `approve` with a `P0` comment counts as a
    `block`**: a reviewer cannot approve while reporting a merge-blocking
    finding. The recorded verdict becomes `block` with the reason "approved
    with a P0 finding, which blocks merge: counted as a block". Verdict files

@@ -76,10 +76,11 @@ type ReviewComment struct {
 	Line int    `json:"line,omitempty"`
 	Body string `json:"body"`
 	// Priority ranks the finding: "P0" (must fix, blocks merge), "P1"
-	// (should fix before merge), "P2" (fix soon) or "P3" (nit). Optional;
-	// ReadReviewVerdict normalizes it (NormalizeReviewPriority) and an
-	// unrecognized value becomes "" (unprioritised), never an error. A "P0"
-	// comment turns an approve into a block (EffectiveReviewVerdict).
+	// (should fix before merge), "P2" (fix soon) or "P3" (nit). Optional.
+	// Decoding accepts any JSON value (reviewPriority: a string is
+	// normalized, an integer 0..3 is "P0".."P3") and anything unrecognized
+	// becomes "" (unprioritised), never an error. A "P0" comment turns an
+	// approve into a block (EffectiveReviewVerdict).
 	Priority string `json:"priority,omitempty"`
 }
 

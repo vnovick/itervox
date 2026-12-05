@@ -1,7 +1,10 @@
 package orchestrator
 
 import (
+	"encoding/json"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -28,6 +31,53 @@ func NormalizeReviewPriority(raw string) string {
 	default:
 		return ""
 	}
+}
+
+// reviewPriority is a comment's `priority` as a reviewer wrote it in
+// verdict.json. Its UnmarshalJSON accepts any JSON value and never fails, so
+// a priority the reviewer got wrong drops the label instead of making the
+// whole verdict file unparseable (which would lose the reasons and comments
+// and turn an approve into a block):
+//
+//   - a string is normalized by NormalizeReviewPriority;
+//   - an integer 0..3 maps to "P0".."P3" (`"priority": 0` is a P0);
+//   - anything else (another number, an array, an object, a bool, null)
+//     is "" (unprioritised).
+type reviewPriority string
+
+// UnmarshalJSON implements json.Unmarshaler; it never returns an error.
+func (p *reviewPriority) UnmarshalJSON(b []byte) error {
+	*p = reviewPriority(reviewPriorityFromJSON(b))
+	return nil
+}
+
+func reviewPriorityFromJSON(b []byte) string {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		return NormalizeReviewPriority(s)
+	}
+	var n float64
+	if json.Unmarshal(b, &n) == nil && n >= 0 && n <= 3 && n == math.Trunc(n) {
+		return "P" + strconv.Itoa(int(n))
+	}
+	return ""
+}
+
+// UnmarshalJSON reads a comment with a lenient `priority` (reviewPriority).
+// The field stays a plain string, so the comment marshals as before: the
+// normalized priority, omitted when empty.
+func (c *ReviewComment) UnmarshalJSON(b []byte) error {
+	type plain ReviewComment
+	var aux struct {
+		plain
+		Priority reviewPriority `json:"priority"`
+	}
+	if err := json.Unmarshal(b, &aux); err != nil {
+		return err
+	}
+	*c = ReviewComment(aux.plain)
+	c.Priority = string(aux.Priority)
+	return nil
 }
 
 // reviewPriorityRank orders priorities for display: P0 first, unprioritised
