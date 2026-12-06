@@ -268,9 +268,13 @@ func (s *Staged) commitLocked(workflowPath, target string) (LockEntry, error) {
 			return LockEntry{}, fmt.Errorf("packs: %s has files in %s but no entry in %s (an install that did not finish); `itervox pack remove %s@%s` first", m.Ref(), target, LockFile, m.Name, m.Version)
 		}
 		if e.Hash == s.Pack.Hash {
-			if _, verr := VerifyInstalled(target, e); verr == nil {
+			_, verr := VerifyInstalled(target, e)
+			if verr == nil {
 				return e, ErrAlreadyInstalled
 			}
+			// The same pack, but the installed copy drifted from its lock
+			// entry: say what changed, not "other files".
+			return LockEntry{}, fmt.Errorf("packs: %s is installed in %s, but that copy has changed since: %w; `itervox pack remove %s@%s` and install it again", m.Ref(), target, verr, m.Name, m.Version)
 		}
 		return LockEntry{}, fmt.Errorf("packs: %s is already installed in %s with other files; `itervox pack remove %s@%s` first", m.Ref(), target, m.Name, m.Version)
 	}
@@ -337,19 +341,32 @@ func Remove(workflowPath, name, version string) error {
 			return err
 		}
 		_, statErr := os.Stat(dir)
-		if !lock.Remove(name, version) && statErr != nil {
+		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			// Cannot tell whether the files are there: change nothing.
+			return fmt.Errorf("packs: remove %s@%s: %w (nothing was removed)", name, version, statErr)
+		}
+		hadEntry := lock.Remove(name, version)
+		if !hadEntry && statErr != nil {
 			return fmt.Errorf("packs: %s@%s is not installed", name, version)
+		}
+		// The lock first: a lock that cannot be written leaves everything
+		// as it was, and a directory that cannot be deleted afterwards is
+		// what a second remove deletes (it no longer has a lock entry).
+		if hadEntry {
+			if err := writeLock(workflowPath, lock); err != nil {
+				return fmt.Errorf("packs: remove %s@%s: record it in %s: %w (nothing was removed)", name, version, LockFile, err)
+			}
 		}
 		if statErr == nil {
 			if err := os.RemoveAll(dir); err != nil {
-				return err
+				return fmt.Errorf("packs: remove %s@%s: %s no longer lists it, but deleting %s failed: %w; run `itervox pack remove %s@%s` again, or delete the directory", name, version, LockFile, dir, err, name, version)
 			}
-			// Drop the empty name and publisher directories.
+			// Drop the name and publisher directories when empty.
 			for _, d := range []string{filepath.Dir(dir), filepath.Dir(filepath.Dir(dir))} {
-				_ = os.Remove(d)
+				_ = os.Remove(d) // fails, by design, on a directory that is not empty
 			}
 		}
-		return writeLock(workflowPath, lock)
+		return nil
 	})
 }
 

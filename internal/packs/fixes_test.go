@@ -2,8 +2,10 @@ package packs
 
 import (
 	"archive/zip"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -32,6 +34,103 @@ func TestImportZipOfAToolFolderIsNotUnwrapped(t *testing.T) {
 			require.NoError(t, r.Check("dev"))
 		})
 	}
+}
+
+// TestWildcardAfterAnOperator (C1): "^*", "~*", ">=*", "<=*" (and "x"/"X")
+// mean any version; "<*" and ">*" are refused with a clear error.
+func TestWildcardAfterAnOperator(t *testing.T) {
+	versions := []string{"0.0.0", "0.0.1", "0.4.2", "1.0.0", "1.9.3", "2.0.0", "17.3.1"}
+	for _, rng := range []string{"*", "x", "=*", "^*", "~*", ">=*", "<=*", "^x", "~X", ">=x", "<=X"} {
+		r, err := ParseRange(rng)
+		require.NoError(t, err, rng)
+		for _, s := range versions {
+			v, err := ParseVersion(s)
+			require.NoError(t, err)
+			assert.True(t, r.Match(v), "%s matches %s", rng, s)
+		}
+	}
+	for _, rng := range []string{"<*", ">*", "<x", ">X", "^1 <*"} {
+		_, err := ParseRange(rng)
+		require.Error(t, err, rng)
+		assert.Contains(t, err.Error(), "followed by a wildcard matches no version", rng)
+	}
+}
+
+// installDesignPack installs the design fixture (acme/secfix@1.2.0).
+func installDesignPack(t *testing.T) (wf, dir string) {
+	t.Helper()
+	wf = testProject(t, "")
+	s, err := Stage(wf, writePack(t, designPackFiles()), "0.3.5")
+	require.NoError(t, err)
+	_, err = s.Commit(wf)
+	require.NoError(t, err)
+	return wf, mustInstallDir(t, wf, "acme/secfix", "1.2.0")
+}
+
+// TestRemoveRefusesAStatItCannotRead (C15): a Stat error other than "not
+// there" changes nothing: the lock entry stays and the error says why.
+func TestRemoveRefusesAStatItCannotRead(t *testing.T) {
+	wf, dir := installDesignPack(t)
+	// The version directory's parent becomes a file: Stat fails ENOTDIR.
+	nameDir := filepath.Dir(dir)
+	require.NoError(t, os.RemoveAll(nameDir))
+	require.NoError(t, os.WriteFile(nameDir, []byte("x"), 0o644))
+	err := Remove(wf, "acme/secfix", "1.2.0")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nothing was removed")
+	assert.Contains(t, err.Error(), "not a directory")
+	lock, err := ReadLock(wf)
+	require.NoError(t, err)
+	_, ok := lock.Find("acme/secfix", "1.2.0")
+	assert.True(t, ok, "the lock entry is kept")
+}
+
+// TestRemoveWritesTheLockBeforeDeleting (C23): a lock that cannot be
+// written leaves the files and the entry; the error says nothing was
+// removed.
+func TestRemoveWritesTheLockBeforeDeleting(t *testing.T) {
+	wf, dir := installDesignPack(t)
+	prev := writeLock
+	t.Cleanup(func() { writeLock = prev })
+	writeLock = func(string, Lock) error { return errors.New("disk full") }
+	err := Remove(wf, "acme/secfix", "1.2.0")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "disk full")
+	assert.Contains(t, err.Error(), "nothing was removed")
+	assert.DirExists(t, dir, "the files stay with their lock entry")
+	writeLock = prev
+	require.NoError(t, Remove(wf, "acme/secfix", "1.2.0"))
+	assert.NoDirExists(t, dir)
+}
+
+// TestReinstallOfADriftedCopySaysWhatChanged (S7): installing the same
+// version over a copy whose files changed names the changed file.
+func TestReinstallOfADriftedCopySaysWhatChanged(t *testing.T) {
+	wf, dir := installDesignPack(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("edited"), 0o644))
+	s, err := Stage(wf, writePack(t, designPackFiles()), "0.3.5")
+	require.NoError(t, err)
+	_, err = s.Commit(wf)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "changed: README.md")
+	assert.NotContains(t, err.Error(), "with other files")
+}
+
+// TestLockFailureThatIsNotContentionSaysSo (C14): a lock sidecar that
+// cannot be opened (here a symlink, refused by O_NOFOLLOW) is not reported
+// as another itervox command holding the lock.
+func TestLockFailureThatIsNotContentionSaysSo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("O_NOFOLLOW is the Unix lock's")
+	}
+	wf, _ := installDesignPack(t)
+	side := LockPath(wf) + ".lock"
+	require.NoError(t, os.Remove(side))
+	require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "elsewhere"), side))
+	err := Remove(wf, "acme/secfix", "1.2.0")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cannot lock")
+	assert.NotContains(t, err.Error(), "another itervox command")
 }
 
 // TestZipRootRule (C26): the one rule install and import share.

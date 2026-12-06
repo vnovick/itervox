@@ -95,8 +95,13 @@ func withLockFile(workflowPath string, fn func() error) error {
 		return err
 	}
 	release, err := filelock.Acquire(LockPath(workflowPath)+".lock", time.Now().Add(lockWait))
-	if err != nil {
+	if errors.Is(err, filelock.ErrLocked) {
 		return fmt.Errorf("packs: %s is being changed by another itervox command: %w", LockFile, err)
+	}
+	if err != nil {
+		// Not contention (a read-only .itervox, a symlinked lock file, a
+		// filesystem without locks): say what failed.
+		return fmt.Errorf("packs: cannot lock %s for the change: %w", LockFile, err)
 	}
 	defer release()
 	return fn()

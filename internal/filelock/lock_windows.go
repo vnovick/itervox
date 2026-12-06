@@ -34,7 +34,7 @@ func Acquire(lockPath string, deadline time.Time) (func(), error) {
 			return nil, fmt.Errorf("%w (%s): %w", ErrLocked, lockPath, err)
 		}
 		time.Sleep(min(wait, time.Until(deadline)))
-		wait = min(2*wait, 50*time.Millisecond)
+		wait = min(2*wait, pollMax)
 	}
 	return func() {
 		_ = winflock.Unlock(f)

@@ -365,7 +365,12 @@ func packList(workflow string, asJSON bool, out, errOut io.Writer) int {
 		for _, pe := range entries {
 			if pe.Name == e.Name {
 				r.Enabled = pe.Version
-				r.Selected = selectedVersion(installed, pe) == e.Version
+				sel, err := selectedVersion(installed, pe)
+				if err != nil {
+					_, _ = fmt.Fprintf(errOut, "itervox pack list: the packs entry for %s: %v\n", pe.Name, err)
+					entriesErr = err
+				}
+				r.Selected = sel == e.Version
 			}
 		}
 		rows = append(rows, r)
@@ -403,13 +408,15 @@ func packList(workflow string, asJSON bool, out, errOut io.Writer) int {
 }
 
 // selectedVersion is the installed version an entry's range picks
-// (packs.SelectVersion, the choice the config load makes).
-func selectedVersion(installed []packs.LockEntry, e config.PackEntry) string {
+// (packs.SelectVersion, the choice the config load makes); an error when
+// the entry's range does not parse, so a caller cannot take "selects
+// nothing" for "cannot tell".
+func selectedVersion(installed []packs.LockEntry, e config.PackEntry) (string, error) {
 	rng, err := packs.ParseRange(e.Version)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return packs.SelectVersion(packs.Lock{Packs: installed}.Versions(e.Name), &rng)
+	return packs.SelectVersion(packs.Lock{Packs: installed}.Versions(e.Name), &rng), nil
 }
 
 func packLayer(local bool) string {
@@ -458,6 +465,13 @@ var packRestoreSettings = restoreSettingsFile
 // failed undo is reported as one, never as "not made").
 func writeLayerPacks(workflow, layer string, list []any, errOut io.Writer, verb string) bool {
 	path := config.SettingsLayerPath(workflow, layer)
+	// The change is checked by loading the workflow with it; one that
+	// cannot be checked is not made (a wrong --workflow path would
+	// otherwise write a settings file nothing loads, and report success).
+	if _, err := os.Stat(workflow); err != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox pack %s: cannot check the change against %s, so it was not made: %v\n", verb, workflow, err)
+		return false
+	}
 	before, readErr := os.ReadFile(path)
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 		_, _ = fmt.Fprintf(errOut, "itervox pack %s: %v\n", verb, readErr)
@@ -475,15 +489,13 @@ func writeLayerPacks(workflow, layer string, list []any, errOut io.Writer, verb 
 		_, _ = fmt.Fprintf(errOut, "itervox pack %s: %v\n", verb, err)
 		return false
 	}
-	if _, err := os.Stat(workflow); err == nil {
-		if _, err := config.Load(workflow); err != nil {
-			if rerr := packRestoreSettings(path, before, readErr == nil); rerr != nil {
-				_, _ = fmt.Fprintf(errOut, "itervox pack %s: %s does not load with this change (%v), and restoring %s failed: %v; the file still holds the change\n", verb, workflow, err, path, rerr)
-				return false
-			}
-			_, _ = fmt.Fprintf(errOut, "itervox pack %s: %s does not load with this change, so it was not made: %v\n", verb, workflow, err)
+	if _, err := config.Load(workflow); err != nil {
+		if rerr := packRestoreSettings(path, before, readErr == nil); rerr != nil {
+			_, _ = fmt.Fprintf(errOut, "itervox pack %s: %s does not load with this change (%v), and restoring %s failed: %v; the file still holds the change\n", verb, workflow, err, path, rerr)
 			return false
 		}
+		_, _ = fmt.Fprintf(errOut, "itervox pack %s: %s does not load with this change, so it was not made: %v\n", verb, workflow, err)
+		return false
 	}
 	if layer == config.LayerLocal {
 		if err := ensureItervoxGitignore(filepath.Dir(path)); err != nil {
@@ -603,7 +615,15 @@ func packRemove(workflow, ref string, out, errOut io.Writer) int {
 		return 1
 	}
 	for _, e := range entries {
-		if e.Name == name && selectedVersion(installed, e) == ver {
+		if e.Name != name {
+			continue
+		}
+		sel, err := selectedVersion(installed, e)
+		if err != nil {
+			_, _ = fmt.Fprintf(errOut, "itervox pack remove: cannot tell whether %s@%s is enabled, so nothing was removed: the packs entry's version %q does not parse: %v\n", name, ver, e.Version, err)
+			return 1
+		}
+		if sel == ver {
 			_, _ = fmt.Fprintf(errOut, "itervox pack remove: %s@%s is enabled (%s); `itervox pack disable %s` first\n", name, ver, e.Version, name)
 			return 1
 		}

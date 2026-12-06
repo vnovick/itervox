@@ -255,12 +255,19 @@ func parseComparator(f string) ([]comparator, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.n == 0 {
+		// A bare wildcard ("*", "x"): any version after "", "=", "^", "~",
+		// ">=" and "<="; after "<" or ">" it could match nothing (or only
+		// what a wildcard already means), so it is refused.
+		switch op {
+		case "", "=", "^", "~", ">=", "<=":
+			return nil, nil
+		}
+		return nil, fmt.Errorf("%q: %s followed by a wildcard matches no version; use \"*\" for any version", op+f, op)
+	}
 	lo := []comparator{{">=", p.v}}
 	switch op {
 	case "", "=":
-		if p.n == 0 {
-			return nil, nil // "*": any version
-		}
 		if p.n == 3 {
 			return []comparator{{"=", p.v}}, nil
 		}
@@ -268,14 +275,14 @@ func parseComparator(f string) ([]comparator, error) {
 	case ">=":
 		return lo, nil
 	case ">":
-		if p.n < 3 && p.n > 0 {
+		if p.n < 3 {
 			return []comparator{{">=", p.upper()}}, nil
 		}
 		return []comparator{{">", p.v}}, nil
 	case "<":
 		return []comparator{{"<", p.v}}, nil
 	case "<=":
-		if p.n < 3 && p.n > 0 {
+		if p.n < 3 {
 			return []comparator{{"<", p.upper()}}, nil
 		}
 		return []comparator{{"<=", p.v}}, nil
