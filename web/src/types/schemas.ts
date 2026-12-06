@@ -322,6 +322,7 @@ export const PromptPartsSchema = z.object({
   memory: z.string().optional(), // #202 — absent when the run had no memory block
   playbook: z.string().optional(), // #218 — absent when the run had no playbook
   task: z.string().optional(), // #251 — absent when the run had no task instructions
+  pack: z.string().optional(), // packs §8 — absent when the profile came from no pack
   template: z.string().optional(),
 });
 
@@ -372,6 +373,11 @@ export const HistoryRowSchema = z.object({
   promptParts: PromptPartsSchema.optional(),
   // #218 — the task-type playbook the run was given; absent when none.
   playbook: z.string().optional(),
+  // Packs §8 — the pack ("publisher/name@version") the run's profile came
+  // from and its lock hash; absent for a project profile.
+  pack: z.string().optional(),
+  packLockHash: z.string().optional(),
+  packOverridePermissions: z.boolean().optional(),
   // Operator messages delivered to the run (redacted, bounded).
   steers: z.array(RunSteerSchema).optional(),
   steersDropped: z.number().optional(),

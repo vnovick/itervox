@@ -147,6 +147,10 @@ type RunRecord struct {
 	// RulesHash / RuleIDs name the rule set the run used (#157).
 	RulesHash string
 	RuleIDs   []string
+	// Pack / PackLockHash name the pack the run's profile came from
+	// (docs/design/packs.md §8); empty for a project profile.
+	Pack         string
+	PackLockHash string
 }
 
 // IsReviewer reports whether the recorded run was a reviewer.
@@ -172,6 +176,11 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 	h.playbook = o.resolveRunPlaybook(state, entry, h.task.Playbook)
 	entry.Playbook, entry.PlaybookSource = h.playbook.Name(), playbookSource(h.playbook)
 	// #186: the prompt version this run is dispatched with.
+	// Packs (docs/design/packs.md §8): the pack the profile came from.
+	// cfg.Packs is load-time (not a cfgMu field).
+	if rp, ok := o.cfg.PackForProfile(entry.ProfileName); ok {
+		entry.Pack, entry.PackLockHash, entry.PackOverridePermissions = rp.Ref(), rp.LockHash, rp.OverridePermissions
+	}
 	entry.PromptDigest, entry.PromptParts = o.runPromptComponents(entry, h.rules, h.memory, h.playbook.Playbook.Block(), h.taskBlock).digest()
 	if state != nil {
 		if state.LatestRun == nil {
@@ -180,6 +189,7 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 		state.LatestRun[entry.Issue.ID] = RunRecord{
 			ID: h.id, Identifier: entry.Issue.Identifier, Kind: entry.Kind, ProfileName: entry.ProfileName,
 			Backend: entry.Backend, RulesHash: used.Hash, RuleIDs: used.IDs,
+			Pack: entry.Pack, PackLockHash: entry.PackLockHash,
 		}
 	}
 	entry.RunID = h.id
