@@ -1,10 +1,13 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -47,7 +50,12 @@ func (p *CheckoutProvider) EnsureWorkspace(ctx context.Context, identifier, bran
 	if branchName == "" || IsDefaultBranch(branchName) {
 		return Workspace{}, fmt.Errorf("workspace: refusing to work on branch %q", branchName)
 	}
-	fetchBranch(ctx, p.Dir, branchName)
+	if err := fetchBranch(ctx, p.Dir, branchName); err != nil {
+		// Starting from a stale copy would lose what a previous run pushed
+		// (and its push would later fail non-fast-forward): refuse, saying why.
+		slog.Warn("workspace: cannot refresh the issue branch from origin", "dir", p.Dir, "branch", branchName, "error", err)
+		return Workspace{}, err
+	}
 	if p.Worktree {
 		return p.ensureWorktree(ctx, identifier, branchName)
 	}
@@ -104,20 +112,54 @@ func (p *CheckoutProvider) ResolvePath(identifier string) string {
 	return filepath.Join(p.Dir, filepath.FromSlash(RunDirRel), "worktrees", SanitizeKey(identifier))
 }
 
-// fetchBranch refreshes origin's copy of branch, best effort: a branch a
-// previous run pushed continues from there, and a branch origin does not
-// have is simply new.
-func fetchBranch(ctx context.Context, dir, branch string) {
-	_ = gitexec.Command(ctx, dir, "fetch", "--quiet", "origin",
-		"+refs/heads/"+branch+":refs/remotes/origin/"+branch).Run()
+// fetchBranch refreshes origin's copy of branch, so a branch a previous run
+// pushed continues from there. A checkout with no origin, or an origin
+// without the branch (a new one), is not an error; failing to ask origin
+// or to fetch (auth, network) is, with git's own message.
+func fetchBranch(ctx context.Context, dir, branch string) error {
+	if err := gitexec.Command(ctx, dir, "config", "--get", "remote.origin.url").Run(); err != nil {
+		if gitExitCode(err) == 1 {
+			return nil // no origin: nothing pushed to continue from
+		}
+		return fmt.Errorf("workspace: read origin's url in %s: %w", dir, err)
+	}
+	out, err := gitexec.Command(ctx, dir, "ls-remote", "--exit-code", "origin", "refs/heads/"+branch).CombinedOutput()
+	if err != nil {
+		if gitExitCode(err) == 2 {
+			return nil // origin has no such branch: it starts here
+		}
+		return fmt.Errorf("workspace: ask origin for %s: %w: %s", branch, err, strings.TrimSpace(string(out)))
+	}
+	out, err = gitexec.Command(ctx, dir, "fetch", "--quiet", "origin",
+		"+refs/heads/"+branch+":refs/remotes/origin/"+branch).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("workspace: fetch origin's %s: %w: %s", branch, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// gitExitCode is git's exit status in err, -1 when git did not run to an
+// exit (not found, cancelled).
+func gitExitCode(err error) int {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode()
+	}
+	return -1
 }
 
 // CheckoutRoot is the top-level directory of the git checkout containing
-// dir.
+// dir. A failure keeps git's error and message (git missing, a checkout
+// git refuses as another user's, a cancelled context), so it is never
+// reported as "not a checkout" when it is one.
 func CheckoutRoot(ctx context.Context, dir string) (string, error) {
 	out, err := gitexec.Command(ctx, dir, "rev-parse", "--show-toplevel").Output()
 	if err != nil {
-		return "", fmt.Errorf("workspace: %s is not inside a git checkout", dir)
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && len(bytes.TrimSpace(ee.Stderr)) > 0 {
+			return "", fmt.Errorf("workspace: %s: git rev-parse --show-toplevel: %w: %s", dir, err, strings.TrimSpace(string(ee.Stderr)))
+		}
+		return "", fmt.Errorf("workspace: %s: git rev-parse --show-toplevel: %w", dir, err)
 	}
 	root := strings.TrimSpace(string(out))
 	if root == "" {
