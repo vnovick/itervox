@@ -190,9 +190,9 @@ func (s Store) Get(id string) (Entry, error) {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	fs := s.load()
-	sc, i, ok := fs.find(id)
-	if !ok {
-		return Entry{}, ErrNotFound
+	sc, i, err := fs.find(id)
+	if err != nil {
+		return Entry{}, err
 	}
 	return fs.byScope[sc].Entries[i], nil
 }
@@ -204,9 +204,9 @@ func (s Store) modifyLesson(id string, change func(e *Entry, now time.Time) (boo
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	fs := s.load()
-	sc, i, ok := fs.find(id)
-	if !ok {
-		return Entry{}, false, ErrNotFound
+	sc, i, err := fs.find(id)
+	if err != nil {
+		return Entry{}, false, err
 	}
 	file, err := fs.writable(sc)
 	if err != nil {

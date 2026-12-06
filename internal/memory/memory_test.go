@@ -179,6 +179,62 @@ func TestMemoryBrokenFileIsReportedAndNotOverwritten(t *testing.T) {
 	assert.Equal(t, broken, string(raw))
 }
 
+// TestMemoryRejectsMalformedProfileGlob: a profiles item that is not a
+// valid glob (it would never match, so the entry would silently never be
+// used) is refused on save and makes a hand-edited file fail to load,
+// with the item named.
+func TestMemoryRejectsMalformedProfileGlob(t *testing.T) {
+	s, _, project := testStore(t)
+	_, err := s.Create(Entry{Text: "x", Scope: ScopeProject, Profiles: []string{"implementer", "review["}})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), "profiles[1]")
+	_, statErr := os.Stat(project)
+	assert.True(t, errors.Is(statErr, os.ErrNotExist), "nothing was written")
+
+	e, err := s.Create(Entry{Text: "x", Scope: ScopeProject, Profiles: []string{"review*"}})
+	require.NoError(t, err, "a valid glob is accepted")
+	bad := []string{"[a-"}
+	_, err = s.Update(e.ID, Patch{Profiles: &bad})
+	require.ErrorIs(t, err, ErrInvalid)
+
+	require.NoError(t, os.WriteFile(project,
+		[]byte(`{"memories":[{"id":"a","type":"fact","text":"x","status":"active","scope":"project","profiles":["review["]}]}`), 0o644))
+	_, errs := Resolve(s.WorkflowPath, Target{}, 2000, nil)
+	require.Len(t, errs, 1)
+	assert.Contains(t, errs[0].Message, "profiles[0]")
+}
+
+// TestMemoryStoreFindSurfacesBrokenFile: an edit or delete by id while a
+// memory file does not parse reports that file's parse error, not "no
+// entry with that id", and never changes the lower-precedence copy of an
+// id the broken project file may also hold. An entry found in a file that
+// takes precedence over the broken one is still edited.
+func TestMemoryStoreFindSurfacesBrokenFile(t *testing.T) {
+	s, user, project := testStore(t)
+	require.NoError(t, os.MkdirAll(filepath.Dir(user), 0o755))
+	require.NoError(t, os.WriteFile(user, encode([]Entry{entry("dup", "private copy")}), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Dir(project), 0o755))
+	require.NoError(t, os.WriteFile(project, []byte(`{"memories": [`), 0o644))
+
+	text := "edited"
+	_, err := s.Update("dup", Patch{Text: &text})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.NotErrorIs(t, err, ErrNotFound)
+	assert.Contains(t, err.Error(), "project memory file")
+	assert.Equal(t, "private copy", ReadFile(ScopePrivate, user).Entries[0].Text, "the private copy is left alone")
+	_, err = s.Delete("dup")
+	require.ErrorIs(t, err, ErrInvalid)
+	_, err = s.Get("missing")
+	require.ErrorIs(t, err, ErrInvalid, "the broken file may hold it: not a 404")
+
+	// The broken file is the private one: the project copy is found first.
+	require.NoError(t, os.WriteFile(project, encode([]Entry{entry("p", "project entry", func(e *Entry) { e.Scope = ScopeProject })}), 0o644))
+	require.NoError(t, os.WriteFile(user, []byte(`{"memories": [`), 0o600))
+	got, err := s.Update("p", Patch{Text: &text})
+	require.NoError(t, err)
+	assert.Equal(t, text, got.Text)
+}
+
 // TestPublishedMemorySchemaMatchesParser (#202): the JSON Schema published
 // at SchemaURL describes exactly what Parse accepts: the same fields,
 // types, statuses, id pattern and size caps.

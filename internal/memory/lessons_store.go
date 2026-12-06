@@ -330,9 +330,9 @@ func (s Store) ApproveLesson(id string, opt ApproveOptions) (Entry, error) {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	fs := s.load()
-	from, i, ok := fs.find(id)
-	if !ok {
-		return Entry{}, ErrNotFound
+	from, i, err := fs.find(id)
+	if err != nil {
+		return Entry{}, err
 	}
 	src, err := fs.writable(from)
 	if err != nil {
@@ -391,9 +391,9 @@ func (s Store) RejectLesson(id string) (Entry, error) {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	fs := s.load()
-	sc, i, ok := fs.find(id)
-	if !ok {
-		return Entry{}, ErrNotFound
+	sc, i, err := fs.find(id)
+	if err != nil {
+		return Entry{}, err
 	}
 	file, err := fs.writable(sc)
 	if err != nil {

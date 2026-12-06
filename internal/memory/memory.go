@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -321,6 +322,13 @@ func validate(e Entry) error {
 			if len(s) > MaxItemBytes {
 				return fieldError{fmt.Sprintf("%s[%d]", name, i), fmt.Sprintf("is %d bytes, at most %d", len(s), MaxItemBytes), true}
 			}
+		}
+	}
+	for i, p := range e.Profiles {
+		// A malformed glob would never match any profile (Applies), so the
+		// entry would silently never be used: refuse it.
+		if _, err := path.Match(p, ""); err != nil {
+			return fieldError{fmt.Sprintf("profiles[%d]", i), fmt.Sprintf("%q is not a valid glob: %v", p, err), false}
 		}
 	}
 	for name, s := range map[string]string{"source.kind": e.Source.Kind, "source.issue": e.Source.Issue} {

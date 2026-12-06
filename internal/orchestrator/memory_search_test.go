@@ -384,6 +384,32 @@ func TestPollMemoryWarmupDoesNotWaitBehindStartupWarmup(t *testing.T) {
 	assert.Greater(t, metrics.MemoryEmbeddingFallbackCount("not_ready"), notReady, "and the fallback is counted")
 }
 
+// TestMemoryStartupWarmUpFailureWarned: an embeddings endpoint that fails
+// at startup (a wrong URL or key) is a warning, once, besides the
+// fallback count; a warm-up cut short by shutdown is not.
+func TestMemoryStartupWarmUpFailureWarned(t *testing.T) {
+	logs := captureSlog(t)
+	srv := newEmbedServer(t)
+	srv.fail.Store(true)
+	cfg := automationBaseCfg()
+	cfg.WorkflowPath = memoryProject(t)
+	cfg.Memory = hybridMemory(srv.URL + "/v1/embeddings")
+	o, _ := memoryOrchestrator(t, cfg, domain.Issue{ID: "id1", Identifier: "ENG-1", Title: "pnpm", State: "Todo"})
+	before := metrics.MemoryEmbeddingFallbackCount("error")
+
+	o.warmMemoryAtStart(t.Context())
+	o.memoryWg.Wait()
+	const msg = `level=WARN msg="orchestrator: memory embeddings unavailable at startup`
+	assert.Equal(t, 1, strings.Count(logs.String(), msg), logs.String())
+	assert.Greater(t, metrics.MemoryEmbeddingFallbackCount("error"), before, "and the fallback is counted")
+
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	o.warmMemoryAtStart(stopped)
+	o.memoryWg.Wait()
+	assert.Equal(t, 1, strings.Count(logs.String(), msg), "shutdown is not a failure")
+}
+
 // TestMemoryVectorCacheWriteFailureRecorded: the orchestrator's embeddings
 // store reports a vector cache file it cannot write to RecentFailures
 // (persist / memory_vectors), once per run of failures.

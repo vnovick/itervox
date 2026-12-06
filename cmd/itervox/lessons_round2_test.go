@@ -30,7 +30,8 @@ import (
 // are accepted (404 otherwise).
 func TestPromoteLessonToRuleArchivesAndLinks(t *testing.T) {
 	f := newMemoryAPIFixture(t)
-	t.Setenv(rules.UserRulesEnv, filepath.Join(t.TempDir(), "rules.json"))
+	userRules := filepath.Join(t.TempDir(), "rules.json")
+	t.Setenv(rules.UserRulesEnv, userRules)
 	lesson := proposeTestLesson(t, f.wf, "Don't add a CSV dependency; use the csv helper instead.")
 	proposed := proposeTestLesson(t, f.wf, "Never log the API token; redact it.")
 	store := memory.Store{WorkflowPath: f.wf}
@@ -76,6 +77,26 @@ func TestPromoteLessonToRuleArchivesAndLinks(t *testing.T) {
 	assert.NotContains(t, sel.IDs(), lesson.ID, "and no longer the archived lesson")
 
 	f.do(t, http.MethodPost, path, map[string]any{"layer": "project"}, http.StatusConflict, nil)
+
+	// The user layer is accepted too: the rule goes to the user rules file
+	// (not the project's), and the lesson points at the user layer.
+	userLesson := proposeTestLesson(t, f.wf, "Prefer table-driven tests for parsers.")
+	_, err = store.ApproveLesson(userLesson.ID, memory.ApproveOptions{Scope: memory.ScopeProject})
+	require.NoError(t, err)
+	var userRes server.LessonRuleResult
+	f.do(t, http.MethodPost, "/api/v1/memory/"+userLesson.ID+"/promote-to-rule", map[string]any{"layer": "user"}, http.StatusOK, &userRes)
+	assert.Equal(t, "user", userRes.Layer)
+	assert.Equal(t, userRules, userRes.Path)
+	userLayer := rules.ReadLayer(rules.LayerUser, userRules)
+	require.NoError(t, userLayer.Err)
+	require.Len(t, userLayer.Rules, 1, "the rule is in the user layer's file")
+	assert.Equal(t, "lesson-"+userLesson.ID, userLayer.Rules[0].ID)
+	assert.Len(t, rules.ReadLayer(rules.LayerProject, rules.ProjectPath(f.wf)).Rules, 1, "the project layer is unchanged")
+	gotUser, err := store.Get(userLesson.ID)
+	require.NoError(t, err)
+	require.NotNil(t, gotUser.Lesson.Rule)
+	assert.Equal(t, "user", gotUser.Lesson.Rule.Layer)
+	assert.Equal(t, memory.StatusArchived, gotUser.Status)
 }
 
 // TestPromoteLessonToRuleRetryAfterPartialWrite (#217): a promotion whose

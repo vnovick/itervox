@@ -1,10 +1,12 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
 	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -43,11 +45,24 @@ type Semantic struct {
 	onCacheWriteFailure func(error)
 	cacheWriteFailing   atomic.Bool
 
-	mu      sync.Mutex
-	loaded  bool
-	entries map[string]Vector // contentKey → vector, both scopes
-	queries map[string]Vector // contentKey → vector
-	qorder  []string          // insertion order of queries, oldest first
+	mu sync.Mutex
+	// loaded holds the scopes whose cache file was read successfully (or
+	// does not exist). A scope whose file failed to read is read again by
+	// the next warm-up, and until then its file is rewritten only from a
+	// full set of vectors: the file may hold the only copy.
+	loaded map[Scope]bool
+	// loadFailing holds the scopes whose cache file failed to read in the
+	// current run of failures, so the failure is warned about once.
+	loadFailing map[Scope]bool
+	entries     map[string]Vector // contentKey → vector, both scopes
+	// used is each entry vector's last use (insert or lookup), on the
+	// tick clock: while a memory file cannot be read, the stale vectors
+	// past entryCap are evicted least recently used first.
+	used     map[string]uint64
+	tick     uint64
+	entryCap int
+	queries  map[string]Vector // contentKey → vector
+	qorder   []string          // insertion order of queries, oldest first
 }
 
 // Batch and cache bounds.
@@ -56,6 +71,10 @@ const (
 	embedBatch = 64
 	// maxQueryVectors bounds the query vectors kept in memory.
 	maxQueryVectors = 512
+	// maxEntryVectors bounds the entry vectors kept in memory: twice what
+	// both memory files can hold, so only stale vectors (kept while a file
+	// cannot be read) are ever evicted.
+	maxEntryVectors = 4 * MaxEntries
 )
 
 // NewSemantic returns the embeddings store for a workflow's memory, nil
@@ -71,6 +90,8 @@ func NewSemantic(workflowPath string, embedder Embedder, timeout time.Duration) 
 	return &Semantic{
 		embedder: embedder, workflowPath: workflowPath, timeout: timeout,
 		entries: map[string]Vector{}, queries: map[string]Vector{},
+		used: map[string]uint64{}, entryCap: maxEntryVectors,
+		loaded: map[Scope]bool{}, loadFailing: map[Scope]bool{},
 		warm: make(chan struct{}, 1),
 	}
 }
@@ -105,36 +126,80 @@ func (s *Semantic) EntryVector(e Entry) (Vector, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.entries[key]
+	if ok {
+		s.touch(key)
+	}
 	return v, ok
 }
 
-// load reads both scopes' cache files once. Off the event loop.
-func (s *Semantic) load() {
-	s.mu.Lock()
-	done := s.loaded
-	s.mu.Unlock()
-	if done {
+// touch marks an entry vector used now. Caller holds s.mu.
+func (s *Semantic) touch(key string) {
+	s.tick++
+	s.used[key] = s.tick
+}
+
+// putEntry stores an entry vector. Caller holds s.mu.
+func (s *Semantic) putEntry(key string, v Vector) {
+	s.entries[key] = v
+	s.touch(key)
+}
+
+// evictStale drops the least recently used vectors that are not live
+// until at most entryCap remain (live vectors are never evicted). Caller
+// holds s.mu.
+func (s *Semantic) evictStale(live map[string]bool) {
+	if len(s.entries) <= s.entryCap {
 		return
 	}
-	read := map[string]Vector{}
-	for _, sc := range Scopes {
-		vecs, err := readVectorCache(VectorCachePath(s.workflowPath, sc), s.embedder.Name())
-		if err != nil {
-			slog.Debug("memory: vector cache ignored", "scope", sc, "error", err)
-		}
-		for k, v := range vecs {
-			read[k] = v
+	var stale []string
+	for k := range s.entries {
+		if !live[k] {
+			stale = append(stale, k)
 		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.loaded {
-		for k, v := range read {
+	slices.SortFunc(stale, func(a, b string) int { return cmp.Compare(s.used[a], s.used[b]) })
+	for _, k := range stale {
+		if len(s.entries) <= s.entryCap {
+			break
+		}
+		delete(s.entries, k)
+		delete(s.used, k)
+	}
+}
+
+// load reads the cache file of each scope not read successfully yet.
+// A file that fails to read is warned about once per run of failures and
+// read again by the next warm-up. Off the event loop; caller holds s.warm.
+func (s *Semantic) load() {
+	for _, sc := range Scopes {
+		s.mu.Lock()
+		done := s.loaded[sc]
+		s.mu.Unlock()
+		if done {
+			continue
+		}
+		vecs, err := readVectorCache(VectorCachePath(s.workflowPath, sc), s.embedder.Name())
+		s.mu.Lock()
+		if err != nil {
+			first := !s.loadFailing[sc]
+			s.loadFailing[sc] = true
+			s.mu.Unlock()
+			if first {
+				slog.Warn("memory: vector cache unreadable; it is kept until every entry of its scope has a vector again, then rewritten",
+					"scope", sc, "error", err)
+			} else {
+				slog.Debug("memory: vector cache still unreadable", "scope", sc, "error", err)
+			}
+			continue
+		}
+		for k, v := range vecs {
 			if _, ok := s.entries[k]; !ok {
-				s.entries[k] = v
+				s.putEntry(k, v)
 			}
 		}
-		s.loaded = true
+		s.loaded[sc] = true
+		s.loadFailing[sc] = false
+		s.mu.Unlock()
 	}
 }
 
@@ -153,7 +218,13 @@ func (s *Semantic) load() {
 // already written. A memory file that cannot be read or parsed contributes
 // nothing and its scope's cache file is left as it is: a broken hand edit
 // never empties the persisted vectors. In-memory vectors of entries that no
-// longer exist are evicted only after both files were read successfully.
+// longer exist are evicted only after both files were read successfully
+// (until then the stale ones past maxEntryVectors go, least recently used
+// first). A cache file that could not be read (a transient error, or a
+// corrupt file) is rewritten only once every active entry of its scope has
+// a vector, so a failed load never replaces the persisted vectors with a
+// smaller set, and a corrupt file is repaired by the first warm-up that
+// succeeds.
 func (s *Semantic) WarmEntries(ctx context.Context) error {
 	if s == nil {
 		return nil
@@ -239,22 +310,28 @@ func (s *Semantic) warmEntriesLocked(ctx context.Context) error {
 		}
 		s.mu.Lock()
 		for i, it := range batch {
-			s.entries[it.key] = Quantize(vecs[i])
+			s.putEntry(it.key, Quantize(vecs[i]))
 		}
 		s.mu.Unlock()
 	}
 
+	live := make(map[string]bool, len(all))
+	for _, it := range all {
+		live[it.key] = true
+	}
+	s.mu.Lock()
 	if complete {
 		// Both files read: drop the vectors of entries edited or removed
 		// since, so the map holds the current entries only.
-		live := make(map[string]bool, len(all))
-		for _, it := range all {
-			live[it.key] = true
-		}
-		s.mu.Lock()
 		maps.DeleteFunc(s.entries, func(k string, _ Vector) bool { return !live[k] })
-		s.mu.Unlock()
+		maps.DeleteFunc(s.used, func(k string, _ uint64) bool { return !live[k] })
+	} else {
+		// A file could not be read: its entries' vectors are kept, but
+		// bounded, so edits in the readable file cannot grow the map
+		// until the broken one is fixed.
+		s.evictStale(live)
 	}
+	s.mu.Unlock()
 
 	// Persist each readable scope's current vectors; entries no longer
 	// present drop out of the file (invalidation by content hash).
@@ -264,6 +341,7 @@ func (s *Semantic) warmEntriesLocked(ctx context.Context) error {
 			continue
 		}
 		want := map[string]Vector{}
+		full := true
 		s.mu.Lock()
 		for _, it := range all {
 			if it.scope != sc {
@@ -271,14 +349,34 @@ func (s *Semantic) warmEntriesLocked(ctx context.Context) error {
 			}
 			if v, ok := s.entries[it.key]; ok {
 				want[it.key] = v
+			} else {
+				full = false
 			}
 		}
+		loaded := s.loaded[sc]
 		s.mu.Unlock()
-		have, _ := readVectorCache(path, name)
-		if sameKeys(have, want) {
+		have, herr := readVectorCache(path, name)
+		switch {
+		case herr != nil || !loaded:
+			// The file could not be read, now or when it was loaded: it
+			// may hold vectors this process never saw, so it is replaced
+			// only by a full set (which also repairs a corrupt file).
+			if !full {
+				continue
+			}
+		case sameKeys(have, want):
 			continue
 		}
-		s.noteCacheWrite(sc, writeVectorCache(path, name, want, filePerm(sc)))
+		err := writeVectorCache(path, name, want, filePerm(sc))
+		s.noteCacheWrite(sc, err)
+		if err == nil && (herr != nil || !loaded) {
+			if herr != nil {
+				slog.Info("memory: vector cache rewritten from a full set of vectors", "scope", sc)
+			}
+			s.mu.Lock()
+			s.loaded[sc], s.loadFailing[sc] = true, false
+			s.mu.Unlock()
+		}
 	}
 	return firstErr
 }

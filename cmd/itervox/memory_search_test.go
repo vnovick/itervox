@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -26,11 +27,19 @@ import (
 // Memory client is the real adapter over a project memory file, plus an
 // action-grant store.
 type memorySearchFixture struct {
-	srv    *server.Server
-	grants *agentactions.Store
+	srv     *server.Server
+	grants  *agentactions.Store
+	memPath string // the project memory file
 }
 
 func newMemorySearchFixture(t *testing.T, entries []map[string]any) *memorySearchFixture {
+	t.Helper()
+	return newMemorySearchFixtureWith(t, entries, nil)
+}
+
+// newMemorySearchFixtureWith is newMemorySearchFixture with the adapter's
+// embeddings store built by semantic from the workflow path (nil: BM25).
+func newMemorySearchFixtureWith(t *testing.T, entries []map[string]any, semantic func(wf string) *memory.Semantic) *memorySearchFixture {
 	t.Helper()
 	dir := t.TempDir()
 	wf := filepath.Join(dir, "WORKFLOW.md")
@@ -42,15 +51,19 @@ func newMemorySearchFixture(t *testing.T, entries []map[string]any) *memorySearc
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".itervox", "memory.json"), raw, 0o644))
 	cfg := &config.Config{WorkflowPath: wf, Memory: config.MemoryConfig{Enabled: true, TokenBudget: 2000, PromptShareTokens: 8000}}
 	grants := agentactions.NewStore()
+	adapter := &memoryAdapter{cfg: cfg}
+	if semantic != nil {
+		adapter.semantic = semantic(wf)
+	}
 	srv := server.New(server.Config{
 		Snapshot:         func() server.StateSnapshot { return server.StateSnapshot{} },
 		RefreshChan:      make(chan struct{}, 1),
-		Memory:           &memoryAdapter{cfg: cfg},
+		Memory:           adapter,
 		ActionTokenStore: grants,
 		APIToken:         "admin-token",
 		AllowedHosts:     []string{"example.com"},
 	})
-	return &memorySearchFixture{srv: srv, grants: grants}
+	return &memorySearchFixture{srv: srv, grants: grants, memPath: filepath.Join(dir, ".itervox", "memory.json")}
 }
 
 func (f *memorySearchFixture) search(t *testing.T, identifier, token string, body any) *httptest.ResponseRecorder {
@@ -96,6 +109,8 @@ func TestMemorySearchRouteScopeRedactionFiltering(t *testing.T) {
 	require.NoError(t, err)
 	reviewer, err := f.grants.IssueWithScope("ENG-2", "run-2", []string{config.AgentActionMemorySearch}, agentactions.Scope{Profile: "reviewer"}, time.Hour)
 	require.NoError(t, err)
+	before, err := os.ReadFile(f.memPath)
+	require.NoError(t, err)
 
 	// Scope: only the grant, for its own issue and action.
 	assert.Equal(t, http.StatusUnauthorized, f.search(t, "ENG-1", "", map[string]any{"query": "deploy"}).Code)
@@ -136,6 +151,63 @@ func TestMemorySearchRouteScopeRedactionFiltering(t *testing.T) {
 	rec = f.search(t, "ENG-1", grant, map[string]any{"query": "kubernetes"})
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.JSONEq(t, `{"search":"bm25","results":[]}`, rec.Body.String())
+
+	// Read-only: none of the searches above recorded usage (useCount /
+	// lastUsed): the memory file is byte for byte what it was.
+	after, err := os.ReadFile(f.memPath)
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after), "a memory search never records usage")
+}
+
+// fakeEmbedder is an in-process memory.Embedder: a text about deploys or
+// releases points one way, anything else the other way.
+type fakeEmbedder struct{}
+
+func (fakeEmbedder) Name() string { return "fake" }
+
+func (fakeEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
+	out := make([][]float32, len(texts))
+	for i, text := range texts {
+		l := strings.ToLower(text)
+		if strings.Contains(l, "deploy") || strings.Contains(l, "release") || strings.Contains(l, "ship") {
+			out[i] = []float32{1, 0}
+		} else {
+			out[i] = []float32{0, 1}
+		}
+	}
+	return out, nil
+}
+
+// TestMemorySearchHybridEmbedsTheQuery: with an embeddings store the
+// search embeds the query on the request goroutine and fuses BM25 with
+// the entry vectors: it reports "hybrid", and an entry that shares no
+// word with the query but means the same ("ship a release") is found,
+// ranked below the entry that also matches the words.
+func TestMemorySearchHybridEmbedsTheQuery(t *testing.T) {
+	var sem *memory.Semantic
+	f := newMemorySearchFixtureWith(t, []map[string]any{
+		memEntry("deploy-freeze", "Deploys are frozen on Fridays.", nil),
+		memEntry("ship", "Ship a release only from main.", nil),
+		memEntry("unrelated", "Postgres runs in docker locally.", nil),
+	}, func(wf string) *memory.Semantic {
+		sem = memory.NewSemantic(wf, fakeEmbedder{}, time.Second)
+		return sem
+	})
+	require.NoError(t, sem.WarmEntries(t.Context()))
+	grant, err := f.grants.IssueWithScope("ENG-1", "run-1", []string{config.AgentActionMemorySearch}, agentactions.Scope{Profile: "implementer"}, time.Hour)
+	require.NoError(t, err)
+
+	rec := f.search(t, "ENG-1", grant, map[string]any{"query": "deploy friday"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var out server.MemorySearchView
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	assert.Equal(t, "hybrid", out.Search)
+	ids := make([]string, len(out.Results))
+	for i, r := range out.Results {
+		ids[i] = r.ID
+	}
+	assert.Equal(t, []string{"deploy-freeze", "ship"}, ids,
+		"the word match first, then the entry similar in meaning; the unrelated one not at all")
 }
 
 // TestMemorySearchActionArgs: `itervox action memory-search` needs --query

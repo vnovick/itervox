@@ -68,7 +68,11 @@ func words(s string) map[string]bool {
 // stem strips the commonest English inflections so "retries", "retried"
 // and "retry" meet, "tests" and "testing" meet "test". It is deliberately
 // small (no Porter stemmer): a wrong stem only costs recall, and both the
-// query and the entries go through the same function.
+// query and the entries go through the same function. A plural is
+// stripped first and the word is then checked again for -ing/-ed, so a
+// word and its plural always meet ("embed", "embeds", "embedding"); -ing
+// and -ed are stripped only when what is left has a vowel, so a word that
+// merely ends in them ("string", "spring") is left whole.
 func stem(w string) string {
 	n := len(w)
 	switch {
@@ -78,15 +82,39 @@ func stem(w string) string {
 		return w[:n-3] + "y"
 	case n > 4 && strings.HasSuffix(w, "sses"):
 		return w[:n-2]
-	case n > 5 && strings.HasSuffix(w, "ing"):
-		return undouble(w[:n-3])
-	case n > 4 && strings.HasSuffix(w, "ed") && !strings.HasSuffix(w, "eed"):
-		return undouble(w[:n-2])
 	case n > 3 && strings.HasSuffix(w, "s") && !strings.HasSuffix(w, "ss") &&
 		!strings.HasSuffix(w, "us") && !strings.HasSuffix(w, "is"):
-		return w[:n-1]
+		w = w[:n-1]
+	}
+	// Twice at most: "embedding" → "embed" → "emb", the stem of "embed".
+	for range 2 {
+		s, ok := stripVerbal(w)
+		if !ok {
+			break
+		}
+		w = s
 	}
 	return w
+}
+
+// stripVerbal strips a final -ing or -ed when the word looks inflected:
+// long enough, and what is left has a vowel ("testing" → "test", but not
+// "string" → "str").
+func stripVerbal(w string) (string, bool) {
+	n := len(w)
+	var base string
+	switch {
+	case n > 5 && strings.HasSuffix(w, "ing"):
+		base = w[:n-3]
+	case n > 4 && strings.HasSuffix(w, "ed") && !strings.HasSuffix(w, "eed"):
+		base = w[:n-2]
+	default:
+		return w, false
+	}
+	if !strings.ContainsAny(base, "aeiouy") {
+		return w, false
+	}
+	return undouble(base), true
 }
 
 // undouble drops a doubled final consonant left by a stripped suffix

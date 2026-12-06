@@ -425,24 +425,100 @@ func TestMemorySearchEntries(t *testing.T) {
 	}
 	// The filters on their own, where the left-out entries would rank first
 	// if they got through: a proposed entry and another profile's entry
-	// that match better than the one that may be returned, and a pinned
-	// entry that matches nothing.
+	// that match better than the ones that may be returned, and a pinned
+	// entry that matches nothing. A pinned entry that matches weakly ranks
+	// by its score, below the better unpinned match: no priority.
 	small := []Entry{
-		entry("ok", "deploy step"),
+		entry("ok", "deploy rollout step"),
 		entry("proposed", "deploy rollout deploy rollout", func(e *Entry) { e.Status = StatusProposed }),
 		entry("reviewer", "deploy rollout deploy rollout", func(e *Entry) { e.Profiles = []string{"reviewer"} }),
 		entry("pinned-other", "unrelated pinned thing", pin),
+		entry("pinned-weak", "deploy pinned thing", pin),
 	}
 	filtered, _ := SearchEntries(small, "deploy rollout", "implementer", MaxSearchLimit, nil)
 	ids := make([]string, 0, len(filtered))
 	for _, h := range filtered {
 		ids = append(ids, h.ID)
 	}
-	assert.Equal(t, []string{"ok"}, ids, "only active entries in scope for the profile; pinned gets no priority")
+	assert.Equal(t, []string{"ok", "pinned-weak"}, ids,
+		"only active entries in scope for the profile that match; pinned gets no priority")
 
 	rev, _ := SearchEntries(entries, "deploy reviewer", "reviewer", 3, nil)
 	require.Len(t, rev, 3)
 	assert.Equal(t, "reviewer", rev[0].ID, "a profile-scoped entry reaches its profile")
 	none, _ := SearchEntries(entries, "zzz", "", 5, nil)
 	assert.Empty(t, none)
+}
+
+// mapLookup is a VectorLookup over fixed vectors: the query's by title,
+// the entries' by id.
+type mapLookup struct {
+	query   map[string][]float32
+	entries map[string][]float32
+}
+
+func (m mapLookup) QueryVector(t Target) (Vector, bool) {
+	v, ok := m.query[t.Title]
+	return Quantize(v), ok
+}
+
+func (m mapLookup) EntryVector(e Entry) (Vector, bool) {
+	v, ok := m.entries[e.ID]
+	return Quantize(v), ok
+}
+
+// TestMemorySearchEntriesHybrid: with a vector lookup the search fuses
+// BM25 with cosine similarity and says "hybrid". An entry matches when it
+// shares a term with the query or its vector points the query's way: one
+// similar in meaning only is returned below the one matching both ways,
+// and one matching neither way (orthogonal, opposite) is left out.
+func TestMemorySearchEntriesHybrid(t *testing.T) {
+	entries := []Entry{
+		entry("words", "deploy freeze on fridays"),
+		entry("meaning", "ship releases from main only"),
+		entry("orthogonal", "postgres in docker"),
+		entry("opposite", "unrelated note"),
+		entry("pinned-meaning", "cut a release branch", pin),
+	}
+	vec := mapLookup{
+		query: map[string][]float32{"deploy": {1, 0}},
+		entries: map[string][]float32{
+			"words": {1, 0.1}, "meaning": {0.9, 0.2}, "orthogonal": {0, 1}, "opposite": {-1, 0},
+			"pinned-meaning": {0.5, 0.5},
+		},
+	}
+	hits, mode := SearchEntries(entries, "deploy", "", 10, vec)
+	assert.Equal(t, SearchHybrid, mode)
+	ids := make([]string, 0, len(hits))
+	for _, h := range hits {
+		ids = append(ids, h.ID)
+		assert.Positive(t, h.Score)
+	}
+	assert.Equal(t, []string{"words", "meaning", "pinned-meaning"}, ids,
+		"both ways first, then by similarity (pinned gets no priority); no match either way is left out")
+}
+
+// TestMemoryStemInflectionsMeet: every inflection of a word stems the same,
+// including words whose own stem ends in -ing or -ed, and a word that only
+// ends in -ing is not cut.
+func TestMemoryStemInflectionsMeet(t *testing.T) {
+	groups := [][]string{
+		{"string", "strings"},
+		{"spring", "springs"},
+		{"embed", "embeds", "embedding", "embedded"},
+		{"test", "tests", "testing", "tested"},
+		{"retry", "retries", "retried"},
+		{"run", "runs", "running"},
+		{"deploy", "deploys", "deploying", "deployed"},
+		{"need", "needs", "needed"},
+		{"fix", "fixing", "fixed"},
+	}
+	for _, g := range groups {
+		want := stem(g[0])
+		for _, w := range g[1:] {
+			assert.Equal(t, want, stem(w), "%q and %q", g[0], w)
+		}
+	}
+	assert.Equal(t, "string", stem("string"), "a word that merely ends in -ing is kept")
+	assert.Equal(t, "thing", stem("things"))
 }

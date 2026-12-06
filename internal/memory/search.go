@@ -25,7 +25,9 @@ type Hit struct {
 // entries against a free-text query for a run of profile exactly as run
 // selection ranks them (only active entries in scope for the profile, one
 // per id, BM25 fused with vec when vec has the query's vector) and returns
-// the best limit (1..MaxSearchLimit) that match at all. Pinned entries get
+// the best limit (1..MaxSearchLimit) that match at all: share a term with
+// the query or, when the search is hybrid, have a vector with a positive
+// similarity to the query's (similar in meaning). Pinned entries get
 // no priority (the run already has them) and there is no token budget.
 // The returned mode is "bm25" or "hybrid".
 func SearchEntries(entries []Entry, query, profile string, limit int, vec VectorLookup) ([]Hit, string) {

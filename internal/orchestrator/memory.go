@@ -181,6 +181,11 @@ const memoryWarmStartTimeout = 2 * time.Minute
 
 // warmMemoryAtStart loads the vector cache and embeds the entries it
 // misses, on a goroutine joined by memoryWg. Run only; never the loop.
+// A failure (a wrong endpoint URL, a bad API key, a server down) is a
+// warning, once per process: the per-request failures are debug lines and
+// a fallback count (itervox_memory_embedding_fallbacks_total), so without
+// it a misconfigured endpoint would leave hybrid search on BM25 silently.
+// A daemon shutting down during the warm-up is not a failure.
 func (o *Orchestrator) warmMemoryAtStart(ctx context.Context) {
 	sem := o.memorySemantic
 	if sem == nil {
@@ -189,7 +194,11 @@ func (o *Orchestrator) warmMemoryAtStart(ctx context.Context) {
 	goSafe(&o.memoryWg, "memory-warm", "", func() {
 		wctx, cancel := context.WithTimeout(ctx, memoryWarmStartTimeout)
 		defer cancel()
-		_ = sem.WarmEntries(wctx)
+		if err := sem.WarmEntries(wctx); err != nil && ctx.Err() == nil {
+			slog.Warn("orchestrator: memory embeddings unavailable at startup; memory search uses BM25 until they answer "+
+				"(check memory.embeddings.endpoint and its key; itervox_memory_embedding_fallbacks_total counts each fallback)",
+				"error", err)
+		}
 	}, nil)
 }
 

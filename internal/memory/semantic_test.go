@@ -26,12 +26,16 @@ type gateEmbedder struct {
 	calls   atomic.Int64
 	inputs  atomic.Int64 // texts embedded, over every call
 	name    string
+	fail    atomic.Bool // answer every call with errEmbed (an endpoint down)
 }
 
 func (g *gateEmbedder) Name() string { return "gate" + g.name }
 
 func (g *gateEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
 	g.calls.Add(1)
+	if g.fail.Load() {
+		return nil, errEmbed
+	}
 	g.inputs.Add(int64(len(texts)))
 	if g.entered != nil {
 		select {
@@ -141,7 +145,9 @@ func TestMemoryConcurrentWarmUpsNeverWriteAnOlderList(t *testing.T) {
 	go func() { slow <- sem.WarmEntries(ctx) }()
 	<-emb.entered // the slow warm-up read {e1} and is embedding it
 
-	writeProjectEntries(t, wf, e1, e2) // an operator adds e2
+	// The second warm-up starts while the first holds the lock, and the
+	// memory file changes only after it started: it must read the file
+	// once it holds the lock, not when it was called.
 	fast := make(chan error, 1)
 	go func() { fast <- sem.WarmEntries(ctx) }()
 	select {
@@ -154,11 +160,15 @@ func TestMemoryConcurrentWarmUpsNeverWriteAnOlderList(t *testing.T) {
 		t.Fatal("a second warm-up reached the embedder while the first held the lock")
 	default:
 	}
+	writeProjectEntries(t, wf, e1, e2) // an operator adds e2 while it waits
 	close(emb.release)
 	require.NoError(t, <-slow)
 	require.NoError(t, <-fast)
 
-	assert.Equal(t, map[string]bool{keyOf(sem, e1): true, keyOf(sem, e2): true}, cachedKeys(t, wf, sem))
+	assert.Equal(t, map[string]bool{keyOf(sem, e1): true, keyOf(sem, e2): true}, cachedKeys(t, wf, sem),
+		"the waiting warm-up read the file once it held the lock, so e2 is cached")
+	_, ok := sem.EntryVector(e2)
+	assert.True(t, ok, "e2 has a vector")
 	assert.Equal(t, int64(2), emb.inputs.Load(), "e1 once, then e2 once: no entry is embedded twice")
 
 	// A waiting warm-up gives up with its context instead of queueing past
