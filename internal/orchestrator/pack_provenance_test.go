@@ -2,7 +2,6 @@ package orchestrator
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -18,10 +17,10 @@ import (
 func withPack(t *testing.T, f *provenanceFixture, override bool) config.ResolvedPack {
 	t.Helper()
 	rulesFile := filepath.Join(t.TempDir(), "rules.json")
-	require.NoError(t, os.WriteFile(rulesFile, []byte(`{"rules": [{"id": "no-downgrade", "severity": "must", "text": "PACK-RULE never downgrade"}]}`), 0o644))
+	rulesData := []byte(`{"rules": [{"id": "no-downgrade", "severity": "must", "text": "PACK-RULE never downgrade"}]}`)
 	rp := config.ResolvedPack{
 		Name: "acme/secfix", Short: "secfix", Version: "1.2.0", LockHash: "sha256:feed",
-		Profiles: []string{"implementer"}, RulesFile: rulesFile, OverridePermissions: override,
+		Profiles: []string{"implementer"}, RulesFile: rulesFile, RulesData: rulesData, OverridePermissions: override,
 	}
 	f.cfg.Packs = []config.ResolvedPack{rp}
 	p := f.cfg.Agent.Profiles["implementer"]

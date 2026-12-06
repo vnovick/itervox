@@ -242,3 +242,38 @@ func indexOf(lines []string, s string) int {
 	}
 	return -1
 }
+
+// TestPackInstallReviewShowsWhatThePackAsksFor: the install review lists
+// the envelope, the exact verify commands, the MCP servers and the tools
+// (with whether each is on PATH).
+func TestPackInstallReviewShowsWhatThePackAsksFor(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "p")
+	require.NoError(t, packs.New(src, "acme/starter"))
+	manifest := filepath.Join(src, packs.ManifestFile)
+	raw, err := os.ReadFile(manifest)
+	require.NoError(t, err)
+	text := strings.NewReplacer(
+		`"instructions_file": "profiles/worker/INSTRUCTIONS.md"`, `"instructions_file": "profiles/worker/INSTRUCTIONS.md", "verify": [{"name": "tests", "run": "make test"}]`,
+		`"rules": "rules.json"`, `"rules": "rules.json", "mcp": "mcp.jsonc"`,
+		`"tools": []`, `"tools": ["semgrep", "git"]`,
+	).Replace(string(raw))
+	require.NoError(t, os.WriteFile(manifest, []byte(text), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(src, "mcp.jsonc"), []byte(`{"servers": {"osv": {"command": "osv-mcp", "args": ["--stdio"], "env": ["OSV_TOKEN?"]}}}`), 0o644))
+	p, err := packs.ValidateDir(src, "0.3.5")
+	require.NoError(t, err)
+	review := renderPackReview(p, func(name string) (string, error) {
+		if name == "git" {
+			return "/usr/bin/git", nil
+		}
+		return "", errors.New("no")
+	})
+	for _, want := range []string{
+		"Pack acme/starter@0.1.0",
+		"Permissions envelope", "isolation: process", "push: daemon", "permission_mode: sandbox",
+		"starter.worker", "verify tests: make test (timeout 600000 ms)",
+		"MCP servers:", "osv: osv-mcp --stdio (env: OSV_TOKEN?)",
+		"tool semgrep (NOT on PATH)", "tool git (found)",
+	} {
+		assert.Contains(t, review, want)
+	}
+}

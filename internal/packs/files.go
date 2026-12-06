@@ -193,6 +193,30 @@ func FilesHash(files []FileEntry) string {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
+// readVerified reads a file of a scanned pack and checks that its bytes are
+// the ones the scan (and so the lock) recorded: a file changed between the
+// scan and the read is refused.
+func (p Pack) readVerified(rel string) ([]byte, error) {
+	clean, err := CleanRel(rel)
+	if err != nil {
+		return nil, err
+	}
+	data, err := readSmall(filepath.Join(p.Dir, filepath.FromSlash(clean)))
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(data)
+	for _, f := range p.Files {
+		if f.Rel == clean {
+			if f.SHA256 != hex.EncodeToString(sum[:]) {
+				return nil, fmt.Errorf("%s changed after it was checked", clean)
+			}
+			return data, nil
+		}
+	}
+	return nil, fmt.Errorf("%s is not one of the pack's files", clean)
+}
+
 // readSmall reads a file already checked by resolveIn (≤ MaxFileBytes).
 func readSmall(p string) ([]byte, error) {
 	f, err := os.Open(p)

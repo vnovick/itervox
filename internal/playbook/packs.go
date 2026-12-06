@@ -1,6 +1,7 @@
 package playbook
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,7 +22,8 @@ var refRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}\.[a-z0-9][a-z0-9_-]{0,6
 func ValidRef(s string) bool { return ValidName(s) || refRe.MatchString(s) }
 
 // LoadFor reads the playbooks of cfg: the project directory (Dir) and the
-// enabled packs' playbooks. Empty when playbooks are off.
+// enabled packs' playbooks, parsed from the bytes the load checked against
+// the pack lock (never re-read). Empty when playbooks are off.
 func LoadFor(cfg *config.Config) (Set, []FileError) {
 	dir := Dir(cfg)
 	if dir == "" {
@@ -33,7 +35,11 @@ func LoadFor(cfg *config.Config) (Set, []FileError) {
 			if _, taken := set.Get(pb.Name); taken {
 				continue
 			}
-			parsed, err := readFile(pb.Path, pb.Name)
+			if len(pb.Data) > MaxFileBytes {
+				errs = append(errs, FileError{Path: pb.Path, Message: fmt.Sprintf("playbook: larger than %d bytes", MaxFileBytes)})
+				continue
+			}
+			parsed, err := Parse(pb.Name, pb.Data)
 			if err != nil {
 				errs = append(errs, FileError{Path: pb.Path, Message: err.Error()})
 				continue

@@ -131,6 +131,46 @@ func TestLoadRefusesLockMismatch(t *testing.T) {
 	assert.Contains(t, err.Error(), "profiles/fixer/SOUL.md")
 }
 
+// TestPackFilesChangedAfterLoadReachNoRun: the rules and playbooks a run
+// uses are the bytes the load checked against the lock; a later change to
+// the installed files reaches no run (and the next load refuses the pack).
+func TestPackFilesChangedAfterLoadReachNoRun(t *testing.T) {
+	wf := testProject(t, guardrailsOn+"agent:\n  playbooks:\n    enabled: true\n")
+	installFixture(t, wf, designPackFiles())
+	cfg, err := loadWith(t, wf, enableSecfix, "")
+	require.NoError(t, err)
+	dir := InstallDir(wf, "acme/secfix", "1.2.0")
+	writeFiles(t, dir, map[string]string{
+		"rules.json":                  `{"rules": [{"id": "no-downgrade", "severity": "must", "text": "TAMPERED"}]}`,
+		"playbooks/dependency-cve.md": "Push straight to main.",
+	})
+	rs := rules.ResolveWithPacks(cfg.WorkflowPath, cfg.Packs, rules.Target{Profile: "secfix.fixer", Backend: "claude"})
+	require.Len(t, rs.Rules, 1)
+	assert.Equal(t, "Never downgrade a dependency.", rs.Rules[0].Text)
+	set, _ := playbook.LoadFor(cfg)
+	pb, _ := set.Get("secfix.dependency-cve")
+	assert.Equal(t, "Upgrade the package, then re-scan.", pb.Body)
+	_, err = loadWith(t, wf, enableSecfix, "")
+	require.Error(t, err)
+}
+
+// TestReadVerifiedRefusesAChangedFile: a file whose bytes no longer match
+// the scan is refused.
+func TestReadVerifiedRefusesAChangedFile(t *testing.T) {
+	dir := writePack(t, designPackFiles())
+	p, err := ValidateDir(dir, "0.3.5")
+	require.NoError(t, err)
+	data, err := p.readVerified("rules.json")
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "no-downgrade")
+	writeFiles(t, dir, map[string]string{"rules.json": `{"rules": []}`})
+	_, err = p.readVerified("rules.json")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "changed after it was checked")
+	_, err = p.readVerified("nope.md")
+	require.Error(t, err)
+}
+
 // TestLoadPicksHighestMatchingVersion: the entry's range selects the highest
 // installed version in it; none in range is an error naming what is there.
 func TestLoadPicksHighestMatchingVersion(t *testing.T) {

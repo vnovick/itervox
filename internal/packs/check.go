@@ -65,8 +65,6 @@ func Check(workflowPath, daemonVersion string, cfg *config.Config, env CheckEnv)
 			switch {
 			case errors.As(err, &mm):
 				msg = "lock mismatch: " + msg
-			case errors.Is(err, ErrIncompatibleDaemon):
-				msg = "incompatible daemon version: " + msg
 			}
 			out = append(out, Finding{Severity: SeverityError, Pack: e.Name, Message: msg})
 			continue
@@ -97,6 +95,9 @@ func Check(workflowPath, daemonVersion string, cfg *config.Config, env CheckEnv)
 		}
 		if cfg == nil {
 			continue
+		}
+		if len(m.Requires.Tracker) > 0 && cfg.Tracker.Kind != "" && cfg.Tracker.Kind != "memory" && !slices.Contains(m.Requires.Tracker, cfg.Tracker.Kind) {
+			out = append(out, Finding{Severity: SeverityWarning, Pack: ref, Message: fmt.Sprintf("the project's tracker is %s; the pack works with %s", cfg.Tracker.Kind, strings.Join(m.Requires.Tracker, ", "))})
 		}
 		rp, ok := resolvedPack(cfg, e.Name)
 		if !ok {

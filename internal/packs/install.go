@@ -114,7 +114,7 @@ func extractZip(zipPath, dest string) (string, error) {
 		if f.UncompressedSize64 > MaxFileBytes {
 			return "", fmt.Errorf("packs: zip entry %q is larger than %d bytes", name, MaxFileBytes)
 		}
-		n, err := extractEntry(f, filepath.Join(dest, filepath.FromSlash(rel)))
+		n, err := extractEntry(f.Open, filepath.Join(dest, filepath.FromSlash(rel)))
 		if err != nil {
 			return "", fmt.Errorf("packs: zip entry %q: %w", name, err)
 		}
@@ -141,11 +141,11 @@ func extractZip(zipPath, dest string) (string, error) {
 
 // extractEntry writes one zip entry, reading at most MaxFileBytes+1 bytes
 // whatever its header claims.
-func extractEntry(f *zip.File, target string) (int64, error) {
+func extractEntry(open func() (io.ReadCloser, error), target string) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return 0, err
 	}
-	rc, err := f.Open()
+	rc, err := open()
 	if err != nil {
 		return 0, err
 	}

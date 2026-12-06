@@ -3,6 +3,7 @@ package packs
 import (
 	"archive/zip"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -164,20 +165,21 @@ func TestInstallZipRefusesUnsafeEntries(t *testing.T) {
 	}
 }
 
-// TestInstallZipHeaderLiesAboutSize: an entry whose header claims a small
-// size but expands past the cap is still refused (the reader is bounded).
-func TestInstallZipHeaderLiesAboutSize(t *testing.T) {
-	wf := testProject(t, "")
+// TestExtractEntryIsBounded: an entry whose header claims a small size but
+// whose stream runs past the cap is refused by extractEntry's own bound
+// (archive/zip also catches a lying header; this does not rely on it).
+func TestExtractEntryIsBounded(t *testing.T) {
 	dest := t.TempDir()
-	zp := writeZip(t, func(w *zip.Writer) {
-		addZipFile(t, w, "big.bin", strings.Repeat("x", MaxFileBytes+10))
-	})
-	r, err := zip.OpenReader(zp)
-	require.NoError(t, err)
-	defer func() { _ = r.Close() }()
-	f := r.File[0]
-	f.UncompressedSize64 = 10 // the lie
-	_, err = extractEntry(f, filepath.Join(dest, "big.bin"))
+	open := func() (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(strings.Repeat("x", MaxFileBytes+10))), nil
+	}
+	_, err := extractEntry(open, filepath.Join(dest, "big.bin"))
 	require.Error(t, err)
-	_ = wf
+	assert.Contains(t, err.Error(), "larger than")
+	small := func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("ok")), nil }
+	n, err := extractEntry(small, filepath.Join(dest, "sub", "small.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), n)
+	_, err = extractEntry(small, filepath.Join(dest, "sub", "small.txt"))
+	require.Error(t, err, "a second entry with the same name is refused")
 }

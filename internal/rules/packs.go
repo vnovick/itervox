@@ -13,6 +13,10 @@ import (
 // rule with the same full id replaces the pack's, and its scope.profiles
 // entries that name a pack profile (no dot) are namespaced the same way, so a
 // pack rule scoped to its own "fixer" profile applies to "<packname>.fixer".
+//
+// The layer is parsed from the bytes the pack resolver read and checked
+// against the lock at load (config.ResolvedPack.RulesData), never re-read
+// from the pack directory: a file changed after the load cannot reach a run.
 
 // PackLayerPrefix starts the name of a pack's rules layer.
 const PackLayerPrefix = "pack:"
@@ -20,20 +24,22 @@ const PackLayerPrefix = "pack:"
 // PackLayerName is the rules layer name of the pack namespaced short.
 func PackLayerName(short string) string { return PackLayerPrefix + short }
 
-// ReadPackLayer reads a pack's rules file as its layer, namespacing ids and
-// profile scopes. An id the prefix makes invalid (too long) is the layer's
-// error, so the pack contributes no rules rather than a renamed one.
-func ReadPackLayer(short, path string) Layer {
-	l := ReadLayer(PackLayerName(short), path)
-	if l.Err != nil || !l.Exists {
+// PackLayer parses a pack's rules file (raw, read from path) as its layer,
+// namespacing ids and profile scopes. An id the prefix makes invalid (too
+// long) is the layer's error, so the pack contributes no rules rather than a
+// renamed one.
+func PackLayer(short, path string, raw []byte) Layer {
+	l := Layer{Name: PackLayerName(short), Path: path, Exists: true, Raw: raw, Version: Version(raw)}
+	parsed, err := Parse(raw)
+	if err != nil {
+		l.Err = fmt.Errorf("rules: %s: %w", path, err)
 		return l
 	}
-	out := make([]Rule, 0, len(l.Rules))
-	for _, r := range l.Rules {
+	out := make([]Rule, 0, len(parsed))
+	for _, r := range parsed {
 		r.ID = short + "." + r.ID
 		if !idRe.MatchString(r.ID) {
 			l.Err = fmt.Errorf("rules: %s: id %q is longer than 64 characters with the pack prefix", path, r.ID)
-			l.Rules = nil
 			return l
 		}
 		if len(r.Scope.Profiles) > 0 {
@@ -52,7 +58,7 @@ func ReadPackLayer(short, path string) Layer {
 	return l
 }
 
-// PackLayers reads the rules layers of the enabled packs, in the order the
+// PackLayers are the rules layers of the enabled packs, in the order the
 // load resolved them.
 func PackLayers(packs []config.ResolvedPack) []Layer {
 	var out []Layer
@@ -60,7 +66,7 @@ func PackLayers(packs []config.ResolvedPack) []Layer {
 		if p.RulesFile == "" {
 			continue
 		}
-		out = append(out, ReadPackLayer(p.Short, p.RulesFile))
+		out = append(out, PackLayer(p.Short, p.RulesFile, p.RulesData))
 	}
 	return out
 }

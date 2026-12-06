@@ -353,7 +353,7 @@ func validateLicense(s string) error {
 
 // ErrIncompatibleDaemon marks a pack whose itervox range excludes this
 // daemon's version.
-var ErrIncompatibleDaemon = errors.New("packs: incompatible daemon version")
+var ErrIncompatibleDaemon = errors.New("incompatible daemon version")
 
 func checkDaemonVersion(rng Range, daemonVersion string) error {
 	if daemonVersion == "" || daemonVersion == "dev" {

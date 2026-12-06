@@ -28,7 +28,15 @@ func withEnvelopeDefaults(p config.AgentProfile, env config.PackPermissions) con
 		p.PermissionMode = env.PermissionMode
 	}
 	if len(p.AllowedActions) == 0 && len(env.AllowedActions) > 0 {
-		p.AllowedActions = slices.Clone(env.AllowedActions)
+		// create_issue needs a create_issue_state the manifest cannot set:
+		// a pack profile gets the other actions; a project profile of the
+		// same name that sets the state may still use it (the ceiling
+		// allows it).
+		for _, a := range env.AllowedActions {
+			if a != config.AgentActionCreateIssue || strings.TrimSpace(p.CreateIssueState) != "" {
+				p.AllowedActions = append(p.AllowedActions, a)
+			}
+		}
 	}
 	return p
 }

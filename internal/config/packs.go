@@ -67,6 +67,9 @@ type PackPlaybook struct {
 	Name string
 	// Path is the playbook file inside the installed pack.
 	Path string
+	// Data is the file's content as the load read it and checked it
+	// against the lock; runs use it, never a re-read of Path.
+	Data []byte
 }
 
 // ResolvedPack is an enabled, installed, lock-verified pack as the load
@@ -92,9 +95,12 @@ type ResolvedPack struct {
 	ShadowedProfiles []string
 	// Playbooks are the pack's playbooks (namespaced).
 	Playbooks []PackPlaybook
-	// RulesFile is the pack's rules.json, "" when it has none. Its rule ids
-	// are prefixed "<Short>." when read.
+	// RulesFile is the pack's rules.json, "" when it has none, and
+	// RulesData its content as the load read it and checked it against the
+	// lock (runs parse RulesData, never a re-read). Rule ids are prefixed
+	// "<Short>.".
 	RulesFile string
+	RulesData []byte
 	// Skills are the pack's skill folders (relative to Dir). Delivery into
 	// worktrees is a later pass; the load only records them.
 	Skills []string

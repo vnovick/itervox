@@ -130,12 +130,22 @@ func addPack(cfg *config.Config, p Pack, e config.PackEntry, source string) (con
 	for _, s := range m.Provides.Skills {
 		rp.Skills = append(rp.Skills, path.Clean(s))
 	}
+	// Runs read the rules and playbooks from these bytes, checked against
+	// the lock now, never from the pack directory again.
 	if m.Provides.Rules != "" {
-		rp.RulesFile = filepath.Join(p.Dir, filepath.FromSlash(path.Clean(m.Provides.Rules)))
+		data, err := p.readVerified(m.Provides.Rules)
+		if err != nil {
+			return rp, fmt.Errorf("packs: %s: provides.rules: %w", m.Ref(), err)
+		}
+		rp.RulesFile, rp.RulesData = filepath.Join(p.Dir, filepath.FromSlash(path.Clean(m.Provides.Rules))), data
 	}
 	for _, rel := range m.Provides.Playbooks {
+		data, err := p.readVerified(rel)
+		if err != nil {
+			return rp, fmt.Errorf("packs: %s: provides.playbooks: %w", m.Ref(), err)
+		}
 		base := strings.TrimSuffix(path.Base(rel), ".md")
-		rp.Playbooks = append(rp.Playbooks, config.PackPlaybook{Name: short + "." + base, Path: filepath.Join(p.Dir, filepath.FromSlash(path.Clean(rel)))})
+		rp.Playbooks = append(rp.Playbooks, config.PackPlaybook{Name: short + "." + base, Path: filepath.Join(p.Dir, filepath.FromSlash(path.Clean(rel))), Data: data})
 	}
 	if m.Provides.MCP != "" {
 		rp.MCPFile = filepath.Join(p.Dir, filepath.FromSlash(path.Clean(m.Provides.MCP)))
@@ -202,11 +212,11 @@ func packProfile(p Pack, name string, rp config.ResolvedPack) (config.AgentProfi
 	}
 	soulPath := filepath.Join(p.Dir, filepath.FromSlash(path.Clean(def.SoulFile)))
 	instrPath := filepath.Join(p.Dir, filepath.FromSlash(path.Clean(def.InstructionsFile)))
-	soul, err := readSmall(soulPath)
+	soul, err := p.readVerified(def.SoulFile)
 	if err != nil {
 		return config.AgentProfile{}, fmt.Errorf("packs: %s: profile %s: soul_file: %w", m.Ref(), name, err)
 	}
-	instr, err := readSmall(instrPath)
+	instr, err := p.readVerified(def.InstructionsFile)
 	if err != nil {
 		return config.AgentProfile{}, fmt.Errorf("packs: %s: profile %s: instructions_file: %w", m.Ref(), name, err)
 	}

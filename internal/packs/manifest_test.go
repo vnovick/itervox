@@ -100,6 +100,7 @@ func TestParseManifestRejects(t *testing.T) {
 		{"unknown action", `"allowed_actions": ["comment", "move_state"]`, `"allowed_actions": ["deploy"]`, "deploy not supported"},
 		{"inline secret", `"title": "Security fixer",`, `"title": "Security fixer", "x_api_key": "abc",`, `unknown key "x_api_key"`},
 		{"credential in a string", `"description": "Fixes dependency CVEs and re-scans to prove it."`, `"description": "token ghp_0123456789abcdefghijABCDEFGHIJ0123456789"`, "looks like a credential"},
+		{"hooks refused", `"title":`, `"hooks": {"pre_push": "x"}, "title":`, `unknown key "hooks"`},
 		{"float schema", `"schema": 1`, `"schema": 1.5`, "whole number"},
 		{"not jsonc", `"schema": 1,`, `"schema": 1,,`, ManifestFile},
 	}

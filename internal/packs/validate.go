@@ -173,7 +173,11 @@ func ReadRulesLayer(dir, rel, short string) (rules.Layer, error) {
 	if err != nil {
 		return rules.Layer{}, err
 	}
-	l := rules.ReadPackLayer(short, full)
+	raw, err := readSmall(full)
+	if err != nil {
+		return rules.Layer{}, err
+	}
+	l := rules.PackLayer(short, full, raw)
 	if l.Err != nil {
 		return rules.Layer{}, l.Err
 	}

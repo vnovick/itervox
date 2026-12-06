@@ -71,6 +71,9 @@ func TestValidateDirRejectsBadFiles(t *testing.T) {
 			f["mcp.jsonc"] = `{ "servers": { "osv": { "command": "osv-mcp", "token": "abc" } } }`
 		}, "a secret is a $VAR reference"},
 		{"mcp no command", func(f map[string]string) { f["mcp.jsonc"] = `{ "servers": { "osv": { "args": [] } } }` }, "command is required"},
+		{"automations inline secret", func(f map[string]string) {
+			f["automations.jsonc"] = `[{"id": "x", "webhook_secret": "abc"}]`
+		}, "a secret is a $VAR reference"},
 		{"automations wrong type", func(f map[string]string) { f["automations.jsonc"] = `[1, 2]` }, "automations"},
 		{"evals not a dir", func(f map[string]string) {
 			delete(f, "evals/README.md")
