@@ -44,19 +44,27 @@ func TemplatePlacesProject(templates ...string) bool {
 // GoalLinks is an issue's goal chain, outermost first: the project's
 // initiatives, the project, the issue's milestone, then its parents
 // (outermost first). pc may be nil (no project context read).
+//
+// Initiatives, the project and the milestone carry their TITLE (and URL)
+// only, never their description: project-wide tracker text reaches a prompt
+// only through the approved brief, so the approval gate cannot be bypassed.
+// Parent issues keep their description — issue data, like the issue body
+// the prompt already carries (redacted and bounded by GoalChainText).
 func GoalLinks(gc domain.GoalChain, pc *domain.ProjectContext) []domain.GoalLink {
 	var out []domain.GoalLink
 	if pc != nil {
 		for _, in := range pc.Initiatives {
-			out = append(out, domain.GoalLink{Kind: domain.KnowledgeSourceInitiative, Title: in.Title, Description: in.Body, URL: in.URL})
+			out = append(out, domain.GoalLink{Kind: domain.KnowledgeSourceInitiative, Title: in.Title, URL: in.URL})
 		}
-		out = append(out, domain.GoalLink{Kind: domain.KnowledgeSourceProject, Title: cmp.Or(pc.Name, pc.Slug), Description: pc.Project.Body, URL: pc.Project.URL})
+		out = append(out, domain.GoalLink{Kind: domain.KnowledgeSourceProject, Title: cmp.Or(pc.Name, pc.Slug), URL: pc.Project.URL})
 	}
-	if gc.Milestone != nil {
-		out = append(out, *gc.Milestone)
+	if m := gc.Milestone; m != nil {
+		out = append(out, domain.GoalLink{Kind: domain.KnowledgeSourceMilestone, Title: m.Title, URL: m.URL})
 	}
 	for i := len(gc.Parents) - 1; i >= 0; i-- {
-		out = append(out, gc.Parents[i])
+		p := gc.Parents[i]
+		p.Kind = "parent"
+		out = append(out, p)
 	}
 	return out
 }

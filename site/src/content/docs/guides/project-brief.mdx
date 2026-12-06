@@ -16,9 +16,9 @@ A run of an issue in a project gets one `## Project context` block right after t
 
 <project-context>
 ### Goal chain
-- Initiative: Grow revenue — Q4 focus on conversion.
-- Project: Checkout — Cut cart abandonment with a one-page checkout.
-- Milestone: Beta — Ship to 10% of users.
+- Initiative: Grow revenue
+- Project: Checkout
+- Milestone: Beta
 - Parent issue: ENG-40 One-page checkout — Collapse the three steps into one.
 
 ### Project brief
@@ -29,7 +29,7 @@ _Source: [Checkout](https://linear.app/…), updated 2026-11-01_
 </project-context>
 ```
 
-- **Goal chain** (per issue): the project's initiatives, the project, the issue's milestone and its parent issues (up to three levels), each with a short description. Read from the tracker when the run starts, cached for ten minutes.
+- **Goal chain** (per issue): the names of the project's initiatives, the project and the issue's milestone, then its parent issues (up to three levels) with a short description each. Read from the tracker when the run starts, cached for ten minutes. Initiatives, the project and the milestone appear by name only: project-wide tracker text — the project overview, initiative and milestone descriptions, documents — reaches a run **only** through the approved brief, so nothing skips the approval step. Parent issues keep their description because they are issue data, like the issue itself.
 - **Project brief** (per project): the approved `.itervox/knowledge/<project-slug>.md`, read from disk for every run.
 
 The block sits with the issue because it *is* tracker data: everything trusted comes after it, so the run's instructions keep the last word. Tracker text is redacted (the same secret patterns as the logs) before it is written or sent, bounded by `knowledge.token_budget`, and cannot close the block early: a `</project-context>` inside it is defused.

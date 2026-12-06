@@ -419,7 +419,12 @@ only the event loop mutates them.
   and by workers, which read the issue's goal chain before their first
   prompt. Nothing from tracker text becomes `.itervox/knowledge/<slug>.md`
   without an approval (dashboard, `itervox knowledge approve`), except a
-  template draft under `knowledge.auto_approve_template`. `knowledge.*` is
+  template draft under `knowledge.auto_approve_template`. Project-wide
+  tracker text reaches a prompt ONLY through the approved brief: the goal
+  chain (`knowledge.GoalLinks`) names initiatives, the project and the
+  milestone by title (and URL) only; parent issues keep a short redacted
+  description (issue data). `TestNoProjectWideTrackerTextWithoutApprovedBrief`
+  pins it. `knowledge.*` is
   load-time config, NOT in the cfgMu allowlist.
 - `DispatchPressure` records, per tick, whether dispatch was *slot-bound*
   (no free slots with eligible work waiting) or *dependency-bound* (free

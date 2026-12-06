@@ -322,13 +322,16 @@ func TestProjectContextBlockInPromptAfterIssueAndInDigest(t *testing.T) {
 		Milestone: &domain.GoalLink{Kind: domain.KnowledgeSourceMilestone, Title: "MILESTONE-MARK Beta", Description: "Ship to 10%."},
 		Parents:   []domain.GoalLink{{Kind: "parent", Identifier: "ENG-0", Title: "PARENT-MARK checkout v2"}}})
 
-	// No approved brief yet: the digest is the pre-feature one.
+	// No approved brief yet (feature on): the digest is the pre-feature one,
+	// checked against legacyDigest — an independent re-implementation of the
+	// #186/#202 formula that has no knowledge field at all — not against a
+	// second run of the same code.
 	noBrief, partsNoBrief := (&provenanceFixture{o: f.o, cfg: f.cfg, state: f.state, issue: f.issue}).digestFor(t, "")
 	assert.Empty(t, partsNoBrief.Knowledge)
-	f.cfg.Knowledge.Enabled = false
-	off, _ := (&provenanceFixture{o: f.o, cfg: f.cfg, state: f.state, issue: f.issue}).digestFor(t, "")
-	assert.Equal(t, off, noBrief, "without an approved brief the digest is unchanged")
-	f.cfg.Knowledge.Enabled = true
+	ruleSet := f.o.resolveRunRules("implementer", "claude")
+	mem := f.o.resolveRunMemory(&RunEntry{Issue: f.issue, ProfileName: "implementer"}, ruleSet)
+	assert.Equal(t, legacyDigest(profilePromptComponents(f.cfg, "implementer", false, ruleSet, mem, "")), noBrief,
+		"without an approved brief the digest is the pre-feature formula")
 
 	// Approve a template brief.
 	_, err := f.store.Refresh(knowledge.RefreshInput{Context: knowledgeProjectContext(), Now: time.Now()})
@@ -431,4 +434,42 @@ func TestKnowledgeDigestGoldenUnchangedWithoutBrief(t *testing.T) {
 	assert.NotEmpty(t, parts2.Knowledge)
 	parts2.Knowledge = ""
 	assert.Equal(t, parts, parts2, "no other part moves")
+}
+
+// TestNoProjectWideTrackerTextWithoutApprovedBrief (project brief): project
+// wide tracker text — the project overview, initiative and milestone
+// descriptions — reaches a prompt ONLY through the approved brief. With no
+// brief, and after the only proposal was rejected, the goal chain carries
+// the initiative, project and milestone titles only; parent issues keep
+// their (redacted) description, being issue data like the issue body.
+func TestNoProjectWideTrackerTextWithoutApprovedBrief(t *testing.T) {
+	f := newKnowledgeFixture(t, nil)
+	f.cfg.PromptTemplate = "TEMPLATE-MARK {{ issue.identifier }}"
+	f.cfg.Agent.MaxTurns = 1
+	f.cfg.Agent.Profiles["implementer"] = config.AgentProfile{Command: "claude"}
+	f.mt.SetGoalChain("id1", domain.GoalChain{ProjectSlug: "checkout",
+		Milestone: &domain.GoalLink{Kind: domain.KnowledgeSourceMilestone, Title: "MILESTONE-MARK Beta", Description: "MILESTONE-DESC ship to 10%."},
+		Parents:   []domain.GoalLink{{Kind: "parent", Identifier: "ENG-0", Title: "PARENT-MARK checkout v2", Description: "PARENT-DESC collapse the steps " + knowledgeSecret}}})
+
+	// No approved brief, nothing proposed yet.
+	p0, _ := f.renderKnowledgePrompt(t)
+	// A refresh proposes; the operator rejects the only proposal.
+	f.o.maybeRefreshKnowledge(&f.state, time.Now())
+	rep := f.awaitKnowledge(t)
+	require.Equal(t, knowledge.OutcomeProposed, rep.Outcome)
+	_, err := f.store.Reject("checkout")
+	require.NoError(t, err)
+	brief, _ := f.store.Brief("checkout")
+	require.Empty(t, brief, "precondition: no approved brief")
+	p1, _ := f.renderKnowledgePrompt(t)
+
+	for name, p := range map[string]string{"no brief": p0, "rejected proposal": p1} {
+		for _, mark := range []string{"INITIATIVE-MARK", "Project: Checkout", "MILESTONE-MARK", "PARENT-MARK", "PARENT-DESC"} {
+			assert.Contains(t, p, mark, "%s: the goal chain keeps %s", name, mark)
+		}
+		for _, leak := range []string{"PROJECT-WHY", "Q4.", "MILESTONE-DESC", "PRD-MARK", "### Project brief"} {
+			assert.NotContains(t, p, leak, "%s: project-wide tracker text without an approved brief: %s", name, leak)
+		}
+		assert.NotContains(t, p, knowledgeSecret, "%s: a parent description is redacted", name)
+	}
 }

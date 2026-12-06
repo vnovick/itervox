@@ -165,7 +165,7 @@ func TestPromptBlockIsDelimitedBoundedAndRedacted(t *testing.T) {
 	brief := Compose("checkout", "Checkout", SourcesOf(fixtureContext()), nil, DraftedByTemplate)
 	links := GoalLinks(domain.GoalChain{
 		Milestone: &domain.GoalLink{Kind: domain.KnowledgeSourceMilestone, Title: "Beta", Description: "Ship to 10%."},
-		Parents:   []domain.GoalLink{{Kind: "parent", Identifier: "ENG-1", Title: "One page"}, {Kind: "parent", Identifier: "ENG-0", Title: "Checkout v2"}},
+		Parents:   []domain.GoalLink{{Kind: "parent", Identifier: "ENG-1", Title: "One page", Description: "PARENT-DESC fold the steps"}, {Kind: "parent", Identifier: "ENG-0", Title: "Checkout v2"}},
 	}, &domain.ProjectContext{Slug: "checkout", Name: "Checkout", Project: domain.KnowledgeDoc{Body: "Token " + fakeSecret},
 		Initiatives: []domain.KnowledgeDoc{{Title: "Grow revenue"}}})
 	b := PromptBlock(PromptBrief(brief), links, 2000)
@@ -177,6 +177,13 @@ func TestPromptBlockIsDelimitedBoundedAndRedacted(t *testing.T) {
 	assert.NotContains(t, b.Text, "<!-- itervox-source:")
 	assert.NotContains(t, b.Text, "Compiled by Itervox")
 	assert.NotContains(t, b.Text, fakeSecret)
+	// Project-wide text only through the approved brief: the chain names the
+	// initiative, project and milestone; parents keep their description.
+	goal := b.GoalChain
+	assert.NotContains(t, goal, "Ship to 10%.", "no milestone description in the goal chain")
+	assert.NotContains(t, goal, "Token", "no project overview in the goal chain")
+	assert.Contains(t, goal, "Milestone: Beta")
+	assert.Contains(t, goal, "Parent issue: ENG-1 One page — PARENT-DESC fold the steps")
 	assert.Less(t, strings.Index(b.Text, "Initiative: Grow revenue"), strings.Index(b.Text, "Parent issue: ENG-0"))
 	assert.Less(t, strings.Index(b.Text, "Parent issue: ENG-0"), strings.Index(b.Text, "Parent issue: ENG-1"), "outermost first")
 
