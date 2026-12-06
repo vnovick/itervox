@@ -467,7 +467,7 @@ func TestPackSkillsNeverOverwriteAProjectSkill(t *testing.T) {
 	own := filepath.Join(ws, ".claude", "skills", "secfix.sarif-reading", "SKILL.md")
 	require.NoError(t, os.MkdirAll(filepath.Dir(own), 0o755))
 	require.NoError(t, os.WriteFile(own, []byte("the project's own"), 0o644))
-	cleanup, err := deliverPackSkills(t.Context(), ws, "secfix", skills)
+	cleanup, err := deliverPackSkills(t.Context(), ws, "secfix", skills, func(m string) { t.Error(m) })
 	cleanup()
 	require.ErrorIs(t, err, errPackSkillCollision)
 	assert.Equal(t, "the project's own", readFile(t, own))
@@ -479,7 +479,7 @@ func TestPackSkillsNeverOverwriteAProjectSkill(t *testing.T) {
 	require.NoError(t, os.MkdirAll(leftover, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(leftover, packSkillMarker), nil, 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(leftover, "old.md"), []byte("old"), 0o644))
-	cleanup, err = deliverPackSkills(t.Context(), stale, "secfix", skills)
+	cleanup, err = deliverPackSkills(t.Context(), stale, "secfix", skills, func(m string) { t.Error(m) })
 	require.NoError(t, err)
 	_, err = os.Stat(filepath.Join(leftover, "old.md"))
 	assert.True(t, errors.Is(err, os.ErrNotExist), "a leftover delivery is replaced")
@@ -487,7 +487,7 @@ func TestPackSkillsNeverOverwriteAProjectSkill(t *testing.T) {
 
 	link := gitWorktree(t)
 	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(link, ".claude")))
-	cleanup, err = deliverPackSkills(t.Context(), link, "secfix", skills)
+	cleanup, err = deliverPackSkills(t.Context(), link, "secfix", skills, func(m string) { t.Error(m) })
 	cleanup()
 	require.Error(t, err, "a symlinked root is refused")
 }

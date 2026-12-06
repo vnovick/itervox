@@ -33,20 +33,21 @@ func (o *Orchestrator) preparePackDelivery(ctx context.Context, identifier, prof
 	if !ok {
 		return ctx, nil, cleanup, nil
 	}
+	report := func(msg string) { o.reportPackCleanup(identifier, msg) }
 	if skills := runPackSkills(rp, profileName); len(skills) > 0 {
 		if packSkillsInlined(rp, backend) {
 			if err := checkInlinedSkills(rp, skills); err != nil {
 				return ctx, nil, cleanup, err
 			}
 		} else if wsPath != "" {
-			done, err := deliverPackSkills(ctx, wsPath, rp.Short, skills)
+			done, err := deliverPackSkills(ctx, wsPath, rp.Short, skills, report)
 			undo = append(undo, done)
 			if err != nil {
 				return ctx, nil, cleanup, err
 			}
 		}
 	}
-	d, done, err := preparePackMCP(ctx, rp, backend, wsPath, workerHost, func(msg string) { o.reportPackCleanup(identifier, msg) })
+	d, done, err := preparePackMCP(ctx, rp, backend, wsPath, workerHost, report)
 	undo = append(undo, done)
 	if err != nil {
 		return ctx, nil, cleanup, err

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -183,7 +184,11 @@ func ExcludeRunDir(ctx context.Context, dir string) error {
 func ExcludePaths(ctx context.Context, dir string, lines []string) error {
 	out, err := gitexec.Command(ctx, dir, "rev-parse", "--git-path", "info/exclude").Output()
 	if err != nil {
-		return fmt.Errorf("workspace: locate info/exclude: %w", err)
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && len(bytes.TrimSpace(ee.Stderr)) > 0 {
+			return fmt.Errorf("workspace: locate info/exclude in %s: %w: %s", dir, err, strings.TrimSpace(string(ee.Stderr)))
+		}
+		return fmt.Errorf("workspace: locate info/exclude in %s: %w", dir, err)
 	}
 	path := strings.TrimSpace(string(out))
 	if !filepath.IsAbs(path) {
@@ -211,15 +216,30 @@ func ExcludePaths(ctx context.Context, dir string, lines []string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("workspace: create %s: %w", filepath.Dir(path), err)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := excludeOpen(path)
 	if err != nil {
 		return fmt.Errorf("workspace: open %s: %w", path, err)
 	}
-	defer func() { _ = f.Close() }()
 	prefix := ""
 	if len(existing) > 0 && !strings.HasSuffix(string(existing), "\n") {
 		prefix = "\n"
 	}
-	_, err = f.WriteString(prefix + add.String())
-	return err
+	// The callers promise that what they exclude is never committed, so an
+	// append that did not reach the file (a write or close error, which
+	// some filesystems report only at close) is an error.
+	_, werr := io.WriteString(f, prefix+add.String())
+	cerr := f.Close()
+	if werr != nil {
+		return fmt.Errorf("workspace: append to %s: %w", path, werr)
+	}
+	if cerr != nil {
+		return fmt.Errorf("workspace: append to %s: close: %w", path, cerr)
+	}
+	return nil
+}
+
+// excludeOpen opens the exclude file for appending; a variable so a test
+// can make its close fail.
+var excludeOpen = func(path string) (io.WriteCloser, error) {
+	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 }

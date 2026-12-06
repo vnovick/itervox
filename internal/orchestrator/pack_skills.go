@@ -125,16 +125,18 @@ func checkInlinedSkills(rp config.ResolvedPack, skills []config.PackSkill) error
 // to info/exclude. It refuses, before writing anything, a project skill of
 // the same name or a root that is a symlink. The returned cleanup removes
 // what it wrote (and the root directories it created, when empty); it is
-// non-nil even on error and safe to call once.
-func deliverPackSkills(ctx context.Context, wsPath, short string, skills []config.PackSkill) (func(), error) {
+// non-nil even on error and safe to call once; what it cannot remove goes
+// to report (a folder left behind keeps its marker, so the next pack run
+// replaces it).
+func deliverPackSkills(ctx context.Context, wsPath, short string, skills []config.PackSkill, report func(string)) (func(), error) {
 	var written, created []string
 	cleanup := func() {
 		for _, d := range written {
-			_ = os.RemoveAll(d)
+			if err := os.RemoveAll(d); err != nil {
+				report(fmt.Sprintf("packs: could not remove the delivered skill %s after the run: %v; later runs in this worktree may still see it", d, err))
+			}
 		}
-		for i := len(created) - 1; i >= 0; i-- {
-			_ = os.Remove(created[i]) // only when empty
-		}
+		removeCreatedDirs(created, report)
 	}
 	if len(skills) == 0 {
 		return cleanup, nil
@@ -220,6 +222,24 @@ func ensureWorktreeDirs(wsPath, rel string) ([]string, error) {
 		}
 	}
 	return created, nil
+}
+
+// removeCreatedDirs removes the directories a delivery created (innermost
+// first) that are empty again. One that is not empty holds something the
+// run or the agent put there and stays; any other failure goes to report.
+func removeCreatedDirs(created []string, report func(string)) {
+	for i := len(created) - 1; i >= 0; i-- {
+		entries, err := os.ReadDir(created[i])
+		if errors.Is(err, os.ErrNotExist) || (err == nil && len(entries) > 0) {
+			continue
+		}
+		if err == nil {
+			err = os.Remove(created[i])
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			report(fmt.Sprintf("packs: could not remove the directory %s the run created: %v", created[i], err))
+		}
+	}
 }
 
 func fileExists(p string) bool {

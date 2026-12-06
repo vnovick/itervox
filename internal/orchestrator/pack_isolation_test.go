@@ -13,28 +13,36 @@ import (
 	"github.com/vnovick/itervox/internal/config"
 )
 
-// policyReadable applies IsolationPolicy's rule (the deepest matching path
-// wins; on the same path Deny over Read over Write; unlisted is readable).
-func policyReadable(pol agent.IsolationPolicy, p string) bool {
+// policyMatch applies IsolationPolicy's rule (the deepest matching path
+// wins; on the same path Deny over Read over Write) and returns which list
+// decides p: "write", "read", "deny", or "" when no root covers it
+// (unlisted, readable by default). "missing" when p does not resolve.
+func policyMatch(pol agent.IsolationPolicy, p string) string {
 	p, err := filepath.EvalSymlinks(p)
 	if err != nil {
-		return false
+		return "missing"
 	}
-	best, verdict := -1, true
-	consider := func(list []string, readable bool, rank int) {
+	best, kind := -1, ""
+	consider := func(list []string, k string, rank int) {
 		for _, root := range list {
 			if p == root || strings.HasPrefix(p, root+string(filepath.Separator)) {
 				d := len(root)*4 + rank
 				if d > best {
-					best, verdict = d, readable
+					best, kind = d, k
 				}
 			}
 		}
 	}
-	consider(pol.Write, true, 0)
-	consider(pol.Read, true, 1)
-	consider(pol.Deny, false, 2)
-	return verdict
+	consider(pol.Write, "write", 0)
+	consider(pol.Read, "read", 1)
+	consider(pol.Deny, "deny", 2)
+	return kind
+}
+
+// policyReadable: anything but a Deny (or a path that does not exist).
+func policyReadable(pol agent.IsolationPolicy, p string) bool {
+	k := policyMatch(pol, p)
+	return k != "deny" && k != "missing"
 }
 
 // TestPackDeliveryIsReadableInTheSandbox (packs §5.2/§5.3, #258): with
@@ -80,11 +88,14 @@ func TestPackDeliveryIsReadableInTheSandbox(t *testing.T) {
 	require.Equal(t, "--mcp-config", args[0])
 	mcpFile := args[1]
 	require.FileExists(t, mcpFile)
-	assert.True(t, policyReadable(pol, mcpFile), "the --mcp-config file the delivery wrote: %s", mcpFile)
+	// S9: unlisted paths are readable by default, so "readable" alone
+	// proves nothing: the config must be granted by a Write root (the
+	// system temp dir), and the worktree copies by the run's workspace.
+	assert.Equal(t, "write", policyMatch(pol, mcpFile), "the --mcp-config file is granted by the temp dir: %s", mcpFile)
 	for _, rel := range skillPaths[:4] {
 		p := filepath.Join(ws, filepath.FromSlash(rel))
 		require.FileExists(t, p)
-		assert.True(t, policyReadable(pol, p), "delivered skill %s", rel)
+		assert.Equal(t, "write", policyMatch(pol, p), "delivered skill %s is granted by the workspace", rel)
 	}
 
 	inl := rp
@@ -94,7 +105,14 @@ func TestPackDeliveryIsReadableInTheSandbox(t *testing.T) {
 	require.True(t, ok, block)
 	inlinedSkill := strings.TrimSpace(strings.SplitN(after, "\n", 2)[0])
 	require.FileExists(t, inlinedSkill)
-	assert.True(t, policyReadable(pol, inlinedSkill), "inlined SKILL.md in the installed pack")
+	// The installed pack is not under any granted root: what keeps it
+	// readable is that no Deny covers it. The control shows the helper
+	// does see a Deny over it, so the first check can fail.
+	assert.Equal(t, "", policyMatch(pol, inlinedSkill), "inlined SKILL.md: no Deny covers the installed pack")
+	assert.True(t, policyReadable(pol, inlinedSkill))
+	denyIn := in
+	denyIn.ExtraDeny = []string{filepath.Join(project, ".itervox", "packs")}
+	assert.Equal(t, "deny", policyMatch(agent.BuildIsolationPolicy(denyIn), inlinedSkill), "control: a Deny over the pack is seen")
 
 	assert.False(t, policyReadable(pol, envFile), "the project's .env stays denied")
 	other := filepath.Join(wsRoot, "ENG-2", "x")

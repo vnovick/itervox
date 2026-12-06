@@ -114,7 +114,9 @@ func TestCheckoutRootKeepsGitsError(t *testing.T) {
 	cancel()
 	_, err = workspace.CheckoutRoot(cancelled, clone)
 	require.Error(t, err)
-	assert.NotContains(t, strings.ToLower(err.Error()), "not a git repository")
+	// S2: the clone is a real checkout, so "not a git repository" could
+	// never appear; what matters is that the cancellation is the cause.
+	assert.ErrorIs(t, err, context.Canceled, "the cancellation is kept as the cause")
 }
 
 // #252: --worktree puts the issue branch in a worktree under .itervox/run,
