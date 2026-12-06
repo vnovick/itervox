@@ -39,6 +39,7 @@ describe('flattenSettingsSchema (#158)', () => {
         'dependencies',
         'hooks',
         'hub',
+        'packs',
         'polling',
         'server',
         'tracker',
@@ -51,6 +52,10 @@ describe('flattenSettingsSchema (#158)', () => {
       editor: 'automations',
       itemType: 'object',
     });
+    // Packs: a list of objects, shown read-only and edited in the JSON view
+    // (or with `itervox pack enable`).
+    expect(byKey(fields, 'packs')).toMatchObject({ kind: 'json', itemType: 'object' });
+    expect(byKey(fields, 'packs').editor).toBeUndefined();
     expect(byKey(fields, 'tracker.active_states')).toMatchObject({
       kind: 'list',
       itemType: 'string',

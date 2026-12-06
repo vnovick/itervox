@@ -1,0 +1,340 @@
+package config
+
+// Packs (docs/design/packs.md): the `packs` settings list section enables
+// installed packs, and the load resolves each enabled pack into profiles,
+// playbooks, rules and a permissions envelope. The manifest parser, the lock
+// file and the resolver live in internal/packs, which imports this package;
+// so config never imports it. internal/packs registers its resolver here
+// (RegisterPackResolver, from its init), and fromWorkflow calls it once the
+// rest of the configuration is parsed. A load that enables packs in a binary
+// without the resolver fails closed instead of running without them.
+//
+// Everything here is load-time: cfg.Packs, cfg.PackEntries and
+// AgentProfile.Pack are set once by the load and never mutated, so none of
+// them joins the cfgMu allowlist.
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/vnovick/itervox/internal/workflow"
+)
+
+// LayerPack is the layer `itervox config show` names for a value that came
+// from an enabled pack (the lowest layer: pack < user < WORKFLOW.md <
+// project < local).
+const LayerPack = "pack"
+
+// PackEntry is one entry of the `packs` settings list: an installed pack to
+// enable.
+type PackEntry struct {
+	// Name is publisher/name.
+	Name string
+	// Version is a semver range ("^1.2", ">=1.0 <2", "1.2.0").
+	Version string
+	// Profiles limits the pack profiles enabled (pack-local names, without
+	// the namespace); empty enables all of them.
+	Profiles []string
+	// OverridePermissions lets project settings loosen the pack's
+	// permissions envelope. Honoured only in the local settings layer.
+	OverridePermissions bool
+	// CursorApproveRepoMCPs opts in to approving the repository's own Cursor
+	// MCP servers along with the pack's. Honoured only in the local layer.
+	CursorApproveRepoMCPs bool
+}
+
+// PackPermissions is a pack's permissions envelope (design §4): a ceiling
+// for, and the defaults of, the pack's profiles. Empty fields set nothing.
+type PackPermissions struct {
+	Isolation      string   `json:"isolation,omitempty"`
+	Egress         string   `json:"egress,omitempty"`
+	EgressAllow    []string `json:"egress_allow,omitempty"`
+	EgressDefaults *bool    `json:"egress_defaults,omitempty"`
+	Push           string   `json:"push,omitempty"`
+	PermissionMode string   `json:"permission_mode,omitempty"`
+	LanesHuman     []string `json:"lanes_human,omitempty"`
+	// LanesSecondOpinion are second_opinion lane paths.
+	LanesSecondOpinion []string `json:"lanes_second_opinion,omitempty"`
+	AllowedActions     []string `json:"allowed_actions,omitempty"`
+}
+
+// PackPlaybook is one playbook a resolved pack provides.
+type PackPlaybook struct {
+	// Name is the namespaced name (<packname>.<name>).
+	Name string
+	// Path is the playbook file inside the installed pack.
+	Path string
+}
+
+// ResolvedPack is an enabled, installed, lock-verified pack as the load
+// resolved it.
+type ResolvedPack struct {
+	// Name is publisher/name; Short the part after the slash, which
+	// namespaces the pack's profiles, playbooks and rule ids.
+	Name  string
+	Short string
+	// Version is the installed version the entry's range selected.
+	Version string
+	// Dir is the installed pack's directory.
+	Dir string
+	// LockHash identifies the pack's files as the lock records them.
+	LockHash string
+	// Source is where the pack was installed from (the lock's record).
+	Source string
+	// Profiles are the namespaced names of the pack profiles this load
+	// added (a project profile of the same name replaces the pack's and is
+	// not listed). ShadowedProfiles are the pack profiles a project profile
+	// replaced; the envelope still applies to them.
+	Profiles         []string
+	ShadowedProfiles []string
+	// Playbooks are the pack's playbooks (namespaced).
+	Playbooks []PackPlaybook
+	// RulesFile is the pack's rules.json, "" when it has none. Its rule ids
+	// are prefixed "<Short>." when read.
+	RulesFile string
+	// Skills are the pack's skill folders (relative to Dir). Delivery into
+	// worktrees is a later pass; the load only records them.
+	Skills []string
+	// MCPFile / AutomationsFile / EvalsDir are recorded for later passes.
+	MCPFile         string
+	AutomationsFile string
+	EvalsDir        string
+	// ReviewerChain are the namespaced reviewer profiles the pack names.
+	ReviewerChain []string
+	// Permissions is the pack's envelope.
+	Permissions PackPermissions
+	// OverridePermissions is set when the local layer lets project settings
+	// loosen the envelope; Loosened lists what they loosen (each "profile:
+	// key"), which doctor and the run provenance show.
+	OverridePermissions bool
+	Loosened            []string
+	// CursorApproveRepoMCPs is the local-layer opt-in (design §5.3).
+	CursorApproveRepoMCPs bool
+	// Backends is the manifest's support map (backend → native|inlined).
+	Backends map[string]string
+	// RequiredTools / RequiredEnv are the manifest's requires.tools and
+	// requires.env (names; a trailing "?" marks an optional variable).
+	RequiredTools []string
+	RequiredEnv   []string
+	// EgressEnforced is false while the profile configuration has no egress
+	// setting to enforce the envelope's egress keys with (#349 unmerged):
+	// the keys are parsed, validated and recorded only.
+	EgressEnforced bool
+}
+
+// Ref is the pack's "name@version" provenance label.
+func (p ResolvedPack) Ref() string { return p.Name + "@" + p.Version }
+
+// PackForProfile returns the resolved pack a profile came from (its Pack
+// field names it, or a project profile shadows one of the pack's), and
+// whether there is one.
+func (c *Config) PackForProfile(name string) (ResolvedPack, bool) {
+	if c == nil || name == "" {
+		return ResolvedPack{}, false
+	}
+	for _, p := range c.Packs {
+		if slices.Contains(p.Profiles, name) || slices.Contains(p.ShadowedProfiles, name) {
+			return p, true
+		}
+	}
+	return ResolvedPack{}, false
+}
+
+// PackResolver resolves cfg.PackEntries into cfg.Packs and the pack
+// profiles, and enforces the envelopes. Registered by internal/packs.
+type PackResolver func(cfg *Config) error
+
+var (
+	packResolverMu sync.RWMutex
+	packResolver   PackResolver
+)
+
+// RegisterPackResolver installs the resolver fromWorkflow calls for a
+// configuration that enables packs. internal/packs calls it from its init.
+func RegisterPackResolver(r PackResolver) {
+	packResolverMu.Lock()
+	defer packResolverMu.Unlock()
+	packResolver = r
+}
+
+// ErrNoPackSupport is the load error for a configuration that enables packs
+// in a binary without the pack resolver linked in.
+var ErrNoPackSupport = errors.New("config: packs are enabled but this binary was built without pack support")
+
+func resolvePacks(cfg *Config) error {
+	if len(cfg.PackEntries) == 0 {
+		return nil
+	}
+	packResolverMu.RLock()
+	r := packResolver
+	packResolverMu.RUnlock()
+	if r == nil {
+		return ErrNoPackSupport
+	}
+	return r(cfg)
+}
+
+// packKeys are the keys a `packs` entry may set.
+var packKeys = []string{"name", "version", "profiles", "override_permissions", "cursor_approve_repo_mcps"}
+
+// localOnlyPackKeys are honoured only in the local settings layer.
+var localOnlyPackKeys = []string{"override_permissions", "cursor_approve_repo_mcps"}
+
+// parsePackEntries reads the `packs` list. layer is the settings layer that
+// set it (a list section is set whole by one layer). Every malformed entry
+// is an error: a pack silently skipped would run the project without the
+// envelope it asked for, and a local-only key in another layer is refused
+// so nobody believes it took effect.
+func parsePackEntries(v any, layer string) ([]PackEntry, error) {
+	if v == nil {
+		return nil, nil
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return nil, fmt.Errorf("config: packs must be a list of {name, version} entries (got %T)", v)
+	}
+	out := make([]PackEntry, 0, len(list))
+	seen := map[string]bool{}
+	for i, item := range list {
+		at := fmt.Sprintf("packs[%d]", i)
+		m, ok := asStringMap(item)
+		if !ok {
+			return nil, fmt.Errorf("config: %s must be an object {name, version}", at)
+		}
+		for k := range m {
+			if !slices.Contains(packKeys, k) {
+				return nil, fmt.Errorf("config: %s.%s is not a pack setting (keys: %s)", at, k, strings.Join(packKeys, ", "))
+			}
+		}
+		name, _ := m["name"].(string)
+		version, _ := m["version"].(string)
+		name, version = strings.TrimSpace(name), strings.TrimSpace(version)
+		if name == "" || !strings.Contains(name, "/") {
+			return nil, fmt.Errorf("config: %s.name must be publisher/name", at)
+		}
+		if version == "" {
+			return nil, fmt.Errorf("config: %s.version must be a version range (e.g. \"^1.2\")", at)
+		}
+		if seen[name] {
+			return nil, fmt.Errorf("config: %s: pack %s is listed twice", at, name)
+		}
+		seen[name] = true
+		e := PackEntry{Name: name, Version: version}
+		if raw, has := m["profiles"]; has && raw != nil {
+			l, ok := raw.([]any)
+			if !ok {
+				return nil, fmt.Errorf("config: %s.profiles must be a list of profile names", at)
+			}
+			for _, p := range l {
+				s, ok := p.(string)
+				if !ok || strings.TrimSpace(s) == "" {
+					return nil, fmt.Errorf("config: %s.profiles must be a list of profile names", at)
+				}
+				e.Profiles = append(e.Profiles, strings.TrimSpace(s))
+			}
+		}
+		for _, k := range localOnlyPackKeys {
+			raw, has := m[k]
+			if !has || raw == nil {
+				continue
+			}
+			b, ok := raw.(bool)
+			if !ok {
+				return nil, fmt.Errorf("config: %s.%s must be true or false", at, k)
+			}
+			if b && layer != LayerLocal {
+				return nil, fmt.Errorf("config: %s.%s is honoured only in the local settings layer (.itervox/settings.local.jsonc), not the %s layer", at, k, layerLabel(layer))
+			}
+			if k == "override_permissions" {
+				e.OverridePermissions = b
+			} else {
+				e.CursorApproveRepoMCPs = b
+			}
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+func layerLabel(layer string) string {
+	if layer == "" {
+		return LayerWorkflow
+	}
+	return layer
+}
+
+// packsLayer is the layer that set the `packs` list: the highest settings
+// file that sets it, else WORKFLOW.md's front matter when it does.
+func packsLayer(front map[string]any, layers []settingsLayer) string {
+	layer := ""
+	if _, ok := front["packs"]; ok {
+		layer = LayerWorkflow
+	}
+	for _, l := range layers {
+		if _, ok := l.data["packs"]; ok && SettingsLayerRank(l.name) > SettingsLayerRank(layer) {
+			layer = l.name
+		}
+	}
+	return layer
+}
+
+// ReadPackEntries reads the merged `packs` list of a workflow and the layer
+// that set it, without loading the rest of the configuration. Doctor uses it
+// to report on packs even when the workflow does not load.
+func ReadPackEntries(workflowPath string) ([]PackEntry, string, error) {
+	wf, err := workflow.Load(workflowPath)
+	if err != nil {
+		return nil, "", err
+	}
+	layers, err := readSettingsLayers(workflowPath)
+	if err != nil {
+		return nil, "", err
+	}
+	layer := packsLayer(wf.Config, layers)
+	merged, _ := mergeLayers(wf.Config, layers)
+	entries, err := parsePackEntries(merged["packs"], layer)
+	return entries, layer, err
+}
+
+// packSettings are `itervox config show`'s rows for what enabled packs
+// contribute, each naming the pack it came from (Layer LayerPack, Path the
+// pack's ref and directory): the pack profiles and the envelope values they
+// took, the pack playbooks and the pack rules file.
+func packSettings(cfg *Config) []Setting {
+	if cfg == nil {
+		return nil
+	}
+	var out []Setting
+	for _, p := range cfg.Packs {
+		from := p.Ref() + " (" + p.Dir + ")"
+		for _, name := range p.Profiles {
+			out = append(out, Setting{Key: "agent.profiles." + name, Value: "pack profile", Layer: LayerPack, Path: from})
+			prof := cfg.Agent.Profiles[name]
+			for _, kv := range [][2]string{
+				{"isolation", prof.Isolation}, {"push", prof.Push}, {"permission_mode", prof.PermissionMode},
+			} {
+				if kv[1] != "" {
+					out = append(out, Setting{Key: "agent.profiles." + name + "." + kv[0], Value: kv[1], Layer: LayerPack, Path: from})
+				}
+			}
+		}
+		for _, name := range p.ShadowedProfiles {
+			out = append(out, Setting{Key: "agent.profiles." + name, Value: "project profile", Layer: LayerWorkflow,
+				Note: "replaces the profile of the same name from " + p.Ref() + "; the pack's permissions envelope still applies"})
+		}
+		for _, pb := range p.Playbooks {
+			out = append(out, Setting{Key: "playbooks." + pb.Name, Value: pb.Path, Layer: LayerPack, Path: from})
+		}
+		if p.RulesFile != "" {
+			out = append(out, Setting{Key: "rules." + p.Short + ".*", Value: p.RulesFile, Layer: LayerPack, Path: from})
+		}
+		if p.OverridePermissions {
+			out = append(out, Setting{Key: "packs." + p.Name + ".override_permissions", Value: true, Layer: LayerLocal,
+				Note: "project settings may loosen this pack's permissions envelope"})
+		}
+	}
+	return out
+}

@@ -759,6 +759,15 @@
       "title": "Hub",
       "type": "object"
     },
+    "packs": {
+      "description": "The installed packs this project enables (itervox pack enable): profiles, playbooks and rules with a permissions envelope.",
+      "items": {
+        "type": "object"
+      },
+      "title": "Packs",
+      "type": "array",
+      "x-itervox-group": "Packs"
+    },
     "polling": {
       "additionalProperties": false,
       "description": "How often the tracker is polled.",

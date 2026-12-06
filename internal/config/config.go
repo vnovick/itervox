@@ -496,6 +496,11 @@ type AgentProfile struct {
 	// default) runs nothing. YAML key: verify. Load-time only: the
 	// dashboard profile editor carries it over.
 	Verify []VerifyCheck
+	// Pack is the "publisher/name@version" of the enabled pack this profile
+	// came from (docs/design/packs.md); "" for a project profile. Set by the
+	// pack resolver at load; read-only after it. The profile editor never
+	// writes a pack profile into WORKFLOW.md.
+	Pack string
 }
 
 // AgentConfig holds agent runner settings.
@@ -933,6 +938,13 @@ type Config struct {
 	// (#245). cmd/itervox watches them alongside WORKFLOW.md with these
 	// hashes as the baselines. Set by Load; read-only after startup.
 	SettingsFiles []SettingsFile
+	// PackEntries is the `packs` settings list (enabled packs), and
+	// PacksLayer the settings layer that set it. Packs are the entries the
+	// load resolved (installed, lock-verified, envelope checked). All three
+	// are load-time and read-only after it (not in the cfgMu allowlist).
+	PackEntries []PackEntry
+	PacksLayer  string
+	Packs       []ResolvedPack
 }
 
 // PREventsConfig is pr_events (#173).
@@ -963,6 +975,7 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	report := frontMatterReport(wf.Config, layers)
+	packLayer := packsLayer(wf.Config, layers)
 	if len(layers) > 0 {
 		wf.Config, _ = mergeLayers(wf.Config, layers)
 	}
@@ -979,7 +992,7 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("config: agent.enable_agent_teams has been removed; delete this field from WORKFLOW.md (see CHANGELOG)")
 		}
 	}
-	cfg, err := fromWorkflow(wf, path)
+	cfg, err := fromWorkflow(wf, path, packLayer)
 	if err != nil {
 		return nil, err
 	}
@@ -990,7 +1003,8 @@ func Load(path string) (*Config, error) {
 }
 
 // fromWorkflow builds a Config from a parsed Workflow, applying all defaults.
-func fromWorkflow(wf *workflow.Workflow, workflowPath string) (*Config, error) {
+// packLayer is the settings layer that set the `packs` list (packsLayer).
+func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Config, error) {
 	raw := wf.Config
 
 	cfg := &Config{
@@ -1373,6 +1387,28 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath string) (*Config, error) {
 			slog.Warn("config: schedules: is deprecated; migrate to automations:", "count", len(legacy))
 		}
 		cfg.Automations = legacy
+	}
+
+	// Packs: parsed after everything else, since the resolver adds pack
+	// profiles next to the project's and checks the envelope against the
+	// project's agent and guardrails settings.
+	entries, err := parsePackEntries(raw["packs"], packLayer)
+	if err != nil {
+		return nil, err
+	}
+	cfg.PackEntries, cfg.PacksLayer = entries, packLayer
+	if err := resolvePacks(cfg); err != nil {
+		return nil, err
+	}
+	if len(cfg.Packs) > 0 {
+		// The pack profiles joined after the profile checks above ran:
+		// run the ones that look across profiles again.
+		if err := ValidateIsolationHosts(cfg.Agent); err != nil {
+			return nil, err
+		}
+		if err := ValidatePushDaemon(cfg); err != nil {
+			return nil, err
+		}
 	}
 
 	return cfg, nil
