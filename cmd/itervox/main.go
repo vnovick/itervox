@@ -378,6 +378,9 @@ func main() {
 		case "task": // #251
 			runTask(os.Args[2:])
 			return
+		case "knowledge": // the project brief
+			runKnowledge(os.Args[2:])
+			return
 		case "watch", "logs", "pause", "resume", "dispatch", "workers", "reply", "approve": // #120, #240
 			runClientCommand(os.Args[1], os.Args[2:])
 			return
@@ -1237,6 +1240,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 			ChangeReview:    changeReviewAdapter{orch: orch, tr: tr, moveState: adapter.UpdateIssueState}, // #238: line comments, PR reviews, the diff's PR source
 			GitHubPRs:       githubPRs,                                                                    // #238: the PR-event watcher's GitHub client
 			Playbooks:       playbooksAdapter{orch: orch},                                                 // #218: playbooks, decision logs, verify-skill issue
+			Knowledge:       newKnowledgeAdapter(orch, cfg, tr),                                           // the project brief: files + refresh requests
 			Attestations:    attestationsAdapter{orch: orch},                                              // signed checks: records + verified, off the event loop
 			Tasks:           newTasksAdapter(orch, workflowPath),                                          // #251: New task and task templates
 			SteeringPhrases: cfg.Sessions.SteeringPhrases,                                                 // #218

@@ -759,6 +759,67 @@
       "title": "Hub",
       "type": "object"
     },
+    "knowledge": {
+      "additionalProperties": false,
+      "description": "The project brief: per-project context from the tracker, approved by a person, given to runs as untrusted data. Read at startup.",
+      "properties": {
+        "auto_approve_template": {
+          "default": false,
+          "description": "Write a brief compiled by the deterministic template (the cited, truncated tracker sources) without an approval step. An agent-drafted brief always waits for approval. Read at startup.",
+          "title": "Auto-approve template briefs",
+          "type": "boolean",
+          "x-itervox-group": "Knowledge"
+        },
+        "draft_profile": {
+          "default": "",
+          "description": "Profile whose backend summarises the sources into a brief in a short, sandboxed, budgeted call. Empty: the reviewer profile; \"template\": never call an agent. Read at startup.",
+          "title": "Drafting profile",
+          "type": "string",
+          "x-itervox-group": "Knowledge"
+        },
+        "draft_timeout_ms": {
+          "default": 120000,
+          "description": "Past this the drafting call is stopped and the template is used. Read at startup.",
+          "minimum": 1,
+          "title": "Drafting timeout (ms)",
+          "type": "integer",
+          "x-itervox-group": "Knowledge"
+        },
+        "draft_token_budget": {
+          "default": 12000,
+          "description": "Past this many tokens the drafting call is stopped and the template is used. Read at startup.",
+          "minimum": 1,
+          "title": "Drafting token budget",
+          "type": "integer",
+          "x-itervox-group": "Knowledge"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Read each project's overview, documents, initiatives and milestones from the tracker (Linear), propose a cited brief for approval, and give runs the approved brief plus the issue's goal chain. Read at startup.",
+          "title": "Project brief",
+          "type": "boolean",
+          "x-itervox-group": "Knowledge"
+        },
+        "refresh_interval_hours": {
+          "default": 24,
+          "description": "How often each project's sources are re-read and compared with its brief; at most one drafting call per project per interval. Read at startup.",
+          "minimum": 1,
+          "title": "Refresh interval (hours)",
+          "type": "integer",
+          "x-itervox-group": "Knowledge"
+        },
+        "token_budget": {
+          "default": 1500,
+          "description": "The most tokens a run's project context block (goal chain + brief) may take. Read at startup.",
+          "minimum": 1,
+          "title": "Prompt budget (tokens)",
+          "type": "integer",
+          "x-itervox-group": "Knowledge"
+        }
+      },
+      "title": "Knowledge",
+      "type": "object"
+    },
     "polling": {
       "additionalProperties": false,
       "description": "How often the tracker is polled.",

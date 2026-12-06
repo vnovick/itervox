@@ -175,6 +175,9 @@ type DoctorReport struct {
 	// GitignoreMissingLines reports missing required lines in .itervox/.gitignore,
 	// if the file exists but is incomplete.
 	GitignoreMissingLines []string
+	// StaleKnowledgeBriefs are the projects whose approved brief the last
+	// refresh found stale (the project brief), each with what changed.
+	StaleKnowledgeBriefs []string
 	// UnresolvableProfileCommands lists "profile: command" pairs whose agent
 	// binary is not on PATH. Without this, a mis-resolved command surfaced
 	// only at dispatch time as a runtime failure buried in the daemon log —
@@ -429,6 +432,7 @@ func collectDoctorReport(workflowPath string) (DoctorReport, *config.Config) {
 		}
 	}
 	report.APIToken = doctorAPITokenSource(workflowPath, cfg)
+	report.StaleKnowledgeBriefs = staleKnowledgeBriefs(workflowPath) // the project brief: files only
 
 	// Gitignore completeness check: verify that .itervox/.gitignore contains
 	// all required lines. If the file exists but is incomplete (e.g., after a
@@ -649,6 +653,9 @@ func renderDoctorReport(r DoctorReport) string {
 	renderPermissionsCheck(&b, r.Permissions)
 	renderModelServerCheck(&b, r.ModelServers)
 	renderLanesCheck(&b, r.Lanes)
+	for _, s := range r.StaleKnowledgeBriefs {
+		fmt.Fprintf(&b, "WARNING: project brief is stale: %s — review the proposal with `itervox knowledge status`\n", s)
+	}
 	if len(r.GitignoreMissingLines) > 0 {
 		fmt.Fprintf(&b, "WARNING: .itervox/.gitignore missing lines (add to prevent accidental commits): %s — run `itervox init --update --workflow %s` to fix\n",
 			strings.Join(r.GitignoreMissingLines, ", "), r.Workflow)
