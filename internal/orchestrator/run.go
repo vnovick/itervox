@@ -248,6 +248,32 @@ func retryAs(state State, issueID, reviewerProfile string) {
 	}
 }
 
+// beforeExitKey carries the cleanup a worker must finish before it sends
+// its exit (withBeforeExit).
+type beforeExitKey struct{}
+
+// withBeforeExit returns ctx carrying fn, which deliverExit runs before the
+// worker's exit event is sent: the event loop may start the next run on
+// the same worktree (a reviewer) or clear it the moment it handles the
+// exit, so what this run put in the worktree must be gone by then. fn must
+// be safe to call more than once (the worker also defers it for paths that
+// end without an exit). An fn already on ctx runs after the new one.
+func withBeforeExit(ctx context.Context, fn func()) context.Context {
+	if prev, ok := ctx.Value(beforeExitKey{}).(func()); ok && prev != nil {
+		next := fn
+		fn = func() { next(); prev() }
+	}
+	return context.WithValue(ctx, beforeExitKey{}, fn)
+}
+
+// runBeforeExit runs the cleanup withBeforeExit put on ctx, if any. Worker
+// goroutine.
+func runBeforeExit(ctx context.Context) {
+	if fn, ok := ctx.Value(beforeExitKey{}).(func()); ok && fn != nil {
+		fn()
+	}
+}
+
 // markFinishing reports that the worker's run has started to finish. Safe to
 // call from the worker goroutine; a no-op without a run.
 func markFinishing(ctx context.Context) {

@@ -49,6 +49,23 @@ func (im *importer) source(s string) {
 	}
 }
 
+// importMarkers are the paths detect() looks for under an import root.
+var importMarkers = []string{
+	".claude-plugin/plugin.json", ".claude", ".mcp.json", ".agents/skills", ".codex",
+	"AGENTS.md", ".cursor", ".opencode", "opencode.json", "opencode.jsonc",
+}
+
+// hasImportSource reports whether dir holds anything detect() reads: an
+// extracted zip whose root does is never unwrapped (zipRoot).
+func hasImportSource(dir string) bool {
+	for _, m := range importMarkers {
+		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(m))); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // detect finds and converts every source format under the import root.
 func (im *importer) detect() {
 	r := im.root

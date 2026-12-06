@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -112,25 +113,46 @@ func StageIn(base, src, daemonVersion string) (*Staged, error) {
 }
 
 // extractZip extracts a pack zip into dest and returns the pack's root:
-// dest, or the single top-level folder when the manifest sits in one.
+// dest, or the single top-level folder when it is a wrapper (zipRoot).
 func extractZip(zipPath, dest string) (string, error) {
 	if err := extractZipFiles(zipPath, dest); err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(filepath.Join(dest, ManifestFile)); err == nil {
+	hasManifest := func(dir string) bool {
+		_, err := os.Stat(filepath.Join(dir, ManifestFile))
+		return err == nil
+	}
+	root, err := zipRoot(dest, hasManifest)
+	if err != nil {
+		return "", err
+	}
+	if !hasManifest(root) {
+		return "", fmt.Errorf("packs: %s has no %s at its root", zipPath, ManifestFile)
+	}
+	return root, nil
+}
+
+// zipContentDirs are folders a zip's single top-level entry can be that
+// are content in their own right (a tool's project folder), never a
+// wrapper around the content.
+var zipContentDirs = []string{".agents", ".claude", ".claude-plugin", ".codex", ".cursor", ".opencode"}
+
+// zipRoot is the one rule for where an extracted zip's content starts,
+// shared by install and import: dest itself when isRoot accepts it, else
+// its single top-level folder when that folder is a wrapper (the only
+// entry, a directory, and not one of zipContentDirs), else dest.
+func zipRoot(dest string, isRoot func(dir string) bool) (string, error) {
+	if isRoot(dest) {
 		return dest, nil
 	}
 	entries, err := os.ReadDir(dest)
 	if err != nil {
 		return "", err
 	}
-	if len(entries) == 1 && entries[0].IsDir() {
-		inner := filepath.Join(dest, entries[0].Name())
-		if _, err := os.Stat(filepath.Join(inner, ManifestFile)); err == nil {
-			return inner, nil
-		}
+	if len(entries) == 1 && entries[0].IsDir() && !slices.Contains(zipContentDirs, entries[0].Name()) {
+		return filepath.Join(dest, entries[0].Name()), nil
 	}
-	return "", fmt.Errorf("packs: %s has no %s at its root", zipPath, ManifestFile)
+	return dest, nil
 }
 
 // extractZipFiles extracts a zip's regular files into dest, refusing path

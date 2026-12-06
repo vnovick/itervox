@@ -15,6 +15,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -511,8 +512,14 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// ends. A run that cannot get them does not start.
 	// The flags go on each turn's command (turnCommand), never on
 	// agentCommand, which an input-required entry records for the resume.
+	// The cleanup runs before the exit is sent (deliverExit → runBeforeExit),
+	// never after: handling the exit, the event loop may start a reviewer
+	// on this worktree or clear it at once. The defer covers a path that
+	// ends without an exit; sync.OnceFunc makes the second call a no-op.
 	packCtx, packArgs, packCleanup, packErr := o.preparePackDelivery(ctx, issue.Identifier, profileName, profilesSnap[profileName], backend, wsPath, workerHost)
+	packCleanup = sync.OnceFunc(packCleanup)
 	defer packCleanup()
+	ctx = withBeforeExit(packCtx, packCleanup)
 	turnCommand := agentCommand
 	if packErr == nil {
 		turnCommand, packErr = agent.AppendCommandArgs(agentCommand, packArgs)
@@ -526,7 +533,6 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		o.sendExit(ctx, issue, attempt, TerminalFailed, packErr)
 		return
 	}
-	ctx = packCtx
 
 	var claudeSessionID *string
 	// Pre-populate sessionID for --resume when this worker is continuing an
@@ -2120,6 +2126,9 @@ func (o *Orchestrator) deliverExit(ctx context.Context, issue domain.Issue, ev O
 	// The run is finishing from here: a reconcile tick that runs while this
 	// exit is queued must leave the run to it (#125).
 	markFinishing(ctx)
+	// What the run delivered into the worktree (pack skills, MCP files) is
+	// removed before the loop can act on the exit (C21).
+	runBeforeExit(ctx)
 	ev.RunID = runIDFrom(ctx)
 	settleRunUsage(ctx, ev.RunEntry) // #136: the run's final usage
 	// If the worker context is already cancelled (e.g. user-triggered pause via

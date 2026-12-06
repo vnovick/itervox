@@ -157,9 +157,8 @@ func Import(src string, opts ImportOptions) (*Imported, error) {
 		if err := extractZipFiles(src, tmp); err != nil {
 			return nil, err
 		}
-		root = tmp
-		if entries, err := os.ReadDir(tmp); err == nil && len(entries) == 1 && entries[0].IsDir() {
-			root = filepath.Join(tmp, entries[0].Name())
+		if root, err = zipRoot(tmp, hasImportSource); err != nil {
+			return nil, fmt.Errorf("packs: import: %w", err)
 		}
 	}
 	if opts.AgentsMD == "" {
