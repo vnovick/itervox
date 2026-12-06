@@ -87,7 +87,10 @@ func stripBackendHint(command string) string {
 // the pair would route e.g. "claude ..." to the Codex runner, which runs
 // `claude ... exec --json`. Refusing is preferred over inventing the other
 // backend's command, which would drop the configured flags and model
-// (mapping to a configured per-backend command is CORE-054).
+// (mapping to a configured per-backend command is CORE-054). The one
+// exception is a pack profile, which carries its own command per backend
+// its pack lists (AgentProfile.BackendCommands, packs §5.4): the request is
+// then honoured with that command.
 //
 // Pure: no goroutines, no locks, no global reads.
 func resolveDispatchTarget(in dispatchTargetInput) dispatchTarget {

@@ -31,7 +31,7 @@ func claudePluginFiles() map[string]string {
 			"templated": {"command": "srv", "args": ["--key=${API_KEY}"]}
 		}}`,
 		"hooks/hooks.json": `{"hooks": {}}`,
-		"README.md":        "# Sec Helper",
+		"README.md":        "# Sec Helper\n\nexport GITHUB_TOKEN=" + fakeGitHubToken + "\n",
 	}
 }
 
@@ -79,6 +79,7 @@ func TestImportClaudePlugin(t *testing.T) {
 	assert.Contains(t, report, "the value of GITHUB_TOKEN was dropped")
 	assert.NotContains(t, report, "the value of GH_HOST", "a ${VAR} reference keeps its meaning")
 	assert.Contains(t, report, "$ARGUMENTS")
+	assert.Contains(t, report, "README.md: text that looked like a credential was redacted")
 
 	dir, p := writeImported(t, r)
 	m := p.Manifest

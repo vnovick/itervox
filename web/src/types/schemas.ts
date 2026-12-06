@@ -323,6 +323,7 @@ export const PromptPartsSchema = z.object({
   playbook: z.string().optional(), // #218 — absent when the run had no playbook
   task: z.string().optional(), // #251 — absent when the run had no task instructions
   pack: z.string().optional(), // packs §8 — absent when the profile came from no pack
+  skills: z.string().optional(), // packs §5.2 — absent unless an inlined pack's skills block was in the prompt
   template: z.string().optional(),
 });
 

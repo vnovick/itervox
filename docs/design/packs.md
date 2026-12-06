@@ -1,6 +1,8 @@
 # Packs: format and manifest (v1 draft)
 
-**Status:** Proposed. Nothing here is implemented yet.
+**Status:** v1 implemented on `packs/v1` except signatures, a registry, egress
+enforcement (#349), automations/evals wiring and an omp runner; see
+`site/src/content/docs/guides/packs.mdx` for what ships.
 **Date:** 2026-11-28
 
 A pack is a directory, or a zip of one, that installs a ready-made agent crew
@@ -215,10 +217,15 @@ flags, so nothing is written into the repository's own config:
 | Backend | Delivery |
 |---|---|
 | Claude Code | `--mcp-config <generated JSON>` (`mcpServers` shape) |
-| Codex | `-c mcp_servers.<name>.command=...` overrides (a project `.codex/config.toml` is ignored when the project is untrusted, so flags are the reliable route) |
-| OpenCode | `OPENCODE_CONFIG_CONTENT` (inline JSON config, merged above the project's `opencode.json` and below managed settings) carrying `mcp.servers.<pack>.<name>` entries (`type: local`, `command`, `environment` values as `{env:NAME}`); nothing is written to disk, and namespaced names never replace the repo's own servers |
+| Codex | `-c mcp_servers.<name>.command=...` / `.args` / `.env_vars` overrides (a project `.codex/config.toml` is ignored when the project is untrusted, so flags are the reliable route) |
+| OpenCode | `OPENCODE_CONFIG_CONTENT` (inline JSON config, merged above the project's `opencode.json` and below managed settings) carrying `mcp.servers.<pack>_<name>` entries (`type: local`, `command`, `environment` values as `{env:NAME}`); nothing is written to disk, and namespaced names never replace the repo's own servers |
 | Cursor CLI | no config-path flag; the run writes the servers into the worktree's `.cursor/mcp.json` (`mcpServers`, values as `${env:NAME}` interpolation, so no secret reaches the file) and passes `--approve-mcps`, only when the repo has no `.cursor/mcp.json` of its own (see below); the file is removed when the run exits |
 | omp | no config-path flag found; omp loads project MCP files without asking, so the run writes the pack's servers (`mcpServers` shape) into the worktree's `.omp/mcp.json`, merged into a copy of the repo's own file when it has one, and restores or removes it when the run exits; secret values are passed from the daemon's environment, never written. omp already loads the repo's own servers, so this widens nothing |
+
+Server names are `<pack>_<name>` on every backend: Codex reads a `-c` key
+as a dotted path, so a dot would nest (checked in `codex-rs`
+`utils/cli/src/config_override.rs`), and pack names hold no `_`, so the
+split is unambiguous.
 
 A backend with no confirmed delivery route makes `validate` downgrade that
 backend to "no MCP" and say so; a profile that requires an MCP server is then

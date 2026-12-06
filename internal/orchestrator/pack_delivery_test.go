@@ -41,6 +41,8 @@ type packRecordingRunner struct {
 	watch  []string
 	turns  []packTurn
 	result func(ctx context.Context) (agent.TurnResult, error)
+	// inputRequired is the input-required entry the run's exit carried.
+	inputRequired *InputRequiredEntry
 }
 
 func (r *packRecordingRunner) RunTurn(ctx context.Context, _ agent.Logger, _ func(agent.TurnResult), _ *string, prompt, _, command, _, _ string, _, _ int, _ agent.PermissionMode) (agent.TurnResult, error) {
@@ -137,6 +139,7 @@ func runPackWorker(t *testing.T, ctx context.Context, rp config.ResolvedPack, ba
 	for ev := range o.events {
 		if ev.Type == EventWorkerExited {
 			exit = ev.RunEntry
+			runner.inputRequired = ev.InputRequiredEntry
 		}
 	}
 	return runner, exit
@@ -428,4 +431,23 @@ func TestPackSkillsBlockIsADigestComponentOnlyWhenPresent(t *testing.T) {
 	// On a backend the pack lists natively, the same pack has no block.
 	cd, _ := profilePromptComponents(cfg, "secfix.fixer", "codex", false, rules.Set{}, memory.Selection{}, "").digest()
 	assert.NotEqual(t, id, cd)
+}
+
+// TestInputRequiredEntryRecordsNoPackArgs: the delivery flags go on the
+// turn's command only; the command an input-required entry records (and a
+// resume runs again, delivering afresh) carries no --mcp-config path that
+// is gone once the run ended.
+func TestInputRequiredEntryRecordsNoPackArgs(t *testing.T) {
+	t.Setenv("OSV_TOKEN", "x")
+	ws := gitWorktree(t)
+	runner, exit := runPackWorker(t, t.Context(), testPack(t, allNative), "claude", "claude --model sonnet", ws, "", func(context.Context) (agent.TurnResult, error) {
+		return agent.TurnResult{ResultText: "need input", InputRequired: true, SessionID: "s1"}, nil
+	})
+	require.Len(t, runner.turns, 1)
+	assert.Contains(t, runner.turns[0].command, "--mcp-config")
+	require.NotNil(t, exit)
+	assert.Equal(t, TerminalInputRequired, exit.TerminalReason)
+	require.NotNil(t, runner.inputRequired)
+	assert.Equal(t, "claude --model sonnet", runner.inputRequired.Command)
+	assertNothingLeft(t, ws)
 }

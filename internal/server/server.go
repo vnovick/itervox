@@ -185,7 +185,9 @@ type HistoryPromptParts struct {
 	// Task is the digest of the run's task instructions block (#251).
 	Task string `json:"task,omitempty"`
 	// Pack is the digest of the run's pack provenance (packs §8).
-	Pack     string `json:"pack,omitempty"`
+	Pack string `json:"pack,omitempty"`
+	// Skills is the digest of the run's `## Skills` block (packs §5.2).
+	Skills   string `json:"skills,omitempty"`
 	Template string `json:"template,omitempty"`
 }
 

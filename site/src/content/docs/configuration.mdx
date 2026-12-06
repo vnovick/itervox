@@ -1071,9 +1071,11 @@ A pack is a directory or zip with an `itervox-pack.jsonc` manifest that adds rea
 | `version` | string | A semver range (`^1.2`, `~1.2.3`, `>=1.0 <2`, `1.2.0`); the highest installed version in it is used. |
 | `profiles` | string[] | The pack profiles to enable; all when absent. |
 | `override_permissions` | bool | Lets project settings loosen the pack's envelope. Honoured only in `.itervox/settings.local.jsonc`; `itervox doctor` and each run's history show it. |
-| `cursor_approve_repo_mcps` | bool | Local layer only; recorded for the per-backend MCP delivery that comes with a later version. |
+| `cursor_approve_repo_mcps` | bool | Lets a pack's MCP servers reach Cursor CLI when the repository has its own `.cursor/mcp.json` (merged into a copy for the run, approving the repository's servers too). Honoured only in `.itervox/settings.local.jsonc`; `itervox doctor` shows it. |
 
 Pack content has the lowest precedence. Its profiles appear as `<packname>.<profile>` (for `acme/secfix`, `secfix.fixer`), its playbooks as `<packname>.<name>`, and its rule ids are prefixed `<packname>.`; a project profile, playbook or rule with the same full name wins. The envelope (`isolation`, `push`, `permission_mode`, `allowed_actions`, `lanes`) is the default of the pack's profiles and a ceiling: project settings that loosen it (`isolation: none`, `push: agent`, `permission_mode: bypass`, an action outside `allowed_actions`, excluding a human-lane path, `guardrails.enabled: false` under `push: daemon` or lanes) fail the load with an error naming the pack and the key. The envelope's `egress` keys are validated and recorded; this version does not enforce them yet. Each run records `pack: name@version` and the lock hash, and the pack is part of its prompt digest. Read at load time.
+
+At run time the pack's skills are written into the worktree for the run (or listed in a `## Skills` prompt block for a backend the manifest marks `inlined`), its MCP servers reach the backend's CLI by its own route, and a pack profile keeps the pack's model and flags when the issue's backend changes; a run that cannot get its MCP servers is refused before the agent starts. `itervox pack import` converts a Claude Code plugin, Codex skills, Cursor rules or an OpenCode tree into a pack, and `itervox pack update` installs a newer version within the enabled range. See [Packs](/guides/packs/).
 
 ---
 

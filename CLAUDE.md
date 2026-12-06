@@ -610,6 +610,32 @@ the dashboard refuses to edit or delete it). Run provenance (`Pack`,
 `recordHistory` / the stall exit only; the pack is a prompt-digest component
 only when present (`TestNoPackDigestIsByteIdenticalToBeforePacks`).
 
+**Delivery is worker-side, never State (pass 2).** The load also keeps each
+skill's lock-checked bytes (`ResolvedPack.SkillFiles`, `ProfileSkills`), the
+MCP servers (`MCPServers`) and a pack profile's command on every other
+runnable backend its pack lists (`AgentProfile.BackendCommands`, load-time).
+`runWorker` calls `preparePackDelivery` (internal/orchestrator/pack_*.go)
+after before_run and defers its cleanup, so every exit removes what it
+wrote: skills go into the worktree as `<pack>.<skill>` under
+`.agents/skills` and `.claude/skills` (info/exclude via
+`workspace.ExcludePaths`, a marker file; a project skill of that name refuses
+the run), or — for an `inlined` backend — into a `## Skills` prompt block
+(`packSkillsBlock`, pure, shared by the worker, startRun's digest and
+`ComposeEvalPrompt`; a digest component only when present,
+`TestNoSkillsDigestIsByteIdenticalToBeforeSkills`). MCP servers
+(`<pack>_<server>`) reach the CLI by `agent.MCPRouteFor`: claude
+`--mcp-config` temp file, codex `-c mcp_servers.*`, opencode
+`OPENCODE_CONFIG_CONTENT` (RunEnv), cursor worktree `.cursor/mcp.json` +
+`--approve-mcps` (a repo file only with the local-layer
+`cursor_approve_repo_mcps`: merged, `--skip-worktree`, restored); omp is a
+registered seam with no route. Env values are never written (names only). A
+run with no route, a missing required variable or an SSH host is refused
+before the agent starts. The added flags go on each turn's command only,
+never on the command an input-required entry records. The dispatch resolver
+uses `BackendCommands` when the issue's backend changes
+(`packBackendCommand`). `itervox pack import` / `update` live in
+`internal/packs/import*.go` / `update.go` (+ cmd/itervox/pack_import_cmd.go).
+
 ### `itervox run` is the same orchestrator in one-shot mode
 
 `itervox run --issue <id>` (#252, `cmd/itervox/run_cmd*.go`) does not
@@ -643,7 +669,8 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   the daemon's blocks (reply envelope, handoffs, run context), then the
   profile tail `profilePromptTail` shares with the eval composer: `## Rules`
   → `## Memory` (#202) → SOUL.md → INSTRUCTIONS.md → `## Playbook: <name>`
-  (#218, worker runs only) → automation instructions / action notice /
+  (#218, worker runs only) → task instructions (#251) → `## Skills` (an
+  inlined pack backend only) → automation instructions / action notice /
   sub-agent roster. Concatenated and passed to the agent subprocess via
   stdin/argv depending on backend. SOUL is the compact identity ("who you
   are"); INSTRUCTIONS is the operational/behavioural rules; the playbook is
@@ -819,10 +846,12 @@ playbook (task-type playbooks, #218 — imports config only; used by
           orchestrator, app, packs and cmd/itervox)
 
 packs (docs/design/packs.md: manifest parse/validation, install + lock,
-       the config.PackResolver, envelope, doctor checks — imports config,
-       atomicfs, logging, playbook, rules; registers itself with config from
-       init; imported by cmd/itervox and, blank, internal/evals; never
-       orchestrator or server)
+       the config.PackResolver, envelope, doctor checks, import + update —
+       imports config, atomicfs, logging, playbook, rules (+ yaml.v3);
+       registers itself with config from init; imported by cmd/itervox and,
+       blank, internal/evals; never orchestrator or server: run-time
+       delivery is internal/orchestrator/pack_*.go over the load's
+       ResolvedPack, with the CLI shapes in internal/agent/mcp.go)
 
 agent (claude/codex subprocess runners — imports domain, config, procgroup,
        logging)
