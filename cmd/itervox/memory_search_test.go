@@ -17,6 +17,7 @@ import (
 	"github.com/vnovick/itervox/internal/agentactions"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/memory"
+	"github.com/vnovick/itervox/internal/orchestrator"
 	"github.com/vnovick/itervox/internal/server"
 )
 
@@ -151,4 +152,36 @@ func TestMemorySearchActionArgs(t *testing.T) {
 	assert.Error(t, err)
 	_, _, err = memorySearchActionArgs([]string{"--query", "x", "--limit", "21"}, &stderr)
 	assert.Error(t, err)
+}
+
+// TestMemorySearchReportsUnreadableMemoryFile: a memory file that does not
+// parse is not silently treated as "no memory": the search answers from
+// the other file with partial: true and the unreadable scope, and records
+// the failure (RecentFailures).
+func TestMemorySearchReportsUnreadableMemoryFile(t *testing.T) {
+	dir := t.TempDir()
+	wf := filepath.Join(dir, "WORKFLOW.md")
+	require.NoError(t, os.WriteFile(wf, []byte("---\n---\n"), 0o644))
+	private := filepath.Join(dir, "home", "memory.json")
+	t.Setenv(memory.UserMemoryEnv, private)
+	require.NoError(t, os.MkdirAll(filepath.Dir(private), 0o755))
+	require.NoError(t, os.WriteFile(private, []byte(`{"memories": [`), 0o600))
+	raw, err := json.Marshal(map[string]any{"memories": []map[string]any{memEntry("deploy-freeze", "Deploys are frozen on Fridays.", nil)}})
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".itervox"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".itervox", "memory.json"), raw, 0o644))
+
+	var recorded []orchestrator.FailureRecord
+	a := &memoryAdapter{cfg: &config.Config{WorkflowPath: wf}, failures: func(r orchestrator.FailureRecord) bool {
+		recorded = append(recorded, r)
+		return true
+	}}
+	out := a.SearchMemory(t.Context(), "deploy", "implementer", 5)
+	require.Len(t, out.Results, 1)
+	assert.Equal(t, "deploy-freeze", out.Results[0].ID)
+	assert.True(t, out.Partial)
+	assert.Equal(t, []memory.Scope{memory.ScopePrivate}, out.Unreadable)
+	require.Len(t, recorded, 1)
+	assert.Equal(t, "memory", recorded[0].Source)
+	assert.Contains(t, recorded[0].Message, "private")
 }

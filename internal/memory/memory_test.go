@@ -102,6 +102,10 @@ func TestMemoryRejectsEntriesOverSizeCap(t *testing.T) {
 // useCount of the entries it names, skipping ids no longer present.
 func TestMemoryStoreCRUDAndRecordUse(t *testing.T) {
 	s, user, _ := testStore(t)
+	// A clock that moves on every step, so a timestamp restamped where it
+	// must be kept (restore) shows.
+	clock := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { clock = clock.Add(time.Minute); return clock }
 	e, err := s.Create(Entry{Text: "this repo uses pnpm", Type: TypeFact, Tags: []string{"tooling"}})
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(e.ID, "m-"))
@@ -111,10 +115,18 @@ func TestMemoryStoreCRUDAndRecordUse(t *testing.T) {
 	pinned, err := s.Pin(e.ID, true)
 	require.NoError(t, err)
 	assert.True(t, pinned.Pinned)
+	onDisk := ReadFile(ScopePrivate, user)
+	require.NoError(t, onDisk.Err)
+	require.Len(t, onDisk.Entries, 1)
+	assert.True(t, onDisk.Entries[0].Pinned, "pin round-trips through the file")
 
 	archived := StatusArchived
 	_, err = s.Update(e.ID, Patch{Status: &archived})
 	require.NoError(t, err)
+	onDisk = ReadFile(ScopePrivate, user)
+	require.NoError(t, onDisk.Err)
+	assert.Equal(t, StatusArchived, onDisk.Entries[0].Status, "update round-trips through the file")
+	assert.True(t, onDisk.Entries[0].Updated.After(e.Created), "an edit stamps updated")
 	_, err = s.Update("nope", Patch{Status: &archived})
 	require.ErrorIs(t, err, ErrNotFound)
 
@@ -134,9 +146,16 @@ func TestMemoryStoreCRUDAndRecordUse(t *testing.T) {
 	deleted, err := s.Delete(e.ID)
 	require.NoError(t, err)
 	assert.Empty(t, ReadFile(ScopePrivate, user).Entries)
+	assert.True(t, deleted.Pinned)
+	assert.Equal(t, StatusArchived, deleted.Status)
 	restored, err := s.Create(deleted)
 	require.NoError(t, err)
 	assert.Equal(t, deleted, restored, "undo restores the entry as it was")
+	assert.True(t, restored.Created.Equal(e.Created), "restore keeps created although the clock moved on")
+	onDisk = ReadFile(ScopePrivate, user)
+	require.NoError(t, onDisk.Err)
+	require.Len(t, onDisk.Entries, 1)
+	assert.Equal(t, deleted, onDisk.Entries[0], "and the file holds it as it was")
 
 	info, err := os.Stat(user)
 	require.NoError(t, err)

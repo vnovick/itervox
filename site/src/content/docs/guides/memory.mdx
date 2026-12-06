@@ -98,7 +98,7 @@ For meaning rather than words, point Itervox at an embeddings server you run you
 }
 ```
 
-Any OpenAI-compatible `/v1/embeddings` endpoint works; Itervox bundles no model. The BM25 and embedding rankings are fused with reciprocal rank fusion, so an entry that says "SSO callback" can surface for an issue about "sign-in" with no word in common. Dispatch never waits for the server: vectors are computed off the dispatch path (at startup and on each tracker poll) and cached as int8 in `.itervox/memory-vectors.json` (gitignored) and `~/.itervox/memory-vectors.json`, keyed by a hash of each entry, so an edited entry is embedded again and nothing else is. If the server is down, slow (`embeddings.timeout_ms`, default 2000) or the issue was not embedded yet, the run is ranked with BM25 and the fallback is counted in `itervox_memory_embedding_fallbacks_total`. See [`memory`](/configuration/#memory) for every key.
+Any OpenAI-compatible `/v1/embeddings` endpoint works; Itervox bundles no model. The BM25 and embedding rankings are fused with reciprocal rank fusion, so an entry that says "SSO callback" can surface for an issue about "sign-in" with no word in common. Dispatch never waits for the server: vectors are computed off the dispatch path (at startup and on each tracker poll) and cached as int8 in `.itervox/memory-vectors.json` (gitignored) and `~/.itervox/memory-vectors.json`, keyed by a hash of each entry, so an edited entry is embedded again and nothing else is. If the server is down, slow (`embeddings.timeout_ms`, default 2000, at most 10000) or the issue was not embedded yet, the run is ranked with BM25 and the fallback is counted in `itervox_memory_embedding_fallbacks_total`. See [`memory`](/configuration/#memory) for every key.
 
 ## Searching memory mid-run
 
@@ -108,7 +108,7 @@ A profile that lists `memory_search` in its [`allowed_actions`](/guides/agent-pr
 itervox action memory-search --query "how do we deploy" --limit 5
 ```
 
-It prints `{"search": "bm25", "results": [{"id", "type", "text", "tags", "score"}]}`: the best matches (at most 20) among the `active` entries in scope for the run's profile, ranked like run selection (hybrid when it is on), text redacted. It is read-only (it does not count as use) and goes through the run's action grant (`POST /api/v1/agent-actions/{identifier}/memory-search`), never the dashboard token.
+It prints `{"search": "bm25", "results": [{"id", "type", "text", "tags", "score"}]}` (plus `"partial": true` and `"unreadable": ["private"]` when a memory file could not be read or parsed, so the results come from the other file only): the best matches (at most 20) among the `active` entries in scope for the run's profile, ranked like run selection (hybrid when it is on), text redacted. It is read-only (it does not count as use) and goes through the run's action grant (`POST /api/v1/agent-actions/{identifier}/memory-search`), never the dashboard token.
 
 ## Git and remote daemons
 

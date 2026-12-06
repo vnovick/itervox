@@ -57,8 +57,10 @@ type rejectedDoc struct {
 	Rejected []Rejection `json:"rejected"`
 }
 
-// readRejected reads the sidecar; a missing or unreadable file is empty
-// (an unreadable one is reported and left alone by writes).
+// readRejected reads the sidecar; a missing file is empty. An unreadable
+// or malformed one is an error: the callers that decide whether a lesson
+// may be proposed fail closed on it (nothing is proposed while the list of
+// rejections cannot be read), and writes leave such a file alone.
 func readRejected(path string) ([]Rejection, error) {
 	if path == "" {
 		return nil, nil
@@ -144,7 +146,7 @@ type ProposeResult struct {
 // lessonMatch finds a lesson entry (proposed or active, either file) that is
 // the same lesson as (text, correction).
 func (f files) lessonMatch(text, correction string) (Scope, int, bool) {
-	for _, sc := range Scopes {
+	for _, sc := range scopePrecedence {
 		file := f.byScope[sc]
 		if file == nil || file.Err != nil {
 			continue
@@ -168,18 +170,23 @@ func (f files) lessonMatch(text, correction string) (Scope, int, bool) {
 // PrecheckLesson tells, before any drafting, whether a correction would be
 // suppressed (rejected before), bump an existing lesson, or be new. It
 // compares the correction text only (the draft does not exist yet) and
-// writes nothing.
-func (s Store) PrecheckLesson(correction string) LessonOutcome {
+// writes nothing. An unreadable rejections file fails closed: the outcome
+// is LessonSuppressed with the error, so no lesson the operator may have
+// rejected is drafted again.
+func (s Store) PrecheckLesson(correction string) (LessonOutcome, error) {
 	writeMu.Lock()
 	defer writeMu.Unlock()
-	rejected, _ := readRejected(RejectedPath(s.WorkflowPath))
+	rejected, err := readRejected(RejectedPath(s.WorkflowPath))
+	if err != nil {
+		return LessonSuppressed, err
+	}
 	if rejectedMatch(rejected, "", correction) {
-		return LessonSuppressed
+		return LessonSuppressed, nil
 	}
 	if _, _, ok := s.load().lessonMatch("", correction); ok {
-		return LessonBumped
+		return LessonBumped, nil
 	}
-	return LessonNew
+	return LessonNew, nil
 }
 
 // ProposeLesson writes a lesson Itervox drafted. A lesson rejected before is
@@ -196,7 +203,12 @@ func (s Store) ProposeLesson(e Entry, opt ProposeOptions) (ProposeResult, error)
 	defer writeMu.Unlock()
 	now := s.now()
 	e = scrub(e)
-	rejected, _ := readRejected(RejectedPath(s.WorkflowPath))
+	rejected, err := readRejected(RejectedPath(s.WorkflowPath))
+	if err != nil {
+		// Fail closed: without the rejections a rejected lesson could come
+		// back (and be auto-approved). Nothing is written.
+		return ProposeResult{}, fmt.Errorf("%w: lessons are not proposed until the rejected-lessons file can be read: %w", ErrInvalid, err)
+	}
 	if rejectedMatch(rejected, e.Text, e.Lesson.Correction) {
 		return ProposeResult{Outcome: LessonSuppressed}, nil
 	}

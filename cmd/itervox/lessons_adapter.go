@@ -21,7 +21,7 @@ import (
 // run history for usage and lesson health, and the reviewer profile as the
 // default lesson drafter.
 func newMemoryAdapter(cfg *config.Config, orch *orchestrator.Orchestrator) *memoryAdapter {
-	return &memoryAdapter{cfg: cfg, history: orch.RunHistory, enforcement: orch, semantic: orch.MemorySemantic(), reviewerProfile: func() string {
+	return &memoryAdapter{cfg: cfg, history: orch.RunHistory, enforcement: orch, semantic: orch.MemorySemantic(), failures: orch.RecordFailure, reviewerProfile: func() string {
 		p, _ := orch.ReviewerCfg()
 		return p
 	}}
@@ -58,7 +58,12 @@ func (a *memoryAdapter) lessonsView() server.MemoryLessonsView {
 	if name != "" && name != config.LessonProfileTemplate {
 		drafter = "profile:" + name
 	}
-	rejected, _ := a.store().Rejected()
+	rejected, err := a.store().Rejected()
+	if err != nil {
+		// Lessons are not proposed while this file is unreadable (memory
+		// fails closed); say why here, where the operator looks.
+		slog.Warn("memory: rejected-lessons file unreadable; no lessons are proposed until it is fixed", "error", err)
+	}
 	return server.MemoryLessonsView{
 		Enabled: a.cfg.Memory.Enabled && lc.Enabled, Drafter: drafter, Scope: memory.Scope(lc.Scope),
 		AutoApprovePrivate: lc.AutoApprovePrivate, AutoApproveProject: lc.AutoApproveProject,

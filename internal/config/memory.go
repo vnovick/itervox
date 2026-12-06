@@ -19,6 +19,10 @@ const (
 	// DefaultMemoryEmbeddingsTimeoutMs bounds one embeddings request; past
 	// it the selection falls back to BM25.
 	DefaultMemoryEmbeddingsTimeoutMs = 2000
+	// MaxMemoryEmbeddingsTimeoutMs caps memory.embeddings.timeout_ms: the
+	// poll's warm-up runs inside the tracker-poll budget, and an optional
+	// embeddings server must never hold a poll near its watchdog.
+	MaxMemoryEmbeddingsTimeoutMs = 10_000
 )
 
 // Memory search modes (memory.search).
@@ -109,13 +113,20 @@ func parseMemorySearch(m map[string]any) string {
 }
 
 // parseMemoryEmbeddings reads memory.embeddings. A non-positive timeout
-// falls back to the default; a negative dimensions value is 0.
+// falls back to the default and one above MaxMemoryEmbeddingsTimeoutMs is
+// capped there; a negative dimensions value is 0.
 func parseMemoryEmbeddings(m map[string]any) MemoryEmbeddingsConfig {
+	timeout := positiveIntField(m, "timeout_ms", DefaultMemoryEmbeddingsTimeoutMs)
+	if timeout > MaxMemoryEmbeddingsTimeoutMs {
+		slog.Warn("config: memory.embeddings.timeout_ms is above its maximum; capped",
+			"value", timeout, "max", MaxMemoryEmbeddingsTimeoutMs)
+		timeout = MaxMemoryEmbeddingsTimeoutMs
+	}
 	return MemoryEmbeddingsConfig{
 		Endpoint:   strings.TrimSpace(strField(m, "endpoint", "")),
 		Model:      strings.TrimSpace(strField(m, "model", "")),
 		Dimensions: max(0, intField(m, "dimensions", 0)),
-		TimeoutMs:  positiveIntField(m, "timeout_ms", DefaultMemoryEmbeddingsTimeoutMs),
+		TimeoutMs:  timeout,
 		APIKey:     resolveSecret(strField(m, "api_key", "")),
 	}
 }

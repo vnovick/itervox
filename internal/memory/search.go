@@ -45,8 +45,6 @@ func SearchEntries(entries []Entry, query, profile string, limit int, vec Vector
 // the title, bounded.
 func SearchTarget(query, profile string) Target {
 	query = strings.TrimSpace(query)
-	if len(query) > MaxSearchQueryBytes {
-		query = query[:MaxSearchQueryBytes]
-	}
+	query = truncateBytes(query, MaxSearchQueryBytes)
 	return Target{Profile: profile, Title: query}
 }

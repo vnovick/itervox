@@ -77,6 +77,22 @@ const (
 // Scopes lists the scopes, private first.
 var Scopes = []Scope{ScopePrivate, ScopeProject}
 
+// scopePrecedence is THE rule for an id present in both files (a pulled
+// project file reusing a private id, a move interrupted between its two
+// writes): the project file's copy wins. Run selection (applicable) and
+// every Store operation that looks an id up (files.find: RecordUse, edits,
+// Promote, lessons) follow it, so the entry a run used is the one whose
+// usage is recorded and the one the dashboard edits.
+var scopePrecedence = []Scope{ScopeProject, ScopePrivate}
+
+// scopeRank is s's place in scopePrecedence (lower wins).
+func scopeRank(s Scope) int {
+	if i := slices.Index(scopePrecedence, s); i >= 0 {
+		return i
+	}
+	return len(scopePrecedence)
+}
+
 // Source is an entry's provenance: where it came from and the evidence for
 // it.
 type Source struct {

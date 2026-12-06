@@ -156,9 +156,11 @@ func (s Store) load() files {
 	return set
 }
 
-// find returns the scope and index of the entry with id.
+// find returns the scope and index of the entry with id. An id in both
+// files resolves by scopePrecedence (the project copy), the copy run
+// selection uses.
 func (f files) find(id string) (Scope, int, bool) {
-	for _, sc := range Scopes {
+	for _, sc := range scopePrecedence {
 		file := f.byScope[sc]
 		if file == nil || file.Err != nil {
 			continue

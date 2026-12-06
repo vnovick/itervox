@@ -797,7 +797,8 @@
             },
             "timeout_ms": {
               "default": 2000,
-              "description": "Bound on one embeddings request. A slow or failing server falls back to BM25. Read at load time.",
+              "description": "Bound on one embeddings request (at most 10000). A slow or failing server falls back to BM25. Read at load time.",
+              "maximum": 10000,
               "minimum": 1,
               "title": "Embeddings timeout (ms)",
               "type": "integer",

@@ -105,6 +105,35 @@ func TestPromoteLessonToRuleRetryAfterPartialWrite(t *testing.T) {
 	require.ErrorIs(t, err, memory.ErrConflict)
 }
 
+// TestPromoteLessonToRuleRefusesLessonWithoutRecordBeforeWriting: an
+// active entry typed "lesson" without its lesson record (a raw create, or
+// a fact retyped through the API) can never be archived as a rule, so the
+// promotion refuses it (409) BEFORE writing the rule: the layer stays
+// empty and the entry stays active. The adapter and ArchiveLessonAsRule
+// share one check (memory.PromotableToRule).
+func TestPromoteLessonToRuleRefusesLessonWithoutRecordBeforeWriting(t *testing.T) {
+	f := newMemoryAPIFixture(t)
+	store := memory.Store{WorkflowPath: f.wf}
+	bare, err := store.Create(memory.Entry{Type: memory.TypeLesson, Scope: memory.ScopeProject, Text: "Run the linter before pushing."})
+	require.NoError(t, err)
+	require.Nil(t, bare.Lesson)
+	require.Equal(t, memory.StatusActive, bare.Status)
+
+	a := &memoryAdapter{cfg: &config.Config{WorkflowPath: f.wf}}
+	_, err = a.PromoteLessonToRule(bare.ID, server.LessonRuleRequest{Layer: "project"})
+	require.ErrorIs(t, err, memory.ErrConflict)
+	layer := rules.ReadLayer(rules.LayerProject, rules.ProjectPath(f.wf))
+	require.NoError(t, layer.Err)
+	assert.Empty(t, layer.Rules, "no orphaned rule is written")
+	got, err := store.Get(bare.ID)
+	require.NoError(t, err)
+	assert.Equal(t, memory.StatusActive, got.Status)
+
+	_, err = store.ArchiveLessonAsRule(bare.ID, memory.RuleLink{Layer: "project", ID: "x"})
+	require.ErrorIs(t, err, memory.ErrConflict, "the archive applies the same check")
+	assert.ErrorIs(t, memory.PromotableToRule(got), memory.ErrConflict)
+}
+
 // fakeEnforcer stands in for the orchestrator's enforcement accept/dismiss.
 type fakeEnforcer struct {
 	wf  string

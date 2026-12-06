@@ -46,6 +46,8 @@ type SettingField struct {
 	Enum []string
 	// Minimum is the smallest accepted number.
 	Minimum *float64
+	// Maximum is the largest accepted number (nil: no maximum).
+	Maximum *float64
 	// Live is set when a dashboard save applies the value to the running
 	// daemon at once (through its cfgMu setter). Other values take effect
 	// at the next restart or WORKFLOW.md reload.
@@ -149,6 +151,9 @@ func fieldSchema(f SettingField) map[string]any {
 	if f.Minimum != nil {
 		s["minimum"] = *f.Minimum
 	}
+	if f.Maximum != nil {
+		s["maximum"] = *f.Maximum
+	}
 	switch {
 	case f.Type == TypeArray && f.Items != "":
 		s["items"] = map[string]any{"type": f.Items}
@@ -206,6 +211,9 @@ func ValidateSettingValue(key string, value any) error {
 	}
 	if n, isNum := asFloat(value); isNum && f.Minimum != nil && n < *f.Minimum {
 		return fmt.Errorf("config: %s: %v is below the minimum %v", key, value, *f.Minimum)
+	}
+	if n, isNum := asFloat(value); isNum && f.Maximum != nil && n > *f.Maximum {
+		return fmt.Errorf("config: %s: %v is above the maximum %v", key, value, *f.Maximum)
 	}
 	if f.Items == "" {
 		return nil

@@ -38,6 +38,9 @@ type memoryAdapter struct {
 	// search (nil: BM25 only). Shared, so the search and run selection use
 	// one cache; it is safe for concurrent use.
 	semantic *memory.Semantic
+	// failures records a failure in RecentFailures (the orchestrator's
+	// non-blocking RecordFailure); nil in tests.
+	failures func(orchestrator.FailureRecord) bool
 }
 
 // memoryRunRefsPerEntry bounds the runs listed per entry.
@@ -162,8 +165,20 @@ func (a *memoryAdapter) warmQuery(ctx context.Context, t memory.Target) {
 func (a *memoryAdapter) SearchMemory(ctx context.Context, query, profile string, limit int) server.MemorySearchView {
 	target := memory.SearchTarget(query, profile)
 	a.warmQuery(ctx, target)
-	hits, mode := memory.SearchEntries(memory.ReadEntries(a.cfg.WorkflowPath), query, profile, limit, a.semantic.Lookup())
+	entries, errs := memory.ReadEntries(a.cfg.WorkflowPath)
+	hits, mode := memory.SearchEntries(entries, query, profile, limit, a.semantic.Lookup())
 	out := server.MemorySearchView{Search: mode, Results: make([]server.MemorySearchEntry, 0, len(hits))}
+	for _, e := range errs {
+		out.Partial = true
+		out.Unreadable = append(out.Unreadable, e.Scope)
+		slog.Warn("memory: memory file ignored by memory search", "scope", e.Scope, "path", e.Path, "error", e.Message)
+		if a.failures != nil {
+			a.failures(orchestrator.FailureRecord{
+				Kind: orchestrator.FailureKindPersist, Source: "memory",
+				Message: fmt.Sprintf("memory search read only part of the memory: %s file unreadable: %s", e.Scope, e.Message),
+			})
+		}
+	}
 	for _, h := range hits {
 		out.Results = append(out.Results, server.MemorySearchEntry{
 			ID: h.ID, Type: h.Type, Text: logging.RedactString(h.Text), Tags: h.Tags, Score: h.Score,

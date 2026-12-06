@@ -24,6 +24,10 @@ type MemorySearchView struct {
 	// Search is how the entries were ranked: "bm25" or "hybrid".
 	Search  string              `json:"search"`
 	Results []MemorySearchEntry `json:"results"`
+	// Partial is set when a memory file could not be read or parsed: the
+	// results come from the other file only. Unreadable names its scopes.
+	Partial    bool           `json:"partial,omitempty"`
+	Unreadable []memory.Scope `json:"unreadable,omitempty"`
 }
 
 // MemorySearchEntry is one memory search result.

@@ -111,10 +111,7 @@ func QueryText(t Target) string {
 	for _, l := range t.Labels {
 		s += "\n" + l
 	}
-	if len(s) > maxQueryEmbedBytes {
-		s = s[:maxQueryEmbedBytes]
-	}
-	return s
+	return truncateBytes(s, maxQueryEmbedBytes)
 }
 
 // VectorCacheFile is the embeddings cache next to a memory file: runtime

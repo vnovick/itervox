@@ -432,6 +432,10 @@ type Orchestrator struct {
 	// embeddings request is ever made). Set in New, never replaced; the
 	// event loop only reads its cache (see memory.go).
 	memorySemantic *memory.Semantic
+	// recordMemoryUse is the usage write applyMemoryUsed runs off the loop;
+	// nil means memory.Store.RecordUse. A test seam (a test blocks it to
+	// prove the write never runs on the loop).
+	recordMemoryUse func(store memory.Store, ids []string, at time.Time) error
 	// lessonWg tracks the lesson-drafting goroutines (#203): detection on
 	// the event loop hands drafting and the proposal write to a goroutine
 	// that reports back with EventLessonDrafted. Run joins it after the

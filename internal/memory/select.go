@@ -146,7 +146,10 @@ func SelectWith(entries []Entry, t Target, budget int, vec VectorLookup) Selecti
 		sel.Entries = append(sel.Entries, s.Entry)
 		used += ApproxTokens(line(s.Entry))
 	}
-	if used > budget {
+	if len(pinned) > 0 && used > budget {
+		// Only pinned entries can overflow: the rest are added only while
+		// they fit. A budget below the header alone, with nothing pinned,
+		// simply selects nothing.
 		sel.OverBudget = true
 	}
 	for i, s := range rest {
@@ -169,7 +172,8 @@ func SelectWith(entries []Entry, t Target, budget int, vec VectorLookup) Selecti
 func applicable(entries []Entry, profile string) []Entry {
 	seen := map[string]bool{}
 	ordered := slices.Clone(entries)
-	// Project entries first so they win an id clash.
+	// Higher-precedence scope first so it wins an id clash
+	// (scopePrecedence, shared with Store's files.find).
 	slices.SortStableFunc(ordered, func(a, b Entry) int {
 		return cmp.Compare(scopeRank(a.Scope), scopeRank(b.Scope))
 	})
@@ -200,8 +204,11 @@ func rank(entries []Entry, t Target, vec VectorLookup) ([]scored, string) {
 	}
 	mode := SearchBM25
 	if vec != nil && len(entries) > 0 {
-		if qv, ok := vec.QueryVector(t); ok {
-			fuse(out, qv, vec)
+		// Hybrid only when there is something to fuse: the query vector
+		// and at least one entry vector. A cached query with no entry
+		// vectors (the entry warm-up failed or has not run yet) ranks
+		// exactly like BM25, so it is reported and counted as BM25.
+		if qv, ok := vec.QueryVector(t); ok && fuse(out, qv, vec) {
 			mode = SearchHybrid
 		} else {
 			noteFallback("not_ready")
@@ -215,17 +222,20 @@ func rank(entries []Entry, t Target, vec VectorLookup) ([]scored, string) {
 // score over two rankings: BM25 (entries scoring above zero) and cosine
 // similarity to qv (entries with a vector and a positive similarity). Each
 // list is ordered by its score, then the usual tie-breaks, so the fusion
-// is deterministic.
-func fuse(out []scored, qv Vector, vec VectorLookup) {
+// is deterministic. It reports false, leaving the BM25 scores untouched,
+// when no entry has a vector (nothing to fuse).
+func fuse(out []scored, qv Vector, vec VectorLookup) bool {
 	n := len(out)
 	bmList := make([]int, 0, n)
 	cosList := make([]int, 0, n)
 	cos := make([]float64, n)
+	withVector := false
 	for i := range out {
 		if out[i].score > 0 {
 			bmList = append(bmList, i)
 		}
 		if ev, ok := vec.EntryVector(out[i].Entry); ok {
+			withVector = true
 			if c := Cosine(qv, ev); c > 0 {
 				cos[i] = c
 				cosList = append(cosList, i)
@@ -236,6 +246,9 @@ func fuse(out []scored, qv Vector, vec VectorLookup) {
 		return func(a, b int) int {
 			return cmp.Or(cmp.Compare(score(b), score(a)), tieBreak(out[a], out[b]))
 		}
+	}
+	if !withVector {
+		return false
 	}
 	slices.SortStableFunc(bmList, byScore(func(i int) float64 { return out[i].score }))
 	slices.SortStableFunc(cosList, byScore(func(i int) float64 { return cos[i] }))
@@ -249,6 +262,7 @@ func fuse(out []scored, qv Vector, vec VectorLookup) {
 	for i := range out {
 		out[i].score = fused[i]
 	}
+	return true
 }
 
 // noteFallback counts and logs one fall back to BM25.
@@ -274,13 +288,6 @@ func tieBreak(a, b scored) int {
 		b.Updated.Compare(a.Updated),
 		cmp.Compare(a.ID, b.ID),
 	)
-}
-
-func scopeRank(s Scope) int {
-	if s == ScopeProject {
-		return 0
-	}
-	return 1
 }
 
 // line renders one entry as a list item. The text is redacted again here:
@@ -330,6 +337,15 @@ type FileError struct {
 // vectors are fused in for hybrid search). It reads the files on every
 // call, so an edit applies to the next run without a restart.
 func Resolve(workflowPath string, t Target, budget int, vec VectorLookup) (Selection, []FileError) {
+	all, errs := ReadEntries(workflowPath)
+	return SelectWith(all, t, budget, vec), errs
+}
+
+// ReadEntries reads both files and returns their entries, plus a FileError
+// for each file that could not be read or parsed (it contributed nothing):
+// what memory search works on. The caller reports the errors (a search
+// over a partial read must say so).
+func ReadEntries(workflowPath string) ([]Entry, []FileError) {
 	var all []Entry
 	var errs []FileError
 	for _, f := range ReadAll(workflowPath) {
@@ -339,17 +355,5 @@ func Resolve(workflowPath string, t Target, budget int, vec VectorLookup) (Selec
 		}
 		all = append(all, f.Entries...)
 	}
-	return SelectWith(all, t, budget, vec), errs
-}
-
-// ReadEntries reads both files and returns their entries (unreadable files
-// skipped): what the embeddings warm-up and memory search work on.
-func ReadEntries(workflowPath string) []Entry {
-	var all []Entry
-	for _, f := range ReadAll(workflowPath) {
-		if f.Err == nil {
-			all = append(all, f.Entries...)
-		}
-	}
-	return all
+	return all, errs
 }

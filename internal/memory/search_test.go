@@ -89,15 +89,18 @@ func TestMemoryBM25TagsAndLabelsWeighted(t *testing.T) {
 }
 
 // TestMemoryBM25DeterministicTies: equal scores fall back to use count,
-// recency and id, the same on every call.
+// recency and id, the same on every call. "z" sorts last by id but was
+// updated more recently than "a" and "b", so it comes before them: the
+// recency step decides it (dropping or inverting it moves "z").
 func TestMemoryBM25DeterministicTies(t *testing.T) {
 	entries := []Entry{
 		entry("b", "deploy notes"),
 		entry("a", "deploy notes"),
 		entry("c", "deploy notes", func(e *Entry) { e.UseCount = 3 }),
+		entry("z", "deploy notes", func(e *Entry) { e.Updated = e.Updated.Add(24 * time.Hour) }),
 	}
 	for range 20 {
-		assert.Equal(t, []string{"c", "a", "b"}, Select(entries, Target{Title: "deploy"}, 100_000).IDs())
+		assert.Equal(t, []string{"c", "z", "a", "b"}, Select(entries, Target{Title: "deploy"}, 100_000).IDs())
 	}
 }
 
@@ -200,18 +203,29 @@ func tempWorkflow(t *testing.T) string {
 	return filepath.Join(t.TempDir(), "WORKFLOW.md")
 }
 
+// writeProjectEntries writes entries as wf's project memory file: what
+// WarmEntries reads.
+func writeProjectEntries(t *testing.T, wf string, entries ...Entry) {
+	t.Helper()
+	path := ProjectPath(wf)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, encode(entries), 0o644))
+}
+
 // TestMemoryHybridRRFFusesEmbeddings: with a fake embeddings server, an
 // entry that shares no word with the issue but means the same thing
 // ("SSO callback" for a sign-in bug) is fused above an unrelated entry
 // BM25 alone ties it with; the selection records mode hybrid.
 func TestMemoryHybridRRFFusesEmbeddings(t *testing.T) {
 	f := newFakeEmbeddings(t)
-	sem := f.semantic(t, tempWorkflow(t), 2*time.Second)
+	wf := tempWorkflow(t)
+	sem := f.semantic(t, wf, 2*time.Second)
 	entries := []Entry{
 		entry("a-migrations", "Every schema migration needs a down step."),
 		entry("b-sso", "The SSO callback URL must be allowlisted in the identity provider."),
 		entry("c-flaky", "Flaky jobs: rerun once before investigating."),
 	}
+	writeProjectEntries(t, wf, entries...)
 	target := Target{Title: "Users cannot sign-in on the new domain"}
 
 	bmOnly := Select(entries, target, 100_000)
@@ -219,7 +233,7 @@ func TestMemoryHybridRRFFusesEmbeddings(t *testing.T) {
 	assert.Equal(t, "a-migrations", bmOnly.IDs()[0], "BM25 alone has nothing to go on: id order")
 
 	ctx := context.Background()
-	require.NoError(t, sem.WarmEntries(ctx, entries))
+	require.NoError(t, sem.WarmEntries(ctx))
 	require.NoError(t, sem.WarmQueries(ctx, []string{QueryText(target)}))
 	sel := SelectWith(entries, target, 100_000, sem.Lookup())
 	assert.Equal(t, SearchHybrid, sel.Search)
@@ -246,8 +260,10 @@ func TestMemoryHybridRRFFusesEmbeddings(t *testing.T) {
 // by reason; a run selected before its query was warmed counts not_ready.
 func TestMemoryHybridFallsBackOnErrorAndTimeout(t *testing.T) {
 	f := newFakeEmbeddings(t)
-	sem := f.semantic(t, tempWorkflow(t), 100*time.Millisecond)
+	wf := tempWorkflow(t)
+	sem := f.semantic(t, wf, 100*time.Millisecond)
 	entries := []Entry{entry("a", "alpha deploy"), entry("b", "beta release")}
+	writeProjectEntries(t, wf, entries...)
 	target := Target{Title: "deploy"}
 	ctx := context.Background()
 
@@ -259,7 +275,7 @@ func TestMemoryHybridFallsBackOnErrorAndTimeout(t *testing.T) {
 	timeoutBefore := metrics.MemoryEmbeddingFallbackCount("timeout")
 	f.set(http.StatusOK, time.Second)
 	start := time.Now()
-	assert.Error(t, sem.WarmEntries(ctx, entries))
+	assert.Error(t, sem.WarmEntries(ctx))
 	assert.Less(t, time.Since(start), 900*time.Millisecond, "bounded by the timeout")
 	assert.Equal(t, timeoutBefore+1, metrics.MemoryEmbeddingFallbackCount("timeout"))
 
@@ -315,9 +331,10 @@ func TestMemoryVectorCacheInvalidatedByContentHash(t *testing.T) {
 	f := newFakeEmbeddings(t)
 	wf := tempWorkflow(t)
 	entries := []Entry{entry("a", "deploy on fridays is frozen"), entry("b", "postgres runs in docker")}
+	writeProjectEntries(t, wf, entries...)
 	ctx := context.Background()
 
-	require.NoError(t, f.semantic(t, wf, time.Second).WarmEntries(ctx, entries))
+	require.NoError(t, f.semantic(t, wf, time.Second).WarmEntries(ctx))
 	assert.Equal(t, int64(2), f.inputs.Load())
 	path := VectorCachePath(wf, ScopeProject)
 	raw, err := os.ReadFile(path)
@@ -326,23 +343,28 @@ func TestMemoryVectorCacheInvalidatedByContentHash(t *testing.T) {
 	assert.NotContains(t, string(raw), f.srv.URL, "nor the endpoint")
 
 	fresh := f.semantic(t, wf, time.Second)
-	require.NoError(t, fresh.WarmEntries(ctx, entries))
+	require.NoError(t, fresh.WarmEntries(ctx))
 	assert.Equal(t, int64(2), f.inputs.Load(), "a new process reuses the cached vectors")
 	_, ok := fresh.EntryVector(entries[0])
 	assert.True(t, ok)
 
 	edited := slices.Clone(entries)
 	edited[0].Text = "deploys on fridays need a second approver"
-	require.NoError(t, fresh.WarmEntries(ctx, edited))
+	writeProjectEntries(t, wf, edited...)
+	require.NoError(t, fresh.WarmEntries(ctx))
 	assert.Equal(t, int64(3), f.inputs.Load(), "only the edited entry is embedded again")
 	cached, err := readVectorCache(path, fresh.embedder.Name())
 	require.NoError(t, err)
 	assert.Len(t, cached, 2, "the old vector was pruned")
 	assert.Contains(t, cached, contentKey(fresh.embedder.Name(), entryEmbedText(edited[0])))
 	assert.NotContains(t, cached, contentKey(fresh.embedder.Name(), entryEmbedText(entries[0])))
+	_, ok = fresh.EntryVector(entries[0])
+	assert.False(t, ok, "the old vector is evicted from memory too, not only from the file")
+	_, ok = fresh.EntryVector(edited[0])
+	assert.True(t, ok)
 
 	other := NewSemantic(wf, NewHTTPEmbedder(config.MemoryEmbeddingsConfig{Endpoint: f.srv.URL + "/v1/embeddings", Model: "other"}), time.Second)
-	require.NoError(t, other.WarmEntries(ctx, edited))
+	require.NoError(t, other.WarmEntries(ctx))
 	assert.Equal(t, int64(5), f.inputs.Load(), "another model embeds everything again")
 }
 
@@ -359,7 +381,7 @@ func TestMemoryNoNetworkWhenEndpointUnset(t *testing.T) {
 	sem := NewSemantic("WORKFLOW.md", e, time.Second)
 	assert.Nil(t, sem)
 	assert.Nil(t, sem.Lookup(), "a nil Semantic is a nil lookup, not a typed nil")
-	require.NoError(t, sem.WarmEntries(context.Background(), []Entry{entry("a", "x")}))
+	require.NoError(t, sem.WarmEntries(context.Background()))
 	require.NoError(t, sem.WarmQueries(context.Background(), []string{"x"}))
 	before := metrics.MemoryEmbeddingFallbackCount("not_ready")
 	sel := SelectWith([]Entry{entry("a", "deploy")}, Target{Title: "deploy"}, 1000, sem.Lookup())

@@ -199,7 +199,12 @@ type trackerPollResult struct {
 	ReplyDetails map[string]*domain.Issue
 	ReplyErrs    map[string]error
 
+	// FinishedAt is when the tracker reads finished. MemoryWarm is the
+	// hybrid memory warm-up that ran after them, before the result was
+	// sent (bounded by the rest of the budget): the poll latch was held
+	// until FinishedAt + MemoryWarm.
 	FinishedAt time.Time
+	MemoryWarm time.Duration
 }
 
 // transportFailed reports whether any read of the poll hit a transport
@@ -286,7 +291,14 @@ func (o *Orchestrator) startTrackerPoll(ctx context.Context, state *State, req *
 		res := o.runTrackerPoll(ctx, req)
 		// Hybrid memory search: warm the candidates' query vectors here,
 		// off the loop, before the result can dispatch them (memory.go).
-		o.warmMemoryForPoll(ctx, res.Issues)
+		// Bounded by what is left of the poll's budget, so the latch is
+		// released within the budget the watchdog allows for; the time is
+		// recorded on its own (MemoryWarm), not as tracker read time.
+		warmStart := time.Now()
+		o.warmMemoryForPoll(ctx, res.Issues, req.StartedAt.Add(req.Budget))
+		if o.memorySemantic != nil && len(res.Issues) > 0 {
+			res.MemoryWarm = time.Since(warmStart)
+		}
 		o.sendTrackerReadEvent(ctx, OrchestratorEvent{Type: EventTrackerPolled, TrackerPoll: res})
 	}, func() {
 		// The latch must clear even when the poll panics.
@@ -382,6 +394,7 @@ func (o *Orchestrator) acceptTrackerPoll(state *State, res *trackerPollResult, n
 	if threshold := SlowPollThreshold(o.pollInterval()); duration > threshold {
 		o.logger().Warn("orchestrator: tracker poll was slow",
 			"duration", duration.Round(time.Millisecond).String(),
+			"memory_warm", res.MemoryWarm.Round(time.Millisecond).String(),
 			"poll_interval", o.pollInterval().String(),
 			"threshold", threshold.String())
 	}

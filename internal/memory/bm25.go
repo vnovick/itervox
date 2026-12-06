@@ -124,9 +124,7 @@ func newBM25Doc(e Entry) bm25Doc {
 // label counts as a label).
 func queryTerms(t Target) []queryTerm {
 	desc := t.Description
-	if len(desc) > maxTargetBytes {
-		desc = desc[:maxTargetBytes]
-	}
+	desc = truncateBytes(desc, maxTargetBytes)
 	q := map[string]float64{}
 	for _, w := range tokens(t.Title + " " + desc + " " + t.Profile) {
 		q[w] = 1

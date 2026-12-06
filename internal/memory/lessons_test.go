@@ -3,6 +3,7 @@ package memory
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -72,7 +73,7 @@ func TestProposeLessonDedupesNearDuplicates(t *testing.T) {
 
 	again := lessonCandidate("Use the csv helper in src/lib, don't add a CSV dependency")
 	again.RunIDs = []string{"run-2"}
-	assert.Equal(t, LessonBumped, s.PrecheckLesson(again.CorrectionText()))
+	assert.Equal(t, LessonBumped, precheck(t, s, again.CorrectionText()))
 	res2, err := s.ProposeLesson(NewLessonEntry(again, TemplateDraft(again)), ProposeOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, LessonBumped, res2.Outcome)
@@ -83,7 +84,7 @@ func TestProposeLessonDedupesNearDuplicates(t *testing.T) {
 	assert.Equal(t, res.Entry.Text, res2.Entry.Text, "the wording is kept")
 
 	other := lessonCandidate("Never log the API token, redact it.")
-	assert.Equal(t, LessonNew, s.PrecheckLesson(other.CorrectionText()))
+	assert.Equal(t, LessonNew, precheck(t, s, other.CorrectionText()))
 	res3, err := s.ProposeLesson(NewLessonEntry(other, TemplateDraft(other)), ProposeOptions{Scope: ScopeProject, AutoApprove: true})
 	require.NoError(t, err)
 	assert.Equal(t, LessonApproved, res3.Outcome)
@@ -149,10 +150,42 @@ func TestApproveAndRejectLesson(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "console.log for errors", "normalized words only")
 	assert.Contains(t, string(raw), LessonFingerprint(c2.CorrectionText()))
-	assert.Equal(t, LessonSuppressed, s.PrecheckLesson(c2.CorrectionText()))
+	assert.Equal(t, LessonSuppressed, precheck(t, s, c2.CorrectionText()))
 	res3, err := s.ProposeLesson(NewLessonEntry(c2, TemplateDraft(c2)), ProposeOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, LessonSuppressed, res3.Outcome)
+}
+
+func precheck(t *testing.T, s Store, correction string) LessonOutcome {
+	t.Helper()
+	out, err := s.PrecheckLesson(correction)
+	require.NoError(t, err)
+	return out
+}
+
+// TestProposeLessonFailsClosedOnUnreadableRejections (#203): when
+// lessons-rejected.json cannot be parsed, PrecheckLesson and ProposeLesson
+// return the error and propose nothing (even with auto-approve), so a
+// lesson the operator rejected never comes back silently.
+func TestProposeLessonFailsClosedOnUnreadableRejections(t *testing.T) {
+	s, user, _ := testStore(t)
+	path := RejectedPath(s.WorkflowPath)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(`{"rejected": [`), 0o644))
+
+	c := lessonCandidate("Don't add a dependency for CSV; use the csv helper in src/lib.")
+	out, err := s.PrecheckLesson(c.CorrectionText())
+	require.Error(t, err)
+	assert.Equal(t, LessonSuppressed, out, "fails closed")
+
+	res, err := s.ProposeLesson(NewLessonEntry(c, TemplateDraft(c)), ProposeOptions{AutoApprove: true})
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, ErrInvalid))
+	assert.Empty(t, res.Entry.ID)
+	_, statErr := os.Stat(user)
+	assert.True(t, os.IsNotExist(statErr), "nothing written")
+	_, err = s.Rejected()
+	assert.Error(t, err)
 }
 
 // TestParseLessonRecord (#203): a memory file round-trips an entry's lesson

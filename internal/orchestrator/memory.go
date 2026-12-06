@@ -127,8 +127,12 @@ func (o *Orchestrator) applyMemoryUsed(ev OrchestratorEvent) {
 		return
 	}
 	store := memory.Store{WorkflowPath: o.cfg.WorkflowPath}
+	record := o.recordMemoryUse
+	if record == nil {
+		record = memory.Store.RecordUse
+	}
 	goSafe(&o.memoryWg, "memory-use", u.Identifier, func() {
-		if err := store.RecordUse(u.IDs, u.At); err != nil {
+		if err := record(store, u.IDs, u.At); err != nil {
 			slog.Warn("orchestrator: memory usage not recorded", "issue_identifier", u.Identifier, "error", err)
 			o.RecordFailure(FailureRecord{
 				Kind: FailureKindPersist, Source: "memory", Identifier: u.Identifier,
@@ -173,7 +177,7 @@ func (o *Orchestrator) warmMemoryAtStart(ctx context.Context) {
 	goSafe(&o.memoryWg, "memory-warm", "", func() {
 		wctx, cancel := context.WithTimeout(ctx, memoryWarmStartTimeout)
 		defer cancel()
-		_ = sem.WarmEntries(wctx, memory.ReadEntries(o.cfg.WorkflowPath))
+		_ = sem.WarmEntries(wctx)
 	}, nil)
 }
 
@@ -181,17 +185,36 @@ func (o *Orchestrator) warmMemoryAtStart(ctx context.Context) {
 // warms (one embeddings request).
 const maxPollQueryWarm = 64
 
+// memoryWarmMinRemaining is the least poll budget a warm-up starts with:
+// below it the poll hands its result to the loop at once.
+const memoryWarmMinRemaining = 50 * time.Millisecond
+
 // warmMemoryForPoll embeds the query texts of a poll's candidates and any
 // new or edited memory entries, before the poll result reaches the loop,
 // so a candidate dispatched from it is ranked with embeddings. Called on
-// the tracker-poll goroutine, never the loop; bounded by two embeddings
-// timeouts in all (a failure is counted and leaves selection on BM25).
-func (o *Orchestrator) warmMemoryForPoll(ctx context.Context, issues []domain.Issue) {
+// the tracker-poll goroutine, never the loop. It is bounded by two
+// embeddings timeouts AND by deadline (the end of the poll's own budget,
+// StartedAt + Budget), so the poll latch is never held past the budget the
+// watchdog allows for (budget + grace): an embeddings outage can never
+// make a good poll look stuck, be dropped as stale or count as a tracker
+// transport failure (TrackerBreaker). A failure or a skipped warm-up is
+// counted and leaves selection on BM25.
+func (o *Orchestrator) warmMemoryForPoll(ctx context.Context, issues []domain.Issue, deadline time.Time) {
 	sem := o.memorySemantic
 	if sem == nil || len(issues) == 0 {
 		return
 	}
-	wctx, cancel := context.WithTimeout(ctx, 2*time.Duration(o.cfg.Memory.Embeddings.TimeoutMs)*time.Millisecond)
+	limit := 2 * time.Duration(o.cfg.Memory.Embeddings.TimeoutMs) * time.Millisecond
+	if !deadline.IsZero() {
+		remaining := time.Until(deadline)
+		if remaining < memoryWarmMinRemaining {
+			slog.Debug("orchestrator: no poll budget left for the memory warm-up; memory uses BM25 for this poll",
+				"remaining", remaining.String())
+			return
+		}
+		limit = min(limit, remaining)
+	}
+	wctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	texts := make([]string, 0, min(len(issues), maxPollQueryWarm))
 	for _, is := range issues {
@@ -204,7 +227,7 @@ func (o *Orchestrator) warmMemoryForPoll(ctx context.Context, issues []domain.Is
 	if err := sem.WarmQueries(wctx, texts); err != nil {
 		return
 	}
-	_ = sem.WarmEntries(wctx, memory.ReadEntries(o.cfg.WorkflowPath))
+	_ = sem.WarmEntries(wctx)
 }
 
 // MemorySemantic is the embeddings store of hybrid memory search, nil when

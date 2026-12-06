@@ -32,7 +32,13 @@ func TestMemoryConfigRoundTrip(t *testing.T) {
 				Endpoint: "http://127.0.0.1:11434/v1/embeddings", Model: "nomic", Dimensions: 256, TimeoutMs: 500, APIKey: "k-from-env"}, Lessons: lessons}},
 		{"unknown search and bad numbers fall back", "memory:\n  search: vector\n  embeddings:\n    dimensions: -3\n    timeout_ms: 0\n",
 			config.MemoryConfig{Enabled: true, TokenBudget: 2000, PromptShareTokens: 8000, Search: "bm25", Embeddings: emb, Lessons: lessons}},
+		{"timeout above the maximum is capped", "memory:\n  embeddings:\n    timeout_ms: 600000\n",
+			config.MemoryConfig{Enabled: true, TokenBudget: 2000, PromptShareTokens: 8000, Search: "bm25",
+				Embeddings: config.MemoryEmbeddingsConfig{TimeoutMs: config.MaxMemoryEmbeddingsTimeoutMs}, Lessons: lessons}},
 	}
+	require.Error(t, config.ValidateSettingValue("memory.embeddings.timeout_ms", float64(config.MaxMemoryEmbeddingsTimeoutMs+1)),
+		"the settings page refuses a timeout above the maximum")
+	require.NoError(t, config.ValidateSettingValue("memory.embeddings.timeout_ms", float64(config.MaxMemoryEmbeddingsTimeoutMs)))
 	t.Setenv("ITERVOX_TEST_EMBED_KEY", "k-from-env")
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

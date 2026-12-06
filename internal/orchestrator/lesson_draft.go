@@ -76,7 +76,12 @@ func (o *Orchestrator) lessonDraftPlan() lessonDraftPlan {
 // the drafting call (the proposal only bumps that lesson's evidence).
 // Off the event loop: touches files, never State.
 func (o *Orchestrator) draftAndPropose(ctx context.Context, store memory.Store, cand memory.Candidate, plan lessonDraftPlan, opts memory.ProposeOptions) LessonReport {
-	pre := store.PrecheckLesson(cand.CorrectionText())
+	pre, err := store.PrecheckLesson(cand.CorrectionText())
+	if err != nil {
+		// Fail closed (an unreadable rejections file): reported through
+		// the lesson-drafted handler (logged, RecentFailures).
+		return LessonReport{Err: err}
+	}
 	if pre == memory.LessonSuppressed {
 		return LessonReport{Outcome: memory.LessonSuppressed}
 	}

@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"sync"
 	"time"
 
@@ -27,6 +28,10 @@ type Semantic struct {
 	embedder     Embedder
 	workflowPath string
 	timeout      time.Duration
+
+	// warm serializes WarmEntries (a one-slot semaphore, so a waiting
+	// warm-up gives up when its context ends).
+	warm chan struct{}
 
 	mu      sync.Mutex
 	loaded  bool
@@ -56,6 +61,7 @@ func NewSemantic(workflowPath string, embedder Embedder, timeout time.Duration) 
 	return &Semantic{
 		embedder: embedder, workflowPath: workflowPath, timeout: timeout,
 		entries: map[string]Vector{}, queries: map[string]Vector{},
+		warm: make(chan struct{}, 1),
 	}
 }
 
@@ -122,15 +128,32 @@ func (s *Semantic) load() {
 	}
 }
 
-// WarmEntries makes sure every active entry has a vector: it loads the
-// cache files, embeds the entries they miss (batched, each request bounded
-// by the timeout) and rewrites a scope's cache file when its set of vectors
-// changed (new entries, or entries edited or removed since). Off the event
-// loop. Returns the first embeddings error (already counted and logged).
-func (s *Semantic) WarmEntries(ctx context.Context, entries []Entry) error {
+// WarmEntries makes sure every active entry of the workflow's memory files
+// has a vector: it loads the cache files, reads the memory files (fresh,
+// inside the warm-up lock), embeds the entries the cache misses (batched,
+// each request bounded by the timeout) and rewrites a scope's cache file
+// when its set of vectors changed (new entries, or entries edited or
+// removed since). Off the event loop. Returns the first embeddings error
+// (already counted and logged), or ctx's error when the lock was not
+// taken in time.
+//
+// Warm-ups are serialized (the startup warm-up and every poll's), and each
+// one reads the memory files only once it holds the lock, so a slower
+// warm-up never writes a cache file from an older entry list than one
+// already written. A memory file that cannot be read or parsed contributes
+// nothing and its scope's cache file is left as it is: a broken hand edit
+// never empties the persisted vectors. In-memory vectors of entries that no
+// longer exist are evicted only after both files were read successfully.
+func (s *Semantic) WarmEntries(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
+	select {
+	case s.warm <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-s.warm }()
 	s.load()
 	name := s.embedder.Name()
 	type item struct {
@@ -140,17 +163,28 @@ func (s *Semantic) WarmEntries(ctx context.Context, entries []Entry) error {
 	}
 	var all, missing []item
 	seen := map[string]bool{}
+	readOK := map[Scope]bool{}
+	complete := true
+	files := ReadAll(s.workflowPath)
 	s.mu.Lock()
-	for _, e := range entries {
-		if e.Status != StatusActive {
+	for _, f := range files {
+		if f.Err != nil {
+			complete = false
+			slog.Debug("memory: memory file not warmed; its vector cache is kept", "scope", f.Scope, "error", f.Err)
 			continue
 		}
-		text := entryEmbedText(e)
-		it := item{key: contentKey(name, text), scope: e.Scope, text: text}
-		all = append(all, it)
-		if _, ok := s.entries[it.key]; !ok && !seen[it.key] {
-			missing = append(missing, it)
-			seen[it.key] = true
+		readOK[f.Scope] = true
+		for _, e := range f.Entries {
+			if e.Status != StatusActive {
+				continue
+			}
+			text := entryEmbedText(e)
+			it := item{key: contentKey(name, text), scope: f.Scope, text: text}
+			all = append(all, it)
+			if _, ok := s.entries[it.key]; !ok && !seen[it.key] {
+				missing = append(missing, it)
+				seen[it.key] = true
+			}
 		}
 	}
 	s.mu.Unlock()
@@ -174,11 +208,23 @@ func (s *Semantic) WarmEntries(ctx context.Context, entries []Entry) error {
 		s.mu.Unlock()
 	}
 
-	// Persist each scope's current vectors; entries no longer present drop
-	// out of the file (invalidation by content hash).
+	if complete {
+		// Both files read: drop the vectors of entries edited or removed
+		// since, so the map holds the current entries only.
+		live := make(map[string]bool, len(all))
+		for _, it := range all {
+			live[it.key] = true
+		}
+		s.mu.Lock()
+		maps.DeleteFunc(s.entries, func(k string, _ Vector) bool { return !live[k] })
+		s.mu.Unlock()
+	}
+
+	// Persist each readable scope's current vectors; entries no longer
+	// present drop out of the file (invalidation by content hash).
 	for _, sc := range Scopes {
 		path := VectorCachePath(s.workflowPath, sc)
-		if path == "" {
+		if path == "" || !readOK[sc] {
 			continue
 		}
 		want := map[string]Vector{}

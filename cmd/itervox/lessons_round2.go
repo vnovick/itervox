@@ -81,8 +81,8 @@ func (a *memoryAdapter) PromoteLessonToRule(id string, req server.LessonRuleRequ
 	if err != nil {
 		return server.LessonRuleResult{}, err
 	}
-	if e.Type != memory.TypeLesson || e.Status != memory.StatusActive {
-		return server.LessonRuleResult{}, fmt.Errorf("%w: only an approved lesson can become a rule (%q is a %s %s entry)", memory.ErrConflict, id, e.Status, e.Type)
+	if err := memory.PromotableToRule(e); err != nil { // the archive's own check, before the rule is written
+		return server.LessonRuleResult{}, err
 	}
 	text := e.Text
 	if req.Text != nil {

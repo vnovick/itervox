@@ -656,8 +656,16 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   Selection on the loop only reads the in-memory vector cache; embedding
   calls run off the loop (`warmMemoryAtStart` joined by `memoryWg`, the
   tracker-poll goroutine, and HTTP goroutines for `memory-search`), and a
-  run whose query vector is not cached falls back to BM25 (counted in
-  `itervox_memory_embedding_fallbacks_total`).
+  run whose query vector (or every entry vector) is not cached is ranked,
+  reported and counted as BM25 (`itervox_memory_embedding_fallbacks_total`).
+  The poll's warm-up is bounded by what is left of the poll budget
+  (`StartedAt + Budget`, recorded as `trackerPollResult.MemoryWarm`), so an
+  embeddings outage never reaches the tracker-poll watchdog or
+  `TrackerBreaker`; `memory.embeddings.timeout_ms` is capped at 10000.
+  `Semantic.WarmEntries` is serialized and reads the memory files itself
+  under its lock; an unparseable file never shrinks its vector cache. An id
+  in both files resolves to the project copy everywhere (`scopePrecedence`:
+  selection and `Store`'s `files.find`, so `RecordUse` bumps the copy used).
   Only `active` entries are used (`proposed` lessons wait for approval).
   The run records `MemoryIDs` on `RunEntry`/`CompletedRun`; the selection is
   a prompt-digest component (`PromptParts.Memory`, written only when
