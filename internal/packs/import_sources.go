@@ -63,9 +63,8 @@ func (im *importer) detect() {
 		}
 	}
 	for _, d := range []string{filepath.Join(r, ".agents", "skills"), filepath.Join(r, ".codex", "skills")} {
-		if isDir(d) {
+		if isDir(d) && im.skillsDir(d) {
 			im.source(SourceCodexSkills)
-			im.skillsDir(d)
 		}
 	}
 	if isDir(filepath.Join(r, ".codex", "agents")) {
@@ -79,8 +78,9 @@ func (im *importer) detect() {
 		im.agentsMD = string(data)
 	}
 	if isDir(filepath.Join(r, ".cursor", "rules")) {
-		im.source(SourceCursorRules)
-		im.cursorRules(filepath.Join(r, ".cursor", "rules"))
+		if im.cursorRules(filepath.Join(r, ".cursor", "rules")) {
+			im.source(SourceCursorRules)
+		}
 	}
 	for _, h := range []string{".cursor/hooks.json", ".codex/hooks.json", ".claude/settings.json"} {
 		if isFile(filepath.Join(r, filepath.FromSlash(h))) {
@@ -88,8 +88,12 @@ func (im *importer) detect() {
 		}
 	}
 	if isDir(filepath.Join(r, ".opencode")) || isFile(filepath.Join(r, "opencode.json")) || isFile(filepath.Join(r, "opencode.jsonc")) {
-		im.source(SourceOpenCode)
+		// A format counts as found when it imported something.
+		n := len(im.out.Imported)
 		im.openCode(r)
+		if len(im.out.Imported) > n {
+			im.source(SourceOpenCode)
+		}
 	}
 	for _, f := range []string{"README.md", "LICENSE", "LICENSE.md", "CHANGELOG.md"} {
 		if data, err := os.ReadFile(filepath.Join(r, f)); err == nil && len(im.out.Sources) > 0 {
@@ -267,8 +271,9 @@ func (im *importer) commandFile(p string) {
 	im.addPlaybook(strings.TrimSuffix(filepath.Base(p), ".md"), fm.Description, string(body), im.relTo(p))
 }
 
-// cursorRules turns .cursor/rules/**/*.mdc into rules.json entries.
-func (im *importer) cursorRules(dir string) {
+// cursorRules turns .cursor/rules/**/*.mdc into rules.json entries and
+// reports whether there was any.
+func (im *importer) cursorRules(dir string) bool {
 	var files []string
 	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".mdc") {
@@ -295,6 +300,7 @@ func (im *importer) cursorRules(dir string) {
 		}
 		im.addRule(strings.TrimSuffix(filepath.Base(p), ".mdc"), string(body), desc, im.relTo(p))
 	}
+	return len(files) > 0
 }
 
 // openCode converts .opencode/{agents,commands,skills} and opencode.json's

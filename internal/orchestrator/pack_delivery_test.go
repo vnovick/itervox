@@ -239,6 +239,9 @@ func TestPackRunOnCodexAndOpenCode(t *testing.T) {
 	runner, _ = runPackWorker(t, t.Context(), testPack(t, allNative), "opencode", "opencode", ws, "", nil)
 	require.Len(t, runner.turns, 1)
 	assert.Equal(t, "opencode", runner.turns[0].command, "nothing on the command line")
+	for _, p := range skillPaths[:4] {
+		assert.NotEqual(t, "<absent>", runner.turns[0].files[p], "opencode run: %s", p)
+	}
 	var content string
 	for _, kv := range runner.turns[0].env.Vars {
 		if v, ok := strings.CutPrefix(kv, agent.OpenCodeConfigEnv+"="); ok {
@@ -261,6 +264,9 @@ func TestPackRunOnCursor(t *testing.T) {
 	})
 	require.Len(t, runner.turns, 1)
 	assert.Equal(t, "cursor-agent --approve-mcps", runner.turns[0].command)
+	for _, p := range skillPaths[:4] {
+		assert.NotEqual(t, "<absent>", runner.turns[0].files[p], "cursor run: %s", p)
+	}
 	assert.Contains(t, runner.turns[0].files[".cursor/mcp.json"], `"OSV_TOKEN": "${env:OSV_TOKEN}"`)
 	assert.Empty(t, statusDuring)
 	assertNothingLeft(t, ws)
