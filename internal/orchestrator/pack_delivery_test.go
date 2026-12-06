@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -217,9 +218,11 @@ func TestPackDeliveryIsRemovedWhenTheRunFailsOrStalls(t *testing.T) {
 		})
 		require.Len(t, runner.turns, 1)
 		assert.NotEqual(t, "<absent>", runner.turns[0].files[skillPaths[0]])
-		if exit != nil {
-			assert.NotEqual(t, TerminalSucceeded, exit.TerminalReason)
-		}
+		// deliverExit sends the exit even on a cancelled context (a
+		// background fallback), so it is always there: it must be a failure,
+		// never a success, and the delivery must be gone.
+		require.NotNil(t, exit, "a cancelled worker still sends its exit")
+		assert.Equal(t, TerminalFailed, exit.TerminalReason)
 		assertNothingLeft(t, ws)
 	})
 }
@@ -332,28 +335,126 @@ func TestPackRunRefusedWithoutAnMCPRoute(t *testing.T) {
 		assert.Equal(t, TerminalFailed, exit.TerminalReason)
 		assertNothingLeft(t, ws)
 	})
+	// The refusals below come after the skills were written into the
+	// worktree (skills first, then the MCP route): the cleanup the worker
+	// defers must remove them.
+	refusedWithSkills := func(t *testing.T, ctx context.Context, backend, host string) error {
+		t.Helper()
+		ws := gitWorktree(t)
+		_, _, cleanup, err := (&Orchestrator{cfg: &config.Config{Packs: []config.ResolvedPack{testPack(t, allNative)}}}).
+			preparePackDelivery(ctx, "ENG-1", "secfix.fixer", config.AgentProfile{Pack: "acme/secfix@1.2.0"}, backend, ws, host)
+		require.Error(t, err)
+		assert.FileExists(t, filepath.Join(ws, filepath.FromSlash(skillPaths[0])), "the skills were delivered before the refusal")
+		cleanup()
+		assertNothingLeft(t, ws)
+		return err
+	}
 	t.Run("custom backend", func(t *testing.T) {
 		t.Setenv("OSV_TOKEN", "x")
-		_, _, cleanup, err := (&Orchestrator{cfg: &config.Config{Packs: []config.ResolvedPack{testPack(t, allNative)}}}).
-			preparePackDelivery(t.Context(), "secfix.fixer", config.AgentProfile{Pack: "acme/secfix@1.2.0"}, config.BackendCustom, "", "")
-		cleanup()
-		require.ErrorIs(t, err, agent.ErrNoMCPRoute)
+		require.ErrorIs(t, refusedWithSkills(t, t.Context(), config.BackendCustom, ""), agent.ErrNoMCPRoute)
 	})
 	t.Run("ssh worker", func(t *testing.T) {
 		t.Setenv("OSV_TOKEN", "x")
-		_, _, cleanup, err := (&Orchestrator{cfg: &config.Config{Packs: []config.ResolvedPack{testPack(t, allNative)}}}).
-			preparePackDelivery(t.Context(), "secfix.fixer", config.AgentProfile{Pack: "acme/secfix@1.2.0"}, "claude", "", "build-1")
-		cleanup()
-		require.ErrorIs(t, err, agent.ErrNoMCPRoute)
+		require.ErrorIs(t, refusedWithSkills(t, t.Context(), "claude", "build-1"), agent.ErrNoMCPRoute)
 	})
 	t.Run("push daemon strips the variable", func(t *testing.T) {
 		t.Setenv("OSV_TOKEN", "x")
 		ctx := agent.WithRunEnv(t.Context(), agent.RunEnv{Unset: []string{"OSV_TOKEN"}})
-		_, _, cleanup, err := (&Orchestrator{cfg: &config.Config{Packs: []config.ResolvedPack{testPack(t, allNative)}}}).
-			preparePackDelivery(ctx, "secfix.fixer", config.AgentProfile{Pack: "acme/secfix@1.2.0"}, "claude", "", "")
-		cleanup()
-		require.Error(t, err)
+		err := refusedWithSkills(t, ctx, "claude", "")
 		assert.Contains(t, err.Error(), "osv: OSV_TOKEN")
+	})
+}
+
+// cursorRepoRig is a worktree whose repository tracks its own
+// .cursor/mcp.json, and the pack opted in to merging into it.
+func cursorRepoRig(t *testing.T) (ws, repoFile string, rp config.ResolvedPack) {
+	t.Helper()
+	ws = gitWorktree(t)
+	repoFile = `{"mcpServers":{"repo-db":{"command":"db"}}}` + "\n"
+	require.NoError(t, os.MkdirAll(filepath.Join(ws, ".cursor"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(ws, ".cursor", "mcp.json"), []byte(repoFile), 0o644))
+	for _, args := range [][]string{{"add", ".cursor/mcp.json"}, {"commit", "-q", "-m", "repo mcp"}} {
+		out, err := gitexec.Command(t.Context(), ws, args...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	rp = testPack(t, allNative)
+	rp.CursorApproveRepoMCPs = true
+	return ws, repoFile, rp
+}
+
+func skipWorktreeSet(t *testing.T, ws string) bool {
+	t.Helper()
+	out, err := gitexec.Command(t.Context(), ws, "ls-files", "-v", ".cursor/mcp.json").CombinedOutput()
+	require.NoError(t, err, string(out))
+	return strings.HasPrefix(string(out), "S ")
+}
+
+// TestCursorRepoMCPCannotBeHiddenRefusesTheRun: when the merged copy of
+// the repository's .cursor/mcp.json cannot be hidden from commits
+// (skip-worktree fails: a held index.lock), the run is refused before the
+// merged copy is written and before the agent starts.
+func TestCursorRepoMCPCannotBeHiddenRefusesTheRun(t *testing.T) {
+	t.Setenv("OSV_TOKEN", "x")
+	ws, repoFile, rp := cursorRepoRig(t)
+	lock := filepath.Join(ws, ".git", "index.lock")
+	require.NoError(t, os.WriteFile(lock, nil, 0o644))
+	runner, exit := runPackWorker(t, t.Context(), rp, "cursor", "cursor-agent", ws, "", nil)
+	assert.Empty(t, runner.turns, "refused before the agent starts")
+	require.NotNil(t, exit)
+	assert.Equal(t, TerminalFailed, exit.TerminalReason)
+	require.NoError(t, os.Remove(lock))
+	assert.Equal(t, repoFile, readFile(t, filepath.Join(ws, ".cursor", "mcp.json")), "the merged copy was never written")
+	assert.False(t, skipWorktreeSet(t, ws))
+}
+
+// TestCursorRepoMCPRestoreFailuresAreReported: what the cleanup cannot
+// undo is reported (log, RecentFailures), retried first, and never leaves
+// the merged copy committable: a restore that cannot write keeps
+// skip-worktree; a skip-worktree bit that cannot be cleared is named.
+func TestCursorRepoMCPRestoreFailuresAreReported(t *testing.T) {
+	t.Setenv("OSV_TOKEN", "x")
+	prevAttempts, prevBackoff := restoreAttempts, restoreBackoff
+	t.Cleanup(func() { restoreAttempts, restoreBackoff = prevAttempts, prevBackoff })
+	restoreAttempts, restoreBackoff = 2, time.Millisecond
+	servers, err := packMCPServers(testPack(t, allNative), nil)
+	require.NoError(t, err)
+
+	t.Run("the original cannot be written back", func(t *testing.T) {
+		ws, _, rp := cursorRepoRig(t)
+		var reports []string
+		restore, err := writeCursorMCP(t.Context(), rp, servers, ws, func(m string) { reports = append(reports, m) })
+		require.NoError(t, err)
+		target := filepath.Join(ws, ".cursor", "mcp.json")
+		require.NoError(t, os.Remove(target))
+		require.NoError(t, os.Mkdir(target, 0o755)) // a write there fails
+		restore()
+		require.Len(t, reports, 1)
+		assert.Contains(t, reports[0], "could not restore the repository's .cursor/mcp.json")
+		assert.True(t, skipWorktreeSet(t, ws), "the bit stays set: the merged copy stays out of commits")
+	})
+	t.Run("the skip-worktree bit cannot be cleared", func(t *testing.T) {
+		ws, repoFile, rp := cursorRepoRig(t)
+		var reports []string
+		restore, err := writeCursorMCP(t.Context(), rp, servers, ws, func(m string) { reports = append(reports, m) })
+		require.NoError(t, err)
+		lock := filepath.Join(ws, ".git", "index.lock")
+		require.NoError(t, os.WriteFile(lock, nil, 0o644))
+		restore()
+		require.NoError(t, os.Remove(lock))
+		assert.Equal(t, repoFile, readFile(t, filepath.Join(ws, ".cursor", "mcp.json")), "the content is restored")
+		require.Len(t, reports, 1)
+		assert.Contains(t, reports[0], "could not clear its skip-worktree bit")
+		assert.Contains(t, reports[0], "index.lock")
+	})
+	t.Run("a report reaches RecentFailures", func(t *testing.T) {
+		o := New(automationBaseCfg(), tracker.NewMemoryTracker(nil, nil, nil), &packRecordingRunner{}, &stubWorkspaceProvider{})
+		o.logBuf = logbuffer.New()
+		o.events = make(chan OrchestratorEvent, 4)
+		o.reportPackCleanup("ENG-1", "packs: could not restore")
+		ev := <-o.events
+		require.Equal(t, EventFailureRecorded, ev.Type)
+		assert.Equal(t, FailureKindPackDelivery, ev.Failure.Kind)
+		assert.Equal(t, "ENG-1", ev.Failure.Identifier)
 	})
 }
 
@@ -437,6 +538,23 @@ func TestPackSkillsBlockIsADigestComponentOnlyWhenPresent(t *testing.T) {
 	// On a backend the pack lists natively, the same pack has no block.
 	cd, _ := profilePromptComponents(cfg, "secfix.fixer", "codex", false, rules.Set{}, memory.Selection{}, "").digest()
 	assert.NotEqual(t, id, cd)
+}
+
+// TestCheckInlinedSkillsKeepsTheReadError: a skill file that cannot be read
+// is reported with its cause, not as a lock mismatch; changed bytes are.
+func TestCheckInlinedSkillsKeepsTheReadError(t *testing.T) {
+	rp := testPack(t, map[string]string{"claude": "inlined"})
+	require.NoError(t, checkInlinedSkills(rp, rp.SkillFiles))
+	spec := filepath.Join(rp.Dir, "skills", "sarif-reading", "ref", "spec.md")
+	require.NoError(t, os.WriteFile(spec, []byte("changed"), 0o644))
+	err := checkInlinedSkills(rp, rp.SkillFiles)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "changed since the configuration was loaded")
+	require.NoError(t, os.Remove(spec))
+	err = checkInlinedSkills(rp, rp.SkillFiles)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	assert.NotContains(t, err.Error(), "changed since")
 }
 
 // TestInputRequiredEntryRecordsNoPackArgs: the delivery flags go on the

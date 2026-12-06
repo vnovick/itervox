@@ -511,7 +511,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// ends. A run that cannot get them does not start.
 	// The flags go on each turn's command (turnCommand), never on
 	// agentCommand, which an input-required entry records for the resume.
-	packCtx, packArgs, packCleanup, packErr := o.preparePackDelivery(ctx, profileName, profilesSnap[profileName], backend, wsPath, workerHost)
+	packCtx, packArgs, packCleanup, packErr := o.preparePackDelivery(ctx, issue.Identifier, profileName, profilesSnap[profileName], backend, wsPath, workerHost)
 	defer packCleanup()
 	turnCommand := agentCommand
 	if packErr == nil {

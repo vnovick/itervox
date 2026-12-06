@@ -39,31 +39,63 @@ func policyReadable(pol agent.IsolationPolicy, p string) bool {
 
 // TestPackDeliveryIsReadableInTheSandbox (packs §5.2/§5.3, #258): with
 // isolation: process (a pack envelope's default) the agent can read what
-// the run delivered: the worktree skill copies, the MCP config temp file,
-// and — for an inlined backend — SKILL.md inside the installed pack; the
-// project's secrets stay denied.
+// the run's pack delivery (preparePackDelivery, the worker's own call)
+// really wrote: the worktree skill copies, the --mcp-config file it names,
+// and — for an inlined backend — the SKILL.md the `## Skills` block points
+// at inside the installed pack; the project's secrets and another issue's
+// worktree stay denied. The system temp dir is moved away from the
+// project, so a path is readable because the policy grants it, not because
+// every test file sits under one temp dir.
 func TestPackDeliveryIsReadableInTheSandbox(t *testing.T) {
-	project := t.TempDir()
-	wsRoot := t.TempDir()
-	ws := filepath.Join(wsRoot, "ENG-1")
-	skill := filepath.Join(ws, ".claude", "skills", "secfix.sarif", "SKILL.md")
-	packSkill := filepath.Join(project, ".itervox", "packs", "acme", "secfix", "1.2.0", "skills", "sarif", "SKILL.md")
-	envFile := filepath.Join(project, ".itervox", ".env")
-	for _, p := range []string{skill, packSkill, envFile} {
-		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
-		require.NoError(t, os.WriteFile(p, []byte("x"), 0o644))
+	t.Setenv("OSV_TOKEN", "x")
+	base := t.TempDir()
+	project := filepath.Join(base, "project")
+	wsRoot := filepath.Join(base, "workspaces")
+	sysTmp := filepath.Join(base, "systmp")
+	for _, d := range []string{project, wsRoot, sysTmp} {
+		require.NoError(t, os.MkdirAll(d, 0o755))
 	}
-	mcpDir, err := os.MkdirTemp("", "itervox-mcp-")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(mcpDir) })
-	mcpFile := filepath.Join(mcpDir, "mcp.json")
-	require.NoError(t, os.WriteFile(mcpFile, []byte("{}"), 0o600))
+	t.Setenv("TMPDIR", sysTmp)
+	ws := filepath.Join(wsRoot, "ENG-1")
+	require.NoError(t, os.Rename(gitWorktree(t), ws))
+	envFile := filepath.Join(project, ".itervox", ".env")
+	require.NoError(t, os.MkdirAll(filepath.Dir(envFile), 0o755))
+	require.NoError(t, os.WriteFile(envFile, []byte("x"), 0o644))
+
+	// The pack is installed where the resolver puts it.
+	rp := testPack(t, allNative)
+	installed := filepath.Join(project, ".itervox", "packs", "acme", "secfix", "1.2.0")
+	require.NoError(t, os.MkdirAll(filepath.Dir(installed), 0o755))
+	require.NoError(t, os.Rename(rp.Dir, installed))
+	rp.Dir = installed
 
 	in := agent.RunIsolationInputs(ws, wsRoot, project, config.AgentProfile{Isolation: config.IsolationProcess})
 	pol := agent.BuildIsolationPolicy(in)
-	assert.True(t, policyReadable(pol, skill), "delivered skill")
-	assert.True(t, policyReadable(pol, mcpFile), "MCP config temp file")
-	assert.True(t, policyReadable(pol, packSkill), "inlined SKILL.md in the installed pack")
+
+	o := &Orchestrator{cfg: &config.Config{Packs: []config.ResolvedPack{rp}}}
+	_, args, cleanup, err := o.preparePackDelivery(t.Context(), "ENG-1", "secfix.fixer", config.AgentProfile{Pack: rp.Ref()}, "claude", ws, "")
+	require.NoError(t, err)
+	defer cleanup()
+	require.Len(t, args, 2)
+	require.Equal(t, "--mcp-config", args[0])
+	mcpFile := args[1]
+	require.FileExists(t, mcpFile)
+	assert.True(t, policyReadable(pol, mcpFile), "the --mcp-config file the delivery wrote: %s", mcpFile)
+	for _, rel := range skillPaths[:4] {
+		p := filepath.Join(ws, filepath.FromSlash(rel))
+		require.FileExists(t, p)
+		assert.True(t, policyReadable(pol, p), "delivered skill %s", rel)
+	}
+
+	inl := rp
+	inl.Backends = map[string]string{"claude": "inlined"}
+	block := packSkillsBlock([]config.ResolvedPack{inl}, "secfix.fixer", config.AgentProfile{Pack: inl.Ref()}, "claude")
+	_, after, ok := strings.Cut(block, "File: ")
+	require.True(t, ok, block)
+	inlinedSkill := strings.TrimSpace(strings.SplitN(after, "\n", 2)[0])
+	require.FileExists(t, inlinedSkill)
+	assert.True(t, policyReadable(pol, inlinedSkill), "inlined SKILL.md in the installed pack")
+
 	assert.False(t, policyReadable(pol, envFile), "the project's .env stays denied")
 	other := filepath.Join(wsRoot, "ENG-2", "x")
 	require.NoError(t, os.MkdirAll(filepath.Dir(other), 0o755))

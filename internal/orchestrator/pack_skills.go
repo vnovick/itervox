@@ -109,7 +109,10 @@ func checkInlinedSkills(rp config.ResolvedPack, skills []config.PackSkill) error
 		for _, f := range sk.Files {
 			p := filepath.Join(rp.Dir, filepath.FromSlash(sk.Rel), filepath.FromSlash(f.Rel))
 			data, err := os.ReadFile(p)
-			if err != nil || !bytes.Equal(data, f.Data) {
+			if err != nil {
+				return fmt.Errorf("packs: %s: cannot read the skill file %s the prompt points the agent to: %w", rp.Ref(), p, err)
+			}
+			if !bytes.Equal(data, f.Data) {
 				return fmt.Errorf("packs: %s: %s changed since the configuration was loaded (packs.lock.json no longer matches); reload or reinstall the pack", rp.Ref(), p)
 			}
 		}

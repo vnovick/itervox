@@ -144,6 +144,14 @@ func resolveDispatchTarget(in dispatchTargetInput) dispatchTarget {
 	return t
 }
 
+// ProfileBackend is the backend a dispatch of profile runs on with no
+// per-issue or recovery backend: resolveDispatchTarget's own answer, for
+// doctor (cmd/itervox), which must check the backend a run really uses.
+// agentCommand / agentBackend are cfg.Agent.Command / cfg.Agent.Backend.
+func ProfileBackend(agentCommand, agentBackend string, profile config.AgentProfile) string {
+	return resolveDispatchTarget(dispatchTargetInput{DefaultCommand: agentCommand, DefaultBackend: agentBackend, Profile: &profile}).Backend
+}
+
 // packBackendCommand is a pack profile's command on backend when current is
 // one of that profile's own commands (its Command or one of its
 // BackendCommands) — "" otherwise, so a command that replaced the

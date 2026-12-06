@@ -42,16 +42,10 @@ func packMCPServers(rp config.ResolvedPack, unset []string) ([]agent.MCPServer, 
 	out := make([]agent.MCPServer, 0, len(rp.MCPServers))
 	for _, s := range rp.MCPServers {
 		srv := agent.MCPServer{Name: rp.Short + "_" + s.Name, Command: s.Command, Args: slices.Clone(s.Args)}
-		for _, raw := range s.Env {
-			name, optional := strings.CutSuffix(raw, "?")
-			_, set := os.LookupEnv(name)
-			if set && !slices.Contains(unset, name) {
-				srv.Env = append(srv.Env, name)
-				continue
-			}
-			if !optional {
-				missing = append(missing, s.Name+": "+name)
-			}
+		have, lacking := config.PackEnvAvailability(s.Env, os.LookupEnv, unset)
+		srv.Env = have
+		for _, name := range lacking {
+			missing = append(missing, s.Name+": "+name)
 		}
 		out = append(out, srv)
 	}
@@ -65,8 +59,9 @@ func packMCPServers(rp config.ResolvedPack, unset []string) ([]agent.MCPServer, 
 // preparePackMCP delivers rp's MCP servers to a run on backend in the
 // worktree wsPath (workerHost "" for a local run). The returned cleanup
 // undoes what it wrote (a temp file, a worktree file it created or
-// restores) and is non-nil even on error.
-func preparePackMCP(ctx context.Context, rp config.ResolvedPack, backend, wsPath, workerHost string) (packMCPDelivery, func(), error) {
+// restores) and is non-nil even on error; report receives what the cleanup
+// could not undo.
+func preparePackMCP(ctx context.Context, rp config.ResolvedPack, backend, wsPath, workerHost string, report func(string)) (packMCPDelivery, func(), error) {
 	var undo []func()
 	cleanup := func() {
 		for i := len(undo) - 1; i >= 0; i-- {
@@ -115,7 +110,7 @@ func preparePackMCP(ctx context.Context, rp config.ResolvedPack, backend, wsPath
 		}
 		return packMCPDelivery{env: []string{agent.OpenCodeConfigEnv + "=" + val}}, cleanup, nil
 	case agent.MCPRouteWorktreeFile:
-		restore, err := writeCursorMCP(ctx, rp, servers, wsPath)
+		restore, err := writeCursorMCP(ctx, rp, servers, wsPath, report)
 		undo = append(undo, restore)
 		if err != nil {
 			return packMCPDelivery{}, cleanup, err
@@ -129,14 +124,45 @@ func preparePackMCP(ctx context.Context, rp config.ResolvedPack, backend, wsPath
 // its own .cursor/mcp.json and the local layer did not opt in.
 var errCursorRepoMCP = errors.New("the repository has its own " + agent.CursorMCPFile)
 
+// cursorRepoMCP inspects the .cursor/mcp.json of the checkout at dir the
+// way a Cursor run of rp's profiles does: exists is false when there is
+// none; err is the refusal when there is something a run may not use (not
+// a regular file, or the repository's own file without the local layer's
+// cursor_approve_repo_mcps).
+func cursorRepoMCP(dir string, rp config.ResolvedPack) (info os.FileInfo, exists bool, err error) {
+	target := filepath.Join(dir, filepath.FromSlash(agent.CursorMCPFile))
+	info, err = os.Lstat(target)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil, false, nil
+	case err != nil:
+		return nil, true, err
+	case !info.Mode().IsRegular():
+		return info, true, fmt.Errorf("%w: %s in the worktree is not a regular file", agent.ErrNoMCPRoute, agent.CursorMCPFile)
+	case !rp.CursorApproveRepoMCPs:
+		return info, true, fmt.Errorf("%w on cursor: %w, and --approve-mcps would start its servers too in an unattended run; run the pack's profile on another backend, or set packs[].cursor_approve_repo_mcps: true for %s in .itervox/settings.local.jsonc",
+			agent.ErrNoMCPRoute, errCursorRepoMCP, rp.Name)
+	}
+	return info, true, nil
+}
+
+// CursorRepoMCPRefusal is the refusal a Cursor run of rp's profiles meets
+// in a checkout at dir because of its .cursor/mcp.json, nil when none:
+// doctor reports the run's own rule.
+func CursorRepoMCPRefusal(dir string, rp config.ResolvedPack) error {
+	_, _, err := cursorRepoMCP(dir, rp)
+	return err
+}
+
 // writeCursorMCP writes the run's servers into the worktree's
 // .cursor/mcp.json (design §5.3). Without a repository file: a new file, in
 // info/exclude, removed after the run. With one: refused unless the local
 // layer set cursor_approve_repo_mcps (--approve-mcps would approve the
 // repository's servers too); then merged into a copy, hidden from `git add`
-// with --skip-worktree, and restored after the run. The returned restore is
-// non-nil even on error.
-func writeCursorMCP(ctx context.Context, rp config.ResolvedPack, servers []agent.MCPServer, wsPath string) (func(), error) {
+// with --skip-worktree (a failure to hide it refuses the run before
+// anything is written), and restored after the run. The returned restore
+// is non-nil even on error; what it cannot undo goes to report.
+func writeCursorMCP(ctx context.Context, rp config.ResolvedPack, servers []agent.MCPServer, wsPath string, report func(string)) (func(), error) {
 	var undo []func()
 	restore := func() {
 		for i := len(undo) - 1; i >= 0; i-- {
@@ -147,9 +173,11 @@ func writeCursorMCP(ctx context.Context, rp config.ResolvedPack, servers []agent
 		return restore, fmt.Errorf("%w: a Cursor run without a worktree has nowhere to put %s", agent.ErrNoMCPRoute, agent.CursorMCPFile)
 	}
 	target := filepath.Join(wsPath, filepath.FromSlash(agent.CursorMCPFile))
-	info, err := os.Lstat(target)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
+	info, exists, err := cursorRepoMCP(wsPath, rp)
+	if err != nil {
+		return restore, err
+	}
+	if !exists {
 		created, err := ensureWorktreeDirs(wsPath, ".cursor")
 		undo = append(undo, func() {
 			for i := len(created) - 1; i >= 0; i-- {
@@ -171,14 +199,6 @@ func writeCursorMCP(ctx context.Context, rp config.ResolvedPack, servers []agent
 			return restore, err
 		}
 		return restore, nil
-	case err != nil:
-		return restore, err
-	case !info.Mode().IsRegular():
-		return restore, fmt.Errorf("%w: %s in the worktree is not a regular file", agent.ErrNoMCPRoute, agent.CursorMCPFile)
-	}
-	if !rp.CursorApproveRepoMCPs {
-		return restore, fmt.Errorf("%w on cursor: %w, and --approve-mcps would start its servers too in an unattended run; run the pack's profile on another backend, or set packs[].cursor_approve_repo_mcps: true for %s in .itervox/settings.local.jsonc",
-			agent.ErrNoMCPRoute, errCursorRepoMCP, rp.Name)
 	}
 	orig, err := os.ReadFile(target)
 	if err != nil {
@@ -188,20 +208,55 @@ func writeCursorMCP(ctx context.Context, rp config.ResolvedPack, servers []agent
 	if err != nil {
 		return restore, err
 	}
-	// A tracked file changed for the run must not be committed by it.
-	skip := gitexec.Command(ctx, wsPath, "update-index", "--skip-worktree", "--", agent.CursorMCPFile).Run() == nil
+	// A tracked file changed for the run must not be committed by it: a
+	// failure to hide it refuses the run before the merged copy exists.
+	if out, err := gitexec.Command(ctx, wsPath, "update-index", "--skip-worktree", "--", agent.CursorMCPFile).CombinedOutput(); err != nil {
+		return restore, fmt.Errorf("packs: hide the merged %s from commits (git update-index --skip-worktree): %w: %s", agent.CursorMCPFile, err, strings.TrimSpace(string(out)))
+	}
 	undo = append(undo, func() {
-		if err := os.WriteFile(target, orig, info.Mode().Perm()); err != nil {
-			return // keep skip-worktree: the merged copy stays out of commits
+		if err := retryRestore(func() error { return os.WriteFile(target, orig, info.Mode().Perm()) }); err != nil {
+			// Keep skip-worktree: the merged copy stays out of commits.
+			report(fmt.Sprintf("packs: could not restore the repository's %s in %s after the run (%v): it still holds the pack's servers and is hidden from git (skip-worktree); restore it with `git checkout -- %s` and `git update-index --no-skip-worktree -- %s`",
+				agent.CursorMCPFile, wsPath, err, agent.CursorMCPFile, agent.CursorMCPFile))
+			return
 		}
-		if skip {
+		err := retryRestore(func() error {
 			gctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			_ = gitexec.Command(gctx, wsPath, "update-index", "--no-skip-worktree", "--", agent.CursorMCPFile).Run()
+			if out, err := gitexec.Command(gctx, wsPath, "update-index", "--no-skip-worktree", "--", agent.CursorMCPFile).CombinedOutput(); err != nil {
+				return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+			}
+			return nil
+		})
+		if err != nil {
+			report(fmt.Sprintf("packs: restored %s in %s but could not clear its skip-worktree bit (%v): later changes to it stay hidden from git until `git update-index --no-skip-worktree -- %s`",
+				agent.CursorMCPFile, wsPath, err, agent.CursorMCPFile))
 		}
 	})
 	if err := os.WriteFile(target, merged, info.Mode().Perm()); err != nil {
 		return restore, err
 	}
 	return restore, nil
+}
+
+// restoreAttempts / restoreBackoff bound how a run's cleanup retries a
+// restore that failed (a held index.lock, a transient I/O error).
+var (
+	restoreAttempts = 3
+	restoreBackoff  = 200 * time.Millisecond
+)
+
+// retryRestore runs fn until it succeeds or restoreAttempts have failed,
+// and returns the last error.
+func retryRestore(fn func() error) error {
+	var err error
+	for i := range restoreAttempts {
+		if err = fn(); err == nil {
+			return nil
+		}
+		if i < restoreAttempts-1 {
+			time.Sleep(restoreBackoff)
+		}
+	}
+	return err
 }

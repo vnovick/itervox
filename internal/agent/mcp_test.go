@@ -78,6 +78,29 @@ func TestOpenCodeMCPConfigShape(t *testing.T) {
 	require.Error(t, err)
 }
 
+// TestOpenCodeMCPConfigNeverOverwritesTheOperatorsValue: an existing
+// mcp.servers that is not an object is refused, never replaced; a server
+// the existing config defines in OpenCode's older V1 shape (mcp.<name>) is
+// a clash too; V1 servers are kept beside the V2 servers delivery writes.
+func TestOpenCodeMCPConfigNeverOverwritesTheOperatorsValue(t *testing.T) {
+	for _, existing := range []string{`{"mcp":{"servers":[]}}`, `{"mcp":{"servers":"x"}}`, `{"mcp":{"servers":null}}`, `{"mcp":[]}`} {
+		_, err := OpenCodeMCPConfig(testMCPServers[:1], existing)
+		require.Error(t, err, existing)
+		assert.Contains(t, err.Error(), "something other than an object", existing)
+	}
+	_, err := OpenCodeMCPConfig(testMCPServers[:1], `{"mcp":{"secfix_osv":{"type":"local","command":["x"]}}}`)
+	require.Error(t, err, "a V1 server of the same name")
+	assert.Contains(t, err.Error(), `already defines an MCP server "secfix_osv"`)
+
+	val, err := OpenCodeMCPConfig(testMCPServers[:1], `{"mcp":{"repo":{"type":"local","command":["r"]}}}`)
+	require.NoError(t, err)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal([]byte(val), &got))
+	mcp := got["mcp"].(map[string]any)
+	assert.Contains(t, mcp, "repo", "the operator's V1 server is kept")
+	assert.Contains(t, mcp["servers"], "secfix_osv", "delivery writes V2")
+}
+
 // TestCursorMCPConfigMergesRepoServers: .cursor/mcp.json with ${env:NAME}
 // values; a repository file's servers are kept, a clash refused.
 func TestCursorMCPConfigMergesRepoServers(t *testing.T) {

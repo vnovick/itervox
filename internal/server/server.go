@@ -1187,7 +1187,8 @@ type SyncErrorRow struct {
 
 // FailureRow is the wire shape of one orchestrator.FailureRecord (CORE-046).
 // Kind is worker_failed | worker_stalled | tracker_poll | tracker_write |
-// persist | outbox | panic | client | automation | workspace_fetch (clients
+// persist | outbox | panic | client | automation | workspace_fetch |
+// guardrail | pack_delivery (clients
 // must tolerate new kinds).
 // OccurredAt is when the producer saw the failure (latest repeat when Count >
 // 1); RecordedAt is when the event loop recorded it. The ring is ordered by

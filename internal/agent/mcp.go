@@ -164,10 +164,14 @@ func CodexMCPArgs(servers []MCPServer) ([]string, error) {
 const OpenCodeConfigEnv = "OPENCODE_CONFIG_CONTENT"
 
 // OpenCodeMCPConfig is the OPENCODE_CONFIG_CONTENT value carrying servers
-// as mcp.servers.<name> = {type: local, command: [command, args...],
-// environment: {NAME: "{env:NAME}"}}. existing is the value the daemon's
-// environment already sets ("" for none): its settings are kept and the
-// servers added; a server it defines under the same name is an error.
+// in OpenCode's current (V2) shape, mcp.servers.<name> = {type: local,
+// command: [command, args...], environment: {NAME: "{env:NAME}"}}
+// (docs/design/packs.md §5.3; OpenCode still reads the older V1 shape,
+// mcp.<name>, which `pack import` reads too). existing is the value the
+// daemon's environment already sets ("" for none): its settings are kept
+// and the servers added; a server it defines under the same name, in
+// either shape, is an error, and so is an mcp or mcp.servers that is not an
+// object (never overwritten).
 func OpenCodeMCPConfig(servers []MCPServer, existing string) (string, error) {
 	cfg := map[string]any{}
 	if strings.TrimSpace(existing) != "" {
@@ -184,10 +188,15 @@ func OpenCodeMCPConfig(servers []MCPServer, existing string) (string, error) {
 	}
 	list, _ := mcp["servers"].(map[string]any)
 	if list == nil {
+		if _, set := mcp["servers"]; set {
+			return "", fmt.Errorf("agent: opencode: %s sets mcp.servers to something other than an object", OpenCodeConfigEnv)
+		}
 		list = map[string]any{}
 	}
 	for _, s := range servers {
-		if _, dup := list[s.Name]; dup {
+		_, dupV2 := list[s.Name]
+		_, dupV1 := mcp[s.Name]
+		if dupV2 || dupV1 {
 			return "", fmt.Errorf("agent: opencode: %s already defines an MCP server %q", OpenCodeConfigEnv, s.Name)
 		}
 		srv := map[string]any{"type": "local", "command": append([]string{s.Command}, s.Args...)}

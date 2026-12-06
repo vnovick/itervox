@@ -175,6 +175,26 @@ type PackMCPServer struct {
 // Ref is the pack's "name@version" provenance label.
 func (p ResolvedPack) Ref() string { return p.Name + "@" + p.Version }
 
+// PackEnvAvailability splits a pack's variable list (requires.env, or an
+// MCP server's env: "NAME", or "NAME?" for an optional one) into the names
+// the agent will have — set in the daemon's environment (lookup; an empty
+// value is set) and not removed from the run (unset, push: daemon) — and
+// the required names it will not. It is the one rule: a run's refusal and
+// doctor's warning both come from it.
+func PackEnvAvailability(entries []string, lookup func(string) (string, bool), unset []string) (have, missing []string) {
+	for _, raw := range entries {
+		name, optional := strings.CutSuffix(raw, "?")
+		if _, set := lookup(name); set && !slices.Contains(unset, name) {
+			have = append(have, name)
+			continue
+		}
+		if !optional {
+			missing = append(missing, name)
+		}
+	}
+	return have, missing
+}
+
 // PackForProfile returns the resolved pack a profile came from (its Pack
 // field names it, or a project profile shadows one of the pack's), and
 // whether there is one.
@@ -230,6 +250,15 @@ var packKeys = []string{"name", "version", "profiles", "override_permissions", "
 // localOnlyPackKeys are honoured only in the local settings layer.
 var localOnlyPackKeys = []string{"override_permissions", "cursor_approve_repo_mcps"}
 
+// PackEntryName is the name a `packs` list entry names, trimmed ("" when
+// the entry is not an object or has no string name): the one way the
+// loader and `itervox pack enable/disable` read an entry's identity.
+func PackEntryName(item any) string {
+	m, _ := asStringMap(item)
+	name, _ := m["name"].(string)
+	return strings.TrimSpace(name)
+}
+
 // parsePackEntries reads the `packs` list. layer is the settings layer that
 // set it (a list section is set whole by one layer). Every malformed entry
 // is an error: a pack silently skipped would run the project without the
@@ -256,9 +285,9 @@ func parsePackEntries(v any, layer string) ([]PackEntry, error) {
 				return nil, fmt.Errorf("config: %s.%s is not a pack setting (keys: %s)", at, k, strings.Join(packKeys, ", "))
 			}
 		}
-		name, _ := m["name"].(string)
+		name := PackEntryName(m)
 		version, _ := m["version"].(string)
-		name, version = strings.TrimSpace(name), strings.TrimSpace(version)
+		version = strings.TrimSpace(version)
 		if name == "" || !strings.Contains(name, "/") {
 			return nil, fmt.Errorf("config: %s.name must be publisher/name", at)
 		}

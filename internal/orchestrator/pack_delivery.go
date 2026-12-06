@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 
 	"github.com/vnovick/itervox/internal/agent"
@@ -18,7 +19,7 @@ import (
 // turn, and a cleanup the worker defers — non-nil even on error. A
 // profile from no pack gets nothing. Worker goroutine only; cfg.Packs is
 // load-time.
-func (o *Orchestrator) preparePackDelivery(ctx context.Context, profileName string, prof config.AgentProfile, backend, wsPath, workerHost string) (context.Context, []string, func(), error) {
+func (o *Orchestrator) preparePackDelivery(ctx context.Context, identifier, profileName string, prof config.AgentProfile, backend, wsPath, workerHost string) (context.Context, []string, func(), error) {
 	var undo []func()
 	cleanup := func() {
 		for i := len(undo) - 1; i >= 0; i-- {
@@ -45,7 +46,7 @@ func (o *Orchestrator) preparePackDelivery(ctx context.Context, profileName stri
 			}
 		}
 	}
-	d, done, err := preparePackMCP(ctx, rp, backend, wsPath, workerHost)
+	d, done, err := preparePackMCP(ctx, rp, backend, wsPath, workerHost, func(msg string) { o.reportPackCleanup(identifier, msg) })
 	undo = append(undo, done)
 	if err != nil {
 		return ctx, nil, cleanup, err
@@ -56,4 +57,14 @@ func (o *Orchestrator) preparePackDelivery(ctx context.Context, profileName stri
 		ctx = agent.WithRunEnv(ctx, env)
 	}
 	return ctx, d.args, cleanup, nil
+}
+
+// reportPackCleanup records what a run's pack cleanup could not undo: the
+// daemon log, the issue's log and RecentFailures. Worker goroutine.
+func (o *Orchestrator) reportPackCleanup(identifier, msg string) {
+	slog.Warn("worker: pack cleanup incomplete", "issue_identifier", identifier, "error", msg)
+	if o.logBuf != nil {
+		o.logBuf.Add(identifier, makeBufLine("WARN", msg))
+	}
+	o.RecordFailure(FailureRecord{Kind: FailureKindPackDelivery, Identifier: identifier, Source: "pack-cleanup", Message: msg})
 }
