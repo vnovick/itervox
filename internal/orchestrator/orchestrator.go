@@ -17,6 +17,7 @@ import (
 	"github.com/vnovick/itervox/internal/depsanalysis"
 	"github.com/vnovick/itervox/internal/guardrails"
 	"github.com/vnovick/itervox/internal/logbuffer"
+	"github.com/vnovick/itervox/internal/memory"
 	"github.com/vnovick/itervox/internal/outbox"
 	"github.com/vnovick/itervox/internal/tracker"
 	"github.com/vnovick/itervox/internal/workspace"
@@ -426,6 +427,11 @@ type Orchestrator struct {
 	// EventMemoryUsed hands the lastUsed/useCount rewrite of the memory
 	// files to one, and Run waits for them before returning.
 	memoryWg sync.WaitGroup
+	// memorySemantic holds the embeddings of hybrid memory search; nil
+	// unless memory.search is hybrid with an embeddings endpoint (then no
+	// embeddings request is ever made). Set in New, never replaced; the
+	// event loop only reads its cache (see memory.go).
+	memorySemantic *memory.Semantic
 	// lessonWg tracks the lesson-drafting goroutines (#203): detection on
 	// the event loop hands drafting and the proposal write to a goroutine
 	// that reports back with EventLessonDrafted. Run joins it after the
@@ -538,6 +544,7 @@ func New(cfg *config.Config, tr tracker.Tracker, runner agent.Runner, wm workspa
 		sshHostDescs:      sshHostDescs,
 		daemonInstanceID:  newDaemonInstanceID(),
 		guardApprovals:    guardrails.NewApprovals(),
+		memorySemantic:    newMemorySemantic(cfg),
 	}
 }
 

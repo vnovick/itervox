@@ -26,11 +26,11 @@ At every dispatch the daemon reads both files again (no restart after an edit) a
 
 1. Only `active` entries whose `profiles` match the run are considered. Proposed lessons and archived entries are never used.
 2. **Pinned** entries are always included.
-3. The rest are ranked by how many of their words and tags also appear in the issue's title, description and labels and the profile name, and added best first while they fit `memory.token_budget` (default 2000 tokens). Rules and memory together stay within `memory.prompt_share_tokens` (default 8000): memory gets what the rules leave, so the lowest-ranked memories are dropped first and rules never are.
+3. The rest are ranked against the issue's title, description and labels and the profile name with [BM25](#search-bm25-and-optional-embeddings), and added best first while they fit `memory.token_budget` (default 2000 tokens). Rules and memory together stay within `memory.prompt_share_tokens` (default 8000): memory gets what the rules leave, so the lowest-ranked memories are dropped first and rules never are.
 
 The prompt is assembled as: the `WORKFLOW.md` template and the daemon's blocks (reply envelope, handoffs, run context), then the profile tail — **rules → memory → SOUL.md → INSTRUCTIONS.md → [playbook](/guides/playbooks/)** — and the automation instructions and sub-agent roster after them.
 
-Each finished run lists the memory it was given (`memoryIds` in run history), and the memory is part of its [prompt version](/guides/repo-analysis/#prompt-versions). Once the block reaches the agent, each entry's **last used** time and **use count** are updated.
+Each finished run lists the memory it was given (`memoryIds` in run history) and what memory ranked for it (`memoryCandidateIDs`, `memorySearch`), and the memory is part of its [prompt version](/guides/repo-analysis/#prompt-versions). Once the block reaches the agent, each entry's **last used** time and **use count** are updated.
 
 ## The Memory page
 
@@ -78,6 +78,37 @@ A sighting whose runs are all already part of a lesson's evidence (the same reve
 **Enforcement suggestions.** A lesson that keeps coming back should be enforced, not just remembered. Once a lesson has been seen `memory.lessons.enforce_threshold` times (default 3), the drafting call that bumped it also drafts the strongest enforcement it can, preferring in order a lint rule, a type, a test, a CLAUDE.md or AGENTS.md rule, and only then an Itervox rule (template fallback: an Itervox rule with that ladder spelled out). The suggestion appears on the lesson's card. **Create Enforce issue** creates an "Enforce: *lesson*" issue in the tracker (in `enforce_issue_state`, by default the first backlog state) carrying the draft and the evidence, so an agent implements it like any other issue: Itervox never writes or commits the code itself. **Dismiss** turns it down for good.
 
 **Not helping.** The **Not helping** filter lists approved lessons that none of the last `memory.lessons.stale_after_runs` runs (default 20) used, lessons whose recent runs mostly failed, and lessons now **enforced** by an accepted enforcement issue (archive them once it lands), so you can edit or archive them in Entries.
+
+## Search: BM25 and optional embeddings
+
+Ranking is **BM25**, always on and built in: no index, no setup, no network. It scores each entry's text and tags (a tag counts three times) against the issue, so a word few entries use (`login`) counts more than one most of them use (`test`), and light stemming lets `retries` find `retried`.
+
+For meaning rather than words, point Itervox at an embeddings server you run yourself and turn on hybrid search:
+
+```jsonc
+// .itervox/settings.jsonc
+{
+  "memory": {
+    "search": "hybrid",
+    "embeddings": {
+      "endpoint": "http://127.0.0.1:11434/v1/embeddings", // Ollama, llama.cpp, LM Studio…
+      "model": "nomic-embed-text"
+    }
+  }
+}
+```
+
+Any OpenAI-compatible `/v1/embeddings` endpoint works; Itervox bundles no model. The BM25 and embedding rankings are fused with reciprocal rank fusion, so an entry that says "SSO callback" can surface for an issue about "sign-in" with no word in common. Dispatch never waits for the server: vectors are computed off the dispatch path (at startup and on each tracker poll) and cached as int8 in `.itervox/memory-vectors.json` (gitignored) and `~/.itervox/memory-vectors.json`, keyed by a hash of each entry, so an edited entry is embedded again and nothing else is. If the server is down, slow (`embeddings.timeout_ms`, default 2000) or the issue was not embedded yet, the run is ranked with BM25 and the fallback is counted in `itervox_memory_embedding_fallbacks_total`. See [`memory`](/configuration/#memory) for every key.
+
+## Searching memory mid-run
+
+A profile that lists `memory_search` in its [`allowed_actions`](/guides/agent-profiles/) lets its agent search memory beyond the block in its prompt:
+
+```bash
+itervox action memory-search --query "how do we deploy" --limit 5
+```
+
+It prints `{"search": "bm25", "results": [{"id", "type", "text", "tags", "score"}]}`: the best matches (at most 20) among the `active` entries in scope for the run's profile, ranked like run selection (hybrid when it is on), text redacted. It is read-only (it does not count as use) and goes through the run's action grant (`POST /api/v1/agent-actions/{identifier}/memory-search`), never the dashboard token.
 
 ## Git and remote daemons
 

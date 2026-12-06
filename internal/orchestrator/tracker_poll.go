@@ -284,6 +284,9 @@ func (o *Orchestrator) startTrackerPoll(ctx context.Context, state *State, req *
 	failed := &trackerPollResult{Req: req, FetchRan: true, FetchErr: errors.New("orchestrator: tracker poll panicked")}
 	goSafe(&o.trackerReadsWg, "tracker-poll", "", func() {
 		res := o.runTrackerPoll(ctx, req)
+		// Hybrid memory search: warm the candidates' query vectors here,
+		// off the loop, before the result can dispatch them (memory.go).
+		o.warmMemoryForPoll(ctx, res.Issues)
 		o.sendTrackerReadEvent(ctx, OrchestratorEvent{Type: EventTrackerPolled, TrackerPoll: res})
 	}, func() {
 		// The latch must clear even when the poll panics.

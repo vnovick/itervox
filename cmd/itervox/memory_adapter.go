@@ -34,6 +34,10 @@ type memoryAdapter struct {
 	// enforcement accepts / dismisses enforcement suggestions (#217); the
 	// orchestrator, which owns the tracker. Nil in tests that do not use it.
 	enforcement lessonEnforcer
+	// semantic is the orchestrator's embeddings store for hybrid memory
+	// search (nil: BM25 only). Shared, so the search and run selection use
+	// one cache; it is safe for concurrent use.
+	semantic *memory.Semantic
 }
 
 // memoryRunRefsPerEntry bounds the runs listed per entry.
@@ -123,7 +127,9 @@ func (a *memoryAdapter) RecallMemory(query, profile string, budget int) server.M
 		budget = cmp.Or(a.cfg.Memory.MemoryBudget(0), config.DefaultMemoryTokenBudget)
 	}
 	profile = cmp.Or(profile, memory.DefaultProfile)
-	sel, errs := memory.Resolve(a.cfg.WorkflowPath, memory.Target{Profile: profile, Title: query}, budget)
+	target := memory.Target{Profile: profile, Title: query}
+	a.warmQuery(context.Background(), target)
+	sel, errs := memory.Resolve(a.cfg.WorkflowPath, target, budget, a.semantic.Lookup())
 	out := server.MemoryRecallView{
 		Enabled: a.cfg.Memory.Enabled, Profile: profile, Budget: budget,
 		Tokens: sel.Tokens, Dropped: sel.Dropped, OverBudget: sel.OverBudget, UnreadableFiles: len(errs),
@@ -132,6 +138,35 @@ func (a *memoryAdapter) RecallMemory(query, profile string, budget int) server.M
 	for _, e := range sel.Entries {
 		out.Entries = append(out.Entries, server.MemoryRecallEntry{
 			ID: e.ID, Type: e.Type, Text: logging.RedactString(e.Text), Scope: e.Scope, Tags: e.Tags, Pinned: e.Pinned,
+		})
+	}
+	return out
+}
+
+// warmQuery embeds target's query on the caller's (HTTP) goroutine, bounded
+// by memory.embeddings.timeout_ms, when hybrid search is on. A failure is
+// counted by the memory package and the search continues with BM25.
+func (a *memoryAdapter) warmQuery(ctx context.Context, t memory.Target) {
+	if a.semantic == nil {
+		return
+	}
+	_, _ = a.semantic.Query(ctx, t)
+}
+
+// SearchMemory implements server.MemorySearcher: the read-only search a
+// running agent calls (`itervox action memory-search`). It ranks the active
+// entries in scope for the run's profile like run selection (BM25, fused
+// with embeddings when hybrid search is on, the query embedded here, off the
+// event loop) and returns the best limit, text redacted. It never records
+// usage.
+func (a *memoryAdapter) SearchMemory(ctx context.Context, query, profile string, limit int) server.MemorySearchView {
+	target := memory.SearchTarget(query, profile)
+	a.warmQuery(ctx, target)
+	hits, mode := memory.SearchEntries(memory.ReadEntries(a.cfg.WorkflowPath), query, profile, limit, a.semantic.Lookup())
+	out := server.MemorySearchView{Search: mode, Results: make([]server.MemorySearchEntry, 0, len(hits))}
+	for _, h := range hits {
+		out.Results = append(out.Results, server.MemorySearchEntry{
+			ID: h.ID, Type: h.Type, Text: logging.RedactString(h.Text), Tags: h.Tags, Score: h.Score,
 		})
 	}
 	return out

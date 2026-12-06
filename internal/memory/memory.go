@@ -9,8 +9,9 @@
 // Both files hold the same JSON shape (a "memories" array, schema published
 // at SchemaURL). At dispatch the daemon reads them again, keeps the active
 // entries in scope for the run's profile, always includes the pinned ones,
-// ranks the rest against the issue with simple lexical scoring and adds them
-// within a token budget, and renders the result as a `## Memory` block after
+// ranks the rest against the issue with BM25 (fused with embeddings from an
+// optional OpenAI-compatible server when memory.search is hybrid; see
+// semantic.go) and adds them within a token budget, and renders the result as a `## Memory` block after
 // the `## Rules` block and ahead of the profile's SOUL.md and INSTRUCTIONS.md.
 //
 // Every save redacts secrets (internal/logging's RedactString) and rejects

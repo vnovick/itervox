@@ -191,11 +191,11 @@ func TestMemoryBudgetSharesThePromptWithRules(t *testing.T) {
 	set := resolveRulesFor(cfg, "implementer", "claude")
 	rulesTokens := memory.ApproxTokens(set.Block())
 
-	full, _ := resolveMemoryFor(cfg, "implementer", issue, set)
+	full, _ := resolveMemoryFor(cfg, "implementer", issue, set, nil)
 	assert.Equal(t, []string{"pr-size", "pnpm"}, full.IDs())
 
 	cfg.Memory.PromptShareTokens = rulesTokens + 1 // rules leave memory 1 token
-	tight, _ := resolveMemoryFor(cfg, "implementer", issue, set)
+	tight, _ := resolveMemoryFor(cfg, "implementer", issue, set, nil)
 	assert.Equal(t, []string{"pr-size"}, tight.IDs(), "only the pinned entry survives")
 	assert.Equal(t, 1, tight.Dropped)
 

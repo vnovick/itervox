@@ -223,7 +223,7 @@ func TestProposedLessonNotUsedUntilApproved(t *testing.T) {
 	require.Equal(t, memory.LessonProposed, rep.Outcome)
 
 	issue := domain.Issue{Identifier: "ENG-2", Title: "Export the CSV report", Labels: []string{"csv"}}
-	sel, errs := resolveMemoryFor(f.cfg, "", issue, rules.Set{})
+	sel, errs := resolveMemoryFor(f.cfg, "", issue, rules.Set{}, nil)
 	require.Empty(t, errs)
 	assert.NotContains(t, sel.IDs(), rep.EntryID, "a proposed lesson is not used")
 	assert.NotContains(t, sel.Block(), "csv helper")
@@ -235,7 +235,7 @@ func TestProposedLessonNotUsedUntilApproved(t *testing.T) {
 	assert.Equal(t, memory.ScopeProject, approved.Scope)
 	require.NotNil(t, approved.Lesson.ApprovedAt)
 
-	sel, _ = resolveMemoryFor(f.cfg, "", issue, rules.Set{})
+	sel, _ = resolveMemoryFor(f.cfg, "", issue, rules.Set{}, nil)
 	assert.Contains(t, sel.IDs(), rep.EntryID, "an approved lesson is used")
 	assert.Contains(t, sel.Block(), edited)
 }

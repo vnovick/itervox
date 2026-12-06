@@ -68,7 +68,7 @@ func TestMemoryNeverStoresSecrets(t *testing.T) {
 	// A file edited by hand: the secret is in the file, but not in the block.
 	hand := `{"memories":[{"id":"hand","type":"fact","status":"active","text":"token ` + ghToken + `"}]}`
 	require.NoError(t, os.WriteFile(project, []byte(hand), 0o644))
-	sel, errs := Resolve(s.WorkflowPath, Target{}, 2000)
+	sel, errs := Resolve(s.WorkflowPath, Target{}, 2000, nil)
 	require.Empty(t, errs)
 	assert.Contains(t, sel.Block(), "(hand)")
 	assert.NotContains(t, sel.Block(), ghToken)
@@ -150,7 +150,7 @@ func TestMemoryBrokenFileIsReportedAndNotOverwritten(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(project), 0o755))
 	broken := `{"memories":[{"id":"a","type":"rumour","text":"x","status":"active"}]}`
 	require.NoError(t, os.WriteFile(project, []byte(broken), 0o644))
-	_, errs := Resolve(s.WorkflowPath, Target{}, 2000)
+	_, errs := Resolve(s.WorkflowPath, Target{}, 2000, nil)
 	require.Len(t, errs, 1)
 	assert.Contains(t, errs[0].Message, "memories[0].type")
 

@@ -53,6 +53,7 @@ var routeScopes = map[string]routeAccess{
 	"POST /api/v1/agent-actions/{identifier}/create-issue":            accessAgentGrant,
 	"POST /api/v1/agent-actions/{identifier}/move-state":              accessAgentGrant,
 	"POST /api/v1/agent-actions/{identifier}/provide-input":           accessAgentGrant,
+	"POST /api/v1/agent-actions/{identifier}/memory-search":           accessAgentGrant, // read-only, the run's profile
 	"POST /api/v1/agent-actions/{identifier}/guardrail/events":        accessAgentGrant,
 	"POST /api/v1/agent-actions/{identifier}/guardrail/approvals":     accessAgentGrant,
 	"GET /api/v1/agent-actions/{identifier}/guardrail/approvals/{id}": accessAgentGrant,

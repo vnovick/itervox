@@ -21,7 +21,7 @@ import (
 // run history for usage and lesson health, and the reviewer profile as the
 // default lesson drafter.
 func newMemoryAdapter(cfg *config.Config, orch *orchestrator.Orchestrator) *memoryAdapter {
-	return &memoryAdapter{cfg: cfg, history: orch.RunHistory, enforcement: orch, reviewerProfile: func() string {
+	return &memoryAdapter{cfg: cfg, history: orch.RunHistory, enforcement: orch, semantic: orch.MemorySemantic(), reviewerProfile: func() string {
 		p, _ := orch.ReviewerCfg()
 		return p
 	}}

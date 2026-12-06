@@ -42,19 +42,24 @@ var cloneAllowlist = map[string]string{
 	// (memory.Selection.IDs). Evidence: grep -rnE
 	// 'MemoryIDs(\[[^]]*\])? *=|append\([^,]*MemoryIDs' internal/orchestrator →
 	// only the startRun assignment and the CompletedRun copy.
-	"RunEntry.MemoryIDs":    "immutable []string (set once at dispatch, never written through)",
-	"Issue.Priority":        "immutable *int from the tracker adapter",
-	"Issue.BranchName":      "immutable *string from the tracker adapter",
-	"Issue.Description":     "immutable *string from the tracker adapter",
-	"Issue.URL":             "immutable *string from the tracker adapter",
-	"Issue.CreatedAt":       "immutable *time.Time from the tracker adapter",
-	"Issue.UpdatedAt":       "immutable *time.Time from the tracker adapter",
-	"Comment.CreatedAt":     "immutable *time.Time from the tracker adapter",
-	"BlockerRef.ID":         "immutable *string from the tracker adapter",
-	"BlockerRef.Identifier": "immutable *string from the tracker adapter",
-	"BlockerRef.State":      "immutable *string from the tracker adapter",
-	"BlockerRef.URL":        "immutable *string from the tracker adapter",
-	"BlockerRef.BranchName": "immutable *string from the tracker adapter",
+	"RunEntry.MemoryIDs": "immutable []string (set once at dispatch, never written through)",
+	// Memory search: the candidate ids are set once by startRun from a fresh
+	// slice (memory.Selection.Candidates, built per selection). Evidence:
+	// grep -rn 'MemoryCandidateIDs' internal/orchestrator → only the startRun
+	// assignment (run.go) and the CompletedRun copy (event_loop.go).
+	"RunEntry.MemoryCandidateIDs": "immutable []string (set once at dispatch, never written through)",
+	"Issue.Priority":              "immutable *int from the tracker adapter",
+	"Issue.BranchName":            "immutable *string from the tracker adapter",
+	"Issue.Description":           "immutable *string from the tracker adapter",
+	"Issue.URL":                   "immutable *string from the tracker adapter",
+	"Issue.CreatedAt":             "immutable *time.Time from the tracker adapter",
+	"Issue.UpdatedAt":             "immutable *time.Time from the tracker adapter",
+	"Comment.CreatedAt":           "immutable *time.Time from the tracker adapter",
+	"BlockerRef.ID":               "immutable *string from the tracker adapter",
+	"BlockerRef.Identifier":       "immutable *string from the tracker adapter",
+	"BlockerRef.State":            "immutable *string from the tracker adapter",
+	"BlockerRef.URL":              "immutable *string from the tracker adapter",
+	"BlockerRef.BranchName":       "immutable *string from the tracker adapter",
 }
 
 // TestStateCloneDeepCopiesAllReferenceFields fills every settable field of

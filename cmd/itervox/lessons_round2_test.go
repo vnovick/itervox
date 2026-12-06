@@ -70,7 +70,7 @@ func TestPromoteLessonToRuleArchivesAndLinks(t *testing.T) {
 
 	set := rules.Resolve(f.wf, rules.Target{Profile: "coder", Backend: "claude"})
 	assert.Contains(t, set.IDs(), wantID, "runs of the profile get the rule")
-	sel, _ := memory.Resolve(f.wf, memory.Target{Profile: "coder", Title: "CSV export"}, 2000)
+	sel, _ := memory.Resolve(f.wf, memory.Target{Profile: "coder", Title: "CSV export"}, 2000, nil)
 	assert.NotContains(t, sel.IDs(), lesson.ID, "and no longer the archived lesson")
 
 	f.do(t, http.MethodPost, path, map[string]any{"layer": "project"}, http.StatusConflict, nil)

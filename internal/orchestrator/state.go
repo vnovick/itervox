@@ -442,6 +442,13 @@ type RunEntry struct {
 	// block (#202), in block order. Set once at dispatch (startRun) and
 	// never mutated; shared with snapshot copies like RuleIDs.
 	MemoryIDs []string
+	// MemoryCandidateIDs are the ids memory selection ranked for this run
+	// (active, in scope; pinned first, at most 100), so outcomes can compare
+	// what memory could have given a run with what it did (MemoryIDs).
+	// MemorySearch is how they were ranked: "bm25" or "hybrid". Set once at
+	// dispatch (startRun) and never mutated; shared like MemoryIDs.
+	MemoryCandidateIDs []string
+	MemorySearch       string
 	// PromptDigest / PromptParts identify the prompt version the run was
 	// dispatched with (#186): SHA-256 over SOUL.md, INSTRUCTIONS.md, the
 	// resolved rules, the memory block (#202) and the prompt template (see
@@ -518,6 +525,10 @@ type CompletedRun struct {
 	// MemoryIDs are the memory entries the run's prompt carried (#202);
 	// empty when it had none.
 	MemoryIDs []string `json:"memoryIDs,omitempty"`
+	// MemoryCandidateIDs / MemorySearch are what memory selection ranked
+	// for the run and how (see RunEntry); empty when memory was off.
+	MemoryCandidateIDs []string `json:"memoryCandidateIDs,omitempty"`
+	MemorySearch       string   `json:"memorySearch,omitempty"`
 	// RunID is the run's ID (#125, #186); empty for entries written before
 	// it was recorded.
 	RunID string `json:"runID,omitempty"`

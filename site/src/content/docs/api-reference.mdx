@@ -89,6 +89,7 @@ API token. These routes are:
 - `POST /agent-actions/{identifier}/move-state`
 - `POST /agent-actions/{identifier}/merge_pr`
 - `POST /agent-actions/{identifier}/provide-input`
+- `POST /agent-actions/{identifier}/memory-search`
 
 Profiles opt into these capabilities with `allowed_actions`,
 `create_issue_state` and `create_issue_labels` in `WORKFLOW.md`.
@@ -2551,6 +2552,7 @@ daemon-backed permissions through profile `allowed_actions`.
 | `POST` | `/agent-actions/{identifier}/create-issue` | `{"title":"...","body":"...","labels":["repo:web"],"blocked_by_source":true}` (`labels` and `blocked_by_source` optional) | `{"ok":true,"issue":{...}}` |
 | `POST` | `/agent-actions/{identifier}/move-state` | `{"state":"Todo"}` | `{"ok":true}` |
 | `POST` | `/agent-actions/{identifier}/provide-input` | `{"message":"..."}` | `{"ok":true}` |
+| `POST` | `/agent-actions/{identifier}/memory-search` | `{"query":"...","limit":5}` (`limit` 1–20, default 5; `query` at most 2000 bytes) | `{"search":"bm25","results":[{"id":"...","type":"fact","text":"...","tags":["..."],"score":1.7}]}` |
 
 These routes require an `Authorization: Bearer <grant-token>` header carrying a
 short-lived action grant for the specific issue and action.

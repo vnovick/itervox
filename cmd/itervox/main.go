@@ -1675,7 +1675,7 @@ func runClear(args []string) {
 
 func runAction(args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "itervox action: expected subcommand: comment | create-issue | move-state | provide-input")
+		fmt.Fprintln(os.Stderr, "itervox action: expected subcommand: comment | create-issue | move-state | provide-input | memory-search")
 		fatalExit(1)
 	}
 
@@ -1689,6 +1689,7 @@ func runAction(args []string) {
 
 	var endpoint string
 	var body any
+	printResponse := false
 
 	switch args[0] {
 	case "comment":
@@ -1774,6 +1775,19 @@ func runAction(args []string) {
 			payload["findings"] = findings
 		}
 		body = payload
+	case "memory-search":
+		// Read-only memory search: prints the daemon's JSON answer.
+		query, limit, err := memorySearchActionArgs(args[1:], os.Stderr)
+		if errors.Is(err, flag.ErrHelp) {
+			fatalExit(0)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "itervox action memory-search:", err)
+			fatalExit(2)
+		}
+		endpoint = "/api/v1/agent-actions/" + url.PathEscape(identifier) + "/memory-search"
+		body = map[string]any{"query": query, "limit": limit}
+		printResponse = true
 	case "merge-pr":
 		// P0-C: structured wrapper around the daemon's merge_pr endpoint.
 		fs := flag.NewFlagSet("action merge-pr", flag.ExitOnError)
@@ -1791,21 +1805,49 @@ func runAction(args []string) {
 		fatalExit(1)
 	}
 
-	if err := invokeAgentAction(daemonURL+endpoint, token, body); err != nil {
+	resp, err := invokeAgentActionResponse(daemonURL+endpoint, token, body)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "itervox action: %v\n", err)
 		fatalExit(1)
+	}
+	if printResponse {
+		fmt.Println(strings.TrimSpace(string(resp)))
+		return
 	}
 	fmt.Println("ok")
 }
 
-func invokeAgentAction(endpoint, token string, body any) error {
+// memorySearchActionArgs parses `itervox action memory-search` flags:
+// --query (required) and --limit (1..20, default 5).
+func memorySearchActionArgs(args []string, stderr io.Writer) (string, int, error) {
+	fs := flag.NewFlagSet("action memory-search", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	query := fs.String("query", "", "what to look for in Itervox memory")
+	limit := fs.Int("limit", 5, "most results (1-20)")
+	if err := fs.Parse(args); err != nil {
+		return "", 0, err
+	}
+	if strings.TrimSpace(*query) == "" {
+		return "", 0, errors.New("--query is required")
+	}
+	if *limit < 1 || *limit > 20 {
+		return "", 0, errors.New("--limit must be between 1 and 20")
+	}
+	return *query, *limit, nil
+}
+
+// maxAgentActionResponseBytes bounds the response an action prints.
+const maxAgentActionResponseBytes = 1 << 20
+
+// invokeAgentActionResponse posts an action and returns the response body.
+func invokeAgentActionResponse(endpoint, token string, body any) ([]byte, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return fmt.Errorf("encode request: %w", err)
+		return nil, fmt.Errorf("encode request: %w", err)
 	}
 	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return fmt.Errorf("build request: %w", err)
+		return nil, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -1813,7 +1855,7 @@ func invokeAgentAction(endpoint, token string, body any) error {
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
+		return nil, fmt.Errorf("request failed: %w", err)
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -1825,9 +1867,13 @@ func invokeAgentAction(endpoint, token string, body any) error {
 		if msg == "" {
 			msg = resp.Status
 		}
-		return fmt.Errorf("%s: %s", resp.Status, msg)
+		return nil, fmt.Errorf("%s: %s", resp.Status, msg)
 	}
-	return nil
+	out, err := io.ReadAll(io.LimitReader(resp.Body, maxAgentActionResponseBytes))
+	if err != nil {
+		return nil, fmt.Errorf("read response: %w", err)
+	}
+	return out, nil
 }
 
 func agentActionBaseURL(addr string) string {

@@ -73,6 +73,7 @@ var sectionInfo = map[string][2]string{
 	"dependencies": {"Dependencies", "Dependency analysis and how blockers gate dispatch (#239)."},
 	"hooks":        {"Hooks", "Shell scripts run around each workspace and agent run (#239)."},
 	"hub":          {"Hub", "The machine's itervox hub: one URL for every project (#228). Read at startup."},
+	"memory":       {"Memory", "Managed memory: the `## Memory` block, how entries are ranked (BM25, optional embeddings) and lesson proposals (#202, #203). Read at load time."},
 	"polling":      {"Polling", "How often the tracker is polled."},
 	"server":       {"Server", "The dashboard and API server."},
 	"tracker":      {"Tracker", "The issue tracker: connection, states, scope, store and webhooks (#239). Secrets are $VAR references only."},

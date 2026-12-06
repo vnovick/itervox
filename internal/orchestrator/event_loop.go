@@ -61,6 +61,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	// the loop; the shutdown flush below lands the final storeSnap's versions.
 	o.startPersistence()
 	o.startExternalSessionDiscovery(ctx) // #178 step 3
+	o.warmMemoryAtStart(ctx)             // hybrid memory search: off-loop embeddings warm-up
 	tick := time.NewTimer(0)
 	defer tick.Stop()
 
@@ -3140,7 +3141,9 @@ func (o *Orchestrator) recordHistory(liveEntry *RunEntry, issue domain.Issue, fi
 		run.TriggerType = liveEntry.TriggerType
 		run.RulesHash = liveEntry.RulesHash
 		run.RuleIDs = liveEntry.RuleIDs
-		run.MemoryIDs = liveEntry.MemoryIDs         // #202
+		run.MemoryIDs = liveEntry.MemoryIDs // #202
+		run.MemoryCandidateIDs = liveEntry.MemoryCandidateIDs
+		run.MemorySearch = liveEntry.MemorySearch
 		run.RunID = liveEntry.RunID                 // #186
 		run.PromptDigest = liveEntry.PromptDigest   // #186
 		run.PromptParts = liveEntry.PromptParts     // #186
