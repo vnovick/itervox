@@ -29,12 +29,14 @@ type Finding struct {
 // CheckEnv is what Check reads from the machine; tests swap it.
 type CheckEnv struct {
 	LookPath func(string) (string, error)
-	Getenv   func(string) string
+	// LookupEnv reads the daemon's environment the way a run does
+	// (config.PackEnvAvailability): a set but empty variable is set.
+	LookupEnv func(string) (string, bool)
 }
 
 // DefaultCheckEnv reads PATH and the process environment.
 func DefaultCheckEnv() CheckEnv {
-	return CheckEnv{LookPath: exec.LookPath, Getenv: os.Getenv}
+	return CheckEnv{LookPath: exec.LookPath, LookupEnv: os.LookupEnv}
 }
 
 // Check is doctor's packs section: for every enabled pack, whether an
@@ -42,8 +44,9 @@ func DefaultCheckEnv() CheckEnv {
 // daemon's version is in its range, missing tools and environment
 // variables, a loosened envelope (refused, or allowed by
 // override_permissions), and pack profiles set to a backend the pack does
-// not list. cfg is the loaded configuration, nil when it did not load: the
-// checks then work from the settings files alone.
+// not list (doctor adds that one: cmd/itervox works a profile's backend out
+// with the dispatch resolver). cfg is the loaded configuration, nil when it
+// did not load: the checks then work from the settings files alone.
 func Check(workflowPath, daemonVersion string, cfg *config.Config, env CheckEnv) []Finding {
 	entries, _, err := config.ReadPackEntries(workflowPath)
 	if err != nil {
@@ -76,13 +79,9 @@ func Check(workflowPath, daemonVersion string, cfg *config.Config, env CheckEnv)
 				out = append(out, Finding{Severity: SeverityWarning, Pack: ref, Message: fmt.Sprintf("required tool %q is not on PATH", t)})
 			}
 		}
-		for _, v := range m.Requires.Env {
-			if strings.HasSuffix(v, "?") {
-				continue
-			}
-			if env.Getenv(v) == "" {
-				out = append(out, Finding{Severity: SeverityWarning, Pack: ref, Message: fmt.Sprintf("required environment variable %s is not set", v)})
-			}
+		_, missing := config.PackEnvAvailability(m.Requires.Env, env.LookupEnv, nil)
+		for _, v := range missing {
+			out = append(out, Finding{Severity: SeverityWarning, Pack: ref, Message: fmt.Sprintf("required environment variable %s is not set", v)})
 		}
 		for _, n := range p.Notes {
 			out = append(out, Finding{Severity: SeverityInfo, Pack: ref, Message: n})
@@ -111,21 +110,18 @@ func Check(workflowPath, daemonVersion string, cfg *config.Config, env CheckEnv)
 				out = append(out, Finding{Severity: SeverityWarning, Pack: ref, Message: "loosened envelope (override_permissions, local layer): " + l})
 			}
 		}
-		for _, name := range slices.Concat(rp.Profiles, rp.ShadowedProfiles) {
-			prof := cfg.Agent.Profiles[name]
-			b := prof.Backend
-			if b == "" {
-				b = config.BackendFromCommand(prof.Command)
-			}
-			if b == "" {
-				continue
-			}
-			if _, listed := rp.Backends[b]; !listed {
-				out = append(out, Finding{Severity: SeverityWarning, Pack: ref, Message: fmt.Sprintf("profile %s runs on backend %s, which the pack does not support (%s)", name, b, strings.Join(sortedKeys(rp.Backends), ", "))})
-			}
-		}
 	}
 	return out
+}
+
+// UnsupportedBackendFinding is doctor's warning for a profile of rp that
+// runs on backend (as the dispatch resolver works it out), or nothing when
+// the pack lists that backend.
+func UnsupportedBackendFinding(rp config.ResolvedPack, profile, backend string) (Finding, bool) {
+	if _, listed := rp.Backends[backend]; listed || backend == "" {
+		return Finding{}, false
+	}
+	return Finding{Severity: SeverityWarning, Pack: rp.Ref(), Message: fmt.Sprintf("profile %s runs on backend %s, which the pack does not support (%s)", profile, backend, strings.Join(sortedKeys(rp.Backends), ", "))}, true
 }
 
 func resolvedPack(cfg *config.Config, name string) (config.ResolvedPack, bool) {

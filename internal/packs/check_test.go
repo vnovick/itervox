@@ -12,7 +12,7 @@ import (
 )
 
 func noTools() CheckEnv {
-	return CheckEnv{LookPath: func(string) (string, error) { return "", errors.New("no") }, Getenv: func(string) string { return "" }}
+	return CheckEnv{LookPath: func(string) (string, error) { return "", errors.New("no") }, LookupEnv: func(string) (string, bool) { return "", false }}
 }
 
 func findingTexts(fs []Finding) string {

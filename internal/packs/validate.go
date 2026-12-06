@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/playbook"
 	"github.com/vnovick/itervox/internal/rules"
@@ -39,15 +40,34 @@ type MCPServer struct {
 	Env []string `json:"env,omitempty"`
 }
 
-// deliveryTable is design §5's delivery routes per backend: whether
-// skills can be delivered natively and whether MCP servers have a route.
-// validate checks each backends claim against it.
-var deliveryTable = map[string]struct{ nativeSkills, mcp bool }{
-	"claude":   {true, true},
-	"codex":    {true, true},
-	"cursor":   {true, true},
-	"opencode": {true, true},
-	"omp":      {true, true},
+// nativeSkills are the backends design §5.2 delivers skills to natively
+// (the two worktree skill directories). Whether a backend has an MCP route
+// is agent.MCPRouteFor's answer, the table every run is refused by.
+var nativeSkills = map[string]bool{
+	"claude":   true,
+	"codex":    true,
+	"cursor":   true,
+	"opencode": true,
+	"omp":      true,
+}
+
+// jsonKind names a decoded JSON value's type for an error.
+func jsonKind(v any) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case []any:
+		return "a list"
+	case string:
+		return "a string"
+	case bool:
+		return "a boolean"
+	case float64, int, int64:
+		return "a number"
+	case map[string]any:
+		return "an object"
+	}
+	return fmt.Sprintf("%T", v)
 }
 
 // ValidateDir validates a pack directory: the manifest (ParseManifest),
@@ -131,12 +151,11 @@ func ValidateDir(dir, daemonVersion string) (Pack, error) {
 		}
 	}
 	for _, b := range sortedKeys(m.Backends) {
-		d := deliveryTable[b]
-		if m.Backends[b] == SupportNative && len(m.Provides.Skills) > 0 && !d.nativeSkills {
+		if m.Backends[b] == SupportNative && len(m.Provides.Skills) > 0 && !nativeSkills[b] {
 			return fail("backends."+b, errors.New("native skills have no delivery route on this backend; use inlined"))
 		}
-		if len(p.MCPServers) > 0 && !d.mcp {
-			p.Notes = append(p.Notes, fmt.Sprintf("backend %s has no MCP delivery route: the pack's MCP servers are not offered there", b))
+		if r := agent.MCPRouteFor(b); len(p.MCPServers) > 0 && r.Kind == "" {
+			p.Notes = append(p.Notes, fmt.Sprintf("backend %s has no MCP delivery route (%s): a run of the pack's profiles there is refused", b, r.Note))
 		}
 		if !config.IsSupportedBackend(b) {
 			p.Notes = append(p.Notes, fmt.Sprintf("backend %s is listed, but this daemon cannot run it yet", b))
@@ -212,7 +231,10 @@ func readMCP(dir, rel string) ([]MCPServer, error) {
 			return nil, fmt.Errorf("unknown key %q (keys: servers)", k)
 		}
 	}
-	servers, _ := top["servers"].(map[string]any)
+	servers, ok := top["servers"].(map[string]any)
+	if raw, set := top["servers"]; set && !ok {
+		return nil, fmt.Errorf(`servers must be an object {"<name>": {command, args, env}}, not %s`, jsonKind(raw))
+	}
 	var out []MCPServer
 	for _, name := range sortedKeys(servers) {
 		at := "servers." + name

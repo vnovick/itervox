@@ -48,7 +48,7 @@ func TestDoctorReportsPackMCPDelivery(t *testing.T) {
 	prev := doctorPackEnv
 	t.Cleanup(func() { doctorPackEnv = prev })
 	doctorPackEnv = func() packs.CheckEnv {
-		return packs.CheckEnv{LookPath: func(string) (string, error) { return "/bin/x", nil }, Getenv: func(k string) string { return getenv[k] }}
+		return packs.CheckEnv{LookPath: func(string) (string, error) { return "/bin/x", nil }, LookupEnv: func(k string) (string, bool) { v, ok := getenv[k]; return v, ok }}
 	}
 	render := func() string {
 		cfg, err := config.Load(wf)
@@ -59,9 +59,13 @@ func TestDoctorReportsPackMCPDelivery(t *testing.T) {
 	}
 	text := render()
 	assert.Contains(t, text, "WARNING: acme/mcpy@0.1.0: MCP servers are not delivered on omp (this build has no omp runner")
-	assert.Contains(t, text, "the repository has its own .cursor/mcp.json: on Cursor CLI this pack's profiles are refused")
+	assert.Contains(t, text, "on Cursor CLI a run of this pack's profiles is refused: no MCP delivery route on cursor: the repository has its own .cursor/mcp.json")
 	assert.Contains(t, text, "MCP server db needs DB_TOKEN")
 	assert.NotContains(t, text, "DB_OPT", "an optional variable is not required")
+
+	// Set but empty is set, as at run time (os.LookupEnv): no refusal.
+	getenv["DB_TOKEN"] = ""
+	assert.NotContains(t, render(), "DB_TOKEN")
 
 	getenv["DB_TOKEN"] = "x"
 	require.NoError(t, os.WriteFile(config.LocalSettingsPath(wf), []byte(`{"packs": [{"name": "acme/mcpy", "version": "^0.1", "cursor_approve_repo_mcps": true}]}`), 0o644))
@@ -69,4 +73,41 @@ func TestDoctorReportsPackMCPDelivery(t *testing.T) {
 	assert.NotContains(t, text, "the repository has its own .cursor/mcp.json: on Cursor CLI")
 	assert.Contains(t, text, "cursor_approve_repo_mcps is on (local layer)")
 	assert.NotContains(t, text, "DB_TOKEN")
+
+	// A .cursor/mcp.json that is not a regular file refuses the run even
+	// with the opt-in (the run's rule): doctor says so too.
+	require.NoError(t, os.Remove(filepath.Join(filepath.Dir(wf), ".cursor", "mcp.json")))
+	require.NoError(t, os.Mkdir(filepath.Join(filepath.Dir(wf), ".cursor", "mcp.json"), 0o755))
+	assert.Contains(t, render(), ".cursor/mcp.json in the worktree is not a regular file")
+}
+
+// TestDoctorReportsPackMCPVariablesAPushDaemonRunLacks: a run of a push:
+// daemon profile loses forge credentials (guardrails.PatchOutUnset), so an
+// MCP server needing GITHUB_TOKEN is refused there although the daemon has
+// it; doctor says so, as the run's own rule does.
+func TestDoctorReportsPackMCPVariablesAPushDaemonRunLacks(t *testing.T) {
+	packs.SetDaemonVersion("0.3.5")
+	wf := packTestProject(t)
+	require.NoError(t, os.WriteFile(wf, []byte("---\nitervox_schema_version: 2\ntracker:\n  kind: memory\nguardrails:\n  enabled: true\nagent:\n  push: daemon\n---\nDo it\n"), 0o644))
+	src := writeTree(t, map[string]string{
+		packs.ManifestFile: strings.Replace(mcpPackManifest, `"backends": {"claude": "native", "cursor": "native", "omp": "native"}`, `"backends": {"claude": "native"}`, 1),
+		"S.md":             "soul", "I.md": "instructions",
+		"mcp.jsonc": `{"servers": {"gh": {"command": "gh-mcp", "env": ["GITHUB_TOKEN"]}}}`,
+	})
+	s, err := packs.Stage(wf, src, "0.3.5")
+	require.NoError(t, err)
+	_, err = s.Commit(wf)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(config.ProjectSettingsPath(wf)), 0o755))
+	require.NoError(t, os.WriteFile(config.ProjectSettingsPath(wf), []byte(`{"packs": [{"name": "acme/mcpy", "version": "^0.1"}]}`), 0o644))
+	prev := doctorPackEnv
+	t.Cleanup(func() { doctorPackEnv = prev })
+	doctorPackEnv = func() packs.CheckEnv {
+		return packs.CheckEnv{LookPath: func(string) (string, error) { return "/bin/x", nil }, LookupEnv: func(k string) (string, bool) { return "x", k == "GITHUB_TOKEN" }}
+	}
+	cfg, err := config.Load(wf)
+	require.NoError(t, err)
+	var b strings.Builder
+	renderPacksCheck(&b, checkPacks(wf, cfg), cfg)
+	assert.Contains(t, b.String(), "MCP server gh needs GITHUB_TOKEN, which a run of mcpy.worker does not get (push: daemon removes forge and tracker credentials)")
 }

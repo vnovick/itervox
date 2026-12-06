@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Staged is a pack source validated and ready to install. A zip is
@@ -32,7 +34,38 @@ func (s *Staged) Cleanup() {
 // path traversal, symlinks and oversize entries) into a staging directory
 // under the project's .itervox/packs.
 func Stage(workflowPath, src, daemonVersion string) (*Staged, error) {
-	return StageIn(filepath.Join(ItervoxDir(workflowPath), PacksDir), src, daemonVersion)
+	base := filepath.Join(ItervoxDir(workflowPath), PacksDir)
+	cleanStaleTemp(base, time.Now().Add(-staleTempAge))
+	return StageIn(base, src, daemonVersion)
+}
+
+// staleTempAge is how old a staging or in-progress install directory must
+// be before an install or update removes it: an interrupted command (Ctrl-C
+// at the confirmation prompt kills it before its deferred Cleanup) leaves
+// one behind, and a younger one may belong to a command still running.
+const staleTempAge = time.Hour
+
+// cleanStaleTemp removes the .staging-* directories directly under base
+// (.itervox/packs) and the .installing-* directories under
+// base/<publisher>/<name>/ last modified before cutoff. Nothing else under
+// base is touched; a directory that cannot be removed is logged.
+func cleanStaleTemp(base string, cutoff time.Time) {
+	var dirs []string
+	if m, err := filepath.Glob(filepath.Join(base, ".staging-*")); err == nil {
+		dirs = append(dirs, m...)
+	}
+	if m, err := filepath.Glob(filepath.Join(base, "*", "*", ".installing-*")); err == nil {
+		dirs = append(dirs, m...)
+	}
+	for _, d := range dirs {
+		info, err := os.Lstat(d)
+		if err != nil || !info.IsDir() || !info.ModTime().Before(cutoff) {
+			continue
+		}
+		if err := os.RemoveAll(d); err != nil {
+			slog.Warn("packs: cannot remove a stale install directory", "path", d, "error", err)
+		}
+	}
 }
 
 // StageIn is Stage with the zip staging directory created under base
@@ -185,13 +218,34 @@ var ErrAlreadyInstalled = errors.New("packs: already installed")
 // with other files is refused (versions are immutable: remove it first).
 func (s *Staged) Commit(workflowPath string) (LockEntry, error) {
 	m := s.Pack.Manifest
-	target := InstallDir(workflowPath, m.Name, m.Version)
+	target, err := InstallDir(workflowPath, m.Name, m.Version)
+	if err != nil {
+		return LockEntry{}, err
+	}
+	var out LockEntry
+	err = withLockFile(workflowPath, func() error {
+		e, err := s.commitLocked(workflowPath, target)
+		out = e
+		return err
+	})
+	return out, err
+}
+
+// commitLocked is Commit holding the lock file's lock. A lock that cannot
+// be written rolls the installed directory back, so a version is never
+// left installed without its lock entry.
+func (s *Staged) commitLocked(workflowPath, target string) (LockEntry, error) {
+	m := s.Pack.Manifest
 	lock, err := ReadLock(workflowPath)
 	if err != nil {
 		return LockEntry{}, err
 	}
 	if _, err := os.Stat(target); err == nil {
-		if e, ok := lock.Find(m.Name, m.Version); ok && e.Hash == s.Pack.Hash {
+		e, ok := lock.Find(m.Name, m.Version)
+		if !ok {
+			return LockEntry{}, fmt.Errorf("packs: %s has files in %s but no entry in %s (an install that did not finish); `itervox pack remove %s@%s` first", m.Ref(), target, LockFile, m.Name, m.Version)
+		}
+		if e.Hash == s.Pack.Hash {
 			if _, verr := VerifyInstalled(target, e); verr == nil {
 				return e, ErrAlreadyInstalled
 			}
@@ -224,11 +278,17 @@ func (s *Staged) Commit(workflowPath string) (LockEntry, error) {
 	}
 	e := lockEntryFor(m.Name, m.Version, s.Source, files)
 	lock.Put(e)
-	if err := WriteLock(workflowPath, lock); err != nil {
-		return LockEntry{}, err
+	if err := writeLock(workflowPath, lock); err != nil {
+		if rerr := os.RemoveAll(target); rerr != nil {
+			return LockEntry{}, fmt.Errorf("packs: record %s in %s: %w; the installed copy in %s could not be removed either (%v): `itervox pack remove %s@%s`", m.Ref(), LockFile, err, target, rerr, m.Name, m.Version)
+		}
+		return LockEntry{}, fmt.Errorf("packs: record %s in %s: %w (nothing was installed)", m.Ref(), LockFile, err)
 	}
 	return e, nil
 }
+
+// writeLock is WriteLock; a variable so a test can make the lock write fail.
+var writeLock = WriteLock
 
 func copyFile(src, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
@@ -242,26 +302,33 @@ func copyFile(src, dst string) error {
 }
 
 // Remove uninstalls name@version: its directory and its lock entry.
+// version must be a semantic version (InstallDir), so a remove deletes one
+// version's directory and nothing above it.
 func Remove(workflowPath, name, version string) error {
-	lock, err := ReadLock(workflowPath)
+	dir, err := InstallDir(workflowPath, name, version)
 	if err != nil {
 		return err
 	}
-	dir := InstallDir(workflowPath, name, version)
-	_, statErr := os.Stat(dir)
-	if !lock.Remove(name, version) && statErr != nil {
-		return fmt.Errorf("packs: %s@%s is not installed", name, version)
-	}
-	if statErr == nil {
-		if err := os.RemoveAll(dir); err != nil {
+	return withLockFile(workflowPath, func() error {
+		lock, err := ReadLock(workflowPath)
+		if err != nil {
 			return err
 		}
-		// Drop the empty name and publisher directories.
-		for _, d := range []string{filepath.Dir(dir), filepath.Dir(filepath.Dir(dir))} {
-			_ = os.Remove(d)
+		_, statErr := os.Stat(dir)
+		if !lock.Remove(name, version) && statErr != nil {
+			return fmt.Errorf("packs: %s@%s is not installed", name, version)
 		}
-	}
-	return WriteLock(workflowPath, lock)
+		if statErr == nil {
+			if err := os.RemoveAll(dir); err != nil {
+				return err
+			}
+			// Drop the empty name and publisher directories.
+			for _, d := range []string{filepath.Dir(dir), filepath.Dir(filepath.Dir(dir))} {
+				_ = os.Remove(d)
+			}
+		}
+		return writeLock(workflowPath, lock)
+	})
 }
 
 // Installed lists the installed versions recorded in the lock.

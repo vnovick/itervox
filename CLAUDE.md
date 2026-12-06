@@ -808,6 +808,11 @@ procgroup (stdlib, plus golang.org/x/sys/windows on Windows — own process
 winflock (Windows only, golang.org/x/sys/windows — LockFileEx behind the
           pid, WORKFLOW.md, API-token and hub locks; imports no internal package)
 
+filelock (stdlib, plus winflock on Windows — the cross-process sidecar
+          lock (flock / LockFileEx, polled to a deadline) that serializes a
+          read-modify-write of a shared file: tokens.json (apitokens) and
+          packs.lock.json (packs); imports no other internal package)
+
 metrics (stdlib only — process-wide counters + hand-written Prometheus text
          exposition; a leaf imported by tracker, orchestrator, server,
          logbuffer and depsanalysis. It imports NO internal package: the
@@ -826,8 +831,8 @@ sysmon (system visibility: per-run resource sampling, activity audit,
 cors (stdlib only — the server.allowed_origins CORS allow-list, #231;
       imported by server, hub and config)
 
-apitokens (stored API tokens + scopes, #214 — imports atomicfs only;
-           used by server, hub and cmd/itervox)
+apitokens (stored API tokens + scopes, #214 — imports atomicfs and
+           filelock only; used by server, hub and cmd/itervox)
 
 memory (managed memory files, selection and the `## Memory` block — imports
         atomicfs, config, logging; imported by orchestrator, server and
@@ -847,7 +852,8 @@ playbook (task-type playbooks, #218 — imports config only; used by
 
 packs (docs/design/packs.md: manifest parse/validation, install + lock,
        the config.PackResolver, envelope, doctor checks, import + update —
-       imports config, atomicfs, logging, playbook, rules (+ yaml.v3);
+       imports agent (MCP route table, command quoter), config, atomicfs,
+       filelock, logging, playbook, rules (+ yaml.v3);
        registers itself with config from init; imported by cmd/itervox and,
        blank, internal/evals; never orchestrator or server: run-time
        delivery is internal/orchestrator/pack_*.go over the load's

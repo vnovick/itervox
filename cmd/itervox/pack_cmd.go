@@ -321,7 +321,12 @@ func confirmPackInstall(verb, workflow string, s *packs.Staged, yes bool, in io.
 		_, _ = fmt.Fprintf(errOut, "itervox pack %s: --yes is required without a terminal (review the pack above first)\n", verb)
 		return 2, false
 	}
-	_, _ = fmt.Fprintf(out, "\nInstall %s into %s? [y/N] ", s.Pack.Manifest.Ref(), packs.InstallDir(workflow, s.Pack.Manifest.Name, s.Pack.Manifest.Version))
+	target, err := packs.InstallDir(workflow, s.Pack.Manifest.Name, s.Pack.Manifest.Version)
+	if err != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox pack %s: %v\n", verb, err)
+		return 1, false
+	}
+	_, _ = fmt.Fprintf(out, "\nInstall %s into %s? [y/N] ", s.Pack.Manifest.Ref(), target)
 	line, _ := bufio.NewReader(in).ReadString('\n')
 	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
 		_, _ = fmt.Fprintln(out, "Not installed.")
@@ -348,7 +353,12 @@ func packList(workflow string, asJSON bool, out, errOut io.Writer) int {
 		_, _ = fmt.Fprintf(errOut, "itervox pack list: %v\n", err)
 		return 1
 	}
-	entries, _, _ := config.ReadPackEntries(workflow)
+	// Without the packs entries no row can say what is enabled: say so,
+	// and fail, rather than list every version as merely installed.
+	entries, _, entriesErr := config.ReadPackEntries(workflow)
+	if entriesErr != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox pack list: cannot tell which packs are enabled: %v\n", entriesErr)
+	}
 	rows := make([]packListRow, 0, len(installed))
 	for _, e := range installed {
 		r := packListRow{Name: e.Name, Version: e.Version, Source: e.Source, Hash: e.Hash}
@@ -360,17 +370,21 @@ func packList(workflow string, asJSON bool, out, errOut io.Writer) int {
 		}
 		rows = append(rows, r)
 	}
+	code := 0
+	if entriesErr != nil {
+		code = 1
+	}
 	if asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(rows); err != nil {
 			return 1
 		}
-		return 0
+		return code
 	}
 	if len(rows) == 0 {
 		_, _ = fmt.Fprintln(out, "No packs installed. Install one with `itervox pack install DIR|ZIP`.")
-		return 0
+		return code
 	}
 	for _, r := range rows {
 		state := "installed"
@@ -380,32 +394,22 @@ func packList(workflow string, asJSON bool, out, errOut io.Writer) int {
 		case r.Enabled != "":
 			state = "installed; " + r.Enabled + " selects another version"
 		}
+		if entriesErr != nil {
+			state = "installed? (the packs settings did not read)"
+		}
 		_, _ = fmt.Fprintf(out, "%s@%s\t%s\t%s\n", r.Name, r.Version, state, r.Source)
 	}
-	return 0
+	return code
 }
 
-// selectedVersion is the installed version an entry's range picks.
+// selectedVersion is the installed version an entry's range picks
+// (packs.SelectVersion, the choice the config load makes).
 func selectedVersion(installed []packs.LockEntry, e config.PackEntry) string {
 	rng, err := packs.ParseRange(e.Version)
 	if err != nil {
 		return ""
 	}
-	best := ""
-	var bestV packs.Version
-	for _, l := range installed {
-		if l.Name != e.Name {
-			continue
-		}
-		v, err := packs.ParseVersion(l.Version)
-		if err != nil || !rng.Match(v) {
-			continue
-		}
-		if best == "" || v.Compare(bestV) > 0 {
-			best, bestV = l.Version, v
-		}
-	}
-	return best
+	return packs.SelectVersion(packs.Lock{Packs: installed}.Versions(e.Name), &rng)
 }
 
 func packLayer(local bool) string {
@@ -445,8 +449,13 @@ func layerPacksForEdit(workflow, layer, path string, out io.Writer) ([]any, erro
 	return slices.Clone(project), nil
 }
 
+// packRestoreSettings undoes a settings change enable/disable refused; a
+// variable so a test can make the restore fail.
+var packRestoreSettings = restoreSettingsFile
+
 // writeLayerPacks sets the packs list of a settings layer and loads the
-// workflow with it; a change the workflow does not load with is undone.
+// workflow with it; a change the workflow does not load with is undone (a
+// failed undo is reported as one, never as "not made").
 func writeLayerPacks(workflow, layer string, list []any, errOut io.Writer, verb string) bool {
 	path := config.SettingsLayerPath(workflow, layer)
 	before, readErr := os.ReadFile(path)
@@ -454,9 +463,13 @@ func writeLayerPacks(workflow, layer string, list []any, errOut io.Writer, verb 
 		_, _ = fmt.Fprintf(errOut, "itervox pack %s: %v\n", verb, readErr)
 		return false
 	}
-	var value any = list
-	if len(list) == 0 {
-		value = nil
+	// An empty list is written as [], never removed: packs is a list
+	// section, so a layer without the key lets a lower layer's list (the
+	// project's under a local edit, WORKFLOW.md's under a project edit)
+	// apply again, and the pack just disabled would stay enabled.
+	value := list
+	if value == nil {
+		value = []any{}
 	}
 	if err := config.SetSettings(path, config.SettingAssignment{Key: "packs", Value: value}); err != nil {
 		_, _ = fmt.Fprintf(errOut, "itervox pack %s: %v\n", verb, err)
@@ -464,7 +477,10 @@ func writeLayerPacks(workflow, layer string, list []any, errOut io.Writer, verb 
 	}
 	if _, err := os.Stat(workflow); err == nil {
 		if _, err := config.Load(workflow); err != nil {
-			restoreSettingsFile(path, before, readErr == nil)
+			if rerr := packRestoreSettings(path, before, readErr == nil); rerr != nil {
+				_, _ = fmt.Fprintf(errOut, "itervox pack %s: %s does not load with this change (%v), and restoring %s failed: %v; the file still holds the change\n", verb, workflow, err, path, rerr)
+				return false
+			}
 			_, _ = fmt.Fprintf(errOut, "itervox pack %s: %s does not load with this change, so it was not made: %v\n", verb, workflow, err)
 			return false
 		}
@@ -475,12 +491,6 @@ func writeLayerPacks(workflow, layer string, list []any, errOut io.Writer, verb 
 		}
 	}
 	return true
-}
-
-func packEntryName(e any) string {
-	m, _ := e.(map[string]any)
-	n, _ := m["name"].(string)
-	return n
 }
 
 func packEnable(workflow, ref string, profiles []string, local bool, out, errOut io.Writer) int {
@@ -495,7 +505,9 @@ func packEnable(workflow, ref string, profiles []string, local bool, out, errOut
 			_, _ = fmt.Fprintf(errOut, "itervox pack enable: %v\n", err)
 			return 1
 		}
-		if v := selectedVersion(installed, config.PackEntry{Name: name, Version: "*"}); v != "" {
+		// The newest installed version, a pre-release too ("*" matches no
+		// pre-release); "^" + a pre-release still selects it.
+		if v := packs.SelectVersion(packs.Lock{Packs: installed}.Versions(name), nil); v != "" {
 			rng = "^" + v
 		} else {
 			_, _ = fmt.Fprintf(errOut, "itervox pack enable: %s is not installed; run `itervox pack install DIR|ZIP` first\n", name)
@@ -523,7 +535,7 @@ func packEnable(workflow, ref string, profiles []string, local bool, out, errOut
 	}
 	replaced := false
 	for i, e := range list {
-		if packEntryName(e) == name {
+		if config.PackEntryName(e) == name {
 			// Keep the entry's other keys (override_permissions in the local
 			// layer) and change only what enable sets.
 			if old, ok := e.(map[string]any); ok {
@@ -560,7 +572,7 @@ func packDisable(workflow, name string, local bool, out, errOut io.Writer) int {
 		_, _ = fmt.Fprintf(errOut, "itervox pack disable: %v\n", err)
 		return 1
 	}
-	kept := slices.DeleteFunc(slices.Clone(list), func(e any) bool { return packEntryName(e) == name })
+	kept := slices.DeleteFunc(slices.Clone(list), func(e any) bool { return config.PackEntryName(e) == strings.TrimSpace(name) })
 	if len(kept) == len(list) {
 		_, _ = fmt.Fprintf(errOut, "itervox pack disable: %s does not enable %s\n", path, name)
 		return 1
@@ -578,13 +590,22 @@ func packRemove(workflow, ref string, out, errOut io.Writer) int {
 		_, _ = fmt.Fprintln(errOut, "itervox pack remove: name the version: NAME@VERSION")
 		return 2
 	}
-	if entries, _, err := config.ReadPackEntries(workflow); err == nil {
-		installed, _ := packs.Installed(workflow)
-		for _, e := range entries {
-			if e.Name == name && selectedVersion(installed, e) == ver {
-				_, _ = fmt.Fprintf(errOut, "itervox pack remove: %s@%s is enabled (%s); `itervox pack disable %s` first\n", name, ver, e.Version, name)
-				return 1
-			}
+	// Fail closed: without the packs entries and the lock, remove cannot
+	// tell whether ver is the version a range enables.
+	entries, _, err := config.ReadPackEntries(workflow)
+	if err != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox pack remove: cannot tell whether %s@%s is enabled, so nothing was removed: %v\n", name, ver, err)
+		return 1
+	}
+	installed, err := packs.Installed(workflow)
+	if err != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox pack remove: cannot tell whether %s@%s is enabled, so nothing was removed: %v\n", name, ver, err)
+		return 1
+	}
+	for _, e := range entries {
+		if e.Name == name && selectedVersion(installed, e) == ver {
+			_, _ = fmt.Fprintf(errOut, "itervox pack remove: %s@%s is enabled (%s); `itervox pack disable %s` first\n", name, ver, e.Version, name)
+			return 1
 		}
 	}
 	if err := packs.Remove(workflow, name, ver); err != nil {

@@ -1,6 +1,7 @@
 package packs
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -83,7 +84,6 @@ func TestParseManifestRejects(t *testing.T) {
 		{"profile backend unlisted", "\"claude\":   \"native\",\n", "", `backend: "claude" is not listed in backends`},
 		{"unknown profile key", `"backend": "claude",`, `"backend": "claude", "x": 1,`, `unknown key "x"`},
 		{"models backend unlisted", "\"opencode\": \"native\",\n", "", "models.opencode: the backend is not listed"},
-		{"args backend unlisted", "\"codex\":    \"native\",\n", "", "the backend is not listed in backends"},
 		{"skills not provided", `"skills": ["sarif-reading"]`, `"skills": ["other"]`, "not one of provides.skills"},
 		{"reviewer chain unknown", `"reviewer_chain": ["reviewer"]`, `"reviewer_chain": ["nobody"]`, "not one of provides.profiles"},
 		{"verify ci reserved", `{ "name": "rescan",`, `{ "name": "ci",`, "reserved"},
@@ -113,6 +113,23 @@ func TestParseManifestRejects(t *testing.T) {
 			assert.Contains(t, err.Error(), c.want)
 		})
 	}
+}
+
+// TestParseManifestRejectsArgsForUnlistedBackend: args on a backend the
+// pack does not list is refused by the args check itself. The fixer's
+// models name every backend but omp, so args on omp with omp unlisted
+// reaches it (a codex case would be answered by the models check, which
+// runs first).
+func TestParseManifestRejectsArgsForUnlistedBackend(t *testing.T) {
+	files := withManifest(t, `"args": { "codex":`, `"args": { "omp":`)
+	src := files[ManifestFile]
+	unlisted := strings.Replace(src, "\"opencode\": \"native\",\n    \"omp\":      \"native\"\n  },", "\"opencode\": \"native\"\n  },", 1)
+	require.NotEqual(t, src, unlisted, "the fixture's backends block changed")
+	_, err := ParseManifest([]byte(unlisted), "0.3.5")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "provides.profiles.fixer.args.omp: the backend is not listed in backends")
+	_, err = ParseManifest([]byte(src), "0.3.5")
+	assert.NoError(t, err, "args on a listed backend is accepted")
 }
 
 // TestParseManifestSecretKeyNeedsEnvReference: a key naming a secret holds a

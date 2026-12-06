@@ -19,6 +19,7 @@ import (
 	"unicode"
 
 	"github.com/vnovick/itervox/internal/atomicfs"
+	"github.com/vnovick/itervox/internal/filelock"
 )
 
 // FileName is the store's file name inside the project's .itervox directory.
@@ -316,9 +317,15 @@ func (s *Store) mutate(fn func(tokens []Token) ([]Token, error)) error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return fmt.Errorf("apitokens: create %s: %w", filepath.Dir(s.path), err)
 	}
-	unlock, err := lockFile(s.path+".lock", s.now().Add(lockTimeout))
+	// The file lock serializes a mutation by the daemon (dashboard) against
+	// one by `itervox token` in another process, so neither read-modify-write
+	// loses the other's change (a lost revoke would resurrect a token).
+	unlock, err := filelock.Acquire(s.path+".lock", s.now().Add(lockTimeout))
+	if errors.Is(err, filelock.ErrLocked) {
+		return fmt.Errorf("apitokens: token store is locked by another process: %w", err)
+	}
 	if err != nil {
-		return err
+		return fmt.Errorf("apitokens: %w", err)
 	}
 	defer unlock()
 	tokens, err := readFile(s.path)

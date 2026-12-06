@@ -2,6 +2,7 @@ package packs
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -228,7 +229,7 @@ func (im *importer) agentFile(p, backend string) {
 		im.dropped("%s: %v", im.relTo(p), err)
 		return
 	}
-	front, body, _ := splitFrontMatter(data)
+	front, body, _ := config.SplitMarkdownFrontMatter(data)
 	var fm agentFrontMatter
 	var extra map[string]any
 	if len(front) > 0 {
@@ -263,11 +264,13 @@ func (im *importer) commandFile(p string) {
 		im.dropped("%s: %v", im.relTo(p), err)
 		return
 	}
-	front, body, _ := splitFrontMatter(data)
+	front, body, _ := config.SplitMarkdownFrontMatter(data)
 	var fm struct {
 		Description string `yaml:"description"`
 	}
-	_ = yaml.Unmarshal(front, &fm)
+	if err := yaml.Unmarshal(front, &fm); err != nil {
+		im.dropped("%s: front matter not read (%v); the playbook has no description from it", im.relTo(p), err)
+	}
 	im.addPlaybook(strings.TrimSuffix(filepath.Base(p), ".md"), fm.Description, string(body), im.relTo(p))
 }
 
@@ -276,7 +279,11 @@ func (im *importer) commandFile(p string) {
 func (im *importer) cursorRules(dir string) bool {
 	var files []string
 	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".mdc") {
+		if err != nil {
+			im.dropped("%s: %v", im.relTo(p), err)
+			return nil
+		}
+		if !d.IsDir() && strings.HasSuffix(p, ".mdc") {
 			files = append(files, p)
 		}
 		return nil
@@ -288,12 +295,14 @@ func (im *importer) cursorRules(dir string) bool {
 			im.dropped("%s: %v", im.relTo(p), err)
 			continue
 		}
-		front, body, _ := splitFrontMatter(data)
+		front, body, _ := config.SplitMarkdownFrontMatter(data)
 		var fm struct {
 			Description string `yaml:"description"`
 			Globs       any    `yaml:"globs"`
 		}
-		_ = yaml.Unmarshal(front, &fm)
+		if err := yaml.Unmarshal(front, &fm); err != nil {
+			im.dropped("%s: front matter not read (%v); the rule has no description or globs from it", im.relTo(p), err)
+		}
 		desc := strings.TrimSpace(fm.Description)
 		if g := fmt.Sprint(fm.Globs); fm.Globs != nil && g != "" && g != "[]" {
 			im.note("%s: globs %s are not kept; the rule applies to every run", im.relTo(p), g)
@@ -327,7 +336,11 @@ func (im *importer) openCode(r string) {
 	}
 	for _, f := range []string{"opencode.json", "opencode.jsonc", filepath.Join(".opencode", "opencode.json")} {
 		raw, err := os.ReadFile(filepath.Join(r, f))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
+			im.dropped("%s: %v", filepath.ToSlash(f), err)
 			continue
 		}
 		v, err := config.ParseJSONC(raw)

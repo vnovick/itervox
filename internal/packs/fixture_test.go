@@ -152,3 +152,11 @@ func installFixture(t *testing.T, wf string, files map[string]string) LockEntry 
 	require.NoError(t, err)
 	return e
 }
+
+// mustInstallDir is InstallDir for a name and version a test knows are valid.
+func mustInstallDir(t *testing.T, wf, name, version string) string {
+	t.Helper()
+	dir, err := InstallDir(wf, name, version)
+	require.NoError(t, err)
+	return dir
+}

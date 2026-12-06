@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/vnovick/itervox/internal/logging"
@@ -181,7 +182,12 @@ func Import(src string, opts ImportOptions) (*Imported, error) {
 	}
 	im.detect()
 	if len(im.out.Sources) == 0 {
-		return nil, errors.New("packs: import: found nothing to import (looked for .claude-plugin/plugin.json, .claude/, .agents/skills, .codex/skills, AGENTS.md, .cursor/rules, .opencode/ and opencode.json)")
+		msg := "packs: import: found nothing to import (looked for .claude-plugin/plugin.json, .claude/, .agents/skills, .codex/skills, AGENTS.md, .cursor/rules, .opencode/ and opencode.json)"
+		if len(im.out.Dropped) > 0 {
+			// What could not be read is the likely reason; say it.
+			msg += "; not read: " + strings.Join(im.out.Dropped, "; ")
+		}
+		return nil, errors.New(msg)
 	}
 	if err := im.finish(filepath.Base(filepath.Clean(src))); err != nil {
 		return nil, err
@@ -275,8 +281,16 @@ func (im *importer) addSkill(dir, from string) {
 		return
 	}
 	n := 0
+	walkFailed := false
 	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
+			// An unreadable file or folder is named in the report, never
+			// skipped without a word.
+			im.dropped("%s: %v", im.relTo(p), err)
+			walkFailed = walkFailed || p == dir
+			return nil
+		}
+		if d.IsDir() {
 			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 || !d.Type().IsRegular() {
@@ -298,7 +312,9 @@ func (im *importer) addSkill(dir, from string) {
 		return nil
 	})
 	if _, ok := im.out.Files["skills/"+name+"/SKILL.md"]; !ok {
-		im.dropped("%s: no SKILL.md", from)
+		if !walkFailed {
+			im.dropped("%s: no SKILL.md", from)
+		}
 		return
 	}
 	im.manifest.Provides.Skills = append(im.manifest.Provides.Skills, "skills/"+name)
@@ -392,11 +408,8 @@ func (im *importer) finish(srcBase string) error {
 		im.placeAgentsMD()
 	}
 	if len(im.rules) > 0 {
-		short := strings.SplitN(m.Name, "/", 2)[1]
-		for i := range im.rules {
-			if max := 63 - len(short) - 1; len(im.rules[i].ID) > max {
-				im.rules[i].ID = strings.Trim(im.rules[i].ID[:max], "-_")
-			}
+		if err := im.fitRuleIDs(strings.SplitN(m.Name, "/", 2)[1]); err != nil {
+			return err
 		}
 		data, _ := json.MarshalIndent(map[string]any{"rules": im.rules}, "", "  ")
 		im.out.Files["rules.json"] = append(data, '\n')
@@ -423,6 +436,61 @@ func (im *importer) finish(srcBase string) error {
 	im.out.Name, im.out.Version = m.Name, m.Version
 	slices.Sort(im.out.Sources)
 	return nil
+}
+
+// fitRuleIDs cuts every rule id so "<short>.<id>" is a valid rule id (at
+// most 64 characters: rules.idRe) and keeps the ids unique after the cut
+// (rules.Parse refuses a duplicate, case-insensitively). A pack name that
+// leaves no room for an id is refused.
+func (im *importer) fitRuleIDs(short string) error {
+	bound := 63 - len(short)
+	if bound < 1 {
+		return fmt.Errorf("packs: import: the pack name's %q part is %d characters, which leaves no room for rule ids (\"%s.<id>\" is at most 64); pass a shorter --name", short, len(short), short)
+	}
+	taken := map[string]bool{}
+	for i := range im.rules {
+		old := im.rules[i].ID
+		id, ok := fitID(old, bound, func(n string) bool { return taken[strings.ToLower(n)] })
+		if !ok {
+			return fmt.Errorf("packs: import: no unique rule id of at most %d characters is left for %q; pass a shorter --name", bound, old)
+		}
+		taken[strings.ToLower(id)] = true
+		if id != old {
+			im.rules[i].ID = id
+			im.note("rule %s: id shortened to %s so the pack prefix %q fits", old, id, short+".")
+		}
+	}
+	return nil
+}
+
+// fitID is base cut to at most bound characters, or — when that is taken —
+// a "-2", "-3"… variant (a bare number when no head fits) within bound.
+func fitID(base string, bound int, taken func(string) bool) (string, bool) {
+	cut := func(s string, n int) string {
+		if n < 0 {
+			return ""
+		}
+		if len(s) > n {
+			s = s[:n]
+		}
+		return strings.Trim(s, "-_.")
+	}
+	if id := cut(base, bound); id != "" && !taken(id) {
+		return id, true
+	}
+	for n := 2; n < 100000; n++ {
+		suf := strconv.Itoa(n)
+		c := suf
+		if head := cut(base, bound-len(suf)-1); head != "" {
+			c = head + "-" + suf
+		} else if len(suf) > bound {
+			return "", false
+		}
+		if !taken(c) {
+			return c, true
+		}
+	}
+	return "", false
 }
 
 // placeAgentsMD puts AGENTS.md where the operator chose: every imported

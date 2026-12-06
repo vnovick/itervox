@@ -23,6 +23,14 @@ func packTestProject(t *testing.T) string {
 	return wf
 }
 
+// mustPackInstallDir is packs.InstallDir for a valid name and version.
+func mustPackInstallDir(t *testing.T, wf, name, version string) string {
+	t.Helper()
+	dir, err := packs.InstallDir(wf, name, version)
+	require.NoError(t, err)
+	return dir
+}
+
 func runPackCmd(t *testing.T, stdin string, args ...string) (int, string, string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
@@ -56,7 +64,7 @@ func TestPackCLILifecycle(t *testing.T) {
 	assert.Contains(t, out, "Permissions envelope")
 	assert.Contains(t, out, "isolation: process")
 	assert.Contains(t, out, "push: daemon")
-	_, err := os.Stat(packs.InstallDir(wf, "acme/starter", "0.1.0"))
+	_, err := os.Stat(mustPackInstallDir(t, wf, "acme/starter", "0.1.0"))
 	assert.True(t, errors.Is(err, os.ErrNotExist))
 
 	// At a terminal, "n" declines.
@@ -142,7 +150,7 @@ func TestDoctorReportsPackLockMismatch(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, checkPacks(wf, cfg), "a clean pack has nothing to report")
 
-	soul := filepath.Join(packs.InstallDir(wf, "acme/starter", "0.1.0"), "profiles", "worker", "SOUL.md")
+	soul := filepath.Join(mustPackInstallDir(t, wf, "acme/starter", "0.1.0"), "profiles", "worker", "SOUL.md")
 	require.NoError(t, os.WriteFile(soul, []byte("changed"), 0o644))
 	_, err = config.Load(wf)
 	require.Error(t, err, "the daemon refuses the pack")
@@ -162,7 +170,7 @@ func TestDoctorShowsOverrideAndMissingTools(t *testing.T) {
 	prev := doctorPackEnv
 	t.Cleanup(func() { doctorPackEnv = prev })
 	doctorPackEnv = func() packs.CheckEnv {
-		return packs.CheckEnv{LookPath: func(string) (string, error) { return "", errors.New("no") }, Getenv: func(string) string { return "" }}
+		return packs.CheckEnv{LookPath: func(string) (string, error) { return "", errors.New("no") }, LookupEnv: func(string) (string, bool) { return "", false }}
 	}
 	wf := packTestProject(t)
 	require.NoError(t, os.WriteFile(wf, []byte("---\nitervox_schema_version: 2\ntracker:\n  kind: memory\nagent:\n  profiles:\n    starter.worker:\n      command: opencode\n      soul_file: s.md\n      instructions_file: i.md\n      isolation: none\n---\nDo it\n"), 0o644))

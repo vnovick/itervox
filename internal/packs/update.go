@@ -38,23 +38,13 @@ func PrepareUpdate(workflowPath, name, enabledRange, daemonVersion string) (*Sta
 	if err != nil {
 		return nil, "", err
 	}
-	var newest *LockEntry
-	var newestV Version
-	for i, e := range lock.Packs {
-		if e.Name != name {
-			continue
-		}
-		v, err := ParseVersion(e.Version)
-		if err != nil {
-			continue
-		}
-		if newest == nil || v.Compare(newestV) > 0 {
-			newest, newestV = &lock.Packs[i], v
-		}
-	}
-	if newest == nil {
+	newestRaw := SelectVersion(lock.Versions(name), nil)
+	if newestRaw == "" {
 		return nil, "", fmt.Errorf("packs: %s is not installed (nothing in %s)", name, LockFile)
 	}
+	entry, _ := lock.Find(name, newestRaw)
+	newest := &entry
+	newestV, _ := ParseVersion(newestRaw)
 	src, err := SourcePath(newest.Source)
 	if err != nil {
 		return nil, newest.Version, err
@@ -71,7 +61,11 @@ func PrepareUpdate(workflowPath, name, enabledRange, daemonVersion string) (*Sta
 		s.Cleanup()
 		return nil, newest.Version, fmt.Errorf("packs: %s now holds %s, not %s", src, m.Name, name)
 	}
-	v, _ := ParseVersion(m.Version)
+	v, err := ParseVersion(m.Version)
+	if err != nil {
+		s.Cleanup()
+		return nil, newest.Version, err
+	}
 	if v.Compare(newestV) <= 0 {
 		s.Cleanup()
 		return nil, newest.Version, fmt.Errorf("%w: %s holds %s, %s is installed", ErrUpToDate, src, m.Version, newest.Version)

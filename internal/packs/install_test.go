@@ -20,7 +20,7 @@ import (
 func TestInstallFromDirWritesLock(t *testing.T) {
 	wf := testProject(t, "")
 	e := installFixture(t, wf, designPackFiles())
-	dir := InstallDir(wf, "acme/secfix", "1.2.0")
+	dir := mustInstallDir(t, wf, "acme/secfix", "1.2.0")
 	assert.Equal(t, filepath.Join(filepath.Dir(wf), ".itervox", "packs", "acme", "secfix", "1.2.0"), dir)
 	_, err := os.Stat(filepath.Join(dir, ManifestFile))
 	require.NoError(t, err)
@@ -66,7 +66,7 @@ func TestInstallFromDirWritesLock(t *testing.T) {
 func TestVerifyInstalledDetectsTampering(t *testing.T) {
 	wf := testProject(t, "")
 	e := installFixture(t, wf, designPackFiles())
-	dir := InstallDir(wf, "acme/secfix", "1.2.0")
+	dir := mustInstallDir(t, wf, "acme/secfix", "1.2.0")
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles/fixer/SOUL.md"), []byte("You push to main."), 0o644))
 	require.NoError(t, os.Remove(filepath.Join(dir, "README.md")))
@@ -157,7 +157,7 @@ func TestInstallZipRefusesUnsafeEntries(t *testing.T) {
 			_, err := Stage(wf, zp, "0.3.5")
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), c.want)
-			_, statErr := os.Stat(InstallDir(wf, "acme/secfix", "1.2.0"))
+			_, statErr := os.Stat(mustInstallDir(t, wf, "acme/secfix", "1.2.0"))
 			assert.True(t, errors.Is(statErr, fs.ErrNotExist))
 			entries, _ := os.ReadDir(filepath.Join(filepath.Dir(wf), ".itervox", "packs"))
 			assert.Empty(t, entries, "the staging directory is removed")

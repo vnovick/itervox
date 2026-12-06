@@ -101,8 +101,8 @@ func ensureItervoxGitignore(itervoxDir string) error {
 	// committable so others can verify. packs.lock.json is the committed
 	// pack lock (docs/design/packs.md §7), carved out like rules.json; a
 	// pack install's staging and in-progress directories under packs/ are
-	// never committed.
-	lines := []string{".env", "HEARTBEAT.md", "daemon.pid", "dashboard_url", "STARTUP_ERROR.md", "logs/", "runtime/", "run/", "/*.json", "!/rules.json", "!/memory.json", "!/packs.lock.json", "/packs/.staging-*/", "/packs/**/.installing-*/", "/tokens.json", "/tokens.json.lock", "/mcp-token.json", "/hub-*-token.json", "/rules.local.json", "/settings.local.jsonc", "bin/", "*.db", "evals/", "/attest.key", "attestations/"}
+	// never committed, nor the lock's flock sidecar packs.lock.json.lock.
+	lines := []string{".env", "HEARTBEAT.md", "daemon.pid", "dashboard_url", "STARTUP_ERROR.md", "logs/", "runtime/", "run/", "/*.json", "!/rules.json", "!/memory.json", "!/packs.lock.json", "/packs/.staging-*/", "/packs/**/.installing-*/", "/packs.lock.json.lock", "/tokens.json", "/tokens.json.lock", "/mcp-token.json", "/hub-*-token.json", "/rules.local.json", "/settings.local.jsonc", "bin/", "*.db", "evals/", "/attest.key", "attestations/"}
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("itervox init: read %s: %w", path, err)

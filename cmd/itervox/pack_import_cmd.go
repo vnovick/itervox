@@ -79,12 +79,17 @@ func packUpdate(workflow, name string, yes bool, in io.Reader, out, errOut io.Wr
 		_, _ = fmt.Fprintf(errOut, "itervox pack update: %v\n", err)
 		return 2
 	}
+	// Fail closed: without the packs entries the range guard cannot run,
+	// and an update could move the project past the range it enables.
+	entries, _, err := config.ReadPackEntries(workflow)
+	if err != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox pack update: cannot read the range %s is enabled with, so nothing was updated: %v\n", name, err)
+		return 1
+	}
 	enabled := ""
-	if entries, _, err := config.ReadPackEntries(workflow); err == nil {
-		for _, e := range entries {
-			if e.Name == name {
-				enabled = e.Version
-			}
+	for _, e := range entries {
+		if e.Name == name {
+			enabled = e.Version
 		}
 	}
 	s, from, err := packs.PrepareUpdate(workflow, name, enabled, packs.DaemonVersion())

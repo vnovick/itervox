@@ -9,6 +9,8 @@ import (
 
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/guardrails"
+	"github.com/vnovick/itervox/internal/orchestrator"
 	"github.com/vnovick/itervox/internal/packs"
 )
 
@@ -23,7 +25,41 @@ var doctorPackEnv = packs.DefaultCheckEnv
 // mismatch that stops the load is still named here.
 func checkPacks(workflowPath string, cfg *config.Config) []packs.Finding {
 	env := doctorPackEnv()
-	return append(packs.Check(workflowPath, packs.DaemonVersion(), cfg, env), checkPackMCPDelivery(workflowPath, cfg, env)...)
+	return slices.Concat(packs.Check(workflowPath, packs.DaemonVersion(), cfg, env), checkPackBackends(cfg), checkPackMCPDelivery(workflowPath, cfg, env))
+}
+
+// checkPackBackends warns about a profile of an enabled pack (or a project
+// profile shadowing one) that runs on a backend the pack does not list.
+// The backend is the dispatch resolver's (orchestrator.ProfileBackend), so
+// doctor checks the backend a run really uses.
+func checkPackBackends(cfg *config.Config) []packs.Finding {
+	if cfg == nil {
+		return nil
+	}
+	var out []packs.Finding
+	for _, rp := range cfg.Packs {
+		for _, name := range slices.Concat(rp.Profiles, rp.ShadowedProfiles) {
+			prof, ok := cfg.Agent.Profiles[name]
+			if !ok {
+				continue
+			}
+			b := orchestrator.ProfileBackend(cfg.Agent.Command, cfg.Agent.Backend, prof)
+			if f, bad := packs.UnsupportedBackendFinding(rp, name, b); bad {
+				out = append(out, f)
+			}
+		}
+	}
+	return out
+}
+
+// packRunUnset is what a run of profile strips from the agent's
+// environment (push: daemon with the guardrails on, as the worker does),
+// nil when nothing.
+func packRunUnset(cfg *config.Config, profile config.AgentProfile) []string {
+	if !cfg.Guardrails.Enabled || config.ResolvePush(profile.Push, cfg.Agent.Push) != config.PushDaemon {
+		return nil
+	}
+	return guardrails.PatchOutUnset(guardrails.EnvNamesWithValue(os.Environ(), cfg.Tracker.APIKey))
 }
 
 // checkPackMCPDelivery reports where an enabled pack's MCP servers cannot be
@@ -40,10 +76,6 @@ func checkPackMCPDelivery(workflowPath string, cfg *config.Config, env packs.Che
 	warn := func(rp config.ResolvedPack, format string, a ...any) {
 		out = append(out, packs.Finding{Severity: packs.SeverityWarning, Pack: rp.Ref(), Message: fmt.Sprintf(format, a...)})
 	}
-	repoCursor := false
-	if info, err := os.Lstat(filepath.Join(filepath.Dir(workflowPath), filepath.FromSlash(agent.CursorMCPFile))); err == nil && !info.IsDir() {
-		repoCursor = true
-	}
 	for _, rp := range cfg.Packs {
 		if len(rp.MCPServers) == 0 {
 			continue
@@ -56,17 +88,40 @@ func checkPackMCPDelivery(workflowPath string, cfg *config.Config, env packs.Che
 				warn(rp, "MCP servers are not delivered on %s (%s): a run of this pack's profiles there is refused", b, r.Note)
 			}
 		}
-		if _, listed := rp.Backends[config.BackendCursor]; listed && repoCursor && !rp.CursorApproveRepoMCPs {
-			warn(rp, "the repository has its own %s: on Cursor CLI this pack's profiles are refused (--approve-mcps would start the repository's servers too); set packs[].cursor_approve_repo_mcps in .itervox/settings.local.jsonc to allow it", agent.CursorMCPFile)
+		if _, listed := rp.Backends[config.BackendCursor]; listed {
+			// The run's own rule (orchestrator.CursorRepoMCPRefusal), read on
+			// the project checkout every worktree is made from.
+			if err := orchestrator.CursorRepoMCPRefusal(filepath.Dir(workflowPath), rp); err != nil {
+				warn(rp, "on Cursor CLI a run of this pack's profiles is refused: %v", err)
+			}
 		}
 		if len(cfg.Agent.SSHHosts) > 0 {
 			warn(rp, "MCP servers are delivered to local runs only: a run of this pack's profiles on an SSH worker host is refused")
 		}
-		for _, s := range rp.MCPServers {
-			for _, v := range s.Env {
-				// A variable requires.env names is reported once, by packs.Check.
-				if !strings.HasSuffix(v, "?") && env.Getenv(v) == "" && !slices.Contains(rp.RequiredEnv, v) {
-					warn(rp, "MCP server %s needs %s, which the daemon's environment does not set: runs of this pack's profiles are refused until it does", s.Name, v)
+		// The run's own rule (config.PackEnvAvailability): a variable the
+		// daemon lacks, or one a profile's run strips (push: daemon).
+		seen := map[string]bool{}
+		for _, name := range slices.Concat(rp.Profiles, rp.ShadowedProfiles) {
+			prof, ok := cfg.Agent.Profiles[name]
+			if !ok {
+				continue
+			}
+			unset := packRunUnset(cfg, prof)
+			for _, s := range rp.MCPServers {
+				_, missing := config.PackEnvAvailability(s.Env, env.LookupEnv, unset)
+				for _, v := range missing {
+					_, set := env.LookupEnv(v)
+					key := s.Name + "\x00" + v
+					switch {
+					case seen[key]:
+					case !set && slices.Contains(rp.RequiredEnv, v):
+						// requires.env names it: packs.Check reports it once.
+					case !set:
+						warn(rp, "MCP server %s needs %s, which the daemon's environment does not set: runs of this pack's profiles are refused until it does", s.Name, v)
+					default:
+						warn(rp, "MCP server %s needs %s, which a run of %s does not get (push: daemon removes forge and tracker credentials): that run is refused", s.Name, v, name)
+					}
+					seen[key] = true
 				}
 			}
 		}

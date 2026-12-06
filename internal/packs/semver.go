@@ -3,6 +3,7 @@ package packs
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,13 +25,75 @@ func ParseVersion(s string) (Version, error) {
 		return Version{}, fmt.Errorf("packs: %q is not a semantic version (MAJOR.MINOR.PATCH)", s)
 	}
 	v := Version{}
-	v.Major, _ = strconv.Atoi(m[1])
-	v.Minor, _ = strconv.Atoi(m[2])
-	v.Patch, _ = strconv.Atoi(m[3])
+	for i, dst := range []*int{&v.Major, &v.Minor, &v.Patch} {
+		n, err := parseVersionPart(m[i+1])
+		if err != nil {
+			return Version{}, fmt.Errorf("packs: %q: %w", s, err)
+		}
+		*dst = n
+	}
 	if m[4] != "" {
-		v.Pre = strings.Split(m[4], ".")
+		pre, err := parsePre(m[4])
+		if err != nil {
+			return Version{}, fmt.Errorf("packs: %q: %w", s, err)
+		}
+		v.Pre = pre
 	}
 	return v, nil
+}
+
+// parseVersionPart reads a MAJOR, MINOR or PATCH number. One too large for
+// an int (or equal to the largest, which a range's upper bound would
+// overflow) is refused instead of being clamped.
+func parseVersionPart(s string) (int, error) {
+	n, err := strconv.Atoi(s)
+	if err != nil || n == math.MaxInt {
+		return 0, fmt.Errorf("version part %s is out of range", s)
+	}
+	return n, nil
+}
+
+// parsePre splits a pre-release into its identifiers. A numeric identifier
+// (all digits) must not have a leading zero (semver 2.0 §9).
+func parsePre(s string) ([]string, error) {
+	pre := strings.Split(s, ".")
+	for _, id := range pre {
+		if isNumericIdent(id) && len(id) > 1 && id[0] == '0' {
+			return nil, fmt.Errorf("pre-release identifier %q has a leading zero", id)
+		}
+	}
+	return pre, nil
+}
+
+// isNumericIdent reports whether a pre-release identifier is numeric: only
+// ASCII digits. One holding a hyphen ("-1") or a letter is alphanumeric.
+func isNumericIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// comparePreIdent orders two pre-release identifiers (semver 2.0 §11):
+// numeric ones numerically (as digit strings, so no size limit), below
+// every alphanumeric one; alphanumeric ones in ASCII order.
+func comparePreIdent(a, b string) int {
+	an, bn := isNumericIdent(a), isNumericIdent(b)
+	switch {
+	case an && bn:
+		a, b = strings.TrimLeft(a, "0"), strings.TrimLeft(b, "0")
+		return cmp.Or(cmp.Compare(len(a), len(b)), cmp.Compare(a, b))
+	case an:
+		return -1
+	case bn:
+		return 1
+	}
+	return cmp.Compare(a, b)
 }
 
 // String formats v without a leading "v".
@@ -56,25 +119,31 @@ func (v Version) Compare(o Version) int {
 		return -1
 	}
 	for i := 0; i < len(v.Pre) && i < len(o.Pre); i++ {
-		a, b := v.Pre[i], o.Pre[i]
-		an, aErr := strconv.Atoi(a)
-		bn, bErr := strconv.Atoi(b)
-		var c int
-		switch {
-		case aErr == nil && bErr == nil:
-			c = cmp.Compare(an, bn)
-		case aErr == nil:
-			c = -1 // numeric identifiers rank below alphanumeric ones
-		case bErr == nil:
-			c = 1
-		default:
-			c = cmp.Compare(a, b)
-		}
-		if c != 0 {
+		if c := comparePreIdent(v.Pre[i], o.Pre[i]); c != 0 {
 			return c
 		}
 	}
 	return cmp.Compare(len(v.Pre), len(o.Pre))
+}
+
+// SelectVersion is the newest of versions that rng matches, "" when none
+// does; a version that does not parse is skipped. A nil rng matches every
+// version, pre-releases included. It is the one choice of an installed
+// version: the config load, `pack list`, `pack enable` and `pack update`
+// all make it here.
+func SelectVersion(versions []string, rng *Range) string {
+	best := ""
+	var bestV Version
+	for _, raw := range versions {
+		v, err := ParseVersion(raw)
+		if err != nil || (rng != nil && !rng.Match(v)) {
+			continue
+		}
+		if best == "" || v.Compare(bestV) > 0 {
+			best, bestV = raw, v
+		}
+	}
+	return best
 }
 
 // Range is a version range: alternatives joined by "||", each a set of
@@ -142,14 +211,22 @@ func parsePartial(s string) (partial, error) {
 		if x == "" || x == "x" || x == "X" || x == "*" {
 			break
 		}
-		*parts[i], _ = strconv.Atoi(x)
+		n, err := parseVersionPart(x)
+		if err != nil {
+			return partial{}, fmt.Errorf("%q: %w", s, err)
+		}
+		*parts[i] = n
 		p.n = i + 1
 	}
 	if m[4] != "" {
 		if p.n < 3 {
 			return partial{}, fmt.Errorf("%q: a pre-release needs a full version", s)
 		}
-		p.v.Pre = strings.Split(m[4], ".")
+		pre, err := parsePre(m[4])
+		if err != nil {
+			return partial{}, fmt.Errorf("%q: %w", s, err)
+		}
+		p.v.Pre = pre
 	}
 	return p, nil
 }

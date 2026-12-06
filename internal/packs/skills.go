@@ -1,7 +1,6 @@
 package packs
 
 import (
-	"bytes"
 	"fmt"
 	"path"
 	"strings"
@@ -52,7 +51,7 @@ func (p Pack) skillFiles() ([]config.PackSkill, error) {
 // SkillDescription is the `description` of a SKILL.md's YAML front matter,
 // on one line and bounded; "" when there is none or it does not parse.
 func SkillDescription(data []byte) string {
-	front, _, ok := splitFrontMatter(data)
+	front, _, ok := config.SplitMarkdownFrontMatter(data)
 	if !ok {
 		return ""
 	}
@@ -67,23 +66,4 @@ func SkillDescription(data []byte) string {
 		d = strings.ToValidUTF8(d[:maxSkillDescriptionBytes], "") + "…"
 	}
 	return d
-}
-
-// splitFrontMatter splits a Markdown file's leading `---` YAML block from
-// its body. ok is false when the file has none.
-func splitFrontMatter(data []byte) (front, body []byte, ok bool) {
-	text := bytes.ReplaceAll(bytes.TrimPrefix(data, []byte("\ufeff")), []byte("\r\n"), []byte("\n"))
-	rest, found := bytes.CutPrefix(text, []byte("---\n"))
-	if !found {
-		return nil, text, false
-	}
-	if after, empty := bytes.CutPrefix(rest, []byte("---")); empty {
-		_, after, _ = bytes.Cut(after, []byte("\n"))
-		return nil, after, true
-	}
-	if head, tail, closed := bytes.Cut(rest, []byte("\n---")); closed {
-		_, after, _ := bytes.Cut(tail, []byte("\n"))
-		return head, after, true
-	}
-	return nil, text, false
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/config"
 )
 
@@ -76,19 +77,9 @@ func selectInstalled(workflowPath string, lock Lock, e config.PackEntry, daemonV
 	if err != nil {
 		return Pack{}, LockEntry{}, fmt.Errorf("packs: packs entry %s: %w", e.Name, err)
 	}
-	var best *Version
-	bestRaw := ""
 	installed := lock.Versions(e.Name)
-	for _, raw := range installed {
-		v, err := ParseVersion(raw)
-		if err != nil || !rng.Match(v) {
-			continue
-		}
-		if best == nil || v.Compare(*best) > 0 {
-			best, bestRaw = &v, raw
-		}
-	}
-	if best == nil {
+	bestRaw := SelectVersion(installed, &rng)
+	if bestRaw == "" {
 		have := "none installed"
 		if len(installed) > 0 {
 			have = "installed: " + strings.Join(installed, ", ")
@@ -96,7 +87,10 @@ func selectInstalled(workflowPath string, lock Lock, e config.PackEntry, daemonV
 		return Pack{}, LockEntry{}, fmt.Errorf("packs: pack %s: no installed version matches %q (%s); run `itervox pack install <dir|zip>`", e.Name, e.Version, have)
 	}
 	entry, _ := lock.Find(e.Name, bestRaw)
-	dir := InstallDir(workflowPath, e.Name, bestRaw)
+	dir, err := InstallDir(workflowPath, e.Name, bestRaw)
+	if err != nil {
+		return Pack{}, LockEntry{}, err
+	}
 	p, err := ValidateDir(dir, daemonVersion)
 	if err != nil {
 		var mm *LockMismatchError
@@ -236,10 +230,18 @@ func packProfile(p Pack, name string, rp config.ResolvedPack) (config.AgentProfi
 	if err != nil {
 		return config.AgentProfile{}, fmt.Errorf("packs: %s: profile %s: instructions_file: %w", m.Ref(), name, err)
 	}
+	command, err := ComposeCommand(backend, def.Models[backend], def.Args[backend])
+	if err != nil {
+		return config.AgentProfile{}, fmt.Errorf("packs: %s: profile %s: %w", m.Ref(), name, err)
+	}
+	others, err := backendCommands(m, def, backend)
+	if err != nil {
+		return config.AgentProfile{}, fmt.Errorf("packs: %s: profile %s: %w", m.Ref(), name, err)
+	}
 	enabled := true
 	return withEnvelopeDefaults(config.AgentProfile{
-		Command:          ComposeCommand(backend, def.Models[backend], def.Args[backend]),
-		BackendCommands:  backendCommands(m, def, backend),
+		Command:          command,
+		BackendCommands:  others,
 		SoulFile:         soulPath,
 		InstructionsFile: instrPath,
 		Soul:             strings.TrimSpace(string(soul)),
@@ -276,45 +278,38 @@ func profileBackend(m Manifest, def Profile) (string, error) {
 // backend the pack lists that this daemon runs (design §5.4), so a switch
 // of the issue's backend keeps the pack's model and args for the backend it
 // moves to. nil when there is no other.
-func backendCommands(m Manifest, def Profile, primary string) map[string]string {
+func backendCommands(m Manifest, def Profile, primary string) (map[string]string, error) {
 	var out map[string]string
 	for _, b := range PackBackends {
 		if _, listed := m.Backends[b]; !listed || b == primary || !config.IsSupportedBackend(b) || config.BackendBinary(b) == "" {
 			continue
 		}
+		cmd, err := ComposeCommand(b, def.Models[b], def.Args[b])
+		if err != nil {
+			return nil, fmt.Errorf("backend %s: %w", b, err)
+		}
 		if out == nil {
 			out = map[string]string{}
 		}
-		out[b] = ComposeCommand(b, def.Models[b], def.Args[b])
+		out[b] = cmd
 	}
-	return out
+	return out, nil
 }
 
 // ComposeCommand is the agent command of a pack profile on backend: the
 // backend's CLI, its model flag and the pack's extra arguments (design
 // §5.4). A project profile of the same name, with its own command, wins.
-func ComposeCommand(backend, model string, args []string) string {
-	parts := []string{config.BackendBinary(backend)}
+// The arguments are quoted the way the local runners start the command
+// (agent.AppendCommandArgs, the one quoter): for the login shell, or — with
+// no shell — as is, where an argument holding whitespace is an error.
+func ComposeCommand(backend, model string, args []string) (string, error) {
+	var extra []string
 	if model != "" {
 		flag := "--model"
 		if backend == config.BackendCodex {
 			flag = "-m"
 		}
-		parts = append(parts, flag, shellQuote(model))
+		extra = append(extra, flag, model)
 	}
-	for _, a := range args {
-		parts = append(parts, shellQuote(a))
-	}
-	return strings.Join(parts, " ")
-}
-
-// shellQuote single-quotes s unless it is made only of safe characters.
-func shellQuote(s string) string {
-	safe := func(r rune) bool {
-		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:=@,+", r)
-	}
-	if s != "" && strings.IndexFunc(s, func(r rune) bool { return !safe(r) }) < 0 {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return agent.AppendCommandArgs(config.BackendBinary(backend), append(extra, args...))
 }
