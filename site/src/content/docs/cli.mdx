@@ -426,6 +426,18 @@ Manages the stored API tokens in `.itervox/tokens.json` next to `--workflow` (de
 
 `--hub` (#228) points every subcommand at the [hub](/guides/hub/)'s own store, `~/.itervox/hub/tokens.json`, instead of the project's: hub tokens open the hub URL, and their scope caps what the hub may do on every member (`itervox token create --hub --name phone --scope viewer`).
 
+## `itervox knowledge` — Project briefs
+
+```bash
+itervox knowledge status
+itervox knowledge show SLUG [--proposal]
+itervox knowledge approve SLUG
+itervox knowledge reject SLUG
+itervox knowledge refresh [SLUG]
+```
+
+The [project brief](/guides/project-brief/) (`knowledge.enabled`). `status` lists every project with a brief, a proposal or a refresh status: its cited sources, stale sections, the pending proposal and the last check. `show` prints the approved brief, or with `--proposal` the proposal waiting for approval. `approve` writes the proposal to `.itervox/knowledge/<slug>.md` (review and commit it); `reject` discards it, and the same source revisions are not proposed again. These four work on the files next to `--workflow` and need no daemon. `refresh` asks the running daemon (like the quick actions: `--url`, `--project`) to re-read the tracker for one project, or every project it has seen, at its next tick. Exit codes: 0 done, 1 failed, 2 usage.
+
 ## `itervox attest` — Check signed check records
 
 ```bash

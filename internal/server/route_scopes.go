@@ -85,6 +85,7 @@ var routeScopes = map[string]routeAccess{
 	"GET /api/v1/issues/{identifier}/decisions":     accessViewer, // #218: redacted, bounded decision logs
 	"GET /api/v1/issues/{identifier}/attestations":  accessViewer, // signed checks: redacted at record time
 	"GET /api/v1/playbooks":                         accessViewer, // #218
+	"GET /api/v1/knowledge":                         accessViewer, // project brief: redacted tracker text
 	"GET /api/v1/task-templates":                    accessViewer, // #251
 	"GET /api/v1/steering/phrases":                  accessViewer, // #218
 	"GET /api/v1/logs/identifiers":                  accessViewer,
@@ -159,6 +160,9 @@ var routeScopes = map[string]routeAccess{
 	"POST /api/v1/memory/{id}/promote":                       accessOperator,
 	"POST /api/v1/memory/{id}/approve":                       accessOperator,
 	"POST /api/v1/memory/{id}/reject":                        accessOperator,
+	"POST /api/v1/knowledge/refresh":                         accessOperator, // project brief
+	"POST /api/v1/knowledge/{slug}/approve":                  accessOperator, // project brief: the proposal becomes the brief
+	"POST /api/v1/knowledge/{slug}/reject":                   accessOperator, // project brief
 	"POST /api/v1/memory/{id}/enforcement/accept":            accessOperator, // #217: creates an Enforce: issue
 	"POST /api/v1/memory/{id}/enforcement/dismiss":           accessOperator, // #217
 	"POST /api/v1/skills/scan":                               accessOperator,

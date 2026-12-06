@@ -1,0 +1,85 @@
+package main
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vnovick/itervox/internal/domain"
+	"github.com/vnovick/itervox/internal/knowledge"
+)
+
+func runKnowledgeCmd(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errOut strings.Builder
+	code := knowledgeCommand(context.Background(), args, &out, &errOut)
+	return code, out.String(), errOut.String()
+}
+
+func knowledgeCmdContext(updated time.Time) domain.ProjectContext {
+	return domain.ProjectContext{Slug: "checkout", Name: "Checkout",
+		Project: domain.KnowledgeDoc{ID: "p1", Kind: domain.KnowledgeSourceProject, Body: "CHECKOUT-WHY", UpdatedAt: updated}}
+}
+
+// TestKnowledgeCommandStatusShowApproveReject (project brief): status lists
+// the pending proposal; show --proposal prints it; approve writes the brief
+// (show prints it, a second approve fails with exit 1); a changed source
+// makes status and doctor report the brief stale; reject discards; usage
+// errors exit 2. None of these needs a daemon.
+func TestKnowledgeCommandStatusShowApproveReject(t *testing.T) {
+	wf := filepath.Join(t.TempDir(), "WORKFLOW.md")
+	store := knowledge.Store{WorkflowPath: wf}
+	code, out, _ := runKnowledgeCmd(t, "status", "--workflow", wf)
+	require.Equal(t, 0, code)
+	assert.Contains(t, out, "No project briefs yet")
+
+	t0 := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	_, err := store.Refresh(knowledge.RefreshInput{Context: knowledgeCmdContext(t0), Now: t0})
+	require.NoError(t, err)
+	code, out, _ = runKnowledgeCmd(t, "status", "--workflow", wf)
+	require.Equal(t, 0, code)
+	assert.Contains(t, out, "checkout: no brief")
+	assert.Contains(t, out, "proposal waiting (new, drafted by template")
+
+	code, out, _ = runKnowledgeCmd(t, "show", "checkout", "--proposal", "--workflow", wf)
+	require.Equal(t, 0, code)
+	assert.Contains(t, out, "CHECKOUT-WHY")
+	code, _, errOut := runKnowledgeCmd(t, "show", "checkout", "--workflow", wf)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errOut, "no approved brief")
+
+	code, out, _ = runKnowledgeCmd(t, "approve", "checkout", "--workflow", wf)
+	require.Equal(t, 0, code)
+	assert.Contains(t, out, "Approved the checkout brief (drafted by template)")
+	code, out, _ = runKnowledgeCmd(t, "show", "checkout", "--workflow", wf)
+	require.Equal(t, 0, code)
+	assert.Contains(t, out, "CHECKOUT-WHY")
+	code, _, errOut = runKnowledgeCmd(t, "approve", "checkout", "--workflow", wf)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errOut, "no proposal")
+	assert.Empty(t, staleKnowledgeBriefs(wf))
+
+	_, err = store.Refresh(knowledge.RefreshInput{Context: knowledgeCmdContext(t0.Add(time.Hour)), Now: t0})
+	require.NoError(t, err)
+	code, out, _ = runKnowledgeCmd(t, "status", "--workflow", wf)
+	require.Equal(t, 0, code)
+	assert.Contains(t, out, "stale: changed project:p1")
+	assert.Equal(t, []string{"checkout (changed project:p1)"}, staleKnowledgeBriefs(wf), "doctor reports the stale brief")
+	doctorText := renderDoctorReport(DoctorReport{Workflow: wf, StaleKnowledgeBriefs: staleKnowledgeBriefs(wf)})
+	assert.Contains(t, doctorText, "WARNING: project brief is stale: checkout (changed project:p1)")
+	code, out, _ = runKnowledgeCmd(t, "reject", "checkout", "--workflow", wf)
+	require.Equal(t, 0, code)
+	assert.Contains(t, out, "will not be proposed again")
+
+	for _, args := range [][]string{{}, {"bogus"}, {"approve"}, {"show", "a", "b"}, {"status", "x"}} {
+		code, _, _ = runKnowledgeCmd(t, args...)
+		assert.Equal(t, 2, code, "%v", args)
+	}
+	code, _, _ = runKnowledgeCmd(t, "approve", "../x", "--workflow", wf)
+	assert.Equal(t, 1, code)
+}

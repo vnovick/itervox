@@ -432,6 +432,15 @@ type Orchestrator struct {
 	// loop exits (the drafting call's context is Run's, so it ends
 	// promptly).
 	lessonWg sync.WaitGroup
+	// knowledgeWg tracks the project brief refresh goroutines: the event
+	// loop decides (maybeRefreshKnowledge) and a goroutine reads the
+	// tracker, drafts and writes the proposal, reporting back with
+	// EventKnowledgeRefreshed. Run joins it after the loop exits.
+	knowledgeWg sync.WaitGroup
+	// knowledgeCache holds project contexts and goal chains read from the
+	// tracker (the project brief): a mutex-guarded TTL cache, NOT State —
+	// the refresh goroutine and the workers fill it off the loop.
+	knowledgeCache knowledgeCache
 
 	// findOpenPRURL and setPRBase are the gh seams for stacked-PR base
 	// handling (#73); nil means workspace.FindOpenPRURL / workspace.SetPRBase.

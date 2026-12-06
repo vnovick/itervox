@@ -28,6 +28,7 @@ func ifaceSet(v any) map[string]bool {
 	_, sm := v.(tracker.ScopeManager)
 	_, sma := v.(tracker.ScopeMatcher)
 	_, fm := v.(tracker.FilterManager)
+	_, pcr := v.(tracker.ProjectContextReader)
 	_, up := v.(interface{ Upstream() tracker.Tracker })
 	_, sps := v.(interface {
 		SetPendingStates(func() map[string]string)
@@ -38,7 +39,7 @@ func ifaceSet(v any) map[string]bool {
 	})
 	return map[string]bool{"RateLimiter": rl, "DetailBatcher": db, "IdempotentCommenter": ic, "ProjectManager": pm,
 		"StateListSetter": sls, "ScopeManager": sm, "ScopeMatcher": sma, "FilterManager": fm,
-		"Upstream": up, "SetPendingStates": sps, "Forget": fg, "TrackerCopy": tc}
+		"Upstream": up, "SetPendingStates": sps, "Forget": fg, "TrackerCopy": tc, "ProjectContextReader": pcr}
 }
 
 // TestWithTasksKeepsTheTrackersInterfaces (#251): joined with local tasks,

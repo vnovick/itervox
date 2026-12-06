@@ -157,6 +157,8 @@ type OrchestratorEvent struct { //nolint:revive
 	Lesson *LessonReport
 	// Reverts reports a reverted-PR scan (EventRevertsScanned, #217).
 	Reverts *RevertScanReport
+	// Knowledge reports a project brief refresh (EventKnowledgeRefreshed).
+	Knowledge *KnowledgeReport
 	// ExternalScan is a discovery pass (EventExternalSessionsDiscovered).
 	ExternalScan *ExternalScan
 	// Tmux is the payload of the tmux session events (#178).
@@ -1103,6 +1105,12 @@ type State struct {
 	LessonRevertsSeen  map[string]time.Time
 	RevertScanAt       time.Time
 	RevertScanInFlight bool
+
+	// Knowledge is the project brief's refresh bookkeeping: the projects
+	// polls saw, when each was last refreshed, the operator's refresh
+	// requests and the one refresh in flight (generation-checked by Seq).
+	// Event-loop state, session-scoped, not persisted (knowledge.go).
+	Knowledge KnowledgeState
 
 	// RunContexts holds, per run ID, what the run is doing (#215): its last
 	// assistant step and tool call (redacted, bounded, never tool output),

@@ -53,6 +53,7 @@ export default defineConfig({
             { label: 'Skills Inventory', slug: 'guides/skills-inventory' },
             { label: 'Repo Analysis', slug: 'guides/repo-analysis' },
             { label: 'Memory', slug: 'guides/memory' },
+            { label: 'Project brief', slug: 'guides/project-brief' },
             { label: 'Playbooks, decisions & steering', slug: 'guides/playbooks' },
             { label: 'Safety', slug: 'guides/safety' },
             { label: 'Security & access tokens', slug: 'guides/security' },

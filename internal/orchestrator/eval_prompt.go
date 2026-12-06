@@ -9,6 +9,7 @@ import (
 	"github.com/vnovick/itervox/internal/agentactions"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
+	"github.com/vnovick/itervox/internal/knowledge"
 	"github.com/vnovick/itervox/internal/memory"
 	"github.com/vnovick/itervox/internal/playbook"
 	"github.com/vnovick/itervox/internal/prompt"
@@ -175,10 +176,21 @@ func ComposeEvalPrompt(in EvalPromptInput) (EvalPrompt, error) {
 	ruleSet := resolveRulesFor(cfg, in.ProfileName, backend)
 	runVars["rules"] = ruleSet.Binding()
 	memSel, _ := resolveMemoryFor(cfg, in.ProfileName, in.Issue, ruleSet)
+	// The project brief a dispatched run of the scenario's project gets (no
+	// goal chain: an eval reads no tracker).
+	brief, _ := knowledgeBriefFor(cfg, in.Issue.ProjectSlug)
+	var projectCtx knowledge.Block
+	if brief != "" {
+		projectCtx = knowledge.PromptBlock(brief, nil, cfg.Knowledge.TokenBudget)
+	}
+	runVars["project"] = projectBindings(in.Issue.ProjectSlug, projectCtx)
 
 	rendered, err := prompt.RenderWith(cfg.PromptTemplate, in.Issue, nil, runVars)
 	if err != nil {
 		return EvalPrompt{}, err
+	}
+	if projectCtx.Text != "" && !projectPlacedByTemplates(cfg.PromptTemplate, profile, in.Automation) {
+		rendered += "\n\n" + projectCtx.Text
 	}
 	rendered += "\n\n" + operatorReplyEnvelope
 	rendered += "\n\n" + buildRunContextBlock(runTimestamp, runHandoffRelPath)
@@ -207,6 +219,8 @@ func ComposeEvalPrompt(in EvalPromptInput) (EvalPrompt, error) {
 		}, false),
 		Backend: backend,
 	})
-	digest, _ := profilePromptComponents(cfg, in.ProfileName, false, ruleSet, memSel, pb.Playbook.Block()).digest()
+	pc := profilePromptComponents(cfg, in.ProfileName, false, ruleSet, memSel, pb.Playbook.Block())
+	pc.knowledge = brief
+	digest, _ := pc.digest()
 	return EvalPrompt{Text: rendered, Rules: ruleSet, Memory: memSel, Digest: digest}, nil
 }

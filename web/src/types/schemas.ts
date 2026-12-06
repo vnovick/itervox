@@ -322,6 +322,7 @@ export const PromptPartsSchema = z.object({
   memory: z.string().optional(), // #202 — absent when the run had no memory block
   playbook: z.string().optional(), // #218 — absent when the run had no playbook
   task: z.string().optional(), // #251 — absent when the run had no task instructions
+  knowledge: z.string().optional(), // project brief — absent when the run had no approved brief
   template: z.string().optional(),
 });
 
@@ -2418,6 +2419,75 @@ export const PlaybooksResponseSchema = z.object({
     .transform((v) => v ?? []),
 });
 export type PlaybooksResponse = z.infer<typeof PlaybooksResponseSchema>;
+
+// Project brief — GET /api/v1/knowledge. Brief and proposal text is tracker
+// text the daemon redacted before writing it.
+const knowledgeKeyList = z
+  .array(z.string())
+  .nullish()
+  .transform((v) => v ?? []);
+
+export const KnowledgeCitationSchema = z.object({
+  kind: z.string(),
+  id: z.string(),
+  title: z.string().optional(),
+  url: z.string().optional(),
+  updatedAt: z.string().optional(),
+});
+export type KnowledgeCitation = z.infer<typeof KnowledgeCitationSchema>;
+
+export const KnowledgeStalenessSchema = z.object({
+  stale: knowledgeKeyList,
+  removed: knowledgeKeyList,
+  new: knowledgeKeyList,
+});
+export type KnowledgeStaleness = z.infer<typeof KnowledgeStalenessSchema>;
+
+export const KnowledgeProposalSchema = z.object({
+  slug: z.string(),
+  projectName: z.string().optional(),
+  createdAt: z.string(),
+  draftedBy: z.string(),
+  fingerprint: z.string(),
+  reason: z.string(),
+  brief: z.string(),
+  sources: z
+    .array(KnowledgeCitationSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+});
+export type KnowledgeProposal = z.infer<typeof KnowledgeProposalSchema>;
+
+export const KnowledgeProjectSchema = z.object({
+  slug: z.string(),
+  brief: z.string().optional(),
+  briefPath: z.string(),
+  citations: z
+    .array(KnowledgeCitationSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+  status: z.object({
+    slug: z.string(),
+    checkedAt: z.string().optional(),
+    fingerprint: z.string().optional(),
+    staleness: KnowledgeStalenessSchema.optional(),
+    rejected: z.string().optional(),
+    error: z.string().optional(),
+  }),
+  proposal: KnowledgeProposalSchema.optional(),
+  error: z.string().optional(),
+});
+export type KnowledgeProject = z.infer<typeof KnowledgeProjectSchema>;
+
+export const KnowledgeResponseSchema = z.object({
+  enabled: z.boolean(),
+  supported: z.boolean(),
+  projects: z
+    .array(KnowledgeProjectSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+});
+export type KnowledgeResponse = z.infer<typeof KnowledgeResponseSchema>;
 
 export const DecisionRowSchema = z.object({
   time: z.string().optional(),

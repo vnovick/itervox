@@ -13,6 +13,7 @@ const PART_LABELS: readonly [keyof PromptParts, string][] = [
   ['memory', 'memory'],
   ['playbook', 'playbook'],
   ['task', 'task instructions'], // #251
+  ['knowledge', 'project brief'],
   ['template', 'template'],
 ];
 

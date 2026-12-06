@@ -97,6 +97,7 @@ func (s State) Clone() State {
 	c.LessonProposals = copySliceMap(s.LessonProposals)     // #203
 	c.ReviewerAsks = cloneSlice(s.ReviewerAsks)             // #217
 	c.LessonRevertsSeen = maps.Clone(s.LessonRevertsSeen)   // #217
+	c.Knowledge = s.Knowledge.clone()                       // project brief
 	return c
 }
 

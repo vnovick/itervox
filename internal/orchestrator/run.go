@@ -57,6 +57,10 @@ type runHandle struct {
 	// and never changed.
 	task      TaskSpec
 	taskBlock string
+	// knowledgeBrief is the approved project brief the run was dispatched
+	// with (the project brief, knowledge.PromptBrief form), "" for none.
+	// Set by startRun before the worker starts and never changed.
+	knowledgeBrief string
 	// usage is the run's latest cumulative usage, recorded by its worker
 	// after every turn whatever the turn's outcome (#136). The worker's exit
 	// carries it, so the event loop settles a run's final usage even when
@@ -171,8 +175,13 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 	attachReviewContinuation(state, entry, h, o.isReviewerProfileName(entry.ProfileName))
 	h.playbook = o.resolveRunPlaybook(state, entry, h.task.Playbook)
 	entry.Playbook, entry.PlaybookSource = h.playbook.Name(), playbookSource(h.playbook)
+	// The project brief: read from disk like the rules and memory, part
+	// of the prompt version when present.
+	h.knowledgeBrief = o.resolveRunKnowledge(entry)
 	// #186: the prompt version this run is dispatched with.
-	entry.PromptDigest, entry.PromptParts = o.runPromptComponents(entry, h.rules, h.memory, h.playbook.Playbook.Block(), h.taskBlock).digest()
+	pc := o.runPromptComponents(entry, h.rules, h.memory, h.playbook.Playbook.Block(), h.taskBlock)
+	pc.knowledge = h.knowledgeBrief
+	entry.PromptDigest, entry.PromptParts = pc.digest()
 	if state != nil {
 		if state.LatestRun == nil {
 			state.LatestRun = map[string]RunRecord{}
