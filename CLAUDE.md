@@ -546,7 +546,8 @@ front-matter key is reported as a conflict.
 
 - **Layered sections** (`config.LayeredSections`): `agent`, `automations`
   (a list section, `config.ListSections`: a file sets the whole list),
-  `dependencies`, `hooks`, `hub`, `polling`, `server`, `tracker`, `workspace`.
+  `dependencies`, `hooks`, `hub`, `memory`, `polling`, `server`, `tracker`,
+  `workspace`.
   Every key the loader reads in them has a `config.SettingFields` entry (the
   published schema and the Settings page come from it; the schema tests fail
   otherwise — regenerate with `make settings-schema`).
@@ -647,9 +648,16 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   `ITERVOX_USER_MEMORY`) and `.itervox/memory.json` (project shared,
   committable: `!/memory.json` / `!.itervox/memory.json` carve-outs, checked
   by repo readiness) on every dispatch (`startRun` → `runHandle.memory`; NOT
-  a cfg field). Pinned entries always, the rest ranked lexically against the
-  issue within `memory.token_budget` and what the rules leave of
-  `memory.prompt_share_tokens` (both load-time, NOT in the cfgMu list).
+  a cfg field). Pinned entries always, the rest ranked by BM25 against the
+  issue (or, with `memory.search: hybrid` and `memory.embeddings.endpoint`,
+  BM25 fused with cached int8 embeddings by reciprocal rank fusion) within
+  `memory.token_budget` and what the rules leave of
+  `memory.prompt_share_tokens` (all load-time, NOT in the cfgMu list).
+  Selection on the loop only reads the in-memory vector cache; embedding
+  calls run off the loop (`warmMemoryAtStart` joined by `memoryWg`, the
+  tracker-poll goroutine, and HTTP goroutines for `memory-search`), and a
+  run whose query vector is not cached falls back to BM25 (counted in
+  `itervox_memory_embedding_fallbacks_total`).
   Only `active` entries are used (`proposed` lessons wait for approval).
   The run records `MemoryIDs` on `RunEntry`/`CompletedRun`; the selection is
   a prompt-digest component (`PromptParts.Memory`, written only when
@@ -771,9 +779,9 @@ cors (stdlib only — the server.allowed_origins CORS allow-list, #231;
 apitokens (stored API tokens + scopes, #214 — imports atomicfs only;
            used by server, hub and cmd/itervox)
 
-memory (managed memory files, selection and the `## Memory` block — imports
-        atomicfs, config, logging; imported by orchestrator, server and
-        cmd/itervox)
+memory (managed memory files, BM25/hybrid selection and the `## Memory`
+        block — imports atomicfs, config, logging, metrics; imported by
+        orchestrator, server and cmd/itervox)
 
 gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
          & co. and requires a dir; audited by TestNoRawGitExecOutsideGitexec)
