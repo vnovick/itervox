@@ -1,0 +1,304 @@
+package packs
+
+import (
+	"errors"
+	"fmt"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/playbook"
+	"github.com/vnovick/itervox/internal/rules"
+)
+
+// Pack is a pack directory that passed validation.
+type Pack struct {
+	Manifest Manifest
+	// Dir is the pack's directory.
+	Dir string
+	// Files are its files with their digests; Hash identifies them.
+	Files []FileEntry
+	Hash  string
+	// MCPServers are the names of the servers mcp.jsonc defines.
+	MCPServers []MCPServer
+	// Notes are things validate reports without refusing the pack (a
+	// backend this daemon cannot run yet, a feature recorded but not
+	// delivered in this version).
+	Notes []string
+}
+
+// MCPServer is one neutral MCP server definition (design §5.3).
+type MCPServer struct {
+	Name    string   `json:"name"`
+	Command string   `json:"command"`
+	Args    []string `json:"args,omitempty"`
+	// Env are variable names; a trailing "?" marks one optional. Values
+	// come from the daemon's environment at run time, never a file.
+	Env []string `json:"env,omitempty"`
+}
+
+// deliveryTable is design §5's delivery routes per backend: whether
+// skills can be delivered natively and whether MCP servers have a route.
+// validate checks each backends claim against it.
+var deliveryTable = map[string]struct{ nativeSkills, mcp bool }{
+	"claude":   {true, true},
+	"codex":    {true, true},
+	"cursor":   {true, true},
+	"opencode": {true, true},
+	"omp":      {true, true},
+}
+
+// ValidateDir validates a pack directory: the manifest (ParseManifest),
+// every path it names (relative, inside the pack, the right kind, within the
+// size caps), and the contents of each file it names in a format Itervox
+// reads: SOUL.md / INSTRUCTIONS.md, playbooks, rules.json, skills, mcp.jsonc
+// and automations.jsonc.
+func ValidateDir(dir, daemonVersion string) (Pack, error) {
+	files, err := ScanDir(dir)
+	if err != nil {
+		return Pack{}, err
+	}
+	mpath, err := resolveIn(dir, ManifestFile, false)
+	if err != nil {
+		return Pack{}, fmt.Errorf("packs: %s: no %s at the pack's root: %w", dir, ManifestFile, err)
+	}
+	raw, err := readSmall(mpath)
+	if err != nil {
+		return Pack{}, fmt.Errorf("packs: %s: %w", ManifestFile, err)
+	}
+	m, err := ParseManifest(raw, daemonVersion)
+	if err != nil {
+		return Pack{}, err
+	}
+	p := Pack{Manifest: m, Dir: dir, Files: files, Hash: FilesHash(files)}
+	fail := func(at string, err error) (Pack, error) {
+		return Pack{}, fmt.Errorf("packs: %s: %s: %w", m.Ref(), at, err)
+	}
+	for _, name := range sortedKeys(m.Provides.Profiles) {
+		prof := m.Provides.Profiles[name]
+		for key, rel := range map[string]string{"soul_file": prof.SoulFile, "instructions_file": prof.InstructionsFile} {
+			full, err := resolveIn(dir, rel, false)
+			if err != nil {
+				return fail("provides.profiles."+name+"."+key, err)
+			}
+			data, err := readSmall(full)
+			if err != nil {
+				return fail("provides.profiles."+name+"."+key, err)
+			}
+			if strings.TrimSpace(string(data)) == "" {
+				return fail("provides.profiles."+name+"."+key, errors.New("the file is empty"))
+			}
+		}
+	}
+	for i, rel := range m.Provides.Playbooks {
+		at := fmt.Sprintf("provides.playbooks[%d]", i)
+		if _, err := loadPlaybook(dir, rel, m.Short()); err != nil {
+			return fail(at, err)
+		}
+	}
+	if m.Provides.Rules != "" {
+		if _, err := ReadRulesLayer(dir, m.Provides.Rules, m.Short()); err != nil {
+			return fail("provides.rules", err)
+		}
+	}
+	for i, rel := range m.Provides.Skills {
+		at := fmt.Sprintf("provides.skills[%d]", i)
+		sdir, err := resolveIn(dir, rel, true)
+		if err != nil {
+			return fail(at, err)
+		}
+		if _, err := resolveIn(dir, path.Join(rel, "SKILL.md"), false); err != nil {
+			return fail(at, fmt.Errorf("%s has no SKILL.md: %w", filepath.Base(sdir), err))
+		}
+	}
+	if m.Provides.MCP != "" {
+		servers, err := readMCP(dir, m.Provides.MCP)
+		if err != nil {
+			return fail("provides.mcp", err)
+		}
+		p.MCPServers = servers
+	}
+	if m.Provides.Automations != "" {
+		if err := checkAutomations(dir, m.Provides.Automations); err != nil {
+			return fail("provides.automations", err)
+		}
+	}
+	if m.Provides.Evals != "" {
+		if _, err := resolveIn(dir, m.Provides.Evals, true); err != nil {
+			return fail("provides.evals", err)
+		}
+	}
+	for _, b := range sortedKeys(m.Backends) {
+		d := deliveryTable[b]
+		if m.Backends[b] == SupportNative && len(m.Provides.Skills) > 0 && !d.nativeSkills {
+			return fail("backends."+b, errors.New("native skills have no delivery route on this backend; use inlined"))
+		}
+		if len(p.MCPServers) > 0 && !d.mcp {
+			p.Notes = append(p.Notes, fmt.Sprintf("backend %s has no MCP delivery route: the pack's MCP servers are not offered there", b))
+		}
+		if !config.IsSupportedBackend(b) {
+			p.Notes = append(p.Notes, fmt.Sprintf("backend %s is listed, but this daemon cannot run it yet", b))
+		}
+	}
+	return p, nil
+}
+
+// loadPlaybook reads one pack playbook file and returns it namespaced.
+func loadPlaybook(dir, rel, short string) (playbook.Playbook, error) {
+	full, err := resolveIn(dir, rel, false)
+	if err != nil {
+		return playbook.Playbook{}, err
+	}
+	base, isMD := strings.CutSuffix(path.Base(rel), ".md")
+	if !isMD || !playbook.ValidName(base) {
+		return playbook.Playbook{}, fmt.Errorf("%q: a playbook is <name>.md with a lower-case name", rel)
+	}
+	data, err := readSmall(full)
+	if err != nil {
+		return playbook.Playbook{}, err
+	}
+	if len(data) > playbook.MaxFileBytes {
+		return playbook.Playbook{}, fmt.Errorf("%q is larger than %d bytes", rel, playbook.MaxFileBytes)
+	}
+	return playbook.Parse(short+"."+base, data)
+}
+
+// ReadRulesLayer reads a pack's rules file as a rules layer named
+// "pack:<short>", every rule id prefixed "<short>.". An id that the prefix
+// makes too long is an error.
+func ReadRulesLayer(dir, rel, short string) (rules.Layer, error) {
+	full, err := resolveIn(dir, rel, false)
+	if err != nil {
+		return rules.Layer{}, err
+	}
+	l := rules.ReadPackLayer(short, full)
+	if l.Err != nil {
+		return rules.Layer{}, l.Err
+	}
+	return l, nil
+}
+
+var mcpNameRe = regexp.MustCompile(profileNamePattern)
+
+// readMCP reads mcp.jsonc: {"servers": {name: {command, args, env}}}.
+func readMCP(dir, rel string) ([]MCPServer, error) {
+	full, err := resolveIn(dir, rel, false)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := readSmall(full)
+	if err != nil {
+		return nil, err
+	}
+	v, err := config.ParseJSONC(raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkSecrets(v, ""); err != nil {
+		return nil, err
+	}
+	top, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New(`mcp.jsonc must be an object {"servers": {...}}`)
+	}
+	for k := range top {
+		if k != "servers" && k != "$schema" {
+			return nil, fmt.Errorf("unknown key %q (keys: servers)", k)
+		}
+	}
+	servers, _ := top["servers"].(map[string]any)
+	var out []MCPServer
+	for _, name := range sortedKeys(servers) {
+		at := "servers." + name
+		if !mcpNameRe.MatchString(name) {
+			return nil, fmt.Errorf("%s: server names are lower-case letters, digits, '-' or '_'", at)
+		}
+		s, ok := servers[name].(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("%s must be an object {command, args, env}", at)
+		}
+		srv := MCPServer{Name: name}
+		for k, val := range s {
+			switch k {
+			case "command":
+				srv.Command, _ = val.(string)
+			case "args":
+				l, ok := stringList(val)
+				if !ok {
+					return nil, fmt.Errorf("%s.args must be a list of strings", at)
+				}
+				srv.Args = l
+			case "env":
+				l, ok := stringList(val)
+				if !ok {
+					return nil, fmt.Errorf("%s.env must be a list of variable names", at)
+				}
+				for _, e := range l {
+					if !regexp.MustCompile(envNamePattern).MatchString(e) {
+						return nil, fmt.Errorf("%s.env: %q is not a variable name (names only, never values)", at, e)
+					}
+				}
+				srv.Env = l
+			default:
+				return nil, fmt.Errorf("%s: unknown key %q (keys: command, args, env)", at, k)
+			}
+		}
+		if strings.TrimSpace(srv.Command) == "" {
+			return nil, fmt.Errorf("%s.command is required", at)
+		}
+		out = append(out, srv)
+	}
+	return out, nil
+}
+
+func stringList(v any) ([]string, bool) {
+	l, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+	out := make([]string, 0, len(l))
+	for _, e := range l {
+		s, ok := e.(string)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, s)
+	}
+	return out, true
+}
+
+// checkAutomations reads automations.jsonc: a list of automation rules, or
+// {"automations": [...]}, with the type rules of the automations setting and
+// secrets as $VAR references only. Wiring a pack's automations into the
+// daemon is a later pass.
+func checkAutomations(dir, rel string) error {
+	full, err := resolveIn(dir, rel, false)
+	if err != nil {
+		return err
+	}
+	raw, err := readSmall(full)
+	if err != nil {
+		return err
+	}
+	v, err := config.ParseJSONC(raw)
+	if err != nil {
+		return err
+	}
+	if top, ok := v.(map[string]any); ok {
+		for k := range top {
+			if k != "automations" && k != "$schema" {
+				return fmt.Errorf("unknown key %q (keys: automations)", k)
+			}
+		}
+		v = top["automations"]
+	}
+	if err := checkSecrets(v, "automations"); err != nil {
+		return err
+	}
+	if err := config.ValidateSettingValue("automations", v); err != nil {
+		return errors.New(strings.TrimPrefix(err.Error(), "config: "))
+	}
+	return nil
+}

@@ -1,0 +1,275 @@
+package packs
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+
+	"github.com/vnovick/itervox/internal/config"
+)
+
+// The resolver config.Load calls for a configuration that enables packs.
+// Registering it here means every binary that links this package resolves
+// packs, and one that does not fails closed (config.ErrNoPackSupport).
+func init() {
+	config.RegisterPackResolver(func(cfg *config.Config) error { return Resolve(cfg, DaemonVersion()) })
+}
+
+var daemonVersion atomic.Value
+
+// SetDaemonVersion records the running daemon's version, against which a
+// pack's itervox range is checked. cmd/itervox sets it from its build
+// version before anything loads a configuration.
+func SetDaemonVersion(v string) { daemonVersion.Store(v) }
+
+// DaemonVersion is the version SetDaemonVersion recorded, "dev" before.
+func DaemonVersion() string {
+	if v, ok := daemonVersion.Load().(string); ok && v != "" {
+		return v
+	}
+	return "dev"
+}
+
+// Resolve resolves cfg.PackEntries: for each enabled pack it picks the
+// highest locked version in the entry's range, checks the installed files
+// against the lock and validates them, adds the pack's profiles under
+// "<packname>.<profile>" (a project profile of the same name wins), records
+// its playbooks and rules for the loaders, applies the permissions envelope
+// as the defaults of its profiles and refuses project settings that loosen
+// it (unless the local layer sets override_permissions).
+func Resolve(cfg *config.Config, daemonVersion string) error {
+	if len(cfg.PackEntries) == 0 {
+		return nil
+	}
+	lock, err := ReadLock(cfg.WorkflowPath)
+	if err != nil {
+		return err
+	}
+	shorts := map[string]string{}
+	for _, e := range cfg.PackEntries {
+		p, le, err := selectInstalled(cfg.WorkflowPath, lock, e, daemonVersion)
+		if err != nil {
+			return err
+		}
+		m := p.Manifest
+		if other, dup := shorts[m.Short()]; dup {
+			return fmt.Errorf("packs: %s and %s share the namespace %q; enable only one of them", other, m.Name, m.Short())
+		}
+		shorts[m.Short()] = m.Name
+		rp, err := addPack(cfg, p, e, le.Source)
+		if err != nil {
+			return err
+		}
+		cfg.Packs = append(cfg.Packs, rp)
+	}
+	return nil
+}
+
+// selectInstalled picks and verifies the installed version of an entry.
+func selectInstalled(workflowPath string, lock Lock, e config.PackEntry, daemonVersion string) (Pack, LockEntry, error) {
+	rng, err := ParseRange(e.Version)
+	if err != nil {
+		return Pack{}, LockEntry{}, fmt.Errorf("packs: packs entry %s: %w", e.Name, err)
+	}
+	var best *Version
+	bestRaw := ""
+	installed := lock.Versions(e.Name)
+	for _, raw := range installed {
+		v, err := ParseVersion(raw)
+		if err != nil || !rng.Match(v) {
+			continue
+		}
+		if best == nil || v.Compare(*best) > 0 {
+			best, bestRaw = &v, raw
+		}
+	}
+	if best == nil {
+		have := "none installed"
+		if len(installed) > 0 {
+			have = "installed: " + strings.Join(installed, ", ")
+		}
+		return Pack{}, LockEntry{}, fmt.Errorf("packs: pack %s: no installed version matches %q (%s); run `itervox pack install <dir|zip>`", e.Name, e.Version, have)
+	}
+	entry, _ := lock.Find(e.Name, bestRaw)
+	dir := InstallDir(workflowPath, e.Name, bestRaw)
+	p, err := ValidateDir(dir, daemonVersion)
+	if err != nil {
+		var mm *LockMismatchError
+		if _, verr := VerifyInstalled(dir, entry); errors.As(verr, &mm) {
+			return Pack{}, LockEntry{}, mm
+		}
+		return Pack{}, LockEntry{}, err
+	}
+	if err := compareLock(p.Files, entry); err != nil {
+		return Pack{}, LockEntry{}, err
+	}
+	if p.Manifest.Name != e.Name || p.Manifest.Version != bestRaw {
+		return Pack{}, LockEntry{}, fmt.Errorf("packs: %s holds %s, not %s@%s", dir, p.Manifest.Ref(), e.Name, bestRaw)
+	}
+	return p, entry, nil
+}
+
+// addPack adds one validated pack to cfg and returns its resolved record.
+func addPack(cfg *config.Config, p Pack, e config.PackEntry, source string) (config.ResolvedPack, error) {
+	m := p.Manifest
+	short := m.Short()
+	rp := config.ResolvedPack{
+		Name: m.Name, Short: short, Version: m.Version, Dir: p.Dir, LockHash: p.Hash, Source: source,
+		Permissions:           m.envelope(),
+		OverridePermissions:   e.OverridePermissions,
+		CursorApproveRepoMCPs: e.CursorApproveRepoMCPs,
+		Backends:              m.Backends,
+		RequiredTools:         m.Requires.Tools,
+		RequiredEnv:           m.Requires.Env,
+	}
+	for _, s := range m.Provides.Skills {
+		rp.Skills = append(rp.Skills, path.Clean(s))
+	}
+	if m.Provides.Rules != "" {
+		rp.RulesFile = filepath.Join(p.Dir, filepath.FromSlash(path.Clean(m.Provides.Rules)))
+	}
+	for _, rel := range m.Provides.Playbooks {
+		base := strings.TrimSuffix(path.Base(rel), ".md")
+		rp.Playbooks = append(rp.Playbooks, config.PackPlaybook{Name: short + "." + base, Path: filepath.Join(p.Dir, filepath.FromSlash(path.Clean(rel)))})
+	}
+	if m.Provides.MCP != "" {
+		rp.MCPFile = filepath.Join(p.Dir, filepath.FromSlash(path.Clean(m.Provides.MCP)))
+	}
+	if m.Provides.Automations != "" {
+		rp.AutomationsFile = filepath.Join(p.Dir, filepath.FromSlash(path.Clean(m.Provides.Automations)))
+	}
+	if m.Provides.Evals != "" {
+		rp.EvalsDir = filepath.Join(p.Dir, filepath.FromSlash(path.Clean(m.Provides.Evals)))
+	}
+
+	enabled := sortedKeys(m.Provides.Profiles)
+	if len(e.Profiles) > 0 {
+		for _, name := range e.Profiles {
+			if _, ok := m.Provides.Profiles[name]; !ok {
+				return rp, fmt.Errorf("packs: packs entry %s: profiles: %q is not a profile of %s (it has %s)", e.Name, name, m.Ref(), strings.Join(enabled, ", "))
+			}
+		}
+		enabled = slices.Clone(e.Profiles)
+		slices.Sort(enabled)
+	}
+	if cfg.Agent.Profiles == nil {
+		cfg.Agent.Profiles = map[string]config.AgentProfile{}
+	}
+	for _, name := range enabled {
+		ns := short + "." + name
+		if proj, ok := cfg.Agent.Profiles[ns]; ok {
+			// A project profile with the full name replaces the pack's; the
+			// envelope still bounds it and fills what it leaves unset.
+			cfg.Agent.Profiles[ns] = withEnvelopeDefaults(proj, rp.Permissions)
+			rp.ShadowedProfiles = append(rp.ShadowedProfiles, ns)
+			continue
+		}
+		prof, err := packProfile(p, name, rp)
+		if err != nil {
+			return rp, err
+		}
+		cfg.Agent.Profiles[ns] = prof
+		rp.Profiles = append(rp.Profiles, ns)
+	}
+	for _, r := range m.Provides.ReviewerChain {
+		if slices.Contains(enabled, r) {
+			rp.ReviewerChain = append(rp.ReviewerChain, short+"."+r)
+		}
+	}
+	// The pack's reviewer chain is the project's only when it names none.
+	if len(rp.ReviewerChain) > 0 && cfg.Agent.ReviewerProfile == "" && len(cfg.Agent.ReviewerProfiles) == 0 {
+		cfg.Agent.ReviewerProfiles = slices.Clone(rp.ReviewerChain)
+		cfg.Agent.ReviewerProfile = rp.ReviewerChain[0]
+	}
+	if err := applyEnvelope(cfg, &rp); err != nil {
+		return rp, err
+	}
+	return rp, nil
+}
+
+// packProfile builds the AgentProfile of one pack profile.
+func packProfile(p Pack, name string, rp config.ResolvedPack) (config.AgentProfile, error) {
+	m := p.Manifest
+	def := m.Provides.Profiles[name]
+	backend, err := profileBackend(m, def)
+	if err != nil {
+		return config.AgentProfile{}, fmt.Errorf("packs: %s: profile %s: %w", m.Ref(), name, err)
+	}
+	soulPath := filepath.Join(p.Dir, filepath.FromSlash(path.Clean(def.SoulFile)))
+	instrPath := filepath.Join(p.Dir, filepath.FromSlash(path.Clean(def.InstructionsFile)))
+	soul, err := readSmall(soulPath)
+	if err != nil {
+		return config.AgentProfile{}, fmt.Errorf("packs: %s: profile %s: soul_file: %w", m.Ref(), name, err)
+	}
+	instr, err := readSmall(instrPath)
+	if err != nil {
+		return config.AgentProfile{}, fmt.Errorf("packs: %s: profile %s: instructions_file: %w", m.Ref(), name, err)
+	}
+	enabled := true
+	return withEnvelopeDefaults(config.AgentProfile{
+		Command:          ComposeCommand(backend, def.Models[backend], def.Args[backend]),
+		SoulFile:         soulPath,
+		InstructionsFile: instrPath,
+		Soul:             strings.TrimSpace(string(soul)),
+		Instructions:     strings.TrimSpace(string(instr)),
+		Backend:          backend,
+		Enabled:          &enabled,
+		RequireEvidence:  config.NormalizeEvidenceChecks(def.RequireEvidence),
+		Verify:           m.VerifyChecks(name),
+		Pack:             rp.Ref(),
+	}, rp.Permissions), nil
+}
+
+// profileBackend is the backend a pack profile runs on: its own, else the
+// first backend the pack lists that this daemon can run. A listed backend
+// the daemon cannot run (omp, until it has a runner) falls back to the next
+// one it can.
+func profileBackend(m Manifest, def Profile) (string, error) {
+	if def.Backend != "" && config.IsSupportedBackend(def.Backend) {
+		return def.Backend, nil
+	}
+	for _, b := range PackBackends {
+		if _, listed := m.Backends[b]; listed && config.IsSupportedBackend(b) && config.BackendBinary(b) != "" {
+			if def.Backend != "" {
+				slog.Warn("packs: profile backend is not one this daemon runs; using another the pack supports",
+					"pack", m.Ref(), "backend", def.Backend, "using", b)
+			}
+			return b, nil
+		}
+	}
+	return "", fmt.Errorf("none of its backends (%s) is one this daemon runs (%s)", strings.Join(sortedKeys(m.Backends), ", "), config.SupportedBackendsText())
+}
+
+// ComposeCommand is the agent command of a pack profile on backend: the
+// backend's CLI, its model flag and the pack's extra arguments (design
+// §5.4). A project profile of the same name, with its own command, wins.
+func ComposeCommand(backend, model string, args []string) string {
+	parts := []string{config.BackendBinary(backend)}
+	if model != "" {
+		flag := "--model"
+		if backend == config.BackendCodex {
+			flag = "-m"
+		}
+		parts = append(parts, flag, shellQuote(model))
+	}
+	for _, a := range args {
+		parts = append(parts, shellQuote(a))
+	}
+	return strings.Join(parts, " ")
+}
+
+// shellQuote single-quotes s unless it is made only of safe characters.
+func shellQuote(s string) string {
+	safe := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:=@,+", r)
+	}
+	if s != "" && strings.IndexFunc(s, func(r rune) bool { return !safe(r) }) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
