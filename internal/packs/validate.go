@@ -140,15 +140,21 @@ func ValidateDir(dir, daemonVersion string) (Pack, error) {
 		}
 		p.MCPServers = servers
 	}
+	// Automations and evals are checked and recorded (ResolvedPack's
+	// AutomationsFile / EvalsDir) but nothing applies them yet: say so in
+	// the install review and in doctor (both print Notes), so a project
+	// never believes they are running.
 	if m.Provides.Automations != "" {
 		if err := checkAutomations(dir, m.Provides.Automations); err != nil {
 			return fail("provides.automations", err)
 		}
+		p.Notes = append(p.Notes, fmt.Sprintf("automations (%s) are recorded, not applied in this version: enabling the pack adds no automation rules", m.Provides.Automations))
 	}
 	if m.Provides.Evals != "" {
 		if _, err := resolveIn(dir, m.Provides.Evals, true); err != nil {
 			return fail("provides.evals", err)
 		}
+		p.Notes = append(p.Notes, fmt.Sprintf("evals (%s) are recorded, not applied in this version: `itervox evals` does not run them", m.Provides.Evals))
 	}
 	for _, b := range sortedKeys(m.Backends) {
 		if m.Backends[b] == SupportNative && len(m.Provides.Skills) > 0 && !nativeSkills[b] {

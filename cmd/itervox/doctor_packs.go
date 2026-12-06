@@ -2,14 +2,12 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/config"
-	"github.com/vnovick/itervox/internal/guardrails"
 	"github.com/vnovick/itervox/internal/orchestrator"
 	"github.com/vnovick/itervox/internal/packs"
 )
@@ -52,14 +50,22 @@ func checkPackBackends(cfg *config.Config) []packs.Finding {
 	return out
 }
 
-// packRunUnset is what a run of profile strips from the agent's
-// environment (push: daemon with the guardrails on, as the worker does),
-// nil when nothing.
-func packRunUnset(cfg *config.Config, profile config.AgentProfile) []string {
-	if !cfg.Guardrails.Enabled || config.ResolvePush(profile.Push, cfg.Agent.Push) != config.PushDaemon {
-		return nil
+// packMCPProfiles are the profiles of cfg whose runs get rp's MCP servers,
+// by the worker's own rule (orchestrator.PackDeliveredTo): a project
+// profile shadowing a pack profile gets none, so doctor predicts no
+// refusal for it.
+func packMCPProfiles(cfg *config.Config, rp config.ResolvedPack) []string {
+	var out []string
+	for _, name := range slices.Concat(rp.Profiles, rp.ShadowedProfiles) {
+		prof, ok := cfg.Agent.Profiles[name]
+		if !ok {
+			continue
+		}
+		if got, ok := orchestrator.PackDeliveredTo(cfg.Packs, prof); ok && got.Ref() == rp.Ref() {
+			out = append(out, name)
+		}
 	}
-	return guardrails.PatchOutUnset(guardrails.EnvNamesWithValue(os.Environ(), cfg.Tracker.APIKey))
+	return out
 }
 
 // checkPackMCPDelivery reports where an enabled pack's MCP servers cannot be
@@ -77,8 +83,9 @@ func checkPackMCPDelivery(workflowPath string, cfg *config.Config, env packs.Che
 		out = append(out, packs.Finding{Severity: packs.SeverityWarning, Pack: rp.Ref(), Message: fmt.Sprintf(format, a...)})
 	}
 	for _, rp := range cfg.Packs {
-		if len(rp.MCPServers) == 0 {
-			continue
+		profiles := packMCPProfiles(cfg, rp)
+		if len(rp.MCPServers) == 0 || len(profiles) == 0 {
+			continue // no run of this pack gets its MCP servers
 		}
 		for _, b := range packs.PackBackends {
 			if _, listed := rp.Backends[b]; !listed {
@@ -101,12 +108,8 @@ func checkPackMCPDelivery(workflowPath string, cfg *config.Config, env packs.Che
 		// The run's own rule (config.PackEnvAvailability): a variable the
 		// daemon lacks, or one a profile's run strips (push: daemon).
 		seen := map[string]bool{}
-		for _, name := range slices.Concat(rp.Profiles, rp.ShadowedProfiles) {
-			prof, ok := cfg.Agent.Profiles[name]
-			if !ok {
-				continue
-			}
-			unset := packRunUnset(cfg, prof)
+		for _, name := range profiles {
+			unset := orchestrator.PatchOutRunUnset(cfg, cfg.Agent.Profiles[name])
 			for _, s := range rp.MCPServers {
 				_, missing := config.PackEnvAvailability(s.Env, env.LookupEnv, unset)
 				for _, v := range missing {

@@ -9,7 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/filelock"
+	"github.com/vnovick/itervox/internal/guardrails"
 )
 
 // TestPackSkillCleanupFailuresAreReported (C3): a delivered skill folder
@@ -79,6 +81,27 @@ func TestLeftoverCursorMCPIsReplacedNotRefused(t *testing.T) {
 		_, err := writeCursorMCP(t.Context(), rp, servers, ws, func(string) {})
 		require.ErrorIs(t, err, errCursorRepoMCP)
 	})
+}
+
+// TestPatchOutRunUnsetIsTheWorkersStripRule (S4): doctor's prediction of
+// what a push: daemon run loses is the worker's strip list
+// (patchOutStripEnv) through guardrails.PatchOutUnset, and nothing for a
+// run that is not patches only or runs without guardrails.
+func TestPatchOutRunUnsetIsTheWorkersStripRule(t *testing.T) {
+	t.Setenv("MY_TRACKER_KEY", "lin_api_secret123")
+	cfg := automationBaseCfg()
+	cfg.Tracker.APIKey = "lin_api_secret123"
+	cfg.Guardrails.Enabled = true
+	cfg.Agent.Push = config.PushDaemon
+	o := &Orchestrator{cfg: cfg}
+	got := PatchOutRunUnset(cfg, config.AgentProfile{})
+	assert.Equal(t, guardrails.PatchOutUnset(o.patchOutStripEnv()), got)
+	assert.Contains(t, got, "MY_TRACKER_KEY")
+	assert.Contains(t, got, "GITHUB_TOKEN")
+	cfg.Guardrails.Enabled = false
+	assert.Nil(t, PatchOutRunUnset(cfg, config.AgentProfile{}))
+	cfg.Guardrails.Enabled = true
+	assert.Nil(t, PatchOutRunUnset(cfg, config.AgentProfile{Push: config.PushAgent}))
 }
 
 // TestStalePackMCPDirsAreSwept (S6): the janitor removes only an old

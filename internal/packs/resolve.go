@@ -170,6 +170,7 @@ func addPack(cfg *config.Config, p Pack, e config.PackEntry, source string) (con
 		}
 		enabled = slices.Clone(e.Profiles)
 		slices.Sort(enabled)
+		enabled = slices.Compact(enabled) // a name listed twice is one profile
 	}
 	if cfg.Agent.Profiles == nil {
 		cfg.Agent.Profiles = map[string]config.AgentProfile{}

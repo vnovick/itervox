@@ -146,7 +146,7 @@ func packCmd(args []string, in io.Reader, out, errOut io.Writer) int {
 		}
 		var profiles []string
 		for p := range strings.SplitSeq(*profilesFlag, ",") {
-			if p = strings.TrimSpace(p); p != "" {
+			if p = strings.TrimSpace(p); p != "" && !slices.Contains(profiles, p) {
 				profiles = append(profiles, p)
 			}
 		}

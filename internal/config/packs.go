@@ -16,6 +16,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -250,6 +251,16 @@ var packKeys = []string{"name", "version", "profiles", "override_permissions", "
 // localOnlyPackKeys are honoured only in the local settings layer.
 var localOnlyPackKeys = []string{"override_permissions", "cursor_approve_repo_mcps"}
 
+// PackNamePattern is a pack's name: publisher/name, each part lowercase
+// letters, digits and '-'. The one rule: the packs package (manifests,
+// install directories, CLI arguments) and the settings loader both use it.
+const PackNamePattern = `^[a-z0-9][a-z0-9-]{0,63}/[a-z0-9][a-z0-9-]{0,63}$`
+
+var packNameRe = regexp.MustCompile(PackNamePattern)
+
+// ValidPackName reports whether name matches PackNamePattern.
+func ValidPackName(name string) bool { return packNameRe.MatchString(name) }
+
 // PackEntryName is the name a `packs` list entry names, trimmed ("" when
 // the entry is not an object or has no string name): the one way the
 // loader and `itervox pack enable/disable` read an entry's identity.
@@ -288,8 +299,8 @@ func parsePackEntries(v any, layer string) ([]PackEntry, error) {
 		name := PackEntryName(m)
 		version, _ := m["version"].(string)
 		version = strings.TrimSpace(version)
-		if name == "" || !strings.Contains(name, "/") {
-			return nil, fmt.Errorf("config: %s.name must be publisher/name", at)
+		if !ValidPackName(name) {
+			return nil, fmt.Errorf("config: %s.name %q must be publisher/name (lowercase letters, digits and '-')", at, name)
 		}
 		if version == "" {
 			return nil, fmt.Errorf("config: %s.version must be a version range (e.g. \"^1.2\")", at)
@@ -309,7 +320,11 @@ func parsePackEntries(v any, layer string) ([]PackEntry, error) {
 				if !ok || strings.TrimSpace(s) == "" {
 					return nil, fmt.Errorf("config: %s.profiles must be a list of profile names", at)
 				}
-				e.Profiles = append(e.Profiles, strings.TrimSpace(s))
+				// A name listed twice is enabled once (resolve would
+				// otherwise take its own pack profile for a project one).
+				if s = strings.TrimSpace(s); !slices.Contains(e.Profiles, s) {
+					e.Profiles = append(e.Profiles, s)
+				}
 			}
 		}
 		for _, k := range localOnlyPackKeys {

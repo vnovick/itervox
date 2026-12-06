@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/vnovick/itervox/internal/config"
 )
 
 // shape is one node of the manifest's structure: the single Go definition
@@ -47,16 +49,15 @@ func mapOf(desc, keys string, values *shape) *shape {
 
 // Patterns shared by the shape and the semantic checks.
 const (
-	// namePattern is publisher/name, each lowercase [a-z0-9-].
-	namePattern = `^[a-z0-9][a-z0-9-]{0,63}/[a-z0-9][a-z0-9-]{0,63}$`
+	// namePattern is publisher/name, each lowercase [a-z0-9-]
+	// (config.PackNamePattern, the one rule).
+	namePattern = config.PackNamePattern
 	// profileNamePattern names a pack profile (the part after the
 	// namespace).
 	profileNamePattern = `^[a-z0-9][a-z0-9_-]{0,63}$`
 	// envNamePattern is an environment variable name; a trailing "?"
 	// marks it optional.
 	envNamePattern = `^[A-Za-z_][A-Za-z0-9_]*\??$`
-	// backendPattern is one of the pack backends (design §5).
-	backendPattern = `^(claude|codex|cursor|opencode|omp)$`
 )
 
 var packNameRe = regexp.MustCompile(namePattern)
@@ -64,8 +65,11 @@ var packNameRe = regexp.MustCompile(namePattern)
 var envNameRe = regexp.MustCompile(envNamePattern)
 
 // PackBackends are the backends a pack may declare support for (design
-// §5), in display order.
+// §5), in display order: the one list (backendPattern is built from it).
 var PackBackends = []string{"claude", "codex", "cursor", "opencode", "omp"}
+
+// backendPattern is one of PackBackends.
+var backendPattern = "^(" + strings.Join(PackBackends, "|") + ")$"
 
 // Support levels for backends.<name>.
 const (

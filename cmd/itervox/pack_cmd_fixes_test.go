@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,6 +28,22 @@ func installStarter(t *testing.T) string {
 	code, _, errOut := runPackCmd(t, "", "install", src, "--yes", "--workflow", wf)
 	require.Equal(t, 0, code, errOut)
 	return wf
+}
+
+// TestPackInstallReviewSaysAutomationsAreNotApplied (C25): the install
+// review says a pack's automations are recorded, not applied.
+func TestPackInstallReviewSaysAutomationsAreNotApplied(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "p")
+	require.NoError(t, packs.New(src, "acme/starter"))
+	manifest := filepath.Join(src, packs.ManifestFile)
+	raw, err := os.ReadFile(manifest)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(manifest, []byte(strings.Replace(string(raw), `"rules": "rules.json"`, `"rules": "rules.json", "automations": "automations.jsonc"`, 1)), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(src, "automations.jsonc"), []byte(`[]`), 0o644))
+	p, err := packs.ValidateDir(src, "0.3.5")
+	require.NoError(t, err)
+	review := renderPackReview(p, func(string) (string, error) { return "/bin/x", nil })
+	assert.Contains(t, review, "note: automations (automations.jsonc) are recorded, not applied in this version")
 }
 
 // TestPackRemoveRefusesWhenTheEntryRangeDoesNotParse (C2): remove cannot

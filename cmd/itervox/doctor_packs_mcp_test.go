@@ -70,7 +70,9 @@ func TestDoctorReportsPackMCPDelivery(t *testing.T) {
 	getenv["DB_TOKEN"] = "x"
 	require.NoError(t, os.WriteFile(config.LocalSettingsPath(wf), []byte(`{"packs": [{"name": "acme/mcpy", "version": "^0.1", "cursor_approve_repo_mcps": true}]}`), 0o644))
 	text = render()
-	assert.NotContains(t, text, "the repository has its own .cursor/mcp.json: on Cursor CLI")
+	// S1: the warning doctor would print, word for word.
+	assert.NotContains(t, text, "on Cursor CLI a run of this pack's profiles is refused")
+	assert.NotContains(t, text, "the repository has its own .cursor/mcp.json")
 	assert.Contains(t, text, "cursor_approve_repo_mcps is on (local layer)")
 	assert.NotContains(t, text, "DB_TOKEN")
 
@@ -110,4 +112,47 @@ func TestDoctorReportsPackMCPVariablesAPushDaemonRunLacks(t *testing.T) {
 	var b strings.Builder
 	renderPacksCheck(&b, checkPacks(wf, cfg), cfg)
 	assert.Contains(t, b.String(), "MCP server gh needs GITHUB_TOKEN, which a run of mcpy.worker does not get (push: daemon removes forge and tracker credentials)")
+}
+
+// TestDoctorPackMCPFollowsTheWorkersProfileRule (C19): a project profile
+// shadowing the pack profile gets no MCP servers at run time
+// (orchestrator.PackDeliveredTo), so doctor predicts no refusal for it:
+// no missing-variable warning, and no pack-wide delivery warning when no
+// profile of the pack gets the servers.
+func TestDoctorPackMCPFollowsTheWorkersProfileRule(t *testing.T) {
+	packs.SetDaemonVersion("0.3.5")
+	wf := packTestProject(t)
+	src := writeTree(t, map[string]string{
+		packs.ManifestFile: mcpPackManifest,
+		"S.md":             "soul", "I.md": "instructions",
+		"mcp.jsonc": `{"servers": {"db": {"command": "db-mcp", "env": ["DB_TOKEN"]}}}`,
+	})
+	s, err := packs.Stage(wf, src, "0.3.5")
+	require.NoError(t, err)
+	_, err = s.Commit(wf)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(config.ProjectSettingsPath(wf)), 0o755))
+	require.NoError(t, os.WriteFile(config.ProjectSettingsPath(wf), []byte(`{"packs": [{"name": "acme/mcpy", "version": "^0.1"}]}`), 0o644))
+	prev := doctorPackEnv
+	t.Cleanup(func() { doctorPackEnv = prev })
+	doctorPackEnv = func() packs.CheckEnv {
+		return packs.CheckEnv{LookPath: func(string) (string, error) { return "/bin/x", nil }, LookupEnv: func(string) (string, bool) { return "", false }}
+	}
+	render := func() string {
+		cfg, err := config.Load(wf)
+		require.NoError(t, err)
+		var b strings.Builder
+		renderPacksCheck(&b, checkPacks(wf, cfg), cfg)
+		return b.String()
+	}
+	require.Contains(t, render(), "MCP server db needs DB_TOKEN", "the pack profile's run is refused")
+
+	dir := filepath.Dir(wf)
+	for _, f := range []string{"s.md", "i.md"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o644))
+	}
+	require.NoError(t, os.WriteFile(wf, []byte("---\nitervox_schema_version: 2\ntracker:\n  kind: memory\nagent:\n  profiles:\n    mcpy.worker:\n      command: claude\n      soul_file: s.md\n      instructions_file: i.md\n---\nDo it\n"), 0o644))
+	text := render()
+	assert.NotContains(t, text, "DB_TOKEN", "a shadowing project profile gets no MCP servers, so no refusal")
+	assert.NotContains(t, text, "MCP servers are not delivered on omp", "no run of the pack gets its servers")
 }

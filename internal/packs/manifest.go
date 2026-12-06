@@ -157,10 +157,13 @@ func ParseManifest(raw []byte, daemonVersion string) (Manifest, error) {
 			return Manifest{}, err
 		}
 	}
-	if err := checkShape(v, manifestShape, ""); err != nil {
+	// Secrets first (design §10): a key naming a secret with a literal
+	// value is refused as a secret, not as an unknown key, so the operator
+	// learns the value must be a $VAR reference (and never sees it echoed).
+	if err := checkSecrets(v, ""); err != nil {
 		return Manifest{}, fmt.Errorf("packs: %s: %w", ManifestFile, err)
 	}
-	if err := checkSecrets(v, ""); err != nil {
+	if err := checkShape(v, manifestShape, ""); err != nil {
 		return Manifest{}, fmt.Errorf("packs: %s: %w", ManifestFile, err)
 	}
 	b, err := json.Marshal(v)

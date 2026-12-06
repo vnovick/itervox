@@ -36,6 +36,14 @@ const packSkillMarker = ".itervox-pack-skill"
 // a skill where a pack skill would go.
 var errPackSkillCollision = errors.New("pack skill collides with a project skill")
 
+// PackDeliveredTo is the resolved pack whose skills and MCP servers a run
+// of prof gets, and whether there is one: the worker's rule, which doctor
+// uses too. A project profile that shadows a pack profile is not the
+// pack's (no Pack field): it gets no skills or MCP servers.
+func PackDeliveredTo(packs []config.ResolvedPack, prof config.AgentProfile) (config.ResolvedPack, bool) {
+	return runPack(packs, prof)
+}
+
 // runPack is the resolved pack a profile came from (its Pack field), and
 // whether there is one. A project profile that shadows a pack profile is
 // not the pack's: it gets no skills or MCP servers. cfg.Packs is load-time.

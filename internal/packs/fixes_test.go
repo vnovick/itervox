@@ -5,11 +5,15 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vnovick/itervox/internal/config"
 )
 
 // TestImportZipOfAToolFolderIsNotUnwrapped (C26): a zip whose only entry is
@@ -131,6 +135,34 @@ func TestLockFailureThatIsNotContentionSaysSo(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot lock")
 	assert.NotContains(t, err.Error(), "another itervox command")
+}
+
+// TestAutomationsAndEvalsAreSaidToBeNotApplied (C25): a pack's
+// automations and evals are named as recorded, not applied, in its notes
+// (the install review) and in doctor's findings.
+func TestAutomationsAndEvalsAreSaidToBeNotApplied(t *testing.T) {
+	p, err := ValidateDir(writePack(t, designPackFiles()), "0.3.5")
+	require.NoError(t, err)
+	notes := strings.Join(p.Notes, "\n")
+	assert.Contains(t, notes, "automations (automations.jsonc) are recorded, not applied in this version")
+	assert.Contains(t, notes, "evals (evals/) are recorded, not applied in this version")
+
+	wf, _ := installDesignPack(t)
+	writeSettings(t, config.ProjectSettingsPath(wf), enableSecfix)
+	var msgs []string
+	for _, f := range Check(wf, "0.3.5", nil, DefaultCheckEnv()) {
+		msgs = append(msgs, f.Message)
+	}
+	assert.Contains(t, strings.Join(msgs, "\n"), "automations (automations.jsonc) are recorded, not applied")
+}
+
+// TestBackendPatternIsBuiltFromPackBackends (S5): one backend list.
+func TestBackendPatternIsBuiltFromPackBackends(t *testing.T) {
+	re := regexp.MustCompile(backendPattern)
+	for _, b := range PackBackends {
+		assert.True(t, re.MatchString(b), b)
+	}
+	assert.False(t, re.MatchString("vim"))
 }
 
 // TestZipRootRule (C26): the one rule install and import share.

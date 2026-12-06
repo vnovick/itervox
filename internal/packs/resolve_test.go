@@ -270,12 +270,25 @@ func TestPackEntriesSubsetAndErrors(t *testing.T) {
 	_, has := cfg.Agent.Profiles["secfix.fixer"]
 	assert.False(t, has)
 
+	// C12: a name listed twice is one pack profile, never also a project
+	// profile shadowing it.
+	cfg, err = loadWith(t, wf, `{ "packs": [{ "name": "acme/secfix", "version": "1.2.0", "profiles": ["reviewer", "reviewer"] }] }`, "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"secfix.reviewer"}, cfg.Packs[0].Profiles)
+	assert.Empty(t, cfg.Packs[0].ShadowedProfiles)
+	assert.Equal(t, "acme/secfix@1.2.0", cfg.Agent.Profiles["secfix.reviewer"].Pack)
+
 	for content, want := range map[string]string{
 		`{ "packs": [{ "name": "acme/secfix", "version": "^1", "profiles": ["nobody"] }] }`: `"nobody" is not a profile of acme/secfix@1.2.0`,
 		`{ "packs": [{ "name": "acme/other", "version": "^1" }] }`:                          "no installed version matches",
 		`{ "packs": [{ "name": "acme/secfix" }] }`:                                          "packs[0].version must be a version range",
 		`{ "packs": [{ "name": "acme/secfix", "version": "^1", "colour": "red" }] }`:        "packs[0].colour is not a pack setting",
-		`{ "packs": [{ "name": "acme/secfix", "version": "not a range" }] }`:                "acme/secfix",
+		// C18: the parse refusal itself, not just the pack's name (which
+		// the no-match error also carries).
+		`{ "packs": [{ "name": "acme/secfix", "version": "not a range" }] }`: `packs entry acme/secfix: packs: version range "not a range": "not" is not a version`,
+		// C11: the settings loader uses the packs name rule.
+		`{ "packs": [{ "name": "Acme/Secfix", "version": "^1" }] }`: `packs[0].name "Acme/Secfix" must be publisher/name`,
+		`{ "packs": [{ "name": "a/b/c", "version": "^1" }] }`:       `packs[0].name "a/b/c" must be publisher/name`,
 	} {
 		_, err := loadWith(t, wf, content, "")
 		require.Error(t, err, content)

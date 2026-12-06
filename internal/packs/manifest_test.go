@@ -99,7 +99,8 @@ func TestParseManifestRejects(t *testing.T) {
 		{"egress allow without allowlist", `"egress": "allowlist"`, `"egress": "off"`, "needs egress: allowlist"},
 		{"lane exclusion", `"lanes": { "human": [".github/**"`, `"lanes": { "human": ["!.github/**"`, "cannot exclude"},
 		{"unknown action", `"allowed_actions": ["comment", "move_state"]`, `"allowed_actions": ["deploy"]`, "deploy not supported"},
-		{"inline secret", `"title": "Security fixer",`, `"title": "Security fixer", "x_api_key": "abc",`, `unknown key "x_api_key"`},
+		{"inline secret", `"title": "Security fixer",`, `"title": "Security fixer", "x_api_key": "abc",`, `x_api_key: a secret is a $VAR reference`},
+		{"secret key holding a reference", `"title": "Security fixer",`, `"title": "Security fixer", "x_api_key": "$X_KEY",`, `unknown key "x_api_key"`},
 		{"credential in a string", `"description": "Fixes dependency CVEs and re-scans to prove it."`, `"description": "token ghp_0123456789abcdefghijABCDEFGHIJ0123456789"`, "looks like a credential"},
 		{"hooks refused", `"title":`, `"hooks": {"pre_push": "x"}, "title":`, `unknown key "hooks"`},
 		{"float schema", `"schema": 1`, `"schema": 1.5`, "whole number"},
@@ -136,7 +137,15 @@ func TestParseManifestRejectsArgsForUnlistedBackend(t *testing.T) {
 // $VAR reference only (design §10) — checked on the generic value, before
 // the shape, so the message is about the secret.
 func TestParseManifestSecretKeyNeedsEnvReference(t *testing.T) {
-	err := checkSecrets(map[string]any{"servers": map[string]any{"x": map[string]any{"api_key": "s3cr3tvalue"}}}, "")
+	// S8: through ParseManifest itself, so the order is what is tested.
+	files := withManifest(t, `"title": "Security fixer",`, `"title": "Security fixer", "api_token": "s3cr3tvalue",`)
+	_, err := ParseManifest([]byte(files[ManifestFile]), "0.3.5")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "api_token: a secret is a $VAR reference")
+	assert.NotContains(t, err.Error(), "unknown key")
+	assert.NotContains(t, err.Error(), "s3cr3tvalue")
+
+	err = checkSecrets(map[string]any{"servers": map[string]any{"x": map[string]any{"api_key": "s3cr3tvalue"}}}, "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "servers.x.api_key: a secret is a $VAR reference")
 	assert.NotContains(t, err.Error(), "s3cr3tvalue")
