@@ -546,7 +546,8 @@ front-matter key is reported as a conflict.
 
 - **Layered sections** (`config.LayeredSections`): `agent`, `automations`
   (a list section, `config.ListSections`: a file sets the whole list),
-  `dependencies`, `hooks`, `hub`, `polling`, `server`, `tracker`, `workspace`.
+  `dependencies`, `hooks`, `hub`, `packs` (a list section too), `polling`,
+  `server`, `tracker`, `workspace`.
   Every key the loader reads in them has a `config.SettingFields` entry (the
   published schema and the Settings page come from it; the schema tests fail
   otherwise — regenerate with `make settings-schema`).
@@ -578,6 +579,33 @@ front-matter key is reported as a conflict.
   (`cfg.SettingsFiles`, present or not; the user file is off under
   `ITERVOX_USER_SETTINGS=off`) as one set: a daemon self-write never reloads,
   and a hand edit to any of them that loads drains and reloads.
+
+### Packs — load-time, resolved by `internal/packs` (docs/design/packs.md)
+
+The `packs` settings list enables installed packs
+(`.itervox/packs/<publisher>/<name>/<version>/`, pinned by
+`.itervox/packs.lock.json`, both committable). `config` parses the list
+(`cfg.PackEntries`, `cfg.PacksLayer`) but never imports `internal/packs`:
+the package registers its resolver from its `init`
+(`config.RegisterPackResolver`), `fromWorkflow` calls it last, and a binary
+without it fails a load that enables packs (`config.ErrNoPackSupport`) —
+so every binary that loads a project's config must link `internal/packs`
+(cmd/itervox does; `internal/evals` blank-imports it). The resolver verifies
+the installed files against the lock (refused on mismatch), adds pack
+profiles as `<packname>.<profile>` with `AgentProfile.Pack` set (a project
+profile of the same name wins and is listed in `ShadowedProfiles`), records
+playbooks and the rules file on `cfg.Packs` (read by `playbook.LoadFor` and
+`rules.ResolveWithPacks`), and applies the permissions envelope: defaults
+for the pack's profiles, a ceiling that fails the load naming pack + key,
+unless `override_permissions: true` in the **local** layer (recorded in
+`ResolvedPack.Loosened`). `cfg.Packs`, `cfg.PackEntries` and
+`AgentProfile.Pack` are load-time — NOT in the cfgMu allowlist. A pack
+profile is never written into WORKFLOW.md (`profilesToEntries` skips it;
+the dashboard refuses to edit or delete it). Run provenance (`Pack`,
+`PackLockHash`, `PackOverridePermissions` on `RunEntry`/`CompletedRun`,
+`Pack`/`PackLockHash` on `RunRecord`) is set in `startRun` and copied by
+`recordHistory` / the stall exit only; the pack is a prompt-digest component
+only when present (`TestNoPackDigestIsByteIdenticalToBeforePacks`).
 
 ### `itervox run` is the same orchestrator in one-shot mode
 
@@ -785,7 +813,13 @@ rules (layered JSONC rules, #157 — imports config only; used by orchestrator,
        server and cmd/itervox)
 
 playbook (task-type playbooks, #218 — imports config only; used by
-          orchestrator, app and cmd/itervox)
+          orchestrator, app, packs and cmd/itervox)
+
+packs (docs/design/packs.md: manifest parse/validation, install + lock,
+       the config.PackResolver, envelope, doctor checks — imports config,
+       atomicfs, logging, playbook, rules; registers itself with config from
+       init; imported by cmd/itervox and, blank, internal/evals; never
+       orchestrator or server)
 
 agent (claude/codex subprocess runners — imports domain, config, procgroup,
        logging)
