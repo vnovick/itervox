@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // MCP delivery (docs/design/packs.md §5.3): how a run offers MCP servers it
@@ -248,17 +249,31 @@ func CursorMCPConfig(servers []MCPServer, existing []byte) ([]byte, error) {
 // MCP servers its profile needs.
 var ErrNoMCPRoute = errors.New("no MCP delivery route")
 
-// AppendCommandArgs appends args to a configured agent command line, each
-// quoted for the login shell only when it needs to be. The runners put
-// their own flags after the command (Codex and Cursor too), so flags added
-// here are the CLI's own options.
-func AppendCommandArgs(command string, args []string) string {
+// AppendCommandArgs appends args to a configured agent command line the
+// way the local runners will start it: each quoted for the login shell
+// only when it needs to be, or — where there is no shell (Windows without
+// bash: directInvocation splits the command on whitespace) — as is, and
+// an argument holding whitespace is an error there. The runners put their
+// own flags after the command (Codex and Cursor too), so flags added here
+// are the CLI's own options.
+func AppendCommandArgs(command string, args []string) (string, error) {
+	return appendCommandArgs(command, args, loginShell())
+}
+
+func appendCommandArgs(command string, args []string, shell string) (string, error) {
 	if len(args) == 0 {
-		return command
+		return command, nil
 	}
 	parts := slices.Grow([]string{strings.TrimSpace(command)}, len(args))
 	for _, a := range args {
-		parts = append(parts, shellWord(a))
+		if shell != "" {
+			parts = append(parts, shellWord(a))
+			continue
+		}
+		if a == "" || strings.ContainsFunc(a, unicode.IsSpace) {
+			return "", fmt.Errorf("agent: %q cannot be passed to the agent without a shell (the command is split on whitespace); install Git for Windows' bash", a)
+		}
+		parts = append(parts, a)
 	}
-	return strings.Join(parts, " ")
+	return strings.Join(parts, " "), nil
 }

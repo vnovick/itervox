@@ -48,7 +48,7 @@ func TestCodexMCPArgsShape(t *testing.T) {
 	_, err = CodexMCPArgs([]MCPServer{{Name: "secfix.osv", Command: "x"}})
 	require.Error(t, err)
 	// The full command line the codex runner builds keeps -c at the root.
-	cmd := buildCodexShellCmd(AppendCommandArgs("codex -m gpt-5-codex", args[:2]), nil, "/ws", "", PermissionSandbox)
+	cmd := buildCodexShellCmd(mustAppend(t, "codex -m gpt-5-codex", args[:2]), nil, "/ws", "", PermissionSandbox)
 	assert.True(t, strings.HasPrefix(cmd, `codex -m gpt-5-codex -c 'mcp_servers.secfix_osv.command="osv-mcp"' -C '/ws' exec --json`), cmd)
 }
 
@@ -117,10 +117,29 @@ func TestMCPRoutesCoverEveryBackend(t *testing.T) {
 	assert.Empty(t, MCPRouteFor("nope").Kind)
 }
 
+func mustAppend(t *testing.T, command string, args []string) string {
+	t.Helper()
+	out, err := appendCommandArgs(command, args, "/bin/bash")
+	require.NoError(t, err)
+	return out
+}
+
 // TestAppendCommandArgs: arguments are quoted only when the login shell
-// would read them otherwise.
+// would read them otherwise; without a shell (Windows without bash, where
+// the command is split on whitespace) they go as is — the TOML quotes of a
+// codex override included — and one holding whitespace is refused.
 func TestAppendCommandArgs(t *testing.T) {
-	assert.Equal(t, "claude --model sonnet", AppendCommandArgs("claude --model sonnet", nil))
-	assert.Equal(t, "claude --mcp-config /tmp/itervox-mcp-1/mcp.json", AppendCommandArgs("claude", []string{"--mcp-config", "/tmp/itervox-mcp-1/mcp.json"}))
-	assert.Equal(t, `codex -c 'k=["a b"]'`, AppendCommandArgs("codex", []string{"-c", `k=["a b"]`}))
+	assert.Equal(t, "claude --model sonnet", mustAppend(t, "claude --model sonnet", nil))
+	assert.Equal(t, "claude --mcp-config /tmp/itervox-mcp-1/mcp.json", mustAppend(t, "claude", []string{"--mcp-config", "/tmp/itervox-mcp-1/mcp.json"}))
+	assert.Equal(t, `codex -c 'k=["a b"]'`, mustAppend(t, "codex", []string{"-c", `k=["a b"]`}))
+
+	got, err := appendCommandArgs("codex", []string{"-c", `mcp_servers.p_s.command="osv-mcp"`}, "")
+	require.NoError(t, err)
+	assert.Equal(t, `codex -c mcp_servers.p_s.command="osv-mcp"`, got)
+	assert.Equal(t, []string{"codex", "-c", `mcp_servers.p_s.command="osv-mcp"`}, strings.Fields(got), "what directInvocation hands the CLI")
+	_, err = appendCommandArgs("claude", []string{"--mcp-config", `C:\Users\A B\Temp\mcp.json`}, "")
+	require.Error(t, err)
+	got, err = AppendCommandArgs("claude", []string{"--x"})
+	require.NoError(t, err)
+	assert.Equal(t, "claude --x", got)
 }

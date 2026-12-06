@@ -79,3 +79,15 @@ func TestPackProfileBackendFallbackUsesThePacksCommand(t *testing.T) {
 	assert.True(t, strings.HasSuffix(cmds[0], "codex -m gpt-5-codex -c 'model_reasoning_effort=\"high\"'"), cmds[0])
 	cancel()
 }
+
+// TestOperatorPinAcceptsAPackProfilesOtherBackend: the dashboard's backend
+// pin check (CheckIssueBackendPin) accepts a backend the pack profile has a
+// command for and still refuses one it has not.
+func TestOperatorPinAcceptsAPackProfilesOtherBackend(t *testing.T) {
+	o, _ := breakerOrchestrator(t, config.BackendFallbackConfig{})
+	o.cfg.Agent.Profiles["secfix.fixer"] = packFixer()
+	o.SetIssueProfile("ENG-1", "secfix.fixer")
+	require.NoError(t, o.CheckIssueBackendPin("ENG-1", "codex"))
+	require.NoError(t, o.CheckIssueBackendPin("ENG-1", "opencode"))
+	require.Error(t, o.CheckIssueBackendPin("ENG-1", "cursor"))
+}

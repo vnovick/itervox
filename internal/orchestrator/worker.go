@@ -509,8 +509,14 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// and MCP servers, delivered for this run only, after before_run (which
 	// may clean the worktree) and removed when the run ends, however it
 	// ends. A run that cannot get them does not start.
+	// The flags go on each turn's command (turnCommand), never on
+	// agentCommand, which an input-required entry records for the resume.
 	packCtx, packArgs, packCleanup, packErr := o.preparePackDelivery(ctx, profileName, profilesSnap[profileName], backend, wsPath, workerHost)
 	defer packCleanup()
+	turnCommand := agentCommand
+	if packErr == nil {
+		turnCommand, packErr = agent.AppendCommandArgs(agentCommand, packArgs)
+	}
 	if packErr != nil {
 		slog.Warn("worker: pack delivery failed; run not started",
 			"issue_id", issue.ID, "issue_identifier", issue.Identifier, "profile", profileName, "backend", backend, "error", packErr)
@@ -859,7 +865,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			logDir = filepath.Join(o.agentLogDir, workspace.SanitizeKey(issue.Identifier))
 		}
 		result, runErr := o.runner.RunTurn(steerCtx, workerLog, onProgress, claudeSessionID, renderedPrompt, wsPath,
-			withRemoteWorkspacePort(agent.AppendCommandArgs(agentCommand, packArgs), wsPort, workerHost), workerHost, logDir, readTimeoutMs, turnTimeoutMs, permissionMode)
+			withRemoteWorkspacePort(turnCommand, wsPort, workerHost), workerHost, logDir, readTimeoutMs, turnTimeoutMs, permissionMode)
 		rcReport.endTurn(result) // #215
 		// #136: the turn's usage counts whatever its outcome; every exit
 		// below carries it (deliverExit) so the event loop settles it.

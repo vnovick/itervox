@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/vnovick/itervox/internal/agent"
@@ -63,7 +64,8 @@ func checkPackMCPDelivery(workflowPath string, cfg *config.Config, env packs.Che
 		}
 		for _, s := range rp.MCPServers {
 			for _, v := range s.Env {
-				if !strings.HasSuffix(v, "?") && env.Getenv(v) == "" {
+				// A variable requires.env names is reported once, by packs.Check.
+				if !strings.HasSuffix(v, "?") && env.Getenv(v) == "" && !slices.Contains(rp.RequiredEnv, v) {
 					warn(rp, "MCP server %s needs %s, which the daemon's environment does not set: runs of this pack's profiles are refused until it does", s.Name, v)
 				}
 			}
