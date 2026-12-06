@@ -81,47 +81,8 @@ func StageIn(base, src, daemonVersion string) (*Staged, error) {
 // extractZip extracts a pack zip into dest and returns the pack's root:
 // dest, or the single top-level folder when the manifest sits in one.
 func extractZip(zipPath, dest string) (string, error) {
-	r, err := zip.OpenReader(zipPath)
-	if err != nil {
-		return "", fmt.Errorf("packs: %s: %w", zipPath, err)
-	}
-	defer func() { _ = r.Close() }()
-	var total int64
-	files := 0
-	for _, f := range r.File {
-		name := f.Name
-		mode := f.Mode()
-		if mode&fs.ModeSymlink != 0 {
-			return "", fmt.Errorf("packs: zip entry %q is a symlink; packs hold regular files only", name)
-		}
-		if strings.HasSuffix(name, "/") || mode.IsDir() {
-			if _, err := CleanRel(name); err != nil {
-				return "", fmt.Errorf("packs: zip entry: %w", err)
-			}
-			continue
-		}
-		if !mode.IsRegular() {
-			return "", fmt.Errorf("packs: zip entry %q is not a regular file", name)
-		}
-		rel, err := CleanRel(name)
-		if err != nil {
-			return "", fmt.Errorf("packs: zip entry: %w", err)
-		}
-		files++
-		if files > MaxFiles {
-			return "", fmt.Errorf("packs: the zip holds more than %d files", MaxFiles)
-		}
-		if f.UncompressedSize64 > MaxFileBytes {
-			return "", fmt.Errorf("packs: zip entry %q is larger than %d bytes", name, MaxFileBytes)
-		}
-		n, err := extractEntry(f.Open, filepath.Join(dest, filepath.FromSlash(rel)))
-		if err != nil {
-			return "", fmt.Errorf("packs: zip entry %q: %w", name, err)
-		}
-		total += n
-		if total > MaxPackBytes {
-			return "", fmt.Errorf("packs: the zip expands past %d bytes", MaxPackBytes)
-		}
+	if err := extractZipFiles(zipPath, dest); err != nil {
+		return "", err
 	}
 	if _, err := os.Stat(filepath.Join(dest, ManifestFile)); err == nil {
 		return dest, nil
@@ -137,6 +98,54 @@ func extractZip(zipPath, dest string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("packs: %s has no %s at its root", zipPath, ManifestFile)
+}
+
+// extractZipFiles extracts a zip's regular files into dest, refusing path
+// traversal, symlinks, other special entries and the pack size caps.
+func extractZipFiles(zipPath, dest string) error {
+	r, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return fmt.Errorf("packs: %s: %w", zipPath, err)
+	}
+	defer func() { _ = r.Close() }()
+	var total int64
+	files := 0
+	for _, f := range r.File {
+		name := f.Name
+		mode := f.Mode()
+		if mode&fs.ModeSymlink != 0 {
+			return fmt.Errorf("packs: zip entry %q is a symlink; packs hold regular files only", name)
+		}
+		if strings.HasSuffix(name, "/") || mode.IsDir() {
+			if _, err := CleanRel(name); err != nil {
+				return fmt.Errorf("packs: zip entry: %w", err)
+			}
+			continue
+		}
+		if !mode.IsRegular() {
+			return fmt.Errorf("packs: zip entry %q is not a regular file", name)
+		}
+		rel, err := CleanRel(name)
+		if err != nil {
+			return fmt.Errorf("packs: zip entry: %w", err)
+		}
+		files++
+		if files > MaxFiles {
+			return fmt.Errorf("packs: the zip holds more than %d files", MaxFiles)
+		}
+		if f.UncompressedSize64 > MaxFileBytes {
+			return fmt.Errorf("packs: zip entry %q is larger than %d bytes", name, MaxFileBytes)
+		}
+		n, err := extractEntry(f.Open, filepath.Join(dest, filepath.FromSlash(rel)))
+		if err != nil {
+			return fmt.Errorf("packs: zip entry %q: %w", name, err)
+		}
+		total += n
+		if total > MaxPackBytes {
+			return fmt.Errorf("packs: the zip expands past %d bytes", MaxPackBytes)
+		}
+	}
+	return nil
 }
 
 // extractEntry writes one zip entry, reading at most MaxFileBytes+1 bytes

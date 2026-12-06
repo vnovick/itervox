@@ -29,6 +29,8 @@ import (
 //	itervox pack enable NAME[@RANGE] [--profiles a,b] [--local] [--workflow WORKFLOW.md]
 //	itervox pack disable NAME [--local] [--workflow WORKFLOW.md]
 //	itervox pack remove NAME@VERSION [--workflow WORKFLOW.md]
+//	itervox pack update NAME [--yes] [--workflow WORKFLOW.md]
+//	itervox pack import DIR|ZIP --out DIR [--name publisher/name] [--version X.Y.Z] [--agents-md instructions|rules] [--dry-run]
 //	itervox pack schema
 //
 // `pack schema` prints the manifest JSON Schema; `make settings-schema`
@@ -43,6 +45,8 @@ const packUsage = `usage: itervox pack new DIR --name publisher/name
        itervox pack enable NAME[@RANGE] [--profiles a,b] [--local] [--workflow WORKFLOW.md]
        itervox pack disable NAME [--local] [--workflow WORKFLOW.md]
        itervox pack remove NAME@VERSION [--workflow WORKFLOW.md]
+       itervox pack update NAME [--yes] [--workflow WORKFLOW.md]
+       itervox pack import DIR|ZIP --out DIR [--name publisher/name] [--version X.Y.Z] [--agents-md instructions|rules] [--dry-run]
        itervox pack schema`
 
 func init() {
@@ -71,8 +75,12 @@ func packCmd(args []string, in io.Reader, out, errOut io.Writer) int {
 	fs := flag.NewFlagSet("pack "+sub, flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	workflow := fs.String("workflow", "WORKFLOW.md", "path to WORKFLOW.md")
-	name := fs.String("name", "", "(new) the pack's publisher/name")
-	yes := fs.Bool("yes", false, "(install) install without asking; required without a terminal")
+	name := fs.String("name", "", "(new, import) the pack's publisher/name")
+	yes := fs.Bool("yes", false, "(install, update) install without asking; required without a terminal")
+	outDir := fs.String("out", "", "(import) the directory to write the pack into (new or empty)")
+	packVersion := fs.String("version", "", "(import) the pack's version (default: the source's, else 0.1.0)")
+	agentsMD := fs.String("agents-md", packs.AgentsMDInstructions, "(import) where AGENTS.md goes: instructions or rules")
+	dryRun := fs.Bool("dry-run", false, "(import) print the report and validate; write nothing")
 	asJSON := fs.Bool("json", false, "(list) print JSON")
 	local := fs.Bool("local", false, "(enable, disable) edit .itervox/settings.local.jsonc instead of .itervox/settings.jsonc")
 	profilesFlag := fs.String("profiles", "", "(enable) the pack profiles to enable, comma-separated (default: all)")
@@ -153,6 +161,18 @@ func packCmd(args []string, in io.Reader, out, errOut io.Writer) int {
 			return 2
 		}
 		return packRemove(*workflow, positional[0], out, errOut)
+	case "update":
+		if !need(1) {
+			return 2
+		}
+		return packUpdate(*workflow, positional[0], *yes, in, out, errOut)
+	case "import":
+		if !need(1) {
+			return 2
+		}
+		return packImport(positional[0], *outDir, packs.ImportOptions{
+			Name: *name, Version: *packVersion, AgentsMD: *agentsMD, DaemonVersion: packs.DaemonVersion(),
+		}, *dryRun, out, errOut)
 	}
 	_, _ = fmt.Fprintln(errOut, packUsage)
 	return 2
@@ -268,18 +288,8 @@ func packInstall(workflow, src string, yes bool, in io.Reader, out, errOut io.Wr
 		return 1
 	}
 	defer s.Cleanup()
-	_, _ = fmt.Fprint(out, renderPackReview(s.Pack, packLookPath))
-	if !yes {
-		if !packStdinIsTerminal() {
-			_, _ = fmt.Fprintln(errOut, "itervox pack install: --yes is required without a terminal (review the pack above first)")
-			return 2
-		}
-		_, _ = fmt.Fprintf(out, "\nInstall %s into %s? [y/N] ", s.Pack.Manifest.Ref(), packs.InstallDir(workflow, s.Pack.Manifest.Name, s.Pack.Manifest.Version))
-		line, _ := bufio.NewReader(in).ReadString('\n')
-		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
-			_, _ = fmt.Fprintln(out, "Not installed.")
-			return 1
-		}
+	if code, ok := confirmPackInstall("install", workflow, s, yes, in, out, errOut); !ok {
+		return code
 	}
 	e, err := s.Commit(workflow)
 	switch {
@@ -296,6 +306,28 @@ func packInstall(workflow, src string, yes bool, in io.Reader, out, errOut io.Wr
 	_, _ = fmt.Fprintf(out, "Installed %s@%s (%s), recorded in %s.\nEnable it with `itervox pack enable %s`.\n",
 		e.Name, e.Version, e.Hash, packs.LockPath(workflow), e.Name)
 	return 0
+}
+
+// confirmPackInstall prints the pack review and asks before an install or
+// update writes anything; --yes skips the question and is required without
+// a terminal. ok is false when nothing may be written (code is then the
+// exit code).
+func confirmPackInstall(verb, workflow string, s *packs.Staged, yes bool, in io.Reader, out, errOut io.Writer) (int, bool) {
+	_, _ = fmt.Fprint(out, renderPackReview(s.Pack, packLookPath))
+	if yes {
+		return 0, true
+	}
+	if !packStdinIsTerminal() {
+		_, _ = fmt.Fprintf(errOut, "itervox pack %s: --yes is required without a terminal (review the pack above first)\n", verb)
+		return 2, false
+	}
+	_, _ = fmt.Fprintf(out, "\nInstall %s into %s? [y/N] ", s.Pack.Manifest.Ref(), packs.InstallDir(workflow, s.Pack.Manifest.Name, s.Pack.Manifest.Version))
+	line, _ := bufio.NewReader(in).ReadString('\n')
+	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+		_, _ = fmt.Fprintln(out, "Not installed.")
+		return 1, false
+	}
+	return 0, true
 }
 
 // packListRow is one installed pack version as `pack list` shows it.

@@ -187,6 +187,12 @@ Commands:
                         a,b; --local for .itervox/settings.local.jsonc)
              disable NAME   remove it from the packs settings (--local)
              remove NAME@VERSION   uninstall a version
+             update NAME   install a newer version from the recorded
+                        source, within the enabled range (--yes)
+             import DIR|ZIP --out DIR   convert a Claude Code plugin, Codex
+                        skills, Cursor rules or an OpenCode tree into a
+                        pack (--name, --version, --agents-md
+                        instructions|rules, --dry-run)
              schema     print the pack manifest JSON Schema
 
   import  Convert a Symphony or Itervox v0.x WORKFLOW.md: settings move
