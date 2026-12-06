@@ -52,7 +52,12 @@ type PromptParts struct {
 	// Playbook is the digest of the run's `## Playbook` block (#218).
 	Playbook string `json:"playbook,omitempty"`
 	// Task is the digest of the run's `## Task instructions` block (#251).
-	Task     string `json:"task,omitempty"`
+	Task string `json:"task,omitempty"`
+	// Pack is the digest of the run's pack provenance (name@version and
+	// lock hash, docs/design/packs.md §8).
+	Pack string `json:"pack,omitempty"`
+	// Skills is the digest of the run's `## Skills` block (packs §5.2).
+	Skills   string `json:"skills,omitempty"`
 	Template string `json:"template,omitempty"`
 }
 
@@ -65,6 +70,12 @@ type promptComponents struct {
 	playbook string
 	// task is the run's `## Task instructions` block (#251), "" for none.
 	task string
+	// pack is the run's pack provenance, "name@version\n<lock hash>", ""
+	// for a profile from no pack (docs/design/packs.md §8).
+	pack string
+	// skills is the run's `## Skills` block (packs §5.2: an inlined pack's
+	// skills), "" for none.
+	skills string
 }
 
 // writeField writes a length-prefixed field: an 8-byte big-endian length,
@@ -149,14 +160,15 @@ type digestField struct {
 // per-component digests. The digest is SHA-256 over a versioned,
 // length-prefixed concatenation of SOUL.md, INSTRUCTIONS.md, the canonical
 // rule set, the canonical memory selection (#202), the playbook block (#218),
-// the task instructions block (#251) and the prompt template source, in that
-// order. The memory, playbook and task fields are written only when the run
-// has them, so a run without them keeps the digest it had before they
-// existed.
+// the task instructions block (#251), the pack provenance (packs §8), the
+// `## Skills` block (packs §5.2) and the prompt template source, in that
+// order. The memory, playbook, task, pack and skills fields are written only
+// when the run has them, so a run without them keeps the digest it had
+// before they existed.
 func (c promptComponents) digest() (string, PromptParts) {
 	soul, instructions, template := []byte(c.soul), []byte(c.instructions), []byte(c.template)
 	ruleBytes, memBytes, pbBytes := canonicalRules(c.rules), canonicalMemory(c.memory), []byte(c.playbook)
-	taskBytes := []byte(c.task)
+	taskBytes, packBytes, skillBytes := []byte(c.task), []byte(c.pack), []byte(c.skills)
 	fields := []digestField{{"soul", soul}, {"instructions", instructions}, {"rules", ruleBytes}}
 	if len(memBytes) > 0 {
 		fields = append(fields, digestField{"memory", memBytes})
@@ -166,6 +178,12 @@ func (c promptComponents) digest() (string, PromptParts) {
 	}
 	if len(taskBytes) > 0 {
 		fields = append(fields, digestField{"task", taskBytes})
+	}
+	if len(packBytes) > 0 {
+		fields = append(fields, digestField{"pack", packBytes})
+	}
+	if len(skillBytes) > 0 {
+		fields = append(fields, digestField{"skills", skillBytes})
 	}
 	fields = append(fields, digestField{"template", template})
 	h := sha256.New()
@@ -181,6 +199,8 @@ func (c promptComponents) digest() (string, PromptParts) {
 		Memory:       partDigest(memBytes),
 		Playbook:     partDigest(pbBytes),
 		Task:         partDigest(taskBytes),
+		Pack:         partDigest(packBytes),
+		Skills:       partDigest(skillBytes),
 		Template:     partDigest(template),
 	}
 }
@@ -197,7 +217,7 @@ func (o *Orchestrator) runPromptComponents(entry *RunEntry, set rules.Set, mem m
 	}
 	o.cfgMu.RLock()
 	defer o.cfgMu.RUnlock()
-	c := profilePromptComponents(o.cfg, entry.ProfileName, entry.Kind == "reviewer", set, mem, pb)
+	c := profilePromptComponents(o.cfg, entry.ProfileName, entry.Backend, entry.Kind == "reviewer", set, mem, pb)
 	c.task = task
 	return c
 }
@@ -209,10 +229,14 @@ func (o *Orchestrator) runPromptComponents(entry *RunEntry, set rules.Set, mem m
 // configured. startRun (via runPromptComponents, under cfgMu) and
 // ComposeEvalPrompt (#201, a loaded config nobody else holds) share it, so
 // an eval and a dispatched run of one prompt version get one digest.
-func profilePromptComponents(cfg *config.Config, profile string, reviewerRun bool, set rules.Set, mem memory.Selection, pb string) promptComponents {
+func profilePromptComponents(cfg *config.Config, profile, backend string, reviewerRun bool, set rules.Set, mem memory.Selection, pb string) promptComponents {
 	c := promptComponents{rules: set, memory: mem, playbook: pb, template: cfg.PromptTemplate}
 	if p, ok := cfg.Agent.Profiles[profile]; ok && profile != "" {
 		c.soul, c.instructions = p.Soul, p.Instructions
+		c.skills = packSkillsBlock(cfg.Packs, profile, p, backend)
+	}
+	if rp, ok := cfg.PackForProfile(profile); ok {
+		c.pack = rp.Ref() + "\n" + rp.LockHash
 	}
 	if (reviewerRun || isReviewerProfile(cfg, profile)) && cfg.Agent.ReviewerPrompt != "" {
 		c.template = cfg.Agent.ReviewerPrompt

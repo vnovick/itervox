@@ -142,6 +142,12 @@ type HistoryRow struct {
 	PromptParts  *HistoryPromptParts `json:"promptParts,omitempty"`
 	// Playbook is the task-type playbook the run was given (#218).
 	Playbook string `json:"playbook,omitempty"`
+	// Pack / PackLockHash name the pack the run's profile came from
+	// (docs/design/packs.md §8); PackOverridePermissions marks a run whose
+	// pack envelope the local layer let project settings loosen.
+	Pack                    string `json:"pack,omitempty"`
+	PackLockHash            string `json:"packLockHash,omitempty"`
+	PackOverridePermissions bool   `json:"packOverridePermissions,omitempty"`
 	// Steers are the operator messages delivered to the run (#186), redacted
 	// and bounded; SteersDropped counts the older ones not kept.
 	Steers        []HistorySteer `json:"steers,omitempty"`
@@ -177,7 +183,11 @@ type HistoryPromptParts struct {
 	// Playbook is the digest of the run's playbook block (#218).
 	Playbook string `json:"playbook,omitempty"`
 	// Task is the digest of the run's task instructions block (#251).
-	Task     string `json:"task,omitempty"`
+	Task string `json:"task,omitempty"`
+	// Pack is the digest of the run's pack provenance (packs §8).
+	Pack string `json:"pack,omitempty"`
+	// Skills is the digest of the run's `## Skills` block (packs §5.2).
+	Skills   string `json:"skills,omitempty"`
 	Template string `json:"template,omitempty"`
 }
 
@@ -1177,7 +1187,8 @@ type SyncErrorRow struct {
 
 // FailureRow is the wire shape of one orchestrator.FailureRecord (CORE-046).
 // Kind is worker_failed | worker_stalled | tracker_poll | tracker_write |
-// persist | outbox | panic | client | automation | workspace_fetch (clients
+// persist | outbox | panic | client | automation | workspace_fetch |
+// guardrail | pack_delivery (clients
 // must tolerate new kinds).
 // OccurredAt is when the producer saw the failure (latest repeat when Count >
 // 1); RecordedAt is when the event loop recorded it. The ring is ordered by

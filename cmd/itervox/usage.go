@@ -174,6 +174,27 @@ Commands:
              schema     print the settings JSON Schema
              --workflow path to WORKFLOW.md (default: WORKFLOW.md)
 
+  pack    Make, check, install and enable packs: profiles, playbooks and
+          rules with a permissions envelope (.itervox/packs/, locked in
+          .itervox/packs.lock.json)
+             new DIR --name publisher/name   write a starter pack
+             validate DIR|ZIP   check a pack against the manifest rules
+             install DIR|ZIP    show the envelope, verify commands, MCP
+                        servers and tools, then install (--yes without a
+                        terminal)
+             list       installed packs and which are enabled (--json)
+             enable NAME[@RANGE]  add it to the packs settings (--profiles
+                        a,b; --local for .itervox/settings.local.jsonc)
+             disable NAME   remove it from the packs settings (--local)
+             remove NAME@VERSION   uninstall a version
+             update NAME   install a newer version from the recorded
+                        source, within the enabled range (--yes)
+             import DIR|ZIP --out DIR   convert a Claude Code plugin, Codex
+                        skills, Cursor rules or an OpenCode tree into a
+                        pack (--name, --version, --agents-md
+                        instructions|rules, --dry-run)
+             schema     print the pack manifest JSON Schema
+
   import  Convert a Symphony or Itervox v0.x WORKFLOW.md: settings move
           to .itervox/settings.jsonc, profile prompts to prompt files;
           writes WORKFLOW.md.bak and prints every key it could not map

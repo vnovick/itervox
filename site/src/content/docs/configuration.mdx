@@ -11,7 +11,7 @@ Itervox is configured entirely through a single `WORKFLOW.md` file in your proje
 
 Run `itervox init` in your project directory to generate a starter file for Linear or GitHub.
 
-Every runtime section — `agent`, `automations`, `dependencies`, `hooks`, `hub`, `polling`, `server`, `tracker` and `workspace` — can also come from [settings files](#settings-files-jsonc-layers) shared by every project or kept per project. The project and local files win over the same key in `WORKFLOW.md`; your user file holds personal defaults, which a project's `WORKFLOW.md` overrides. `itervox init` writes these sections to `.itervox/settings.jsonc`. Keeping them in the front matter still works but is deprecated: `itervox init --update` moves them to `.itervox/settings.jsonc` and leaves the prompt in `WORKFLOW.md` (see [Moving settings out of WORKFLOW.md](/guides/settings-migration/)).
+Every runtime section — `agent`, `automations`, `dependencies`, `hooks`, `hub`, `packs`, `polling`, `server`, `tracker` and `workspace` — can also come from [settings files](#settings-files-jsonc-layers) shared by every project or kept per project. The project and local files win over the same key in `WORKFLOW.md`; your user file holds personal defaults, which a project's `WORKFLOW.md` overrides. `itervox init` writes these sections to `.itervox/settings.jsonc`. Keeping them in the front matter still works but is deprecated: `itervox init --update` moves them to `.itervox/settings.jsonc` and leaves the prompt in `WORKFLOW.md` (see [Moving settings out of WORKFLOW.md](/guides/settings-migration/)).
 
 ---
 
@@ -1051,6 +1051,31 @@ For the full mental model, trigger semantics, and examples, see the [Automations
 The legacy `schedules:` block is still parsed and silently upgraded to equivalent `cron` automations at startup — **but this fallback is deprecated and will be removed in a future release**. Itervox logs a warning on startup when a `schedules:` block is found, with the count of upgraded entries.
 
 To migrate: rewrite each `schedules:` entry as an `automations:` entry with `trigger.type: cron` plus the same cron expression, timezone, profile, and state filter. The legacy format has no `instructions:` block, so migrated entries start with an empty prompt overlay and can optionally add instructions at migration time.
+
+---
+
+## packs
+
+A pack is a directory or zip with an `itervox-pack.jsonc` manifest that adds ready-made profiles, playbooks and rules to a project, bounded by a **permissions envelope** (see the [pack design](https://github.com/vnovick/itervox/blob/main/docs/design/packs.md) and the [manifest schema](https://itervox.dev/schema/pack.schema.json)). `itervox pack install DIR|ZIP` shows the envelope, the exact `verify` commands, the MCP servers and the tools the pack needs, then copies it to `.itervox/packs/<publisher>/<name>/<version>/` and records the SHA-256 of every file in `.itervox/packs.lock.json` (both committable). The daemon refuses a pack whose files no longer match the lock.
+
+`packs` is a list section of the settings files (a file sets the whole list); `itervox pack enable` / `disable` edit it:
+
+```jsonc
+// .itervox/settings.jsonc
+"packs": [{ "name": "acme/secfix", "version": "^1.2", "profiles": ["fixer", "reviewer"] }]
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | string | `publisher/name` of an installed pack. |
+| `version` | string | A semver range (`^1.2`, `~1.2.3`, `>=1.0 <2`, `1.2.0`); the highest installed version in it is used. |
+| `profiles` | string[] | The pack profiles to enable; all when absent. |
+| `override_permissions` | bool | Lets project settings loosen the pack's envelope. Honoured only in `.itervox/settings.local.jsonc`; `itervox doctor` and each run's history show it. |
+| `cursor_approve_repo_mcps` | bool | Lets a pack's MCP servers reach Cursor CLI when the repository has its own `.cursor/mcp.json` (merged into a copy for the run, approving the repository's servers too). Honoured only in `.itervox/settings.local.jsonc`; `itervox doctor` shows it. |
+
+Pack content has the lowest precedence. Its profiles appear as `<packname>.<profile>` (for `acme/secfix`, `secfix.fixer`), its playbooks as `<packname>.<name>`, and its rule ids are prefixed `<packname>.`; a project profile, playbook or rule with the same full name wins. The envelope (`isolation`, `push`, `permission_mode`, `allowed_actions`, `lanes`) is the default of the pack's profiles and a ceiling: project settings that loosen it (`isolation: none`, `push: agent`, `permission_mode: bypass`, an action outside `allowed_actions`, excluding a human-lane path, `guardrails.enabled: false` under `push: daemon` or lanes) fail the load with an error naming the pack and the key. The envelope's `egress` keys are validated and recorded; this version does not enforce them yet. Each run records `pack: name@version` and the lock hash, and the pack is part of its prompt digest. Read at load time.
+
+At run time the pack's skills are written into the worktree for the run (or listed in a `## Skills` prompt block for a backend the manifest marks `inlined`), its MCP servers reach the backend's CLI by its own route, and a pack profile keeps the pack's model and flags when the issue's backend changes; a run that cannot get its MCP servers is refused before the agent starts. `itervox pack import` converts a Claude Code plugin, Codex skills, Cursor rules or an OpenCode tree into a pack, and `itervox pack update` installs a newer version within the enabled range. See [Packs](/guides/packs/).
 
 ---
 

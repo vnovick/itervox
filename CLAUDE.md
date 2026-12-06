@@ -546,7 +546,8 @@ front-matter key is reported as a conflict.
 
 - **Layered sections** (`config.LayeredSections`): `agent`, `automations`
   (a list section, `config.ListSections`: a file sets the whole list),
-  `dependencies`, `hooks`, `hub`, `polling`, `server`, `tracker`, `workspace`.
+  `dependencies`, `hooks`, `hub`, `packs` (a list section too), `polling`,
+  `server`, `tracker`, `workspace`.
   Every key the loader reads in them has a `config.SettingFields` entry (the
   published schema and the Settings page come from it; the schema tests fail
   otherwise — regenerate with `make settings-schema`).
@@ -578,6 +579,62 @@ front-matter key is reported as a conflict.
   (`cfg.SettingsFiles`, present or not; the user file is off under
   `ITERVOX_USER_SETTINGS=off`) as one set: a daemon self-write never reloads,
   and a hand edit to any of them that loads drains and reloads.
+
+### Packs — load-time, resolved by `internal/packs` (docs/design/packs.md)
+
+The `packs` settings list enables installed packs
+(`.itervox/packs/<publisher>/<name>/<version>/`, pinned by
+`.itervox/packs.lock.json`, both committable). `config` parses the list
+(`cfg.PackEntries`, `cfg.PacksLayer`) but never imports `internal/packs`:
+the package registers its resolver from its `init`
+(`config.RegisterPackResolver`), `fromWorkflow` calls it last, and a binary
+without it fails a load that enables packs (`config.ErrNoPackSupport`) —
+so every binary that loads a project's config must link `internal/packs`
+(cmd/itervox does; `internal/evals` blank-imports it). The resolver verifies
+the installed files against the lock (refused on mismatch), adds pack
+profiles as `<packname>.<profile>` with `AgentProfile.Pack` set (a project
+profile of the same name wins and is listed in `ShadowedProfiles`), keeps
+the lock-checked bytes of the playbooks and the rules file on `cfg.Packs`
+(`PackPlaybook.Data`, `RulesData`: `playbook.LoadFor` and
+`rules.ResolveWithPacks` parse those and never re-read the pack directory,
+so a file changed after the load reaches no run), and applies the
+permissions envelope: defaults
+for the pack's profiles, a ceiling that fails the load naming pack + key,
+unless `override_permissions: true` in the **local** layer (recorded in
+`ResolvedPack.Loosened`). `cfg.Packs`, `cfg.PackEntries` and
+`AgentProfile.Pack` are load-time — NOT in the cfgMu allowlist. A pack
+profile is never written into WORKFLOW.md (`profilesToEntries` skips it;
+the dashboard refuses to edit or delete it). Run provenance (`Pack`,
+`PackLockHash`, `PackOverridePermissions` on `RunEntry`/`CompletedRun`,
+`Pack`/`PackLockHash` on `RunRecord`) is set in `startRun` and copied by
+`recordHistory` / the stall exit only; the pack is a prompt-digest component
+only when present (`TestNoPackDigestIsByteIdenticalToBeforePacks`).
+
+**Delivery is worker-side, never State (pass 2).** The load also keeps each
+skill's lock-checked bytes (`ResolvedPack.SkillFiles`, `ProfileSkills`), the
+MCP servers (`MCPServers`) and a pack profile's command on every other
+runnable backend its pack lists (`AgentProfile.BackendCommands`, load-time).
+`runWorker` calls `preparePackDelivery` (internal/orchestrator/pack_*.go)
+after before_run and defers its cleanup, so every exit removes what it
+wrote: skills go into the worktree as `<pack>.<skill>` under
+`.agents/skills` and `.claude/skills` (info/exclude via
+`workspace.ExcludePaths`, a marker file; a project skill of that name refuses
+the run), or — for an `inlined` backend — into a `## Skills` prompt block
+(`packSkillsBlock`, pure, shared by the worker, startRun's digest and
+`ComposeEvalPrompt`; a digest component only when present,
+`TestNoSkillsDigestIsByteIdenticalToBeforeSkills`). MCP servers
+(`<pack>_<server>`) reach the CLI by `agent.MCPRouteFor`: claude
+`--mcp-config` temp file, codex `-c mcp_servers.*`, opencode
+`OPENCODE_CONFIG_CONTENT` (RunEnv), cursor worktree `.cursor/mcp.json` +
+`--approve-mcps` (a repo file only with the local-layer
+`cursor_approve_repo_mcps`: merged, `--skip-worktree`, restored); omp is a
+registered seam with no route. Env values are never written (names only). A
+run with no route, a missing required variable or an SSH host is refused
+before the agent starts. The added flags go on each turn's command only,
+never on the command an input-required entry records. The dispatch resolver
+uses `BackendCommands` when the issue's backend changes
+(`packBackendCommand`). `itervox pack import` / `update` live in
+`internal/packs/import*.go` / `update.go` (+ cmd/itervox/pack_import_cmd.go).
 
 ### `itervox run` is the same orchestrator in one-shot mode
 
@@ -612,7 +669,8 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   the daemon's blocks (reply envelope, handoffs, run context), then the
   profile tail `profilePromptTail` shares with the eval composer: `## Rules`
   → `## Memory` (#202) → SOUL.md → INSTRUCTIONS.md → `## Playbook: <name>`
-  (#218, worker runs only) → automation instructions / action notice /
+  (#218, worker runs only) → task instructions (#251) → `## Skills` (an
+  inlined pack backend only) → automation instructions / action notice /
   sub-agent roster. Concatenated and passed to the agent subprocess via
   stdin/argv depending on backend. SOUL is the compact identity ("who you
   are"); INSTRUCTIONS is the operational/behavioural rules; the playbook is
@@ -750,6 +808,11 @@ procgroup (stdlib, plus golang.org/x/sys/windows on Windows — own process
 winflock (Windows only, golang.org/x/sys/windows — LockFileEx behind the
           pid, WORKFLOW.md, API-token and hub locks; imports no internal package)
 
+filelock (stdlib, plus winflock on Windows — the cross-process sidecar
+          lock (flock / LockFileEx, polled to a deadline) that serializes a
+          read-modify-write of a shared file: tokens.json (apitokens) and
+          packs.lock.json (packs); imports no other internal package)
+
 metrics (stdlib only — process-wide counters + hand-written Prometheus text
          exposition; a leaf imported by tracker, orchestrator, server,
          logbuffer and depsanalysis. It imports NO internal package: the
@@ -768,8 +831,8 @@ sysmon (system visibility: per-run resource sampling, activity audit,
 cors (stdlib only — the server.allowed_origins CORS allow-list, #231;
       imported by server, hub and config)
 
-apitokens (stored API tokens + scopes, #214 — imports atomicfs only;
-           used by server, hub and cmd/itervox)
+apitokens (stored API tokens + scopes, #214 — imports atomicfs and
+           filelock only; used by server, hub and cmd/itervox)
 
 memory (managed memory files, selection and the `## Memory` block — imports
         atomicfs, config, logging; imported by orchestrator, server and
@@ -785,7 +848,16 @@ rules (layered JSONC rules, #157 — imports config only; used by orchestrator,
        server and cmd/itervox)
 
 playbook (task-type playbooks, #218 — imports config only; used by
-          orchestrator, app and cmd/itervox)
+          orchestrator, app, packs and cmd/itervox)
+
+packs (docs/design/packs.md: manifest parse/validation, install + lock,
+       the config.PackResolver, envelope, doctor checks, import + update —
+       imports agent (MCP route table, command quoter), config, atomicfs,
+       filelock, logging, playbook, rules (+ yaml.v3);
+       registers itself with config from init; imported by cmd/itervox and,
+       blank, internal/evals; never orchestrator or server: run-time
+       delivery is internal/orchestrator/pack_*.go over the load's
+       ResolvedPack, with the CLI shapes in internal/agent/mcp.go)
 
 agent (claude/codex subprocess runners — imports domain, config, procgroup,
        logging)

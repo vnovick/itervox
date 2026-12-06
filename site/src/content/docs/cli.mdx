@@ -521,6 +521,25 @@ nothing. The hook reads the command before the shell expands it: a
 convenience layer, not the enforcement the shims give the runs Itervox
 starts.
 
+## `itervox pack` — Packs
+
+```bash
+itervox pack new DIR --name publisher/name
+itervox pack validate DIR|ZIP
+itervox pack install DIR|ZIP [--yes] [--workflow WORKFLOW.md]
+itervox pack list [--json] [--workflow WORKFLOW.md]
+itervox pack enable NAME[@RANGE] [--profiles a,b] [--local] [--workflow WORKFLOW.md]
+itervox pack disable NAME [--local] [--workflow WORKFLOW.md]
+itervox pack remove NAME@VERSION [--workflow WORKFLOW.md]
+itervox pack update NAME [--yes] [--workflow WORKFLOW.md]
+itervox pack import DIR|ZIP --out DIR [--name publisher/name] [--version X.Y.Z] [--agents-md instructions|rules] [--dry-run]
+itervox pack schema
+```
+
+`install` prints the pack's permissions envelope, the exact `verify` commands, its MCP servers and the tools it needs, then asks before it copies the pack to `.itervox/packs/` and records it in `.itervox/packs.lock.json`; without a terminal it needs `--yes`. `enable` and `disable` edit the `packs` list of `.itervox/settings.jsonc` (`--local`: `.itervox/settings.local.jsonc`). `update` reads the pack again from the source the lock recorded, and installs a newer version only when the enabled range selects it (old version kept, lock rewritten atomically). `import` converts a Claude Code plugin, a project `.claude` tree, Codex skills and `AGENTS.md`, Cursor rules or an OpenCode tree into a pack directory with a conservative envelope, prints what it imported and dropped (hooks, plugins, remote MCP servers, secret values), and validates the result; `--dry-run` writes nothing. `itervox doctor` reports missing tools, lock mismatches, a loosened envelope, unsupported backends, incompatible daemon versions and where a pack's MCP servers cannot be delivered. See [Packs](/guides/packs/).
+
+---
+
 ## `itervox config` — Settings and where they come from
 
 ```bash

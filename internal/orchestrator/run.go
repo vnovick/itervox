@@ -147,6 +147,10 @@ type RunRecord struct {
 	// RulesHash / RuleIDs name the rule set the run used (#157).
 	RulesHash string
 	RuleIDs   []string
+	// Pack / PackLockHash name the pack the run's profile came from
+	// (docs/design/packs.md §8); empty for a project profile.
+	Pack         string
+	PackLockHash string
 }
 
 // IsReviewer reports whether the recorded run was a reviewer.
@@ -172,6 +176,11 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 	h.playbook = o.resolveRunPlaybook(state, entry, h.task.Playbook)
 	entry.Playbook, entry.PlaybookSource = h.playbook.Name(), playbookSource(h.playbook)
 	// #186: the prompt version this run is dispatched with.
+	// Packs (docs/design/packs.md §8): the pack the profile came from.
+	// cfg.Packs is load-time (not a cfgMu field).
+	if rp, ok := o.cfg.PackForProfile(entry.ProfileName); ok {
+		entry.Pack, entry.PackLockHash, entry.PackOverridePermissions = rp.Ref(), rp.LockHash, rp.OverridePermissions
+	}
 	entry.PromptDigest, entry.PromptParts = o.runPromptComponents(entry, h.rules, h.memory, h.playbook.Playbook.Block(), h.taskBlock).digest()
 	if state != nil {
 		if state.LatestRun == nil {
@@ -180,6 +189,7 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 		state.LatestRun[entry.Issue.ID] = RunRecord{
 			ID: h.id, Identifier: entry.Issue.Identifier, Kind: entry.Kind, ProfileName: entry.ProfileName,
 			Backend: entry.Backend, RulesHash: used.Hash, RuleIDs: used.IDs,
+			Pack: entry.Pack, PackLockHash: entry.PackLockHash,
 		}
 	}
 	entry.RunID = h.id
@@ -235,6 +245,32 @@ func reviewerProfileOf(rec RunRecord) string {
 func retryAs(state State, issueID, reviewerProfile string) {
 	if r := state.RetryAttempts[issueID]; r != nil && reviewerProfile != "" {
 		r.ReviewerProfile = reviewerProfile
+	}
+}
+
+// beforeExitKey carries the cleanup a worker must finish before it sends
+// its exit (withBeforeExit).
+type beforeExitKey struct{}
+
+// withBeforeExit returns ctx carrying fn, which deliverExit runs before the
+// worker's exit event is sent: the event loop may start the next run on
+// the same worktree (a reviewer) or clear it the moment it handles the
+// exit, so what this run put in the worktree must be gone by then. fn must
+// be safe to call more than once (the worker also defers it for paths that
+// end without an exit). An fn already on ctx runs after the new one.
+func withBeforeExit(ctx context.Context, fn func()) context.Context {
+	if prev, ok := ctx.Value(beforeExitKey{}).(func()); ok && prev != nil {
+		next := fn
+		fn = func() { next(); prev() }
+	}
+	return context.WithValue(ctx, beforeExitKey{}, fn)
+}
+
+// runBeforeExit runs the cleanup withBeforeExit put on ctx, if any. Worker
+// goroutine.
+func runBeforeExit(ctx context.Context) {
+	if fn, ok := ctx.Value(beforeExitKey{}).(func()); ok && fn != nil {
+		fn()
 	}
 }
 

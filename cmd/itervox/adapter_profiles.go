@@ -38,6 +38,9 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 	if currentProfiles == nil {
 		currentProfiles = make(map[string]config.AgentProfile)
 	}
+	if err := refusePackProfileEdit(currentProfiles, name, originalName); err != nil {
+		return err
+	}
 	renamingProfile := originalName != "" && originalName != name
 	if originalName != "" && originalName != name {
 		if _, exists := currentProfiles[name]; exists {
@@ -228,6 +231,19 @@ func resolveProfileFilePath(baseDir, configuredPath string) string {
 	return filepath.Join(baseDir, cleaned)
 }
 
+// refusePackProfileEdit refuses a dashboard save or delete of a profile an
+// enabled pack provides (docs/design/packs.md): its files live in the
+// installed pack, which the lock pins. The operator overrides it with a
+// project profile of the same name in WORKFLOW.md, or disables the pack.
+func refusePackProfileEdit(profiles map[string]config.AgentProfile, names ...string) error {
+	for _, n := range names {
+		if p, ok := profiles[n]; ok && n != "" && p.Pack != "" {
+			return fmt.Errorf("profile %q comes from the pack %s: override it with a project profile of the same name in WORKFLOW.md, or disable the pack (itervox pack disable)", n, p.Pack)
+		}
+	}
+	return nil
+}
+
 func profileDefFromConfig(p config.AgentProfile) server.ProfileDef {
 	prompt := p.Prompt
 	if strings.TrimSpace(p.Instructions) != "" {
@@ -254,6 +270,9 @@ func (a *orchestratorAdapter) DeleteProfile(name string) error {
 	}
 	defer unlock()
 	profiles := a.orch.ProfilesCfg()
+	if err := refusePackProfileEdit(profiles, name, ""); err != nil {
+		return err
+	}
 	delete(profiles, name)
 	automations, automationsChanged := removeAutomationsForProfile(a.orch.AutomationsCfg(), name)
 	reviewerProfile, autoReview := a.orch.ReviewerCfg()

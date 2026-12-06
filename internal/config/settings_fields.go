@@ -241,6 +241,11 @@ var SettingFields = []SettingField{
 		Label:       "Hook timeout (ms)",
 		Description: "Limit for one hook script. 0 or less: the 60000 default."},
 
+	// ── packs (docs/design/packs.md) ───────────────────────────────────────
+	{Key: "packs", Type: TypeArray, Items: TypeObject, Group: "Packs",
+		Label:       "Packs",
+		Description: "Installed packs to enable: [{\"name\": \"publisher/name\", \"version\": \"^1.2\", \"profiles\": [...]}]. Pack content has the lowest precedence; a project item with the same full name wins. override_permissions and cursor_approve_repo_mcps are honoured only in the local layer. A settings file sets the whole list. Read at load time."},
+
 	// ── polling ────────────────────────────────────────────────────────────
 	{Key: "polling.automation_interval_ms", Type: TypeInteger, Group: "Polling", Default: DefaultAutomationPollIntervalMs, Minimum: ptr(1),
 		Label:       "Automation poll interval (ms)",

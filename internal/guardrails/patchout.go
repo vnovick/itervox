@@ -139,14 +139,21 @@ func (r *Runtime) patchOutEnv(env agent.RunEnv) agent.RunEnv {
 		"GH_CONFIG_DIR="+filepath.Join(cfgDir, "gh"),
 		"GLAB_CONFIG_DIR="+filepath.Join(cfgDir, "glab"),
 	)
+	env.Unset = PatchOutUnset(r.stripEnv)
+	return env
+}
+
+// PatchOutUnset is the variables a push: daemon agent's environment loses:
+// ForgeCredentialEnv plus extra (the variables holding the tracker key).
+// doctor reads it too, to tell which pack MCP variables a run would lack.
+func PatchOutUnset(extra []string) []string {
 	unset := slices.Clone(ForgeCredentialEnv)
-	for _, name := range r.stripEnv {
+	for _, name := range extra {
 		if name != "" && !slices.Contains(unset, name) {
 			unset = append(unset, name)
 		}
 	}
-	env.Unset = unset
-	return env
+	return unset
 }
 
 // writePatchOutDirs creates the empty gh and glab configuration

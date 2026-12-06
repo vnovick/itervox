@@ -73,7 +73,23 @@ func (o *Orchestrator) runPatchOut(profile config.AgentProfile) bool {
 // tracker key, whatever it is called. tracker.api_key is read-only after
 // startup.
 func (o *Orchestrator) patchOutStripEnv() []string {
-	return guardrails.EnvNamesWithValue(os.Environ(), o.cfg.Tracker.APIKey)
+	return patchOutStripEnvFor(o.cfg)
+}
+
+func patchOutStripEnvFor(cfg *config.Config) []string {
+	return guardrails.EnvNamesWithValue(os.Environ(), cfg.Tracker.APIKey)
+}
+
+// PatchOutRunUnset is what a local run of profile strips from the agent's
+// environment, nil when nothing: push: daemon with the guardrails on
+// (prepareRunGuardrails passes patchOutStripEnv as StripEnv, and the
+// guardrails runtime unsets guardrails.PatchOutUnset of it). doctor uses
+// it to predict the run's MCP env refusal with the worker's own rule.
+func PatchOutRunUnset(cfg *config.Config, profile config.AgentProfile) []string {
+	if cfg == nil || !cfg.Guardrails.Enabled || config.ResolvePush(profile.Push, cfg.Agent.Push) != config.PushDaemon {
+		return nil
+	}
+	return guardrails.PatchOutUnset(patchOutStripEnvFor(cfg))
 }
 
 // SetPRCreator replaces how the daemon opens the pull request for its own

@@ -366,6 +366,9 @@ func main() {
 		case "config":
 			runConfig(os.Args[2:])
 			return
+		case "pack": // packs (docs/design/packs.md)
+			runPack(os.Args[2:])
+			return
 		case "import":
 			runImport(os.Args[2:])
 			return
