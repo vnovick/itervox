@@ -1,0 +1,544 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/packs"
+)
+
+// `itervox pack` (docs/design/packs.md §11): make, check, install and enable
+// packs. Install never runs anything from the pack; it prints what the pack
+// asks for (the permissions envelope, the exact verify commands, the MCP
+// servers and the tools it needs) and asks before it writes anything.
+//
+//	itervox pack new DIR --name publisher/name
+//	itervox pack validate DIR|ZIP
+//	itervox pack install DIR|ZIP [--yes] [--workflow WORKFLOW.md]
+//	itervox pack list [--json] [--workflow WORKFLOW.md]
+//	itervox pack enable NAME[@RANGE] [--profiles a,b] [--local] [--workflow WORKFLOW.md]
+//	itervox pack disable NAME [--local] [--workflow WORKFLOW.md]
+//	itervox pack remove NAME@VERSION [--workflow WORKFLOW.md]
+//	itervox pack schema
+//
+// `pack schema` prints the manifest JSON Schema; `make settings-schema`
+// publishes it.
+//
+//go:generate sh -c "go run . pack schema > ../../site/public/schema/pack.schema.json"
+
+const packUsage = `usage: itervox pack new DIR --name publisher/name
+       itervox pack validate DIR|ZIP
+       itervox pack install DIR|ZIP [--yes] [--workflow WORKFLOW.md]
+       itervox pack list [--json] [--workflow WORKFLOW.md]
+       itervox pack enable NAME[@RANGE] [--profiles a,b] [--local] [--workflow WORKFLOW.md]
+       itervox pack disable NAME [--local] [--workflow WORKFLOW.md]
+       itervox pack remove NAME@VERSION [--workflow WORKFLOW.md]
+       itervox pack schema`
+
+func init() {
+	// The daemon version a pack's itervox range is checked against.
+	packs.SetDaemonVersion(version)
+}
+
+func runPack(args []string) {
+	fatalExit(packCmd(args, os.Stdin, os.Stdout, os.Stderr))
+}
+
+// packStdinIsTerminal reports whether install can ask for confirmation; a
+// variable for tests.
+var packStdinIsTerminal = func() bool { return stdinIsTerminal() }
+
+// packLookPath finds required tools; a variable for tests.
+var packLookPath = exec.LookPath
+
+// packCmd runs `itervox pack` and returns the exit code.
+func packCmd(args []string, in io.Reader, out, errOut io.Writer) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(errOut, packUsage)
+		return 2
+	}
+	sub := args[0]
+	fs := flag.NewFlagSet("pack "+sub, flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	workflow := fs.String("workflow", "WORKFLOW.md", "path to WORKFLOW.md")
+	name := fs.String("name", "", "(new) the pack's publisher/name")
+	yes := fs.Bool("yes", false, "(install) install without asking; required without a terminal")
+	asJSON := fs.Bool("json", false, "(list) print JSON")
+	local := fs.Bool("local", false, "(enable, disable) edit .itervox/settings.local.jsonc instead of .itervox/settings.jsonc")
+	profilesFlag := fs.String("profiles", "", "(enable) the pack profiles to enable, comma-separated (default: all)")
+	var positional []string
+	rest := args[1:]
+	for len(rest) > 0 {
+		if err := fs.Parse(rest); err != nil {
+			return 2
+		}
+		rest = fs.Args()
+		if len(rest) > 0 {
+			positional = append(positional, rest[0])
+			rest = rest[1:]
+		}
+	}
+	need := func(n int) bool {
+		if len(positional) != n {
+			_, _ = fmt.Fprintln(errOut, packUsage)
+			return false
+		}
+		return true
+	}
+	switch sub {
+	case "schema":
+		if !need(0) {
+			return 2
+		}
+		data, err := packs.SchemaJSON()
+		if err != nil {
+			_, _ = fmt.Fprintf(errOut, "itervox pack schema: %v\n", err)
+			return 1
+		}
+		_, _ = out.Write(data)
+		return 0
+	case "new":
+		if !need(1) {
+			return 2
+		}
+		if err := packs.New(positional[0], *name); err != nil {
+			_, _ = fmt.Fprintf(errOut, "itervox pack new: %v\n", err)
+			return 1
+		}
+		_, _ = fmt.Fprintf(out, "Wrote a starter pack %s in %s. Check it with `itervox pack validate %s`.\n", *name, positional[0], positional[0])
+		return 0
+	case "validate":
+		if !need(1) {
+			return 2
+		}
+		return packValidate(positional[0], out, errOut)
+	case "install":
+		if !need(1) {
+			return 2
+		}
+		return packInstall(*workflow, positional[0], *yes, in, out, errOut)
+	case "list":
+		if !need(0) {
+			return 2
+		}
+		return packList(*workflow, *asJSON, out, errOut)
+	case "enable":
+		if !need(1) {
+			return 2
+		}
+		var profiles []string
+		for p := range strings.SplitSeq(*profilesFlag, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				profiles = append(profiles, p)
+			}
+		}
+		return packEnable(*workflow, positional[0], profiles, *local, out, errOut)
+	case "disable":
+		if !need(1) {
+			return 2
+		}
+		return packDisable(*workflow, positional[0], *local, out, errOut)
+	case "remove":
+		if !need(1) {
+			return 2
+		}
+		return packRemove(*workflow, positional[0], out, errOut)
+	}
+	_, _ = fmt.Fprintln(errOut, packUsage)
+	return 2
+}
+
+func packValidate(src string, out, errOut io.Writer) int {
+	base, err := os.MkdirTemp("", "itervox-pack-validate-")
+	if err != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox pack validate: %v\n", err)
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(base) }()
+	s, err := packs.StageIn(base, src, packs.DaemonVersion())
+	if err != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox pack validate: %v\n", err)
+		return 1
+	}
+	defer s.Cleanup()
+	m := s.Pack.Manifest
+	_, _ = fmt.Fprintf(out, "%s is valid: %d files, %s\n", m.Ref(), len(s.Pack.Files), s.Pack.Hash)
+	for _, n := range s.Pack.Notes {
+		_, _ = fmt.Fprintf(out, "note: %s\n", n)
+	}
+	return 0
+}
+
+// renderPackReview is what install shows before it asks: the envelope, the
+// exact verify commands (they run code in the worktree), the MCP servers and
+// the tools and variables the pack needs.
+func renderPackReview(p packs.Pack, lookPath func(string) (string, error)) string {
+	m := p.Manifest
+	var b strings.Builder
+	fmt.Fprintf(&b, "Pack %s", m.Ref())
+	if m.Title != "" {
+		fmt.Fprintf(&b, " — %s", m.Title)
+	}
+	fmt.Fprintf(&b, "\n  license: %s; itervox %s; %d files (%s)\n", m.License, m.Itervox, len(p.Files), p.Hash)
+	var backends []string
+	for _, k := range packs.PackBackends {
+		if v, ok := m.Backends[k]; ok {
+			backends = append(backends, k+" ("+v+")")
+		}
+	}
+	fmt.Fprintf(&b, "  backends: %s\n", strings.Join(backends, ", "))
+	b.WriteString("\nPermissions envelope (a ceiling for the pack's profiles):\n")
+	pm := m.Permissions
+	row := func(k, v string) {
+		if v != "" {
+			fmt.Fprintf(&b, "  %s: %s\n", k, v)
+		}
+	}
+	row("isolation", pm.Isolation)
+	row("egress", pm.Egress)
+	row("egress_allow", strings.Join(pm.EgressAllow, ", "))
+	if pm.EgressDefaults != nil {
+		row("egress_defaults", fmt.Sprint(*pm.EgressDefaults))
+	}
+	row("push", pm.Push)
+	row("permission_mode", pm.PermissionMode)
+	row("lanes.human", strings.Join(pm.Lanes.Human, ", "))
+	row("lanes.second_opinion", strings.Join(pm.Lanes.SecondOpinion, ", "))
+	row("allowed_actions", strings.Join(pm.AllowedActions, ", "))
+	if pm.IsZero() {
+		b.WriteString("  (none: the pack sets no ceiling)\n")
+	}
+	b.WriteString("\nProfiles and the commands their verify checks run in the worktree:\n")
+	names := slices.Sorted(func(yield func(string) bool) {
+		for k := range m.Provides.Profiles {
+			if !yield(k) {
+				return
+			}
+		}
+	})
+	for _, n := range names {
+		fmt.Fprintf(&b, "  %s.%s\n", m.Short(), n)
+		for _, c := range m.VerifyChecks(n) {
+			fmt.Fprintf(&b, "    verify %s: %s (timeout %d ms)\n", c.Name, c.Run, c.TimeoutMs)
+		}
+	}
+	if len(p.MCPServers) > 0 {
+		b.WriteString("\nMCP servers:\n")
+		for _, s := range p.MCPServers {
+			fmt.Fprintf(&b, "  %s: %s", s.Name, strings.Join(append([]string{s.Command}, s.Args...), " "))
+			if len(s.Env) > 0 {
+				fmt.Fprintf(&b, " (env: %s)", strings.Join(s.Env, ", "))
+			}
+			b.WriteString("\n")
+		}
+	}
+	if len(m.Requires.Tools)+len(m.Requires.Env) > 0 {
+		b.WriteString("\nRequires:\n")
+		for _, t := range m.Requires.Tools {
+			state := "found"
+			if _, err := lookPath(t); err != nil {
+				state = "NOT on PATH"
+			}
+			fmt.Fprintf(&b, "  tool %s (%s)\n", t, state)
+		}
+		for _, e := range m.Requires.Env {
+			fmt.Fprintf(&b, "  env %s\n", e)
+		}
+	}
+	for _, n := range p.Notes {
+		fmt.Fprintf(&b, "note: %s\n", n)
+	}
+	return b.String()
+}
+
+func packInstall(workflow, src string, yes bool, in io.Reader, out, errOut io.Writer) int {
+	s, err := packs.Stage(workflow, src, packs.DaemonVersion())
+	if err != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox pack install: %v\n", err)
+		return 1
+	}
+	defer s.Cleanup()
+	_, _ = fmt.Fprint(out, renderPackReview(s.Pack, packLookPath))
+	if !yes {
+		if !packStdinIsTerminal() {
+			_, _ = fmt.Fprintln(errOut, "itervox pack install: --yes is required without a terminal (review the pack above first)")
+			return 2
+		}
+		_, _ = fmt.Fprintf(out, "\nInstall %s into %s? [y/N] ", s.Pack.Manifest.Ref(), packs.InstallDir(workflow, s.Pack.Manifest.Name, s.Pack.Manifest.Version))
+		line, _ := bufio.NewReader(in).ReadString('\n')
+		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+			_, _ = fmt.Fprintln(out, "Not installed.")
+			return 1
+		}
+	}
+	e, err := s.Commit(workflow)
+	switch {
+	case errors.Is(err, packs.ErrAlreadyInstalled):
+		_, _ = fmt.Fprintf(out, "%s@%s is already installed with these files.\n", e.Name, e.Version)
+		return 0
+	case err != nil:
+		_, _ = fmt.Fprintf(errOut, "itervox pack install: %v\n", err)
+		return 1
+	}
+	if err := ensureItervoxGitignore(packs.ItervoxDir(workflow)); err != nil {
+		_, _ = fmt.Fprintf(errOut, "warning: could not update .itervox/.gitignore: %v\n", err)
+	}
+	_, _ = fmt.Fprintf(out, "Installed %s@%s (%s), recorded in %s.\nEnable it with `itervox pack enable %s`.\n",
+		e.Name, e.Version, e.Hash, packs.LockPath(workflow), e.Name)
+	return 0
+}
+
+// packListRow is one installed pack version as `pack list` shows it.
+type packListRow struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Source  string `json:"source"`
+	Hash    string `json:"hash"`
+	// Enabled is the range of the packs entry that names this pack, ""
+	// when none does; Selected is set on the version that range picks.
+	Enabled  string `json:"enabled,omitempty"`
+	Selected bool   `json:"selected,omitempty"`
+}
+
+func packList(workflow string, asJSON bool, out, errOut io.Writer) int {
+	installed, err := packs.Installed(workflow)
+	if err != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox pack list: %v\n", err)
+		return 1
+	}
+	entries, _, _ := config.ReadPackEntries(workflow)
+	rows := make([]packListRow, 0, len(installed))
+	for _, e := range installed {
+		r := packListRow{Name: e.Name, Version: e.Version, Source: e.Source, Hash: e.Hash}
+		for _, pe := range entries {
+			if pe.Name == e.Name {
+				r.Enabled = pe.Version
+				r.Selected = selectedVersion(installed, pe) == e.Version
+			}
+		}
+		rows = append(rows, r)
+	}
+	if asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rows); err != nil {
+			return 1
+		}
+		return 0
+	}
+	if len(rows) == 0 {
+		_, _ = fmt.Fprintln(out, "No packs installed. Install one with `itervox pack install DIR|ZIP`.")
+		return 0
+	}
+	for _, r := range rows {
+		state := "installed"
+		switch {
+		case r.Selected:
+			state = "enabled (" + r.Enabled + ")"
+		case r.Enabled != "":
+			state = "installed; " + r.Enabled + " selects another version"
+		}
+		_, _ = fmt.Fprintf(out, "%s@%s\t%s\t%s\n", r.Name, r.Version, state, r.Source)
+	}
+	return 0
+}
+
+// selectedVersion is the installed version an entry's range picks.
+func selectedVersion(installed []packs.LockEntry, e config.PackEntry) string {
+	rng, err := packs.ParseRange(e.Version)
+	if err != nil {
+		return ""
+	}
+	best := ""
+	var bestV packs.Version
+	for _, l := range installed {
+		if l.Name != e.Name {
+			continue
+		}
+		v, err := packs.ParseVersion(l.Version)
+		if err != nil || !rng.Match(v) {
+			continue
+		}
+		if best == "" || v.Compare(bestV) > 0 {
+			best, bestV = l.Version, v
+		}
+	}
+	return best
+}
+
+func packLayer(local bool) string {
+	if local {
+		return config.LayerLocal
+	}
+	return config.LayerProject
+}
+
+// readLayerPacks reads the packs list a settings layer file sets.
+func readLayerPacks(path string) ([]any, error) {
+	data, err := config.ReadSettingsFile(path)
+	if err != nil {
+		return nil, err
+	}
+	l, _ := data["packs"].([]any)
+	return l, nil
+}
+
+// writeLayerPacks sets the packs list of a settings layer and loads the
+// workflow with it; a change the workflow does not load with is undone.
+func writeLayerPacks(workflow, layer string, list []any, errOut io.Writer, verb string) bool {
+	path := config.SettingsLayerPath(workflow, layer)
+	before, readErr := os.ReadFile(path)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		_, _ = fmt.Fprintf(errOut, "itervox pack %s: %v\n", verb, readErr)
+		return false
+	}
+	var value any = list
+	if len(list) == 0 {
+		value = nil
+	}
+	if err := config.SetSettings(path, config.SettingAssignment{Key: "packs", Value: value}); err != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox pack %s: %v\n", verb, err)
+		return false
+	}
+	if _, err := os.Stat(workflow); err == nil {
+		if _, err := config.Load(workflow); err != nil {
+			restoreSettingsFile(path, before, readErr == nil)
+			_, _ = fmt.Fprintf(errOut, "itervox pack %s: %s does not load with this change, so it was not made: %v\n", verb, workflow, err)
+			return false
+		}
+	}
+	if layer == config.LayerLocal {
+		if err := ensureItervoxGitignore(filepath.Dir(path)); err != nil {
+			_, _ = fmt.Fprintf(errOut, "warning: could not make sure %s is gitignored: %v\n", path, err)
+		}
+	}
+	return true
+}
+
+func packEntryName(e any) string {
+	m, _ := e.(map[string]any)
+	n, _ := m["name"].(string)
+	return n
+}
+
+func packEnable(workflow, ref string, profiles []string, local bool, out, errOut io.Writer) int {
+	name, rng, err := packs.SplitRef(ref)
+	if err != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox pack enable: %v\n", err)
+		return 2
+	}
+	if rng == "" {
+		installed, err := packs.Installed(workflow)
+		if err != nil {
+			_, _ = fmt.Fprintf(errOut, "itervox pack enable: %v\n", err)
+			return 1
+		}
+		if v := selectedVersion(installed, config.PackEntry{Name: name, Version: "*"}); v != "" {
+			rng = "^" + v
+		} else {
+			_, _ = fmt.Fprintf(errOut, "itervox pack enable: %s is not installed; run `itervox pack install DIR|ZIP` first\n", name)
+			return 1
+		}
+	}
+	if _, err := packs.ParseRange(rng); err != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox pack enable: %v\n", err)
+		return 2
+	}
+	layer := packLayer(local)
+	path := config.SettingsLayerPath(workflow, layer)
+	list, err := readLayerPacks(path)
+	if err != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox pack enable: %v\n", err)
+		return 1
+	}
+	entry := map[string]any{"name": name, "version": rng}
+	if len(profiles) > 0 {
+		ps := make([]any, len(profiles))
+		for i, p := range profiles {
+			ps[i] = p
+		}
+		entry["profiles"] = ps
+	}
+	replaced := false
+	for i, e := range list {
+		if packEntryName(e) == name {
+			// Keep the entry's other keys (override_permissions in the local
+			// layer) and change only what enable sets.
+			if old, ok := e.(map[string]any); ok {
+				for k, v := range old {
+					if _, set := entry[k]; !set && k != "profiles" {
+						entry[k] = v
+					}
+				}
+			}
+			list[i], replaced = entry, true
+		}
+	}
+	if !replaced {
+		list = append(list, entry)
+	}
+	if !writeLayerPacks(workflow, layer, list, errOut, "enable") {
+		return 1
+	}
+	_, _ = fmt.Fprintf(out, "Enabled %s (%s) in %s.\n", name, rng, path)
+	if !local {
+		if localList, err := readLayerPacks(config.LocalSettingsPath(workflow)); err == nil && localList != nil {
+			_, _ = fmt.Fprintf(errOut, "warning: %s also sets packs, and it wins over this file\n", config.LocalSettingsPath(workflow))
+		}
+	}
+	_, _ = fmt.Fprintln(out, "A running daemon reloads it within a few seconds (it watches the settings files).")
+	return 0
+}
+
+func packDisable(workflow, name string, local bool, out, errOut io.Writer) int {
+	layer := packLayer(local)
+	path := config.SettingsLayerPath(workflow, layer)
+	list, err := readLayerPacks(path)
+	if err != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox pack disable: %v\n", err)
+		return 1
+	}
+	kept := slices.DeleteFunc(slices.Clone(list), func(e any) bool { return packEntryName(e) == name })
+	if len(kept) == len(list) {
+		_, _ = fmt.Fprintf(errOut, "itervox pack disable: %s does not enable %s\n", path, name)
+		return 1
+	}
+	if !writeLayerPacks(workflow, layer, kept, errOut, "disable") {
+		return 1
+	}
+	_, _ = fmt.Fprintf(out, "Disabled %s in %s.\n", name, path)
+	return 0
+}
+
+func packRemove(workflow, ref string, out, errOut io.Writer) int {
+	name, ver, err := packs.SplitRef(ref)
+	if err != nil || ver == "" {
+		_, _ = fmt.Fprintln(errOut, "itervox pack remove: name the version: NAME@VERSION")
+		return 2
+	}
+	if entries, _, err := config.ReadPackEntries(workflow); err == nil {
+		installed, _ := packs.Installed(workflow)
+		for _, e := range entries {
+			if e.Name == name && selectedVersion(installed, e) == ver {
+				_, _ = fmt.Fprintf(errOut, "itervox pack remove: %s@%s is enabled (%s); `itervox pack disable %s` first\n", name, ver, e.Version, name)
+				return 1
+			}
+		}
+	}
+	if err := packs.Remove(workflow, name, ver); err != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox pack remove: %v\n", err)
+		return 1
+	}
+	_, _ = fmt.Fprintf(out, "Removed %s@%s.\n", name, ver)
+	return 0
+}

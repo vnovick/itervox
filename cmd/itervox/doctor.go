@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/packs"
 	"github.com/vnovick/itervox/internal/profiles"
 	"github.com/vnovick/itervox/internal/server"
 	"github.com/vnovick/itervox/internal/skills"
@@ -238,6 +239,13 @@ type DoctorReport struct {
 	// verify check is defined by a file outside the human lane. Never
 	// changes the exit code.
 	Lanes LanesCheck
+	// Packs are the findings about the enabled packs (docs/design/packs.md
+	// §11); an error-level finding (lock mismatch, incompatible daemon
+	// version, no installed version) fails doctor.
+	Packs []packs.Finding
+	// packsCfg is the loaded config the packs section names enabled packs
+	// from; nil when the workflow did not load.
+	packsCfg *config.Config
 }
 
 func runDoctorChecks(workflowPath string, _ io.Writer) (string, int) {
@@ -494,6 +502,7 @@ func collectDoctorReport(workflowPath string) (DoctorReport, *config.Config) {
 	report.Permissions = checkPermissions(cfg)
 	report.ModelServers = checkModelServers(cfg)
 	report.Lanes = checkLanes(cfg)
+	report.Packs, report.packsCfg = checkPacks(workflowPath, cfg), cfg
 
 	// Repo readiness (#200): the rows GET /api/v1/repo/readiness serves,
 	// built from the checks above.
@@ -545,6 +554,9 @@ func doctorExitCode(report DoctorReport) int {
 		exitCode = 1
 	case report.Isolation.Failing():
 		// #258: every run of those profiles is refused.
+		exitCode = 1
+	case packs.HasErrors(report.Packs):
+		// A pack the daemon refuses (lock mismatch, incompatible version).
 		exitCode = 1
 	}
 	return exitCode
@@ -649,6 +661,7 @@ func renderDoctorReport(r DoctorReport) string {
 	renderPermissionsCheck(&b, r.Permissions)
 	renderModelServerCheck(&b, r.ModelServers)
 	renderLanesCheck(&b, r.Lanes)
+	renderPacksCheck(&b, r.Packs, r.packsCfg)
 	if len(r.GitignoreMissingLines) > 0 {
 		fmt.Fprintf(&b, "WARNING: .itervox/.gitignore missing lines (add to prevent accidental commits): %s — run `itervox init --update --workflow %s` to fix\n",
 			strings.Join(r.GitignoreMissingLines, ", "), r.Workflow)
