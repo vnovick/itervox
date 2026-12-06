@@ -74,7 +74,7 @@ func TestImportClaudePlugin(t *testing.T) {
 	report := strings.Join(append(append([]string{}, r.Dropped...), r.Notes...), "\n")
 	assert.Contains(t, report, "hooks")
 	assert.Contains(t, report, "mcp remote: only stdio servers")
-	assert.Contains(t, report, "mcp templated: its command line uses a placeholder")
+	assert.Contains(t, report, "mcp templated: servers.templated: command and args are literal")
 	assert.Contains(t, report, "tools not imported")
 	assert.Contains(t, report, "the value of GITHUB_TOKEN was dropped")
 	assert.NotContains(t, report, "the value of GH_HOST", "a ${VAR} reference keeps its meaning")

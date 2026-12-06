@@ -91,9 +91,12 @@ func (im *importer) detect() {
 	if isFile(filepath.Join(r, ".codex", "config.toml")) {
 		im.dropped(".codex/config.toml: [mcp_servers] in TOML are not imported; add them to mcp.jsonc by hand")
 	}
-	if data, err := os.ReadFile(filepath.Join(r, "AGENTS.md")); err == nil && strings.TrimSpace(string(data)) != "" {
+	if data, err := readSmall(filepath.Join(r, "AGENTS.md")); err == nil && strings.TrimSpace(string(data)) != "" {
 		im.source(SourceAgentsMD)
 		im.agentsMD = string(data)
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		// Named in the report like every other source that cannot be read.
+		im.dropped("AGENTS.md: %v", err)
 	}
 	if isDir(filepath.Join(r, ".cursor", "rules")) {
 		if im.cursorRules(filepath.Join(r, ".cursor", "rules")) {
@@ -166,13 +169,19 @@ func (im *importer) claudePlugin(r string) {
 	im.claudeTree(r, "claude", filepath.Join(r, ".mcp.json"))
 	if len(pj.MCPServers) > 0 {
 		var inline map[string]json.RawMessage
-		if json.Unmarshal(pj.MCPServers, &inline) == nil {
+		var rel string
+		var rels []string
+		switch {
+		case json.Unmarshal(pj.MCPServers, &inline) == nil:
 			im.mcpObject(inline, "plugin.json mcpServers")
-		} else {
-			var rel string
-			if json.Unmarshal(pj.MCPServers, &rel) == nil {
+		case json.Unmarshal(pj.MCPServers, &rel) == nil:
+			im.mcpFile(filepath.Join(r, filepath.FromSlash(rel)))
+		case json.Unmarshal(pj.MCPServers, &rels) == nil:
+			for _, rel := range rels {
 				im.mcpFile(filepath.Join(r, filepath.FromSlash(rel)))
 			}
+		default:
+			im.dropped("plugin.json mcpServers: not an object of servers, a config path or a list of paths (%s); its servers were not imported", rawKind(pj.MCPServers))
 		}
 	}
 }
@@ -361,9 +370,13 @@ func (im *importer) openCode(r string) {
 			continue
 		}
 		v, err := config.ParseJSONC(raw)
+		if err != nil {
+			im.dropped("%s: %v", f, err)
+			continue
+		}
 		top, ok := v.(map[string]any)
-		if err != nil || !ok {
-			im.dropped("%s: not a JSON object", f)
+		if !ok {
+			im.dropped("%s: not a JSON object (%s)", f, jsonKind(v))
 			continue
 		}
 		mcp, _ := top["mcp"].(map[string]any)
@@ -428,8 +441,6 @@ func (im *importer) mcpFile(p string) {
 	im.mcpObject(f.MCPServers, im.relTo(p))
 }
 
-var envNameRe = regexp.MustCompile(envNamePattern)
-
 var claudeEnvRef = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)(:-[^}]*)?\}$`)
 
 // mcpObject imports an mcpServers object (Claude Code shape).
@@ -452,9 +463,19 @@ func (im *importer) mcpObject(servers map[string]json.RawMessage, from string) {
 		}
 		srv := importMCPServer{Command: s.Command, Args: s.Args}
 		for _, k := range sortedKeys(s.Env) {
-			srv.Env = append(srv.Env, k)
-			if m := claudeEnvRef.FindStringSubmatch(s.Env[k]); m == nil || m[1] != k {
+			m := claudeEnvRef.FindStringSubmatch(s.Env[k])
+			switch {
+			case m == nil || m[1] != k:
+				srv.Env = append(srv.Env, k)
 				im.note("%s mcp %s: the value of %s was dropped; set it in the daemon's environment", from, name, k)
+			case m[2] != "":
+				// ${VAR:-default}: the server worked without VAR, on the
+				// default. A pack lists names only, so VAR becomes optional
+				// and the default is reported, never silently lost.
+				srv.Env = append(srv.Env, k+"?")
+				im.note("%s mcp %s: %s had the default %q (${%s:-…}); it is optional in the pack, and the default is not carried over: set %s=%s in the daemon's environment to keep it", from, name, k, m[2][2:], k, k, m[2][2:])
+			default:
+				srv.Env = append(srv.Env, k)
 			}
 		}
 		im.addMCP(name, srv, from)
@@ -470,21 +491,29 @@ func (im *importer) addMCP(name string, srv importMCPServer, from string) {
 		im.dropped("%s mcp %s: no usable name, or a server of that name was already imported", from, name)
 		return
 	}
-	for _, e := range srv.Env {
-		if !envNameRe.MatchString(e) {
-			im.dropped("%s mcp %s: %q is not an environment variable name", from, name, e)
-			return
-		}
-	}
 	for _, a := range append([]string{srv.Command}, srv.Args...) {
-		if strings.Contains(a, "${") || strings.Contains(a, "{env:") || strings.Contains(a, "{file:") {
-			im.dropped("%s mcp %s: its command line uses a placeholder (%q); pass the value through env instead", from, name, a)
-			return
-		}
 		if logging.RedactString(a) != a {
 			im.dropped("%s mcp %s: its command line holds what looks like a credential", from, name)
 			return
 		}
+	}
+	// mcp.jsonc's own rules (validate.go): a server the converted pack
+	// could not hold is dropped with the reason, never left to fail the
+	// whole import's validation.
+	def := map[string]any{"command": srv.Command}
+	if len(srv.Args) > 0 {
+		def["args"] = toAnyList(srv.Args)
+	}
+	if len(srv.Env) > 0 {
+		def["env"] = toAnyList(srv.Env)
+	}
+	if err := checkSecrets(def, "servers."+n); err != nil {
+		im.dropped("%s mcp %s: %v", from, name, err)
+		return
+	}
+	if _, err := parseMCPServer(n, def); err != nil {
+		im.dropped("%s mcp %s: %v", from, name, err)
+		return
 	}
 	if im.mcpServers == nil {
 		im.mcpServers = map[string]*importMCPServer{}
@@ -495,6 +524,23 @@ func (im *importer) addMCP(name string, srv importMCPServer, from string) {
 		im.manifest.Requires.Tools = append(im.manifest.Requires.Tools, tool)
 	}
 	im.imported("MCP server %s ← %s (env names kept, values dropped)", n, from)
+}
+
+// rawKind names the JSON kind of raw ("a list", "a number"…).
+func rawKind(raw json.RawMessage) string {
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return "not JSON"
+	}
+	return jsonKind(v)
+}
+
+func toAnyList(l []string) []any {
+	out := make([]any, len(l))
+	for i, s := range l {
+		out[i] = s
+	}
+	return out
 }
 
 func (im *importer) writeMCP() error {

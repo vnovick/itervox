@@ -61,6 +61,8 @@ const (
 
 var packNameRe = regexp.MustCompile(namePattern)
 
+var envNameRe = regexp.MustCompile(envNamePattern)
+
 // PackBackends are the backends a pack may declare support for (design
 // §5), in display order.
 var PackBackends = []string{"claude", "codex", "cursor", "opencode", "omp"}

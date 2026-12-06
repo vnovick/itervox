@@ -237,54 +237,69 @@ func readMCP(dir, rel string) ([]MCPServer, error) {
 	}
 	var out []MCPServer
 	for _, name := range sortedKeys(servers) {
-		at := "servers." + name
-		if !mcpNameRe.MatchString(name) {
-			return nil, fmt.Errorf("%s: server names are lower-case letters, digits, '-' or '_'", at)
-		}
-		s, ok := servers[name].(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("%s must be an object {command, args, env}", at)
-		}
-		srv := MCPServer{Name: name}
-		for k, val := range s {
-			switch k {
-			case "command":
-				srv.Command, _ = val.(string)
-			case "args":
-				l, ok := stringList(val)
-				if !ok {
-					return nil, fmt.Errorf("%s.args must be a list of strings", at)
-				}
-				srv.Args = l
-			case "env":
-				l, ok := stringList(val)
-				if !ok {
-					return nil, fmt.Errorf("%s.env must be a list of variable names", at)
-				}
-				for _, e := range l {
-					if !regexp.MustCompile(envNamePattern).MatchString(e) {
-						return nil, fmt.Errorf("%s.env: %q is not a variable name (names only, never values)", at, e)
-					}
-				}
-				srv.Env = l
-			default:
-				return nil, fmt.Errorf("%s: unknown key %q (keys: command, args, env)", at, k)
-			}
-		}
-		if strings.TrimSpace(srv.Command) == "" {
-			return nil, fmt.Errorf("%s.command is required", at)
-		}
-		// Each backend's config expands its own placeholders (OpenCode
-		// reads a file for {file:…}); a pack's command line carries none,
-		// so a definition means the same on every backend.
-		for _, a := range append([]string{srv.Command}, srv.Args...) {
-			if strings.Contains(a, "${") || strings.Contains(a, "{env:") || strings.Contains(a, "{file:") {
-				return nil, fmt.Errorf("%s: command and args are literal; ${…}, {env:…} and {file:…} are not expanded (list variables in env)", at)
-			}
+		srv, err := parseMCPServer(name, servers[name])
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, srv)
 	}
 	return out, nil
+}
+
+// parseMCPServer checks one mcp.jsonc server definition (the parsed JSON
+// value under servers.<name>): the one rule readMCP and `pack import`
+// share, so an import drops exactly the servers a pack could not hold.
+func parseMCPServer(name string, v any) (MCPServer, error) {
+	at := "servers." + name
+	if !mcpNameRe.MatchString(name) {
+		return MCPServer{}, fmt.Errorf("%s: server names are lower-case letters, digits, '-' or '_'", at)
+	}
+	s, ok := v.(map[string]any)
+	if !ok {
+		return MCPServer{}, fmt.Errorf("%s must be an object {command, args, env}", at)
+	}
+	srv := MCPServer{Name: name}
+	for k, val := range s {
+		switch k {
+		case "command":
+			c, ok := val.(string)
+			if !ok {
+				return MCPServer{}, fmt.Errorf("%s.command must be a string (the program; its arguments go in args), not %s", at, jsonKind(val))
+			}
+			srv.Command = c
+		case "args":
+			l, ok := stringList(val)
+			if !ok {
+				return MCPServer{}, fmt.Errorf("%s.args must be a list of strings", at)
+			}
+			srv.Args = l
+		case "env":
+			l, ok := stringList(val)
+			if !ok {
+				return MCPServer{}, fmt.Errorf("%s.env must be a list of variable names", at)
+			}
+			for _, e := range l {
+				if !envNameRe.MatchString(e) {
+					return MCPServer{}, fmt.Errorf("%s.env: %q is not a variable name (names only, never values)", at, e)
+				}
+			}
+			srv.Env = l
+		default:
+			return MCPServer{}, fmt.Errorf("%s: unknown key %q (keys: command, args, env)", at, k)
+		}
+	}
+	if strings.TrimSpace(srv.Command) == "" {
+		return MCPServer{}, fmt.Errorf("%s.command is required", at)
+	}
+	// Each backend's config expands its own placeholders (OpenCode
+	// reads a file for {file:…}); a pack's command line carries none,
+	// so a definition means the same on every backend.
+	for _, a := range append([]string{srv.Command}, srv.Args...) {
+		if strings.Contains(a, "${") || strings.Contains(a, "{env:") || strings.Contains(a, "{file:") {
+			return MCPServer{}, fmt.Errorf("%s: command and args are literal; ${…}, {env:…} and {file:…} are not expanded (list variables in env)", at)
+		}
+	}
+	return srv, nil
 }
 
 func stringList(v any) ([]string, bool) {

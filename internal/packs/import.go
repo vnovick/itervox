@@ -245,8 +245,16 @@ func (im *importer) addProfile(name, description, instructions, backend, model, 
 	if model != "" && backend != "" {
 		p.Models = map[string]string{backend: model}
 	}
-	im.put(p.SoulFile, []byte(soul), from)
-	im.put(p.InstructionsFile, []byte(strings.TrimSpace(instructions)+"\n"), from)
+	// A profile whose SOUL.md or INSTRUCTIONS.md put refused (over the
+	// size cap) is dropped whole, never recorded pointing at a file that
+	// is not in the pack.
+	if !im.put(p.SoulFile, []byte(soul), from+" (as SOUL.md)") ||
+		!im.put(p.InstructionsFile, []byte(strings.TrimSpace(instructions)+"\n"), from+" (as INSTRUCTIONS.md)") {
+		delete(im.out.Files, p.SoulFile)
+		delete(im.out.Files, p.InstructionsFile)
+		im.dropped("profile %s ← %s: not imported (its files did not fit)", name, from)
+		return
+	}
 	im.manifest.profiles[name] = p
 	im.imported("profile %s ← %s", name, from)
 }
@@ -311,8 +319,16 @@ func (im *importer) addSkill(dir, from string) {
 		return nil
 	})
 	if _, ok := im.out.Files["skills/"+name+"/SKILL.md"]; !ok {
+		// Not a skill: none of the folder's files stay in the pack, so a
+		// later folder of the same name never absorbs them.
+		prefix := "skills/" + name + "/"
+		for rel := range im.out.Files {
+			if strings.HasPrefix(rel, prefix) {
+				delete(im.out.Files, rel)
+			}
+		}
 		if !walkFailed {
-			im.dropped("%s: no SKILL.md", from)
+			im.dropped("%s: no SKILL.md (or it could not be imported); the skill was not imported", from)
 		}
 		return
 	}
