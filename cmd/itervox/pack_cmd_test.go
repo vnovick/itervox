@@ -277,3 +277,33 @@ func TestPackInstallReviewShowsWhatThePackAsksFor(t *testing.T) {
 		assert.Contains(t, review, want)
 	}
 }
+
+// TestPackEnableLocalStartsFromTheProjectList: a local packs list replaces
+// the project's whole, so the first local edit starts from the project's
+// list instead of dropping its packs.
+func TestPackEnableLocalStartsFromTheProjectList(t *testing.T) {
+	packs.SetDaemonVersion("0.3.5")
+	prevTTY := packStdinIsTerminal
+	t.Cleanup(func() { packStdinIsTerminal = prevTTY })
+	packStdinIsTerminal = func() bool { return false }
+	wf := packTestProject(t)
+	for _, name := range []string{"acme/one", "acme/two"} {
+		src := filepath.Join(t.TempDir(), "p")
+		require.NoError(t, packs.New(src, name))
+		code, _, errOut := runPackCmd(t, "", "install", src, "--yes", "--workflow", wf)
+		require.Equal(t, 0, code, errOut)
+	}
+	code, _, errOut := runPackCmd(t, "", "enable", "acme/one", "--workflow", wf)
+	require.Equal(t, 0, code, errOut)
+	code, out, errOut := runPackCmd(t, "", "enable", "acme/two", "--local", "--workflow", wf)
+	require.Equal(t, 0, code, errOut)
+	assert.Contains(t, out, "starting from the project's")
+	cfg, err := config.Load(wf)
+	require.NoError(t, err)
+	var names []string
+	for _, p := range cfg.Packs {
+		names = append(names, p.Name)
+	}
+	assert.Equal(t, []string{"acme/one", "acme/two"}, names, "the project's pack stays enabled")
+	assert.Equal(t, config.LayerLocal, cfg.PacksLayer)
+}

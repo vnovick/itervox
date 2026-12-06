@@ -393,6 +393,26 @@ func readLayerPacks(path string) ([]any, error) {
 	return l, nil
 }
 
+// layerPacksForEdit is the packs list enable/disable start from. packs is a
+// list section: a local file that sets it replaces the project's list whole,
+// so a local list started from nothing would silently disable every pack the
+// project enables. When the local file sets no list yet, it starts from the
+// project's.
+func layerPacksForEdit(workflow, layer, path string, out io.Writer) ([]any, error) {
+	list, err := readLayerPacks(path)
+	if err != nil || layer != config.LayerLocal || list != nil {
+		return list, err
+	}
+	project, err := readLayerPacks(config.ProjectSettingsPath(workflow))
+	if err != nil {
+		return nil, err
+	}
+	if len(project) > 0 {
+		_, _ = fmt.Fprintf(out, "%s sets no packs list yet; starting from the project's (a local list replaces it whole).\n", path)
+	}
+	return slices.Clone(project), nil
+}
+
 // writeLayerPacks sets the packs list of a settings layer and loads the
 // workflow with it; a change the workflow does not load with is undone.
 func writeLayerPacks(workflow, layer string, list []any, errOut io.Writer, verb string) bool {
@@ -456,7 +476,7 @@ func packEnable(workflow, ref string, profiles []string, local bool, out, errOut
 	}
 	layer := packLayer(local)
 	path := config.SettingsLayerPath(workflow, layer)
-	list, err := readLayerPacks(path)
+	list, err := layerPacksForEdit(workflow, layer, path, out)
 	if err != nil {
 		_, _ = fmt.Fprintf(errOut, "itervox pack enable: %v\n", err)
 		return 1
@@ -503,7 +523,7 @@ func packEnable(workflow, ref string, profiles []string, local bool, out, errOut
 func packDisable(workflow, name string, local bool, out, errOut io.Writer) int {
 	layer := packLayer(local)
 	path := config.SettingsLayerPath(workflow, layer)
-	list, err := readLayerPacks(path)
+	list, err := layerPacksForEdit(workflow, layer, path, out)
 	if err != nil {
 		_, _ = fmt.Fprintf(errOut, "itervox pack disable: %v\n", err)
 		return 1

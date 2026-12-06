@@ -593,9 +593,12 @@ so every binary that loads a project's config must link `internal/packs`
 (cmd/itervox does; `internal/evals` blank-imports it). The resolver verifies
 the installed files against the lock (refused on mismatch), adds pack
 profiles as `<packname>.<profile>` with `AgentProfile.Pack` set (a project
-profile of the same name wins and is listed in `ShadowedProfiles`), records
-playbooks and the rules file on `cfg.Packs` (read by `playbook.LoadFor` and
-`rules.ResolveWithPacks`), and applies the permissions envelope: defaults
+profile of the same name wins and is listed in `ShadowedProfiles`), keeps
+the lock-checked bytes of the playbooks and the rules file on `cfg.Packs`
+(`PackPlaybook.Data`, `RulesData`: `playbook.LoadFor` and
+`rules.ResolveWithPacks` parse those and never re-read the pack directory,
+so a file changed after the load reaches no run), and applies the
+permissions envelope: defaults
 for the pack's profiles, a ceiling that fails the load naming pack + key,
 unless `override_permissions: true` in the **local** layer (recorded in
 `ResolvedPack.Loosened`). `cfg.Packs`, `cfg.PackEntries` and
