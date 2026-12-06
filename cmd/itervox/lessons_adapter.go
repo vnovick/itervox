@@ -18,13 +18,10 @@ import (
 // proposed-lesson count the snapshot carries for the nav item.
 
 // newMemoryAdapter is the Memory page's client wired to the orchestrator:
-// run history for usage and lesson health, and the reviewer profile as the
-// default lesson drafter.
+// run history for usage and lesson health, and the lesson drafter as the
+// drafting goroutine resolves it.
 func newMemoryAdapter(cfg *config.Config, orch *orchestrator.Orchestrator) *memoryAdapter {
-	return &memoryAdapter{cfg: cfg, history: orch.RunHistory, enforcement: orch, semantic: orch.MemorySemantic(), failures: orch.RecordFailure, reviewerProfile: func() string {
-		p, _ := orch.ReviewerCfg()
-		return p
-	}}
+	return &memoryAdapter{cfg: cfg, history: orch.RunHistory, enforcement: orch, semantic: orch.MemorySemantic(), failures: orch.RecordFailure, drafter: orch.LessonDrafter}
 }
 
 // ApproveLesson implements server.MemoryClient.
@@ -51,12 +48,8 @@ func (a *memoryAdapter) RejectLesson(id string) (server.MemoryEntryView, error) 
 func (a *memoryAdapter) lessonsView() server.MemoryLessonsView {
 	lc := a.cfg.Memory.Lessons
 	drafter := "template"
-	name := lc.Profile
-	if name == "" && a.reviewerProfile != nil {
-		name = a.reviewerProfile()
-	}
-	if name != "" && name != config.LessonProfileTemplate {
-		drafter = "profile:" + name
+	if a.drafter != nil {
+		drafter = a.drafter()
 	}
 	rejected, err := a.store().Rejected()
 	if err != nil {

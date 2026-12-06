@@ -71,15 +71,27 @@ func TestMemoryBM25RanksRelevantAboveUnrelatedWhereOverlapTied(t *testing.T) {
 	assert.Len(t, sel.Candidates, len(entries))
 }
 
-// TestMemoryBM25TagsAndLabelsWeighted: a tag naming the issue's label
-// outranks the same word in passing text; stemming joins inflections.
+// TestMemoryBM25TagsAndLabelsWeighted: a tag outranks the same word in an
+// entry's text even though the tag makes the entry longer, and a label
+// outranks a title word; stemming joins inflections. The fixtures tie (or
+// favour the other entry on length) without the weights, so each weight
+// decides its own check.
 func TestMemoryBM25TagsAndLabelsWeighted(t *testing.T) {
 	entries := []Entry{
-		entry("a-text", "Billing totals are rounded; billing exports too.", func(e *Entry) { e.Text += " The web app shows them." }),
+		entry("a-text", "Use the shared web component."),
 		entry("b-tag", "Use the shared button component.", func(e *Entry) { e.Tags = []string{"web"} }),
 	}
 	ranked, _ := rank(entries, Target{Title: "Broken page", Labels: []string{"web"}}, nil)
-	assert.Equal(t, "b-tag", ranked[0].ID)
+	assert.Equal(t, "b-tag", ranked[0].ID, "the tag weight beats the shorter text")
+	assert.Greater(t, ranked[0].score, ranked[1].score)
+
+	byLabel := []Entry{
+		entry("a-title", "checkout flow stays slow"),
+		entry("b-label", "mobile flow stays slow"),
+	}
+	ranked, _ = rank(byLabel, Target{Title: "checkout", Labels: []string{"mobile"}}, nil)
+	assert.Equal(t, "b-label", ranked[0].ID, "a label counts more than a title word")
+	assert.Greater(t, ranked[0].score, ranked[1].score)
 
 	assert.Equal(t, []string{"retry", "retry", "retry", "test", "test", "run", "install", "pass"},
 		tokens("retries retried retry tests testing running install pass"))
@@ -411,6 +423,23 @@ func TestMemorySearchEntries(t *testing.T) {
 		assert.NotContains(t, []string{"pinned-other", "proposed", "reviewer"}, h.ID)
 		assert.Positive(t, h.Score)
 	}
+	// The filters on their own, where the left-out entries would rank first
+	// if they got through: a proposed entry and another profile's entry
+	// that match better than the one that may be returned, and a pinned
+	// entry that matches nothing.
+	small := []Entry{
+		entry("ok", "deploy step"),
+		entry("proposed", "deploy rollout deploy rollout", func(e *Entry) { e.Status = StatusProposed }),
+		entry("reviewer", "deploy rollout deploy rollout", func(e *Entry) { e.Profiles = []string{"reviewer"} }),
+		entry("pinned-other", "unrelated pinned thing", pin),
+	}
+	filtered, _ := SearchEntries(small, "deploy rollout", "implementer", MaxSearchLimit, nil)
+	ids := make([]string, 0, len(filtered))
+	for _, h := range filtered {
+		ids = append(ids, h.ID)
+	}
+	assert.Equal(t, []string{"ok"}, ids, "only active entries in scope for the profile; pinned gets no priority")
+
 	rev, _ := SearchEntries(entries, "deploy reviewer", "reviewer", 3, nil)
 	require.Len(t, rev, 3)
 	assert.Equal(t, "reviewer", rev[0].ID, "a profile-scoped entry reaches its profile")

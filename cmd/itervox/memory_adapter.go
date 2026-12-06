@@ -27,10 +27,10 @@ import (
 type memoryAdapter struct {
 	cfg     *config.Config
 	history func() []orchestrator.CompletedRun
-	// reviewerProfile reads agent.reviewer_profile (cfgMu-guarded, so
-	// through the orchestrator's accessor): the default lesson drafter
-	// (#203). Nil in tests.
-	reviewerProfile func() string
+	// drafter is what drafts lessons (#203), resolved by the orchestrator
+	// exactly as its drafting goroutine resolves it
+	// (Orchestrator.LessonDrafter). Nil in tests: "template".
+	drafter func() string
 	// enforcement accepts / dismisses enforcement suggestions (#217); the
 	// orchestrator, which owns the tracker. Nil in tests that do not use it.
 	enforcement lessonEnforcer

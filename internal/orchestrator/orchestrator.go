@@ -15,6 +15,7 @@ import (
 	"github.com/vnovick/itervox/internal/agentactions"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/depsanalysis"
+	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/guardrails"
 	"github.com/vnovick/itervox/internal/logbuffer"
 	"github.com/vnovick/itervox/internal/memory"
@@ -442,6 +443,12 @@ type Orchestrator struct {
 	// loop exits (the drafting call's context is Run's, so it ends
 	// promptly).
 	lessonWg sync.WaitGroup
+	// enforceMu serializes AcceptLessonEnforcement (HTTP goroutines, never
+	// the loop) and guards enforceCreated: the "Enforce:" issues created
+	// whose acceptance could not be recorded on the lesson yet (lesson id
+	// -> issue), so a retry records that issue instead of filing another.
+	enforceMu      sync.Mutex
+	enforceCreated map[string]*domain.Issue
 
 	// findOpenPRURL and setPRBase are the gh seams for stacked-PR base
 	// handling (#73); nil means workspace.FindOpenPRURL / workspace.SetPRBase.
@@ -508,6 +515,9 @@ type Orchestrator struct {
 	// trackerReadBudgetOverride replaces trackerReadBudget's derived bound
 	// when non-zero (#187). Tests only; set before Run.
 	trackerReadBudgetOverride time.Duration
+	// trackerReadGraceOverride replaces trackerReadWatchdogGrace when
+	// non-zero. Tests only; set before Run.
+	trackerReadGraceOverride time.Duration
 	// trackerBreakerCooldownOverride replaces trackerBreakerCooldown's
 	// derived bound when non-zero (#187). Tests only; set before Run.
 	trackerBreakerCooldownOverride time.Duration
@@ -529,7 +539,7 @@ func New(cfg *config.Config, tr tracker.Tracker, runner agent.Runner, wm workspa
 	if sshHostDescs == nil {
 		sshHostDescs = make(map[string]string)
 	}
-	return &Orchestrator{
+	o := &Orchestrator{
 		cfg:               cfg,
 		tracker:           tr,
 		runner:            runner,
@@ -550,6 +560,8 @@ func New(cfg *config.Config, tr tracker.Tracker, runner agent.Runner, wm workspa
 		guardApprovals:    guardrails.NewApprovals(),
 		memorySemantic:    newMemorySemantic(cfg),
 	}
+	o.memorySemantic.OnCacheWriteFailure(o.recordVectorCacheFailure)
+	return o
 }
 
 // logger returns o.Logger when set, otherwise slog.Default() — see Logger's

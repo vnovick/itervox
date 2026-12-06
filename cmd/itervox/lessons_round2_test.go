@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -229,4 +231,59 @@ func TestLessonRevertScanReadsRevertedPRs(t *testing.T) {
 	got, err = lessonRevertScan(cfg, filepath.Join(repo, "WORKFLOW.md"))(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, got)
+}
+
+// TestLessonRuleIDLongIDsDoNotCollide: two hand-written 58-character entry
+// ids that share their first 57 characters get different rule ids, each a
+// valid rules id (64 characters at most); a short id keeps lesson-<id>.
+func TestLessonRuleIDLongIDsDoNotCollide(t *testing.T) {
+	prefix := strings.Repeat("a", 57)
+	idA, idB := prefix+"x", prefix+"y"
+	require.Len(t, idA, 58)
+	ruleA, ruleB := lessonRuleID(idA), lessonRuleID(idB)
+	assert.NotEqual(t, ruleA, ruleB)
+	assert.LessOrEqual(t, len(ruleA), 64)
+	assert.LessOrEqual(t, len(ruleB), 64)
+	assert.Equal(t, "lesson-m-0123456789", lessonRuleID("m-0123456789"))
+	assert.Equal(t, ruleA, lessonRuleID(idA), "stable, so a retry finds its own rule")
+
+	path := filepath.Join(t.TempDir(), "rules.json")
+	require.NoError(t, rules.SaveRules(path, []rules.Rule{
+		{ID: ruleA, Severity: rules.SeverityShould, Text: "one"},
+		{ID: ruleB, Severity: rules.SeverityShould, Text: "two"},
+	}, ""), "the rules layer accepts both ids side by side")
+	assert.Len(t, rules.ReadLayer(rules.LayerProject, path).Rules, 2)
+}
+
+// TestLessonRevertScanReportsGitFailures: a missing base branch is no
+// error, but git failing for any other reason is, so the loop's
+// "reverted-PR scan failed" warning fires: a cancelled context, git not
+// starting, a directory that is no repository, and the base-branch log
+// failing after the ref resolved.
+func TestLessonRevertScanReportsGitFailures(t *testing.T) {
+	repo := hotspotFixture(t)
+	got, err := revertScanWith(gitexecHotspotGit, hotspotSource{repo: repo, base: "trunk"})(t.Context())
+	require.NoError(t, err, "a missing base branch is nothing to scan")
+	assert.Empty(t, got)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = revertScanWith(gitexecHotspotGit, hotspotSource{repo: repo, base: "main"})(ctx)
+	require.Error(t, err, "a cancelled context")
+
+	_, err = revertScanWith(gitexecHotspotGit, hotspotSource{repo: t.TempDir(), base: "main"})(t.Context())
+	require.Error(t, err, "not a git repository (exit 128)")
+
+	noGit := func(context.Context, string, ...string) ([]byte, error) { return nil, exec.ErrNotFound }
+	_, err = revertScanWith(noGit, hotspotSource{repo: repo, base: "main"})(t.Context())
+	require.ErrorIs(t, err, exec.ErrNotFound, "git did not start")
+
+	logFails := func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		if args[0] == "log" {
+			return nil, errors.New("log failed")
+		}
+		return gitexecHotspotGit(ctx, dir, args...)
+	}
+	_, err = revertScanWith(logFails, hotspotSource{repo: repo, base: "main"})(t.Context())
+	require.ErrorContains(t, err, "log failed")
 }

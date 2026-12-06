@@ -41,12 +41,24 @@ type lessonDraftPlan struct {
 
 // lessonDraftPlan resolves the drafting profile: memory.lessons.profile,
 // else agent.reviewer_profile; "template", an unknown profile or none
-// drafts from the template.
+// drafts from the template. An unknown profile is logged.
 func (o *Orchestrator) lessonDraftPlan() lessonDraftPlan {
+	plan, missing := o.resolveLessonDraftPlan()
+	if missing != "" {
+		slog.Warn("orchestrator: lesson profile not found; drafting lessons from the template", "profile", missing)
+	}
+	return plan
+}
+
+// resolveLessonDraftPlan is THE resolution of the drafting profile, shared
+// by the drafting goroutine (lessonDraftPlan) and the Lessons tab
+// (LessonDrafter). missing names a configured profile that does not exist.
+// Reads cfgMu fields under the lock; safe on any goroutine.
+func (o *Orchestrator) resolveLessonDraftPlan() (plan lessonDraftPlan, missing string) {
 	lc := o.cfg.Memory.Lessons
-	plan := lessonDraftPlan{TokenBudget: lc.DraftTokenBudget, TimeoutMs: lc.DraftTimeoutMs, EnforceThreshold: lc.EnforceThreshold}
+	plan = lessonDraftPlan{TokenBudget: lc.DraftTokenBudget, TimeoutMs: lc.DraftTimeoutMs, EnforceThreshold: lc.EnforceThreshold}
 	if lc.Profile == config.LessonProfileTemplate || o.runner == nil {
-		return plan
+		return plan, ""
 	}
 	o.cfgMu.RLock()
 	name := lc.Profile
@@ -56,19 +68,33 @@ func (o *Orchestrator) lessonDraftPlan() lessonDraftPlan {
 	profile, ok := o.cfg.Agent.Profiles[name]
 	o.cfgMu.RUnlock()
 	if name == "" || !ok {
-		if name != "" {
-			slog.Warn("orchestrator: lesson profile not found; drafting lessons from the template", "profile", name)
-		}
-		return plan
+		return plan, name
 	}
 	target := resolveDispatchTarget(dispatchTargetInput{
 		DefaultCommand: o.cfg.Agent.Command, DefaultBackend: o.cfg.Agent.Backend, Profile: &profile,
 	})
 	if target.RunnerCommand == "" {
-		return plan
+		return plan, ""
 	}
 	plan.Profile, plan.Command = name, target.RunnerCommand
-	return plan
+	return plan, ""
+}
+
+// draftedBy labels what this plan drafts with: "profile:<name>", or
+// "template" when it calls no profile.
+func (p lessonDraftPlan) draftedBy() string {
+	if p.Command == "" {
+		return "template"
+	}
+	return "profile:" + p.Profile
+}
+
+// LessonDrafter is what drafts lessons now ("profile:<name>" or
+// "template"), resolved exactly as the drafting goroutine resolves it. The
+// Lessons tab shows it; HTTP goroutines may call it.
+func (o *Orchestrator) LessonDrafter() string {
+	plan, _ := o.resolveLessonDraftPlan()
+	return plan.draftedBy()
 }
 
 // draftAndPropose drafts a candidate and writes the proposal. A correction
@@ -152,7 +178,7 @@ func (o *Orchestrator) draftWithAgent(ctx context.Context, cand memory.Candidate
 	if !ok {
 		return memory.Draft{}, errors.New("orchestrator: lesson drafting turn returned no usable lesson")
 	}
-	d.DraftedBy = "profile:" + plan.Profile
+	d.DraftedBy = plan.draftedBy()
 	return d, nil
 }
 

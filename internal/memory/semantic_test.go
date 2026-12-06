@@ -24,6 +24,7 @@ type gateEmbedder struct {
 	entered chan struct{}
 	release chan struct{}
 	calls   atomic.Int64
+	inputs  atomic.Int64 // texts embedded, over every call
 	name    string
 }
 
@@ -31,6 +32,7 @@ func (g *gateEmbedder) Name() string { return "gate" + g.name }
 
 func (g *gateEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
 	g.calls.Add(1)
+	g.inputs.Add(int64(len(texts)))
 	if g.entered != nil {
 		select {
 		case g.entered <- struct{}{}:
@@ -90,6 +92,37 @@ func TestMemoryVectorCacheKeptWhenMemoryFileUnparseable(t *testing.T) {
 	assert.Equal(t, calls, emb.calls.Load(), "a fresh process still finds every vector on disk")
 }
 
+// TestMemoryVectorCacheWriteFailureReportedOnce: a vector cache file that
+// cannot be written (a directory in its place) is reported once per run
+// of failures, not every warm-up; the vectors stay in memory; a write that
+// succeeds ends the run, so the next failure is reported again.
+func TestMemoryVectorCacheWriteFailureReportedOnce(t *testing.T) {
+	wf := tempWorkflow(t)
+	emb := &gateEmbedder{}
+	sem := NewSemantic(wf, emb, time.Second)
+	var reported []error
+	sem.OnCacheWriteFailure(func(err error) { reported = append(reported, err) })
+	e := entry("a", "deploy on fridays is frozen")
+	writeProjectEntries(t, wf, e)
+	cache := VectorCachePath(wf, ScopeProject)
+	require.NoError(t, os.MkdirAll(cache, 0o755)) // the write's rename fails
+	ctx := context.Background()
+
+	require.NoError(t, sem.WarmEntries(ctx))
+	require.NoError(t, sem.WarmEntries(ctx))
+	require.Len(t, reported, 1, "reported once, not on every warm-up")
+	_, ok := sem.EntryVector(e)
+	assert.True(t, ok, "the vector is kept in memory")
+
+	require.NoError(t, os.Remove(cache))
+	require.NoError(t, sem.WarmEntries(ctx))
+	assert.Len(t, cachedKeys(t, wf, sem), 1, "written once it can be")
+	require.NoError(t, os.Remove(cache))
+	require.NoError(t, os.MkdirAll(cache, 0o755))
+	require.NoError(t, sem.WarmEntries(ctx))
+	assert.Len(t, reported, 2, "a new run of failures is reported again")
+}
+
 // TestMemoryConcurrentWarmUpsNeverWriteAnOlderList: warm-ups are
 // serialized and read the memory file once they hold the lock, so a slow
 // warm-up (the startup one) that finishes while a newer one waits never
@@ -116,14 +149,20 @@ func TestMemoryConcurrentWarmUpsNeverWriteAnOlderList(t *testing.T) {
 		t.Fatal("a second warm-up ran while the first held the lock")
 	case <-time.After(50 * time.Millisecond):
 	}
+	select {
+	case <-emb.entered:
+		t.Fatal("a second warm-up reached the embedder while the first held the lock")
+	default:
+	}
 	close(emb.release)
 	require.NoError(t, <-slow)
 	require.NoError(t, <-fast)
 
 	assert.Equal(t, map[string]bool{keyOf(sem, e1): true, keyOf(sem, e2): true}, cachedKeys(t, wf, sem))
-	assert.Equal(t, int64(2), emb.calls.Load(), "e1 once, then e2 once")
+	assert.Equal(t, int64(2), emb.inputs.Load(), "e1 once, then e2 once: no entry is embedded twice")
 
-	// A waiting warm-up gives up with its context instead of queueing past it.
+	// A waiting warm-up gives up with its context instead of queueing past
+	// it, and never reaches the embedder.
 	blocked := &gateEmbedder{name: "-other", entered: make(chan struct{}, 1), release: make(chan struct{})}
 	s2 := NewSemantic(wf, blocked, 10*time.Second)
 	first := make(chan error, 1)
@@ -132,8 +171,13 @@ func TestMemoryConcurrentWarmUpsNeverWriteAnOlderList(t *testing.T) {
 	short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
 	defer cancel()
 	assert.ErrorIs(t, s2.WarmEntries(short), context.DeadlineExceeded)
+	assert.Equal(t, int64(1), blocked.calls.Load(), "the waiting warm-up never called the embedder")
+	// TryWarmEntries does not wait at all.
+	assert.ErrorIs(t, s2.TryWarmEntries(ctx), ErrWarmBusy)
+	assert.Equal(t, int64(1), blocked.calls.Load())
 	close(blocked.release)
 	require.NoError(t, <-first)
+	require.NoError(t, s2.TryWarmEntries(ctx), "the lock is free again")
 }
 
 // TestMemorySemanticConcurrentUse drives one Semantic the way the daemon

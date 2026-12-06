@@ -1,8 +1,12 @@
 package config_test
 
 import (
+	"bytes"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -136,4 +140,41 @@ func TestMemoryLessonsConfigRoundTrip(t *testing.T) {
 	l := config.LessonsConfig{AutoApproveProject: true}
 	assert.True(t, l.AutoApprove("project"))
 	assert.False(t, l.AutoApprove("private"))
+}
+
+// TestMemoryEmbeddingsUnsetKeyWarnsAtLoad: an embeddings api_key naming an
+// unset environment variable still loads (no key: the requests carry none
+// and hybrid search falls back to BM25), but the load warns once and
+// EmbeddingsKeyWarning (what itervox doctor reports) names the variable.
+// With memory.search bm25 the key is unused: no warning. An unknown
+// memory.lessons.scope warns too and uses private.
+func TestMemoryEmbeddingsUnsetKeyWarnsAtLoad(t *testing.T) {
+	t.Setenv("ITERVOX_TEST_UNSET_EMBED_KEY", "")
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(prev)
+
+	block := "memory:\n  search: %s\n  lessons:\n    scope: %s\n  embeddings:\n    endpoint: http://127.0.0.1:1/v1/embeddings\n    api_key: $ITERVOX_TEST_UNSET_EMBED_KEY\n"
+	cfg, err := config.Load(workflowWithContent(t, minimal(fmt.Sprintf(block, "hybrid", "projects"))))
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Memory.Embeddings.APIKey)
+	assert.Equal(t, "ITERVOX_TEST_UNSET_EMBED_KEY", cfg.Memory.Embeddings.APIKeyUnsetVar)
+	assert.Contains(t, cfg.Memory.EmbeddingsKeyWarning(), "$ITERVOX_TEST_UNSET_EMBED_KEY")
+	assert.Equal(t, 1, strings.Count(buf.String(), "ITERVOX_TEST_UNSET_EMBED_KEY"), "warned once at load: %s", buf.String())
+	assert.Equal(t, "private", cfg.Memory.Lessons.Scope)
+	assert.Contains(t, buf.String(), "memory.lessons.scope")
+
+	buf.Reset()
+	cfg, err = config.Load(workflowWithContent(t, minimal(fmt.Sprintf(block, "bm25", "project"))))
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Memory.EmbeddingsKeyWarning(), "bm25 never uses the key")
+	assert.NotContains(t, buf.String(), "ITERVOX_TEST_UNSET_EMBED_KEY")
+	assert.NotContains(t, buf.String(), "memory.lessons.scope")
+
+	t.Setenv("ITERVOX_TEST_UNSET_EMBED_KEY", "k")
+	cfg, err = config.Load(workflowWithContent(t, minimal(fmt.Sprintf(block, "hybrid", "project"))))
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Memory.EmbeddingsKeyWarning(), "a set variable resolves")
+	assert.Equal(t, "k", cfg.Memory.Embeddings.APIKey)
 }

@@ -33,6 +33,7 @@ import (
 	"github.com/vnovick/itervox/internal/gitexec"
 	"github.com/vnovick/itervox/internal/logbuffer"
 	"github.com/vnovick/itervox/internal/logging"
+	"github.com/vnovick/itervox/internal/memory"
 	"github.com/vnovick/itervox/internal/orchestrator"
 	"github.com/vnovick/itervox/internal/outbox"
 	"github.com/vnovick/itervox/internal/prwatch"
@@ -1818,20 +1819,26 @@ func runAction(args []string) {
 }
 
 // memorySearchActionArgs parses `itervox action memory-search` flags:
-// --query (required) and --limit (1..20, default 5).
+// --query (required, at most memory.MaxSearchQueryBytes) and --limit
+// (1..memory.MaxSearchLimit, default memory.DefaultSearchLimit): the
+// server's own bounds.
 func memorySearchActionArgs(args []string, stderr io.Writer) (string, int, error) {
 	fs := flag.NewFlagSet("action memory-search", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	query := fs.String("query", "", "what to look for in Itervox memory")
-	limit := fs.Int("limit", 5, "most results (1-20)")
+	limit := fs.Int("limit", memory.DefaultSearchLimit, fmt.Sprintf("most results (1-%d)", memory.MaxSearchLimit))
 	if err := fs.Parse(args); err != nil {
 		return "", 0, err
 	}
-	if strings.TrimSpace(*query) == "" {
+	q := strings.TrimSpace(*query)
+	if q == "" {
 		return "", 0, errors.New("--query is required")
 	}
-	if *limit < 1 || *limit > 20 {
-		return "", 0, errors.New("--limit must be between 1 and 20")
+	if len(q) > memory.MaxSearchQueryBytes {
+		return "", 0, fmt.Errorf("--query must be at most %d bytes", memory.MaxSearchQueryBytes)
+	}
+	if *limit < 1 || *limit > memory.MaxSearchLimit {
+		return "", 0, fmt.Errorf("--limit must be between 1 and %d", memory.MaxSearchLimit)
 	}
 	return *query, *limit, nil
 }

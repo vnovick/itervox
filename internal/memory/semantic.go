@@ -2,9 +2,11 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vnovick/itervox/internal/metrics"
@@ -32,6 +34,14 @@ type Semantic struct {
 	// warm serializes WarmEntries (a one-slot semaphore, so a waiting
 	// warm-up gives up when its context ends).
 	warm chan struct{}
+
+	// onCacheWriteFailure is told about the first failed vector cache write
+	// of a run of failures (set once before use; nil: logged only), and
+	// cacheWriteFailing is that run: set by a failed write, cleared by a
+	// successful one, so the failure is warned about once, not every
+	// warm-up.
+	onCacheWriteFailure func(error)
+	cacheWriteFailing   atomic.Bool
 
 	mu      sync.Mutex
 	loaded  bool
@@ -154,6 +164,32 @@ func (s *Semantic) WarmEntries(ctx context.Context) error {
 		return ctx.Err()
 	}
 	defer func() { <-s.warm }()
+	return s.warmEntriesLocked(ctx)
+}
+
+// ErrWarmBusy is TryWarmEntries finding another warm-up running.
+var ErrWarmBusy = errors.New("memory: another entry warm-up is running")
+
+// TryWarmEntries is WarmEntries when no other warm-up holds the lock, and
+// ErrWarmBusy at once when one does (the startup warm-up embedding every
+// entry, say): a caller with its own short budget, a tracker poll, never
+// waits behind it. The entries are warmed by the running warm-up or the
+// next poll; until then selection counts not_ready and uses BM25.
+func (s *Semantic) TryWarmEntries(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	select {
+	case s.warm <- struct{}{}:
+	default:
+		return ErrWarmBusy
+	}
+	defer func() { <-s.warm }()
+	return s.warmEntriesLocked(ctx)
+}
+
+// warmEntriesLocked is WarmEntries' work. Caller holds s.warm.
+func (s *Semantic) warmEntriesLocked(ctx context.Context) error {
 	s.load()
 	name := s.embedder.Name()
 	type item struct {
@@ -242,11 +278,36 @@ func (s *Semantic) WarmEntries(ctx context.Context) error {
 		if sameKeys(have, want) {
 			continue
 		}
-		if err := writeVectorCache(path, name, want, filePerm(sc)); err != nil {
-			slog.Debug("memory: vector cache not written", "scope", sc, "error", err)
-		}
+		s.noteCacheWrite(sc, writeVectorCache(path, name, want, filePerm(sc)))
 	}
 	return firstErr
+}
+
+// OnCacheWriteFailure sets what is told about a failed vector cache write
+// (once per run of failures). Call before the first warm-up; nil-safe.
+func (s *Semantic) OnCacheWriteFailure(f func(error)) {
+	if s != nil {
+		s.onCacheWriteFailure = f
+	}
+}
+
+// noteCacheWrite reports a vector cache write: the first failure of a run
+// of failures is a warning (and reaches onCacheWriteFailure), the repeats
+// are debug; a success ends the run. The in-memory vectors are kept either
+// way, but without the file a restart embeds every entry again.
+func (s *Semantic) noteCacheWrite(sc Scope, err error) {
+	if err == nil {
+		s.cacheWriteFailing.Store(false)
+		return
+	}
+	if !s.cacheWriteFailing.CompareAndSwap(false, true) {
+		slog.Debug("memory: vector cache not written", "scope", sc, "error", err)
+		return
+	}
+	slog.Warn("memory: vector cache not written; every restart embeds the entries again until it can be", "scope", sc, "error", err)
+	if s.onCacheWriteFailure != nil {
+		s.onCacheWriteFailure(err)
+	}
 }
 
 // WarmQueries embeds the query texts not cached yet (batched, bounded by

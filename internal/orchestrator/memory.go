@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -163,6 +164,17 @@ func newMemorySemantic(cfg *config.Config) *memory.Semantic {
 	return memory.NewSemantic(cfg.WorkflowPath, emb, time.Duration(cfg.Memory.Embeddings.TimeoutMs)*time.Millisecond)
 }
 
+// recordVectorCacheFailure records the first failed write of a vector
+// cache file in a run of failures (memory.Semantic calls it once until a
+// write succeeds again): without the file every restart embeds every entry
+// again. Off the loop (a warm-up goroutine); RecordFailure never blocks.
+func (o *Orchestrator) recordVectorCacheFailure(err error) {
+	o.RecordFailure(FailureRecord{
+		Kind: FailureKindPersist, Source: "memory_vectors",
+		Message: fmt.Sprintf("memory vector cache not written: %v", err),
+	})
+}
+
 // memoryWarmStartTimeout bounds the startup warm-up of the entry vectors
 // (the first one embeds every entry the cache files miss).
 const memoryWarmStartTimeout = 2 * time.Minute
@@ -227,7 +239,11 @@ func (o *Orchestrator) warmMemoryForPoll(ctx context.Context, issues []domain.Is
 	if err := sem.WarmQueries(wctx, texts); err != nil {
 		return
 	}
-	_ = sem.WarmEntries(wctx)
+	// Never wait behind another entry warm-up (the startup one can hold the
+	// lock for minutes): this poll's result would be held back for nothing.
+	if err := sem.TryWarmEntries(wctx); errors.Is(err, memory.ErrWarmBusy) {
+		slog.Debug("orchestrator: another memory warm-up is running; this poll skips the entry warm-up")
+	}
 }
 
 // MemorySemantic is the embeddings store of hybrid memory search, nil when

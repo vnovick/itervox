@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -451,7 +452,7 @@ func noteRunEndedDuringPoll(state *State, issueID string) {
 // that ignores its context) has its latch released, so the loop can poll and
 // dispatch again. A late result is then dropped by its generation. Event loop.
 func (o *Orchestrator) reclaimStuckTrackerReads(state *State, now time.Time) {
-	limit := o.trackerReadBudget() + trackerReadWatchdogGrace
+	limit := o.trackerReadBudget() + cmp.Or(o.trackerReadGraceOverride, trackerReadWatchdogGrace)
 	if p := &state.TrackerPoll; p.InFlight && now.Sub(p.StartedAt) > limit {
 		o.logger().Warn("orchestrator: tracker poll watchdog fired, releasing the poll",
 			"started_at", p.StartedAt, "limit", limit.String())

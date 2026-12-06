@@ -3,6 +3,8 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -26,18 +28,29 @@ import (
 // lessonRevertScan is Orchestrator.RevertScan: the PRs the base branch of
 // the hotspots repository reverted, newest revert first. A repository
 // without the base branch has nothing to scan (no error: it would be
-// logged every scan).
+// logged every scan); git failing for any other reason (the context ended,
+// git did not run, a broken repository) is an error, so the loop warns.
 func lessonRevertScan(cfg *config.Config, workflowPath string) func(context.Context) ([]orchestrator.RevertedPR, error) {
-	src := hotspotSourceFor(cfg, workflowPath)
+	return revertScanWith(gitexecHotspotGit, hotspotSourceFor(cfg, workflowPath))
+}
+
+// revertScanWith is lessonRevertScan over git (a fake in tests).
+func revertScanWith(git hotspotGit, src hotspotSource) func(context.Context) ([]orchestrator.RevertedPR, error) {
 	return func(ctx context.Context) ([]orchestrator.RevertedPR, error) {
 		ctx, cancel := context.WithTimeout(ctx, hotspotsRefreshTimeout)
 		defer cancel()
-		baseRef := resolveBaseRef(ctx, gitexecHotspotGit, src)
+		baseRef, err := resolveBaseRefErr(ctx, git, src)
+		if err != nil {
+			return nil, fmt.Errorf("lessons: revert scan: %w", err)
+		}
 		if baseRef == "" {
 			slog.Debug("lessons: revert scan skipped: base branch not found", "repo", src.repo, "base", src.base)
 			return nil, nil
 		}
-		reverted := revertedPRs(ctx, gitexecHotspotGit, src.repo, baseRef)
+		reverted, err := revertedPRsErr(ctx, git, src.repo, baseRef)
+		if err != nil {
+			return nil, fmt.Errorf("lessons: revert scan: %w", err)
+		}
 		out := make([]orchestrator.RevertedPR, 0, len(reverted))
 		for n, subject := range reverted {
 			out = append(out, orchestrator.RevertedPR{Number: n, Subject: subject})
@@ -54,10 +67,21 @@ type lessonEnforcer interface {
 	DismissLessonEnforcement(id string) (memory.Entry, error)
 }
 
-// lessonRuleID is the id a promoted lesson's rule gets.
+// lessonRuleIDMax is the longest rule id the rules layer accepts.
+const lessonRuleIDMax = 64
+
+// lessonRuleID is the id a promoted lesson's rule gets: lesson-<entry id>,
+// or, when that would pass the rules' 64-character limit, the entry id cut
+// short plus a hash of the whole id, so two long ids sharing a prefix never
+// get the same rule.
 func lessonRuleID(entryID string) string {
 	id := "lesson-" + entryID
-	return id[:min(len(id), 64)]
+	if len(id) <= lessonRuleIDMax {
+		return id
+	}
+	sum := sha256.Sum256([]byte(entryID))
+	suffix := "-" + hex.EncodeToString(sum[:])[:12]
+	return id[:lessonRuleIDMax-len(suffix)] + suffix
 }
 
 // PromoteLessonToRule implements server.MemoryClient: an approved lesson

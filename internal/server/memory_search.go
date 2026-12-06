@@ -40,9 +40,6 @@ type MemorySearchEntry struct {
 	Score float64 `json:"score"`
 }
 
-// memorySearchDefaultLimit is the limit when the request names none.
-const memorySearchDefaultLimit = 5
-
 // handleAgentMemorySearch is POST
 // /api/v1/agent-actions/{identifier}/memory-search: body {"query": "...",
 // "limit": N}. Gated by the run's action grant (action memory_search); the
@@ -73,7 +70,7 @@ func (s *Server) handleAgentMemorySearch(w http.ResponseWriter, r *http.Request)
 	}
 	limit := body.Limit
 	if limit == 0 {
-		limit = memorySearchDefaultLimit
+		limit = memory.DefaultSearchLimit
 	}
 	if limit < 1 || limit > memory.MaxSearchLimit {
 		writeErrorWithField(w, http.StatusBadRequest, "bad_request", "limit must be between 1 and 20", "limit")

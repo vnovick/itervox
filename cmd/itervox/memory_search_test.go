@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -147,11 +148,16 @@ func TestMemorySearchActionArgs(t *testing.T) {
 	assert.Equal(t, 3, n)
 	_, n, err = memorySearchActionArgs([]string{"--query", "x"}, &stderr)
 	require.NoError(t, err)
-	assert.Equal(t, 5, n)
+	assert.Equal(t, memory.DefaultSearchLimit, n, "the server's default")
 	_, _, err = memorySearchActionArgs(nil, &stderr)
 	assert.Error(t, err)
-	_, _, err = memorySearchActionArgs([]string{"--query", "x", "--limit", "21"}, &stderr)
+	_, _, err = memorySearchActionArgs([]string{"--query", "x", "--limit", strconv.Itoa(memory.MaxSearchLimit + 1)}, &stderr)
 	assert.Error(t, err)
+	_, n, err = memorySearchActionArgs([]string{"--query", "x", "--limit", strconv.Itoa(memory.MaxSearchLimit)}, &stderr)
+	require.NoError(t, err)
+	assert.Equal(t, memory.MaxSearchLimit, n)
+	_, _, err = memorySearchActionArgs([]string{"--query", strings.Repeat("q", memory.MaxSearchQueryBytes+1)}, &stderr)
+	assert.ErrorContains(t, err, "--query must be at most", "refused before the request, like the server")
 }
 
 // TestMemorySearchReportsUnreadableMemoryFile: a memory file that does not

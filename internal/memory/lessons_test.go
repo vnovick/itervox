@@ -85,7 +85,7 @@ func TestProposeLessonDedupesNearDuplicates(t *testing.T) {
 
 	other := lessonCandidate("Never log the API token, redact it.")
 	assert.Equal(t, LessonNew, precheck(t, s, other.CorrectionText()))
-	res3, err := s.ProposeLesson(NewLessonEntry(other, TemplateDraft(other)), ProposeOptions{Scope: ScopeProject, AutoApprove: true})
+	res3, err := s.ProposeLesson(NewLessonEntry(other, TemplateDraft(other)), ProposeOptions{Scope: ScopeProject, AutoApprove: map[Scope]bool{ScopeProject: true}})
 	require.NoError(t, err)
 	assert.Equal(t, LessonApproved, res3.Outcome)
 	assert.Equal(t, StatusActive, res3.Entry.Status)
@@ -178,7 +178,7 @@ func TestProposeLessonFailsClosedOnUnreadableRejections(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, LessonSuppressed, out, "fails closed")
 
-	res, err := s.ProposeLesson(NewLessonEntry(c, TemplateDraft(c)), ProposeOptions{AutoApprove: true})
+	res, err := s.ProposeLesson(NewLessonEntry(c, TemplateDraft(c)), ProposeOptions{AutoApprove: map[Scope]bool{ScopePrivate: true, ScopeProject: true}})
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, ErrInvalid))
 	assert.Empty(t, res.Entry.ID)
@@ -239,4 +239,53 @@ func TestLessonHealthFlagsUnusedAndFailing(t *testing.T) {
 	e.Status = StatusProposed
 	h, _ = HealthOf(e, failing, 1)
 	assert.Equal(t, LessonHealthy, h)
+}
+
+// TestApproveLessonRefusesMoveOntoExistingID: when both files hold a
+// proposed lesson's id (a move interrupted between its two writes),
+// approving it into the other file is a conflict and writes nothing: the
+// destination file never gets a second entry with that id and still
+// parses.
+func TestApproveLessonRefusesMoveOntoExistingID(t *testing.T) {
+	s, user, project := testStore(t)
+	c := lessonCandidate("Don't add a dependency for CSV; use the csv helper in src/lib.")
+	res, err := s.ProposeLesson(NewLessonEntry(c, TemplateDraft(c)), ProposeOptions{Scope: ScopePrivate})
+	require.NoError(t, err)
+	b, err := os.ReadFile(user)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(project), 0o755))
+	require.NoError(t, os.WriteFile(project, b, 0o644)) // the interrupted move's first write
+
+	_, err = s.ApproveLesson(res.Entry.ID, ApproveOptions{Scope: ScopePrivate})
+	require.ErrorIs(t, err, ErrConflict)
+	for _, f := range s.List() {
+		require.NoError(t, f.Err, "%s still parses", f.Scope)
+		assert.Len(t, f.Entries, 1, "%s: nothing appended", f.Scope)
+	}
+}
+
+// TestProposeLessonAutoApproveFollowsLandingScope: auto-approval is decided
+// by the scope a lesson lands in, after the private-to-project fallback.
+// With private memory off, a private proposal lands in the shared project
+// file and stays proposed when only private auto-approve is on; with
+// project auto-approve on it is approved there.
+func TestProposeLessonAutoApproveFollowsLandingScope(t *testing.T) {
+	s, _, project := testStore(t)
+	t.Setenv(UserMemoryEnv, "off")
+	c := lessonCandidate("Don't add a dependency for CSV; use the csv helper in src/lib.")
+	res, err := s.ProposeLesson(NewLessonEntry(c, TemplateDraft(c)),
+		ProposeOptions{Scope: ScopePrivate, AutoApprove: map[Scope]bool{ScopePrivate: true}})
+	require.NoError(t, err)
+	assert.Equal(t, ScopeProject, res.Entry.Scope, "private is off: the project file")
+	assert.Equal(t, LessonProposed, res.Outcome, "private auto-approve does not approve into the project file")
+	assert.Equal(t, StatusProposed, res.Entry.Status)
+	assert.Nil(t, res.Entry.Lesson.ApprovedAt)
+	assert.FileExists(t, project)
+
+	other := lessonCandidate("Never log the API token, redact it.")
+	res, err = s.ProposeLesson(NewLessonEntry(other, TemplateDraft(other)),
+		ProposeOptions{Scope: ScopePrivate, AutoApprove: map[Scope]bool{ScopeProject: true}})
+	require.NoError(t, err)
+	assert.Equal(t, ScopeProject, res.Entry.Scope)
+	assert.Equal(t, LessonApproved, res.Outcome, "project auto-approve approves what lands in the project file")
 }

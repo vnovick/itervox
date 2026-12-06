@@ -1,10 +1,12 @@
 package orchestrator
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -287,14 +289,21 @@ func TestTrackerPollEmbeddingsWarmupDoesNotTripWatchdog(t *testing.T) {
 	o, state := memoryOrchestrator(t, cfg, issue)
 	const budget = 300 * time.Millisecond
 	o.trackerReadBudgetOverride = budget
+	// A grace the helper's wait can outlast, so a warm-up that overran the
+	// poll budget would trip the watchdog here (as the loop runs it while
+	// the poll is in flight) instead of only timing out the helper.
+	o.trackerReadGraceOverride = time.Second
 
 	for i := range TrackerBreakerThreshold + 1 {
-		res := pollThroughGoroutine(t, o, state, 10*time.Second, nil)
+		res := pollThroughGoroutine(t, o, state, 10*time.Second, func() {
+			o.reclaimStuckTrackerReads(state, time.Now())
+			require.True(t, state.TrackerPoll.InFlight, "poll %d: the watchdog fired while the warm-up ran", i)
+			time.Sleep(time.Millisecond)
+		})
 		held := res.FinishedAt.Add(res.MemoryWarm).Sub(res.Req.StartedAt)
-		assert.Less(t, held, budget+2*time.Second, "poll %d: the latch is released within the budget", i)
-		assert.Less(t, time.Since(res.Req.StartedAt), budget+trackerReadWatchdogGrace)
-		o.reclaimStuckTrackerReads(state, time.Now())
-		require.True(t, state.TrackerPoll.InFlight, "poll %d: the watchdog did not fire", i)
+		assert.Less(t, held, budget+time.Second, "poll %d: the latch is released within the budget", i)
+		o.reclaimStuckTrackerReads(state, res.FinishedAt.Add(res.MemoryWarm))
+		require.True(t, state.TrackerPoll.InFlight, "poll %d: the watchdog would have fired by the time the result was sent", i)
 		require.True(t, o.acceptTrackerPoll(state, res, time.Now()), "poll %d: the good result is accepted", i)
 		assert.Zero(t, state.TrackerBreaker.ConsecutiveTransportFailures)
 		assert.False(t, state.TrackerBreaker.Open(time.Now()), "an embeddings outage never opens the tracker breaker")
@@ -334,4 +343,67 @@ func TestMemoryNoEmbeddingsWithoutHybridEndpoint(t *testing.T) {
 			assert.Zero(t, srv.requests.Load())
 		})
 	}
+}
+
+// TestPollMemoryWarmupDoesNotWaitBehindStartupWarmup: while the startup
+// warm-up holds the entry warm-up lock (embedding every entry against a
+// slow server), a tracker poll warms its candidates' queries, skips the
+// entry warm-up at once instead of waiting out its own budget for a lock
+// it would not get, and hands its result to the loop promptly. A run
+// selected meanwhile counts not_ready and uses BM25.
+func TestPollMemoryWarmupDoesNotWaitBehindStartupWarmup(t *testing.T) {
+	srv := newEmbedServer(t)
+	srv.hang.Store(true)
+	cfg := automationBaseCfg()
+	cfg.WorkflowPath = memoryProject(t)
+	cfg.Memory = hybridMemory(srv.URL + "/v1/embeddings")
+	cfg.Memory.Embeddings.TimeoutMs = 120_000 // set directly: the startup request hangs until the test ends
+	cfg.Agent.Profiles["implementer"] = implementerProfile
+	issue := domain.Issue{ID: "id1", Identifier: "ENG-1", Title: "pnpm", State: "Todo"}
+	o, state := memoryOrchestrator(t, cfg, issue)
+	const budget = 10 * time.Second
+	o.trackerReadBudgetOverride = budget
+
+	startCtx, stopStart := context.WithCancel(t.Context())
+	o.warmMemoryAtStart(startCtx)
+	t.Cleanup(func() { stopStart(); o.memoryWg.Wait() })
+	require.Eventually(t, func() bool { return srv.requests.Load() > 0 }, 5*time.Second, time.Millisecond,
+		"the startup warm-up holds the lock and is embedding")
+	srv.hang.Store(false) // the poll's own query request answers at once
+
+	res := pollThroughGoroutine(t, o, state, 2*budget, nil)
+	require.NoError(t, res.FetchErr)
+	assert.Less(t, res.MemoryWarm, 2*time.Second,
+		"the poll did not wait out its budget (%s) behind the startup warm-up", budget)
+	_, ok := o.MemorySemantic().QueryVector(memoryTarget("", issue))
+	assert.True(t, ok, "the poll still warmed its candidate's query")
+
+	notReady := metrics.MemoryEmbeddingFallbackCount("not_ready")
+	run := memoryRun(t, o, state, issue)
+	assert.Equal(t, "bm25", run.MemorySearch, "entries not warmed yet: BM25")
+	assert.Greater(t, metrics.MemoryEmbeddingFallbackCount("not_ready"), notReady, "and the fallback is counted")
+}
+
+// TestMemoryVectorCacheWriteFailureRecorded: the orchestrator's embeddings
+// store reports a vector cache file it cannot write to RecentFailures
+// (persist / memory_vectors), once per run of failures.
+func TestMemoryVectorCacheWriteFailureRecorded(t *testing.T) {
+	srv := newEmbedServer(t)
+	cfg := automationBaseCfg()
+	cfg.WorkflowPath = memoryProject(t)
+	cfg.Memory = hybridMemory(srv.URL + "/v1/embeddings")
+	o, _ := memoryOrchestrator(t, cfg, domain.Issue{ID: "id1", Identifier: "ENG-1", Title: "pnpm", State: "Todo"})
+	require.NoError(t, os.MkdirAll(memory.VectorCachePath(cfg.WorkflowPath, memory.ScopeProject), 0o755))
+	require.NoError(t, o.MemorySemantic().WarmEntries(t.Context()))
+	require.NoError(t, o.MemorySemantic().WarmEntries(t.Context()))
+	var got []FailureRecord
+	for len(o.events) > 0 {
+		if ev := <-o.events; ev.Type == EventFailureRecorded {
+			got = append(got, *ev.Failure)
+		}
+	}
+	require.Len(t, got, 1)
+	assert.Equal(t, FailureKindPersist, got[0].Kind)
+	assert.Equal(t, "memory_vectors", got[0].Source)
+	assert.Contains(t, got[0].Message, "memory vector cache not written")
 }

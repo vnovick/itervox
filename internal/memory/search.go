@@ -5,6 +5,10 @@ import "strings"
 // MaxSearchLimit caps how many entries one memory search returns.
 const MaxSearchLimit = 20
 
+// DefaultSearchLimit is how many entries a memory search returns when the
+// request names no limit (the API and `itervox action memory-search`).
+const DefaultSearchLimit = 5
+
 // MaxSearchQueryBytes caps a memory search query.
 const MaxSearchQueryBytes = 2000
 

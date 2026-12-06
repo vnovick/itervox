@@ -132,8 +132,10 @@ type ProposeOptions struct {
 	// Scope is the file a new proposal goes to; private falls back to the
 	// project file when private memory is off.
 	Scope Scope
-	// AutoApprove writes a new lesson as active.
-	AutoApprove bool
+	// AutoApprove writes a new lesson as active when it is set for the
+	// scope the lesson actually lands in (after the private-to-project
+	// fallback): memory.lessons.auto_approve.<scope>.
+	AutoApprove map[Scope]bool
 }
 
 // ProposeResult is the outcome of ProposeLesson.
@@ -246,7 +248,7 @@ func (s Store) ProposeLesson(e Entry, opt ProposeOptions) (ProposeResult, error)
 	e.Created, e.Updated = now, now
 	e.Status = StatusProposed
 	out := LessonProposed
-	if opt.AutoApprove {
+	if opt.AutoApprove[sc] {
 		e.Status = StatusActive
 		t := now
 		e.Lesson.ApprovedAt = &t
@@ -344,6 +346,11 @@ func (s Store) ApproveLesson(id string, opt ApproveOptions) (Entry, error) {
 	dst, err := fs.writable(to)
 	if err != nil {
 		return Entry{}, err
+	}
+	if to != from && slices.ContainsFunc(dst.Entries, func(o Entry) bool { return strings.EqualFold(o.ID, id) }) {
+		// Both files hold the id (a move interrupted between its two
+		// writes): appending would make the destination unparseable.
+		return Entry{}, fmt.Errorf("%w: the %s memory file already has an entry %q; remove one copy first", ErrConflict, to, id)
 	}
 	now := s.now()
 	if opt.Text != nil {
