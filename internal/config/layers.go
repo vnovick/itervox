@@ -49,7 +49,7 @@ var SettingsLayerNames = []string{LayerUser, LayerProject, LayerLocal}
 
 // LayeredSections are the WORKFLOW.md sections a settings file may set.
 // tracker, hooks, dependencies and automations joined in #239.
-var LayeredSections = []string{"agent", "automations", "dependencies", "hooks", "hub", "polling", "server", "tracker", "workspace"}
+var LayeredSections = []string{"agent", "automations", "dependencies", "hooks", "hub", "memory", "polling", "server", "tracker", "workspace"}
 
 // ListSections are the layered sections whose value is a list, not an object
 // of settings: a settings file sets the whole list.

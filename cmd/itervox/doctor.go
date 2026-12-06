@@ -234,6 +234,11 @@ type DoctorReport struct {
 	// agent at (ANTHROPIC_BASE_URL=… claude): one that does not answer
 	// warns. Never changes the exit code.
 	ModelServers ModelServerCheck
+	// MemoryEmbeddingsWarning is set when hybrid memory search's
+	// memory.embeddings.api_key names an unset environment variable
+	// (config.MemoryConfig.EmbeddingsKeyWarning). Never changes the exit
+	// code.
+	MemoryEmbeddingsWarning string
 	// Lanes shows the guardrails.lanes globs in effect and warns where a
 	// verify check is defined by a file outside the human lane. Never
 	// changes the exit code.
@@ -493,6 +498,9 @@ func collectDoctorReport(workflowPath string) (DoctorReport, *config.Config) {
 	report.Isolation = checkIsolation(cfg)
 	report.Permissions = checkPermissions(cfg)
 	report.ModelServers = checkModelServers(cfg)
+	if cfg != nil {
+		report.MemoryEmbeddingsWarning = cfg.Memory.EmbeddingsKeyWarning()
+	}
 	report.Lanes = checkLanes(cfg)
 
 	// Repo readiness (#200): the rows GET /api/v1/repo/readiness serves,
@@ -648,6 +656,9 @@ func renderDoctorReport(r DoctorReport) string {
 	renderIsolationCheck(&b, r.Isolation)
 	renderPermissionsCheck(&b, r.Permissions)
 	renderModelServerCheck(&b, r.ModelServers)
+	if r.MemoryEmbeddingsWarning != "" {
+		fmt.Fprintf(&b, "WARNING: %s\n", r.MemoryEmbeddingsWarning)
+	}
 	renderLanesCheck(&b, r.Lanes)
 	if len(r.GitignoreMissingLines) > 0 {
 		fmt.Fprintf(&b, "WARNING: .itervox/.gitignore missing lines (add to prevent accidental commits): %s — run `itervox init --update --workflow %s` to fix\n",

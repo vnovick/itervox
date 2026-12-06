@@ -26,7 +26,10 @@ type Grant struct {
 	// issue (#253). Empty allows none.
 	CreateIssueLabels []string
 	MoveIssueState    string
-	ExpiresAt         time.Time
+	// Profile is the run's agent profile: memory_search filters entries by
+	// it exactly as the run's memory selection did.
+	Profile   string
+	ExpiresAt time.Time
 }
 
 // Scope is the optional per-action targeting a grant carries: the
@@ -35,6 +38,8 @@ type Scope struct {
 	CreateIssueState  string
 	CreateIssueLabels []string
 	MoveIssueState    string
+	// Profile is the run's agent profile (memory_search).
+	Profile string
 }
 
 // Store is an in-memory, concurrency-safe action-grant registry. All access is
@@ -93,6 +98,7 @@ func (s *Store) IssueWithScope(issueIdentifier, runSessionID string, allowedActi
 		CreateIssueState:  scope.CreateIssueState,
 		CreateIssueLabels: slices.Clone(scope.CreateIssueLabels),
 		MoveIssueState:    scope.MoveIssueState,
+		Profile:           scope.Profile,
 		ExpiresAt:         expiresAt,
 	}
 	return token, nil

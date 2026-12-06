@@ -416,6 +416,7 @@ const AGENT_ACTIONS = [
   'comment',
   'comment_pr',
   'create_issue',
+  'memory_search',
   'merge_pr',
   'move_state',
   'provide_input',

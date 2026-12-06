@@ -20,6 +20,11 @@ func entry(id, text string, mods ...func(*Entry)) Entry {
 
 func pin(e *Entry) { e.Pinned = true }
 
+// Select is SelectWith ranked with BM25 only (no embeddings).
+func Select(entries []Entry, t Target, budget int) Selection {
+	return SelectWith(entries, t, budget, nil)
+}
+
 // TestMemoryPinnedAlwaysIncludedRestWithinBudget (#202): pinned entries are
 // always in the selection, even when they alone exceed the budget; the rest
 // are ranked against the issue and profile and added in rank order while

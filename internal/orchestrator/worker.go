@@ -402,6 +402,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		CreateIssueState:  profileCreateIssueState,
 		CreateIssueLabels: config.NormalizeCreateIssueLabels(profilesSnap[profileName].CreateIssueLabels),
 		MoveIssueState:    profileMoveIssueState,
+		Profile:           profileName,
 	}
 	actionContext := ""
 	if len(profileAllowedActions) > 0 {
@@ -1954,6 +1955,8 @@ func buildAgentActionContext(actions []string, scope agentactions.Scope, remoteU
 			lines = append(lines, "- `itervox action comment-pr --summary \"...\" --findings findings.json` posts a structured review comment (summary + sorted findings) on the issue's open GitHub PR when one is known, otherwise on the tracker issue.")
 		case config.AgentActionMergePR:
 			lines = append(lines, "- `itervox action merge-pr --pr <number>` finalizes a PR through the daemon's guarded merge_pr action.")
+		case config.AgentActionMemorySearch:
+			lines = append(lines, "- `itervox action memory-search --query \"...\" [--limit N]` searches Itervox memory (facts, preferences, decisions, lessons) beyond the `## Memory` block and prints the matches as JSON (read-only).")
 		}
 	}
 	return strings.Join(lines, "\n")

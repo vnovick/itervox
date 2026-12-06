@@ -10,7 +10,7 @@ Itervox reads its settings from layered JSONC files — your user file
 committed) and the project-local file (`.itervox/settings.local.jsonc`,
 gitignored) — all described by [one published schema](https://itervox.dev/schema/settings.schema.json).
 Since #239 that covers every runtime section: `agent`, `automations`,
-`dependencies`, `hooks`, `hub`, `polling`, `server`, `tracker` and `workspace`.
+`dependencies`, `hooks`, `hub`, `memory`, `polling`, `server`, `tracker` and `workspace`.
 `WORKFLOW.md` holds the prompt: its body is the Liquid prompt template, and it
 stays the import and export format.
 
@@ -110,8 +110,7 @@ Work on {{ issue.identifier }}: {{ issue.title }}.
 ## What stays in WORKFLOW.md
 
 - The body (the prompt template) and `itervox_schema_version`.
-- The sections that are not layered: `guardrails`, `memory`, `sessions`,
-  `pr_events`.
+- The sections that are not layered: `guardrails`, `sessions`, `pr_events`.
 - `agent.profiles` (the profile editor writes them there),
   `agent.available_models` (`itervox models refresh` writes it there unless a
   settings file sets it) and the legacy `agent.reviewer_prompt` (which

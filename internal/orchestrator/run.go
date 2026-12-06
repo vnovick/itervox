@@ -165,6 +165,7 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 	// #202: so are the memory files; the selection depends on the issue.
 	h.memory = o.resolveRunMemory(entry, h.rules)
 	entry.MemoryIDs = h.memory.IDs()
+	entry.MemoryCandidateIDs, entry.MemorySearch = h.memory.Candidates, h.memory.Search
 	// #218: the task-type playbook, chosen before the digest it is part of.
 	// #251: a task's spec; its first run freezes the instructions.
 	h.task, h.taskBlock = o.resolveRunTask(entry)

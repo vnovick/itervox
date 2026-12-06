@@ -313,6 +313,7 @@ Available actions:
 - `comment` — post a tracker comment on the current issue.
 - `comment_pr` — post a structured review comment with file/line/severity findings on the issue.
 - `create_issue` — open a follow-up issue in the configured tracker state.
+- `memory_search` — search Itervox memory mid-run (read-only; see [Memory](/guides/memory/#searching-memory-mid-run)).
 - `merge_pr` — run the daemon's guarded `gh pr merge` sequence for a PR on the current issue. The daemon validates the request against the profile's `allowed_actions` like every other action, then enforces the merge gate server-side (see below) — the agent never gets raw `gh` credentials or an ungated merge path.
 - `move_state` — transition the current issue to another tracker column.
 - `provide_input` — answer an input-required prompt and resume the blocked session.
@@ -599,7 +600,7 @@ agent:
 | `instructions_file` | *(required in schema 2)* | Path to `INSTRUCTIONS.md`, relative to `WORKFLOW.md` when not absolute |
 | `backend` | `""` | Override runner detection for wrapper scripts |
 | `enabled` | `true` | Set to `false` to hide from dispatch selectors and automations |
-| `allowed_actions` | `[]` | Daemon-backed actions: `comment`, `comment_pr`, `create_issue`, `move_state`, `provide_input` |
+| `allowed_actions` | `[]` | Daemon-backed actions: `comment`, `comment_pr`, `create_issue`, `memory_search`, `merge_pr`, `move_state`, `provide_input` |
 | `create_issue_state` | `""` | Tracker state for new issues (required when `create_issue` is in `allowed_actions`) |
 | `create_issue_labels` | `[]` | Labels `create_issue` may put on new issues (`--label`); any other label is refused |
 | `push` | inherits `agent.push` (`agent`) | `daemon` makes the profile patches only: the agent cannot push or open a pull request, and Itervox pushes after its checks. See [Patches only](#patches-only-the-daemon-pushes) |

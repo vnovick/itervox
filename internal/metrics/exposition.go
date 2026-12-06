@@ -184,6 +184,7 @@ func WriteText(out io.Writer, v View) error {
 	x.counterVec("itervox_tracker_webhooks_total", "Tracker webhook deliveries (#131), by tracker and result.", webhooks)
 	x.counterVec("itervox_tracker_store_pulls_total", "List pulls of the local tracker store, by trigger: cold, interval (the safety net when webhooks are on), webhook, or view (a state set read for the first time).", storePulls)
 	x.counterVec("itervox_guardrail_blocks_total", "Agent operations a guardrail refused (#204), by kind.", guardrailBlocks)
+	x.counterVec("itervox_memory_embedding_fallbacks_total", "Memory selections or searches that fell back to BM25 because embeddings were unavailable, by reason: timeout, error or not_ready.", memoryFallbacks)
 	x.counterVec("itervox_tmux_sends_total", "Writes the Sessions panel made into tmux panes (#178), by kind: text or key.", tmuxSends)
 	x.counterVec("itervox_client_errors_total", "Web dashboard error reports received on POST /api/v1/client-errors, by kind and outcome.", clientErrors)
 	x.counter("itervox_persist_write_errors_total", "Failed runtime ledger writes (resets on WORKFLOW.md reload).", float64(v.PersistWriteErrors))

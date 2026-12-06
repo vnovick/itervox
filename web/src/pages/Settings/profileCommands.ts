@@ -53,6 +53,12 @@ export const AGENT_ACTION_OPTIONS = [
     description: 'Open a new issue in the profile’s configured tracker column/state.',
   },
   {
+    id: 'memory_search',
+    label: 'Search memory',
+    description:
+      'Search Itervox memory mid-run (read-only) for facts, preferences, decisions and lessons beyond the memory block in the prompt.',
+  },
+  {
     id: 'merge_pr',
     label: 'Merge PR',
     description:

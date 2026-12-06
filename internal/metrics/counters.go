@@ -85,6 +85,7 @@ var (
 	storePulls      = newCounterVec("trigger")
 	tmuxSends       = newCounterVec("kind")
 	guardrailBlocks = newCounterVec("kind")
+	memoryFallbacks = newCounterVec("reason")
 	goroutinePanics atomic.Uint64
 	eventsDropped   atomic.Uint64
 )
@@ -188,6 +189,16 @@ func PreinitGuardrailBlocks(kinds ...string) {
 // GuardrailBlockCount reads one guardrail block counter. A cross-package
 // test reader; kept in production code (deadcode allowlist).
 func GuardrailBlockCount(kind string) uint64 { return guardrailBlocks.get(kind).Load() }
+
+// MemoryEmbeddingFallback counts one time memory search fell back to BM25
+// because embeddings were not available: "timeout" or "error" (the
+// embeddings request failed), "not_ready" (a run was selected before its
+// query vector was warmed).
+func MemoryEmbeddingFallback(reason string) { memoryFallbacks.get(reason).Add(1) }
+
+// MemoryEmbeddingFallbackCount reads one fallback counter. A cross-package
+// test reader.
+func MemoryEmbeddingFallbackCount(reason string) uint64 { return memoryFallbacks.get(reason).Load() }
 
 // GoroutinePanic counts one panic recovered on a daemon goroutine. The site
 // is in the panic's own log line; the counter is unlabelled so an alert can
