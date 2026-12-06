@@ -501,6 +501,13 @@ type AgentProfile struct {
 	// pack resolver at load; read-only after it. The profile editor never
 	// writes a pack profile into WORKFLOW.md.
 	Pack string
+	// BackendCommands are a pack profile's commands on the other backends
+	// its pack lists (backend → the backend's CLI with the pack's models
+	// and args for it, docs/design/packs.md §5.4). The dispatch resolver
+	// uses one when the issue's backend (an operator pin, an automatic
+	// switch, backend_fallback) differs from Command's. Set by the pack
+	// resolver at load; nil for a project profile. Load-time.
+	BackendCommands map[string]string
 }
 
 // AgentConfig holds agent runner settings.

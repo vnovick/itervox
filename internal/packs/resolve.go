@@ -130,6 +130,16 @@ func addPack(cfg *config.Config, p Pack, e config.PackEntry, source string) (con
 	for _, s := range m.Provides.Skills {
 		rp.Skills = append(rp.Skills, path.Clean(s))
 	}
+	skills, err := p.skillFiles()
+	if err != nil {
+		return rp, fmt.Errorf("packs: %s: provides.skills: %w", m.Ref(), err)
+	}
+	rp.SkillFiles = skills
+	for _, srv := range p.MCPServers {
+		rp.MCPServers = append(rp.MCPServers, config.PackMCPServer{
+			Name: srv.Name, Command: srv.Command, Args: slices.Clone(srv.Args), Env: slices.Clone(srv.Env),
+		})
+	}
 	// Runs read the rules and playbooks from these bytes, checked against
 	// the lock now, never from the pack directory again.
 	if m.Provides.Rules != "" {
@@ -185,6 +195,12 @@ func addPack(cfg *config.Config, p Pack, e config.PackEntry, source string) (con
 		}
 		cfg.Agent.Profiles[ns] = prof
 		rp.Profiles = append(rp.Profiles, ns)
+		if sk := m.Provides.Profiles[name].Skills; len(sk) > 0 {
+			if rp.ProfileSkills == nil {
+				rp.ProfileSkills = map[string][]string{}
+			}
+			rp.ProfileSkills[ns] = slices.Clone(sk)
+		}
 	}
 	for _, r := range m.Provides.ReviewerChain {
 		if slices.Contains(enabled, r) {
@@ -223,6 +239,7 @@ func packProfile(p Pack, name string, rp config.ResolvedPack) (config.AgentProfi
 	enabled := true
 	return withEnvelopeDefaults(config.AgentProfile{
 		Command:          ComposeCommand(backend, def.Models[backend], def.Args[backend]),
+		BackendCommands:  backendCommands(m, def, backend),
 		SoulFile:         soulPath,
 		InstructionsFile: instrPath,
 		Soul:             strings.TrimSpace(string(soul)),
@@ -253,6 +270,24 @@ func profileBackend(m Manifest, def Profile) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("none of its backends (%s) is one this daemon runs (%s)", strings.Join(sortedKeys(m.Backends), ", "), config.SupportedBackendsText())
+}
+
+// backendCommands composes a pack profile's command on every other
+// backend the pack lists that this daemon runs (design §5.4), so a switch
+// of the issue's backend keeps the pack's model and args for the backend it
+// moves to. nil when there is no other.
+func backendCommands(m Manifest, def Profile, primary string) map[string]string {
+	var out map[string]string
+	for _, b := range PackBackends {
+		if _, listed := m.Backends[b]; !listed || b == primary || !config.IsSupportedBackend(b) || config.BackendBinary(b) == "" {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[b] = ComposeCommand(b, def.Models[b], def.Args[b])
+	}
+	return out
 }
 
 // ComposeCommand is the agent command of a pack profile on backend: the

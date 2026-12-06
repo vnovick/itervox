@@ -102,6 +102,13 @@ func resolveDispatchTarget(in dispatchTargetInput) dispatchTarget {
 		}
 		bin := commandBinaryBackend(t.Command)
 		if bin != "" && bin != backend {
+			// A pack profile carries its command on each backend its pack
+			// lists (packs §5.4): use that one, with the pack's model and
+			// args for the backend, instead of refusing the request.
+			if cmd := packBackendCommand(in.Profile, t.Command, backend); cmd != "" {
+				t.Command, t.RunnerCommand, t.Backend, t.Reason = cmd, cmd, backend, ""
+				return
+			}
 			t.Reason = fmt.Sprintf("%s requested backend %q but the command runs %q; kept %q",
 				source, backend, bin, bin)
 			t.Backend = bin
@@ -132,6 +139,27 @@ func resolveDispatchTarget(in dispatchTargetInput) dispatchTarget {
 		t.Pool = ""
 	}
 	return t
+}
+
+// packBackendCommand is a pack profile's command on backend when current is
+// one of that profile's own commands (its Command or one of its
+// BackendCommands) — "" otherwise, so a command that replaced the
+// profile's (none does today) is never swapped behind its back.
+func packBackendCommand(p *config.AgentProfile, current, backend string) string {
+	if p == nil || len(p.BackendCommands) == 0 {
+		return ""
+	}
+	own := current == p.Command
+	for _, c := range p.BackendCommands {
+		own = own || current == c
+	}
+	if !own {
+		return ""
+	}
+	if commandBinaryBackend(p.Command) == backend {
+		return p.Command
+	}
+	return p.BackendCommands[backend]
 }
 
 // resolveResumeTarget resolves the command for resuming a stored

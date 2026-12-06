@@ -199,6 +199,9 @@ func validateSwitchBackendCommand(id, switchProfileName string, switchProfile Ag
 	if derived == "" || derived == switchToBackend {
 		return nil
 	}
+	if switchProfile.BackendCommands[switchToBackend] != "" {
+		return nil // a pack profile's command on that backend (packs §5.4)
+	}
 	// Deliberately does not contain the substring "switch_to_profile": the
 	// dashboard maps validation errors to a form field by substring
 	// (internal/server writeAutomationValidationError), and this error

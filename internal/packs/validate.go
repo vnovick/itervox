@@ -252,6 +252,14 @@ func readMCP(dir, rel string) ([]MCPServer, error) {
 		if strings.TrimSpace(srv.Command) == "" {
 			return nil, fmt.Errorf("%s.command is required", at)
 		}
+		// Each backend's config expands its own placeholders (OpenCode
+		// reads a file for {file:…}); a pack's command line carries none,
+		// so a definition means the same on every backend.
+		for _, a := range append([]string{srv.Command}, srv.Args...) {
+			if strings.Contains(a, "${") || strings.Contains(a, "{env:") || strings.Contains(a, "{file:") {
+				return nil, fmt.Errorf("%s: command and args are literal; ${…}, {env:…} and {file:…} are not expanded (list variables in env)", at)
+			}
+		}
 		out = append(out, srv)
 	}
 	return out, nil

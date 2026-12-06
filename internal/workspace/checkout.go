@@ -130,6 +130,15 @@ func CheckoutRoot(ctx context.Context, dir string) (string, error) {
 // (.git/info/exclude), so the run's lock and worktrees never show up in
 // `git status` or get committed. Idempotent.
 func ExcludeRunDir(ctx context.Context, dir string) error {
+	return ExcludePaths(ctx, dir, []string{"/" + RunDirRel + "/"})
+}
+
+// ExcludePaths adds each line (a gitignore pattern) that is not there yet
+// to the local exclude file of the repository dir is in — the common
+// .git/info/exclude for a linked worktree, as `git rev-parse --git-path`
+// reports it — so files a run puts in a worktree are never committed.
+// Idempotent; the file is appended to, never rewritten.
+func ExcludePaths(ctx context.Context, dir string, lines []string) error {
 	out, err := gitexec.Command(ctx, dir, "rev-parse", "--git-path", "info/exclude").Output()
 	if err != nil {
 		return fmt.Errorf("workspace: locate info/exclude: %w", err)
@@ -138,15 +147,24 @@ func ExcludeRunDir(ctx context.Context, dir string) error {
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(dir, path)
 	}
-	line := "/" + RunDirRel + "/"
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("workspace: read %s: %w", path, err)
 	}
+	have := map[string]bool{}
 	for _, l := range strings.Split(string(existing), "\n") {
-		if strings.TrimSpace(l) == line {
-			return nil
+		have[strings.TrimSpace(l)] = true
+	}
+	var add strings.Builder
+	for _, line := range lines {
+		if line = strings.TrimSpace(line); line == "" || have[line] {
+			continue
 		}
+		have[line] = true
+		add.WriteString(line + "\n")
+	}
+	if add.Len() == 0 {
+		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("workspace: create %s: %w", filepath.Dir(path), err)
@@ -160,6 +178,6 @@ func ExcludeRunDir(ctx context.Context, dir string) error {
 	if len(existing) > 0 && !strings.HasSuffix(string(existing), "\n") {
 		prefix = "\n"
 	}
-	_, err = f.WriteString(prefix + line + "\n")
+	_, err = f.WriteString(prefix + add.String())
 	return err
 }

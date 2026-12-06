@@ -101,11 +101,20 @@ type ResolvedPack struct {
 	// "<Short>.".
 	RulesFile string
 	RulesData []byte
-	// Skills are the pack's skill folders (relative to Dir). Delivery into
-	// worktrees is a later pass; the load only records them.
+	// Skills are the pack's skill folders (relative to Dir).
 	Skills []string
-	// MCPFile / AutomationsFile / EvalsDir are recorded for later passes.
-	MCPFile         string
+	// SkillFiles are the pack's skills with their files' lock-checked
+	// bytes (design §5.2): runs deliver these bytes, never a re-read.
+	SkillFiles []PackSkill
+	// ProfileSkills maps a namespaced pack profile to the skills it uses
+	// (pack-local skill names, the manifest's profiles.<name>.skills).
+	ProfileSkills map[string][]string
+	// MCPFile is the pack's mcp.jsonc, "" when it has none, and MCPServers
+	// its servers (design §5.3), offered to every run of the pack's
+	// profiles.
+	MCPFile    string
+	MCPServers []PackMCPServer
+	// AutomationsFile / EvalsDir are recorded for later passes.
 	AutomationsFile string
 	EvalsDir        string
 	// ReviewerChain are the namespaced reviewer profiles the pack names.
@@ -129,6 +138,38 @@ type ResolvedPack struct {
 	// setting to enforce the envelope's egress keys with (#349 unmerged):
 	// the keys are parsed, validated and recorded only.
 	EgressEnforced bool
+}
+
+// PackSkill is one skill a resolved pack provides.
+type PackSkill struct {
+	// Name is the skill's folder name (pack-local; delivered as
+	// "<Short>.<Name>").
+	Name string
+	// Rel is the skill folder relative to the pack directory.
+	Rel string
+	// Description is SKILL.md's front-matter description ("" when none).
+	Description string
+	// Files are the folder's files (Rel relative to the skill folder,
+	// slash-separated) with their content as the load read it and checked
+	// it against the lock.
+	Files []PackFile
+}
+
+// PackFile is one file of a pack with its lock-checked content.
+type PackFile struct {
+	Rel  string
+	Data []byte
+}
+
+// PackMCPServer is one neutral MCP server definition of a pack (design
+// §5.3). Env lists variable names (a trailing "?" marks one optional); the
+// values come from the daemon's environment at run time.
+type PackMCPServer struct {
+	// Name is the server's name in mcp.jsonc (pack-local).
+	Name    string
+	Command string
+	Args    []string
+	Env     []string
 }
 
 // Ref is the pack's "name@version" provenance label.

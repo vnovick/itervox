@@ -32,3 +32,24 @@ func TestNoPackDigestIsByteIdenticalToBeforePacks(t *testing.T) {
 	d, _ := goldenComponents().digest()
 	assert.Equal(t, goldenNoPackDigest, d)
 }
+
+// goldenPackDigest is the digest the pre-skills algorithm (before the
+// `## Skills` field existed, base a39bbfeb) gave goldenComponents with a
+// pack component. It was computed by running this computation against that
+// version of run_provenance.go.
+const goldenPackDigest = "0352796158216c6914fd916254589dc4780060ad6b2fedac5a29cff6656f4391"
+
+// TestNoSkillsDigestIsByteIdenticalToBeforeSkills (packs §5.2): a pack run
+// without a `## Skills` block (no skills, or a native backend) keeps
+// exactly the digest it had before the skills component existed.
+func TestNoSkillsDigestIsByteIdenticalToBeforeSkills(t *testing.T) {
+	c := goldenComponents()
+	c.pack = "acme/secfix@1.2.0\nsha256:abc"
+	d, parts := c.digest()
+	assert.Equal(t, goldenPackDigest, d)
+	assert.Empty(t, parts.Skills)
+	c.skills = "## Skills\n\n- `secfix.x`"
+	d2, parts2 := c.digest()
+	assert.NotEqual(t, goldenPackDigest, d2)
+	assert.NotEmpty(t, parts2.Skills)
+}
