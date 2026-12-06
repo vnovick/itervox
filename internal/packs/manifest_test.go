@@ -19,6 +19,7 @@ func TestParseManifestDesignExample(t *testing.T) {
 	assert.Equal(t, "secfix", m.Short())
 	assert.Equal(t, "1.2.0", m.Version)
 	assert.Equal(t, "Security fixer", m.Title)
+	assert.Equal(t, "Fixes dependency CVEs and re-scans to prove it.", m.Description)
 	assert.Equal(t, []string{"Acme <packs@acme.dev>"}, m.Authors)
 	assert.Equal(t, "Apache-2.0", m.License)
 	assert.Equal(t, ">=0.3.5", m.Itervox)
