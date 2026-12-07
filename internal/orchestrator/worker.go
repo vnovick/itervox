@@ -348,6 +348,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	reviewDiffBlock := ""
 	var reviewerBefore reviewerBranchState
 	reviewerTracked := false
+	var reviewerBaselineErr error
 	if readOnlyReviewer && wsPath != "" {
 		// Own context: reconciliation may cancel a reviewer's ctx when the
 		// implementer's completion_state is terminal (see the #58 notes), and
@@ -356,7 +357,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		reviewDiffBlock = buildReviewDiffBlock(gitCtx, wsPath, reviewBaseCandidates(o.prBaseBranch(cmp.Or(stackedOn, taskBase)), o.cfg.Agent.BaseBranch))
 		// The baseline survives a failed or interrupted attempt: a retry
 		// compares against the branch as the reviewer first found it.
-		reviewerBefore, reviewerTracked = reviewerBaseline(gitCtx, wsPath, issue.Identifier, profileName, attempt == 0)
+		reviewerBefore, reviewerTracked, reviewerBaselineErr = reviewerBaseline(gitCtx, wsPath, issue.Identifier, profileName, attempt == 0)
 		gitCancel()
 		// A verdict left by an earlier review round must not be read as
 		// this run's: the reviewer writes a fresh one or counts as a block.
@@ -1440,17 +1441,37 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 				changes = reviewerChanges(reviewCtx, wsPath, reviewerBefore, after)
 			}
 		}
-		if len(changes) > 0 {
+		// blockReason is why this reviewer's verdict cannot count as an
+		// approve: it changed the branch, or its baseline is unknown.
+		blockReason := ""
+		switch {
+		case len(changes) > 0:
+			blockReason = reviewerBranchChangedReason(changes)
 			slog.Warn("worker: read-only reviewer changed the branch; its verdict counts as a block",
 				"issue_identifier", issue.Identifier, "profile", profileName, "changes", strings.Join(changes, "; "))
 			if o.logBuf != nil {
 				o.logBuf.Add(issue.Identifier, makeBufLineWithSession("WARN",
 					"worker: reviewer changed the branch ("+strings.Join(changes, "; ")+"); verdict recorded as block", runLogID))
 			}
-			flagReviewerVerdict(wsPath, issue.Identifier, profileName, changes)
+		case reviewerBaselineErr != nil:
+			blockReason = reviewerBaselineUnknownReason(reviewerBaselineErr)
+			if o.logBuf != nil {
+				o.logBuf.Add(issue.Identifier, makeBufLineWithSession("WARN",
+					"worker: "+blockReason+"; verdict recorded as block", runLogID))
+			}
+		}
+		if blockReason != "" {
+			// The exit carries the block too, so the quorum counts it even
+			// when the verdict file could not be rewritten.
+			setReviewerBlock(ctx, blockReason)
+			if err := flagReviewerVerdict(wsPath, issue.Identifier, profileName, blockReason); err != nil {
+				slog.Warn("worker: cannot record the reviewer's flagged verdict; the block is carried by its exit",
+					"issue_identifier", issue.Identifier, "profile", profileName, "error", err)
+			}
 		}
 		clearReviewerBaseline(wsPath, issue.Identifier, profileName)
 		verdict, verdictErr := ReadReviewVerdict(wsPath, issue.Identifier, profileName, time.Now())
+		verdict = applyReviewerBlock(verdict, verdictErr, blockReason)
 		body := formatReviewVerdictComment(profileName, displayBackend, verdict, verdictErr, changes)
 		if err := o.writeSink().CreateComment(reviewCtx, issue.ID, issue.Identifier, tracker.MarkManagedComment(body)); err != nil {
 			slog.Warn("worker: posting review verdict failed (ignored)",
@@ -2215,6 +2236,7 @@ func (o *Orchestrator) deliverExit(ctx context.Context, issue domain.Issue, ev O
 	settleRunUsage(ctx, ev.RunEntry) // #136: the run's final usage
 	if ev.RunEntry != nil {          // what governs the run, compared with its start (off the loop)
 		ev.RunEntry.PolicyChanged = o.runPolicyChanged(runFrom(ctx))
+		ev.RunEntry.ReviewerBlockReason = reviewerBlockFrom(ctx)
 	}
 	// If the worker context is already cancelled (e.g. user-triggered pause via
 	// CancelIssue), the exit event must still reach the event loop so that
