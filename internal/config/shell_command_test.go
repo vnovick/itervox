@@ -77,9 +77,9 @@ func TestFirstCommandTokenReadsTheFinalCommandOfACompoundCommand(t *testing.T) {
 	assert.Equal(t, "codex", FirstCommandToken("(cd x && codex --model m)"))
 	assert.Equal(t, "claude", FirstCommandToken("source f && claude"))
 	assert.Equal(t, BackendClaude, BackendFromCommand("{ source ~/.nvm/nvm.sh; claude; }"))
-	// Simple commands keep the original rule.
+	// Simple commands follow the same program rule (ProgramWordIndex).
 	assert.Equal(t, "claude", FirstCommandToken("ANTHROPIC_BASE_URL=x claude --model m"))
-	assert.Equal(t, "exec", FirstCommandToken("exec claude"))
+	assert.Equal(t, "claude", FirstCommandToken("exec claude"))
 }
 
 func TestValidateDispatchRefusesAnAmbiguousAgentCommand(t *testing.T) {
@@ -109,4 +109,32 @@ func validDispatchConfig(t *testing.T) *Config {
 	cfg.Agent.Command = "claude"
 	require.NoError(t, ValidateDispatch(cfg))
 	return cfg
+}
+
+// One "which word is the program" rule (ProgramWordIndex): `exec` and
+// `command` are skipped for a simple command as they are inside a group,
+// so `exec claude` is the claude backend either way.
+func TestProgramRuleSkipsExecAndCommandForSimpleCommands(t *testing.T) {
+	for command, want := range map[string]string{
+		"exec claude --model x":      "claude",
+		"command codex":              "codex",
+		"{ exec claude; }":           "claude",
+		"A=1 env -i B=2 exec claude": "claude",
+		"env -i":                     "",
+	} {
+		assert.Equal(t, want, FirstCommandToken(command), command)
+		if want != "" {
+			assert.Equal(t, want, BackendFromCommand(command), command)
+		}
+	}
+}
+
+// A refusal carries its reason apart from the command, for a log that
+// must not print the command's values.
+func TestAgentCommandErrorCarriesTheReason(t *testing.T) {
+	_, err := ParseAgentCommand("ITERVOX_PORT='4001' { source f; claude; }")
+	var cmdErr *AgentCommandError
+	require.ErrorAs(t, err, &cmdErr)
+	assert.Contains(t, cmdErr.Reason, "not open")
+	assert.NotContains(t, cmdErr.Reason, "4001")
 }

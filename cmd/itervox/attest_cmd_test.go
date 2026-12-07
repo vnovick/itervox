@@ -94,6 +94,41 @@ func TestAttestVerifyCLI(t *testing.T) {
 	assert.Equal(t, 2, code)
 }
 
+// TestAttestVerifyChecksRefereeRecords: `itervox attest verify` gives the
+// same verdict as `referee verify` on one file: a signed referee record
+// whose exit code does not match its lane fails, and a file with no records
+// is exit 2 in both.
+func TestAttestVerifyChecksRefereeRecords(t *testing.T) {
+	f := newAttestFixture(t)
+	pub := filepath.Join(attestStateDir(filepath.Join(f.project, "WORKFLOW.md")), attest.PublicKeyFileName)
+	verify := func(file string) (attestCode, refereeCode int, out string) {
+		var o, e bytes.Buffer
+		attestCode = attestCmd(context.Background(), []string{"verify", file, "--pubkey", pub}, &o, &e)
+		out = o.String() + e.String()
+		o.Reset()
+		e.Reset()
+		refereeCode = refereeCmd(context.Background(), []string{"verify", file, "--pubkey", pub}, func(string) string { return "" }, &o, &e)
+		return attestCode, refereeCode, out
+	}
+
+	rec := attest.Record{Version: attest.RecordVersion, Kind: attest.KindReferee, ExitCode: 0,
+		Referee: &attest.Referee{Command: "lanes", Lane: "human", Policy: attest.RefereePolicy{State: attest.PolicyNotRead}}}
+	require.NoError(t, f.signer.Sign(&rec))
+	file := filepath.Join(t.TempDir(), "referee.jsonl")
+	require.NoError(t, attest.AppendFile(file, rec))
+	a, r, out := verify(file)
+	assert.Equal(t, 1, a, out)
+	assert.Equal(t, r, a, "one verdict on one file")
+	assert.Contains(t, out, `exit code 0 does not match lane "human"`)
+
+	empty := filepath.Join(t.TempDir(), "empty.jsonl")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+	a, r, out = verify(empty)
+	assert.Equal(t, 2, a, out)
+	assert.Equal(t, r, a, "one verdict on one file")
+	assert.Contains(t, out, "has no records")
+}
+
 // TestAttestationsAdapterVerifiesRecords (signed checks): the endpoint's
 // adapter returns the stored run with each record verified against the
 // orchestrator's key and the run's final tree.
