@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -427,6 +428,50 @@ func TestTerminalSocketMapsAttachErrors(t *testing.T) {
 		_, body := r.ticket(t, r.secrets[apitokens.ScopeAdmin], "write")
 		assert.Equal(t, want, upgradeGet(t, ts, body.URL, nil).StatusCode, "%v", err)
 	}
+}
+
+// lockedLog is a slog sink safe to read while server goroutines write.
+type lockedLog struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+// An unexpected terminal failure answers a generic 500, so its cause must
+// reach the daemon log, on the ticket route and on the socket.
+func TestTerminalUnexpectedFailureIsLogged(t *testing.T) {
+	logs := &lockedLog{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	r := newTerminalRig(t, true)
+	r.sessions.checkErr = errors.New("check exploded")
+	rec, _ := r.ticket(t, r.secrets[apitokens.ScopeAdmin], "read")
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Equal(t, "terminal_failed", errCode(t, rec))
+	assert.Contains(t, logs.String(), "check exploded")
+
+	r.sessions.checkErr = nil
+	r.sessions.attachErr = errors.New("pty: no space left")
+	ts := httptest.NewServer(r.srv)
+	defer ts.Close()
+	_, body := r.ticket(t, r.secrets[apitokens.ScopeAdmin], "write")
+	require.Equal(t, http.StatusInternalServerError, upgradeGet(t, ts, body.URL, nil).StatusCode)
+	require.Eventually(t, func() bool { return strings.Contains(logs.String(), "pty: no space left") },
+		5*time.Second, 10*time.Millisecond)
+	assert.Contains(t, logs.String(), "session_id=")
 }
 
 // Shutdown (a reload or exit) closes every open terminal.

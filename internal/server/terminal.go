@@ -114,6 +114,10 @@ func writeTerminalError(w http.ResponseWriter, err error, id string) bool {
 		writeError(w, http.StatusForbidden, "not_controllable",
 			"this session is not running in a tmux pane itervox may control (see sessions.tmux_control)")
 	default:
+		// The response stays generic; the cause (a PTY that would not
+		// start, tmux gone, a deadline) goes to the daemon log so an
+		// operator can see why.
+		slog.Warn("server: live terminal failed", "session_id", id, "error", err)
 		writeError(w, http.StatusInternalServerError, "terminal_failed", "the terminal could not be attached")
 	}
 	return true
