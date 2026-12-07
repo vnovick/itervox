@@ -203,7 +203,9 @@ func TestPauseSurvivesRestartAndExpiresAtUntil(t *testing.T) {
 	require.Eventually(t, func() bool { return first.loopExitedCh() != nil }, 5*time.Second, time.Millisecond)
 	_, err = first.PauseDispatch(ctx1, "deploy", time.Now().Add(-time.Minute))
 	require.ErrorIs(t, err, ErrPauseUntilPast)
-	until := time.Now().Add(700 * time.Millisecond)
+	// Long enough to outlast a slow shutdown and restart under load: the
+	// restarted daemon must still see the pause active.
+	until := time.Now().Add(3 * time.Second)
 	applied, err := first.PauseDispatch(ctx1, "deploy freeze", until)
 	require.NoError(t, err)
 	assert.True(t, applied.Active)
@@ -235,11 +237,13 @@ func TestPauseSurvivesRestartAndExpiresAtUntil(t *testing.T) {
 	require.Eventually(t, func() bool { return second.Snapshot().DispatchPaused.Active }, 5*time.Second, 5*time.Millisecond,
 		"the restarted daemon is paused")
 	time.Sleep(150 * time.Millisecond) // several ticks
-	if time.Now().Before(until) {
-		assert.Equal(t, 0, rr.count(), "nothing dispatched before until")
+	// Read the count before the clock: a dispatch after the read cannot then
+	// be blamed on a pause that had already ended.
+	if n := rr.count(); time.Now().Before(until) {
+		assert.Equal(t, 0, n, "nothing dispatched before until")
 	}
 
-	require.Eventually(t, func() bool { return !second.Snapshot().DispatchPaused.Active }, 5*time.Second, 5*time.Millisecond,
+	require.Eventually(t, func() bool { return !second.Snapshot().DispatchPaused.Active }, 10*time.Second, 5*time.Millisecond,
 		"the pause ends at its until")
 	assert.False(t, time.Now().Before(until), "not before until")
 	require.Eventually(t, func() bool { return rr.count() == 1 }, 5*time.Second, 5*time.Millisecond,
