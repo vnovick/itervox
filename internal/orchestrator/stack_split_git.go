@@ -194,17 +194,23 @@ func treeOf(ctx context.Context, ws, commit string) string {
 	return strings.TrimSpace(gitOutput(ctx, ws, "rev-parse", "--verify", "--quiet", commit+"^{tree}"))
 }
 
-// haveCommit reports whether the repository has commit, fetching branch
-// from origin when it does not (a worktree recreated after a restart).
-func haveCommit(ctx context.Context, ws, commit, branch string) bool {
+// haveCommit is nil when the repository has commit, fetching branch from
+// origin when it does not (a worktree recreated after a restart); else why
+// not, with the fetch's own error (git's stderr, redacted).
+func haveCommit(ctx context.Context, ws, commit, branch string) error {
 	has := func() bool {
 		return gitexec.Command(ctx, ws, "cat-file", "-e", commit+"^{commit}").Run() == nil
 	}
 	if has() {
-		return true
+		return nil
 	}
-	_ = gitexec.Command(ctx, ws, "fetch", "--quiet", "--no-tags", "origin", "refs/heads/"+branch).Run()
-	return has()
+	if _, err := gitexec.Command(ctx, ws, "fetch", "--quiet", "--no-tags", "origin", "refs/heads/"+branch).Output(); err != nil {
+		return fmt.Errorf("git fetch origin %s: %s", branch, gitStderr(err))
+	}
+	if !has() {
+		return fmt.Errorf("commit %s is not on the fetched branch %s", shortHash(commit), branch)
+	}
+	return nil
 }
 
 // removeTempWorktree removes a split's temporary worktree wt of ws and its
