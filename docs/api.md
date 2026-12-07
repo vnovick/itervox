@@ -154,6 +154,7 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `GET` | `/api/v1/issues/{identifier}` | viewer |
 | `GET` | `/api/v1/issues/{identifier}/context` | viewer |
 | `GET` | `/api/v1/issues/{identifier}/attestations` | viewer (signed check records with `verified`; redacted at record time) |
+| `GET` | `/api/v1/issues/{identifier}/evidence` | viewer (the evidence report; below operator no steering text and no approver) |
 | `GET` | `/api/v1/issues/{identifier}/decisions` | viewer (redacted, bounded decision logs, #218) |
 | `GET` | `/api/v1/issues/{identifier}/diff` | viewer (`?file=` hunks: operator) |
 | `GET` | `/api/v1/issues/{identifier}/log-stream` | viewer |
@@ -898,6 +899,7 @@ endpoint.
 | `dispatch_resumed` | Dispatch resumed (`via`: `operator` or `expired`) | `via` |
 | `review_comment_posted` | An operator's line comment went to the running agent (`via: "agent"`) or the PR (`via: "github"`) (#238) | `via`, `runId` or `prUrl` |
 | `pr_review_submitted_by_operator` | An operator submitted a PR review from the dashboard (#238) | `prUrl`, `verdict` (`approve`, `request_changes`, `comment`), `count` |
+| `egress_refused` | A sandboxed run's egress proxy (`agent.egress: allowlist`) refused a connection; once per destination per run | `runId`, `kind` (`not_allowed`, `push_remote`, `local_address`, `bad_request`), `reason` (the destination `host:port`, never a URL) |
 
 Payloads are small and structured. They never contain agent output, prompt
 text, a question or reply, failure text or a guardrail command line; the
@@ -1999,19 +2001,23 @@ a limited backend chip.
 Lists the model servers that profile commands point their agent at, for the
 desktop app's "Model servers" section (see
 [Local models](/guides/local-models/#in-the-desktop-app)). The daemon reads
-the same command assignments as `itervox doctor` (`ANTHROPIC_BASE_URL`,
-`OPENAI_BASE_URL`, `OPENAI_API_BASE`) from the live profile configuration,
-and never probes them:
+the same servers as `itervox doctor` — command assignments
+(`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `OPENAI_API_BASE`) and each
+profile's `model_server`, under the variable its backend reads — from the
+live profile configuration, and never probes them:
 
 ```json
-{"servers":[{"var":"ANTHROPIC_BASE_URL","url":"http://127.0.0.1:8000","profiles":["(default)","coder-local"],"pools":["local"],"remote":false}]}
+{"servers":[{"var":"ANTHROPIC_BASE_URL","url":"http://127.0.0.1:<port>","profiles":["(default)","coder-local"],"pools":["local"],"remote":false}]}
 ```
 
 One row per variable and URL. `profiles` are the enabled profiles using it
 (`(default)` is `agent.command`), `pools` their quota pools
 (`agent.profiles.<name>.pool`, `[]` when none). `remote` is `true` when
 `agent.ssh_hosts` is set, since those runs go to worker hosts. A URL taken
-from a variable (`$LOCAL_MODEL_URL`) has `"unchecked": true`. Viewer scope;
+from a variable in a command (`$LOCAL_MODEL_URL`) has `"unchecked": true`;
+a `model_server` variable is resolved at load and listed by its value. A row
+that a profile's `model_server` names has `"modelServer": true`, and its pool
+is the server's derived pool (its `model_server_name`, else `model-<profile>` after its first profile by name) unless the profile sets one. Viewer scope;
 below admin, credentials in a URL are redacted. With no model server
 configured the list is empty.
 
@@ -2154,6 +2160,20 @@ not wired.
       "treeHash": "9c1e…", "head": "4b2d…", "keyId": "3f1c9a0b5d7e2468", "verified": true}]}
 ]}
 ```
+
+#### `GET /api/v1/issues/{identifier}/evidence`
+
+The issue's evidence report (viewer): what ran, what was checked, who
+approved. See the [Evidence report guide](../site/src/content/docs/guides/evidence.mdx)
+and the full field list in the
+[API reference](../site/src/content/docs/api-reference.mdx). It is built on
+the request from the run history and the live run (with each run's gate
+results), the signed check records, the reviewer verdicts, the push lane, the
+event feed, the pending input request and the managed PRs. It holds hashes,
+ids, names, counts and outcomes, never prompt text, agent output, findings,
+pushed paths or command lines. Below operator `runs[].steers[].text` and
+`approvals[].actor` are left out; admins also get `approvals[].actorName`.
+`503 not_supported` when it is not wired.
 
 #### `GET /api/v1/steering/phrases`
 
@@ -2676,9 +2696,17 @@ Profile update body:
   "enabled": true,
   "allowedActions": ["comment", "provide_input"],
   "createIssueState": "Todo",
+  "modelServer": "http://127.0.0.1:<port>",
   "originalName": "old-name"
 }
 ```
+
+`modelServer` is the profile's `model_server` (an `http(s)` URL or a whole
+`$VAR`): absent keeps the saved value, `""` clears it. A value of another shape
+is `400 invalid_model_server`; a backend that cannot use one (OpenCode, Cursor,
+custom), an unset variable or a conflict with the command's own assignment
+fails the save. Below admin, `GET /settings/profiles` redacts credentials in
+it like the command.
 
 For schema `2` profiles, `soul` and `instructions` are written to the referenced
 `SOUL.md` and `INSTRUCTIONS.md` files. `prompt` is retained as a compatibility

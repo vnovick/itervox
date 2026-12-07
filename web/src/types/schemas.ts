@@ -449,6 +449,7 @@ const PROFILE_KNOWN_KEYS = [
   'enabled',
   'allowedActions',
   'createIssueState',
+  'modelServer',
 ];
 
 function captureProfileUnknowns(input: unknown): unknown {
@@ -480,6 +481,9 @@ const ProfileDefCoreSchema = z.object({
   enabled: z.boolean().optional(),
   allowedActions: tolerantEnumList('profileDefs.allowedActions', AGENT_ACTIONS).optional(),
   createIssueState: z.string().optional(),
+  // agent.profiles.<name>.model_server as configured: an http(s) URL or a
+  // whole $VAR. Absent: none.
+  modelServer: z.string().optional(),
   // Client-only: raw allowed actions this bundle does not know (round 2).
   unknownAllowedActions: z.array(z.string()).optional(),
   // Client-only: keys this bundle does not know, re-sent by upsertProfile.
@@ -626,6 +630,22 @@ export const ConfigInvalidStatusSchema = z.object({
   retryAt: z.string().optional(),
 });
 
+// guardrails.lanes — one concrete reason a change is in its lane: an audit
+// finding on an added line ("finding": rule id, line, the line's text), the
+// lane pattern a path matched ("lane_rule": rule = the glob), or a tool
+// whose behaviour changed ("tool_behaviour", reserved). Unknown kinds are
+// kept and shown by their message.
+export const LaneReasonSchema = z.object({
+  kind: z.string(),
+  path: z.string(),
+  line: z.number().optional(),
+  lane: z.string().optional(),
+  rule: z.string().optional(),
+  message: z.string().optional(),
+  text: z.string().optional(),
+});
+export type LaneReason = z.infer<typeof LaneReasonSchema>;
+
 export const InputRequiredEntrySchema = z.object({
   identifier: z.string(),
   sessionId: z.string(),
@@ -649,6 +669,14 @@ export const InputRequiredEntrySchema = z.object({
   // "pipeline change"): the files (at most 50) and how many there were.
   guardrailLanePaths: z.array(z.string()).optional(),
   guardrailLanePathsTotal: z.number().optional(),
+  // Why that push needs a person, with file and line (at most 20, computed
+  // and redacted by the daemon), and how many there were. A finding's
+  // `text` (the added line) is withheld below operator scope.
+  guardrailLaneReasons: z.array(LaneReasonSchema).optional(),
+  guardrailLaneReasonsTotal: z.number().optional(),
+  // The daemon could not recompute the reasons from the worktree (it never
+  // shows the agent's own): only the paths are known.
+  guardrailLaneReasonsUnavailable: z.boolean().optional(),
 });
 
 export const AutomationQueueBackpressureSchema = z.object({
@@ -2345,6 +2373,8 @@ export const RunContextRunSchema = z.object({
   totalTokens: z.number().default(0),
   pendingInput: z.string().optional(),
   pendingApproval: z.boolean().optional(),
+  // guardrails.lanes — why a held push needs a person, one line each.
+  pendingReasons: z.array(z.string()).optional(),
   queuedSteers: z.number().default(0),
   steers: z
     .array(z.object({ text: z.string(), at: z.string(), delivery: z.string().optional() }))
@@ -2406,6 +2436,67 @@ export const FileDiffResponseSchema = z.object({
   source: z.string().optional(), // #238
 });
 export type FileDiffResponse = z.infer<typeof FileDiffResponseSchema>;
+
+// guardrails.lanes — GET /api/v1/issues/{identifier}/lanes: the worktree's
+// files in their lanes (with the pattern that put each there), the audit
+// findings per file (a finding's `text` only for operator and above), why
+// the change needs a person, and the stack split decision.
+export const LaneFileSchema = DiffFileSchema.extend({
+  lane: z.string(),
+  rule: z.string().optional(),
+  findings: z
+    .array(LaneReasonSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+});
+export type LaneFile = z.infer<typeof LaneFileSchema>;
+
+export const StackSplitSchema = z.object({
+  order: z.string(), // code_first | pipeline_first | combined
+  reason: z.string().optional(),
+  codeFiles: z
+    .array(z.string())
+    .nullish()
+    .transform((v) => v ?? []),
+  codeFilesTotal: z.number().default(0),
+  pipelineFiles: z
+    .array(z.string())
+    .nullish()
+    .transform((v) => v ?? []),
+  pipelineFilesTotal: z.number().default(0),
+  codeLane: z.string().optional(),
+  lowerBranch: z.string().optional(),
+  upperBranch: z.string().optional(),
+  lowerPr: z.number().optional(),
+  lowerPrUrl: z.string().optional(),
+  upperPrUrl: z.string().optional(),
+  decidedAt: z.string().optional(),
+});
+export type StackSplit = z.infer<typeof StackSplitSchema>;
+
+export const IssueLanesResponseSchema = z.object({
+  identifier: z.string(),
+  base: z.string(),
+  mergeBase: z.string(),
+  enforced: z.boolean(),
+  lane: z.string(),
+  files: z
+    .array(LaneFileSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+  truncated: z.boolean().optional(),
+  findingsTruncated: z.boolean().optional(),
+  reasons: z
+    .array(LaneReasonSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+  reasonsTotal: z.number().default(0),
+  split: StackSplitSchema.optional(),
+  recordedLane: z.string().optional(),
+  approvalPending: z.boolean().optional(),
+  textAllowed: z.boolean().default(false),
+});
+export type IssueLanesResponse = z.infer<typeof IssueLanesResponseSchema>;
 
 // #238 — change review: a line comment sent to the running agent or posted
 // on the PR, and an operator's PR review (one GitHub review, never a merge).
@@ -2555,6 +2646,154 @@ export const AttestationsResponseSchema = z.object({
     .transform((v) => v ?? []),
 });
 export type AttestationsResponse = z.infer<typeof AttestationsResponseSchema>;
+
+// Evidence report — GET /api/v1/issues/{identifier}/evidence: what ran,
+// what was checked, who approved. Hashes, ids, names, counts and outcomes
+// only; the daemon redacts it for the caller's scope (internal/server/
+// evidence.go). Every list may arrive null from an older shape: [] here.
+const evidenceList = <T extends z.ZodType>(item: T) =>
+  z
+    .array(item)
+    .nullish()
+    .transform((v) => v ?? []);
+
+export const EvidenceGateSchema = z.object({
+  required: evidenceList(z.string()),
+  failed: evidenceList(z.string()),
+  passed: z.boolean(),
+  checkedAt: z.string(),
+  attestRunId: z.string().optional(),
+});
+export type EvidenceGate = z.infer<typeof EvidenceGateSchema>;
+
+export const EvidenceRunSchema = z.object({
+  runId: z.string().optional(),
+  kind: z.string(),
+  profile: z.string().optional(),
+  backend: z.string().optional(),
+  profileModel: z.string().optional(),
+  workerHost: z.string().optional(),
+  status: z.string(),
+  live: z.boolean().optional(),
+  startedAt: z.string(),
+  finishedAt: z.string().optional(),
+  elapsedMs: z.number().default(0),
+  turnCount: z.number().default(0),
+  retryAttempt: z.number().optional(),
+  automationId: z.string().optional(),
+  triggerType: z.string().optional(),
+  promptDigest: z.string().optional(),
+  promptParts: PromptPartsSchema.optional(),
+  rulesHash: z.string().optional(),
+  ruleIds: evidenceList(z.string()),
+  memoryIds: evidenceList(z.string()),
+  playbook: z.string().optional(),
+  steers: evidenceList(
+    z.object({ at: z.string(), delivery: z.string(), text: z.string().optional() }),
+  ),
+  steersDropped: z.number().optional(),
+  branchName: z.string().optional(),
+  prUrl: z.string().optional(),
+  reviewVerdict: z.string().optional(),
+  checks: z
+    .object({ evidence: EvidenceGateSchema.optional(), signed: EvidenceGateSchema.optional() })
+    .optional(),
+});
+export type EvidenceRun = z.infer<typeof EvidenceRunSchema>;
+
+export const EvidenceApprovalSchema = z.object({
+  at: z.string(),
+  kind: z.string(),
+  decision: z.string(),
+  via: z.string().optional(),
+  runId: z.string().optional(),
+  push: z.boolean().optional(),
+  pathsTotal: z.number().optional(),
+  actor: z.string().optional(),
+  actorName: z.string().optional(),
+});
+export type EvidenceApproval = z.infer<typeof EvidenceApprovalSchema>;
+
+export const EvidenceReportSchema = z.object({
+  identifier: z.string(),
+  title: z.string().optional(),
+  generatedAt: z.string(),
+  scope: z.string(),
+  runs: evidenceList(EvidenceRunSchema),
+  retry: z.object({ attempt: z.number(), dueAt: z.string() }).optional(),
+  reviews: z
+    .object({
+      verdicts: evidenceList(
+        z.object({
+          profile: z.string(),
+          verdict: z.string(),
+          backend: z.string().optional(),
+          recordedAt: z.string(),
+          reasons: z.number(),
+          comments: z.number(),
+        }),
+      ),
+      outcome: z
+        .object({
+          blocked: z.boolean(),
+          approvals: z.number(),
+          blocks: z.number(),
+          quorum: z.string().optional(),
+        })
+        .optional(),
+    })
+    .default({ verdicts: [] }),
+  signedChecks: evidenceList(
+    z.object({
+      attestRunId: z.string(),
+      profile: z.string().optional(),
+      checks: evidenceList(
+        z.object({
+          name: z.string(),
+          passed: z.boolean(),
+          exitCode: z.number(),
+          timedOut: z.boolean().optional(),
+          verified: z.boolean(),
+          startedAt: z.string(),
+          durationMs: z.number().default(0),
+        }),
+      ),
+      sealed: z.boolean(),
+      verified: z.boolean(),
+    }),
+  ),
+  guardrailBlocks: evidenceList(z.object({ at: z.string(), kind: z.string() })),
+  pushLane: z
+    .object({
+      lane: z.string(),
+      pathsTotal: z.number(),
+      pathsKept: z.number(),
+      truncated: z.boolean(),
+      writerBackends: evidenceList(z.string()),
+      runId: z.string().optional(),
+      updatedAt: z.string(),
+    })
+    .optional(),
+  approvals: evidenceList(EvidenceApprovalSchema),
+  pullRequests: evidenceList(
+    z.object({
+      url: z.string(),
+      branch: z.string().optional(),
+      state: z.string(),
+      recordedAt: z.string().optional(),
+      mergedAt: z.string().optional(),
+    }),
+  ),
+  limits: z
+    .object({
+      feedSince: z.string().optional(),
+      feedMaxAgeHours: z.number(),
+      historyRuns: z.number(),
+      reviewsSessionOnly: z.boolean(),
+    })
+    .optional(),
+});
+export type EvidenceReport = z.infer<typeof EvidenceReportSchema>;
 
 export const SteeringPhraseSchema = z.object({ label: z.string(), message: z.string() });
 export type SteeringPhrase = z.infer<typeof SteeringPhraseSchema>;

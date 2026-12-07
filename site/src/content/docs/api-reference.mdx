@@ -587,21 +587,27 @@ endpoint.
 | `run_finished` | A run succeeded, was cancelled (`outcome: "cancelled"`) or stopped by reconciliation | run fields, `outcome` |
 | `run_failed` | A run failed, stalled, was rate limited, … | run fields, `outcome` (the terminal reason) |
 | `input_required` | An agent asked a question, or a guardrail approval waits (`kind: "guardrail_approval"`) | run fields |
-| `input_answered` | A question was answered (`via`: `dashboard`, `slack`, `tracker`, `agent`) or dismissed (`via: "dismiss"`) | `via`, `outcome` |
+| `input_answered` | A question was answered (`via`: `dashboard`, `slack`, `tracker`, `agent`) or dismissed (`via: "dismiss"`) | `via`, `outcome`, `actor` |
 | `review_verdict` | A reviewer finished | `profile`, `verdict`, `outcome` (`passed` / `blocked`, once the review is complete) |
 | `pr_opened` | A run recorded a PR itervox did not manage yet | `prUrl`, `runId` |
 | `pr_merged` | The `merge_pr` action merged a PR | `prUrl` |
-| `guardrail_blocked` | A shim or hook refused an operation, or an approval was rejected | `kind`, `via` |
-| `guardrail_approved` | A guardrail approval was granted | `via` |
+| `guardrail_blocked` | A shim or hook refused an operation, or an approval was rejected | `kind`, `via`; for a rejected approval `actor`, `runId` |
+| `guardrail_approved` | A guardrail approval was granted (`kind: "lane_human"` for a held push) | `via`, `actor`, `runId`, `kind` |
 | `lesson_proposed` | A lesson was proposed (or auto-approved) | `outcome`, `memoryId` |
 | `dispatch_paused` | All dispatch was paused | `reason`, `until` |
 | `dispatch_resumed` | Dispatch resumed (`via`: `operator` or `expired`) | `via` |
 | `review_comment_posted` | An operator's line comment went to the running agent (`via: "agent"`) or the PR (`via: "github"`) (#238) | `via`, `runId` or `prUrl` |
 | `pr_review_submitted_by_operator` | An operator submitted a PR review from the dashboard (#238) | `prUrl`, `verdict` (`approve`, `request_changes`, `comment`), `count` |
+| `egress_refused` | A sandboxed run's egress proxy (`agent.egress: allowlist`) refused a connection; once per destination per run | `runId`, `kind` (`not_allowed`, `push_remote`, `local_address`, `bad_request`), `reason` (the destination `host:port`, never a URL) |
 
 Payloads are small and structured. They never contain agent output, prompt
 text, a question or reply, failure text or a guardrail command line; the
 pause reason is redacted before it is stored.
+
+`actor` names who answered a question or an approval: the API token that
+sent it (`dashboard:<token id>`, `dashboard:bootstrap`) or the tracker
+comment's author (`tracker:<name>`). An agent's relayed answer has none. It
+is served to operator and admin tokens only; a viewer's page leaves it out.
 
 ---
 
@@ -1356,6 +1362,64 @@ not_supported` (a daemon built without the endpoint). Every git call runs
 through `internal/gitexec` on the request's goroutine — never on the
 orchestrator's event loop — under a 15-second timeout.
 
+#### `GET /issues/{identifier}/lanes`
+
+**Viewer.** The [Lanes view](/guides/now-and-changes/#lanes-view): the same
+worktree-against-merge-base file list as `/diff`, each file in its
+[`guardrails.lanes`](/guides/lanes/) lane with the pattern that put it there,
+the audit findings on each file (the rules of `itervox referee audit`, with
+the line in the working tree), why the change needs a person, and the
+issue's stack split decision.
+
+```json
+{
+  "identifier": "ENG-12", "base": "origin/main", "mergeBase": "3f9c2e1d…",
+  "enforced": true, "lane": "human",
+  "files": [
+    {"path": ".github/workflows/ci.yml", "status": "modified", "additions": 1, "deletions": 0,
+     "lane": "human", "rule": ".github/**",
+     "findings": [{"kind": "finding", "path": ".github/workflows/ci.yml", "line": 10,
+                   "rule": "ci_continue_on_error", "message": "failure ignored in a CI workflow (…)",
+                   "text": "continue-on-error: true"}]},
+    {"path": "main.go", "status": "modified", "additions": 2, "deletions": 1, "lane": "auto", "findings": []}
+  ],
+  "reasons": [
+    {"kind": "finding", "path": ".github/workflows/ci.yml", "line": 10, "rule": "ci_continue_on_error", "…": "…"},
+    {"kind": "lane_rule", "path": ".github/workflows/ci.yml", "lane": "human", "rule": ".github/**"}
+  ],
+  "reasonsTotal": 2,
+  "split": {"order": "code_first", "reason": "…", "codeFiles": ["main.go"], "codeFilesTotal": 1,
+            "pipelineFiles": [".github/workflows/ci.yml"], "pipelineFilesTotal": 1,
+            "lowerBranch": "itervox/eng-12-code", "upperBranch": "itervox/eng-12",
+            "lowerPr": 41, "lowerPrUrl": "…", "upperPrUrl": "…"},
+  "recordedLane": "human", "approvalPending": true, "textAllowed": true
+}
+```
+
+- `enforced` is false when the guardrails are off or every lane is empty:
+  the files are still sorted by the configured patterns.
+- A reason's `kind` is `finding`, `lane_rule` or `tool_behaviour` (reserved;
+  nothing produces it yet). At most 10 findings per file and 20 reasons
+  (`reasonsTotal` counts them all); `findingsTruncated` when the diff was
+  only partly audited. Untracked files are audited as new files.
+- `lane` is the highest lane of every changed path, also those past the
+  2,000-file list (`truncated` is then true).
+- `split` is present once the run decided a [stack split](/guides/lanes/#stack-split-code-and-pipeline-as-two-pull-requests)
+  (`order` `combined` means one pull request, with the reason).
+- A finding's `text` is the added line. Like hunks it needs **operator**
+  (`textAllowed`); a viewer gets the rest without it. Every field is
+  redacted and clipped by the daemon. The same holds for
+  `inputRequired[].guardrailLaneReasons[].text` on `/state` and the SSE
+  stream; the question text (`context`) and the run context's
+  `pendingReasons` never carry the added line at any scope.
+- A held agent push's reasons are computed by the daemon from the worktree
+  and the pushed commits; `inputRequired[].guardrailLaneReasonsUnavailable`
+  is true when it could not recompute them (only the paths are shown).
+
+Errors as `/diff`. git runs on the request's goroutine, never on the event
+loop, under the same 15-second timeout; the split, the recorded lane and the
+pending approval come from the published snapshot.
+
 ### System visibility
 
 A run's resource use rides on the run context and the snapshot (see
@@ -1667,19 +1731,23 @@ a limited backend chip.
 Lists the model servers that profile commands point their agent at, for the
 desktop app's "Model servers" section (see
 [Local models](/guides/local-models/#in-the-desktop-app)). The daemon reads
-the same command assignments as `itervox doctor` (`ANTHROPIC_BASE_URL`,
-`OPENAI_BASE_URL`, `OPENAI_API_BASE`) from the live profile configuration,
-and never probes them:
+the same servers as `itervox doctor` — command assignments
+(`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `OPENAI_API_BASE`) and each
+profile's `model_server`, under the variable its backend reads — from the
+live profile configuration, and never probes them:
 
 ```json
-{"servers":[{"var":"ANTHROPIC_BASE_URL","url":"http://127.0.0.1:8000","profiles":["(default)","coder-local"],"pools":["local"],"remote":false}]}
+{"servers":[{"var":"ANTHROPIC_BASE_URL","url":"http://127.0.0.1:<port>","profiles":["(default)","coder-local"],"pools":["local"],"remote":false}]}
 ```
 
 One row per variable and URL. `profiles` are the enabled profiles using it
 (`(default)` is `agent.command`), `pools` their quota pools
 (`agent.profiles.<name>.pool`, `[]` when none). `remote` is `true` when
 `agent.ssh_hosts` is set, since those runs go to worker hosts. A URL taken
-from a variable (`$LOCAL_MODEL_URL`) has `"unchecked": true`. Viewer scope;
+from a variable in a command (`$LOCAL_MODEL_URL`) has `"unchecked": true`;
+a `model_server` variable is resolved at load and listed by its value. A row
+that a profile's `model_server` names has `"modelServer": true`, and its pool
+is the server's derived pool (its `model_server_name`, else `model-<profile>` after its first profile by name) unless the profile sets one. Viewer scope;
 below admin, credentials in a URL are redacted. With no model server
 configured the list is empty.
 
@@ -1822,6 +1890,73 @@ not wired.
       "treeHash": "9c1e…", "head": "4b2d…", "keyId": "3f1c9a0b5d7e2468", "verified": true}]}
 ]}
 ```
+
+#### `GET /api/v1/issues/{identifier}/evidence`
+
+The issue's [evidence report](/guides/evidence/): what ran, what was
+checked, who approved (viewer). It is assembled on the request from what the
+daemon already keeps: the run history and the live run, the gate results
+recorded on each run, the signed check records, the reviewer verdicts, the
+push lane, the event feed, the pending input request and the managed PRs.
+It holds hashes, ids, names, counts and outcomes. It never holds prompt
+text, agent output, a reviewer's reasons or line comments, pushed paths,
+a held command line or an output tail.
+
+Redaction follows the caller's scope (`scope` echoes it): below operator,
+`runs[].steers[].text` and `approvals[].actor` are left out. Operators get
+the actor, and admins also get `actorName`, the stored token's name. Every
+list is an array, never `null`. An issue the daemon knows nothing about
+answers the same shape with empty lists. `503 not_supported` when the
+report is not wired.
+
+```json
+{"identifier": "ENG-7", "title": "Fix the parser", "generatedAt": "2026-11-20T11:10:00Z", "scope": "admin",
+ "runs": [
+   {"runId": "run-2", "kind": "worker", "profile": "coder", "backend": "claude",
+    "profileModel": "claude-sonnet-4-5", "status": "succeeded",
+    "startedAt": "2026-11-20T09:40:00Z", "finishedAt": "2026-11-20T10:10:00Z",
+    "elapsedMs": 1800000, "turnCount": 6, "promptDigest": "9b1f…",
+    "promptParts": {"soul": "1a2b…", "instructions": "3c4d…", "template": "5e6f…"},
+    "rulesHash": "77aa…", "ruleIds": ["no-force"], "memoryIds": ["m1"], "playbook": "bugfix",
+    "steers": [{"at": "2026-11-20T09:50:00Z", "delivery": "live", "text": "check the tests"}],
+    "branchName": "eng-7", "prUrl": "https://github.com/o/r/pull/9",
+    "checks": {"evidence": {"required": ["tests", "ci"], "passed": true, "checkedAt": "2026-11-20T10:09:00Z"},
+               "signed": {"required": ["lint"], "passed": true, "checkedAt": "2026-11-20T10:08:00Z",
+                          "attestRunId": "2026-11-20T09-40-00.000Z_coder"}}},
+   {"runId": "run-3", "kind": "reviewer", "profile": "reviewer", "backend": "codex",
+    "status": "running", "live": true, "startedAt": "2026-11-20T11:00:00Z",
+    "elapsedMs": 600000, "turnCount": 2, "retryAttempt": 1}],
+ "retry": {"attempt": 2, "dueAt": "2026-11-20T12:00:00Z"},
+ "reviews": {"verdicts": [{"profile": "reviewer", "verdict": "approve", "backend": "codex",
+                           "recordedAt": "2026-11-20T10:30:00Z", "reasons": 1, "comments": 2}],
+             "outcome": {"blocked": false, "approvals": 1, "blocks": 0, "quorum": "any_block"}},
+ "signedChecks": [{"attestRunId": "2026-11-20T09-40-00.000Z_coder", "profile": "coder",
+                   "checks": [{"name": "lint", "passed": true, "exitCode": 0, "verified": true,
+                               "startedAt": "2026-11-20T10:07:00Z", "durationMs": 1200}],
+                   "sealed": true, "verified": true}],
+ "guardrailBlocks": [{"at": "2026-11-20T09:20:00Z", "kind": "force_push"}],
+ "pushLane": {"lane": "human", "pathsTotal": 3, "pathsKept": 1, "truncated": true,
+              "writerBackends": ["claude"], "runId": "run-1", "updatedAt": "2026-11-20T09:30:00Z"},
+ "approvals": [
+   {"at": "2026-11-20T09:25:00Z", "kind": "guardrail", "decision": "approved", "via": "dashboard",
+    "runId": "run-1", "push": true, "actor": "dashboard:tok_3f1c9a0b", "actorName": "ops laptop"},
+   {"at": "2026-11-20T11:05:00Z", "kind": "guardrail", "decision": "pending", "runId": "run-3", "pathsTotal": 4}],
+ "pullRequests": [{"url": "https://github.com/o/r/pull/9", "branch": "eng-7", "state": "merged",
+                   "recordedAt": "2026-11-20T10:00:00Z", "mergedAt": "2026-11-20T10:20:00Z"}],
+ "limits": {"feedSince": "2026-11-14T08:00:00Z", "feedMaxAgeHours": 168, "historyRuns": 2,
+            "reviewsSessionOnly": true}}
+```
+
+| Field | Meaning |
+|---|---|
+| `runs[].status` | `succeeded`, `failed`, `cancelled`, `stalled`, `input_required`, or `running` for the live run (`live: true`). |
+| `runs[].profileModel` | The model the profile's command names now (`--model`). Runs do not record their model. |
+| `runs[].checks` | The run's gates: `evidence` (`require_evidence`) and `signed` (`verify`). `failed` lists the names that were not proved. A signed-checks failure stops the list, so the checks after it never ran. Absent when no gate ran, or for a run recorded before gates were. |
+| `approvals[].kind` | `guardrail` (a held command; `push: true` for a held push in the human lane) or `input` (an answer to the agent's question). |
+| `approvals[].decision` | `approved`, `rejected`, `answered`, `dismissed`, or `pending` for the request still waiting (always last). |
+| `approvals[].via` | `dashboard` (also the Mac app and the terminal commands), `slack`, `tracker`, `dismiss`, or `agent` for an agent's relayed answer. |
+| `pullRequests[].state` | `merged` when this daemon saw the merge (`pr_merged`), else `recorded`. |
+| `limits` | How far back the sources reach: the oldest feed event (approvals, refusals and merges come from the feed), the feed's age window, how many of the issue's runs the history holds, and whether reviewer verdicts are session-only. |
 
 #### `GET /api/v1/steering/phrases`
 
@@ -2139,14 +2274,20 @@ to this session in this mode, for the token that asked.
 
 The live terminal's WebSocket, authenticated by the ticket (no bearer
 header; the hub refuses it). The daemon runs `tmux attach-session` (`-r`
-for a read ticket) in a pseudo-terminal sized `cols` x `rows` and sends
+for a read ticket, with `-f ignore-size` on tmux 3.2+ so it never resizes
+the window) in a pseudo-terminal sized `cols` x `rows` and sends
 what it draws as binary frames. The client sends binary frames whose first
 byte is the op: `0x00` + bytes typed (ignored for a read ticket), `0x01` +
 cols + rows (uint16, big-endian) to resize. Closing the socket detaches;
 the session keeps running. Refusals before the upgrade:
 `401 ticket_invalid` / `ticket_expired`, `403 ticket_wrong_session`,
 `403 ticket_wrong_principal` (the token was revoked or lost the scope, or
-another token's header came with it), `403 origin_not_allowed`.
+another token's header came with it), `403 origin_not_allowed`. While it
+is open the daemon re-checks the ticket's token (every 30 s, and when the
+token store changes); a token that is revoked, expires, is rotated or no
+longer holds the mode's scope ends the socket with close code `4403` and
+the reason `token_revoked`, `token_expired`, `token_rotated`,
+`scope_insufficient` or `token_store_invalid`.
 
 #### `POST /api/v1/sessions`
 
@@ -2410,9 +2551,17 @@ Profile update body:
   "enabled": true,
   "allowedActions": ["comment", "provide_input"],
   "createIssueState": "Todo",
+  "modelServer": "http://127.0.0.1:<port>",
   "originalName": "old-name"
 }
 ```
+
+`modelServer` is the profile's `model_server` (an `http(s)` URL or a whole
+`$VAR`): absent keeps the saved value, `""` clears it. A value of another shape
+is `400 invalid_model_server`; a backend that cannot use one (OpenCode, Cursor,
+custom), an unset variable or a conflict with the command's own assignment
+fails the save. Below admin, `GET /settings/profiles` redacts credentials in
+it like the command.
 
 For schema `2` profiles, `soul` and `instructions` are written to the referenced
 `SOUL.md` and `INSTRUCTIONS.md` files. `prompt` is retained as a compatibility

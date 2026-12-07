@@ -16,6 +16,7 @@ import (
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/cors"
 	"github.com/vnovick/itervox/internal/domain"
+	"github.com/vnovick/itervox/internal/guardrails"
 	"github.com/vnovick/itervox/internal/issuefilter"
 	"github.com/vnovick/itervox/internal/sysmon"
 	"github.com/vnovick/itervox/internal/tracker"
@@ -519,6 +520,19 @@ var ErrNoWorkerFailure = errors.New("server: issue has no recent worker failure"
 // different backend than the writer's.
 type MergeLaneChecker interface {
 	MergeLaneRefusal(ctx context.Context, identifier string) string
+}
+
+// MergePRLaneChecker is MergeLaneChecker for one pull request number: a
+// stack split (guardrails.lanes.split) opens two pull requests for an
+// issue, and its lower, code-only one is judged by its own lane while its
+// head is the commit the split pushed. headSHA reads the pull request's
+// current head (asked only when the answer depends on it); matchHead is
+// that commit when it did, and merge_pr then merges only that commit
+// (gh pr merge --match-head-commit). merge_pr prefers it when the client
+// implements it.
+type MergePRLaneChecker interface {
+	MergeLaneRefusalForPR(ctx context.Context, identifier string, pr int,
+		headSHA func(context.Context) (string, error)) (reason, matchHead string)
 }
 
 type PRMergedEmitter interface {
@@ -1338,6 +1352,19 @@ type InputRequiredRow struct {
 	// GuardrailLanePathsTotal how many there were.
 	GuardrailLanePaths      []string `json:"guardrailLanePaths,omitempty"`
 	GuardrailLanePathsTotal int      `json:"guardrailLanePathsTotal,omitempty"`
+	// GuardrailLaneReasons say why that push needs a person, with file and
+	// line (audit findings on the pushed diff, the lane pattern each path
+	// matched): at most 20, computed and redacted by the daemon; the
+	// question (Context) lists the same reasons as text without the added
+	// lines. A finding's Text (the added line) is withheld below operator
+	// (inputRequiredForScope). GuardrailLaneReasonsTotal is how many there
+	// were.
+	GuardrailLaneReasons      []guardrails.LaneReason `json:"guardrailLaneReasons,omitempty"`
+	GuardrailLaneReasonsTotal int                     `json:"guardrailLaneReasonsTotal,omitempty"`
+	// GuardrailLaneReasonsUnavailable: the daemon could not recompute the
+	// held push's reasons from the worktree (it never shows the hook's);
+	// only the paths are known.
+	GuardrailLaneReasonsUnavailable bool `json:"guardrailLaneReasonsUnavailable,omitempty"`
 }
 
 // SSHHostInfo is one entry in the configured SSH host pool.
@@ -1360,6 +1387,12 @@ type ProfileDef struct {
 	Enabled          bool     `json:"enabled"`
 	AllowedActions   []string `json:"allowedActions,omitempty"`
 	CreateIssueState string   `json:"createIssueState,omitempty"`
+	// ModelServer is the profile's model_server as configured (a URL or a
+	// whole $VAR); "" for none.
+	ModelServer string `json:"modelServer,omitempty"`
+	// ModelServerSet is set when an upsert carried modelServer; without it
+	// the saved profile's value is kept.
+	ModelServerSet bool `json:"-"`
 }
 
 type AutomationTriggerDef = automationdef.Trigger
@@ -1639,6 +1672,9 @@ type Config struct {
 	// Attestations backs GET /api/v1/issues/{identifier}/attestations
 	// (signed checks). Nil answers 503.
 	Attestations AttestationsClient
+	// Evidence backs GET /api/v1/issues/{identifier}/evidence (the
+	// per-issue evidence report). Nil answers 503.
+	Evidence EvidenceClient
 	// SteeringPhrases are the steering chips GET /api/v1/steering/phrases
 	// serves (#218, sessions.steering_phrases). Read-only after startup.
 	SteeringPhrases []config.SteeringPhrase
@@ -1708,6 +1744,11 @@ type Server struct {
 	// now, and server.allowed_origins for the socket's Origin check.
 	terminalTickets *terminalTickets
 	terminalsOpen   atomic.Int32
+	// terminalRecheck is terminalRecheckInterval when the server was made.
+	terminalRecheck time.Duration
+	// terminalChecked, when set (tests only), runs after each passing
+	// access check of an open terminal, before its watcher waits again.
+	terminalChecked func()
 	allowedOrigins  []string
 	// repoReadiness mirrors Config.RepoReadiness (#200).
 	repoReadiness RepoReadinessFunc
@@ -1732,6 +1773,8 @@ type Server struct {
 	steeringPhrases []config.SteeringPhrase
 	// attestations mirrors Config.Attestations (signed checks).
 	attestations AttestationsClient
+	// evidence mirrors Config.Evidence (the per-issue evidence report).
+	evidence EvidenceClient
 	// tasks mirrors Config.Tasks (#251).
 	tasks TasksClient
 	// clearAllInFlight is set while a DELETE /api/v1/workspaces clear runs in
@@ -1782,6 +1825,7 @@ func New(cfg Config) *Server {
 		clientErrors:        cfg.ClientErrorLimiter,
 		sessions:            cfg.Sessions,
 		terminalTickets:     newTerminalTickets(),
+		terminalRecheck:     terminalRecheckInterval,
 		allowedOrigins:      cfg.AllowedOrigins,
 		repoReadiness:       cfg.RepoReadiness,
 		repoEvals:           cfg.RepoEvals,
@@ -1794,6 +1838,7 @@ func New(cfg Config) *Server {
 		github:              cfg.GitHubPRs,
 		playbooks:           cfg.Playbooks,
 		attestations:        cfg.Attestations,
+		evidence:            cfg.Evidence,
 		steeringPhrases:     cfg.SteeringPhrases,
 		tasks:               cfg.Tasks,
 	}
@@ -1965,11 +2010,13 @@ func (s *Server) routes() {
 			r.Get("/issues/{identifier}/context", s.handleIssueContext)           // #215
 			r.Get("/issues/{identifier}/activity", s.handleIssueActivity)         // system visibility: operator
 			r.Get("/issues/{identifier}/diff", s.handleIssueDiff)                 // #215: hunks need operator
+			r.Get("/issues/{identifier}/lanes", s.handleIssueLanes)               // guardrails.lanes: the Lanes view
 			r.Post("/issues/{identifier}/review-comments", s.handleReviewComment) // #238
 			r.Post("/issues/{identifier}/review-continue", s.handleReviewContinue)
 			r.Post("/issues/{identifier}/pr-review", s.handlePRReview)            // #238: never merges
 			r.Get("/issues/{identifier}/decisions", s.handleIssueDecisions)       // #218
 			r.Get("/issues/{identifier}/attestations", s.handleIssueAttestations) // signed checks
+			r.Get("/issues/{identifier}/evidence", s.handleIssueEvidence)         // what ran, what was checked, who approved
 			r.Post("/issues/{identifier}/playbook", s.handleSetIssuePlaybook)     // #218
 			r.Delete("/issues/{identifier}/logs", s.handleClearIssueLogs)
 			r.Delete("/issues/{identifier}/sublogs", s.handleClearIssueSubLogs)
