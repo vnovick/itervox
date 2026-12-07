@@ -248,6 +248,38 @@ func TestStackSplitRunsAfterCreateHookInTempWorktrees(t *testing.T) {
 	assert.NotEmpty(t, r.remoteRef("refs/heads/eng-1-fix-code"))
 }
 
+// What hooks.after_create starts in a split's temporary worktree is torn
+// down by hooks.before_remove in that same worktree before it is removed,
+// as for a workspace: every setup has its teardown.
+func TestStackSplitRunsBeforeRemoveHookInTempWorktrees(t *testing.T) {
+	hookLog := filepath.Join(t.TempDir(), "hooks.log")
+	r := newPatchOutRig(t, patchOutOpts{
+		file: "pkg/fix.go", extra: []string{ciFile}, split: true, human: []string{".github/**"}, completion: "In Review",
+		verify:       []config.VerifyCheck{{Name: "test", Run: "test -f pkg/fix.go", TimeoutMs: 60_000}},
+		afterCreate:  `echo "up $PWD" >> '` + hookLog + `'`,
+		beforeRemove: `echo "down $PWD" >> '` + hookLog + `'`,
+	})
+	r.waitApproval()
+	assert.Equal(t, orchestrator.StackSplitCodeFirst, r.split().Order)
+	data, err := os.ReadFile(hookLog)
+	require.NoError(t, err)
+	var ups, downs []string
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		kind, dir, _ := strings.Cut(line, " ")
+		if !strings.Contains(dir, "itervox-split-") {
+			continue // not a split's temporary worktree
+		}
+		switch kind {
+		case "up":
+			ups = append(ups, dir)
+		case "down":
+			downs = append(downs, dir)
+		}
+	}
+	require.NotEmpty(t, ups, "the setup hook ran in the temporary worktree: %s", data)
+	assert.Equal(t, ups, downs, "each temporary worktree's setup is torn down in that worktree: %s", data)
+}
+
 // The top push is refused, and the agent changes the code again when the
 // run resumes: the lower branch is fast-forwarded from the commit Itervox
 // pushed (never pushed non-fast-forward, never split from scratch), the top

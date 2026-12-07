@@ -515,3 +515,30 @@ func TestEvalProjectCoversEveryFixture(t *testing.T) {
 		t.Errorf("an explicit empty pr.candidates must mean no open PR; got %+v", noPR.pullRequests())
 	}
 }
+
+// TestResolveCommandBinaryWinsOverProfileBackend: the eval runs the
+// backend a dispatched run would (config.ProfileRunsBackend): the
+// command's binary wins over the profile's backend:, which applies only to
+// a command whose binary names none (a wrapper), and an explicit override
+// still wins.
+func TestResolveCommandBinaryWinsOverProfileBackend(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		opts    LiveOptions
+		profile config.AgentProfile
+		want    string
+	}{
+		{"binary over backend", LiveOptions{}, config.AgentProfile{Command: "claude --model x", Backend: "codex"}, "claude"},
+		{"wrapper takes backend", LiveOptions{}, config.AgentProfile{Command: "/opt/agent-wrapper.sh", Backend: "codex"}, "codex"},
+		{"wrapper without backend", LiveOptions{}, config.AgentProfile{Command: "/opt/agent-wrapper.sh"}, "claude"},
+		{"override", LiveOptions{Backend: "codex"}, config.AgentProfile{Command: "claude"}, "codex"},
+	} {
+		_, backend := resolveCommand(tc.opts, tc.profile)
+		if backend != tc.want {
+			t.Errorf("%s: backend %q, want %q", tc.name, backend, tc.want)
+		}
+		if dispatch := config.ProfileRunsBackend(tc.profile, ""); tc.opts.Backend == "" && dispatch != "" && dispatch != backend {
+			t.Errorf("%s: backend %q, dispatch runs %q", tc.name, backend, dispatch)
+		}
+	}
+}

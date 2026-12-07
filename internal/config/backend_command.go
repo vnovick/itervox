@@ -131,31 +131,40 @@ func ParseBackendHint(command string) (backend, cleaned string) {
 // to run: env assignments are skipped, and `env [-flags] [VAR=val...] prog`
 // resolves to prog.
 func FirstCommandToken(command string) string {
+	_, program := CommandPrefix(command)
+	return program
+}
+
+// CommandPrefix splits the start of command into the NAME=value
+// assignments in front of the program and the program itself: leading
+// assignments, then an optional `env` (any path to it) with its flags and
+// further assignments, then the program ("" when there is none). It is the
+// one parse of that grammar: FirstCommandToken (the program, and so the
+// backend) and ModelServerURLs (the assignments) both use it.
+func CommandPrefix(command string) (assignments []string, program string) {
 	fields := strings.Fields(command)
 	for i := 0; i < len(fields); i++ {
 		token := fields[i]
-		if token == "" {
-			continue
-		}
 		if IsEnvAssignment(token) {
+			assignments = append(assignments, token)
 			continue
 		}
 		if filepath.Base(token) == "env" {
-			for j := i + 1; j < len(fields); j++ {
-				next := fields[j]
-				if next == "" {
+			for _, next := range fields[i+1:] {
+				if IsEnvAssignment(next) {
+					assignments = append(assignments, next)
 					continue
 				}
-				if IsEnvAssignment(next) || strings.HasPrefix(next, "-") {
+				if strings.HasPrefix(next, "-") {
 					continue
 				}
-				return next
+				return assignments, next
 			}
-			return ""
+			return assignments, ""
 		}
-		return token
+		return assignments, token
 	}
-	return ""
+	return assignments, ""
 }
 
 // IsEnvAssignment reports whether token has the shell NAME=value form.
