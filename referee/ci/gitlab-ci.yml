@@ -22,6 +22,11 @@
 #   exit 2   any error (a base that cannot be fetched, a malformed policy, a
 #            checksum mismatch): the job fails. Never approvable.
 #
+# `referee envcheck` (deploy-target variables an installed tool mentions) is
+# the opt-in `referee-envcheck` job at the end of this file: it runs only
+# when REFEREE_ENVCHECK_INSTALL is set, in an image with your project's
+# toolchain.
+#
 # Set up:
 # - Settings > Merge requests: turn on "Pipelines must succeed".
 # - Settings > CI/CD > Protected environments: protect `pipeline-approval`
@@ -210,4 +215,185 @@ referee-approval:
     include:
       - artifact: referee-approval.yml
         job: referee
+    strategy: depend
+
+# Opt-in: referee envcheck. A dependency bump can make a deploy CLI read a
+# new deploy-target variable without touching any CI file, so lanes and
+# audit see nothing. `referee envcheck` scans the tools listed under
+# `tools:` in .referee.yml (read from the target branch) as installed, and
+# exits 20 when one mentions a deploy-target variable its guard file does
+# not classify.
+#
+# It runs only when REFEREE_ENVCHECK_INSTALL is set (here, or in Settings >
+# CI/CD > Variables): your project's own dependency install, such as
+# `npm ci --ignore-scripts`. Without it the job and its child pipeline are
+# not in the pipeline at all. envcheck reads what that command installs, so
+# this is a job of its own, in an image with your project's toolchain (set
+# `image:` below), not the alpine referee job. The image also needs sh, git,
+# curl, tar and awk. The install and fetch-base blocks are the referee
+# job's, unchanged, and the exit codes map the same way:
+#
+#   exit 0   every deploy-target variable classified (or no `tools:`): the
+#            `referee-envcheck-approval` child pipeline runs one passing job.
+#   exit 20  an unclassified variable: the child pipeline waits on the
+#            manual `approve-deploy-env-change` job, in the same protected
+#            `pipeline-approval` environment. REFEREE_APPROVAL: none fails
+#            the job with 20 instead; REFEREE_FAIL_ON: never only reports it.
+#   exit 2   any error, a failed install command included: the job fails.
+#            Never approvable.
+#
+# The install command runs the merge request's dependency code (install
+# scripts included) in this job before envcheck reads the result: prefer an
+# install that skips install scripts. envcheck checks the variable names an
+# installed tool mentions; it is not a sandbox.
+referee-envcheck:
+  stage: referee
+  # Your project's toolchain image (pin it by digest in real use).
+  image: node:22
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $REFEREE_ENVCHECK_INSTALL
+  variables:
+    GIT_DEPTH: "0" # the merge base needs the history
+    REFEREE_VERSION: "0.3.3" # the same release and pin as the referee job
+    REFEREE_SHA256: "81718e5be5bfabcc2fdff4ce0e4052371dda3c36df87b70bc4660d581b7d820d"
+    REFEREE_FAIL_ON: human # human or never (report only); envcheck has no second_opinion
+    REFEREE_APPROVAL: step # step (the manual job) or none (fail with 20)
+    # REFEREE_ENVCHECK_INSTALL: npm ci --ignore-scripts # turns envcheck on
+  script:
+    - |
+      referee_base_branch=${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:?run the referee-envcheck job in merge request pipelines}
+      referee_envcheck_passed() {
+        cat >referee-envcheck-approval.yml <<'YAML'
+      referee-envcheck-passed:
+        image: alpine:3.20
+        variables:
+          GIT_STRATEGY: none
+        script:
+          - echo "referee: every deploy-target variable is classified, no approval needed"
+      YAML
+      }
+      if [ -z "${REFEREE_ENVCHECK_INSTALL:-}" ]; then
+        echo "referee: envcheck skipped: REFEREE_ENVCHECK_INSTALL is not set"
+        referee_envcheck_passed
+        exit 0
+      fi
+
+      # >>> referee install (keep in sync across referee/ci/*.yml)
+      set -eu
+      : "${REFEREE_VERSION:?set REFEREE_VERSION, a referee release such as 0.3.3}"
+      : "${REFEREE_SHA256:?set REFEREE_SHA256, the archive line of the release checksums.txt}"
+      case $(uname -s) in
+        Linux) referee_os=linux ;;
+        Darwin) referee_os=darwin ;;
+        *) echo "referee: unsupported OS $(uname -s)" >&2; exit 2 ;;
+      esac
+      case $(uname -m) in
+        x86_64 | amd64) referee_arch=amd64 ;;
+        aarch64 | arm64) referee_arch=arm64 ;;
+        *) echo "referee: unsupported architecture $(uname -m)" >&2; exit 2 ;;
+      esac
+      referee_asset="referee_${referee_os}_${referee_arch}.tar.gz"
+      referee_url="${REFEREE_DOWNLOAD_URL:-https://github.com/vnovick/itervox/releases/download}/v${REFEREE_VERSION#v}"
+      referee_dir=$(mktemp -d) || exit 2
+      curl -fsSL --retry 3 -o "$referee_dir/$referee_asset" "$referee_url/$referee_asset" || exit 2
+      curl -fsSL --retry 3 -o "$referee_dir/checksums.txt" "$referee_url/checksums.txt" || exit 2
+      referee_listed=$(awk -v f="$referee_asset" '$2 == f || $2 == "*" f { print $1 }' "$referee_dir/checksums.txt")
+      if command -v sha256sum >/dev/null 2>&1; then
+        referee_got=$(sha256sum "$referee_dir/$referee_asset" | awk '{ print $1 }')
+      else
+        referee_got=$(shasum -a 256 "$referee_dir/$referee_asset" | awk '{ print $1 }')
+      fi
+      if [ "$referee_listed" != "$REFEREE_SHA256" ] || [ "$referee_got" != "$REFEREE_SHA256" ]; then
+        echo "referee: $referee_asset: checksums.txt lists '$referee_listed', the download is $referee_got, REFEREE_SHA256 is $REFEREE_SHA256" >&2
+        exit 2
+      fi
+      tar -xzf "$referee_dir/$referee_asset" -C "$referee_dir" referee || exit 2
+      PATH="$referee_dir:$PATH"
+      referee --version
+      # <<< referee install
+
+      # >>> referee fetch base (keep in sync across referee/ci/*.yml)
+      case $referee_base_branch in
+        '' | -* | *..*) echo "referee: invalid base branch '$referee_base_branch'" >&2; exit 2 ;;
+      esac
+      if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+        git fetch --quiet --no-tags --unshallow origin || exit 2
+      fi
+      git fetch --quiet --no-tags origin "+refs/heads/$referee_base_branch:refs/remotes/origin/$referee_base_branch" ||
+        { echo "referee: cannot fetch the base branch '$referee_base_branch' from origin" >&2; exit 2; }
+      referee_base="origin/$referee_base_branch"
+      # <<< referee fetch base
+
+      referee_code=0
+      (
+        # >>> referee envcheck (keep in sync across referee/ci/*.yml): exits like the referee GitHub Action's envcheck mode
+        referee_fail_on=${REFEREE_FAIL_ON:-human}
+        case $referee_fail_on in
+          human | second_opinion | never) ;;
+          *) echo "referee: REFEREE_FAIL_ON must be human, second_opinion or never (got '$referee_fail_on')" >&2; exit 2 ;;
+        esac
+        # The project's own dependency install, in this job's image.
+        referee_install=0
+        sh -c "$REFEREE_ENVCHECK_INSTALL" || referee_install=$?
+        if [ "$referee_install" != 0 ]; then
+          echo "referee: the REFEREE_ENVCHECK_INSTALL command failed (exit $referee_install)" >&2
+          exit 2
+        fi
+        referee_envcheck=0
+        referee envcheck --base "$referee_base" --policy "${REFEREE_POLICY:-.referee.yml}" || referee_envcheck=$?
+        echo "referee: envcheck exit $referee_envcheck"
+        case $referee_envcheck in
+          0 | 20) ;;
+          *) echo "referee: envcheck failed (exit $referee_envcheck)" >&2; exit "$referee_envcheck" ;;
+        esac
+        if [ "$referee_envcheck" = 20 ] && [ "$referee_fail_on" != never ]; then
+          echo "referee: an installed tool mentions a deploy-target variable its guard does not classify: a maintainer must approve it" >&2
+          exit 20
+        fi
+        exit 0
+        # <<< referee envcheck
+      ) || referee_code=$?
+
+      case ${REFEREE_APPROVAL:-step} in
+        step | none) ;;
+        *) echo "referee: REFEREE_APPROVAL must be step or none (got '$REFEREE_APPROVAL')" >&2; exit 2 ;;
+      esac
+      case $referee_code in
+        0) referee_envcheck_passed ;;
+        20)
+          [ "${REFEREE_APPROVAL:-step}" = step ] || exit 20
+          cat >referee-envcheck-approval.yml <<'YAML'
+      approve-deploy-env-change:
+        image: alpine:3.20
+        when: manual
+        allow_failure: false
+        environment:
+          name: pipeline-approval
+        variables:
+          GIT_STRATEGY: none
+        script:
+          - echo "referee: deploy-target variable change approved by $GITLAB_USER_LOGIN"
+      YAML
+          echo "referee: run the manual approve-deploy-env-change job in the referee-envcheck-approval child pipeline to approve"
+          ;;
+        *) exit "$referee_code" ;;
+      esac
+  artifacts:
+    paths:
+      - referee-envcheck-approval.yml
+    expire_in: 1 week
+
+# referee-envcheck's child pipeline, wired like referee-approval. It has
+# referee-envcheck's rules, so both are absent unless REFEREE_ENVCHECK_INSTALL
+# is set.
+referee-envcheck-approval:
+  stage: referee-approval
+  needs:
+    - referee-envcheck
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $REFEREE_ENVCHECK_INSTALL
+  trigger:
+    include:
+      - artifact: referee-envcheck-approval.yml
+        job: referee-envcheck
     strategy: depend

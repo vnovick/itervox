@@ -51,6 +51,19 @@ has no base-branch variable: the template uses `REFEREE_BASE_BRANCH` (default
 template's shell on the Action's fixture repository
 ([`testdata/fixture.sh`](testdata/fixture.sh)).
 
+Each template also has an opt-in `referee-envcheck` job that runs
+`referee envcheck` only when `REFEREE_ENVCHECK_INSTALL` is set to your
+project's own dependency install (for example `npm ci --ignore-scripts`).
+envcheck reads what that install installed, so the job runs in an image with
+your project's toolchain that you choose (its own `image:`, `docker:` image or
+`agents:` queue), not on the bare image the referee job uses. It reuses the
+same verified install and base fetch, and an exit 20 goes to the same approval
+(GitLab: its own child pipeline with the manual `approve-deploy-env-change`
+job; CircleCI: the `referee` job reads its result from the workspace and asks
+for `pipeline-approval`; Buildkite: its own block step).
+`REFEREE_APPROVAL: none` fails it with 20, and an error, a failed install
+included, fails it with 2.
+
 Every Itervox release ships it as `itervox referee <command>`. For a
 referee-only install, build `make referee` (writes `bin/referee`) or
 `go install github.com/vnovick/itervox/cmd/referee@<version>`; both run the

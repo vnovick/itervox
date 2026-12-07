@@ -26,6 +26,25 @@
 #            checksum mismatch): the job fails and the pipeline never
 #            continues. Never approvable.
 #
+# referee envcheck (opt-in). A dependency bump can make a deploy CLI read a
+# new deploy-target variable without touching any CI file, so lanes and
+# audit see nothing. The `referee-envcheck` job installs the same pinned
+# release, fetches the same base, runs REFEREE_ENVCHECK_INSTALL (your
+# project's own dependency install, such as `npm ci --ignore-scripts`; set
+# it in the job's environment or a context), then `referee envcheck`, which
+# scans the tools under `tools:` in .referee.yml (read from the base
+# branch) and exits 20 when one mentions a deploy-target variable its guard
+# file does not classify. Without REFEREE_ENVCHECK_INSTALL the job does
+# nothing and records 0. envcheck reads what the install installed, so the
+# job runs in an image with your project's toolchain (set its `docker:`
+# image), not the referee job's. It hands its result to the `referee` job
+# through the workspace (REFEREE_ENVCHECK_RESULT): a 20 asks for the same
+# `pipeline-approval` as lanes and audit. REFEREE_APPROVAL: none fails the
+# envcheck job with 20 instead, an error (a failed install included) fails
+# it with 2, and either way the pipeline never continues. The install runs
+# the branch's dependency code (install scripts included) before envcheck
+# reads it: prefer an install that skips them. envcheck is not a sandbox.
+#
 # The base branch. CircleCI has no variable for the branch a pull request
 # merges into (CIRCLE_PULL_REQUEST is only the pull request's URL, and
 # pipeline.git.base_revision is the previous pipeline's commit, not the
@@ -80,8 +99,12 @@ jobs:
       REFEREE_BASE_BRANCH: main
       REFEREE_FAIL_ON: human # human, second_opinion or never (report only)
       REFEREE_APPROVAL: step # step (the approval job) or none (fail with 20)
+      # Written by the referee-envcheck job (see below).
+      REFEREE_ENVCHECK_RESULT: /tmp/referee-workspace/referee-envcheck/code
     steps:
       - checkout
+      - attach_workspace:
+          at: /tmp/referee-workspace
       - run:
           name: referee lanes and audit
           command: |
@@ -168,6 +191,25 @@ jobs:
               # <<< referee check
             ) || referee_code=$?
 
+            # The referee-envcheck job's result, through the workspace: 0, or
+            # 20 (an unclassified deploy-target variable) to ask for the same
+            # approval. A missing result fails closed: if you remove that job,
+            # remove REFEREE_ENVCHECK_RESULT and the attach_workspace step too.
+            if [ -n "${REFEREE_ENVCHECK_RESULT:-}" ]; then
+              if ! referee_envcheck_code=$(cat "$REFEREE_ENVCHECK_RESULT"); then
+                echo "referee: cannot read the referee-envcheck result $REFEREE_ENVCHECK_RESULT" >&2
+                exit 2
+              fi
+              case $referee_envcheck_code in
+                0) ;;
+                20)
+                  echo "referee: envcheck: an installed tool mentions a deploy-target variable its guard does not classify" >&2
+                  [ "$referee_code" != 0 ] || referee_code=20
+                  ;;
+                *) echo "referee: the referee-envcheck result must be 0 or 20 (got '$referee_envcheck_code')" >&2; exit 2 ;;
+              esac
+            fi
+
             case ${REFEREE_APPROVAL:-step} in
               step | none) ;;
               *) echo "referee: REFEREE_APPROVAL must be step or none (got '$REFEREE_APPROVAL')" >&2; exit 2 ;;
@@ -185,7 +227,133 @@ jobs:
           configuration_path: .circleci/continue-config.yml
           parameters: referee-parameters.json
 
+  # Opt-in: referee envcheck (see "referee envcheck" at the top). A no-op
+  # that records 0 unless REFEREE_ENVCHECK_INSTALL is set.
+  referee-envcheck:
+    docker:
+      # Your project's toolchain image: envcheck reads what
+      # REFEREE_ENVCHECK_INSTALL installs. It also needs sh, git, curl, tar
+      # and awk. Pin it by digest in real use.
+      - image: cimg/node:22.12
+    resource_class: small
+    environment:
+      REFEREE_VERSION: "0.3.3" # the same release and pin as the referee job
+      REFEREE_SHA256: "81718e5be5bfabcc2fdff4ce0e4052371dda3c36df87b70bc4660d581b7d820d"
+      REFEREE_BASE_BRANCH: main
+      REFEREE_FAIL_ON: human # human or never (report only); envcheck has no second_opinion
+      REFEREE_APPROVAL: step # step (the approval job) or none (fail with 20)
+      # REFEREE_ENVCHECK_INSTALL: npm ci --ignore-scripts # turns envcheck on
+    steps:
+      - checkout
+      - run:
+          name: referee envcheck
+          command: |
+            referee_base_branch=${REFEREE_BASE_BRANCH:-main}
+            mkdir -p referee-envcheck
+            if [ -z "${REFEREE_ENVCHECK_INSTALL:-}" ]; then
+              echo "referee: envcheck skipped: REFEREE_ENVCHECK_INSTALL is not set"
+              echo 0 >referee-envcheck/code
+              exit 0
+            fi
+
+            # >>> referee install (keep in sync across referee/ci/*.yml)
+            set -eu
+            : "${REFEREE_VERSION:?set REFEREE_VERSION, a referee release such as 0.3.3}"
+            : "${REFEREE_SHA256:?set REFEREE_SHA256, the archive line of the release checksums.txt}"
+            case $(uname -s) in
+              Linux) referee_os=linux ;;
+              Darwin) referee_os=darwin ;;
+              *) echo "referee: unsupported OS $(uname -s)" >&2; exit 2 ;;
+            esac
+            case $(uname -m) in
+              x86_64 | amd64) referee_arch=amd64 ;;
+              aarch64 | arm64) referee_arch=arm64 ;;
+              *) echo "referee: unsupported architecture $(uname -m)" >&2; exit 2 ;;
+            esac
+            referee_asset="referee_${referee_os}_${referee_arch}.tar.gz"
+            referee_url="${REFEREE_DOWNLOAD_URL:-https://github.com/vnovick/itervox/releases/download}/v${REFEREE_VERSION#v}"
+            referee_dir=$(mktemp -d) || exit 2
+            curl -fsSL --retry 3 -o "$referee_dir/$referee_asset" "$referee_url/$referee_asset" || exit 2
+            curl -fsSL --retry 3 -o "$referee_dir/checksums.txt" "$referee_url/checksums.txt" || exit 2
+            referee_listed=$(awk -v f="$referee_asset" '$2 == f || $2 == "*" f { print $1 }' "$referee_dir/checksums.txt")
+            if command -v sha256sum >/dev/null 2>&1; then
+              referee_got=$(sha256sum "$referee_dir/$referee_asset" | awk '{ print $1 }')
+            else
+              referee_got=$(shasum -a 256 "$referee_dir/$referee_asset" | awk '{ print $1 }')
+            fi
+            if [ "$referee_listed" != "$REFEREE_SHA256" ] || [ "$referee_got" != "$REFEREE_SHA256" ]; then
+              echo "referee: $referee_asset: checksums.txt lists '$referee_listed', the download is $referee_got, REFEREE_SHA256 is $REFEREE_SHA256" >&2
+              exit 2
+            fi
+            tar -xzf "$referee_dir/$referee_asset" -C "$referee_dir" referee || exit 2
+            PATH="$referee_dir:$PATH"
+            referee --version
+            # <<< referee install
+
+            # >>> referee fetch base (keep in sync across referee/ci/*.yml)
+            case $referee_base_branch in
+              '' | -* | *..*) echo "referee: invalid base branch '$referee_base_branch'" >&2; exit 2 ;;
+            esac
+            if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+              git fetch --quiet --no-tags --unshallow origin || exit 2
+            fi
+            git fetch --quiet --no-tags origin "+refs/heads/$referee_base_branch:refs/remotes/origin/$referee_base_branch" ||
+              { echo "referee: cannot fetch the base branch '$referee_base_branch' from origin" >&2; exit 2; }
+            referee_base="origin/$referee_base_branch"
+            # <<< referee fetch base
+
+            referee_code=0
+            (
+              # >>> referee envcheck (keep in sync across referee/ci/*.yml): exits like the referee GitHub Action's envcheck mode
+              referee_fail_on=${REFEREE_FAIL_ON:-human}
+              case $referee_fail_on in
+                human | second_opinion | never) ;;
+                *) echo "referee: REFEREE_FAIL_ON must be human, second_opinion or never (got '$referee_fail_on')" >&2; exit 2 ;;
+              esac
+              # The project's own dependency install, in this job's image.
+              referee_install=0
+              sh -c "$REFEREE_ENVCHECK_INSTALL" || referee_install=$?
+              if [ "$referee_install" != 0 ]; then
+                echo "referee: the REFEREE_ENVCHECK_INSTALL command failed (exit $referee_install)" >&2
+                exit 2
+              fi
+              referee_envcheck=0
+              referee envcheck --base "$referee_base" --policy "${REFEREE_POLICY:-.referee.yml}" || referee_envcheck=$?
+              echo "referee: envcheck exit $referee_envcheck"
+              case $referee_envcheck in
+                0 | 20) ;;
+                *) echo "referee: envcheck failed (exit $referee_envcheck)" >&2; exit "$referee_envcheck" ;;
+              esac
+              if [ "$referee_envcheck" = 20 ] && [ "$referee_fail_on" != never ]; then
+                echo "referee: an installed tool mentions a deploy-target variable its guard does not classify: a maintainer must approve it" >&2
+                exit 20
+              fi
+              exit 0
+              # <<< referee envcheck
+            ) || referee_code=$?
+
+            case ${REFEREE_APPROVAL:-step} in
+              step | none) ;;
+              *) echo "referee: REFEREE_APPROVAL must be step or none (got '$REFEREE_APPROVAL')" >&2; exit 2 ;;
+            esac
+            case $referee_code in
+              0) echo 0 >referee-envcheck/code ;;
+              20)
+                [ "${REFEREE_APPROVAL:-step}" = step ] || exit 20
+                echo 20 >referee-envcheck/code
+                echo "referee: the referee job asks for the pipeline-approval job"
+                ;;
+              *) exit "$referee_code" ;;
+            esac
+      - persist_to_workspace:
+          root: .
+          paths:
+            - referee-envcheck
+
 workflows:
   setup:
     jobs:
-      - referee
+      - referee-envcheck
+      - referee:
+          requires:
+            - referee-envcheck

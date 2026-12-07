@@ -15,7 +15,16 @@
 #     same way: audit 20 on the agent branch, lanes 0 on the fix, 10 on
 #     second_opinion, 2 on an error; an exit 20 asks for the CI's approval
 #     step (or fails with 20 under REFEREE_APPROVAL: none);
-#   - a checksum mismatch and bad settings fail closed (2).
+#   - a checksum mismatch and bad settings fail closed (2);
+#   - the opt-in envcheck job of each template (its install and fetch-base
+#     blocks the referee job's, its envcheck block the same in all three):
+#     skipped when REFEREE_ENVCHECK_INSTALL is unset; on branches whose base
+#     lists a tool under tools:, exit 0 when the installed tool mentions only
+#     classified deploy-target variables and 20 (the CI's approval step, or a
+#     failure under REFEREE_APPROVAL: none) when it mentions one the guard
+#     does not classify, as the Action's envcheck mode; a broken install
+#     command fails with 2. On CircleCI the referee job turns the envcheck
+#     job's result into the approval, and a missing result fails closed.
 #
 # Needs bash, sh, git, ruby (YAML from its standard library), tar, curl and
 # go (unless REFEREE_BIN names a referee binary). shellcheck, when installed,
@@ -62,6 +71,38 @@ sh "$root/referee/testdata/fixture.sh" "$tmp/fixture" >/dev/null || {
 	echo "FAIL fixture"
 	exit 1
 }
+# The envcheck branches, on top of the shared fixture: env-main is a base
+# whose .referee.yml lists convex under tools: with a guard that classifies
+# CONVEX_DEPLOYMENT and CONVEX_DEPLOY_KEY; install.sh is the project's
+# "dependency install", copying vendor/convex.cjs into node_modules/convex
+# (gitignored), the way the internal/referee envcheck tests install it.
+# env-classified's tool mentions only those two; env-unclassified's also
+# mentions CONVEX_TARGET_URL, which the guard does not classify.
+(
+	set -e
+	cd "$tmp/fixture"
+	g() { git -c user.email=ci@example.invalid -c user.name=ci -c commit.gpgsign=false "$@"; }
+	cli() { printf 'const d = process.env.CONVEX_DEPLOYMENT;\nconst k = process.env.CONVEX_DEPLOY_KEY;\n%b' "${1:-}"; }
+	g checkout -qb env-main main
+	printf 'tools:\n  convex:\n    guard: scripts/deploy-target.mjs\n' >>.referee.yml
+	mkdir scripts vendor
+	printf "export const TARGET_VARS = ['CONVEX_DEPLOYMENT', 'CONVEX_DEPLOY_KEY'];\n" >scripts/deploy-target.mjs
+	printf 'node_modules/\n' >.gitignore
+	printf '#!/bin/sh\nset -e\nmkdir -p node_modules/convex/dist\nprintf '"'"'{"name":"convex"}\\n'"'"' >node_modules/convex/package.json\ncp vendor/convex.cjs node_modules/convex/dist/cli.bundle.cjs\n' >install.sh
+	cli >vendor/convex.cjs
+	g add -A
+	g commit -qm "env base"
+	g checkout -qb env-classified env-main
+	cli 'const v = 1;\n' >vendor/convex.cjs
+	g commit -qam env-classified
+	g checkout -qb env-unclassified env-main
+	cli 'const t = process.env.CONVEX_TARGET_URL || d;\n' >vendor/convex.cjs
+	g commit -qam env-unclassified
+	g checkout -q main
+) || {
+	echo "FAIL envcheck fixture"
+	exit 1
+}
 git clone -q --bare "$tmp/fixture" "$tmp/origin.git"
 
 # --- parse the YAML and extract each template's shell ---
@@ -84,6 +125,19 @@ want bridge.dig("trigger", "strategy") == "depend", "gitlab: the child pipeline 
 want bridge.dig("trigger", "include", 0) == { "artifact" => "referee-approval.yml", "job" => "referee" }, "gitlab: the child pipeline is the referee job's artifact"
 want bridge["needs"] == ["referee"], "gitlab: referee-approval needs referee"
 File.write("#{out}/gitlab.sh", gl.dig("referee", "script").join("\n"))
+env_rules = [{ "if" => '$CI_PIPELINE_SOURCE == "merge_request_event" && $REFEREE_ENVCHECK_INSTALL' }]
+ej = gl["referee-envcheck"]
+want ej && ej["rules"] == env_rules, "gitlab: referee-envcheck runs only when REFEREE_ENVCHECK_INSTALL is set"
+want ej["image"] != gl.dig("referee", "image"), "gitlab: referee-envcheck has its own (toolchain) image"
+want ej.dig("variables", "GIT_DEPTH") == "0", "gitlab: referee-envcheck GIT_DEPTH 0"
+want ej.dig("artifacts", "paths")&.include?("referee-envcheck-approval.yml"), "gitlab: referee-envcheck keeps referee-envcheck-approval.yml"
+%w[REFEREE_VERSION REFEREE_SHA256].each { |v| want ej.dig("variables", v) == gl.dig("referee", "variables", v), "gitlab: referee-envcheck #{v} is the referee job's" }
+eb = gl["referee-envcheck-approval"]
+want eb && eb["rules"] == env_rules, "gitlab: referee-envcheck-approval has referee-envcheck's rules"
+want eb.dig("trigger", "strategy") == "depend", "gitlab: the envcheck child pipeline is strategy: depend"
+want eb.dig("trigger", "include", 0) == { "artifact" => "referee-envcheck-approval.yml", "job" => "referee-envcheck" }, "gitlab: the envcheck child pipeline is referee-envcheck's artifact"
+want eb["needs"] == ["referee-envcheck"], "gitlab: referee-envcheck-approval needs referee-envcheck"
+File.write("#{out}/gitlab-envcheck.sh", ej["script"].join("\n"))
 
 cs = load("#{dir}/circleci-config.yml")
 want cs["setup"] == true, "circleci: setup: true"
@@ -94,6 +148,18 @@ want cont["configuration_path"] == ".circleci/continue-config.yml", "circleci: c
 want cs.dig("orbs", "continuation") =~ /\Acircleci\/continuation@\d+\.\d+\.\d+\z/, "circleci: the continuation orb is pinned"
 run = steps.find { |s| s.is_a?(Hash) && s.key?("run") }["run"]
 File.write("#{out}/circleci.sh", run["command"])
+result = cs.dig("jobs", "referee", "environment", "REFEREE_ENVCHECK_RESULT")
+attach = steps.find { |s| s.is_a?(Hash) && s.key?("attach_workspace") }&.dig("attach_workspace", "at")
+want attach && result == "#{attach}/referee-envcheck/code", "circleci: referee reads referee-envcheck's result from the attached workspace"
+want steps.index { |s| s.is_a?(Hash) && s.key?("attach_workspace") } < steps.index { |s| s.is_a?(Hash) && s.key?("run") }, "circleci: the workspace is attached before the check"
+ej = cs.dig("jobs", "referee-envcheck")
+want ej, "circleci: the referee-envcheck job"
+want ej.dig("docker", 0, "image") != cs.dig("jobs", "referee", "docker", 0, "image"), "circleci: referee-envcheck has its own (toolchain) image"
+%w[REFEREE_VERSION REFEREE_SHA256 REFEREE_BASE_BRANCH].each { |v| want ej.dig("environment", v) == cs.dig("jobs", "referee", "environment", v), "circleci: referee-envcheck #{v} is the referee job's" }
+persist = ej["steps"].find { |s| s.is_a?(Hash) && s.key?("persist_to_workspace") }&.dig("persist_to_workspace")
+want persist == { "root" => ".", "paths" => ["referee-envcheck"] }, "circleci: referee-envcheck persists referee-envcheck/"
+want cs.dig("workflows", "setup", "jobs") == ["referee-envcheck", { "referee" => { "requires" => ["referee-envcheck"] } }], "circleci: referee requires referee-envcheck"
+File.write("#{out}/circleci-envcheck.sh", ej["steps"].find { |s| s.is_a?(Hash) && s.key?("run") }.dig("run", "command"))
 
 cc = load("#{dir}/circleci-continue-config.yml")
 want cc.dig("parameters", "referee-needs-approval", "type") == "boolean", "circleci: referee-needs-approval parameter"
@@ -111,18 +177,29 @@ want step["key"] == "referee", "buildkite: the referee step"
 cmd = step["command"]
 want cmd !~ /(?<!\$)\$(?!\$)/, "buildkite: every $ in the command is written $$"
 File.write("#{out}/buildkite.sh", cmd.gsub("$$", "$"))
+es = bk["steps"].find { |s| s["key"] == "referee-envcheck" }
+want es, "buildkite: the referee-envcheck step"
+want es["agents"].is_a?(Hash), "buildkite: referee-envcheck names its own (toolchain) agents"
+%w[REFEREE_VERSION REFEREE_SHA256].each { |v| want es.dig("env", v) == step.dig("env", v), "buildkite: referee-envcheck #{v} is the referee step's" }
+want es["command"] !~ /(?<!\$)\$(?!\$)/, "buildkite: every $ in the envcheck command is written $$"
+File.write("#{out}/buildkite-envcheck.sh", es["command"].gsub("$$", "$"))
 
-# The shared blocks, byte for byte.
-blocks = %w[gitlab circleci buildkite].to_h do |t|
-  s = File.read("#{out}/#{t}.sh")
-  [t, %w[install fetch\ base check].map { |b| s[/^ *# >>> referee #{b} .*?# <<< referee #{b}$/m] or abort("templates_test: #{t}: no #{b} block") }]
-end
+# The shared blocks, byte for byte: install, fetch base and check in each
+# referee job; install and fetch base (the same) and envcheck in each
+# envcheck job.
+block = ->(t, b) { File.read("#{out}/#{t}.sh")[/^ *# >>> referee #{b} .*?# <<< referee #{b}$/m] or abort("templates_test: #{t}: no #{b} block") }
+blocks = %w[gitlab circleci buildkite].to_h { |t| [t, ["install", "fetch base", "check"].map { |b| block.(t, b) }] }
 want blocks.values.uniq.size == 1, "the install, fetch-base and check blocks differ between the templates"
+eblocks = %w[gitlab circleci buildkite].to_h { |t| [t, ["install", "fetch base", "envcheck"].map { |b| block.("#{t}-envcheck", b) }] }
+want eblocks.values.uniq.size == 1, "the envcheck jobs' install, fetch-base and envcheck blocks differ between the templates"
+want eblocks.values[0][0, 2] == blocks.values[0][0, 2], "the envcheck jobs' install and fetch-base blocks differ from the referee jobs'"
 RUBY
 
 if command -v shellcheck >/dev/null 2>&1; then
 	for t in "${templates[@]}"; do
-		if shellcheck -s sh "$tmp/scripts/$t.sh"; then ok "shellcheck $t"; else bad "shellcheck $t"; fi
+		for s in "$t" "$t-envcheck"; do
+			if shellcheck -s sh "$tmp/scripts/$s.sh"; then ok "shellcheck $s"; else bad "shellcheck $s"; fi
+		done
 	done
 fi
 
@@ -146,6 +223,7 @@ base_env() {
 
 # run TEMPLATE BRANCH [ENV...]: runs the template's shell in a fresh clone
 # checked out (detached, as CI does) at BRANCH. Sets $code, $work, $log.
+# JOB=envcheck runs the template's envcheck job instead of its referee job.
 n=0
 run() {
 	local t=$1 branch=$2 depth=()
@@ -163,12 +241,16 @@ run() {
 	# shellcheck disable=SC2046 # base_env prints NAME=value words
 	(cd "$work" && env -i PATH="$tmp/stub:/usr/local/bin:/usr/bin:/bin" HOME="$tmp" TMPDIR="$work.tmp" \
 		REFEREE_VERSION=9.9.9 REFEREE_SHA256="$sum" REFEREE_DOWNLOAD_URL="file://$tmp/release" \
-		STUB_UPLOAD="$work.upload" $(base_env "$t" main) "$@" sh "$tmp/scripts/$t.sh") >"$log" 2>&1
+		STUB_UPLOAD="$work.upload" $(base_env "$t" main) "$@" sh "$tmp/scripts/$t${JOB:+-$JOB}.sh") >"$log" 2>&1
 	code=$?
 }
 
 # approval: what the job asked the CI for (none, pass or approve).
 approval() {
+	[ "${JOB:-}" = envcheck ] && {
+		approval_envcheck "$1"
+		return
+	}
 	case $1 in
 	gitlab)
 		[ -f "$work/referee-approval.yml" ] || { echo none; return; }
@@ -187,6 +269,31 @@ approval() {
 		ruby -ryaml -e 's = YAML.safe_load(File.read(ARGV[0]))["steps"]
 			puts(s[0]["block"] && s[0]["blocked_state"] == "running" && s[0]["key"] == "pipeline-approval" &&
 				s[1]["depends_on"] == "pipeline-approval" ? "approve" : "bad")' "$work.upload"
+		;;
+	esac
+}
+
+# approval_envcheck: what an envcheck job asked the CI for. On CircleCI it
+# is the result it hands the referee job (the referee job asks for the
+# approval; tested below).
+approval_envcheck() {
+	case $1 in
+	gitlab)
+		[ -f "$work/referee-envcheck-approval.yml" ] || { echo none; return; }
+		ruby -ryaml -e 'y = YAML.safe_load(File.read(ARGV[0]))
+			a = y["approve-deploy-env-change"]
+			if a then puts(a["when"] == "manual" && a["allow_failure"] == false && a.dig("environment", "name") == "pipeline-approval" && y.keys.size == 1 ? "approve" : "bad")
+			elsif y.keys == ["referee-envcheck-passed"] then puts "pass" else puts "bad" end' "$work/referee-envcheck-approval.yml"
+		;;
+	circleci)
+		[ -f "$work/referee-envcheck/code" ] || { echo none; return; }
+		case $(cat "$work/referee-envcheck/code") in 0) echo pass ;; 20) echo approve ;; *) echo bad ;; esac
+		;;
+	buildkite)
+		[ -f "$work.upload" ] || { echo pass; return; }
+		ruby -ryaml -e 's = YAML.safe_load(File.read(ARGV[0]))["steps"]
+			puts(s[0]["block"] && s[0]["blocked_state"] == "running" && s[0]["key"] == "envcheck-approval" &&
+				s[1]["key"] == "referee-envcheck-gate" && s[1]["depends_on"] == "envcheck-approval" ? "approve" : "bad")' "$work.upload"
 		;;
 	esac
 }
@@ -254,6 +361,69 @@ for t in "${templates[@]}"; do
 	expect "bad REFEREE_FAIL_ON: exit 2" 2 none "$t" code-only REFEREE_FAIL_ON=sometimes
 	expect "bad REFEREE_APPROVAL: exit 2" 2 none "$t" agent REFEREE_APPROVAL=maybe
 done
+
+# --- envcheck (opt-in) ---
+# The Action's envcheck mode on the same branch, after the same install.
+action_envcheck() { # action_envcheck BRANCH -> exit code
+	local w=$tmp/action-$1
+	git clone -q "file://$tmp/origin.git" "$w" 2>/dev/null
+	git -C "$w" checkout -q --detach "origin/$1"
+	(cd "$w" && sh install.sh && env REFEREE_BIN="$bin" GITHUB_OUTPUT="$w.envcheck" MODE=envcheck BASE=origin/env-main bash "$root/referee/run.sh") >/dev/null 2>&1
+	sed -n 's/^exit-code=//p' "$w.envcheck"
+}
+install_env=(REFEREE_ENVCHECK_INSTALL="sh install.sh")
+for branch in env-classified env-unclassified; do
+	want_code=$(action_envcheck "$branch")
+	for t in "${templates[@]}"; do
+		# shellcheck disable=SC2046
+		JOB=envcheck run "$t" "$branch" REFEREE_APPROVAL=none "${install_env[@]}" $(base_env "$t" env-main)
+		got=$(sed -n 's/^referee: envcheck exit \([0-9]*\)$/\1/p' "$log")
+		if [ -n "$want_code" ] && [ "$got" = "$want_code" ]; then
+			ok "$t: envcheck: $branch: exit $got, as the Action's"
+		else
+			bad "$t: envcheck: $branch: exit '$got', the Action's '$want_code'"
+			sed 's/^/     | /' "$log"
+		fi
+	done
+done
+
+for t in "${templates[@]}"; do
+	# shellcheck disable=SC2046
+	{
+		JOB=envcheck expect "envcheck: REFEREE_ENVCHECK_INSTALL unset: skipped, no approval" 0 pass "$t" env-unclassified $(base_env "$t" env-main)
+		grep -q '^referee: envcheck skipped: REFEREE_ENVCHECK_INSTALL is not set$' "$log" && ! grep -q '^referee: envcheck exit' "$log" ||
+			bad "$t: envcheck: unset install variable: no skip line, or envcheck ran"
+		JOB=envcheck expect "envcheck: classified variables: exit 0, no approval" 0 pass "$t" env-classified "${install_env[@]}" $(base_env "$t" env-main)
+		JOB=envcheck expect "envcheck: unclassified variable: approval step" 0 approve "$t" env-unclassified "${install_env[@]}" $(base_env "$t" env-main)
+		grep -q 'CONVEX_TARGET_URL' "$log" || bad "$t: envcheck: the finding does not name CONVEX_TARGET_URL"
+		JOB=envcheck expect "envcheck: unclassified, REFEREE_APPROVAL none: exit 20" 20 none "$t" env-unclassified REFEREE_APPROVAL=none "${install_env[@]}" $(base_env "$t" env-main)
+		JOB=envcheck expect "envcheck: unclassified, REFEREE_FAIL_ON never: reported, no approval" 0 pass "$t" env-unclassified REFEREE_FAIL_ON=never "${install_env[@]}" $(base_env "$t" env-main)
+		JOB=envcheck expect "envcheck: a broken install command: exit 2" 2 none "$t" env-classified REFEREE_ENVCHECK_INSTALL="sh no-such-install.sh" $(base_env "$t" env-main)
+		grep -q '^referee: the REFEREE_ENVCHECK_INSTALL command failed (exit [1-9][0-9]*)$' "$log" && ! grep -q '^referee: envcheck exit' "$log" ||
+			bad "$t: envcheck: a broken install command: no install failure line, or envcheck ran"
+		JOB=envcheck expect "envcheck: no tools: on the base: exit 0" 0 pass "$t" env-unclassified "${install_env[@]}"
+		JOB=envcheck expect "envcheck: a base that is not on origin: exit 2" 2 none "$t" env-classified "${install_env[@]}" $(base_env "$t" nope)
+		JOB=envcheck expect "envcheck: checksum pin mismatch: exit 2" 2 none "$t" env-classified "${install_env[@]}" $(base_env "$t" env-main) REFEREE_SHA256=0000000000000000000000000000000000000000000000000000000000000000
+		JOB=envcheck expect "envcheck: bad REFEREE_APPROVAL: exit 2" 2 none "$t" env-unclassified REFEREE_APPROVAL=maybe "${install_env[@]}" $(base_env "$t" env-main)
+		JOB=envcheck SHALLOW=1 expect "envcheck: shallow clone: unshallowed, classified passes" 0 pass "$t" env-classified "${install_env[@]}" $(base_env "$t" env-main)
+	}
+done
+
+# CircleCI: the referee job asks for the approval when referee-envcheck's
+# result (REFEREE_ENVCHECK_RESULT, through the workspace) is 20.
+printf '0\n' >"$tmp/envcheck-0"
+printf '20\n' >"$tmp/envcheck-20"
+printf '7\n' >"$tmp/envcheck-7"
+expect "referee job, envcheck result 20: approval step" 0 approve circleci code-only REFEREE_ENVCHECK_RESULT="$tmp/envcheck-20"
+expect "referee job, envcheck result 20, REFEREE_APPROVAL none: exit 20" 20 none circleci code-only REFEREE_ENVCHECK_RESULT="$tmp/envcheck-20" REFEREE_APPROVAL=none
+expect "referee job, envcheck result 0: no approval" 0 pass circleci code-only REFEREE_ENVCHECK_RESULT="$tmp/envcheck-0"
+expect "referee job, envcheck result 0, agent branch: still the approval step" 0 approve circleci agent REFEREE_ENVCHECK_RESULT="$tmp/envcheck-0"
+expect "referee job, envcheck result missing: exit 2" 2 none circleci code-only REFEREE_ENVCHECK_RESULT="$tmp/no-such-result"
+expect "referee job, envcheck result not 0 or 20: exit 2" 2 none circleci code-only REFEREE_ENVCHECK_RESULT="$tmp/envcheck-7"
+# End to end: the envcheck job's own result file, handed to the referee job.
+JOB=envcheck run circleci env-unclassified "${install_env[@]}" REFEREE_BASE_BRANCH=env-main
+cp "$work/referee-envcheck/code" "$tmp/envcheck-e2e" 2>/dev/null || : >"$tmp/envcheck-e2e"
+expect "envcheck job then referee job, env-unclassified: approval step" 0 approve circleci env-unclassified REFEREE_BASE_BRANCH=env-main REFEREE_ENVCHECK_RESULT="$tmp/envcheck-e2e"
 
 # The job runs the binary its install step unpacked (the PATH above has no
 # other referee): its --version line is in the log.

@@ -515,6 +515,51 @@ variables when it uploads steps.
 - Uncomment `allowed_teams` in the uploaded block step so only those teams
   can unblock it, and never give the agent a Buildkite API token.
 
+### envcheck in the templates (opt-in)
+
+Each template also has an opt-in job for
+[`referee envcheck`](#referee-envcheck): `referee-envcheck` (GitLab and
+CircleCI jobs, a Buildkite step). It does nothing until you set
+`REFEREE_ENVCHECK_INSTALL` to your project's own dependency install, such as
+`npm ci --ignore-scripts`. It then installs referee with the same verified
+install block, fetches the base with the same block, runs that command, and
+runs `referee envcheck --base origin/<base>`. As everywhere, `tools:` and
+the guard are read from the base branch.
+
+envcheck reads what the install installed, so it has to run where your
+project's install works. That is why it is a separate job: the referee job
+runs on a bare image (`alpine`, `cimg/base`) with no toolchain, and
+installing your dependencies there would fail or install something else.
+Set the envcheck job's `image:` (GitLab), `docker:` image (CircleCI) or
+`agents:` queue (Buildkite) to your project's build image. It also needs
+`sh`, `git`, `curl`, `tar` and `awk`.
+
+| Result | envcheck job |
+|---|---|
+| `0` every deploy-target variable classified, or no `tools:` | passes |
+| `20` an unclassified variable | the same approval as lanes and audit; `REFEREE_APPROVAL: none` fails it with `20`; `REFEREE_FAIL_ON: never` only reports it |
+| `2` any error, a failed install command included | fails; never approvable |
+
+- **GitLab:** the job, and its `referee-envcheck-approval` child pipeline
+  (`strategy: depend`), have `rules:` on `$REFEREE_ENVCHECK_INSTALL`, so
+  neither is in the pipeline while it is unset. On exit `20` the child
+  pipeline waits on the manual job `approve-deploy-env-change` in the same
+  protected `pipeline-approval` environment.
+- **CircleCI:** `referee-envcheck` runs in the setup workflow and the
+  `referee` job requires it. It hands its result (`0` or `20`) to the
+  `referee` job through the workspace (`REFEREE_ENVCHECK_RESULT`), and a
+  `20` asks for the same `pipeline-approval`. A result that is missing or
+  unreadable fails the `referee` job with `2`. If you remove the envcheck
+  job, also remove `REFEREE_ENVCHECK_RESULT` and the `attach_workspace`
+  step.
+- **Buildkite:** on exit `20` the step uploads its own block step,
+  `envcheck-approval`, and a `referee-envcheck-gate` step after it.
+
+The install command runs the branch's dependency code, install scripts
+included, in the same job, before envcheck reads the result. Use an install
+that skips install scripts if you can. envcheck checks the variable names an
+installed tool mentions; it is not a sandbox.
+
 ### Testing the templates
 
 `make referee-ci-test` (`bash referee/ci/templates_test.sh`) parses each
@@ -526,8 +571,13 @@ with referee installed by the template's own install step from a local
 release. On every branch the codes match what the Action's step script
 reports: audit `20` on the agent branch (a `continue-on-error: true`), lanes
 `0` on the fix, `10` on the second-opinion branch, `2` for a missing base or a
-checksum mismatch. The Action workflow's end-to-end job runs it with the
-referee binary the Action built.
+checksum mismatch. For the envcheck jobs it adds branches whose base lists
+`convex` under `tools:`: an installed tool that mentions only classified
+variables exits `0`, one that also mentions `CONVEX_TARGET_URL` exits `20` and
+asks for the approval (both as the Action's `envcheck` mode reports), a broken
+install command exits `2`, and the job is skipped while
+`REFEREE_ENVCHECK_INSTALL` is unset. The Action workflow's end-to-end job runs
+it with the referee binary the Action built.
 
 ## With any harness
 
