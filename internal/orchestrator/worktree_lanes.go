@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 
 	"github.com/vnovick/itervox/internal/guardrails"
@@ -16,6 +17,10 @@ import (
 // goroutine (an HTTP handler): git through workspace / guardrails
 // (gitexec) under worktreeDiffTimeout, and State only through Snapshot().
 // It never sends an event or waits for the loop.
+
+// auditWorktreeRange is guardrails.AuditRange (a var so a test can make
+// the audit fail).
+var auditWorktreeRange = guardrails.AuditRange
 
 // Lanes view limits: findings kept per file and in all.
 const (
@@ -94,13 +99,17 @@ func (o *Orchestrator) WorktreeLanes(ctx context.Context, identifier string) (La
 	for _, f := range sum.Files {
 		paths = append(paths, f.Path)
 	}
-	audit, err := guardrails.AuditRange(ctx, path, sum.MergeBase, "")
+	audit, err := auditWorktreeRange(ctx, path, sum.MergeBase, "")
 	switch {
 	case err != nil:
 		if ctx.Err() != nil {
 			return LanesView{}, ctx.Err()
 		}
-		v.FindingsTruncated = true // the files still classify; their findings are unknown
+		// The files still classify; their findings are unknown. The flag
+		// also means "too big", so the cause goes to the log.
+		slog.Warn("lanes view: cannot audit the worktree; findings marked truncated",
+			"issue_identifier", identifier, "merge_base", sum.MergeBase, "error", err)
+		v.FindingsTruncated = true
 	case len(audit.Paths) > 0 || len(paths) == 0:
 		paths = audit.Paths
 		v.Truncated = v.Truncated || audit.PathsTruncated

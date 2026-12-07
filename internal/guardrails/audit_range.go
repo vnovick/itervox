@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
@@ -157,11 +159,19 @@ func auditUntracked(ctx context.Context, dir string, budget int, res *AuditResul
 }
 
 // readUntracked reads one untracked file for the audit: nil, true for a
-// file with nothing to audit (not regular, empty, unreadable, binary);
-// false when it is larger than the per-file cap or what is left of budget.
+// file with nothing to audit (gone since it was listed, not regular,
+// empty, binary); false when it was not read — larger than the per-file
+// cap or what is left of budget, or unreadable — so the caller marks the
+// audit Truncated.
 func readUntracked(root *os.Root, p string, budget int) ([]byte, bool) {
 	info, err := root.Lstat(p)
-	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, true // removed since ls-files listed it: nothing left to audit
+	}
+	if err != nil {
+		return nil, false
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return nil, true
 	}
 	if info.Size() > maxAuditUntrackedFileBytes || info.Size() > int64(budget) {
@@ -169,11 +179,14 @@ func readUntracked(root *os.Root, p string, budget int) ([]byte, bool) {
 	}
 	f, err := root.Open(p)
 	if err != nil {
-		return nil, true
+		return nil, false
 	}
 	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, info.Size()))
-	if err != nil || bytes.IndexByte(data[:min(len(data), auditBinarySniffBytes)], 0) >= 0 {
+	if err != nil {
+		return nil, false
+	}
+	if bytes.IndexByte(data[:min(len(data), auditBinarySniffBytes)], 0) >= 0 {
 		return nil, true
 	}
 	return data, true
