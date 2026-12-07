@@ -39,6 +39,7 @@ describe('flattenSettingsSchema (#158)', () => {
         'dependencies',
         'hooks',
         'hub',
+        'memory',
         'packs',
         'polling',
         'server',

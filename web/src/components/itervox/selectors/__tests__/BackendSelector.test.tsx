@@ -35,6 +35,7 @@ describe('BackendSelector', () => {
       ['codex', 'Codex'],
       ['opencode', 'OpenCode'],
       ['cursor', 'Cursor'],
+      ['omp', 'Oh My Pi'],
       ['custom', 'Custom'],
     ]);
   });

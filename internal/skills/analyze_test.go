@@ -217,6 +217,17 @@ func TestAnalyze_InstructionShadowing_Negative_SameScope(t *testing.T) {
 	}
 }
 
+func TestAnalyze_InstructionShadowing_Negative_OtherProvider(t *testing.T) {
+	t.Parallel()
+	inv := &Inventory{Instructions: []InstructionDoc{
+		{Name: "AGENTS.md", Provider: "codex", Scope: "project", FilePath: "/proj/AGENTS.md"},
+		{Name: "AGENTS.md", Provider: "omp", Scope: "user", FilePath: "/home/.omp/agent/AGENTS.md"},
+	}}
+	if contains(issueIDs(Analyze(inv, AnalyzeInputs{})), "INSTRUCTION_SHADOWING") {
+		t.Errorf("an omp user AGENTS.md does not shadow the repository's AGENTS.md")
+	}
+}
+
 // --- ORPHAN_MCP ---
 
 func TestAnalyze_OrphanMCP_Positive(t *testing.T) {

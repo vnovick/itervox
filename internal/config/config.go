@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/vnovick/itervox/internal/issuefilter"
@@ -436,13 +438,43 @@ type AgentProfile struct {
 	Backend string
 	// Pool names a separate quota pool for the profile's backend, for a
 	// profile that points a known agent CLI at another model server (for
-	// example `ANTHROPIC_BASE_URL=http://127.0.0.1:8000 claude`, pool
+	// example `ANTHROPIC_BASE_URL=http://127.0.0.1:<port> claude`, pool
 	// "local"). The run's circuit breaker key is then the lane
 	// "claude/local", so a limit on plain claude does not hold it, and
 	// agent.backend_fallback can name the lane as its own step. Empty (the
 	// default) shares the backend's breaker. Matches [a-z0-9-]+. YAML key:
 	// pool. Load-time only: the dashboard profile editor carries it over.
+	// A profile with a ModelServer and no pool gets its server's pool here
+	// (AssignModelServerPools), with PoolAuto set.
 	Pool string
+	// PoolAuto is set when Pool was derived from ModelServer
+	// (AssignModelServerPools) rather than configured; such a pool is not
+	// written back to WORKFLOW.md.
+	PoolAuto bool
+	// ModelServer is the base URL of the model server this profile's agent
+	// talks to, as configured: an http(s) URL or a whole $VAR. Itervox sets
+	// the variable the profile's backend reads (ModelServerEnvVar) when it
+	// runs the agent. Empty (the default): none. YAML key: model_server.
+	ModelServer string
+	// ModelServerURL is ModelServer with a $VAR resolved, set by
+	// ApplyProfileModelServer; "" without a model server.
+	ModelServerURL string
+	// ModelServerName names the quota pool of this profile's model server,
+	// shared by every profile on that server (AssignModelServerPools);
+	// without it the pool is "model-<profile>" after the first such
+	// profile by name. Matches [a-z0-9-]+; needs ModelServer. Empty (the
+	// default): derived. YAML key: model_server_name. Load-time only: the
+	// dashboard profile editor carries it over.
+	ModelServerName string
+	// ReadTimeoutMs, TurnTimeoutMs and StallTimeoutMs override the
+	// agent-level timeouts for this profile's runs; 0 (absent) inherits
+	// them, raised to the model-server defaults when the profile has a
+	// model_server and the run uses its own backend (ProfileTimeouts). YAML
+	// keys: read_timeout_ms, turn_timeout_ms, stall_timeout_ms; positive
+	// values up to MaxTimeoutMs.
+	ReadTimeoutMs  int
+	TurnTimeoutMs  int
+	StallTimeoutMs int
 	// Enabled controls whether the profile is selectable and dispatchable.
 	// Nil means true for backward compatibility with older tests/config literals.
 	Enabled *bool
@@ -458,8 +490,8 @@ type AgentProfile struct {
 	// YAML key: create_issue_labels.
 	CreateIssueLabels []string
 	// PermissionMode selects the approval/sandbox flags this profile's agent
-	// turns launch with: "bypass" (default, the long-standing behaviour) or
-	// "sandbox". Both are non-interactive — itervox is headless, so a mode
+	// turns launch with: "bypass" or "sandbox". Empty inherits
+	// agent.permission_mode, else bypass (the long-standing behaviour). Both are non-interactive — itervox is headless, so a mode
 	// that can pause for approval hangs the turn until the timeout kills it.
 	// See internal/agent/permission.go (issue #66).
 	PermissionMode string
@@ -473,6 +505,18 @@ type AgentProfile struct {
 	// IsolationExtraDeny are absolute paths (or ~/...) added to the
 	// sandbox's unreadable list. Used only with isolation "process".
 	IsolationExtraDeny []string
+	// Egress closes this profile's network but for an allowlist (with
+	// isolation "process" only): "allowlist", or "off". Empty inherits
+	// agent.egress. See internal/config/egress.go. YAML key: egress.
+	// Load-time only: the dashboard profile editor carries it over.
+	Egress string
+	// EgressAllow are hosts (host, host:port, *.domain) this profile may
+	// reach on top of agent.egress_allow and the defaults. YAML key:
+	// egress_allow.
+	EgressAllow []string
+	// EgressDefaults overrides agent.egress_defaults for this profile; nil
+	// inherits it. YAML key: egress_defaults.
+	EgressDefaults *bool
 	// Push is who publishes this profile's branch: "agent" (the agent
 	// pushes and opens its pull request, as before) or "daemon" (patches
 	// only: the agent gets no forge credentials, its push and pull-request
@@ -683,7 +727,8 @@ type AgentConfig struct {
 	// LiveSteering (#178) lets an operator message from the Sessions panel
 	// reach a running local Claude turn mid-turn: the turn runs with
 	// `--input-format stream-json` and the message is written into its
-	// stdin. Off (default), and always for Codex and SSH workers, a message
+	// stdin (an omp turn runs in RPC mode and gets it as a steer command).
+	// Off (default), and always for other backends and SSH workers, a message
 	// waits for the current turn to end and is delivered as the prompt of
 	// the next turn, which resumes the same session. Opt-in because a
 	// wrapper script that reads its stdin to EOF before starting never sees
@@ -751,10 +796,28 @@ type AgentConfig struct {
 	// their own (#258): "none" (the default, no sandbox) or "process" (the
 	// agent subprocess runs inside an OS sandbox). Read-only after startup.
 	Isolation string
+	// Egress is the default egress for profiles that do not set their own
+	// (#258 follow-up): "off" (the default) or "allowlist" (with isolation
+	// "process": the agent reaches only allowlisted hosts through a
+	// per-run proxy). Read-only after startup.
+	Egress string
+	// EgressAllow are hosts every egress run may reach, on top of the
+	// defaults. Read-only after startup.
+	EgressAllow []string
+	// EgressDefaults adds the backend's model API hosts and the package
+	// registries (EgressModelHosts, EgressRegistryHosts) to every egress
+	// allowlist. Default true. Read-only after startup.
+	EgressDefaults bool
 	// Push is the default push mode for profiles that do not set their
 	// own: "agent" (the default) or "daemon" (patches only; see
 	// AgentProfile.Push). Read-only after startup.
 	Push string
+	// PermissionMode is agent.permission_mode: the permission mode for runs
+	// without a profile and for profiles that leave theirs empty
+	// ("bypass" or "sandbox"; a profile's own value wins). Empty means the
+	// built-in default (bypass for dispatched runs). Read-only after
+	// startup; see ResolvePermissionMode.
+	PermissionMode string
 	// AvailableModels maps backend names ("claude", "codex") to model options
 	// discovered at init time. The dashboard profile editor uses these for the
 	// model dropdown. When empty, the frontend falls back to a built-in default
@@ -1126,6 +1189,9 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	cfg.Agent.TurnTimeoutMs = intField(agent, "turn_timeout_ms", 3600000)
 	cfg.Agent.ReadTimeoutMs = positiveIntField(agent, "read_timeout_ms", 30000)
 	cfg.Agent.StallTimeoutMs = intField(agent, "stall_timeout_ms", 300000)
+	if err := checkAgentTimeoutsMax(agent); err != nil {
+		return nil, err
+	}
 	cfg.Agent.DependencyAuditRefreshIntervalMs = positiveIntField(agent, "dependency_audit_refresh_interval_ms", DefaultDependencyAuditRefreshIntervalMs)
 	cfg.Agent.DependencyAuditRefreshTimeoutMs = positiveIntField(agent, "dependency_audit_refresh_timeout_ms", DefaultDependencyAuditRefreshTimeoutMs)
 	cfg.Agent.DependencyAuditRefreshBatchSize = positiveIntField(agent, "dependency_audit_refresh_batch_size", DefaultDependencyAuditRefreshBatchSize)
@@ -1200,17 +1266,42 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	if err := ValidateIsolationMode("agent.isolation", cfg.Agent.Isolation, false); err != nil {
 		return nil, err
 	}
+	cfg.Agent.Egress = strings.TrimSpace(strField(agent, "egress", EgressOff))
+	if err := ValidateEgressMode("agent.egress", cfg.Agent.Egress, false); err != nil {
+		return nil, err
+	}
+	if cfg.Agent.EgressAllow, err = parseEgressAllow(agent, "agent.egress_allow"); err != nil {
+		return nil, err
+	}
+	cfg.Agent.EgressDefaults = boolField(agent, "egress_defaults", true)
 	cfg.Agent.Push = strings.TrimSpace(strField(agent, "push", PushAgent))
 	if err := ValidatePushMode("agent.push", cfg.Agent.Push, false); err != nil {
+		return nil, err
+	}
+	cfg.Agent.PermissionMode = strings.TrimSpace(strField(agent, "permission_mode", ""))
+	if err := ValidatePermissionMode("agent.permission_mode", cfg.Agent.PermissionMode); err != nil {
 		return nil, err
 	}
 	profiles, err := parseAgentProfiles(mapField(agent, "profiles"), cfg.SchemaVersion, workflowPath)
 	if err != nil {
 		return nil, err
 	}
+	for _, name := range slices.Sorted(maps.Keys(profiles)) {
+		p := profiles[name]
+		if err := ApplyProfileModelServer(name, &p, cfg.Agent.Command); err != nil {
+			return nil, err
+		}
+		profiles[name] = p
+	}
+	if err := AssignModelServerPools(profiles); err != nil {
+		return nil, err
+	}
 	cfg.Agent.Profiles = profiles
 	// #258: process isolation is local only for now.
 	if err := ValidateIsolationHosts(cfg.Agent); err != nil {
+		return nil, err
+	}
+	if err := ValidateEgress(cfg.Agent); err != nil {
 		return nil, err
 	}
 	cfg.Agent.AvailableModels = parseAvailableModels(mapField(agent, "available_models"))
@@ -1636,7 +1727,20 @@ func parseAgentProfiles(raw map[string]any, schemaVersion int, workflowPath stri
 			if err != nil {
 				return nil, err
 			}
+			eg, err := profileEgressFields(m, name)
+			if err != nil {
+				return nil, err
+			}
+			modelServer, serverName, timeouts, err := profileModelServerFields(m, name)
+			if err != nil {
+				return nil, err
+			}
 			profiles[name] = AgentProfile{
+				ModelServer:         modelServer,
+				ModelServerName:     serverName,
+				ReadTimeoutMs:       timeouts.ReadMs,
+				TurnTimeoutMs:       timeouts.TurnMs,
+				StallTimeoutMs:      timeouts.StallMs,
 				Command:             cmd,
 				SoulFile:            soulFile,
 				InstructionsFile:    instructionsFile,
@@ -1654,6 +1758,9 @@ func parseAgentProfiles(raw map[string]any, schemaVersion int, workflowPath stri
 				Isolation:           iso.Isolation,
 				IsolationExtraWrite: iso.IsolationExtraWrite,
 				IsolationExtraDeny:  iso.IsolationExtraDeny,
+				Egress:              eg.Egress,
+				EgressAllow:         eg.EgressAllow,
+				EgressDefaults:      eg.EgressDefaults,
 				Push:                push,
 			}
 			continue
@@ -1682,7 +1789,20 @@ func parseAgentProfiles(raw map[string]any, schemaVersion int, workflowPath stri
 		if err != nil {
 			return nil, err
 		}
+		eg, err := profileEgressFields(m, name)
+		if err != nil {
+			return nil, err
+		}
+		modelServer, serverName, timeouts, err := profileModelServerFields(m, name)
+		if err != nil {
+			return nil, err
+		}
 		profiles[name] = AgentProfile{
+			ModelServer:         modelServer,
+			ModelServerName:     serverName,
+			ReadTimeoutMs:       timeouts.ReadMs,
+			TurnTimeoutMs:       timeouts.TurnMs,
+			StallTimeoutMs:      timeouts.StallMs,
 			Command:             cmd,
 			Prompt:              strField(m, "prompt", ""),
 			Backend:             strField(m, "backend", ""),
@@ -1697,6 +1817,9 @@ func parseAgentProfiles(raw map[string]any, schemaVersion int, workflowPath stri
 			Isolation:           iso.Isolation,
 			IsolationExtraWrite: iso.IsolationExtraWrite,
 			IsolationExtraDeny:  iso.IsolationExtraDeny,
+			Egress:              eg.Egress,
+			EgressAllow:         eg.EgressAllow,
+			EgressDefaults:      eg.EgressDefaults,
 			Push:                push,
 		}
 	}

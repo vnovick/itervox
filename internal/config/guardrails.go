@@ -63,12 +63,21 @@ type GuardrailLanesConfig struct {
 	// then needs an approving review from a reviewer on a different backend
 	// than the writer's. Default empty.
 	SecondOpinion []string
+	// Split (guardrails.lanes.split, default false): a patches-only run
+	// (push: daemon) whose changes touch human-lane files and other files
+	// is offered as two stacked pull requests, the code and the pipeline
+	// change, ordered by running the profile's verify checks on the code
+	// alone. Load-time; ignored (with a startup warning) unless some
+	// profile pushes with push: daemon, since only then does Itervox
+	// control the push.
+	Split bool
 }
 
 // GuardrailsConfig is the guardrails: block (#204): limits on what an agent
 // started by Itervox may do with git, the GitHub/GitLab CLIs and deploy
-// commands. Applied to dispatched local runs and to tmux sessions started
-// with "New session"; never to hand-started sessions. Guidance, not a
+// commands. Applied to dispatched runs (on the daemon's host and, since
+// 0.3.4, on SSH worker hosts) and to tmux sessions started with "New
+// session"; never to hand-started sessions. Guidance, not a
 // sandbox: an agent that calls git by another path bypasses it. Read-only
 // after startup.
 type GuardrailsConfig struct {
@@ -78,6 +87,11 @@ type GuardrailsConfig struct {
 	// branch. Pushes to other branches and tag pushes stay refused.
 	// Default false.
 	AllowForcePush bool
+	// AllowUnguardedSSH lets a run on an SSH worker host start unguarded
+	// (with a warning) when its guardrails cannot be installed there (the
+	// worker is another platform than this itervox binary, or the install
+	// failed). Default false: such a run does not start.
+	AllowUnguardedSSH bool
 	// ApprovalCommands are the command patterns that need a human approval
 	// before they run, whatever the environment: the plain-string entries
 	// of guardrails.approval_commands (and object entries without when_env).
@@ -119,8 +133,9 @@ type GuardrailEnvApproval struct {
 // still match a shimmed program's arguments) but warned about.
 func parseGuardrailsConfig(m map[string]any) GuardrailsConfig {
 	c := GuardrailsConfig{
-		Enabled:        boolField(m, "enabled", true),
-		AllowForcePush: boolField(m, "allow_force_push", false),
+		Enabled:           boolField(m, "enabled", true),
+		AllowForcePush:    boolField(m, "allow_force_push", false),
+		AllowUnguardedSSH: boolField(m, "allow_unguarded_ssh", false),
 	}
 	raw := strSliceField(m, "approval_commands", nil)
 	if v, set := m["approval_commands"]; !set || v == nil {
@@ -248,7 +263,27 @@ func parseGuardrailLanes(m map[string]any) GuardrailLanesConfig {
 	return GuardrailLanesConfig{
 		Human:         cleanLanePatterns(human),
 		SecondOpinion: cleanLanePatterns(strSliceField(m, "second_opinion", nil)),
+		Split:         boolField(m, "split", false),
 	}
+}
+
+// StackSplitIgnoredReason is why guardrails.lanes.split, when set, can
+// have no effect, or "" when it can: the split happens where the daemon
+// pushes (push: daemon), so without such a profile, without the
+// guardrails or without a human lane it does nothing. Logged at startup.
+func StackSplitIgnoredReason(cfg *Config) string {
+	if cfg == nil || !cfg.Guardrails.Lanes.Split {
+		return ""
+	}
+	switch {
+	case !cfg.Guardrails.Enabled:
+		return "guardrails.enabled is false"
+	case len(cfg.Guardrails.Lanes.Human) == 0:
+		return "guardrails.lanes.human is empty, so no file is a pipeline file"
+	case len(PatchOutProfiles(cfg.Agent)) == 0:
+		return "no profile pushes with push: daemon; the split needs Itervox to push the branch, and an agent's own pushes are never rewritten"
+	}
+	return ""
 }
 
 func cleanLanePatterns(raw []string) []string {

@@ -18,7 +18,7 @@ import (
 // config, never the reverse (CORE-010). internal/agent delegates to these.
 const BackendHintPrefix = "@@itervox-backend="
 
-// Agent backend names (#OpenCode/Cursor/custom). SupportedBackends is the
+// Agent backend names (#OpenCode/Cursor/omp/custom). SupportedBackends is the
 // one ordered list every surface that names a backend reads (the settings
 // enum, validation messages, the dashboard selector mirrors it).
 const (
@@ -26,6 +26,9 @@ const (
 	BackendCodex    = "codex"
 	BackendOpenCode = "opencode"
 	BackendCursor   = "cursor"
+	// BackendOMP is Oh My Pi (github.com/can1357/oh-my-pi), whose CLI is
+	// `omp`.
+	BackendOMP = "omp"
 	// BackendCustom runs any command that speaks the itervox JSON-lines
 	// agent protocol (docs/guides/backends.md). It has no binary of its
 	// own, so it is only ever selected explicitly (backend: custom).
@@ -34,10 +37,10 @@ const (
 
 // SupportedBackends lists every agent backend itervox can run, in display
 // order.
-var SupportedBackends = []string{BackendClaude, BackendCodex, BackendOpenCode, BackendCursor, BackendCustom}
+var SupportedBackends = []string{BackendClaude, BackendCodex, BackendOpenCode, BackendCursor, BackendOMP, BackendCustom}
 
 // SupportedBackendsText is SupportedBackends for error messages:
-// "claude, codex, opencode, cursor or custom".
+// "claude, codex, opencode, cursor, omp or custom".
 func SupportedBackendsText() string {
 	n := len(SupportedBackends)
 	return strings.Join(SupportedBackends[:n-1], ", ") + " or " + SupportedBackends[n-1]
@@ -51,6 +54,7 @@ var binaryBackends = map[string]string{
 	"codex":        BackendCodex,
 	"opencode":     BackendOpenCode,
 	"cursor-agent": BackendCursor,
+	"omp":          BackendOMP,
 }
 
 // BackendForBinary returns the backend whose CLI has the executable
@@ -129,8 +133,14 @@ func ParseBackendHint(command string) (backend, cleaned string) {
 
 // FirstCommandToken returns the first token of command that is the program
 // to run: env assignments are skipped, and `env [-flags] [VAR=val...] prog`
-// resolves to prog.
+// resolves to prog. For a command that is not one simple command (a
+// `{ source ~/.nvm/nvm.sh; claude; }` group, `cd sub && claude`) it is the
+// program of the final simple command — the one the runner's flags go to
+// (ParseAgentCommand) — so the backend is read from it.
 func FirstCommandToken(command string) string {
+	if shape, err := ParseAgentCommand(command); err == nil && shape.Compound {
+		return shape.Program
+	}
 	fields := strings.Fields(command)
 	for i := 0; i < len(fields); i++ {
 		token := fields[i]

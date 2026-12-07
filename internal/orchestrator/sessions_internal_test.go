@@ -63,12 +63,16 @@ func TestSessionMessageHistoryIsBounded(t *testing.T) {
 	assert.Equal(t, string(rune('a'+5)), msgs[0].ID)
 }
 
-// TestSteeringIsLiveOnlyForLocalClaudeWithLiveSteering pins the delivery
-// mode the panel shows.
-func TestSteeringIsLiveOnlyForLocalClaudeWithLiveSteering(t *testing.T) {
+// TestSteeringIsLiveOnlyForLocalClaudeOrOmpWithLiveSteering pins the
+// delivery mode the panel shows.
+func TestSteeringIsLiveOnlyForLocalClaudeOrOmpWithLiveSteering(t *testing.T) {
 	assert.Equal(t, SteeringLive, steeringFor("claude", "", true))
 	assert.Equal(t, SteeringLive, steeringFor("", "", true))
+	assert.Equal(t, SteeringLive, steeringFor("omp", "", true))
 	assert.Equal(t, SteeringResume, steeringFor("claude", "", false))
+	assert.Equal(t, SteeringResume, steeringFor("omp", "", false))
 	assert.Equal(t, SteeringResume, steeringFor("claude", "host-1", true))
+	assert.Equal(t, SteeringResume, steeringFor("omp", "host-1", true))
 	assert.Equal(t, SteeringResume, steeringFor("codex", "", true))
+	assert.Equal(t, SteeringResume, steeringFor("opencode", "", true))
 }

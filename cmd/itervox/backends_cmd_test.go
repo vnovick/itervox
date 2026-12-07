@@ -11,7 +11,7 @@ import (
 )
 
 // TestUnprobedCredentialChecksNameNewBackends: doctor --deploy lists, as
-// skipped with a how-to, the login of every OpenCode, Cursor or custom
+// skipped with a how-to, the login of every OpenCode, Cursor, omp or custom
 // backend in use, and nothing for one not in use.
 func TestUnprobedCredentialChecksNameNewBackends(t *testing.T) {
 	cfg := &config.Config{}
@@ -19,6 +19,7 @@ func TestUnprobedCredentialChecksNameNewBackends(t *testing.T) {
 	cfg.Agent.Profiles = map[string]config.AgentProfile{
 		"oc":   {Command: "opencode"},
 		"cur":  {Command: "/opt/bin/cursor-agent"},
+		"pi":   {Command: "omp --model @slow"},
 		"mine": {Command: "./wrap.sh", Backend: "custom"},
 	}
 	checks := unprobedCredentialChecks(backendsInUse(cfg))
@@ -29,7 +30,7 @@ func TestUnprobedCredentialChecksNameNewBackends(t *testing.T) {
 			t.Errorf("%s: want a skipped check with a how-to, got %+v", c.Name, c)
 		}
 	}
-	if want := []string{"opencode credentials", "cursor credentials", "custom credentials"}; !slices.Equal(names, want) {
+	if want := []string{"opencode credentials", "cursor credentials", "omp credentials", "custom credentials"}; !slices.Equal(names, want) {
 		t.Fatalf("checks = %v, want %v", names, want)
 	}
 	cfg.Agent.Profiles = nil
@@ -67,8 +68,36 @@ func TestDiscoverModelsOpenCode(t *testing.T) {
 	}
 }
 
-// TestValidateBackendNewBackends: startup validates an OpenCode, Cursor or
-// custom CLI once (custom once per command); a failing default CLI is
+// TestDiscoverModelsOMP: omp is a refreshable backend like opencode; "all"
+// includes it only when `omp models --json` found some.
+func TestDiscoverModelsOMP(t *testing.T) {
+	if !IsAcceptedModelBackend("omp") {
+		t.Fatal("omp is refreshable")
+	}
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("OPENAI_API_KEY", "")
+	origOC, origOMP := listOpenCodeModels, listOMPModels
+	t.Cleanup(func() { listOpenCodeModels, listOMPModels = origOC, origOMP })
+	listOpenCodeModels = func() []agent.ModelOption { return nil }
+
+	listOMPModels = func() []agent.ModelOption { return nil }
+	if _, ok := discoverModels("all")["omp"]; ok {
+		t.Error(`"all" must leave omp out when none were found`)
+	}
+	if list, ok := discoverModels("omp")["omp"]; !ok || len(list) != 0 {
+		t.Errorf(`"omp" reports its (empty) list, got %v %v`, list, ok)
+	}
+	listOMPModels = func() []agent.ModelOption { return []agent.ModelOption{{ID: "anthropic/m", Label: "M"}} }
+	if got := discoverModels("all"); len(got["omp"]) != 1 {
+		t.Errorf(`"all" = %v`, got)
+	}
+	if only := discoverModels("omp"); len(only) != 1 {
+		t.Errorf(`"omp" discovers only omp, got %v`, only)
+	}
+}
+
+// TestValidateBackendNewBackends: startup validates an OpenCode, Cursor,
+// omp or custom CLI once (custom once per command); a failing default CLI is
 // fatal, a failing profile CLI only warns.
 func TestValidateBackendNewBackends(t *testing.T) {
 	orig := validateExtraBackendCLI
@@ -88,17 +117,18 @@ func TestValidateBackendNewBackends(t *testing.T) {
 		"a": {Command: "./one.sh", Backend: "custom"},
 		"b": {Command: "./two.sh", Backend: "custom"},
 		"c": {Command: "cursor-agent"},
+		"d": {Command: "omp --model @slow"},
 	}
 	seen := map[string]struct{}{}
 	if err := validateBackend("opencode", "", seen, cfg); err != nil {
 		t.Fatal(err)
 	}
 	_ = validateBackend("opencode", "", seen, cfg) // deduplicated
-	for _, name := range []string{"a", "b", "c"} {
+	for _, name := range []string{"a", "b", "c", "d"} {
 		p := cfg.Agent.Profiles[name]
 		_ = validateBackend(configuredBackend(p.Command, p.Backend), name, seen, cfg)
 	}
-	want := []string{"opencode|opencode", "custom|./one.sh", "custom|./two.sh", "cursor|cursor-agent"}
+	want := []string{"opencode|opencode", "custom|./one.sh", "custom|./two.sh", "cursor|cursor-agent", "omp|omp --model @slow"}
 	if !slices.Equal(calls, want) {
 		t.Fatalf("validations = %v, want %v", calls, want)
 	}
@@ -113,12 +143,15 @@ func TestValidateBackendNewBackends(t *testing.T) {
 }
 
 // TestAgentCLINamesIncludeNewCLIs: doctor's "agent CLI on PATH" check
-// covers opencode and cursor-agent commands.
+// covers opencode, cursor-agent and omp commands.
 func TestAgentCLINamesIncludeNewCLIs(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Agent.Command = "opencode --model a/b"
-	cfg.Agent.Profiles = map[string]config.AgentProfile{"c": {Command: "FOO=1 cursor-agent -p"}}
-	if got := strings.Join(agentCLINames(cfg), ","); got != "cursor-agent,opencode" {
+	cfg.Agent.Profiles = map[string]config.AgentProfile{
+		"c": {Command: "FOO=1 cursor-agent -p"},
+		"o": {Command: "omp --model @slow"},
+	}
+	if got := strings.Join(agentCLINames(cfg), ","); got != "cursor-agent,omp,opencode" {
 		t.Fatalf("agentCLINames = %s", got)
 	}
 }

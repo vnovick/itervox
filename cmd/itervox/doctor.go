@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -235,6 +236,11 @@ type DoctorReport struct {
 	// agent at (ANTHROPIC_BASE_URL=… claude): one that does not answer
 	// warns. Never changes the exit code.
 	ModelServers ModelServerCheck
+	// MemoryEmbeddingsWarning is set when hybrid memory search's
+	// memory.embeddings.api_key names an unset environment variable
+	// (config.MemoryConfig.EmbeddingsKeyWarning). Never changes the exit
+	// code.
+	MemoryEmbeddingsWarning string
 	// Lanes shows the guardrails.lanes globs in effect and warns where a
 	// verify check is defined by a file outside the human lane. Never
 	// changes the exit code.
@@ -246,7 +252,15 @@ type DoctorReport struct {
 	// packsCfg is the loaded config the packs section names enabled packs
 	// from; nil when the workflow did not load.
 	packsCfg *config.Config
+	// TerminalWriteWarning: sessions.terminal_write is set on Windows,
+	// which has no live terminal, so the setting does nothing. Never
+	// changes the exit code.
+	TerminalWriteWarning string
 }
+
+// doctorGOOS is the platform doctor reports for; a variable so tests can
+// pretend to be Windows.
+var doctorGOOS = runtime.GOOS
 
 func runDoctorChecks(workflowPath string, _ io.Writer) (string, int) {
 	report, _ := collectDoctorReport(workflowPath)
@@ -258,6 +272,13 @@ func runDoctorChecks(workflowPath string, _ io.Writer) (string, int) {
 // is on the repository afterwards. A repair that failed, or whose re-check
 // failed, keeps the exit code non-zero and the labels still known missing.
 func runDoctorFix(workflowPath string, assumeYes bool, in io.Reader, out io.Writer) (string, int) {
+	report := doctorFixReport(workflowPath, assumeYes, in, out)
+	return renderDoctorReport(report), doctorExitCode(report)
+}
+
+// doctorFixReport is runDoctorFix's report, before rendering: quickstart
+// reads it to print only the failures (quickstart_doctor.go).
+func doctorFixReport(workflowPath string, assumeYes bool, in io.Reader, out io.Writer) DoctorReport {
 	report, cfg := collectDoctorReport(workflowPath)
 	if len(report.Labels.Missing) > 0 {
 		created, err := fixMissingLabels(cfg, report.Labels, assumeYes, in, out)
@@ -280,7 +301,7 @@ func runDoctorFix(workflowPath string, assumeYes bool, in io.Reader, out io.Writ
 			}
 		}
 	}
-	return renderDoctorReport(report), doctorExitCode(report)
+	return report
 }
 
 // doctorPortHolder names the process listening on a port and its pid ("", 0
@@ -501,8 +522,14 @@ func collectDoctorReport(workflowPath string) (DoctorReport, *config.Config) {
 	report.Isolation = checkIsolation(cfg)
 	report.Permissions = checkPermissions(cfg)
 	report.ModelServers = checkModelServers(cfg)
+	if cfg != nil {
+		report.MemoryEmbeddingsWarning = cfg.Memory.EmbeddingsKeyWarning()
+	}
 	report.Lanes = checkLanes(cfg)
 	report.Packs, report.packsCfg = checkPacks(workflowPath, cfg), cfg
+	if cfg != nil {
+		report.TerminalWriteWarning = config.TerminalWriteIgnored(cfg.Sessions, doctorGOOS)
+	}
 
 	// Repo readiness (#200): the rows GET /api/v1/repo/readiness serves,
 	// built from the checks above.
@@ -660,8 +687,14 @@ func renderDoctorReport(r DoctorReport) string {
 	renderIsolationCheck(&b, r.Isolation)
 	renderPermissionsCheck(&b, r.Permissions)
 	renderModelServerCheck(&b, r.ModelServers)
+	if r.MemoryEmbeddingsWarning != "" {
+		fmt.Fprintf(&b, "WARNING: %s\n", r.MemoryEmbeddingsWarning)
+	}
 	renderLanesCheck(&b, r.Lanes)
 	renderPacksCheck(&b, r.Packs, r.packsCfg)
+	if r.TerminalWriteWarning != "" {
+		fmt.Fprintf(&b, "WARNING: %s\n", r.TerminalWriteWarning)
+	}
 	if len(r.GitignoreMissingLines) > 0 {
 		fmt.Fprintf(&b, "WARNING: .itervox/.gitignore missing lines (add to prevent accidental commits): %s — run `itervox init --update --workflow %s` to fix\n",
 			strings.Join(r.GitignoreMissingLines, ", "), r.Workflow)

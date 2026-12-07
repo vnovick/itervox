@@ -211,7 +211,8 @@ func (c *ClaudeRunner) RunTurn(
 		// stdin open until ssh exits — so the CORE-001 group kill of the local
 		// ssh client on cancel/shutdown is what stops the remote agent.
 		shellCmd := remotePromptAssignment(prompt) + buildShellCmd(command, sessionID, prompt, remotePromptRedirect, permissionMode)
-		shellCmd = itervoxAgentExportPrefix() + shellCmd
+		remoteArgs, remotePrefix := RunEnvFrom(ctx).remoteTurn() // #204 on SSH hosts
+		shellCmd = itervoxAgentExportPrefix() + remotePrefix + shellCmd
 		if logDir != "" {
 			shellCmd = "export CLAUDE_CODE_LOG_DIR=" + ShellQuote(logDir) + "; mkdir -p " + ShellQuote(logDir) + " || true; " + shellCmd
 		}
@@ -224,7 +225,7 @@ func (c *ClaudeRunner) RunTurn(
 		sshArgs := []string{"-T"}
 		sshArgs = append(sshArgs, sshStrictHostOption(workerHost)...)
 		remoteArg, payload := remoteBashInvocation("-lc", shellCmd)
-		sshArgs = append(sshArgs, "-o", "BatchMode=yes", workerHost, remoteArg)
+		sshArgs = append(append(sshArgs, remoteArgs...), "-o", "BatchMode=yes", workerHost, remoteArg)
 		cmd = exec.CommandContext(turnCtx, "ssh", sshArgs...)
 		var err error
 		if stdinFeed, err = attachRemoteStdin(cmd, payload); err != nil {
@@ -272,7 +273,7 @@ func (c *ClaudeRunner) RunTurn(
 			}
 			var err error
 			argv := []string{shell, "-lc",
-				RunEnvFrom(ctx).shellPrefix() + buildShellCmdLive(command, sessionID, prompt, redirect, permissionMode, live != nil)}
+				turnEnv(ctx).shellPrefix() + buildShellCmdLive(command, sessionID, prompt, redirect, permissionMode, live != nil)}
 			if cmd, err = agentCommand(ctx, turnCtx, argv, logDir); err != nil { // #258
 				return TurnResult{Failed: true, FailureText: err.Error()}, err
 			}
@@ -293,9 +294,9 @@ func (c *ClaudeRunner) RunTurn(
 	// travels in the shell command instead (see below).
 	var runEnv []string
 	if workerHost == "" {
-		runEnv = RunEnvFrom(ctx).direct() // #204; through a shell, PATH also travels in the command line
+		runEnv = turnEnv(ctx).direct() // #204; through a shell, PATH also travels in the command line
 	}
-	cmd.Env = RunEnvFrom(ctx).strip(itervoxAgentEnv(append([]string{logDirEnv}, runEnv...)...))
+	cmd.Env = turnEnv(ctx).strip(itervoxAgentEnv(append([]string{logDirEnv}, runEnv...)...))
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -452,7 +453,7 @@ func buildShellCmdLive(command string, sessionID *string, prompt, promptRedirect
 		slog.Warn("agent: empty command resolved at dispatch — falling back to 'claude'. Check WORKFLOW.md agent.command and any profile.command fields.")
 		command = "claude"
 	}
-	cmd := command + sharedFlagsStrFor(mode)
+	cmd := sharedFlagsStrFor(mode)
 	if live {
 		cmd += " " + strings.Join(liveInputFlags, " ")
 	}
@@ -467,7 +468,7 @@ func buildShellCmdLive(command string, sessionID *string, prompt, promptRedirect
 	if claudeReadsPrompt(sessionID, prompt) {
 		cmd += " -p" + promptRedirect
 	}
-	return cmd
+	return spliceTurnArgs(command, "", cmd)
 }
 
 // todoItems parses a TodoWrite input and returns the content of each todo.
@@ -829,9 +830,10 @@ var errStreamLineTooLong = fmt.Errorf("agent: stream line exceeds %d MiB cap", m
 // isTerminalStreamType reports whether a top-level "type" ends a turn for
 // any parser: Claude and Cursor "result" (ParseLine), Codex
 // "turn.completed" / "turn.failed" (ParseCodexLine), the custom protocol's
-// "done" / "failed" (ParseCustomLine; OpenCode has no terminal line). One set serves both runners — a
-// Claude-only type on the Codex stream merely buffers and is then ignored by
-// ParseCodexLine.
+// "done" / "failed" (ParseCustomLine; OpenCode has no terminal line, and
+// omp's agent_end carries every message of the loop, so it stays a
+// skippable line). One set serves both runners — a Claude-only type on
+// the Codex stream merely buffers and is then ignored by ParseCodexLine.
 func isTerminalStreamType(t string) bool {
 	switch t {
 	case "result", "turn.completed", "turn.failed", "done", "failed":

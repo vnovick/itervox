@@ -179,7 +179,7 @@ func ComposeEvalPrompt(in EvalPromptInput) (EvalPrompt, error) {
 	runVars := runBindings(runTimestamp, runHandoffRelPath, cfg.Workspace.BaseBranch, evidencePath, nil)
 	ruleSet := resolveRulesFor(cfg, in.ProfileName, backend)
 	runVars["rules"] = ruleSet.Binding()
-	memSel, _ := resolveMemoryFor(cfg, in.ProfileName, in.Issue, ruleSet)
+	memSel, _ := resolveMemoryFor(cfg, in.ProfileName, in.Issue, ruleSet, nil)
 
 	rendered, err := prompt.RenderWith(cfg.PromptTemplate, in.Issue, nil, runVars)
 	if err != nil {

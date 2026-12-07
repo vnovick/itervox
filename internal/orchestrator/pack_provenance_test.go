@@ -71,7 +71,7 @@ func TestStalledPackRunKeepsProvenance(t *testing.T) {
 	entry := f.start(t)
 	entry.StartedAt = time.Now().Add(-time.Minute)
 	events := make(chan OrchestratorEvent, 4)
-	f.state = ReconcileStalls(f.state, f.cfg, time.Now(), events, nil)
+	f.state = ReconcileStalls(f.state, f.cfg, nil, time.Now(), events, nil)
 	f.state = f.o.handleEvent(t.Context(), f.state, <-events)
 	hist := f.o.RunHistory()
 	require.NotEmpty(t, hist)

@@ -75,6 +75,13 @@ type ReviewComment struct {
 	Path string `json:"path"`
 	Line int    `json:"line,omitempty"`
 	Body string `json:"body"`
+	// Priority ranks the finding: "P0" (must fix, blocks merge), "P1"
+	// (should fix before merge), "P2" (fix soon) or "P3" (nit). Optional.
+	// Decoding accepts any JSON value (reviewPriority: a string is
+	// normalized, an integer 0..3 is "P0".."P3") and anything unrecognized
+	// becomes "" (unprioritised), never an error. A "P0" comment turns an
+	// approve into a block (EffectiveReviewVerdict).
+	Priority string `json:"priority,omitempty"`
 }
 
 // ReviewOutcome is the combined result of every reviewer that ran.
@@ -100,7 +107,7 @@ type ReviewOutcome struct {
 func EvaluateReviewQuorum(verdicts []ReviewVerdict, quorum string) ReviewOutcome {
 	out := ReviewOutcome{Quorum: quorum}
 	for _, v := range verdicts {
-		if NormalizeReviewVerdict(v.Verdict) == ReviewVerdictBlock {
+		if EffectiveReviewVerdict(v) == ReviewVerdictBlock {
 			out.Blocks++
 			continue
 		}
@@ -196,8 +203,8 @@ func ReadReviewVerdict(workdir, identifier, profile string, now time.Time) (Revi
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return ReviewVerdict{}, fmt.Errorf("orchestrator: parse review verdict: %w", err)
 	}
+	parsed = normalizeVerdictFindings(parsed)
 	parsed.Profile = profile
-	parsed.Verdict = NormalizeReviewVerdict(parsed.Verdict)
 	parsed.RecordedAt = now
 	return parsed, nil
 }
@@ -248,8 +255,8 @@ func finishedVerdict(profile string, verdict ReviewVerdict, verdictErr error, no
 			Reasons: []string{"no parseable verdict recorded: " + verdictErr.Error()},
 		}
 	}
+	verdict = normalizeVerdictFindings(verdict)
 	verdict.Profile = profile
-	verdict.Verdict = NormalizeReviewVerdict(verdict.Verdict)
 	verdict.RecordedAt = now
 	return verdict
 }

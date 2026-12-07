@@ -141,7 +141,10 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	var openedPRURL string   // PR URL first discovered during this run.
 	var openedPRBranch string
 	if !skipPRCheck {
-		prCtx, _ = prdetector.Detect(ctx, issue)
+		// guardrails.lanes.split: the lower branch of a stack split is never
+		// the issue's working pull request, even when its top is gone.
+		issueBranch := branchName
+		prCtx, _ = prdetector.Detect(ctx, issue, func(b string) bool { return isStackSplitLowerBranch(b, issueBranch) })
 		if prCtx != nil && prCtx.Branch == "" {
 			// Treat a PR with no head branch as "not found" — an empty branch name
 			// passed to EnsureWorkspace produces an unnamed worktree.
@@ -324,6 +327,14 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// configuration (reviewer_profile and reviewer_profiles).
 	readOnlyReviewer := isReviewerProfile(o.cfg, profileName)
 	o.cfgMu.RUnlock()
+	// Local models: a profile's own timeouts, or the longer model-server
+	// defaults, and the model_server variable for its backend. Both come
+	// from the profile snapshot above; agent.command and
+	// agent.stall_timeout_ms are read-only after startup.
+	runTimeouts := config.ProfileTimeouts(profilesSnap[profileName], backend, o.cfg.Agent.Command,
+		config.RunTimeouts{ReadMs: readTimeoutMs, TurnMs: turnTimeoutMs, StallMs: o.cfg.Agent.StallTimeoutMs})
+	readTimeoutMs, turnTimeoutMs = runTimeouts.ReadMs, runTimeouts.TurnMs
+	modelServerEnv := config.ProfileModelServerEnv(profilesSnap[profileName], backend, o.cfg.Agent.Command)
 	// A reviewer rerouted by backend_fallback runs under another profile
 	// name; its run still identifies it as a reviewer (#127).
 	readOnlyReviewer = readOnlyReviewer || runIsReviewer(ctx)
@@ -361,8 +372,19 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// Patches only (push: daemon): the guardrails strip the agent's forge
 	// credentials and refuse its pushes; the daemon pushes after the run.
 	patchOut := o.runPatchOut(profilesSnap[profileName])
-	guardEnv, guard, guardToken := o.prepareRunGuardrails(ctx, issue.Identifier, runLogID, wsPath, workerHost,
+	guardEnv, guard, guardToken, guardErr := o.prepareRunGuardrails(ctx, issue.Identifier, runLogID, wsPath, workerHost,
 		activeBranchName, o.prBaseBranch(cmp.Or(stackedOn, taskBase)), turnTimeoutMs, maxTurns, patchOut)
+	if guardErr != nil {
+		// Fail closed: guardrails are on and could not be installed on the
+		// SSH worker (guardrails.allow_unguarded_ssh is off).
+		slog.Warn("worker: guardrails unavailable on the SSH worker; run not started",
+			"issue_id", issue.ID, "issue_identifier", issue.Identifier, "worker_host", workerHost, "error", guardErr)
+		if o.logBuf != nil {
+			o.logBuf.Add(issue.Identifier, makeBufLineWithSession("ERROR", fmt.Sprintf("worker: run not started: %v", guardErr), runLogID))
+		}
+		o.sendExit(ctx, issue, attempt, TerminalFailed, guardErr)
+		return
+	}
 	if guard != nil {
 		ctx = agent.WithRunEnv(ctx, guardEnv)
 		// While this run's agent is blocked in a shim waiting for an
@@ -373,9 +395,12 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		ctx = agent.WithIdleHold(ctx, func() bool { return approvals.Waiting(identifier, runID) })
 	}
 	ctx = withLocalWorkspacePort(ctx, wsPort, workerHost) // #250
+	ctx = withLocalModelServer(ctx, modelServerEnv, workerHost)
 	defer func() {
 		o.agentActionTokens.Revoke(guardToken)
-		guard.Remove()
+		if guard != nil {
+			guard.Remove()
+		}
 	}()
 	if patchOut && guard == nil {
 		// Fail closed: without its guardrails the agent would keep the
@@ -393,7 +418,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// Resolved once from the same cfgMu snapshot as the rest of the profile,
 	// so every turn of this run launches with a consistent permission mode
 	// even if the profile is edited mid-run (issue #66).
-	permissionMode := agent.ParsePermissionMode(profilesSnap[profileName].PermissionMode)
+	// A profile that leaves it empty (and a run with no profile) takes
+	// agent.permission_mode, load-time config read without cfgMu.
+	permissionMode := agent.ResolvePermissionMode(profilesSnap[profileName].PermissionMode, o.cfg.Agent.PermissionMode)
 	profileCreateIssueState := strings.TrimSpace(profilesSnap[profileName].CreateIssueState)
 	profileMoveIssueState := ""
 	if automation != nil && automation.Trigger.Type == config.AutomationTriggerBlockersResolved {
@@ -403,6 +430,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		CreateIssueState:  profileCreateIssueState,
 		CreateIssueLabels: config.NormalizeCreateIssueLabels(profilesSnap[profileName].CreateIssueLabels),
 		MoveIssueState:    profileMoveIssueState,
+		Profile:           profileName,
 	}
 	actionContext := ""
 	if len(profileAllowedActions) > 0 {
@@ -449,7 +477,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// #258: process isolation, resolved once per run before anything runs
 	// in the workspace (hooks are not sandboxed, but must not run for a run
 	// that cannot start). No sandbox available means no run.
-	iso, isoErr := o.prepareRunIsolation(profilesSnap[profileName], workerHost, wsPath)
+	iso, isoErr := o.prepareRunIsolation(ctx, profilesSnap[profileName], workerHost, wsPath, backend, agentCommand, issue.Identifier, runLogID)
 	if isoErr != nil {
 		slog.Warn("worker: isolation unavailable; run not started",
 			"issue_id", issue.ID, "issue_identifier", issue.Identifier, "profile", profileName, "error", isoErr)
@@ -460,6 +488,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		return
 	}
 	if iso != nil {
+		// Egress: the run's proxy lives until every turn, the verify gate
+		// and the daemon's push are done.
+		defer iso.Close()
 		ctx = agent.WithIsolation(ctx, iso)
 		o.reportRunIsolation(ctx, issue, runLogID, iso)
 	}
@@ -548,6 +579,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	var allTextBlocks []string                                  // accumulate all Claude text blocks for the final tracker comment
 	var cumulativeInput, cumulativeCached, cumulativeOutput int // accumulate tokens across turns for dashboard display
 	var prevResultText string                                   // detect repeated identical responses (Codex resume loop)
+	var cumulativeCacheRead, cumulativeCacheWrite int           // prompt-cache tokens across turns (run history)
 	// Input-required resume: single turn with the user's reply as the prompt.
 	// Automation run (any trigger): single turn too. Its task is the
 	// automation's (answer a question, triage a failure, review a PR), not
@@ -871,12 +903,15 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			logDir = filepath.Join(o.agentLogDir, workspace.SanitizeKey(issue.Identifier))
 		}
 		result, runErr := o.runner.RunTurn(steerCtx, workerLog, onProgress, claudeSessionID, renderedPrompt, wsPath,
-			withRemoteWorkspacePort(turnCommand, wsPort, workerHost), workerHost, logDir, readTimeoutMs, turnTimeoutMs, permissionMode)
+			withRemoteModelServer(withRemoteWorkspacePort(turnCommand, wsPort, workerHost), modelServerEnv, workerHost),
+			workerHost, logDir, readTimeoutMs, turnTimeoutMs, permissionMode)
 		rcReport.endTurn(result) // #215
 		// #136: the turn's usage counts whatever its outcome; every exit
 		// below carries it (deliverExit) so the event loop settles it.
+		cumulativeCacheRead += result.CachedInputTokens + result.CacheReadTokens
+		cumulativeCacheWrite += result.CacheCreationTokens
 		recordRunUsage(ctx, cumulativeInput+result.InputTokens, cumulativeCached+result.CachedInputTokens,
-			cumulativeOutput+result.OutputTokens, result.CostUSD, result.SessionID)
+			cumulativeOutput+result.OutputTokens, cumulativeCacheRead, cumulativeCacheWrite, result.CostUSD, result.SessionID)
 
 		if result.SessionID != "" {
 			s := result.SessionID
@@ -917,8 +952,10 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 						issue.BranchName = &b
 						activeBranchName = currentBranch
 						workerLog.Info("worker: branch tracked on issue", "branch", currentBranch)
-						if err := guard.SetIssueBranch(currentBranch); err != nil { // #204
-							workerLog.Warn("guardrails: issue branch not updated", "branch", currentBranch, "error", err)
+						if guard != nil {
+							if err := guard.SetIssueBranch(currentBranch); err != nil { // #204
+								workerLog.Warn("guardrails: issue branch not updated", "branch", currentBranch, "error", err)
+							}
 						}
 					}
 				}
@@ -1221,9 +1258,11 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// it only as this worker's exit event.
 	verifySealTree := "" // the seal's tree when the signed checks passed (push: daemon)
 	if len(verifyChecks) > 0 && wsPath != "" && ctx.Err() == nil {
+		signedRunID := attestRunID(runTimestamp, profileName)
 		verdict := o.runVerifyChecks(ctx, wsPath, verifyRun{
-			issue: issue, runID: attestRunID(runTimestamp, profileName), profile: profileName, runLogID: runLogID,
+			issue: issue, runID: signedRunID, profile: profileName, runLogID: runLogID,
 		}, verifyChecks)
+		recordSignedGate(ctx, verifyChecks, verdict, signedRunID, time.Now()) // evidence report
 		if ctx.Err() != nil {
 			o.sendExit(ctx, issue, attempt, TerminalFailed, fmt.Errorf("worker: signed checks interrupted: %w", ctx.Err()))
 			return
@@ -1250,6 +1289,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// A refused push holds the run input-required.
 	daemonPushes := patchOut && wsPath != "" && !automationRun && !readOnlyReviewer
 	var daemonPushed daemonPushResult
+	var split stackSplitOutcome // guardrails.lanes.split: the two stacked PRs, when handled
 	holdPatchOut := func(holdContext string) {
 		o.queueInputRequiredEntry(ctx, issue, attempt, runLogID, claudeSessionID, backend, agentCommand,
 			workerHost, profileName, activeBranchName, holdContext, "",
@@ -1269,6 +1309,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			evCtx, evCancel := context.WithTimeout(context.Background(), postRunTimeout)
 			verdict := checkEvidence(evCtx, wsPath, evidenceRelPathFor(profileName), required, "", o.prChecksReader())
 			evCancel()
+			recordEvidenceGate(ctx, required, verdict, time.Now()) // evidence report
 			if !verdict.ok() {
 				slog.Info("worker: holding issue for evidence before the daemon push (require_evidence)",
 					"issue_id", issue.ID, "issue_identifier", issue.Identifier, "missing", len(verdict.Missing))
@@ -1276,7 +1317,17 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 				return
 			}
 		}
-		if prCtx == nil { // an existing PR's branch is pushed below, after the handoff commit
+		if prCtx == nil && o.stackSplitApplies(patchOut) { // guardrails.lanes.split
+			split = o.stackSplit(ctx, stackSplitRun{
+				push: pushRun, checks: verifyChecks, runTimestamp: runTimestamp, profile: profileName,
+				prBase: o.prBaseBranch(cmp.Or(stackedOn, taskBase)), stackedOn: stackedOn,
+			})
+			if split.hold != "" {
+				holdPatchOut(split.hold)
+				return
+			}
+		}
+		if prCtx == nil && !split.handled { // an existing PR's branch is pushed below, after the handoff commit
 			daemonPushed = o.daemonPush(ctx, pushRun)
 			if daemonPushed.hold != "" {
 				holdPatchOut(daemonPushed.hold)
@@ -1291,7 +1342,13 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// pre-run guard (now the workspace is on the newly-created branch).
 	if wsPath != "" && prCtx == nil && !automationRun {
 		prURL := workspace.FindOpenPRURL(ctx, wsPath)
-		if prURL == "" && !readOnlyReviewer { // #252: `itervox run` opens the PR itself
+		if prURL == "" && split.handled { // the stack's top: the issue branch's PR
+			prURL = split.topPRURL
+		}
+		if split.lowerPRURL != "" {
+			o.commentStackLowerPR(ctx, issue, split, runLogID)
+		}
+		if prURL == "" && !readOnlyReviewer && !split.handled { // #252: `itervox run` opens the PR itself
 			prURL = o.openOneShotPR(ctx, wsPath, activeBranchName, issue)
 		}
 		if prURL == "" && daemonPushed.pushed { // push: daemon: the agent could not open it
@@ -1520,6 +1577,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		evCtx, evCancel := context.WithTimeout(context.Background(), postRunTimeout)
 		verdict := checkEvidence(evCtx, wsPath, evidenceRelPathFor(profileName), required, detectedPRURL, o.prChecksReader())
 		evCancel()
+		recordEvidenceGate(ctx, required, verdict, time.Now()) // evidence report
 		if !verdict.ok() {
 			slog.Info("worker: holding issue for evidence (require_evidence)",
 				"issue_id", issue.ID, "issue_identifier", issue.Identifier, "missing", len(verdict.Missing))
@@ -1984,6 +2042,8 @@ func buildAgentActionContext(actions []string, scope agentactions.Scope, remoteU
 			lines = append(lines, "- `itervox action comment-pr --summary \"...\" --findings findings.json` posts a structured review comment (summary + sorted findings) on the issue's open GitHub PR when one is known, otherwise on the tracker issue.")
 		case config.AgentActionMergePR:
 			lines = append(lines, "- `itervox action merge-pr --pr <number>` finalizes a PR through the daemon's guarded merge_pr action.")
+		case config.AgentActionMemorySearch:
+			lines = append(lines, "- `itervox action memory-search --query \"...\" [--limit N]` searches Itervox memory (facts, preferences, decisions, lessons) beyond the `## Memory` block and prints the matches as JSON (read-only).")
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -2131,6 +2191,9 @@ func (o *Orchestrator) deliverExit(ctx context.Context, issue domain.Issue, ev O
 	runBeforeExit(ctx)
 	ev.RunID = runIDFrom(ctx)
 	settleRunUsage(ctx, ev.RunEntry) // #136: the run's final usage
+	if ev.RunEntry != nil {          // what governs the run, compared with its start (off the loop)
+		ev.RunEntry.PolicyChanged = o.runPolicyChanged(runFrom(ctx))
+	}
 	// If the worker context is already cancelled (e.g. user-triggered pause via
 	// CancelIssue), the exit event must still reach the event loop so that
 	// PausedIdentifiers is set correctly.  Fall back to a background-derived
