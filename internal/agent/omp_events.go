@@ -64,12 +64,14 @@ type ompRawEvent struct {
 }
 
 type ompMessage struct {
-	Role         string       `json:"role"`
-	Content      []ompContent `json:"content"`
-	Usage        *ompUsage    `json:"usage"`
-	StopReason   string       `json:"stopReason"`
-	ErrorMessage string       `json:"errorMessage"`
-	ErrorStatus  flexNumber   `json:"errorStatus"`
+	Role    string       `json:"role"`
+	Content []ompContent `json:"content"`
+	// Usage is decoded by ompUsageSpend, the one reader of a catalog Usage
+	// (the stream, the session files and the subagent rows).
+	Usage        json.RawMessage `json:"usage"`
+	StopReason   string          `json:"stopReason"`
+	ErrorMessage string          `json:"errorMessage"`
+	ErrorStatus  flexNumber      `json:"errorStatus"`
 }
 
 type ompContent struct {
@@ -77,15 +79,6 @@ type ompContent struct {
 	Text      string `json:"text"`
 	Thinking  string `json:"thinking"`
 	Narration bool   `json:"narration"`
-}
-
-type ompUsage struct {
-	Input     int `json:"input"`
-	Output    int `json:"output"`
-	CacheRead int `json:"cacheRead"`
-	Cost      *struct {
-		Total *float64 `json:"total"`
-	} `json:"cost"`
 }
 
 // omp StreamEvent subtypes (system events).
@@ -124,10 +117,10 @@ func ParseOMPLine(line []byte) (StreamEvent, error) {
 		if len(ev.TextBlocks) > 0 {
 			ev.Message = ev.TextBlocks[0]
 		}
-		if u := msg.Usage; u != nil {
-			ev.Usage = UsageSnapshot{InputTokens: u.Input, CachedInputTokens: u.CacheRead, OutputTokens: u.Output}
-			if u.Cost != nil && u.Cost.Total != nil {
-				c := *u.Cost.Total
+		if u := ompUsageSpend(msg.Usage); u != nil {
+			ev.Usage = u.usage
+			if u.costKnown {
+				c := u.cost
 				ev.CostUSD = &c
 			}
 		}
@@ -329,15 +322,25 @@ func (s *ompStream) result() StreamEvent {
 	s.sawEnd = true
 	ev := StreamEvent{Type: EventResult, SessionID: s.sessionID}
 	if msg := s.failureMessage(); msg != "" {
-		ev.IsError, ev.ResultText = true, msg
-		ev.Limit = s.limit(msg)
-		if !ev.Limit.Terminal() {
-			ev.IsInputRequired = isInputRequiredMsg(msg)
-		}
+		classifyOMPFailure(&ev, msg, s.lastStatus, msg == s.costCapMsg)
 		return ev
 	}
 	ev.ResultText = s.lastText
 	return ev
+}
+
+// classifyOMPFailure makes ev the failed result msg describes: print mode's
+// result and the RPC turn's prompt_result share it. A vendor limit is
+// classified as OpenCode's errors are (limit); a cost-gate refusal
+// (costCap) is the operator's own cap, not a vendor limit.
+func classifyOMPFailure(ev *StreamEvent, msg string, status int, costCap bool) {
+	ev.IsError, ev.ResultText, ev.Limit, ev.IsInputRequired = true, msg, nil, false
+	if !costCap {
+		ev.Limit = openCodeLimit(msg, status)
+	}
+	if !ev.Limit.Terminal() {
+		ev.IsInputRequired = isInputRequiredMsg(msg)
+	}
 }
 
 // limit classifies a failure message the way OpenCode's errors are: the

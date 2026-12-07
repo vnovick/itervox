@@ -136,3 +136,94 @@ func TestIsolationRealProcessProtectsPolicyFiles(t *testing.T) {
 		})
 	}
 }
+
+// absentProtectFixture is newProtectFixture with the gitignored local
+// layers, the referee policy and the user rules file not created yet, and a
+// subdirectory of the project the run may write into.
+func absentProtectFixture(t *testing.T) (f protectFixture, absent []string, sub string) {
+	t.Helper()
+	f = newProtectFixture(t)
+	home := f.in.Home
+	absent = []string{
+		filepath.Join(f.project, ".itervox", "rules.local.json"),
+		filepath.Join(f.project, ".itervox", "settings.local.jsonc"),
+		filepath.Join(f.project, ".referee.yml"),
+		filepath.Join(home, ".itervox", "rules.json"),
+	}
+	for _, a := range absent {
+		require.NoError(t, os.Remove(a))
+	}
+	sub = filepath.Join(f.project, "sub")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+	return f, absent, sub
+}
+
+// TestIsolationProtectsAbsentPolicyFiles: a live policy file that does not
+// exist when the run starts cannot be created by the agent either: its
+// nearest existing directory is protected (bwrap read-only bind, SBPL write
+// deny) and every existing entry in it is put back as writable.
+func TestIsolationProtectsAbsentPolicyFiles(t *testing.T) {
+	f, _, sub := absentProtectFixture(t)
+	p := BuildIsolationPolicy(f.in)
+	dotItervox := filepath.Join(f.project, ".itervox")
+	for _, d := range []string{dotItervox, f.project, filepath.Join(f.in.Home, ".itervox")} {
+		assert.Contains(t, p.Protect, d, "%s takes no new entries", d)
+	}
+	assert.Contains(t, p.Write, sub, "an existing directory next to the policy files stays writable")
+	assert.Contains(t, p.Write, filepath.Join(f.project, "notes.txt"))
+	assert.NotContains(t, p.Write, f.live, "a protected file is not put back")
+	assert.NotContains(t, p.Write, f.tokens, "a denied file is not put back")
+
+	args := bubblewrapArgs(p)
+	src := filepath.Join(f.base, "src")
+	bindSrc := argsIndexSeq(args, []string{"--bind", src, src})
+	roDir := argsIndexSeq(args, []string{"--ro-bind", dotItervox, dotItervox})
+	assert.Greater(t, roDir, bindSrc, "bwrap: the directory is bound read-only after the writable tree")
+	assert.Greater(t, argsIndexSeq(args, []string{"--bind", sub, sub}), argsIndexSeq(args, []string{"--ro-bind", f.project, f.project}),
+		"bwrap: an existing entry is bound writable again after its directory")
+	assert.Contains(t, sandboxExecProfile(p), "(deny file-write* (subpath "+sbplString(dotItervox)+"))")
+
+	f.in.ExtraWrite = nil
+	assert.Empty(t, BuildIsolationPolicy(f.in).Protect, "outside every writable path nothing is listed")
+	f.in.ExtraWrite = []string{filepath.Join(f.base, "src")}
+	f.in.Workspace = f.project
+	assert.NotContains(t, BuildIsolationPolicy(f.in).Protect, f.project, "the run's own workspace still takes new files")
+}
+
+// TestIsolationRealProcessRefusesAbsentPolicyFiles: under a real sandbox an
+// agent cannot create a live policy file that did not exist when the run
+// started; it can still write the existing files next to it, create files
+// in an existing subdirectory and in its own worktree. Skipped where
+// neither bubblewrap nor Landlock works.
+func TestIsolationRealProcessRefusesAbsentPolicyFiles(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("real-process protect checks run on Linux (bubblewrap or Landlock); sandbox-exec is covered by the profile test")
+	}
+	var mechs []IsolationMechanism
+	for _, m := range platformIsolationMechanisms() {
+		if err := m.Available(); err != nil {
+			t.Logf("%s unavailable: %v", m.Name(), err)
+			continue
+		}
+		mechs = append(mechs, m)
+	}
+	if len(mechs) == 0 {
+		t.Skip("no sandbox mechanism works on this machine (bwrap missing or user namespaces disabled, no Landlock)")
+	}
+	for _, m := range mechs {
+		t.Run(m.Name(), func(t *testing.T) {
+			f, absent, sub := absentProtectFixture(t)
+			p := BuildIsolationPolicy(f.in)
+			for _, file := range absent {
+				out, err := runSandboxed(t, m, p, "echo '{}' > "+ShellQuote(file))
+				assert.Error(t, err, "%s must not be creatable: %s", file, out)
+				_, statErr := os.Stat(file)
+				assert.True(t, os.IsNotExist(statErr), "%s still does not exist", file)
+			}
+			out, err := runSandboxed(t, m, p, "echo ok > "+ShellQuote(filepath.Join(f.project, "notes.txt"))+
+				" && echo ok > "+ShellQuote(filepath.Join(sub, "new.txt"))+
+				" && echo ok > "+ShellQuote(filepath.Join(f.ws, "new.txt")))
+			require.NoError(t, err, "existing entries, an existing subdirectory and the worktree stay writable: %s", out)
+		})
+	}
+}

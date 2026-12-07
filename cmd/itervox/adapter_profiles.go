@@ -224,13 +224,21 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 // profile, that a profile_map entry still names. agent.backend_fallback and
 // agent.command are load-time (not cfgMu fields).
 func (a *orchestratorAdapter) checkProfileSetLoads(profiles map[string]config.AgentProfile) error {
-	if a.cfg == nil {
+	return checkProfileSetLoads(a.cfg, profiles)
+}
+
+// checkProfileSetLoads is the check above for any writer of the profiles
+// block (the dashboard save and delete, quickstart's `local` profile):
+// config.Load does not run it, so a profile set that passes Load can still
+// be refused by the next start.
+func checkProfileSetLoads(cfg *config.Config, profiles map[string]config.AgentProfile) error {
+	if cfg == nil {
 		return nil
 	}
 	if err := config.ValidateAgentCommands("", profiles); err != nil {
 		return fmt.Errorf("profile save refused: %w", err)
 	}
-	if err := config.ValidateBackendFallback(a.cfg.Agent.BackendFallback, profiles, a.cfg.Agent.Command); err != nil {
+	if err := config.ValidateBackendFallback(cfg.Agent.BackendFallback, profiles, cfg.Agent.Command); err != nil {
 		return fmt.Errorf("profile save refused: the next start would reject the config: %w; change agent.backend_fallback first", err)
 	}
 	return nil

@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/vnovick/itervox/internal/logging"
 )
 
 // quickstartDetection is what `itervox quickstart` found in the repository
@@ -43,12 +45,13 @@ func detectQuickstart(dir, trackerFlag, runnerFlag string) (quickstartDetection,
 	case isRealSecret(os.Getenv("LINEAR_API_KEY")):
 		det.Tracker, det.TrackerReason = "linear", "LINEAR_API_KEY is set; pass --tracker github to use GitHub Issues"
 	case gitRemoteHost(remote) == "github.com":
-		if how, ok := quickstartGitHubAuth(); ok {
+		how, ok := quickstartGitHubAuth()
+		if ok {
 			det.Tracker, det.TrackerReason = "github", "origin is "+shown+" and "+how
 			break
 		}
 		det.Tracker = "local"
-		det.TrackerReason = "origin " + shown + " is on github.com, but gh is not logged in and GITHUB_TOKEN is not set; issues are files in .itervox/issues/ (run `gh auth login` and pass --tracker github to use GitHub Issues)"
+		det.TrackerReason = "origin " + shown + " is on github.com, but " + how + " and GITHUB_TOKEN is not set; issues are files in .itervox/issues/ (" + quickstartGHFix(how) + " and pass --tracker github to use GitHub Issues)"
 	default:
 		reason := "no origin remote"
 		if remote != "" {
@@ -86,20 +89,62 @@ func detectQuickstart(dir, trackerFlag, runnerFlag string) (quickstartDetection,
 
 // quickstartGitHubAuth reports whether GitHub Issues would work without a
 // further step, and how: GITHUB_TOKEN is set (presence only), or `gh auth
-// status` exits 0 (its output is discarded, never printed).
+// status` exits 0 (its output is discarded, never printed). When it would
+// not, the string says why: gh is not installed, `gh auth status` timed out,
+// or gh is not logged in.
 func quickstartGitHubAuth() (string, bool) {
 	if isRealSecret(os.Getenv("GITHUB_TOKEN")) {
 		return "GITHUB_TOKEN is set", true
 	}
 	if _, err := quickstartLookPath("gh"); err != nil {
-		return "", false
+		return quickstartGHNotInstalled, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), quickstartGHAuthTimeout)
 	defer cancel()
-	if quickstartGHAuthStatus(ctx) == nil {
+	err := quickstartGHAuthStatus(ctx)
+	if err == nil {
 		return "gh is logged in", true
 	}
-	return "", false
+	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Sprintf("`gh auth status` did not answer within %s", quickstartGHAuthTimeout), false
+	}
+	if errors.Is(err, exec.ErrNotFound) {
+		return quickstartGHNotInstalled, false
+	}
+	return "gh is not logged in", false
+}
+
+const quickstartGHNotInstalled = "gh is not installed"
+
+// quickstartGHFix is the step that addresses a gh failure reason.
+func quickstartGHFix(reason string) string {
+	if reason == quickstartGHNotInstalled {
+		return "install gh (https://cli.github.com) and run `gh auth login`, or set GITHUB_TOKEN,"
+	}
+	return "run `gh auth login`"
+}
+
+// quickstartGHTokenFailure says why `gh auth token` gave no token: gh is not
+// installed, it timed out, or gh's own message (first line of its stderr,
+// redacted). It never includes a token value: gh prints the token only on
+// success, to stdout.
+func quickstartGHTokenFailure(err, ctxErr error, timeout time.Duration) string {
+	switch {
+	case err == nil:
+		return "`gh auth token` printed no token"
+	case ctxErr != nil || errors.Is(err, context.DeadlineExceeded):
+		return fmt.Sprintf("`gh auth token` did not answer within %s", timeout)
+	case errors.Is(err, exec.ErrNotFound):
+		return quickstartGHNotInstalled
+	}
+	msg := err.Error()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if line, _, _ := strings.Cut(strings.TrimSpace(string(exitErr.Stderr)), "\n"); line != "" {
+			msg = line
+		}
+	}
+	return "`gh auth token`: " + logging.RedactString(msg)
 }
 
 // quickstartGHAuthTimeout bounds `gh auth status`.

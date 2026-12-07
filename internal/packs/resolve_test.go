@@ -76,7 +76,7 @@ func TestLoadAddsPackProfilesPlaybooksAndRules(t *testing.T) {
 	assert.Equal(t, []string{"registry.npmjs.org", "pypi.org", "api.osv.dev"}, fixer.EgressAllow)
 	require.NotNil(t, fixer.EgressDefaults)
 	assert.True(t, *fixer.EgressDefaults)
-	eg := config.ResolveEgress(fixer, cfg.Agent, fixer.Backend, fixer.Command, nil)
+	eg := config.ResolveEgress(fixer, cfg.Agent.EgressSettings(), fixer.Backend, fixer.Command, nil)
 	assert.True(t, eg.On, "a run of the profile has egress: allowlist")
 	assert.Contains(t, eg.Allow, "api.osv.dev")
 
@@ -455,7 +455,7 @@ func TestPackEgressIsACeiling(t *testing.T) {
 		assert.True(t, rp.EgressEnforced)
 		p := cfg.Agent.Profiles["secfix.fixer"]
 		assert.Equal(t, []string{"registry.npmjs.org", "pypi.org", "*.osv.dev"}, p.EgressAllow)
-		eg := config.ResolveEgress(p, cfg.Agent, p.Backend, p.Command, nil)
+		eg := config.ResolveEgress(p, cfg.Agent.EgressSettings(), p.Backend, p.Command, nil)
 		assert.True(t, eg.On)
 		assert.NotContains(t, eg.Allow, "evil.example.com")
 	})

@@ -67,6 +67,11 @@ const remoteCacheDir = ".cache/itervox/guardrails"
 // for, so its shims cannot run there.
 var ErrRemotePlatform = errors.New("guardrails: the SSH worker's platform does not match this itervox binary")
 
+// ErrRemotePatchOut: a patch-out (push: daemon) run cannot be guarded on
+// an SSH worker. The worker's runtime does not refuse the agent's pushes
+// or strip its forge credentials, so such a run must not start there.
+var ErrRemotePatchOut = errors.New("guardrails: push: daemon (patches only) is not enforced on an SSH worker")
+
 // remoteInstallRequest is what `guardrail-remote install` reads on stdin.
 type remoteInstallRequest struct {
 	Protocol            int           `json:"protocol"`
@@ -234,7 +239,8 @@ type RemoteOptions struct {
 	// Options are the run's guardrails as for Prepare. Executable is the
 	// LOCAL itervox binary uploaded to the worker; WorkDir is the run's
 	// workspace path, which exists on the worker too (shared file system).
-	// DaemonURL, Token, ParentDir, PatchOut and StripEnv are not used.
+	// DaemonURL, Token, ParentDir and StripEnv are not used; PatchOut is
+	// refused (ErrRemotePatchOut).
 	Options
 	// ForwardTarget is the daemon API's local host:port the turns
 	// reverse-forward to; "" without a listener (no callback).
@@ -271,6 +277,9 @@ func InstallRemote(ctx context.Context, o RemoteOptions) (*RemoteRuntime, error)
 	if o.Host == "" || o.Executable == "" {
 		return nil, errors.New("guardrails: remote: no host or no itervox executable")
 	}
+	if o.PatchOut {
+		return nil, fmt.Errorf("%w (%s)", ErrRemotePatchOut, o.Host)
+	}
 	sum, size, err := cachedDigest(o.Executable)
 	if err != nil {
 		return nil, fmt.Errorf("guardrails: remote: %w", err)
@@ -297,8 +306,8 @@ func InstallRemote(ctx context.Context, o RemoteOptions) (*RemoteRuntime, error)
 		if err != nil {
 			return nil, fmt.Errorf("guardrails: remote: install on %s: %w", o.Host, err)
 		}
-		if err := json.Unmarshal(lastLine(out), &res); err != nil || res.Protocol != remoteProtocol || res.Dir == "" {
-			return nil, fmt.Errorf("guardrails: remote: install on %s: unexpected reply %q", o.Host, truncate(string(out), 200))
+		if err := installReplyErr(lastLine(out), &res); err != nil {
+			return nil, fmt.Errorf("guardrails: remote: install on %s: unexpected reply %q: %w", o.Host, truncate(string(lastLine(out)), 200), err)
 		}
 		if res.ExeSHA256 == sum {
 			break
@@ -318,6 +327,21 @@ func InstallRemote(ctx context.Context, o RemoteOptions) (*RemoteRuntime, error)
 		r.callback = r.callbackErr == nil
 	}
 	return r, nil
+}
+
+// installReplyErr parses the install reply line into res and says why it
+// is unusable: not JSON, another protocol, or no runtime directory.
+func installReplyErr(line []byte, res *remoteInstallResult) error {
+	if err := json.Unmarshal(line, res); err != nil {
+		return err
+	}
+	if res.Protocol != remoteProtocol {
+		return fmt.Errorf("protocol %d, want %d", res.Protocol, remoteProtocol)
+	}
+	if res.Dir == "" {
+		return errors.New("no runtime directory")
+	}
+	return nil
 }
 
 // ensureBinary checks the worker's platform and uploads the binary when
@@ -408,20 +432,32 @@ func (r *RemoteRuntime) AgentEnv() agent.RunEnv {
 
 // SetIssueBranch records the issue branch in the worker's policy.
 func (r *RemoteRuntime) SetIssueBranch(branch string) error {
+	return r.SetIssueBranchContext(context.Background(), branch)
+}
+
+// SetIssueBranchContext is SetIssueBranch bounded by ctx (the run's
+// context: a cancelled run does not wait on the ssh round trip).
+func (r *RemoteRuntime) SetIssueBranchContext(ctx context.Context, branch string) error {
 	if r == nil || branch == "" {
 		return nil
 	}
-	_, err := r.script(context.Background(), "./"+r.bin+" "+remoteEntrypoint+" set-branch "+
+	_, err := r.script(ctx, "./"+r.bin+" "+remoteEntrypoint+" set-branch "+
 		agent.ShellQuote(r.policy)+" "+agent.ShellQuote(branch))
 	return err
 }
 
 // RefusedApprovals is Runtime.RefusedApprovals read on the worker.
 func (r *RemoteRuntime) RefusedApprovals() []string {
+	return r.RefusedApprovalsContext(context.Background())
+}
+
+// RefusedApprovalsContext is RefusedApprovals bounded by ctx (the run's
+// context).
+func (r *RemoteRuntime) RefusedApprovalsContext(ctx context.Context) []string {
 	if r == nil || r.policy == "" {
 		return nil
 	}
-	out, err := r.script(context.Background(), "./"+r.bin+" "+remoteEntrypoint+" refused "+agent.ShellQuote(r.policy))
+	out, err := r.script(ctx, "./"+r.bin+" "+remoteEntrypoint+" refused "+agent.ShellQuote(r.policy))
 	if err != nil {
 		slog.Warn("guardrails: cannot read the refusals of a run on an SSH worker", "worker_host", r.host, "error", err)
 		return nil

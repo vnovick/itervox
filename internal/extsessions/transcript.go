@@ -45,9 +45,10 @@ type Page struct {
 	Before  int64
 	HasMore bool
 	// Truncated is true when the read stopped at its byte bound with older
-	// lines unread: history older than the page (and, on an omp session's
-	// newest page, possibly the branch the session last recorded) is not
-	// shown. Only omp transcripts set it.
+	// lines unread, or an entry of the branch could not be read (a line over
+	// maxRecordBytes, or one that does not decode): history older than the
+	// page (and, on an omp session's newest page, possibly the branch the
+	// session last recorded) is not shown. Only omp transcripts set it.
 	Truncated bool
 	// Size is the transcript's size in bytes when it was read.
 	Size int64
