@@ -152,11 +152,19 @@ func TestOMPSessionSpendIsTheTurnsDelta(t *testing.T) {
 	assert.InDelta(t, 0.5, cost, 1e-12)
 	assert.Equal(t, 7, res.InputTokens)
 
-	// The session moved to a new id during the turn: the stream only.
+	// The session moved to a new id during the turn: the stream only. The
+	// new id's file starts with a copy of the old session, so its totals
+	// less the old baseline are not this turn's spend.
 	spend = beginOMPSessionSpend(context.Background(), log, &sid, "omp", "/ws", "")
-	res = TurnResult{SessionID: "019c625b-b900-7000-8000-0000000000ff"}
+	moved := "019c625b-b900-7000-8000-0000000000ff"
+	writeOMPFile(t, filepath.Join(filepath.Dir(main), "2026-11-30T10-30-00-000Z_"+moved+".jsonl"), ompHeader(moved),
+		ompAssistantEntry("a0000001", 1200, 80, 300, 0.0125), ompAssistantEntry("a0000002", 1500, 40, 1200, 0.0075),
+		ompAssistantEntry("a0000003", 100, 10, 0, 0.01), ompAssistantEntry("a0000009", 9000, 900, 0, 0.5))
+	require.NotEmpty(t, newOMPSessionLocator(context.Background(), "omp", "/ws").sessionFile(moved), "the moved session's file is there to read")
+	res = TurnResult{SessionID: moved, InputTokens: 100}
 	cost, _ = spend.apply(log, &res, 0.01, true)
-	assert.InDelta(t, 0.01, cost, 1e-12)
+	assert.InDelta(t, 0.01, cost, 1e-12, "the stream's figure, not the new file's")
+	assert.Equal(t, 100, res.InputTokens)
 }
 
 // TestOMPSessionSpendMissingFile: no session file (or --no-session) means
@@ -179,6 +187,57 @@ func TestOMPSessionSpendMissingFile(t *testing.T) {
 	}
 	_, ok := readOMPSessionTotals(filepath.Join(t.TempDir(), "nope.jsonl"))
 	assert.False(t, ok)
+}
+
+// TestOMPSessionSpendNoSessionIgnoresFile: with --no-session omp writes no
+// session file, so a file under the same id left by an earlier run is never
+// read: neither for a resumed turn nor for a fresh one.
+func TestOMPSessionSpendNoSessionIgnoresFile(t *testing.T) {
+	home := ompIsolateEnv(t)
+	main := writeOMPSessionTree(t, home) // 0.062 from an earlier run
+	log := slog.Default()
+	sid := ompFixtureSessionID
+
+	spend := beginOMPSessionSpend(context.Background(), log, &sid, "omp --no-session", "/ws", "")
+	appendOMPFile(t, main, ompAssistantEntry("a0000009", 9000, 900, 0, 0.5))
+	res := TurnResult{SessionID: sid, InputTokens: 3}
+	cost, known := spend.apply(log, &res, 0.056, true)
+	assert.True(t, known)
+	assert.InDelta(t, 0.056, cost, 1e-12, "resumed: the stale file's growth is not counted")
+	assert.Equal(t, 3, res.InputTokens)
+
+	spend = beginOMPSessionSpend(context.Background(), log, nil, "omp --no-session", "/ws", "")
+	res = TurnResult{SessionID: sid, InputTokens: 3}
+	cost, known = spend.apply(log, &res, 0.056, true)
+	assert.True(t, known)
+	assert.InDelta(t, 0.056, cost, 1e-12, "fresh: the stale file's totals are not counted")
+	assert.Equal(t, 3, res.InputTokens)
+}
+
+// TestParseOMPCommandAssignments: the command's leading NAME=value
+// assignments are read as the shell applies them to omp: directly, after
+// an `env [-flags]` prefix, and in the final simple command of a compound
+// command (config.FirstCommandToken's rule for the program).
+func TestParseOMPCommandAssignments(t *testing.T) {
+	for _, tc := range []struct {
+		command   string
+		assign    [][2]string
+		noSession bool
+		dir       string
+	}{
+		{"OMP_PROFILE=work omp --model a/b", [][2]string{{"OMP_PROFILE", "work"}}, false, ""},
+		{"env OMP_PROFILE=work omp", [][2]string{{"OMP_PROFILE", "work"}}, false, ""},
+		{"/usr/bin/env -i A=1 OMP_PROFILE='w' omp --no-session", [][2]string{{"A", "1"}, {"OMP_PROFILE", "w"}}, true, ""},
+		{"X=1 env OMP_PROFILE=work omp", [][2]string{{"X", "1"}, {"OMP_PROFILE", "work"}}, false, ""},
+		{"cd sub && OMP_PROFILE=work omp --session-dir sd", [][2]string{{"OMP_PROFILE", "work"}}, false, "sd"},
+		{"FOO=1 true; exec env OMP_PROFILE=work omp", [][2]string{{"OMP_PROFILE", "work"}}, false, ""},
+		{"omp --no-session", nil, true, ""},
+	} {
+		c := parseOMPCommand(tc.command)
+		assert.Equal(t, tc.assign, c.assign, tc.command)
+		assert.Equal(t, tc.noSession, c.noSession, tc.command)
+		assert.Equal(t, tc.dir, c.sessionDir, tc.command)
+	}
 }
 
 // TestOMPRemoteTotalsScriptMatchesLocal: the read-only script an SSH
@@ -259,6 +318,8 @@ func TestOMPSessionLocatorFollowsOmpResolution(t *testing.T) {
 		{"run_env", "omp", RunEnv{Vars: []string{"PI_CONFIG_DIR=.pi"}}, filepath.Join(home, ".pi", "agent", "sessions", "b")},
 		{"session_dir", "omp --session-dir " + filepath.Join(home, "sd"), RunEnv{}, filepath.Join(home, "sd")},
 		{"session_dir_eq", "omp --session-dir=" + filepath.Join(home, "sd2"), RunEnv{}, filepath.Join(home, "sd2")},
+		{"env_prefix", "env OMP_PROFILE=work omp", RunEnv{}, filepath.Join(home, ".omp", "profiles", "work", "agent", "sessions", "b")},
+		{"compound", "cd /ws && OMP_PROFILE=work2 omp", RunEnv{}, filepath.Join(home, ".omp", "profiles", "work2", "agent", "sessions", "b")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
