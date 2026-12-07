@@ -84,32 +84,40 @@ func TestDiskPauseGuardPausesAndResumesOnlyItsOwn(t *testing.T) {
 	ctx := t.Context()
 	f := &fakePauser{}
 	g := &diskPauseGuard{pauseBytes: 5 * gib, orch: f}
+	// A guard drops a reading while its previous pause or resume is still
+	// in flight (the next sample retries it); each reading here waits for
+	// the guard to be idle, so none is dropped.
+	observe := func(g *diskPauseGuard, st sysmon.MachineStatus) {
+		t.Helper()
+		require.Eventually(t, func() bool { return !g.busy.Load() }, 5*time.Second, time.Millisecond, "the guard's last action finished")
+		g.observe(ctx, st)
+	}
 
-	g.observe(ctx, diskAt(10, 5))
+	observe(g, diskAt(10, 5))
 	waitCounts(t, f, 0, 0)
 	// At startup the first read comes before the event loop runs: the
 	// guard retries until the pause lands.
 	f.notRunning = 2
-	g.observe(ctx, diskAt(4, 5))
+	observe(g, diskAt(4, 5))
 	waitCounts(t, f, 1, 0)
 	assert.Contains(t, f.pauses[0], lowDiskPausePrefix)
 	assert.Contains(t, f.pauses[0], "4.0 GB free")
 
-	g.observe(ctx, diskAt(5.2, 5)) // above the threshold, inside the margin
+	observe(g, diskAt(5.2, 5)) // above the threshold, inside the margin
 	waitCounts(t, f, 1, 0)
-	g.observe(ctx, diskAt(6, 5))
+	observe(g, diskAt(6, 5))
 	waitCounts(t, f, 1, 1)
 
 	// An operator's pause is never resumed by the guard.
 	f.mu.Lock()
 	f.pause = orchestrator.DispatchPause{Active: true, Reason: "deploy freeze"}
 	f.mu.Unlock()
-	g.observe(ctx, diskAt(50, 5))
-	g.observe(ctx, diskAt(1, 5))
+	observe(g, diskAt(50, 5))
+	observe(g, diskAt(1, 5))
 	waitCounts(t, f, 1, 1)
 
 	off := &diskPauseGuard{orch: f}
-	off.observe(ctx, diskAt(0.1, 0))
+	observe(off, diskAt(0.1, 0))
 	waitCounts(t, f, 1, 1)
 
 	// Its own pause left by an earlier run ends once the threshold is
@@ -117,7 +125,7 @@ func TestDiskPauseGuardPausesAndResumesOnlyItsOwn(t *testing.T) {
 	f.mu.Lock()
 	f.pause = orchestrator.DispatchPause{Active: true, Reason: lowDiskPausePrefix + ": 0.1 GB free"}
 	f.mu.Unlock()
-	off.observe(ctx, diskAt(0.1, 0))
+	observe(off, diskAt(0.1, 0))
 	waitCounts(t, f, 1, 2)
 }
 
