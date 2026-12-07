@@ -56,8 +56,8 @@ type patchOutOpts struct {
 	// rerun makes the agent script re-runnable (a resumed run): it reuses
 	// the branch and writes a new content (the run's number) each time.
 	rerun bool
-	// afterCreate is hooks.after_create.
-	afterCreate string
+	// afterCreate is hooks.after_create; beforeRemove hooks.before_remove.
+	afterCreate, beforeRemove string
 	// setup runs on the clone and its bare remote before the daemon starts.
 	setup func(ws, remote string)
 }
@@ -115,6 +115,7 @@ func newPatchOutRig(t *testing.T, o patchOutOpts) *patchOutRig {
 	cfg.Guardrails.Lanes.Human = o.human
 	cfg.Guardrails.Lanes.Split = o.split
 	cfg.Hooks.AfterCreate = o.afterCreate
+	cfg.Hooks.BeforeRemove = o.beforeRemove
 	if o.setup != nil {
 		o.setup(r.ws, r.remote)
 	}
