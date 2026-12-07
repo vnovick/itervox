@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -54,6 +55,11 @@ func initFromOmp(opts ompImportOptions, out io.Writer) error {
 	projectRoot := filepath.Dir(opts.WorkflowPath)
 	userDir := ""
 	if opts.OmpUser {
+		if opts.Home == "" {
+			// ompUserAgentDir has nothing to resolve against; importing the
+			// project layer alone would drop what --omp-user asked for.
+			return errors.New("--omp-user: the home directory could not be resolved (is $HOME set?)")
+		}
 		userDir = ompUserAgentDir(opts.Home, opts.LookupEnv)
 	}
 	in, err := readOmpInput(projectRoot, opts.Home, userDir)
@@ -227,7 +233,7 @@ func printOmpPlan(out io.Writer, in ompInput, plan ompImportPlan, projectRoot st
 		if dry {
 			pinVerb = "would pin"
 		}
-		w("Existing profiles (%s permission_mode in WORKFLOW.md: agent.permission_mode becomes %s, and they set none):\n", pinVerb, plan.Default.PermissionMode)
+		w("Existing profiles (%s permission_mode in WORKFLOW.md: agent.permission_mode becomes %s, and they set none or an unknown one):\n", pinVerb, plan.Default.PermissionMode)
 		for _, pin := range plan.Pins {
 			w("  %s: permission_mode %s (pinned so the import doesn't change it)\n", pin.Name, pin.Mode)
 		}
@@ -519,7 +525,7 @@ func writeOmpWorkflowLocked(opts ompImportOptions, st ompTargetState, plan ompIm
 		if node.Kind != yaml.MappingNode {
 			return "", fmt.Errorf("%s: profile %q in %s is not a mapping; nothing written", ompCmd, pin.Name, path)
 		}
-		if cur := yamlNodeGet(node, "permission_mode"); cur != nil && strings.TrimSpace(cur.Value) != "" {
+		if cur := yamlNodeGet(node, "permission_mode"); cur != nil && strings.TrimSpace(cur.Value) != "" && strings.TrimSpace(cur.Value) != pin.Was {
 			return "", fmt.Errorf("%s: profile %q gained a permission_mode in %s meanwhile; nothing written", ompCmd, pin.Name, path)
 		}
 		yamlNodeSet(node, "permission_mode", yamlStringNode(pin.Mode))

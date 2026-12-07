@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/extsessions"
 	"github.com/vnovick/itervox/internal/metrics"
@@ -462,6 +463,28 @@ func TestNewSessionStartsInteractiveCLIInTmux(t *testing.T) {
 	assert.Equal(t, []string{realWS}, readLines(t, filepath.Join(out, "codex.cwd")))
 	opts := r.list().NewSession
 	assert.Equal(t, []string{r.project, ws}, opts.Folders)
+}
+
+// TestSessionPermissionModeUnknownProfileValueKeepsSandbox: a New session
+// resolves profile > agent.permission_mode > sandbox in one rule, so a
+// profile's unknown permission_mode (a typo) resolves like an empty one —
+// never to bypass, which would run the CLI less confined than leaving the
+// field out.
+func TestSessionPermissionModeUnknownProfileValueKeepsSandbox(t *testing.T) {
+	for _, tc := range []struct {
+		profile, project string
+		want             agent.PermissionMode
+	}{
+		{"", "", agent.PermissionSandbox},
+		{"sandox", "", agent.PermissionSandbox},
+		{"bypass", "", agent.PermissionBypass},
+		{"", "bypass", agent.PermissionBypass},
+		{"sandox", "bypass", agent.PermissionBypass},
+		{"sandbox", "bypass", agent.PermissionSandbox},
+		{" sandbox ", "", agent.PermissionSandbox},
+	} {
+		assert.Equal(t, tc.want, sessionPermissionMode(tc.profile, tc.project), "profile %q, project %q", tc.profile, tc.project)
+	}
 }
 
 // The folder must be the project root (default), inside it, or an itervox
