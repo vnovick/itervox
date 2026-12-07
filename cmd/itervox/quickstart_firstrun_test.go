@@ -22,12 +22,13 @@ import (
 
 // fakeAgentBin writes agent CLI stand-ins into a fresh directory. Each one
 // records that it ran in <dir>/ran-<name> and fails: quickstart must find
-// them by name and never run them.
+// them by name and never run them. The marker is written with a shell
+// builtin, so it is written even when PATH holds nothing but bin.
 func fakeAgentBin(t *testing.T, names ...string) string {
 	t.Helper()
 	bin := t.TempDir()
 	for _, n := range names {
-		script := "#!/bin/sh\ntouch '" + filepath.Join(bin, "ran-"+n) + "'\nexit 1\n"
+		script := "#!/bin/sh\n: > '" + filepath.Join(bin, "ran-"+n) + "'\nexit 1\n"
 		require.NoError(t, os.WriteFile(filepath.Join(bin, n), []byte(script), 0o755))
 	}
 	return bin
@@ -83,6 +84,12 @@ func TestQuickstartDetectsAgentCLIsOnAFakePATH(t *testing.T) {
 	realLookPath(t)
 	bin := fakeAgentBin(t, "claude", "opencode")
 	t.Setenv("PATH", bin)
+	// The no-agent-ran check below can fail: a fake run with this very PATH
+	// leaves its marker.
+	_ = exec.Command(filepath.Join(bin, "opencode")).Run()
+	ran, _ := filepath.Glob(filepath.Join(bin, "ran-*"))
+	require.Equal(t, []string{filepath.Join(bin, "ran-opencode")}, ran, "the fake agent records its run with PATH=bin")
+	require.NoError(t, os.Remove(ran[0]))
 	f := detectQuickstartFindings(t.TempDir(), quickstartDetection{Tracker: "local", Runner: "claude"}, quickstartOptions{NoLocalModel: true})
 	assert.Equal(t, []foundCLI{
 		{Name: "claude", Path: filepath.Join(bin, "claude")},
@@ -202,14 +209,18 @@ func TestQuickstartPlanText(t *testing.T) {
 		assert.Contains(t, lines, want)
 	}
 
-	f = detectQuickstartFindings(t.TempDir(), quickstartDetection{Tracker: "github", Runner: "claude"}, quickstartOptions{NoDemo: true})
-	out.Reset()
-	renderQuickstartPlan(&out, f, wf)
-	assert.Contains(t, out.String(), "  CI             none found\n")
-	assert.Contains(t, out.String(), "  test/lint      none found")
-	assert.NotContains(t, out.String(), "DEMO-1", "no demo issue for a service tracker")
-	assert.NotContains(t, out.String(), "ITX-1")
-	assert.NotContains(t, out.String(), "Suggested verify checks")
+	// A service tracker gets no demo issue even without --no-demo.
+	for _, tracker := range []string{"github", "linear"} {
+		f = detectQuickstartFindings(t.TempDir(), quickstartDetection{Tracker: tracker, Runner: "claude"}, quickstartOptions{NoLocalModel: true})
+		assert.False(t, f.Demo, tracker)
+		out.Reset()
+		renderQuickstartPlan(&out, f, wf)
+		assert.Contains(t, out.String(), "  CI             none found\n", tracker)
+		assert.Contains(t, out.String(), "  test/lint      none found", tracker)
+		assert.NotContains(t, out.String(), "DEMO-1", "no demo issue for a service tracker (%s)", tracker)
+		assert.NotContains(t, out.String(), "ITX-1", tracker)
+		assert.NotContains(t, out.String(), "Suggested verify checks", tracker)
+	}
 }
 
 // newLocalRepo is a git repository with no remote, a fake claude first on
@@ -312,6 +323,45 @@ func TestQuickstartWithoutATerminalPrintsThePlanAndWritesNothing(t *testing.T) {
 	assertNoAgentRan(t, bin)
 }
 
+// TestQuickstartOptionsFromArgsWithoutATerminal: the command line decides
+// NonInteractive from stdin: no terminal and no --yes is non-interactive;
+// --yes, or a terminal, is not.
+func TestQuickstartOptionsFromArgsWithoutATerminal(t *testing.T) {
+	orig := quickstartStdinIsTerminal
+	t.Cleanup(func() { quickstartStdinIsTerminal = orig })
+	for _, tc := range []struct {
+		name     string
+		terminal bool
+		args     []string
+		want     bool
+	}{
+		{name: "no terminal", args: nil, want: true},
+		{name: "no terminal, --yes", args: []string{"--yes"}, want: false},
+		{name: "no terminal, -y", args: []string{"-y"}, want: false},
+		{name: "terminal", terminal: true, args: nil, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			quickstartStdinIsTerminal = func() bool { return tc.terminal }
+			opts, err := quickstartOptionsFromArgs(tc.args)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, opts.NonInteractive)
+		})
+	}
+
+	// End to end: options built without a terminal print the plan and
+	// write nothing, even with a "y" waiting on stdin.
+	quickstartStdinIsTerminal = func() bool { return false }
+	dir, bin := newLocalRepo(t)
+	noDaemonStart(t)
+	opts, err := quickstartOptionsFromArgs([]string{"--dir", dir, "--no-local-model"})
+	require.NoError(t, err)
+	var out strings.Builder
+	assert.Equal(t, 1, quickstart(opts, strings.NewReader("y\n"), &out))
+	assert.Contains(t, out.String(), "nothing was written: there is no terminal to confirm the plan on.")
+	assert.NoFileExists(t, filepath.Join(dir, "WORKFLOW.md"))
+	assertNoAgentRan(t, bin)
+}
+
 // TestQuickstartDeclinedPlanWritesNothing: "n" (and EOF without an
 // answer) writes nothing; Enter is yes.
 func TestQuickstartDeclinedPlanWritesNothing(t *testing.T) {
@@ -372,6 +422,34 @@ func TestQuickstartNeverPrintsSecretValues(t *testing.T) {
 		require.NoError(t, scaffoldWorkflow(filepath.Join(dir, "WORKFLOW.md"), dir, det.Tracker, det.Runner, initOptions{}, &out))
 		assert.Contains(t, info.RemoteURL, remoteSentinel, "the fixture does embed the token")
 		assertClean(t, out.String())
+	})
+	t.Run("github, full run with an embedded token in origin", func(t *testing.T) {
+		dir, _, _ := quickstartGitHubProject(t, wantStateLabels)
+		initGitRepo(t, dir)
+		out, err := gitexec.Command(context.Background(), dir, "remote", "add", "origin",
+			"https://x-access-token:"+remoteSentinel+"@github.com/acme/widgets.git").CombinedOutput()
+		require.NoError(t, err, string(out))
+		t.Setenv("GITHUB_TOKEN", githubSentinel)
+		var got strings.Builder
+		code := quickstart(quickstartOptions{Dir: dir, NoStart: true, NoLocalModel: true}, strings.NewReader(""), &got)
+		require.Equal(t, 0, code, got.String())
+		assert.Contains(t, got.String(), "doctor checks passed", "the doctor step ran")
+		assert.Contains(t, got.String(), "gh issue edit 42", "the next steps ran")
+		assertClean(t, got.String())
+	})
+	t.Run("non-github origin with an embedded token, full run", func(t *testing.T) {
+		dir, _ := newLocalRepo(t)
+		noDaemonStart(t)
+		out, err := gitexec.Command(context.Background(), dir, "remote", "add", "origin",
+			"https://oauth2:"+remoteSentinel+"@git.example.invalid/acme/widgets.git").CombinedOutput()
+		require.NoError(t, err, string(out))
+		t.Setenv("GITHUB_TOKEN", githubSentinel)
+		var got strings.Builder
+		code := quickstart(quickstartOptions{Dir: dir, Yes: true, NoLocalModel: true}, strings.NewReader(""), &got)
+		require.Equal(t, 0, code, got.String())
+		assert.Contains(t, got.String(), "doctor checks passed", "the doctor step ran")
+		assert.Contains(t, got.String(), "itervox run --issue DEMO-1", "the next steps ran")
+		assertClean(t, got.String())
 	})
 }
 

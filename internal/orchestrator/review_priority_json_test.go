@@ -11,11 +11,11 @@ import (
 // TestNonStringPriorityDropsLabelNotVerdict: a `priority` that is not a
 // string must not make the whole verdict file unparseable — that would lose
 // the reviewer's reasons and comments and turn an approve into a block.
+// Each value here is one that cannot be a priority (an integer 0..3 is one,
+// see TestReviewPriorityAcceptsAnyJSONValue), so the label is dropped.
 func TestNonStringPriorityDropsLabelNotVerdict(t *testing.T) {
-	for _, body := range []string{
-		`{"verdict":"approve","reasons":["fine"],"comments":[{"path":"a.go","body":"nit","priority":3}]}`,
-		`{"verdict":"approve","reasons":["fine"],"comments":[{"path":"a.go","body":"nit","priority":["P3"]}]}`,
-	} {
+	for _, priority := range []string{`4`, `true`, `["P3"]`, `{"level":"P1"}`} {
+		body := `{"verdict":"approve","reasons":["fine"],"comments":[{"path":"a.go","body":"nit","priority":` + priority + `}]}`
 		workdir := t.TempDir()
 		writeRawVerdictFile(t, workdir, body)
 		got, err := ReadReviewVerdict(workdir, "ENG-1", "security", time.Now())
@@ -24,6 +24,7 @@ func TestNonStringPriorityDropsLabelNotVerdict(t *testing.T) {
 		require.Equal(t, []string{"fine"}, got.Reasons, body)
 		require.Len(t, got.Comments, 1, body)
 		require.Equal(t, "nit", got.Comments[0].Body, body)
+		require.Empty(t, got.Comments[0].Priority, body)
 	}
 }
 

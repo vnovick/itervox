@@ -43,9 +43,10 @@ The Capabilities tiles are Skills, Subagents, Plugins, MCP Servers, Hooks, Instr
 Oh My Pi ([`omp`](https://github.com/can1357/oh-my-pi)) keeps its project
 files in `.omp/` and its user files in its agent directory: `~/.omp/agent/`
 by default, `~/.omp/profiles/<name>/agent/` when the daemon's environment
-names a profile (`OMP_PROFILE`, else `PI_PROFILE`), the absolute path in
-`PI_CODING_AGENT_DIR` otherwise, with `PI_CONFIG_DIR` renaming the `~/.omp`
-root. The inventory reads them the way omp's own discovery does and never
+names a profile (`OMP_PROFILE`, else `PI_PROFILE`), the path in
+`PI_CODING_AGENT_DIR` otherwise (a relative one against the project
+directory, as omp resolves it against its working directory), with
+`PI_CONFIG_DIR` renaming the `~/.omp` root. The inventory reads them the way omp's own discovery does and never
 runs omp. When the project directory is the home directory, `~/.omp` is not
 read as a project `.omp/` (it is omp's user root).
 

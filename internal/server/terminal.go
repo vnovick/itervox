@@ -115,6 +115,10 @@ func writeTerminalError(w http.ResponseWriter, err error, id string) bool {
 		writeError(w, http.StatusForbidden, "not_controllable",
 			"this session is not running in a tmux pane itervox may control (see sessions.tmux_control)")
 	default:
+		// The response stays generic; the cause (a PTY that would not
+		// start, tmux gone, a deadline) goes to the daemon log so an
+		// operator can see why.
+		slog.Warn("server: live terminal failed", "session_id", id, "error", err)
 		writeError(w, http.StatusInternalServerError, "terminal_failed", "the terminal could not be attached")
 	}
 	return true
@@ -301,6 +305,10 @@ func (s *Server) pumpTerminal(ws *websocket.Conn, conn TerminalConn, ticket term
 	end := func() {
 		stop.Do(func() {
 			close(done)
+			// Close writes a close frame under the socket's write lock, which
+			// an output Send to a peer that stopped reading holds with no
+			// deadline. Bound the write so both fail and teardown goes on.
+			_ = ws.SetWriteDeadline(time.Now().Add(time.Second))
 			_ = ws.Close()
 			_ = conn.Close()
 		})

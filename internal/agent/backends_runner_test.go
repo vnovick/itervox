@@ -534,6 +534,9 @@ func TestListOMPModelsFromCLI(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "omp"), []byte("#!/bin/sh\necho 'not json'\n"), 0o755))
 	assert.Nil(t, ListOMPModels())
+	// A failing CLI: a valid listing on stdout, then a nonzero exit.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "omp"), []byte("#!/bin/sh\ncat <<'EOF'\n"+listing+"\nEOF\nexit 1\n"), 0o755))
+	assert.Nil(t, ListOMPModels(), "a CLI that exits nonzero publishes nothing")
 	t.Setenv("PATH", t.TempDir())
 	assert.Nil(t, ListOMPModels())
 }

@@ -118,7 +118,7 @@ func Scan(projectDir, homeDir string, opts ScanOptions) (*Inventory, error) {
 
 	// Oh My Pi (omp): .omp/ and the omp user agent directory.
 	if !opts.SkipOmp {
-		omp, err := scanOmp(projectDir, effectiveHome, resolveOmpUser(effectiveHome, opts.lookupEnv))
+		omp, err := scanOmp(projectDir, effectiveHome, resolveOmpUser(effectiveHome, projectDir, opts.lookupEnv))
 		if err != nil {
 			errs = append(errs, err)
 		}

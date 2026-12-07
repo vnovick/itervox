@@ -16,6 +16,7 @@ import (
 
 	"github.com/vnovick/itervox/internal/orchestrator"
 	"github.com/vnovick/itervox/internal/server"
+	"github.com/vnovick/itervox/internal/tmuxctl"
 )
 
 // The live terminal (#298), end to end on real tmux (private socket): the
@@ -174,4 +175,24 @@ func TestLiveTerminalDetachFeedsTheAccessReason(t *testing.T) {
 	line, _ := (&watcher{p: paint(false)}).eventText(server.FeedEvent{Kind: "terminal_detached", Identifier: s.ID,
 		Payload: server.FeedPayload{Reason: "read_only", Outcome: "token_revoked", Via: "dashboard:tok_1"}})
 	assert.Contains(t, line, "live terminal detached (read-only): token revoked")
+}
+
+// A read-only live terminal attaches with ignore-size where the tmux takes
+// client flags (3.2+) and with plain -r on an older or unreadable tmux; a
+// read-write one sizes the window like any client.
+func TestTerminalAttachModeIgnoreSizeFollowsTmuxVersion(t *testing.T) {
+	for _, tc := range []struct {
+		write   bool
+		version string
+		want    tmuxctl.AttachMode
+	}{
+		{false, "tmux 3.4", tmuxctl.AttachMode{ReadOnly: true, IgnoreSize: true}},
+		{false, "tmux 3.2a", tmuxctl.AttachMode{ReadOnly: true, IgnoreSize: true}},
+		{false, "tmux 3.1c", tmuxctl.AttachMode{ReadOnly: true}},
+		{false, "", tmuxctl.AttachMode{ReadOnly: true}},
+		{true, "tmux 3.4", tmuxctl.AttachMode{}},
+		{true, "tmux 3.1c", tmuxctl.AttachMode{}},
+	} {
+		assert.Equal(t, tc.want, terminalAttachMode(tc.write, tc.version), "write=%v version=%q", tc.write, tc.version)
+	}
 }

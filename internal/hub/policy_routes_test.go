@@ -55,7 +55,9 @@ func TestHubApprovalChannelsCannotReachPolicyRoutes(t *testing.T) {
 	assert.GreaterOrEqual(t, n, 20, "the member's admin write routes were checked")
 
 	for _, path := range []string{"/api/v1/issues/ENG-1/provide-input", "/api/v1/issues/ENG-1/dismiss-input"} {
+		seen := alpha.requests.Load()
 		_, _, err := act.Call(t.Context(), ref, http.MethodPost, path, map[string]string{"message": "approve"})
-		assert.NotErrorIs(t, err, ErrMemberActionRefused, "an answer reaches the member: %s", path)
+		require.NoError(t, err, "an answer is sent: %s", path)
+		assert.Greater(t, alpha.requests.Load(), seen, "an answer reaches the member: %s", path)
 	}
 }

@@ -207,7 +207,11 @@ func automationFor(cfg *config.Config, profile string, in ScenarioInput, now tim
 }
 
 // resolveCommand picks the command and backend the scenario runs with:
-// the overrides, else the profile's own command and backend.
+// the overrides, else the profile's own command and backend. As at
+// dispatch (config.ProfileRunsBackend, CORE-115), a recognisable binary
+// wins over the profile's backend:, so the eval runs the backend a
+// dispatched run would, and its model_server and timeouts
+// (config.ProfileModelServerEnv, config.ProfileTimeouts) match too.
 func resolveCommand(opts LiveOptions, profile config.AgentProfile) (command, backend string) {
 	command = strings.TrimSpace(opts.Command)
 	if command == "" {
@@ -215,10 +219,10 @@ func resolveCommand(opts LiveOptions, profile config.AgentProfile) (command, bac
 	}
 	backend = opts.Backend
 	if backend == "" {
-		backend = profile.Backend
-	}
-	if backend == "" {
 		backend = config.BackendFromCommand(command)
+	}
+	if backend == "" && config.IsSupportedBackend(profile.Backend) {
+		backend = profile.Backend
 	}
 	if backend == "" {
 		backend = "claude"
@@ -273,7 +277,7 @@ func runLiveScenario(ctx context.Context, cfg *config.Config, sc Scenario, opts 
 	isoMode := config.ResolveIsolation(profile.Isolation, cfg.Agent.Isolation)
 	isoIn := agent.RunIsolationInputs(sb.Workspace, "", filepath.Dir(cfg.WorkflowPath), profile)
 	if isoMode == config.IsolationProcess { // agent.egress: allowlist, as on a dispatched run
-		isoIn.Egress = agent.EgressInputsFor(config.ResolveEgress(profile, cfg.Agent, backend, command, config.EnvModelServerURLs()), "eval")
+		isoIn.Egress = agent.EgressInputsFor(config.ResolveEgress(profile, cfg.Agent.EgressSettings(), backend, command, config.EnvModelServerURLs()), "eval")
 	}
 	iso, err := agent.PrepareIsolation(isoMode, isoIn, nil)
 	if err != nil {

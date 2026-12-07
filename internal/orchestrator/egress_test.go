@@ -105,7 +105,9 @@ func TestWorkerEgressRunReportsRefusals(t *testing.T) {
 	o.isolationDetect = func() (agent.IsolationMechanism, error) { return stubEgressMechanism{}, nil }
 	o.events = make(chan OrchestratorEvent, 64)
 	o.workersWg.Add(issue.Identifier)
-	o.runWorker(t.Context(), issue, 0, "", "claude", "claude", "sandboxed", true, nil, nil, nil)
+	// The worker runs as a run (as startRun gives it), so its feed events carry the run ID.
+	runCtx := context.WithValue(t.Context(), runHandleKey{}, &runHandle{id: "run-egress-1"})
+	o.runWorker(runCtx, issue, 0, "", "claude", "claude", "sandboxed", true, nil, nil, nil)
 	var events []OrchestratorEvent
 	for len(o.events) > 0 {
 		events = append(events, <-o.events)
@@ -133,8 +135,8 @@ func TestWorkerEgressRunReportsRefusals(t *testing.T) {
 	}
 	require.Len(t, feed, 2, "one feed event per refused destination per run")
 	assert.Equal(t, "ENG-1", feed[0].Identifier)
-	assert.Equal(t, FeedPayload{RunID: feed[0].Payload.RunID, Kind: egress.ReasonPushRemote, Reason: "github.com:443"}, feed[0].Payload)
-	assert.Equal(t, "denied.test:443", feed[1].Payload.Reason)
+	assert.Equal(t, FeedPayload{RunID: "run-egress-1", Kind: egress.ReasonPushRemote, Reason: "github.com:443"}, feed[0].Payload)
+	assert.Equal(t, FeedPayload{RunID: "run-egress-1", Kind: egress.ReasonNotAllowed, Reason: "denied.test:443"}, feed[1].Payload)
 
 	// The proxy is gone with the run.
 	assert.True(t, strings.HasPrefix(connectStatus(iso.Egress.ProxyPort, "github.com:443"), "dial:"),
@@ -162,4 +164,33 @@ func TestWorkspaceRemoteHosts(t *testing.T) {
 	got := workspaceRemoteHosts(t.Context(), ws)
 	assert.ElementsMatch(t, []string{"github.com", "gitlab.example.com", "push.example.org"}, got)
 	assert.Empty(t, workspaceRemoteHosts(t.Context(), ""))
+}
+
+// TestRunEgressInputsNoRaceWithSetMaxWorkers: building a run's egress on the
+// worker goroutine reads only the agent's read-only egress fields, never the
+// whole cfg.Agent, so it does not race the cfgMu-guarded settings setters
+// (run under -race).
+func TestRunEgressInputsNoRaceWithSetMaxWorkers(t *testing.T) {
+	for _, k := range config.ModelServerEnvVars {
+		t.Setenv(k, "")
+	}
+	cfg := automationBaseCfg()
+	cfg.Agent.Egress = config.EgressAllowlist
+	cfg.Agent.EgressAllow = []string{"agent.example"}
+	o := New(cfg, tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates), &egressProbeRunner{}, &stubWorkspaceProvider{})
+	profile := config.AgentProfile{Command: "claude", Isolation: config.IsolationProcess}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 200 {
+			o.SetMaxWorkers(i%7 + 1)
+		}
+	}()
+	for range 200 {
+		in := o.runEgressInputs(t.Context(), profile, "claude", "claude", "", "ENG-1", "log-1")
+		require.NotNil(t, in)
+		assert.Contains(t, in.Allow, "agent.example")
+	}
+	<-done
 }

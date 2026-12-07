@@ -74,12 +74,15 @@ func parseForwardArgs(args []string) (bridges []Bridge, serve bool, argv []strin
 	return bridges, serve, nil, nil
 }
 
-// serveBridges listens on 127.0.0.1 at every bridge port, then calls ready
-// and pipes connections to their sockets until a listener fails.
+// serveBridges listens at every bridge port, then calls ready and pipes
+// connections to their sockets until a listener fails. It listens on every
+// address: the forwarder runs inside the run's network namespace, whose
+// only interface is loopback, so every LocalHosts spelling (127.0.0.1,
+// ::1, 0.0.0.0, ::) reaches the bridge and nothing else can.
 func serveBridges(bridges []Bridge, ready func()) error {
 	var ls []net.Listener
 	for _, b := range bridges {
-		l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(b.Port)))
+		l, err := net.Listen("tcp", net.JoinHostPort("", strconv.Itoa(b.Port)))
 		if err != nil {
 			for _, l := range ls {
 				_ = l.Close()

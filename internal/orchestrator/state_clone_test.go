@@ -36,8 +36,16 @@ var cloneAllowlist = map[string]string{
 	// (rules.Set.IDs) and never appended to or written through. Evidence:
 	// grep -rnE 'RuleIDs(\[[^]]*\])? *=|append\([^,]*RuleIDs' internal/orchestrator → only
 	// the startRun assignment and struct copies.
-	"RunEntry.RuleIDs":  "immutable []string (set once at dispatch, never written through)",
-	"RunRecord.RuleIDs": "immutable []string (copied from RunEntry.RuleIDs, never written through)",
+	// Evidence report: a snapshot copy's gate outcomes are the record the
+	// worker stored on its handle (recordRunGate replaces it, copy-on-write).
+	// Evidence: grep -rnE '\.Checks\.(Evidence|Signed)[^=]*=[^=]|\*[A-Za-z_.]*Checks *=[^=]' internal/ cmd/ → 0 non-test hits.
+	"RunEntry.Checks":     "immutable *RunChecks (replaced by the worker, never written through)",
+	"RunChecks.Evidence":  "immutable *GateResult (built fresh by recordEvidenceGate, never written through)",
+	"RunChecks.Signed":    "immutable *GateResult (built fresh by recordSignedGate, never written through)",
+	"GateResult.Required": "immutable []string (built fresh with the GateResult, never written through)",
+	"GateResult.Failed":   "immutable []string (built fresh with the GateResult, never written through)",
+	"RunEntry.RuleIDs":    "immutable []string (set once at dispatch, never written through)",
+	"RunRecord.RuleIDs":   "immutable []string (copied from RunEntry.RuleIDs, never written through)",
 	// #202: a run's memory ids are set once by startRun from a fresh slice
 	// (memory.Selection.IDs). Evidence: grep -rnE
 	// 'MemoryIDs(\[[^]]*\])? *=|append\([^,]*MemoryIDs' internal/orchestrator →

@@ -16,6 +16,7 @@ import (
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/playbook"
+	"github.com/vnovick/itervox/internal/skills"
 )
 
 // The fixtures below follow shapes from Oh My Pi's (omp) own docs:
@@ -446,6 +447,71 @@ func TestOmpUserAgentDir(t *testing.T) {
 	assert.Equal(t, abs, ompUserAgentDir(home, env(map[string]string{"PI_CODING_AGENT_DIR": abs})))
 }
 
+// TestInitFromOmpUserWithoutHomeErrors: --omp-user with no home directory
+// (os.UserHomeDir failed, $HOME unset) is an error that says so, never an
+// import of the project layer alone that drops the user's agents.
+func TestInitFromOmpUserWithoutHomeErrors(t *testing.T) {
+	project, wf := scaffoldOmpTestProject(t)
+	writeOmpFixture(t, project)
+	before := snapshotTree(t, project)
+	var out bytes.Buffer
+	err := initFromOmp(ompImportOptions{WorkflowPath: wf, OmpUser: true, Home: "", LookupEnv: func(string) (string, bool) { return "", false }}, &out)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "home directory")
+	assert.Equal(t, before, snapshotTree(t, project), "nothing is imported")
+}
+
+// TestFromOmpAgentsMatchSkillsInventory: `init --from-omp` and the Skills
+// inventory read the same omp agent and command files the same way — a
+// BOM-prefixed or CRLF agent is in both, a dotfile in neither, a reserved
+// or nameless one in neither, and a command with an empty frontmatter block
+// takes its description from the body in both.
+func TestFromOmpAgentsMatchSkillsInventory(t *testing.T) {
+	project := t.TempDir()
+	agents := filepath.Join(project, ".omp", "agents")
+	writeTestFile(t, filepath.Join(agents, "bom.md"), "\ufeff---\nname: bom\ndescription: d\n---\nbody\n")
+	writeTestFile(t, filepath.Join(agents, "crlf.md"), "---\r\nname: crlf\r\ndescription: d\r\n---\r\nbody\r\n")
+	writeTestFile(t, filepath.Join(agents, "plain.md"), "---\nname: plain\ndescription: d\n---\nbody\n")
+	writeTestFile(t, filepath.Join(agents, ".draft.md"), "---\nname: draft\ndescription: d\n---\nbody\n")
+	writeTestFile(t, filepath.Join(agents, "sub.md"), "---\nname: sub\ndescription: d\n---\nbody\n")
+	writeTestFile(t, filepath.Join(agents, "nameless.md"), "---\ndescription: d\n---\nbody\n")
+	commands := filepath.Join(project, ".omp", "commands")
+	writeTestFile(t, filepath.Join(commands, "empty.md"), "---\n---\nShip it.\n")
+	writeTestFile(t, filepath.Join(commands, ".hidden.md"), "Hidden.\n")
+
+	defs, _ := readOmpAgentDefs(agents)
+	var imported []string
+	for _, d := range defs {
+		imported = append(imported, d.Name)
+	}
+	cmds, _ := readOmpCommandDefs(commands)
+	importedCmds := map[string]string{}
+	for _, c := range cmds {
+		importedCmds[c.Name] = c.Description
+	}
+
+	inv, err := skills.Scan(project, "", skills.ScanOptions{SkipUserHome: true, SkipCodex: true, SkipPlugins: true})
+	require.NoError(t, err)
+	var listed []string
+	for _, a := range inv.Subagents {
+		if a.Provider == "omp" {
+			listed = append(listed, a.Name)
+		}
+	}
+	listedCmds := map[string]string{}
+	for _, c := range inv.Commands {
+		if c.Provider == "omp" {
+			listedCmds[c.Name] = c.Description
+		}
+	}
+	slices.Sort(imported)
+	slices.Sort(listed)
+	assert.Equal(t, []string{"bom", "crlf", "plain"}, imported)
+	assert.Equal(t, imported, listed, "the inventory lists exactly the agents the import reads")
+	assert.Equal(t, map[string]string{"empty": "Ship it."}, importedCmds)
+	assert.Equal(t, importedCmds, listedCmds, "and the same commands, described the same way")
+}
+
 // writeOmpRolesOnly writes a .omp/config.yml with only modelRoles.
 func writeOmpRolesOnly(t *testing.T, project, roles string) {
 	t.Helper()
@@ -693,6 +759,45 @@ func TestInitFromOmpDryRunListsPins(t *testing.T) {
 	assert.Contains(t, out.String(), "Existing profiles (would pin permission_mode")
 	assert.Contains(t, out.String(), "implementer: permission_mode bypass (pinned so the import doesn't change it)")
 	assert.NotContains(t, out.String(), "implementer-omp: permission_mode", "imported profiles are not pinned")
+}
+
+// TestOmpPermissionPinsPinsInvalidProfileMode: a profile whose
+// permission_mode is not a mode (a typo) resolves like one that sets none,
+// so a new agent.permission_mode would move it too: it is pinned to the
+// mode it resolves to now, in either direction. A valid value is never
+// pinned.
+func TestOmpPermissionPinsPinsInvalidProfileMode(t *testing.T) {
+	st := ompTargetState{DefaultPermissionMode: "sandbox", ProfileModes: map[string]string{"reviewer": "sandox", "planner": "bypass", "worker": ""}}
+	assert.Equal(t, []ompPermissionPin{{Name: "reviewer", Mode: "sandbox", Was: "sandox"}, {Name: "worker", Mode: "sandbox"}}, ompPermissionPins(st, "bypass"))
+	st = ompTargetState{ProfileModes: map[string]string{"reviewer": "sandox", "planner": "sandbox"}}
+	assert.Equal(t, []ompPermissionPin{{Name: "reviewer", Mode: "bypass", Was: "sandox"}}, ompPermissionPins(st, "sandbox"))
+	assert.Empty(t, ompPermissionPins(st, "bypass"), "the effective default does not change")
+}
+
+// TestInitFromOmpPinsProfileWithInvalidPermissionMode: end to end, the
+// import replaces a profile's unknown permission_mode with the mode it ran
+// with, so the new agent.permission_mode changes no existing profile.
+func TestInitFromOmpPinsProfileWithInvalidPermissionMode(t *testing.T) {
+	project, wf := scaffoldOmpTestProject(t)
+	writeOmpFixture(t, project)
+	text := readString(t, wf)
+	typo := strings.Replace(text, "    implementer:\n      command: claude\n", "    implementer:\n      command: claude\n      permission_mode: sandox\n", 1)
+	require.NotEqual(t, text, typo)
+	writeTestFile(t, wf, typo)
+	before := effectivePermissionModes(t, wf)
+	require.Equal(t, "bypass cmd=claude", before["implementer"])
+
+	var out bytes.Buffer
+	require.NoError(t, initFromOmp(ompImportOptions{WorkflowPath: wf, Home: t.TempDir()}, &out), out.String())
+	after := effectivePermissionModes(t, wf)
+	for n, was := range before {
+		assert.Equal(t, was, after[n], "pre-existing profile %s changed; output:\n%s", n, out.String())
+	}
+	cfg, err := config.Load(wf)
+	require.NoError(t, err)
+	assert.Equal(t, "sandbox", cfg.Agent.PermissionMode)
+	assert.Equal(t, "bypass", cfg.Agent.Profiles["implementer"].PermissionMode, "the typo is replaced by the mode it resolved to")
+	assert.Contains(t, out.String(), "implementer: permission_mode bypass (pinned so the import doesn't change it)")
 }
 
 // TestInitFromOmpRerunIsIdempotent: a second import into the same existing

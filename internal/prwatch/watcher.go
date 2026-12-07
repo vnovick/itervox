@@ -94,6 +94,12 @@ type Watcher struct {
 
 	mu  sync.Mutex
 	prs map[string]*prState // key: lower-case PR URL
+	// outcomeCursor is the lower-case URL of the last PR PollOutcomes read,
+	// so a pass over more than maxOutcomePollsPerPass PRs resumes after it.
+	outcomeCursor string
+	// outcomeUnreadable holds the PRs (lower-case URL) the outcome poll got
+	// a 404 for; they are not read again this session.
+	outcomeUnreadable map[string]bool
 }
 
 type prState struct {

@@ -250,7 +250,8 @@ func readOmpTranscript(s Session, before int64, limit int) (Page, error) {
 // readOmpPage reads one page of the file at path, size bytes long.
 // Reading backwards from key.end, the last entry gives the leaf and each
 // branch entry its parent; entries of other branches are skipped. A page
-// takes the branch entries within ompPageBytes of where it starts, then
+// takes the branch entries within ompPageBytes of where it starts (and its
+// first ones however far back they are), then
 // stops at the next branch entry however far back it is (up to
 // ompMaxScanBytes), so the cursor it returns starts at a branch entry and
 // the next page continues from that entry's id.
@@ -276,7 +277,7 @@ func readOmpPage(path string, size int64, key ompPageKey) (Page, error) {
 			return Page{}, err
 		}
 	}
-	truncated = truncated || sc.capped(stop)
+	truncated = truncated || sc.capped(stop) || sc.broken(stop)
 	page := Page{Before: stop, HasMore: sc.refused && stop > 0, Truncated: truncated, Size: size}
 	for i := len(sc.rev) - 1; i >= 0; i-- {
 		for _, e := range sc.rev[i] {
@@ -404,6 +405,14 @@ func (sc *ompScan) capped(stop int64) bool {
 	return !sc.done && !sc.refused && stop > 0
 }
 
+// broken reports whether a run that followed the branch reached the start
+// of the file still looking for a parent: the parent's line could not be
+// read (over maxRecordBytes, which tailLines skips, or not decodable), so
+// the history older than it is not shown.
+func (sc *ompScan) broken(stop int64) bool {
+	return sc.matched && !sc.done && !sc.refused && stop == 0
+}
+
 // line takes one line of the backwards scan (tailLines' callback).
 func (sc *ompScan) line(line []byte, start int64) bool {
 	if !bytes.Contains(line, []byte(`"id"`)) {
@@ -431,7 +440,9 @@ func (sc *ompScan) line(line []byte, start int64) bool {
 		return true
 	}
 	sc.matched = true
-	if sc.n >= sc.limit || sc.end-start > ompPageBytes {
+	// The page-size bound ends a page that has taken something; a page's
+	// first entries are taken however far back the scan found them.
+	if sc.n >= sc.limit || (sc.n > 0 && sc.end-start > ompPageBytes) {
 		sc.refused = true
 		return false
 	}

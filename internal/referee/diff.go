@@ -375,9 +375,16 @@ func compareRuns(p adapters.Probe, base, head probeRun) diffProbe {
 	}
 	// A head run seen waiting for input where the base did not wait was
 	// asking something: its last line is the question, whatever its
-	// wording.
-	if head.WaitingForInput && !base.WaitingForInput && head.Prompt != "" && !slices.Contains(prompts, head.Prompt) {
-		prompts = append(prompts, head.Prompt)
+	// wording. It is compared as the raw line, as prompts holds it (Prompt
+	// is already bounded and redacted); both are shaped once, below.
+	if head.WaitingForInput && !base.WaitingForInput && head.Prompt != "" {
+		q := head.Prompt
+		if l, ok := lastNonEmpty(head.lines); ok {
+			q = l
+		}
+		if !slices.Contains(prompts, q) {
+			prompts = append(prompts, q)
+		}
 	}
 	if len(prompts) > 0 {
 		d.Changes = append(d.Changes, "prompt")
