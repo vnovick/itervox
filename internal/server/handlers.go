@@ -1060,7 +1060,13 @@ func (s *Server) handleRefreshModels(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Backend string `json:"backend"`
 		}
-		_ = decodeJSONBody(w, r, &body) // tolerate empty body → "all"
+		// An empty body means "all"; any other body that does not decode
+		// (malformed, a non-string backend, oversized) is refused rather
+		// than read as "all", which would refresh every backend.
+		if err := decodeJSONBody(w, r, &body); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "invalid_body", "invalid JSON body")
+			return
+		}
 		if body.Backend == "" {
 			body.Backend = "all"
 		}

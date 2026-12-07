@@ -35,6 +35,11 @@ var buildVersion, buildCommit string
 // build info (go install @version, vcs.revision). Call it before Run.
 func SetBuild(version, commit string) { buildVersion, buildCommit = version, commit }
 
+// Build is the version and commit referee records name for this build (what
+// SetBuild set, after the fallbacks): `referee --version` prints the same, so
+// its commit is the one verify --expect-referee-commit takes.
+func Build() (version, commit string) { return refereeBuild() }
+
 func unset(s string) bool {
 	switch strings.TrimSpace(s) {
 	case "", "dev", "none", "unknown", "(devel)":
@@ -136,12 +141,22 @@ func addSelfRecordFlags(fs *flag.FlagSet) selfRecordFlags {
 // selfRecorder collects one command's facts and writes its record. A nil
 // recorder (no --key) records nothing; every method is nil-safe.
 type selfRecorder struct {
-	signer           *attest.Signer
-	out, dir         string
+	signer   *attest.Signer
+	out, dir string
+	// started keeps its monotonic clock reading (never .UTC()): the
+	// duration is measured from it, and a wall-clock step while the
+	// command runs must not change it. The record's StartedAt is its UTC.
 	started          time.Time
 	info             attest.Referee
 	baseRef, headRef string
 	policyPath       string
+	// policyErr is why the policy could not be read at a base commit the
+	// record names, on a run that failed anyway (finish reports it).
+	policyErr error
+}
+
+func newSelfRecorder(signer *attest.Signer, out, dir, command string) *selfRecorder {
+	return &selfRecorder{signer: signer, out: out, dir: dir, started: time.Now(), info: attest.Referee{Command: command}}
 }
 
 // openSelfRecord loads the key for command's record, or returns nil when
@@ -168,7 +183,7 @@ func openSelfRecord(ctx context.Context, command, dir, key, out string) (*selfRe
 	if err != nil {
 		return nil, err
 	}
-	return &selfRecorder{signer: signer, out: out, dir: dir, started: time.Now().UTC(), info: attest.Referee{Command: command}}, nil
+	return newSelfRecorder(signer, out, dir, command), nil
 }
 
 // setRefs names the base and head refs as given, and the policy path.
@@ -200,8 +215,12 @@ func (s *selfRecorder) setFindings(n int) {
 
 // build completes and signs the record for exit code code. Commits the
 // command did not report are resolved here (best effort: a command that
-// failed may not have a base).
-func (s *selfRecorder) build(ctx context.Context, code int) (attest.Record, error) {
+// failed may not have a base). refereeFailed says the referee itself
+// failed (its own exit 2, never a check's exit code that happens to be 2):
+// then a policy that cannot be read at the base is recorded as
+// PolicyUnreadable (and kept in policyErr for finish) instead of failing
+// the record; otherwise it fails the record.
+func (s *selfRecorder) build(ctx context.Context, code int, refereeFailed bool) (attest.Record, error) {
 	if s.info.BaseCommit == "" && s.baseRef != "" {
 		s.info.BaseCommit, _ = resolveCommit(ctx, s.dir, s.baseRef)
 	}
@@ -209,8 +228,11 @@ func (s *selfRecorder) build(ctx context.Context, code int) (attest.Record, erro
 		s.info.HeadCommit, _ = resolveCommit(ctx, s.dir, s.headRef)
 	}
 	pol, err := policyDigest(ctx, s.dir, s.info.BaseCommit, s.policyPath)
-	if err != nil && code != exitError {
-		return attest.Record{}, err
+	if err != nil {
+		if !refereeFailed {
+			return attest.Record{}, err
+		}
+		pol.State, s.policyErr = attest.PolicyUnreadable, err
 	}
 	s.info.Policy = pol
 	s.info.Version, s.info.Commit = refereeBuild()
@@ -218,7 +240,7 @@ func (s *selfRecorder) build(ctx context.Context, code int) (attest.Record, erro
 	info := s.info
 	rec := attest.Record{
 		Version: attest.RecordVersion, Kind: attest.KindReferee, ExitCode: code,
-		StartedAt: s.started, DurationMs: time.Since(s.started).Milliseconds(), Referee: &info,
+		StartedAt: s.started.UTC(), DurationMs: time.Since(s.started).Milliseconds(), Referee: &info,
 	}
 	if err := s.signer.Sign(&rec); err != nil {
 		return attest.Record{}, err
@@ -233,7 +255,10 @@ func (s *selfRecorder) finish(ctx context.Context, code int, stderr io.Writer) i
 	if s == nil {
 		return code
 	}
-	rec, err := s.build(ctx, code)
+	rec, err := s.build(ctx, code, code == exitError)
+	if s.policyErr != nil {
+		_, _ = fmt.Fprintf(stderr, "referee %s: referee record: policy recorded as %s: %v\n", s.info.Command, attest.PolicyUnreadable, s.policyErr)
+	}
 	if err == nil {
 		err = attest.AppendFile(s.out, rec)
 	}

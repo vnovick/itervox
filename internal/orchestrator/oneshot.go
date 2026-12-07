@@ -94,11 +94,11 @@ func (o *Orchestrator) openOneShotPR(ctx context.Context, wsPath, branch string,
 // oneShotRefusedApprovals reports the approval commands this run's shims
 // refused (run mode only: the daemon has an approval channel) and tells
 // OnApprovalRefused. Worker goroutine.
-func (o *Orchestrator) oneShotRefusedApprovals(identifier string, guard runGuard) []string {
+func (o *Orchestrator) oneShotRefusedApprovals(ctx context.Context, identifier string, guard runGuard) []string {
 	if o.oneShot == nil || guard == nil {
 		return nil
 	}
-	cmds := guard.RefusedApprovals()
+	cmds := guardRefusedApprovals(ctx, guard)
 	if len(cmds) > 0 && o.oneShot.OnApprovalRefused != nil {
 		o.oneShot.OnApprovalRefused(identifier, cmds)
 	}

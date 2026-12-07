@@ -2,6 +2,7 @@ package referee
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"flag"
 	"fmt"
@@ -97,7 +98,7 @@ func runCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return failf(stderr, "run", "%v", err)
 	}
-	self := &selfRecorder{signer: signer, dir: absDir, started: time.Now().UTC(), info: attest.Referee{Command: "run"}}
+	self := newSelfRecorder(signer, "", absDir, "run")
 	if *base != "" {
 		baseCommit, err := resolveCommit(ctx, absDir, *base)
 		if err != nil {
@@ -128,7 +129,9 @@ func runCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	code := runExitCode(rec)
 	self.setCommits(self.info.BaseCommit, rec.Head)
 	self.info.Check, self.info.CheckSig = rec.Name, rec.Sig
-	selfRec, err := self.build(ctx, code)
+	// The check ran, so the referee has not failed, whatever code is: a
+	// check that exits 2 is not the referee's own exit 2.
+	selfRec, err := self.build(ctx, code, false)
 	if err != nil {
 		return failf(stderr, "run", "referee record: %v", err)
 	}
@@ -137,6 +140,9 @@ func runCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if rec.TreeError != "" {
 		_, _ = fmt.Fprintf(stderr, "referee run: no tree hash (%s); verify will reject this record\n", rec.TreeError)
+	}
+	if seal.TreeError != "" {
+		_, _ = fmt.Fprintf(stderr, "referee run: the seal has no tree hash (%s); verify will reject this run\n", seal.TreeError)
 	}
 	_, _ = fmt.Fprintf(stdout, "%s exit=%d tree=%s duration=%s -> %s\n", rec.Name, rec.ExitCode, attest.ShortHex(rec.TreeHash),
 		(time.Duration(rec.DurationMs) * time.Millisecond).String(), *outPath)
@@ -230,12 +236,28 @@ func verifyCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	if err != nil {
 		return failf(stderr, "verify", "%v", err)
 	}
-	recs, err := attest.ReadFile(positional[0])
+	return verifyFile(ctx, "referee verify", positional[0], pub, *treeDir, want, stdout, stderr)
+}
+
+// VerifyFile verifies the record file at path with pub, as `referee verify`
+// does with no referee expectations: every signature, each check against
+// the final seal (and treeDir's tree when set), and every referee record's
+// content. prog prefixes messages. Exit codes: 0 every record verifies, 1
+// one does not, 2 an error or a file with no records. `itervox attest
+// verify` uses it, so the two commands give one verdict on one file.
+func VerifyFile(ctx context.Context, prog, path string, pub ed25519.PublicKey, treeDir string, stdout, stderr io.Writer) int {
+	return verifyFile(ctx, prog, path, pub, treeDir, addSelfVerifyFlags(flag.NewFlagSet(prog, flag.ContinueOnError)), stdout, stderr)
+}
+
+func verifyFile(ctx context.Context, prog, path string, pub ed25519.PublicKey, treeDir string, want selfVerifyFlags, stdout, stderr io.Writer) int {
+	recs, err := attest.ReadFile(path)
 	if err != nil {
-		return failf(stderr, "verify", "%v", err)
+		_, _ = fmt.Fprintf(stderr, "%s: %v\n", prog, err)
+		return exitError
 	}
 	if len(recs) == 0 {
-		return failf(stderr, "verify", "%s has no records", positional[0])
+		_, _ = fmt.Fprintf(stderr, "%s: %s has no records\n", prog, path)
+		return exitError
 	}
-	return verifyRecords(ctx, stdout, stderr, attest.RunFile{Path: positional[0], Records: recs}, pub, *treeDir, want)
+	return verifyRecords(ctx, prog, stdout, stderr, attest.RunFile{Path: path, Records: recs}, pub, treeDir, want)
 }

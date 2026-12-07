@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -175,7 +176,9 @@ func (p Policy) pushFindings(updates []RefUpdate, repo laneRepo) (kept []AuditFi
 			continue
 		}
 		found, err := repo.AuditRange(from, u.LocalSHA)
-		if err != nil {
+		if err != nil { // the lane-rule reasons still say why; say why the findings are missing
+			slog.Warn("guardrails: cannot audit a pushed range; its findings are left out of the push's reasons",
+				"remote_ref", u.RemoteRef, "from", shortSHA(from), "to", shortSHA(u.LocalSHA), "error", err)
 			continue
 		}
 		set.add(found, pathSet(paths))
@@ -188,8 +191,16 @@ func (p Policy) pushFindings(updates []RefUpdate, repo laneRepo) (kept []AuditFi
 // rules. Bounded and redacted; total is how many there were. Runs git
 // through gitexec on the caller's goroutine (a worker's).
 func PushReasons(dir, branch, sha, remoteSHA string, lanes Lanes, baseRefs []string, r LaneResult) ([]LaneReason, int) {
-	p := Policy{Lanes: lanes, BaseRefs: baseRefs}
-	findings, total := p.pushFindings([]RefUpdate{daemonRefUpdate(branch, sha, remoteSHA)}, gitRepo{dir: dir})
+	return Policy{Lanes: lanes, BaseRefs: baseRefs}.heldPushReasons([]RefUpdate{daemonRefUpdate(branch, sha, remoteSHA)}, gitRepo{dir: dir}, r)
+}
+
+// heldPushReasons are the reasons of a push classified as r: the audit
+// findings on what updates change, then every lane rule of r (human and
+// second_opinion). The one builder behind PushReasons (a daemon push) and
+// AgentPushReasons (an agent's push), so both explain the same commits the
+// same way.
+func (p Policy) heldPushReasons(updates []RefUpdate, repo laneRepo, r LaneResult) ([]LaneReason, int) {
+	findings, total := p.pushFindings(updates, repo)
 	return LaneReasons(r, findings, total)
 }
 
@@ -216,7 +227,7 @@ func pushedRefs(updates []RefUpdate) []PushedRef {
 
 // ErrPushReasonsUnavailable: the reasons of an agent's push could not be
 // recomputed (no refs, a malformed ref, a commit the worktree does not
-// have).
+// have). AgentPushReasons wraps it with the cause (errors.Is matches).
 var ErrPushReasonsUnavailable = errors.New("guardrails: the push's reasons could not be recomputed")
 
 // AgentPushReasons recomputes, in the daemon, why an agent's held push is
@@ -228,13 +239,18 @@ var ErrPushReasonsUnavailable = errors.New("guardrails: the push's reasons could
 // never the event loop's).
 func AgentPushReasons(dir string, refs []PushedRef, lanes Lanes, baseRefs []string) ([]LaneReason, int, error) {
 	if len(refs) == 0 || len(refs) > MaxPushedRefs {
-		return nil, 0, ErrPushReasonsUnavailable
+		return nil, 0, fmt.Errorf("%w: %d refs named (want 1 to %d)", ErrPushReasonsUnavailable, len(refs), MaxPushedRefs)
 	}
 	repo := gitRepo{dir: dir}
 	updates := make([]RefUpdate, 0, len(refs))
 	for _, ref := range refs {
-		if !validPushedRef(ref) || zeroSHA(ref.LocalSHA) || !repo.hasCommit(ref.LocalSHA) {
-			return nil, 0, ErrPushReasonsUnavailable
+		if !validPushedRef(ref) || zeroSHA(ref.LocalSHA) {
+			return nil, 0, fmt.Errorf("%w: malformed ref %.300q (local %.80q, remote %.80q)",
+				ErrPushReasonsUnavailable, ref.RemoteRef, ref.LocalSHA, ref.RemoteSHA)
+		}
+		if err := repo.hasCommit(ref.LocalSHA); err != nil {
+			return nil, 0, fmt.Errorf("%w: %s: commit %s not in the worktree: %w",
+				ErrPushReasonsUnavailable, ref.RemoteRef, shortSHA(ref.LocalSHA), err)
 		}
 		remote := ref.RemoteSHA
 		if remote == "" {
@@ -243,9 +259,7 @@ func AgentPushReasons(dir string, refs []PushedRef, lanes Lanes, baseRefs []stri
 		updates = append(updates, RefUpdate{LocalSHA: ref.LocalSHA, RemoteRef: ref.RemoteRef, RemoteSHA: remote})
 	}
 	p := Policy{Lanes: lanes, BaseRefs: baseRefs}
-	r := p.classifyPush(updates, repo)
-	findings, total := p.pushFindings(updates, repo)
-	reasons, n := LaneReasons(LaneResult{Lane: r.Lane, Human: r.Human, Rules: r.Rules}, findings, total)
+	reasons, n := p.heldPushReasons(updates, repo, p.classifyPush(updates, repo))
 	return reasons, n, nil
 }
 
@@ -271,11 +285,12 @@ func isFullSHA(s string) bool {
 	return !strings.ContainsFunc(s, func(c rune) bool { return (c < '0' || c > '9') && (c < 'a' || c > 'f') })
 }
 
-// hasCommit reports whether the repository has commit sha.
-func (g gitRepo) hasCommit(sha string) bool {
+// hasCommit is nil when the repository has commit sha, else why not
+// (git's error: missing object, a git failure or the timeout).
+func (g gitRepo) hasCommit(sha string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return gitexec.Command(ctx, g.dir, "cat-file", "-e", sha+"^{commit}").Run() == nil
+	return gitexec.Command(ctx, g.dir, "cat-file", "-e", sha+"^{commit}").Run()
 }
 
 // laneKey identifies a held push: the same refs and commits join the

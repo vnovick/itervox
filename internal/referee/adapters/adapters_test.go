@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -240,7 +241,7 @@ func TestAdapterLoadRejects(t *testing.T) {
 		"absolute guard":               {"convex", Config{Guard: "/etc/guard.mjs"}},
 		"escaping guard":               {"convex", Config{Guard: "../guard.mjs"}},
 		"unclean guard":                {"convex", Config{Guard: "scripts//guard.mjs"}},
-		"escaping install":             {"convex", Config{Guard: g, Install: "node_modules/../../x"}},
+		"unclean install":              {"convex", Config{Guard: g, Install: "node_modules/../../x"}},
 		"builtin with env_scan":        {"convex", Config{Guard: g, EnvScan: "node_modules/convex/**/*.js"}},
 		"builtin with command":         {"vercel", Config{Guard: g, Command: "vc"}},
 		"builtin empty deploy_vars":    {"convex", Config{Guard: g, DeployVars: list()}},
@@ -265,6 +266,23 @@ func TestAdapterLoadRejects(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := Load(c.name, c.c)
 			assert.Error(t, err)
+		})
+	}
+	// A clean path that escapes the repository passes the clean check
+	// and must be refused by the `..` check itself.
+	for name, c := range map[string]struct {
+		name, field string
+		c           Config
+	}{
+		"escaping install":         {"convex", "install:", Config{Guard: g, Install: "../x"}},
+		"escaping generic install": {"mycli", "install:", generic(Config{Install: "../x"})},
+		"escaping guard text":      {"convex", "guard:", Config{Guard: "../guard.mjs"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(c.name, c.c)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), c.field)
+			assert.Contains(t, err.Error(), "must stay inside the repository")
 		})
 	}
 }
@@ -408,5 +426,38 @@ func TestAdaptersImportGuard(t *testing.T) {
 			return nil
 		})
 		require.NoError(t, err)
+	}
+}
+
+// TestAdapterEnvScanGlobIsNotExponential: env_scan's matcher runs on every
+// file under the install root, so a glob with many `**` segments must cost
+// a bounded number of segment matches on a deep path, not one per split.
+func TestAdapterEnvScanGlobIsNotExponential(t *testing.T) {
+	glob := strings.Split(strings.Repeat("**/", 16)+"*.ts", "/")
+	deep := strings.Split(strings.Repeat("d/", 40)+"x.js", "/")
+	done := make(chan bool, 1)
+	go func() { done <- matchSegments(glob, deep) }()
+	select {
+	case got := <-done:
+		assert.False(t, got)
+	case <-time.After(10 * time.Second):
+		t.Fatal("matchSegments did not finish within 10s on a 16-** glob")
+	}
+	cases := []struct {
+		glob, path string
+		want       bool
+	}{
+		{"**/*.js", "x.js", true},
+		{"**/*.js", "a/b/x.js", true},
+		{"dist/**/*.js", "dist/x.js", true},
+		{"dist/**/*.js", "dist/a/b/x.js", true},
+		{"dist/**/*.js", "lib/x.js", false},
+		{"dist/*.js", "dist/a/x.js", false},
+		{"**", "a/b", true},
+		{"a/**/b/**/c.js", "a/x/b/y/z/c.js", true},
+		{"a/**/b/**/c.js", "a/x/y/c.js", false},
+	}
+	for _, c := range cases {
+		assert.Equal(t, c.want, matchSegments(strings.Split(c.glob, "/"), strings.Split(c.path, "/")), "%s vs %s", c.glob, c.path)
 	}
 }
