@@ -1814,7 +1814,7 @@ func runAction(args []string) {
 		fatalExit(1)
 	}
 
-	resp, err := invokeAgentActionResponse(daemonURL+endpoint, token, body)
+	resp, err := invokeAgentActionResponse(daemonURL+endpoint, token, body, agentActionTimeout(args[0]))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "itervox action: %v\n", err)
 		fatalExit(1)
@@ -1854,8 +1854,24 @@ func memorySearchActionArgs(args []string, stderr io.Writer) (string, int, error
 // maxAgentActionResponseBytes bounds the response an action prints.
 const maxAgentActionResponseBytes = 1 << 20
 
+// defaultAgentActionTimeout bounds one `itervox action` request.
+const defaultAgentActionTimeout = 10 * time.Second
+
+// agentActionTimeout is the client budget for an action subcommand.
+// memory-search may first wait up to memory.embeddings.timeout_ms
+// (at most config.MaxMemoryEmbeddingsTimeoutMs) for the embeddings server
+// before it falls back to BM25, so its budget outlasts that wait by the
+// default action budget; otherwise the client would give up before the
+// fallback answer arrives.
+func agentActionTimeout(subcommand string) time.Duration {
+	if subcommand == "memory-search" {
+		return time.Duration(config.MaxMemoryEmbeddingsTimeoutMs)*time.Millisecond + defaultAgentActionTimeout
+	}
+	return defaultAgentActionTimeout
+}
+
 // invokeAgentActionResponse posts an action and returns the response body.
-func invokeAgentActionResponse(endpoint, token string, body any) ([]byte, error) {
+func invokeAgentActionResponse(endpoint, token string, body any, timeout time.Duration) ([]byte, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("encode request: %w", err)
@@ -1867,7 +1883,7 @@ func invokeAgentActionResponse(endpoint, token string, body any) ([]byte, error)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: timeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)

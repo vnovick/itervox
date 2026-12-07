@@ -178,6 +178,22 @@ func (f files) find(id string) (Scope, int, error) {
 	return "", 0, ErrNotFound
 }
 
+// findReadable is find over the files that could be read only, the
+// files run selection takes entries from: the copy a run used is the
+// first readable one by scopePrecedence.
+func (f files) findReadable(id string) (Scope, int, bool) {
+	for _, sc := range scopePrecedence {
+		file := f.byScope[sc]
+		if file == nil || file.Err != nil {
+			continue
+		}
+		if i := slices.IndexFunc(file.Entries, func(e Entry) bool { return strings.EqualFold(e.ID, id) }); i >= 0 {
+			return sc, i, true
+		}
+	}
+	return "", 0, false
+}
+
 // writable returns the scope's file, refusing a scope without a file or a
 // file that could not be read (rewriting it would lose what is there).
 func (f files) writable(sc Scope) (*File, error) {
@@ -262,8 +278,13 @@ func (s Store) Create(e Entry) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
+	// Only ErrNotFound means the id is unused: a file that cannot be read
+	// may hold it, and appending a second copy to a file that already has
+	// it would make that file unreadable.
 	if _, _, err := fs.find(e.ID); err == nil {
 		return Entry{}, fmt.Errorf("%w: the id %q is already used", ErrConflict, e.ID)
+	} else if !errors.Is(err, ErrNotFound) {
+		return Entry{}, err
 	}
 	file.Entries = append(file.Entries, e)
 	fs.dirty[e.Scope] = true
@@ -406,8 +427,10 @@ func (s Store) RecordUse(ids []string, at time.Time) error {
 	at = at.UTC()
 	fs := s.load()
 	for _, id := range ids {
-		sc, i, err := fs.find(id)
-		if err != nil {
+		// Selection skips a file that cannot be read, so the entry a run
+		// used is in a readable one: record it there.
+		sc, i, ok := fs.findReadable(id)
+		if !ok {
 			continue
 		}
 		file := fs.byScope[sc]
