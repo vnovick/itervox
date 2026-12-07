@@ -23,10 +23,11 @@ const mcpPackManifest = `{
 }`
 
 // TestDoctorReportsPackMCPDelivery (packs §5.3): doctor names every place
-// a pack's MCP servers cannot be delivered — a listed backend with no route
-// (omp), Cursor CLI with the repository's own .cursor/mcp.json and no
-// local opt-in, and a required server variable the daemon lacks — and says
-// nothing about them once the opt-in and the variable are there.
+// a pack's MCP servers cannot be delivered — Cursor CLI with the
+// repository's own .cursor/mcp.json and no local opt-in, and a required
+// server variable the daemon lacks — and says nothing about them once the
+// opt-in and the variable are there. omp, listed too, has a route (the
+// worktree's .omp/mcp.json), so doctor raises nothing about it.
 func TestDoctorReportsPackMCPDelivery(t *testing.T) {
 	packs.SetDaemonVersion("0.3.5")
 	wf := packTestProject(t)
@@ -58,7 +59,7 @@ func TestDoctorReportsPackMCPDelivery(t *testing.T) {
 		return b.String()
 	}
 	text := render()
-	assert.Contains(t, text, "WARNING: acme/mcpy@0.1.0: MCP servers are not delivered on omp (this build has no omp runner")
+	assert.NotContains(t, text, "MCP servers are not delivered on omp", "omp has an MCP route")
 	assert.Contains(t, text, "on Cursor CLI a run of this pack's profiles is refused: no MCP delivery route on cursor: the repository has its own .cursor/mcp.json")
 	assert.Contains(t, text, "MCP server db needs DB_TOKEN")
 	assert.NotContains(t, text, "DB_OPT", "an optional variable is not required")

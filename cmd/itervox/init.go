@@ -356,7 +356,13 @@ func runInit(args []string) {
 			ompWorkflow = *workflowPath
 		}
 	})
-	home, _ := os.UserHomeDir()
+	home, homeErr := os.UserHomeDir()
+	if *ompUser && homeErr != nil {
+		// --omp-user reads omp's user dir under home; without one it would
+		// import the project layer only and say nothing.
+		fmt.Fprintf(os.Stderr, "itervox init: --omp-user needs the home directory: %v\n", homeErr)
+		fatalExit(2)
+	}
 	ompOpts := ompImportOptions{WorkflowPath: ompWorkflow, OmpUser: *ompUser, Home: home, DryRun: *dryRun, Force: *force, KeepDefault: *keepDefault}
 	if *fromOmp && *trackerKind == "" {
 		// An existing project: import only.

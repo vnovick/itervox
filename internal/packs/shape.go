@@ -127,7 +127,7 @@ var manifestShape = func() *shape {
 			}),
 			"permissions": obj("The permissions envelope: a ceiling for, and the defaults of, the pack's profiles.", nil, map[string]*shape{
 				"isolation":       strEnum("Process isolation for the pack's agents.", "none", "process"),
-				"egress":          strEnum("Network egress (#349, provisional).", "off", "allowlist"),
+				"egress":          strEnum("Network egress: allowlist gives every pack profile egress: allowlist (needs isolation: process).", "off", "allowlist"),
 				"egress_allow":    list("Hosts the pack's agents may reach (host, host:port or *.domain).", str("")),
 				"egress_defaults": {typ: "boolean", desc: "Add the backend's model API hosts and the package registries."},
 				"push":            strEnum("Who pushes: agent, or daemon (patches only).", "agent", "daemon"),

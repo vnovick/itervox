@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"github.com/vnovick/itervox/internal/config"
 )
 
 // omp session files: the spend the JSON stream does not carry.
@@ -174,16 +176,45 @@ type ompCommand struct {
 	noSession  bool
 }
 
+// parseOMPCommand reads the simple command that runs omp: the command
+// itself, or the final simple command of a compound one (the one
+// config.FirstCommandToken takes the program from). Its leading
+// assignments are read as the shell applies them, an `env [-flags]
+// [NAME=value…]` prefix and `exec` / `command` included.
 func parseOMPCommand(command string) ompCommand {
 	var c ompCommand
 	fields := strings.Fields(command)
 	i := 0
-	for ; i < len(fields); i++ {
-		k, v, ok := strings.Cut(fields[i], "=")
-		if !ok || !shellIdentifier(k) {
-			break
+	if shape, err := config.ParseAgentCommand(command); err == nil && shape.Compound &&
+		shape.ProgramEnd <= shape.ArgsAt && shape.ArgsAt <= len(command) {
+		// Only the final simple command's words: back from its program
+		// over the words that may precede a program.
+		fields = strings.Fields(command[:shape.ArgsAt])
+		prog := len(strings.Fields(command[:shape.ProgramEnd])) - 1
+		i = max(prog, 0)
+		for i > 0 && ompCommandPrefixWord(fields[i-1]) {
+			i--
 		}
-		c.assign = append(c.assign, [2]string{k, unquoteSimple(v)})
+		for i < prog && strings.HasPrefix(fields[i], "-") {
+			i++ // an env flag cannot start the command
+		}
+	}
+	afterEnv := false
+	for ; i < len(fields); i++ {
+		f := fields[i]
+		if config.IsEnvAssignment(f) {
+			k, v, _ := strings.Cut(f, "=")
+			c.assign = append(c.assign, [2]string{k, unquoteSimple(v)})
+			continue
+		}
+		if filepath.Base(f) == "env" {
+			afterEnv = true
+			continue
+		}
+		if (afterEnv && strings.HasPrefix(f, "-")) || f == "exec" || f == "command" {
+			continue
+		}
+		break
 	}
 	for j := i; j < len(fields); j++ {
 		switch f := fields[j]; {
@@ -198,16 +229,10 @@ func parseOMPCommand(command string) ompCommand {
 	return c
 }
 
-func shellIdentifier(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i, c := range s {
-		if c != '_' && (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && (i == 0 || c < '0' || c > '9') {
-			return false
-		}
-	}
-	return true
+// ompCommandPrefixWord reports whether w can precede the program in a
+// simple command: an assignment, env and its flags, exec, command.
+func ompCommandPrefixWord(w string) bool {
+	return config.IsEnvAssignment(w) || filepath.Base(w) == "env" || w == "exec" || w == "command" || strings.HasPrefix(w, "-")
 }
 
 func unquoteSimple(v string) string {
@@ -415,7 +440,9 @@ func (t ompSessionTotals) since(before ompSessionTotals) ompSessionTotals {
 
 // ompTotalsReader reads a session tree's totals by session id: found is
 // false when the session file does not exist (or may not be read), err is
-// set when it exists but could not be read in full.
+// set when it exists but could not be read (locally: the session file
+// would not open; artifact files are best effort, readOMPSessionTotals;
+// over SSH: any failed, cut or oversized read).
 type ompTotalsReader func(id string) (t ompSessionTotals, found bool, err error)
 
 // errOMPSessionUnreadable reports a session file that could not be opened.

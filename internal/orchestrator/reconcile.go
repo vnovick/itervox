@@ -142,6 +142,9 @@ func ReconcileStalls(state State, cfg *config.Config, byRun map[string]int, now 
 				// The stalled run's history keeps the review it continued.
 				ContinuedFromReview: entry.ContinuedFromReview,
 				ReviewComments:      entry.ReviewComments,
+				// The run's handle carries its gate outcomes (evidence
+				// report); recordHistory reads them from it.
+				run: entry.run,
 			}
 			select {
 			case events <- OrchestratorEvent{Type: EventWorkerExited, IssueID: id, RunID: entry.RunID, RunEntry: &stalledEntry}:

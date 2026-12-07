@@ -177,6 +177,15 @@ var webLineCases = []webCase{
 	{"test_path_ignored", "src/config.ts", `  testPathIgnorePatterns: ['a.test.ts'],`, false},
 	{"test_path_ignored", "web/vitest.config.ts", `    coverage: { exclude: ['src/flaky.test.ts'] },`, false},
 	{"test_path_ignored", "web/vitest.config.ts", `    coverage: { provider: 'v8', exclude: ['src/main.test.tsx'] }, exclude: ['src/b.test.ts'],`, true},
+	// The command lines: a directory or a glob is not a test file.
+	{"test_path_ignored", "package.json", `    "test": "jest --testPathIgnorePatterns=/e2e/",`, false},
+	{"test_path_ignored", ".github/workflows/ci.yml", `      - run: npx vitest run --exclude e2e/`, false},
+	{"test_path_ignored", ".github/workflows/ci.yml", `      - run: npx vitest run --exclude '**/*.test.ts'`, false},
+	// Detox's e2e naming is a test file, as isTestFile reads it.
+	{"test_path_ignored", "web/vitest.config.ts", `    exclude: [...configDefaults.exclude, 'src/login.e2e.ts'],`, true},
+	{"test_path_ignored", "jest.config.js", `  testPathIgnorePatterns: ['/node_modules/', '\\.e2e\\.ts$'],`, true},
+	{"test_path_ignored", "package.json", `    "test": "jest --testPathIgnorePatterns=login.e2e.ts",`, true},
+	{"test_path_ignored", ".github/workflows/ci.yml", `      - run: npx vitest run --exclude src/login.e2e.ts`, true},
 }
 
 // TestAuditWebLineRules: each case is an added line.
@@ -214,20 +223,22 @@ func TestAuditWebRulesIgnoreRemovedLines(t *testing.T) {
 	assert.Greater(t, n, 40)
 }
 
-// TestAuditWebRulesAllHaveCases: every web rule ID has a positive and a
-// negative case.
+// TestAuditWebRulesAllHaveCases: every webLineRules entry (not only every
+// rule ID: several entries share one) has a positive case it flags and a
+// negative case in a file kind it reads that it does not flag.
 func TestAuditWebRulesAllHaveCases(t *testing.T) {
-	pos, neg := map[string]bool{}, map[string]bool{}
-	for _, c := range webLineCases {
-		if c.want {
-			pos[c.rule] = true
-		} else {
-			neg[c.rule] = true
+	for i, r := range webLineRules {
+		var pos, neg bool
+		for _, c := range webLineCases {
+			if c.rule != r.ID || !r.Files(c.path) {
+				continue
+			}
+			hit := r.match(c.line)
+			pos = pos || c.want && hit
+			neg = neg || !c.want && !hit
 		}
-	}
-	for _, r := range webLineRules {
-		assert.True(t, pos[r.ID], "%s has no positive case", r.ID)
-		assert.True(t, neg[r.ID], "%s has no negative case", r.ID)
+		assert.True(t, pos, "webLineRules[%d] (%s, /%s/) has no positive case", i, r.ID, r.Pattern)
+		assert.True(t, neg, "webLineRules[%d] (%s, /%s/) has no negative case in a file it reads", i, r.ID, r.Pattern)
 	}
 }
 

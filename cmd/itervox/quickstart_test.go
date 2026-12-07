@@ -120,6 +120,82 @@ func TestDetectQuickstartTrackerAndRunner(t *testing.T) {
 	}
 }
 
+// TestQuickstartCredentialReportsGHTokenError: when `gh auth token` gives no
+// token, the message says why (gh missing, a timeout, gh's own message) and
+// names the fix for that cause; gh never runs.
+func TestQuickstartCredentialReportsGHTokenError(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		err     error
+		token   string
+		want    []string
+		wantNot string
+	}{
+		{name: "gh not installed", err: &exec.Error{Name: "gh", Err: exec.ErrNotFound},
+			want: []string{"no GitHub token (gh is not installed). Install gh (https://cli.github.com) and run `gh auth login`, or set GITHUB_TOKEN"}},
+		{name: "timeout", err: context.DeadlineExceeded,
+			want: []string{"no GitHub token (`gh auth token` did not answer within 10s). Run `gh auth login`, or set GITHUB_TOKEN"}},
+		{name: "gh exits non-zero", err: &exec.ExitError{Stderr: []byte("no oauth token found for github.com\nmore\n")},
+			want: []string{"no GitHub token (`gh auth token`: no oauth token found for github.com). Run `gh auth login`"}, wantNot: "more"},
+		{name: "empty token", token: "",
+			want: []string{"no GitHub token (`gh auth token` printed no token). Run `gh auth login`"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			wf := filepath.Join(dir, "WORKFLOW.md")
+			require.NoError(t, os.WriteFile(wf, []byte("---\nitervox_schema_version: 2\ntracker:\n  kind: github\n  api_key: $GITHUB_TOKEN\n  project_slug: o/r\n---\nPrompt.\n"), 0o644))
+			t.Setenv("GITHUB_TOKEN", "")
+			orig := quickstartGHToken
+			quickstartGHToken = func(context.Context) (string, error) { return tc.token, tc.err }
+			t.Cleanup(func() { quickstartGHToken = orig })
+			var out strings.Builder
+			code := quickstartCredential(wf, filepath.Join(dir, ".itervox"), false, bufioReader(""), &out)
+			assert.Equal(t, 1, code)
+			for _, w := range tc.want {
+				assert.Contains(t, out.String(), w)
+			}
+			if tc.wantNot != "" {
+				assert.NotContains(t, out.String(), tc.wantNot)
+			}
+		})
+	}
+}
+
+// TestDetectQuickstartSaysWhyGHAuthFailed: a github.com origin falls back
+// to the local tracker with the real cause: gh not installed, `gh auth
+// status` timing out, or gh not logged in; gh never runs.
+func TestDetectQuickstartSaysWhyGHAuthFailed(t *testing.T) {
+	dir := repoWithRemote(t, "git@github.com:acme/widgets.git")
+	t.Setenv("LINEAR_API_KEY", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	for _, tc := range []struct {
+		name      string
+		installed []string
+		err       error
+		want      []string
+	}{
+		{name: "gh not installed", installed: []string{"claude"},
+			want: []string{"but gh is not installed and GITHUB_TOKEN is not set", "install gh (https://cli.github.com)"}},
+		{name: "timeout", installed: []string{"claude", "gh"}, err: context.DeadlineExceeded,
+			want: []string{"but `gh auth status` did not answer within 5s and GITHUB_TOKEN is not set", "run `gh auth login`"}},
+		{name: "not logged in", installed: []string{"claude", "gh"}, err: errors.New("exit status 1"),
+			want: []string{"but gh is not logged in and GITHUB_TOKEN is not set", "run `gh auth login`"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubLookPath(t, tc.installed...)
+			orig := quickstartGHAuthStatus
+			quickstartGHAuthStatus = func(context.Context) error { return tc.err }
+			t.Cleanup(func() { quickstartGHAuthStatus = orig })
+			det, err := detectQuickstart(dir, "", "")
+			require.NoError(t, err)
+			assert.Equal(t, "local", det.Tracker)
+			for _, w := range tc.want {
+				assert.Contains(t, det.TrackerReason, w)
+			}
+		})
+	}
+}
+
 func TestGitRemoteHost(t *testing.T) {
 	for remote, want := range map[string]string{
 		"git@github.com:acme/widgets.git":       "github.com",
@@ -285,7 +361,7 @@ func TestQuickstartWritesNewWorkflow(t *testing.T) {
 	assert.Contains(t, out.String(), "  tracker        github — --tracker\n")
 	assert.Contains(t, out.String(), "  agent CLI      claude: /usr/local/bin/claude (the default agent)\n")
 	assert.Contains(t, out.String(), "Write this setup? [Y/n] ")
-	assert.Contains(t, out.String(), "no GitHub token. Run `gh auth login`")
+	assert.Contains(t, out.String(), "no GitHub token (`gh auth token`: gh: not logged in). Run `gh auth login`")
 	front, err := readQuickstartFrontMatter(filepath.Join(dir, "WORKFLOW.md"))
 	require.NoError(t, err)
 	assert.Equal(t, 2, front.Version)

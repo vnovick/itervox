@@ -58,7 +58,7 @@
           "type": "array"
         },
         "egress": {
-          "description": "Network egress (#349, provisional).",
+          "description": "Network egress: allowlist gives every pack profile egress: allowlist (needs isolation: process).",
           "enum": [
             "off",
             "allowlist"

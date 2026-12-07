@@ -446,7 +446,7 @@ func (im *importer) finish(srcBase string) error {
 	}
 	header := "// Imported by `itervox pack import` from: " + strings.Join(im.out.Sources, ", ") + ".\n" +
 		"// Review it before you install it: the envelope below is conservative on purpose.\n" +
-		"// egress is recorded only on this daemon version (not enforced yet).\n"
+		"// egress: allowlist is enforced: the pack's profiles run with only the hosts listed here (plus the defaults).\n"
 	im.out.Files[ManifestFile] = append([]byte(header), append(data, '\n')...)
 	im.out.Name, im.out.Version = m.Name, m.Version
 	slices.Sort(im.out.Sources)

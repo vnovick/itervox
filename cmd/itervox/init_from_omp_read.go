@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +11,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/vnovick/itervox/internal/skills"
 )
 
 // `itervox init --from-omp` reads an Oh My Pi (omp,
@@ -206,51 +207,6 @@ func readOmpInput(projectRoot, homeDir, userDir string) (ompInput, error) {
 	return in, nil
 }
 
-// utf8BOM is the byte order mark an editor may put first in a file.
-var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
-
-// splitOmpFrontmatter splits a Markdown file into its YAML frontmatter and
-// body. ok is false when the file has no (closed) frontmatter.
-func splitOmpFrontmatter(data []byte) (front []byte, body string, ok bool) {
-	text := strings.ReplaceAll(string(bytes.TrimPrefix(data, utf8BOM)), "\r\n", "\n")
-	rest, found := strings.CutPrefix(text, "---\n")
-	if !found {
-		return nil, text, false
-	}
-	if strings.HasPrefix(rest, "---") {
-		// Empty frontmatter.
-		_, after, _ := strings.Cut(rest, "\n")
-		return []byte{}, after, true
-	}
-	head, tail, closed := strings.Cut(rest, "\n---")
-	if !closed {
-		return nil, text, false
-	}
-	_, body, _ = strings.Cut(tail, "\n")
-	return []byte(head), body, true
-}
-
-// mdFiles lists the *.md files directly in dir (not recursing), sorted. A
-// missing directory has none.
-func mdFiles(dir string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var out []string
-	for _, e := range entries {
-		if e.IsDir() || strings.HasPrefix(e.Name(), ".") || !strings.HasSuffix(e.Name(), ".md") {
-			continue
-		}
-		out = append(out, filepath.Join(dir, e.Name()))
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
 // ompAgentKnownKeys are the agent frontmatter keys the import uses.
 var ompAgentKnownKeys = map[string]bool{"name": true, "description": true, "model": true}
 
@@ -258,7 +214,7 @@ var ompAgentKnownKeys = map[string]bool{"name": true, "description": true, "mode
 // load (no frontmatter, no name or description, a reserved name) is skipped
 // with a warning.
 func readOmpAgentDefs(dir string) ([]ompAgentDef, []string) {
-	files, err := mdFiles(dir)
+	files, err := skills.OmpMarkdownFiles(dir)
 	if err != nil {
 		return nil, []string{fmt.Sprintf("cannot list %s: %v", dir, err)}
 	}
@@ -270,7 +226,7 @@ func readOmpAgentDefs(dir string) ([]ompAgentDef, []string) {
 			warns = append(warns, fmt.Sprintf("cannot read %s: %v", path, err))
 			continue
 		}
-		front, body, ok := splitOmpFrontmatter(data)
+		front, body, ok := skills.SplitOmpFrontmatter(data)
 		if !ok {
 			warns = append(warns, fmt.Sprintf("%s has no frontmatter; omp does not load it, skipped", path))
 			continue
@@ -283,12 +239,8 @@ func readOmpAgentDefs(dir string) ([]ompAgentDef, []string) {
 		name, _ := fm["name"].(string)
 		desc, _ := fm["description"].(string)
 		name, desc = strings.TrimSpace(name), strings.TrimSpace(desc)
-		if name == "" || desc == "" {
-			warns = append(warns, fmt.Sprintf("%s has no name or description; omp does not load it, skipped", path))
-			continue
-		}
-		if l := strings.ToLower(name); l == "main" || l == "sub" {
-			warns = append(warns, fmt.Sprintf("%s uses the reserved name %q; omp does not load it, skipped", path, name))
+		if reason := skills.OmpAgentSkipReason(name, desc); reason != "" {
+			warns = append(warns, fmt.Sprintf("%s has %s; omp does not load it, skipped", path, reason))
 			continue
 		}
 		def := ompAgentDef{Name: name, Description: desc, Model: firstModelSelector(fm["model"]), Body: strings.TrimSpace(body), Path: path}
@@ -323,7 +275,7 @@ func firstModelSelector(v any) string {
 
 // readOmpCommandDefs reads omp slash commands from dir.
 func readOmpCommandDefs(dir string) ([]ompCommandDef, []string) {
-	files, err := mdFiles(dir)
+	files, err := skills.OmpMarkdownFiles(dir)
 	if err != nil {
 		return nil, []string{fmt.Sprintf("cannot list %s: %v", dir, err)}
 	}
@@ -336,7 +288,7 @@ func readOmpCommandDefs(dir string) ([]ompCommandDef, []string) {
 			continue
 		}
 		cmd := ompCommandDef{Name: strings.TrimSuffix(filepath.Base(path), ".md"), Path: path}
-		front, body, ok := splitOmpFrontmatter(data)
+		front, body, ok := skills.SplitOmpFrontmatter(data)
 		cmd.Body = strings.TrimSpace(body)
 		if ok {
 			var fm map[string]any
@@ -347,28 +299,11 @@ func readOmpCommandDefs(dir string) ([]ompCommandDef, []string) {
 			}
 		}
 		if cmd.Description == "" {
-			cmd.Description = firstLineDescription(cmd.Body)
+			cmd.Description = skills.OmpFirstLineDescription(cmd.Body)
 		}
 		out = append(out, cmd)
 	}
 	return out, warns
-}
-
-// firstLineDescription is omp's fallback command description: the first
-// non-empty body line, cut to 60 characters with "..."
-// (docs/slash-command-internals.md).
-func firstLineDescription(text string) string {
-	for line := range strings.SplitSeq(text, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if r := []rune(line); len(r) > 60 {
-			return string(r[:60]) + "..."
-		}
-		return line
-	}
-	return ""
 }
 
 // readOmpConfigFile decodes dir/config.yml (or config.yaml). A missing file

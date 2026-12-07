@@ -304,12 +304,14 @@ func (o *Orchestrator) MergeLaneRefusalForPR(ctx context.Context, identifier str
 	}
 	head := ""
 	if ans.lowerSHA != "" && headSHA != nil {
-		h, err := headSHA(ctx)
-		if err != nil {
+		// A head read with an error is no head at all, whatever came with it:
+		// only a head that was read grants the lower PR's own lane.
+		if h, err := headSHA(ctx); err != nil {
 			slog.Warn("guardrails: merge_pr could not read the pull request's head; judging it by the issue's lane",
 				"issue_identifier", identifier, "pr", pr, "error", err)
+		} else {
+			head = strings.TrimSpace(h)
 		}
-		head = strings.TrimSpace(h)
 	}
 	reason, matched := ans.refusalFor(head)
 	if matched {

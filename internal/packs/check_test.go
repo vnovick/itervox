@@ -38,8 +38,9 @@ func TestCheckReportsIncompatibleDaemonAndUninstalled(t *testing.T) {
 }
 
 // TestCheckReportsToolsEnvTrackerAndNotes: missing tools and required
-// variables, a tracker the pack does not list, a listed backend this daemon
-// cannot run and unenforced egress are reported, none as an error.
+// variables and a tracker the pack does not list are reported, none as an
+// error; the envelope's egress allowlist is reported as enforced, and omp
+// (a backend this daemon runs) gets no note.
 func TestCheckReportsToolsEnvTrackerAndNotes(t *testing.T) {
 	wf := testProject(t, guardrailsOn)
 	files := withManifest(t, `"env": ["SNYK_TOKEN?"]`, `"env": ["SNYK_TOKEN?", "OSV_KEY"]`)
@@ -56,11 +57,12 @@ func TestCheckReportsToolsEnvTrackerAndNotes(t *testing.T) {
 		`warning: acme/secfix@1.2.0: required tool "osv-scanner" is not on PATH`,
 		"warning: acme/secfix@1.2.0: required environment variable OSV_KEY is not set",
 		"warning: acme/secfix@1.2.0: the project's tracker is github; the pack works with linear",
-		"info: acme/secfix@1.2.0: backend omp is listed, but this daemon cannot run it yet",
-		`info: acme/secfix@1.2.0: egress "allowlist" is recorded but not enforced`,
+		`info: acme/secfix@1.2.0: egress "allowlist" is enforced: the pack's profiles run sandboxed (isolation: process) with egress: allowlist, reaching only the hosts in its egress_allow, plus the default model API and package registry hosts`,
 	} {
 		assert.Contains(t, text, want)
 	}
+	assert.NotContains(t, text, "cannot run it yet")
+	assert.NotContains(t, text, "not enforced")
 	assert.NotContains(t, text, "SNYK_TOKEN", "an optional variable is not required")
 }
 

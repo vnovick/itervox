@@ -393,8 +393,13 @@ func readOmpPluginRegistry(path, source string) ([]Plugin, error) {
 			Enabled     *bool  `json:"enabled"`
 		} `json:"plugins"`
 	}
-	if err := json.Unmarshal(body, &reg); err != nil || reg.Version == nil || reg.Plugins == nil {
-		slog.Warn("skills: unreadable omp plugin registry", "path", path)
+	if err := json.Unmarshal(body, &reg); err != nil {
+		slog.Warn("skills: unreadable omp plugin registry", "path", path, "err", err)
+		return nil, nil
+	}
+	if reg.Version == nil || reg.Plugins == nil {
+		slog.Warn("skills: unreadable omp plugin registry", "path", path,
+			"err", "missing version or plugins")
 		return nil, nil
 	}
 	var out []Plugin

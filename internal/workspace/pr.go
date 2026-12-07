@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -241,17 +242,31 @@ func PushRef(ctx context.Context, wsPath, rev, branch string) error {
 
 // RemoteBranchSHA is the commit refs/heads/<branch> points at on origin, as
 // the remote reports it now (git ls-remote), or "" when the branch is not
-// there or the remote cannot be asked.
+// there or the remote cannot be asked. A caller that must tell those two
+// apart uses LookupRemoteBranch.
 func RemoteBranchSHA(ctx context.Context, wsPath, branch string) string {
+	sha, _ := LookupRemoteBranch(ctx, wsPath, branch)
+	return sha
+}
+
+// LookupRemoteBranch is the commit refs/heads/<branch> points at on origin,
+// as the remote reports it now (git ls-remote): "" with a nil error when
+// the branch is not there, and an error (git's stderr, redacted) when the
+// remote could not be asked, so its state is unknown.
+func LookupRemoteBranch(ctx context.Context, wsPath, branch string) (string, error) {
 	if wsPath == "" || branch == "" {
-		return ""
+		return "", errors.New("workspace: ls-remote needs a workspace and a branch")
 	}
 	out, err := gitexec.Command(ctx, wsPath, "ls-remote", "origin", "refs/heads/"+branch).Output()
 	if err != nil {
-		return ""
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && len(bytes.TrimSpace(ee.Stderr)) > 0 {
+			return "", fmt.Errorf("git ls-remote origin %s: %w: %s", branch, err, logging.RedactString(strings.TrimSpace(string(ee.Stderr))))
+		}
+		return "", fmt.Errorf("git ls-remote origin %s: %w", branch, err)
 	}
 	sha, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\t")
-	return strings.TrimSpace(sha)
+	return strings.TrimSpace(sha), nil
 }
 
 // CreatePR opens a pull request from head to base with `gh pr create` in

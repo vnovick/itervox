@@ -116,7 +116,7 @@ var allNative = map[string]string{"claude": "native", "codex": "native", "cursor
 var skillPaths = []string{
 	".agents/skills/secfix.sarif-reading/SKILL.md", ".agents/skills/secfix.sarif-reading/ref/spec.md",
 	".claude/skills/secfix.sarif-reading/SKILL.md", ".claude/skills/secfix.sarif-reading/ref/spec.md",
-	".cursor/mcp.json",
+	".cursor/mcp.json", ".omp/mcp.json",
 }
 
 // runPackWorker runs the real runWorker once for the pack profile
@@ -148,7 +148,7 @@ func runPackWorker(t *testing.T, ctx context.Context, rp config.ResolvedPack, ba
 
 func assertNothingLeft(t *testing.T, ws string) {
 	t.Helper()
-	for _, d := range []string{".agents", ".claude", ".cursor"} {
+	for _, d := range []string{".agents", ".claude", ".cursor", ".omp"} {
 		_, err := os.Lstat(filepath.Join(ws, d))
 		assert.True(t, errors.Is(err, os.ErrNotExist), "%s removed after the run", d)
 	}

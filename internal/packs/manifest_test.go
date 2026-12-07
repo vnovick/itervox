@@ -97,6 +97,8 @@ func TestParseManifestRejects(t *testing.T) {
 		{"permission mode unknown", `"permission_mode": "sandbox"`, `"permission_mode": "yolo"`, "not one of bypass, sandbox"},
 		{"egress host bad", `"pypi.org"`, `"https://pypi.org/"`, "not a host"},
 		{"egress allow without allowlist", `"egress": "allowlist"`, `"egress": "off"`, "needs egress: allowlist"},
+		{"egress allowlist without process isolation", `"isolation": "process"`, `"isolation": "none"`, `permissions.egress "allowlist" needs isolation: process`},
+		{"egress wildcard on a top-level domain", `"pypi.org"`, `"*.org"`, "permissions.egress_allow[1]"},
 		{"lane exclusion", `"lanes": { "human": [".github/**"`, `"lanes": { "human": ["!.github/**"`, "cannot exclude"},
 		{"unknown action", `"allowed_actions": ["comment", "move_state"]`, `"allowed_actions": ["deploy"]`, "deploy not supported"},
 		{"inline secret", `"title": "Security fixer",`, `"title": "Security fixer", "x_api_key": "abc",`, `x_api_key: a secret is a $VAR reference`},

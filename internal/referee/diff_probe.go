@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/vnovick/itervox/internal/procgroup"
@@ -89,13 +92,21 @@ func resolveExecutable(checkout, install, command string) (string, string, error
 	if err != nil {
 		return "", "", err
 	}
-	if fi, err := os.Stat(filepath.Join(checkout, filepath.FromSlash(install))); err != nil || !fi.IsDir() {
+	fi, err := os.Stat(filepath.Join(checkout, filepath.FromSlash(install)))
+	switch {
+	case err != nil && !isMissing(err):
+		// A permission or I/O failure is not a missing install.
+		return "", "", fmt.Errorf("the install root %s in %s: %w", install, checkout, err)
+	case err != nil || !fi.IsDir():
 		return "", "", fmt.Errorf("the install root %s is not a directory in %s (install the dependencies there first)", install, checkout)
 	}
 	candidates := installCandidates(install, command)
 	for _, rel := range candidates {
 		full := filepath.Join(checkout, filepath.FromSlash(rel))
 		fi, err := os.Stat(full)
+		if err != nil && !isMissing(err) {
+			return "", "", fmt.Errorf("%s in %s: %w", rel, checkout, err)
+		}
 		if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
 			continue
 		}
@@ -109,6 +120,12 @@ func resolveExecutable(checkout, install, command string) (string, string, error
 		return full, rel, nil
 	}
 	return "", "", fmt.Errorf("no executable %s in %s", strings.Join(candidates, " or "), checkout)
+}
+
+// isMissing reports whether a stat error means the path is not there: it
+// does not exist, or a component of it is a file, not a directory.
+func isMissing(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // probeEnv is the whole environment a probe runs with. Nothing is
@@ -194,28 +211,71 @@ func runProbe(ctx context.Context, checkout, exe string, argv []string, timeout,
 	defer func() { _ = stdin.Close() }()
 	watch := &idleKill{kill: procgroup.Kill}
 	out := &cappedOutput{max: maxProbeOutput, onWrite: watch.reset}
-	// One writer for both streams: os/exec then gives the child a single
-	// pipe, so their interleaving is the order the tool wrote them in.
-	cmd.Stdout = out
-	cmd.Stderr = out
+	// One pipe for both streams, so their interleaving is the order the
+	// tool wrote them in. itervox reads it itself rather than through
+	// os/exec's copy goroutines: Wait then returns when the tool exits,
+	// whatever still holds the pipe, so the exit, the timeout and a
+	// process left running are each seen for what they are.
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return probeRun{}, fmt.Errorf("output pipe for %s: %w", strings.Join(argv, " "), err)
+	}
+	defer func() { _ = pr.Close() }()
+	cmd.Stdout = pw
+	cmd.Stderr = pw
 	cmd.Env = probeEnv(home, filepath.Dir(exe), deployVar)
 	procgroup.Configure(cmd, probeWaitDelay)
 
 	start := time.Now()
-	if err := procgroup.Start(cmd); err != nil {
+	err = procgroup.Start(cmd)
+	// The child holds its own copy of the write end; ours must go, or the
+	// pipe never reaches end of file.
+	_ = pw.Close()
+	if err != nil {
 		return probeRun{}, fmt.Errorf("start %s: %w", strings.Join(argv, " "), err)
 	}
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		_, _ = io.Copy(out, pr)
+	}()
 	watch.arm(cmd.Process.Pid, idle)
-	waitErr := cmd.Wait()
+	_ = cmd.Wait()
+	// The tool has exited (or was killed): the idle window watches only a
+	// running tool, so it can no longer kill what it left behind.
 	waited := watch.stop()
+	exitCode := cmd.ProcessState.ExitCode()
+	// Timed out: killed (no exit status) with the deadline passed and not
+	// by the idle window. A tool that exited on its own just before the
+	// deadline keeps its exit code and is not a timeout.
+	timedOut := exitCode == -1 && !waited && errors.Is(runCtx.Err(), context.DeadlineExceeded)
+	// A process the tool started and left behind holds the output pipe
+	// open; give it probeWaitDelay to finish, whatever the exit code.
+	leftRunning := false
+	select {
+	case <-drained:
+	case <-time.After(probeWaitDelay):
+		leftRunning = true
+	}
 	_ = stdin.Close()
-	// A process the tool started and left behind is still in its group:
-	// kill it too (a no-op when the group is already empty).
+	// Kill whatever is left in the group (a no-op when it is empty), then
+	// stop reading: a process that left the group could hold the pipe.
 	_ = procgroup.Kill(cmd.Process.Pid)
+	select {
+	case <-drained:
+	case <-time.After(probeWaitDelay):
+		// Closing the read end ends the copy (cappedOutput is locked, so
+		// reading its result while a copy is still running is safe).
+		_ = pr.Close()
+		select {
+		case <-drained:
+		case <-time.After(probeWaitDelay):
+		}
+	}
 	run := probeRun{
 		DurationMs:  time.Since(start).Milliseconds(),
-		ExitCode:    cmd.ProcessState.ExitCode(),
-		LeftRunning: errors.Is(waitErr, exec.ErrWaitDelay),
+		ExitCode:    exitCode,
+		LeftRunning: leftRunning,
 	}
 	if ctx.Err() != nil {
 		return probeRun{}, fmt.Errorf("%s: %w", strings.Join(argv, " "), ctx.Err())
@@ -223,7 +283,7 @@ func runProbe(ctx context.Context, checkout, exe string, argv []string, timeout,
 	var raw []byte
 	raw, run.OutputBytes, run.Truncated = out.result()
 	switch {
-	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
+	case timedOut:
 		run.TimedOut, run.LeftRunning = true, false
 		// Silent until the timeout: it never printed the first byte that
 		// starts the idle window, so the timeout is where it is seen
@@ -256,12 +316,21 @@ func runProbe(ctx context.Context, checkout, exe string, argv []string, timeout,
 // lastPromptLine is the last non-empty line a probe printed before it was
 // seen waiting for input, bounded and redacted, or noOutputPrompt.
 func lastPromptLine(lines []string) string {
-	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.TrimSpace(lines[i]) != "" {
-			return redactAll(bounded(lines[i:i+1], 1))[0]
-		}
+	if l, ok := lastNonEmpty(lines); ok {
+		return redactAll(bounded([]string{l}, 1))[0]
 	}
 	return noOutputPrompt
+}
+
+// lastNonEmpty is the last non-empty line, as normalised (not bounded or
+// redacted).
+func lastNonEmpty(lines []string) (string, bool) {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) != "" {
+			return lines[i], true
+		}
+	}
+	return "", false
 }
 
 // idleKill kills a probe's process group once, after printing something, it

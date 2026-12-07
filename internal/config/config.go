@@ -1269,8 +1269,7 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	if err := ValidateIsolationMode("agent.isolation", cfg.Agent.Isolation, false); err != nil {
 		return nil, err
 	}
-	cfg.Agent.Egress = strings.TrimSpace(strField(agent, "egress", EgressOff))
-	if err := ValidateEgressMode("agent.egress", cfg.Agent.Egress, false); err != nil {
+	if cfg.Agent.Egress, err = egressModeField(agent, "agent.egress", EgressOff, false); err != nil {
 		return nil, err
 	}
 	if cfg.Agent.EgressAllow, err = parseEgressAllow(agent, "agent.egress_allow"); err != nil {
@@ -1508,6 +1507,11 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 		// The pack profiles joined after the profile checks above ran:
 		// run the ones that look across profiles again.
 		if err := ValidateIsolationHosts(cfg.Agent); err != nil {
+			return nil, err
+		}
+		// A pack profile with egress: allowlist needs isolation: process,
+		// like any other: never a run whose allowlist nothing enforces.
+		if err := ValidateEgress(cfg.Agent); err != nil {
 			return nil, err
 		}
 		if err := ValidatePushDaemon(cfg); err != nil {

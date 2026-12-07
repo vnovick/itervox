@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/playbook"
@@ -54,6 +55,9 @@ const (
 type policyFingerprint struct {
 	files map[string]string
 	keys  map[string]string
+	// own names the files only the profile's soul_file / instructions_file
+	// contribute (sorted): another profile's fingerprint does not read them.
+	own []string
 }
 
 // empty reports a fingerprint that recorded nothing (no workflow path).
@@ -63,6 +67,7 @@ func (f policyFingerprint) empty() bool { return f.files == nil && f.keys == nil
 type policySource struct {
 	name, path string
 	dir        bool
+	own        bool // the profile's soul_file / instructions_file
 }
 
 // policySources lists the files that govern a run of profile. cfg fields
@@ -75,32 +80,32 @@ func policySources(cfg *config.Config, profile string) []policySource {
 	base := filepath.Dir(wf)
 	name := func(p string) string { return policyFileName(base, p) }
 	var src []policySource
-	add := func(p string, dir bool) {
+	add := func(p string, dir, own bool) {
 		if p == "" || slices.ContainsFunc(src, func(s policySource) bool { return s.path == p }) {
 			return
 		}
-		src = append(src, policySource{name: name(p), path: p, dir: dir})
+		src = append(src, policySource{name: name(p), path: p, dir: dir, own: own})
 	}
-	add(wf, false)
-	add(config.ProjectSettingsPath(wf), false)
-	add(config.LocalSettingsPath(wf), false)
+	add(wf, false, false)
+	add(config.ProjectSettingsPath(wf), false, false)
+	add(config.LocalSettingsPath(wf), false, false)
 	for _, f := range cfg.SettingsFiles {
-		add(f.Path, false)
+		add(f.Path, false, false)
 	}
-	add(rules.UserPath(), false)
-	add(rules.ProjectPath(wf), false)
-	add(rules.LocalPath(wf), false)
-	add(filepath.Join(base, ".itervox", "agents"), true)
-	add(playbook.Dir(cfg), true)
+	add(rules.UserPath(), false, false)
+	add(rules.ProjectPath(wf), false, false)
+	add(rules.LocalPath(wf), false, false)
+	add(filepath.Join(base, ".itervox", "agents"), true, false)
+	add(playbook.Dir(cfg), true, false)
 	if p, ok := cfg.Agent.Profiles[profile]; ok {
 		for _, f := range []string{p.SoulFile, p.InstructionsFile} {
 			if f != "" && !filepath.IsAbs(f) {
 				f = filepath.Join(base, f)
 			}
-			add(f, false)
+			add(f, false, true)
 		}
 	}
-	add(filepath.Join(base, ".referee.yml"), false)
+	add(filepath.Join(base, ".referee.yml"), false, false)
 	return src
 }
 
@@ -145,13 +150,23 @@ func hashPolicySources(src []policySource) map[string]string {
 	return out
 }
 
+// policyNotAFile is the hash recorded for a governing path that is not a
+// regular file (a directory, a FIFO, a device).
+const policyNotAFile = "not-a-file"
+
 // hashPolicyFile is the short SHA-256 of a file's first policyMaxFileBytes.
+// The open never blocks: a FIFO planted at a governing path (startRun runs
+// this on the event loop) is opened non-blocking and recorded as
+// policyNotAFile without being read.
 func hashPolicyFile(path string) string {
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return policyAbsent
 	}
 	defer func() { _ = f.Close() }()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return policyNotAFile
+	}
 	h := sha256.New()
 	if _, err := io.Copy(h, io.LimitReader(f, policyMaxFileBytes)); err != nil {
 		return "unreadable"
@@ -199,7 +214,14 @@ func (o *Orchestrator) runPolicyFingerprint(profile string) policyFingerprint {
 	src := policySources(o.cfg, profile)
 	keys := policyKeys(o.cfg, profile)
 	o.cfgMu.RUnlock()
-	return policyFingerprint{files: hashPolicySources(src), keys: keys}
+	var own []string
+	for _, s := range src {
+		if s.own && !slices.Contains(own, s.name) {
+			own = append(own, s.name)
+		}
+	}
+	slices.Sort(own)
+	return policyFingerprint{files: hashPolicySources(src), keys: keys, own: own}
 }
 
 // policyChanges returns the names whose hash differs between two

@@ -49,7 +49,8 @@ type OutcomeGroupRow struct {
 	PRsReverted int `json:"prsReverted"`
 	PRsOpen     int `json:"prsOpen"`
 	// MedianElapsedMs / MedianTokens are per-run medians (tokens = input +
-	// output, as HistoryRow.TotalTokens). TotalTokens sums the runs' tokens.
+	// output, cache reads excluded for every backend: see runTokens).
+	// TotalTokens sums the runs' tokens.
 	MedianElapsedMs int64 `json:"medianElapsedMs"`
 	MedianTokens    int   `json:"medianTokens"`
 	TotalTokens     int   `json:"totalTokens"`
@@ -101,7 +102,9 @@ func ParseOutcomesWindow(s string) (time.Duration, bool) {
 	var d time.Duration
 	if days, ok := strings.CutSuffix(s, "d"); ok {
 		n, err := strconv.Atoi(days)
-		if err != nil {
+		// Bound n before multiplying: a huge n would overflow and could
+		// wrap into the accepted range.
+		if err != nil || n < 0 || n > int(maxOutcomesWindow/(24*time.Hour)) {
 			return 0, false
 		}
 		d = time.Duration(n) * 24 * time.Hour
@@ -115,6 +118,18 @@ func ParseOutcomesWindow(s string) (time.Duration, bool) {
 		return 0, false
 	}
 	return d, true
+}
+
+// runTokens is a run's input + output tokens. HistoryRow.TotalTokens also
+// counts cached input for backends that report it (Codex's
+// cached_input_tokens), which CacheReadTokens already carries, so summing
+// it here would count those reads twice and mean different things per
+// backend. A row without the split (none recorded) falls back to it.
+func runTokens(r HistoryRow) int {
+	if t := r.InputTokens + r.OutputTokens; t > 0 {
+		return t
+	}
+	return r.TotalTokens
 }
 
 // outcomeAcc accumulates one group.
@@ -136,10 +151,11 @@ func (a *outcomeAcc) add(r HistoryRow) {
 	if r.Attempt > 0 {
 		a.row.Retries++
 	}
-	a.row.TotalTokens += r.TotalTokens
+	tokens := runTokens(r)
+	a.row.TotalTokens += tokens
 	a.row.CacheReadTokens += r.CacheReadTokens
 	a.elapsed = append(a.elapsed, r.ElapsedMs)
-	a.tokens = append(a.tokens, r.TotalTokens)
+	a.tokens = append(a.tokens, tokens)
 	if r.PRURL != "" {
 		if a.prs == nil {
 			a.prs = map[string]string{}
