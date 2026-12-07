@@ -10,6 +10,7 @@ func BackendRunners() map[string]Runner {
 		config.BackendCodex:    NewCodexRunner(),
 		config.BackendOpenCode: NewOpenCodeRunner(),
 		config.BackendCursor:   NewCursorRunner(),
+		config.BackendOMP:      NewOMPRunner(),
 		config.BackendCustom:   NewCustomRunner(),
 	}
 }

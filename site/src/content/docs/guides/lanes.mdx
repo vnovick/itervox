@@ -113,6 +113,39 @@ comment, with the files it changes (up to ten, then "and N more"):
 
 > Pipeline change: the agent wants to push changes to `.github/workflows/ci.yml` (`git push origin refs/heads/itervox/eng-1`)
 
+It also says **why**, concretely, with file and line:
+
+> Why this needs a person:
+> - `.github/workflows/ci.yml:10`: failure ignored in a CI workflow (continue-on-error / allow_failure: true) (`ci_continue_on_error`)
+> - `.github/workflows/ci.yml` matched `.github/**` → human
+
+Two kinds of reason, findings first:
+
+- **Findings** on what the push adds: the same rules as
+  [`itervox referee audit`](/guides/referee/) (a test skip, a deleted test, a
+  focused `.only`, a lowered coverage threshold, `continue-on-error` /
+  `allow_failure`, `|| true` in a workflow, `--no-verify`), with the line in
+  the pushed version. A finding on a file outside the human lane (a
+  `t.Skip` in a test the same push adds) is listed too.
+- **Lane rules:** each held file and the pattern that put it in its lane.
+
+Itervox computes these reasons itself, in the daemon, from the issue's
+worktree and the commits the push names. The pre-push hook runs in the
+agent's environment, so nothing it says about *why* is shown; when the
+daemon cannot recompute the reasons (a commit it does not have), the
+question lists the files with "reasons unavailable".
+
+The list is bounded (twenty reasons kept, eight shown, then "and N more"),
+each field is clipped, and secrets are redacted before anything leaves the
+daemon. The text names the file, the line and the rule, never the added
+line itself: that line is shown only to operator and admin tokens, in the
+dashboard's approval card and the Lanes view. The same list is in the tracker comment, the dashboard card, the
+[Slack message](/guides/slack/) (which links straight to the issue's
+[Lanes view](/guides/now-and-changes/#lanes-view)) and
+[`itervox watch`](/guides/terminal/) (the first three; `--json` has them all).
+Findings are a reading aid, not the reason the push is held: the path decides
+the lane.
+
 - Reply `approve` to let **that** push through once. New commits ask again.
 - Any other reply, or dismissing it, refuses the push. The agent is told your
   reply, so "fix the code, not the pipeline" reaches it.
@@ -143,6 +176,115 @@ anything else:
 | `human` | refused with `lane_human`, even after you approved the push. Merging a pipeline change is a human's job. |
 | `second_opinion` | refused with `lane_second_opinion` until a reviewer whose backend (`claude`, `codex`, …) did not write the change records an approving verdict after the last such push. |
 | none | unchanged |
+
+## Stack split: code and pipeline as two pull requests
+
+When one run changes both ordinary code and human-lane files, the whole push
+waits for a person, code included. With `guardrails.lanes.split: true`,
+Itervox offers the run's changes as **two stacked pull requests** instead, so
+the code waits for a person only when it depends on the pipeline change.
+
+```yaml
+guardrails:
+  lanes:
+    split: true        # default false
+```
+
+The split needs **[patches only](/guides/safety/#patches-only-the-daemon-pushes)**
+(`push: daemon`), because only then does Itervox push the branch. An agent's
+own pushes are never rewritten: with no profile on `push: daemon` the setting
+does nothing, and the daemon logs a startup warning saying so (also when the
+guardrails or the human lane are off). It also needs the profile's
+[signed checks](/guides/signed-checks/) (`verify`), because the order is
+decided by running them.
+
+How it works, after the run's own checks passed and before anything is pushed:
+
+1. The run's changed files (against the merge base with the pull request's
+   target, which is what the single pull request and the run's checks are
+   based on) are sorted with the same classifier the pre-push hook uses.
+   Human-lane files go to the **pipeline** side; everything else, plus
+   dependency lockfiles (`go.sum`, `package-lock.json`, `pnpm-lock.yaml`, …)
+   and Itervox's handoff and evidence files, stays on the **code** side. A
+   file is never divided. With no human-lane file, or nothing but human-lane
+   files, nothing changes: one pull request as before.
+2. Itervox builds a code-only and a pipeline-only commit on the base and
+   runs the profile's `verify` checks on **the code alone**, in a temporary
+   worktree. They are signed and stored like the run's own. A temporary
+   worktree has the committed files only, so Itervox first runs your
+   [`hooks.after_create`](/configuration/#hooks) in it (bounded by
+   `hooks.timeout_ms`), the same hook a new workspace runs: install the
+   dependencies there (`pnpm install --frozen-lockfile`, `go mod download`,
+   …) and the checks see them. A failing hook gives one combined pull
+   request, with the reason recorded. Both commits keep the agent's commit
+   message (body and trailers), with an `Itervox-Stack-Split:` trailer
+   saying which half they are.
+3. **The code passes alone:** the code goes first. `<branch>-code` is pushed
+   and its pull request opened against the base right away; the pipeline
+   change is the issue branch, stacked on it (its pull request targets
+   `<branch>-code`), and its push waits for your approval as usual.
+4. **The code fails alone:** the checks run on **the pipeline change
+   alone**. If they pass, the pipeline goes first: `<branch>-pipeline`
+   (after your approval) against the base, and the code stacked on it as the
+   issue branch.
+5. **Both fail alone:** no stack is offered. One combined pull request, as
+   without the split, and the reason is recorded. Without an `after_create`
+   hook the reason also says the checks may have lacked installed
+   dependencies.
+
+Itervox never pushes over a branch it did not push: when `<branch>-code` (or
+`<branch>-pipeline`) already exists on the remote at any other commit than the
+one the split would push, the run gets one combined pull request and the
+reason names the branch.
+
+No branch in the stack is a broken middle: the lower one passed its own
+checks, and the top has exactly the tree the run's checks passed on. The
+pipeline pull request is stacked rather than opened independently against the
+base, because base plus pipeline alone is a combination nobody tested.
+
+The decision (the order, the files on each side, the branches, the pull
+requests and the reason) is kept per issue in `.itervox/stack_splits.json`,
+written to the run log, and fed as a `stack_split` event (`outcome` is
+`code_first`, `pipeline_first` or `combined`; `count` is the number of
+pipeline files). Both pull requests are linked on the issue.
+
+Merge policy stays per pull request: `merge_pr` judges the lower, code-only
+pull request of a code-first split by the code's own lane (`auto` merges;
+`second_opinion` still needs its reviewer), and every other pull request of
+the issue, the pipeline one included, by the issue's lane (`lane_human`).
+The code's own lane holds only for the commit the split pushed (kept as
+`lowerSha` in the record): `merge_pr` reads the pull request's head
+(`gh pr view --json headRefOid`) and merges it with `--match-head-commit`.
+Once anything else reaches `<branch>-code` (the pipeline pull request merged
+into it first, a push by hand), it is judged by the issue's lane, which a
+split's pipeline files make `lane_human`.
+
+When the top's push is held or refused (or the daemon restarts between the
+two pushes), the resumed run keeps the split rather than starting over:
+
+- the lower branch moves only by a **fast-forward** from the commit Itervox
+  pushed, and only when that side changed since and still passes the checks
+  alone; otherwise it stays as it is and the new change rides in the top;
+- the top is stacked on it again and pushed (with its approval);
+- the pull requests already open are reused, never opened twice;
+- if the lower branch moved since Itervox pushed it, or is gone, the run gets
+  one combined pull request instead.
+
+A later run never continues the lower branch as the issue's pull request,
+even after the top was merged into it.
+
+Limits of this version:
+
+- Only a branch's first push is split; a branch already on the remote, an
+  issue [stacked on its blocker](/guides/stacked-prs/) and a run without
+  `verify` get one pull request (the last two with the reason recorded).
+- The checks on each half run in a fresh worktree of that commit, prepared
+  only by `hooks.after_create`: a check that needs ignored files the hook
+  does not create (build output, `workspace.copy_files` copies) can fail
+  there, and the split then falls back to one pull request. A hook that
+  writes files git does not ignore makes the lower push refuse (its tree no
+  longer matches the checks'): ignore what it installs.
+- Later runs on the issue push to the issue branch, the top of the stack.
 
 ## Check your lanes
 
@@ -211,8 +353,9 @@ wall. Lanes keep honest agents honest; they are not a substitute.
   `[tool.pytest]`, a `conftest.py` that skips tests, a test marked skip) is not
   seen. `itervox referee audit` reports common ones in CI; code review still
   matters.
-- Runs on [SSH worker hosts](/configuration/#ssh-dispatch) are not guarded in
-  this version.
+- Runs on [SSH worker hosts](/guides/guardrails/#on-ssh-worker-hosts) are
+  classified by the hook on the worker; a worker that cannot be guarded does
+  not run, unless `guardrails.allow_unguarded_ssh`.
 - Sessions you start by hand are never touched by the shims and the pre-push
   hook. The [`itervox hook`](/guides/guardrails/#interactive-sessions-itervox-hook)
   PreToolUse hook asks before an edit of a human-lane file in your own Claude

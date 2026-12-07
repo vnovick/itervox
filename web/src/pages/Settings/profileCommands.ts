@@ -144,9 +144,9 @@ export function modelsForBackend(
     case 'codex':
       return CODEX_MODELS;
     default:
-      // OpenCode's and Cursor's catalogs depend on the user's own setup
-      // (agent.available_models, `itervox models refresh --backend
-      // opencode`); custom commands pick their own model.
+      // OpenCode's, Cursor's and omp's catalogs depend on the user's own
+      // setup (agent.available_models, `itervox models refresh --backend
+      // opencode|omp`); custom commands pick their own model.
       return [];
   }
 }

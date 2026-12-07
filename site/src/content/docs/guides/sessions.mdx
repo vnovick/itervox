@@ -29,8 +29,8 @@ What the composer does depends on the session:
 
 - **Waiting for input** — the agent's question, and a reply box. **Reply & Resume Agent** sends your answer through the usual input-required path ([`POST /api/v1/issues/{identifier}/provide-input`](/api-reference/#per-issue-overrides-and-human-input-flow)): the same session resumes with your reply. With `agent.inline_input: true` you reply on the tracker instead.
 - **Running** — a message box. A message is an extra instruction for the agent while it works (“also update the docs”, “stop and summarise”). It is sent with `POST /api/v1/sessions/{id}/message` and reaches the session one of two ways:
-  - **Live** — a local Claude Code worker with [`agent.live_steering: true`](/configuration/#agent): the turn runs with `--input-format stream-json`, and the message is written into the running turn as a user message. The agent reads it while it works.
-  - **On resume** — Codex (`codex exec` takes no input while it runs), SSH workers, and Claude without live steering: the message waits for the current turn to end, then the same session is resumed (`claude --resume <id> -p`, `codex exec resume <id> -`) with your message as the prompt. Messages that arrive during one turn are delivered together.
+  - **Live** — a local Claude Code or Oh My Pi (omp) worker with [`agent.live_steering: true`](/configuration/#agent): a Claude turn runs with `--input-format stream-json`, and the message is written into the running turn as a user message; an omp turn runs in omp's RPC mode, and the message is sent as a `steer` command (see [Oh My Pi](/guides/backends/#oh-my-pi-omp)). The agent reads it while it works.
+  - **On resume** — Codex (`codex exec` takes no input while it runs), the other backends, SSH workers, and Claude or omp without live steering: the message waits for the current turn to end, then the same session is resumed (`claude --resume <id> -p`, `codex exec resume <id> -`) with your message as the prompt. Messages that arrive during one turn are delivered together.
 
   Each message shows where it is: **queued**, **delivered live**, **delivered on resume**, or **not delivered** with the reason — the run ended (finished, failed, or stopped to wait for input) before it could be delivered.
 
@@ -49,7 +49,7 @@ agent:
   live_steering: true
 ```
 
-It changes how every local Claude turn is started: the prompt goes to the CLI as the first stream-json message on its stdin, and stdin is closed when the turn's result arrives, so the CLI finishes and exits as before. If `agent.command` (or a profile's command) is a wrapper script that reads its stdin to the end before it starts Claude, keep live steering off: in streaming mode stdin stays open until the turn ends.
+It changes how every local Claude turn is started: the prompt goes to the CLI as the first stream-json message on its stdin, and stdin is closed when the turn's result arrives, so the CLI finishes and exits as before. Every local omp turn runs as `omp --mode rpc --no-ui` instead of print mode: the prompt is an RPC `prompt` command, and stdin is closed when the prompt's result arrives. If `agent.command` (or a profile's command) is a wrapper script that reads its stdin to the end before it starts Claude or omp, keep live steering off: in streaming mode stdin stays open until the turn ends.
 
 ## Sessions started by hand
 
@@ -115,9 +115,13 @@ sessions:
   terminal_write: true
 ```
 
-The terminal reaches exactly the sessions the screen and keys reach: the ones itervox started with **New session**, and a hand-started one only in a matched pane with `sessions.tmux_control` on. Detaching (closing the tab, switching sessions, **Snapshot view**) ends only the attach: the tmux session keeps running. A read-only attach still counts as a tmux client, so tmux may size the window to the smallest attached client. Each attach and detach is logged (`sessions: terminal attached` / `detached`, with the session, the mode and the token) and recorded in the event feed as `terminal_attached` / `terminal_detached` (reason `read_only` or `read_write`) — never what was typed or drawn. At most 16 live terminals are open on one daemon at a time. See [Security → The live terminal](/guides/security/#the-live-terminal) for how the socket is authenticated.
+The terminal reaches exactly the sessions the screen and keys reach: the ones itervox started with **New session**, and a hand-started one only in a matched pane with `sessions.tmux_control` on. Detaching (closing the tab, switching sessions, **Snapshot view**) ends only the attach: the tmux session keeps running. A read-only terminal never resizes the session's window: it attaches with tmux's `ignore-size` client flag, so a narrow browser panel does not shrink the window you see in your own terminal (a read-write terminal sizes it like any tmux client). That flag needs tmux 3.2 or later; with an older tmux a read-only terminal attaches without it and may resize the window to the panel, and the daemon logs a warning once. Each attach and detach is logged (`sessions: terminal attached` / `detached`, with the session, the mode and the token) and recorded in the event feed as `terminal_attached` / `terminal_detached` (reason `read_only` or `read_write`) — never what was typed or drawn.
 
-The live terminal is not available through the [hub](/guides/hub/) (open the project's own dashboard) or on Windows, where tmux does not run: the snapshot view is shown instead.
+An open terminal keeps checking the token that opened it: every 30 seconds, and at once when a token is revoked or rotated through the dashboard (a change made with `itervox token` from another process is picked up by the next check). When the token is revoked, expires or is rotated, or no longer has the scope the terminal's mode needs (operator for read-only; admin for read-write), the daemon closes the terminal and the panel says why. Reconnect to get the terminal your token now allows: after a read-write terminal loses its admin scope, Reconnect opens a read-only one, and **Check read-write access** offers read-write again once your token is admin again. The detach is recorded with the reason (`token_revoked`, `token_expired`, `token_rotated`, `scope_insufficient`). At most 16 live terminals are open on one daemon at a time. See [Security → The live terminal](/guides/security/#the-live-terminal) for how the socket is authenticated.
+
+Through the [hub](/guides/hub/) the live terminal is **read-only**, for an `operator` or `admin` hub token (a `viewer` hub token gets the snapshot view): you watch the session, and nothing you type leaves the hub. Typing (`sessions.terminal_write`) needs the project's own dashboard. The project's event feed names the person: the attach's `via` is `hub:<hub token name>`. The terminal closes (and the panel says why) when your hub token is revoked, expires, is rotated or drops below operator — checked every 30 seconds and at once when the hub's token store changes — and when the project revokes the hub's own `hub-operator` token, which the project's daemon checks the same way. See [Hub → The live terminal](/guides/hub/#the-live-terminal).
+
+The live terminal is not available on Windows, where tmux does not run: the snapshot view is shown instead. On Windows, `sessions.terminal_write` has no effect; the daemon logs a warning when it loads the config, and `itervox doctor` says so.
 
 ### New session
 
@@ -151,6 +155,8 @@ In the [Mac app's Sessions window](/guides/desktop-app/#sessions-window), **New 
 ### Opening a session in a terminal
 
 The [desktop app's Sessions window](/guides/desktop-app/#open-in-terminal) has **Open in Terminal** on each tmux session it may attach to: the sessions started with New session, and sessions started by hand in tmux while `sessions.tmux_control` is on. It opens the system terminal running `tmux attach -t itervox-<id>` — over `ssh -t <host>` for a remote daemon — so you take over the session yourself. The app attaches; it does not start the CLI. The daemon still owns the session, the dashboard (and the phone and Slack) keep working on it, and closing the terminal only detaches: tmux keeps it running. A hand-started session without `sessions.tmux_control` has no such action.
+
+The same window's **Live terminal** shows a session's [live terminal](#live-terminal) in its own app window instead, through the daemon's ticketed socket and with the same read-only or read-write rules as the dashboard (see [Live terminal](/guides/desktop-app/#live-terminal)). For a project the app reads through its host's hub it is **Live terminal (read-only)**: the hub's read-only pass-through, in a window on the hub's address.
 
 ### When tmux is not installed
 
