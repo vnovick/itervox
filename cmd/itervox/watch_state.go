@@ -1,6 +1,10 @@
 package main
 
-import "time"
+import (
+	"time"
+
+	"github.com/vnovick/itervox/internal/guardrails"
+)
 
 // The parts of GET /api/v1/state that `itervox watch` and `itervox approve`
 // read (#240). Unknown fields are ignored, so an older or newer daemon
@@ -58,6 +62,24 @@ type watchInput struct {
 	State             string `json:"state"`
 	Context           string `json:"context"`
 	GuardrailApproval bool   `json:"guardrailApproval"`
+	// QueuedAt is when the request started waiting (RFC 3339): NEEDS YOU
+	// lists the oldest first, with the wait.
+	QueuedAt string `json:"queuedAt"`
+	// GuardrailLanePaths marks a held pipeline change (guardrails.lanes).
+	GuardrailLanePaths []string `json:"guardrailLanePaths"`
+	// GuardrailLaneReasons say why a held push needs a person
+	// (guardrails.lanes), with their total.
+	GuardrailLaneReasons      []guardrails.LaneReason `json:"guardrailLaneReasons"`
+	GuardrailLaneReasonsTotal int                     `json:"guardrailLaneReasonsTotal"`
+}
+
+// since is when the request started waiting; zero when unknown.
+func (in watchInput) since() time.Time {
+	t, err := time.Parse(time.RFC3339, in.QueuedAt)
+	if err != nil || t.Year() <= 1 {
+		return time.Time{}
+	}
+	return t
 }
 
 // waiting reports whether the entry waits for a human (not an answered

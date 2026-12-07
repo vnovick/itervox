@@ -21,6 +21,7 @@ func TestRunModesFlagFullPermissions(t *testing.T) {
 			"restricted": {Command: "codex", PermissionMode: "sandbox"},
 			"cursor":     {Command: "cursor-agent", PermissionMode: "sandbox"},
 			"custom":     {Command: "./my-agent", Backend: config.BackendCustom, PermissionMode: "sandbox"},
+			"pi":         {Command: "omp", PermissionMode: "sandbox"},
 			"typo":       {Command: "claude", PermissionMode: "sandbx"},
 			"off":        {Command: "claude", Enabled: new(false)},
 		},
@@ -31,7 +32,7 @@ func TestRunModesFlagFullPermissions(t *testing.T) {
 		byName[m.Name] = m
 		order = append(order, m.Name)
 	}
-	assert.Equal(t, []string{defaultProfileLabel, "boxed", "cursor", "custom", "restricted", "typo"}, order,
+	assert.Equal(t, []string{defaultProfileLabel, "boxed", "cursor", "custom", "pi", "restricted", "typo"}, order,
 		"agent.command first, then enabled profiles by name")
 
 	assert.True(t, byName[defaultProfileLabel].Full)
@@ -40,6 +41,7 @@ func TestRunModesFlagFullPermissions(t *testing.T) {
 	assert.False(t, byName["restricted"].Full, "codex sandbox mode confines")
 	assert.True(t, byName["cursor"].Full, "Cursor passes --force --trust in sandbox mode too")
 	assert.True(t, byName["custom"].Full, "a custom backend gets no permission flags")
+	assert.False(t, byName["pi"].Full, "omp sandbox mode (--approval-mode write) refuses exec-tier calls")
 	assert.True(t, byName["typo"].Full, "an unknown mode runs as bypass")
 	assert.Equal(t, agent.PermissionBypass, byName["typo"].Permission)
 

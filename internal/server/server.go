@@ -16,6 +16,7 @@ import (
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/cors"
 	"github.com/vnovick/itervox/internal/domain"
+	"github.com/vnovick/itervox/internal/guardrails"
 	"github.com/vnovick/itervox/internal/issuefilter"
 	"github.com/vnovick/itervox/internal/sysmon"
 	"github.com/vnovick/itervox/internal/tracker"
@@ -146,6 +147,10 @@ type HistoryRow struct {
 	// and bounded; SteersDropped counts the older ones not kept.
 	Steers        []HistorySteer `json:"steers,omitempty"`
 	SteersDropped int            `json:"steersDropped,omitempty"`
+	// PolicyChanged names the files that govern agents and the config keys
+	// of the run's profile that changed while the run ran (names only);
+	// empty when nothing changed.
+	PolicyChanged []string `json:"policyChanged,omitempty"`
 	// ContinuedFromReview marks a run that continued from an operator
 	// review (POST .../review-continue); ReviewComments counts its line
 	// comments.
@@ -154,6 +159,18 @@ type HistoryRow struct {
 	// Resources is the run's resource summary (peak memory, CPU time,
 	// processes, disk I/O, activity counts); absent without the monitor.
 	Resources *sysmon.RunSummary `json:"resources,omitempty"`
+	// CacheReadTokens / CacheWriteTokens are the run's prompt-cache tokens
+	// where the backend reports them (cost and outcome visibility); not
+	// part of TotalTokens.
+	CacheReadTokens  int `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int `json:"cacheWriteTokens,omitempty"`
+	// Attempt is the run's retry attempt (0, omitted, for a first run).
+	Attempt int `json:"attempt,omitempty"`
+	// PRURL is the PR the run created or continued; PROutcome what became
+	// of it: "open", "merged", "closed" (unmerged) or "reverted". Absent
+	// without a PR, or when the outcome ledger no longer holds it.
+	PRURL     string `json:"prUrl,omitempty"`
+	PROutcome string `json:"prOutcome,omitempty"`
 }
 
 // QueuedReviewRow is an operator review waiting for its issue's next
@@ -509,6 +526,19 @@ type MergeLaneChecker interface {
 	MergeLaneRefusal(ctx context.Context, identifier string) string
 }
 
+// MergePRLaneChecker is MergeLaneChecker for one pull request number: a
+// stack split (guardrails.lanes.split) opens two pull requests for an
+// issue, and its lower, code-only one is judged by its own lane while its
+// head is the commit the split pushed. headSHA reads the pull request's
+// current head (asked only when the answer depends on it); matchHead is
+// that commit when it did, and merge_pr then merges only that commit
+// (gh pr merge --match-head-commit). merge_pr prefers it when the client
+// implements it.
+type MergePRLaneChecker interface {
+	MergeLaneRefusalForPR(ctx context.Context, identifier string, pr int,
+		headSHA func(context.Context) (string, error)) (reason, matchHead string)
+}
+
 type PRMergedEmitter interface {
 	// headRef is the PR's head branch (trigger.pr_branch); prURL and
 	// baseRef bind trigger.pr_url and trigger.pr_base_branch (CORE-108).
@@ -835,7 +865,10 @@ type StateSnapshot struct {
 	Automations []AutomationDef `json:"automations,omitempty"`
 	// InputRequired lists issues whose agent is either waiting for human input
 	// or has already received a reply that is pending resume.
-	InputRequired   []InputRequiredRow   `json:"inputRequired,omitempty"`
+	InputRequired []InputRequiredRow `json:"inputRequired,omitempty"`
+	// NeedsYou is the "Needs you" lane (needs_you.go): the input-required
+	// rows that wait on a person, oldest first, one summary line each.
+	NeedsYou        []NeedsYouRow        `json:"needsYou,omitempty"`
 	AutomationQueue []AutomationQueueRow `json:"automationQueue,omitempty"`
 	// AutomationQueueBackpressure reports queue saturation so the dashboard can
 	// warn when automation producers are paused by the bounded durable queue.
@@ -901,6 +934,10 @@ type StateSnapshot struct {
 	// daemon is running on the previously-valid config while exponentially
 	// backing off retries (T-26).
 	ConfigInvalid *ConfigInvalidStatus `json:"configInvalid,omitempty"`
+	// PolicyChanged is the latest change to a file that governs agents seen
+	// while runs were active (the dashboard's policy-change banner). Absent
+	// when none was seen since the daemon started.
+	PolicyChanged *PolicyChangedStatus `json:"policyChanged,omitempty"`
 	// LastTrackerError is the most recent tracker failure (CORE-044). Absent
 	// when none is recorded: a successful poll clears a poll failure, and a
 	// write failure ages out after an hour.
@@ -1300,6 +1337,19 @@ type ConfigInvalidStatus struct {
 	RetryAt      string `json:"retryAt,omitempty"`
 }
 
+// PolicyChangedStatus is a change to a file that governs agents (WORKFLOW.md,
+// the settings and rules layers, playbooks, profiles) seen while runs were
+// active: when, who saw it (config_watcher, dispatch), the files (names
+// only), the runs then active, and whether a running unsandboxed agent
+// could have made it. The dashboard shows it as a dismissible banner.
+type PolicyChangedStatus struct {
+	At            time.Time `json:"at"`
+	Source        string    `json:"source"`
+	Files         []string  `json:"files"`
+	RunIDs        []string  `json:"runIds"`
+	PossiblyAgent bool      `json:"possiblyAgent,omitempty"`
+}
+
 // InputRequiredRow is one input-related issue in the snapshot.
 type InputRequiredRow struct {
 	Identifier string `json:"identifier"`
@@ -1326,6 +1376,19 @@ type InputRequiredRow struct {
 	// GuardrailLanePathsTotal how many there were.
 	GuardrailLanePaths      []string `json:"guardrailLanePaths,omitempty"`
 	GuardrailLanePathsTotal int      `json:"guardrailLanePathsTotal,omitempty"`
+	// GuardrailLaneReasons say why that push needs a person, with file and
+	// line (audit findings on the pushed diff, the lane pattern each path
+	// matched): at most 20, computed and redacted by the daemon; the
+	// question (Context) lists the same reasons as text without the added
+	// lines. A finding's Text (the added line) is withheld below operator
+	// (inputRequiredForScope). GuardrailLaneReasonsTotal is how many there
+	// were.
+	GuardrailLaneReasons      []guardrails.LaneReason `json:"guardrailLaneReasons,omitempty"`
+	GuardrailLaneReasonsTotal int                     `json:"guardrailLaneReasonsTotal,omitempty"`
+	// GuardrailLaneReasonsUnavailable: the daemon could not recompute the
+	// held push's reasons from the worktree (it never shows the hook's);
+	// only the paths are known.
+	GuardrailLaneReasonsUnavailable bool `json:"guardrailLaneReasonsUnavailable,omitempty"`
 }
 
 // SSHHostInfo is one entry in the configured SSH host pool.
@@ -1348,6 +1411,12 @@ type ProfileDef struct {
 	Enabled          bool     `json:"enabled"`
 	AllowedActions   []string `json:"allowedActions,omitempty"`
 	CreateIssueState string   `json:"createIssueState,omitempty"`
+	// ModelServer is the profile's model_server as configured (a URL or a
+	// whole $VAR); "" for none.
+	ModelServer string `json:"modelServer,omitempty"`
+	// ModelServerSet is set when an upsert carried modelServer; without it
+	// the saved profile's value is kept.
+	ModelServerSet bool `json:"-"`
 }
 
 type AutomationTriggerDef = automationdef.Trigger
@@ -1430,6 +1499,10 @@ type TrackerIssue struct {
 	// and base branch, and whether it has started (the instructions are
 	// editable until then). Only on the single-issue read.
 	Task *IssueTaskRow `json:"task,omitempty"`
+	// Outcome sums the issue's recorded runs (tokens, turns, wall time,
+	// retries, last status) and its latest PR's outcome. Only on the
+	// single-issue read; absent when history has no run of the issue.
+	Outcome *IssueOutcomeRow `json:"outcome,omitempty"`
 }
 
 // IssueTaskRow is an issue's New task record (#251).
@@ -1623,6 +1696,9 @@ type Config struct {
 	// Attestations backs GET /api/v1/issues/{identifier}/attestations
 	// (signed checks). Nil answers 503.
 	Attestations AttestationsClient
+	// Evidence backs GET /api/v1/issues/{identifier}/evidence (the
+	// per-issue evidence report). Nil answers 503.
+	Evidence EvidenceClient
 	// SteeringPhrases are the steering chips GET /api/v1/steering/phrases
 	// serves (#218, sessions.steering_phrases). Read-only after startup.
 	SteeringPhrases []config.SteeringPhrase
@@ -1692,6 +1768,11 @@ type Server struct {
 	// now, and server.allowed_origins for the socket's Origin check.
 	terminalTickets *terminalTickets
 	terminalsOpen   atomic.Int32
+	// terminalRecheck is terminalRecheckInterval when the server was made.
+	terminalRecheck time.Duration
+	// terminalChecked, when set (tests only), runs after each passing
+	// access check of an open terminal, before its watcher waits again.
+	terminalChecked func()
 	allowedOrigins  []string
 	// repoReadiness mirrors Config.RepoReadiness (#200).
 	repoReadiness RepoReadinessFunc
@@ -1716,6 +1797,8 @@ type Server struct {
 	steeringPhrases []config.SteeringPhrase
 	// attestations mirrors Config.Attestations (signed checks).
 	attestations AttestationsClient
+	// evidence mirrors Config.Evidence (the per-issue evidence report).
+	evidence EvidenceClient
 	// tasks mirrors Config.Tasks (#251).
 	tasks TasksClient
 	// clearAllInFlight is set while a DELETE /api/v1/workspaces clear runs in
@@ -1766,6 +1849,7 @@ func New(cfg Config) *Server {
 		clientErrors:        cfg.ClientErrorLimiter,
 		sessions:            cfg.Sessions,
 		terminalTickets:     newTerminalTickets(),
+		terminalRecheck:     terminalRecheckInterval,
 		allowedOrigins:      cfg.AllowedOrigins,
 		repoReadiness:       cfg.RepoReadiness,
 		repoEvals:           cfg.RepoEvals,
@@ -1778,6 +1862,7 @@ func New(cfg Config) *Server {
 		github:              cfg.GitHubPRs,
 		playbooks:           cfg.Playbooks,
 		attestations:        cfg.Attestations,
+		evidence:            cfg.Evidence,
 		steeringPhrases:     cfg.SteeringPhrases,
 		tasks:               cfg.Tasks,
 	}
@@ -1917,6 +2002,7 @@ func (s *Server) routes() {
 			r.Post("/dispatch/resume", s.handleResumeDispatch)                     // #213
 			r.Get("/history", s.handleHistory)                                     // #186
 			r.Get("/history/prompt-versions", s.handleHistoryPromptVersions)       // #186
+			r.Get("/outcomes", s.handleOutcomes)                                   // cost and outcome visibility
 			r.Get("/repo/readiness", s.handleRepoReadiness)                        // #200
 			r.Get("/repo/evals", s.handleRepoEvals)                                // #201
 			r.Get("/repo/hotspots", s.handleRepoHotspots)                          // #201
@@ -1948,11 +2034,13 @@ func (s *Server) routes() {
 			r.Get("/issues/{identifier}/context", s.handleIssueContext)           // #215
 			r.Get("/issues/{identifier}/activity", s.handleIssueActivity)         // system visibility: operator
 			r.Get("/issues/{identifier}/diff", s.handleIssueDiff)                 // #215: hunks need operator
+			r.Get("/issues/{identifier}/lanes", s.handleIssueLanes)               // guardrails.lanes: the Lanes view
 			r.Post("/issues/{identifier}/review-comments", s.handleReviewComment) // #238
 			r.Post("/issues/{identifier}/review-continue", s.handleReviewContinue)
 			r.Post("/issues/{identifier}/pr-review", s.handlePRReview)            // #238: never merges
 			r.Get("/issues/{identifier}/decisions", s.handleIssueDecisions)       // #218
 			r.Get("/issues/{identifier}/attestations", s.handleIssueAttestations) // signed checks
+			r.Get("/issues/{identifier}/evidence", s.handleIssueEvidence)         // what ran, what was checked, who approved
 			r.Post("/issues/{identifier}/playbook", s.handleSetIssuePlaybook)     // #218
 			r.Delete("/issues/{identifier}/logs", s.handleClearIssueLogs)
 			r.Delete("/issues/{identifier}/sublogs", s.handleClearIssueSubLogs)
