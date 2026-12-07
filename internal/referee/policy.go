@@ -56,7 +56,10 @@ func parsePolicy(raw []byte) (guardrails.Lanes, error) {
 	if err != nil {
 		return guardrails.Lanes{}, err
 	}
-	lanes := guardrails.Lanes{Human: slices.Clone(config.DefaultGuardrailHumanLane)}
+	lanes := guardrails.Lanes{
+		Human:         slices.Clone(config.DefaultGuardrailHumanLane),
+		SecondOpinion: slices.Clone(config.DefaultGuardrailSecondOpinionLane),
+	}
 	if f.Human != nil {
 		lanes.Human = cleanPatterns(*f.Human)
 	}

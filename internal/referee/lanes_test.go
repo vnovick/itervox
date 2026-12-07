@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vnovick/itervox/internal/config"
 )
 
 // TestLanesClassifiesDiffAndExitCodes: with no policy file on the base ref
@@ -52,6 +54,32 @@ func TestLanesClassifiesDiffAndExitCodes(t *testing.T) {
 	code, out, errOut = referee(t, nil, "lanes", "--dir", r.dir, "--base", "main")
 	assert.Equal(t, 10, code, out+errOut)
 	assert.Contains(t, out, "second_opinion (1):\n  lib/util.go\n")
+}
+
+// TestLanesLockfileIsSecondOpinionByDefault: with no policy file, a nested
+// lockfile change is second_opinion (exit 10); a CI change on top still wins
+// (human, exit 20); `second_opinion: []` on the base turns it back to auto.
+func TestLanesLockfileIsSecondOpinionByDefault(t *testing.T) {
+	r := newTestRepo(t)
+	r.commit("base", map[string]string{"main.go": "package main\n"})
+
+	r.git("checkout", "-q", "-b", "deps")
+	r.commit("deps", map[string]string{"main.go": "package main // dep\n", "web/pnpm-lock.yaml": "lockfileVersion: 9\n"})
+	code, out, errOut := referee(t, nil, "lanes", "--dir", r.dir, "--base", "main")
+	assert.Equal(t, 10, code, out+errOut)
+	assert.Contains(t, out, "lane: second_opinion")
+	assert.Contains(t, out, "second_opinion (1):\n  web/pnpm-lock.yaml\n")
+
+	r.commit("ci", map[string]string{".github/workflows/ci.yml": "on: push\n"})
+	code, out, errOut = referee(t, nil, "lanes", "--dir", r.dir, "--base", "main")
+	assert.Equal(t, 20, code, out+errOut)
+
+	r.git("checkout", "-q", "main")
+	r.commit("policy", map[string]string{".referee.yml": "second_opinion: []\n"})
+	r.git("checkout", "-q", "-b", "deps-off")
+	r.commit("deps", map[string]string{"go.sum": "x v1 h1:y\n"})
+	code, out, errOut = referee(t, nil, "lanes", "--dir", r.dir, "--base", "main")
+	assert.Equal(t, 0, code, out+errOut)
 }
 
 // TestLanesPolicyIsReadFromBaseRefNotHead: the branch under review edits
@@ -123,6 +151,10 @@ func TestParsePolicy(t *testing.T) {
 	l, err := parsePolicy(nil)
 	require.NoError(t, err)
 	assert.Contains(t, l.Human, ".github/**")
+	assert.Equal(t, config.DefaultGuardrailSecondOpinionLane, l.SecondOpinion)
+
+	l, err = parsePolicy([]byte("second_opinion: []\n"))
+	require.NoError(t, err)
 	assert.Empty(t, l.SecondOpinion)
 
 	l, err = parsePolicy([]byte("human: []\n"))

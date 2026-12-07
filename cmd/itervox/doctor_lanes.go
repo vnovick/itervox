@@ -29,6 +29,8 @@ type LanesCheck struct {
 	// HumanDefault: guardrails.lanes.human is the built-in list.
 	HumanDefault  bool
 	SecondOpinion []string
+	// SecondOpinionDefault: guardrails.lanes.second_opinion is the built-in list.
+	SecondOpinionDefault bool
 	// Editable are the verify checks defined by a file outside the human lane.
 	Editable []verifyDefinition
 	// SelfReported are require_evidence names no verify check runs.
@@ -70,11 +72,12 @@ func checkLanes(cfg *config.Config) LanesCheck {
 	}
 	l := cfg.Guardrails.Lanes
 	c := LanesCheck{
-		Loaded:        true,
-		GuardrailsOff: !cfg.Guardrails.Enabled,
-		Human:         l.Human,
-		HumanDefault:  slices.Equal(l.Human, config.DefaultGuardrailHumanLane),
-		SecondOpinion: l.SecondOpinion,
+		Loaded:               true,
+		GuardrailsOff:        !cfg.Guardrails.Enabled,
+		Human:                l.Human,
+		HumanDefault:         slices.Equal(l.Human, config.DefaultGuardrailHumanLane),
+		SecondOpinion:        l.SecondOpinion,
+		SecondOpinionDefault: slices.Equal(l.SecondOpinion, config.DefaultGuardrailSecondOpinionLane),
 	}
 	lanes := guardrails.Lanes{Human: l.Human, SecondOpinion: l.SecondOpinion}
 	names := make([]string, 0, len(cfg.Agent.Profiles))
@@ -187,7 +190,11 @@ func renderLanesCheck(b *strings.Builder, c LanesCheck) {
 		human += " (default)"
 	}
 	fmt.Fprintf(b, "  human: %s\n", human)
-	fmt.Fprintf(b, "  second_opinion: %s\n", laneGlobs(c.SecondOpinion))
+	second := laneGlobs(c.SecondOpinion)
+	if c.SecondOpinionDefault {
+		second += " (default)"
+	}
+	fmt.Fprintf(b, "  second_opinion: %s\n", second)
 	if c.GuardrailsOff {
 		fmt.Fprintf(b, "WARNING: guardrails.enabled is false, so no lane applies: an agent's push may change CI workflows and test config without a human. See %s\n", guardrailsGuideURL)
 	} else if len(c.Human) == 0 {

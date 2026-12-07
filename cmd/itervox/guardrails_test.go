@@ -160,7 +160,7 @@ func TestInitUpdateAddsGuardrailsBlock(t *testing.T) {
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, config.GuardrailsConfig{Enabled: true, ApprovalCommands: config.DefaultGuardrailApprovalCommands,
-		Lanes: config.GuardrailLanesConfig{Human: config.DefaultGuardrailHumanLane}}, cfg.Guardrails)
+		Lanes: config.GuardrailLanesConfig{Human: config.DefaultGuardrailHumanLane, SecondOpinion: config.DefaultGuardrailSecondOpinionLane}}, cfg.Guardrails)
 
 	again, err := migrateWorkflowToSchema2(path, false, time.Now())
 	require.NoError(t, err)

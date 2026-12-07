@@ -226,11 +226,13 @@ func TestEnvcheckFailsClosed(t *testing.T) {
 }
 
 // TestEnvcheckPolicyWithToolsStillWorksForLanes: tools: is part of the
-// policy shape, so lanes accepts a policy that has it.
+// policy shape, so lanes accepts a policy that has it. The bump changes
+// package-lock.json, which is in the default second_opinion lane (exit 10).
 func TestEnvcheckPolicyWithToolsStillWorksForLanes(t *testing.T) {
 	r := envRepo(t, envPolicy)
 	code, out, errOut := referee(t, nil, "lanes", "--dir", r.dir, "--base", "main")
-	assert.Equal(t, exitOK, code, "stdout=%s stderr=%s", out, errOut)
+	assert.Equal(t, exitSecondOpinion, code, "stdout=%s stderr=%s", out, errOut)
+	assert.Contains(t, out, "second_opinion (1):\n  package-lock.json\n")
 }
 
 // builtinEnvcheck runs envcheck end to end for one built-in adapter: the

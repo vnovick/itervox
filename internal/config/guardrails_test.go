@@ -14,7 +14,7 @@ import (
 // (an empty one turns approvals off).
 func TestGuardrailsConfigRoundTrip(t *testing.T) {
 	defaults := config.DefaultGuardrailApprovalCommands
-	lanes := config.GuardrailLanesConfig{Human: config.DefaultGuardrailHumanLane}
+	lanes := config.GuardrailLanesConfig{Human: config.DefaultGuardrailHumanLane, SecondOpinion: config.DefaultGuardrailSecondOpinionLane}
 	cases := []struct {
 		name  string
 		extra string
@@ -39,7 +39,7 @@ func TestGuardrailsConfigRoundTrip(t *testing.T) {
 }
 
 // guardrails.lanes: absent, the human lane is the documented default and
-// second_opinion is empty; a user's list replaces the default (an empty
+// second_opinion is the lockfile list; a user's list replaces the default (an empty
 // list turns the lane off); patterns are trimmed and de-duplicated; a
 // pattern that can never match is refused at validation.
 func TestLanesConfigRoundtrip(t *testing.T) {
@@ -48,15 +48,17 @@ func TestLanesConfigRoundtrip(t *testing.T) {
 		extra string
 		want  config.GuardrailLanesConfig
 	}{
-		{"absent uses defaults", "", config.GuardrailLanesConfig{Human: config.DefaultGuardrailHumanLane}},
-		{"empty lanes block uses defaults", "guardrails:\n  lanes: {}\n", config.GuardrailLanesConfig{Human: config.DefaultGuardrailHumanLane}},
+		{"absent uses defaults", "", config.GuardrailLanesConfig{Human: config.DefaultGuardrailHumanLane, SecondOpinion: config.DefaultGuardrailSecondOpinionLane}},
+		{"empty lanes block uses defaults", "guardrails:\n  lanes: {}\n", config.GuardrailLanesConfig{Human: config.DefaultGuardrailHumanLane, SecondOpinion: config.DefaultGuardrailSecondOpinionLane}},
 		{"null human uses defaults", "guardrails:\n  lanes:\n    human:\n    second_opinion: [\"internal/auth/**\"]\n",
 			config.GuardrailLanesConfig{Human: config.DefaultGuardrailHumanLane, SecondOpinion: []string{"internal/auth/**"}}},
 		{"set: a user list replaces the default", "guardrails:\n  lanes:\n    human:\n      - \" .github/workflows/** \"\n      - \".github/workflows/**\"\n      - \"\"\n      - \"deploy/**\"\n    second_opinion:\n      - \"go.mod\"\n      - \"migrations/**\"\n",
 			config.GuardrailLanesConfig{Human: []string{".github/workflows/**", "deploy/**"}, SecondOpinion: []string{"go.mod", "migrations/**"}}},
-		{"empty human list turns the lane off", "guardrails:\n  lanes:\n    human: []\n", config.GuardrailLanesConfig{}},
+		{"empty human list turns only that lane off", "guardrails:\n  lanes:\n    human: []\n",
+			config.GuardrailLanesConfig{SecondOpinion: config.DefaultGuardrailSecondOpinionLane}},
+		{"empty lists turn both lanes off", "guardrails:\n  lanes:\n    human: []\n    second_opinion: []\n", config.GuardrailLanesConfig{}},
 		{"split set (guardrails.lanes.split)", "guardrails:\n  lanes:\n    split: true\n",
-			config.GuardrailLanesConfig{Human: config.DefaultGuardrailHumanLane, Split: true}},
+			config.GuardrailLanesConfig{Human: config.DefaultGuardrailHumanLane, SecondOpinion: config.DefaultGuardrailSecondOpinionLane, Split: true}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -69,6 +71,9 @@ func TestLanesConfigRoundtrip(t *testing.T) {
 	assert.Equal(t, []string{".github/**", ".gitlab-ci.yml", ".circleci/**", ".itervox/**", "!.itervox/handoff/**",
 		"WORKFLOW.md", "CODEOWNERS", ".github/CODEOWNERS", "jest.config.*", "vitest.config.*", "pytest.ini",
 		".coveragerc", "codecov.yml", ".golangci.yml", "Makefile"}, config.DefaultGuardrailHumanLane)
+	assert.Equal(t, []string{"go.sum", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock",
+		"bun.lock", "bun.lockb", "Cargo.lock", "poetry.lock", "uv.lock", "Pipfile.lock", "Gemfile.lock", "composer.lock"},
+		config.DefaultGuardrailSecondOpinionLane)
 
 	for _, bad := range []config.GuardrailLanesConfig{{Human: []string{".github/[ci"}}, {SecondOpinion: []string{"!"}}, {Human: []string{"/"}}} {
 		assert.Error(t, config.ValidateGuardrailLanes(bad), "%+v", bad)

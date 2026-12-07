@@ -56,8 +56,8 @@ func TestDoctorLanesWarnsMakefileOutsideHumanLane(t *testing.T) {
 	cfg := loadLanesWorkflow(t, "guardrails:\n  lanes:\n    human: [\".github/**\", \"WORKFLOW.md\"]\n", verify)
 	c := checkLanes(cfg)
 	out := renderLanes(c)
-	assert.Contains(t, out, "\nLanes\n  human: .github/**, WORKFLOW.md\n  second_opinion: off\n")
-	assert.NotContains(t, out, "(default)")
+	assert.Contains(t, out, "\nLanes\n  human: .github/**, WORKFLOW.md\n  second_opinion: "+
+		strings.Join(config.DefaultGuardrailSecondOpinionLane, ", ")+" (default)\n")
 	assert.Contains(t, out, "WARNING: impl: verify check test runs `make test`, defined by Makefile, which the agent can change without a human; add it to guardrails.lanes.human\n")
 	assert.Contains(t, out, "WARNING: impl: verify check web runs `cd web && pnpm test`, defined by web/package.json, which the agent can change without a human; add it to guardrails.lanes.human\n")
 	assert.NotContains(t, out, "verify check unit", "go test runs the code under test, not a definition file")

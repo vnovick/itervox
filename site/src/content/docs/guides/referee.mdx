@@ -101,6 +101,10 @@ second_opinion:
   `.golangci.yml` and `Makefile`. Build manifests (`package.json`,
   `pyproject.toml`, `go.mod`) are deliberately not in it: their tool sections
   cannot be told apart from their dependency lists by path.
+  And the default second_opinion lane: the dependency lockfiles `go.sum`,
+  `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`,
+  `bun.lock`, `bun.lockb`, `Cargo.lock`, `poetry.lock`, `uv.lock`,
+  `Pipfile.lock`, `Gemfile.lock` and `composer.lock`, at any depth.
 - The policy file is always added to the human lane, last, so no `!` pattern
   can exclude it.
 - `tools:` lists the deploy tools [`envcheck`](#referee-envcheck) inspects and

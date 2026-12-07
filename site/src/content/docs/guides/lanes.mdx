@@ -31,7 +31,7 @@ push takes the highest lane of any of its files.
 | Lane | Files | What happens |
 |---|---|---|
 | `human` | `guardrails.lanes.human` (default below) | The push waits for your approval. `merge_pr` never merges the pull request. |
-| `second_opinion` | `guardrails.lanes.second_opinion` (default: none) | The push goes through. `merge_pr` waits for an approving review from a reviewer on a different backend. |
+| `second_opinion` | `guardrails.lanes.second_opinion` (default: dependency lockfiles) | The push goes through. `merge_pr` waits for an approving review from a reviewer on a different backend. |
 | `auto` | everything else | Unchanged. |
 
 The default human lane is short on purpose. It lists the files that decide
@@ -64,6 +64,7 @@ guardrails:
 - Leave `human` out to keep the default.
 - Setting `human` **replaces** the default, so copy it to keep it.
 - `human: []` turns the human lane off.
+- Leave `second_opinion` out to keep its default, the dependency lockfiles: `go.sum`, `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `bun.lockb`, `Cargo.lock`, `poetry.lock`, `uv.lock`, `Pipfile.lock`, `Gemfile.lock` and `composer.lock`. Setting it replaces the default; `second_opinion: []` turns the lane off.
 
 Patterns are gitignore-style, over paths relative to the repository root:
 
@@ -293,11 +294,11 @@ Limits of this version:
 ```text
 Lanes
   human: .github/**, WORKFLOW.md
-  second_opinion: off
+  second_opinion: go.sum, package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, yarn.lock, bun.lock, bun.lockb, Cargo.lock, poetry.lock, uv.lock, Pipfile.lock, Gemfile.lock, composer.lock (default)
 WARNING: implementer: verify check test runs `make test`, defined by Makefile, which the agent can change without a human; add it to guardrails.lanes.human
 ```
 
-It shows the globs in effect (`(default)` when `human` is not set, `off` for
+It shows the globs in effect (`(default)` when a lane is not set, `off` for
 an empty list), warns when the human lane or the guardrails are off, and warns
 when a [signed check](/guides/signed-checks/) runs a command whose definition
 (`Makefile`, `package.json`, `tox.ini`, a script by relative path, …) is
