@@ -1375,6 +1375,12 @@ type ProfileDef struct {
 	Enabled          bool     `json:"enabled"`
 	AllowedActions   []string `json:"allowedActions,omitempty"`
 	CreateIssueState string   `json:"createIssueState,omitempty"`
+	// ModelServer is the profile's model_server as configured (a URL or a
+	// whole $VAR); "" for none.
+	ModelServer string `json:"modelServer,omitempty"`
+	// ModelServerSet is set when an upsert carried modelServer; without it
+	// the saved profile's value is kept.
+	ModelServerSet bool `json:"-"`
 }
 
 type AutomationTriggerDef = automationdef.Trigger
@@ -1719,6 +1725,11 @@ type Server struct {
 	// now, and server.allowed_origins for the socket's Origin check.
 	terminalTickets *terminalTickets
 	terminalsOpen   atomic.Int32
+	// terminalRecheck is terminalRecheckInterval when the server was made.
+	terminalRecheck time.Duration
+	// terminalChecked, when set (tests only), runs after each passing
+	// access check of an open terminal, before its watcher waits again.
+	terminalChecked func()
 	allowedOrigins  []string
 	// repoReadiness mirrors Config.RepoReadiness (#200).
 	repoReadiness RepoReadinessFunc
@@ -1793,6 +1804,7 @@ func New(cfg Config) *Server {
 		clientErrors:        cfg.ClientErrorLimiter,
 		sessions:            cfg.Sessions,
 		terminalTickets:     newTerminalTickets(),
+		terminalRecheck:     terminalRecheckInterval,
 		allowedOrigins:      cfg.AllowedOrigins,
 		repoReadiness:       cfg.RepoReadiness,
 		repoEvals:           cfg.RepoEvals,
