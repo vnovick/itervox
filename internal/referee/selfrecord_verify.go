@@ -73,10 +73,14 @@ func (f selfVerifyFlags) resolve(ctx context.Context) (selfExpect, error) {
 
 // verifyRecords is verify's report: every record's signature (and tree),
 // and every referee record's content against want.
-func verifyRecords(ctx context.Context, stdout, stderr io.Writer, run attest.RunFile, pub ed25519.PublicKey, treeDir string, f selfVerifyFlags) int {
+func verifyRecords(ctx context.Context, prog string, stdout, stderr io.Writer, run attest.RunFile, pub ed25519.PublicKey, treeDir string, f selfVerifyFlags) int {
+	fail := func(err error) int {
+		_, _ = fmt.Fprintf(stderr, "%s: %v\n", prog, err)
+		return exitError
+	}
 	want, err := f.resolve(ctx)
 	if err != nil {
-		return failf(stderr, "verify", "%v", err)
+		return fail(err)
 	}
 	last := -1
 	want.policies = map[string]attest.RefereePolicy{}
@@ -93,14 +97,14 @@ func verifyRecords(ctx context.Context, stdout, stderr io.Writer, run attest.Run
 			continue
 		}
 		if want.policies[p], err = policyDigest(ctx, *f.dir, want.baseCommit, p); err != nil {
-			return failf(stderr, "verify", "%v", err)
+			return fail(err)
 		}
 	}
 	if want.required && last < 0 {
 		_, _ = fmt.Fprintf(stdout, "FAIL no referee record in %s (one is required)\n", run.Path)
 		return exitFailed
 	}
-	return attest.PrintVerificationWith(ctx, stdout, stderr, "referee verify", run, pub, attest.VerifyOptions{
+	return attest.PrintVerificationWith(ctx, stdout, stderr, prog, run, pub, attest.VerifyOptions{
 		TreeDir: treeDir,
 		Check: func(i int, r attest.Record) string {
 			if r.Kind != attest.KindReferee {

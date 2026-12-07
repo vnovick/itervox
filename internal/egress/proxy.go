@@ -155,11 +155,17 @@ func localAddress(ip net.IP) bool {
 		ip.IsUnspecified() || ip.IsMulticast() || ip.IsInterfaceLocalMulticast()
 }
 
-// decide applies the allowlist and records the decision.
+// decide applies the allowlist. A refusal is recorded here; an allowed
+// decision is recorded only once the dial settles it (refuseAfterDial, or
+// the serve path once it reached the upstream), so a
+// destination SafeDial then refuses as local is one refusal, not an allowed
+// connection and a refused one.
 func (p *Proxy) decide(method, host string, port int) Decision {
 	d := Decision{Host: normalizeHost(host), Port: port, Method: method}
 	d.Allowed, d.Reason = p.Allow.Allows(host, port)
-	p.record(d)
+	if !d.Allowed {
+		p.record(d)
+	}
 	return d
 }
 
@@ -230,6 +236,7 @@ func (p *Proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 		p.refuseAfterDial(w, d, err)
 		return
 	}
+	p.record(d)
 	hj, ok := w.(http.Hijacker)
 	if !ok {
 		_ = upstream.Close()
@@ -255,8 +262,9 @@ func (p *Proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 }
 
 // refuseAfterDial answers an allowed destination that could not be
-// reached; a destination SafeDial refused as local is a refusal like any
-// other and is recorded as one.
+// reached and records its decision (decide left it to the dial): a
+// destination SafeDial refused as local is a refusal like any other and is
+// recorded as one; any other failure stays an allowed decision.
 func (p *Proxy) refuseAfterDial(w http.ResponseWriter, d Decision, err error) {
 	if errors.Is(err, errLocalAddress) {
 		d.Allowed, d.Reason = false, ReasonLocalAddress
@@ -264,6 +272,7 @@ func (p *Proxy) refuseAfterDial(w http.ResponseWriter, d Decision, err error) {
 		refuse(w, d)
 		return
 	}
+	p.record(d)
 	slog.Warn("egress: upstream unreachable", "run", p.Label, "host", logging.RedactString(d.Host), "port", d.Port,
 		"error", logging.RedactString(err.Error()))
 	w.Header().Set("X-Itervox-Egress", "unreachable")
@@ -332,6 +341,7 @@ func (p *Proxy) serveForward(w http.ResponseWriter, r *http.Request) {
 		p.refuseAfterDial(w, d, err)
 		return
 	}
+	p.record(d)
 	defer func() { _ = resp.Body.Close() }()
 	for _, h := range hopHeaders {
 		resp.Header.Del(h)
