@@ -19,19 +19,14 @@ type VerifyOptions struct {
 	Check func(i int, r Record) string
 }
 
-// PrintVerification verifies every record of run with pub, prints one line
-// per record to out and returns the exit code: 0 when every record
-// verifies, 1 when one does not, 2 when treeDir's tree cannot be computed.
-// A non-empty treeDir also requires each check's tree to be the working tree
-// in treeDir now. prog prefixes error messages ("itervox attest verify").
-// It checks no record's content: `itervox attest verify` and `referee
-// verify` both go through referee.VerifyFile, which adds the referee
-// record checks with [PrintVerificationWith].
-func PrintVerification(ctx context.Context, out, errOut io.Writer, prog string, run RunFile, pub ed25519.PublicKey, treeDir string) int {
-	return PrintVerificationWith(ctx, out, errOut, prog, run, pub, VerifyOptions{TreeDir: treeDir})
-}
-
-// PrintVerificationWith is [PrintVerification] with [VerifyOptions].
+// PrintVerificationWith verifies every record of run with pub, prints one
+// line per record to out and returns the exit code: 0 when every record
+// verifies, 1 when one does not, 2 when opts.TreeDir's tree cannot be
+// computed. A non-empty opts.TreeDir also requires each check's tree to be
+// the working tree in that directory now. prog prefixes error messages
+// ("itervox attest verify"). `itervox attest verify` and `referee verify`
+// both reach it through referee.VerifyFile, which adds the referee record
+// checks in opts.
 func PrintVerificationWith(ctx context.Context, out, errOut io.Writer, prog string, run RunFile, pub ed25519.PublicKey, opts VerifyOptions) int {
 	treeDir := opts.TreeDir
 	trees := map[string]string{} // excludes key -> current tree in treeDir
