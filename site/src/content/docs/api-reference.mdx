@@ -596,6 +596,7 @@ endpoint.
 | `dispatch_resumed` | Dispatch resumed (`via`: `operator` or `expired`) | `via` |
 | `review_comment_posted` | An operator's line comment went to the running agent (`via: "agent"`) or the PR (`via: "github"`) (#238) | `via`, `runId` or `prUrl` |
 | `pr_review_submitted_by_operator` | An operator submitted a PR review from the dashboard (#238) | `prUrl`, `verdict` (`approve`, `request_changes`, `comment`), `count` |
+| `egress_refused` | A sandboxed run's egress proxy (`agent.egress: allowlist`) refused a connection; once per destination per run | `runId`, `kind` (`not_allowed`, `push_remote`, `local_address`, `bad_request`), `reason` (the destination `host:port`, never a URL) |
 
 Payloads are small and structured. They never contain agent output, prompt
 text, a question or reply, failure text or a guardrail command line; the
@@ -1285,6 +1286,64 @@ not_supported` (a daemon built without the endpoint). Every git call runs
 through `internal/gitexec` on the request's goroutine — never on the
 orchestrator's event loop — under a 15-second timeout.
 
+#### `GET /issues/{identifier}/lanes`
+
+**Viewer.** The [Lanes view](/guides/now-and-changes/#lanes-view): the same
+worktree-against-merge-base file list as `/diff`, each file in its
+[`guardrails.lanes`](/guides/lanes/) lane with the pattern that put it there,
+the audit findings on each file (the rules of `itervox referee audit`, with
+the line in the working tree), why the change needs a person, and the
+issue's stack split decision.
+
+```json
+{
+  "identifier": "ENG-12", "base": "origin/main", "mergeBase": "3f9c2e1d…",
+  "enforced": true, "lane": "human",
+  "files": [
+    {"path": ".github/workflows/ci.yml", "status": "modified", "additions": 1, "deletions": 0,
+     "lane": "human", "rule": ".github/**",
+     "findings": [{"kind": "finding", "path": ".github/workflows/ci.yml", "line": 10,
+                   "rule": "ci_continue_on_error", "message": "failure ignored in a CI workflow (…)",
+                   "text": "continue-on-error: true"}]},
+    {"path": "main.go", "status": "modified", "additions": 2, "deletions": 1, "lane": "auto", "findings": []}
+  ],
+  "reasons": [
+    {"kind": "finding", "path": ".github/workflows/ci.yml", "line": 10, "rule": "ci_continue_on_error", "…": "…"},
+    {"kind": "lane_rule", "path": ".github/workflows/ci.yml", "lane": "human", "rule": ".github/**"}
+  ],
+  "reasonsTotal": 2,
+  "split": {"order": "code_first", "reason": "…", "codeFiles": ["main.go"], "codeFilesTotal": 1,
+            "pipelineFiles": [".github/workflows/ci.yml"], "pipelineFilesTotal": 1,
+            "lowerBranch": "itervox/eng-12-code", "upperBranch": "itervox/eng-12",
+            "lowerPr": 41, "lowerPrUrl": "…", "upperPrUrl": "…"},
+  "recordedLane": "human", "approvalPending": true, "textAllowed": true
+}
+```
+
+- `enforced` is false when the guardrails are off or every lane is empty:
+  the files are still sorted by the configured patterns.
+- A reason's `kind` is `finding`, `lane_rule` or `tool_behaviour` (reserved;
+  nothing produces it yet). At most 10 findings per file and 20 reasons
+  (`reasonsTotal` counts them all); `findingsTruncated` when the diff was
+  only partly audited. Untracked files are audited as new files.
+- `lane` is the highest lane of every changed path, also those past the
+  2,000-file list (`truncated` is then true).
+- `split` is present once the run decided a [stack split](/guides/lanes/#stack-split-code-and-pipeline-as-two-pull-requests)
+  (`order` `combined` means one pull request, with the reason).
+- A finding's `text` is the added line. Like hunks it needs **operator**
+  (`textAllowed`); a viewer gets the rest without it. Every field is
+  redacted and clipped by the daemon. The same holds for
+  `inputRequired[].guardrailLaneReasons[].text` on `/state` and the SSE
+  stream; the question text (`context`) and the run context's
+  `pendingReasons` never carry the added line at any scope.
+- A held agent push's reasons are computed by the daemon from the worktree
+  and the pushed commits; `inputRequired[].guardrailLaneReasonsUnavailable`
+  is true when it could not recompute them (only the paths are shown).
+
+Errors as `/diff`. git runs on the request's goroutine, never on the event
+loop, under the same 15-second timeout; the split, the recorded lane and the
+pending approval come from the published snapshot.
+
 ### System visibility
 
 A run's resource use rides on the run context and the snapshot (see
@@ -1596,19 +1655,23 @@ a limited backend chip.
 Lists the model servers that profile commands point their agent at, for the
 desktop app's "Model servers" section (see
 [Local models](/guides/local-models/#in-the-desktop-app)). The daemon reads
-the same command assignments as `itervox doctor` (`ANTHROPIC_BASE_URL`,
-`OPENAI_BASE_URL`, `OPENAI_API_BASE`) from the live profile configuration,
-and never probes them:
+the same servers as `itervox doctor` — command assignments
+(`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `OPENAI_API_BASE`) and each
+profile's `model_server`, under the variable its backend reads — from the
+live profile configuration, and never probes them:
 
 ```json
-{"servers":[{"var":"ANTHROPIC_BASE_URL","url":"http://127.0.0.1:8000","profiles":["(default)","coder-local"],"pools":["local"],"remote":false}]}
+{"servers":[{"var":"ANTHROPIC_BASE_URL","url":"http://127.0.0.1:<port>","profiles":["(default)","coder-local"],"pools":["local"],"remote":false}]}
 ```
 
 One row per variable and URL. `profiles` are the enabled profiles using it
 (`(default)` is `agent.command`), `pools` their quota pools
 (`agent.profiles.<name>.pool`, `[]` when none). `remote` is `true` when
 `agent.ssh_hosts` is set, since those runs go to worker hosts. A URL taken
-from a variable (`$LOCAL_MODEL_URL`) has `"unchecked": true`. Viewer scope;
+from a variable in a command (`$LOCAL_MODEL_URL`) has `"unchecked": true`;
+a `model_server` variable is resolved at load and listed by its value. A row
+that a profile's `model_server` names has `"modelServer": true`, and its pool
+is the server's derived pool (its `model_server_name`, else `model-<profile>` after its first profile by name) unless the profile sets one. Viewer scope;
 below admin, credentials in a URL are redacted. With no model server
 configured the list is empty.
 
@@ -2135,14 +2198,20 @@ to this session in this mode, for the token that asked.
 
 The live terminal's WebSocket, authenticated by the ticket (no bearer
 header; the hub refuses it). The daemon runs `tmux attach-session` (`-r`
-for a read ticket) in a pseudo-terminal sized `cols` x `rows` and sends
+for a read ticket, with `-f ignore-size` on tmux 3.2+ so it never resizes
+the window) in a pseudo-terminal sized `cols` x `rows` and sends
 what it draws as binary frames. The client sends binary frames whose first
 byte is the op: `0x00` + bytes typed (ignored for a read ticket), `0x01` +
 cols + rows (uint16, big-endian) to resize. Closing the socket detaches;
 the session keeps running. Refusals before the upgrade:
 `401 ticket_invalid` / `ticket_expired`, `403 ticket_wrong_session`,
 `403 ticket_wrong_principal` (the token was revoked or lost the scope, or
-another token's header came with it), `403 origin_not_allowed`.
+another token's header came with it), `403 origin_not_allowed`. While it
+is open the daemon re-checks the ticket's token (every 30 s, and when the
+token store changes); a token that is revoked, expires, is rotated or no
+longer holds the mode's scope ends the socket with close code `4403` and
+the reason `token_revoked`, `token_expired`, `token_rotated`,
+`scope_insufficient` or `token_store_invalid`.
 
 #### `POST /api/v1/sessions`
 
@@ -2406,9 +2475,17 @@ Profile update body:
   "enabled": true,
   "allowedActions": ["comment", "provide_input"],
   "createIssueState": "Todo",
+  "modelServer": "http://127.0.0.1:<port>",
   "originalName": "old-name"
 }
 ```
+
+`modelServer` is the profile's `model_server` (an `http(s)` URL or a whole
+`$VAR`): absent keeps the saved value, `""` clears it. A value of another shape
+is `400 invalid_model_server`; a backend that cannot use one (OpenCode, Cursor,
+custom), an unset variable or a conflict with the command's own assignment
+fails the save. Below admin, `GET /settings/profiles` redacts credentials in
+it like the command.
 
 For schema `2` profiles, `soul` and `instructions` are written to the referenced
 `SOUL.md` and `INSTRUCTIONS.md` files. `prompt` is retained as a compatibility

@@ -35,6 +35,7 @@ import { EVIDENCE_CAPABILITY } from '../../queries/evidence';
 import { IssueNowPanel } from './changes/IssueNowPanel';
 import { IssueDetailTabs, type IssueDetailTab } from './changes/IssueDetailTabs';
 import { issueDetailTabList } from './changes/issueDetailTabList';
+import { useLanesTabRequest } from './changes/useLanesTabRequest';
 import { plainButtonClass } from '../ui/button/buttonRecipe';
 import { focusPathFor } from '../../hooks/useFocusIssue';
 import { Link } from 'react-router';
@@ -108,6 +109,7 @@ export default function IssueDetailSlide() {
     },
     [selectedIdentifier],
   );
+  useLanesTabRequest(selectedIdentifier, setTab); // an approval's "Why" link opens Changes → Lanes
 
   const close = useCallback(() => {
     setSelectedIdentifier(null);
