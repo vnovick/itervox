@@ -156,7 +156,8 @@ func (r *tmuxRig) boot() {
 		workspaceRoot: cfg.Workspace.Root, agentCommand: r.claude, processes: r.procs}
 	r.src = &pausableSource{inner: sessionSource{
 		scanner: &extsessions.Scanner{Options: extsessions.Options{ClaudeProjectsDir: filepath.Join(r.home, "projects"),
-			Window: 24 * time.Hour, Roots: []string{r.project}}, Processes: r.procs},
+			OmpSessionsDir: filepath.Join(r.home, "omp-sessions"),
+			Window:         24 * time.Hour, Roots: []string{r.project}}, Processes: r.procs},
 		detect:  detect,
 		project: r.project,
 	}}
@@ -301,10 +302,10 @@ func TestPaneMatchedToSessionByProcessAncestry(t *testing.T) {
 	procs := []extsessions.Process{{PID: 10, PPID: 1}, {PID: 11, PPID: 10}, {PID: 12, PPID: 11}, {PID: 20, PPID: 1}, {PID: 21, PPID: 20}}
 	panes := []tmuxctl.Pane{{ID: "%1", PID: 10, Cwd: dir, Session: "a"}, {ID: "%2", PID: 20, Cwd: other, Session: "b"}}
 	sessions := []extsessions.Session{
-		{ID: "newer", Cwd: dir, PID: 12, UpdatedAt: now},
-		{ID: "older", Cwd: dir, PID: 12, UpdatedAt: now.Add(-time.Hour)},
-		{ID: "elsewhere", Cwd: dir, PID: 21, UpdatedAt: now},
-		{ID: "no-process", Cwd: dir, UpdatedAt: now},
+		{ID: "newer", Backend: "claude", Cwd: dir, PID: 12, UpdatedAt: now},
+		{ID: "older", Backend: "claude", Cwd: dir, PID: 12, UpdatedAt: now.Add(-time.Hour)},
+		{ID: "elsewhere", Backend: "codex", Cwd: dir, PID: 21, UpdatedAt: now},
+		{ID: "no-process", Backend: "claude", Cwd: dir, UpdatedAt: now},
 	}
 	matchSessionPanes(sessions, procs, panes)
 	assert.Equal(t, extsessions.TmuxPane{ID: "%1", Label: "a:0.0", Session: "a"}, sessions[0].TmuxPane)
@@ -317,6 +318,16 @@ func TestPaneMatchedToSessionByProcessAncestry(t *testing.T) {
 	assert.Equal(t, "%1", swapped[1].TmuxPane.ID)
 	assert.Empty(t, sessions[2].TmuxPane.ID, "a pane in another directory is not matched")
 	assert.Empty(t, sessions[3].TmuxPane.ID)
+
+	// An omp session is matched like a Claude/Codex one; a CLI whose keys
+	// itervox does not know is never given the pane it runs in.
+	omp := []extsessions.Session{{ID: "omp", Backend: extsessions.BackendOmp, Cwd: dir, PID: 12, UpdatedAt: now}}
+	matchSessionPanes(omp, procs, panes)
+	assert.Equal(t, extsessions.TmuxPane{ID: "%1", Label: "a:0.0", Session: "a"}, omp[0].TmuxPane,
+		"an omp session is matched to the pane it runs in")
+	unknown := []extsessions.Session{{ID: "unknown", Backend: "other-cli", Cwd: dir, PID: 12, UpdatedAt: now}}
+	matchSessionPanes(unknown, procs, panes)
+	assert.Empty(t, unknown[0].TmuxPane.ID, "an unknown CLI's session stays read-only")
 }
 
 // With sessions.tmux_control on, a message to a hand-started session in a

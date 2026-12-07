@@ -10,9 +10,9 @@ const maxTrackedSessionCosts = 1024
 // sessionCostLedger turns per-turn cost into the session-cumulative figure
 // TurnResult.CostUSD carries (CORE-091: Claude's total_cost_usd is
 // cumulative for the session, and the orchestrator counts its increase).
-// OpenCode reports cost per step and the custom protocol per turn, so their
-// runners add each turn's cost to the session's running total here. Safe
-// for concurrent turns.
+// OpenCode reports cost per step, omp per model request and the custom
+// protocol per turn, so their runners add each turn's cost to the
+// session's running total here. Safe for concurrent turns.
 type sessionCostLedger struct {
 	mu    sync.Mutex
 	total map[string]float64

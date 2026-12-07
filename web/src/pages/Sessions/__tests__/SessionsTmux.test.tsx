@@ -297,6 +297,43 @@ describe('Sessions panel — tmux', () => {
     expect(screen.queryByTestId('session-badge-tmux')).toBeNull();
   });
 
+  it('keeps a hand-started omp session outside tmux read-only, with an omp tmux hint and Esc', () => {
+    mocks.sessions = [{ ...HAND_PLAIN, backend: 'omp', status: 'running', pid: 77 }];
+    const { unmount } = renderAt();
+    expect(screen.getByTestId('session-readonly')).toHaveTextContent('read-only');
+    expect(screen.getByTestId('session-tmux-hint')).toHaveTextContent(
+      'Run omp inside tmux and enable sessions.tmux_control to control it from here.',
+    );
+    expect(screen.getByTestId('session-stop-hint')).toHaveTextContent(
+      'Stop it in its own terminal: Esc stops its turn, Ctrl-C twice quits omp, or kill 77.',
+    );
+    expect(screen.getByTestId('session-tab-detail')).toHaveTextContent(
+      'started outside itervox · omp',
+    );
+    expect(screen.queryByRole('textbox')).toBeNull();
+    unmount();
+    mocks.tmux = MISSING;
+    renderAt();
+    expect(screen.getByTestId('tmux-missing-composer')).toBeInTheDocument();
+  });
+
+  it('controls a hand-started omp session in tmux; its Stop sends Esc and never kills', async () => {
+    const user = userEvent.setup();
+    mocks.sessions = [{ ...HAND_IN_TMUX, id: 'omp-1', backend: 'omp' }];
+    renderAt();
+    expect(
+      screen.getByRole('textbox', { name: 'Text to type into the session' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Force stop' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Stop session' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('Sends Esc to omp');
+    expect(dialog).toHaveTextContent('confirm it in the pane');
+    expect(dialog).toHaveTextContent('it never kills it');
+    await user.click(within(dialog).getByRole('button', { name: 'Send Esc' }));
+    expect(mocks.stopMutate).toHaveBeenCalledWith({ id: 'omp-1', force: false });
+  });
+
   it('warns in a banner and in the composer, and disables New session, when tmux is missing', async () => {
     const user = userEvent.setup();
     mocks.tmux = MISSING;

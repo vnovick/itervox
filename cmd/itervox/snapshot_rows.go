@@ -647,7 +647,7 @@ func reviewRow(snap orchestrator.State, identifier string) *server.IssueReviewRo
 	for _, v := range verdicts {
 		vr := server.ReviewVerdictRow{Profile: v.Profile, Verdict: v.Verdict, Reasons: v.Reasons, RecordedAt: v.RecordedAt}
 		for _, c := range v.Comments {
-			vr.Comments = append(vr.Comments, server.ReviewCommentRow{Path: c.Path, Line: c.Line, Body: c.Body})
+			vr.Comments = append(vr.Comments, server.ReviewCommentRow{Path: c.Path, Line: c.Line, Body: c.Body, Priority: c.Priority})
 		}
 		row.Verdicts = append(row.Verdicts, vr)
 	}

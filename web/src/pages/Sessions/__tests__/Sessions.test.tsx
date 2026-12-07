@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import Sessions from '../index';
@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   fetchNextPage: vi.fn(),
   transcript: [] as TranscriptEntry[],
   hasNextPage: false,
+  historyCut: false,
   inlineInput: false,
   phrases: [] as Array<{ label: string; message: string }>,
 }));
@@ -34,6 +35,7 @@ vi.mock('../../../queries/sessions', async (importOriginal) => ({
     hasNextPage: mocks.hasNextPage,
     fetchNextPage: mocks.fetchNextPage,
     isFetchingNextPage: false,
+    historyCut: mocks.historyCut,
   }),
 }));
 
@@ -155,6 +157,7 @@ beforeEach(() => {
     { role: 'assistant', kind: 'text', text: 'Done', truncated: true },
   ];
   mocks.hasNextPage = false;
+  mocks.historyCut = false;
   mocks.sendMutate.mockReset();
   mocks.provideMutate.mockReset();
   mocks.dismissMutate.mockReset();
@@ -321,6 +324,19 @@ describe('Sessions page', () => {
       expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
       await user.click(screen.getByRole('button', { name: 'Load earlier messages' }));
       expect(mocks.fetchNextPage).toHaveBeenCalled();
+    });
+
+    it('says when older history of a large transcript is not shown', () => {
+      mocks.sessions = [HAND_EXITED];
+      renderAt();
+      expect(screen.queryByTestId('transcript-history-cut')).toBeNull();
+      cleanup();
+      mocks.historyCut = true;
+      renderAt();
+      expect(screen.getByTestId('transcript-history-cut')).toHaveTextContent(
+        'Older history not shown',
+      );
+      expect(screen.getAllByTestId('transcript-entry')).toHaveLength(3);
     });
 
     it('shows a running hand-started session read-only, with why it counts as running', () => {

@@ -6,7 +6,8 @@
 //
 //   - skills: Provider "claude" → Claude, "codex" → Codex, "shared"/"" → both
 //     (a plugin's skills follow the plugin's provider);
-//   - subagents: Claude only (Codex has no subagents);
+//   - subagents: Claude only (Codex has no subagents; omp task agents,
+//     Provider "omp", are not Claude subagents);
 //   - prompts (~/.codex/prompts, run as /prompts:<name>): Codex only.
 
 import type { SkillsInventory } from '../../../types/schemas';
@@ -62,7 +63,11 @@ export function backendItems(
     for (const s of p.Skills ?? []) add('skill', s.Name, `plugin:${p.Name}`, s.Description);
   }
   if (backend !== 'codex') {
-    for (const a of inv.Subagents ?? []) add('subagent', a.Name, a.Source, a.Description);
+    for (const a of inv.Subagents ?? []) {
+      if (!backend || a.Provider === '' || a.Provider === 'claude') {
+        add('subagent', a.Name, a.Source, a.Description);
+      }
+    }
     for (const p of inv.Plugins ?? []) {
       if (p.Provider && p.Provider !== 'claude') continue;
       for (const a of p.Agents ?? []) add('subagent', a.Name, `plugin:${p.Name}`, a.Description);

@@ -1269,6 +1269,7 @@ func (o *Orchestrator) storeSnap(s State) {
 	o.saveInputRequiredToDisk(snap.InputRequiredIssues, snap.PendingInputResumes, snap.DismissedInputQuestions)
 	o.saveAutomationQueueToDisk(snap.AutomationQueue, snap.AutomationQueueOrder, snap.AutomationQueueBackpressure, snap.DependencyAudit, snap.DependencyTransitionSeq, snap.CronCursors)
 	o.savePREventsToDisk(snap) // #173
+	o.savePROutcomesToDisk(snap)
 	if o.OnStateChange != nil {
 		o.OnStateChange()
 	}
@@ -1292,7 +1293,8 @@ func copyInputRequiredMap(m map[string]*InputRequiredEntry) map[string]*InputReq
 			continue
 		}
 		e := *v
-		e.GuardrailLanePaths = cloneSlice(v.GuardrailLanePaths) // its one reference field
+		e.GuardrailLanePaths = cloneSlice(v.GuardrailLanePaths)     // its reference fields
+		e.GuardrailLaneReasons = cloneSlice(v.GuardrailLaneReasons) // (LaneReason holds no reference)
 		cp[k] = &e
 	}
 	return cp
