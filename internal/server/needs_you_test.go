@@ -57,6 +57,15 @@ func TestNeedsYouSummaryIsRedactedAndBounded(t *testing.T) {
 	assert.Contains(t, s, "ANTHROPIC_API_KEY=")
 	assert.NotContains(t, s, "\x1b")
 
+	// A secret where the cut falls: redacted first, nothing of it survives.
+	// Cut first, the URL would lose its "@" and its password would slip
+	// past the redaction.
+	pass := "hunter2hunter2hunter2hunter2"
+	cut := needsYouSummary(strings.Repeat("x", 170) + " clone https://bob:" + pass + "@example.com/repo.git please")
+	assert.Equal(t, needsYouSummaryRunes, len([]rune(cut)))
+	assert.NotContains(t, cut, "hunter2")
+	assert.NotContains(t, cut, "bob:")
+
 	long := needsYouSummary(strings.Repeat("é", 500))
 	assert.Equal(t, needsYouSummaryRunes, len([]rune(long)))
 	assert.True(t, strings.HasSuffix(long, "…"))

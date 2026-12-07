@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/vnovick/itervox/internal/guardrails"
+	"github.com/vnovick/itervox/internal/server"
 )
 
 // The parts of GET /api/v1/state that `itervox watch` and `itervox approve`
@@ -21,7 +22,10 @@ type watchState struct {
 		DueAt      time.Time `json:"dueAt"`
 		Error      string    `json:"error"`
 	} `json:"retrying"`
-	InputRequired   []watchInput `json:"inputRequired"`
+	InputRequired []watchInput `json:"inputRequired"`
+	// NeedsYou is the daemon's "Needs you" lane (server.BuildNeedsYou);
+	// absent from an older daemon and when nothing waits.
+	NeedsYou        []server.NeedsYouRow `json:"needsYou"`
 	AutomationQueue []struct {
 		Identifier   string `json:"identifier"`
 		AutomationID string `json:"automationId"`
@@ -73,13 +77,15 @@ type watchInput struct {
 	GuardrailLaneReasonsTotal int                     `json:"guardrailLaneReasonsTotal"`
 }
 
-// since is when the request started waiting; zero when unknown.
-func (in watchInput) since() time.Time {
-	t, err := time.Parse(time.RFC3339, in.QueuedAt)
-	if err != nil || t.Year() <= 1 {
-		return time.Time{}
+// inputRows is the input-required rows in the daemon's own shape, for
+// server.BuildNeedsYou when the daemon sent no lane.
+func (st *watchState) inputRows() []server.InputRequiredRow {
+	rows := make([]server.InputRequiredRow, len(st.InputRequired))
+	for i, in := range st.InputRequired {
+		rows[i] = server.InputRequiredRow{Identifier: in.Identifier, State: in.State, Context: in.Context,
+			QueuedAt: in.QueuedAt, GuardrailApproval: in.GuardrailApproval, GuardrailLanePaths: in.GuardrailLanePaths}
 	}
-	return t
+	return rows
 }
 
 // waiting reports whether the entry waits for a human (not an answered
