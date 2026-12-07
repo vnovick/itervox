@@ -51,6 +51,9 @@ func TestKeygenRunVerify(t *testing.T) {
 	require.Len(t, recs, 9, "a check, a seal and a referee record per run")
 	assert.Equal(t, 3, recs[3].ExitCode)
 	assert.True(t, recs[3].Pipefail)
+	assert.Equal(t, "argv", recs[6].Name)
+	assert.False(t, recs[6].Shell, "an argv command runs without a shell")
+	assert.Equal(t, []string{"false", "ignored-arg"}, recs[6].Argv)
 
 	code, out, errOut = referee(t, nil, "verify", records, "--pubkey", pub, "--tree", r.dir)
 	require.Equal(t, 0, code, out+errOut)
@@ -77,4 +80,30 @@ func TestKeygenRunVerify(t *testing.T) {
 	code, _, errOut = referee(t, nil, "run", "--dir", r.dir, "--name", "x", "--key", filepath.Join(inside, attest.KeyFileName), "--out", records, "--", "true")
 	assert.Equal(t, 2, code)
 	assert.Contains(t, errOut, "inside the working tree")
+}
+
+// TestRunWarnsWhenSealHasNoTreeHash: when the tree cannot be hashed after
+// the check (here the check moves .git away), run says the seal has no tree
+// hash and that verify will reject the run, instead of a silent exit 0.
+func TestRunWarnsWhenSealHasNoTreeHash(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("checks are bash command lines")
+	}
+	r := newTestRepo(t)
+	r.commit("base", map[string]string{"main.go": "package main\n"})
+	keys := t.TempDir()
+	code, _, errOut := referee(t, nil, "keygen", "--out", keys)
+	require.Equal(t, 0, code, errOut)
+	records := filepath.Join(t.TempDir(), "records.jsonl")
+	code, out, errOut := referee(t, nil, "run", "--dir", r.dir, "--name", "t", "--key", filepath.Join(keys, attest.KeyFileName),
+		"--out", records, "--", "mv .git .git.moved")
+	t.Cleanup(func() { _ = os.Rename(filepath.Join(r.dir, ".git.moved"), filepath.Join(r.dir, ".git")) })
+	require.Equal(t, 0, code, out+errOut)
+	recs, err := attest.ReadFile(records)
+	require.NoError(t, err)
+	require.Len(t, recs, 3)
+	require.Empty(t, recs[0].TreeError, "the check's own tree hash was taken before it ran")
+	require.NotEmpty(t, recs[1].TreeError, "the seal's tree hash fails")
+	assert.Contains(t, errOut, "the seal has no tree hash")
+	assert.Contains(t, errOut, "verify will reject this run")
 }

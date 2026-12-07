@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"io"
-	"sort"
 	"strings"
 	"time"
 
@@ -106,43 +105,48 @@ type prompt struct {
 // watchReasonsShown is how many reasons the text view prints per prompt.
 const watchReasonsShown = 3
 
-// prompts lists the requests waiting for a human, oldest first (requests
-// whose wait is unknown last, then by identifier).
+// prompts lists the requests waiting for a human: the daemon's "Needs you"
+// lane (server.BuildNeedsYou — its order, kind, one-line summary and
+// waiting time), with the commands that answer each and, for a held push,
+// the lane reasons from its input-required row. A daemon older than the
+// lane, or one with nothing waiting, sends no needsYou; the same derivation
+// then runs here over its input-required rows, so watch never words or
+// orders the lane differently from the dashboard.
 func (w *watcher) prompts(st *watchState) []prompt {
-	var out []prompt
+	lane := st.NeedsYou
+	if lane == nil {
+		lane = server.BuildNeedsYou(st.inputRows(), nil, "")
+	}
+	rows := make(map[string]watchInput, len(st.InputRequired))
 	for _, in := range st.InputRequired {
-		if !in.waiting() {
-			continue
+		if in.waiting() {
+			rows[in.Identifier] = in
 		}
+	}
+	out := make([]prompt, 0, len(lane))
+	for _, n := range lane {
 		var since *time.Time
-		if t := in.since(); !t.IsZero() {
+		if t, err := time.Parse(time.RFC3339, n.WaitingSince); err == nil && t.Year() > 1 {
 			t = t.UTC()
 			since = &t
 		}
-		if in.GuardrailApproval {
-			first, _, _ := strings.Cut(strings.TrimSpace(in.Context), "\n")
-			pr := prompt{Identifier: in.Identifier, Kind: "approval", Context: clip(redactLine(first), 120),
-				Command: w.approveCommandLine(in.Identifier), Reject: w.command("reply", in.Identifier, `"<why not>"`),
-				WaitingSince: since, pipeline: len(in.GuardrailLanePaths) > 0}
-			for _, r := range guardrails.LaneReasonLines(in.GuardrailLaneReasons, in.GuardrailLaneReasonsTotal, guardrails.MaxLaneReasonsShown) {
-				pr.Reasons = append(pr.Reasons, clip(redactLine(r), 160))
-			}
-			out = append(out, pr)
+		// The summary is already one redacted line; redactLine again keeps
+		// any escape sequence a daemon sent off the terminal.
+		summary := clip(redactLine(n.Summary), 120)
+		if n.Kind == server.NeedsYouQuestion {
+			out = append(out, prompt{Identifier: n.Identifier, Kind: "input", Context: summary,
+				Command: w.replyCommand(n.Identifier), WaitingSince: since})
 			continue
 		}
-		out = append(out, prompt{Identifier: in.Identifier, Kind: "input", Context: clip(redactLine(in.Context), 120),
-			Command: w.replyCommand(in.Identifier), WaitingSince: since})
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := out[i].WaitingSince, out[j].WaitingSince
-		switch {
-		case (a == nil) != (b == nil):
-			return a != nil
-		case a != nil && !a.Equal(*b):
-			return a.Before(*b)
+		pr := prompt{Identifier: n.Identifier, Kind: "approval", Context: summary,
+			Command: w.approveCommandLine(n.Identifier), Reject: w.command("reply", n.Identifier, `"<why not>"`),
+			WaitingSince: since, pipeline: n.Kind == server.NeedsYouPipelineChange}
+		in := rows[n.Identifier]
+		for _, r := range guardrails.LaneReasonLines(in.GuardrailLaneReasons, in.GuardrailLaneReasonsTotal, guardrails.MaxLaneReasonsShown) {
+			pr.Reasons = append(pr.Reasons, clip(redactLine(r), 160))
 		}
-		return out[i].Identifier < out[j].Identifier
-	})
+		out = append(out, pr)
+	}
 	return out
 }
 

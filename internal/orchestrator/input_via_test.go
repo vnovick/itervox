@@ -38,3 +38,37 @@ func TestProvideInputViaSlackIsRecordedOnTheFeed(t *testing.T) {
 	assert.Equal(t, FeedInputAnswered, last.Kind)
 	assert.Equal(t, "slack", last.Payload.Via)
 }
+
+// TestTrackerReplyRecordsActor (evidence report): a reply written on the
+// tracker names its author on the feed ("tracker:<name>"), both when it
+// answers an agent's question (input_answered) and when it decides a
+// guardrail approval (guardrail_approved).
+func TestTrackerReplyRecordsActor(t *testing.T) {
+	cfg := testConfig()
+	cfg.Agent.MaxConcurrentAgents = 0
+	issues := issuesWithQuestion(2)
+	tr := tracker.NewMemoryTracker(issues, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	o := New(cfg, tr, &blockedRunner{}, nil)
+	state := NewState(cfg)
+	for k, e := range inputRequiredState(issues).InputRequiredIssues {
+		state.InputRequiredIssues[k] = e
+	}
+	state.InputRequiredIssues["ENG-b"].GuardrailApprovalID = "approval-1"
+	tr.AddHumanComment("id-a", "blue")
+	tr.AddHumanComment("id-b", "approve")
+
+	state = o.checkTrackerReplies(t.Context(), state)
+
+	byKind := map[string]FeedPayload{}
+	for _, ev := range state.Feed {
+		byKind[ev.Kind+"/"+ev.Identifier] = ev.Payload
+	}
+	answered, ok := byKind[FeedInputAnswered+"/ENG-a"]
+	require.True(t, ok, "the tracker reply answered the question")
+	assert.Equal(t, "tracker", answered.Via)
+	assert.Equal(t, "tracker:Human", answered.Actor)
+	approved, ok := byKind[FeedGuardrailApproved+"/ENG-b"]
+	require.True(t, ok, "the tracker reply approved the held command")
+	assert.Equal(t, "tracker", approved.Via)
+	assert.Equal(t, "tracker:Human", approved.Actor)
+}

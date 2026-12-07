@@ -125,6 +125,11 @@ var _ server.IssueBackendPinChecker = (*orchestratorAdapter)(nil)
 // Likewise for the clear-breaker action (M3-close V1).
 var _ server.BackendBreakerClearer = (*orchestratorAdapter)(nil)
 
+// Likewise for merge_pr's per-PR lane check (guardrails.lanes.split): merge_pr
+// finds it by a type assertion, so a drifted signature would silently fall
+// back to the per-issue check and never grant a stack split's lower PR.
+var _ server.MergePRLaneChecker = (*orchestratorAdapter)(nil)
+
 // BH-M3-8: a stale hold (its breaker closed or probing for that very issue)
 // is not counted as held.
 func TestSnapshot_BackendHealthRows_HeldCountsActiveHoldsOnly(t *testing.T) {
