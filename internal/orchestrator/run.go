@@ -65,6 +65,11 @@ type runHandle struct {
 	// checks are the run's gate outcomes (evidence report), recorded by the
 	// worker (recordRunGate) and copied onto its CompletedRun at exit.
 	checks atomic.Pointer[RunChecks]
+	// reviewerBlock is why a read-only reviewer's verdict counts as a
+	// block (it changed the branch, or its baseline is unknown), recorded
+	// by its worker (setReviewerBlock) and carried by its exit, so the
+	// quorum does not depend on rewriting the verdict file.
+	reviewerBlock atomic.Pointer[string]
 	// steer carries operator messages from the event loop to the worker
 	// (#178). The loop only sends (non-blocking); the worker, or its runner
 	// during a live turn, receives.
@@ -124,6 +129,24 @@ func recordRunUsage(ctx context.Context, input, cached, output, cacheRead, cache
 		u.cost, u.session = prev.cost, prev.session
 	}
 	h.usage.Store(u)
+}
+
+// setReviewerBlock records why this reviewer run's verdict counts as a
+// block. Worker only.
+func setReviewerBlock(ctx context.Context, reason string) {
+	if h := runFrom(ctx); h != nil {
+		h.reviewerBlock.Store(&reason)
+	}
+}
+
+// reviewerBlockFrom is the reason setReviewerBlock recorded, or "".
+func reviewerBlockFrom(ctx context.Context) string {
+	if h := runFrom(ctx); h != nil {
+		if r := h.reviewerBlock.Load(); r != nil {
+			return *r
+		}
+	}
+	return ""
 }
 
 // settleRunUsage puts the run's final usage on its exit entry (#136). The
