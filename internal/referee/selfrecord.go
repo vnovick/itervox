@@ -10,13 +10,13 @@ import (
 	"io"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/vnovick/itervox/internal/attest"
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/guardrails"
 )
 
 // The referee's record of itself: every lanes, audit and run can also
@@ -83,21 +83,16 @@ func refereeBuild() (version, commit string) {
 const rulesetEpoch = 1
 
 // rulesetVersion names this build's rules: "<epoch>-<16 hex digits>".
-var rulesetVersion = computeRuleset(lineRules, config.DefaultGuardrailHumanLane)
+var rulesetVersion = computeRuleset(guardrails.WriteAuditRuleset, config.DefaultGuardrailHumanLane)
 
 // RulesetVersion is this build's ruleset version, as referee records name
 // it (`referee --version` prints it, for verify --expect-ruleset).
 func RulesetVersion() string { return rulesetVersion }
 
-func computeRuleset(rules []lineRule, humanLane []string) string {
+func computeRuleset(writeRules func(io.Writer), humanLane []string) string {
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "referee ruleset epoch %d\n", rulesetEpoch)
-	for _, r := range rules {
-		_, _ = fmt.Fprintf(h, "line\x00%s\x00%s\x00%s\x00%q\x00%t\n", r.ID, r.Message, r.Pattern.String(), r.Comment, r.Prepare != nil)
-	}
-	for _, re := range []*regexp.Regexp{thresholdKey, commitMessageArg, jsTestFile} {
-		_, _ = fmt.Fprintf(h, "regexp\x00%s\n", re.String())
-	}
+	writeRules(h)
 	for _, g := range humanLane {
 		_, _ = fmt.Fprintf(h, "human\x00%s\n", g)
 	}

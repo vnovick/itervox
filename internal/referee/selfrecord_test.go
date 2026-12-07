@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vnovick/itervox/internal/attest"
+	"github.com/vnovick/itervox/internal/guardrails"
 )
 
 const (
@@ -345,26 +347,19 @@ func TestSelfRecordFailsClosed(t *testing.T) {
 }
 
 // TestRulesetVersionChangesWithRules: the ruleset version is a hash of the
-// rule tables, so editing a rule's pattern, id or message, or the default
-// human lane, changes it without anyone bumping a constant.
+// rule tables (guardrails.WriteAuditRuleset, which has its own edit test)
+// and the default human lane, so a change to either changes it without
+// anyone bumping a constant.
 func TestRulesetVersionChangesWithRules(t *testing.T) {
 	assert.Regexp(t, regexp.MustCompile(`^1-[0-9a-f]{16}$`), rulesetVersion)
 	human := []string{"/.github/workflows/**"}
-	same := computeRuleset(lineRules, human)
-	assert.Equal(t, same, computeRuleset(slices.Clone(lineRules), slices.Clone(human)), "deterministic")
-
-	edits := map[string]func([]lineRule) []lineRule{
-		"pattern": func(rs []lineRule) []lineRule { rs[0].Pattern = regexp.MustCompile(`\bt\.Skip\(`); return rs },
-		"id":      func(rs []lineRule) []lineRule { rs[1].ID = "js_skip2"; return rs },
-		"message": func(rs []lineRule) []lineRule { rs[2].Message += "!"; return rs },
-		"comment": func(rs []lineRule) []lineRule { rs[3].Comment = []string{"//"}; return rs },
-		"removed": func(rs []lineRule) []lineRule { return rs[1:] },
-		"added":   func(rs []lineRule) []lineRule { return append(rs, rs[0]) },
-	}
-	for name, edit := range edits {
-		assert.NotEqual(t, same, computeRuleset(edit(slices.Clone(lineRules)), human), name)
-	}
-	assert.NotEqual(t, same, computeRuleset(lineRules, append(slices.Clone(human), "/Makefile")), "human lane")
+	same := computeRuleset(guardrails.WriteAuditRuleset, human)
+	assert.Equal(t, same, computeRuleset(guardrails.WriteAuditRuleset, slices.Clone(human)), "deterministic")
+	assert.NotEqual(t, same, computeRuleset(func(w io.Writer) {
+		guardrails.WriteAuditRuleset(w)
+		_, _ = io.WriteString(w, "line\x00extra\n")
+	}, human), "rules")
+	assert.NotEqual(t, same, computeRuleset(guardrails.WriteAuditRuleset, append(slices.Clone(human), "/Makefile")), "human lane")
 }
 
 // TestSelfRecordBuildFallsBack: an unstamped build ("dev", "none") names
