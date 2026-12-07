@@ -12,7 +12,7 @@ import (
 // TestLoadKeepsSkillsMCPAndBackendCommands (packs §5.2-§5.4): the load
 // keeps each skill's lock-checked bytes and description, which profile uses
 // which skill, the MCP servers, and a pack profile's command on every other
-// runnable backend its pack lists (omp has no runner here).
+// backend its pack lists, omp included.
 func TestLoadKeepsSkillsMCPAndBackendCommands(t *testing.T) {
 	wf := testProject(t, guardrailsOn)
 	files := designPackFiles()
@@ -44,10 +44,11 @@ func TestLoadKeepsSkillsMCPAndBackendCommands(t *testing.T) {
 		"codex":    `codex -m gpt-5-codex -c 'model_reasoning_effort="high"'`,
 		"cursor":   "cursor-agent --model auto",
 		"opencode": "opencode --model anthropic/claude-sonnet",
+		"omp":      "omp",
 	}, fixer.BackendCommands)
 	reviewer := cfg.Agent.Profiles["secfix.reviewer"]
 	assert.Equal(t, "claude", reviewer.Command)
-	assert.Equal(t, map[string]string{"codex": "codex", "cursor": "cursor-agent", "opencode": "opencode"}, reviewer.BackendCommands)
+	assert.Equal(t, map[string]string{"codex": "codex", "cursor": "cursor-agent", "opencode": "opencode", "omp": "omp"}, reviewer.BackendCommands)
 }
 
 // TestMCPCommandsAreLiteral: a pack's MCP command line carries no backend

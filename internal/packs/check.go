@@ -86,13 +86,13 @@ func Check(workflowPath, daemonVersion string, cfg *config.Config, env CheckEnv)
 		for _, n := range p.Notes {
 			out = append(out, Finding{Severity: SeverityInfo, Pack: ref, Message: n})
 		}
-		if m.Permissions.Egress != "" {
-			out = append(out, Finding{Severity: SeverityInfo, Pack: ref, Message: fmt.Sprintf("egress %q is recorded but not enforced: this daemon has no egress control yet", m.Permissions.Egress)})
-		}
 		if e.CursorApproveRepoMCPs {
 			out = append(out, Finding{Severity: SeverityInfo, Pack: ref, Message: "cursor_approve_repo_mcps is on (local layer): on Cursor CLI the repository's own MCP servers are approved along with the pack's"})
 		}
 		if cfg == nil {
+			if f, ok := egressFinding(m, ref, true); ok {
+				out = append(out, f)
+			}
 			continue
 		}
 		if len(m.Requires.Tracker) > 0 && cfg.Tracker.Kind != "" && cfg.Tracker.Kind != "memory" && !slices.Contains(m.Requires.Tracker, cfg.Tracker.Kind) {
@@ -101,6 +101,9 @@ func Check(workflowPath, daemonVersion string, cfg *config.Config, env CheckEnv)
 		rp, ok := resolvedPack(cfg, e.Name)
 		if !ok {
 			continue
+		}
+		if f, ok := egressFinding(m, ref, rp.EgressEnforced); ok {
+			out = append(out, f)
 		}
 		if rp.OverridePermissions {
 			if len(rp.Loosened) == 0 {
@@ -112,6 +115,29 @@ func Check(workflowPath, daemonVersion string, cfg *config.Config, env CheckEnv)
 		}
 	}
 	return out
+}
+
+// egressFinding says how the envelope's egress: allowlist holds: enforced
+// is the resolved pack's EgressEnforced (every profile runs with the
+// envelope's egress; config load already required isolation: process).
+func egressFinding(m Manifest, ref string, enforced bool) (Finding, bool) {
+	if m.Permissions.Egress != config.EgressAllowlist {
+		return Finding{}, false
+	}
+	if !enforced {
+		return Finding{Severity: SeverityWarning, Pack: ref, Message: `egress "allowlist" is not enforced on every profile: override_permissions (local layer) lets the project widen it (see the loosened envelope)`}, true
+	}
+	reach := "only the hosts in its egress_allow"
+	if len(m.Permissions.EgressAllow) == 0 {
+		reach = "no host of its own"
+	}
+	switch d := m.Permissions.EgressDefaults; {
+	case d == nil:
+		reach += ", plus the default model API and package registry hosts unless agent.egress_defaults is off"
+	case *d:
+		reach += ", plus the default model API and package registry hosts"
+	}
+	return Finding{Severity: SeverityInfo, Pack: ref, Message: fmt.Sprintf(`egress "allowlist" is enforced: the pack's profiles run sandboxed (isolation: process) with egress: allowlist, reaching %s`, reach)}, true
 }
 
 // UnsupportedBackendFinding is doctor's warning for a profile of rp that

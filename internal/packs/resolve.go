@@ -256,9 +256,8 @@ func packProfile(p Pack, name string, rp config.ResolvedPack) (config.AgentProfi
 }
 
 // profileBackend is the backend a pack profile runs on: its own, else the
-// first backend the pack lists that this daemon can run. A listed backend
-// the daemon cannot run (omp, until it has a runner) falls back to the next
-// one it can.
+// first backend the pack lists that this daemon can run. A profile backend
+// the daemon does not run falls back to the first listed one it does.
 func profileBackend(m Manifest, def Profile) (string, error) {
 	if def.Backend != "" && config.IsSupportedBackend(def.Backend) {
 		return def.Backend, nil

@@ -40,7 +40,7 @@ const (
 	MCPRouteEnv = "env"
 	// MCPRouteWorktreeFile: the CLI's project file in the worktree,
 	// written for the run and removed (or restored) after it (cursor
-	// .cursor/mcp.json with --approve-mcps).
+	// .cursor/mcp.json with --approve-mcps; omp .omp/mcp.json).
 	MCPRouteWorktreeFile = "worktree_file"
 )
 
@@ -51,15 +51,14 @@ type MCPRoute struct {
 	Note string
 }
 
-// mcpRoutes is the delivery route of every backend (design §5.3). omp is
-// registered with no route: this base has no omp runner (its route is a
-// worktree .omp/mcp.json once it has one). custom runs an unknown CLI.
+// mcpRoutes is the delivery route of every backend (design §5.3). custom
+// runs an unknown CLI.
 var mcpRoutes = map[string]MCPRoute{
 	"claude":   {Kind: MCPRouteConfigFile},
 	"codex":    {Kind: MCPRouteFlags},
 	"opencode": {Kind: MCPRouteEnv},
 	"cursor":   {Kind: MCPRouteWorktreeFile},
-	"omp":      {Note: "this build has no omp runner (its route will be the worktree's .omp/mcp.json)"},
+	"omp":      {Kind: MCPRouteWorktreeFile},
 	"custom":   {Note: "a custom backend's CLI has no known way to receive MCP servers"},
 }
 
@@ -90,7 +89,7 @@ func marshalJSON(v any, indent bool) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// mcpServersObject is the "mcpServers" object Claude Code and Cursor read:
+// mcpServersObject is the "mcpServers" object Claude Code, Cursor and omp read:
 // stdio servers with env values written as references in the CLI's own
 // expansion syntax (ref formats NAME).
 func mcpServersObject(servers []MCPServer, ref func(string) string) map[string]any {
@@ -231,22 +230,49 @@ const CursorMCPFile = ".cursor/mcp.json"
 // content is kept and the servers added; a server it already defines
 // under the same name is an error.
 func CursorMCPConfig(servers []MCPServer, existing []byte) ([]byte, error) {
+	return mergeMCPServersFile("cursor", CursorMCPFile, servers, existing, func(n string) string { return "${env:" + n + "}" })
+}
+
+// OmpMCPFile is omp's project MCP file, relative to the worktree. omp
+// reads <cwd>/.omp/mcp.json (and .omp/.mcp.json) as project MCP config
+// (omp packages/coding-agent/src/discovery/builtin.ts:249-250; the project
+// dir is SOURCE_PATHS.native.projectDir, discovery/helpers.ts:45, which is
+// CONFIG_DIR_NAME ".omp", packages/utils/src/dirs.ts:29) with
+// no approval step: project MCP config is on unless the operator turned
+// off mcp.enableProjectConfig (packages/coding-agent/src/mcp/settings.ts:8-12,
+// default true), so no flag is passed.
+const OmpMCPFile = ".omp/mcp.json"
+
+// OmpMCPConfig is the .omp/mcp.json content for servers: {"mcpServers":
+// {name: {type: "stdio", command, args, env}}} (the keys omp reads,
+// builtin.ts:132-238), env values as ${NAME}, which omp expands from its
+// own environment (expandEnvVarsDeep, discovery/helpers.ts:502-512; an
+// unset name stays literal). existing is the repository's own file (nil
+// for none): its content is kept and the servers added; a server it
+// already defines under the same name is an error.
+func OmpMCPConfig(servers []MCPServer, existing []byte) ([]byte, error) {
+	return mergeMCPServersFile("omp", OmpMCPFile, servers, existing, func(n string) string { return "${" + n + "}" })
+}
+
+// mergeMCPServersFile adds servers to the "mcpServers" object of a CLI's
+// project MCP file (existing, nil for none), env values written by ref.
+func mergeMCPServersFile(cli, file string, servers []MCPServer, existing []byte, ref func(string) string) ([]byte, error) {
 	cfg := map[string]any{}
 	if len(bytes.TrimSpace(existing)) > 0 {
 		if err := json.Unmarshal(existing, &cfg); err != nil {
-			return nil, fmt.Errorf("agent: cursor: the repository's %s is not a JSON object: %w", CursorMCPFile, err)
+			return nil, fmt.Errorf("agent: %s: the repository's %s is not a JSON object: %w", cli, file, err)
 		}
 	}
 	list, _ := cfg["mcpServers"].(map[string]any)
 	if list == nil {
 		if _, set := cfg["mcpServers"]; set {
-			return nil, fmt.Errorf("agent: cursor: the repository's %s sets mcpServers to something other than an object", CursorMCPFile)
+			return nil, fmt.Errorf("agent: %s: the repository's %s sets mcpServers to something other than an object", cli, file)
 		}
 		list = map[string]any{}
 	}
-	for name, srv := range mcpServersObject(servers, func(n string) string { return "${env:" + n + "}" }) {
+	for name, srv := range mcpServersObject(servers, ref) {
 		if _, dup := list[name]; dup {
-			return nil, fmt.Errorf("agent: cursor: the repository's %s already defines an MCP server %q", CursorMCPFile, name)
+			return nil, fmt.Errorf("agent: %s: the repository's %s already defines an MCP server %q", cli, file, name)
 		}
 		list[name] = srv
 	}

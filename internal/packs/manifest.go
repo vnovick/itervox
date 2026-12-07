@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/egress"
 	"github.com/vnovick/itervox/internal/logging"
 )
 
@@ -302,9 +303,19 @@ func (m *Manifest) validate(raw map[string]any, daemonVersion string) error {
 		if !hostRe.MatchString(h) {
 			return fmt.Errorf("permissions.egress_allow[%d]: %q is not a host, host:port or *.domain", i, h)
 		}
+		// The run's own parser: an entry the egress proxy would refuse
+		// (a wildcard on a top-level domain) is refused here.
+		if _, err := egress.ParseRule(h); err != nil {
+			return fmt.Errorf("permissions.egress_allow[%d]: %w", i, err)
+		}
 	}
-	if len(m.Permissions.EgressAllow) > 0 && m.Permissions.Egress != "allowlist" {
+	if len(m.Permissions.EgressAllow) > 0 && m.Permissions.Egress != config.EgressAllowlist {
 		return errors.New("permissions.egress_allow needs egress: allowlist")
+	}
+	// The allowlist holds only inside the sandbox (config.ValidateEgress):
+	// an envelope that asks for one without it is a promise no run keeps.
+	if m.Permissions.Egress == config.EgressAllowlist && m.Permissions.Isolation != config.IsolationProcess {
+		return errors.New(`permissions.egress "allowlist" needs isolation: process`)
 	}
 	for i, p := range slices.Concat(m.Permissions.Lanes.Human, m.Permissions.Lanes.SecondOpinion) {
 		if strings.TrimSpace(p) == "" || strings.HasPrefix(p, "!") {

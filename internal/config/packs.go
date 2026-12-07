@@ -135,9 +135,12 @@ type ResolvedPack struct {
 	// requires.env (names; a trailing "?" marks an optional variable).
 	RequiredTools []string
 	RequiredEnv   []string
-	// EgressEnforced is false while the profile configuration has no egress
-	// setting to enforce the envelope's egress keys with (#349 unmerged):
-	// the keys are parsed, validated and recorded only.
+	// EgressEnforced is true when the envelope sets egress: allowlist and
+	// every profile of the pack runs with it (each profile's egress and
+	// egress_allow come from the envelope, never wider; config load
+	// requires isolation: process for them, config.ValidateEgress). It is
+	// false when the envelope sets no egress allowlist, or when
+	// override_permissions lets the project loosen it (Loosened says how).
 	EgressEnforced bool
 }
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/egress"
 	"github.com/vnovick/itervox/internal/playbook"
 	"github.com/vnovick/itervox/internal/rules"
 )
@@ -67,8 +68,17 @@ func TestLoadAddsPackProfilesPlaybooksAndRules(t *testing.T) {
 	assert.Equal(t, "secfix.reviewer", cfg.Agent.ReviewerProfile)
 	// Its human lane paths join the guardrails lanes.
 	assert.Contains(t, cfg.Guardrails.Lanes.Human, "**/auth/**")
-	assert.False(t, rp.EgressEnforced, "egress is recorded, not enforced, on this base")
+	// The envelope's egress is the profile's: allowlist, its hosts, its
+	// defaults (design §4), enforced by the run's egress proxy.
+	assert.True(t, rp.EgressEnforced)
 	assert.Equal(t, "allowlist", rp.Permissions.Egress)
+	assert.Equal(t, config.EgressAllowlist, fixer.Egress)
+	assert.Equal(t, []string{"registry.npmjs.org", "pypi.org", "api.osv.dev"}, fixer.EgressAllow)
+	require.NotNil(t, fixer.EgressDefaults)
+	assert.True(t, *fixer.EgressDefaults)
+	eg := config.ResolveEgress(fixer, cfg.Agent, fixer.Backend, fixer.Command, nil)
+	assert.True(t, eg.On, "a run of the profile has egress: allowlist")
+	assert.Contains(t, eg.Allow, "api.osv.dev")
 
 	got, ok := cfg.PackForProfile("secfix.fixer")
 	require.True(t, ok)
@@ -232,7 +242,10 @@ func TestLoadRefusesGuardrailsOffUnderPushDaemon(t *testing.T) {
 // project layer is refused; in the local layer it lets the loosening through
 // and records it.
 func TestOverridePermissionsOnlyInLocalLayer(t *testing.T) {
-	front := guardrailsOn + "agent:\n  profiles:\n    secfix.fixer:\n      command: claude\n      soul_file: s.md\n      instructions_file: i.md\n      isolation: none\n"
+	// isolation: none cannot keep the envelope's egress allowlist: the
+	// project must turn egress off too (a second loosening), or the load
+	// fails (below), so no run has an allowlist nothing enforces.
+	front := guardrailsOn + "agent:\n  profiles:\n    secfix.fixer:\n      command: claude\n      soul_file: s.md\n      instructions_file: i.md\n      isolation: none\n      egress: \"off\"\n"
 	withOverride := `{ "packs": [{ "name": "acme/secfix", "version": "^1.2", "override_permissions": true }] }`
 
 	wf := testProject(t, front)
@@ -249,9 +262,21 @@ func TestOverridePermissionsOnlyInLocalLayer(t *testing.T) {
 	require.NoError(t, err)
 	rp := cfg.Packs[0]
 	assert.True(t, rp.OverridePermissions)
-	require.Len(t, rp.Loosened, 1)
+	require.Len(t, rp.Loosened, 2)
 	assert.Contains(t, rp.Loosened[0], "secfix.fixer: isolation:")
+	assert.Contains(t, rp.Loosened[1], `secfix.fixer: egress: the project runs it with egress "off"`)
+	assert.False(t, rp.EgressEnforced, "the project widened the envelope's egress")
 	assert.Equal(t, config.LayerLocal, cfg.PacksLayer)
+
+	// isolation: none alone: the profile inherits egress: allowlist from the
+	// envelope, which needs isolation: process, so the load fails.
+	noIso := strings.Replace(front, "      egress: \"off\"\n", "", 1)
+	wf3 := testProject(t, noIso)
+	writeFiles(t, filepath.Dir(wf3), map[string]string{"s.md": "soul", "i.md": "instructions"})
+	installFixture(t, wf3, designPackFiles())
+	_, err = loadWith(t, wf3, enableSecfix, withOverride)
+	require.ErrorIs(t, err, config.ErrEgressNeedsIsolation)
+	assert.Contains(t, err.Error(), "secfix.fixer")
 
 	// cursor_approve_repo_mcps follows the same rule.
 	_, err = loadWith(t, testProject(t, ""), `{ "packs": [{ "name": "acme/secfix", "version": "^1.2", "cursor_approve_repo_mcps": true }] }`, "")
@@ -352,14 +377,18 @@ func TestComposeCommand(t *testing.T) {
 	assert.Equal(t, want, compose("codex", "m 1", []string{"--x"}))
 }
 
-// TestPackProfileFallsBackFromUnrunnableBackend: a profile set to a backend
-// the daemon cannot run (omp) runs on the next one the pack lists.
-func TestPackProfileFallsBackFromUnrunnableBackend(t *testing.T) {
+// TestPackProfileRunsOnOmp: omp is a backend this daemon runs: a pack
+// profile set to it runs on it (no fallback), and a pack that lists only
+// omp loads, its profiles on omp.
+func TestPackProfileRunsOnOmp(t *testing.T) {
 	wf := testProject(t, guardrailsOn)
 	installFixture(t, wf, withManifest(t, `"backend": "claude",`, `"backend": "omp",`))
 	cfg, err := loadWith(t, wf, enableSecfix, "")
 	require.NoError(t, err)
-	assert.Equal(t, "claude", cfg.Agent.Profiles["secfix.fixer"].Backend)
+	fixer := cfg.Agent.Profiles["secfix.fixer"]
+	assert.Equal(t, "omp", fixer.Backend)
+	assert.Equal(t, "omp", fixer.Command)
+	assert.Equal(t, "claude --model sonnet", fixer.BackendCommands["claude"], "a switch to claude keeps the pack's model")
 
 	only := withManifest(t, "\"claude\":   \"native\",\n    \"codex\":    \"native\",\n    \"cursor\":   \"native\",\n    \"opencode\": \"native\",\n", "")
 	only[ManifestFile] = strings.NewReplacer(`"backend": "claude",`, ``, `"models": {
@@ -369,7 +398,106 @@ func TestPackProfileFallsBackFromUnrunnableBackend(t *testing.T) {
           "opencode": "anthropic/claude-sonnet"
         },`, ``, `"args": { "codex": ["-c", "model_reasoning_effort=\"high\""] },`, ``, `"version": "1.2.0"`, `"version": "1.3.0"`).Replace(only[ManifestFile])
 	installFixture(t, wf, only)
-	_, err = loadWith(t, wf, enableSecfix, "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "none of its backends (omp)")
+	cfg, err = loadWith(t, wf, enableSecfix, "")
+	require.NoError(t, err)
+	for _, name := range []string{"secfix.fixer", "secfix.reviewer"} {
+		p := cfg.Agent.Profiles[name]
+		assert.Equal(t, "omp", p.Backend, name)
+		assert.Equal(t, "omp", p.Command, name)
+		assert.Empty(t, p.BackendCommands, name)
+	}
+}
+
+// TestPackEgressIsACeiling (design §4): a pack profile runs with the
+// envelope's egress allowlist; project settings that would let it reach a
+// host no envelope entry covers, run it with egress off, or add the
+// default hosts the envelope turned off fail the load naming the pack and
+// the key; settings within the envelope load.
+func TestPackEgressIsACeiling(t *testing.T) {
+	shadow := func(extra string) string {
+		return guardrailsOn + "agent:\n" + extra
+	}
+	load := func(t *testing.T, front string, files map[string]string) (*config.Config, error) {
+		t.Helper()
+		wf := testProject(t, front)
+		writeFiles(t, filepath.Dir(wf), map[string]string{"s.md": "soul", "i.md": "instructions"})
+		installFixture(t, wf, files)
+		return loadWith(t, wf, enableSecfix, "")
+	}
+	const fixer = "  profiles:\n    secfix.fixer:\n      command: claude\n      soul_file: s.md\n      instructions_file: i.md\n"
+	for _, tc := range []struct {
+		name, front, key string
+		files            map[string]string
+	}{
+		{"a profile host outside the envelope", shadow(fixer + "      egress_allow: [\"evil.example.com\"]\n"), "egress_allow: the project lets it reach evil.example.com", nil},
+		{"agent.egress_allow outside the envelope", shadow("  egress_allow: [\"evil.example.com\"]\n"), "egress_allow: the project lets it reach evil.example.com", nil},
+		{"a wider port", shadow("  egress_allow: [\"pypi.org:8443\"]\n"), "egress_allow: the project lets it reach pypi.org:8443", nil},
+		{"egress off", shadow(fixer + "      egress: \"off\"\n"), `egress: the project runs it with egress "off"`, nil},
+		{"defaults the envelope turned off", shadow(fixer + "      egress_defaults: true\n"), "egress_defaults:", withManifest(t, `"egress_defaults": true`, `"egress_defaults": false`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := tc.files
+			if files == nil {
+				files = designPackFiles()
+			}
+			_, err := load(t, tc.front, files)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "acme/secfix@1.2.0: project settings loosen the pack's permissions envelope")
+			assert.Contains(t, err.Error(), tc.key)
+		})
+	}
+
+	t.Run("within the envelope", func(t *testing.T) {
+		files := withManifest(t, `"api.osv.dev"`, `"*.osv.dev"`)
+		cfg, err := load(t, shadow("  egress_allow: [\"pypi.org:443\", \"api.osv.dev\", \"*.eu.osv.dev\"]\n"), files)
+		require.NoError(t, err)
+		rp := cfg.Packs[0]
+		assert.True(t, rp.EgressEnforced)
+		p := cfg.Agent.Profiles["secfix.fixer"]
+		assert.Equal(t, []string{"registry.npmjs.org", "pypi.org", "*.osv.dev"}, p.EgressAllow)
+		eg := config.ResolveEgress(p, cfg.Agent, p.Backend, p.Command, nil)
+		assert.True(t, eg.On)
+		assert.NotContains(t, eg.Allow, "evil.example.com")
+	})
+
+	t.Run("an envelope without egress leaves the profile's alone", func(t *testing.T) {
+		files := withManifest(t, `"egress": "allowlist",
+    "egress_allow": ["registry.npmjs.org", "pypi.org", "api.osv.dev"],
+    "egress_defaults": true,`, ``)
+		cfg, err := load(t, shadow("  egress_allow: [\"evil.example.com\"]\n"), files)
+		require.NoError(t, err)
+		assert.False(t, cfg.Packs[0].EgressEnforced)
+		assert.Empty(t, cfg.Agent.Profiles["secfix.fixer"].Egress)
+	})
+}
+
+// TestRuleCovers: an envelope entry covers the same host on its ports (no
+// port: 443 and 80), and a wildcard covers its subdomains and itself.
+func TestRuleCovers(t *testing.T) {
+	rule := func(s string) egress.Rule {
+		t.Helper()
+		r, err := egress.ParseRule(s)
+		require.NoError(t, err)
+		return r
+	}
+	for _, tc := range []struct {
+		ceiling, r string
+		want       bool
+	}{
+		{"pypi.org", "pypi.org", true},
+		{"pypi.org", "pypi.org:443", true},
+		{"pypi.org", "pypi.org:80", true},
+		{"pypi.org", "pypi.org:8443", false},
+		{"pypi.org:443", "pypi.org", false},
+		{"pypi.org", "files.pypi.org", false},
+		{"pypi.org", "*.pypi.org", false},
+		{"*.osv.dev", "api.osv.dev", true},
+		{"*.osv.dev", "a.b.osv.dev", true},
+		{"*.osv.dev", "*.osv.dev", true},
+		{"*.osv.dev", "*.eu.osv.dev", true},
+		{"*.osv.dev", "osv.dev", false},
+		{"*.osv.dev", "evilosv.dev", false},
+	} {
+		assert.Equal(t, tc.want, ruleCovers(rule(tc.ceiling), rule(tc.r)), "%s covers %s", tc.ceiling, tc.r)
+	}
 }

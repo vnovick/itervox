@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/egress"
 )
 
 // The permissions envelope (design §4). A pack's permissions are the
@@ -15,11 +16,26 @@ import (
 // unless the local settings layer sets override_permissions, which the run
 // provenance and `itervox doctor` then show.
 
-// withEnvelopeDefaults fills a pack profile's unset isolation, push,
-// permission mode and allowed actions from the envelope.
+// withEnvelopeDefaults fills a pack profile's unset isolation, egress,
+// push, permission mode and allowed actions from the envelope. An envelope
+// with egress: allowlist gives the profile egress: allowlist, the
+// envelope's hosts as its egress_allow and its egress_defaults (each only
+// when the profile sets none; Looseners refuses a wider one).
 func withEnvelopeDefaults(p config.AgentProfile, env config.PackPermissions) config.AgentProfile {
 	if p.Isolation == "" {
 		p.Isolation = env.Isolation
+	}
+	if env.Egress == config.EgressAllowlist {
+		if p.Egress == "" {
+			p.Egress = env.Egress
+		}
+		if len(p.EgressAllow) == 0 {
+			p.EgressAllow = normalizedEgressAllow(env.EgressAllow)
+		}
+		if p.EgressDefaults == nil && env.EgressDefaults != nil {
+			d := *env.EgressDefaults
+			p.EgressDefaults = &d
+		}
 	}
 	if p.Push == "" {
 		p.Push = env.Push
@@ -45,9 +61,9 @@ func withEnvelopeDefaults(p config.AgentProfile, env config.PackPermissions) con
 type Loosening struct {
 	// Profile is the namespaced pack profile, "" for a project-wide key.
 	Profile string
-	// Key is the envelope key (isolation, push, permission_mode,
-	// allowed_actions, lanes.human, lanes.second_opinion,
-	// guardrails.enabled).
+	// Key is the envelope key (isolation, egress, egress_allow,
+	// egress_defaults, push, permission_mode, allowed_actions, lanes.human,
+	// lanes.second_opinion, guardrails.enabled).
 	Key string
 	// Detail says what the project sets instead.
 	Detail string
@@ -74,6 +90,7 @@ func Looseners(cfg *config.Config, rp config.ResolvedPack) []Loosening {
 				out = append(out, Loosening{name, "isolation", fmt.Sprintf("the project runs it with isolation %q; the pack requires %q", eff, env.Isolation)})
 			}
 		}
+		out = append(out, egressLooseners(name, p, cfg.Agent, env)...)
 		if env.Push == config.PushDaemon {
 			eff := p.Push
 			if eff == "" {
@@ -127,13 +144,10 @@ func applyEnvelope(cfg *config.Config, rp *config.ResolvedPack) error {
 	env := rp.Permissions
 	cfg.Guardrails.Lanes.Human = addLanePaths(cfg.Guardrails.Lanes.Human, env.LanesHuman)
 	cfg.Guardrails.Lanes.SecondOpinion = addLanePaths(cfg.Guardrails.Lanes.SecondOpinion, env.LanesSecondOpinion)
-	if env.Egress != "" || len(env.EgressAllow) > 0 {
-		// The profile configuration has no egress setting yet (#349): the
-		// keys are validated and recorded, not enforced.
-		rp.EgressEnforced = false
-		slog.Debug("packs: the pack's egress permissions are recorded but not enforced by this daemon", "pack", rp.Ref(), "egress", env.Egress)
-	}
 	loose := Looseners(cfg, *rp)
+	rp.EgressEnforced = env.Egress == config.EgressAllowlist && !slices.ContainsFunc(loose, func(l Loosening) bool {
+		return strings.HasPrefix(l.Key, "egress")
+	})
 	if len(loose) == 0 {
 		return nil
 	}
@@ -161,4 +175,79 @@ func addLanePaths(lane, pack []string) []string {
 		}
 	}
 	return out
+}
+
+// egressLooseners lists how profile p (a pack profile, name) runs with a
+// wider network than an envelope with egress: allowlist allows: another
+// egress mode, a host (the profile's or agent.egress_allow) no envelope
+// entry covers, or the default hosts the envelope turned off.
+func egressLooseners(name string, p config.AgentProfile, a config.AgentConfig, env config.PackPermissions) []Loosening {
+	if env.Egress != config.EgressAllowlist {
+		return nil
+	}
+	if eff := config.ResolveEgressMode(p.Egress, a.Egress); eff != config.EgressAllowlist {
+		return []Loosening{{name, "egress", fmt.Sprintf("the project runs it with egress %q; the pack requires %q", eff, env.Egress)}}
+	}
+	var out []Loosening
+	ceiling := parseEgressRules(env.EgressAllow)
+	var wider []string
+	for _, h := range slices.Concat(a.EgressAllow, p.EgressAllow) {
+		r, err := egress.ParseRule(h)
+		if err != nil || !slices.ContainsFunc(ceiling, func(c egress.Rule) bool { return ruleCovers(c, r) }) {
+			if !slices.Contains(wider, h) {
+				wider = append(wider, h)
+			}
+		}
+	}
+	if len(wider) > 0 {
+		out = append(out, Loosening{name, "egress_allow", fmt.Sprintf("the project lets it reach %s, outside the pack's egress_allow", strings.Join(wider, ", "))})
+	}
+	if env.EgressDefaults != nil && !*env.EgressDefaults {
+		eff := a.EgressDefaults
+		if p.EgressDefaults != nil {
+			eff = *p.EgressDefaults
+		}
+		if eff {
+			out = append(out, Loosening{name, "egress_defaults", "the project adds the default model API and registry hosts; the pack turns them off"})
+		}
+	}
+	return out
+}
+
+// normalizedEgressAllow is hosts as the config loader writes them
+// (egress.Rule.String); the manifest check already refused a bad entry.
+func normalizedEgressAllow(hosts []string) []string {
+	var out []string
+	for _, r := range parseEgressRules(hosts) {
+		out = append(out, r.String())
+	}
+	return out
+}
+
+func parseEgressRules(hosts []string) []egress.Rule {
+	var out []egress.Rule
+	for _, h := range hosts {
+		if r, err := egress.ParseRule(h); err == nil {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// ruleCovers reports whether everything rule r allows, ceiling c allows
+// too: the same host (or a subdomain of a wildcard's domain) on ports c
+// allows (a rule without a port is egress.DefaultPorts).
+func ruleCovers(c, r egress.Rule) bool {
+	switch {
+	case c.Wildcard:
+		if !strings.HasSuffix(r.Host, "."+c.Host) && (!r.Wildcard || r.Host != c.Host) {
+			return false
+		}
+	case r.Wildcard || r.Host != c.Host:
+		return false
+	}
+	if c.Port == r.Port {
+		return true
+	}
+	return c.Port == 0 && slices.Contains(egress.DefaultPorts, r.Port)
 }

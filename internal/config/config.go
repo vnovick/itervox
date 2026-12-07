@@ -1504,6 +1504,11 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 		if err := ValidateIsolationHosts(cfg.Agent); err != nil {
 			return nil, err
 		}
+		// A pack profile with egress: allowlist needs isolation: process,
+		// like any other: never a run whose allowlist nothing enforces.
+		if err := ValidateEgress(cfg.Agent); err != nil {
+			return nil, err
+		}
 		if err := ValidatePushDaemon(cfg); err != nil {
 			return nil, err
 		}

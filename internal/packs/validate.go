@@ -163,9 +163,6 @@ func ValidateDir(dir, daemonVersion string) (Pack, error) {
 		if r := agent.MCPRouteFor(b); len(p.MCPServers) > 0 && r.Kind == "" {
 			p.Notes = append(p.Notes, fmt.Sprintf("backend %s has no MCP delivery route (%s): a run of the pack's profiles there is refused", b, r.Note))
 		}
-		if !config.IsSupportedBackend(b) {
-			p.Notes = append(p.Notes, fmt.Sprintf("backend %s is listed, but this daemon cannot run it yet", b))
-		}
 	}
 	return p, nil
 }

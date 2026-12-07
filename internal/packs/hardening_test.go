@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vnovick/itervox/internal/agent"
 )
 
 // TestRemoveRefusesAVersionThatIsNotOne: a version that is not a semantic
@@ -224,14 +226,15 @@ func TestStageRemovesStaleTempDirs(t *testing.T) {
 }
 
 // TestValidateDirNotesNoMCPRouteFromTheRuntimeTable: whether a backend has
-// an MCP route is agent.MCPRouteFor's answer (omp has none on this build),
-// so a pack listing omp with MCP servers is told at validate time.
+// an MCP route is agent.MCPRouteFor's answer; every backend a pack may
+// list has one (omp: the worktree's .omp/mcp.json), so a pack with MCP
+// servers gets no "no route" note on any of them.
 func TestValidateDirNotesNoMCPRouteFromTheRuntimeTable(t *testing.T) {
 	p, err := ValidateDir(writePack(t, designPackFiles()), "0.3.5")
 	require.NoError(t, err)
 	notes := strings.Join(p.Notes, "\n")
-	assert.Contains(t, notes, "backend omp has no MCP delivery route")
-	for _, b := range []string{"claude", "codex", "cursor", "opencode"} {
+	for _, b := range PackBackends {
+		assert.NotEmpty(t, agent.MCPRouteFor(b).Kind, b)
 		assert.NotContains(t, notes, "backend "+b+" has no MCP delivery route")
 	}
 }

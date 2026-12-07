@@ -119,16 +119,46 @@ func TestCursorMCPConfigMergesRepoServers(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestMCPRoutesCoverEveryBackend: every backend this daemon runs, and omp,
-// has a registered route entry; omp and custom have none (a run that needs
-// MCP servers there is refused).
+// TestOmpMCPConfig: .omp/mcp.json in the shape omp reads (mcpServers,
+// stdio, env values as ${NAME}, which omp expands from its environment);
+// a repository file's servers and other keys are kept, a clash refused.
+func TestOmpMCPConfig(t *testing.T) {
+	assert.Equal(t, ".omp/mcp.json", OmpMCPFile)
+	data, err := OmpMCPConfig(testMCPServers[:1], nil)
+	require.NoError(t, err)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(data, &got))
+	srv := got["mcpServers"].(map[string]any)["secfix_osv"].(map[string]any)
+	assert.Equal(t, "stdio", srv["type"])
+	assert.Equal(t, testMCPServers[0].Command, srv["command"])
+	assert.Equal(t, map[string]any{"OSV_TOKEN": "${OSV_TOKEN}"}, srv["env"])
+	assert.NotContains(t, string(data), "env:", "omp's syntax is ${NAME}, not Cursor's ${env:NAME}")
+
+	data, err = OmpMCPConfig(testMCPServers[:1], []byte(`{"mcpServers":{"repo-db":{"command":"db"}},"disabledServers":["x"]}`))
+	require.NoError(t, err)
+	got = nil
+	require.NoError(t, json.Unmarshal(data, &got))
+	assert.Len(t, got["mcpServers"], 2)
+	assert.Equal(t, []any{"x"}, got["disabledServers"], "the repository's other keys are kept")
+	_, err = OmpMCPConfig(testMCPServers[:1], []byte(`{"mcpServers":{"secfix_osv":{}}}`))
+	require.ErrorContains(t, err, "agent: omp: the repository's .omp/mcp.json already defines an MCP server")
+	_, err = OmpMCPConfig(testMCPServers[:1], []byte(`{"mcpServers":[]}`))
+	require.Error(t, err)
+	_, err = OmpMCPConfig(testMCPServers[:1], []byte(`not json`))
+	require.Error(t, err)
+}
+
+// TestMCPRoutesCoverEveryBackend: every backend this daemon runs has a
+// registered route entry; custom has none (a run that needs MCP servers
+// there is refused); omp's is its worktree .omp/mcp.json.
 func TestMCPRoutesCoverEveryBackend(t *testing.T) {
 	want := map[string]string{
 		config.BackendClaude: MCPRouteConfigFile, config.BackendCodex: MCPRouteFlags,
 		config.BackendOpenCode: MCPRouteEnv, config.BackendCursor: MCPRouteWorktreeFile,
-		config.BackendCustom: "", "omp": "",
+		config.BackendOMP: MCPRouteWorktreeFile, config.BackendCustom: "",
 	}
-	for _, b := range append(append([]string{}, config.SupportedBackends...), "omp") {
+	require.Len(t, want, len(config.SupportedBackends))
+	for _, b := range config.SupportedBackends {
 		r, registered := mcpRoutes[b]
 		require.True(t, registered, b)
 		assert.Equal(t, want[b], r.Kind, b)

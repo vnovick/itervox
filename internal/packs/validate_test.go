@@ -20,7 +20,9 @@ func TestValidateDirDesignPack(t *testing.T) {
 	assert.Len(t, p.Files, len(designPackFiles()))
 	assert.True(t, strings.HasPrefix(p.Hash, "sha256:"))
 	assert.Equal(t, []MCPServer{{Name: "osv", Command: "osv-mcp", Args: []string{"--stdio"}, Env: []string{"OSV_TOKEN?"}}}, p.MCPServers)
-	assert.Contains(t, p.Notes, "backend omp is listed, but this daemon cannot run it yet")
+	for _, n := range p.Notes {
+		assert.NotContains(t, n, "omp", "omp is a backend this daemon runs, with an MCP route")
+	}
 }
 
 func TestCleanRel(t *testing.T) {
