@@ -179,12 +179,17 @@ func (o *Orchestrator) RequestGuardrailApproval(identifier, runID string, req gu
 // refs. unavailable when they cannot be recomputed (the question then
 // shows the paths only, with a note). Caller's goroutine, never the loop.
 func (o *Orchestrator) agentPushReasons(identifier string, refs []guardrails.PushedRef) (reasons []guardrails.LaneReason, total int, unavailable bool) {
+	if o.cfg == nil {
+		return nil, 0, true
+	}
 	dir, err := o.worktreePath(identifier)
-	if err != nil || o.cfg == nil {
+	if err != nil {
+		slog.Warn("guardrails: cannot recompute a held push's reasons: no worktree", "issue_identifier", identifier, "error", err)
 		return nil, 0, true
 	}
 	bases, err := o.diffBases(identifier, "")
 	if err != nil {
+		slog.Warn("guardrails: cannot recompute a held push's reasons: no diff base", "issue_identifier", identifier, "error", err)
 		return nil, 0, true
 	}
 	g := o.cfg.Guardrails // read-only after startup (not in the cfgMu list)
