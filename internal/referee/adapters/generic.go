@@ -109,24 +109,28 @@ func validateGlob(p string) error {
 }
 
 // matchSegments matches path segments against glob segments; a `**`
-// segment matches any number of segments, including none.
+// segment matches any number of segments, including none. It is a dynamic
+// programme over (glob, path) positions, the same as guardrails' lane
+// matcher: O(len(glob)*len(segs)) path.Match calls, where trying every
+// split recursively was exponential in the number of `**` segments, and it
+// runs on every file under the install root.
 func matchSegments(glob, segs []string) bool {
-	if len(glob) == 0 {
-		return len(segs) == 0
-	}
-	if glob[0] == "**" {
-		for i := 0; i <= len(segs); i++ {
-			if matchSegments(glob[1:], segs[i:]) {
-				return true
+	// m[n]: the glob segments seen so far match segs[:n].
+	m := make([]bool, len(segs)+1)
+	m[0] = true
+	for _, g := range glob {
+		next := make([]bool, len(segs)+1)
+		for n := range next {
+			if g == "**" {
+				next[n] = m[n] || (n > 0 && next[n-1])
+				continue
+			}
+			if n > 0 && m[n-1] {
+				ok, err := path.Match(g, segs[n-1])
+				next[n] = err == nil && ok
 			}
 		}
-		return false
+		m = next
 	}
-	if len(segs) == 0 {
-		return false
-	}
-	if ok, _ := path.Match(glob[0], segs[0]); !ok {
-		return false
-	}
-	return matchSegments(glob[1:], segs[1:])
+	return m[len(segs)]
 }

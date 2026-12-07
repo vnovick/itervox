@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vnovick/itervox/internal/agent"
+	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/guardrails"
 	"github.com/vnovick/itervox/internal/guardrails/sshtest"
@@ -40,13 +42,16 @@ func (r *runEnvRecordingRunner) turns() []agent.RunEnv {
 
 // runSSHGuardedWorker runs the real runWorker once on the SSH worker
 // "worker-1" (a fake ssh: sshtest) with guardrails on.
-func runSSHGuardedWorker(t *testing.T, allowUnguarded bool) (*runEnvRecordingRunner, OrchestratorEvent, *Orchestrator) {
+func runSSHGuardedWorker(t *testing.T, allowUnguarded bool, tweaks ...func(*config.Config)) (*runEnvRecordingRunner, OrchestratorEvent, *Orchestrator) {
 	t.Helper()
 	cfg := automationBaseCfg()
 	cfg.Agent.MaxTurns = 1
 	cfg.Agent.SSHHosts = []string{"worker-1"}
 	cfg.Guardrails.Enabled = true
 	cfg.Guardrails.AllowUnguardedSSH = allowUnguarded
+	for _, tweak := range tweaks {
+		tweak(cfg)
+	}
 	issue := domain.Issue{ID: "id1", Identifier: "ENG-1", Title: "T", State: "In Progress"}
 	mt := tracker.NewMemoryTracker([]domain.Issue{issue}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
 	runner := &runEnvRecordingRunner{}
@@ -101,9 +106,51 @@ func TestSSHWorkerRunFailsClosedWithoutGuardrails(t *testing.T) {
 func TestSSHWorkerRunUnguardedWithOptOut(t *testing.T) {
 	sshtest.Install(t)
 	fakeWorkerPlatform(t)
+	logs := captureSlog(t)
 	runner, exit, _ := runSSHGuardedWorker(t, true)
 	require.Len(t, runner.turns(), 1, "exit: %v", exit.Error)
 	assert.Nil(t, runner.turns()[0].Remote, "unguarded")
+	assert.Contains(t, logs.String(), "guardrails: cannot install on the SSH worker; run is unguarded (guardrails.allow_unguarded_ssh)",
+		"the operator is warned that the run has no guardrails")
+}
+
+// A push: daemon (patches only) run dispatched to an SSH worker does not
+// start, even though the worker's guardrails would install (the fake ssh
+// runs them): the worker's runtime does not refuse the agent's pushes or
+// strip its credentials. Load-time validation refuses push: daemon with
+// agent.ssh_hosts, but an SSH host added at runtime reaches this point.
+// allow_unguarded_ssh does not let it through either.
+func TestPatchOutRunOnSSHWorkerFailsClosed(t *testing.T) {
+	for _, allowUnguarded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("allow_unguarded_ssh=%v", allowUnguarded), func(t *testing.T) {
+			_, argvLog := sshtest.Install(t)
+			runner, exit, o := runSSHGuardedWorker(t, allowUnguarded, func(cfg *config.Config) {
+				cfg.Agent.Push = config.PushDaemon
+			})
+			assert.Empty(t, runner.turns(), "a patch-out agent must not start on an SSH worker")
+			assert.Equal(t, TerminalFailed, exit.RunEntry.TerminalReason)
+			require.ErrorIs(t, exit.Error, errPatchOutOnSSHWorker)
+			assert.NoFileExists(t, argvLog, "nothing was installed on the worker")
+			logged := false
+			for _, l := range o.logBuf.Get("ENG-1") {
+				logged = logged || strings.Contains(l, "worker: run not started") && strings.Contains(l, "push: daemon")
+			}
+			assert.True(t, logged, "the issue's log records the reason: %v", o.logBuf.Get("ENG-1"))
+		})
+	}
+}
+
+// A run whose guardrails install fails on the transport (the binary
+// upload's ssh call fails) does not start either.
+func TestSSHWorkerRunFailsClosedWhenInstallFails(t *testing.T) {
+	sshtest.Install(t)
+	t.Setenv(sshtest.EnvFailIfContains, " && cat > ")
+	runner, exit, _ := runSSHGuardedWorker(t, false)
+	assert.Empty(t, runner.turns(), "the agent must not start unguarded")
+	assert.Equal(t, TerminalFailed, exit.RunEntry.TerminalReason)
+	require.Error(t, exit.Error)
+	assert.Contains(t, exit.Error.Error(), "upload itervox to worker-1")
+	assert.Contains(t, exit.Error.Error(), "run not started")
 }
 
 // A worker of this binary's platform gets its guardrails: the turn's run

@@ -12,6 +12,7 @@ import (
 	"github.com/vnovick/itervox/internal/attest"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/orchestrator"
+	"github.com/vnovick/itervox/internal/referee"
 	"github.com/vnovick/itervox/internal/server"
 )
 
@@ -101,8 +102,11 @@ func (a attestationsAdapter) Attestations(identifier string) (server.Attestation
 const attestUsage = `usage: itervox attest verify <record.jsonl> [--pubkey PATH | --workflow WORKFLOW.md] [--tree DIR]
 Checks every record's ed25519 signature and that each check ran on the run's
 final tree (its seal). --tree DIR also requires each check's tree to be the
-working tree in DIR now (tracked plus untracked, non-ignored files).
-The public key defaults to .itervox/attest.pub next to WORKFLOW.md.`
+working tree in DIR now (tracked plus untracked, non-ignored files). A
+referee record's content is checked as ` + "`itervox referee verify`" + ` checks it.
+The public key defaults to .itervox/attest.pub next to WORKFLOW.md.
+Exit codes: 0 every record verifies, 1 one does not, 2 usage or read error
+or a file with no records.`
 
 func runAttest(args []string) {
 	fatalExit(attestCmd(context.Background(), args, os.Stdout, os.Stderr))
@@ -144,14 +148,7 @@ func attestCmd(ctx context.Context, args []string, out, errOut io.Writer) int {
 		_, _ = fmt.Fprintf(errOut, "itervox attest verify: %v\n", err)
 		return 2
 	}
-	recs, err := attest.ReadFile(positional[0])
-	if err != nil {
-		_, _ = fmt.Fprintf(errOut, "itervox attest verify: %v\n", err)
-		return 2
-	}
-	if len(recs) == 0 {
-		_, _ = fmt.Fprintf(errOut, "itervox attest verify: %s has no records\n", positional[0])
-		return 1
-	}
-	return attest.PrintVerification(ctx, out, errOut, "itervox attest verify", attest.RunFile{Path: positional[0], Records: recs}, pub, *treeDir)
+	// The same verify as `referee verify` (referee records' content
+	// included), so the two never disagree on one file.
+	return referee.VerifyFile(ctx, "itervox attest verify", positional[0], pub, *treeDir, out, errOut)
 }

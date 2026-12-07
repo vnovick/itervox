@@ -172,6 +172,16 @@ func TestPROutcomesPersistAndPrune(t *testing.T) {
 	assert.NotContains(t, st.PROutcomes, outcomePR, "past retention")
 	assert.NotContains(t, st.PROutcomes, "https://github.com/acme/app/pull/1000", "oldest change dropped first")
 	assert.Contains(t, st.PROutcomes, fmt.Sprintf("https://github.com/acme/app/pull/%d", 1000+maxPROutcomes+4))
+
+	// Under the size bound only the retention rule can drop an entry.
+	small := NewState(f.cfg)
+	small.PROutcomes[outcomePR] = PROutcome{PRURL: outcomePR, Identifier: "ENG-1", State: PROutcomeMerged,
+		UpdatedAt: now.Add(-prOutcomeRetention - time.Hour)}
+	fresh := "https://github.com/acme/app/pull/5"
+	small.PROutcomes[fresh] = PROutcome{PRURL: fresh, Identifier: "ENG-5", State: PROutcomeOpen, UpdatedAt: now}
+	prunePROutcomes(&small, now)
+	assert.NotContains(t, small.PROutcomes, outcomePR, "unchanged past the retention: pruned below the bound too")
+	assert.Contains(t, small.PROutcomes, fresh)
 }
 
 // TestTrackedPROutcomesListsOpenAndClosed: the watcher's outcome poll

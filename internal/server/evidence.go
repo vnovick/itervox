@@ -243,8 +243,9 @@ type EvidenceApproval struct {
 type EvidencePullRequest struct {
 	URL    string `json:"url"`
 	Branch string `json:"branch,omitempty"`
-	// State is "merged" when this daemon saw the merge, else "recorded"
-	// (open, or merged elsewhere).
+	// State is the PR outcome ledger's "merged", "closed" (unmerged) or
+	// "reverted" when it holds one, else "merged" when this daemon's own
+	// merge_pr merged it, else "recorded" (open, or its outcome unknown).
 	State      string     `json:"state"`
 	RecordedAt *time.Time `json:"recordedAt,omitempty"`
 	MergedAt   *time.Time `json:"mergedAt,omitempty"`

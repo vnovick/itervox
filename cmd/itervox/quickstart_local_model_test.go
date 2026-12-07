@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -342,4 +343,56 @@ func TestQuickstartModelServerFlagValidation(t *testing.T) {
 	opts, err := parseQuickstartFlags([]string{"--model-server", "http://127.0.0.1:4321"})
 	require.NoError(t, err)
 	assert.Equal(t, "http://127.0.0.1:4321", opts.ModelServer)
+}
+
+// TestQuickstartLocalModelRefusedWhenBackendFallbackWouldNotLoad: the
+// `local` profile joining the server profile `mlx` uses renames mlx's
+// derived pool (model-mlx becomes model-local, the first name on the
+// server), which agent.backend_fallback.profile_map still names. That
+// config passes config.Load but the next start refuses it, so quickstart
+// refuses the step, as the dashboard save does, and leaves WORKFLOW.md as
+// it was.
+func TestQuickstartLocalModelRefusedWhenBackendFallbackWouldNotLoad(t *testing.T) {
+	url := fakeModelServer(t)
+	dir := t.TempDir()
+	wf := filepath.Join(dir, "WORKFLOW.md")
+	content := `---
+itervox_schema_version: 2
+tracker:
+  kind: linear
+  api_key: key
+  project_slug: proj
+agent:
+  command: claude
+  profiles:
+    coder:
+      command: claude
+` + testProfileFileFields(t, dir, "coder") + `    mlx:
+      command: claude
+      model_server: "` + url + `"
+` + testProfileFileFields(t, dir, "mlx") + `  backend_fallback:
+    chain: [claude, claude/model-mlx]
+    profile_map:
+      coder:
+        "claude/model-mlx": mlx
+---
+
+Prompt.
+`
+	require.NoError(t, os.WriteFile(wf, []byte(content), 0o644))
+	cfg, err := config.Load(wf)
+	require.NoError(t, err)
+	require.NoError(t, config.ValidateDispatch(cfg), "the starting config loads")
+	before, err := os.ReadFile(wf)
+	require.NoError(t, err)
+
+	var out strings.Builder
+	code := quickstartLocalModel(wf, quickstartOptions{ModelServer: url}, nil, &out)
+	assert.Equal(t, 1, code, out.String())
+	assert.Contains(t, out.String(), "profile save refused")
+	assert.Contains(t, out.String(), "agent.backend_fallback.profile_map.coder.claude/model-mlx")
+	assert.NotContains(t, out.String(), "added the `local` profile")
+	after, err := os.ReadFile(wf)
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after), "WORKFLOW.md is unchanged")
 }

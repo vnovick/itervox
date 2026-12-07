@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,6 +63,26 @@ func TestRemoteRunEnvTravelsOnStdinNotArgv(t *testing.T) {
 			require.Len(t, socks, 2, "one reverse forward per turn: %s", argv)
 			assert.NotEqual(t, socks[0], socks[1], "a fresh socket per turn")
 			assert.Equal(t, 2, strings.Count(string(argv), "ExitOnForwardFailure=yes"))
+
+			// The forward options must come before the host: OpenSSH joins
+			// every argument after it into the remote command, so an option
+			// placed there makes no forward at all.
+			invocations := strings.Split(strings.TrimSuffix(string(argv), "--END--\n"), "--END--\n")
+			require.Len(t, invocations, 2, "one ssh call per turn")
+			for _, inv := range invocations {
+				args := strings.Split(strings.TrimSuffix(inv, "\n"), "\n")
+				host := slices.Index(args, "worker.example.test")
+				require.GreaterOrEqual(t, host, 0, "the host is an argument: %q", args)
+				before := args[:host]
+				r := slices.Index(before, "-R")
+				require.GreaterOrEqual(t, r, 0, "-R comes before the host: %q", args)
+				assert.True(t, strings.HasPrefix(before[r+1], "/r/cb-"), "the -R value is the socket forward: %q", args)
+				assert.Contains(t, before, "ExitOnForwardFailure=yes", "ExitOnForwardFailure comes before the host: %q", args)
+				for _, after := range args[host+1:] {
+					assert.NotContains(t, after, "ExitOnForwardFailure", "not part of the remote command")
+					assert.False(t, strings.HasPrefix(after, "/r/cb-"), "the forward is not part of the remote command: %q", after)
+				}
+			}
 		})
 	}
 }

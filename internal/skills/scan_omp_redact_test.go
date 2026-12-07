@@ -29,7 +29,9 @@ func TestOmpCommandFirstLineDescriptionIsRedacted(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, cmds, 2)
 	for _, c := range cmds {
-		require.NotContains(t, c.Description, "sk-ant-api03-AAAA", c.Name)
+		// long.md's cut keeps 14 runes of the key ("sk-ant-api03-A") when
+		// it runs before redaction, so the needle must be that short.
+		require.NotContains(t, c.Description, "sk-ant-api03-A", c.Name)
 		require.NotEmpty(t, c.Description, c.Name)
 	}
 }

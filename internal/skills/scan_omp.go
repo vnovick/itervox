@@ -76,8 +76,10 @@ type ompUser struct {
 }
 
 // resolveOmpUser resolves omp's user root and agent directory for homeDir
-// from the environment (lookupEnv nil means os.LookupEnv).
-func resolveOmpUser(homeDir string, lookupEnv func(string) (string, bool)) ompUser {
+// from the environment (lookupEnv nil means os.LookupEnv). cwd is the
+// working directory a relative PI_CODING_AGENT_DIR resolves against (omp's
+// path.resolve, dirs.ts): the project directory, as for extension paths.
+func resolveOmpUser(homeDir, cwd string, lookupEnv func(string) (string, bool)) ompUser {
 	if homeDir == "" {
 		return ompUser{}
 	}
@@ -89,11 +91,13 @@ func resolveOmpUser(homeDir string, lookupEnv func(string) (string, bool)) ompUs
 		rootName = v
 	}
 	root := filepath.Join(homeDir, rootName)
-	return ompUser{Root: root, AgentDir: ompAgentDirUnder(root, lookupEnv)}
+	return ompUser{Root: root, AgentDir: ompAgentDirUnder(root, cwd, lookupEnv)}
 }
 
-// ompAgentDirUnder is getAgentDir under the config root root.
-func ompAgentDirUnder(root string, lookupEnv func(string) (string, bool)) string {
+// ompAgentDirUnder is getAgentDir under the config root root. A relative
+// PI_CODING_AGENT_DIR is joined to cwd, the way internal/agent and
+// internal/extsessions resolve it; without a cwd it is ignored.
+func ompAgentDirUnder(root, cwd string, lookupEnv func(string) (string, bool)) string {
 	profile, ok := lookupEnv("OMP_PROFILE")
 	if !ok {
 		profile, _ = lookupEnv("PI_PROFILE")
@@ -107,8 +111,13 @@ func ompAgentDirUnder(root string, lookupEnv func(string) (string, bool)) string
 	if profile != "" {
 		return filepath.Join(root, "profiles", profile, "agent")
 	}
-	if v, ok := lookupEnv("PI_CODING_AGENT_DIR"); ok && filepath.IsAbs(v) {
-		return filepath.Clean(v)
+	if v, ok := lookupEnv("PI_CODING_AGENT_DIR"); ok && v != "" {
+		if filepath.IsAbs(v) {
+			return filepath.Clean(v)
+		}
+		if cwd != "" {
+			return filepath.Join(cwd, v)
+		}
 	}
 	return filepath.Join(root, "agent")
 }
@@ -318,24 +327,21 @@ type ompAgentFrontmatter struct {
 	Model       yaml.Node `yaml:"model"`
 }
 
-// readOmpAgents reads the *.md files directly in dir, in file name order.
+// readOmpAgents reads the agent files in dir (OmpMarkdownFiles), in file
+// name order.
 func readOmpAgents(dir, source string) ([]Subagent, error) {
-	entries, err := readDirIfExists(dir)
+	files, err := OmpMarkdownFiles(dir)
 	if err != nil {
 		return nil, err
 	}
 	var out []Subagent
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
-			continue
-		}
-		path := filepath.Join(dir, e.Name())
+	for _, path := range files {
 		body, err := os.ReadFile(path)
 		if err != nil {
 			slog.Warn("skills: cannot read omp agent file", "path", path, "err", err)
 			continue
 		}
-		front, _, ok := splitFrontmatter(body)
+		front, _, ok := SplitOmpFrontmatter(body)
 		if !ok {
 			continue
 		}
@@ -344,13 +350,10 @@ func readOmpAgents(dir, source string) ([]Subagent, error) {
 			slog.Warn("skills: malformed omp agent frontmatter", "path", path, "err", err)
 			continue
 		}
+		if OmpAgentSkipReason(fm.Name, fm.Description) != "" {
+			continue
+		}
 		name := strings.TrimSpace(fm.Name)
-		if name == "" || strings.TrimSpace(fm.Description) == "" {
-			continue
-		}
-		if reserved := strings.ToLower(name); reserved == "main" || reserved == "sub" {
-			continue
-		}
 		out = append(out, Subagent{
 			Name:         name,
 			Description:  ompDescription(fm.Description),
@@ -370,31 +373,26 @@ func readOmpAgents(dir, source string) ([]Subagent, error) {
 // body line cut to 60 characters (docs/slash-command-internals.md
 // "Materialization to runtime FileSlashCommand").
 func readOmpCommands(dir, source string) ([]SlashCommand, error) {
-	entries, err := readDirIfExists(dir)
+	files, err := OmpMarkdownFiles(dir)
 	if err != nil {
 		return nil, err
 	}
 	var out []SlashCommand
-	for _, e := range entries {
-		if e.IsDir() || strings.HasPrefix(e.Name(), ".") || !strings.HasSuffix(e.Name(), ".md") {
-			continue
-		}
-		path := filepath.Join(dir, e.Name())
+	for _, path := range files {
 		body, err := os.ReadFile(path)
 		if err != nil {
 			slog.Warn("skills: cannot read omp command", "path", path, "err", err)
 			continue
 		}
 		cmd := SlashCommand{
-			Name:         strings.TrimSuffix(e.Name(), ".md"),
+			Name:         strings.TrimSuffix(filepath.Base(path), ".md"),
 			Provider:     providerOmp,
 			Source:       source,
 			FilePath:     path,
 			ApproxTokens: len(body) / 4,
 		}
-		text := body
-		if front, rest, ok := splitFrontmatter(body); ok {
-			text = rest
+		front, text, ok := SplitOmpFrontmatter(body)
+		if ok {
 			var fm struct {
 				Description string `yaml:"description"`
 			}
@@ -405,7 +403,7 @@ func readOmpCommands(dir, source string) ([]SlashCommand, error) {
 			}
 		}
 		if cmd.Description == "" {
-			cmd.Description = firstLineDescription(string(text))
+			cmd.Description = OmpFirstLineDescription(text)
 		}
 		out = append(out, cmd)
 	}
@@ -422,11 +420,12 @@ func ompDescription(s string) string {
 	return logging.RedactString(strings.TrimSpace(s))
 }
 
-// firstLineDescription is omp's fallback command description: the first
-// non-empty line, cut to 60 characters with "...". The line is body text
-// (often a command line with a credential in it), so it is redacted before
-// it is cut: a secret cut in half no longer matches a redaction pattern.
-func firstLineDescription(text string) string {
+// OmpFirstLineDescription is omp's fallback command description: the first
+// non-empty line, cut to 60 characters with "..."
+// (docs/slash-command-internals.md). The line is body text (often a command
+// line with a credential in it), so it is redacted before it is cut: a
+// secret cut in half no longer matches a redaction pattern.
+func OmpFirstLineDescription(text string) string {
 	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
