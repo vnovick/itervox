@@ -142,9 +142,11 @@ var stdinHelpers = map[string]string{
 	"internal/agent/ssh.go:attachRemoteStdin":             "the script pipe of the ssh command RunTurn created",
 }
 
-// osPipeAllowed: the live-steering stdin of a claude turn RunTurn starts.
+// osPipeAllowed: the live-steering stdin of a claude turn RunTurn starts,
+// and the output pipe of a referee probe the referee starts itself.
 var osPipeAllowed = map[string]string{
-	"internal/agent/steer.go": "newLiveInput: stdin of the claude turn RunTurn starts",
+	"internal/agent/steer.go":        "newLiveInput: stdin of the claude turn RunTurn starts",
+	"internal/referee/diff_probe.go": "runProbe: the stdout/stderr pipe of the probe it starts itself; the child writes, the referee reads",
 }
 
 func relPath(path string) string {
