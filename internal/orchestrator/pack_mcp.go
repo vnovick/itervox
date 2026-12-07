@@ -220,16 +220,6 @@ func CursorRepoMCPRefusal(dir string, rp config.ResolvedPack) error {
 	return err
 }
 
-// writeCursorMCP is writeWorktreeMCP for Cursor CLI.
-func writeCursorMCP(ctx context.Context, rp config.ResolvedPack, servers []agent.MCPServer, wsPath string, report func(string)) (func(), error) {
-	return writeWorktreeMCP(ctx, worktreeMCPFiles[config.BackendCursor], rp, servers, wsPath, report)
-}
-
-// writeOmpMCP is writeWorktreeMCP for omp.
-func writeOmpMCP(ctx context.Context, rp config.ResolvedPack, servers []agent.MCPServer, wsPath string, report func(string)) (func(), error) {
-	return writeWorktreeMCP(ctx, worktreeMCPFiles[config.BackendOMP], rp, servers, wsPath, report)
-}
-
 // writeWorktreeMCP writes the run's servers into the worktree's project
 // MCP file of spec's CLI (design §5.3). Without a repository file: a new
 // file, in info/exclude, removed after the run. With one (where spec
