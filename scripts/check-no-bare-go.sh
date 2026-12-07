@@ -53,6 +53,7 @@ cmd/itervox/demo.go|go demoOpenWhenReady(|1|demoOpenWhenReady defers RecoverGoro
 cmd/itervox/demo.go|go d.control(|1|demoRun.control defers RecoverGoroutine itself; a panic only stops the demo's stand-in operator
 internal/procgroup/procgroup_windows.go|go func() {|1|Windows Job Object watcher (#259): one WaitForSingleObject on the child, then release the job and close the handle; two syscalls, no callbacks; procgroup must not import orchestrator
 internal/tracker/github/client.go|go func(i int, it T) {|1|boundedDo fan-out joined by wg.Wait in the calling goroutine (event-loop tick); fail-fast like the event loop
+internal/agent/omp_rpc.go|go r.run()|1|omp RPC stdin writer (live steering): run defers its own recover (logged, stdin closed) and closes done, which the turn waits on
 ALLOW
 
 files=$(find cmd internal -name '*.go' ! -name '*_test.go' -type f | sort)
