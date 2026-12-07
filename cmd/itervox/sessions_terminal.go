@@ -74,12 +74,10 @@ func (t *tmuxSessions) attachTerminal(req server.TerminalAttachRequest) (server.
 	if err != nil {
 		return nil, err
 	}
-	// A read-only client must not size the window for everyone else: it
-	// attaches with ignore-size where this tmux takes client flags (3.2+).
 	mode := tmuxctl.AttachMode{ReadOnly: !req.Write}
 	if mode.ReadOnly {
 		version := t.detect.refresh().Version
-		if mode.IgnoreSize = tmuxctl.ClientFlagsSupported(version); !mode.IgnoreSize {
+		if mode = terminalAttachMode(req.Write, version); !mode.IgnoreSize {
 			oldTmuxSizeOnce.Do(func() {
 				slog.Warn("sessions: this tmux has no client flags (tmux 3.2+); a read-only live terminal may resize the session's window to the browser panel",
 					"version", version)
@@ -99,6 +97,17 @@ func (t *tmuxSessions) attachTerminal(req server.TerminalAttachRequest) (server.
 	t.orch.RecordFeedEvent(orchestrator.FeedEvent{Kind: orchestrator.FeedTerminalAttached, Identifier: req.ID,
 		Payload: orchestrator.FeedPayload{Backend: backend, Reason: fedMode, Via: req.Actor}})
 	return c, nil
+}
+
+// terminalAttachMode is the attach mode of a live terminal on the tmux of
+// version (the `tmux -V` answer). A read-only client must not size the
+// window for everyone else: it attaches with ignore-size where this tmux
+// takes client flags (3.2+); a read-write client sizes it like any client.
+func terminalAttachMode(write bool, version string) tmuxctl.AttachMode {
+	if write {
+		return tmuxctl.AttachMode{}
+	}
+	return tmuxctl.AttachMode{ReadOnly: true, IgnoreSize: tmuxctl.ClientFlagsSupported(version)}
 }
 
 // oldTmuxSizeOnce logs the "no client flags" warning once per process.

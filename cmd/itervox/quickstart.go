@@ -63,6 +63,9 @@ type quickstartOptions struct {
 	modelServersProbed   bool
 }
 
+// quickstartGHTokenTimeout bounds `gh auth token`.
+const quickstartGHTokenTimeout = 10 * time.Second
+
 // Seams tests replace: PATH lookup, `gh auth token`, and the daemon command.
 var (
 	quickstartLookPath = exec.LookPath
@@ -85,7 +88,7 @@ var (
 )
 
 func runQuickstart(args []string) {
-	opts, err := parseQuickstartFlags(args)
+	opts, err := quickstartOptionsFromArgs(args)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return
@@ -93,10 +96,24 @@ func runQuickstart(args []string) {
 		_, _ = fmt.Fprintf(os.Stderr, "itervox quickstart: %v\n", err)
 		fatalExit(2)
 	}
-	opts.NonInteractive = !opts.Yes && !stdinIsTerminal()
 	if code := quickstart(opts, os.Stdin, os.Stdout); code != 0 {
 		fatalExit(code)
 	}
+}
+
+// quickstartStdinIsTerminal is stdinIsTerminal; tests replace it.
+var quickstartStdinIsTerminal = stdinIsTerminal
+
+// quickstartOptionsFromArgs parses the flags and decides whether anyone can
+// answer the plan's confirmation: not when stdin is not a terminal and
+// --yes is not set.
+func quickstartOptionsFromArgs(args []string) (quickstartOptions, error) {
+	opts, err := parseQuickstartFlags(args)
+	if err != nil {
+		return opts, err
+	}
+	opts.NonInteractive = !opts.Yes && !quickstartStdinIsTerminal()
+	return opts, nil
 }
 
 func parseQuickstartFlags(args []string) (quickstartOptions, error) {
@@ -373,11 +390,17 @@ func quickstartCredential(workflowPath, itervoxDir string, yes bool, in *bufio.R
 		if isRealSecret(os.Getenv("GITHUB_TOKEN")) {
 			return 0 // set, but the workflow reads another variable: doctor reports it
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), quickstartGHTokenTimeout)
 		token, err := quickstartGHToken(ctx)
+		ctxErr := ctx.Err()
 		cancel()
 		if err != nil || !isRealSecret(token) {
-			_, _ = fmt.Fprintf(out, "itervox quickstart: no GitHub token. Run `gh auth login`, or set GITHUB_TOKEN in %s, then re-run.\n", envPath)
+			why := quickstartGHTokenFailure(err, ctxErr, quickstartGHTokenTimeout)
+			fix := "Run `gh auth login`"
+			if why == quickstartGHNotInstalled {
+				fix = "Install gh (https://cli.github.com) and run `gh auth login`"
+			}
+			_, _ = fmt.Fprintf(out, "itervox quickstart: no GitHub token (%s). %s, or set GITHUB_TOKEN in %s, then re-run.\n", why, fix, envPath)
 			return 1
 		}
 		if !confirmPrompt(in, out, yes, fmt.Sprintf("Use your gh CLI token for the tracker and save it to %s (gitignored)?", envPath)) {

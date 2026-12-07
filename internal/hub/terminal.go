@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -217,9 +218,17 @@ func (h *Hub) brokerTerminalTicket(w http.ResponseWriter, r *http.Request, m mem
 		return
 	}
 	secret, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	// The member token first, as the proxy and the socket do: a local
+	// token failure is not the member failing to answer.
+	if _, err := h.client.token(r.Context(), m.rec, apitokens.ScopeOperator); err != nil {
+		slog.Warn("hub: live terminal: no member token", "project", project, "error", err)
+		writeError(w, http.StatusServiceUnavailable, "member_token_unavailable", "the hub has no token for this project")
+		return
+	}
 	rep, err := h.client.doHeaders(r.Context(), m.rec, apitokens.ScopeOperator, http.MethodPost, rest,
 		[]byte(`{"mode":"read"}`), http.Header{hubCallerHeader: {p.Name}})
 	if err != nil {
+		slog.Warn("hub: live terminal: the member did not answer the ticket request", "project", project, "error", err)
 		writeError(w, http.StatusBadGateway, "member_unreachable", "the project's daemon did not answer")
 		return
 	}
