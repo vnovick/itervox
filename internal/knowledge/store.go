@@ -31,6 +31,9 @@ var (
 	ErrBadSlug = errors.New("knowledge: invalid project slug")
 	// ErrNoProposal: there is no proposal to approve or reject.
 	ErrNoProposal = errors.New("knowledge: no proposal for this project")
+	// ErrRefreshUnavailable: the daemon cannot refresh briefs (knowledge.enabled
+	// is off, or the tracker cannot read project context).
+	ErrRefreshUnavailable = errors.New("knowledge: project briefs are off or the tracker cannot read project context")
 )
 
 // slugRe is what a project slug may look like to become a file name.
@@ -78,9 +81,13 @@ var storeMu sync.Mutex
 
 func (s Store) dir() string { return filepath.Dir(s.WorkflowPath) }
 
+// BriefRelPath is the approved brief's path relative to the project
+// directory, with forward slashes (what the dashboard and the API show).
+func BriefRelPath(slug string) string { return BriefDirRel + "/" + slug + ".md" }
+
 // BriefPath is the approved brief's path.
 func (s Store) BriefPath(slug string) string {
-	return filepath.Join(s.dir(), BriefDirRel, slug+".md")
+	return filepath.Join(s.dir(), filepath.FromSlash(BriefRelPath(slug)))
 }
 
 func (s Store) proposalPath(slug string) string {
@@ -157,19 +164,47 @@ func writeJSON(path string, v any) error {
 }
 
 // SaveStatus writes the refresh status, keeping a recorded rejection when
-// st carries none.
+// st carries none. A status file that cannot be read is not overwritten
+// (the rejection it may hold would be lost).
 func (s Store) SaveStatus(st Status) error {
 	if !ValidSlug(st.Slug) {
 		return ErrBadSlug
 	}
 	storeMu.Lock()
 	defer storeMu.Unlock()
+	return s.saveStatusLocked(st)
+}
+
+// saveStatusLocked is SaveStatus with storeMu held.
+func (s Store) saveStatusLocked(st Status) error {
 	if st.Rejected == "" {
-		if old, err := s.Status(st.Slug); err == nil {
-			st.Rejected = old.Rejected
+		old, err := s.Status(st.Slug)
+		if err != nil {
+			return err
 		}
+		st.Rejected = old.Rejected
 	}
 	return writeJSON(s.statusPath(st.Slug), st)
+}
+
+// saveRefreshStatus is a refresh's status write. Refresh reads the brief
+// and the status without the lock and may draft for minutes in between, so
+// under the lock the rejection is the one on disk now (saveStatusLocked) and,
+// when the brief changed since the refresh read it (an Approve), the
+// staleness is recomputed against the brief on disk.
+func (s Store) saveRefreshStatus(st Status, briefSeen string, cites []Citation) error {
+	if !ValidSlug(st.Slug) {
+		return ErrBadSlug
+	}
+	storeMu.Lock()
+	defer storeMu.Unlock()
+	if brief, err := s.Brief(st.Slug); err == nil && brief != briefSeen {
+		st.Staleness = Staleness{}
+		if brief != "" {
+			st.Staleness = Compare(ParseCitations(brief), cites)
+		}
+	}
+	return s.saveStatusLocked(st)
 }
 
 // Propose writes p as the project's pending proposal (replacing an older
@@ -279,7 +314,7 @@ func (s Store) Slugs() []string {
 
 // View reads one project's brief, proposal and status.
 func (s Store) View(slug string) ProjectView {
-	v := ProjectView{Slug: slug, BriefPath: filepath.ToSlash(filepath.Join(BriefDirRel, slug+".md")), Citations: []Citation{}}
+	v := ProjectView{Slug: slug, BriefPath: BriefRelPath(slug), Citations: []Citation{}}
 	var errs []string
 	brief, err := s.Brief(slug)
 	if err != nil {

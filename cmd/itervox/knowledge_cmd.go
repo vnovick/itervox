@@ -79,18 +79,27 @@ func knowledgeCommand(ctx context.Context, args []string, out, errOut io.Writer)
 		if !knowledge.ValidSlug(slug) {
 			return fail(knowledge.ErrBadSlug)
 		}
-		v := store.View(slug)
+		// Read only the file asked for, and report a file that exists but
+		// cannot be read or parsed as that, not as "none".
 		if *proposal {
-			if v.Proposal == nil {
+			p, err := store.Proposal(slug)
+			if err != nil {
+				return fail(err)
+			}
+			if p == nil {
 				return fail(knowledge.ErrNoProposal)
 			}
-			_, _ = fmt.Fprint(out, v.Proposal.Brief)
+			_, _ = fmt.Fprint(out, p.Brief)
 			return 0
 		}
-		if v.Brief == "" {
+		brief, err := store.Brief(slug)
+		if err != nil {
+			return fail(fmt.Errorf("read %s's brief: %w", slug, err))
+		}
+		if brief == "" {
 			return fail(fmt.Errorf("%s has no approved brief (itervox knowledge status shows proposals)", slug))
 		}
-		_, _ = fmt.Fprint(out, v.Brief)
+		_, _ = fmt.Fprint(out, brief)
 	case "approve", "reject":
 		slug, ok := oneSlug()
 		if !ok {

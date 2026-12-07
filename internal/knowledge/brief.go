@@ -40,8 +40,10 @@ const (
 	MaxBriefBytes = 32 << 10
 	// MaxSourceBytes is the most one section may take from its source.
 	MaxSourceBytes = 8 << 10
-	// MaxSources is the most sources one brief cites.
-	MaxSources = 24
+	// MaxSources is the most sources one brief cites: as many as fit, each
+	// with its worst-case heading, citation and source lines plus the least
+	// body, within MaxBriefBytes — so Compose never has to cut a citation.
+	MaxSources = (MaxBriefBytes - briefHeaderBytes) / (sectionOverheadBytes + minSourceBytes)
 	// maxReadBytes bounds a brief or proposal file read from disk.
 	maxReadBytes = 256 << 10
 	// maxTitleBytes / maxURLBytes bound a source's title and URL.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -82,4 +83,42 @@ func TestKnowledgeCommandStatusShowApproveReject(t *testing.T) {
 	}
 	code, _, _ = runKnowledgeCmd(t, "approve", "../x", "--workflow", wf)
 	assert.Equal(t, 1, code)
+}
+
+// TestKnowledgeShowReportsReadError: a proposal that does not parse, or a
+// brief path that cannot be read, is reported as that error, not as "no
+// proposal" / "no approved brief".
+func TestKnowledgeShowReportsReadError(t *testing.T) {
+	wf := filepath.Join(t.TempDir(), "WORKFLOW.md")
+	dir := filepath.Dir(wf)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, knowledge.RuntimeDirRel), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, knowledge.RuntimeDirRel, "acme.proposal.json"), []byte("{bad"), 0o644))
+	code, _, errOut := runKnowledgeCmd(t, "show", "acme", "--proposal", "--workflow", wf)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errOut, "read proposal")
+	assert.NotContains(t, errOut, "no proposal for this project")
+
+	// The brief's path is a directory: reading it fails (EISDIR).
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, knowledge.BriefDirRel, "acme.md"), 0o755))
+	code, _, errOut = runKnowledgeCmd(t, "show", "acme", "--workflow", wf)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errOut, "read acme's brief")
+	assert.NotContains(t, errOut, "has no approved brief")
+
+	// A brief that exists but cannot be read (mode 000). root reads it
+	// anyway, so this case only runs unprivileged.
+	if os.Geteuid() != 0 {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, knowledge.BriefDirRel, "locked.md"), []byte("x"), 0o000))
+		code, _, errOut = runKnowledgeCmd(t, "show", "locked", "--workflow", wf)
+		assert.Equal(t, 1, code)
+		assert.Contains(t, errOut, "permission denied")
+		assert.NotContains(t, errOut, "has no approved brief")
+	}
+	// Only a missing file means "none".
+	code, _, errOut = runKnowledgeCmd(t, "show", "missing", "--workflow", wf)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errOut, "missing has no approved brief")
+	code, _, errOut = runKnowledgeCmd(t, "show", "missing", "--proposal", "--workflow", wf)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errOut, "no proposal for this project")
 }

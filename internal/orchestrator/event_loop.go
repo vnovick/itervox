@@ -2209,7 +2209,11 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 		o.applyKnowledgeRefreshed(&state, ev.Knowledge)
 
 	case EventKnowledgeRefreshRequested: // project brief
-		requestKnowledgeRefresh(&state, ev.Identifier)
+		// Recorded only when a refresh can run: maybeRefreshKnowledge is
+		// the only reader that drains Requested.
+		if o.knowledgeRefreshable() && !state.Knowledge.Unsupported {
+			requestKnowledgeRefresh(&state, ev.Identifier)
+		}
 
 	case EventRevertsScanned: // #217
 		o.applyRevertsScanned(&state, ev.Reverts)

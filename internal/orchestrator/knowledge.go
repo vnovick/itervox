@@ -153,12 +153,24 @@ func requestKnowledgeRefresh(state *State, slug string) {
 	}
 }
 
+// knowledgeRefreshable reports whether a refresh can run at all: the
+// feature is on and the tracker reads project context (not yet answered
+// unsupported). Safe off the loop (load-time cfg, an atomic mirror).
+func (o *Orchestrator) knowledgeRefreshable() bool {
+	return o.knowledgeOn() && o.knowledgeReader() != nil && !o.knowledgeUnsupported.Load()
+}
+
 // RequestKnowledgeRefresh asks the event loop to refresh slug's brief at
 // the next tick ("" refreshes every known project). Non-blocking; ErrBusy
-// when the event channel is full. HTTP goroutines call it.
+// when the event channel is full, knowledge.ErrRefreshUnavailable when no
+// refresh can run (it would be accepted and never served). HTTP goroutines
+// call it.
 func (o *Orchestrator) RequestKnowledgeRefresh(slug string) error {
 	if slug != "" && !knowledge.ValidSlug(slug) {
 		return knowledge.ErrBadSlug
+	}
+	if !o.knowledgeRefreshable() {
+		return knowledge.ErrRefreshUnavailable
 	}
 	select {
 	case o.events <- OrchestratorEvent{Type: EventKnowledgeRefreshRequested, Identifier: slug}:
@@ -230,6 +242,12 @@ func (o *Orchestrator) maybeRefreshKnowledge(state *State, now time.Time) {
 		k.LastRefresh = map[string]time.Time{}
 	}
 	k.LastRefresh[slug] = now
+	// Bounded like Projects: only known projects (and this one) keep a
+	// stamp; an evicted or merely requested slug's stamp goes.
+	maps.DeleteFunc(k.LastRefresh, func(s string, _ time.Time) bool {
+		_, known := k.Projects[s]
+		return !known && s != slug
+	})
 	delete(k.Requested, slug)
 	seq := k.Seq
 	plan := o.knowledgeDraftPlan()
@@ -304,6 +322,7 @@ func (o *Orchestrator) applyKnowledgeRefreshed(state *State, rep *KnowledgeRepor
 	switch {
 	case rep.Unsupported:
 		k.Unsupported = true
+		o.knowledgeUnsupported.Store(true)
 		slog.Info("orchestrator: the tracker cannot read project context; project briefs are off for this session")
 	case rep.Err != nil:
 		slog.Warn("orchestrator: project brief refresh failed", "project", rep.Slug, "error", logging.RedactString(rep.Err.Error()))
@@ -344,5 +363,6 @@ func (o *Orchestrator) knowledgeDraftPlan() lessonDraftPlan {
 		return plan
 	}
 	plan.Profile, plan.Command = name, target.RunnerCommand
+	plan.ModelServerEnv = config.ProfileModelServerEnv(profile, target.Backend, o.cfg.Agent.Command)
 	return plan
 }

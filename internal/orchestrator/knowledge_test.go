@@ -2,8 +2,10 @@ package orchestrator
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -234,12 +236,23 @@ func TestKnowledgeRefreshPacingStaleReportsAndWatchdog(t *testing.T) {
 	require.True(t, f.state.Knowledge.InFlight, "an operator's request refreshes now")
 	seq := f.state.Knowledge.Seq
 
-	// Watchdog: past the deadline the refresh is reclaimed and Seq moves on.
-	f.o.maybeRefreshKnowledge(&f.state, now.Add(time.Hour+f.o.knowledgeRefreshDeadline()+time.Second))
-	assert.Greater(t, f.state.Knowledge.Seq, seq)
+	// Watchdog: past the deadline the refresh is reclaimed and Seq moves on;
+	// a newer refresh starts before the reclaimed one's report arrives.
+	later := now.Add(time.Hour + f.o.knowledgeRefreshDeadline() + time.Second)
+	require.Eventually(t, func() bool { return len(f.o.events) > 0 }, 10*time.Second, time.Millisecond,
+		"the reclaimed refresh's report is queued first")
+	requestKnowledgeRefresh(&f.state, "checkout")
+	f.o.maybeRefreshKnowledge(&f.state, later)
+	require.True(t, f.state.Knowledge.InFlight, "the newer refresh is in flight")
+	current := f.state.Knowledge.Seq
+	assert.Greater(t, current, seq+1, "reclaimed, then a new generation")
 	late := f.awaitKnowledge(t)
 	assert.Equal(t, seq, late.Seq)
-	assert.False(t, f.state.Knowledge.InFlight, "the stale report did not complete the current generation's bookkeeping")
+	assert.True(t, f.state.Knowledge.InFlight, "the stale report did not complete the newer refresh's bookkeeping")
+	assert.Equal(t, current, f.state.Knowledge.Seq)
+	fresh := f.awaitKnowledge(t)
+	assert.Equal(t, current, fresh.Seq)
+	assert.False(t, f.state.Knowledge.InFlight, "the current report completes it")
 
 	// A report with a foreign Seq is ignored outright.
 	f.state.Knowledge.InFlight, f.state.Knowledge.Seq = true, 99
@@ -403,16 +416,26 @@ func TestGoalChainReadsAreCached(t *testing.T) {
 	assert.Equal(t, gc1, gc2, "goal chain cached")
 }
 
-// TestObserveKnowledgeProjectsIsBounded.
+// TestObserveKnowledgeProjectsIsBounded: past maxKnowledgeProjects the
+// project seen longest ago is the one evicted; invalid slugs are never kept.
 func TestObserveKnowledgeProjectsIsBounded(t *testing.T) {
 	var s State
 	now := time.Now()
-	for i := range maxKnowledgeProjects + 10 {
-		observeKnowledgeProjects(&s, []domain.Issue{{ProjectSlug: "p" + string(rune('a'+i%26)) + strings.Repeat("x", i)}}, now.Add(time.Duration(i)*time.Second))
+	slug := func(i int) string { return "p" + string(rune('a'+i%26)) + strings.Repeat("x", i) }
+	const extra = 10
+	for i := range maxKnowledgeProjects + extra {
+		observeKnowledgeProjects(&s, []domain.Issue{{ProjectSlug: slug(i)}}, now.Add(time.Duration(i)*time.Second))
 	}
 	observeKnowledgeProjects(&s, []domain.Issue{{ProjectSlug: "../bad"}, {ProjectSlug: ""}}, now)
 	assert.Len(t, s.Knowledge.Projects, maxKnowledgeProjects)
 	assert.NotContains(t, s.Knowledge.Projects, "../bad")
+	for i := range maxKnowledgeProjects + extra {
+		if i < extra {
+			assert.NotContains(t, s.Knowledge.Projects, slug(i), "the %d oldest projects are evicted", extra)
+		} else {
+			assert.Contains(t, s.Knowledge.Projects, slug(i), "the most recently seen projects are kept")
+		}
+	}
 }
 
 // TestKnowledgeDigestGoldenUnchangedWithoutBrief (project brief): a run
@@ -472,4 +495,141 @@ func TestNoProjectWideTrackerTextWithoutApprovedBrief(t *testing.T) {
 		}
 		assert.NotContains(t, p, knowledgeSecret, "%s: a parent description is redacted", name)
 	}
+}
+
+// TestProjectContextReadFailureIsLogged: a failed project context read in
+// the worker is logged like a failed goal chain read, not dropped silently.
+func TestProjectContextReadFailureIsLogged(t *testing.T) {
+	f := newKnowledgeFixture(t, nil)
+	// The issue's goal chain names a project the tracker has no context for
+	// (the memory tracker answers NotFound).
+	f.mt.SetGoalChain("id1", domain.GoalChain{ProjectSlug: "ghost"})
+	logs := captureSlog(t)
+	b := f.o.runProjectContext(t.Context(), f.issue)
+	pc, gc := f.mt.KnowledgeCalls()
+	require.Equal(t, 1, gc)
+	require.Equal(t, 1, pc, "the project context was read")
+	assert.Contains(t, logs.String(), "worker: project context read failed")
+	assert.Contains(t, logs.String(), "project=ghost")
+	assert.Empty(t, b.Text, "no brief and no project context: no block")
+	// And operators see it: a recent failure for the issue.
+	require.NotEmpty(t, f.o.events, "a failure record was sent to the loop")
+	ev := <-f.o.events
+	require.Equal(t, EventFailureRecorded, ev.Type)
+	f.state = f.o.handleEvent(t.Context(), f.state, ev)
+	require.NotEmpty(t, f.state.RecentFailures)
+	last := f.state.RecentFailures[len(f.state.RecentFailures)-1]
+	assert.Equal(t, "knowledge", last.Source)
+	assert.Equal(t, "ENG-1", last.Identifier)
+	assert.Contains(t, last.Message, "project context read for ghost failed")
+}
+
+// TestKnowledgeRefreshRequestRefusedWhenOffOrUnsupported: a refresh request
+// that could never be served (feature off, a tracker without the reader, or
+// one that answered unsupported) is refused with ErrRefreshUnavailable
+// instead of accepted, and the loop records no request for it (nothing
+// would ever drain Requested).
+func TestKnowledgeRefreshRequestRefusedWhenOffOrUnsupported(t *testing.T) {
+	f := newKnowledgeFixture(t, nil)
+	f.cfg.Knowledge.Enabled = false
+	require.ErrorIs(t, f.o.RequestKnowledgeRefresh("checkout"), knowledge.ErrRefreshUnavailable)
+	assert.Empty(t, f.o.events, "nothing queued")
+	// An event that reached the loop anyway records nothing.
+	f.state = f.o.handleEvent(t.Context(), f.state, OrchestratorEvent{Type: EventKnowledgeRefreshRequested, Identifier: "p-off"})
+	assert.Empty(t, f.state.Knowledge.Requested)
+
+	f.cfg.Knowledge.Enabled = true
+	f.o.tracker = noKnowledgeTracker{f.mt}
+	require.ErrorIs(t, f.o.RequestKnowledgeRefresh("checkout"), knowledge.ErrRefreshUnavailable, "a tracker without the reader")
+
+	f.o.tracker = unsupportedKnowledgeTracker{f.mt}
+	require.NoError(t, f.o.RequestKnowledgeRefresh("checkout"), "not known to be unsupported yet")
+	f.state = f.o.handleEvent(t.Context(), f.state, <-f.o.events)
+	f.o.maybeRefreshKnowledge(&f.state, time.Now())
+	require.True(t, f.awaitKnowledge(t).Unsupported)
+	require.ErrorIs(t, f.o.RequestKnowledgeRefresh("checkout"), knowledge.ErrRefreshUnavailable, "the tracker answered unsupported")
+	f.state = f.o.handleEvent(t.Context(), f.state, OrchestratorEvent{Type: EventKnowledgeRefreshRequested, Identifier: "p-unsupported"})
+	assert.Empty(t, f.state.Knowledge.Requested)
+}
+
+// TestKnowledgeProjectsAndRefreshDrivenByTheTick: the real tick wires the
+// feature — a poll records the projects its issues belong to
+// (applyTrackerPoll → observeKnowledgeProjects) and a later tick starts that
+// project's refresh (tickPrelude → maybeRefreshKnowledge), which proposes a
+// brief. Nothing here calls those helpers directly.
+func TestKnowledgeProjectsAndRefreshDrivenByTheTick(t *testing.T) {
+	f := newKnowledgeFixture(t, nil)
+	f.cfg.Agent.MaxConcurrentAgents = 0 // poll, but dispatch nothing
+	f.state = NewState(f.cfg)           // no project known yet
+
+	f.state = f.o.onTick(t.Context(), f.state)
+	require.Contains(t, f.state.Knowledge.Projects, "checkout", "the poll recorded the issue's project")
+	assert.Empty(t, f.state.Running, "nothing dispatched")
+
+	f.state = f.o.onTick(t.Context(), f.state)
+	require.True(t, f.state.Knowledge.InFlight, "the tick started the project's refresh")
+	assert.Equal(t, "checkout", f.state.Knowledge.InFlightSlug)
+	rep := f.awaitKnowledge(t)
+	require.NoError(t, rep.Err)
+	assert.Equal(t, knowledge.OutcomeProposed, rep.Outcome)
+	prop, err := f.store.Proposal("checkout")
+	require.NoError(t, err)
+	require.NotNil(t, prop, "the refresh the tick started wrote a proposal")
+}
+
+// goldenKnowledgeDigest is goldenComponents with a pack, a `## Skills` block
+// and an approved brief, digested in the documented field order (soul,
+// instructions, rules, memory, playbook, task, pack, skills, knowledge,
+// template). It was computed independently by a Python re-implementation of
+// the length-prefixed SHA-256 (the same script reproduces goldenPackDigest).
+const goldenKnowledgeDigest = "1b0f9ebb8f1662ab1748f1579b6d32a6f958c2f8d35153177b7de489c2f6e480"
+
+// TestKnowledgeDigestPositionIsPinned (project brief): the brief's place in
+// the digest — after the pack and skills, before the template — is fixed,
+// so a reorder changes this golden instead of passing silently.
+func TestKnowledgeDigestPositionIsPinned(t *testing.T) {
+	c := goldenComponents()
+	c.pack = "acme/secfix@1.2.0\nsha256:abc"
+	c.skills = "## Skills\n\n- `secfix.x`"
+	c.knowledge = "BRIEF"
+	d, parts := c.digest()
+	assert.Equal(t, goldenKnowledgeDigest, d)
+	for name, p := range map[string]string{"memory": parts.Memory, "playbook": parts.Playbook, "task": parts.Task,
+		"pack": parts.Pack, "skills": parts.Skills, "knowledge": parts.Knowledge} {
+		assert.NotEmpty(t, p, "%s is a component of this digest", name)
+	}
+}
+
+// TestKnowledgeDraftPlanCarriesTheProfilesModelServer: a drafting profile
+// with a model_server drafts briefs against it, like lesson drafting does.
+func TestKnowledgeDraftPlanCarriesTheProfilesModelServer(t *testing.T) {
+	f := newKnowledgeFixture(t, newGateRunner())
+	p := config.AgentProfile{Command: "claude", ModelServer: "http://127.0.0.1:8000"}
+	require.NoError(t, config.ApplyProfileModelServer("local", &p, f.cfg.Agent.Command))
+	f.cfg.Agent.Profiles["local"] = p
+	f.cfg.Knowledge.DraftProfile = "local"
+	plan := f.o.knowledgeDraftPlan()
+	require.Equal(t, "local", plan.Profile)
+	want := config.ProfileModelServerEnv(p, "claude", f.cfg.Agent.Command)
+	require.NotEmpty(t, want)
+	assert.Equal(t, want, plan.ModelServerEnv)
+}
+
+// TestKnowledgeLastRefreshIsBounded: refresh stamps are kept only for known
+// projects, so requested slugs the polls never saw do not pile up.
+func TestKnowledgeLastRefreshIsBounded(t *testing.T) {
+	f := newKnowledgeFixture(t, nil)
+	now := time.Now()
+	for i := range 5 {
+		slug := "ghost" + strings.Repeat("x", i)
+		requestKnowledgeRefresh(&f.state, slug)
+		f.o.maybeRefreshKnowledge(&f.state, now)
+		require.True(t, f.state.Knowledge.InFlight)
+		f.awaitKnowledge(t)
+	}
+	assert.Len(t, f.state.Knowledge.LastRefresh, 1, "only the last refreshed slug keeps a stamp: %v", f.state.Knowledge.LastRefresh)
+	f.o.maybeRefreshKnowledge(&f.state, now) // the known project's turn
+	require.Equal(t, "checkout", f.state.Knowledge.InFlightSlug)
+	f.awaitKnowledge(t)
+	assert.Equal(t, []string{"checkout"}, slices.Sorted(maps.Keys(f.state.Knowledge.LastRefresh)))
 }

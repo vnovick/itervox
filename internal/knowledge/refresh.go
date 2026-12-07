@@ -77,9 +77,18 @@ func (s Store) Refresh(in RefreshInput) (RefreshResult, error) {
 	if brief != "" {
 		res.Staleness = Compare(ParseCitations(brief), cites)
 	}
-	prev, _ := s.Status(slug)
-	st := Status{Slug: slug, CheckedAt: now, Fingerprint: fp, Staleness: res.Staleness, Rejected: prev.Rejected}
-	save := func(r RefreshResult) (RefreshResult, error) { return r, s.SaveStatus(st) }
+	// An unreadable status file fails the refresh: going on would forget a
+	// recorded rejection and propose (or auto-approve) those revisions again.
+	prev, err := s.Status(slug)
+	if err != nil {
+		return RefreshResult{}, err
+	}
+	// The status is saved without a rejection of its own: saveRefreshStatus
+	// keeps the one on disk at write time, so a Reject (or Approve) sent
+	// while this refresh drafted is not overwritten.
+	st := Status{Slug: slug, CheckedAt: now, Fingerprint: fp, Staleness: res.Staleness}
+	seen := brief
+	save := func(r RefreshResult) (RefreshResult, error) { return r, s.saveRefreshStatus(st, seen, cites) }
 
 	prop, err := s.Proposal(slug)
 	if err != nil {
@@ -125,7 +134,7 @@ func (s Store) Refresh(in RefreshInput) (RefreshResult, error) {
 		if err := os.Remove(s.proposalPath(slug)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return RefreshResult{}, fmt.Errorf("knowledge: remove proposal: %w", err)
 		}
-		st.Staleness = Staleness{}
+		st.Staleness, seen = Staleness{}, text
 		res.Outcome = OutcomeApproved
 		return save(res)
 	}

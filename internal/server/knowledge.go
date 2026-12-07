@@ -40,7 +40,8 @@ type KnowledgeClient interface {
 	ApproveKnowledge(slug string) (knowledge.Proposal, error)
 	RejectKnowledge(slug string) (knowledge.Proposal, error)
 	// RefreshKnowledge asks for slug's refresh ("" for every project):
-	// ErrBusy when the event channel is full.
+	// ErrBusy when the event channel is full, knowledge.ErrRefreshUnavailable
+	// when the daemon cannot refresh briefs.
 	RefreshKnowledge(slug string) error
 }
 
@@ -83,6 +84,9 @@ func (s *Server) handleRefreshKnowledge(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusAccepted, map[string]string{"slug": body.Slug})
 	case errors.Is(err, knowledge.ErrBadSlug):
 		writeErrorWithField(w, http.StatusBadRequest, "bad_slug", "not a valid project slug", "slug")
+	case errors.Is(err, knowledge.ErrRefreshUnavailable):
+		writeError(w, http.StatusConflict, "knowledge_unavailable",
+			"project briefs are off (knowledge.enabled) or the tracker cannot read project context")
 	default:
 		writeBusyOr404(w, err, "not_found", "the refresh could not be requested")
 	}
@@ -111,7 +115,7 @@ func (s *Server) decideKnowledge(w http.ResponseWriter, r *http.Request, decisio
 	case err == nil:
 		out := KnowledgeDecision{Slug: slug, Decision: decision, DraftedBy: p.DraftedBy}
 		if decision == "approved" {
-			out.BriefPath = knowledge.BriefDirRel + "/" + slug + ".md"
+			out.BriefPath = knowledge.BriefRelPath(slug)
 		}
 		writeJSON(w, http.StatusOK, out)
 	case errors.Is(err, knowledge.ErrBadSlug):

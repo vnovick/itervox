@@ -232,16 +232,100 @@ func TestListViews(t *testing.T) {
 func TestComposeKeepsEveryCitationAtTheSizeCap(t *testing.T) {
 	pc := domain.ProjectContext{Slug: "big", Name: "Big",
 		Project: domain.KnowledgeDoc{ID: "p", Kind: domain.KnowledgeSourceProject, Title: strings.Repeat("T", 500),
-			Body: strings.Repeat("overview ", 1000), URL: "https://linear.app/" + strings.Repeat("u", 390), UpdatedAt: t0}}
+			Body: strings.Repeat("overview ", 1000), URL: "https://linear.app/" + strings.Repeat("u", 400-len("https://linear.app/")), UpdatedAt: t0}}
 	for i := range MaxSources {
 		pc.Documents = append(pc.Documents, domain.KnowledgeDoc{ID: "d" + strings.Repeat("x", i), Kind: domain.KnowledgeSourceDocument,
-			Title: strings.Repeat("Title ", 100), Body: strings.Repeat("body ", 1000), URL: "https://linear.app/" + strings.Repeat("v", 390), UpdatedAt: t0})
+			Title: strings.Repeat("Title ", 100), Body: strings.Repeat("body ", 1000), URL: "https://linear.app/" + strings.Repeat("v", 400-len("https://linear.app/")), UpdatedAt: t0})
 	}
 	sources := SourcesOf(pc)
 	require.Len(t, sources, MaxSources)
+	for _, src := range sources {
+		require.Len(t, src.URL, maxURLBytes, "every source keeps the longest URL SourcesOf allows")
+	}
 	brief := Compose("big", "Big", sources, nil, DraftedByTemplate)
 	assert.LessOrEqual(t, len(brief), MaxBriefBytes)
 	assert.NotContains(t, brief, "\n…(truncated)\n## ", "sections are cut, not the brief")
 	assert.Len(t, ParseCitations(brief), MaxSources, "every citation survives")
 	assert.False(t, Compare(ParseCitations(brief), Citations(sources)).Any())
+}
+
+// TestRefreshKeepsRejectionWhenStatusUnreadable: a status file that does
+// not parse fails the refresh and is left as it is. Going on would forget
+// the rejection it records and propose (or, with auto_approve_template,
+// write as the brief) the rejected revisions again.
+func TestRefreshKeepsRejectionWhenStatusUnreadable(t *testing.T) {
+	s := newStore(t)
+	pc := fixtureContext()
+	res, err := s.Refresh(RefreshInput{Context: pc, Now: t0})
+	require.NoError(t, err)
+	require.Equal(t, OutcomeProposed, res.Outcome)
+	_, err = s.Reject("checkout")
+	require.NoError(t, err)
+
+	path := s.statusPath("checkout")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	corrupt := append(raw, 'x')
+	require.NoError(t, os.WriteFile(path, corrupt, 0o644))
+
+	for _, auto := range []bool{false, true} {
+		_, err = s.Refresh(RefreshInput{Context: pc, Now: t0, AutoApproveTemplate: auto})
+		require.ErrorContains(t, err, "read status", "auto_approve_template=%v", auto)
+		prop, perr := s.Proposal("checkout")
+		require.NoError(t, perr)
+		assert.Nil(t, prop, "the rejected revisions are not proposed again")
+		brief, _ := s.Brief("checkout")
+		assert.Empty(t, brief, "nor written as the brief")
+		after, _ := os.ReadFile(path)
+		assert.Equal(t, string(corrupt), string(after), "the unreadable status is not overwritten")
+	}
+	require.Error(t, s.RecordError("checkout", t0, errors.New("boom")), "RecordError does not overwrite it either")
+}
+
+// TestRefreshDoesNotOverwriteAConcurrentRejectOrApprove: Refresh reads the
+// status and the brief, then drafts (minutes) before it saves. A Reject sent
+// meanwhile keeps its rejection, and an Approve sent meanwhile gets a
+// staleness computed against the brief it wrote.
+func TestRefreshDoesNotOverwriteAConcurrentRejectOrApprove(t *testing.T) {
+	s := newStore(t)
+	pc := fixtureContext()
+	_, err := s.Refresh(RefreshInput{Context: pc, Now: t0})
+	require.NoError(t, err)
+	_, err = s.Reject("checkout") // an older rejection is on disk
+	require.NoError(t, err)
+	pc.Documents[0].UpdatedAt = t0.Add(2 * time.Hour)
+	res, err := s.Refresh(RefreshInput{Context: pc, Now: t0})
+	require.NoError(t, err)
+	require.Equal(t, OutcomeProposed, res.Outcome)
+	pending, err := s.Proposal("checkout")
+	require.NoError(t, err)
+	require.NotNil(t, pending)
+
+	pc.Documents[0].UpdatedAt = t0.Add(3 * time.Hour)
+	_, err = s.Refresh(RefreshInput{Context: pc, Now: t0, DraftedBy: "profile:writer",
+		Draft: func(string) (string, error) {
+			_, rerr := s.Reject("checkout") // the operator rejects while it drafts
+			require.NoError(t, rerr)
+			return "not json", nil
+		}})
+	require.NoError(t, err)
+	st, err := s.Status("checkout")
+	require.NoError(t, err)
+	assert.Equal(t, pending.Fingerprint, st.Rejected, "the rejection sent during the refresh survives")
+
+	s2 := newStore(t)
+	pc2 := fixtureContext()
+	_, err = s2.Refresh(RefreshInput{Context: pc2, Now: t0})
+	require.NoError(t, err)
+	pc2.Documents[0].UpdatedAt = t0.Add(5 * time.Hour)
+	_, err = s2.Refresh(RefreshInput{Context: pc2, Now: t0, DraftedBy: "profile:writer",
+		Draft: func(string) (string, error) {
+			_, aerr := s2.Approve("checkout") // the operator approves the older proposal
+			require.NoError(t, aerr)
+			return "not json", nil
+		}})
+	require.NoError(t, err)
+	st2, err := s2.Status("checkout")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"document:d1"}, st2.Staleness.Stale, "the approved brief cites an older d1 revision")
 }

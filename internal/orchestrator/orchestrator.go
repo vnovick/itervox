@@ -456,6 +456,9 @@ type Orchestrator struct {
 	// tracker, drafts and writes the proposal, reporting back with
 	// EventKnowledgeRefreshed. Run joins it after the loop exits.
 	knowledgeWg sync.WaitGroup
+	// knowledgeUnsupported mirrors State.Knowledge.Unsupported for
+	// RequestKnowledgeRefresh (HTTP goroutines): set by the event loop only.
+	knowledgeUnsupported atomic.Bool
 	// knowledgeCache holds project contexts and goal chains read from the
 	// tracker (the project brief): a mutex-guarded TTL cache, NOT State —
 	// the refresh goroutine and the workers fill it off the loop.

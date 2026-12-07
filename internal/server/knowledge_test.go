@@ -17,9 +17,10 @@ import (
 
 // fakeKnowledge is a KnowledgeClient over real knowledge files.
 type fakeKnowledge struct {
-	store     knowledge.Store
-	refreshed []string
-	busy      bool
+	store       knowledge.Store
+	refreshed   []string
+	busy        bool
+	unavailable bool
 }
 
 func (f *fakeKnowledge) Knowledge() KnowledgeResponse {
@@ -34,6 +35,9 @@ func (f *fakeKnowledge) RejectKnowledge(slug string) (knowledge.Proposal, error)
 func (f *fakeKnowledge) RefreshKnowledge(slug string) error {
 	if f.busy {
 		return ErrBusy
+	}
+	if f.unavailable {
+		return knowledge.ErrRefreshUnavailable
 	}
 	if slug != "" && !knowledge.ValidSlug(slug) {
 		return knowledge.ErrBadSlug
@@ -99,4 +103,19 @@ func TestKnowledgeEndpointsScopesAndApproval(t *testing.T) {
 	fk.busy = true
 	rec = doBody(t, srv, http.MethodPost, "/api/v1/knowledge/refresh", operator, "{}")
 	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}
+
+// TestKnowledgeRefreshRefusedWhenUnavailable: a refresh the daemon cannot
+// serve (briefs off, or a tracker without project context) is a 409, not a
+// 202 for a request that never runs.
+func TestKnowledgeRefreshRefusedWhenUnavailable(t *testing.T) {
+	fk := &fakeKnowledge{store: knowledge.Store{WorkflowPath: filepath.Join(t.TempDir(), "WORKFLOW.md")}, unavailable: true}
+	srv := New(Config{
+		Snapshot: func() StateSnapshot { return StateSnapshot{} }, RefreshChan: make(chan struct{}, 1),
+		APIToken: scopesTestBootstrap, Knowledge: fk,
+	})
+	rec := doBody(t, srv, http.MethodPost, "/api/v1/knowledge/refresh", scopesTestBootstrap, `{"slug":"checkout"}`)
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "knowledge_unavailable")
+	assert.Empty(t, fk.refreshed)
 }

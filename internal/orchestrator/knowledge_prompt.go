@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -85,10 +86,23 @@ func (o *Orchestrator) runProjectContext(ctx context.Context, issue domain.Issue
 			rctx, cancel := context.WithTimeout(ctx, knowledgeTrackerReadTimeout)
 			pc, err := reader.FetchProjectContext(rctx, slug)
 			cancel()
-			if err == nil {
+			switch {
+			case err == nil:
 				pc.Slug = slug
 				o.knowledgeCache.putProject(pc, now)
 				pcp = &pc
+			case !errors.Is(err, tracker.ErrProjectContextUnsupported):
+				// The goal chain goes out without the project's initiatives
+				// and project entry: say so, in the log and in the
+				// operator-visible failure ring (not the brief's refresh
+				// status, which reports refreshes).
+				msg := logging.RedactString(err.Error())
+				slog.Warn("worker: project context read failed", "issue_identifier", issue.Identifier,
+					"project", slug, "error", msg)
+				o.RecordFailure(FailureRecord{
+					Kind: FailureKindTrackerPoll, Source: "knowledge", Identifier: issue.Identifier,
+					Message: fmt.Sprintf("project context read for %s failed; the goal chain has no initiatives or project: %s", slug, msg),
+				})
 			}
 		}
 		links = knowledge.GoalLinks(gc, pcp)
