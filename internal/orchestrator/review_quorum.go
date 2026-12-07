@@ -310,8 +310,9 @@ func closeChainIfNotStarted(state *State, issue domain.Issue, reviewerProfile st
 // recordSingleReview keeps the verdict of a single-reviewer review as the
 // issue's review (#135), so the dashboard shows it like a chain's: the
 // verdict replaces the previous round's, and the outcome is that one vote.
-func (o *Orchestrator) recordSingleReview(state *State, identifier, profile string, now time.Time) {
+func (o *Orchestrator) recordSingleReview(state *State, identifier, profile, blockReason string, now time.Time) {
 	verdict, err := o.readFinishedVerdict(identifier, profile, now)
+	verdict = applyReviewerBlock(verdict, err, blockReason)
 	v := finishedVerdict(profile, verdict, err, now)
 	state.ReviewVerdicts[identifier] = []ReviewVerdict{v}
 	state.ReviewOutcomes[identifier] = EvaluateReviewQuorum(state.ReviewVerdicts[identifier], o.cfg.Agent.ReviewQuorum)
@@ -332,11 +333,12 @@ func (o *Orchestrator) advanceReviewChainForIssue(
 	state State,
 	issue domain.Issue,
 	finishedProfile string,
+	blockReason string,
 	now time.Time,
 ) State {
 	chain := o.reviewerChainCfg()
 	if len(chain) <= 1 {
-		o.recordSingleReview(&state, issue.Identifier, finishedProfile, now)
+		o.recordSingleReview(&state, issue.Identifier, finishedProfile, blockReason, now)
 		return state
 	}
 	if _, inFlight := state.ReviewChainIndex[issue.Identifier]; !inFlight {
@@ -344,6 +346,9 @@ func (o *Orchestrator) advanceReviewChainForIssue(
 	}
 
 	verdict, verdictErr := o.readFinishedVerdict(issue.Identifier, finishedProfile, now)
+	// The worker's in-memory block wins over a verdict file it could not
+	// rewrite: a reviewer that changed the branch never counts as an approve.
+	verdict = applyReviewerBlock(verdict, verdictErr, blockReason)
 
 	next, done := AdvanceReviewChain(
 		&state, issue.Identifier, finishedProfile, verdict, verdictErr,
