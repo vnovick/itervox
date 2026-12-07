@@ -85,9 +85,46 @@ var (
 	storePulls      = newCounterVec("trigger")
 	tmuxSends       = newCounterVec("kind")
 	guardrailBlocks = newCounterVec("kind")
+	runTokens       = newCounterVec("kind")
+	prOutcomes      = newCounterVec("outcome")
+	egressDecisions = newCounterVec("outcome")
 	goroutinePanics atomic.Uint64
 	eventsDropped   atomic.Uint64
 )
+
+// Token kinds for RunTokens.
+const (
+	TokensInput      = "input"
+	TokensOutput     = "output"
+	TokensCacheRead  = "cache_read"
+	TokensCacheWrite = "cache_write"
+)
+
+// RunTokens adds one finished run's tokens, by kind (Tokens*), to
+// itervox_agent_tokens_total. Called once per run the event loop records in
+// history; a kind the backend did not report adds 0.
+func RunTokens(input, output, cacheRead, cacheWrite int) {
+	for kind, n := range map[string]int{TokensInput: input, TokensOutput: output, TokensCacheRead: cacheRead, TokensCacheWrite: cacheWrite} {
+		c := runTokens.get(kind) // every kind is exported, at 0 until reported
+		if n > 0 {
+			c.Add(uint64(n))
+		}
+	}
+}
+
+// PROutcome counts one pull request outcome transition the event loop
+// recorded, by the state it reached: "open" (reopened), "merged",
+// "closed" (unmerged) or "reverted".
+func PROutcome(outcome string) {
+	prOutcomes.get(outcome).Add(1)
+}
+
+// RunTokensCount / PROutcomeCount read one counter. Cross-package test
+// readers; kept in production code (deadcode allowlist).
+func RunTokensCount(kind string) uint64 { return runTokens.get(kind).Load() }
+
+// PROutcomeCount reads one PR outcome counter (see RunTokensCount).
+func PROutcomeCount(outcome string) uint64 { return prOutcomes.get(outcome).Load() }
 
 // WorkerExit counts one worker exit processed by the event loop, labelled by
 // its terminal reason (succeeded, failed, stalled, input_required, …).
@@ -188,6 +225,25 @@ func PreinitGuardrailBlocks(kinds ...string) {
 // GuardrailBlockCount reads one guardrail block counter. A cross-package
 // test reader; kept in production code (deadcode allowlist).
 func GuardrailBlockCount(kind string) uint64 { return guardrailBlocks.get(kind).Load() }
+
+// Egress decision outcomes for EgressDecision.
+const (
+	// EgressAllowed is a proxied connection to an allowlisted host.
+	EgressAllowed = "allowed"
+	// EgressRefused is a connection the egress proxy refused.
+	EgressRefused = "refused"
+)
+
+// EgressDecision counts one decision of a sandboxed run's egress proxy
+// (agent.egress) by outcome: EgressAllowed or EgressRefused. Never the host:
+// label values stay bounded.
+func EgressDecision(outcome string) {
+	egressDecisions.get(outcome).Add(1)
+}
+
+// EgressDecisionCount reads one egress decision counter. A cross-package
+// test reader; kept in production code (deadcode allowlist).
+func EgressDecisionCount(outcome string) uint64 { return egressDecisions.get(outcome).Load() }
 
 // GoroutinePanic counts one panic recovered on a daemon goroutine. The site
 // is in the panic's own log line; the counter is unlabelled so an alert can
