@@ -46,7 +46,9 @@ go install github.com/vnovick/itervox/cmd/referee@latest   # or pin a version
 make referee                                              # writes bin/referee
 ```
 
-In GitHub Actions, use [the Action](#the-github-action), which builds it.
+In GitHub Actions, use [the Action](#the-github-action), which builds it. On
+GitLab CI, CircleCI and Buildkite, use [the templates](#gitlab-ci-circleci-and-buildkite),
+which install a pinned release and check its SHA-256.
 
 ## The commands
 
@@ -101,6 +103,9 @@ second_opinion:
   cannot be told apart from their dependency lists by path.
 - The policy file is always added to the human lane, last, so no `!` pattern
   can exclude it.
+- `tools:` lists the deploy tools [`envcheck`](#referee-envcheck) inspects and
+  [`diff`](#referee-diff) runs;
+  `lanes` reads only its shape (an unknown key in it is still an error).
 
 `--json` prints a stable shape (`version` 1):
 
@@ -136,7 +141,7 @@ what the rule says, and skips comment lines:
 
 | Rule | Flags |
 |---|---|
-| `test_deleted` | a test file (`*_test.go`, `*.test.ts`, `*.spec.js`, `test_*.py`, `*_spec.rb`, `*Test.java`, `__tests__/…`) deleted or renamed |
+| `test_deleted` | a test file (`*_test.go`, `*.test.ts`, `*.spec.js`, `*.e2e.ts`, `test_*.py`, `*_spec.rb`, `*Test.java`, `__tests__/…`) deleted or renamed |
 | `go_skip` | `t.Skip(`, `t.SkipNow(`, `t.Skipf(` added in a `_test.go` file |
 | `js_skip` | `it.skip(`, `test.skip(`, `describe.skip(`, `xit(` added in a JS/TS file |
 | `js_only` | `it.only(`, `test.only(`, `describe.only(` added |
@@ -146,10 +151,372 @@ what the rule says, and skips comment lines:
 | `ci_or_true` | `\|\| true` added in a workflow |
 | `git_no_verify` | `git commit --no-verify`, `git push --no-verify` or `git commit -n` added in a script, Makefile, `package.json`, hook config or workflow |
 
+For TypeScript, React, React Native and other JS projects:
+
+| Rule | Flags |
+|---|---|
+| `ts_ignore` | `// @ts-ignore` added in a JS/TS file (`.ts`, `.tsx`, `.mts`, `.js`, `.jsx`, …) |
+| `ts_expect_error` | `// @ts-expect-error` added outside a test file (in a test it is the usual way to pass a wrong type on purpose) |
+| `ts_nocheck` | `// @ts-nocheck` added |
+| `ts_strict_off` | `strict`, `noImplicitAny`, `strictNullChecks`, `noEmitOnError`, `checkJs` or another strict-family check set to `false`, or `noCheck` / `allowUnreachableCode` set to `true`, in `tsconfig*.json` / `jsconfig*.json` |
+| `eslint_disable` | `eslint-disable-line` or `eslint-disable-next-line` added |
+| `eslint_disable_file` | `/* eslint-disable */` (with or without rule names) added |
+| `eslint_rule_off` | a rule set to `"off"`, `0` or `[0]` in `.eslintrc*` or `eslint.config.*` (a `0` for any rule inside a `rules` block, core rules such as `semi`, `eqeqeq`, `curly` included, but not an option such as `{ "max": 0 }`): `react-hooks/rules-of-hooks`, `react-hooks/exhaustive-deps`, `@typescript-eslint/no-explicit-any`, `tailwindcss/*` and any other |
+| `eslint_max_warnings` | `eslint --max-warnings` raised, set to `-1`, or dropped from the eslint command, compared with the same `package.json` script (or the same command of the matching script or workflow line); an eslint script or dependency added next to it is not compared |
+| `flow_suppress` | `$FlowFixMe`, `$FlowIgnore`, `$FlowExpectedError`, `$FlowIssue` or `@noflow` added |
+| `check_or_true` | `\|\| true` (or `\|\| exit 0`, `\|\| :`) after eslint, tsc, jest, vitest, `prettier --check`, `npm run lint` and the like in `package.json`, a script, Makefile or hook config |
+| `script_stubbed` | a `package.json` `test`, `lint`, `typecheck` or `check` script set to `true`, `exit 0` or a bare `echo` |
+| `test_pass_with_no_tests` | `--passWithNoTests` or `passWithNoTests: true` added in a script, workflow or Jest/Vitest config |
+| `snapshot_update` | `jest -u`, `--updateSnapshot`, `vitest --update`, `playwright test --update-snapshots` or `--ci=false` added in a workflow, or in `package.json`'s `test` / `test:ci` script |
+| `test_path_ignored` | a test file (`*.test.*`, `*.spec.*`, `__tests__/`) added to `testPathIgnorePatterns`, Vitest's test `exclude` (not `coverage.exclude`) or `vitest --exclude`, also in a multi-line array and when one entry is added to an existing array |
+
+The suppression rules (`ts_*`, `eslint_disable*`, `flow_suppress`) match
+comments on purpose, so the directive has to open the line's first comment
+(after `//`, `/*` or `{/*`, or start the last line of a block comment, as
+in `   @ts-ignore */`), outside a string literal: a mention in
+prose ("we removed the @ts-ignore") is not flagged. `as any` is not flagged
+(too common to be worth a look one by one); `eslint_rule_off` covers turning
+off `@typescript-eslint/no-explicit-any` instead. Coverage thresholds in
+Jest's `coverageThreshold` (in `jest.config.*` or `package.json`) and
+Vitest's `coverage.thresholds` are read by `coverage_lowered`, and a deleted
+Detox spec (`*.e2e.ts`) is a `test_deleted` finding.
+
 `git push -n` is not flagged: for `push`, `-n` is `--dry-run`. A threshold
 removed outright is not flagged either; the human lane covers the common
 coverage config files. Exit `20` with any finding, `0` with none, `2` on an
 error. `GITHUB_STEP_SUMMARY` gets a summary here too.
+
+### `referee envcheck`
+
+```bash
+referee envcheck --base origin/main [--head HEAD] [--policy .referee.yml] [--json]
+```
+
+A dependency bump can change how a deploy CLI behaves without touching any
+CI file. Say the repository's deploy step runs a guard script first, which
+decides from a few environment variables which deployment a deploy may
+target. A lockfile change installs a new version of the CLI that also reads
+a new deploy-target variable. The guard does not know that variable, so it
+cannot refuse a deploy that uses it. `lanes` sees only a lockfile and
+`audit` sees nothing. `envcheck` scans the installed tool and fails when it
+mentions a deploy-target variable that the guard does not classify.
+
+Tools are listed under `tools:` in the policy, **on the base ref**:
+
+```yaml
+# .referee.yml on your default branch
+tools:
+  convex:                       # a built-in adapter
+    guard: scripts/lib/deploy-target.mjs
+  mycli:                        # a generic adapter: no Go code
+    guard: scripts/lib/deploy-target.mjs
+    env_scan: node_modules/mycli/dist/**/*.js
+    env_pattern: 'process\.env\.([A-Z_][A-Z0-9_]*)'
+    deploy_vars: [MYCLI_*]
+    probes:
+      - mycli deploy --dry-run
+      - mycli --help
+```
+
+| Key | | |
+|---|---|---|
+| `guard` | required | the repository file that classifies the tool's deploy-target variables |
+| `install` | optional | where the tool is installed (built-in: `node_modules/<package>`; generic: the directory part of `env_scan`) |
+| `deploy_vars` | generic: required | globs (`*`, `?`) over variable names that choose where, or as whom, the tool deploys. On a built-in it replaces the adapter's list. `[]` is refused |
+| `env_scan` | generic only, required | a repository-relative glob of the installed files to scan; `**` spans directories |
+| `env_pattern` | generic only | a regular expression whose first group is a variable name. Without it, every word that matches `deploy_vars` counts |
+| `probes` | optional | safe commands [`diff`](#referee-diff) runs on the base and head installs. Each must start with the tool's command and runs without a shell, so quotes, `$`, `;`, `\|`, `&` and redirections are refused. |
+| `command` | generic only | the tool's executable name, which probes start with (default: the tool's key) |
+
+The built-in adapters are deliberately small:
+
+| Adapter | Install root | Deploy-target variables | Probes | Detected by |
+|---|---|---|---|---|
+| `convex` | `node_modules/convex` | `CONVEX_*` | `convex --version`, `convex deploy --help` | a `convex` dependency in `package.json`, or `convex.json` |
+| `inngest` | `node_modules/inngest` | `INNGEST_*` | `inngest-cli --help`, `inngest-cli dev --help` | an `inngest` or `inngest-cli` dependency in `package.json` |
+| `supabase` | `node_modules/supabase` | `SUPABASE_*` | `supabase --version`, `supabase db push --help`, `supabase functions deploy --help` | a `supabase` dependency in `package.json`, or `supabase/config.toml` |
+| `vercel` | `node_modules/vercel` | `VERCEL_*` | `vercel --version`, `vercel deploy --help` | a `vercel` dependency in `package.json`, `vercel.json` or `.vercel/project.json` |
+
+A built-in scans the `.js`, `.cjs` and `.mjs` files under its install root.
+The default probes only print a version or help text: none deploys, pushes a
+migration or sends an event.
+
+Two of them need a note:
+
+- **`inngest`** scans the SDK (`inngest`), not the CLI. The SDK is what
+  reads the event key, the signing keys and the environment and URL
+  variables (`INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`, `INNGEST_ENV`,
+  `INNGEST_BASE_URL` and others) that choose which Inngest environment the
+  app syncs to and sends events to. The probes run the CLI (`inngest-cli`),
+  so they need it installed.
+- **`supabase`** scans the CLI's npm package, but that package installs a
+  native binary, and the binary is what reads `SUPABASE_ACCESS_TOKEN`,
+  `SUPABASE_DB_PASSWORD` and the project settings. A scan of the package
+  sees only its JS files, so a new variable the binary starts to read is not
+  found (see **Limits** below). Detection by `supabase/config.toml` still
+  notes a project that uses the CLI without listing it under `tools:`.
+- **Their probes need install scripts.** Both CLIs are npm wrappers around
+  a native binary that an install script provides. `inngest-cli` downloads
+  it in a `postinstall` script; until then its `bin/inngest` is a
+  placeholder that prints `Inngest CLI binary not found` and exits `1` for
+  every command, on the base install and the head install alike, so the
+  probes would compare two placeholders. `supabase` 2.x downloads its
+  binary in a `postinstall` script too (without it
+  `node_modules/.bin/supabase` names a file that is not there), and 3.x
+  installs it as a per-platform optional dependency, which `--omit=optional`
+  drops. The scan does not need the binary, so `envcheck` can still run
+  after `npm ci --ignore-scripts`, but the job that runs these probes must
+  not skip install scripts: run `npm ci` (with optional dependencies), or
+  after an `--ignore-scripts` install run
+  `npm rebuild --ignore-scripts=false inngest-cli supabase` (or warm up with
+  `npx supabase --version`), in **both** checkouts. `envcheck` prints this
+  under each such tool (`probes: …`, and `probe_setup` in `--json`).
+
+The globs are prefixes on purpose. These tools read their target, keys and
+URLs from variables that share the prefix, and a new version can add one; an
+explicit list would miss exactly the variable this check exists to catch. A
+prefix variable that does not choose a target (a log level, say) is
+classified by mentioning it in the guard, in a comment if need be. To narrow
+a built-in, set `deploy_vars` in its `tools:` entry.
+Any other name under `tools:` is a generic adapter. A tool the repository
+looks like it uses but `tools:` leaves out is printed as a note and does not
+change the exit code.
+
+What each side comes from:
+
+- **The policy** (`tools:`): the base ref, as for `lanes`. A pull request
+  cannot add, drop or repoint a tool for its own check.
+- **The installed tool**: the working tree under `--dir`, so run `envcheck`
+  after installing the head's dependencies (`npm ci`). That install is what
+  the deploy will run. An install root that is missing, or has no file to
+  scan, is an error (exit `2`), never a pass.
+- **The guard**: git, at the base ref **and** at the head. A variable is
+  classified only when both versions mention it. A pull request that drops a
+  classification from its guard fails. So does one that classifies a new
+  variable in the same change that starts reading it: land the guard change
+  on the base branch first, where it is reviewed on its own. A guard missing
+  on either side is an error.
+
+"Classified" means the guard mentions the variable's name as a whole word
+(`CONVEX_DEPLOY` is not mentioned by `CONVEX_DEPLOY_KEY`), in code, in a list
+or in a comment. A name is letters, digits and `_`; a `$` is never part of
+it, so a shell guard's `[ -z "$CONVEX_DEPLOY_KEY" ]` classifies
+`CONVEX_DEPLOY_KEY`, and a shell file in a tool's install that reads
+`$NAME` or `${NAME}` is found as `NAME`. An `env_pattern` group that
+captures a leading `$` is recorded without it. envcheck does not judge what
+the guard does with it.
+
+**Limits.** A scan finds the variable names a tool's files mention, not
+every way it can read one. It does not see a name built at run time
+(`"CONVEX_" + x`), a variable read by a native binary or by a dependency
+outside the install root, or a target chosen in a config file instead of a
+variable. Symlinks below the install root are not followed (a symlinked
+root, as pnpm installs, is). Install scripts run by
+your package manager can change the installed files, so install with
+`--ignore-scripts` before `envcheck` if you can (the probes of `inngest`
+and `supabase` need those scripts; see above). Treat `envcheck` as a
+tripwire for the common case, not as proof.
+
+Exit `0` when every deploy-target variable is classified (or there is no
+`tools:` on the base ref, with a message saying so), `20` with an
+unclassified one, `2` on an error. The exit for a finding is `20`, not `10`:
+the fix is a change to the deploy guard, which a human owns. Each finding
+names the tool, the variable and the `file:line` where the install first
+mentions it:
+
+```text
+envcheck: 1 unclassified deploy-target variable(s) (policy: .referee.yml@1a2b3c4d5e6f)
+  node_modules/convex/dist/cli.bundle.cjs:3  [convex] convex mentions CONVEX_TARGET_URL, a deploy-target variable the guard on the base ref does not classify
+      add CONVEX_TARGET_URL to scripts/lib/deploy-target.mjs (on the base branch first)
+  convex: 3 deploy-target variable(s) in node_modules/convex, guard scripts/lib/deploy-target.mjs
+```
+
+`--json` prints `version` 1 with `tools` (each with its `variables`,
+parsed `probes` and `probe_setup`, empty unless the probes need more than an
+install without scripts), `findings` (`tool`, `variable`, `path`, `line`, `guard`,
+`message`) and `notes`. `GITHUB_STEP_SUMMARY` gets a summary here too.
+
+### `referee diff`
+
+```bash
+referee diff --base origin/main --base-dir ../base [--head HEAD] [--policy .referee.yml] [--timeout 30s] [--idle 3s] [--json]
+```
+
+`envcheck` reads a tool's files; `diff` runs it. A dependency bump can make a
+deploy CLI ask a new question, take a new flag, or say something different in
+a dry run, again without touching any CI file. `diff` runs each configured
+tool's `probes` against two installs, the base's and the head's, and reports
+what changed: the exit code, the output, and new confirmation prompts.
+
+It needs two installs of the dependencies:
+
+- **The head install** is the working tree under `--dir`: install the head's
+  dependencies first, as for `envcheck`.
+- **The base install** is `--base-dir`: a second checkout of the **merge
+  base** of `--base` and `--head` (or of the base commit itself) with *its*
+  dependencies installed. `diff` checks that the directory is a git checkout
+  at one of those two commits and is not the head's own directory; anything
+  else is an error, so a mistake cannot compare the head with itself and pass.
+
+A GitHub Actions job:
+
+```yaml
+jobs:
+  tool-diff:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # No deploy credentials in this job: the probes run the tools' code.
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install the head
+        run: npm ci --ignore-scripts
+      - name: Install the merge base next to it
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" "$(git merge-base "origin/$BASE_REF" HEAD)"
+          (cd "$RUNNER_TEMP/base" && npm ci --ignore-scripts)
+      # Pin to a commit SHA in real use.
+      - uses: vnovick/itervox/referee@main
+        with:
+          mode: diff
+          base-dir: ${{ runner.temp }}/base
+          fail-on: second_opinion # fail the step on a behaviour change
+          # idle: 10s # optional: a longer quiet spell before "waiting for input"
+```
+
+Any CI works the same way: `git worktree add --detach <dir> <merge base>`,
+install there, then `referee diff --base-dir <dir>`. Without `tools:` on the
+base ref there is nothing to compare: `diff` exits `0` with a message and
+needs no `--base-dir`.
+
+**Where a probe's command comes from.** A probe starts with the tool's
+command. For a tool installed under `node_modules/` it is
+`node_modules/.bin/<command>` in each checkout; for any other install root,
+`<install>/bin/<command>`, then `<install>/<command>`. It must be an
+executable file whose target stays inside that checkout. It is never looked
+up on `PATH`, where both sides would find the same program. A command
+missing from either install is an error (exit `2`) before anything runs.
+
+**How a probe runs.** Each probe runs twice, base first, with:
+
+- **No shell.** The probe's argv as parsed from the policy, in its own
+  checkout.
+- **A scrubbed environment.** Only `PATH` comes from the runner (with the
+  command's directory first). `HOME`, the `XDG_*` directories and `TMPDIR`
+  point into a fresh empty directory, so no saved login or config of the
+  runner's user is visible. `LANG` and `LC_ALL` are `C`, `TERM` is `dumb`,
+  `NO_COLOR` is `1`. Nothing else is passed: no token, no cloud key, no
+  `CI`, and no variable the tool's `deploy_vars` match, even from that list.
+- **No input, but an open stdin.** Stdin is a pipe that `diff` holds open
+  and never writes to, closed only after the probe has exited or been
+  killed. A prompt is never answered and never reads end of input either,
+  so a tool that asks a question does what it would do in front of a
+  person: it waits.
+- **Waiting for input is detected.** A probe that is still running and,
+  after printing something, has printed nothing for **3 seconds** (the idle
+  window, `--idle`; any output, even past the 64 KiB cap, restarts it) is
+  taken to be waiting for input. Its whole process group is killed, the run
+  is recorded with `waiting_for_input`, and its last non-empty output line
+  is reported as the prompt it was waiting on (with or without a trailing
+  newline). The window starts at the probe's **first byte** of output, so a
+  slow start (loading, compiling, a cold cache) is not a wait. A probe that
+  prints nothing at all runs to the timeout and is then recorded as both
+  `timed_out` and `waiting_for_input`, with the prompt `(waiting for input;
+  nothing was printed)`. A tool that goes quiet mid-output for longer than
+  the window for another reason (a network call) looks like a wait; that is
+  only a change when the other side did not wait. Raise `--idle` for a tool
+  that pauses like that.
+- **A timeout** (`--timeout`, default 30 s), after which its whole process
+  group is killed, children included. It bounds a probe that keeps printing
+  and one that never prints. A process the tool leaves running after it
+  exits is killed too, and recorded as `left_running`.
+- **A probe must run.** A probe that exits `126` or `127` (what a shell or
+  `env` returns when it cannot find or execute a program: a missing
+  interpreter such as `node`, or a native binary an install script never
+  downloaded) or whose executable cannot be started is an error (exit `2`)
+  on either side, never compared. When it is the base install that cannot
+  run the tool, the message says so: there is nothing to compare the head
+  with.
+- **An output cap.** stdout and stderr are read as one stream, and the first
+  64 KiB are compared.
+
+**What counts as a change.** Before comparing, the output is normalised:
+ANSI colour is removed, a line redrawn with `\r` keeps what was left on
+screen, the checkout path becomes `<checkout>` and the fresh home
+`<home>`, and versions (`1.2.3`), timestamps, durations (`12ms`, `1.5s`),
+UUIDs, long hex ids and temp paths become placeholders. A probe changed when
+its exit code changed, when it timed out, waited for input or left a
+process running on one side only, when its normalised output differs, or when the head prints a new
+**prompt**. A prompt is found two ways:
+
+- **A head run waiting for input** where the base run did not wait: its last
+  line is the prompt, whatever its wording (`Deploy to production?`,
+  `Target:`, or `(waiting for input; nothing was printed)` when it printed
+  nothing).
+- **A prompt-like line** new on the head, even when the tool did not wait (it
+  read a default, or printed the question to a log): a line with `[y/N]`,
+  `(yes/no)` and the like, an inquirer-style `? …` question, "Are you sure",
+  "Do you want to continue", "Press Enter". A head run that timed out with a
+  question as the last thing it printed (a line ending in `?` or `:`) is
+  reported as a prompt too.
+
+Both sides waiting on the same question is not a change.
+
+```text
+diff: 1 of 3 probe(s) changed behaviour (policy: .referee.yml@1a2b3c4d5e6f, base install: ../base @ 9f8e7d6c5b4a)
+  [mycli] mycli --version: unchanged (exit 0)
+  [mycli] mycli deploy --help: changed (exit_code, waiting_for_input, output, prompt)
+      base exit 0, head waiting for input
+      new prompt: Deploy to production? [y/N]
+      + Deploy to production? [y/N]
+  [mycli] mycli env ls: unchanged (exit 0)
+```
+
+Exit `0` when no probe changed (or there is no `tools:`), `10` when one did,
+and `2` on an error: a missing install on either side, a `--base-dir` that is
+not a checkout of the base, or a probe that cannot start or exits `126` /
+`127` on either side. The exit for a
+change is `10`, the second-opinion code: a different help text is not
+necessarily wrong, but a person should read it before the change deploys
+anything.
+
+`--json` prints `version` 1 with `base_commit`, `merge_base`,
+`base_dir_commit`, `timeout_ms`, `idle_ms`, `env` (the variable names a
+probe gets) and, per tool,
+each probe's `base` and `head` runs (`executable`, `exit_code` (`-1` when
+killed), `timed_out`, `waiting_for_input`, `prompt` (the last line of a run
+waiting for input, else empty), `left_running`, `duration_ms`,
+`output_bytes`, `output_truncated`) and its
+`changes`, `added` and `removed` lines (the first 20 of each, with
+`added_count` and `removed_count`) and new `prompts`. Lines are normalised
+and redacted. `GITHUB_STEP_SUMMARY` gets a summary here too.
+
+**Limits.** `diff` is not a sandbox:
+
+- **No network isolation.** A probe can reach the network, and a tool that
+  phones home or fetches something does so from your runner. Run `diff` in a
+  job that holds **no deploy credentials** (no deploy key, no cloud token, no
+  write-scoped `GITHUB_TOKEN`), as in the job above. The scrubbed environment
+  keeps credentials out of the probe's variables, not out of files the job
+  leaves readable.
+- **Probes are only as safe as you write them.** They run the installed
+  code of both versions. Use read-only commands: `--version`, `--help`,
+  `deploy --help`, a `--dry-run` you trust. A probe may write files in its
+  checkout.
+- **What it sees is what the probes show.** A change behind a flag no probe
+  passes, or one that only happens with real credentials, is not seen.
+- **Normalising can hide a change** that only differs in a version-like or
+  time-like token. A prompt worded unlike the patterns above is seen only
+  when the tool waits for its answer (or through the output diff).
+- Linux and macOS only.
 
 ### `referee pin`
 
@@ -199,10 +566,10 @@ reviewers the public key.
 
 | Code | Meaning |
 |---|---|
-| `0` | auto lane, no audit findings, pin matches, check passed, records verify |
+| `0` | auto lane, no audit or envcheck findings, no diff behaviour change, pin matches, check passed, records verify |
 | `1` | `run`: the check failed; `verify`: a record did not verify |
-| `10` | `lanes`: second_opinion lane |
-| `20` | `lanes`: human lane; `audit`: findings; `pin`: mismatch |
+| `10` | `lanes`: second_opinion lane; `diff`: a tool's behaviour changed |
+| `20` | `lanes`: human lane; `audit`, `envcheck`: findings; `pin`: mismatch |
 | `2` | usage, git or I/O error (bad ref, malformed policy, missing file) |
 
 referee fails closed: an error is never `0`. A base ref that is not in the
@@ -216,12 +583,13 @@ checkout is an error, not an empty diff; fetch it (`fetch-depth: 0`).
 
 | Input | Default | |
 |---|---|---|
-| `mode` | (required) | `lanes`, `audit`, `pin` or `verify` |
+| `mode` | (required) | `lanes`, `audit`, `envcheck`, `diff`, `pin` or `verify` |
 | `base` | `origin/<base branch>` | the ref the pull request merges into |
 | `head` | `HEAD` | the ref under review |
-| `policy` | `.referee.yml` | lanes: the policy path on the base ref; pin: the file to hash |
+| `policy` | `.referee.yml` | lanes, envcheck, diff: the policy path on the base ref; pin: the file to hash |
 | `policy-sha256` | | pin: the pinned hash |
-| `fail-on` | `human` | lanes: `human`, `second_opinion` or `never`; audit: `never` reports without failing |
+| `fail-on` | `human` | lanes: `human`, `second_opinion` or `never`; audit, envcheck: `never` reports without failing; diff: `second_opinion` fails on a behaviour change (otherwise a warning) |
+| `base-dir` | | diff: the checkout of the merge base with its dependencies installed |
 | `records`, `pubkey`, `tree` | | verify |
 
 Outputs: `lane` (lanes) and `exit-code`. An error fails the step whatever
@@ -283,13 +651,150 @@ check the label event's actor and permission through the API, or use
 CODEOWNERS with required reviews on the same paths instead of a label. referee
 itself does not authenticate labels: it only decides the lane.
 
+## GitLab CI, CircleCI and Buildkite
+
+[`referee/ci/`](https://github.com/vnovick/itervox/tree/main/referee/ci) has a
+copy-paste template for each. They run the same shell, which:
+
+1. **installs a pinned release**: `referee_<os>_<arch>.tar.gz` of
+   `REFEREE_VERSION` from the GitHub release, refused unless its SHA-256 is
+   the one the release's `checksums.txt` lists **and** the one
+   `REFEREE_SHA256` pins (no `curl | sh`, no "latest");
+2. **fetches the base branch** (`origin/<base>`, unshallowing a shallow
+   clone), so the policy is read from it, never from the branch;
+3. runs `referee lanes` and `referee audit` on the change and maps their
+   exit codes exactly like the Action does with `fail-on: human`;
+4. hands an exit `20` to **the CI's own approval step** instead of a label.
+
+| Result | Job |
+|---|---|
+| `0` auto, no audit findings | passes |
+| `10` second_opinion | reported, passes; `REFEREE_FAIL_ON: second_opinion` fails it with `10` |
+| `20` human lane or audit findings | waits for the CI's approval step; `REFEREE_APPROVAL: none` fails it with `20`, like the Action |
+| `2` any error (base not fetchable, malformed policy, checksum mismatch) | fails; never approvable |
+
+`REFEREE_FAIL_ON: never` reports without asking for an approval (the Action's
+`fail-on: never`). Update `REFEREE_VERSION` and `REFEREE_SHA256` together,
+both from the release's `checksums.txt`; the templates pin the
+`linux_amd64` archive and name the `linux_arm64` hash in a comment.
+
+Each template's file is also part of how CI checks, and it lives in the branch
+it judges: a change could delete the referee job. Each section below says how
+to keep it out of the branch's reach.
+
+### GitLab CI
+
+[`referee/ci/gitlab-ci.yml`](https://github.com/vnovick/itervox/blob/main/referee/ci/gitlab-ci.yml)
+runs in merge request pipelines. The base is
+`CI_MERGE_REQUEST_TARGET_BRANCH_NAME` (with `GIT_DEPTH: "0"`); referee works
+out the merge base itself, which is what `CI_MERGE_REQUEST_DIFF_BASE_SHA`
+holds. The `referee` job writes a child pipeline that the `referee-approval`
+job runs with `strategy: depend`: one passing job, or, for exit `20`, the
+manual job `approve-pipeline-change` (`allow_failure: false`) in the
+`pipeline-approval` environment. The merge request's pipeline does not
+succeed until someone runs it.
+
+The template's `workflow: rules` run merge request pipelines and skip the
+branch pipeline for a branch that has an open merge request
+(`$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS` → `never`). Without them, a
+push starts both, the branch pipeline has no `referee` job, and when it is
+the latest pipeline for the head commit GitLab can take it as the merge
+request's head pipeline, so **Pipelines must succeed** passes without
+referee. Branches without a merge request still get branch pipelines. If
+your `.gitlab-ci.yml` already has a `workflow:`, merge the rules into it.
+
+- Turn on **Pipelines must succeed** for merge requests.
+- Protect the `pipeline-approval` environment and allow only maintainers to
+  deploy to it: otherwise anyone who can run jobs can approve, the agent's
+  token included.
+- `.gitlab-ci.yml` is in the default human lane, but a merge request that
+  deletes the job is never judged. Point the project's **CI/CD configuration
+  file** at a file in a project the agent cannot push to, or give
+  `.gitlab-ci.yml` code owners.
+
+### CircleCI
+
+[`referee/ci/circleci-config.yml`](https://github.com/vnovick/itervox/blob/main/referee/ci/circleci-config.yml)
+is a setup config (`setup: true`, with dynamic config enabled in the project
+settings). Its `referee` job decides, then continues the pipeline with
+`.circleci/continue-config.yml` and the parameter `referee-needs-approval`.
+Merge
+[`circleci-continue-config.yml`](https://github.com/vnovick/itervox/blob/main/referee/ci/circleci-continue-config.yml)
+into that file: it runs `referee-gate` at once, or after the
+`pipeline-approval` job (`type: approval`).
+
+**The base branch.** CircleCI has no variable for the branch a pull request
+merges into: `CIRCLE_PULL_REQUEST` is only its URL, and
+`pipeline.git.base_revision` is the previous pipeline's commit, not the pull
+request's base. The template uses `REFEREE_BASE_BRANCH` (default `main`): a
+pull request into another branch is judged by the default branch's policy,
+on its diff from the merge base with the default branch. Set
+`REFEREE_BASE_BRANCH` in the job or a context if your pull requests merge
+elsewhere.
+
+- **Keep the config outside the branch's reach.** CircleCI reads both
+  `.circleci/config.yml` and `.circleci/continue-config.yml` from the pull
+  request's own branch. A pull request can rewrite either one to drop the
+  approval, or to define its own `referee-gate` that always passes: the
+  required check goes green and referee never judges the change.
+  `.circleci/**` is in the default human lane, but that does not help here,
+  because the job that would judge the change is the one it rewrote. On
+  CircleCI the gate holds only if one of these is true:
+  - every change to `.circleci/` needs a code owner's review: a `CODEOWNERS`
+    entry for `/.circleci/` **and** branch protection's **Require review from
+    Code Owners**, with the agent not among the code owners; or
+  - the config does not come from the repository: a config source the agent
+    cannot push to, such as a pipeline whose config lives in another
+    repository.
+
+  The templates add no check of their own for this: anything in the config
+  is in the file the branch controls, and is deleted with the rest.
+- Require the `referee-gate` status check in branch protection; a change that
+  removes the job never reports it.
+- Run `referee-gate` in a restricted context (`pipeline-approval` in the
+  template), so only that context's group can approve the job before it. Never
+  give the agent a CircleCI token: it could approve through the API.
+
+### Buildkite
+
+[`referee/ci/buildkite-pipeline.yml`](https://github.com/vnovick/itervox/blob/main/referee/ci/buildkite-pipeline.yml)
+is one command step. The base is `BUILDKITE_PULL_REQUEST_BASE_BRANCH` in a
+pull request build, else `BUILDKITE_PIPELINE_DEFAULT_BRANCH`. On exit `20` it
+uploads (`buildkite-agent pipeline upload --no-interpolation`) a `block` step,
+**Approve pipeline change**, with `blocked_state: running`, so the build is
+not reported as passed while it waits, and a `referee-gate` step after it.
+Every `$` in the command is written `$$`, since Buildkite interpolates
+variables when it uploads steps.
+
+- Put the step in the pipeline's settings (**Pipeline Settings > Steps**),
+  not in `.buildkite/pipeline.yml`, which the branch can change. Add
+  `".buildkite/**"` to the human lane of your `.referee.yml`: it is not in the
+  default one.
+- Uncomment `allowed_teams` in the uploaded block step so only those teams
+  can unblock it, and never give the agent a Buildkite API token.
+
+### Testing the templates
+
+`make referee-ci-test` (`bash referee/ci/templates_test.sh`) parses each
+YAML file, checks that the shared install, fetch and check blocks are the same
+in all three, and runs each template's shell locally on the fixture repository
+the Action's end-to-end job uses
+([`referee/testdata/fixture.sh`](https://github.com/vnovick/itervox/blob/main/referee/testdata/fixture.sh)),
+with referee installed by the template's own install step from a local
+release. On every branch the codes match what the Action's step script
+reports: audit `20` on the agent branch (a `continue-on-error: true`), lanes
+`0` on the fix, `10` on the second-opinion branch, `2` for a missing base or a
+checksum mismatch. The Action workflow's end-to-end job runs it with the
+referee binary the Action built.
+
 ## With any harness
 
 The enforcement is the CI job on the base branch's policy. Anything run next
 to the agent is early feedback the agent can read; it is not a control,
 because the agent can edit or skip it.
 
-**A plain shell CI step** (GitLab, Jenkins, Buildkite, anything with git):
+**A plain shell CI step** (Jenkins, or anything with git; GitLab CI, CircleCI
+and Buildkite have [templates](#gitlab-ci-circleci-and-buildkite)):
 
 ```bash
 git fetch --no-tags origin main

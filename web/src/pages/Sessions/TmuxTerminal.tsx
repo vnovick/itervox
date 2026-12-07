@@ -22,12 +22,30 @@ export interface TmuxTerminalProps {
   mode: TerminalMode;
   /** Switch to the polled snapshot view; absent, no such button (#278). */
   onSnapshot?: () => void;
+  /**
+   * The daemon refused this read-write terminal for scope (closed it with
+   * `scope_insufficient`, or a 403 on the ticket): called by Reconnect,
+   * which then comes back read-only (the panel switches the mode).
+   */
+  onWriteLost?: () => void;
+  /**
+   * Set when a read-only terminal stands in for a read-write one after a
+   * scope loss: offers to check, with a fresh read of the caller's scope,
+   * whether read-write is allowed again.
+   */
+  onRetryWrite?: () => void;
 }
 
-export default function TmuxTerminal({ id, mode, onSnapshot }: TmuxTerminalProps) {
+export default function TmuxTerminal({
+  id,
+  mode,
+  onSnapshot,
+  onWriteLost,
+  onRetryWrite,
+}: TmuxTerminalProps) {
   const host = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
-  const { status, error, granted, closed } = useTmuxTerminal(host, id, mode, attempt);
+  const { status, error, granted, closed, scopeLost } = useTmuxTerminal(host, id, mode, attempt);
   // What the daemon granted once it answered; until then what was asked.
   const shown = granted ?? mode;
   return (
@@ -55,10 +73,16 @@ export default function TmuxTerminal({ id, mode, onSnapshot }: TmuxTerminalProps
             variant="glass"
             pill
             onClick={() => {
-              setAttempt((n) => n + 1);
+              if (scopeLost && mode === 'write' && onWriteLost) onWriteLost();
+              else setAttempt((n) => n + 1);
             }}
           >
             Reconnect
+          </Button>
+        )}
+        {mode === 'read' && onRetryWrite && (
+          <Button size="sm" variant="glass" pill onClick={onRetryWrite}>
+            Check read-write access
           </Button>
         )}
         {onSnapshot && (
@@ -71,6 +95,15 @@ export default function TmuxTerminal({ id, mode, onSnapshot }: TmuxTerminalProps
         <p data-testid="tmux-terminal-error" className="text-theme-danger-text px-4 pt-2 text-sm">
           {error}
           {onSnapshot ? ' The snapshot view still works.' : ''}
+        </p>
+      )}
+      {status === 'closed' && error && (
+        <p
+          data-testid="tmux-terminal-closed-reason"
+          role="status"
+          className="text-theme-warning-text px-4 pt-2 text-sm"
+        >
+          {error}
         </p>
       )}
       <div
