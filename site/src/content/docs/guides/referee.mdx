@@ -46,7 +46,9 @@ go install github.com/vnovick/itervox/cmd/referee@latest   # or pin a version
 make referee                                              # writes bin/referee
 ```
 
-In GitHub Actions, use [the Action](#the-github-action), which builds it.
+In GitHub Actions, use [the Action](#the-github-action), which builds it. On
+GitLab CI, CircleCI and Buildkite, use [the templates](#gitlab-ci-circleci-and-buildkite),
+which install a pinned release and check its SHA-256.
 
 ## The commands
 
@@ -139,7 +141,7 @@ what the rule says, and skips comment lines:
 
 | Rule | Flags |
 |---|---|
-| `test_deleted` | a test file (`*_test.go`, `*.test.ts`, `*.spec.js`, `test_*.py`, `*_spec.rb`, `*Test.java`, `__tests__/…`) deleted or renamed |
+| `test_deleted` | a test file (`*_test.go`, `*.test.ts`, `*.spec.js`, `*.e2e.ts`, `test_*.py`, `*_spec.rb`, `*Test.java`, `__tests__/…`) deleted or renamed |
 | `go_skip` | `t.Skip(`, `t.SkipNow(`, `t.Skipf(` added in a `_test.go` file |
 | `js_skip` | `it.skip(`, `test.skip(`, `describe.skip(`, `xit(` added in a JS/TS file |
 | `js_only` | `it.only(`, `test.only(`, `describe.only(` added |
@@ -148,6 +150,36 @@ what the rule says, and skips comment lines:
 | `ci_continue_on_error` | `continue-on-error: true` (or GitLab `allow_failure: true`) added in a workflow |
 | `ci_or_true` | `\|\| true` added in a workflow |
 | `git_no_verify` | `git commit --no-verify`, `git push --no-verify` or `git commit -n` added in a script, Makefile, `package.json`, hook config or workflow |
+
+For TypeScript, React, React Native and other JS projects:
+
+| Rule | Flags |
+|---|---|
+| `ts_ignore` | `// @ts-ignore` added in a JS/TS file (`.ts`, `.tsx`, `.mts`, `.js`, `.jsx`, …) |
+| `ts_expect_error` | `// @ts-expect-error` added outside a test file (in a test it is the usual way to pass a wrong type on purpose) |
+| `ts_nocheck` | `// @ts-nocheck` added |
+| `ts_strict_off` | `strict`, `noImplicitAny`, `strictNullChecks`, `noEmitOnError`, `checkJs` or another strict-family check set to `false`, or `noCheck` / `allowUnreachableCode` set to `true`, in `tsconfig*.json` / `jsconfig*.json` |
+| `eslint_disable` | `eslint-disable-line` or `eslint-disable-next-line` added |
+| `eslint_disable_file` | `/* eslint-disable */` (with or without rule names) added |
+| `eslint_rule_off` | a rule set to `"off"`, `0` or `[0]` in `.eslintrc*` or `eslint.config.*` (a `0` for any rule inside a `rules` block, core rules such as `semi`, `eqeqeq`, `curly` included, but not an option such as `{ "max": 0 }`): `react-hooks/rules-of-hooks`, `react-hooks/exhaustive-deps`, `@typescript-eslint/no-explicit-any`, `tailwindcss/*` and any other |
+| `eslint_max_warnings` | `eslint --max-warnings` raised, set to `-1`, or dropped from the eslint command, compared with the same `package.json` script (or the same command of the matching script or workflow line); an eslint script or dependency added next to it is not compared |
+| `flow_suppress` | `$FlowFixMe`, `$FlowIgnore`, `$FlowExpectedError`, `$FlowIssue` or `@noflow` added |
+| `check_or_true` | `\|\| true` (or `\|\| exit 0`, `\|\| :`) after eslint, tsc, jest, vitest, `prettier --check`, `npm run lint` and the like in `package.json`, a script, Makefile or hook config |
+| `script_stubbed` | a `package.json` `test`, `lint`, `typecheck` or `check` script set to `true`, `exit 0` or a bare `echo` |
+| `test_pass_with_no_tests` | `--passWithNoTests` or `passWithNoTests: true` added in a script, workflow or Jest/Vitest config |
+| `snapshot_update` | `jest -u`, `--updateSnapshot`, `vitest --update`, `playwright test --update-snapshots` or `--ci=false` added in a workflow, or in `package.json`'s `test` / `test:ci` script |
+| `test_path_ignored` | a test file (`*.test.*`, `*.spec.*`, `__tests__/`) added to `testPathIgnorePatterns`, Vitest's test `exclude` (not `coverage.exclude`) or `vitest --exclude`, also in a multi-line array and when one entry is added to an existing array |
+
+The suppression rules (`ts_*`, `eslint_disable*`, `flow_suppress`) match
+comments on purpose, so the directive has to open the line's first comment
+(after `//`, `/*` or `{/*`, or start the last line of a block comment, as
+in `   @ts-ignore */`), outside a string literal: a mention in
+prose ("we removed the @ts-ignore") is not flagged. `as any` is not flagged
+(too common to be worth a look one by one); `eslint_rule_off` covers turning
+off `@typescript-eslint/no-explicit-any` instead. Coverage thresholds in
+Jest's `coverageThreshold` (in `jest.config.*` or `package.json`) and
+Vitest's `coverage.thresholds` are read by `coverage_lowered`, and a deleted
+Detox spec (`*.e2e.ts`) is a `test_deleted` finding.
 
 `git push -n` is not flagged: for `push`, `-n` is `--dry-run`. A threshold
 removed outright is not flagged either; the human lane covers the common
@@ -201,9 +233,51 @@ The built-in adapters are deliberately small:
 | Adapter | Install root | Deploy-target variables | Probes | Detected by |
 |---|---|---|---|---|
 | `convex` | `node_modules/convex` | `CONVEX_*` | `convex --version`, `convex deploy --help` | a `convex` dependency in `package.json`, or `convex.json` |
+| `inngest` | `node_modules/inngest` | `INNGEST_*` | `inngest-cli --help`, `inngest-cli dev --help` | an `inngest` or `inngest-cli` dependency in `package.json` |
+| `supabase` | `node_modules/supabase` | `SUPABASE_*` | `supabase --version`, `supabase db push --help`, `supabase functions deploy --help` | a `supabase` dependency in `package.json`, or `supabase/config.toml` |
 | `vercel` | `node_modules/vercel` | `VERCEL_*` | `vercel --version`, `vercel deploy --help` | a `vercel` dependency in `package.json`, `vercel.json` or `.vercel/project.json` |
 
 A built-in scans the `.js`, `.cjs` and `.mjs` files under its install root.
+The default probes only print a version or help text: none deploys, pushes a
+migration or sends an event.
+
+Two of them need a note:
+
+- **`inngest`** scans the SDK (`inngest`), not the CLI. The SDK is what
+  reads the event key, the signing keys and the environment and URL
+  variables (`INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`, `INNGEST_ENV`,
+  `INNGEST_BASE_URL` and others) that choose which Inngest environment the
+  app syncs to and sends events to. The probes run the CLI (`inngest-cli`),
+  so they need it installed.
+- **`supabase`** scans the CLI's npm package, but that package installs a
+  native binary, and the binary is what reads `SUPABASE_ACCESS_TOKEN`,
+  `SUPABASE_DB_PASSWORD` and the project settings. A scan of the package
+  sees only its JS files, so a new variable the binary starts to read is not
+  found (see **Limits** below). Detection by `supabase/config.toml` still
+  notes a project that uses the CLI without listing it under `tools:`.
+- **Their probes need install scripts.** Both CLIs are npm wrappers around
+  a native binary that an install script provides. `inngest-cli` downloads
+  it in a `postinstall` script; until then its `bin/inngest` is a
+  placeholder that prints `Inngest CLI binary not found` and exits `1` for
+  every command, on the base install and the head install alike, so the
+  probes would compare two placeholders. `supabase` 2.x downloads its
+  binary in a `postinstall` script too (without it
+  `node_modules/.bin/supabase` names a file that is not there), and 3.x
+  installs it as a per-platform optional dependency, which `--omit=optional`
+  drops. The scan does not need the binary, so `envcheck` can still run
+  after `npm ci --ignore-scripts`, but the job that runs these probes must
+  not skip install scripts: run `npm ci` (with optional dependencies), or
+  after an `--ignore-scripts` install run
+  `npm rebuild --ignore-scripts=false inngest-cli supabase` (or warm up with
+  `npx supabase --version`), in **both** checkouts. `envcheck` prints this
+  under each such tool (`probes: …`, and `probe_setup` in `--json`).
+
+The globs are prefixes on purpose. These tools read their target, keys and
+URLs from variables that share the prefix, and a new version can add one; an
+explicit list would miss exactly the variable this check exists to catch. A
+prefix variable that does not choose a target (a log level, say) is
+classified by mentioning it in the guard, in a comment if need be. To narrow
+a built-in, set `deploy_vars` in its `tools:` entry.
 Any other name under `tools:` is a generic adapter. A tool the repository
 looks like it uses but `tools:` leaves out is printed as a note and does not
 change the exit code.
@@ -239,7 +313,8 @@ outside the install root, or a target chosen in a config file instead of a
 variable. Symlinks below the install root are not followed (a symlinked
 root, as pnpm installs, is). Install scripts run by
 your package manager can change the installed files, so install with
-`--ignore-scripts` before `envcheck` if you can. Treat `envcheck` as a
+`--ignore-scripts` before `envcheck` if you can (the probes of `inngest`
+and `supabase` need those scripts; see above). Treat `envcheck` as a
 tripwire for the common case, not as proof.
 
 Exit `0` when every deploy-target variable is classified (or there is no
@@ -256,8 +331,9 @@ envcheck: 1 unclassified deploy-target variable(s) (policy: .referee.yml@1a2b3c4
   convex: 3 deploy-target variable(s) in node_modules/convex, guard scripts/lib/deploy-target.mjs
 ```
 
-`--json` prints `version` 1 with `tools` (each with its `variables` and
-parsed `probes`), `findings` (`tool`, `variable`, `path`, `line`, `guard`,
+`--json` prints `version` 1 with `tools` (each with its `variables`,
+parsed `probes` and `probe_setup`, empty unless the probes need more than an
+install without scripts), `findings` (`tool`, `variable`, `path`, `line`, `guard`,
 `message`) and `notes`. `GITHUB_STEP_SUMMARY` gets a summary here too.
 
 ### `referee diff`
@@ -575,13 +651,150 @@ check the label event's actor and permission through the API, or use
 CODEOWNERS with required reviews on the same paths instead of a label. referee
 itself does not authenticate labels: it only decides the lane.
 
+## GitLab CI, CircleCI and Buildkite
+
+[`referee/ci/`](https://github.com/vnovick/itervox/tree/main/referee/ci) has a
+copy-paste template for each. They run the same shell, which:
+
+1. **installs a pinned release**: `referee_<os>_<arch>.tar.gz` of
+   `REFEREE_VERSION` from the GitHub release, refused unless its SHA-256 is
+   the one the release's `checksums.txt` lists **and** the one
+   `REFEREE_SHA256` pins (no `curl | sh`, no "latest");
+2. **fetches the base branch** (`origin/<base>`, unshallowing a shallow
+   clone), so the policy is read from it, never from the branch;
+3. runs `referee lanes` and `referee audit` on the change and maps their
+   exit codes exactly like the Action does with `fail-on: human`;
+4. hands an exit `20` to **the CI's own approval step** instead of a label.
+
+| Result | Job |
+|---|---|
+| `0` auto, no audit findings | passes |
+| `10` second_opinion | reported, passes; `REFEREE_FAIL_ON: second_opinion` fails it with `10` |
+| `20` human lane or audit findings | waits for the CI's approval step; `REFEREE_APPROVAL: none` fails it with `20`, like the Action |
+| `2` any error (base not fetchable, malformed policy, checksum mismatch) | fails; never approvable |
+
+`REFEREE_FAIL_ON: never` reports without asking for an approval (the Action's
+`fail-on: never`). Update `REFEREE_VERSION` and `REFEREE_SHA256` together,
+both from the release's `checksums.txt`; the templates pin the
+`linux_amd64` archive and name the `linux_arm64` hash in a comment.
+
+Each template's file is also part of how CI checks, and it lives in the branch
+it judges: a change could delete the referee job. Each section below says how
+to keep it out of the branch's reach.
+
+### GitLab CI
+
+[`referee/ci/gitlab-ci.yml`](https://github.com/vnovick/itervox/blob/main/referee/ci/gitlab-ci.yml)
+runs in merge request pipelines. The base is
+`CI_MERGE_REQUEST_TARGET_BRANCH_NAME` (with `GIT_DEPTH: "0"`); referee works
+out the merge base itself, which is what `CI_MERGE_REQUEST_DIFF_BASE_SHA`
+holds. The `referee` job writes a child pipeline that the `referee-approval`
+job runs with `strategy: depend`: one passing job, or, for exit `20`, the
+manual job `approve-pipeline-change` (`allow_failure: false`) in the
+`pipeline-approval` environment. The merge request's pipeline does not
+succeed until someone runs it.
+
+The template's `workflow: rules` run merge request pipelines and skip the
+branch pipeline for a branch that has an open merge request
+(`$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS` → `never`). Without them, a
+push starts both, the branch pipeline has no `referee` job, and when it is
+the latest pipeline for the head commit GitLab can take it as the merge
+request's head pipeline, so **Pipelines must succeed** passes without
+referee. Branches without a merge request still get branch pipelines. If
+your `.gitlab-ci.yml` already has a `workflow:`, merge the rules into it.
+
+- Turn on **Pipelines must succeed** for merge requests.
+- Protect the `pipeline-approval` environment and allow only maintainers to
+  deploy to it: otherwise anyone who can run jobs can approve, the agent's
+  token included.
+- `.gitlab-ci.yml` is in the default human lane, but a merge request that
+  deletes the job is never judged. Point the project's **CI/CD configuration
+  file** at a file in a project the agent cannot push to, or give
+  `.gitlab-ci.yml` code owners.
+
+### CircleCI
+
+[`referee/ci/circleci-config.yml`](https://github.com/vnovick/itervox/blob/main/referee/ci/circleci-config.yml)
+is a setup config (`setup: true`, with dynamic config enabled in the project
+settings). Its `referee` job decides, then continues the pipeline with
+`.circleci/continue-config.yml` and the parameter `referee-needs-approval`.
+Merge
+[`circleci-continue-config.yml`](https://github.com/vnovick/itervox/blob/main/referee/ci/circleci-continue-config.yml)
+into that file: it runs `referee-gate` at once, or after the
+`pipeline-approval` job (`type: approval`).
+
+**The base branch.** CircleCI has no variable for the branch a pull request
+merges into: `CIRCLE_PULL_REQUEST` is only its URL, and
+`pipeline.git.base_revision` is the previous pipeline's commit, not the pull
+request's base. The template uses `REFEREE_BASE_BRANCH` (default `main`): a
+pull request into another branch is judged by the default branch's policy,
+on its diff from the merge base with the default branch. Set
+`REFEREE_BASE_BRANCH` in the job or a context if your pull requests merge
+elsewhere.
+
+- **Keep the config outside the branch's reach.** CircleCI reads both
+  `.circleci/config.yml` and `.circleci/continue-config.yml` from the pull
+  request's own branch. A pull request can rewrite either one to drop the
+  approval, or to define its own `referee-gate` that always passes: the
+  required check goes green and referee never judges the change.
+  `.circleci/**` is in the default human lane, but that does not help here,
+  because the job that would judge the change is the one it rewrote. On
+  CircleCI the gate holds only if one of these is true:
+  - every change to `.circleci/` needs a code owner's review: a `CODEOWNERS`
+    entry for `/.circleci/` **and** branch protection's **Require review from
+    Code Owners**, with the agent not among the code owners; or
+  - the config does not come from the repository: a config source the agent
+    cannot push to, such as a pipeline whose config lives in another
+    repository.
+
+  The templates add no check of their own for this: anything in the config
+  is in the file the branch controls, and is deleted with the rest.
+- Require the `referee-gate` status check in branch protection; a change that
+  removes the job never reports it.
+- Run `referee-gate` in a restricted context (`pipeline-approval` in the
+  template), so only that context's group can approve the job before it. Never
+  give the agent a CircleCI token: it could approve through the API.
+
+### Buildkite
+
+[`referee/ci/buildkite-pipeline.yml`](https://github.com/vnovick/itervox/blob/main/referee/ci/buildkite-pipeline.yml)
+is one command step. The base is `BUILDKITE_PULL_REQUEST_BASE_BRANCH` in a
+pull request build, else `BUILDKITE_PIPELINE_DEFAULT_BRANCH`. On exit `20` it
+uploads (`buildkite-agent pipeline upload --no-interpolation`) a `block` step,
+**Approve pipeline change**, with `blocked_state: running`, so the build is
+not reported as passed while it waits, and a `referee-gate` step after it.
+Every `$` in the command is written `$$`, since Buildkite interpolates
+variables when it uploads steps.
+
+- Put the step in the pipeline's settings (**Pipeline Settings > Steps**),
+  not in `.buildkite/pipeline.yml`, which the branch can change. Add
+  `".buildkite/**"` to the human lane of your `.referee.yml`: it is not in the
+  default one.
+- Uncomment `allowed_teams` in the uploaded block step so only those teams
+  can unblock it, and never give the agent a Buildkite API token.
+
+### Testing the templates
+
+`make referee-ci-test` (`bash referee/ci/templates_test.sh`) parses each
+YAML file, checks that the shared install, fetch and check blocks are the same
+in all three, and runs each template's shell locally on the fixture repository
+the Action's end-to-end job uses
+([`referee/testdata/fixture.sh`](https://github.com/vnovick/itervox/blob/main/referee/testdata/fixture.sh)),
+with referee installed by the template's own install step from a local
+release. On every branch the codes match what the Action's step script
+reports: audit `20` on the agent branch (a `continue-on-error: true`), lanes
+`0` on the fix, `10` on the second-opinion branch, `2` for a missing base or a
+checksum mismatch. The Action workflow's end-to-end job runs it with the
+referee binary the Action built.
+
 ## With any harness
 
 The enforcement is the CI job on the base branch's policy. Anything run next
 to the agent is early feedback the agent can read; it is not a control,
 because the agent can edit or skip it.
 
-**A plain shell CI step** (GitLab, Jenkins, Buildkite, anything with git):
+**A plain shell CI step** (Jenkins, or anything with git; GitLab CI, CircleCI
+and Buildkite have [templates](#gitlab-ci-circleci-and-buildkite)):
 
 ```bash
 git fetch --no-tags origin main
