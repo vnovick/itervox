@@ -284,6 +284,10 @@ func (s *Server) pumpTerminal(ws *websocket.Conn, conn TerminalConn, ticket term
 	end := func() {
 		stop.Do(func() {
 			close(done)
+			// Close writes a close frame under the socket's write lock, which
+			// an output Send to a peer that stopped reading holds with no
+			// deadline. Bound the write so both fail and teardown goes on.
+			_ = ws.SetWriteDeadline(time.Now().Add(time.Second))
 			_ = ws.Close()
 			_ = conn.Close()
 		})
