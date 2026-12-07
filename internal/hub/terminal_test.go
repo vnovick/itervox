@@ -551,7 +551,10 @@ type splitRefusals struct{ http.ResponseWriter }
 func (s splitRefusals) WriteHeader(code int) {
 	s.ResponseWriter.WriteHeader(code)
 	if code >= 400 {
-		http.NewResponseController(s.ResponseWriter).Flush()
+		// Send the headers now, the body later. httptest's recorder and the
+		// real server both flush; if one did not, the split would not
+		// happen and the test would pass on a whole refusal.
+		_ = http.NewResponseController(s.ResponseWriter).Flush()
 		time.Sleep(100 * time.Millisecond)
 	}
 }
