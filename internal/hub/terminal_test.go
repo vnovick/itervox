@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -29,6 +31,8 @@ type termSessions struct {
 	mu       sync.Mutex
 	attached []server.TerminalAttachRequest
 	conns    []*termConn
+	// attachErr, when set, refuses every attach (after recording it).
+	attachErr error
 }
 
 func (f *termSessions) TmuxStatus() server.TmuxStatusRow {
@@ -39,6 +43,9 @@ func (f *termSessions) AttachTerminal(req server.TerminalAttachRequest) (server.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.attached = append(f.attached, req)
+	if f.attachErr != nil {
+		return nil, f.attachErr
+	}
 	c := &termConn{out: make(chan []byte, 8), closed: make(chan struct{})}
 	c.out <- []byte("hello")
 	f.conns = append(f.conns, c)
@@ -168,24 +175,40 @@ func brokerTicket(t *testing.T, th *testHub, token, mode string) (int, string, s
 type rawWS struct {
 	conn net.Conn
 	r    *bufio.Reader
+	body string // a refused handshake's body
 }
 
-// dialRawWS opens path on addr with origin; status is the handshake's.
+// dialRawWS opens path on addr with origin; status is the handshake's (a
+// refusal's body is in the returned rawWS).
 func dialRawWS(t *testing.T, addr, path, origin string) (*rawWS, int) {
+	t.Helper()
+	return dialRawWSAuth(t, addr, path, origin, "")
+}
+
+// dialRawWSAuth is dialRawWS with a bearer token ("" sends none).
+func dialRawWSAuth(t *testing.T, addr, path, origin, bearer string) (*rawWS, int) {
 	t.Helper()
 	conn, err := net.Dial("tcp", addr)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
+	auth := ""
+	if bearer != "" {
+		auth = "Authorization: Bearer " + bearer + "\r\n"
+	}
 	_, err = fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
-		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: %s\r\n\r\n", path, addr, origin)
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: %s\r\n%s\r\n", path, addr, origin, auth)
 	require.NoError(t, err)
 	r := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(r, nil)
 	require.NoError(t, err)
+	ws := &rawWS{conn: conn, r: r}
 	if resp.StatusCode != http.StatusSwitchingProtocols {
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+		body, _ := io.ReadAll(resp.Body)
+		ws.body = string(body)
 		_ = resp.Body.Close()
 	}
-	return &rawWS{conn: conn, r: r}, resp.StatusCode
+	return ws, resp.StatusCode
 }
 
 // send writes one masked binary frame.
@@ -327,10 +350,16 @@ func TestHubTerminalSocketRefusals(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, code)
 	assert.Empty(t, alpha.sessions.reqs())
 
-	// A foreign Origin is refused by the hub (and the ticket is kept).
+	// A foreign Origin is refused by the hub, and the ticket is kept: the
+	// same ticket then opens from the hub's own Origin.
 	_, _, u := brokerTicket(t, th, op, "read")
-	_, code = dialRawWS(t, addr, "/hub/p/alpha"+u, "https://evil.example")
+	refused, code := dialRawWS(t, addr, "/hub/p/alpha"+u, "https://evil.example")
 	assert.Equal(t, http.StatusForbidden, code)
+	assert.Contains(t, refused.body, "origin_not_allowed")
+	kept, code := dialRawWS(t, addr, "/hub/p/alpha"+u, th.ts.URL)
+	require.Equal(t, http.StatusSwitchingProtocols, code, "the foreign Origin did not spend the ticket")
+	kept.readUntil(t, "hello")
+	_ = kept.conn.Close()
 	// The other session: refused, and the ticket is spent.
 	_, _, u = brokerTicket(t, th, op, "read")
 	_, code = dialRawWS(t, addr, "/hub/p/alpha"+strings.Replace(u, "itervox-abc123", "itervox-ffffff", 1), th.ts.URL)
@@ -350,13 +379,19 @@ func TestHubTerminalSocketRefusals(t *testing.T) {
 	// would): no hub member token in Authorization, refused.
 	_, _, u = brokerTicket(t, th, op, "read")
 	maddr := alpha.ts.Listener.Addr().String()
-	_, code = dialRawWS(t, maddr, u, alpha.ts.URL)
-	assert.Equal(t, http.StatusForbidden, code, "ticket_wrong_principal")
-	// A foreign Origin straight on the member: refused, as before.
+	refused, code = dialRawWS(t, maddr, u, alpha.ts.URL)
+	assert.Equal(t, http.StatusForbidden, code)
+	assert.Contains(t, refused.body, "ticket_wrong_principal")
+	// A foreign Origin straight on the member: refused for the Origin. The
+	// dial carries the hub's member token, so the principal check would
+	// pass and only the Origin check can refuse it.
 	_, _, u = brokerTicket(t, th, op, "read")
-	_, code = dialRawWS(t, maddr, u, "https://evil.example")
-	assert.Equal(t, http.StatusForbidden, code, "origin_not_allowed")
-	assert.Len(t, alpha.sessions.reqs(), 1, "only the one good attach reached the session")
+	memberSecret, err := th.h.client.token(t.Context(), alpha.rec, apitokens.ScopeOperator)
+	require.NoError(t, err)
+	refused, code = dialRawWSAuth(t, maddr, u, "https://evil.example", memberSecret)
+	assert.Equal(t, http.StatusForbidden, code)
+	assert.Contains(t, refused.body, "origin_not_allowed")
+	assert.Len(t, alpha.sessions.reqs(), 2, "only the two good attaches reached the session")
 }
 
 // TestHubTerminalClosedWhenHubTokenRevoked: revoking the caller's hub token
@@ -483,4 +518,66 @@ func TestHubTerminalRelayDropsInput(t *testing.T) {
 	rl.end()
 	_, more := <-got
 	assert.False(t, more, "nothing else reached the member")
+}
+
+// TestHubTerminalTicketMemberTokenUnavailable: when the hub cannot get its
+// member token, the ticket route says so (503 member_token_unavailable, as
+// the proxy and the socket do), not that the member did not answer, and
+// the member is never asked.
+func TestHubTerminalTicketMemberTokenUnavailable(t *testing.T) {
+	alpha := newTermMember(t, "alpha")
+	reg := &memberList{}
+	reg.add(alpha.rec)
+	store := storeTokenFunc()
+	tokenFn := func(rec MemberRecord, scope apitokens.Scope) (string, error) {
+		if scope == apitokens.ScopeOperator {
+			return "", errors.New("read the token store: not valid JSON")
+		}
+		return store(rec, scope)
+	}
+	th := startTestHub(t, Config{Members: reg.list, MemberToken: tokenFn})
+	waitProxied(t, th, "alpha")
+	writes := alpha.writes.Load()
+	status, body, _ := brokerTicket(t, th, th.secrets[apitokens.ScopeOperator], "read")
+	assert.Equal(t, http.StatusServiceUnavailable, status, body)
+	assert.Contains(t, body, "member_token_unavailable")
+	assert.Equal(t, writes, alpha.writes.Load(), "the member was never asked")
+}
+
+// splitRefusals writes a refusal's headers, waits, then writes its body, as
+// a member behind a proxy (or across TCP segments) can.
+type splitRefusals struct{ http.ResponseWriter }
+
+func (s splitRefusals) WriteHeader(code int) {
+	s.ResponseWriter.WriteHeader(code)
+	if code >= 400 {
+		http.NewResponseController(s.ResponseWriter).Flush()
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// TestHubTerminalRelaysASplitMemberRefusal: the hub relays the member's
+// refusal of the socket whole even when its body arrives after its
+// headers (it reads the body before closing the member's connection).
+func TestHubTerminalRelaysASplitMemberRefusal(t *testing.T) {
+	alpha := newTermMember(t, "alpha")
+	alpha.sessions.attachErr = server.ErrSessionNotOwned
+	split := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/terminal") {
+			w = splitRefusals{w}
+		}
+		alpha.srv.ServeHTTP(w, r)
+	}))
+	t.Cleanup(split.Close)
+	alpha.rec.URL = split.URL + "/"
+	reg := &memberList{}
+	reg.add(alpha.rec)
+	th := startTestHub(t, Config{Members: reg.list})
+	waitProxied(t, th, "alpha")
+	status, body, u := brokerTicket(t, th, th.secrets[apitokens.ScopeOperator], "read")
+	require.Equal(t, http.StatusCreated, status, body)
+	refused, code := dialRawWS(t, th.ts.Listener.Addr().String(), "/hub/p/alpha"+u, th.ts.URL)
+	assert.Equal(t, http.StatusForbidden, code)
+	assert.Contains(t, refused.body, "not_controllable", "the member's refusal body reached the browser")
+	assert.Len(t, alpha.sessions.reqs(), 1, "the member was asked to attach")
 }

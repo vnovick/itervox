@@ -43,6 +43,10 @@ const (
 	PolicyAbsent = "absent"
 	// PolicyNotRead: there was no base commit to read it from.
 	PolicyNotRead = "not_read"
+	// PolicyUnreadable: the base commit was resolved but the file could
+	// not be read there (not a file, a git error); the referee failed (exit
+	// 2) and said why on stderr.
+	PolicyUnreadable = "unreadable"
 )
 
 // RefereePolicy is the policy file a referee record was judged by.
