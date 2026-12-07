@@ -729,7 +729,10 @@ func copyRunningMap(m map[string]*RunEntry) map[string]*RunEntry {
 		}
 		e := *v              // copy struct value
 		e.WorkerCancel = nil // not safe to share across goroutines
-		e.run = nil          // the worker's handle stays with the live entry
+		if c := runChecksOf(v); c != nil {
+			e.Checks = c // a copy has no handle: it keeps what the gates recorded
+		}
+		e.run = nil // the worker's handle stays with the live entry
 		e.Issue = copyDomainIssue(v.Issue)
 		e.Steers = slices.Clone(v.Steers) // #186
 		cp[k] = &e

@@ -192,6 +192,7 @@ func evidenceRunFromLive(r *orchestrator.RunEntry, profiles map[string]config.Ag
 		RulesHash: r.RulesHash, RuleIDs: slices.Clone(r.RuleIDs), MemoryIDs: slices.Clone(r.MemoryIDs), Playbook: r.Playbook,
 		Steers: evidenceSteers(r.Steers), SteersDropped: r.SteersDropped,
 		BranchName: r.BranchName, PRURL: r.PRURL,
+		Checks: evidenceRunChecks(r.Checks),
 	}
 	if r.RetryAttempt != nil {
 		run.RetryAttempt = *r.RetryAttempt
