@@ -872,6 +872,10 @@ type State struct {
 	// so a change made while runs are active is raised. Session-scoped, not
 	// persisted.
 	PolicyBaseline map[string]string
+	// PolicyBaselineOwn names the PolicyBaseline files only that dispatch's
+	// profile contributed (its soul_file / instructions_file), so a dispatch
+	// of another profile does not count them as changed.
+	PolicyBaselineOwn []string
 	// RecentFailures is the bounded (RecentFailuresCap) ring of operator-
 	// relevant failures, oldest first by RecordedAt (CORE-046). Appended only
 	// by the event loop — in-loop producers call appendRecentFailure, off-loop

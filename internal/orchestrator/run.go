@@ -191,7 +191,7 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 	// a change since the previous dispatch is raised while runs are active.
 	h.profile = entry.ProfileName
 	h.policy = o.runPolicyFingerprint(entry.ProfileName)
-	o.observeDispatchPolicy(state, entry, h.policy.files)
+	o.observeDispatchPolicy(state, entry, h.policy)
 	if state != nil {
 		if state.LatestRun == nil {
 			state.LatestRun = map[string]RunRecord{}

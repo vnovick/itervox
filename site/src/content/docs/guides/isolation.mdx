@@ -71,9 +71,12 @@ project's `WORKFLOW.md`, `.itervox/settings.jsonc`,
 `.itervox/settings.local.jsonc`, `.itervox/rules.json`,
 `.itervox/rules.local.json` and `.referee.yml`, and `~/.itervox/settings.jsonc`
 and `~/.itervox/rules.json`. They stay readable. The agent's own worktree
-copies of these files are other paths and stay writable.
+copies of these files are other paths and stay writable. One of them that
+does not exist yet cannot be created either: the directory that would hold it
+takes no new entries (its existing files and subdirectories stay writable),
+unless that directory is in the run's own workspace.
 
-Paths that do not exist when the run starts are left out. Both extra lists
+Other paths that do not exist when the run starts are left out. Both extra lists
 take absolute paths or paths starting with `~/`.
 
 **Network** stays open unless the profile also sets

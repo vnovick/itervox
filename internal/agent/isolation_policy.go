@@ -104,7 +104,9 @@ type IsolationPolicy struct {
 	// Protect is readable and never writable although it lies inside a
 	// writable path: the daemon's live policy files (WORKFLOW.md, the
 	// settings and rules layers, the referee policy) when a writable path
-	// of the run reaches them. Only such paths are listed: everything
+	// of the run reaches them, and for one that does not exist yet its
+	// nearest existing directory, whose existing entries are in Write
+	// again (protectAbsent). Only such paths are listed: everything
 	// outside Write is read-only already.
 	Protect []string `json:",omitempty"`
 	// Egress, when set, is the network policy: no network but the proxy
@@ -171,8 +173,71 @@ func BuildIsolationPolicy(in IsolationInputs) IsolationPolicy {
 		Read:  resolveExisting(read),
 		Deny:  resolveExisting(expandGlobs(deny)),
 	}
-	p.Protect = reachableProtect(p, resolveExisting(livePolicyFiles(in)))
+	live := livePolicyFiles(in)
+	p.Protect = reachableProtect(p, resolveExisting(live))
+	p.protectAbsent(live, absOrEmpty(in.Workspace))
 	return p
+}
+
+// protectAbsent keeps a live policy file that does not exist yet from being
+// created: a writable path that reaches it would let the agent write a
+// policy layer the daemon then loads (.itervox/rules.local.json,
+// .itervox/settings.local.jsonc). The file's nearest existing directory is
+// protected (it takes no new entries) and each existing entry in it is put
+// back as writable, so only creating something new there is refused —
+// what Landlock already does next to any carved-out file. A symlinked entry
+// is not put back (a rule on it would grant its target). A directory in the
+// run's own workspace is left alone, so the agent can always create files
+// in its worktree.
+func (p *IsolationPolicy) protectAbsent(live []string, workspace string) {
+	if ws, err := filepath.EvalSymlinks(workspace); err == nil {
+		workspace = ws
+	}
+	for _, f := range live {
+		if f == "" || !filepath.IsAbs(f) {
+			continue
+		}
+		if _, err := filepath.EvalSymlinks(f); err == nil {
+			continue
+		}
+		dir := nearestExistingDir(filepath.Dir(f))
+		if dir == "" || slices.Contains(p.Protect, dir) || (workspace != "" && within(dir, workspace)) {
+			continue
+		}
+		if len(reachableProtect(*p, []string{dir})) == 0 {
+			continue // read-only already, or hidden
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		p.Protect = append(p.Protect, dir)
+		for _, e := range entries {
+			c := filepath.Join(dir, e.Name())
+			if e.Type()&os.ModeSymlink != 0 || slices.Contains(p.Protect, c) || slices.Contains(p.Deny, c) || slices.Contains(p.Write, c) {
+				continue
+			}
+			p.Write = append(p.Write, c)
+		}
+	}
+}
+
+// nearestExistingDir is dir, or its nearest existing ancestor,
+// symlink-resolved ("" when none resolves).
+func nearestExistingDir(dir string) string {
+	for {
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			if fi, err := os.Stat(r); err == nil && fi.IsDir() {
+				return filepath.Clean(r)
+			}
+			return ""
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 // livePolicyFiles are the daemon's live policy files for in (they may not
