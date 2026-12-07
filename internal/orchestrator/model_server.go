@@ -44,33 +44,51 @@ func withRemoteModelServer(agentCommand, assignment, workerHost string) string {
 	return config.BackendHintPrefix + backend + " " + export
 }
 
+// resolveRunStallMs returns the stall timeout of a run of profileName on
+// backend: config.ProfileTimeouts for the profile, else (no profile, or a
+// name agent.profiles no longer has) agent.stall_timeout_ms. startRun pins
+// it on the run handle. Event loop: agent.profiles is read under cfgMu,
+// agent.command and agent.stall_timeout_ms are read-only after startup.
+func (o *Orchestrator) resolveRunStallMs(profileName, backend string) int {
+	agentStall := o.cfg.Agent.StallTimeoutMs
+	if profileName == "" {
+		return agentStall
+	}
+	o.cfgMu.RLock()
+	p, ok := o.cfg.Agent.Profiles[profileName]
+	o.cfgMu.RUnlock()
+	if !ok {
+		return agentStall
+	}
+	return config.ProfileTimeouts(p, backend, o.cfg.Agent.Command, config.RunTimeouts{StallMs: agentStall}).StallMs
+}
+
 // runStallTimeouts returns the stall timeout of each running entry whose
-// run differs from agent.stall_timeout_ms (config.ProfileTimeouts for the
-// entry's profile and the backend it runs on), keyed like state.Running.
-// A run without a profile ("") runs agent.command and keeps the agent
-// level. Event loop: agent.profiles is read under cfgMu, agent.command and
-// agent.stall_timeout_ms are read-only after startup.
+// run differs from agent.stall_timeout_ms, keyed like state.Running. A
+// run started through startRun uses the timeout pinned on its handle, so a
+// profile renamed or deleted while it runs keeps the run's own (longer)
+// stall timeout instead of dropping to the agent level. An entry without a
+// handle (built directly in tests) resolves its profile now. A run without
+// a profile ("") runs agent.command and keeps the agent level. Event loop.
 func (o *Orchestrator) runStallTimeouts(state State) map[string]int {
 	if len(state.Running) == 0 {
 		return nil
 	}
 	agentStall := o.cfg.Agent.StallTimeoutMs
-	defaultCommand := o.cfg.Agent.Command
 	out := map[string]int{}
-	o.cfgMu.RLock()
-	profiles := o.cfg.Agent.Profiles
 	for id, entry := range state.Running {
-		if entry == nil || entry.ProfileName == "" {
+		if entry == nil {
 			continue
 		}
-		p, ok := profiles[entry.ProfileName]
-		if !ok {
-			continue
+		var t int
+		if entry.run != nil {
+			t = entry.run.stallMs
+		} else {
+			t = o.resolveRunStallMs(entry.ProfileName, entry.Backend)
 		}
-		if t := config.ProfileTimeouts(p, entry.Backend, defaultCommand, config.RunTimeouts{StallMs: agentStall}).StallMs; t != agentStall {
+		if t != agentStall {
 			out[id] = t
 		}
 	}
-	o.cfgMu.RUnlock()
 	return out
 }

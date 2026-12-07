@@ -138,11 +138,29 @@ func FirstCommandToken(command string) string {
 	if shape, err := ParseAgentCommand(command); err == nil && shape.Compound {
 		return shape.Program
 	}
+	_, program := CommandPrefix(command)
+	return program
+}
+
+// CommandPrefix splits the start of a simple command into the NAME=value
+// assignments in front of the program and the program itself
+// (ProgramWordIndex: leading assignments, an optional `env` (any path to
+// it) with its flags and further assignments, `exec` or `command`, then the
+// program; "" when there is none). It is the one parse of that grammar:
+// FirstCommandToken (the program, and so the backend) and ModelServerURLs
+// (the assignments) both use it.
+func CommandPrefix(command string) (assignments []string, program string) {
 	fields := strings.Fields(command)
+	end := len(fields)
 	if i := ProgramWordIndex(fields); i >= 0 {
-		return fields[i]
+		end, program = i, fields[i]
 	}
-	return ""
+	for _, token := range fields[:end] {
+		if IsEnvAssignment(token) {
+			assignments = append(assignments, token)
+		}
+	}
+	return assignments, program
 }
 
 // IsEnvAssignment reports whether token has the shell NAME=value form.

@@ -15,11 +15,19 @@ import (
 // TestRefereeRecordUsesLdflagsValues: the signed referee record names the
 // version and commit the release build stamps (main.version, main.commit).
 func TestRefereeRecordUsesLdflagsValues(t *testing.T) {
-	gitexec.UnsetInProcess()
 	oldV, oldC := version, commit
 	t.Cleanup(func() { version, commit = oldV, oldC })
 	version, commit = "0.3.4", "fedcba9876543210fedcba9876543210fedcba98"
+	if got := auditRecord(t); got.Version != version || got.Commit != commit || got.Command != "audit" {
+		t.Fatalf("referee record %+v, want version %s commit %s command audit", got, version, commit)
+	}
+}
 
+// auditRecord runs keygen and `audit --key --record` through run in a new
+// repository and returns the referee record it signed.
+func auditRecord(t *testing.T) attest.Referee {
+	t.Helper()
+	gitexec.UnsetInProcess()
 	dir := t.TempDir()
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "main"}, {"config", "user.email", "referee@example.invalid"},
@@ -45,8 +53,23 @@ func TestRefereeRecordUsesLdflagsValues(t *testing.T) {
 	if err != nil || len(recs) != 1 || recs[0].Referee == nil {
 		t.Fatalf("records %+v, err %v", recs, err)
 	}
-	if got := recs[0].Referee; got.Version != version || got.Commit != commit || got.Command != "audit" {
-		t.Fatalf("referee record %+v, want version %s commit %s command audit", got, version, commit)
+	return *recs[0].Referee
+}
+
+// TestVersionMatchesRecordedBuild: an unstamped build's --version prints the
+// version and commit its referee records name (after the build info
+// fallbacks), so the commit can be passed to verify --expect-referee-commit.
+func TestVersionMatchesRecordedBuild(t *testing.T) {
+	oldV, oldC := version, commit
+	t.Cleanup(func() { version, commit = oldV, oldC })
+	version, commit = "dev", "none"
+	var out bytes.Buffer
+	if code := run(context.Background(), []string{"--version"}, func(string) string { return "" }, &out, &bytes.Buffer{}); code != 0 {
+		t.Fatalf("exit %d, want 0", code)
+	}
+	ref := auditRecord(t)
+	if want := "referee " + ref.Version + " (commit: " + ref.Commit + ","; !strings.HasPrefix(out.String(), want) {
+		t.Fatalf("--version %q, want it to start with %q (what the record names)", out.String(), want)
 	}
 }
 
@@ -57,7 +80,8 @@ func TestRefereeVersionFlags(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("%s: exit %d, want 0 (stderr %q)", arg, code, errOut.String())
 		}
-		want := "referee dev (commit: none, built: unknown, ruleset: " + referee.RulesetVersion() + ")\n"
+		v, c := referee.Build() // the unstamped build's fallbacks
+		want := "referee " + v + " (commit: " + c + ", built: unknown, ruleset: " + referee.RulesetVersion() + ")\n"
 		if out.String() != want {
 			t.Fatalf("%s: stdout %q, want %q", arg, out.String(), want)
 		}
