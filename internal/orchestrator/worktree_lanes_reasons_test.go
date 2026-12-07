@@ -120,6 +120,7 @@ func TestRequestGuardrailApprovalRecomputesAgentPushReasons(t *testing.T) {
 	assert.Equal(t, []string{
 		".github/workflows/ci.yml:3: failure ignored in a CI workflow (continue-on-error / allow_failure: true) [ci_continue_on_error]",
 		".github/workflows/ci.yml matched .github/** → human",
+		"auth/login.go matched auth/** → second_opinion", // as a daemon push of the same commits says
 	}, guardrails.LaneReasonLines(ev.guardrail.Reasons, ev.guardrail.ReasonsTotal, 10))
 	q := guardrailQuestion(ev.guardrail)
 	assert.NotContains(t, q, "trust me")

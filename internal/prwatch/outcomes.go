@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -47,29 +49,73 @@ type Outcome struct {
 // PollOutcomes reads each tracked PR and reports the ones whose state
 // differs from the tracked one. It keeps no memory of what it reported: a PR
 // is reported again on the next pass while the ledger has not taken the
-// change, so a report the orchestrator dropped is not lost.
+// change, so a report the orchestrator dropped is not lost. A pass reads at
+// most maxOutcomePollsPerPass PRs, in URL order starting after the last PR
+// the previous pass read (wrapping around), so every tracked PR is read
+// within a bounded number of passes.
 func (w *Watcher) PollOutcomes(ctx context.Context) {
 	if w.cfg.TrackedOutcomes == nil || w.cfg.Outcome == nil || w.cfg.Client == nil {
 		return
 	}
-	tracked := w.cfg.TrackedOutcomes()
-	if len(tracked) > maxOutcomePollsPerPass {
-		slog.Debug("pr outcomes: more tracked PRs than one pass reads; the rest wait for the next pass",
-			"tracked", len(tracked), "per_pass", maxOutcomePollsPerPass)
-		tracked = tracked[:maxOutcomePollsPerPass]
+	type pollItem struct {
+		t   Tracked
+		ref PRRef
+		key string // lower-case URL
 	}
-	for _, t := range tracked {
-		if ctx.Err() != nil {
-			return
+	w.mu.Lock()
+	cursor := w.outcomeCursor
+	unreadable := maps.Clone(w.outcomeUnreadable)
+	w.mu.Unlock()
+	var items []pollItem
+	for _, t := range w.cfg.TrackedOutcomes() {
+		key := strings.ToLower(t.URL)
+		if unreadable[key] {
+			continue
 		}
 		ref, ok := ParsePRURL(t.URL)
 		if !ok {
 			continue // not a GitHub PR URL: no outcome from here
 		}
-		pr, err := w.cfg.Client.PR(ctx, ref)
+		items = append(items, pollItem{t: t, ref: ref, key: key})
+	}
+	if len(items) > maxOutcomePollsPerPass {
+		slices.SortFunc(items, func(a, b pollItem) int { return strings.Compare(a.key, b.key) })
+		start, _ := slices.BinarySearchFunc(items, cursor, func(it pollItem, c string) int {
+			if it.key <= c {
+				return -1
+			}
+			return 1
+		})
+		slog.Debug("pr outcomes: more tracked PRs than one pass reads; the next pass continues after the last one read",
+			"tracked", len(items), "per_pass", maxOutcomePollsPerPass)
+		window := make([]pollItem, 0, maxOutcomePollsPerPass)
+		for i := 0; i < maxOutcomePollsPerPass; i++ {
+			window = append(window, items[(start+i)%len(items)])
+		}
+		items = window
+	}
+	for _, it := range items {
+		if ctx.Err() != nil {
+			return
+		}
+		w.mu.Lock()
+		w.outcomeCursor = it.key
+		w.mu.Unlock()
+		t := it.t
+		pr, err := w.cfg.Client.PR(ctx, it.ref)
 		if err != nil {
-			if !errors.Is(err, ErrNotFound) && ctx.Err() == nil {
-				slog.Debug("pr outcomes: poll failed", "pr_url", t.URL, "error", err)
+			switch {
+			case errors.Is(err, ErrNotFound):
+				slog.Warn("pr outcomes: pull request not readable (deleted, or the GitHub token cannot see it); not polling its outcome again this session",
+					"pr_url", t.URL)
+				w.mu.Lock()
+				if w.outcomeUnreadable == nil {
+					w.outcomeUnreadable = map[string]bool{}
+				}
+				w.outcomeUnreadable[it.key] = true
+				w.mu.Unlock()
+			case ctx.Err() == nil:
+				slog.Warn("pr outcomes: poll failed", "pr_url", t.URL, "error", err)
 			}
 			continue
 		}
