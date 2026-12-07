@@ -144,7 +144,7 @@ func TestResolveOmpWalkPluginRegistry(t *testing.T) {
 	app := filepath.Join(repo, "app")
 	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
 	require.NoError(t, os.MkdirAll(app, 0o755))
-	user := resolveOmpUser(home, noEnv)
+	user := resolveOmpUser(home, app, noEnv)
 
 	w := resolveOmpWalk(app, home, user)
 	assert.Equal(t, filepath.Join(repo, ".omp", "plugins", "installed_plugins.json"), w.PluginRegistry, "git root anchor")

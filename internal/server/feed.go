@@ -137,15 +137,27 @@ func (s *Server) handleFeed(w http.ResponseWriter, r *http.Request) {
 }
 
 // feedWithoutActors returns events with Payload.Actor cleared (a copy:
-// the page may share its backing array with the daemon's feed).
+// the page may share its backing array with the daemon's feed). The live
+// terminal's events (#298) name the principal that attached in Via, so
+// their Via is cleared too.
 func feedWithoutActors(events []FeedEvent) []FeedEvent {
 	out := make([]FeedEvent, len(events))
 	for i, ev := range events {
 		ev.Payload.Actor = ""
+		if ev.Kind == feedKindTerminalAttached || ev.Kind == feedKindTerminalDetached {
+			ev.Payload.Via = ""
+		}
 		out[i] = ev
 	}
 	return out
 }
+
+// The live terminal's feed kinds (orchestrator.FeedTerminalAttached /
+// FeedTerminalDetached; server does not import the orchestrator).
+const (
+	feedKindTerminalAttached = "terminal_attached"
+	feedKindTerminalDetached = "terminal_detached"
+)
 
 // handlePauseDispatch serves POST /api/v1/dispatch/pause
 // {"reason":"…","until":"RFC3339"} — both optional, an empty body is fine.

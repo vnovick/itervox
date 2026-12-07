@@ -246,9 +246,10 @@ func (rt *Runtime) ProxyURL() string {
 	return "http://127.0.0.1:" + strconv.Itoa(rt.ProxyPort)
 }
 
-// noProxy is what the agent reaches without the proxy: its own loopback
-// (inside a network namespace, only the bridged ports answer there).
-const noProxy = "localhost,127.0.0.1,::1"
+// noProxy is what the agent reaches without the proxy: its own loopback,
+// LocalHosts (inside a network namespace, only the bridged ports answer
+// there).
+var noProxy = strings.Join(LocalHosts, ",")
 
 // Env is the environment the sandboxed agent gets: the proxy variables in
 // both spellings (curl reads only the lower-case http_proxy), NO_PROXY for

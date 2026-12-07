@@ -76,8 +76,10 @@ type ompUser struct {
 }
 
 // resolveOmpUser resolves omp's user root and agent directory for homeDir
-// from the environment (lookupEnv nil means os.LookupEnv).
-func resolveOmpUser(homeDir string, lookupEnv func(string) (string, bool)) ompUser {
+// from the environment (lookupEnv nil means os.LookupEnv). cwd is the
+// working directory a relative PI_CODING_AGENT_DIR resolves against (omp's
+// path.resolve, dirs.ts): the project directory, as for extension paths.
+func resolveOmpUser(homeDir, cwd string, lookupEnv func(string) (string, bool)) ompUser {
 	if homeDir == "" {
 		return ompUser{}
 	}
@@ -89,11 +91,13 @@ func resolveOmpUser(homeDir string, lookupEnv func(string) (string, bool)) ompUs
 		rootName = v
 	}
 	root := filepath.Join(homeDir, rootName)
-	return ompUser{Root: root, AgentDir: ompAgentDirUnder(root, lookupEnv)}
+	return ompUser{Root: root, AgentDir: ompAgentDirUnder(root, cwd, lookupEnv)}
 }
 
-// ompAgentDirUnder is getAgentDir under the config root root.
-func ompAgentDirUnder(root string, lookupEnv func(string) (string, bool)) string {
+// ompAgentDirUnder is getAgentDir under the config root root. A relative
+// PI_CODING_AGENT_DIR is joined to cwd, the way internal/agent and
+// internal/extsessions resolve it; without a cwd it is ignored.
+func ompAgentDirUnder(root, cwd string, lookupEnv func(string) (string, bool)) string {
 	profile, ok := lookupEnv("OMP_PROFILE")
 	if !ok {
 		profile, _ = lookupEnv("PI_PROFILE")
@@ -107,8 +111,13 @@ func ompAgentDirUnder(root string, lookupEnv func(string) (string, bool)) string
 	if profile != "" {
 		return filepath.Join(root, "profiles", profile, "agent")
 	}
-	if v, ok := lookupEnv("PI_CODING_AGENT_DIR"); ok && filepath.IsAbs(v) {
-		return filepath.Clean(v)
+	if v, ok := lookupEnv("PI_CODING_AGENT_DIR"); ok && v != "" {
+		if filepath.IsAbs(v) {
+			return filepath.Clean(v)
+		}
+		if cwd != "" {
+			return filepath.Join(cwd, v)
+		}
 	}
 	return filepath.Join(root, "agent")
 }

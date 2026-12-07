@@ -131,11 +131,17 @@ func TestOMPSSHCountsRemoteSessionFileSpend(t *testing.T) {
 		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"remote ok"}],"usage":{"input":40,"output":4,"cacheRead":0,"cost":{"total":0.01}},"stopReason":"stop"}}` + "\n" +
 		`{"type":"agent_end","messages":[],"isTerminal":true}`
 	exe := writeBackendProbe(t, bin, out, stream, false)
-	turn := filepath.Join(bin, "omp-turn")
-	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s' %s >> %s\nprintf '%%s' %s >> %s\nexec %s \"$@\"\n",
-		agent.ShellQuote(ompSSHEntry("a0000002", 40, 4, 0.01)), agent.ShellQuote(main),
-		agent.ShellQuote(ompSSHEntry("v0000002", 20, 2, 0.004)), agent.ShellQuote(advisor), exe)
-	require.NoError(t, os.WriteFile(turn, []byte(script), 0o755))
+	// Each turn's wrapper appends entries with new ids (an entry is counted
+	// once by its id).
+	turnScript := func(n int) string {
+		turn := filepath.Join(bin, fmt.Sprintf("omp-turn-%d", n))
+		script := fmt.Sprintf("#!/bin/sh\nprintf '%%s' %s >> %s\nprintf '%%s' %s >> %s\nexec %s \"$@\"\n",
+			agent.ShellQuote(ompSSHEntry(fmt.Sprintf("a000000%d", n+1), 40, 4, 0.01)), agent.ShellQuote(main),
+			agent.ShellQuote(ompSSHEntry(fmt.Sprintf("v000000%d", n+1), 20, 2, 0.004)), agent.ShellQuote(advisor), exe)
+		require.NoError(t, os.WriteFile(turn, []byte(script), 0o755))
+		return turn
+	}
+	turn := turnScript(1)
 
 	inbox := make(chan agent.SteerMessage, 1)
 	ctx := agent.WithSteering(context.Background(), agent.NewSteering(inbox, true, nil))
@@ -152,9 +158,19 @@ func TestOMPSSHCountsRemoteSessionFileSpend(t *testing.T) {
 	assert.Equal(t, "-p\n--mode\njson\n--no-title\n--session-id\n"+sid+"\n--approval-mode\nyolo\n", string(argv),
 		"print mode on SSH, live steering or not")
 
+	// --no-session: omp writes no session file, so the files are not read
+	// even though they are there and grow during the turn.
+	res, err = agent.NewOMPRunner().RunTurn(context.Background(), slog.Default(), nil, &sid, "p", ws, turnScript(2)+" --no-session",
+		"worker.example.test", "", 30000, 60000, agent.PermissionBypass)
+	require.NoError(t, err)
+	require.NotNil(t, res.CostUSD)
+	assert.InDelta(t, 0.01, *res.CostUSD, 1e-9, "the stream's figure: the files are not read")
+
 	// The files cannot be found on the worker: the stream's figure stands.
+	// The turn still grows the files at their old path, so a reader that
+	// found them anyway would report their delta (0.014), not the stream's.
 	t.Setenv("HOME", t.TempDir())
-	res, err = agent.NewOMPRunner().RunTurn(context.Background(), slog.Default(), nil, &sid, "p", ws, exe,
+	res, err = agent.NewOMPRunner().RunTurn(context.Background(), slog.Default(), nil, &sid, "p", ws, turnScript(3),
 		"worker.example.test", "", 30000, 60000, agent.PermissionBypass)
 	require.NoError(t, err)
 	require.NotNil(t, res.CostUSD)
