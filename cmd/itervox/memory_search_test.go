@@ -263,3 +263,26 @@ func TestMemorySearchReportsUnreadableMemoryFile(t *testing.T) {
 	assert.Equal(t, "memory", recorded[0].Source)
 	assert.Contains(t, recorded[0].Message, "private")
 }
+
+// TestMemorySearchActionOutlastsEmbeddingsTimeout pins that the
+// memory-search client budget outlasts the longest embeddings wait the
+// server may take before its BM25 fallback, so the fallback answer reaches
+// the agent instead of a client timeout. Other actions keep the default.
+func TestMemorySearchActionOutlastsEmbeddingsTimeout(t *testing.T) {
+	maxEmbed := time.Duration(config.MaxMemoryEmbeddingsTimeoutMs) * time.Millisecond
+	assert.GreaterOrEqual(t, agentActionTimeout("memory-search"), maxEmbed+5*time.Second,
+		"the client must wait past the server's embeddings timeout plus the BM25 fallback")
+	assert.Equal(t, defaultAgentActionTimeout, agentActionTimeout("comment"))
+
+	// invokeAgentActionResponse honours the budget it is given.
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"results":[]}`))
+	}))
+	t.Cleanup(slow.Close)
+	_, err := invokeAgentActionResponse(slow.URL, "tok", map[string]any{}, 50*time.Millisecond)
+	require.Error(t, err)
+	out, err := invokeAgentActionResponse(slow.URL, "tok", map[string]any{}, 5*time.Second)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"results":[]}`, string(out))
+}

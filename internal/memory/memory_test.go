@@ -235,6 +235,51 @@ func TestMemoryStoreFindSurfacesBrokenFile(t *testing.T) {
 	assert.Equal(t, text, got.Text)
 }
 
+// TestMemoryCreateWithBrokenProjectFileNeverDuplicatesAnID: while the
+// project file does not parse, a create (or a restore of a deleted entry,
+// which passes its old id) into the readable private file is refused with
+// the parse error instead of appending a second copy of an id the private
+// file already holds, which would make the private file unreadable too.
+func TestMemoryCreateWithBrokenProjectFileNeverDuplicatesAnID(t *testing.T) {
+	s, user, project := testStore(t)
+	require.NoError(t, os.MkdirAll(filepath.Dir(user), 0o755))
+	require.NoError(t, os.WriteFile(user, encode([]Entry{entry("dup", "private copy")}), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Dir(project), 0o755))
+	require.NoError(t, os.WriteFile(project, []byte(`{"memories": [`), 0o644))
+
+	_, err := s.Create(Entry{ID: "dup", Text: "restored"})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), "project memory file")
+	priv := ReadFile(ScopePrivate, user)
+	require.NoError(t, priv.Err, "the private file still parses")
+	require.Len(t, priv.Entries, 1)
+	assert.Equal(t, "private copy", priv.Entries[0].Text)
+}
+
+// TestMemoryRecordUseWithBrokenProjectFileUpdatesPrivateEntry: run
+// selection skips a memory file that does not parse, so a run used the
+// private entries; RecordUse records that use in the private file and
+// leaves the broken project file untouched.
+func TestMemoryRecordUseWithBrokenProjectFileUpdatesPrivateEntry(t *testing.T) {
+	s, user, project := testStore(t)
+	require.NoError(t, os.MkdirAll(filepath.Dir(user), 0o755))
+	require.NoError(t, os.WriteFile(user, encode([]Entry{entry("priv", "private entry")}), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Dir(project), 0o755))
+	broken := `{"memories": [`
+	require.NoError(t, os.WriteFile(project, []byte(broken), 0o644))
+
+	at := time.Date(2026, 10, 2, 9, 0, 0, 0, time.UTC)
+	require.NoError(t, s.RecordUse([]string{"priv"}, at))
+	priv := ReadFile(ScopePrivate, user)
+	require.NoError(t, priv.Err)
+	require.Len(t, priv.Entries, 1)
+	assert.Equal(t, 1, priv.Entries[0].UseCount)
+	require.NotNil(t, priv.Entries[0].LastUsed)
+	assert.True(t, at.Equal(*priv.Entries[0].LastUsed))
+	raw, _ := os.ReadFile(project)
+	assert.Equal(t, broken, string(raw), "the broken file is left alone")
+}
+
 // TestPublishedMemorySchemaMatchesParser (#202): the JSON Schema published
 // at SchemaURL describes exactly what Parse accepts: the same fields,
 // types, statuses, id pattern and size caps.
