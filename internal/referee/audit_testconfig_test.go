@@ -30,7 +30,7 @@ func TestAuditTestPathIgnoredReadsConfigsWhole(t *testing.T) {
 	var rep auditReport
 	require.NoError(t, json.Unmarshal([]byte(out), &rep))
 	require.Len(t, rep.Findings, 1, "%+v", rep.Findings)
-	assert.Equal(t, finding{Rule: "test_path_ignored", Path: "jest.config.js", Line: 34, Message: rep.Findings[0].Message, Text: `    'src/checkout\\.test\\.ts',`}, rep.Findings[0])
+	assert.Equal(t, finding{Rule: "test_path_ignored", Path: "jest.config.js", Line: 34, Message: "test files excluded from the run (testPathIgnorePatterns)", Text: `    'src/checkout\\.test\\.ts',`}, rep.Findings[0])
 
 	r.git("checkout", "-q", "-b", "unignore", "main")
 	r.commit("unignore", map[string]string{"jest.config.js": fmt.Sprintf(cfg, "")})

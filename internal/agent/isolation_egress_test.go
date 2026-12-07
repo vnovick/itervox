@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -203,6 +204,56 @@ func (f *egressFixture) onDecision(d egress.Decision) {
 	f.mu.Unlock()
 }
 
+// reasons returns the reason of each refused destination (host:port).
+func (f *egressFixture) reasons() map[string]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]string{}
+	for _, d := range f.decisions {
+		if !d.Allowed {
+			out[d.Target()] = d.Reason
+		}
+	}
+	return out
+}
+
+// acceptCounter listens on addr and counts (then closes) every connection
+// it accepts, so a test can tell "the connect reached the host" apart from
+// "it failed for some other reason".
+func acceptCounter(t *testing.T, addr string) (string, *atomic.Int32) {
+	t.Helper()
+	ln, err := net.Listen("tcp", addr)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	var n atomic.Int32
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			n.Add(1)
+			_ = c.Close()
+		}
+	}()
+	return ln.Addr().String(), &n
+}
+
+// nonLoopbackIPv4 is an IPv4 address of this host's own non-loopback
+// interfaces, "" when it has none.
+func nonLoopbackIPv4() string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && !n.IP.IsLoopback() && n.IP.To4() != nil {
+			return n.IP.String()
+		}
+	}
+	return ""
+}
+
 func (f *egressFixture) refused() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -234,11 +285,14 @@ func runEgress(t *testing.T, iso *Isolation, home, script string) (string, error
 // bubblewrap sandbox reaches the allowlisted host through the proxy and the
 // daemon's API port through the bridge, and nothing else: a host off the
 // allowlist is refused by the proxy, a direct TCP connect has no route, a
-// git push to a bare repository (file URL), over https to the push remote,
-// and over ssh all fail, and ~/.ssh and ~/.git-credentials are unreadable.
-// The same direct connect succeeds in the sandbox without egress, so the
+// git push to a bare repository (file URL), over https to the push remote
+// (refused as push_remote although the allowlist names it), and over ssh
+// all fail, and ~/.ssh and ~/.git-credentials are unreadable. Each direct
+// connect (loopback, this host's non-loopback address, the ssh push) is
+// first shown to reach its listener in the sandbox without egress, so the
 // test tells the two apart. Skipped when bwrap, its network/pid namespaces,
-// curl or git are unavailable here.
+// curl or git are unavailable here; the ssh push check is skipped without
+// ssh, and the off-loopback check without a non-loopback address.
 func TestEgressRealProcessBubblewrap(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("bubblewrap is Linux only")
@@ -272,7 +326,34 @@ func TestEgressRealProcessBubblewrap(t *testing.T) {
 	require.NoError(t, err, "without egress a direct connect works: %s", out)
 	assert.Equal(t, "allowed-body", out)
 
-	in.Egress = &EgressInputs{Allow: []string{"allowed.test"}, Deny: []string{"git.push.test"},
+	// Off the loopback: a listener on this host's own non-loopback address.
+	var offAddr string
+	var offAccepts *atomic.Int32
+	if ip := nonLoopbackIPv4(); ip != "" {
+		offAddr, offAccepts = acceptCounter(t, net.JoinHostPort(ip, "0"))
+		_, _ = runEgress(t, open, f.home, "curl -sS -m 5 --noproxy '*' http://"+offAddr+"/")
+		require.Positive(t, offAccepts.Load(), "without egress a direct connect off the loopback reaches %s", offAddr)
+	} else {
+		t.Log("no non-loopback IPv4 address: the off-loopback connect check is skipped")
+	}
+	// ssh: a stand-in sshd on loopback that counts connections.
+	var sshAddr string
+	var sshAccepts *atomic.Int32
+	sshPush := func(addr string) string {
+		_, port, _ := net.SplitHostPort(addr)
+		return "cd " + ShellQuote(f.repo) + " && GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no' " +
+			"git push ssh://git@127.0.0.1:" + port + "/org/repo.git HEAD:refs/heads/leak"
+	}
+	if _, err := exec.LookPath("ssh"); err == nil {
+		sshAddr, sshAccepts = acceptCounter(t, "127.0.0.1:0")
+		_, _ = runEgress(t, open, f.home, sshPush(sshAddr))
+		require.Positive(t, sshAccepts.Load(), "without egress a push over ssh reaches %s", sshAddr)
+	} else {
+		t.Log("ssh not installed: the ssh push check is skipped")
+	}
+
+	// git.push.test is both allowed and denied: deny wins (push_remote).
+	in.Egress = &EgressInputs{Allow: []string{"allowed.test", "git.push.test"}, Deny: []string{"git.push.test"},
 		LocalPorts: []int{apiPort}, Label: "ENG-1", OnDecision: f.onDecision, Dial: dialUpstream,
 		ParentDir: filepath.Join(shortDir(t), "eg")}
 	iso, err := PrepareIsolation("process", in, detect)
@@ -286,6 +367,21 @@ func TestEgressRealProcessBubblewrap(t *testing.T) {
 	out, err = runEgress(t, iso, f.home, "curl -sS -m 10 --noproxy '*' http://127.0.0.1:"+strconv.Itoa(apiPort)+"/")
 	require.NoError(t, err, "the daemon's API port is bridged in: %s", out)
 	assert.Equal(t, "daemon-api", out)
+	// Every egress.LocalHosts spelling reaches the bridge, through NO_PROXY
+	// (no --noproxy here): what config sends to LocalPorts is reachable.
+	// ::1 only where the kernel has IPv6.
+	hosts := []string{"localhost", "0.0.0.0"}
+	if l, err := net.Listen("tcp6", "[::1]:0"); err == nil {
+		_ = l.Close()
+		hosts = append(hosts, "[::1]")
+	} else {
+		t.Log("no IPv6 loopback: the [::1] bridge check is skipped")
+	}
+	for _, h := range hosts {
+		out, err = runEgress(t, iso, f.home, "curl -sS -m 10 http://"+h+":"+strconv.Itoa(apiPort)+"/")
+		require.NoError(t, err, "the bridged port answers on %s: %s", h, out)
+		assert.Equal(t, "daemon-api", out, h)
+	}
 
 	out, err = runEgress(t, iso, f.home, "curl -sS -m 10 -o /dev/null -w '%{http_code}' http://denied.test/")
 	require.NoError(t, err, out)
@@ -296,8 +392,12 @@ func TestEgressRealProcessBubblewrap(t *testing.T) {
 	out, err = runEgress(t, iso, f.home, "curl -sS -m 5 --noproxy '*' http://"+upstreamAddr+"/")
 	assert.Error(t, err, "a direct TCP connect to the host's loopback has no route: %s", out)
 	assert.NotContains(t, out, "allowed-body")
-	out, err = runEgress(t, iso, f.home, "curl -sS -m 5 --noproxy '*' http://192.0.2.1/")
-	assert.Error(t, err, "a direct TCP connect off the machine has no route: %s", out)
+	if offAccepts != nil {
+		before := offAccepts.Load()
+		out, err = runEgress(t, iso, f.home, "curl -sS -m 5 --noproxy '*' http://"+offAddr+"/")
+		assert.Error(t, err, "a direct TCP connect off the loopback has no route: %s", out)
+		assert.Equal(t, before, offAccepts.Load(), "nothing reached %s", offAddr)
+	}
 
 	out, err = runEgress(t, iso, f.home, "cd "+ShellQuote(f.repo)+" && git push "+ShellQuote("file://"+f.bare)+" HEAD:refs/heads/leak")
 	assert.Error(t, err, "a push to a bare repository outside the workspace is impossible: %s", out)
@@ -306,8 +406,12 @@ func TestEgressRealProcessBubblewrap(t *testing.T) {
 	assert.Empty(t, strings.TrimSpace(string(refs)), "nothing reached the bare repository")
 	out, err = runEgress(t, iso, f.home, "cd "+ShellQuote(f.repo)+" && git push https://git.push.test/org/repo.git HEAD:refs/heads/leak")
 	assert.Error(t, err, "a push to the push remote over https is refused: %s", out)
-	out, err = runEgress(t, iso, f.home, "cd "+ShellQuote(f.repo)+" && git push ssh://git@git.push.test/org/repo.git HEAD:refs/heads/leak")
-	assert.Error(t, err, "a push over ssh has no route: %s", out)
+	if sshAccepts != nil {
+		before := sshAccepts.Load()
+		out, err = runEgress(t, iso, f.home, sshPush(sshAddr))
+		assert.Error(t, err, "a push over ssh has no route: %s", out)
+		assert.Equal(t, before, sshAccepts.Load(), "the ssh push never reached %s", sshAddr)
+	}
 
 	out, err = runEgress(t, iso, f.home, "cat "+ShellQuote(f.sshKey))
 	assert.Error(t, err, "~/.ssh is unreadable")
@@ -325,4 +429,6 @@ func TestEgressRealProcessBubblewrap(t *testing.T) {
 	assert.Contains(t, refused, "denied.test:80")
 	assert.Contains(t, refused, "denied.test:443")
 	assert.Contains(t, refused, "git.push.test:443", "the push remote is refused even through the proxy")
+	assert.Equal(t, egress.ReasonPushRemote, f.reasons()["git.push.test:443"],
+		"the push remote is refused by the deny list although the allowlist names it")
 }

@@ -238,11 +238,20 @@ func TestProxyRefusesLocalDestinations(t *testing.T) {
 	rt, err := Start(Config{Allow: []string{"127.0.0.1:" + strconv.Itoa(port), "localhost:" + strconv.Itoa(port)}, OnDecision: got.add})
 	require.NoError(t, err)
 	defer rt.Close()
+	allowedBefore := metrics.EgressDecisionCount(metrics.EgressAllowed)
+	refusedBefore := metrics.EgressDecisionCount(metrics.EgressRefused)
 	assert.Equal(t, "403", rawConnect(t, rt, "127.0.0.1:"+strconv.Itoa(port)))
 	assert.Equal(t, "403", rawConnect(t, rt, "localhost:"+strconv.Itoa(port)))
+	// Each connection is one decision, a refusal: an allowed entry that
+	// resolves to a local address is never also counted or reported allowed.
 	ds := got.list()
-	require.NotEmpty(t, ds)
-	assert.Equal(t, ReasonLocalAddress, ds[len(ds)-1].Reason)
+	require.Len(t, ds, 2, "one decision per connection")
+	for _, d := range ds {
+		assert.False(t, d.Allowed, "%s", d.Target())
+		assert.Equal(t, ReasonLocalAddress, d.Reason, "%s", d.Target())
+	}
+	assert.Equal(t, allowedBefore, metrics.EgressDecisionCount(metrics.EgressAllowed), "never counted allowed")
+	assert.Equal(t, refusedBefore+2, metrics.EgressDecisionCount(metrics.EgressRefused))
 }
 
 // TestBridgeModeServesUnixSockets: in bridge mode the proxy and the local
@@ -320,8 +329,29 @@ func TestEnvNamesTheProxy(t *testing.T) {
 	rt := &Runtime{ProxyPort: 3128}
 	env := rt.Env()
 	for _, want := range []string{"HTTPS_PROXY=http://127.0.0.1:3128", "https_proxy=http://127.0.0.1:3128",
-		"http_proxy=http://127.0.0.1:3128", "NO_PROXY=localhost,127.0.0.1,::1"} {
+		"http_proxy=http://127.0.0.1:3128", "NO_PROXY=localhost,127.0.0.1,::1,0.0.0.0,::"} {
 		assert.Contains(t, env, want)
+	}
+}
+
+// TestLocalHostsAreOneDefinition: what config sends to the run's local ports
+// (IsLocalHost) is exactly what NO_PROXY lets the agent reach without the
+// proxy; any other local address goes through the proxy, which refuses it.
+func TestLocalHostsAreOneDefinition(t *testing.T) {
+	env := (&Runtime{ProxyPort: 1}).Env()
+	var noProxyHosts []string
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "NO_PROXY="); ok {
+			noProxyHosts = strings.Split(v, ",")
+		}
+	}
+	for _, h := range []string{"localhost", "LOCALHOST.", "127.0.0.1", "::1", "[::1]", "0.0.0.0", "::", "[::]"} {
+		assert.True(t, IsLocalHost(h), h)
+		assert.Contains(t, noProxyHosts, normalizeHost(h), "%s is reached outside the proxy", h)
+	}
+	for _, h := range []string{"127.0.0.2", "169.254.169.254", "fe80::1", "example.com", ""} {
+		assert.False(t, IsLocalHost(h), h)
+		assert.NotContains(t, noProxyHosts, normalizeHost(h), "%s goes through the proxy", h)
 	}
 }
 

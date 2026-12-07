@@ -26,3 +26,12 @@ func TestSpliceTurnArgsShellCommandStrings(t *testing.T) {
 	assert.Equal(t, "claude | tee log --x", spliceTurnArgs("claude | tee log", "", " --x"))
 	assert.Equal(t, "opencode run | tee log --x", spliceTurnArgs("opencode | tee log", "run", " --x"))
 }
+
+// The runners' fallback for a command the parser refuses puts a
+// subcommand after the program by the same rule as config
+// (ProgramWordIndex): `exec` / `command` are skipped too.
+func TestInsertAfterProgramUsesTheConfigProgramRule(t *testing.T) {
+	assert.Equal(t, "exec opencode run --model m", insertAfterProgram("exec opencode --model m", "run"))
+	assert.Equal(t, "A=1 env -i command opencode run | tee", insertAfterProgram("A=1 env -i command opencode | tee", "run"))
+	assert.Equal(t, "env -i run", insertAfterProgram("env -i", "run"))
+}

@@ -71,8 +71,12 @@ func baseMatch(p string, globs ...string) bool {
 	return false
 }
 
-// jsTestFile also matches Detox's e2e naming (login.e2e.ts).
-var jsTestFile = regexp.MustCompile(`\.(test|spec|e2e)\.[cm]?[jt]sx?$`)
+// jsTestKinds is the JS test-file naming convention, name.<kind>.ts: also
+// Detox's e2e naming (login.e2e.ts). isTestFile and the rules that read
+// test-file patterns in a runner's ignore or exclude list all build on it.
+const jsTestKinds = `test|spec|e2e`
+
+var jsTestFile = regexp.MustCompile(`\.(` + jsTestKinds + `)\.[cm]?[jt]sx?$`)
 
 // isTestFile reports whether p is a test file by the common conventions.
 func isTestFile(p string) bool {

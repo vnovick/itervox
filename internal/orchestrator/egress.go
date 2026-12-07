@@ -18,10 +18,11 @@ import (
 
 // runEgressInputs builds the egress of one run (nil when the profile runs
 // with egress off). Runs on the worker goroutine and touches no State:
-// cfg.Agent.Egress* are read-only after startup, agentActionBaseURL is set
+// it reads only cfg.Agent's Egress* fields (read-only after startup; never
+// the whole cfg.Agent, whose other fields cfgMu guards), agentActionBaseURL is set
 // before Run, and the workspace remotes are read with gitexec.
 func (o *Orchestrator) runEgressInputs(ctx context.Context, profile config.AgentProfile, backend, command, wsPath, identifier, runLogID string) *agent.EgressInputs {
-	in := agent.EgressInputsFor(config.ResolveEgress(profile, o.cfg.Agent, backend, command, config.EnvModelServerURLs()), identifier)
+	in := agent.EgressInputsFor(config.ResolveEgress(profile, o.cfg.Agent.EgressSettings(), backend, command, config.EnvModelServerURLs()), identifier)
 	if in == nil {
 		return nil
 	}
@@ -30,7 +31,7 @@ func (o *Orchestrator) runEgressInputs(ctx context.Context, profile config.Agent
 	// in as a local port when it listens on loopback, else allowed through
 	// the proxy by its exact host and port.
 	if host, port, ok := daemonAPIAddr(o.agentActionBaseURL); ok {
-		if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {
+		if egress.IsLocalHost(host) {
 			if !slices.Contains(in.LocalPorts, port) {
 				in.LocalPorts = append(in.LocalPorts, port)
 			}
