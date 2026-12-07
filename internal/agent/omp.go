@@ -3,6 +3,7 @@ package agent
 import (
 	"cmp"
 	"context"
+	"strings"
 
 	"github.com/vnovick/itervox/internal/logging"
 )
@@ -134,14 +135,19 @@ func (r *OMPRunner) RunTurn(
 			result = FinalizeResult(ApplyEvent(result, ev))
 			result.TotalTokens = result.InputTokens + result.OutputTokens
 		}
-		if moved := rpc.movedSessionID(); moved != "" {
-			// omp moved the session to a new id during the turn (another
-			// process held it): resume that one; as in print mode, the
-			// new file starts with a copy of the old, so only the stream's
-			// spend counts for this turn.
-			log.Debug("omp: session id changed during the turn; counting the stream's spend only", "session_id", moved)
-			result.SessionID = moved
-			files = nil
+		if end, moved := rpc.endSessionID(); end != "" {
+			if moved {
+				// omp moved the session to a new id during the turn
+				// (another process held it): resume that one; as in print
+				// mode, the new file starts with a copy of the old, so only
+				// the stream's spend counts for this turn.
+				log.Debug("omp: session id changed during the turn; counting the stream's spend only", "session_id", end)
+				files = nil
+			}
+			// The closing answer names the session even when the opening
+			// one failed (a resumed turn's spend still compares it with the
+			// id it resumed: ompSessionSpend.apply).
+			result.SessionID = end
 		}
 	}
 	if result.SessionID == "" {
@@ -167,11 +173,17 @@ func (r *OMPRunner) RunTurn(
 }
 
 // prependFailure puts an agent-reported failure ahead of a FailureText that
-// has none (stderr or the exit status), within the FailureText bounds.
+// has none (stderr, a read error or the exit status) and reassembles it in
+// formatFailureText's layout: stderr keeps its tail within the bounds, and
+// the exit status, written only when nothing better was known, is dropped.
 func prependFailure(agentFailure, failureText string) string {
-	agentFailure = keepHead(logging.RedactString(agentFailure), maxAgentFailureBytes)
-	if failureText == "" {
-		return agentFailure
+	agentFailure = logging.RedactString(agentFailure)
+	detail, stderr := SplitFailureText(failureText)
+	if stderr == "" && strings.HasPrefix(detail, "exit: ") { // formatFailureText's exit segment
+		detail = ""
 	}
-	return keepHead(agentFailure+failureTextSeparator+failureText, maxFailureTextBytes)
+	if detail != "" {
+		agentFailure += failureTextSeparator + detail
+	}
+	return formatFailureText(agentFailure, stderr, nil)
 }

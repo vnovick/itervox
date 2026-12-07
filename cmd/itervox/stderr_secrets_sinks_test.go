@@ -54,9 +54,28 @@ func sinkStderr() string {
 	}, "\n")
 }
 
-type leakySinkRunner struct{}
+// leakySinkRunner fails every turn with sinkStderr. Its first turn waits
+// for release, so the test can pause dispatch before that turn's retry row
+// exists; the row then stays until the test resumes dispatch.
+type leakySinkRunner struct {
+	once    sync.Once
+	started chan struct{}
+	release chan struct{}
+}
 
-func (leakySinkRunner) RunTurn(context.Context, agent.Logger, func(agent.TurnResult), *string, string, string, string, string, string, int, int, agent.PermissionMode) (agent.TurnResult, error) {
+func newLeakySinkRunner() *leakySinkRunner {
+	return &leakySinkRunner{started: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (r *leakySinkRunner) RunTurn(ctx context.Context, _ agent.Logger, _ func(agent.TurnResult), _ *string, _, _, _, _, _ string, _, _ int, _ agent.PermissionMode) (agent.TurnResult, error) {
+	first := false
+	r.once.Do(func() { first = true; close(r.started) })
+	if first {
+		select {
+		case <-r.release:
+		case <-ctx.Done():
+		}
+	}
 	return agent.TurnResult{
 		Failed: true, FailureText: "agent failed | stderr: " + sinkStderr(),
 		InputTokens: 10, OutputTokens: 5, TotalTokens: 15,
@@ -88,7 +107,8 @@ func TestAgentStderrSecretsNeverReachAnySink(t *testing.T) {
 	require.NoError(t, err)
 
 	logs := &syncBuf{}
-	orch := orchestrator.New(cfg, mt, leakySinkRunner{}, nil)
+	runner := newLeakySinkRunner()
+	orch := orchestrator.New(cfg, mt, runner, nil)
 	orch.Logger = slog.New(logging.NewRedactingHandler(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelInfo})))
 	logBuf := logbuffer.New()
 	orch.SetLogBuffer(logBuf)
@@ -101,6 +121,18 @@ func TestAgentStderrSecretsNeverReachAnySink(t *testing.T) {
 	go func() { defer close(done); _ = orch.Run(ctx) }()
 	defer func() { cancel(); <-done }()
 
+	// The retry row lives only for the retry backoff (10 ms) unless dispatch
+	// is paused: a paused daemon keeps a due retry queued. Pause while the
+	// first turn is still running, so the row is there to read.
+	select {
+	case <-runner.started:
+	case <-ctx.Done():
+		t.Fatal("the first turn never started")
+	}
+	_, err = orch.PauseDispatch(ctx, "hold the retry row", time.Time{})
+	require.NoError(t, err)
+	close(runner.release)
+
 	// Sink: the retry row and HEARTBEAT built from it, while it exists.
 	var heartbeat, retryErr string
 	require.Eventually(t, func() bool {
@@ -112,6 +144,8 @@ func TestAgentStderrSecretsNeverReachAnySink(t *testing.T) {
 		heartbeat = renderHeartbeat(server.StateSnapshot{Retrying: rows}, heartbeatOptions{}, time.Now())
 		return true
 	}, 5*time.Second, 5*time.Millisecond, "no retry row")
+	_, err = orch.ResumeDispatch(ctx)
+	require.NoError(t, err)
 
 	// Sink: the max-retries comment, queued in the outbox.
 	var comment string

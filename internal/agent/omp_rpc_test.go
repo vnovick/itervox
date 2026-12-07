@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -37,6 +38,9 @@ type ompRPCScenario struct {
 	// endSessionID is the closing get_session_stats' sessionId (default:
 	// unchanged).
 	endSessionID string
+	// openingStats answers the opening get_session_stats (default: success
+	// with ompRPCFakeSessionID).
+	openingStats string
 }
 
 const (
@@ -68,6 +72,7 @@ func writeFakeOMPRPC(t *testing.T, sc ompRPCScenario) fakeBackendCLI {
 	dir, out := t.TempDir(), t.TempDir()
 	o := func(name string) string { return ShellQuote(filepath.Join(out, name)) }
 	endID := cmp.Or(sc.endSessionID, ompRPCFakeSessionID)
+	openingStats := cmp.Or(sc.openingStats, `{"id":"itervox-session","type":"response","command":"get_session_stats","success":true,"data":{"sessionFile":"/nowhere/s.jsonl","sessionId":"`+ompRPCFakeSessionID+`","userMessages":0,"assistantMessages":0,"cost":0}}`)
 	onRestore := cmp.Or(sc.onRestore, emits(`{"id":"itervox-restore","type":"response","command":"abort_and_restore_queue","success":true,"data":{"steering":[],"followUp":[]}}`))
 	script := "#!/bin/bash\n" +
 		"printf '%s\\n' \"$@\" > " + o("argv") + "\n" +
@@ -78,7 +83,7 @@ func writeFakeOMPRPC(t *testing.T, sc ompRPCScenario) fakeBackendCLI {
 		"    *'\"type\":\"set_event_filter\"'*) " + emits(`{"id":"itervox-filter","type":"response","command":"set_event_filter","success":true,"data":{"events":["message_end"],"messageUpdates":"full"}}`) + ";;\n" +
 		"    *'\"id\":\"itervox-session-end\"'*) " + emits(`{"id":"itervox-session-end","type":"response","command":"get_session_stats","success":true,"data":{"sessionId":"`+endID+`"}}`) + ";;\n" +
 		"    *'\"type\":\"abort_and_restore_queue\"'*) " + onRestore + ":;;\n" +
-		"    *'\"type\":\"get_session_stats\"'*) " + emits(`{"id":"itervox-session","type":"response","command":"get_session_stats","success":true,"data":{"sessionFile":"/nowhere/s.jsonl","sessionId":"`+ompRPCFakeSessionID+`","userMessages":0,"assistantMessages":0,"cost":0}}`) + ";;\n" +
+		"    *'\"type\":\"get_session_stats\"'*) " + emits(openingStats) + ";;\n" +
 		"    *'\"type\":\"prompt\"'*) " + sc.onPrompt + ":;;\n" +
 		"    *'\"type\":\"steer\"'*) " + sc.onSteer + ":;;\n" +
 		"    *'\"type\":\"extension_ui_response\"'*) " + sc.onUI + ":;;\n" +
@@ -360,7 +365,79 @@ func TestOMPLiveSteeringErrorResult(t *testing.T) {
 	assert.True(t, res.Failed)
 	assert.Contains(t, res.FailureText, "Rate limit exceeded")
 	require.NotNil(t, res.LastLimit, "an HTTP 429 feeds the backend breaker")
+	assert.Equal(t, 429, res.LastLimit.HTTPStatus, "the prompt_result's httpStatus is read")
 	assert.Equal(t, "eof\n", f.read(t, "eof"))
+
+	// A message with no limit wording: the 429 alone makes it a throttle.
+	f = writeFakeOMPRPC(t, ompRPCScenario{
+		onPrompt: emits(rpcPromptOK, rpcAgentStart, rpcAssistant("partial", 0.01), rpcAgentEnd,
+			`{"type":"prompt_result","id":"itervox-prompt","agentInvoked":true,"status":"error","error":{"message":"upstream error","httpStatus":429},"sessionSettled":true}`),
+	})
+	res, err = runOMPRPC(t, f.exe, newLiveSteeringProbe(true), nil)
+	require.NoError(t, err)
+	assert.True(t, res.Failed)
+	require.NotNil(t, res.LastLimit, "an HTTP 429 is a rate limit whatever the text")
+	assert.Equal(t, LimitKindThrottle, res.LastLimit.Kind)
+	assert.Equal(t, 429, res.LastLimit.HTTPStatus)
+}
+
+// TestOMPLiveSteeringErrorResultWithoutMessageKeepsStreamStatus: a
+// prompt_result with status error and no error message fails the turn with
+// the stream's own failure, classified as print mode classifies it: the
+// last assistant message's errorStatus 429 is a throttle, and a cost-gate
+// refusal is the operator's cap, not a vendor limit.
+func TestOMPLiveSteeringErrorResultWithoutMessageKeepsStreamStatus(t *testing.T) {
+	ompIsolateEnv(t)
+	errorResult := `{"type":"prompt_result","id":"itervox-prompt","agentInvoked":true,"status":"error","error":{},"sessionSettled":true}`
+	failed := `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"upstream said no","errorStatus":429}}`
+	f := writeFakeOMPRPC(t, ompRPCScenario{onPrompt: emits(rpcPromptOK, rpcAgentStart, failed, rpcAgentEnd, errorResult)})
+	res, err := runOMPRPC(t, f.exe, newLiveSteeringProbe(true), nil)
+	require.NoError(t, err)
+	assert.True(t, res.Failed)
+	assert.Contains(t, res.FailureText, "upstream said no")
+	require.NotNil(t, res.LastLimit, "the stream's 429 is not lost in RPC mode")
+	assert.Equal(t, LimitKindThrottle, res.LastLimit.Kind)
+	assert.Equal(t, 429, res.LastLimit.HTTPStatus)
+
+	// Print mode on the same stream agrees.
+	s := &ompStream{}
+	_, _ = s.parse([]byte(failed))
+	printEv := s.result()
+	require.NotNil(t, printEv.Limit)
+	assert.Equal(t, res.LastLimit.Kind, printEv.Limit.Kind)
+
+	// A cost-gate refusal followed by an error with no code is not a limit.
+	gate := `{"type":"notice","level":"error","message":"You've hit your usage limit. Try again later.","source":"cost-gate"}`
+	f = writeFakeOMPRPC(t, ompRPCScenario{onPrompt: emits(rpcPromptOK, rpcAgentStart, gate, rpcAgentEnd, errorResult)})
+	res, err = runOMPRPC(t, f.exe, newLiveSteeringProbe(true), nil)
+	require.NoError(t, err)
+	assert.True(t, res.Failed)
+	assert.Contains(t, res.FailureText, "usage limit")
+	assert.Nil(t, res.LastLimit, "the operator's own cap, as in print mode")
+}
+
+// TestOMPLiveSteeringOpeningStatsRefusedKeepsClosingID: when the opening
+// get_session_stats is refused, the closing one's session id is still the
+// turn's session id (the next turn resumes it), and that session's files
+// count as for any fresh turn.
+func TestOMPLiveSteeringOpeningStatsRefusedKeepsClosingID(t *testing.T) {
+	home := ompIsolateEnv(t)
+	writeOMPFile(t, filepath.Join(home, ".omp", "agent", "sessions", "-ws", "2026_"+ompRPCFakeSessionID+".jsonl"),
+		ompHeader(ompRPCFakeSessionID), ompAssistantEntry("a0000001", 100, 20, 0, 0.01), ompModelUsageEntry("c0000001", "title", 5, 1, 0.002))
+	for _, opening := range []string{
+		`{"id":"itervox-session","type":"response","command":"get_session_stats","success":false,"error":"session busy"}`,
+		`{"id":"itervox-session","type":"response","command":"get_session_stats","success":true,"data":{}}`,
+	} {
+		f := writeFakeOMPRPC(t, ompRPCScenario{
+			onPrompt:     emits(rpcPromptOK, rpcAgentStart, rpcAssistant("ok", 0.01), rpcAgentEnd, rpcResultOK),
+			openingStats: opening,
+		})
+		res, err := runOMPRPC(t, f.exe, newLiveSteeringProbe(true), nil)
+		assertSucceeded(t, res, err)
+		assert.Equal(t, ompRPCFakeSessionID, res.SessionID, "the closing get_session_stats names the session")
+		require.NotNil(t, res.CostUSD)
+		assert.InDelta(t, 0.012, *res.CostUSD, 1e-12, "the fresh session's file: the request and the side call")
+	}
 }
 
 // TestOMPLiveSteeringAnswersUIRequests: a dialog request is cancelled
@@ -383,9 +460,47 @@ func TestOMPLiveSteeringAnswersUIRequests(t *testing.T) {
 	assert.NotContains(t, stdin, "ui_n")
 }
 
-// TestOMPLiveSteeringRefusedSteerIsKept: a steer omp refuses, and one the
-// run ended before it could be sent, wait for the next turn (Drain) and
-// are not reported delivered.
+// TestOMPLiveSteeringSteerAfterRunOverIsKept: a message the writer takes
+// from the inbox after the run ended (or the turn stopped), before it saw
+// that, is not written to omp but waits for the next turn (Drain), not
+// reported delivered; a write omp's stdin no longer takes is kept too.
+func TestOMPLiveSteeringSteerAfterRunOverIsKept(t *testing.T) {
+	for _, closeCh := range []string{"runOver", "stop"} {
+		p := newLiveSteeringProbe(true)
+		r := newOMPRPC(&ompStream{}, p.steer, "p")
+		pr, pw, err := os.Pipe()
+		require.NoError(t, err)
+		r.w = pw
+		if closeCh == "runOver" {
+			close(r.runOver)
+		} else {
+			close(r.stop)
+		}
+		assert.Equal(t, steerRunOver, r.sendSteer(SteerMessage{ID: "m1", Text: "late"}), closeCh)
+		require.NoError(t, pw.Close())
+		written, err := io.ReadAll(pr)
+		require.NoError(t, err)
+		require.NoError(t, pr.Close())
+		assert.Empty(t, written, "nothing is written to omp")
+		assert.Empty(t, r.pending)
+		assert.Empty(t, p.got(), "not delivered")
+		assert.Equal(t, []SteerMessage{{ID: "m1", Text: "late"}}, p.steer.Drain(), "kept for the next turn")
+	}
+
+	p := newLiveSteeringProbe(true)
+	r := newOMPRPC(&ompStream{}, p.steer, "p")
+	pr, pw, err := os.Pipe()
+	require.NoError(t, err)
+	require.NoError(t, pr.Close())
+	require.NoError(t, pw.Close())
+	r.w = pw // closed: the write fails
+	assert.Equal(t, steerOMPGone, r.sendSteer(SteerMessage{ID: "m2", Text: "gone"}))
+	assert.Empty(t, r.pending)
+	assert.Equal(t, []SteerMessage{{ID: "m2", Text: "gone"}}, p.steer.Drain())
+}
+
+// TestOMPLiveSteeringRefusedSteerIsKept: a steer omp refuses waits for the
+// next turn (Drain) and is not reported delivered.
 func TestOMPLiveSteeringRefusedSteerIsKept(t *testing.T) {
 	ompIsolateEnv(t)
 	f := writeFakeOMPRPC(t, ompRPCScenario{

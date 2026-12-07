@@ -94,6 +94,13 @@ func quickstartLocalModel(workflowPath string, opts quickstartOptions, in *bufio
 		_, _ = fmt.Fprintf(out, "itervox quickstart: %v\n", err)
 		return 1
 	}
+	// Joining a server another profile uses can rename that profile's
+	// derived pool, which an agent.backend_fallback profile_map entry may
+	// still name: the dashboard save refuses that, and so does this one.
+	if err := checkProfileSetLoads(cfg, profiles); err != nil {
+		_, _ = fmt.Fprintf(out, "itervox quickstart: %v\n", err)
+		return 1
+	}
 	if err := workflow.ApplyAndWriteFrontMatter(workflowPath, workflow.MutateProfilesBlock(profilesToEntries(profiles))); err != nil {
 		_, _ = fmt.Fprintf(out, "itervox quickstart: %v\n", err)
 		return 1

@@ -197,10 +197,30 @@ func TestPolicyChangeWhileRunsActiveIsRaised(t *testing.T) {
 	assert.Equal(t, orchestrator.PolicySourceWatcher, alerts[0].Source)
 	assert.Equal(t, orchestrator.PolicySourceDispatch, alerts[1].Source)
 
+	// Both issues stay active and a released gate stays open, so the loop
+	// would dispatch them again on its next poll. Pause dispatch first, so
+	// that "no run active" holds until the watcher's report is handled.
+	r.loopBarrier(t)
 	r.runner.release("ENG-1")
 	r.runner.release("ENG-2")
 	require.Eventually(t, func() bool { return len(r.orch.Snapshot().Running) == 0 }, 10*time.Second, 10*time.Millisecond)
-	r.orch.NotePolicyFilesChanged([]string{p.workflow})
-	time.Sleep(200 * time.Millisecond)
+	require.True(t, r.orch.NotePolicyFilesChanged([]string{p.workflow}))
+	r.loopBarrier(t) // the loop has handled the report and stored its snapshot
+	assert.Empty(t, r.orch.Snapshot().Running, "dispatch is paused: nothing started again")
 	assert.Len(t, r.policyEvents(orchestrator.PolicySourceWatcher), 1, "no active run: nothing to raise")
+	r.mu.Lock()
+	assert.Len(t, r.alerts, 2, "no active run: the banner hook is not told")
+	r.mu.Unlock()
+}
+
+// loopBarrier pauses dispatch (a round trip through the event loop) and
+// returns once the loop has answered. Events are handled in the order they
+// were sent and each one's snapshot is stored before the next is taken, so
+// everything sent before the call has been handled and is in Snapshot().
+func (r *policyRig) loopBarrier(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := r.orch.PauseDispatch(ctx, "policy test", time.Time{})
+	require.NoError(t, err)
 }
