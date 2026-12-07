@@ -35,6 +35,8 @@ pub mod status;
 pub mod supervisor;
 pub mod sysevents;
 pub mod terminal;
+pub mod terminal_command;
+pub mod terminal_window;
 pub mod token;
 pub mod tunnel;
 pub mod update;

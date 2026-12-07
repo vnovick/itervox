@@ -149,10 +149,12 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `GET` | `/api/v1/feed` | viewer |
 | `GET` | `/api/v1/history` | viewer |
 | `GET` | `/api/v1/history/prompt-versions` | viewer |
+| `GET` | `/api/v1/outcomes` | viewer |
 | `GET` | `/api/v1/issues` | viewer |
 | `GET` | `/api/v1/issues/{identifier}` | viewer |
 | `GET` | `/api/v1/issues/{identifier}/context` | viewer |
 | `GET` | `/api/v1/issues/{identifier}/attestations` | viewer (signed check records with `verified`; redacted at record time) |
+| `GET` | `/api/v1/issues/{identifier}/evidence` | viewer (the evidence report; below operator no steering text and no approver) |
 | `GET` | `/api/v1/issues/{identifier}/decisions` | viewer (redacted, bounded decision logs, #218) |
 | `GET` | `/api/v1/issues/{identifier}/diff` | viewer (`?file=` hunks: operator) |
 | `GET` | `/api/v1/issues/{identifier}/log-stream` | viewer |
@@ -497,6 +499,8 @@ curl -H "Authorization: Bearer $ITERVOX_API_TOKEN" http://localhost:8090/metrics
 | `itervox_client_errors_total` | counter | `kind`, `outcome` | Dashboard error reports on `POST /api/v1/client-errors`; `kind` is `render`, `error`, `unhandledrejection`, `schema` or `other`, `outcome` is `accepted`, `rate_limited` or `dropped`. |
 | `itervox_tracker_webhooks_total` | counter | `tracker`, `result` | Tracker webhook deliveries (`tracker.webhooks`); `result` is `accepted`, `ignored` (another repository, a pull request, a comment), `bad_signature`, `stale` (a Linear delivery outside the one-minute replay window) or `malformed`. |
 | `itervox_tracker_store_pulls_total` | counter | `trigger` | List pulls of the tracker store: `cold` (first pull), `interval` (the periodic pull; with webhooks on, the safety net), `webhook` (a delivery whose by-ID read failed) or `view` (a state set read for the first time). |
+| `itervox_agent_tokens_total` | counter | `kind` | Tokens of finished runs as their backends reported them: `input`, `output`, `cache_read`, `cache_write`. Counted once per run recorded in history. |
+| `itervox_pr_outcomes_total` | counter | `outcome` | PR outcome transitions recorded: `merged`, `closed` (unmerged), `reverted`, `open` (reopened). |
 | `itervox_persist_write_errors_total` | counter | | Failed runtime-ledger writes. Resets on a `WORKFLOW.md` reload. |
 | `itervox_transport_failures_total` | counter | | Retry-exhausted runs classified as transport failures. Resets on reload. |
 | `itervox_dispatch_ticks_total` | counter | `bound` | Poll ticks observed (`any`), and those that were slot-bound (`slot`) or dependency-bound (`dependency`). Resets on reload. |
@@ -916,6 +920,7 @@ endpoint.
 | `dispatch_resumed` | Dispatch resumed (`via`: `operator` or `expired`) | `via` |
 | `review_comment_posted` | An operator's line comment went to the running agent (`via: "agent"`) or the PR (`via: "github"`) (#238) | `via`, `runId` or `prUrl` |
 | `pr_review_submitted_by_operator` | An operator submitted a PR review from the dashboard (#238) | `prUrl`, `verdict` (`approve`, `request_changes`, `comment`), `count` |
+| `egress_refused` | A sandboxed run's egress proxy (`agent.egress: allowlist`) refused a connection; once per destination per run | `runId`, `kind` (`not_allowed`, `push_remote`, `local_address`, `bad_request`), `reason` (the destination `host:port`, never a URL) |
 
 Payloads are small and structured. They never contain agent output, prompt
 text, a question or reply, failure text or a guardrail command line; the
@@ -1160,6 +1165,15 @@ hub's token) becomes `502` with `X-Itervox-Hub-Error: member_auth_failed`,
 never a `401` that would sign the dashboard out; the hub then obtains a new
 member token. An unreachable member is `502 member_unreachable`.
 
+For an `operator` or `admin` hub token every proxied response carries
+`X-Itervox-Hub-Terminal: read`: this hub brokers the read-only live
+terminal for the caller (a `viewer` gets no header, and neither does
+anyone through a hub older than the pass-through). The hub sets it itself
+and drops a member's copy. The desktop app's Sessions window offers **Live
+terminal (read-only)** for a project read through a hub only when its
+sessions read carried it; whether one session has a terminal is still the
+member's `tmux.terminal` and the session's `controllable`.
+
 ### `GET /api/v1/route-scopes`
 
 On every daemon (viewer, #228): the daemon's whole route scope table, which
@@ -1260,6 +1274,16 @@ to the daemon's history file). Each row may carry, besides the fields above
   its newest 20, and `steersDropped` counts older ones that were let go.
   Typing into a tmux pane is not recorded.
 
+- `cacheReadTokens` / `cacheWriteTokens` — the run's prompt-cache tokens where
+  the backend reports them: cached input read (Codex `cached_input_tokens`,
+  Claude `cache_read_input_tokens`) and Claude's `cache_creation_input_tokens`.
+  Not part of `tokens`. Omitted when zero.
+- `attempt` — the run's retry attempt; omitted for a first run (0).
+- `prUrl` / `prOutcome` — the PR the run created or continued, and what became
+  of it: `open`, `merged`, `closed` (closed without merging) or `reverted`
+  (see [Run and PR outcomes](#get-apiv1outcomes)). `prOutcome` is omitted when
+  the outcome ledger no longer holds the PR.
+
 All of these are omitted on rows recorded before they existed.
 
 ### `GET /api/v1/history`
@@ -1296,6 +1320,70 @@ succeeded (0–1), `firstSeenAt` / `lastSeenAt` are the earliest and latest run
 start, `avgDurationMs` is the mean run duration (#200), and `unversionedRuns`
 counts rows recorded without a digest. The dashboard's Repo Analysis →
 Prompt versions section reads this endpoint.
+
+### `GET /api/v1/outcomes`
+
+How runs turned out, per profile and per playbook, over a window (viewer
+scope). `?window=` is `<days>d` or a duration such as `36h`, from `1h` to
+`90d`; the default is `30d`. Anything else is `400 invalid_window`
+(`field: "window"`). Nothing is stored for it: the figures are computed on
+request from the same run history as `GET /api/v1/history`, so they cover at
+most its 200 runs — `earliestRunAt` says where history starts.
+
+```json
+{
+  "window": "30d",
+  "windowStart": "2026-10-23T12:00:00Z",
+  "generatedAt": "2026-11-22T12:00:00Z",
+  "historyRuns": 140,
+  "earliestRunAt": "2026-10-02T08:10:00Z",
+  "total": { "name": "", "runs": 96, "finished": 92, "succeeded": 71, "successRate": 0.77, "...": "..." },
+  "profiles": [
+    {
+      "name": "implementer",
+      "runs": 64, "finished": 61, "succeeded": 47, "successRate": 0.77,
+      "retries": 9, "retryRate": 0.14,
+      "prs": 30, "prsMerged": 24, "prsClosed": 3, "prsReverted": 1, "prsOpen": 2,
+      "medianElapsedMs": 412000, "medianTokens": 18400,
+      "totalTokens": 1380000, "cacheReadTokens": 9100000
+    }
+  ],
+  "playbooks": [ { "name": "bugfix", "runs": 22, "...": "..." } ]
+}
+```
+
+- A run counts in the window when it **finished** inside it. `name: ""` is
+  the default profile, or runs given no playbook.
+- `successRate` is `succeeded / finished`; `finished` leaves out
+  `input_required` runs (paused for an answer, not ended).
+- `retries` counts runs that were retries (`attempt > 0`); `retryRate` is
+  `retries / runs`.
+- `prs` counts the distinct PRs the group's runs created or continued, split
+  by outcome; a PR worked on by two profiles counts for both.
+- `medianElapsedMs` and `medianTokens` are per-run medians (the mean of the
+  two middle runs for an even count); tokens are input + output, as `tokens`
+  on a history row.
+
+The single-issue read (`GET /api/v1/issues/{identifier}`) carries the same
+figures for one issue as `outcome`: `{ runs, succeeded, retries, turns,
+elapsedMs, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?,
+lastStatus, prUrl?, prOutcome? }`, summed over the issue's runs in history
+(the PR is the newest run's that carried one). The dashboard shows it as the
+outcome line of the issue panel, and the table as **Repo Analysis → Outcomes**.
+
+**Where PR outcomes come from.** A run whose exit carries a PR records it as
+`open` in the PR outcome ledger (`pr_outcomes.json` next to the run history).
+The PR-event watcher reads each open (or closed-unmerged, which can be
+reopened) GitHub PR once per poll — a conditional request, answered 304 while the PR
+is unchanged — and the `pull_request` `closed` / `reopened` webhook deliveries
+it already receives move it to `merged` or `closed`; itervox's own `merge_pr`
+records `merged` at once. `reverted` comes from the base branch's revert
+commits (the same scan as reverted-PR lessons, every 30 minutes, run while any
+merged PR is in the ledger): a merged PR whose number a revert names. A
+revert is found only once its commit is on the base branch of the repository
+the daemon reads (a GitHub "Revert" PR, `This reverts commit …`, or
+`Revert "… (#N)"`). Non-GitHub PRs stay `open`. Entries are kept 90 days
+after their last change, at most 1000.
 
 ---
 
@@ -1943,19 +2031,23 @@ a limited backend chip.
 Lists the model servers that profile commands point their agent at, for the
 desktop app's "Model servers" section (see
 [Local models](/guides/local-models/#in-the-desktop-app)). The daemon reads
-the same command assignments as `itervox doctor` (`ANTHROPIC_BASE_URL`,
-`OPENAI_BASE_URL`, `OPENAI_API_BASE`) from the live profile configuration,
-and never probes them:
+the same servers as `itervox doctor` — command assignments
+(`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `OPENAI_API_BASE`) and each
+profile's `model_server`, under the variable its backend reads — from the
+live profile configuration, and never probes them:
 
 ```json
-{"servers":[{"var":"ANTHROPIC_BASE_URL","url":"http://127.0.0.1:8000","profiles":["(default)","coder-local"],"pools":["local"],"remote":false}]}
+{"servers":[{"var":"ANTHROPIC_BASE_URL","url":"http://127.0.0.1:<port>","profiles":["(default)","coder-local"],"pools":["local"],"remote":false}]}
 ```
 
 One row per variable and URL. `profiles` are the enabled profiles using it
 (`(default)` is `agent.command`), `pools` their quota pools
 (`agent.profiles.<name>.pool`, `[]` when none). `remote` is `true` when
 `agent.ssh_hosts` is set, since those runs go to worker hosts. A URL taken
-from a variable (`$LOCAL_MODEL_URL`) has `"unchecked": true`. Viewer scope;
+from a variable in a command (`$LOCAL_MODEL_URL`) has `"unchecked": true`;
+a `model_server` variable is resolved at load and listed by its value. A row
+that a profile's `model_server` names has `"modelServer": true`, and its pool
+is the server's derived pool (its `model_server_name`, else `model-<profile>` after its first profile by name) unless the profile sets one. Viewer scope;
 below admin, credentials in a URL are redacted. With no model server
 configured the list is empty.
 
@@ -2098,6 +2190,20 @@ not wired.
       "treeHash": "9c1e…", "head": "4b2d…", "keyId": "3f1c9a0b5d7e2468", "verified": true}]}
 ]}
 ```
+
+#### `GET /api/v1/issues/{identifier}/evidence`
+
+The issue's evidence report (viewer): what ran, what was checked, who
+approved. See the [Evidence report guide](../site/src/content/docs/guides/evidence.mdx)
+and the full field list in the
+[API reference](../site/src/content/docs/api-reference.mdx). It is built on
+the request from the run history and the live run (with each run's gate
+results), the signed check records, the reviewer verdicts, the push lane, the
+event feed, the pending input request and the managed PRs. It holds hashes,
+ids, names, counts and outcomes, never prompt text, agent output, findings,
+pushed paths or command lines. Below operator `runs[].steers[].text` and
+`approvals[].actor` are left out; admins also get `approvals[].actorName`.
+`503 not_supported` when it is not wired.
 
 #### `GET /api/v1/steering/phrases`
 
@@ -2620,9 +2726,17 @@ Profile update body:
   "enabled": true,
   "allowedActions": ["comment", "provide_input"],
   "createIssueState": "Todo",
+  "modelServer": "http://127.0.0.1:<port>",
   "originalName": "old-name"
 }
 ```
+
+`modelServer` is the profile's `model_server` (an `http(s)` URL or a whole
+`$VAR`): absent keeps the saved value, `""` clears it. A value of another shape
+is `400 invalid_model_server`; a backend that cannot use one (OpenCode, Cursor,
+custom), an unset variable or a conflict with the command's own assignment
+fails the save. Below admin, `GET /settings/profiles` redacts credentials in
+it like the command.
 
 For schema `2` profiles, `soul` and `instructions` are written to the referenced
 `SOUL.md` and `INSTRUCTIONS.md` files. `prompt` is retained as a compatibility

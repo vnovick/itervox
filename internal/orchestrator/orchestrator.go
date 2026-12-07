@@ -183,6 +183,9 @@ type Orchestrator struct {
 	// pushLanesFile persists State.PushLanes (guardrails.lanes). Set before
 	// Run; read-only afterwards.
 	pushLanesFile string
+	// stackSplitsFile persists State.StackSplits (guardrails.lanes.split).
+	// Set before Run; read-only afterwards.
+	stackSplitsFile string
 	// pendingReviewsFile persists State.PendingReviews (M4-close BH-M4-2).
 	// Set before Run; read-only afterwards.
 	pendingReviewsFile string
@@ -198,6 +201,8 @@ type Orchestrator struct {
 	// prEventsFile persists State.ManagedPRs, PREventDispatched and
 	// PREventBaselines (#173).
 	prEventsFile string
+	// prOutcomesFile persists State.PROutcomes (pr_outcomes.json).
+	prOutcomesFile string
 	// daemonInstanceID stamps the queue persistence envelope so a reader can
 	// distinguish state written by this daemon from state inherited from
 	// another (todolist4 A.2). Set once at construction; reads are lock-free.
@@ -441,6 +446,10 @@ type Orchestrator struct {
 	// createPR opens a pull request for the daemon's own push (push:
 	// daemon); nil means workspace.CreatePR. SetPRCreator replaces it.
 	createPR func(ctx context.Context, dir, head, base, title, body string) (string, error)
+	// findBranchPR finds the open pull request whose head is a branch (a
+	// stack split's, guardrails.lanes.split, before it opens one); nil
+	// means workspace.FindOpenPRURLForBranch. SetPRFinder replaces it.
+	findBranchPR func(ctx context.Context, dir, branch string) string
 	// oneShot is the `itervox run` mode (#252); nil in the daemon. Set
 	// before Run by SetOneShot. Its Resume is consumed by the event loop.
 	oneShot *OneShot

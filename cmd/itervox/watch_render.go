@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vnovick/itervox/internal/guardrails"
 	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/server"
 )
@@ -94,10 +95,16 @@ type prompt struct {
 	// WaitingSince is when the request started waiting (RFC 3339, UTC);
 	// absent when the daemon did not say.
 	WaitingSince *time.Time `json:"waitingSince,omitempty"`
+	// Reasons say why a held push needs a person, one line each with file
+	// and line (guardrails.lanes; the text view prints the first few).
+	Reasons []string `json:"reasons,omitempty"`
 	// pipeline marks a held pipeline change (an approval of a push that
 	// changes guardrails.lanes.human files).
 	pipeline bool
 }
+
+// watchReasonsShown is how many reasons the text view prints per prompt.
+const watchReasonsShown = 3
 
 // prompts lists the requests waiting for a human, oldest first (requests
 // whose wait is unknown last, then by identifier).
@@ -114,9 +121,13 @@ func (w *watcher) prompts(st *watchState) []prompt {
 		}
 		if in.GuardrailApproval {
 			first, _, _ := strings.Cut(strings.TrimSpace(in.Context), "\n")
-			out = append(out, prompt{Identifier: in.Identifier, Kind: "approval", Context: clip(redactLine(first), 120),
+			pr := prompt{Identifier: in.Identifier, Kind: "approval", Context: clip(redactLine(first), 120),
 				Command: w.approveCommandLine(in.Identifier), Reject: w.command("reply", in.Identifier, `"<why not>"`),
-				WaitingSince: since, pipeline: len(in.GuardrailLanePaths) > 0})
+				WaitingSince: since, pipeline: len(in.GuardrailLanePaths) > 0}
+			for _, r := range guardrails.LaneReasonLines(in.GuardrailLaneReasons, in.GuardrailLaneReasonsTotal, guardrails.MaxLaneReasonsShown) {
+				pr.Reasons = append(pr.Reasons, clip(redactLine(r), 160))
+			}
+			out = append(out, pr)
 			continue
 		}
 		out = append(out, prompt{Identifier: in.Identifier, Kind: "input", Context: clip(redactLine(in.Context), 120),
@@ -156,6 +167,13 @@ func (w *watcher) renderPrompts(b *strings.Builder, ps []prompt, now time.Time, 
 			wait = shortDuration(max(now.Sub(*pr.WaitingSince), 0)) + "  "
 		}
 		fmt.Fprintf(b, "  %s %-10s %s%s: %s\n", w.p.c(sgrBold+";"+sgrYellow, mark), pr.Identifier, w.p.c(sgrDim, wait), label, pr.Context)
+		for i, r := range pr.Reasons {
+			if i == watchReasonsShown {
+				fmt.Fprintf(b, "      %s\n", w.p.c(sgrDim, "why: … more in the dashboard's Lanes view"))
+				break
+			}
+			fmt.Fprintf(b, "      %s %s\n", w.p.c(sgrDim, "why:"), r)
+		}
 		fmt.Fprintf(b, "      %s %s\n", w.p.c(sgrYellow, "→"), w.p.c(sgrBold, pr.Command))
 		if pr.Reject != "" {
 			fmt.Fprintf(b, "      %s\n", w.p.c(sgrDim, "to refuse it: "+pr.Reject))
