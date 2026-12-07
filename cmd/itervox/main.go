@@ -126,7 +126,7 @@ func validateBackend(backend, profileName string, validatedBackends map[string]s
 		} else {
 			slog.Info("codex CLI validated successfully")
 		}
-	case config.BackendOpenCode, config.BackendCursor, config.BackendCustom:
+	case config.BackendOpenCode, config.BackendCursor, config.BackendOMP, config.BackendCustom:
 		resolvedCmd := cfg.Agent.Command
 		if profileName != "" {
 			if p, ok := cfg.Agent.Profiles[profileName]; ok && p.Command != "" {
@@ -161,7 +161,7 @@ func validateBackend(backend, profileName string, validatedBackends map[string]s
 	return nil
 }
 
-// validateExtraBackendCLI checks the CLI of an OpenCode, Cursor or custom
+// validateExtraBackendCLI checks the CLI of an OpenCode, Cursor, omp or custom
 // backend. A var so tests can stub the checks.
 var validateExtraBackendCLI = func(backend, command string) error {
 	switch backend {
@@ -169,6 +169,8 @@ var validateExtraBackendCLI = func(backend, command string) error {
 		return agent.ValidateOpenCodeCLICommand(command)
 	case config.BackendCursor:
 		return agent.ValidateCursorCLICommand(command)
+	case config.BackendOMP:
+		return agent.ValidateOMPCLICommand(command)
 	default:
 		return agent.ValidateCustomCommand(command, exec.LookPath)
 	}
@@ -379,7 +381,7 @@ func main() {
 		case "task": // #251
 			runTask(os.Args[2:])
 			return
-		case "watch", "logs", "pause", "resume", "dispatch", "workers", "reply", "approve": // #120, #240
+		case "watch", "logs", "pause", "resume", "dispatch", "workers", "reply", "approve", "evidence": // #120, #240
 			runClientCommand(os.Args[1], os.Args[2:])
 			return
 		case "--version", "-version":
@@ -868,6 +870,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 		slog.Info("itervox: dry-run mode enabled — agents will not be dispatched")
 	}
 	orch.SetLogBuffer(logBuf)
+	defer watchPolicyChanges(orch)()                                      // approval integrity: banner + watcher reports
 	orch.RevertScan = lessonRevertScan(cfg, workflowPath)                 // #217: reverted-PR lessons
 	sessTmux := wireSessions(orch, cfg, workflowPath, demoSession != nil) // #178
 	orch.SetDepsSidecarPath(depsanalysis.SidecarPath(filepath.Dir(workflowPath)))
@@ -877,6 +880,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	orch.SetDepsOverridesFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "deps_overrides.json"))
 	orch.SetPlaybookOverridesFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "playbook_overrides.json")) // #218
 	orch.SetPushLanesFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "push_lanes.json"))                 // guardrails.lanes
+	orch.SetStackSplitsFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "stack_splits.json"))             // guardrails.lanes.split
 	orch.SetTaskSpecsFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "task_specs.json"))                 // #251
 	// Per-issue profile overrides: loaded by every generation, so they survive
 	// a WORKFLOW.md / settings reload as well as a restart.
@@ -924,6 +928,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 		orch.SetBackendHealthFile(filepath.Join(logDir, "backend_health.json"))
 		orch.SetPendingReviewsFile(pendingReviewsPath)                                      // M4-close BH-M4-2
 		orch.SetSpendFile(filepath.Join(logDir, "issue_spend.json"))                        // #136
+		orch.SetPROutcomesFile(filepath.Join(logDir, "pr_outcomes.json"))                   // outcome visibility
 		orch.SetPREventsFile(filepath.Join(logDir, "pr_events.json"))                       // #173
 		orch.SetDeferredStateMovesFile(filepath.Join(logDir, "deferred_state_moves.json"))  // #177
 		orch.SetReviewContinuationsFile(filepath.Join(logDir, "review_continuations.json")) // review and continue
@@ -1130,6 +1135,8 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 			ti.Review = reviewRow(snap, issue.Identifier)                // #135
 			app.ApplyPlaybook(&ti, *issue, snap, orch.PlaybookChooser()) // #218
 			ti.Task = issueTaskRow(orch, issue.Identifier)               // #251
+			// Cost and outcome visibility: the issue's runs and PR outcome.
+			ti.Outcome = server.IssueOutcome(historyRows(orch.RunHistory(), orch.PROutcomes()), issue.Identifier)
 			return &ti, nil
 		}
 
@@ -1239,6 +1246,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 			GitHubPRs:       githubPRs,                                                                    // #238: the PR-event watcher's GitHub client
 			Playbooks:       playbooksAdapter{orch: orch},                                                 // #218: playbooks, decision logs, verify-skill issue
 			Attestations:    attestationsAdapter{orch: orch},                                              // signed checks: records + verified, off the event loop
+			Evidence:        evidenceAdapter{orch: orch},                                                  // the per-issue evidence report, off the event loop
 			Tasks:           newTasksAdapter(orch, workflowPath),                                          // #251: New task and task templates
 			SteeringPhrases: cfg.Sessions.SteeringPhrases,                                                 // #218
 		})

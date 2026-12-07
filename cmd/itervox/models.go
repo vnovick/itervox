@@ -75,7 +75,7 @@ func runModelsList(args []string) {
 func runModelsRefresh(args []string) {
 	fs := flag.NewFlagSet("models refresh", flag.ExitOnError)
 	workflowPath := fs.String("workflow", "WORKFLOW.md", "path to WORKFLOW.md")
-	backend := fs.String("backend", "all", "claude | codex | opencode | all")
+	backend := fs.String("backend", "all", "claude | codex | opencode | omp | all")
 	dryRun := fs.Bool("dry-run", false, "print discovered models; do not write")
 	_ = fs.Parse(args)
 
@@ -257,15 +257,16 @@ func mergeAvailableModelsFront(frontLines []string, discovered map[string][]agen
 // understands. Kept narrow so the HTTP handler and the CLI share the same
 // validation surface.
 func modelBackendsAccepted() []string {
-	return []string{"claude", "codex", "opencode", "all"}
+	return []string{"claude", "codex", "opencode", "omp", "all"}
 }
 
 // discoverModels lists the models of backend ("claude", "codex",
-// "opencode" or "all"), shared by `itervox models refresh` and the
+// "opencode", "omp" or "all"), shared by `itervox models refresh` and the
 // dashboard's refresh. Claude and Codex fall back to built-in lists;
-// OpenCode's comes from `opencode models` and is left out of "all" when
-// that finds none (the CLI is not installed), so a refresh never blanks a
-// hand-written opencode list.
+// OpenCode's comes from `opencode models` and omp's from
+// `omp models --json`, and each is left out of "all" when that finds none
+// (the CLI is not installed), so a refresh never blanks a hand-written
+// list.
 func discoverModels(backend string) map[string][]agent.ModelOption {
 	discovered := map[string][]agent.ModelOption{}
 	if backend == "claude" || backend == "all" {
@@ -279,11 +280,19 @@ func discoverModels(backend string) map[string][]agent.ModelOption {
 			discovered["opencode"] = list
 		}
 	}
+	if backend == "omp" || backend == "all" {
+		if list := listOMPModels(); len(list) > 0 || backend == "omp" {
+			discovered["omp"] = list
+		}
+	}
 	return discovered
 }
 
 // listOpenCodeModels is agent.ListOpenCodeModels; a var for tests.
 var listOpenCodeModels = agent.ListOpenCodeModels
+
+// listOMPModels is agent.ListOMPModels; a var for tests.
+var listOMPModels = agent.ListOMPModels
 
 // IsAcceptedModelBackend reports whether s is one of the recognised
 // --backend values. Exposed for the HTTP refresh handler.

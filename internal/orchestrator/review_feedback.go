@@ -351,12 +351,16 @@ func formatReviewVerdictComment(profile, backend string, v ReviewVerdict, readEr
 	}
 	if len(v.Comments) > 0 {
 		b.WriteString("\n**Line comments**\n\n")
-		for _, c := range v.Comments {
+		// Highest priority first, unprioritised last, each with its label.
+		for _, c := range SortReviewCommentsByPriority(v.Comments) {
 			loc := "`" + c.Path
 			if c.Line > 0 {
 				loc += fmt.Sprintf(":%d", c.Line)
 			}
 			loc += "`"
+			if p := NormalizeReviewPriority(c.Priority); p != "" {
+				loc = "**" + p + "** " + loc
+			}
 			fmt.Fprintf(&b, "- %s %s\n", loc, strings.TrimSpace(c.Body))
 		}
 	}

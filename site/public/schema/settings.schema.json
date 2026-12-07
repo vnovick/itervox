@@ -56,6 +56,7 @@
             "codex",
             "opencode",
             "cursor",
+            "omp",
             "custom"
           ],
           "title": "Backend",
@@ -164,6 +165,34 @@
           "x-itervox-group": "SSH",
           "x-itervox-live": true
         },
+        "egress": {
+          "default": "off",
+          "description": "Default for profiles that do not set egress: off, or allowlist (needs isolation: process; the agent has no network of its own and reaches only allowlisted hosts through a proxy Itervox runs per run; git traffic stays with the daemon). Read at load time.",
+          "enum": [
+            "off",
+            "allowlist"
+          ],
+          "title": "Network egress",
+          "type": "string",
+          "x-itervox-group": "Core"
+        },
+        "egress_allow": {
+          "default": [],
+          "description": "Hosts every egress run may reach on top of the defaults: host (ports 443 and 80), host:port, or *.domain. Read at load time.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Egress allowlist",
+          "type": "array",
+          "x-itervox-group": "Core"
+        },
+        "egress_defaults": {
+          "default": true,
+          "description": "Add the backend's model API hosts and the package registries (npm, PyPI, Go proxy, crates.io, RubyGems) to every egress allowlist. Read at load time.",
+          "title": "Egress defaults",
+          "type": "boolean",
+          "x-itervox-group": "Core"
+        },
         "inline_input": {
           "default": false,
           "description": "When an agent asks for input, the tracker issue is the only place to reply (the dashboard reply box is hidden).",
@@ -185,7 +214,7 @@
         },
         "live_steering": {
           "default": false,
-          "description": "Lets a Sessions-panel message reach a running local Claude turn mid-turn (stream-json stdin). Off, and always for Codex and SSH workers, a message is delivered as the next turn's prompt. Keep off when agent.command is a wrapper script that reads stdin to EOF. Read at startup.",
+          "description": "Lets a Sessions-panel message reach a running local Claude turn (stream-json stdin) or omp turn (RPC mode) mid-turn. Off, and always for other backends and SSH workers, a message is delivered as the next turn's prompt. Keep off when agent.command is a wrapper script that reads stdin to EOF. Read at startup.",
           "title": "Live steering",
           "type": "boolean",
           "x-itervox-group": "Core"
@@ -288,6 +317,18 @@
           "title": "Pause dispatch while any issue is in",
           "type": "array",
           "x-itervox-group": "Capacity"
+        },
+        "permission_mode": {
+          "default": "",
+          "description": "Default for runs without a profile and for profiles that do not set permission_mode: bypass (approvals skipped), or sandbox (non-interactive but confined: claude acceptEdits, codex workspace-write, omp approval-mode write). Empty: bypass for dispatched runs, sandbox for New session in the Sessions panel. A profile's own value wins. Read at load time.",
+          "enum": [
+            "",
+            "bypass",
+            "sandbox"
+          ],
+          "title": "Permission mode",
+          "type": "string",
+          "x-itervox-group": "Core"
         },
         "playbooks": {
           "additionalProperties": false,

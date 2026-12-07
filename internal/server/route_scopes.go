@@ -70,6 +70,7 @@ var routeScopes = map[string]routeAccess{
 	"GET /api/v1/events":                            accessViewer,
 	"GET /api/v1/history":                           accessViewer,
 	"GET /api/v1/history/prompt-versions":           accessViewer,
+	"GET /api/v1/outcomes":                          accessViewer, // run and PR outcomes per profile / playbook
 	"GET /api/v1/repo/readiness":                    accessViewer,
 	"GET /api/v1/repo/evals":                        accessViewer,
 	"GET /api/v1/repo/hotspots":                     accessViewer,
@@ -83,8 +84,10 @@ var routeScopes = map[string]routeAccess{
 	"GET /api/v1/issues/{identifier}/sublog-stream": accessViewer,
 	"GET /api/v1/issues/{identifier}/context":       accessViewer, // #215: redacted, never tool output
 	"GET /api/v1/issues/{identifier}/diff":          accessViewer, // #215: ?file= hunks need operator (handleIssueDiff)
+	"GET /api/v1/issues/{identifier}/lanes":         accessViewer, // guardrails.lanes: finding text needs operator (lanesForScope)
 	"GET /api/v1/issues/{identifier}/decisions":     accessViewer, // #218: redacted, bounded decision logs
 	"GET /api/v1/issues/{identifier}/attestations":  accessViewer, // signed checks: redacted at record time
+	"GET /api/v1/issues/{identifier}/evidence":      accessViewer, // evidence report: redacted per scope (evidenceForScope)
 	"GET /api/v1/playbooks":                         accessViewer, // #218
 	"GET /api/v1/task-templates":                    accessViewer, // #251
 	"GET /api/v1/steering/phrases":                  accessViewer, // #218
