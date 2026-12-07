@@ -83,6 +83,21 @@ func (o *Orchestrator) SetPRCreator(fn func(ctx context.Context, dir, head, base
 	o.createPR = fn
 }
 
+// SetPRFinder replaces how the daemon finds the open pull request of a
+// branch before it opens one for a stack split (guardrails.lanes.split);
+// workspace.FindOpenPRURLForBranch (gh) by default. Must be called before
+// Run.
+func (o *Orchestrator) SetPRFinder(fn func(ctx context.Context, dir, branch string) string) {
+	o.findBranchPR = fn
+}
+
+func (o *Orchestrator) prFinder() func(ctx context.Context, dir, branch string) string {
+	if o.findBranchPR != nil {
+		return o.findBranchPR
+	}
+	return workspace.FindOpenPRURLForBranch
+}
+
 func (o *Orchestrator) prCreator() func(ctx context.Context, dir, head, base, title, body string) (string, error) {
 	if o.createPR != nil {
 		return o.createPR
@@ -101,6 +116,9 @@ type daemonPushRun struct {
 	// were sealed on ("" when the seal could not hash the tree).
 	verify   bool
 	sealTree string
+	// branch and sha, when set, are what to push instead of the worktree's
+	// current branch and HEAD: a stack split's two commits.
+	branch, sha string
 }
 
 // daemonPushResult is the outcome of a daemon push.
@@ -124,7 +142,10 @@ func patchOutHoldContext(reason string) string {
 // daemonPush pushes the run's branch for a patch-out run. Worker goroutine.
 func (o *Orchestrator) daemonPush(ctx context.Context, run daemonPushRun) daemonPushResult {
 	ws, identifier := run.wsPath, run.issue.Identifier
-	branch := workspace.GetCurrentBranch(ctx, ws)
+	branch := run.branch
+	if branch == "" {
+		branch = workspace.GetCurrentBranch(ctx, ws)
+	}
 	res := daemonPushResult{branch: branch}
 	hold := func(reason string) daemonPushResult {
 		res.hold = patchOutHoldContext(reason)
@@ -135,7 +156,10 @@ func (o *Orchestrator) daemonPush(ctx context.Context, run daemonPushRun) daemon
 	if branch == "" || slices.Contains(protectedBranches(o.cfg), branch) {
 		return hold(fmt.Sprintf("the worktree is not on an issue branch (it is on %s): Itervox pushes only the issue's own branch, never a protected one", cmp.Or(branch, "a detached HEAD")))
 	}
-	sha := attest.Head(ctx, ws)
+	sha := run.sha
+	if sha == "" {
+		sha = attest.Head(ctx, ws)
+	}
 	if sha == "" {
 		return hold("the worktree has no commit to push")
 	}
@@ -169,7 +193,7 @@ func (o *Orchestrator) daemonPush(ctx context.Context, run daemonPushRun) daemon
 	lr := guardrails.ClassifyPush(ws, branch, sha, remoteSHA,
 		guardrails.Lanes{Human: g.Lanes.Human, SecondOpinion: g.Lanes.SecondOpinion}, run.baseRefs)
 	if lr.Lane == guardrails.LaneHuman {
-		if reason, ok := o.awaitDaemonPushApproval(ctx, run, branch, sha, lr); !ok {
+		if reason, ok := o.awaitDaemonPushApproval(ctx, run, branch, sha, remoteSHA, lr); !ok {
 			return hold(reason)
 		}
 	}
@@ -195,20 +219,25 @@ func (o *Orchestrator) daemonPush(ctx context.Context, run daemonPushRun) daemon
 // approval, through the approval flow an agent's held push uses. ok means
 // approved (the lane is then recorded by resolveGuardrailApproval);
 // otherwise reason says why the push is refused.
-func (o *Orchestrator) awaitDaemonPushApproval(ctx context.Context, run daemonPushRun, branch, sha string, lr guardrails.LaneResult) (reason string, ok bool) {
+func (o *Orchestrator) awaitDaemonPushApproval(ctx context.Context, run daemonPushRun, branch, sha, remoteSHA string, lr guardrails.LaneResult) (reason string, ok bool) {
 	identifier := run.issue.Identifier
 	sent := lr.Human[:min(len(lr.Human), guardrails.MaxLanePathsSent)]
+	g := o.cfg.Guardrails // read-only after startup
+	reasons, reasonsTotal := guardrails.PushReasons(run.wsPath, branch, sha, remoteSHA,
+		guardrails.Lanes{Human: g.Lanes.Human, SecondOpinion: g.Lanes.SecondOpinion}, run.baseRefs, lr)
 	req := guardrails.ApprovalRequest{
-		Key:        guardrails.DaemonPushKey(run.wsPath, branch, sha),
-		Command:    "git push origin " + branch + " (by Itervox for a patches-only run)",
-		Lane:       guardrails.LaneHuman,
-		Paths:      sent,
-		PathsTotal: len(lr.Human),
+		Key:          guardrails.DaemonPushKey(run.wsPath, branch, sha),
+		Command:      "git push origin " + branch + " (by Itervox for a patches-only run)",
+		Lane:         guardrails.LaneHuman,
+		Paths:        sent,
+		PathsTotal:   len(lr.Human),
+		Reasons:      reasons,
+		ReasonsTotal: reasonsTotal,
 	}
 	var st guardrails.ApprovalStatus
 	err := o.retryBusy(ctx, func() error {
 		var rerr error
-		st, rerr = o.RequestGuardrailApproval(identifier, run.runLogID, req)
+		st, rerr = o.raiseGuardrailApproval(identifier, run.runLogID, req) // reasons computed here, by the daemon
 		return rerr
 	})
 	if err != nil {

@@ -140,7 +140,10 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	var openedPRURL string   // PR URL first discovered during this run.
 	var openedPRBranch string
 	if !skipPRCheck {
-		prCtx, _ = prdetector.Detect(ctx, issue)
+		// guardrails.lanes.split: the lower branch of a stack split is never
+		// the issue's working pull request, even when its top is gone.
+		issueBranch := branchName
+		prCtx, _ = prdetector.Detect(ctx, issue, func(b string) bool { return isStackSplitLowerBranch(b, issueBranch) })
 		if prCtx != nil && prCtx.Branch == "" {
 			// Treat a PR with no head branch as "not found" — an empty branch name
 			// passed to EnsureWorkspace produces an unnamed worktree.
@@ -323,6 +326,14 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// configuration (reviewer_profile and reviewer_profiles).
 	readOnlyReviewer := isReviewerProfile(o.cfg, profileName)
 	o.cfgMu.RUnlock()
+	// Local models: a profile's own timeouts, or the longer model-server
+	// defaults, and the model_server variable for its backend. Both come
+	// from the profile snapshot above; agent.command and
+	// agent.stall_timeout_ms are read-only after startup.
+	runTimeouts := config.ProfileTimeouts(profilesSnap[profileName], backend, o.cfg.Agent.Command,
+		config.RunTimeouts{ReadMs: readTimeoutMs, TurnMs: turnTimeoutMs, StallMs: o.cfg.Agent.StallTimeoutMs})
+	readTimeoutMs, turnTimeoutMs = runTimeouts.ReadMs, runTimeouts.TurnMs
+	modelServerEnv := config.ProfileModelServerEnv(profilesSnap[profileName], backend, o.cfg.Agent.Command)
 	// A reviewer rerouted by backend_fallback runs under another profile
 	// name; its run still identifies it as a reviewer (#127).
 	readOnlyReviewer = readOnlyReviewer || runIsReviewer(ctx)
@@ -383,6 +394,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		ctx = agent.WithIdleHold(ctx, func() bool { return approvals.Waiting(identifier, runID) })
 	}
 	ctx = withLocalWorkspacePort(ctx, wsPort, workerHost) // #250
+	ctx = withLocalModelServer(ctx, modelServerEnv, workerHost)
 	defer func() {
 		o.agentActionTokens.Revoke(guardToken)
 		if guard != nil {
@@ -461,7 +473,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// #258: process isolation, resolved once per run before anything runs
 	// in the workspace (hooks are not sandboxed, but must not run for a run
 	// that cannot start). No sandbox available means no run.
-	iso, isoErr := o.prepareRunIsolation(profilesSnap[profileName], workerHost, wsPath)
+	iso, isoErr := o.prepareRunIsolation(ctx, profilesSnap[profileName], workerHost, wsPath, backend, agentCommand, issue.Identifier, runLogID)
 	if isoErr != nil {
 		slog.Warn("worker: isolation unavailable; run not started",
 			"issue_id", issue.ID, "issue_identifier", issue.Identifier, "profile", profileName, "error", isoErr)
@@ -472,6 +484,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		return
 	}
 	if iso != nil {
+		// Egress: the run's proxy lives until every turn, the verify gate
+		// and the daemon's push are done.
+		defer iso.Close()
 		ctx = agent.WithIsolation(ctx, iso)
 		o.reportRunIsolation(ctx, issue, runLogID, iso)
 	}
@@ -854,7 +869,8 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			logDir = filepath.Join(o.agentLogDir, workspace.SanitizeKey(issue.Identifier))
 		}
 		result, runErr := o.runner.RunTurn(steerCtx, workerLog, onProgress, claudeSessionID, renderedPrompt, wsPath,
-			withRemoteWorkspacePort(agentCommand, wsPort, workerHost), workerHost, logDir, readTimeoutMs, turnTimeoutMs, permissionMode)
+			withRemoteModelServer(withRemoteWorkspacePort(agentCommand, wsPort, workerHost), modelServerEnv, workerHost),
+			workerHost, logDir, readTimeoutMs, turnTimeoutMs, permissionMode)
 		rcReport.endTurn(result) // #215
 		// #136: the turn's usage counts whatever its outcome; every exit
 		// below carries it (deliverExit) so the event loop settles it.
@@ -1235,6 +1251,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// A refused push holds the run input-required.
 	daemonPushes := patchOut && wsPath != "" && !automationRun && !readOnlyReviewer
 	var daemonPushed daemonPushResult
+	var split stackSplitOutcome // guardrails.lanes.split: the two stacked PRs, when handled
 	holdPatchOut := func(holdContext string) {
 		o.queueInputRequiredEntry(ctx, issue, attempt, runLogID, claudeSessionID, backend, agentCommand,
 			workerHost, profileName, activeBranchName, holdContext, "",
@@ -1261,7 +1278,17 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 				return
 			}
 		}
-		if prCtx == nil { // an existing PR's branch is pushed below, after the handoff commit
+		if prCtx == nil && o.stackSplitApplies(patchOut) { // guardrails.lanes.split
+			split = o.stackSplit(ctx, stackSplitRun{
+				push: pushRun, checks: verifyChecks, runTimestamp: runTimestamp, profile: profileName,
+				prBase: o.prBaseBranch(cmp.Or(stackedOn, taskBase)), stackedOn: stackedOn,
+			})
+			if split.hold != "" {
+				holdPatchOut(split.hold)
+				return
+			}
+		}
+		if prCtx == nil && !split.handled { // an existing PR's branch is pushed below, after the handoff commit
 			daemonPushed = o.daemonPush(ctx, pushRun)
 			if daemonPushed.hold != "" {
 				holdPatchOut(daemonPushed.hold)
@@ -1276,7 +1303,13 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// pre-run guard (now the workspace is on the newly-created branch).
 	if wsPath != "" && prCtx == nil && !automationRun {
 		prURL := workspace.FindOpenPRURL(ctx, wsPath)
-		if prURL == "" && !readOnlyReviewer { // #252: `itervox run` opens the PR itself
+		if prURL == "" && split.handled { // the stack's top: the issue branch's PR
+			prURL = split.topPRURL
+		}
+		if split.lowerPRURL != "" {
+			o.commentStackLowerPR(ctx, issue, split, runLogID)
+		}
+		if prURL == "" && !readOnlyReviewer && !split.handled { // #252: `itervox run` opens the PR itself
 			prURL = o.openOneShotPR(ctx, wsPath, activeBranchName, issue)
 		}
 		if prURL == "" && daemonPushed.pushed { // push: daemon: the agent could not open it
