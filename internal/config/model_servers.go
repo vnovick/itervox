@@ -20,16 +20,13 @@ var ModelServerEnvVars = []string{"ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "OPEN
 
 // ModelServerURLs returns the model-server variables assigned in command
 // before the program, e.g. `ANTHROPIC_BASE_URL=http://127.0.0.1:<port> claude`,
-// through an optional `env` prefix and its flags, quotes stripped.
+// through an optional `env` prefix (any path to it) and its flags, quotes
+// stripped. The prefix is parsed by CommandPrefix, as for the program the
+// command's backend comes from.
 func ModelServerURLs(command string) map[string]string {
 	out := map[string]string{}
-	for _, token := range strings.Fields(command) {
-		if token == "env" || strings.HasPrefix(token, "-") {
-			continue
-		}
-		if !IsEnvAssignment(token) {
-			break
-		}
+	assignments, _ := CommandPrefix(command)
+	for _, token := range assignments {
 		key, val, _ := strings.Cut(token, "=")
 		val = strings.Trim(val, `"'`)
 		if val != "" && slices.Contains(ModelServerEnvVars, key) {

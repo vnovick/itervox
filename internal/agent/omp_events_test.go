@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -230,4 +232,81 @@ func TestOMPSubagentMalformedUsageIgnored(t *testing.T) {
 			assert.Equal(t, UsageSnapshot{}, u)
 		})
 	}
+}
+
+// TestParseOMPLineUsageValidationMatchesOmpUsageSpend: an assistant
+// message's usage is read by the one Usage decoder the session files and
+// subagent rows use (ompUsageSpend): a malformed usage (a negative cost)
+// adds nothing to the stream either, a fractional token count is read the
+// same way, and neither loses the message's text.
+func TestParseOMPLineUsageValidationMatchesOmpUsageSpend(t *testing.T) {
+	for name, usage := range map[string]string{
+		"negative":   `{"input":-10,"output":2,"cost":{"total":-0.5}}`,
+		"fractional": `{"input":10,"output":2.5,"cacheRead":1,"cost":{"total":0.25}}`,
+		"valid":      ompUsageA,
+	} {
+		t.Run(name, func(t *testing.T) {
+			line := `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"DONE"}],"usage":` + usage + `,"stopReason":"stop"}}`
+			ev, err := ParseOMPLine([]byte(line))
+			require.NoError(t, err)
+			assert.Equal(t, "DONE", ev.Message, "the text survives whatever the usage holds")
+			want := ompUsageSpend([]byte(usage))
+			if want == nil {
+				assert.Equal(t, UsageSnapshot{}, ev.Usage)
+				assert.Nil(t, ev.CostUSD)
+				return
+			}
+			assert.Equal(t, want.usage, ev.Usage)
+			require.NotNil(t, ev.CostUSD)
+			assert.InDelta(t, want.cost, *ev.CostUSD, 1e-12)
+		})
+	}
+	s := &ompStream{}
+	_, err := s.parse([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"x"}],"usage":{"input":1,"cost":{"total":-0.5}},"stopReason":"stop"}}`))
+	require.NoError(t, err)
+	assert.False(t, s.costKnown, "a negative cost never lowers the turn's figure")
+	assert.Zero(t, s.cost)
+}
+
+// TestOMPSubagentWithoutIDKeyedByCall: a subagent with no id is keyed by
+// its call and index on both paths (the call's result and its progress
+// rows), so it is counted once, and the id-less subagents of two calls are
+// two subagents.
+func TestOMPSubagentWithoutIDKeyedByCall(t *testing.T) {
+	row := func(call string) string {
+		return `{"type":"tool_execution_update","toolCallId":"` + call + `","toolName":"task","partialResult":{"details":{"results":[],"progress":[{"index":0,"status":"completed","cost":0.01}]}}}`
+	}
+	start := func(call string) string {
+		return `{"type":"tool_execution_start","toolCallId":"` + call + `","toolName":"task","args":{}}`
+	}
+	end := func(call string) string {
+		return `{"type":"tool_execution_end","toolCallId":"` + call + `","toolName":"task","result":{"content":[],"details":{"results":[{"index":0,"exitCode":0,"usage":` + ompUsageA + `}]}}}`
+	}
+	s := &ompStream{}
+	u := ompFeed(t, s, start("t1"), row("t1"), end("t1"), row("t1"))
+	assert.InDelta(t, 0.01, s.cost, 1e-12, "the held row and the result are one subagent")
+	assert.Equal(t, UsageSnapshot{InputTokens: 100, CachedInputTokens: 50, OutputTokens: 20}, u)
+
+	s = &ompStream{}
+	u = ompFeed(t, s, start("t1"), end("t1"), start("t2"), end("t2"))
+	assert.InDelta(t, 0.02, s.cost, 1e-12, "two calls, two subagents")
+	assert.Equal(t, UsageSnapshot{InputTokens: 200, CachedInputTokens: 100, OutputTokens: 40}, u)
+}
+
+// TestPrependFailureFollowsFailureTextLayout: an omp failure read when the
+// run's end was not put ahead of the runner's FailureText in
+// formatFailureText's layout: stderr keeps its tail (the root cause is at
+// the end) within the cap, and the exit status is dropped once the agent's
+// own failure is there.
+func TestPrependFailureFollowsFailureTextLayout(t *testing.T) {
+	stderr := strings.Repeat("noise line\n", 8000) + "FATAL: out of memory"
+	got := prependFailure("boom", resolveFailureText("", stderr, errors.New("exit status 3"), nil))
+	assert.True(t, strings.HasPrefix(got, "boom"+failureTextSeparator+failureTextStderrLabel), got[:40])
+	assert.True(t, strings.HasSuffix(got, "FATAL: out of memory"), "the end of stderr is kept")
+	assert.LessOrEqual(t, len(got), maxFailureTextBytes)
+	assert.Equal(t, formatFailureText("boom", stderr, errors.New("exit status 3")), got, "the layout formatFailureText writes")
+
+	assert.Equal(t, "boom", prependFailure("boom", resolveFailureText("", "", errors.New("exit status 3"), nil)))
+	assert.Equal(t, "boom", prependFailure("boom", ""))
+	assert.Equal(t, "boom | stderr: oops", prependFailure("boom", resolveFailureText("", "oops", errors.New("exit status 3"), nil)))
 }

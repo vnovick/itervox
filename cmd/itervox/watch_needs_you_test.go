@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vnovick/itervox/internal/server"
 )
 
 // needsYouState is a snapshot with three waiting requests queued at
@@ -93,4 +95,62 @@ func TestWatchJSONNeedsYouCarriesWaitingSince(t *testing.T) {
 	assert.WithinDuration(t, now.Add(-(2*time.Hour + 14*time.Minute + 10*time.Second)), *status.NeedsYou[0].WaitingSince, time.Second)
 	assert.Equal(t, "approval", status.NeedsYou[1].Kind, "a pipeline change is an approval")
 	assert.Nil(t, status.NeedsYou[3].WaitingSince)
+}
+
+// TestWatchNeedsYouReadsTheDaemonLane: watch shows the daemon's own
+// "Needs you" lane (its order, kind and summary), adding only the commands
+// and a held push's reasons from the input-required row.
+func TestWatchNeedsYouReadsTheDaemonLane(t *testing.T) {
+	state := map[string]any{
+		"maxConcurrentAgents": 2,
+		"inputRequired": []any{
+			map[string]any{"identifier": "ENG-1", "state": "input_required", "context": "raw row text", "queuedAt": "2026-10-22T09:00:00Z"},
+			map[string]any{"identifier": "ENG-2", "state": "input_required", "guardrailApproval": true,
+				"guardrailLanePaths":   []any{"deploy/prod.yml"},
+				"guardrailLaneReasons": []any{map[string]any{"kind": "lane", "path": "deploy/prod.yml", "line": 4, "lane": "human", "message": "deploys to prod"}},
+				"context":              "raw approval text", "queuedAt": "2026-10-22T10:00:00Z"},
+		},
+		"needsYou": []any{
+			map[string]any{"kind": "pipeline-change", "identifier": "ENG-2", "summary": "Lane summary for ENG-2", "waitingSince": "2026-10-22T08:00:00Z"},
+			map[string]any{"kind": "question", "identifier": "ENG-1", "summary": "Lane summary for ENG-1", "waitingSince": "2026-10-22T09:00:00Z"},
+		},
+	}
+	d := needsYouDaemon(t, state)
+	code, out, errOut := runClient(t, t.Context(), d, "watch", "--once", "--since", "0")
+	require.Equal(t, 0, code, errOut)
+	block := out[strings.Index(out, "NEEDS YOU"):]
+	two := strings.Index(block, "! ENG-2")
+	one := strings.Index(block, "? ENG-1")
+	require.GreaterOrEqual(t, two, 0, block)
+	require.Greater(t, one, two, "the lane's order, not the rows':\n%s", block)
+	assert.Contains(t, block, "pipeline change: Lane summary for ENG-2")
+	assert.Contains(t, block, "question: Lane summary for ENG-1")
+	assert.Contains(t, block, "why: deploy/prod.yml")
+	assert.NotContains(t, block, "raw row text")
+}
+
+// TestWatchNeedsYouWordsItLikeTheDaemon: from a daemon that sends no lane,
+// watch derives it with the daemon's own server.BuildNeedsYou, so a
+// question reads the same as in the dashboard: its first line, with the
+// below-admin secret redaction.
+func TestWatchNeedsYouWordsItLikeTheDaemon(t *testing.T) {
+	rows := []any{
+		map[string]any{"identifier": "ENG-1", "state": "input_required", "queuedAt": "2026-10-22T09:00:00Z",
+			"context": "<!-- itervox:needs-input -->\nShould I use DB_PASSWORD=hunter2hunter2 here?\nSecond line."},
+	}
+	d := needsYouDaemon(t, map[string]any{"maxConcurrentAgents": 2, "inputRequired": rows})
+	code, out, errOut := runClient(t, t.Context(), d, "watch", "--json", "--once", "--since", "0")
+	require.Equal(t, 0, code, errOut)
+	var status struct {
+		NeedsYou []struct {
+			Context string `json:"context"`
+		} `json:"needsYou"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(strings.SplitN(out, "\n", 2)[0]), &status), out)
+	require.Len(t, status.NeedsYou, 1)
+	want := server.BuildNeedsYou([]server.InputRequiredRow{{Identifier: "ENG-1", State: "input_required",
+		QueuedAt: "2026-10-22T09:00:00Z", Context: rows[0].(map[string]any)["context"].(string)}}, nil, "")
+	assert.Equal(t, want[0].Summary, status.NeedsYou[0].Context)
+	assert.NotContains(t, status.NeedsYou[0].Context, "hunter2")
+	assert.NotContains(t, status.NeedsYou[0].Context, "Second line")
 }

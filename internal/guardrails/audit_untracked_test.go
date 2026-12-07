@@ -24,7 +24,9 @@ func TestAuditRangeWorktreeIncludesUntrackedFiles(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(r.work, rel), []byte(body), 0o644))
 	}
 	write(".github/workflows/new.yml", "jobs:\n  t:\n    steps:\n      - run: make test || true\n")
-	write("bin.yml", "\x00continue-on-error: true\n") // binary: not read
+	// binary (a NUL in its first bytes): never read, though as a workflow
+	// its last line would be a ci_continue_on_error finding
+	write(".github/workflows/bin.yml", "\x00\njobs:\n  t:\n    continue-on-error: true\n")
 	outside := filepath.Join(r.root, "outside.yml")
 	require.NoError(t, os.WriteFile(outside, []byte("continue-on-error: true\n"), 0o644))
 	require.NoError(t, os.Symlink(outside, filepath.Join(r.work, ".github", "workflows", "link.yml")))
@@ -36,7 +38,7 @@ func TestAuditRangeWorktreeIncludesUntrackedFiles(t *testing.T) {
 		got = append(got, FindingReason(f).Location()+" "+f.Rule)
 	}
 	assert.Equal(t, []string{".github/workflows/new.yml:4 ci_or_true"}, got, "the untracked workflow is audited; the symlink and the binary are not read")
-	assert.ElementsMatch(t, []string{".github/workflows/link.yml", ".github/workflows/new.yml", "bin.yml"}, res.Paths)
+	assert.ElementsMatch(t, []string{".github/workflows/bin.yml", ".github/workflows/link.yml", ".github/workflows/new.yml"}, res.Paths)
 	assert.False(t, res.Truncated)
 	assert.Empty(t, git(t, r.work, "diff", "--cached", "--name-only"), "the index is never touched")
 	assert.Contains(t, git(t, r.work, "status", "--porcelain"), "?? .github/", "the files stay untracked")

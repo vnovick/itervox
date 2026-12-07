@@ -331,25 +331,44 @@ func (r *ompRPC) run() {
 				inbox = nil
 				continue
 			}
-			if isClosed(r.runOver) || isClosed(r.stop) {
-				r.steer.hold(m) // the run is over: the next turn delivers it
+			switch r.sendSteer(m) {
+			case steerRunOver:
 				inbox = nil
-				continue
-			}
-			r.mu.Lock()
-			r.seq++
-			id := ompRPCSteerPrefix + fmt.Sprint(r.seq)
-			r.pending[id] = m
-			r.mu.Unlock()
-			if r.send(map[string]any{"id": id, "type": "steer", "message": m.Text}) != nil {
-				r.mu.Lock()
-				delete(r.pending, id)
-				r.mu.Unlock()
-				r.steer.hold(m) // omp is gone: keep it for the next turn
+			case steerOMPGone:
 				return
 			}
 		}
 	}
+}
+
+// sendSteer outcomes.
+const (
+	steerSent    = iota
+	steerRunOver // the run ended first: held for the next turn
+	steerOMPGone // the write failed: held for the next turn
+)
+
+// sendSteer writes an operator message as a steer command (writer goroutine
+// only). One the run ended before it could be sent, or that omp's stdin no
+// longer takes, is held: the next turn delivers it.
+func (r *ompRPC) sendSteer(m SteerMessage) int {
+	if isClosed(r.runOver) || isClosed(r.stop) {
+		r.steer.hold(m) // the run is over: the next turn delivers it
+		return steerRunOver
+	}
+	r.mu.Lock()
+	r.seq++
+	id := ompRPCSteerPrefix + fmt.Sprint(r.seq)
+	r.pending[id] = m
+	r.mu.Unlock()
+	if r.send(map[string]any{"id": id, "type": "steer", "message": m.Text}) != nil {
+		r.mu.Lock()
+		delete(r.pending, id)
+		r.mu.Unlock()
+		r.steer.hold(m) // omp is gone: keep it for the next turn
+		return steerOMPGone
+	}
+	return steerSent
 }
 
 func (r *ompRPC) sendUICancels() bool {
@@ -612,17 +631,18 @@ func (r *ompRPC) finish() (StreamEvent, error) {
 	ev := r.stream.result()
 	switch r.status {
 	case "error":
-		msg := r.errMsg
+		msg, status, costCap := r.errMsg, r.errStatus, r.costCap
 		if msg == "" {
-			msg = cmp.Or(r.stream.failureMessage(), "omp reported an error")
+			// No message in the prompt_result: the stream's own failure,
+			// with the status and cost-cap reading print mode gives it.
+			if msg = r.stream.failureMessage(); msg != "" {
+				status = cmp.Or(status, r.stream.lastStatus)
+				costCap = costCap || msg == r.stream.costCapMsg
+			} else {
+				msg = "omp reported an error"
+			}
 		}
-		ev.IsError, ev.ResultText, ev.Limit, ev.IsInputRequired = true, msg, nil, false
-		if !r.costCap {
-			ev.Limit = openCodeLimit(msg, r.errStatus)
-		}
-		if !ev.Limit.Terminal() {
-			ev.IsInputRequired = isInputRequiredMsg(msg)
-		}
+		classifyOMPFailure(&ev, msg, status, costCap)
 	case "aborted":
 		if !ev.IsError {
 			ev.IsError, ev.ResultText = true, "omp aborted the turn"
@@ -643,11 +663,10 @@ func (r *ompRPC) unansweredRestore() (StreamEvent, bool) {
 	return ev, true
 }
 
-// movedSessionID is the session id omp reported at the turn's end when it
-// differs from the one at its start ("" otherwise).
-func (r *ompRPC) movedSessionID() string {
-	if r.startID != "" && r.endID != "" && r.endID != r.startID {
-		return r.endID
-	}
-	return ""
+// endSessionID is the session id omp reported at the turn's end ("" when
+// the closing get_session_stats went unanswered or failed), and whether it
+// differs from the one reported at its start. Without an opening answer the
+// start is unknown, so the id is not reported moved.
+func (r *ompRPC) endSessionID() (id string, moved bool) {
+	return r.endID, r.startID != "" && r.endID != "" && r.endID != r.startID
 }

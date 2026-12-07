@@ -107,12 +107,32 @@ func TestComputeOutcomesAggregates(t *testing.T) {
 	assert.Nil(t, empty.EarliestRunAt)
 }
 
+// TestComputeOutcomesTokensExcludeCachedInput: a Codex run's TotalTokens
+// counts its cached input, which CacheReadTokens carries too; the aggregate
+// tokens are input + output, so the cached reads are counted once (as cache
+// reads) for every backend.
+func TestComputeOutcomesTokensExcludeCachedInput(t *testing.T) {
+	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	rows := []HistoryRow{
+		{Identifier: "ENG-1", Status: "succeeded", FinishedAt: now.Add(-time.Hour), Backend: "codex",
+			InputTokens: 5200, OutputTokens: 310, TotalTokens: 5200 + 4096 + 310, CacheReadTokens: 4096},
+		{Identifier: "ENG-2", Status: "succeeded", FinishedAt: now.Add(-time.Hour), Backend: "claude",
+			InputTokens: 25, OutputTokens: 80, TotalTokens: 105, CacheReadTokens: 5000},
+	}
+	tot := ComputeOutcomes(rows, now, 7*24*time.Hour, "7d").Total
+	assert.Equal(t, 5510+105, tot.TotalTokens)
+	assert.Equal(t, 9096, tot.CacheReadTokens)
+}
+
 // TestIssueOutcomeSumsTheIssuesRuns: the issue detail figures sum the
 // issue's runs and name the newest PR's outcome.
 func TestIssueOutcomeSumsTheIssuesRuns(t *testing.T) {
 	now := time.Now()
 	rows := outcomeRows(now)
 	rows[2].TurnCount, rows[2].InputTokens, rows[2].OutputTokens, rows[2].CacheWriteTokens = 4, 200, 100, 30
+	// The older ENG-1 run carried a different PR, closed: the newer run's
+	// PR (prA, merged) is the one named.
+	rows[1].PRURL, rows[1].PROutcome = "https://github.com/acme/app/pull/9", PROutcomeClosed
 	got := IssueOutcome(rows, "ENG-1")
 	require.NotNil(t, got)
 	assert.Equal(t, 3, got.Runs)
@@ -134,7 +154,8 @@ func TestParseOutcomesWindow(t *testing.T) {
 		assert.True(t, ok, in)
 		assert.Equal(t, want, got, in)
 	}
-	for _, bad := range []string{"0d", "91d", "-1d", "xd", "10m", "abc", "1y"} {
+	// 281474976710657 = 1 + 2^48: n*24h wraps int64 to exactly 24h.
+	for _, bad := range []string{"0d", "91d", "-1d", "xd", "10m", "abc", "1y", "281474976710657d"} {
 		_, ok := ParseOutcomesWindow(bad)
 		assert.False(t, ok, bad)
 	}

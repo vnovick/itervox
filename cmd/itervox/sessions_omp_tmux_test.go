@@ -100,8 +100,15 @@ func TestOmpSessionInTmuxPaneIsControllable(t *testing.T) {
 	}
 	assert.Less(t, time.Since(start), defaultStopWait, "Stop does not wait for omp to quit")
 	waitFileContains(t, in, "run the tests\r\x1b")
+	// Once: a second Esc changes what omp does (Vim mode, confirmInterrupt),
+	// so no further key may follow within the gap a second press would use.
+	require.Never(t, func() bool {
+		got, _ := os.ReadFile(in)
+		return strings.Count(string(got), "\x1b") > 1
+	}, claudeInterruptGap+300*time.Millisecond, 20*time.Millisecond, "Stop presses Esc exactly once")
 	got, err := os.ReadFile(in)
 	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(got), "\x1b"), "Stop presses Esc exactly once; got %q", got)
 	assert.NotContains(t, string(got), "\x03", "Stop never sends Ctrl-C to omp")
 	assert.True(t, r.tmuxHas("ompw"), "itervox never kills a tmux session it did not start")
 	row = r.waitRow(ompHandSessionID, func(s server.SessionRow) bool { return s.Controllable })
@@ -165,11 +172,24 @@ func TestOmpLeaseHolderKeepsItsPane(t *testing.T) {
 		}
 	}
 
+	// The lease holder reaches no pane itself (its recorded directory is not
+	// the pane's: the lease ties it to the process whatever the cwd), while
+	// B's guess comes from the process's directory. B still is not matched
+	// through A's process: it would send B's messages and Stop to A's omp.
+	elsewhere := t.TempDir()
+	sessions := []extsessions.Session{
+		{ID: a, Backend: extsessions.BackendOmp, Cwd: elsewhere, PID: 100, PIDCertain: true, UpdatedAt: now.Add(-10 * time.Minute)},
+		{ID: b, Backend: extsessions.BackendOmp, Cwd: cwd, PID: 100, UpdatedAt: now.Add(-9 * time.Minute)},
+	}
+	matchSessionPanes(sessions, procs, panes)
+	assert.Empty(t, sessions[0].TmuxPane.ID, "A's directory is not the pane's")
+	assert.Empty(t, sessions[1].TmuxPane.ID, "a guess never matches through a process another session certainly owns")
+
 	// A guess through a process no session certainly owns (a second omp in
 	// the same pane) is matched, but a certain session listed later takes
 	// the pane over.
 	procs = append(procs, extsessions.Process{PID: 101, PPID: 50, Name: "omp", Args: []string{"omp"}, Cwd: cwd})
-	sessions := []extsessions.Session{
+	sessions = []extsessions.Session{
 		{ID: b, Backend: extsessions.BackendOmp, Cwd: cwd, PID: 101, UpdatedAt: now},
 		{ID: a, Backend: extsessions.BackendOmp, Cwd: cwd, PID: 100, PIDCertain: true, UpdatedAt: now.Add(-time.Hour)},
 	}
