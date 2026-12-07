@@ -12,6 +12,9 @@
 #       recoverHubGoroutine(...) (internal/hub and internal/hub/slack: logs
 #       and counts the panic and ends only that hub goroutine, never the
 #       hosting daemon), or
+#       recoverEgressGoroutine(...) (internal/egress: logs and counts the
+#       panic and ends only that tunnel, relay or forwarder goroutine;
+#       egress must not import orchestrator), or
 #   (b) appear on the reasoned ALLOWLIST below, with the exact number of
 #       occurrences expected in that file.
 # goSafe(&o.<wg>, ...) launches are not `go` statements at their call sites;
@@ -44,6 +47,7 @@ internal/logbuffer/diskwriter.go|go b.runWriter()|1|per-Buffer disk writer (M0-c
 internal/agent/claude.go|go func() {|1|readLines stdout scanner: stdlib-only reads, no callbacks; file holds staged CORE-001 work
 internal/agent/steer.go|go func() {|1|live-steering stdin writer (#178): writes stream-json lines into the pipe of the claude turn RunTurn started; recovers its own panic (logged, stdin closed) and is joined by RunTurn after cmd.Wait, which closes the write end and so unblocks it
 internal/agent/ssh.go|go func() {|1|remoteStdin payload writer (CORE-155): one io.WriteString into the ssh stdin pipe, no callbacks; joined by the caller after cmd.Wait, which closes that pipe and so unblocks it
+internal/guardrails/sshtest/sshtest.go|go func() {|4|test-only fake ssh client (imported by test files only, never linked into itervox): the reverse-forward accept loop, one relay per connection and its two io.Copy halves; the fake exits when the remote command is done
 internal/agent/testdata/fakesshd/main.go|go func() {|2|test-only fake sshd (built by internal/agent TestMain, never linked into itervox): the stdin relay and the stdout/stderr relays, each one io.Copy between pipes; the process exits when the remote command is done
 cmd/itervox/demo.go|go demoOpenWhenReady(|1|demoOpenWhenReady defers RecoverGoroutine itself; a panic only loses the browser opening
 cmd/itervox/demo.go|go d.control(|1|demoRun.control defers RecoverGoroutine itself; a panic only stops the demo's stand-in operator
@@ -77,7 +81,7 @@ function report(file, line, text) { printf "%s:%d: %s\n", file, line, text }
   line = $0
   t = trim(line)
   if (pending) {
-    if (t ~ /^defer[ \t]+(orchestrator\.)?(RecoverGoroutine|failFastOnPanic|recoverServerGoroutine|recoverHubGoroutine)\(/) {
+    if (t ~ /^defer[ \t]+(orchestrator\.)?(RecoverGoroutine|failFastOnPanic|recoverServerGoroutine|recoverHubGoroutine|recoverEgressGoroutine)\(/) {
       pending = 0
     } else if (t == "" || t ~ /^\/\// || t ~ /^defer[ \t]/) {
       # keep scanning the leading defers / comments

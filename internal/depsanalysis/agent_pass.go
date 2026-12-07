@@ -86,6 +86,10 @@ type AgentPassInput struct {
 	// DefaultPermissionMode is agent.permission_mode, used when the
 	// profile sets no permission_mode.
 	DefaultPermissionMode string
+	// Egress is the analyzer's egress (agent.egress: allowlist), resolved
+	// by the caller; nil leaves the sandbox's network open. Each turn
+	// starts its own proxy and stops it when the turn ends.
+	Egress *agent.EgressInputs
 }
 
 // RunAgentPass invokes the analyzer profile against the supplied issue set
@@ -102,12 +106,23 @@ func RunAgentPass(ctx context.Context, input AgentPassInput) ([]InferredEdge, er
 		return nil, fmt.Errorf("depsanalysis: profile %q has no command", input.ProfileName)
 	}
 
-	iso, err := agent.PrepareIsolation(config.ResolveIsolation(input.Profile.Isolation, input.DefaultIsolation),
-		agent.RunIsolationInputs("", input.WorkspacePath, input.ProjectDir, input.Profile), nil)
+	mode := config.ResolveIsolation(input.Profile.Isolation, input.DefaultIsolation)
+	in := agent.RunIsolationInputs("", input.WorkspacePath, input.ProjectDir, input.Profile)
+	if mode == config.IsolationProcess {
+		in.Egress = input.Egress
+	}
+	iso, err := agent.PrepareIsolation(mode, in, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrAnalyzerFailed, err)
 	}
+	defer iso.Close()
 	ctx = agent.WithIsolation(ctx, iso)
+	// Local models: the profile's model_server for its backend, and its
+	// timeouts (its own, or the longer model-server defaults). The command
+	// is never empty here, so no agent.command is needed.
+	backend := config.ProfileRunsBackend(input.Profile, "")
+	ctx = agent.WithSetEnv(ctx, config.ProfileModelServerEnv(input.Profile, backend, ""))
+	timeouts := config.ProfileTimeouts(input.Profile, backend, "", config.RunTimeouts{ReadMs: input.ReadTimeoutMs, TurnMs: input.TurnTimeoutMs})
 
 	prompt := buildAnalyzerPrompt(input.Profile, input.RulesBlock, input.Issues, input.TrackerEdges)
 	var sessionID string
@@ -121,8 +136,8 @@ func RunAgentPass(ctx context.Context, input AgentPassInput) ([]InferredEdge, er
 		input.Profile.Command,
 		"", // workerHost — analyzer runs locally
 		input.LogDir,
-		input.ReadTimeoutMs,
-		input.TurnTimeoutMs,
+		timeouts.ReadMs,
+		timeouts.TurnMs,
 		agent.ResolvePermissionMode(input.Profile.PermissionMode, input.DefaultPermissionMode),
 	)
 	if err != nil {

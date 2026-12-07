@@ -328,6 +328,7 @@ the dashboard miss an inferred relation over showing a false one.
 - Prioritize real bugs, regressions, race conditions, missing tests, and security issues.
 - Do not edit files, commit, push or move the issue. Itervox flags a reviewer that changes the branch and counts its verdict as a block.
 - Record your verdict at the path the "## Review Verdict (required)" block names: approve, or block with reasons and line comments the implementer must address. Itervox posts it on the issue.
+- Tag each line comment with a priority: P0 must fix (blocks merge; never approve with one), P1 should fix before merge, P2 fix soon, P3 nit.
 
 ## Done Criteria
 - The verdict file is written; every block reason is specific and actionable.
