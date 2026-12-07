@@ -274,7 +274,8 @@ func runEgress(t *testing.T, iso *Isolation, home, script string) (string, error
 	require.NoError(t, err)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	env := turnRunEnv(RunEnv{}, iso)
-	base := append(os.Environ(), "HOME="+home, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0")
+	// GIT_CONFIG_GLOBAL: not the host's $XDG_CONFIG_HOME/git/config either.
+	base := append(os.Environ(), "HOME="+home, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0")
 	cmd.Env = env.strip(append(base, env.direct()...))
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -336,18 +337,26 @@ func TestEgressRealProcessBubblewrap(t *testing.T) {
 	} else {
 		t.Log("no non-loopback IPv4 address: the off-loopback connect check is skipped")
 	}
-	// ssh: a stand-in sshd on loopback that counts connections.
+	// ssh: a stand-in sshd on loopback that counts connections. The push
+	// is hermetic up to the dial: no ssh_config (-F /dev/null: neither the
+	// host's /etc/ssh nor the runner user's ~/.ssh, which ssh reads from
+	// the passwd home, not $HOME), no known_hosts files, the ssh variant
+	// named (git runs no `ssh -G` probe), and no git config but the repo's
+	// (runEgress). The connect is then the first thing that can fail.
 	var sshAddr string
 	var sshAccepts *atomic.Int32
 	sshPush := func(addr string) string {
 		_, port, _ := net.SplitHostPort(addr)
-		return "cd " + ShellQuote(f.repo) + " && GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no' " +
+		return "cd " + ShellQuote(f.repo) + " && GIT_SSH_VARIANT=ssh GIT_SSH_COMMAND='ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=5" +
+			" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null' " +
 			"git push ssh://git@127.0.0.1:" + port + "/org/repo.git HEAD:refs/heads/leak"
 	}
 	if _, err := exec.LookPath("ssh"); err == nil {
 		sshAddr, sshAccepts = acceptCounter(t, "127.0.0.1:0")
-		_, _ = runEgress(t, open, f.home, sshPush(sshAddr))
-		require.Positive(t, sshAccepts.Load(), "without egress a push over ssh reaches %s", sshAddr)
+		// The push fails either way (the stand-in closes at once); its
+		// output says why when it never dialled.
+		out, _ := runEgress(t, open, f.home, sshPush(sshAddr))
+		require.Positive(t, sshAccepts.Load(), "without egress a push over ssh reaches %s: %s", sshAddr, out)
 	} else {
 		t.Log("ssh not installed: the ssh push check is skipped")
 	}
