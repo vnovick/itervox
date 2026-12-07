@@ -917,7 +917,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 						activeBranchName = currentBranch
 						workerLog.Info("worker: branch tracked on issue", "branch", currentBranch)
 						if guard != nil {
-							if err := guard.SetIssueBranch(currentBranch); err != nil { // #204
+							if err := guardSetIssueBranch(ctx, guard, currentBranch); err != nil { // #204
 								workerLog.Warn("guardrails: issue branch not updated", "branch", currentBranch, "error", err)
 							}
 						}
@@ -929,7 +929,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		// #252: `itervox run` has no approval channel, so an approval
 		// command the agent tried was refused; the run ends input-required
 		// naming it instead of finishing without it.
-		if refused := o.oneShotRefusedApprovals(issue.Identifier, guard); len(refused) > 0 && !errors.Is(runErr, context.Canceled) {
+		if refused := o.oneShotRefusedApprovals(ctx, issue.Identifier, guard); len(refused) > 0 && !errors.Is(runErr, context.Canceled) {
 			o.queueInputRequiredEntry(ctx, issue, attempt, runLogID, claudeSessionID, backend, agentCommand,
 				workerHost, profileName, activeBranchName, oneShotApprovalContext(refused), "",
 				buildInputRequiredExitRunEntry(issue, attempt, startedAt, turn, runLogID, workerHost, backend,

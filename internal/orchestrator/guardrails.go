@@ -85,6 +85,37 @@ type runGuard interface {
 	Remove()
 }
 
+// contextGuard is a runGuard whose per-turn calls are ssh round trips
+// (*guardrails.RemoteRuntime): they follow the run's context, so a
+// cancelled run does not wait on an unreachable worker.
+type contextGuard interface {
+	SetIssueBranchContext(ctx context.Context, branch string) error
+	RefusedApprovalsContext(ctx context.Context) []string
+}
+
+// guardSetIssueBranch records the issue branch in guard's policy.
+func guardSetIssueBranch(ctx context.Context, guard runGuard, branch string) error {
+	if cg, ok := guard.(contextGuard); ok {
+		return cg.SetIssueBranchContext(ctx, branch)
+	}
+	return guard.SetIssueBranch(branch)
+}
+
+// guardRefusedApprovals reads the approval commands guard's shims refused.
+func guardRefusedApprovals(ctx context.Context, guard runGuard) []string {
+	if cg, ok := guard.(contextGuard); ok {
+		return cg.RefusedApprovalsContext(ctx)
+	}
+	return guard.RefusedApprovals()
+}
+
+// errPatchOutOnSSHWorker: a push: daemon run was dispatched to an SSH
+// worker (an SSH host added at runtime, or a profile switched to push:
+// daemon after config.ValidatePushDaemon ran at load). The worker's
+// guardrails do not enforce patches only, so the run does not start,
+// whatever guardrails.allow_unguarded_ssh says.
+var errPatchOutOnSSHWorker = errors.New("guardrails: push: daemon (patches only) cannot run on an SSH worker: its guardrails there do not refuse the agent's pushes or strip its credentials; run not started")
+
 // prepareRunGuardrails prepares a run's guardrails and returns the
 // environment the runner applies to the agent (agent.WithRunEnv), the
 // guard and its token (nil/"" when the guardrails are off or preparation
@@ -103,6 +134,9 @@ func (o *Orchestrator) prepareRunGuardrails(ctx context.Context, identifier, run
 	g := o.cfg.Guardrails
 	if !g.Enabled {
 		return agent.RunEnv{}, nil, "", nil
+	}
+	if patchOut && workerHost != "" {
+		return agent.RunEnv{}, nil, "", errPatchOutOnSSHWorker
 	}
 	exe, err := o.guardrailExecutable()
 	if err != nil {
