@@ -1,9 +1,15 @@
 import { useEffect, useState, type RefObject } from 'react';
 import { encodeInput, encodeResize, openTerminalSocket } from '../../auth/terminalSocket';
 import type { TerminalSocket } from '../../auth/terminalSocket';
+import { ApiError } from '../../auth/apiRequest';
 import { UnauthorizedError } from '../../auth/UnauthorizedError';
 import { requestTerminalTicket, type TerminalMode } from '../../queries/sessionsTerminal';
 import { createTerminal } from './createTerminal';
+import {
+  isScopeLossClose,
+  terminalCloseMessage,
+  WRITE_TICKET_SCOPE_TEXT,
+} from './terminalCloseReason';
 
 /** Where a live terminal is: connecting, attached, detached, or refused. */
 export type TerminalStatus = 'connecting' | 'live' | 'closed' | 'error';
@@ -30,9 +36,17 @@ export interface TerminalState {
   granted: TerminalMode | null;
   /** How the socket closed, once it did (any code, with its reason). */
   closed: TerminalClose | null;
+  /** The caller's token no longer holds the mode's scope. */
+  scopeLost: boolean;
 }
 
-const CONNECTING: TerminalState = { status: 'connecting', error: '', granted: null, closed: null };
+const CONNECTING: TerminalState = {
+  status: 'connecting',
+  error: '',
+  granted: null,
+  closed: null,
+  scopeLost: false,
+};
 
 /**
  * #298 — attaches a live terminal to session `id` inside `host`: renders
@@ -40,6 +54,12 @@ const CONNECTING: TerminalState = { status: 'connecting', error: '', granted: nu
  * output in and (read-write only) keys out, and keeps the session's size
  * in step with the panel. Bumping `attempt` reconnects. Everything is torn
  * down (socket closed = detached; the session keeps running) on unmount.
+ * `error` is the refusal ('error'), or, once 'closed', why the daemon
+ * closed the terminal when the caller's access changed ('' otherwise).
+ * `scopeLost` is set when the caller's token no longer holds the mode's
+ * scope: the daemon closed the terminal with `scope_insufficient`, or
+ * refused the ticket with 403 `insufficient_scope`. The caller then
+ * reconnects read-only (TmuxLivePanel), whatever its snapshot scope says.
  */
 export function useTmuxTerminal(
   host: RefObject<HTMLElement | null>,
@@ -58,8 +78,13 @@ export function useTmuxTerminal(
     let cancelled = false;
     let socket: TerminalSocket | null = null;
     let granted: TerminalMode | null = null;
-    const setStatus = (status: TerminalStatus, error = '', closed: TerminalClose | null = null) => {
-      if (!cancelled) setState({ key, status, error, granted, closed });
+    const setStatus = (
+      status: TerminalStatus,
+      error = '',
+      closed: TerminalClose | null = null,
+      scopeLost = false,
+    ) => {
+      if (!cancelled) setState({ key, status, error, granted, closed, scopeLost });
     };
     const term = createTerminal({ readOnly: mode === 'read' });
     term.open(el);
@@ -91,13 +116,22 @@ export function useTmuxTerminal(
             setStatus('live');
             term.focus();
           },
-          onClose: (ev) => {
-            setStatus('closed', '', { code: ev.code, reason: ev.reason });
+          onClose: ({ code, reason }) => {
+            setStatus(
+              'closed',
+              terminalCloseMessage(code, reason),
+              { code, reason },
+              isScopeLossClose(code, reason),
+            );
           },
         });
       })
       .catch((err: unknown) => {
         if (cancelled || err instanceof UnauthorizedError) return; // AuthGate handles 401
+        if (err instanceof ApiError && err.status === 403 && err.code === 'insufficient_scope') {
+          setStatus('error', mode === 'write' ? WRITE_TICKET_SCOPE_TEXT : err.message, null, true);
+          return;
+        }
         setStatus(
           'error',
           err instanceof Error ? err.message : 'The terminal could not be attached.',
@@ -115,6 +149,6 @@ export function useTmuxTerminal(
   }, [host, id, mode, key]);
 
   if (state.key !== key) return CONNECTING;
-  const { status, error, granted, closed } = state;
-  return { status, error, granted, closed };
+  const { status, error, granted, closed, scopeLost } = state;
+  return { status, error, granted, closed, scopeLost };
 }

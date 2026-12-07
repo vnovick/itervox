@@ -74,6 +74,44 @@ func TestInvalidStoreFailsClosed(t *testing.T) {
 	}
 }
 
+func fired(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+// TestChangedFiresOnEveryIndexChange: Changed closes on a mutation through
+// the store at once, and on another process's write once a read notices
+// it; a read that finds nothing new leaves it open.
+func TestChangedFiresOnEveryIndexChange(t *testing.T) {
+	daemon := tempStore(t)
+	tok, secret, err := daemon.Create("ci", ScopeAdmin, nil, "test")
+	require.NoError(t, err)
+	ch := daemon.Changed()
+	assert.True(t, ch == daemon.Changed(), "one channel until it fires")
+	_, ok := daemon.Authenticate(secret)
+	require.True(t, ok)
+	_, err = daemon.List()
+	require.NoError(t, err)
+	assert.False(t, fired(ch), "a read of an unchanged file is no change")
+
+	_, _, err = daemon.Create("other", ScopeViewer, nil, "test")
+	require.NoError(t, err)
+	assert.True(t, fired(ch), "a mutation through the store")
+
+	ch = daemon.Changed()
+	assert.False(t, fired(ch), "a fresh channel after it fired")
+	_, err = Open(daemon.FilePath()).Revoke(tok.ID, "cli")
+	require.NoError(t, err)
+	assert.False(t, fired(ch), "another process's write is not seen before a read")
+	_, err = daemon.List()
+	require.NoError(t, err)
+	assert.True(t, fired(ch), "another process's write, once a read noticed it")
+}
+
 // TestExpiredTokenRefused: a token past its expiry is refused.
 func TestExpiredTokenRefused(t *testing.T) {
 	s := tempStore(t)
@@ -155,4 +193,62 @@ func TestParseExpiry(t *testing.T) {
 	assert.ErrorIs(t, err, ErrExpiresInPast)
 	_, err = ParseExpiry("soon", now)
 	assert.Error(t, err)
+}
+
+// TestCreateKindMarksTheHubToken: only CreateKind sets a kind (KindHub
+// only); Create never does, rotation keeps it, and it round-trips the file.
+func TestCreateKindMarksTheHubToken(t *testing.T) {
+	s := tempStore(t)
+	plain, _, err := s.Create("ci", ScopeOperator, nil, "test")
+	require.NoError(t, err)
+	assert.Empty(t, plain.Kind)
+	_, _, err = s.CreateKind("x", ScopeOperator, "other", "test")
+	require.Error(t, err)
+	hub, secret, err := s.CreateKind("hub-operator", ScopeOperator, KindHub, "test")
+	require.NoError(t, err)
+	assert.Equal(t, KindHub, hub.Kind)
+	got, ok := Open(s.FilePath()).Authenticate(secret)
+	require.True(t, ok)
+	assert.Equal(t, KindHub, got.Kind, "read back from the file")
+	rotated, _, err := s.Rotate(hub.ID, "test")
+	require.NoError(t, err)
+	assert.Equal(t, KindHub, rotated.Kind, "rotation keeps the kind")
+}
+
+// TestSetKindRestampsAKindlessTokenAndKeepsItsSecret: SetKind restores
+// KindHub on a token whose kind a rewrite dropped, keeping its id, secret
+// and scope; it leaves a token already of that kind alone, and refuses
+// another kind already set, an unknown kind and an unknown id.
+func TestSetKindRestampsAKindlessTokenAndKeepsItsSecret(t *testing.T) {
+	s := tempStore(t)
+	tok, secret, err := s.Create("hub-operator", ScopeOperator, nil, "test")
+	require.NoError(t, err)
+	require.Empty(t, tok.Kind)
+
+	got, err := s.SetKind(tok.ID, KindHub, "test")
+	require.NoError(t, err)
+	assert.Equal(t, KindHub, got.Kind)
+	assert.Equal(t, tok.Hash, got.Hash)
+	assert.Equal(t, tok.Scope, got.Scope)
+	read, ok := Open(s.FilePath()).Authenticate(secret)
+	require.True(t, ok, "the same secret still authenticates")
+	assert.Equal(t, tok.ID, read.ID)
+	assert.Equal(t, KindHub, read.Kind, "read back from the file")
+
+	again, err := s.SetKind(tok.ID, KindHub, "test")
+	require.NoError(t, err)
+	assert.Equal(t, KindHub, again.Kind)
+
+	_, err = s.SetKind(tok.ID, "other", "test")
+	require.Error(t, err)
+	_, err = s.SetKind("nope", KindHub, "test")
+	require.ErrorIs(t, err, ErrNotFound)
+
+	// A kind other than the one asked for is never overwritten.
+	require.NoError(t, s.mutate(func(tokens []Token) ([]Token, error) {
+		tokens[0].Kind = "future"
+		return tokens, nil
+	}))
+	_, err = s.SetKind(tok.ID, KindHub, "test")
+	assert.ErrorIs(t, err, ErrKindConflict)
 }
