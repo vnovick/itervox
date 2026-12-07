@@ -25,3 +25,4 @@ internal/agent/isolation_sandboxexec.go regexQuote | macOS sandbox-exec mechanis
 internal/agent/isolation_sandboxexec.go sandboxExec.EgressAvailable | macOS sandbox-exec egress (network allowlist), reached via isolation_platform_darwin.go; deadcode analyses the linux build
 internal/agent/isolation_sandboxexec.go sandboxExec.EgressBridge | macOS sandbox-exec egress (network allowlist), reached via isolation_platform_darwin.go; deadcode analyses the linux build
 internal/agent/isolation_sandboxexec.go writeSandboxExecEgress | macOS sandbox-exec egress (network allowlist), reached via isolation_platform_darwin.go; deadcode analyses the linux build
+internal/guardrails/audit_patch.go AuditPatch | patch-only audit (no repository, so the test-path hunk heuristic); used by internal/referee rule tests (cross-package); production audits read the repository through AuditDiff

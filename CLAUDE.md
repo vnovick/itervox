@@ -309,8 +309,21 @@ only the event loop mutates them.
   screen/keys (`tmuxSessions.target`), drops nothing into the loop but
   `RecordFeedEvent` (`terminal_attached` / `terminal_detached`, never
   terminal bytes). A read-only attach is `tmux attach-session -r` AND the
-  daemon writes nothing to it. The hub refuses the ticket route, the socket
-  and any WebSocket upgrade (`terminal_not_proxied`). Unix only
+  daemon writes nothing to it. Through the hub the terminal is READ-ONLY and
+  brokered (`internal/hub/terminal*.go`, `internal/server/terminal_hub.go`):
+  the hub mints a read ticket with its operator member token, which is
+  marked `apitokens.KindHub` (set only at hub enrolment: `CreateKind`, and
+  `SetKind` to re-stamp a mark an older member's rewrite dropped, keeping
+  the secret — never replace the token for a missing kind; besides each
+  look-up, `hub.Config.MemberTokenCheck` → `hubCheckMemberToken` re-stamps
+  every cached member token on each member refresh, from the discovery
+  goroutine, and never creates or revokes); the member trusts
+  the caller header (`X-Itervox-Hub-Caller`) only on a KindHub token, never
+  issues one a write ticket, and names the person (`hub:<name>`). The hub
+  checks the socket's Origin itself, dials the member with no browser
+  credentials, relays only resize and control frames from the browser, and
+  closes with 4403 when the hub token or the member token loses access. Any
+  other WebSocket upgrade is still `terminal_not_proxied`. Unix only
   (`tmuxctl.AttachSupported`).
 - `ExternalSessions` (#178 step 3) is event-loop state.
   Discovery of sessions started by hand (`internal/extsessions`, read-only:
@@ -500,6 +513,62 @@ self-merge (PATH shims for `git`, `gh`, `glab`), and a human approval for
   fails closed). `ReviewVerdict.Backend` is stamped by the loop for the
   second-opinion check. `guardrails.lanes` is load-time config, NOT in the
   cfgMu allowlist.
+- **Stack split** (`guardrails.lanes.split`, `push: daemon` only,
+  `internal/orchestrator/stack_split.go`): worker-side, like `daemonPush`.
+  After the verify gate the worker sorts the run's files (`Lanes.SplitPaths`:
+  human lane vs the rest, lockfiles and handoffs with the code), builds
+  code-only / pipeline-only commits on the merge base through a temporary
+  index (gitexec), runs `hooks.after_create` and then the profile's `verify`
+  checks on them in a temporary worktree, and pushes lower then top through
+  `daemonPush` (top on the issue branch, `reset --soft` to a commit with the
+  run's own tree). It never pushes over a lower branch it did not push (an
+  existing remote `<branch>-code`/`-pipeline` at another commit → one
+  combined PR). The decision reaches the loop only as `EventStackSplit` →
+  `State.StackSplits` (per issue, persisted to `stack_splits.json` by the
+  ledger writer, pruned on terminal, one `stack_split` feed event per
+  decision); `StackSplitRecord.LowerSHA` is the commit last pushed to the
+  lower branch. A later run of the issue reads the record from `Snapshot()`
+  (off the loop) and, while the remote lower branch is still `LowerSHA`,
+  keeps the split: it fast-forwards the lower branch (or leaves it) and
+  stacks a new top, never re-splitting from scratch. `merge_pr` asks
+  `MergeLaneRefusalForPR` (PR number through `EventMergeLaneCheck`; the
+  loop answers with both lanes, and the PR's head is read with
+  `gh pr view --json headRefOid` off the loop, only for that PR): a
+  code-first split's lower PR is judged by the code side's lane only while
+  its head is `LowerSHA` (then merged with `--match-head-commit`);
+  everything else keeps the issue's `PushLanes` record (a split's pipeline
+  files when the issue has none: fail closed). PR detection
+  (`prdetector.Detect` with a skip) never continues a lower branch as the issue's
+  PR. An agent's own pushes are never split
+  (`config.StackSplitIgnoredReason` → startup warning).
+- **Lane reasons and the Lanes view.** The audit rules (`referee audit`'s
+  table) live in `internal/guardrails` (`audit_rules.go`, the JS/TS/lint
+  rules in `audit_rules_web.go`, `AuditPatch`, `AuditRange`; the working
+  tree's untracked files are read through an `os.Root`, never via the
+  index, and audited as one all-added change), shared by the referee and
+  the daemon — guardrails cannot import referee. Every audit diff is
+  `-U<AuditContext>` (20): `AuditPatch` is a context-line reader (head line
+  numbers count context lines; a change's `hunk.before` holds the head
+  lines above it, so a hunk rule sees the array or `rules` block it sits
+  in; a `+++ ` line inside a hunk is an added line) and runs every
+  `hunkRules` entry. `maxAuditPatchBytes` (4 MiB) caps that larger patch
+  (cut at a whole line, `Truncated`). Reasons (`guardrails.LaneReason`:
+  `finding` file:line, `lane_rule` path → pattern, `tool_behaviour`
+  reserved) are computed **by the daemon only**: the hook sends the pushed
+  refs (`ApprovalRequest.Refs`; `Reasons` is `json:"-"`), and
+  `RequestGuardrailApproval` recomputes them (`AgentPushReasons`, git on the
+  HTTP goroutine, never the loop) or marks them unavailable (paths only,
+  never the hook's text); a daemon push uses `raiseGuardrailApproval` with
+  `PushReasons`. They ride on `InputRequiredEntry.GuardrailLaneReasons`.
+  A finding's `Text` (the added line) is operator scope: `String` /
+  `Markdown` (question text = tracker comment, run context
+  `PendingReasons` for Slack, `itervox watch`) never include it, and
+  `snapshotForScope` (`inputRequiredForScope`) and `lanesForScope` strip it
+  below operator. `GET /api/v1/issues/{identifier}/lanes` (viewer) is
+  `Orchestrator.WorktreeLanes`: git on the caller's goroutine like
+  `WorktreeDiff`, `StackSplits` / `PushLanes` / the pending approval read
+  only through `Snapshot()`. Finding de-duplication is map-based and
+  capped (no scans of kept output). No new State.
 
 ### Workspace port ledger is workspace state, not `State`
 
@@ -842,7 +911,7 @@ mcpserver (`itervox mcp` stdio MCP server — an HTTP client of the daemon's
 
 hub (the itervox hub, #228 — election, member set, scoped proxy, merged feed,
      Notifier; #229 notification settings, channel registry, digests and
-     snooze, all hub-side state; imports apitokens, atomicfs, metrics, chi and fsnotify only,
+     snooze, all hub-side state; imports apitokens, atomicfs, cors, logging, metrics, winflock, chi and fsnotify only,
      never orchestrator, server or config: it reaches every member, its own
      project included, over HTTP. Its tests import server for real members)
      └── hub/slack (#230 Slack channel over Socket Mode — imports hub,
@@ -860,9 +929,15 @@ evals (internal/evals: profile eval scenarios, judges, live runs and saved
 
 referee (internal/referee: the CI referee behind `itervox referee` and the
          standalone cmd/referee — imports attest, config, gitexec,
-         guardrails; never orchestrator. Its policy is read from the base
+         guardrails, logging, procgroup (`referee diff` runs probes in
+         their own process group); never orchestrator. Its policy is read from the base
          ref only, never the working tree. `itervox referee` dispatches
          before loadDotEnv so checks never inherit .itervox/.env)
+     └── referee/adapters (tool adapters behind `referee envcheck` and `diff`:
+         built-in and generic deploy-tool adapters, install scans, probe
+         parsing — stdlib only, gitexec at most; imported by
+         internal/referee alone, never the daemon:
+         TestAdaptersImportGuard)
 
 cmd/itervox (wires everything)
 ```
@@ -976,7 +1051,7 @@ Before claiming `context.WithTimeout(ctx, 0)` causes immediate cancellation:
 1. **Check the field-specific parser** — timeout fields are mixed:
    - `agent.turn_timeout_ms`: `intField`; `<= 0` reaches runtime and intentionally disables the hard turn timeout because agent runners call `context.WithTimeout` only when the value is `> 0`.
    - `agent.read_timeout_ms`: `positiveIntField`; `<= 0` is replaced with the 30s default and cannot reach the read-deadline path from config.
-   - `agent.stall_timeout_ms`: `intField`; `<= 0` reaches runtime and disables `ReconcileStalls`.
+   - `agent.stall_timeout_ms`: `intField`; `<= 0` reaches runtime and disables `ReconcileStalls` for runs whose profile sets no `stall_timeout_ms` of its own. Profile timeouts (`agent.profiles.<name>.read_timeout_ms` / `turn_timeout_ms` / `stall_timeout_ms`) accept only positive values; a `model_server` profile without them gets larger defaults while the run uses the profile's own backend (`ProfileTimeouts` takes the run's backend; the stall map is per run, `runStallTimeouts`), never below the agent-level value and never turning on an agent-level 0. Every read/turn/stall timeout, agent-level or per profile, is refused above `config.MaxTimeoutMs` (30 days) at load: `time.Duration(ms) * time.Millisecond` overflows past ~9.2e12 ms.
    - `hooks.timeout_ms`: `intField` followed by an explicit fallback; `<= 0` becomes the 60s hook default during config load.
 2. **Check what the config default is** — look at `config.go:defaultConfig()` / `LoadFromFrontMatter` before flagging timeout behavior.
 
