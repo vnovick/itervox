@@ -29,7 +29,7 @@ type modelServerTurn struct {
 
 type modelServerRunner struct {
 	mu    sync.Mutex
-	turns map[string]modelServerTurn // by the issue identifier in the prompt
+	turns map[string]modelServerTurn // each issue's first turn, by the identifier in the prompt
 }
 
 func (r *modelServerRunner) RunTurn(ctx context.Context, _ agent.Logger, _ func(agent.TurnResult), _ *string, prompt, _, command, _, _ string, readTimeoutMs, turnTimeoutMs int, _ agent.PermissionMode) (agent.TurnResult, error) {
@@ -41,9 +41,17 @@ func (r *modelServerRunner) RunTurn(ctx context.Context, _ agent.Logger, _ func(
 			id = candidate
 		}
 	}
-	r.turns[id] = modelServerTurn{
-		command: command, set: slices.Clone(env.Set), vars: slices.Clone(env.Vars),
-		readTimeoutMs: readTimeoutMs, turnTimeoutMs: turnTimeoutMs,
+	// Only an issue's first turn is kept. The memory tracker leaves every
+	// issue active, so a finished issue is dispatched again on a later
+	// tick, and that run no longer has M-4's backend switch: a success
+	// clears the per-issue backend override (G-07). Keeping the last turn
+	// made the assertions depend on whether a second run started before
+	// the slowest issue's first one.
+	if _, seen := r.turns[id]; !seen {
+		r.turns[id] = modelServerTurn{
+			command: command, set: slices.Clone(env.Set), vars: slices.Clone(env.Vars),
+			readTimeoutMs: readTimeoutMs, turnTimeoutMs: turnTimeoutMs,
+		}
 	}
 	r.mu.Unlock()
 	return agent.TurnResult{SessionID: "s", ResultText: "ok"}, nil
@@ -169,4 +177,82 @@ func TestReconcileStallsUsesTheProfileStallTimeout(t *testing.T) {
 	state = orchestrator.ReconcileStalls(state, off, map[string]int{"slow": 60_000}, time.Now(), events, nil)
 	assert.NotContains(t, state.Running, "slow", "a profile's own stall_timeout_ms applies")
 	assert.Contains(t, state.Running, "plain", "agent-level stall detection stays off for the rest")
+}
+
+// silentRunner never reports progress: each turn blocks until its context
+// ends, which only stall detection (or the test's end) does here.
+type silentRunner struct {
+	mu        sync.Mutex
+	started   map[string]int // turns started, by identifier
+	cancelled map[string]int // turns whose context ended, by identifier
+}
+
+func (r *silentRunner) RunTurn(ctx context.Context, _ agent.Logger, _ func(agent.TurnResult), _ *string, prompt, _, _, _, _ string, _, _ int, _ agent.PermissionMode) (agent.TurnResult, error) {
+	id := ""
+	for _, candidate := range []string{"S-1", "S-2"} {
+		if strings.Contains(prompt, candidate) {
+			id = candidate
+		}
+	}
+	r.mu.Lock()
+	r.started[id]++
+	r.mu.Unlock()
+	<-ctx.Done()
+	r.mu.Lock()
+	r.cancelled[id]++
+	r.mu.Unlock()
+	return agent.TurnResult{}, ctx.Err()
+}
+
+func (r *silentRunner) counts(id string) (started, cancelled int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.started[id], r.cancelled[id]
+}
+
+// TestEventLoopKeepsTheProfileStallTimeoutAcrossARename runs the event
+// loop's stall detection: a run of a profile with a long stall_timeout_ms
+// survives the silence that stops a plain run (the loop hands
+// ReconcileStalls the profile's timeout), and it keeps that timeout after
+// the operator renames the profile mid-run (the timeout is the run's, not
+// looked up by the old name on every tick).
+func TestEventLoopKeepsTheProfileStallTimeoutAcrossARename(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Agent.MaxConcurrentAgents = 2
+	cfg.Polling.IntervalMs = 20
+	cfg.Agent.MaxTurns = 1
+	cfg.Agent.Command = "claude"
+	cfg.Agent.StallTimeoutMs = 100
+	cfg.Agent.MaxRetryBackoffMs = 60_000
+	cfg.PromptTemplate = "{{ issue.identifier }}"
+	slow := config.AgentProfile{Command: "claude", StallTimeoutMs: 60_000}
+	cfg.Agent.Profiles = map[string]config.AgentProfile{"slow": slow}
+	mt := tracker.NewMemoryTracker([]domain.Issue{
+		makeIssue("i1", "S-1", "Todo", nil, nil),
+		makeIssue("i2", "S-2", "Todo", nil, nil),
+	}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	runner := &silentRunner{started: map[string]int{}, cancelled: map[string]int{}}
+	orch := orchestrator.New(cfg, mt, runner, nil)
+	orch.SetIssueProfile("S-1", "slow")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	go orch.Run(ctx) //nolint:errcheck
+
+	require.Eventually(t, func() bool {
+		a, _ := runner.counts("S-1")
+		b, _ := runner.counts("S-2")
+		return a > 0 && b > 0
+	}, 8*time.Second, 5*time.Millisecond, "both issues start")
+	// The operator renames the profile while S-1 runs under it.
+	orch.SetProfilesCfg(map[string]config.AgentProfile{"slow-renamed": slow})
+
+	require.Eventually(t, func() bool {
+		_, b := runner.counts("S-2")
+		return b > 0
+	}, 8*time.Second, 5*time.Millisecond, "the plain run stalls after 100 ms of silence")
+	// Three more stall windows, and many ticks, past the plain run's stall.
+	time.Sleep(300 * time.Millisecond)
+	started, cancelled := runner.counts("S-1")
+	assert.Equal(t, 1, started)
+	assert.Zero(t, cancelled, "the profile's 60 s stall timeout still applies to its run")
 }

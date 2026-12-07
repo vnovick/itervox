@@ -1238,8 +1238,7 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath string) (*Config, error) {
 	if err := ValidateIsolationMode("agent.isolation", cfg.Agent.Isolation, false); err != nil {
 		return nil, err
 	}
-	cfg.Agent.Egress = strings.TrimSpace(strField(agent, "egress", EgressOff))
-	if err := ValidateEgressMode("agent.egress", cfg.Agent.Egress, false); err != nil {
+	if cfg.Agent.Egress, err = egressModeField(agent, "agent.egress", EgressOff, false); err != nil {
 		return nil, err
 	}
 	if cfg.Agent.EgressAllow, err = parseEgressAllow(agent, "agent.egress_allow"); err != nil {

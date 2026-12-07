@@ -50,6 +50,40 @@ func TestRunChecksReachCompletedRun(t *testing.T) {
 	assert.Nil(t, hist[2].Checks, "no gate ran")
 }
 
+// TestStalledRunKeepsRunChecks: stall detection deletes the Running entry
+// before the exit arrives, so the stall exit it sends must still carry what
+// the run's gates recorded; the stalled run's CompletedRun keeps them.
+func TestStalledRunKeepsRunChecks(t *testing.T) {
+	f := newProvenanceFixture(t)
+	f.cfg.Agent.StallTimeoutMs = 1
+	entry := f.start(t)
+	require.NotNil(t, entry.run)
+	ctx := context.WithValue(t.Context(), runHandleKey{}, entry.run)
+	at := time.Now().Add(-30 * time.Second)
+	recordSignedGate(ctx, []config.VerifyCheck{{Name: "lint"}}, verifyVerdict{
+		Records: []attest.Record{{Kind: attest.KindCheck, Name: "lint"}, {Kind: attest.KindSeal}},
+	}, "20261120T100000Z_coder", at)
+	recordEvidenceGate(ctx, []string{"tests"}, evidenceVerdict{}, at)
+	entry.StartedAt = time.Now().Add(-time.Minute)
+
+	events := make(chan OrchestratorEvent, 4)
+	f.state = ReconcileStalls(f.state, f.cfg, nil, time.Now(), events, nil)
+	ev := <-events
+	require.Equal(t, TerminalStalled, ev.RunEntry.TerminalReason)
+	f.state = f.o.handleEvent(t.Context(), f.state, ev)
+
+	hist := f.o.RunHistory()
+	require.NotEmpty(t, hist)
+	got := hist[len(hist)-1]
+	assert.Equal(t, "stalled", got.Status)
+	require.NotNil(t, got.Checks, "the stalled run's gate outcomes reach its CompletedRun")
+	require.NotNil(t, got.Checks.Signed)
+	assert.True(t, got.Checks.Signed.Passed)
+	assert.Equal(t, []string{"lint"}, got.Checks.Signed.Required)
+	require.NotNil(t, got.Checks.Evidence)
+	assert.True(t, got.Checks.Evidence.Passed)
+}
+
 // TestCheckEvidenceNamesFailedChecks: the verdict names each unmet check,
 // "ci" included, alongside its reason.
 func TestCheckEvidenceNamesFailedChecks(t *testing.T) {
@@ -58,4 +92,27 @@ func TestCheckEvidenceNamesFailedChecks(t *testing.T) {
 	assert.False(t, v.ok())
 	assert.Equal(t, []string{"tests", "lint", "ci"}, v.FailedNames)
 	assert.Len(t, v.Missing, 3)
+}
+
+// TestSnapshotCopyCarriesRunChecks: a snapshot copy of a live run has no
+// handle, so it carries the gate outcomes recorded so far as Checks (the
+// evidence report reads a live run from the snapshot); a run whose gates
+// have not run carries none.
+func TestSnapshotCopyCarriesRunChecks(t *testing.T) {
+	h := &runHandle{id: "run-1"}
+	ctx := context.WithValue(t.Context(), runHandleKey{}, h)
+	recordEvidenceGate(ctx, []string{"tests"}, evidenceVerdict{}, time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC))
+	s := State{Running: map[string]*RunEntry{
+		"id1": {Issue: domain.Issue{ID: "id1", Identifier: "ENG-1"}, RunID: "run-1", run: h},
+		"id2": {Issue: domain.Issue{ID: "id2", Identifier: "ENG-2"}, RunID: "run-2", run: &runHandle{id: "run-2"}},
+	}}
+
+	snap := s.Clone()
+	got := snap.Running["id1"]
+	assert.Nil(t, got.run, "a copy never holds the worker's handle")
+	require.NotNil(t, got.Checks)
+	require.NotNil(t, got.Checks.Evidence)
+	assert.True(t, got.Checks.Evidence.Passed)
+	assert.Nil(t, snap.Running["id2"].Checks, "no gate ran")
+	assert.Equal(t, got.Checks, snap.Clone().Running["id1"].Checks, "a copy of a copy keeps them")
 }

@@ -244,7 +244,8 @@ func TestWatchHighlightsInputAndApprovalWithReplyCommand(t *testing.T) {
 	url := d.srv.URL
 	for _, want := range []string{
 		"NEEDS YOU",
-		"? ENG-3      question: Which database should I use? Postgres or SQLite?",
+		// the lane's one-line summary: the question's first line (#355)
+		"? ENG-3      question: Which database should I use?\n",
 		"→ itervox reply --url " + url + ` ENG-3 "<your answer>"`,
 		"! ENG-4      approval: Agent wants to run: `vercel --prod`",
 		"→ itervox approve --url " + url + " ENG-4",

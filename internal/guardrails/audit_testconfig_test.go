@@ -100,6 +100,12 @@ func TestTestConfigDefineConfigWrappers(t *testing.T) {
 			exact, _ := auditBoth(t, r, base, head)
 			require.Len(t, exact, 1, "%v", exact)
 			assert.True(t, strings.HasPrefix(exact[0], path+":"), exact[0])
+			// The heuristic flags the same line (the opener shares it), so
+			// the whole-file reader must be seen reading the wrapper itself.
+			found, ok := testConfigFindings(path, []byte(fmt.Sprintf(cfg, "'node_modules'")), []byte(fmt.Sprintf(cfg, "'node_modules', \"src/flaky.test.ts\"")))
+			require.True(t, ok, "the whole-file reader cannot read the %s wrapper", path)
+			require.Len(t, found, 1, "%+v", found)
+			assert.Equal(t, exact[0], fmt.Sprintf("%s:%d", found[0].Path, found[0].Line))
 		})
 	}
 }
@@ -164,12 +170,14 @@ func TestTestConfigFallsBackToTheHunkHeuristic(t *testing.T) {
 	assert.False(t, ok)
 
 	// An untracked config in the working tree: read whole, the array
-	// opener far above the entry.
+	// opener far above the entry. optimizeDeps.exclude is not a test
+	// exclude, but the heuristic (which sees the whole untracked file as
+	// one hunk) counts it, so only a whole-file read reports line 35 alone.
 	var entries strings.Builder
 	for i := range 30 {
 		fmt.Fprintf(&entries, "      'fixtures/%02d',\n", i)
 	}
-	body := "export default defineConfig({\n  test: {\n    exclude: [\n" + entries.String() + "      'src/flaky.test.ts',\n    ],\n  },\n});\n"
+	body := "export default defineConfig({\n  optimizeDeps: { exclude: ['src/dep.test.ts'] },\n  test: {\n    exclude: [\n" + entries.String() + "      'src/flaky.test.ts',\n    ],\n  },\n});\n"
 	require.NoError(t, os.WriteFile(filepath.Join(r.work, "vitest.config.ts"), []byte(body), 0o644))
 	res, err := AuditRange(context.Background(), r.work, head, "")
 	require.NoError(t, err)
@@ -177,7 +185,7 @@ func TestTestConfigFallsBackToTheHunkHeuristic(t *testing.T) {
 	for _, f := range res.Findings {
 		got = append(got, fmt.Sprintf("%s:%d %s", f.Path, f.Line, f.Rule))
 	}
-	assert.Equal(t, []string{"vitest.config.ts:34 test_path_ignored"}, got)
+	assert.Equal(t, []string{"vitest.config.ts:35 test_path_ignored"}, got)
 }
 
 // The tokenizer: comments, regex literals, nested template substitutions

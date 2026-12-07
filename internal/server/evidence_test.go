@@ -145,21 +145,31 @@ func TestIssueEvidenceUnavailableAndErrors(t *testing.T) {
 }
 
 // TestFeedLeavesActorsOutBelowOperator: GET /api/v1/feed carries who
-// answered an approval to operators and admins only.
+// answered an approval, or who attached a terminal (whose events name the
+// principal in Via), to operators and admins only.
 func TestFeedLeavesActorsOutBelowOperator(t *testing.T) {
 	ss := newScopedServer(t)
-	ss.srv.dispatch = fakeFeedDispatch{events: []FeedEvent{{Seq: 1, Kind: "guardrail_approved", Identifier: "ENG-7",
-		Payload: FeedPayload{Via: "dashboard", Actor: "dashboard:tok_1"}}}}
-	for scope, want := range map[apitokens.Scope]string{
-		apitokens.ScopeViewer: "", apitokens.ScopeOperator: "dashboard:tok_1", apitokens.ScopeAdmin: "dashboard:tok_1",
+	ss.srv.dispatch = fakeFeedDispatch{events: []FeedEvent{
+		{Seq: 1, Kind: "guardrail_approved", Identifier: "ENG-7", Payload: FeedPayload{Via: "dashboard", Actor: "dashboard:tok_1"}},
+		{Seq: 2, Kind: "terminal_attached", Identifier: "s1", Payload: FeedPayload{Reason: "read_only", Via: "dashboard:tok_1"}},
+		{Seq: 3, Kind: "terminal_detached", Identifier: "s1", Payload: FeedPayload{Reason: "read_only", Via: "hub:mac", Outcome: "token_revoked"}},
+	}}
+	for scope, want := range map[apitokens.Scope][3]string{
+		apitokens.ScopeViewer:   {"", "", ""},
+		apitokens.ScopeOperator: {"dashboard:tok_1", "dashboard:tok_1", "hub:mac"},
+		apitokens.ScopeAdmin:    {"dashboard:tok_1", "dashboard:tok_1", "hub:mac"},
 	} {
 		rec := doReq(t, ss.srv, http.MethodGet, "/api/v1/feed", ss.secrets[scope])
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		var page FeedPage
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &page))
-		require.Len(t, page.Events, 1)
-		assert.Equal(t, want, page.Events[0].Payload.Actor, scope)
-		assert.Equal(t, "dashboard", page.Events[0].Payload.Via, scope)
+		require.Len(t, page.Events, 3)
+		assert.Equal(t, want[0], page.Events[0].Payload.Actor, scope)
+		assert.Equal(t, "dashboard", page.Events[0].Payload.Via, scope, "an approval's Via is the channel")
+		assert.Equal(t, want[1], page.Events[1].Payload.Via, scope)
+		assert.Equal(t, want[2], page.Events[2].Payload.Via, scope)
+		assert.Equal(t, "read_only", page.Events[1].Payload.Reason, scope)
+		assert.Equal(t, "token_revoked", page.Events[2].Payload.Outcome, scope)
 	}
 }
 

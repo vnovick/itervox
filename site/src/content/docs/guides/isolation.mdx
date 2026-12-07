@@ -156,7 +156,9 @@ without a sandbox nothing stops the agent from opening a connection itself.
   (`ANTHROPIC_BASE_URL=https://llm.example.com claude`, also
   `OPENAI_BASE_URL` / `OPENAI_API_BASE`, in the command or the daemon's
   environment): its host and port are allowed; one on loopback
-  (`http://127.0.0.1:8000`) is reached directly instead;
+  (`localhost`, `127.0.0.1`, `::1`, `0.0.0.0` or `::`, e.g.
+  `http://127.0.0.1:8000`) is reached directly instead. Another local
+  address (`127.0.0.2`, a link-local address) is not bridged and is refused;
 - registries: `registry.npmjs.org`, `registry.yarnpkg.com`, `pypi.org`,
   `files.pythonhosted.org`, `proxy.golang.org`, `sum.golang.org`,
   `crates.io`, `index.crates.io`, `static.crates.io`, `rubygems.org`.
@@ -180,7 +182,7 @@ its environment.
 
 **What the agent sees:** `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY` (and
 the lower-case spellings) name the proxy on its loopback, `NO_PROXY` covers
-loopback, `NODE_USE_ENV_PROXY=1` makes Node's `fetch` honour them, and
+loopback (`localhost,127.0.0.1,::1,0.0.0.0,::`), `NODE_USE_ENV_PROXY=1` makes Node's `fetch` honour them, and
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` stops Claude Code's telemetry,
 error reports and update checks, which the allowlist would refuse anyway. A
 refused request gets `403` with `itervox egress: <host>:<port> refused
@@ -195,7 +197,8 @@ refused request gets `403` with `itervox egress: <host>:<port> refused
   directory is bound into the sandbox; the directory holding every run's
   directory is hidden. Inside the sandbox Itervox first starts a tiny
   forwarder (the `itervox` binary itself) that listens on the sandbox's
-  `127.0.0.1` — the proxy port (3128) and the daemon's API port, so the
+  loopback (every address: `127.0.0.1`, `0.0.0.0`, and `::1` where the
+  kernel has IPv6) — the proxy port (3128) and the daemon's API port, so the
   guardrail shims and agent actions still work, plus a loopback model
   server's port — and pipes each connection to its socket; then it becomes
   the agent (exec, so the agent keeps the pid, the prompt on fd 3 and the
