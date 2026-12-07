@@ -1,8 +1,10 @@
 # Skills Inventory & Capability Analytics
 
-The Skills Inventory surfaces every Claude Code / Codex capability your project carries — skills, plugins, MCP servers, hooks, and instruction docs — alongside an analyzer that flags duplicates, bloat, runtime drift, and unused config. In v0.2.0 this is a direct inventory and recommendations surface; normalized capability graph fields are reserved for a later phase. Runtime evidence (session logs) tells you which capabilities are *actually loaded* at runtime vs. just configured.
+The Skills Inventory surfaces every Claude Code / Codex / Oh My Pi (omp) capability your project carries — skills, plugins, MCP servers, hooks, and instruction docs — alongside an analyzer that flags duplicates, bloat, runtime drift, and unused config. In v0.2.0 this is a direct inventory and recommendations surface; normalized capability graph fields are reserved for a later phase. Runtime evidence (session logs) tells you which capabilities are *actually loaded* at runtime vs. just configured.
 
 The feature lives at **Repo Analysis → Capabilities** (`/repo#capabilities`; it moved there from Settings in #200), with the runtime analytics under **Repo Analysis → Runtime usage and cost** (`/repo#usage`). No external dependencies; everything is read from the local filesystem and `~/.itervox/logs/`.
+
+The Capabilities tiles are Skills, Subagents, Plugins, MCP Servers, Hooks, Instructions, **Commands** and **Extensions**. Commands lists every slash command the inventory carries, per provider: omp commands (`/<name>`), Codex and omp prompt templates (`/prompts:<name>`), and commands Claude plugins declare. Extensions lists omp extension modules and custom tools, with project-level extensions marked "loads without a trust step"; omp plugins show their version in the Plugins list. Commands and extensions are not counted in the context budget (a command loads only when run; extensions are code).
 
 ---
 
@@ -22,14 +24,77 @@ The feature lives at **Repo Analysis → Capabilities** (`/repo#capabilities`; i
 | Codex custom prompts | `~/.codex/prompts/*.md` (top level; run as `/prompts:<name>`, listed in `Prompts`) | codex |
 | Codex superpowers hooks | `~/.codex/superpowers/hooks/hooks.json` | codex |
 | Marketplace provenance | `~/.agents/.skill-lock.json` | (overlay) |
+| omp skills | `.omp/skills/<name>/SKILL.md` in the project and every parent up to the repository root (closest first), `<omp agent dir>/skills/<name>/SKILL.md` (one level; `description` required, `name` defaults to the directory, `enabled: false` skipped; source `project-omp` / `user-omp`) | omp |
+| omp agents | the nearest `.omp/agents/*.md` at or above the project, `<omp agent dir>/agents/*.md` (`name` and `description` required; listed as subagents) | omp |
+| omp commands | `<project>/.omp/commands/*.md`, `<omp agent dir>/commands/*.md` (run as `/<name>`, listed in `Commands`) | omp |
+| omp prompts | `<project>/.omp/prompts/*.md`, `<omp agent dir>/prompts/*.md` (Codex-format templates run as `/prompts:<name>`, listed in `Prompts`) | omp |
+| omp rules | `<project>/.omp/rules/*.md` and `*.mdc`, the same under `<omp agent dir>` (`enabled: false` skipped; listed in `Rules`) | omp |
+| omp custom tools | `<project>/.omp/tools/*` (`.ts`, `.js`, `.sh`, `.bash`, `.py`, `.json`, `.md`) and `tools/<name>/index.ts`, the same under `<omp agent dir>` (name and path only, never run; listed in `Tools`) | omp |
+| omp extensions | `<project>/.omp/extensions/` (`*.ts` / `*.js`, `<dir>/index.ts`, package.json `omp.extensions`) plus `.omp/settings.json` `extensions`, the same under `<omp agent dir>` (name, path, project or user; listed in `Extensions`) | omp |
+| omp plugins | `~/.omp/plugins/installed_plugins.json` and the project's `.omp/plugins/installed_plugins.json` (`name@marketplace` and version only; listed in `Plugins`) | omp |
+| omp MCP servers | `<project>/.omp/mcp.json`, then `.omp/.mcp.json`; `<omp agent dir>/mcp.json`, then `.mcp.json` (`mcpServers`, transport from `type`) | omp |
+| omp hooks | `<project>/.omp/hooks/pre/*` and `hooks/post/*`, the same under `<omp agent dir>` (one module per tool, named after the tool) | omp |
+| omp instructions | `AGENTS.md`, sticky `RULES.md`, `SYSTEM.md` and `SYSTEM_TEMPLATE.md` in the nearest non-empty `.omp/` at or above the project and in the omp agent dir (empty files skipped) | omp |
 
-**Token estimates** are heuristics: `len(file) / 4` for skill bodies, `len(command) × 2 / 4` for hook commands, `800 × server_count` for MCP tool schemas (refined to `400 × runtime_tools` once Phase-2 evidence arrives).
+**Token estimates** are heuristics: `len(file) / 4` for skill bodies, `len(command) × 2 / 4` for hook commands (0 for omp hook modules, which are code rather than prompt text), `800 × server_count` for MCP tool schemas (refined to `400 × runtime_tools` once Phase-2 evidence arrives).
+
+### Oh My Pi (omp)
+
+Oh My Pi ([`omp`](https://github.com/can1357/oh-my-pi)) keeps its project
+files in `.omp/` and its user files in its agent directory: `~/.omp/agent/`
+by default, `~/.omp/profiles/<name>/agent/` when the daemon's environment
+names a profile (`OMP_PROFILE`, else `PI_PROFILE`), the absolute path in
+`PI_CODING_AGENT_DIR` otherwise, with `PI_CONFIG_DIR` renaming the `~/.omp`
+root. The inventory reads them the way omp's own discovery does and never
+runs omp. When the project directory is the home directory, `~/.omp` is not
+read as a project `.omp/` (it is omp's user root).
+
+**Parent directories.** omp does not read every kind of file from the same
+place, and the inventory follows each rule, so a project in a monorepo
+subfolder sees the repository's `.omp/`:
+
+- skills come from `.omp/skills/` in the project directory and every parent
+  up to the repository root (the nearest directory with `.git`), or up to
+  the home directory when there is no repository, closest first;
+- `AGENTS.md`, `RULES.md`, `SYSTEM.md` and `SYSTEM_TEMPLATE.md` come only from
+  the nearest non-empty `.omp/` on that walk; omp never falls back to a
+  farther `.omp/` when the nearest one lacks the file;
+- task agents come from the nearest `.omp/agents/`, searched up to the
+  filesystem root;
+- the project plugin registry is the nearest parent `.omp/`'s, else the git
+  root's;
+- commands, prompts, rules, tools, extensions, hooks and MCP files come from
+  the project directory's own `.omp/` only.
+
+No walk enters the home directory or the shared temporary directories
+(`/tmp`, `/var/tmp`, the system temp dir), and without a repository a
+directory that holds an inactive `.omp/agent/` user layout is skipped.
+
+MCP entries never carry `env` or `headers` values, for omp as for Claude:
+the scanner does not decode them. Custom tools and extension modules are
+listed by name and path; the scanner never imports or runs them, and reads
+only a `.json` / `.md` tool's `name`, a package.json's `omp.extensions` list
+and settings.json's `extensions` list. Plugin registries contribute ids and
+versions only.
+
+**Project code runs without a trust step.** omp loads a repository's
+`.omp/extensions/` and `.omp/hooks/` without asking whether the directory is
+trusted (its extension API reports every project as trusted). The inventory
+marks project-level extensions (`NoTrustStep`), and the analyzer reports
+`OMP_PROJECT_CODE` so a cloned or agent-edited repository's code does not go
+unnoticed.
+
+For the reference checks below, an omp profile resolves omp skills and
+agents plus the skills omp also loads from other tools: the repository's
+`.claude/skills/` and `~/.agents/skills/`. omp does not read
+`~/.claude/skills/`, Claude subagents or Claude/Codex plugin directories, so
+those do not count. Claude and Codex profiles never resolve omp entries.
 
 ---
 
 ## Static analyzer (Phase 1)
 
-Ten production rules ship in `internal/skills/analyze.go`:
+Eleven production rules ship in `internal/skills/analyze.go`:
 
 | Issue ID | Severity | What it catches |
 |---|---|---|
@@ -38,11 +103,12 @@ Ten production rules ship in `internal/skills/analyze.go`:
 | `UNUSED_PROFILE` | info | Profile defined but absent from recently-active set (with Fix → set `enabled: false`) |
 | `BLOATED_PROFILE` | warn | Inventory carries > 20 MCP servers OR > 15 skills |
 | `LARGE_CONTEXT` | warn | Estimated profile cost > 50K tokens |
-| `INSTRUCTION_SHADOWING` | info | Same filename in multiple scopes (project / user / system) |
+| `INSTRUCTION_SHADOWING` | info | Same filename for the same provider in multiple scopes (project / user / system) |
 | `ORPHAN_MCP` | info | Configured MCP server name never appears in any skill name, description, or body |
 | `MISSING_SKILL_REF` | warn | A profile's `SOUL.md` / `INSTRUCTIONS.md` names a skill that is not found for that profile's backend (`internal/skills/validate_refs.go`) |
 | `MISSING_SUBAGENT_REF` | warn | A profile prompt names a subagent that is not found, or any subagent from a Codex profile |
 | `USER_SCOPE_REF_ON_SSH` | info | A referenced skill or subagent exists only in user scope or a user-installed plugin while SSH hosts are configured, so remote hosts may not have it |
+| `OMP_PROJECT_CODE` | info | The repository's `.omp/` holds extension or hook modules, which omp runs without a trust step (`internal/skills/analyze_omp.go`) |
 
 `STALE_SCHEDULE` remains in code as a reserved analyzer for future schedule
 inventory sources, but v0.2.0 does not populate `Inventory.Schedules` from the
@@ -98,7 +164,7 @@ Scanner failures are best-effort. If one scanner fails but another source succee
 
 Repo Analysis → Capabilities shows the last scan timestamp plus a status badge next to the **Re-scan** button. `Tracked files current` means the core config files and discovered inventory files watched during the previous scan have not changed. `Stale` means at least one tracked capability file changed or disappeared since `ScanTime`, or a watched file that was missing then has appeared (a file missing then and now does not count); click **Re-scan** to refresh the inventory and recommendations.
 
-Automatic stale detection is intentionally limited to the files the scanner tracks from known roots. Subagents are the exception: every `.claude/agents` directory (and each subfolder in it) is watched, so adding an agent file marks the inventory stale. Newly-created skill files in previously-untracked directories can still require a manual **Re-scan**. Full directory-mtime tracking and periodic background rescans are deferred so v0.2.0 does not add a noisy filesystem watcher.
+Automatic stale detection is intentionally limited to the files the scanner tracks from known roots. Subagents are the exception: every `.claude/agents` directory (and each subfolder in it) is watched, so adding an agent file marks the inventory stale. The omp roots are watched the same way: the `.omp/` path of the project and of every parent the walks look at (so a parent `.omp/` created later is noticed), the omp agent directory, their `skills/` (and each skill directory), `agents/`, `commands/`, `prompts/`, `rules/`, `tools/`, `extensions/`, `hooks/pre/` and `hooks/post/` directories, the optional `mcp.json`, `.mcp.json`, `settings.json`, `AGENTS.md`, `RULES.md`, `SYSTEM.md` and `SYSTEM_TEMPLATE.md` files, and the plugin registries. Newly-created skill files in previously-untracked directories can still require a manual **Re-scan**. Full directory-mtime tracking and periodic background rescans are deferred so v0.2.0 does not add a noisy filesystem watcher.
 
 ---
 
@@ -131,6 +197,10 @@ internal/skills/
 ├── scan_hooks.go        # Claude hooks (flat + nested form)
 ├── scan_instructions.go # CLAUDE.md / AGENTS.md (recursive, capped)
 ├── scan_codex.go        # Codex 8-path scanner + .skill-lock provenance
+├── scan_omp.go          # Oh My Pi .omp/ + agent dir (skills, agents, commands, MCP, hooks, docs)
+├── scan_omp_walk.go     # which parent .omp/ directories each omp kind is read from
+├── scan_omp_code.go     # omp tools, extensions, rules, prompts, plugin registries (listed, never run)
+├── analyze_omp.go       # OMP_PROJECT_CODE
 ├── runtime_claude.go    # Session-log JSONL parser
 ├── runtime_codex.go     # ~/.codex/history.jsonl + sessions/** parser
 ├── context_budget.go    # Per-profile cost estimator

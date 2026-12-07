@@ -60,7 +60,7 @@ export function ModelsCard({
       </div>
       <p className="text-theme-text-secondary text-[13px]">
         Populated from WORKFLOW.md. Refresh to discover new releases via the Anthropic / OpenAI
-        model APIs and, when installed, <code>opencode models</code>.
+        model APIs and, when installed, <code>opencode models</code> and <code>omp models</code>.
       </p>
 
       {backends.length === 0 ? (

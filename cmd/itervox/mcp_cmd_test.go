@@ -121,7 +121,7 @@ func TestMCPRecallUsesRetrievalRanking(t *testing.T) {
 
 	const query = "staging database"
 	want := func(budget int) memory.Selection {
-		sel, errs := memory.Resolve(f.wf, memory.Target{Profile: memory.DefaultProfile, Title: query}, budget)
+		sel, errs := memory.Resolve(f.wf, memory.Target{Profile: memory.DefaultProfile, Title: query}, budget, nil)
 		require.Empty(t, errs)
 		return sel
 	}
@@ -187,7 +187,7 @@ func TestMCPRememberCreatesProposedMemoryOnly(t *testing.T) {
 	assert.NotContains(t, e.Text, secret)
 	assert.Contains(t, text, e.ID)
 
-	sel, _ := memory.Resolve(f.wf, memory.Target{Title: "staging database read-only", Labels: []string{"database"}}, 2000)
+	sel, _ := memory.Resolve(f.wf, memory.Target{Title: "staging database read-only", Labels: []string{"database"}}, 2000, nil)
 	assert.Empty(t, sel.Entries, "a proposed entry never reaches a run")
 }
 

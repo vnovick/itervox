@@ -33,6 +33,7 @@ import (
 	"github.com/vnovick/itervox/internal/gitexec"
 	"github.com/vnovick/itervox/internal/logbuffer"
 	"github.com/vnovick/itervox/internal/logging"
+	"github.com/vnovick/itervox/internal/memory"
 	"github.com/vnovick/itervox/internal/orchestrator"
 	"github.com/vnovick/itervox/internal/outbox"
 	"github.com/vnovick/itervox/internal/prwatch"
@@ -125,7 +126,7 @@ func validateBackend(backend, profileName string, validatedBackends map[string]s
 		} else {
 			slog.Info("codex CLI validated successfully")
 		}
-	case config.BackendOpenCode, config.BackendCursor, config.BackendCustom:
+	case config.BackendOpenCode, config.BackendCursor, config.BackendOMP, config.BackendCustom:
 		resolvedCmd := cfg.Agent.Command
 		if profileName != "" {
 			if p, ok := cfg.Agent.Profiles[profileName]; ok && p.Command != "" {
@@ -160,7 +161,7 @@ func validateBackend(backend, profileName string, validatedBackends map[string]s
 	return nil
 }
 
-// validateExtraBackendCLI checks the CLI of an OpenCode, Cursor or custom
+// validateExtraBackendCLI checks the CLI of an OpenCode, Cursor, omp or custom
 // backend. A var so tests can stub the checks.
 var validateExtraBackendCLI = func(backend, command string) error {
 	switch backend {
@@ -168,6 +169,8 @@ var validateExtraBackendCLI = func(backend, command string) error {
 		return agent.ValidateOpenCodeCLICommand(command)
 	case config.BackendCursor:
 		return agent.ValidateCursorCLICommand(command)
+	case config.BackendOMP:
+		return agent.ValidateOMPCLICommand(command)
 	default:
 		return agent.ValidateCustomCommand(command, exec.LookPath)
 	}
@@ -366,6 +369,9 @@ func main() {
 		case "config":
 			runConfig(os.Args[2:])
 			return
+		case "pack": // packs (docs/design/packs.md)
+			runPack(os.Args[2:])
+			return
 		case "import":
 			runImport(os.Args[2:])
 			return
@@ -381,7 +387,7 @@ func main() {
 		case "knowledge": // the project brief
 			runKnowledge(os.Args[2:])
 			return
-		case "watch", "logs", "pause", "resume", "dispatch", "workers", "reply", "approve": // #120, #240
+		case "watch", "logs", "pause", "resume", "dispatch", "workers", "reply", "approve", "evidence": // #120, #240
 			runClientCommand(os.Args[1], os.Args[2:])
 			return
 		case "--version", "-version":
@@ -870,6 +876,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 		slog.Info("itervox: dry-run mode enabled — agents will not be dispatched")
 	}
 	orch.SetLogBuffer(logBuf)
+	defer watchPolicyChanges(orch)()                                      // approval integrity: banner + watcher reports
 	orch.RevertScan = lessonRevertScan(cfg, workflowPath)                 // #217: reverted-PR lessons
 	sessTmux := wireSessions(orch, cfg, workflowPath, demoSession != nil) // #178
 	orch.SetDepsSidecarPath(depsanalysis.SidecarPath(filepath.Dir(workflowPath)))
@@ -879,6 +886,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	orch.SetDepsOverridesFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "deps_overrides.json"))
 	orch.SetPlaybookOverridesFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "playbook_overrides.json")) // #218
 	orch.SetPushLanesFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "push_lanes.json"))                 // guardrails.lanes
+	orch.SetStackSplitsFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "stack_splits.json"))             // guardrails.lanes.split
 	orch.SetTaskSpecsFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "task_specs.json"))                 // #251
 	// Per-issue profile overrides: loaded by every generation, so they survive
 	// a WORKFLOW.md / settings reload as well as a restart.
@@ -926,6 +934,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 		orch.SetBackendHealthFile(filepath.Join(logDir, "backend_health.json"))
 		orch.SetPendingReviewsFile(pendingReviewsPath)                                      // M4-close BH-M4-2
 		orch.SetSpendFile(filepath.Join(logDir, "issue_spend.json"))                        // #136
+		orch.SetPROutcomesFile(filepath.Join(logDir, "pr_outcomes.json"))                   // outcome visibility
 		orch.SetPREventsFile(filepath.Join(logDir, "pr_events.json"))                       // #173
 		orch.SetDeferredStateMovesFile(filepath.Join(logDir, "deferred_state_moves.json"))  // #177
 		orch.SetReviewContinuationsFile(filepath.Join(logDir, "review_continuations.json")) // review and continue
@@ -1132,6 +1141,8 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 			ti.Review = reviewRow(snap, issue.Identifier)                // #135
 			app.ApplyPlaybook(&ti, *issue, snap, orch.PlaybookChooser()) // #218
 			ti.Task = issueTaskRow(orch, issue.Identifier)               // #251
+			// Cost and outcome visibility: the issue's runs and PR outcome.
+			ti.Outcome = server.IssueOutcome(historyRows(orch.RunHistory(), orch.PROutcomes()), issue.Identifier)
 			return &ti, nil
 		}
 
@@ -1242,6 +1253,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 			Playbooks:       playbooksAdapter{orch: orch},                                                 // #218: playbooks, decision logs, verify-skill issue
 			Knowledge:       newKnowledgeAdapter(orch, cfg, tr),                                           // the project brief: files + refresh requests
 			Attestations:    attestationsAdapter{orch: orch},                                              // signed checks: records + verified, off the event loop
+			Evidence:        evidenceAdapter{orch: orch},                                                  // the per-issue evidence report, off the event loop
 			Tasks:           newTasksAdapter(orch, workflowPath),                                          // #251: New task and task templates
 			SteeringPhrases: cfg.Sessions.SteeringPhrases,                                                 // #218
 		})
@@ -1679,7 +1691,7 @@ func runClear(args []string) {
 
 func runAction(args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "itervox action: expected subcommand: comment | create-issue | move-state | provide-input")
+		fmt.Fprintln(os.Stderr, "itervox action: expected subcommand: comment | create-issue | move-state | provide-input | memory-search")
 		fatalExit(1)
 	}
 
@@ -1693,6 +1705,7 @@ func runAction(args []string) {
 
 	var endpoint string
 	var body any
+	printResponse := false
 
 	switch args[0] {
 	case "comment":
@@ -1778,6 +1791,19 @@ func runAction(args []string) {
 			payload["findings"] = findings
 		}
 		body = payload
+	case "memory-search":
+		// Read-only memory search: prints the daemon's JSON answer.
+		query, limit, err := memorySearchActionArgs(args[1:], os.Stderr)
+		if errors.Is(err, flag.ErrHelp) {
+			fatalExit(0)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "itervox action memory-search:", err)
+			fatalExit(2)
+		}
+		endpoint = "/api/v1/agent-actions/" + url.PathEscape(identifier) + "/memory-search"
+		body = map[string]any{"query": query, "limit": limit}
+		printResponse = true
 	case "merge-pr":
 		// P0-C: structured wrapper around the daemon's merge_pr endpoint.
 		fs := flag.NewFlagSet("action merge-pr", flag.ExitOnError)
@@ -1795,21 +1821,55 @@ func runAction(args []string) {
 		fatalExit(1)
 	}
 
-	if err := invokeAgentAction(daemonURL+endpoint, token, body); err != nil {
+	resp, err := invokeAgentActionResponse(daemonURL+endpoint, token, body)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "itervox action: %v\n", err)
 		fatalExit(1)
+	}
+	if printResponse {
+		fmt.Println(strings.TrimSpace(string(resp)))
+		return
 	}
 	fmt.Println("ok")
 }
 
-func invokeAgentAction(endpoint, token string, body any) error {
+// memorySearchActionArgs parses `itervox action memory-search` flags:
+// --query (required, at most memory.MaxSearchQueryBytes) and --limit
+// (1..memory.MaxSearchLimit, default memory.DefaultSearchLimit): the
+// server's own bounds.
+func memorySearchActionArgs(args []string, stderr io.Writer) (string, int, error) {
+	fs := flag.NewFlagSet("action memory-search", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	query := fs.String("query", "", "what to look for in Itervox memory")
+	limit := fs.Int("limit", memory.DefaultSearchLimit, fmt.Sprintf("most results (1-%d)", memory.MaxSearchLimit))
+	if err := fs.Parse(args); err != nil {
+		return "", 0, err
+	}
+	q := strings.TrimSpace(*query)
+	if q == "" {
+		return "", 0, errors.New("--query is required")
+	}
+	if len(q) > memory.MaxSearchQueryBytes {
+		return "", 0, fmt.Errorf("--query must be at most %d bytes", memory.MaxSearchQueryBytes)
+	}
+	if *limit < 1 || *limit > memory.MaxSearchLimit {
+		return "", 0, fmt.Errorf("--limit must be between 1 and %d", memory.MaxSearchLimit)
+	}
+	return *query, *limit, nil
+}
+
+// maxAgentActionResponseBytes bounds the response an action prints.
+const maxAgentActionResponseBytes = 1 << 20
+
+// invokeAgentActionResponse posts an action and returns the response body.
+func invokeAgentActionResponse(endpoint, token string, body any) ([]byte, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return fmt.Errorf("encode request: %w", err)
+		return nil, fmt.Errorf("encode request: %w", err)
 	}
 	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return fmt.Errorf("build request: %w", err)
+		return nil, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -1817,7 +1877,7 @@ func invokeAgentAction(endpoint, token string, body any) error {
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
+		return nil, fmt.Errorf("request failed: %w", err)
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -1829,9 +1889,13 @@ func invokeAgentAction(endpoint, token string, body any) error {
 		if msg == "" {
 			msg = resp.Status
 		}
-		return fmt.Errorf("%s: %s", resp.Status, msg)
+		return nil, fmt.Errorf("%s: %s", resp.Status, msg)
 	}
-	return nil
+	out, err := io.ReadAll(io.LimitReader(resp.Body, maxAgentActionResponseBytes))
+	if err != nil {
+		return nil, fmt.Errorf("read response: %w", err)
+	}
+	return out, nil
 }
 
 func agentActionBaseURL(addr string) string {

@@ -18,6 +18,7 @@ var runtimeFilesThatMustBeIgnored = []string{
 	".WORKFLOW.md.lock",                // workflow.WithEditLock (CORE-149)
 	"WORKFLOW.md.bak",                  // init --update backup
 	".itervox/tokens.json.lock",        // apitokens store lock (#214)
+	".itervox/packs.lock.json.lock",    // packs lock flock sidecar
 	".itervox/tokens.json",             // API token hashes
 	".itervox/daemon.pid",              // pid file
 	".itervox/runtime/daemon.pid.lock", // pid lock (CORE-039)

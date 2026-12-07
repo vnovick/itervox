@@ -26,15 +26,18 @@ type profileTailInput struct {
 	// TaskInstructions is the run's `## Task instructions` block (#251),
 	// "" for none.
 	TaskInstructions string
-	Template         string // the run's base template (WORKFLOW.md body or reviewer_prompt)
-	ProfileName      string
-	Profiles         map[string]config.AgentProfile
-	Automation       *AutomationDispatch
-	Issue            domain.Issue
-	Attempt          *int
-	RunVars          map[string]any
-	ActionContext    string
-	Backend          string
+	// Skills is the run's `## Skills` block (packs §5.2, a pack profile on
+	// a backend its pack lists as inlined), "" for none.
+	Skills        string
+	Template      string // the run's base template (WORKFLOW.md body or reviewer_prompt)
+	ProfileName   string
+	Profiles      map[string]config.AgentProfile
+	Automation    *AutomationDispatch
+	Issue         domain.Issue
+	Attempt       *int
+	RunVars       map[string]any
+	ActionContext string
+	Backend       string
 }
 
 // profilePromptTail renders the profile-dependent tail of a worker prompt,
@@ -82,6 +85,8 @@ func profilePromptTail(in profileTailInput) string {
 	add(in.Playbook)
 	// #251: a New task's custom instructions, right after the playbook.
 	add(in.TaskInstructions)
+	// Packs §5.2: an inlined pack's skills, after the task instructions.
+	add(in.Skills)
 	if in.Automation != nil && in.Automation.Instructions != "" {
 		bindings := automationTriggerBindings(in.Automation)
 		maps.Copy(bindings, in.RunVars)
@@ -175,7 +180,7 @@ func ComposeEvalPrompt(in EvalPromptInput) (EvalPrompt, error) {
 	runVars := runBindings(runTimestamp, runHandoffRelPath, cfg.Workspace.BaseBranch, evidencePath, nil)
 	ruleSet := resolveRulesFor(cfg, in.ProfileName, backend)
 	runVars["rules"] = ruleSet.Binding()
-	memSel, _ := resolveMemoryFor(cfg, in.ProfileName, in.Issue, ruleSet)
+	memSel, _ := resolveMemoryFor(cfg, in.ProfileName, in.Issue, ruleSet, nil)
 	// The project brief a dispatched run of the scenario's project gets (no
 	// goal chain: an eval reads no tracker).
 	brief, _ := knowledgeBriefFor(cfg, in.Issue.ProjectSlug)
@@ -206,6 +211,7 @@ func ComposeEvalPrompt(in EvalPromptInput) (EvalPrompt, error) {
 		Rules:       ruleSet,
 		Memory:      memSel,
 		Playbook:    pb.Playbook.Block(),
+		Skills:      packSkillsBlock(cfg.Packs, in.ProfileName, profile, backend),
 		Template:    cfg.PromptTemplate,
 		ProfileName: in.ProfileName,
 		Profiles:    profiles,
@@ -219,7 +225,7 @@ func ComposeEvalPrompt(in EvalPromptInput) (EvalPrompt, error) {
 		}, false),
 		Backend: backend,
 	})
-	pc := profilePromptComponents(cfg, in.ProfileName, false, ruleSet, memSel, pb.Playbook.Block())
+	pc := profilePromptComponents(cfg, in.ProfileName, backend, false, ruleSet, memSel, pb.Playbook.Block())
 	pc.knowledge = brief
 	digest, _ := pc.digest()
 	return EvalPrompt{Text: rendered, Rules: ruleSet, Memory: memSel, Digest: digest}, nil

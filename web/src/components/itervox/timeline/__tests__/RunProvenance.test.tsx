@@ -32,7 +32,11 @@ describe('RunProvenance (#186)', () => {
         run={run({
           runId: 'run-42',
           promptDigest: DIGEST,
-          promptParts: { soul: 'aaaaaaaaaaaaaaaa', rules: 'bbbbbbbbbbbbbbbb' },
+          promptParts: {
+            soul: 'aaaaaaaaaaaaaaaa',
+            rules: 'bbbbbbbbbbbbbbbb',
+            skills: 'cccccccccccccccc',
+          },
         })}
       />,
     );
@@ -40,6 +44,8 @@ describe('RunProvenance (#186)', () => {
     expect(code).toHaveTextContent(/^0123456789ab$/);
     expect(code.getAttribute('title')).toContain('SOUL.md: aaaaaaaaaaaaaaaa');
     expect(code.getAttribute('title')).toContain('INSTRUCTIONS.md: —');
+    expect(code.getAttribute('title')).toContain('skills: cccccccccccccccc');
+    expect(code.getAttribute('title')).toContain('pack: —');
     expect(screen.getByText('run-42')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy the full prompt digest' }));

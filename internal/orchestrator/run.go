@@ -66,6 +66,9 @@ type runHandle struct {
 	// carries it, so the event loop settles a run's final usage even when
 	// the turn failed or its last progress update was dropped.
 	usage atomic.Pointer[runUsage]
+	// checks are the run's gate outcomes (evidence report), recorded by the
+	// worker (recordRunGate) and copied onto its CompletedRun at exit.
+	checks atomic.Pointer[RunChecks]
 	// steer carries operator messages from the event loop to the worker
 	// (#178). The loop only sends (non-blocking); the worker, or its runner
 	// during a live turn, receives.
@@ -82,11 +85,21 @@ type runHandle struct {
 	// by startRun before the worker starts and never changed.
 	review        *ReviewContinuation
 	noTrackerMove bool
+	// profile and policy are the run's profile and the policy fingerprint
+	// startRun recorded (policy_fingerprint.go); the worker recomputes it at
+	// its exit. Set before the worker starts and never changed.
+	profile string
+	policy  policyFingerprint
 }
 
 // runUsage is a run's cumulative usage at the end of its latest turn (#136).
 type runUsage struct {
 	input, cached, output int
+	// cacheRead / cacheWrite are the run's prompt-cache tokens: cached input
+	// (Codex and the other backends' cached_input_tokens plus Claude's
+	// cache_read_input_tokens) and Claude's cache_creation_input_tokens.
+	// Recorded on the run's history entry; not part of the token totals.
+	cacheRead, cacheWrite int
 	// cost is the latest session-cumulative cost a turn reported, and
 	// session the agent session it belongs to; nil when no turn reported one.
 	cost    *float64
@@ -96,12 +109,12 @@ type runUsage struct {
 // recordRunUsage records a run's usage after a turn: the tokens of the turns
 // before it plus the turn's own, and the turn's cost when it reported one
 // (otherwise the last reported cost stands). Worker only.
-func recordRunUsage(ctx context.Context, input, cached, output int, cost *float64, session string) {
+func recordRunUsage(ctx context.Context, input, cached, output, cacheRead, cacheWrite int, cost *float64, session string) {
 	h := runFrom(ctx)
 	if h == nil {
 		return
 	}
-	u := &runUsage{input: input, cached: cached, output: output}
+	u := &runUsage{input: input, cached: cached, output: output, cacheRead: cacheRead, cacheWrite: cacheWrite}
 	if cost != nil {
 		c := *cost
 		u.cost, u.session = &c, session
@@ -126,6 +139,7 @@ func settleRunUsage(ctx context.Context, exit *RunEntry) {
 	exit.InputTokens, exit.OutputTokens = u.input, u.output
 	exit.TotalTokens = u.input + u.cached + u.output
 	exit.CostUSD, exit.AgentSessionID = u.cost, u.session
+	exit.CacheReadTokens, exit.CacheWriteTokens = u.cacheRead, u.cacheWrite
 }
 
 type runHandleKey struct{}
@@ -151,6 +165,10 @@ type RunRecord struct {
 	// RulesHash / RuleIDs name the rule set the run used (#157).
 	RulesHash string
 	RuleIDs   []string
+	// Pack / PackLockHash name the pack the run's profile came from
+	// (docs/design/packs.md §8); empty for a project profile.
+	Pack         string
+	PackLockHash string
 }
 
 // IsReviewer reports whether the recorded run was a reviewer.
@@ -169,6 +187,7 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 	// #202: so are the memory files; the selection depends on the issue.
 	h.memory = o.resolveRunMemory(entry, h.rules)
 	entry.MemoryIDs = h.memory.IDs()
+	entry.MemoryCandidateIDs, entry.MemorySearch = h.memory.Candidates, h.memory.Search
 	// #218: the task-type playbook, chosen before the digest it is part of.
 	// #251: a task's spec; its first run freezes the instructions.
 	h.task, h.taskBlock = o.resolveRunTask(entry)
@@ -179,9 +198,19 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 	// of the prompt version when present.
 	h.knowledgeBrief = o.resolveRunKnowledge(entry)
 	// #186: the prompt version this run is dispatched with.
+	// Packs (docs/design/packs.md §8): the pack the profile came from.
+	// cfg.Packs is load-time (not a cfgMu field).
+	if rp, ok := o.cfg.PackForProfile(entry.ProfileName); ok {
+		entry.Pack, entry.PackLockHash, entry.PackOverridePermissions = rp.Ref(), rp.LockHash, rp.OverridePermissions
+	}
 	pc := o.runPromptComponents(entry, h.rules, h.memory, h.playbook.Playbook.Block(), h.taskBlock)
 	pc.knowledge = h.knowledgeBrief
 	entry.PromptDigest, entry.PromptParts = pc.digest()
+	// Approval integrity: what governs the run now, to compare at its exit;
+	// a change since the previous dispatch is raised while runs are active.
+	h.profile = entry.ProfileName
+	h.policy = o.runPolicyFingerprint(entry.ProfileName)
+	o.observeDispatchPolicy(state, entry, h.policy.files)
 	if state != nil {
 		if state.LatestRun == nil {
 			state.LatestRun = map[string]RunRecord{}
@@ -189,6 +218,7 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 		state.LatestRun[entry.Issue.ID] = RunRecord{
 			ID: h.id, Identifier: entry.Issue.Identifier, Kind: entry.Kind, ProfileName: entry.ProfileName,
 			Backend: entry.Backend, RulesHash: used.Hash, RuleIDs: used.IDs,
+			Pack: entry.Pack, PackLockHash: entry.PackLockHash,
 		}
 	}
 	entry.RunID = h.id
@@ -244,6 +274,32 @@ func reviewerProfileOf(rec RunRecord) string {
 func retryAs(state State, issueID, reviewerProfile string) {
 	if r := state.RetryAttempts[issueID]; r != nil && reviewerProfile != "" {
 		r.ReviewerProfile = reviewerProfile
+	}
+}
+
+// beforeExitKey carries the cleanup a worker must finish before it sends
+// its exit (withBeforeExit).
+type beforeExitKey struct{}
+
+// withBeforeExit returns ctx carrying fn, which deliverExit runs before the
+// worker's exit event is sent: the event loop may start the next run on
+// the same worktree (a reviewer) or clear it the moment it handles the
+// exit, so what this run put in the worktree must be gone by then. fn must
+// be safe to call more than once (the worker also defers it for paths that
+// end without an exit). An fn already on ctx runs after the new one.
+func withBeforeExit(ctx context.Context, fn func()) context.Context {
+	if prev, ok := ctx.Value(beforeExitKey{}).(func()); ok && prev != nil {
+		next := fn
+		fn = func() { next(); prev() }
+	}
+	return context.WithValue(ctx, beforeExitKey{}, fn)
+}
+
+// runBeforeExit runs the cleanup withBeforeExit put on ctx, if any. Worker
+// goroutine.
+func runBeforeExit(ctx context.Context) {
+	if fn, ok := ctx.Value(beforeExitKey{}).(func()); ok && fn != nil {
+		fn()
 	}
 }
 

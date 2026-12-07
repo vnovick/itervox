@@ -8,6 +8,7 @@ import (
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/extsessions"
+	"github.com/vnovick/itervox/internal/guardrails"
 	"github.com/vnovick/itervox/internal/sysmon"
 )
 
@@ -159,6 +160,8 @@ type OrchestratorEvent struct { //nolint:revive
 	Reverts *RevertScanReport
 	// Knowledge reports a project brief refresh (EventKnowledgeRefreshed).
 	Knowledge *KnowledgeReport
+	// PROutcome is an observed PR state (EventPROutcome).
+	PROutcome *PROutcomeReport
 	// ExternalScan is a discovery pass (EventExternalSessionsDiscovered).
 	ExternalScan *ExternalScan
 	// Tmux is the payload of the tmux session events (#178).
@@ -173,16 +176,23 @@ type OrchestratorEvent struct { //nolint:revive
 	// Via names the human reply channel of an EventProvideInput when it is
 	// not the dashboard ("slack", #230); empty means the dashboard.
 	Via string
+	// Actor names who sent an EventProvideInput / EventDismissInput (the
+	// API principal, FeedPayload.Actor); empty when unknown.
+	Actor string
 	// guardrail is the payload of EventGuardrailApproval (#204).
 	guardrail *guardrailApprovalEvent
 	// guardrailLane is the payload of EventGuardrailLane (guardrails.lanes).
 	guardrailLane *guardrailLaneEvent
 	// mergeLane is the payload of EventMergeLaneCheck (guardrails.lanes).
 	mergeLane *mergeLaneQuery
+	// stackSplit is the payload of EventStackSplit (guardrails.lanes.split).
+	stackSplit *StackSplitRecord
 	// deferReply receives the loop's decision on an EventDeferStateMove.
 	deferReply chan bool
 	// feed is the payload of EventFeedRecorded (#213).
 	feed *FeedEvent
+	// policyFiles is the payload of EventPolicyFilesChanged.
+	policyFiles []string
 	// runContext is the payload of EventRunContext (#215).
 	runContext *runContextUpdate
 	// dispatchPause is the payload of EventSetDispatchPause (#213).
@@ -329,6 +339,15 @@ type InputRequiredEntry struct {
 	// approval_commands command.
 	GuardrailLanePaths      []string
 	GuardrailLanePathsTotal int
+	// GuardrailLaneReasons say why the push needs a person, with file and
+	// line (audit findings, the lane pattern each path matched), at most
+	// guardrails.MaxLaneReasons, sanitized; GuardrailLaneReasonsTotal how
+	// many there were.
+	GuardrailLaneReasons      []guardrails.LaneReason
+	GuardrailLaneReasonsTotal int
+	// GuardrailLaneReasonsUnavailable: the daemon could not recompute the
+	// held push's reasons (its question says so; only paths are shown).
+	GuardrailLaneReasonsUnavailable bool
 }
 
 // PendingInputResumeEntry holds a user reply that has been accepted but not
@@ -427,10 +446,15 @@ type RunEntry struct {
 	InputTokens    int
 	OutputTokens   int
 	TotalTokens    int
-	TurnCount      int
-	RetryAttempt   *int
-	StartedAt      time.Time
-	WorkerCancel   context.CancelFunc
+	// CacheReadTokens / CacheWriteTokens are the run's prompt-cache tokens
+	// (cached input read, Claude cache creation), settled on the exit entry
+	// by settleRunUsage and kept on the history entry. Not in TotalTokens.
+	CacheReadTokens  int
+	CacheWriteTokens int
+	TurnCount        int
+	RetryAttempt     *int
+	StartedAt        time.Time
+	WorkerCancel     context.CancelFunc
 	// CostUSD is the latest session-cumulative estimated cost reported by the
 	// run's result events (Claude total_cost_usd, CORE-091); nil when unknown.
 	CostUSD *float64
@@ -444,6 +468,13 @@ type RunEntry struct {
 	// block (#202), in block order. Set once at dispatch (startRun) and
 	// never mutated; shared with snapshot copies like RuleIDs.
 	MemoryIDs []string
+	// MemoryCandidateIDs are the ids memory selection ranked for this run
+	// (active, in scope; pinned first, at most 100), so outcomes can compare
+	// what memory could have given a run with what it did (MemoryIDs).
+	// MemorySearch is how they were ranked: "bm25" or "hybrid". Set once at
+	// dispatch (startRun) and never mutated; shared like MemoryIDs.
+	MemoryCandidateIDs []string
+	MemorySearch       string
 	// PromptDigest / PromptParts identify the prompt version the run was
 	// dispatched with (#186): SHA-256 over SOUL.md, INSTRUCTIONS.md, the
 	// resolved rules, the memory block (#202) and the prompt template (see
@@ -456,6 +487,14 @@ type RunEntry struct {
 	// "keyword"); empty when it had none. Set once at dispatch (startRun).
 	Playbook       string
 	PlaybookSource string
+	// Pack / PackLockHash name the enabled pack the run's profile came from
+	// ("publisher/name@version") and the lock hash of its files
+	// (docs/design/packs.md §8); PackOverridePermissions is set when the
+	// local layer let project settings loosen that pack's envelope. Set
+	// once at dispatch (startRun); empty for a project profile.
+	Pack                    string
+	PackLockHash            string
+	PackOverridePermissions bool
 	// Steers are the operator messages delivered to this run (#186), redacted
 	// and bounded (maxRunSteers, maxRunSteerBytes); SteersDropped counts the
 	// older ones the bound let go. Appended by the event loop on
@@ -463,6 +502,11 @@ type RunEntry struct {
 	// it (copyRunningMap).
 	Steers        []RunSteer
 	SteersDropped int
+	// PolicyChanged names the governing files and config keys that changed
+	// while the run ran (policy_fingerprint.go): computed by the worker at
+	// its exit, set once by the exit handler. Names only. Never written
+	// through.
+	PolicyChanged []string
 	// ContinuedFromReview marks a worker run that was given an operator
 	// review queued while no run was live; ReviewComments counts its line
 	// comments. Set once at dispatch (startRun).
@@ -520,6 +564,10 @@ type CompletedRun struct {
 	// MemoryIDs are the memory entries the run's prompt carried (#202);
 	// empty when it had none.
 	MemoryIDs []string `json:"memoryIDs,omitempty"`
+	// MemoryCandidateIDs / MemorySearch are what memory selection ranked
+	// for the run and how (see RunEntry); empty when memory was off.
+	MemoryCandidateIDs []string `json:"memoryCandidateIDs,omitempty"`
+	MemorySearch       string   `json:"memorySearch,omitempty"`
 	// RunID is the run's ID (#125, #186); empty for entries written before
 	// it was recorded.
 	RunID string `json:"runID,omitempty"`
@@ -532,10 +580,23 @@ type CompletedRun struct {
 	// Playbook is the task-type playbook the run was given (#218); empty
 	// when it had none.
 	Playbook string `json:"playbook,omitempty"`
+	// Pack / PackLockHash name the pack the run's profile came from and its
+	// lock hash (docs/design/packs.md §8); PackOverridePermissions marks a
+	// run whose pack envelope the local layer let project settings loosen.
+	// Empty for a project profile.
+	Pack                    string `json:"pack,omitempty"`
+	PackLockHash            string `json:"packLockHash,omitempty"`
+	PackOverridePermissions bool   `json:"packOverridePermissions,omitempty"`
 	// Steers are the operator messages delivered to the run (#186), redacted
 	// and bounded; SteersDropped counts older ones the bound let go.
 	Steers        []RunSteer `json:"steers,omitempty"`
 	SteersDropped int        `json:"steersDropped,omitempty"`
+	// PolicyChanged names the files that govern agents (WORKFLOW.md, the
+	// settings and rules layers, playbooks, profiles, the referee policy)
+	// and the config keys of the run's profile ("config:agent.push") that
+	// changed between the run's start and its exit. Names only; empty when
+	// nothing changed or the run recorded no fingerprint.
+	PolicyChanged []string `json:"policyChanged,omitempty"`
 	// BranchName is the branch the run worked on (#201): the branch its exit
 	// reported, else the issue's worktree branch. PRURL is the PR the run
 	// created or continued; empty when it reported none. Repo Analysis
@@ -555,6 +616,19 @@ type CompletedRun struct {
 	// process count, disk I/O. Nil when no monitor was installed or the
 	// run started no local process.
 	Resources *sysmon.RunSummary `json:"resources,omitempty"`
+	// CacheReadTokens / CacheWriteTokens are the run's prompt-cache tokens
+	// where the backend reports them: cached input read (Codex
+	// cached_input_tokens, Claude cache_read_input_tokens) and Claude's
+	// cache_creation_input_tokens. Zero when the backend reports none.
+	CacheReadTokens  int `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int `json:"cacheWriteTokens,omitempty"`
+	// Attempt is the run's retry attempt (0 for a first run); a run with
+	// Attempt > 0 is a retry of an earlier one.
+	Attempt int `json:"attempt,omitempty"`
+	// Checks are the run's gate outcomes (the #80 evidence gate and the
+	// signed checks; run_checks.go): names and pass/fail only. Nil when no
+	// gate ran.
+	Checks *RunChecks `json:"checks,omitempty"`
 }
 
 // RetryEntry represents a scheduled retry for an issue.
@@ -777,6 +851,14 @@ type State struct {
 	// persisted to push_lanes.json (ledger writer), pruned when the issue
 	// turns terminal.
 	PushLanes map[string]PushLaneRecord
+	// StackSplits is each issue's latest stack split decision
+	// (guardrails.lanes.split, push: daemon): the order, the files on each
+	// side, the branches and pull requests, and the reason. merge_pr judges
+	// a code-first split's lower, code-only pull request by its own lane
+	// (MergeLaneRefusalForPR). Key: issue identifier. Event-loop state, set
+	// only by EventStackSplit, persisted to stack_splits.json (ledger
+	// writer), pruned when the issue turns terminal.
+	StackSplits map[string]StackSplitRecord
 	// PersistWriteErrors counts failed ledger writes (CORE-038). Not tracked
 	// by the event loop: Snapshot() overlays the orchestrator's atomic
 	// counter, so it is only meaningful on a Snapshot() result.
@@ -813,6 +895,11 @@ type State struct {
 	// failures; reset by a successful poll. Drives the Warn→Error escalation
 	// at PollFailureEscalationThreshold and the /ready probe (CORE-043).
 	ConsecutivePollFailures int
+	// PolicyBaseline is the governing-file fingerprint the latest dispatch
+	// read (policy_alert.go): the next dispatch compares its own with it,
+	// so a change made while runs are active is raised. Session-scoped, not
+	// persisted.
+	PolicyBaseline map[string]string
 	// RecentFailures is the bounded (RecentFailuresCap) ring of operator-
 	// relevant failures, oldest first by RecordedAt (CORE-046). Appended only
 	// by the event loop — in-loop producers call appendRecentFailure, off-loop
@@ -902,6 +989,13 @@ type State struct {
 	// (pr_mergeable_changed) the rule was evaluated against, so only a
 	// change dispatches.
 	PREventBaselines map[string]string
+	// PROutcomes is the PR outcome ledger (cost and outcome visibility):
+	// per PR URL an itervox run recorded, whether it is open, merged,
+	// closed unmerged or reverted. Set open by a run's exit, moved by
+	// EventPROutcome (prwatch poll/webhook, merge_pr) and the revert scan.
+	// Not pruned on terminal: pruned by age and bounded (pr_outcomes.go).
+	// Persisted to pr_outcomes.json via the ledger writer.
+	PROutcomes map[string]PROutcome
 	// AutomationDispatchesPREventTotal / AutomationDroppedPREventDedupTotal /
 	// AutomationDroppedPREventUnmanagedTotal count PR-event (#173)
 	// dispatches, dedup drops and drops for PRs no itervox run recorded.
@@ -1165,11 +1259,13 @@ func NewState(cfg *config.Config) State {
 		ReviewChainIndex:    make(map[string]int),
 		ReviewOutcomes:      make(map[string]ReviewOutcome),
 		PushLanes:           make(map[string]PushLaneRecord),
+		StackSplits:         make(map[string]StackSplitRecord),
 		PROpenedDispatched:  make(map[string]struct{}),
 		PRMergedDispatched:  make(map[string]struct{}),
 		ManagedPRs:          make(map[string]ManagedPR),
 		PREventDispatched:   make(map[string]time.Time),
 		PREventBaselines:    make(map[string]string),
+		PROutcomes:          make(map[string]PROutcome),
 		CronCursors:         make(map[string]string),
 		InferredDeps:        make(map[string][]InferredDepEntry),
 		DepsOverrides:       make(map[string]time.Time),

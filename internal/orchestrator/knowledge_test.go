@@ -330,7 +330,7 @@ func TestProjectContextBlockInPromptAfterIssueAndInDigest(t *testing.T) {
 	assert.Empty(t, partsNoBrief.Knowledge)
 	ruleSet := f.o.resolveRunRules("implementer", "claude")
 	mem := f.o.resolveRunMemory(&RunEntry{Issue: f.issue, ProfileName: "implementer"}, ruleSet)
-	assert.Equal(t, legacyDigest(profilePromptComponents(f.cfg, "implementer", false, ruleSet, mem, "")), noBrief,
+	assert.Equal(t, legacyDigest(profilePromptComponents(f.cfg, "implementer", "claude", false, ruleSet, mem, "")), noBrief,
 		"without an approved brief the digest is the pre-feature formula")
 
 	// Approve a template brief.
