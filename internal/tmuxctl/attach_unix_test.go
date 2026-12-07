@@ -196,9 +196,13 @@ func waitWindow(t *testing.T, c Client, pane, want string) {
 	t.Fatalf("window = %q, want %q", got, want)
 }
 
-// A small read-only client (a narrow browser panel) never shrinks the
-// window the session's own client sees; a small read-write client does,
-// which shows the check would catch a shrink.
+// A small read-only client (a narrow browser panel), attached as the daemon
+// attaches it, never shrinks the window the session's own client sees; a
+// small read-write client does, which shows the size check would catch a
+// shrink. The size check alone cannot show that IgnoreSize does anything:
+// tmux 3.2+ (the only versions this runs on) already gives a -r client
+// ignore-size, so the test also pins that the client tmux actually ran
+// carried `-f ignore-size`.
 func TestReadOnlyAttachDoesNotShrinkTheWindow(t *testing.T) {
 	dir, script := fakeAgent(t)
 	c := privateServer(t, "itervox-att4", dir, script)
@@ -229,6 +233,9 @@ func TestReadOnlyAttachDoesNotShrinkTheWindow(t *testing.T) {
 	small, err := c.Attach(ctx, "=itervox-att4", mode, 40, 10)
 	if err != nil {
 		t.Fatalf("Attach read-only: %v", err)
+	}
+	if got := strings.Join(small.cmd.Args, " "); !strings.Contains(got, " -r -f ignore-size ") {
+		t.Fatalf("read-only attach ran %q; want it to carry -r -f ignore-size", got)
 	}
 	readAll(small).waitFor(t, "ready")
 	waitWindow(t, c, pane, "120x39 clients=2")

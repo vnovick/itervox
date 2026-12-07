@@ -283,3 +283,44 @@ func TestOpenTerminalSeesARevokeRightAfterItsCheck(t *testing.T) {
 	assert.Equal(t, terminalLostTokenRevoked, reason)
 	require.Eventually(t, conn.isClosed, 5*time.Second, 10*time.Millisecond)
 }
+
+// A browser that stops reading (a frozen tab, a half-open connection) while
+// tmux keeps drawing leaves the output Send blocked holding the socket's
+// write lock. Shutdown must still close the terminal: end() may not wait in
+// ws.Close() behind that write.
+func TestShutdownClosesTerminalBehindAStalledWriter(t *testing.T) {
+	r := newTerminalRig(t, false)
+	ts := httptest.NewServer(r.srv)
+	defer ts.Close()
+	c, conn := r.openRawTerminal(t, ts, r.secrets[apitokens.ScopeOperator], "read")
+	if tc, ok := c.conn.(*net.TCPConn); ok {
+		_ = tc.SetReadBuffer(4 << 10)
+	}
+	// The client never reads again; feed output until the server's Send
+	// stops taking it (the fake's buffer stays full).
+	chunk := []byte(strings.Repeat("x", terminalReadBuf))
+	go func() {
+		for {
+			select {
+			case conn.out <- chunk:
+			case <-conn.closed:
+				return
+			}
+		}
+	}()
+	stalledSince := time.Time{}
+	require.Eventually(t, func() bool {
+		if len(conn.out) < cap(conn.out) {
+			stalledSince = time.Time{}
+			return false
+		}
+		if stalledSince.IsZero() {
+			stalledSince = time.Now()
+		}
+		return time.Since(stalledSince) > 300*time.Millisecond
+	}, 20*time.Second, 20*time.Millisecond, "the server's writes never stalled")
+
+	r.srv.Shutdown()
+	require.Eventually(t, conn.isClosed, 5*time.Second, 10*time.Millisecond,
+		"the terminal stayed attached behind the stalled write")
+}
