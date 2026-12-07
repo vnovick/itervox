@@ -30,11 +30,9 @@ import {
   ISSUE_KEY,
 } from '../../queries/issues';
 import { EMPTY_DEPENDENCY_ATTENTION, EMPTY_STATES } from '../../utils/constants';
-import { RUN_CONTEXT_CAPABILITY } from '../../queries/changes';
-import { EVIDENCE_CAPABILITY } from '../../queries/evidence';
 import { IssueNowPanel } from './changes/IssueNowPanel';
 import { IssueDetailTabs, type IssueDetailTab } from './changes/IssueDetailTabs';
-import { issueDetailTabList } from './changes/issueDetailTabList';
+import { useIssueDetailTabs } from './changes/useIssueDetailTabs';
 import { useLanesTabRequest } from './changes/useLanesTabRequest';
 import { plainButtonClass } from '../ui/button/buttonRecipe';
 import { focusPathFor } from '../../hooks/useFocusIssue';
@@ -89,13 +87,7 @@ export default function IssueDetailSlide() {
   const outboxSyncing = useItervoxStore((s) => s.snapshot?.outboxSyncing ?? EMPTY_STATES);
   const inlineInput = useItervoxStore((s) => s.snapshot?.inlineInput ?? false);
   const workingState = useItervoxStore((s) => s.snapshot?.workingState || DEFAULT_WORKING_STATE);
-  const runContextSupported = useItervoxStore(
-    (s) => s.snapshot?.capabilities?.includes(RUN_CONTEXT_CAPABILITY) ?? false,
-  );
-  const evidenceSupported = useItervoxStore(
-    (s) => s.snapshot?.capabilities?.includes(EVIDENCE_CAPABILITY) ?? false,
-  );
-  const tabs = issueDetailTabList(runContextSupported, evidenceSupported);
+  const { tabs, runContextSupported } = useIssueDetailTabs();
   // Every issue opens on its details: the chosen tab is remembered per
   // identifier, not carried over to the next issue.
   const [tabFor, setTabFor] = useState<{ id: string | null; tab: IssueDetailTab }>({
