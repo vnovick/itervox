@@ -37,6 +37,7 @@ func TestPolicyFingerprintKeysAndFiles(t *testing.T) {
 
 	p := cfg.Agent.Profiles["coder"]
 	p.Push, p.Isolation = config.PushDaemon, config.IsolationProcess
+	p.EgressAllow = []string{"example.com"}
 	cfg.Agent.Profiles["coder"] = p
 	cfg.Guardrails.Lanes.Human = []string{".github/**"}
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".itervox"), 0o755))
@@ -44,7 +45,7 @@ func TestPolicyFingerprintKeysAndFiles(t *testing.T) {
 	require.NoError(t, os.WriteFile(wf, []byte("edited"), 0o644))
 
 	got := policyChanges(start, o.runPolicyFingerprint("coder"))
-	assert.Equal(t, []string{".itervox/rules.json", "WORKFLOW.md", "config:agent.isolation", "config:agent.push", "config:guardrails.lanes"}, got)
+	assert.Equal(t, []string{".itervox/rules.json", "WORKFLOW.md", "config:agent.egress", "config:agent.isolation", "config:agent.push", "config:guardrails.lanes"}, got)
 	assert.Empty(t, policyChanges(start, start))
 	assert.True(t, (&Orchestrator{cfg: &config.Config{}}).runPolicyFingerprint("x").empty(), "no workflow: nothing recorded")
 	assert.Nil(t, o.runPolicyChanged(&runHandle{}), "a run without a fingerprint reports nothing")

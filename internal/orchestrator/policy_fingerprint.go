@@ -171,8 +171,10 @@ func shortJSONHash(v any) string {
 func policyKeys(cfg *config.Config, profile string) map[string]string {
 	p := cfg.Agent.Profiles[profile]
 	keys := map[string]any{
-		"agent.push":            config.ResolvePush(p.Push, cfg.Agent.Push),
-		"agent.isolation":       []any{config.ResolveIsolation(p.Isolation, cfg.Agent.Isolation), p.IsolationExtraWrite, p.IsolationExtraDeny},
+		"agent.push":      config.ResolvePush(p.Push, cfg.Agent.Push),
+		"agent.isolation": []any{config.ResolveIsolation(p.Isolation, cfg.Agent.Isolation), p.IsolationExtraWrite, p.IsolationExtraDeny},
+		"agent.egress": []any{config.ResolveEgressMode(p.Egress, cfg.Agent.Egress), p.EgressAllow, p.EgressDefaults,
+			cfg.Agent.EgressAllow, cfg.Agent.EgressDefaults},
 		"agent.permission_mode": p.PermissionMode,
 		"agent.allowed_actions": p.AllowedActions,
 		"agent.command":         []string{p.Command, cfg.Agent.Command},

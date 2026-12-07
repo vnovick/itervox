@@ -83,6 +83,9 @@ type IsolationInputs struct {
 	// WorkflowFile is the daemon's WORKFLOW.md (protected like
 	// IsolationProjectProtect); empty means ProjectDir/WORKFLOW.md.
 	WorkflowFile string
+	// Egress, when set, closes the network but for its allowlist
+	// (agent.egress: allowlist); PrepareIsolation starts the proxy.
+	Egress *EgressInputs
 }
 
 // IsolationPolicy is what a sandbox enforces. Every path is absolute,
@@ -104,6 +107,9 @@ type IsolationPolicy struct {
 	// of the run reaches them. Only such paths are listed: everything
 	// outside Write is read-only already.
 	Protect []string `json:",omitempty"`
+	// Egress, when set, is the network policy: no network but the proxy
+	// (and the bridged local ports). Nil leaves the network open.
+	Egress *EgressPolicy
 }
 
 // RunIsolationInputs fills IsolationInputs for a run of profile in
