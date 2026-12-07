@@ -84,6 +84,7 @@ func (h *Hub) handleTerminalSocket(w http.ResponseWriter, r *http.Request) {
 
 	memberSecret, err := h.client.token(r.Context(), m.rec, apitokens.ScopeOperator)
 	if err != nil || memberSecret == "" {
+		slog.Warn("hub: live terminal: no member token", "project", project, "error", err)
 		writeError(w, http.StatusServiceUnavailable, "member_token_unavailable", "the hub has no token for this project")
 		return
 	}
@@ -101,8 +102,9 @@ func (h *Hub) handleTerminalSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if resp.StatusCode != http.StatusSwitchingProtocols {
-		_ = mconn.Close()
+		// The refusal's body streams from mconn: read it before closing.
 		relayMemberRefusal(w, resp)
+		_ = mconn.Close()
 		return
 	}
 	bconn, brw, err := http.NewResponseController(w).Hijack()
