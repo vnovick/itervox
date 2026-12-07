@@ -1,7 +1,9 @@
 package skills
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -193,4 +195,31 @@ func issuesWithID(issues []InventoryIssue, id string) []InventoryIssue {
 		}
 	}
 	return out
+}
+
+// TestOmpPluginRegistryWarningCarriesCause: an unreadable registry is
+// skipped, but the warning says why, so a JSON syntax error can be told
+// apart from a well-formed file without version/plugins. Not parallel: it
+// swaps the default logger.
+func TestOmpPluginRegistryWarningCarriesCause(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.json")
+	require.NoError(t, os.WriteFile(bad, []byte(`{"version": 2, "plugins": {`), 0o644))
+	plugins, err := readOmpPluginRegistry(bad, sourceOmpUser)
+	require.NoError(t, err)
+	assert.Empty(t, plugins)
+	assert.Contains(t, buf.String(), "unexpected end of JSON input")
+
+	buf.Reset()
+	shape := filepath.Join(dir, "shape.json")
+	require.NoError(t, os.WriteFile(shape, []byte(`{"plugins": {}}`), 0o644))
+	plugins, err = readOmpPluginRegistry(shape, sourceOmpUser)
+	require.NoError(t, err)
+	assert.Empty(t, plugins)
+	assert.Contains(t, buf.String(), "missing version or plugins")
 }

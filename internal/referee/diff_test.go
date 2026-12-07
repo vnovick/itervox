@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -348,8 +349,10 @@ func TestDiffProbeEnvironmentIsScrubbed(t *testing.T) {
 	assert.Contains(t, run.lines, "HOME=<home>")
 	assert.Contains(t, run.lines, "TMPDIR=<home>/tmp")
 	assert.Contains(t, run.lines, "LANG=C")
+	// The fixed list, written out (not read back from probeEnv), plus what
+	// the shell adds.
 	allowed := map[string]bool{"PWD": true, "OLDPWD": true, "SHLVL": true, "_": true}
-	for _, n := range envNames(probeEnv("", "", func(string) bool { return false })) {
+	for _, n := range []string{"PATH", "HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "TMPDIR", "LANG", "LC_ALL", "TERM", "NO_COLOR"} {
 		allowed[n] = true
 	}
 	for _, l := range run.lines {
@@ -639,4 +642,118 @@ func TestIdleKillWindowStartsAtFirstWrite(t *testing.T) {
 	assert.False(t, stopped.stop())
 	time.Sleep(100 * time.Millisecond)
 	assert.Empty(t, killed)
+}
+
+// probeScript installs script as the fake tool in a fresh checkout and
+// returns the checkout and the tool's path.
+func probeScript(t *testing.T, script string) (dir, exe string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("referee diff runs on Linux and macOS")
+	}
+	dir = t.TempDir()
+	bin := filepath.Join(dir, "tools", "fake", "bin")
+	require.NoError(t, os.MkdirAll(bin, 0o755))
+	exe = filepath.Join(bin, "fake")
+	require.NoError(t, os.WriteFile(exe, []byte("#!/bin/sh\n"+script), 0o755))
+	return dir, exe
+}
+
+// assertLeftChildKilled: the process a probe left behind (its pid in
+// hang.pid) is gone once the run returns.
+func assertLeftChildKilled(t *testing.T, dir string) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "hang.pid"))
+	require.NoError(t, err)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	require.NoError(t, err)
+	assert.Eventually(t, func() bool { return !processAlive(pid) }, 3*time.Second, 20*time.Millisecond,
+		"the process the probe left running (%d) survived", pid)
+}
+
+// TestProbeLeftRunningAfterNonZeroExit: a probe that exits non-zero and
+// leaves a process holding its output left it running, as one that exits 0
+// does.
+func TestProbeLeftRunningAfterNonZeroExit(t *testing.T) {
+	dir, exe := probeScript(t, "echo usage\n(sleep 20) &\necho $! >\"$PWD/hang.pid\"\nexit 1\n")
+	run, err := runProbe(context.Background(), dir, exe, []string{"fake"}, 20*time.Second, 10*time.Second,
+		func(string) bool { return false }, withRealPath(dir, "<checkout>"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, run.ExitCode)
+	assert.True(t, run.LeftRunning, "exit 1 with a process holding the output")
+	assert.False(t, run.TimedOut)
+	assert.False(t, run.WaitingForInput)
+	assertLeftChildKilled(t, dir)
+}
+
+// TestProbeLeftRunningAfterIdleWindow: a probe that prints, exits 0 and
+// leaves a process holding its output left it running even when the idle
+// window runs out after the exit: the window watches only a running tool.
+func TestProbeLeftRunningAfterIdleWindow(t *testing.T) {
+	dir, exe := probeScript(t, "echo usage\n(sleep 20) &\necho $! >\"$PWD/hang.pid\"\nexit 0\n")
+	run, err := runProbe(context.Background(), dir, exe, []string{"fake"}, 20*time.Second, 300*time.Millisecond,
+		func(string) bool { return false }, withRealPath(dir, "<checkout>"))
+	require.NoError(t, err)
+	assert.Equal(t, 0, run.ExitCode)
+	assert.True(t, run.LeftRunning, "the idle window must not hide the process left running")
+	assert.False(t, run.WaitingForInput)
+	assert.False(t, run.TimedOut)
+	assertLeftChildKilled(t, dir)
+}
+
+// TestProbeExitBeforeDeadlineIsNotTimedOut: a probe that exits 0 before
+// the timeout, leaving a process holding its output past the deadline,
+// exited (left running), it did not time out.
+func TestProbeExitBeforeDeadlineIsNotTimedOut(t *testing.T) {
+	dir, exe := probeScript(t, "echo usage\n(sleep 20) &\necho $! >\"$PWD/hang.pid\"\nsleep 0.3\nexit 0\n")
+	run, err := runProbe(context.Background(), dir, exe, []string{"fake"}, 1*time.Second, 10*time.Second,
+		func(string) bool { return false }, withRealPath(dir, "<checkout>"))
+	require.NoError(t, err)
+	assert.Equal(t, 0, run.ExitCode)
+	assert.False(t, run.TimedOut, "it exited on its own before the deadline")
+	assert.True(t, run.LeftRunning)
+	assertLeftChildKilled(t, dir)
+}
+
+// TestResolveExecutableKeepsTheStatError: an install root or a command
+// that cannot be read (here a symlink loop) is reported with its cause,
+// not as a missing install.
+func TestResolveExecutableKeepsTheStatError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("referee diff runs on Linux and macOS")
+	}
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "tools"), 0o755))
+	require.NoError(t, os.Symlink("fake", filepath.Join(dir, "tools", "fake")))
+	_, _, err := resolveExecutable(dir, "tools/fake", "fake")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, syscall.ELOOP)
+	assert.NotContains(t, err.Error(), "install the dependencies")
+
+	dir = t.TempDir()
+	bin := filepath.Join(dir, "node_modules", ".bin")
+	require.NoError(t, os.MkdirAll(bin, 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "node_modules", "fake"), 0o755))
+	require.NoError(t, os.Symlink("fake", filepath.Join(bin, "fake")))
+	_, _, err = resolveExecutable(dir, "node_modules/fake", "fake")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, syscall.ELOOP)
+	assert.NotContains(t, err.Error(), "no executable")
+
+	// Not there at all is still a missing install.
+	_, _, err = resolveExecutable(t.TempDir(), "node_modules/fake", "fake")
+	assert.ErrorContains(t, err, "install the dependencies there first")
+}
+
+// TestDiffLongWaitingPromptIsListedOnce: a waiting question longer than
+// the line bound is one prompt, not the raw line plus its bounded copy.
+func TestDiffLongWaitingPromptIsListedOnce(t *testing.T) {
+	q := "Deploy " + strings.Repeat("x", 230) + " to production? [y/N]"
+	head := probeRun{ExitCode: -1, WaitingForInput: true, Prompt: lastPromptLine([]string{"Usage", q}), lines: []string{"Usage", q}}
+	p := compareRuns(adaptersProbe("fake deploy"), probeRun{lines: []string{"Usage"}}, head)
+	assert.Len(t, p.Prompts, 1, "%q", p.Prompts)
+	assert.Contains(t, p.Changes, "prompt")
 }

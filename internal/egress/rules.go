@@ -181,6 +181,21 @@ func (r Rule) matchesHost(h string) bool {
 }
 
 // normalizeHost lower-cases h and drops brackets and a trailing dot.
+// LocalHosts are the spellings of the agent's own loopback that a run
+// reaches outside the proxy: NO_PROXY lists them, the bridge forwarder
+// answers on every one of them, and config sends a model server (or the
+// daemon's API) named by one of them to the run's local ports. One list, so
+// the three agree. Any other local address (127.0.0.2, a link-local
+// address) is not bridged; it goes through the proxy, which refuses it
+// (ReasonLocalAddress).
+var LocalHosts = []string{"localhost", "127.0.0.1", "::1", "0.0.0.0", "::"}
+
+// IsLocalHost reports whether host is one of LocalHosts ("[::1]" and
+// "LOCALHOST." included).
+func IsLocalHost(host string) bool {
+	return slices.Contains(LocalHosts, normalizeHost(host))
+}
+
 func normalizeHost(h string) string {
 	return strings.TrimSuffix(strings.Trim(strings.ToLower(strings.TrimSpace(h)), "[]"), ".")
 }

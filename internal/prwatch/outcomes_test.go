@@ -2,6 +2,7 @@ package prwatch
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -138,4 +139,75 @@ func TestWebhookClosedDeliveryReportsOutcome(t *testing.T) {
 	queued = drain(h)
 	require.Len(t, queued, 1)
 	assert.Equal(t, OutcomeClosed, queued[0].Outcome)
+}
+
+// newOutcomeWatcherTracking is a watcher whose outcome ledger is tracked
+// (every entry open).
+func newOutcomeWatcherTracking(t *testing.T, urls []string) (*Watcher, *fakeAPI, *outcomeRecorder) {
+	t.Helper()
+	api := &fakeAPI{routes: map[string]string{}}
+	srv := httptest.NewServer(api)
+	t.Cleanup(srv.Close)
+	rec := &outcomeRecorder{}
+	w := New(Config{
+		Client: &Client{HTTP: srv.Client(), Token: func(string) string { return "tok" },
+			BaseURL: func(string) string { return srv.URL }},
+		Managed: func() []Managed { return nil },
+		Kinds:   func() map[string]bool { return nil },
+		Emit:    func(context.Context, Event) { t.Error("outcomes never go through Emit") },
+		TrackedOutcomes: func() []Tracked {
+			out := make([]Tracked, 0, len(urls))
+			for _, u := range urls {
+				out = append(out, Tracked{Managed: Managed{URL: u, Identifier: "ENG-7"}, State: OutcomeOpen})
+			}
+			return out
+		},
+		Outcome: rec.record,
+	})
+	return w, api, rec
+}
+
+// TestPollOutcomesRotatesPastThePerPassBound: with more tracked PRs than one
+// pass reads, each pass reads at most maxOutcomePollsPerPass of them and
+// continues after the last one the previous pass read, so a PR sorting after
+// the first window is read (and its merge reported) within a few passes.
+// URLs that are not GitHub PRs take no slot.
+func TestPollOutcomesRotatesPastThePerPassBound(t *testing.T) {
+	var urls []string
+	for i := range 50 {
+		urls = append(urls, fmt.Sprintf("http://example.com/not-a-pr/%d", i)) // sorts first
+	}
+	for i := range 250 {
+		urls = append(urls, fmt.Sprintf("https://github.com/acme/app/pull/%d", 1000+i))
+	}
+	w, api, rec := newOutcomeWatcherTracking(t, urls)
+	for i := range 249 {
+		api.set(fmt.Sprintf("/repos/acme/app/pulls/%d", 1000+i), openPR("aaa", "clean"))
+	}
+	api.set("/repos/acme/app/pulls/1249", `{"state":"closed","merged":true,"merged_at":"2026-11-20T10:00:00Z","number":1249}`)
+
+	var reported []Outcome
+	for pass := range 3 {
+		before := api.hitCount()
+		w.PollOutcomes(t.Context())
+		assert.Equal(t, maxOutcomePollsPerPass, api.hitCount()-before, "pass %d reads one window", pass)
+		reported = append(reported, rec.take()...)
+	}
+	require.Len(t, reported, 1, "the last PR is read within three passes")
+	assert.Equal(t, "https://github.com/acme/app/pull/1249", reported[0].PRURL)
+	assert.Equal(t, OutcomeMerged, reported[0].State)
+}
+
+// TestPollOutcomesStopsReadingAnUnreadablePR: a PR the outcome poll gets a
+// 404 for is not read again this session; the others still are.
+func TestPollOutcomesStopsReadingAnUnreadablePR(t *testing.T) {
+	gone := "https://github.com/acme/app/pull/8" // no route: 404
+	w, api, _ := newOutcomeWatcherTracking(t, []string{prURL, gone})
+	api.set("/repos/acme/app/pulls/7", openPR("aaa", "clean"))
+	before := api.hitCount()
+	w.PollOutcomes(t.Context())
+	assert.Equal(t, 2, api.hitCount()-before)
+	before = api.hitCount()
+	w.PollOutcomes(t.Context())
+	assert.Equal(t, 1, api.hitCount()-before, "the 404 PR is not read again")
 }

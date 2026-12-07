@@ -202,7 +202,7 @@ func TestScanOmpNeverExposesMCPSecrets(t *testing.T) {
 // read as a project (omp's findNearestProjectConfigDir).
 func TestScanOmpMissingAndHomeAsProject(t *testing.T) {
 	proj, home := t.TempDir(), t.TempDir()
-	res, err := scanOmp(proj, home, resolveOmpUser(home, noEnv))
+	res, err := scanOmp(proj, home, resolveOmpUser(home, proj, noEnv))
 	require.NoError(t, err)
 	assert.Empty(t, res.Skills)
 	assert.Contains(t, res.Watch, filepath.Join(proj, ".omp"))
@@ -225,7 +225,7 @@ func TestScanOmpMissingAndHomeAsProject(t *testing.T) {
 // profile (OMP_PROFILE, else PI_PROFILE) wins, then PI_CODING_AGENT_DIR,
 // then ~/.omp/agent; PI_CONFIG_DIR renames the ~/.omp root.
 func TestOmpUserAgentDir(t *testing.T) {
-	home := t.TempDir()
+	home, proj := t.TempDir(), t.TempDir()
 	custom := filepath.Join(t.TempDir(), "agentdir")
 	cases := []struct {
 		name string
@@ -240,15 +240,18 @@ func TestOmpUserAgentDir(t *testing.T) {
 		{"invalid profile", map[string]string{"OMP_PROFILE": "../x"}, filepath.Join(home, ".omp", "agent")},
 		{"agent dir", map[string]string{"PI_CODING_AGENT_DIR": custom}, custom},
 		{"profile beats agent dir", map[string]string{"OMP_PROFILE": "work", "PI_CODING_AGENT_DIR": custom}, filepath.Join(home, ".omp", "profiles", "work", "agent")},
-		{"relative agent dir ignored", map[string]string{"PI_CODING_AGENT_DIR": "rel"}, filepath.Join(home, ".omp", "agent")},
+		{"relative agent dir resolves against the project", map[string]string{"PI_CODING_AGENT_DIR": "rel"}, filepath.Join(proj, "rel")},
 		{"config dir", map[string]string{"PI_CONFIG_DIR": ".pi"}, filepath.Join(home, ".pi", "agent")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, resolveOmpUser(home, envMap(tc.env)).AgentDir)
+			assert.Equal(t, tc.want, resolveOmpUser(home, proj, envMap(tc.env)).AgentDir)
 		})
 	}
-	assert.Empty(t, resolveOmpUser("", envMap(map[string]string{"PI_CODING_AGENT_DIR": custom})).AgentDir)
+	assert.Empty(t, resolveOmpUser("", proj, envMap(map[string]string{"PI_CODING_AGENT_DIR": custom})).AgentDir)
+	assert.Equal(t, filepath.Join(home, ".omp", "agent"),
+		resolveOmpUser(home, "", envMap(map[string]string{"PI_CODING_AGENT_DIR": "rel"})).AgentDir,
+		"without a working directory a relative agent dir is ignored")
 }
 
 // TestScanOmpProfileAgentDir reads the profile's agent directory, not the

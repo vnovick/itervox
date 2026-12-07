@@ -67,11 +67,12 @@ type ompTargetState struct {
 	ProfileModes map[string]string
 }
 
-// ompPermissionPin is an existing profile that sets no permission_mode and
-// would follow a new agent.permission_mode: the import writes its current
-// effective mode on it, so the profile runs as before.
+// ompPermissionPin is an existing profile that sets no valid permission_mode
+// (none, or an unknown value that resolves like none) and would follow a new
+// agent.permission_mode: the import writes its current effective mode on it,
+// so the profile runs as before. Was is the value it had ("" for none).
 type ompPermissionPin struct {
-	Name, Mode string
+	Name, Mode, Was string
 }
 
 // ompDefaultAgentPlan is the change to the project's default agent: the
@@ -596,18 +597,16 @@ func planOmpImport(in ompInput, st ompTargetState, projectRoot, home string, kee
 }
 
 // ompPermissionPins are the existing profiles a new agent.permission_mode
-// (newDefault) would change: each sets no permission_mode of its own, so it
-// is pinned to the mode it resolves to before the import. None when the
+// (newDefault) would change: each resolves to the default (it sets no
+// permission_mode, or one config.ResolvePermissionMode ignores), so it is
+// pinned to the mode it resolves to before the import. None when the
 // effective default does not change.
 func ompPermissionPins(st ompTargetState, newDefault string) []ompPermissionPin {
-	oldMode := config.ResolvePermissionMode("", st.DefaultPermissionMode)
-	if config.ResolvePermissionMode("", newDefault) == oldMode {
-		return nil
-	}
 	var pins []ompPermissionPin
 	for name, mode := range st.ProfileModes {
-		if strings.TrimSpace(mode) == "" {
-			pins = append(pins, ompPermissionPin{Name: name, Mode: oldMode})
+		oldMode := config.ResolvePermissionMode(mode, st.DefaultPermissionMode)
+		if config.ResolvePermissionMode(mode, newDefault) != oldMode {
+			pins = append(pins, ompPermissionPin{Name: name, Mode: oldMode, Was: strings.TrimSpace(mode)})
 		}
 	}
 	sort.Slice(pins, func(i, j int) bool { return pins[i].Name < pins[j].Name })

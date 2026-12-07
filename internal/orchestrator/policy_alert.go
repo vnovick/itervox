@@ -100,15 +100,20 @@ func (o *Orchestrator) projectDir() string {
 	return filepath.Dir(o.cfg.WorkflowPath)
 }
 
-// policyNames names paths for an event: relative to the project directory
-// when inside it, bounded.
+// policyNames names paths for an event the way the fingerprint names them
+// (policySources): relative to the project directory when inside it,
+// bounded. A relative path is relative to the daemon's working directory
+// (the watcher passes the --workflow value as given), so it is made
+// absolute first.
 func (o *Orchestrator) policyNames(paths []string) []string {
 	base := o.projectDir()
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {
 		n := p
-		if filepath.IsAbs(p) && base != "" {
-			n = policyFileName(base, p)
+		if base != "" {
+			if abs, err := filepath.Abs(p); err == nil {
+				n = policyFileName(base, abs)
+			}
 		}
 		if !slices.Contains(out, n) {
 			out = append(out, n)
@@ -180,16 +185,17 @@ func (o *Orchestrator) applyPolicyFilesChanged(state *State, ev OrchestratorEven
 // observeDispatchPolicy compares the governing files a dispatch read with
 // what the previous dispatch saw, and raises a change seen while other runs
 // were active. Event loop (startRun).
-func (o *Orchestrator) observeDispatchPolicy(state *State, entry *RunEntry, files map[string]string) {
+func (o *Orchestrator) observeDispatchPolicy(state *State, entry *RunEntry, fp policyFingerprint) {
+	files := fp.files
 	if state == nil || files == nil {
 		return
 	}
-	was := state.PolicyBaseline
-	state.PolicyBaseline = cloneFiles(files)
+	was, wasOwn := state.PolicyBaseline, state.PolicyBaselineOwn
+	state.PolicyBaseline, state.PolicyBaselineOwn = cloneFiles(files), slices.Clone(fp.own)
 	if was == nil {
 		return
 	}
-	changed := policyFileChanges(was, files)
+	changed := dispatchPolicyChanges(was, wasOwn, files, fp.own)
 	if len(changed) == 0 {
 		return
 	}
@@ -199,6 +205,18 @@ func (o *Orchestrator) observeDispatchPolicy(state *State, entry *RunEntry, file
 	}
 	changed = changed[:min(len(changed), maxPolicyNames)]
 	o.raisePolicyChange(state, PolicySourceDispatch, changed, runIDs, possiblyAgent(changed, writable))
+}
+
+// dispatchPolicyChanges is policyFileChanges between two dispatches, which
+// may be of different profiles: a name that only one profile's own
+// SOUL.md / INSTRUCTIONS.md sources contribute (own) is not a change when
+// the other dispatch did not read it at all.
+func dispatchPolicyChanges(was map[string]string, wasOwn []string, now map[string]string, nowOwn []string) []string {
+	return slices.DeleteFunc(policyFileChanges(was, now), func(k string) bool {
+		_, inWas := was[k]
+		_, inNow := now[k]
+		return inWas != inNow && (inWas && slices.Contains(wasOwn, k) || inNow && slices.Contains(nowOwn, k))
+	})
 }
 
 // notePolicyChangedOnExit records what changed while the run ran (its exit

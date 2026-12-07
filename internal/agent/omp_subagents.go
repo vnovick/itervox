@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"math"
 	"strconv"
@@ -169,8 +170,11 @@ func (e ompTaskEntry) nestedSpend(depth int) ompSubagentSpend {
 
 // ompSettledResults is a settled call's per-subagent spend: each result's
 // usage plus its nested task calls, or — when no result carries usage —
-// details.usage, which is their sum (never both).
-func ompSettledResults(raw json.RawMessage, depth int) (map[string]ompSubagentSpend, []string, ompSubagentSpend) {
+// details.usage, which is their sum (never both). An id-less result is
+// keyed by toolCallID and its index, as its progress rows are; a nested
+// call's (toolCallID "") by its position, its keys only telling its results
+// apart.
+func ompSettledResults(raw json.RawMessage, toolCallID string, depth int) (map[string]ompSubagentSpend, []string, ompSubagentSpend) {
 	var d ompTaskDetails
 	if depth > ompSubagentMaxDepth || len(raw) == 0 || json.Unmarshal(raw, &d) != nil {
 		return nil, nil, ompSubagentSpend{}
@@ -182,7 +186,7 @@ func ompSettledResults(raw json.RawMessage, depth int) (map[string]ompSubagentSp
 		if json.Unmarshal(r, &e) != nil {
 			continue
 		}
-		k := e.key("r" + strconv.Itoa(i))
+		k := e.key(cmp.Or(toolCallID, "r"+strconv.Itoa(i)))
 		all = append(all, k)
 		var s ompSubagentSpend
 		if u := ompUsageSpend(e.Usage); u != nil {
@@ -212,7 +216,7 @@ func ompSettledResults(raw json.RawMessage, depth int) (map[string]ompSubagentSp
 
 // ompSettledDetailsSpend is the whole spend of one settled call's details.
 func ompSettledDetailsSpend(raw json.RawMessage, depth int) ompSubagentSpend {
-	per, _, total := ompSettledResults(raw, depth)
+	per, _, total := ompSettledResults(raw, "", depth)
 	for _, s := range per {
 		total.add(s)
 	}
@@ -235,7 +239,7 @@ func (s *ompStream) observeTaskEnd(line []byte, ev *StreamEvent) {
 	pending := s.subPending[end.ToolCallID]
 	delete(s.subPending, end.ToolCallID)
 	var spend ompSubagentSpend
-	per, keys, total := ompSettledResults(end.Result.Details, 0)
+	per, keys, total := ompSettledResults(end.Result.Details, end.ToolCallID, 0)
 	if per == nil {
 		// A summed usage (or none): every listed subagent is covered by it.
 		for _, k := range keys {

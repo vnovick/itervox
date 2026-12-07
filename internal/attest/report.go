@@ -24,7 +24,9 @@ type VerifyOptions struct {
 // verifies, 1 when one does not, 2 when treeDir's tree cannot be computed.
 // A non-empty treeDir also requires each check's tree to be the working tree
 // in treeDir now. prog prefixes error messages ("itervox attest verify").
-// It is shared by `itervox attest verify` and `referee verify`.
+// It checks no record's content: `itervox attest verify` and `referee
+// verify` both go through referee.VerifyFile, which adds the referee
+// record checks with [PrintVerificationWith].
 func PrintVerification(ctx context.Context, out, errOut io.Writer, prog string, run RunFile, pub ed25519.PublicKey, treeDir string) int {
 	return PrintVerificationWith(ctx, out, errOut, prog, run, pub, VerifyOptions{TreeDir: treeDir})
 }
