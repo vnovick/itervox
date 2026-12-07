@@ -109,6 +109,9 @@ Commands:
              audit    list changes that weaken checks (exit 20 on findings)
              envcheck fail when an installed tool reads a deploy-target
                       variable its guard does not classify (exit 20)
+             diff     run each tool's probes on the base install
+                      (--base-dir) and the head install; exit 10 when
+                      its behaviour (exit code, output, prompts) changed
              pin      check a policy file against a pinned sha256
              run      run a check and append a signed record
              keygen   make the ed25519 key pair records are signed with
@@ -216,6 +219,11 @@ Commands:
   workers  <n>             set max_concurrent_agents (saved to WORKFLOW.md)
   reply    <issue> <text>  answer an agent's question
   approve  <issue>         approve the command a guardrail is holding (once)
+  evidence <issue>         the issue's evidence report: its runs (prompt
+                           digests, rules, memory, playbook, steering), the
+                           checks (evidence gate, signed checks, reviews,
+                           push lanes), the approvals and the PRs
+             --json          the report as JSON
   task     "<title>"       create a New task: a local task file (or a tracker
                            issue with --tracker) in the first active state
              --instructions <text|@file>  custom instructions for this task

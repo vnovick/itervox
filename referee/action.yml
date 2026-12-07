@@ -3,7 +3,8 @@ description: >-
   Keep coding agents from changing how CI checks their work: classify a pull
   request's files into human / second_opinion / auto lanes (policy read from
   the base branch), audit it for weakened checks, check that installed deploy
-  tools read no unclassified deploy-target variable, pin a policy hash, or
+  tools read no unclassified deploy-target variable, compare how those tools
+  behave between the base and head installs, pin a policy hash, or
   verify signed check records.
 author: vnovick
 branding:
@@ -12,21 +13,21 @@ branding:
 
 inputs:
   mode:
-    description: lanes, audit, envcheck, pin or verify.
+    description: lanes, audit, envcheck, diff, pin or verify.
     required: true
   base:
     description: >-
-      The ref the pull request merges into (lanes, audit, envcheck). Default:
+      The ref the pull request merges into (lanes, audit, envcheck, diff). Default:
       origin/<the pull request's base branch>. Needs the base in the
       checkout (actions/checkout with fetch-depth 0).
     required: false
     default: ''
   head:
-    description: The ref under review (lanes, audit, envcheck).
+    description: The ref under review (lanes, audit, envcheck, diff).
     required: false
     default: HEAD
   policy:
-    description: The policy file, read from the base ref (lanes, envcheck), or the file to hash (pin).
+    description: The policy file, read from the base ref (lanes, envcheck, diff), or the file to hash (pin).
     required: false
     default: .referee.yml
   policy-sha256:
@@ -38,7 +39,9 @@ inputs:
       lanes: fail the step on human (default), second_opinion (also fails a
       second_opinion lane) or never (report only; read the lane output).
       audit, envcheck: never reports findings without failing (read
-      exit-code); any other value fails on findings. An error always fails.
+      exit-code); any other value fails on findings. diff: a behaviour change
+      (exit 10) fails the step only with second_opinion, like the lanes mode;
+      it is always in exit-code and the step summary. An error always fails.
     required: false
     default: human
   records:
@@ -53,6 +56,51 @@ inputs:
     description: Also require each record's tree to be this directory's tree now (verify).
     required: false
     default: ''
+  key:
+    description: >-
+      lanes, audit: an ed25519 private key file (referee keygen). The step
+      then also appends a signed referee record (this referee's version,
+      commit and ruleset, the policy file's sha256 at the base, base and
+      head, the verdict and the exit code) to `record`.
+    required: false
+    default: ''
+  record:
+    description: >-
+      lanes, audit: the JSONL file the referee record is appended to (with
+      `key`). Default: $RUNNER_TEMP/referee.jsonl.
+    required: false
+    default: ''
+  require-referee:
+    description: verify - true fails a record file with no referee record.
+    required: false
+    default: 'false'
+  expect-referee-commit:
+    description: verify - require referee records written by the referee built from this commit.
+    required: false
+    default: ''
+  expect-ruleset:
+    description: verify - require referee records judged with this ruleset version.
+    required: false
+    default: ''
+  expect-exit:
+    description: verify - require the last referee record's exit code to be this.
+    required: false
+    default: ''
+  base-dir:
+    description: >-
+      diff: a second checkout of the merge base with its dependencies
+      installed (e.g. git worktree add --detach ../base <merge base>, then
+      install there). The head install is the working tree.
+    required: false
+    default: ''
+  idle:
+    description: >-
+      diff: how long a probe that has printed something may then print
+      nothing before it is taken to be waiting for input (a Go duration such
+      as 3s or 10s). Empty: referee's default, 3s. The window starts at the
+      probe's first byte of output, so a slow start is not a wait.
+    required: false
+    default: ''
 
 outputs:
   lane:
@@ -61,6 +109,9 @@ outputs:
   exit-code:
     description: referee's exit code.
     value: ${{ steps.referee.outputs.exit-code }}
+  record:
+    description: The referee record file (lanes, audit with `key`); upload it with the job's artifacts.
+    value: ${{ steps.referee.outputs.record }}
 
 runs:
   using: composite
@@ -74,7 +125,17 @@ runs:
       working-directory: ${{ github.action_path }}/..
       env:
         GOFLAGS: -trimpath
-      run: go install ./cmd/referee
+        ACTION_REF: ${{ github.action_ref }}
+      # The Action's own ref names the build in the referee record: a commit
+      # SHA as main.commit (a tarball checkout has no vcs.revision).
+      run: |
+        ldflags=()
+        if [[ "${ACTION_REF:-}" =~ ^[0-9a-f]{40}$ ]]; then
+          ldflags=(-ldflags "-X main.commit=${ACTION_REF} -X main.version=action@${ACTION_REF:0:12}")
+        elif [[ "${ACTION_REF:-}" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+          ldflags=(-ldflags "-X main.version=action@${ACTION_REF}")
+        fi
+        go install "${ldflags[@]}" ./cmd/referee
     - name: Run referee
       id: referee
       shell: bash
@@ -88,4 +149,12 @@ runs:
         RECORDS: ${{ inputs.records }}
         PUBKEY: ${{ inputs.pubkey }}
         TREE: ${{ inputs.tree }}
+        KEY: ${{ inputs.key }}
+        RECORD: ${{ inputs.record }}
+        REQUIRE_REFEREE: ${{ inputs.require-referee }}
+        EXPECT_REFEREE_COMMIT: ${{ inputs.expect-referee-commit }}
+        EXPECT_RULESET: ${{ inputs.expect-ruleset }}
+        EXPECT_EXIT: ${{ inputs.expect-exit }}
+        BASE_DIR: ${{ inputs.base-dir }}
+        IDLE: ${{ inputs.idle }}
       run: bash "$GITHUB_ACTION_PATH/run.sh"

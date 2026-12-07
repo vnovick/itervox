@@ -487,6 +487,7 @@ code ships as the standalone `referee` binary.
 itervox referee lanes --base origin/main   # exit 0 auto, 10 second_opinion, 20 human
 itervox referee audit --base origin/main   # exit 20 when a change weakens checks
 itervox referee envcheck --base origin/main  # exit 20 when an installed tool reads an unclassified deploy-target variable
+itervox referee diff --base origin/main --base-dir ../base  # exit 10 when a tool's probes behave differently on the head install
 itervox referee pin --file .referee.yml --policy-sha256 <hex>
 itervox referee run --name test --key KEY --out checks.jsonl -- go test ./...
 itervox referee verify checks.jsonl --pubkey attest.pub --tree .
@@ -630,6 +631,23 @@ itervox logs [-f] <issue>
 ```
 
 Prints the issue's run log, one line per event (`time LEVEL [tool] message`). With `-f` it keeps following new lines until Ctrl-C, resuming where it left off if the connection drops or the daemon restarts.
+
+---
+
+## `itervox evidence` — What ran, what was checked, who approved
+
+```bash
+itervox evidence <issue> [--json]
+```
+
+Prints the issue's [evidence report](/guides/evidence/) in four parts:
+
+- **Runs**, oldest first: each run's profile, backend, model, outcome and prompt digest, its rules, memory and playbook, the steering it got, and its `require_evidence` and signed-checks gates.
+- **Checks**: the signed checks, reviewer verdicts and quorum, guardrail refusals and the push lane.
+- **Approvals**: every decision on a held command, a held push or an agent's question, with its channel and who gave it.
+- **Pull requests**: the PRs the runs recorded, and whether the daemon saw them merge.
+
+`--json` prints the `GET /api/v1/issues/{identifier}/evidence` response as it came, on one line. The daemon redacts the report for your token: below operator it leaves out the steering text and who approved. It finds the daemon like `itervox watch`, and exits `1` when the daemon refuses or cannot be reached.
 
 ---
 

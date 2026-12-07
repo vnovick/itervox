@@ -59,6 +59,12 @@ const (
 	// via the caller ("dashboard:<token id>"). Never a terminal byte.
 	FeedTerminalAttached = "terminal_attached"
 	FeedTerminalDetached = "terminal_detached"
+	// A sandboxed run's egress proxy (agent.egress: allowlist) refused a
+	// connection: the payload holds the run id, the refusal reason as kind
+	// (not_allowed, push_remote, local_address, bad_request) and the
+	// destination host:port as reason. Never a URL, path or header. One
+	// event per destination per run.
+	FeedEgressRefused = "egress_refused"
 )
 
 // FeedCap and FeedMaxAge bound the feed: the newest FeedCap events, none
@@ -89,21 +95,31 @@ type FeedPayload struct {
 	Profile string `json:"profile,omitempty"`
 	Backend string `json:"backend,omitempty"`
 	// Outcome is the run's terminal reason (run_finished, run_failed), the
-	// lesson outcome (lesson_proposed) or the quorum outcome
-	// (review_verdict).
+	// lesson outcome (lesson_proposed), the quorum outcome
+	// (review_verdict) or why the daemon ended a live terminal
+	// (terminal_detached: token_revoked, scope_insufficient, …; empty for
+	// an ordinary detach).
 	Outcome string `json:"outcome,omitempty"`
 	// Verdict is a reviewer's normalized verdict (review_verdict).
 	Verdict string `json:"verdict,omitempty"`
 	// PRURL is the pull request (pr_opened, pr_merged).
 	PRURL string `json:"prUrl,omitempty"`
-	// Kind is the guardrail kind (guardrail_blocked).
+	// Kind is the guardrail kind (guardrail_blocked; guardrail_approved:
+	// "lane_human" for a held push, empty for a held command), or the
+	// egress refusal reason (egress_refused).
 	Kind string `json:"kind,omitempty"`
 	// Via is how an input or approval was answered ("dashboard",
 	// "slack" (#230), "agent", "tracker", "dismiss").
 	Via string `json:"via,omitempty"`
+	// Actor names who answered an input or approval when it is known: the
+	// API principal ("dashboard:<token id>", "dashboard:bootstrap") or the
+	// tracker comment's author ("tracker:<name>"). Never a secret. The feed
+	// and the evidence report show it to operators and admins only.
+	Actor string `json:"actor,omitempty"`
 	// MemoryID is the proposed lesson's entry (lesson_proposed).
 	MemoryID string `json:"memoryId,omitempty"`
-	// Reason is the operator's redacted pause reason (dispatch_paused).
+	// Reason is the operator's redacted pause reason (dispatch_paused), or
+	// the refused destination host:port (egress_refused).
 	Reason string `json:"reason,omitempty"`
 	// Until is when a pause expires (dispatch_paused); zero = until resumed.
 	Until time.Time `json:"until,omitzero"`

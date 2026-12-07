@@ -109,6 +109,10 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 		Isolation:           existingProfile.Isolation,
 		IsolationExtraWrite: existingProfile.IsolationExtraWrite,
 		IsolationExtraDeny:  existingProfile.IsolationExtraDeny,
+		// Egress (agent.egress: allowlist): load-time, carried over.
+		Egress:         existingProfile.Egress,
+		EgressAllow:    existingProfile.EgressAllow,
+		EgressDefaults: existingProfile.EgressDefaults,
 		// Patches only (push: daemon): load-time, carried over.
 		Push: existingProfile.Push,
 	}
@@ -219,6 +223,9 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 func (a *orchestratorAdapter) checkProfileSetLoads(profiles map[string]config.AgentProfile) error {
 	if a.cfg == nil {
 		return nil
+	}
+	if err := config.ValidateAgentCommands("", profiles); err != nil {
+		return fmt.Errorf("profile save refused: %w", err)
 	}
 	if err := config.ValidateBackendFallback(a.cfg.Agent.BackendFallback, profiles, a.cfg.Agent.Command); err != nil {
 		return fmt.Errorf("profile save refused: the next start would reject the config: %w; change agent.backend_fallback first", err)
