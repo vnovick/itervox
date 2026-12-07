@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -82,12 +82,20 @@ func (t cliTurn) shellCmd(promptTail string) string {
 // its flags inside the group. A command config validation would refuse
 // (config.ValidateAgentCommand; one that reached a runner without it, e.g.
 // from a caller that skipped validation) keeps the plain form: tail
-// appended to the whole command.
+// appended to the whole command, with a warning naming the reason (never
+// the command, which can carry an env prefix's values).
 func spliceTurnArgs(command, subcommand, tail string) string {
 	command = strings.TrimSpace(command)
-	if out, err := config.SpliceAgentArgs(command, subcommand, tail); err == nil {
+	out, err := config.SpliceAgentArgs(command, subcommand, tail)
+	if err == nil {
 		return out
 	}
+	reason := "unparseable command"
+	var cmdErr *config.AgentCommandError
+	if errors.As(err, &cmdErr) {
+		reason = cmdErr.Reason
+	}
+	slog.Warn("agent: the command has no predictable place for the runner's flags; appending them after the whole command", "reason", reason)
 	if subcommand != "" {
 		command = insertAfterProgram(command, subcommand)
 	}
@@ -107,24 +115,17 @@ func programOf(command, fallback string) string {
 var commandWord = regexp.MustCompile(`\S+`)
 
 // insertAfterProgram returns command with word inserted after its program
-// token — the first word that is not an env assignment, skipping an
-// `env [-flags] [VAR=val...]` prefix (config.FirstCommandToken's rule) —
+// token (config.ProgramWordIndex, the rule config.FirstCommandToken uses)
 // or appended when there is none.
 func insertAfterProgram(command, word string) string {
 	spans := commandWord.FindAllStringIndex(command, -1)
-	inEnv := false
-	for _, sp := range spans {
-		tok := command[sp[0]:sp[1]]
-		switch {
-		case config.IsEnvAssignment(tok):
-			continue
-		case inEnv && strings.HasPrefix(tok, "-"):
-			continue
-		case !inEnv && filepath.Base(tok) == "env":
-			inEnv = true
-			continue
-		}
-		return command[:sp[1]] + " " + word + command[sp[1]:]
+	words := make([]string, len(spans))
+	for i, sp := range spans {
+		words[i] = command[sp[0]:sp[1]]
+	}
+	if i := config.ProgramWordIndex(words); i >= 0 {
+		end := spans[i][1]
+		return command[:end] + " " + word + command[end:]
 	}
 	return strings.TrimRight(command, " \t") + " " + word
 }

@@ -128,8 +128,9 @@ func ParseBackendHint(command string) (backend, cleaned string) {
 }
 
 // FirstCommandToken returns the first token of command that is the program
-// to run: env assignments are skipped, and `env [-flags] [VAR=val...] prog`
-// resolves to prog. For a command that is not one simple command (a
+// to run (ProgramWordIndex): env assignments are skipped, and
+// `env [-flags] [VAR=val...] prog`, `exec prog` and `command prog` resolve
+// to prog. For a command that is not one simple command (a
 // `{ source ~/.nvm/nvm.sh; claude; }` group, `cd sub && claude`) it is the
 // program of the final simple command — the one the runner's flags go to
 // (ParseAgentCommand) — so the backend is read from it.
@@ -138,28 +139,8 @@ func FirstCommandToken(command string) string {
 		return shape.Program
 	}
 	fields := strings.Fields(command)
-	for i := 0; i < len(fields); i++ {
-		token := fields[i]
-		if token == "" {
-			continue
-		}
-		if IsEnvAssignment(token) {
-			continue
-		}
-		if filepath.Base(token) == "env" {
-			for j := i + 1; j < len(fields); j++ {
-				next := fields[j]
-				if next == "" {
-					continue
-				}
-				if IsEnvAssignment(next) || strings.HasPrefix(next, "-") {
-					continue
-				}
-				return next
-			}
-			return ""
-		}
-		return token
+	if i := ProgramWordIndex(fields); i >= 0 {
+		return fields[i]
 	}
 	return ""
 }

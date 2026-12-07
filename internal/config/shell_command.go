@@ -145,8 +145,19 @@ func ParseAgentCommand(command string) (AgentCommandShape, error) {
 	}, nil
 }
 
+// AgentCommandError is ParseAgentCommand's refusal. Reason names why
+// without the command, which can carry values (an env prefix) a log must
+// not show.
+type AgentCommandError struct {
+	Command, Reason string
+}
+
+func (e *AgentCommandError) Error() string {
+	return fmt.Sprintf("command %q: the runner's flags have no predictable place: %s%s", e.Command, e.Reason, errAgentCommandHint)
+}
+
 func agentCommandError(command, reason string) error {
-	return fmt.Errorf("command %q: the runner's flags have no predictable place: %s%s", command, reason, errAgentCommandHint)
+	return &AgentCommandError{Command: command, Reason: reason}
 }
 
 type shTokKind int
@@ -378,23 +389,41 @@ type shSimple struct {
 	pipedOut bool
 }
 
-// program is the program word: env assignments, `env [-flags]
-// [VAR=val…]`, and `exec` / `command` with their flags are skipped.
+// program is the program word (ProgramWordIndex).
 func (c shSimple) program() (shTok, bool) {
+	words := make([]string, len(c.words))
+	for i, w := range c.words {
+		words[i] = w.text
+	}
+	if i := ProgramWordIndex(words); i >= 0 {
+		return c.words[i], true
+	}
+	return shTok{}, false
+}
+
+// ProgramWordIndex is the index of the program word among the words of one
+// simple command, or -1 when it names none: env assignments, an
+// `env [-flags] [VAR=val…]` prefix, and `exec` / `command` with their
+// flags are skipped. It is the one "which word is the program" rule, for
+// the parsed command (ParseAgentCommand), FirstCommandToken's fallback and
+// the agent runners' fallback for a command the parser refuses.
+func ProgramWordIndex(words []string) int {
 	skipFlags := false
-	for _, w := range c.words {
+	for i, w := range words {
 		switch {
-		case skipFlags && (strings.HasPrefix(w.text, "-") || IsEnvAssignment(w.text)):
+		case w == "":
 			continue
-		case IsEnvAssignment(w.text):
+		case IsEnvAssignment(w):
 			continue
-		case filepath.Base(w.text) == "env" || w.text == "exec" || w.text == "command":
+		case skipFlags && strings.HasPrefix(w, "-"):
+			continue
+		case filepath.Base(w) == "env" || w == "exec" || w == "command":
 			skipFlags = true
 			continue
 		}
-		return w, true
+		return i
 	}
-	return shTok{}, false
+	return -1
 }
 
 // shReserved are reserved words (and the [[ / time keywords) that start a

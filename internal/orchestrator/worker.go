@@ -1908,6 +1908,12 @@ func agentActionTokenTTL(turnTimeoutMs int) time.Duration {
 	return max(time.Duration(turnTimeoutMs)*time.Millisecond+5*time.Minute, 15*time.Minute)
 }
 
+// prependEnvToCommand puts env (non-empty values, sorted, shell-quoted) in
+// front of command, after any backend hint: `NAME='v' … command` for a
+// simple command. A compound command (`{ source ~/.nvm/nvm.sh; claude; }`,
+// `cd sub && claude`) takes `export NAME='v' …; command` instead: bash
+// refuses an assignment in front of `{` and would give a prefix in front of
+// `cd sub && claude` to cd alone (config.ParseAgentCommand decides).
 func prependEnvToCommand(command string, env map[string]string) string {
 	const backendHintPrefix = "@@itervox-backend="
 
@@ -1935,14 +1941,23 @@ func prependEnvToCommand(command string, env map[string]string) string {
 		b.WriteString(hintToken)
 		b.WriteByte(' ')
 	}
+	compound := false
+	if shape, err := config.ParseAgentCommand(commandRemainder); err == nil {
+		compound = shape.Compound
+	}
+	var assigns []string
 	for _, key := range keys {
 		if env[key] == "" {
 			continue
 		}
-		b.WriteString(key)
-		b.WriteString("=")
-		b.WriteString(agent.ShellQuote(env[key]))
-		b.WriteByte(' ')
+		assigns = append(assigns, key+"="+agent.ShellQuote(env[key]))
+	}
+	if len(assigns) > 0 {
+		if compound {
+			b.WriteString("export " + strings.Join(assigns, " ") + "; ")
+		} else {
+			b.WriteString(strings.Join(assigns, " ") + " ")
+		}
 	}
 	b.WriteString(commandRemainder)
 	return b.String()
