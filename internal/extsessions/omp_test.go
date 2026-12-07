@@ -470,6 +470,41 @@ func TestOmpTranscriptPagesAreCachedUntilTheFileChanges(t *testing.T) {
 	if got := read(); got != "two" {
 		t.Fatalf("after a change: read = %q, want \"two\"", got)
 	}
+	// A new size alone invalidates them too: a file omp rewrote within one
+	// mtime tick (coarse timestamps). An older page, whose key does not
+	// move with the size the way the newest page's does, is read again.
+	header := `{"type":"session","version":3,"id":"sess-k","timestamp":"2026-10-15T09:00:00Z","cwd":"/w"}` + "\n"
+	first := func(text string) string {
+		return `{"type":"message","id":"a1","parentId":null,"timestamp":"2026-10-15T09:00:01Z","message":{"role":"user","content":"` + text + `"}}` + "\n"
+	}
+	rewrite := func(text, tail string) {
+		t.Helper()
+		body := header + first(text) +
+			`{"type":"message","id":"a2","parentId":"a1","timestamp":"2026-10-15T09:00:02Z","message":{"role":"user","content":"` + tail + `"}}` + "\n"
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := int64(len(header) + len(first("one")))
+	older := func() string {
+		t.Helper()
+		p, err := ReadTranscript(Session{Backend: BackendOmp, Path: path}, before, 10)
+		if err != nil || len(p.Entries) != 1 {
+			t.Fatalf("older page = %+v, %v", p, err)
+		}
+		return p.Entries[0].Text
+	}
+	rewrite("one", "x")
+	if got := older(); got != "one" {
+		t.Fatalf("older page = %q, want \"one\"", got)
+	}
+	rewrite("uno", "a longer tail")
+	if got := older(); got != "uno" {
+		t.Fatalf("same mtime, new size: older page = %q, want \"uno\"", got)
+	}
 
 	for i := range ompCacheFiles + 3 {
 		other := filepath.Join(dir, fmt.Sprintf("2026_%d.jsonl", i))
@@ -485,5 +520,60 @@ func TestOmpTranscriptPagesAreCachedUntilTheFileChanges(t *testing.T) {
 	ompPages.mu.Unlock()
 	if n > ompCacheFiles {
 		t.Fatalf("cache holds %d files, want at most %d", n, ompCacheFiles)
+	}
+}
+
+// The newest page takes the branch's leaf however far back the scan found
+// it: trailing off-branch records (usage entries carrying activeLeafId)
+// longer than one page do not leave the first page empty.
+func TestOmpNewestPageTakesALeafPastThePageBound(t *testing.T) {
+	shrinkOmpScan(t, 64*1024, 16*64*1024)
+	path := filepath.Join(t.TempDir(), "2026_far_leaf.jsonl")
+	var b strings.Builder
+	b.WriteString(`{"type":"session","version":3,"id":"sess-f","timestamp":"2026-10-15T09:00:00Z","cwd":"/w"}` + "\n")
+	b.WriteString(`{"type":"message","id":"a","parentId":null,"timestamp":"2026-10-15T09:00:01Z","message":{"role":"user","content":"question"}}` + "\n")
+	b.WriteString(`{"type":"message","id":"last","parentId":"a","timestamp":"2026-10-15T09:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"final answer"}]}}` + "\n")
+	filler := strings.Repeat("u", 4*1024)
+	for i := range 30 {
+		fmt.Fprintf(&b, `{"type":"usage","id":"u%03d","activeLeafId":"last","note":"%s"}`+"\n", i, filler)
+	}
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ReadTranscript(Session{Backend: BackendOmp, Path: path}, -1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Entries) == 0 || p.Entries[len(p.Entries)-1].Text != "final answer" {
+		t.Fatalf("newest page = %d entries, HasMore=%v, Before=%d; want the branch ending in \"final answer\"", len(p.Entries), p.HasMore, p.Before)
+	}
+}
+
+// A branch entry whose line cannot be read (over maxRecordBytes, which the
+// backwards reader skips, or not decodable) hides everything older than it;
+// the page says so instead of presenting itself as the whole session.
+func TestOmpUnreadableBranchEntryMarksThePageTruncated(t *testing.T) {
+	for name, middle := range map[string]string{
+		"oversized": `{"type":"message","id":"b","parentId":"a","timestamp":"2026-10-15T09:00:02Z","message":{"role":"user","content":"` +
+			strings.Repeat("i", 2*maxRecordBytes) + `"}}`,
+		"undecodable": `{"type":"message","id":"b","parentId":"a","timestamp":20261015,"message":{"role":"user","content":"x"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "2026_"+name+".jsonl")
+			body := `{"type":"session","version":3,"id":"sess-o","timestamp":"2026-10-15T09:00:00Z","cwd":"/w"}` + "\n" +
+				`{"type":"message","id":"a","parentId":null,"timestamp":"2026-10-15T09:00:01Z","message":{"role":"user","content":"first"}}` + "\n" +
+				middle + "\n" +
+				`{"type":"message","id":"c","parentId":"b","timestamp":"2026-10-15T09:00:03Z","message":{"role":"assistant","content":[{"type":"text","text":"last"}]}}` + "\n"
+			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			p, err := ReadTranscript(Session{Backend: BackendOmp, Path: path}, -1, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(p.Entries) != 1 || p.Entries[0].Text != "last" || p.HasMore || !p.Truncated {
+				t.Fatalf("page = %+v; want [last], no more pages, truncated", p)
+			}
+		})
 	}
 }
