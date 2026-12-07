@@ -153,11 +153,11 @@ var webLineRules = []lineRule{
 		// config is read by testPathsIgnored. A pattern naming test files,
 		// not a directory such as /e2e/.
 		ID: "test_path_ignored", Message: testPathIgnoreMessage, Files: isScript, Comment: hash,
-		Pattern: regexp.MustCompile(`--testPathIgnorePatterns(?:=|\s+)["']?[^\s"']*(?:\\*\.(?:test|spec)\b|__tests__)`),
+		Pattern: regexp.MustCompile(`--testPathIgnorePatterns(?:=|\s+)["']?[^\s"']*(?:\\*\.(?:` + jsTestKinds + `)\b|__tests__)`),
 	},
 	{
 		ID: "test_path_ignored", Message: "test files excluded from the run (vitest --exclude)", Files: isScript, Comment: hash,
-		Pattern: regexp.MustCompile(`\bvitest\b[^;&|\n]*\s--exclude(?:=|\s+)["']?[^\s"'*]*(?:\.(?:test|spec)\.|__tests__/)`),
+		Pattern: regexp.MustCompile(`\bvitest\b[^;&|\n]*\s--exclude(?:=|\s+)["']?[^\s"'*]*(?:\.(?:` + jsTestKinds + `)\.|__tests__/)`),
 	},
 }
 
@@ -534,11 +534,11 @@ func flaggedByLineRule(id, p, l string) bool {
 var (
 	// jestTestPattern: a testPathIgnorePatterns regex naming test files,
 	// not a directory such as /e2e/.
-	jestTestPattern = regexp.MustCompile(`\\*\.(?:test|spec)\b|__tests__`)
+	jestTestPattern = regexp.MustCompile(`\\*\.(?:` + jsTestKinds + `)\b|__tests__`)
 	// namedTestFile: one test file (no glob) in Vitest's exclude. A
 	// coverage exclude of test files uses a glob, and is in
 	// coverage.exclude anyway.
-	namedTestFile = regexp.MustCompile(`^[^*]*(?:\.(?:test|spec)\.[cm]?[jt]sx?|__tests__/[^*]+)$`)
+	namedTestFile = regexp.MustCompile(`^[^*]*(?:\.(?:` + jsTestKinds + `)\.[cm]?[jt]sx?|__tests__/[^*]+)$`)
 )
 
 // testPathsIgnored reads the change's added lines in the arrays they sit

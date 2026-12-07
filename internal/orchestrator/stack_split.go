@@ -80,6 +80,14 @@ func isStackSplitLowerBranch(branch, issueBranch string) bool {
 	return issueBranch != "" && (branch == issueBranch+stackSplitCodeSuffix || branch == issueBranch+stackSplitPipelineSuffix)
 }
 
+// detectIssuePR is the open pull request a run of issue continues
+// (best-effort, prdetector.Detect): never the lower branch of a stack split
+// of issueBranch, even when the split's top is gone.
+func detectIssuePR(ctx context.Context, issue domain.Issue, issueBranch string) *prdetector.PRContext {
+	pr, _ := prdetector.Detect(ctx, issue, func(b string) bool { return isStackSplitLowerBranch(b, issueBranch) })
+	return pr
+}
+
 // stackSplitRun is what a stack split needs beyond the daemon push.
 type stackSplitRun struct {
 	push         daemonPushRun
@@ -165,6 +173,19 @@ func (o *Orchestrator) checkSplitCommit(ctx context.Context, run stackSplitRun, 
 	// ones (node_modules, vendor, build output) are installed by the same
 	// hook a new workspace runs, bounded by hooks.timeout_ms.
 	if hook := o.cfg.Hooks.AfterCreate; strings.TrimSpace(hook) != "" { // read-only after startup
+		// What the setup hook started is torn down by its pair before the
+		// worktree goes, as for a workspace (RemoveWorkspace); a failure is
+		// logged and the worktree is removed anyway. Deferred after
+		// removeTempWorktree, so it runs first.
+		if teardown := o.cfg.Hooks.BeforeRemove; strings.TrimSpace(teardown) != "" {
+			defer func() {
+				// Not cancelled with the run; bounded by hooks.timeout_ms.
+				if err := workspace.RunHook(context.WithoutCancel(ctx), teardown, wt, o.cfg.Hooks.TimeoutMs, o.hookLogFn(identifier, runLogID)); err != nil {
+					o.logPatchOut(identifier, runLogID, "WARN", "worker: stack split: hooks.before_remove failed in the temporary worktree of the "+
+						role+" change: "+logging.RedactString(err.Error()))
+				}
+			}()
+		}
 		o.logPatchOut(identifier, runLogID, "INFO", "worker: stack split: running hooks.after_create in the temporary worktree of the "+role+" change")
 		if err := workspace.RunHook(ctx, hook, wt, o.cfg.Hooks.TimeoutMs, o.hookLogFn(identifier, runLogID)); err != nil {
 			return verifyVerdict{}, fmt.Errorf("hooks.after_create failed in the temporary worktree: %w", err)
@@ -201,8 +222,16 @@ func (o *Orchestrator) stackSplit(ctx context.Context, run stackSplitRun) stackS
 	if branch == "" || sha == "" || slices.Contains(protectedBranches(o.cfg), branch) {
 		return stackSplitOutcome{} // daemonPush refuses it with its own reason
 	}
-	if workspace.RemoteBranchSHA(ctx, ws, branch) != "" {
-		return stackSplitOutcome{} // a split applies to a branch's first push only
+	// A split applies to a branch's first push only. When the remote cannot
+	// be asked, the branch may already be pushed: splitting would move the
+	// local branch off the pushed commits, so no split (daemonPush pushes
+	// the run as one PR, or fails, as it would without the split).
+	if remote, err := workspace.LookupRemoteBranch(ctx, ws, branch); err != nil {
+		o.logPatchOut(identifier, run.push.runLogID, "WARN",
+			"worker: stack split skipped: whether "+branch+" is already on the remote is unknown ("+logging.RedactString(err.Error())+")")
+		return stackSplitOutcome{}
+	} else if remote != "" {
+		return stackSplitOutcome{}
 	}
 	lanes := guardrails.Lanes{Human: g.Lanes.Human, SecondOpinion: g.Lanes.SecondOpinion}
 	base, paths, err := guardrails.ChangedSinceBase(ws, sha, run.push.baseRefs)
@@ -283,7 +312,11 @@ func (b *stackSplitBuild) fresh(ctx context.Context) stackSplitOutcome {
 	}
 	// Never push over a branch Itervox did not push: exactly this commit
 	// (a split rebuilt after a restart) is the only remote state accepted.
-	if remote := workspace.RemoteBranchSHA(ctx, b.ws, lowerBranch); remote != "" && remote != lower {
+	remote, err := workspace.LookupRemoteBranch(ctx, b.ws, lowerBranch)
+	if err != nil {
+		return b.combined(ctx, "whether the branch "+lowerBranch+" already exists on the remote is unknown ("+logging.RedactString(err.Error())+")")
+	}
+	if remote != "" && remote != lower {
 		return b.combined(ctx, fmt.Sprintf("the branch %s already exists on the remote (at %s) and is not the commit the split would push; "+
 			"Itervox does not push over a branch it did not push", lowerBranch, shortHash(remote)))
 	}
@@ -297,15 +330,23 @@ func (b *stackSplitBuild) fresh(ctx context.Context) stackSplitOutcome {
 func (b *stackSplitBuild) resume(ctx context.Context, prev StackSplitRecord) stackSplitOutcome {
 	b.rec.LowerPR, b.rec.LowerPRURL = prev.LowerPR, prev.LowerPRURL
 	lowerBranch := prev.LowerBranch
-	remote := workspace.RemoteBranchSHA(ctx, b.ws, lowerBranch)
+	remote, err := workspace.LookupRemoteBranch(ctx, b.ws, lowerBranch)
+	if err != nil {
+		// Unknown is not gone: the earlier split's record (its lower PR's own
+		// merge lane, LowerSHA for the next resume) stays as it is.
+		b.o.logPatchOut(b.identifier, b.run.push.runLogID, "WARN", "worker: stack split skipped: the earlier split is kept, but whether its lower branch "+
+			lowerBranch+" is still on the remote is unknown ("+logging.RedactString(err.Error())+")")
+		return stackSplitOutcome{}
+	}
 	switch {
 	case remote == "":
 		return b.combined(ctx, "the lower branch "+lowerBranch+" of the earlier stack split is no longer on the remote")
 	case remote != prev.LowerSHA:
 		return b.combined(ctx, fmt.Sprintf("the lower branch %s of the earlier stack split moved since Itervox pushed it (%s, now %s); "+
 			"Itervox does not push over it", lowerBranch, shortHash(prev.LowerSHA), shortHash(remote)))
-	case !haveCommit(ctx, b.ws, remote, lowerBranch):
-		return b.combined(ctx, "the lower branch "+lowerBranch+" of the earlier stack split could not be fetched")
+	}
+	if err := haveCommit(ctx, b.ws, remote, lowerBranch); err != nil {
+		return b.combined(ctx, "the lower branch "+lowerBranch+" of the earlier stack split could not be fetched ("+err.Error()+")")
 	}
 	// Until a new commit is pushed, the remote lower branch is still the
 	// commit the split pushed (a held fast-forward keeps it so).

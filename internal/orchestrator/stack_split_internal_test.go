@@ -3,7 +3,9 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/guardrails"
 )
 
@@ -151,18 +154,118 @@ func TestMergeLaneRefusalForPRReadsHeadOnlyForLowerPR(t *testing.T) {
 
 	reason, _ = o.MergeLaneRefusalForPR(ctx, "ENG-1", 7, head("", errors.New("gh failed")))
 	assert.Contains(t, reason, MergeRefusalLaneHuman, "an unreadable head fails closed")
+	reason, match = o.MergeLaneRefusalForPR(ctx, "ENG-1", 7, head(split, errors.New("gh failed")))
+	assert.Contains(t, reason, MergeRefusalLaneHuman, "a head read with an error fails closed, whatever value came with it")
+	assert.Empty(t, match)
 	reason, _ = o.MergeLaneRefusalForPR(ctx, "ENG-1", 7, nil)
 	assert.Contains(t, reason, MergeRefusalLaneHuman, "no way to read the head fails closed")
 }
 
-// A later run never continues a stack split's lower branch as the issue's
-// working pull request.
+// The predicate behind detectIssuePR's skip: a stack split's lower
+// branches of issueBranch, and nothing else.
 func TestIsStackSplitLowerBranch(t *testing.T) {
 	assert.True(t, isStackSplitLowerBranch("eng-1-fix-code", "eng-1-fix"))
 	assert.True(t, isStackSplitLowerBranch("eng-1-fix-pipeline", "eng-1-fix"))
 	assert.False(t, isStackSplitLowerBranch("eng-1-fix", "eng-1-fix"))
 	assert.False(t, isStackSplitLowerBranch("eng-1-fix-codex", "eng-1-fix"))
 	assert.False(t, isStackSplitLowerBranch("-code", ""))
+}
+
+// A later run never continues a stack split's lower branch as the issue's
+// working pull request: detectIssuePR (the worker's PR detection) passes
+// over an open PR on <branch>-code linked from the issue, and still finds
+// the issue's own PR on <branch>. A fake gh (never the real one) reports
+// the PR's head branch.
+func TestDetectIssuePRSkipsStackSplitLowerBranch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake gh is a POSIX shell script")
+	}
+	const prURL = "https://github.com/o/r/pull/7"
+	for _, tc := range []struct {
+		head string
+		want bool
+	}{
+		{"eng-1-fix-code", false},
+		{"eng-1-fix-pipeline", false},
+		{"eng-1-fix", true},
+	} {
+		t.Run(tc.head, func(t *testing.T) {
+			dir := t.TempDir()
+			script := "#!/bin/sh\necho '{\"state\":\"OPEN\",\"headRefName\":\"" + tc.head + "\",\"title\":\"ENG-1: fix\",\"body\":\"\",\"isDraft\":false}'\n"
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o755))
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			desc := "Continue " + prURL
+			pr := detectIssuePR(context.Background(), domain.Issue{ID: "id1", Identifier: "ENG-1", Description: &desc}, "eng-1-fix")
+			if !tc.want {
+				assert.Nil(t, pr, "the split's lower PR is never the issue's working PR")
+				return
+			}
+			require.NotNil(t, pr)
+			assert.Equal(t, tc.head, pr.Branch)
+		})
+	}
+}
+
+// splitRemoteDown is a repository on branch eng-1-fix (one code and one
+// pipeline file beyond main) whose origin cannot be asked: ls-remote fails.
+func splitRemoteDown(t *testing.T) (dir string, git func(args ...string) string, o *Orchestrator, run stackSplitRun) {
+	t.Helper()
+	dir, git = splitGitRepo(t)
+	writeRepoFile(t, dir, "README.md", "x\n")
+	git("add", "-A")
+	git("commit", "-q", "-m", "base")
+	git("checkout", "-q", "-b", "eng-1-fix")
+	writeRepoFile(t, dir, "pkg/fix.go", "package pkg\n")
+	writeRepoFile(t, dir, ".github/workflows/ci.yml", "on: push\n")
+	git("add", "-A")
+	git("commit", "-q", "-m", "change")
+	git("remote", "add", "origin", filepath.Join(t.TempDir(), "missing.git"))
+	cfg := &config.Config{}
+	cfg.Guardrails.Enabled = true
+	cfg.Guardrails.Lanes.Split = true
+	cfg.Guardrails.Lanes.Human = []string{".github/**"}
+	o = &Orchestrator{cfg: cfg, events: make(chan OrchestratorEvent, 4)}
+	run = stackSplitRun{push: daemonPushRun{issue: domain.Issue{ID: "id1", Identifier: "ENG-1"}, runLogID: "run1", wsPath: dir,
+		baseRefs: []string{"main"}, verify: true, sealTree: "tree"}}
+	return dir, git, o, run
+}
+
+// When the remote cannot be asked whether the issue branch is already
+// pushed, the split does not happen: the local branch is not moved, and no
+// decision is recorded. Before, the failure read as "never pushed", so the
+// split went ahead and could rewrite a branch already on the remote.
+func TestStackSplitSkipsWhenRemoteBranchStateUnknown(t *testing.T) {
+	_, git, o, run := splitRemoteDown(t)
+	head := git("rev-parse", "HEAD")
+	out := o.stackSplit(context.Background(), run)
+	assert.False(t, out.handled, "no split: daemonPush pushes the run as one PR")
+	assert.Equal(t, head, git("rev-parse", "HEAD"), "the local branch is not moved")
+	assert.Zero(t, len(o.events), "no decision recorded: nothing was decided")
+}
+
+// A resumed split whose lower branch cannot be looked up keeps its record:
+// an ls-remote failure is not "the lower branch is gone", so neither the
+// lower PR's own merge lane nor the next resume is lost.
+func TestStackSplitResumeKeepsRecordWhenLsRemoteFails(t *testing.T) {
+	dir, git, o, run := splitRemoteDown(t)
+	prev := StackSplitRecord{RunID: "run0", Order: StackSplitCodeFirst, LowerBranch: "eng-1-fix-code", UpperBranch: "eng-1-fix",
+		LowerSHA: git("rev-parse", "main"), LowerPR: 7, LowerPRURL: "https://github.com/o/r/pull/7"}
+	b := &stackSplitBuild{o: o, run: run, ws: dir, identifier: "ENG-1", branch: "eng-1-fix", sha: git("rev-parse", "HEAD"),
+		base: git("rev-parse", "main"), code: []string{"pkg/fix.go"}, pipeline: []string{".github/workflows/ci.yml"},
+		rec: StackSplitRecord{RunID: "run1", Order: StackSplitCombined}}
+	out := b.resume(context.Background(), prev)
+	assert.False(t, out.handled)
+	require.Zero(t, len(o.events), "the earlier split's record must not be replaced")
+}
+
+// A lower branch that cannot be fetched says why: the fetch's own error.
+func TestHaveCommitFetchFailureCarriesGitError(t *testing.T) {
+	_, git, _, run := splitRemoteDown(t)
+	assert.NoError(t, haveCommit(context.Background(), run.push.wsPath, git("rev-parse", "HEAD"), "eng-1-fix"))
+	err := haveCommit(context.Background(), run.push.wsPath, "2222222222222222222222222222222222222222", "eng-1-fix-code")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "git fetch origin eng-1-fix-code")
+	assert.Contains(t, err.Error(), "missing.git", "git's stderr names the cause")
 }
 
 // State.StackSplits persists across a restart (the per-PR merge policy

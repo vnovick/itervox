@@ -137,22 +137,35 @@ func TestHelperAutomationRunDoesNotRepeatAfterAnswering(t *testing.T) {
 }
 
 // continuationRunner always reports work, with a distinct result per turn.
+// It counts turns per run: a run's first turn has no session ID yet, every
+// continuation turn resumes the session the previous turn reported.
 type continuationRunner struct {
 	mu    sync.Mutex
 	calls int
+	runs  []int
 }
 
-func (r *continuationRunner) RunTurn(_ context.Context, _ agent.Logger, _ func(agent.TurnResult), _ *string, _, _, _, _, _ string, _, _ int, _ agent.PermissionMode) (agent.TurnResult, error) {
+func (r *continuationRunner) RunTurn(_ context.Context, _ agent.Logger, _ func(agent.TurnResult), sessionID *string, _, _, _, _, _ string, _, _ int, _ agent.PermissionMode) (agent.TurnResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls++
+	if sessionID == nil || *sessionID == "" || len(r.runs) == 0 {
+		r.runs = append(r.runs, 0)
+	}
+	r.runs[len(r.runs)-1]++
 	return agent.TurnResult{SessionID: "s", InputTokens: 5, OutputTokens: 3, ResultText: fmt.Sprintf("turn %d", r.calls)}, nil
 }
 
-func (r *continuationRunner) count() int {
+// firstRunTurns is the number of turns the first run took. The issue stays
+// active after a worker run succeeds, so the daemon may dispatch it again
+// before the test reads the count; later runs are not counted here.
+func (r *continuationRunner) firstRunTurns() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.calls
+	if len(r.runs) == 0 {
+		return 0
+	}
+	return r.runs[0]
 }
 
 // TestWorkerRunKeepsContinuationTurnsWhileIssueActive: the single-turn rule
@@ -213,7 +226,7 @@ func TestWorkerRunKeepsContinuationTurnsWhileIssueActive(t *testing.T) {
 			}, 8*time.Second, 10*time.Millisecond, "the run finishes")
 			assert.Equal(t, tc.wantTurns, run.TurnCount)
 			if !tc.automation {
-				assert.Equal(t, tc.wantTurns, runner.count(), "max_turns turns while the issue stays active")
+				assert.Equal(t, tc.wantTurns, runner.firstRunTurns(), "max_turns turns while the issue stays active")
 			}
 		})
 	}
