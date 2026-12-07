@@ -502,6 +502,11 @@ type RunEntry struct {
 	// its exit, set once by the exit handler. Names only. Never written
 	// through.
 	PolicyChanged []string
+	// ReviewerBlockReason is set on a read-only reviewer's exit when its
+	// verdict must count as a block whatever the verdict file says (it
+	// changed the branch, or its baseline is unknown). Worker-computed,
+	// read by the exit handler (applyReviewerBlock).
+	ReviewerBlockReason string
 	// ContinuedFromReview marks a worker run that was given an operator
 	// review queued while no run was live; ReviewComments counts its line
 	// comments. Set once at dispatch (startRun).

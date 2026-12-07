@@ -2441,7 +2441,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			if finished.IsReviewer() {
 				// #58 — collect this reviewer's verdict and either dispatch
 				// the next reviewer in the chain or close the quorum.
-				state = o.advanceReviewChainForIssue(ctx, state, issue, finished.ProfileName, now)
+				state = o.advanceReviewChainForIssue(ctx, state, issue, finished.ProfileName, ev.RunEntry.ReviewerBlockReason, now)
 				stampVerdictBackend(&state, issue.Identifier, finished.ProfileName, finished.Backend) // guardrails.lanes
 				noteReviewVerdict(state, liveEntry, issue.Identifier, finished.ProfileName)           // #201
 				o.observeReviewerAsk(&state, liveEntry, issue, finished.ProfileName)                  // #217
