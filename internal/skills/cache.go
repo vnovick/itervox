@@ -167,6 +167,18 @@ func trackedInventoryFiles(inv *Inventory, base []string) []string {
 	for _, prompt := range inv.Prompts {
 		add(prompt.FilePath)
 	}
+	for _, command := range inv.Commands {
+		add(command.FilePath)
+	}
+	for _, tool := range inv.Tools {
+		add(tool.FilePath)
+	}
+	for _, ext := range inv.Extensions {
+		add(ext.FilePath)
+	}
+	for _, rule := range inv.Rules {
+		add(rule.FilePath)
+	}
 	for _, dir := range inv.WatchDirs {
 		add(dir)
 	}

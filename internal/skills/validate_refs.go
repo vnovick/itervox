@@ -352,7 +352,7 @@ func (t *refTarget) add(source string) {
 // (user home or a plugin), i.e. nothing travels with the repo to a remote host.
 func (t *refTarget) onlyOutsideRepo() bool {
 	for s := range t.sources {
-		if s == "project" {
+		if s == "project" || s == sourceOmpProject {
 			return false
 		}
 	}
@@ -390,12 +390,13 @@ func resolvableNames(inv *Inventory, backend string) (skills, agents map[string]
 		}
 	}
 	for _, s := range inv.Skills {
-		if skillFits(s.Provider) {
+		if skillFits(s.Provider) || (backend == providerOmp && ompReadsSkill(s)) {
 			put(skills, s.Name, s.Source)
 		}
 	}
 	for _, p := range inv.Plugins {
-		if !skillFits(p.Provider) {
+		// omp does not read Claude's or Codex's plugin directories.
+		if !skillFits(p.Provider) || backend == providerOmp {
 			continue
 		}
 		for _, s := range p.Skills {
@@ -403,8 +404,15 @@ func resolvableNames(inv *Inventory, backend string) (skills, agents map[string]
 			put(skills, p.Name+":"+s.Name, "plugin:"+p.Name)
 		}
 	}
-	if backend == "claude" {
+	if backend == "claude" || backend == providerOmp {
 		for _, a := range inv.Subagents {
+			provider := a.Provider
+			if provider == "" {
+				provider = "claude"
+			}
+			if provider != backend {
+				continue
+			}
 			put(agents, a.Name, a.Source)
 			if plugin, ok := strings.CutPrefix(a.Source, "plugin:"); ok {
 				put(agents, plugin+":"+a.Name, a.Source)
@@ -412,6 +420,20 @@ func resolvableNames(inv *Inventory, backend string) (skills, agents map[string]
 		}
 	}
 	return skills, agents
+}
+
+// ompReadsSkill reports whether omp loads a skill another tool owns: omp
+// reads the repository's .claude/skills (never ~/.claude/skills) and
+// ~/.agents/skills (docs/skills.md "Source toggles and filtering" in the
+// omp repository). Its own skills have Provider "omp".
+func ompReadsSkill(s Skill) bool {
+	switch {
+	case s.Provider == "claude" && s.Source == "project":
+		return true
+	case s.Source == "shared-agents":
+		return true
+	}
+	return false
 }
 
 // ValidateProfileRefs checks every profile's SOUL.md and INSTRUCTIONS.md for
@@ -448,6 +470,12 @@ func ValidateProfileRefs(inv *Inventory, profiles map[string]config.AgentProfile
 // no skills from the repository (only from the home directory or a plugin),
 // so for Codex the fix is to install the skill on every host.
 func sshScopeRemedy(backend, kind string) string {
+	if backend == providerOmp {
+		if kind == "subagent" {
+			return "Commit it under .omp/agents/ to make it travel with the repo, or install it on every SSH host."
+		}
+		return "Commit it under .omp/skills/ (or .claude/skills/) to make it travel with the repo, or install it on every SSH host."
+	}
 	if backend == "codex" {
 		return "Codex does not read skills from the repository, so install it on every SSH host (for example under ~/.codex/skills/)."
 	}
@@ -463,6 +491,9 @@ func missingRefIssue(profile, backend string, ref PromptRef) InventoryIssue {
 		if backend == "codex" {
 			desc = fmt.Sprintf("Profile %q runs on Codex, which has no subagents, but its prompt references subagent %q.", profile, ref.Name)
 		}
+		if backend == providerOmp {
+			desc = fmt.Sprintf("Profile %q's prompt references subagent %q, but no omp agent with that name was found in .omp/agents (project) or the omp user agent directory.", profile, ref.Name)
+		}
 		return InventoryIssue{
 			ID:          "MISSING_SUBAGENT_REF",
 			Severity:    "warn",
@@ -474,6 +505,9 @@ func missingRefIssue(profile, backend string, ref PromptRef) InventoryIssue {
 	where := ".claude/skills (project or user) or an installed Claude plugin"
 	if backend == "codex" {
 		where = "the Codex skill directories"
+	}
+	if backend == providerOmp {
+		where = ".omp/skills (project or user), the repository's .claude/skills or ~/.agents/skills"
 	}
 	return InventoryIssue{
 		ID:          "MISSING_SKILL_REF",

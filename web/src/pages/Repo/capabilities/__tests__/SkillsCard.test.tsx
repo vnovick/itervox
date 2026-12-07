@@ -269,6 +269,49 @@ describe('SkillsCard (Repo Analysis → Capabilities)', () => {
     expect(screen.queryByRole('button', { name: /remove duplicates/i })).not.toBeInTheDocument();
   });
 
+  it('shows omp commands, extensions and plugin versions as capability sections', () => {
+    skillMocks.useSkillsInventory.mockReturnValue({
+      data: {
+        ...inventory,
+        Commands: [{ Name: 'sitrep', Provider: 'omp', Source: 'project-omp', ApproxTokens: 40 }],
+        Extensions: [
+          {
+            Name: 'guard',
+            Provider: 'omp',
+            Source: 'project-omp',
+            Scope: 'project',
+            FilePath: '/repo/.omp/extensions/guard.ts',
+            NoTrustStep: true,
+          },
+        ],
+        Plugins: [
+          {
+            Name: 'code-review@official',
+            Version: '1.2.0',
+            Provider: 'omp',
+            Source: 'user-omp',
+            ApproxTokens: 0,
+          },
+        ],
+      },
+      isLoading: false,
+      error: null,
+    });
+
+    render(<SkillsCard />);
+
+    fireEvent.click(screen.getByRole('button', { name: /commands/i }));
+    expect(screen.getByRole('list', { name: 'Commands' })).toBeInTheDocument();
+    expect(screen.getByText('/sitrep')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /extensions/i }));
+    expect(screen.getByText('guard')).toBeInTheDocument();
+    expect(screen.getByText('loads without a trust step')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /plugins/i }));
+    expect(screen.getByText('code-review@official')).toBeInTheDocument();
+    expect(screen.getByText('omp (user) · v1.2.0')).toBeInTheDocument();
+    expect(screen.queryByTestId('budget-bar-commands')).not.toBeInTheDocument();
+  });
+
   it('guards destructive fixes with confirmation when backend marks a fix destructive', () => {
     skillMocks.useSkillsIssues.mockReturnValue({
       data: [

@@ -23,9 +23,9 @@ func TestSkillsProfileBackendMatchesDispatchResolver(t *testing.T) {
 		"OPENAI_API_KEY=x codex exec", "CODEX_HOME=/x claude",
 		config.BackendHintPrefix + "codex ./wrap", config.BackendHintPrefix + "claude codex",
 		config.BackendHintPrefix + "gemini ./wrap", " codex", "codex ", "Codex",
-		"opencode --model a/b", "/opt/bin/cursor-agent", config.BackendHintPrefix + "custom ./wrap",
+		"opencode --model a/b", "/opt/bin/cursor-agent", "omp --model a/b", config.BackendHintPrefix + "custom ./wrap",
 	}
-	backends := []string{"", "claude", "codex", " codex", "codex ", "Codex", "gemini", "opencode", "cursor", "custom"}
+	backends := []string{"", "claude", "codex", " codex", "codex ", "Codex", "gemini", "opencode", "cursor", "omp", "custom"}
 	checked := 0
 	for _, dc := range commands {
 		for _, db := range backends {

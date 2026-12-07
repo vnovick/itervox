@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/guardrails"
 	"github.com/vnovick/itervox/internal/orchestrator"
 	"github.com/vnovick/itervox/internal/server"
 )
@@ -22,6 +23,9 @@ func sortedInputRequiredRows(entries map[string]*orchestrator.InputRequiredEntry
 		if len(entry.GuardrailLanePaths) > 0 {                  // guardrails.lanes: a held pipeline change
 			row.GuardrailLanePaths = append([]string(nil), entry.GuardrailLanePaths...)
 			row.GuardrailLanePathsTotal = entry.GuardrailLanePathsTotal
+			row.GuardrailLaneReasons = append([]guardrails.LaneReason(nil), entry.GuardrailLaneReasons...)
+			row.GuardrailLaneReasonsTotal = entry.GuardrailLaneReasonsTotal
+			row.GuardrailLaneReasonsUnavailable = entry.GuardrailLaneReasonsUnavailable
 		}
 		rows = append(rows, row)
 	}
@@ -85,4 +89,22 @@ func makeInputRequiredRow(state, identifier, sessionID, context, backend, profil
 		}
 	}
 	return row
+}
+
+// issueTitles maps identifiers to issue titles for the "Needs you" lane:
+// the run history first, then the running issues (a guardrail approval's
+// issue is running), which win.
+func issueTitles(running []server.RunningRow, history []server.HistoryRow) map[string]string {
+	titles := make(map[string]string, len(running)+len(history))
+	for _, h := range history {
+		if h.Title != "" {
+			titles[h.Identifier] = h.Title
+		}
+	}
+	for _, r := range running {
+		if r.Title != "" {
+			titles[r.Identifier] = r.Title
+		}
+	}
+	return titles
 }

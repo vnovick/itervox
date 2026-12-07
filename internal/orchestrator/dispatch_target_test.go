@@ -210,6 +210,15 @@ func TestResolveResumeTarget_NewBackendBinaries(t *testing.T) {
 	assert.Equal(t, "codex exec", got.RunnerCommand)
 	assert.Contains(t, got.Reason, "kept")
 
+	got = resolveResumeTarget("claude", "omp", "", "claude")
+	assert.Equal(t, "omp", got.Command, "a stored omp session resumes on the omp binary")
+	assert.Equal(t, "omp", got.RunnerCommand, "the binary names the backend; no hint needed")
+
+	got = resolveResumeTarget("omp --model @slow", "omp", "", "claude")
+	assert.Equal(t, "omp --model @slow", got.Command, "a matching omp command keeps its flags")
+	assert.Empty(t, got.Reason)
+
+	assert.True(t, resumeBackendMatches("omp", "omp"))
 	assert.True(t, resumeBackendMatches("opencode", "opencode"))
 	assert.False(t, resumeBackendMatches("opencode", "cursor"))
 	assert.False(t, resumeBackendMatches("gemini", "gemini"))

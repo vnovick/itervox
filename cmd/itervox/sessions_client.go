@@ -115,7 +115,7 @@ func (c sessionsClient) SessionTranscript(id string, before int64, limit int) (s
 	if err != nil {
 		return server.TranscriptResponse{}, fmt.Errorf("cmd/itervox: read transcript: %w", err)
 	}
-	resp := server.TranscriptResponse{ID: s.ID, Backend: s.Backend, HasMore: page.HasMore, Size: page.Size,
+	resp := server.TranscriptResponse{ID: s.ID, Backend: s.Backend, HasMore: page.HasMore, Truncated: page.Truncated, Size: page.Size,
 		Entries: make([]server.TranscriptEntryRow, 0, len(page.Entries))}
 	if page.HasMore {
 		b := page.Before
@@ -205,7 +205,7 @@ func wireSessions(orch *orchestrator.Orchestrator, cfg *config.Config, workflowP
 	t := &tmuxSessions{orch: orch, detect: &tmuxDetector{}, control: cfg.Sessions.TmuxControl,
 		terminalWrite: cfg.Sessions.TerminalWrite,
 		projectRoot:   project, workspaceRoot: cfg.Workspace.Root, agentCommand: cfg.Agent.Command,
-		isolation: cfg.Agent.Isolation}
+		isolation: cfg.Agent.Isolation, egress: cfg.Agent.Egress}
 	if demo {
 		return t
 	}
@@ -240,6 +240,7 @@ func externalSessionOptions(cfg *config.Config, workflowPath string) extsessions
 	return extsessions.Options{
 		ClaudeProjectsDir: extsessions.DefaultClaudeProjectsDir(),
 		CodexSessionsDir:  extsessions.DefaultCodexSessionsDir(),
+		OmpSessionsDir:    extsessions.DefaultOmpSessionsDir(),
 		Window:            time.Duration(cfg.Sessions.ExternalWindowHours) * time.Hour,
 		Scope:             cfg.Sessions.ExternalScope,
 		Roots:             roots,

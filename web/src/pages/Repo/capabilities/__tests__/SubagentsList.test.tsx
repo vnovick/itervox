@@ -36,4 +36,22 @@ describe('SubagentsList', () => {
     render(<SubagentsList subagents={null} />);
     expect(screen.getByText(/No subagents found in \.claude\/agents/)).toBeInTheDocument();
   });
+
+  it('labels an omp agent by its omp source, without the Claude @agent- prefix', () => {
+    render(
+      <SubagentsList
+        subagents={[
+          {
+            Name: 'reviewer',
+            Provider: 'omp',
+            Source: 'user-omp',
+            Model: '@review',
+            ApproxTokens: 40,
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText('reviewer')).toBeInTheDocument();
+    expect(screen.getByText('omp user · @review · all tools · 40 tok')).toBeInTheDocument();
+  });
 });

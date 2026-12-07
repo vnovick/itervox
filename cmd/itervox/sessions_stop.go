@@ -22,6 +22,11 @@ import (
 //   - A hand-started session in a controllable tmux pane
 //     (sessions.tmux_control): the interrupt keys only — itervox never
 //     kills a tmux session or pane it did not start. Force is refused.
+//     For omp the key (Esc) is only sent: when omp is running a turn and
+//     nothing else claims Esc it stops that turn, and omp keeps running
+//     either way. Nothing tells whether a turn stopped, so the outcome is
+//     interrupt_sent, fed as session_interrupt_sent, never session_stopped
+//     (see cliPaneKeys).
 //   - Any other hand-started session: refused (not_controllable); the
 //     panel tells the operator to stop it in its own terminal.
 //
@@ -44,15 +49,68 @@ const (
 	stopOutcomeStopped     = "stopped"
 	stopOutcomeKilled      = "killed"
 	stopOutcomeInterrupted = "interrupted"
+	// stopOutcomeInterruptSent: an interrupt key that only may stop the
+	// running turn (omp's Esc) was sent; the CLI keeps running and nothing
+	// confirms the turn stopped.
+	stopOutcomeInterruptSent = "interrupt_sent"
 )
 
-// interruptKeys are the keys that ask backend's interactive CLI to quit:
-// Claude Code exits on a second Ctrl-C, Codex on one.
-func interruptKeys(backend string) []string {
-	if backend == "claude" {
-		return []string{"C-c", "C-c"}
+// paneKeys is how itervox drives one CLI's interactive TUI in a tmux pane.
+// Every CLI listed in cliPaneKeys takes a message as a bracketed paste
+// followed by Enter (tmuxctl.SendText); only Stop's keys differ.
+type paneKeys struct {
+	// stop are the keys Stop presses, claudeInterruptGap apart.
+	stop []string
+	// quits: the stop keys ask the CLI to exit, so Stop waits for its
+	// process; otherwise they only interrupt the running turn.
+	quits bool
+}
+
+// cliPaneKeys are the CLIs whose hand-started sessions may be controlled
+// through their tmux pane (sessions.tmux_control), with their Stop keys:
+//
+//   - Claude Code exits on a second Ctrl-C (the first clears the prompt).
+//   - Codex exits on one Ctrl-C.
+//   - omp (Oh My Pi): Esc stops a running main-agent turn — `app.interrupt`
+//     defaults to "escape" (packages/coding-agent/src/config/keybindings/
+//     app-keybindings.ts:94-97), handled by InputController.handleInterrupt
+//     (packages/coding-agent/src/modes/controllers/input-controller.ts) —
+//     but only when nothing else claims Esc first: an open completion popup
+//     closes (:746), an agent-addressed draft is dropped (:748), a command
+//     report is dismissed (:1035), a voice reply is cancelled (:1057), and
+//     while a sub-agent's view is focused Esc never interrupts the main
+//     turn (:1083-1092). So Stop only sends Esc (outcome interrupt_sent)
+//     and never claims a turn stopped.
+//     Enter submits the draft (`tui.input.submit` defaults to "enter",
+//     config/keybindings/tui-keybindings.ts:81; ui/composer/composer.tsx:2372)
+//     and omp enables bracketed paste (packages/tui/src/driver/process/
+//     terminal-input.ts:394). Ctrl-C only clears the draft and a second one
+//     exits (docs/keybindings.md:100-104), so Stop never sends it: Stop
+//     interrupts the turn and leaves omp running. With omp's
+//     `input.confirmInterrupt` on, Esc opens a "Stop current turn?" dialog
+//     instead (input-controller.ts:383-403) and with Vim mode the first Esc
+//     may only leave Insert mode (docs/keybindings.md:210-217); itervox
+//     never answers either — the operator confirms in the pane or presses
+//     Esc again. One known limit of messages: a paste of
+//     `paste.largeMenuThreshold` lines or more (default 100,
+//     modes/settings.ts:1485-1488) opens omp's large-paste menu unless the
+//     submit key arrives in the same read (input-controller.ts:436-447,
+//     packages/tui/src/driver/input/decoder.ts:35-46); tmuxctl's Enter
+//     follows the paste after a delay, so it picks the menu's first choice
+//     and the message waits in omp's draft for another Enter.
+var cliPaneKeys = map[string]paneKeys{
+	extsessions.BackendClaude: {stop: []string{"C-c", "C-c"}, quits: true},
+	extsessions.BackendCodex:  {stop: []string{"C-c"}, quits: true},
+	extsessions.BackendOmp:    {stop: []string{"Escape"}},
+}
+
+// keysFor returns backend's pane keys; a backend not listed (never a
+// controllable hand-started session) gets Codex's single Ctrl-C.
+func keysFor(backend string) paneKeys {
+	if k, ok := cliPaneKeys[backend]; ok {
+		return k
 	}
-	return []string{"C-c"}
+	return paneKeys{stop: []string{"C-c"}, quits: true}
 }
 
 func (t *tmuxSessions) stopWaitOrDefault() time.Duration {
@@ -133,6 +191,10 @@ func (t *tmuxSessions) stopExternal(ext extsessions.Session) (server.SessionStop
 	if err := t.pressInterrupt(ctx, ext.ID, pane, ext.Backend); err != nil {
 		return server.SessionStopResult{}, err
 	}
+	if !keysFor(ext.Backend).quits { // omp: Esc may stop the turn; the CLI keeps running
+		t.interruptSent(ext.ID, ext.Backend)
+		return server.SessionStopResult{ID: ext.ID, Outcome: stopOutcomeInterruptSent}, nil
+	}
 	quit := t.waitFor(ctx, wait, func() bool {
 		procs, err := t.listProcesses()
 		if err != nil {
@@ -151,7 +213,7 @@ func (t *tmuxSessions) stopExternal(ext extsessions.Session) (server.SessionStop
 
 // pressInterrupt sends backend's interrupt keys into pane, audited.
 func (t *tmuxSessions) pressInterrupt(ctx context.Context, id string, pane tmuxctl.Pane, backend string) error {
-	for i, key := range interruptKeys(backend) {
+	for i, key := range keysFor(backend).stop {
 		if i > 0 {
 			select {
 			case <-ctx.Done():
@@ -205,6 +267,14 @@ func (t *tmuxSessions) ended(own orchestrator.TmuxSession, mode, outcome string)
 	t.orch.EndTmuxSession(own.ID)
 	t.guard.release(own.ID) // #204
 	t.stopped(own.ID, own.Backend, mode, outcome)
+}
+
+// interruptSent audits an interrupt key that may not have stopped
+// anything (omp's Esc): a log line and a session_interrupt_sent feed event.
+func (t *tmuxSessions) interruptSent(id, backend string) {
+	slog.Info("sessions: interrupt sent", "session_id", id, "backend", backend, "mode", stopModeGraceful, "outcome", stopOutcomeInterruptSent)
+	t.orch.RecordFeedEvent(orchestrator.FeedEvent{Kind: orchestrator.FeedSessionInterruptSent, Identifier: id,
+		Payload: orchestrator.FeedPayload{Backend: backend, Outcome: stopOutcomeInterruptSent, Reason: stopModeGraceful, Via: "dashboard"}})
 }
 
 // stopped audits a stop: a log line and a feed event (never pane content).
