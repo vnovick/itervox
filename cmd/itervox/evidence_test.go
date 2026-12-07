@@ -31,9 +31,16 @@ func evidenceState() orchestrator.State {
 		StartedAt: evT0.Add(2 * time.Hour), TurnCount: 2, RetryAttempt: &attempt,
 		PromptDigest: strings.Repeat("c", 64), RuleIDs: []string{"no-force"}, RulesHash: "rh3",
 		Steers: []orchestrator.RunSteer{{Text: "check the tests", At: evT0.Add(2*time.Hour + time.Minute), Delivery: orchestrator.SteeringLive}},
+		// What a snapshot copy carries from the run's handle: its gates ran
+		// before the push was held.
+		Checks: &orchestrator.RunChecks{
+			Evidence: &orchestrator.GateResult{Required: []string{"tests"}, Passed: true, CheckedAt: evT0.Add(2*time.Hour + 3*time.Minute)},
+			Signed:   &orchestrator.GateResult{Required: []string{"lint"}, Passed: true, AttestRunID: "20261120T110000Z_reviewer"},
+		},
 	}
 	s.Running["issue-8"] = &orchestrator.RunEntry{Issue: domain.Issue{ID: "issue-8", Identifier: "ENG-8"}, RunID: "run-x"}
 	s.RetryAttempts["issue-7"] = &orchestrator.RetryEntry{IssueID: "issue-7", Identifier: "ENG-7", Attempt: 2, DueAt: evT0.Add(3 * time.Hour)}
+	s.RetryAttempts["issue-8"] = &orchestrator.RetryEntry{IssueID: "issue-8", Identifier: "ENG-8", Attempt: 9, DueAt: evT0.Add(4 * time.Hour)}
 	s.ReviewVerdicts["ENG-7"] = []orchestrator.ReviewVerdict{{
 		Profile: "reviewer", Verdict: "approve", Backend: "codex", RecordedAt: evT0.Add(90 * time.Minute),
 		Reasons: []string{"secret finding text"}, Comments: []orchestrator.ReviewComment{{}, {}},
@@ -94,6 +101,14 @@ func TestBuildIssueEvidenceFromRealState(t *testing.T) {
 			{Kind: "check", Name: "test", ExitCode: 2, Verified: true},
 			{Kind: "seal", Verified: true},
 		},
+	}, {
+		// One record fails verification: the run is not verified.
+		RunID: "20261120T100000Z_coder", Profile: "coder",
+		Records: []server.AttestationRecordView{
+			{Kind: "check", Name: "lint", Verified: true},
+			{Kind: "check", Name: "test", Verified: false},
+			{Kind: "seal", Verified: true},
+		},
 	}}}
 	rep := buildIssueEvidence(evidenceInputs{
 		identifier: "ENG-7", state: evidenceState(), history: evidenceHistory(), signed: signed,
@@ -125,10 +140,16 @@ func TestBuildIssueEvidenceFromRealState(t *testing.T) {
 	assert.Equal(t, int64(10*time.Minute/time.Millisecond), live.ElapsedMs)
 	require.Len(t, live.Steers, 1)
 	assert.Equal(t, "check the tests", live.Steers[0].Text, "unredacted here: the handler redacts per scope")
+	require.NotNil(t, live.Checks, "the live run's recorded gates are in the report")
+	require.NotNil(t, live.Checks.Evidence)
+	assert.True(t, live.Checks.Evidence.Passed)
+	assert.Equal(t, []string{"tests"}, live.Checks.Evidence.Required)
+	require.NotNil(t, live.Checks.Signed)
+	assert.Equal(t, "20261120T110000Z_reviewer", live.Checks.Signed.AttestRunID)
 	assert.Equal(t, 2, rep.Limits.HistoryRuns)
 
 	require.NotNil(t, rep.Retry)
-	assert.Equal(t, 2, rep.Retry.Attempt)
+	assert.Equal(t, 2, rep.Retry.Attempt, "ENG-7's retry, not ENG-8's")
 
 	require.Len(t, rep.Reviews.Verdicts, 1)
 	assert.Equal(t, server.EvidenceVerdict{Profile: "reviewer", Verdict: "approve", Backend: "codex",
@@ -136,7 +157,9 @@ func TestBuildIssueEvidenceFromRealState(t *testing.T) {
 	require.NotNil(t, rep.Reviews.Outcome)
 	assert.False(t, rep.Reviews.Outcome.Blocked)
 
-	require.Len(t, rep.SignedChecks, 1)
+	require.Len(t, rep.SignedChecks, 2)
+	assert.False(t, rep.SignedChecks[1].Verified, "a record that fails verification leaves the run unverified")
+	assert.True(t, rep.SignedChecks[1].Sealed)
 	sr := rep.SignedChecks[0]
 	assert.True(t, sr.Sealed)
 	assert.True(t, sr.Verified)
@@ -218,4 +241,9 @@ func TestBuildIssueEvidenceEmptyIssue(t *testing.T) {
 		assert.Contains(t, string(raw), key)
 	}
 	assert.Nil(t, rep.Limits.FeedSince)
+
+	// Another issue's data never fills an unknown issue's report.
+	rep = buildIssueEvidence(evidenceInputs{identifier: "ENG-404", state: evidenceState(), history: evidenceHistory(), now: evT0})
+	assert.Nil(t, rep.Retry, "no other issue's retry")
+	assert.Empty(t, rep.Runs)
 }

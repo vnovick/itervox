@@ -81,6 +81,12 @@ type runHandle struct {
 	// by startRun before the worker starts and never changed.
 	review        *ReviewContinuation
 	noTrackerMove bool
+	// stallMs is the run's stall timeout (config.ProfileTimeouts for its
+	// profile and backend), resolved by startRun from the profiles the run
+	// was dispatched with, as the worker fixes its read and turn timeouts.
+	// Read by the event loop only, never changed: renaming or deleting the
+	// profile mid-run does not change it.
+	stallMs int
 }
 
 // runUsage is a run's cumulative usage at the end of its latest turn (#136).
@@ -166,6 +172,7 @@ func (r RunRecord) IsReviewer() bool { return r.Kind == "reviewer" }
 // loop only.
 func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEntry) context.Context {
 	h := &runHandle{id: generateRunID(), kind: entry.Kind, steer: make(chan agent.SteerMessage, steerInboxSize)}
+	h.stallMs = o.resolveRunStallMs(entry.ProfileName, entry.Backend)
 	// #157: the rules files are read again for every run, so an edit applies
 	// to the next dispatch without a restart.
 	h.rules = o.resolveRunRules(entry.ProfileName, entry.Backend)

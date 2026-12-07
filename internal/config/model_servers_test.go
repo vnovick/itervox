@@ -20,6 +20,21 @@ func TestModelServerURLsReadsCommandAssignments(t *testing.T) {
 	assert.Empty(t, config.ModelServerURLs("FOO=1 claude"))
 }
 
+// TestModelServerURLsAgreesWithTheCommandsProgram: the assignments are the
+// ones in front of the program FirstCommandToken finds (the program the
+// command's backend comes from), so a path-qualified `env` hides neither.
+func TestModelServerURLsAgreesWithTheCommandsProgram(t *testing.T) {
+	for _, tc := range []struct{ command, program, url string }{
+		{"/usr/bin/env ANTHROPIC_BASE_URL=http://127.0.0.1:9000 claude", "claude", "http://127.0.0.1:9000"},
+		{"FOO=1 env -i ANTHROPIC_BASE_URL=http://127.0.0.1:9000 claude", "claude", "http://127.0.0.1:9000"},
+		{"ANTHROPIC_BASE_URL=http://127.0.0.1:9000 /usr/bin/env claude", "claude", "http://127.0.0.1:9000"},
+		{"claude -p ANTHROPIC_BASE_URL=http://127.0.0.1:9000", "claude", ""},
+	} {
+		assert.Equal(t, tc.program, config.FirstCommandToken(tc.command), tc.command)
+		assert.Equal(t, tc.url, config.ModelServerURLs(tc.command)["ANTHROPIC_BASE_URL"], tc.command)
+	}
+}
+
 // TestModelServerUsesGroupsProfilesAndPools: one entry per variable and
 // URL, with the run modes using it and their pools; disabled profiles are
 // skipped, an empty profile command runs agent.command, and a $VAR URL is

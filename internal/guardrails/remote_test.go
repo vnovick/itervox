@@ -320,3 +320,95 @@ func TestPlatformOf(t *testing.T) {
 		assert.Equal(t, c.goos+"/"+c.goarch, goos+"/"+goarch, c.s+" "+c.m)
 	}
 }
+
+// A patch-out (push: daemon) run is refused before anything reaches the
+// worker: the worker's runtime does not refuse the agent's pushes or strip
+// its forge credentials, so installing it would start the run with push
+// ability.
+func TestInstallRemoteRefusesPatchOut(t *testing.T) {
+	r := newRemoteRig(t)
+	o := r.options("")
+	o.PatchOut = true
+	o.StripEnv = []string{"TRACKER_KEY"}
+	rt, err := InstallRemote(context.Background(), o)
+	require.ErrorIs(t, err, ErrRemotePatchOut)
+	assert.Nil(t, rt)
+	assert.NoFileExists(t, r.argvLog, "no ssh call was made")
+}
+
+// A failed binary upload (the ssh call fails) and a failed install (the
+// worker's install exits non-zero) are errors, each naming its step: the
+// caller fails the run closed.
+func TestInstallRemoteTransportFailuresAreErrors(t *testing.T) {
+	t.Run("upload", func(t *testing.T) {
+		r := newRemoteRig(t)
+		t.Setenv(sshtest.EnvFailIfContains, " && cat > ")
+		rt, err := InstallRemote(context.Background(), r.options(""))
+		require.Error(t, err)
+		assert.Nil(t, rt)
+		assert.Contains(t, err.Error(), "upload itervox to worker-1")
+	})
+	t.Run("install", func(t *testing.T) {
+		r := newRemoteRig(t)
+		replaceCachedBinary(t, r, "echo 'install broke' >&2\nexit 3\n")
+		rt, err := InstallRemote(context.Background(), r.options(""))
+		require.Error(t, err)
+		assert.Nil(t, rt)
+		assert.Contains(t, err.Error(), "install on worker-1")
+		assert.Contains(t, err.Error(), "install broke")
+	})
+}
+
+// replaceCachedBinary installs once (caching the binary on the worker),
+// then replaces the cached binary with a shell script of the same size, so
+// the next InstallRemote runs body as the worker's install.
+func replaceCachedBinary(t *testing.T, r *remoteRig, body string) {
+	t.Helper()
+	rt, err := InstallRemote(context.Background(), r.options(""))
+	require.NoError(t, err)
+	rt.Remove()
+	cached := filepath.Join(r.home, filepath.FromSlash(rt.bin))
+	info, err := os.Stat(cached)
+	require.NoError(t, err)
+	script := "#!/bin/sh\n" + body + "#"
+	padded := script + strings.Repeat("x", int(info.Size())-len(script))
+	require.NoError(t, os.WriteFile(cached, []byte(padded), 0o700))
+}
+
+// An unusable install reply names the line that was parsed (the last one,
+// not a login banner before it) and why it was refused.
+func TestInstallRemoteUnexpectedReplyNamesParsedLineAndCause(t *testing.T) {
+	r := newRemoteRig(t)
+	// A banner longer than the quoted prefix, then a non-JSON last line.
+	replaceCachedBinary(t, r, "echo '"+strings.Repeat("Welcome to worker-1. ", 15)+"'\necho 'usage: nope'\nexit 0\n")
+	_, err := InstallRemote(context.Background(), r.options(""))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "usage: nope", "the parsed line is quoted")
+	assert.Contains(t, err.Error(), "invalid character", "the parse error is kept")
+	assert.NotContains(t, err.Error(), "Welcome to worker-1")
+}
+
+// The per-turn calls follow the run's context: once the run is cancelled
+// they make no ssh round trip and report the cancellation.
+func TestRemoteRuntimeTurnCallsFollowTheRunContext(t *testing.T) {
+	r := newRemoteRig(t)
+	rt, err := InstallRemote(context.Background(), r.options(""))
+	require.NoError(t, err)
+	t.Cleanup(rt.Remove)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	before, err := os.ReadFile(r.argvLog)
+	require.NoError(t, err)
+	require.ErrorIs(t, rt.SetIssueBranchContext(ctx, "itervox/eng-1-b"), context.Canceled)
+	assert.Nil(t, rt.RefusedApprovalsContext(ctx))
+	after, err := os.ReadFile(r.argvLog)
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after), "no ssh call was started")
+	policy, err := LoadPolicy(rt.policy)
+	require.NoError(t, err)
+	assert.Equal(t, "itervox/eng-1", policy.IssueBranch, "unchanged")
+	require.NoError(t, rt.SetIssueBranchContext(context.Background(), "itervox/eng-1-b"))
+	policy, err = LoadPolicy(rt.policy)
+	require.NoError(t, err)
+	assert.Equal(t, "itervox/eng-1-b", policy.IssueBranch)
+}
