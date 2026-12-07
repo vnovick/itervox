@@ -273,7 +273,7 @@ func runLiveScenario(ctx context.Context, cfg *config.Config, sc Scenario, opts 
 	isoMode := config.ResolveIsolation(profile.Isolation, cfg.Agent.Isolation)
 	isoIn := agent.RunIsolationInputs(sb.Workspace, "", filepath.Dir(cfg.WorkflowPath), profile)
 	if isoMode == config.IsolationProcess { // agent.egress: allowlist, as on a dispatched run
-		isoIn.Egress = agent.EgressInputsFor(config.ResolveEgress(profile, cfg.Agent, backend, command, config.EnvModelServerURLs()), "eval")
+		isoIn.Egress = agent.EgressInputsFor(config.ResolveEgress(profile, cfg.Agent.EgressSettings(), backend, command, config.EnvModelServerURLs()), "eval")
 	}
 	iso, err := agent.PrepareIsolation(isoMode, isoIn, nil)
 	if err != nil {

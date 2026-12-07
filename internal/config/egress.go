@@ -67,6 +67,23 @@ func ValidateEgressMode(field, mode string, allowEmpty bool) error {
 	return fmt.Errorf("config: %s must be %q or %q, got %q", field, EgressOff, EgressAllowlist, mode)
 }
 
+// egressModeField reads m's "egress" key (field names it in errors) and
+// validates it. A value that is present but not a string (egress: true) is
+// an error, never def: strField would turn it into def ("off"), opening the
+// network the operator meant to close.
+func egressModeField(m map[string]any, field, def string, allowEmpty bool) (string, error) {
+	if v, ok := m["egress"]; ok && v != nil {
+		if _, isString := v.(string); !isString {
+			return "", fmt.Errorf("config: %s must be %q or %q, got %v (%T)", field, EgressOff, EgressAllowlist, v, v)
+		}
+	}
+	mode := strings.TrimSpace(strField(m, "egress", def))
+	if err := ValidateEgressMode(field, mode, allowEmpty); err != nil {
+		return "", err
+	}
+	return mode, nil
+}
+
 // ResolveEgressMode returns the egress a profile runs with: its own value,
 // or agent.egress when it sets none, or "off".
 func ResolveEgressMode(profileMode, defaultMode string) string {
@@ -114,11 +131,11 @@ type profileEgress struct {
 
 // profileEgressFields parses a profile's egress keys.
 func profileEgressFields(m map[string]any, name string) (profileEgress, error) {
-	out := profileEgress{Egress: strings.TrimSpace(strField(m, "egress", ""))}
-	if err := ValidateEgressMode("agent.profiles."+name+".egress", out.Egress, true); err != nil {
+	mode, err := egressModeField(m, "agent.profiles."+name+".egress", "", true)
+	if err != nil {
 		return profileEgress{}, err
 	}
-	var err error
+	out := profileEgress{Egress: mode}
 	if out.EgressAllow, err = parseEgressAllow(m, "agent.profiles."+name+".egress_allow"); err != nil {
 		return profileEgress{}, err
 	}
@@ -186,16 +203,31 @@ type ResolvedEgress struct {
 	LocalPorts []int
 }
 
+// EgressSettings are the agent-level egress fields (agent.egress,
+// agent.egress_allow, agent.egress_defaults), all read-only after startup.
+type EgressSettings struct {
+	Mode     string
+	Allow    []string
+	Defaults bool
+}
+
+// EgressSettings returns a's egress fields. It reads only those fields, so a
+// worker goroutine may call it on the shared cfg.Agent without cfgMu; copying
+// the whole AgentConfig would read the cfgMu-guarded fields too.
+func (a *AgentConfig) EgressSettings() EgressSettings {
+	return EgressSettings{Mode: a.Egress, Allow: a.EgressAllow, Defaults: a.EgressDefaults}
+}
+
 // ResolveEgress returns the egress a run of profile p (backend, command)
 // runs with. modelServerURLs are the model-server base URLs the agent will
 // use beyond those in command (the daemon's own ANTHROPIC_BASE_URL & co.,
 // which the agent inherits).
-func ResolveEgress(p AgentProfile, a AgentConfig, backend, command string, modelServerURLs []string) ResolvedEgress {
-	if ResolveEgressMode(p.Egress, a.Egress) != EgressAllowlist {
+func ResolveEgress(p AgentProfile, a EgressSettings, backend, command string, modelServerURLs []string) ResolvedEgress {
+	if ResolveEgressMode(p.Egress, a.Mode) != EgressAllowlist {
 		return ResolvedEgress{}
 	}
 	out := ResolvedEgress{On: true}
-	defaults := a.EgressDefaults
+	defaults := a.Defaults
 	if p.EgressDefaults != nil {
 		defaults = *p.EgressDefaults
 	}
@@ -206,7 +238,7 @@ func ResolveEgress(p AgentProfile, a AgentConfig, backend, command string, model
 		out.Allow = append(out.Allow, EgressModelHosts[backend]...)
 		out.Allow = append(out.Allow, EgressRegistryHosts...)
 	}
-	out.Allow = append(out.Allow, a.EgressAllow...)
+	out.Allow = append(out.Allow, a.Allow...)
 	out.Allow = append(out.Allow, p.EgressAllow...)
 	urls := slices.Clone(modelServerURLs)
 	for _, u := range ModelServerURLs(command) {
@@ -218,7 +250,7 @@ func ResolveEgress(p AgentProfile, a AgentConfig, backend, command string, model
 		if !ok {
 			continue
 		}
-		if isLoopbackHost(host) {
+		if egress.IsLocalHost(host) {
 			if !slices.Contains(out.LocalPorts, port) {
 				out.LocalPorts = append(out.LocalPorts, port)
 			}

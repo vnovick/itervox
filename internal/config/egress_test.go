@@ -56,7 +56,7 @@ func TestEgressConfigRoundtrip(t *testing.T) {
 	assert.True(t, cfg.Agent.EgressDefaults)
 	assert.Empty(t, cfg.Agent.Profiles["plain"].Egress)
 	assert.Nil(t, cfg.Agent.Profiles["plain"].EgressDefaults)
-	assert.False(t, config.ResolveEgress(cfg.Agent.Profiles["plain"], cfg.Agent, "claude", "claude", nil).On)
+	assert.False(t, config.ResolveEgress(cfg.Agent.Profiles["plain"], cfg.Agent.EgressSettings(), "claude", "claude", nil).On)
 }
 
 // TestEgressRefusedWithoutIsolation: egress: allowlist on a profile (or
@@ -101,8 +101,9 @@ func TestEgressRefusesBadValues(t *testing.T) {
 // agent's and the profile's entries, and remote model servers; a loopback
 // model server becomes a local port instead.
 func TestResolveEgressDefaultsAndModelServers(t *testing.T) {
-	a := config.AgentConfig{Isolation: config.IsolationProcess, Egress: config.EgressAllowlist,
+	ac := config.AgentConfig{Isolation: config.IsolationProcess, Egress: config.EgressAllowlist,
 		EgressAllow: []string{"agent.example"}, EgressDefaults: true}
+	a := ac.EgressSettings()
 	p := config.AgentProfile{EgressAllow: []string{"profile.example"}}
 
 	r := config.ResolveEgress(p, a, "", "claude --model x", nil)
@@ -126,5 +127,34 @@ func TestResolveEgressDefaultsAndModelServers(t *testing.T) {
 	assert.Equal(t, []int{8000}, r.LocalPorts, "a loopback model server is reached outside the proxy")
 	assert.Contains(t, r.Allow, "llm.example.com:443")
 
+	// Local means egress.LocalHosts, the hosts NO_PROXY and the bridge
+	// answer on; another local address is no local port (the proxy refuses it).
+	r = config.ResolveEgress(config.AgentProfile{EgressDefaults: &off}, a, "claude", "claude",
+		[]string{"http://[::1]:8001", "http://0.0.0.0:8002", "http://LOCALHOST:8003", "http://127.0.0.2:8004"})
+	assert.Equal(t, []int{8001, 8002, 8003}, r.LocalPorts)
+	assert.Contains(t, r.Allow, "127.0.0.2:8004")
+	assert.NotContains(t, r.Allow, "0.0.0.0:8002")
+
 	assert.False(t, config.ResolveEgress(config.AgentProfile{Egress: config.EgressOff}, a, "claude", "claude", nil).On)
+}
+
+// TestLoadRejectsNonStringEgress: a non-string egress value (egress: true,
+// a number, a list) fails the load instead of loading as "off" and leaving
+// the sandbox network open.
+func TestLoadRejectsNonStringEgress(t *testing.T) {
+	for name, body := range map[string]string{
+		"agent bool":     "agent:\n  isolation: process\n  egress: true\n",
+		"agent number":   "agent:\n  isolation: process\n  egress: 1\n",
+		"agent list":     "agent:\n  isolation: process\n  egress: [allowlist]\n",
+		"profile bool":   "agent:\n  isolation: process\n  profiles:\n    p:\n      command: claude\n      egress: true\n",
+		"profile number": "agent:\n  isolation: process\n  profiles:\n    p:\n      command: claude\n      egress: 0\n",
+	} {
+		_, err := config.Load(workflowWithContent(t, minimalV2WithProfileFiles(t, body)))
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "egress must be", name)
+	}
+	// An empty value still means the default.
+	cfg, err := config.Load(workflowWithContent(t, minimalV2WithProfileFiles(t, "agent:\n  egress:\n")))
+	require.NoError(t, err)
+	assert.Equal(t, config.EgressOff, cfg.Agent.Egress)
 }
