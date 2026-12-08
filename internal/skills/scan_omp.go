@@ -10,9 +10,9 @@ import (
 	"sort"
 	"strings"
 
-	"gopkg.in/yaml.v3"
-
+	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/logging"
+	"gopkg.in/yaml.v3"
 )
 
 // Oh My Pi (`omp`, https://github.com/can1357/oh-my-pi) support. The layout
@@ -280,7 +280,7 @@ func parseOmpSkillFile(path, dirName, source string) (Skill, bool) {
 		}
 		return Skill{}, false
 	}
-	front, skillBody, ok := splitFrontmatter(body)
+	front, skillBody, ok := config.SplitMarkdownFrontMatter(body)
 	if !ok {
 		// omp requires a description for its own skills, so a file
 		// without frontmatter is not loaded.
