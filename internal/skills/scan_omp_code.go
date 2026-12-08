@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/vnovick/itervox/internal/config"
 )
 
 // The omp files that are code or metadata rather than prompt text: custom
@@ -84,7 +86,7 @@ func ompToolName(path, file, ext string) string {
 		}
 	case ".md":
 		if body, err := os.ReadFile(path); err == nil {
-			if front, _, ok := splitFrontmatter(body); ok {
+			if front, _, ok := config.SplitMarkdownFrontMatter(body); ok {
 				var fm struct {
 					Name string `yaml:"name"`
 				}
@@ -310,7 +312,7 @@ func readOmpRules(dir, source string) ([]RuleFile, error) {
 			FilePath:     path,
 			ApproxTokens: len(body) / 4,
 		}
-		if front, _, ok := splitFrontmatter(body); ok {
+		if front, _, ok := config.SplitMarkdownFrontMatter(body); ok {
 			var fm struct {
 				Description string `yaml:"description"`
 				Enabled     *bool  `yaml:"enabled"`
@@ -357,7 +359,7 @@ func readOmpPrompts(dir, source string) ([]Prompt, error) {
 			FilePath:     path,
 			ApproxTokens: len(body) / 4,
 		}
-		if front, _, ok := splitFrontmatter(body); ok {
+		if front, _, ok := config.SplitMarkdownFrontMatter(body); ok {
 			var fm codexPromptFrontmatter
 			if yaml.Unmarshal(front, &fm) == nil {
 				p.Description = ompDescription(fm.Description)

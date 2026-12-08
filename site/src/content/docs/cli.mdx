@@ -293,7 +293,7 @@ itervox init --from-omp
 
 `itervox init --update` creates `WORKFLOW.md.bak`, extracts each legacy inline `agent.profiles.<name>.prompt` into `.itervox/agents/<name>/INSTRUCTIONS.md`, creates compact `SOUL.md` files, rewrites the profile to `soul_file` and `instructions_file`, and sets `itervox_schema_version: 2` as the first key of the front matter. Schema 2 requires a `command` on every profile that is not built in: a profile without one gets `agent.command` (its issues ran on `agent.command` before, since the older daemon ignored a profile with no command), or its own backend's CLI when it names another backend (`backend: codex` → `codex`), and the migration prints each command it set. It also patches broad root `.gitignore` rules so `.itervox/agents/**` remains committable, and adds `.WORKFLOW.md.lock` (the edit lock), `WORKFLOW.md.bak` and the local settings and rules layers to the root `.gitignore` — creating it in a git repository that has none. The runtime files inside `.itervox/` (`daemon.pid`, `dashboard_url`, `HEARTBEAT.md`, `tokens.json.lock`, `runtime/`, `run/`) are ignored by `.itervox/.gitignore`. Run again on a migrated project, it prints `nothing to migrate` and exits `0` without reading or writing `WORKFLOW.md.bak`. Comments, key order, quoting and indent width in `WORKFLOW.md` are preserved — only the migrated keys change, so the diff against `WORKFLOW.md.bak` is small enough to review line by line.
 
-Then (#239) it moves the layered settings out of the front matter — `tracker`, `hooks`, `dependencies`, `automations`, `agent`, `hub`, `polling`, `server` and `workspace` — into `.itervox/settings.jsonc`, keeping the YAML comments as `//` comments and every comment already in that file. `WORKFLOW.md` keeps the prompt (its body), the schema marker, the non-layered sections, `agent.profiles`, `agent.available_models` and the legacy `agent.reviewer_prompt`. A secret moves only as a `$VAR` reference; a key holding an inline secret stays in `WORKFLOW.md` and is named. A key the settings file already sets keeps the file's value (it was already in effect). Nothing in effect changes: the move is refused if the merged config would differ. `WORKFLOW.md.bak` holds the workflow as it was before the run (an existing backup is not overwritten without `--force`), and `--dry-run` prints the result without writing anything. See [Moving settings out of WORKFLOW.md](/guides/settings-migration/).
+Then (#239) it moves the layered settings out of the front matter — `tracker`, `hooks`, `dependencies`, `automations`, `agent`, `hub`, `memory`, `polling`, `server` and `workspace` — into `.itervox/settings.jsonc`, keeping the YAML comments as `//` comments and every comment already in that file. `WORKFLOW.md` keeps the prompt (its body), the schema marker, the non-layered sections, `agent.profiles`, `agent.available_models` and the legacy `agent.reviewer_prompt`. A secret moves only as a `$VAR` reference; a key holding an inline secret stays in `WORKFLOW.md` and is named. A key the settings file already sets keeps the file's value (it was already in effect). Nothing in effect changes: the move is refused if the merged config would differ. `WORKFLOW.md.bak` holds the workflow as it was before the run (an existing backup is not overwritten without `--force`), and `--dry-run` prints the result without writing anything. See [Moving settings out of WORKFLOW.md](/guides/settings-migration/).
 
 A fresh `itervox init` (every `--template` and `--preset`, and `itervox quickstart`) already writes the layered settings to `.itervox/settings.jsonc` and leaves `WORKFLOW.md` with the schema marker, the non-layered sections, the profiles and the prompt, so a new project starts with nothing deprecated.
 
@@ -437,6 +437,18 @@ Manages the stored API tokens in `.itervox/tokens.json` next to `--workflow` (de
 
 `--hub` (#228) points every subcommand at the [hub](/guides/hub/)'s own store, `~/.itervox/hub/tokens.json`, instead of the project's: hub tokens open the hub URL, and their scope caps what the hub may do on every member (`itervox token create --hub --name phone --scope viewer`).
 
+## `itervox knowledge` — Project briefs
+
+```bash
+itervox knowledge status
+itervox knowledge show SLUG [--proposal]
+itervox knowledge approve SLUG
+itervox knowledge reject SLUG
+itervox knowledge refresh [SLUG]
+```
+
+The [project brief](/guides/project-brief/) (`knowledge.enabled`). `status` lists every project with a brief, a proposal or a refresh status: its cited sources, stale sections, the pending proposal and the last check. `show` prints the approved brief, or with `--proposal` the proposal waiting for approval. `approve` writes the proposal to `.itervox/knowledge/<slug>.md` (review and commit it); `reject` discards it, and the same source revisions are not proposed again. These four work on the files next to `--workflow` and need no daemon. `refresh` asks the running daemon (like the quick actions: `--url`, `--project`) to re-read the tracker for one project, or every project it has seen, at its next tick. Exit codes: 0 done, 1 failed, 2 usage.
+
 ## `itervox attest` — Check signed check records
 
 ```bash
@@ -533,6 +545,25 @@ entry as `"$CLAUDE_PROJECT_DIR"/<path>`. `--print` shows the entry and writes
 nothing. The hook reads the command before the shell expands it: a
 convenience layer, not the enforcement the shims give the runs Itervox
 starts.
+
+## `itervox pack` — Packs
+
+```bash
+itervox pack new DIR --name publisher/name
+itervox pack validate DIR|ZIP
+itervox pack install DIR|ZIP [--yes] [--workflow WORKFLOW.md]
+itervox pack list [--json] [--workflow WORKFLOW.md]
+itervox pack enable NAME[@RANGE] [--profiles a,b] [--local] [--workflow WORKFLOW.md]
+itervox pack disable NAME [--local] [--workflow WORKFLOW.md]
+itervox pack remove NAME@VERSION [--workflow WORKFLOW.md]
+itervox pack update NAME [--yes] [--workflow WORKFLOW.md]
+itervox pack import DIR|ZIP --out DIR [--name publisher/name] [--version X.Y.Z] [--agents-md instructions|rules] [--dry-run]
+itervox pack schema
+```
+
+`install` prints the pack's permissions envelope, the exact `verify` commands, its MCP servers and the tools it needs, then asks before it copies the pack to `.itervox/packs/` and records it in `.itervox/packs.lock.json`; without a terminal it needs `--yes`. `enable` and `disable` edit the `packs` list of `.itervox/settings.jsonc` (`--local`: `.itervox/settings.local.jsonc`). `update` reads the pack again from the source the lock recorded, and installs a newer version only when the enabled range selects it (old version kept, lock rewritten atomically). `import` converts a Claude Code plugin, a project `.claude` tree, Codex skills and `AGENTS.md`, Cursor rules or an OpenCode tree into a pack directory with a conservative envelope, prints what it imported and dropped (hooks, plugins, remote MCP servers, secret values), and validates the result; `--dry-run` writes nothing. `itervox doctor` reports missing tools, lock mismatches, a loosened envelope, unsupported backends, incompatible daemon versions and where a pack's MCP servers cannot be delivered. See [Packs](/guides/packs/).
+
+---
 
 ## `itervox config` — Settings and where they come from
 

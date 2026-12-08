@@ -76,24 +76,31 @@ type VerifyCheck struct {
 // {name, run, timeout_ms} maps. Malformed entries are errors, never
 // dropped: a check silently ignored would let unverified work through.
 func verifyChecksField(m map[string]any, profile string) ([]VerifyCheck, error) {
-	v, ok := m["verify"]
-	if !ok || v == nil {
+	return ParseVerifyChecks(m["verify"], "agent.profiles."+profile+".verify")
+}
+
+// ParseVerifyChecks reads a verify list ({name, run, timeout_ms} maps) found
+// at where (a key path for messages, e.g. "agent.profiles.coder.verify").
+// The pack manifest's profiles share it, so a pack's checks have exactly the
+// shape and rules of a project profile's.
+func ParseVerifyChecks(v any, where string) ([]VerifyCheck, error) {
+	if v == nil {
 		return nil, nil
 	}
 	raw, isList := v.([]any)
 	if !isList {
-		return nil, fmt.Errorf("config: agent.profiles.%s.verify must be a list of {name, run} checks, e.g. [{name: test, run: \"make test\"}] (got %v)", profile, v)
+		return nil, fmt.Errorf("config: %s must be a list of {name, run} checks, e.g. [{name: test, run: \"make test\"}] (got %v)", where, v)
 	}
 	var out []VerifyCheck
 	seen := map[string]bool{}
 	for i, item := range raw {
 		entry, isMap := item.(map[string]any)
 		if !isMap {
-			return nil, fmt.Errorf("config: agent.profiles.%s.verify[%d] must be a map with name and run (got %v)", profile, i, item)
+			return nil, fmt.Errorf("config: %s[%d] must be a map with name and run (got %v)", where, i, item)
 		}
 		for k := range entry {
 			if k != "name" && k != "run" && k != "timeout_ms" {
-				return nil, fmt.Errorf("config: agent.profiles.%s.verify[%d] has unknown key %q (want name, run, timeout_ms)", profile, i, k)
+				return nil, fmt.Errorf("config: %s[%d] has unknown key %q (want name, run, timeout_ms)", where, i, k)
 			}
 		}
 		name, _ := entry["name"].(string)
@@ -102,20 +109,20 @@ func verifyChecksField(m map[string]any, profile string) ([]VerifyCheck, error) 
 		run = strings.TrimSpace(run)
 		switch {
 		case !evidenceCheckNameRe.MatchString(name):
-			return nil, fmt.Errorf("config: agent.profiles.%s.verify[%d].name %q must be a short name of lower-case letters, digits, '-' or '_' (e.g. test, lint)", profile, i, name)
+			return nil, fmt.Errorf("config: %s[%d].name %q must be a short name of lower-case letters, digits, '-' or '_' (e.g. test, lint)", where, i, name)
 		case name == EvidenceCheckCI:
-			return nil, fmt.Errorf("config: agent.profiles.%s.verify[%d].name %q is reserved for the pull request's CI checks", profile, i, name)
+			return nil, fmt.Errorf("config: %s[%d].name %q is reserved for the pull request's CI checks", where, i, name)
 		case seen[name]:
-			return nil, fmt.Errorf("config: agent.profiles.%s.verify names %q twice", profile, name)
+			return nil, fmt.Errorf("config: %s names %q twice", where, name)
 		case run == "":
-			return nil, fmt.Errorf("config: agent.profiles.%s.verify[%d] (%s) needs a run command", profile, i, name)
+			return nil, fmt.Errorf("config: %s[%d] (%s) needs a run command", where, i, name)
 		}
 		seen[name] = true
 		timeout := DefaultVerifyTimeoutMs
 		if t, present := entry["timeout_ms"]; present {
 			n, isInt := toInt(t)
 			if !isInt || n <= 0 {
-				return nil, fmt.Errorf("config: agent.profiles.%s.verify[%d].timeout_ms must be a positive number of milliseconds (got %v)", profile, i, t)
+				return nil, fmt.Errorf("config: %s[%d].timeout_ms must be a positive number of milliseconds (got %v)", where, i, t)
 			}
 			timeout = n
 		}

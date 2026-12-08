@@ -3,6 +3,7 @@ package memory
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -72,7 +73,7 @@ func TestProposeLessonDedupesNearDuplicates(t *testing.T) {
 
 	again := lessonCandidate("Use the csv helper in src/lib, don't add a CSV dependency")
 	again.RunIDs = []string{"run-2"}
-	assert.Equal(t, LessonBumped, s.PrecheckLesson(again.CorrectionText()))
+	assert.Equal(t, LessonBumped, precheck(t, s, again.CorrectionText()))
 	res2, err := s.ProposeLesson(NewLessonEntry(again, TemplateDraft(again)), ProposeOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, LessonBumped, res2.Outcome)
@@ -83,8 +84,8 @@ func TestProposeLessonDedupesNearDuplicates(t *testing.T) {
 	assert.Equal(t, res.Entry.Text, res2.Entry.Text, "the wording is kept")
 
 	other := lessonCandidate("Never log the API token, redact it.")
-	assert.Equal(t, LessonNew, s.PrecheckLesson(other.CorrectionText()))
-	res3, err := s.ProposeLesson(NewLessonEntry(other, TemplateDraft(other)), ProposeOptions{Scope: ScopeProject, AutoApprove: true})
+	assert.Equal(t, LessonNew, precheck(t, s, other.CorrectionText()))
+	res3, err := s.ProposeLesson(NewLessonEntry(other, TemplateDraft(other)), ProposeOptions{Scope: ScopeProject, AutoApprove: map[Scope]bool{ScopeProject: true}})
 	require.NoError(t, err)
 	assert.Equal(t, LessonApproved, res3.Outcome)
 	assert.Equal(t, StatusActive, res3.Entry.Status)
@@ -149,10 +150,42 @@ func TestApproveAndRejectLesson(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "console.log for errors", "normalized words only")
 	assert.Contains(t, string(raw), LessonFingerprint(c2.CorrectionText()))
-	assert.Equal(t, LessonSuppressed, s.PrecheckLesson(c2.CorrectionText()))
+	assert.Equal(t, LessonSuppressed, precheck(t, s, c2.CorrectionText()))
 	res3, err := s.ProposeLesson(NewLessonEntry(c2, TemplateDraft(c2)), ProposeOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, LessonSuppressed, res3.Outcome)
+}
+
+func precheck(t *testing.T, s Store, correction string) LessonOutcome {
+	t.Helper()
+	out, err := s.PrecheckLesson(correction)
+	require.NoError(t, err)
+	return out
+}
+
+// TestProposeLessonFailsClosedOnUnreadableRejections (#203): when
+// lessons-rejected.json cannot be parsed, PrecheckLesson and ProposeLesson
+// return the error and propose nothing (even with auto-approve), so a
+// lesson the operator rejected never comes back silently.
+func TestProposeLessonFailsClosedOnUnreadableRejections(t *testing.T) {
+	s, user, _ := testStore(t)
+	path := RejectedPath(s.WorkflowPath)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(`{"rejected": [`), 0o644))
+
+	c := lessonCandidate("Don't add a dependency for CSV; use the csv helper in src/lib.")
+	out, err := s.PrecheckLesson(c.CorrectionText())
+	require.Error(t, err)
+	assert.Equal(t, LessonSuppressed, out, "fails closed")
+
+	res, err := s.ProposeLesson(NewLessonEntry(c, TemplateDraft(c)), ProposeOptions{AutoApprove: map[Scope]bool{ScopePrivate: true, ScopeProject: true}})
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, ErrInvalid))
+	assert.Empty(t, res.Entry.ID)
+	_, statErr := os.Stat(user)
+	assert.True(t, os.IsNotExist(statErr), "nothing written")
+	_, err = s.Rejected()
+	assert.Error(t, err)
 }
 
 // TestParseLessonRecord (#203): a memory file round-trips an entry's lesson
@@ -206,4 +239,53 @@ func TestLessonHealthFlagsUnusedAndFailing(t *testing.T) {
 	e.Status = StatusProposed
 	h, _ = HealthOf(e, failing, 1)
 	assert.Equal(t, LessonHealthy, h)
+}
+
+// TestApproveLessonRefusesMoveOntoExistingID: when both files hold a
+// proposed lesson's id (a move interrupted between its two writes),
+// approving it into the other file is a conflict and writes nothing: the
+// destination file never gets a second entry with that id and still
+// parses.
+func TestApproveLessonRefusesMoveOntoExistingID(t *testing.T) {
+	s, user, project := testStore(t)
+	c := lessonCandidate("Don't add a dependency for CSV; use the csv helper in src/lib.")
+	res, err := s.ProposeLesson(NewLessonEntry(c, TemplateDraft(c)), ProposeOptions{Scope: ScopePrivate})
+	require.NoError(t, err)
+	b, err := os.ReadFile(user)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(project), 0o755))
+	require.NoError(t, os.WriteFile(project, b, 0o644)) // the interrupted move's first write
+
+	_, err = s.ApproveLesson(res.Entry.ID, ApproveOptions{Scope: ScopePrivate})
+	require.ErrorIs(t, err, ErrConflict)
+	for _, f := range s.List() {
+		require.NoError(t, f.Err, "%s still parses", f.Scope)
+		assert.Len(t, f.Entries, 1, "%s: nothing appended", f.Scope)
+	}
+}
+
+// TestProposeLessonAutoApproveFollowsLandingScope: auto-approval is decided
+// by the scope a lesson lands in, after the private-to-project fallback.
+// With private memory off, a private proposal lands in the shared project
+// file and stays proposed when only private auto-approve is on; with
+// project auto-approve on it is approved there.
+func TestProposeLessonAutoApproveFollowsLandingScope(t *testing.T) {
+	s, _, project := testStore(t)
+	t.Setenv(UserMemoryEnv, "off")
+	c := lessonCandidate("Don't add a dependency for CSV; use the csv helper in src/lib.")
+	res, err := s.ProposeLesson(NewLessonEntry(c, TemplateDraft(c)),
+		ProposeOptions{Scope: ScopePrivate, AutoApprove: map[Scope]bool{ScopePrivate: true}})
+	require.NoError(t, err)
+	assert.Equal(t, ScopeProject, res.Entry.Scope, "private is off: the project file")
+	assert.Equal(t, LessonProposed, res.Outcome, "private auto-approve does not approve into the project file")
+	assert.Equal(t, StatusProposed, res.Entry.Status)
+	assert.Nil(t, res.Entry.Lesson.ApprovedAt)
+	assert.FileExists(t, project)
+
+	other := lessonCandidate("Never log the API token, redact it.")
+	res, err = s.ProposeLesson(NewLessonEntry(other, TemplateDraft(other)),
+		ProposeOptions{Scope: ScopePrivate, AutoApprove: map[Scope]bool{ScopeProject: true}})
+	require.NoError(t, err)
+	assert.Equal(t, ScopeProject, res.Entry.Scope)
+	assert.Equal(t, LessonApproved, res.Outcome, "project auto-approve approves what lands in the project file")
 }

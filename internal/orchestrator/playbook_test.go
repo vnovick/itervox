@@ -65,7 +65,7 @@ func TestPlaybookInPromptAfterInstructionsAndInDigest(t *testing.T) {
 	assert.Empty(t, parts.Playbook)
 	ruleSet := f.o.resolveRunRules("implementer", "claude")
 	mem := f.o.resolveRunMemory(&RunEntry{Issue: f.issue, ProfileName: "implementer"}, ruleSet)
-	assert.Equal(t, legacyDigest(profilePromptComponents(f.cfg, "implementer", false, ruleSet, mem, "")), before,
+	assert.Equal(t, legacyDigest(profilePromptComponents(f.cfg, "implementer", "", false, ruleSet, mem, "")), before,
 		"the digest without a playbook is the pre-#218 formula")
 
 	// The issue is labelled bug: the run gets the bug-fix playbook.

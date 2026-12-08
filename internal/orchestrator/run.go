@@ -57,6 +57,10 @@ type runHandle struct {
 	// and never changed.
 	task      TaskSpec
 	taskBlock string
+	// knowledgeBrief is the approved project brief the run was dispatched
+	// with (the project brief, knowledge.PromptBrief form), "" for none.
+	// Set by startRun before the worker starts and never changed.
+	knowledgeBrief string
 	// usage is the run's latest cumulative usage, recorded by its worker
 	// after every turn whatever the turn's outcome (#136). The worker's exit
 	// carries it, so the event loop settles a run's final usage even when
@@ -190,6 +194,10 @@ type RunRecord struct {
 	// RulesHash / RuleIDs name the rule set the run used (#157).
 	RulesHash string
 	RuleIDs   []string
+	// Pack / PackLockHash name the pack the run's profile came from
+	// (docs/design/packs.md §8); empty for a project profile.
+	Pack         string
+	PackLockHash string
 }
 
 // IsReviewer reports whether the recorded run was a reviewer.
@@ -209,14 +217,25 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 	// #202: so are the memory files; the selection depends on the issue.
 	h.memory = o.resolveRunMemory(entry, h.rules)
 	entry.MemoryIDs = h.memory.IDs()
+	entry.MemoryCandidateIDs, entry.MemorySearch = h.memory.Candidates, h.memory.Search
 	// #218: the task-type playbook, chosen before the digest it is part of.
 	// #251: a task's spec; its first run freezes the instructions.
 	h.task, h.taskBlock = o.resolveRunTask(entry)
 	attachReviewContinuation(state, entry, h, o.isReviewerProfileName(entry.ProfileName))
 	h.playbook = o.resolveRunPlaybook(state, entry, h.task.Playbook)
 	entry.Playbook, entry.PlaybookSource = h.playbook.Name(), playbookSource(h.playbook)
+	// The project brief: read from disk like the rules and memory, part
+	// of the prompt version when present.
+	h.knowledgeBrief = o.resolveRunKnowledge(entry)
 	// #186: the prompt version this run is dispatched with.
-	entry.PromptDigest, entry.PromptParts = o.runPromptComponents(entry, h.rules, h.memory, h.playbook.Playbook.Block(), h.taskBlock).digest()
+	// Packs (docs/design/packs.md §8): the pack the profile came from.
+	// cfg.Packs is load-time (not a cfgMu field).
+	if rp, ok := o.cfg.PackForProfile(entry.ProfileName); ok {
+		entry.Pack, entry.PackLockHash, entry.PackOverridePermissions = rp.Ref(), rp.LockHash, rp.OverridePermissions
+	}
+	pc := o.runPromptComponents(entry, h.rules, h.memory, h.playbook.Playbook.Block(), h.taskBlock)
+	pc.knowledge = h.knowledgeBrief
+	entry.PromptDigest, entry.PromptParts = pc.digest()
 	// Approval integrity: what governs the run now, to compare at its exit;
 	// a change since the previous dispatch is raised while runs are active.
 	h.profile = entry.ProfileName
@@ -229,6 +248,7 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 		state.LatestRun[entry.Issue.ID] = RunRecord{
 			ID: h.id, Identifier: entry.Issue.Identifier, Kind: entry.Kind, ProfileName: entry.ProfileName,
 			Backend: entry.Backend, RulesHash: used.Hash, RuleIDs: used.IDs,
+			Pack: entry.Pack, PackLockHash: entry.PackLockHash,
 		}
 	}
 	entry.RunID = h.id
@@ -284,6 +304,32 @@ func reviewerProfileOf(rec RunRecord) string {
 func retryAs(state State, issueID, reviewerProfile string) {
 	if r := state.RetryAttempts[issueID]; r != nil && reviewerProfile != "" {
 		r.ReviewerProfile = reviewerProfile
+	}
+}
+
+// beforeExitKey carries the cleanup a worker must finish before it sends
+// its exit (withBeforeExit).
+type beforeExitKey struct{}
+
+// withBeforeExit returns ctx carrying fn, which deliverExit runs before the
+// worker's exit event is sent: the event loop may start the next run on
+// the same worktree (a reviewer) or clear it the moment it handles the
+// exit, so what this run put in the worktree must be gone by then. fn must
+// be safe to call more than once (the worker also defers it for paths that
+// end without an exit). An fn already on ctx runs after the new one.
+func withBeforeExit(ctx context.Context, fn func()) context.Context {
+	if prev, ok := ctx.Value(beforeExitKey{}).(func()); ok && prev != nil {
+		next := fn
+		fn = func() { next(); prev() }
+	}
+	return context.WithValue(ctx, beforeExitKey{}, fn)
+}
+
+// runBeforeExit runs the cleanup withBeforeExit put on ctx, if any. Worker
+// goroutine.
+func runBeforeExit(ctx context.Context) {
+	if fn, ok := ctx.Value(beforeExitKey{}).(func()); ok && fn != nil {
+		fn()
 	}
 }
 
