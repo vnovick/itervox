@@ -490,8 +490,8 @@ type AgentProfile struct {
 	// YAML key: create_issue_labels.
 	CreateIssueLabels []string
 	// PermissionMode selects the approval/sandbox flags this profile's agent
-	// turns launch with: "bypass" (default, the long-standing behaviour) or
-	// "sandbox". Both are non-interactive — itervox is headless, so a mode
+	// turns launch with: "bypass" or "sandbox". Empty inherits
+	// agent.permission_mode, else bypass (the long-standing behaviour). Both are non-interactive — itervox is headless, so a mode
 	// that can pause for approval hangs the turn until the timeout kills it.
 	// See internal/agent/permission.go (issue #66).
 	PermissionMode string
@@ -505,6 +505,18 @@ type AgentProfile struct {
 	// IsolationExtraDeny are absolute paths (or ~/...) added to the
 	// sandbox's unreadable list. Used only with isolation "process".
 	IsolationExtraDeny []string
+	// Egress closes this profile's network but for an allowlist (with
+	// isolation "process" only): "allowlist", or "off". Empty inherits
+	// agent.egress. See internal/config/egress.go. YAML key: egress.
+	// Load-time only: the dashboard profile editor carries it over.
+	Egress string
+	// EgressAllow are hosts (host, host:port, *.domain) this profile may
+	// reach on top of agent.egress_allow and the defaults. YAML key:
+	// egress_allow.
+	EgressAllow []string
+	// EgressDefaults overrides agent.egress_defaults for this profile; nil
+	// inherits it. YAML key: egress_defaults.
+	EgressDefaults *bool
 	// Push is who publishes this profile's branch: "agent" (the agent
 	// pushes and opens its pull request, as before) or "daemon" (patches
 	// only: the agent gets no forge credentials, its push and pull-request
@@ -528,6 +540,18 @@ type AgentProfile struct {
 	// default) runs nothing. YAML key: verify. Load-time only: the
 	// dashboard profile editor carries it over.
 	Verify []VerifyCheck
+	// Pack is the "publisher/name@version" of the enabled pack this profile
+	// came from (docs/design/packs.md); "" for a project profile. Set by the
+	// pack resolver at load; read-only after it. The profile editor never
+	// writes a pack profile into WORKFLOW.md.
+	Pack string
+	// BackendCommands are a pack profile's commands on the other backends
+	// its pack lists (backend → the backend's CLI with the pack's models
+	// and args for it, docs/design/packs.md §5.4). The dispatch resolver
+	// uses one when the issue's backend (an operator pin, an automatic
+	// switch, backend_fallback) differs from Command's. Set by the pack
+	// resolver at load; nil for a project profile. Load-time.
+	BackendCommands map[string]string
 }
 
 // AgentConfig holds agent runner settings.
@@ -703,7 +727,8 @@ type AgentConfig struct {
 	// LiveSteering (#178) lets an operator message from the Sessions panel
 	// reach a running local Claude turn mid-turn: the turn runs with
 	// `--input-format stream-json` and the message is written into its
-	// stdin. Off (default), and always for Codex and SSH workers, a message
+	// stdin (an omp turn runs in RPC mode and gets it as a steer command).
+	// Off (default), and always for other backends and SSH workers, a message
 	// waits for the current turn to end and is delivered as the prompt of
 	// the next turn, which resumes the same session. Opt-in because a
 	// wrapper script that reads its stdin to EOF before starting never sees
@@ -771,10 +796,28 @@ type AgentConfig struct {
 	// their own (#258): "none" (the default, no sandbox) or "process" (the
 	// agent subprocess runs inside an OS sandbox). Read-only after startup.
 	Isolation string
+	// Egress is the default egress for profiles that do not set their own
+	// (#258 follow-up): "off" (the default) or "allowlist" (with isolation
+	// "process": the agent reaches only allowlisted hosts through a
+	// per-run proxy). Read-only after startup.
+	Egress string
+	// EgressAllow are hosts every egress run may reach, on top of the
+	// defaults. Read-only after startup.
+	EgressAllow []string
+	// EgressDefaults adds the backend's model API hosts and the package
+	// registries (EgressModelHosts, EgressRegistryHosts) to every egress
+	// allowlist. Default true. Read-only after startup.
+	EgressDefaults bool
 	// Push is the default push mode for profiles that do not set their
 	// own: "agent" (the default) or "daemon" (patches only; see
 	// AgentProfile.Push). Read-only after startup.
 	Push string
+	// PermissionMode is agent.permission_mode: the permission mode for runs
+	// without a profile and for profiles that leave theirs empty
+	// ("bypass" or "sandbox"; a profile's own value wins). Empty means the
+	// built-in default (bypass for dispatched runs). Read-only after
+	// startup; see ResolvePermissionMode.
+	PermissionMode string
 	// AvailableModels maps backend names ("claude", "codex") to model options
 	// discovered at init time. The dashboard profile editor uses these for the
 	// model dropdown. When empty, the frontend falls back to a built-in default
@@ -937,7 +980,10 @@ type Config struct {
 	Hooks        HooksConfig
 	Server       ServerConfig
 	// Hub is the `hub` section (#228). Read-only after startup.
-	Hub          HubConfig
+	Hub HubConfig
+	// Knowledge is the `knowledge` section (the project brief). Read-only
+	// after startup.
+	Knowledge    KnowledgeConfig
 	Dependencies DependenciesConfig
 	// Sessions configures the Sessions panel's discovery of agent sessions
 	// started by hand (#178). Read-only after startup.
@@ -965,6 +1011,13 @@ type Config struct {
 	// (#245). cmd/itervox watches them alongside WORKFLOW.md with these
 	// hashes as the baselines. Set by Load; read-only after startup.
 	SettingsFiles []SettingsFile
+	// PackEntries is the `packs` settings list (enabled packs), and
+	// PacksLayer the settings layer that set it. Packs are the entries the
+	// load resolved (installed, lock-verified, envelope checked). All three
+	// are load-time and read-only after it (not in the cfgMu allowlist).
+	PackEntries []PackEntry
+	PacksLayer  string
+	Packs       []ResolvedPack
 }
 
 // PREventsConfig is pr_events (#173).
@@ -995,6 +1048,7 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	report := frontMatterReport(wf.Config, layers)
+	packLayer := packsLayer(wf.Config, layers)
 	if len(layers) > 0 {
 		wf.Config, _ = mergeLayers(wf.Config, layers)
 	}
@@ -1011,7 +1065,7 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("config: agent.enable_agent_teams has been removed; delete this field from WORKFLOW.md (see CHANGELOG)")
 		}
 	}
-	cfg, err := fromWorkflow(wf, path)
+	cfg, err := fromWorkflow(wf, path, packLayer)
 	if err != nil {
 		return nil, err
 	}
@@ -1022,7 +1076,8 @@ func Load(path string) (*Config, error) {
 }
 
 // fromWorkflow builds a Config from a parsed Workflow, applying all defaults.
-func fromWorkflow(wf *workflow.Workflow, workflowPath string) (*Config, error) {
+// packLayer is the settings layer that set the `packs` list (packsLayer).
+func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Config, error) {
 	raw := wf.Config
 
 	cfg := &Config{
@@ -1214,8 +1269,19 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath string) (*Config, error) {
 	if err := ValidateIsolationMode("agent.isolation", cfg.Agent.Isolation, false); err != nil {
 		return nil, err
 	}
+	if cfg.Agent.Egress, err = egressModeField(agent, "agent.egress", EgressOff, false); err != nil {
+		return nil, err
+	}
+	if cfg.Agent.EgressAllow, err = parseEgressAllow(agent, "agent.egress_allow"); err != nil {
+		return nil, err
+	}
+	cfg.Agent.EgressDefaults = boolField(agent, "egress_defaults", true)
 	cfg.Agent.Push = strings.TrimSpace(strField(agent, "push", PushAgent))
 	if err := ValidatePushMode("agent.push", cfg.Agent.Push, false); err != nil {
+		return nil, err
+	}
+	cfg.Agent.PermissionMode = strings.TrimSpace(strField(agent, "permission_mode", ""))
+	if err := ValidatePermissionMode("agent.permission_mode", cfg.Agent.PermissionMode); err != nil {
 		return nil, err
 	}
 	profiles, err := parseAgentProfiles(mapField(agent, "profiles"), cfg.SchemaVersion, workflowPath)
@@ -1235,6 +1301,9 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath string) (*Config, error) {
 	cfg.Agent.Profiles = profiles
 	// #258: process isolation is local only for now.
 	if err := ValidateIsolationHosts(cfg.Agent); err != nil {
+		return nil, err
+	}
+	if err := ValidateEgress(cfg.Agent); err != nil {
 		return nil, err
 	}
 	cfg.Agent.AvailableModels = parseAvailableModels(mapField(agent, "available_models"))
@@ -1311,6 +1380,9 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath string) (*Config, error) {
 	if cfg.Hub, err = parseHubConfig(nestedMap(raw, "hub")); err != nil {
 		return nil, err
 	}
+
+	// Knowledge (the project brief)
+	cfg.Knowledge = parseKnowledgeConfig(nestedMap(raw, "knowledge"))
 
 	// Sessions (#178)
 	cfg.Sessions = parseSessionsConfig(nestedMap(raw, "sessions"))
@@ -1418,6 +1490,33 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath string) (*Config, error) {
 			slog.Warn("config: schedules: is deprecated; migrate to automations:", "count", len(legacy))
 		}
 		cfg.Automations = legacy
+	}
+
+	// Packs: parsed after everything else, since the resolver adds pack
+	// profiles next to the project's and checks the envelope against the
+	// project's agent and guardrails settings.
+	entries, err := parsePackEntries(raw["packs"], packLayer)
+	if err != nil {
+		return nil, err
+	}
+	cfg.PackEntries, cfg.PacksLayer = entries, packLayer
+	if err := resolvePacks(cfg); err != nil {
+		return nil, err
+	}
+	if len(cfg.Packs) > 0 {
+		// The pack profiles joined after the profile checks above ran:
+		// run the ones that look across profiles again.
+		if err := ValidateIsolationHosts(cfg.Agent); err != nil {
+			return nil, err
+		}
+		// A pack profile with egress: allowlist needs isolation: process,
+		// like any other: never a run whose allowlist nothing enforces.
+		if err := ValidateEgress(cfg.Agent); err != nil {
+			return nil, err
+		}
+		if err := ValidatePushDaemon(cfg); err != nil {
+			return nil, err
+		}
 	}
 
 	return cfg, nil
@@ -1638,6 +1737,10 @@ func parseAgentProfiles(raw map[string]any, schemaVersion int, workflowPath stri
 			if err != nil {
 				return nil, err
 			}
+			eg, err := profileEgressFields(m, name)
+			if err != nil {
+				return nil, err
+			}
 			modelServer, serverName, timeouts, err := profileModelServerFields(m, name)
 			if err != nil {
 				return nil, err
@@ -1665,6 +1768,9 @@ func parseAgentProfiles(raw map[string]any, schemaVersion int, workflowPath stri
 				Isolation:           iso.Isolation,
 				IsolationExtraWrite: iso.IsolationExtraWrite,
 				IsolationExtraDeny:  iso.IsolationExtraDeny,
+				Egress:              eg.Egress,
+				EgressAllow:         eg.EgressAllow,
+				EgressDefaults:      eg.EgressDefaults,
 				Push:                push,
 			}
 			continue
@@ -1693,6 +1799,10 @@ func parseAgentProfiles(raw map[string]any, schemaVersion int, workflowPath stri
 		if err != nil {
 			return nil, err
 		}
+		eg, err := profileEgressFields(m, name)
+		if err != nil {
+			return nil, err
+		}
 		modelServer, serverName, timeouts, err := profileModelServerFields(m, name)
 		if err != nil {
 			return nil, err
@@ -1717,6 +1827,9 @@ func parseAgentProfiles(raw map[string]any, schemaVersion int, workflowPath stri
 			Isolation:           iso.Isolation,
 			IsolationExtraWrite: iso.IsolationExtraWrite,
 			IsolationExtraDeny:  iso.IsolationExtraDeny,
+			Egress:              eg.Egress,
+			EgressAllow:         eg.EgressAllow,
+			EgressDefaults:      eg.EgressDefaults,
 			Push:                push,
 		}
 	}

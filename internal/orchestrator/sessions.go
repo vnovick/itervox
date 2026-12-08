@@ -168,9 +168,10 @@ func (s AgentSession) Key() string {
 }
 
 // steeringFor is how a running session of backend on workerHost takes a
-// message: live only for a local Claude worker with agent.live_steering.
+// message: live only for a local Claude or omp worker with
+// agent.live_steering (claude's stream-json stdin, omp's RPC mode).
 func steeringFor(backend, workerHost string, liveSteering bool) string {
-	if liveSteering && workerHost == "" && (backend == "" || backend == "claude") {
+	if liveSteering && workerHost == "" && (backend == "" || backend == "claude" || backend == "omp") {
 		return SteeringLive
 	}
 	return SteeringResume

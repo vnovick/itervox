@@ -109,6 +109,7 @@ describe('useSessionTranscript (#178 step 3)', () => {
                   id: 'h',
                   entries: [{ role: 'user', kind: 'text', text: 'first' }],
                   hasMore: false,
+                  truncated: true,
                   size: 9000,
                 }
               : {
@@ -132,6 +133,7 @@ describe('useSessionTranscript (#178 step 3)', () => {
       expect.anything(),
     );
     expect(result.current.hasNextPage).toBe(true);
+    expect(result.current.historyCut).toBe(false);
     await act(async () => {
       await result.current.fetchNextPage();
     });
@@ -143,6 +145,8 @@ describe('useSessionTranscript (#178 step 3)', () => {
       expect.anything(),
     );
     expect(result.current.hasNextPage).toBe(false);
+    // The oldest page says the daemon did not read older history back.
+    expect(result.current.historyCut).toBe(true);
   });
 });
 

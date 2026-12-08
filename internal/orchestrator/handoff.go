@@ -95,11 +95,17 @@ func buildReviewVerdictBlock(verdictRelPath string) string {
 		"",
 		"```json",
 		`{"verdict": "block", "reasons": ["what must change and why"],`,
-		` "comments": [{"path": "internal/foo/bar.go", "line": 42, "body": "nil map write when cfg is empty"}]}`,
+		` "comments": [{"path": "internal/foo/bar.go", "line": 42, "priority": "P0", "body": "nil map write when cfg is empty"}]}`,
 		"```",
 		"",
 		"`verdict` is `approve` or `block`. Anything else — including not writing",
 		"the file at all — is recorded as `block`. `comments` is optional.",
+		"",
+		"Tag each comment with a `priority`:",
+		"- `P0`: must fix; blocks merge. An `approve` with a P0 comment is recorded as `block`.",
+		"- `P1`: should fix before merge.",
+		"- `P2`: fix soon; can follow in another change.",
+		"- `P3`: nit.",
 	}, "\n")
 }
 

@@ -322,6 +322,9 @@ export const PromptPartsSchema = z.object({
   memory: z.string().optional(), // #202 — absent when the run had no memory block
   playbook: z.string().optional(), // #218 — absent when the run had no playbook
   task: z.string().optional(), // #251 — absent when the run had no task instructions
+  pack: z.string().optional(), // packs §8 — absent when the profile came from no pack
+  skills: z.string().optional(), // packs §5.2 — absent unless an inlined pack's skills block was in the prompt
+  knowledge: z.string().optional(), // project brief — absent when the run had no approved brief
   template: z.string().optional(),
 });
 
@@ -372,6 +375,14 @@ export const HistoryRowSchema = z.object({
   promptParts: PromptPartsSchema.optional(),
   // #218 — the task-type playbook the run was given; absent when none.
   playbook: z.string().optional(),
+  // Packs §8 — the pack ("publisher/name@version") the run's profile came
+  // from and its lock hash; absent for a project profile.
+  pack: z.string().optional(),
+  packLockHash: z.string().optional(),
+  packOverridePermissions: z.boolean().optional(),
+  // Approval integrity — governing files / config keys that changed while
+  // the run ran (names only); absent when nothing changed.
+  policyChanged: z.array(z.string()).optional(),
   // Operator messages delivered to the run (redacted, bounded).
   steers: z.array(RunSteerSchema).optional(),
   steersDropped: z.number().optional(),
@@ -381,6 +392,14 @@ export const HistoryRowSchema = z.object({
   reviewComments: z.number().optional(),
   // System visibility — the run's resource summary; absent without the monitor.
   resources: RunSummarySchema.optional(),
+  // Cost and outcome visibility — prompt-cache tokens where the backend
+  // reports them, the retry attempt (absent: a first run), the run's PR and
+  // what became of it. All omitempty.
+  cacheReadTokens: z.number().optional(),
+  cacheWriteTokens: z.number().optional(),
+  attempt: z.number().optional(),
+  prUrl: z.string().optional(),
+  prOutcome: z.string().optional(),
 });
 
 export const RetryRowSchema = z.object({
@@ -416,6 +435,7 @@ const AGENT_ACTIONS = [
   'comment',
   'comment_pr',
   'create_issue',
+  'memory_search',
   'merge_pr',
   'move_state',
   'provide_input',
@@ -622,6 +642,32 @@ export const ConfigInvalidStatusSchema = z.object({
   retryAt: z.string().optional(),
 });
 
+// PolicyChangedStatusSchema mirrors server.PolicyChangedStatus (Go): a
+// change to a file that governs agents (WORKFLOW.md, settings and rules
+// layers, playbooks, profiles) seen while runs were active. Names only.
+export const PolicyChangedStatusSchema = z.object({
+  at: z.string(),
+  source: z.string(),
+  files: z.array(z.string()).nullable().optional(),
+  runIds: z.array(z.string()).nullable().optional(),
+  possiblyAgent: z.boolean().optional(),
+});
+// guardrails.lanes — one concrete reason a change is in its lane: an audit
+// finding on an added line ("finding": rule id, line, the line's text), the
+// lane pattern a path matched ("lane_rule": rule = the glob), or a tool
+// whose behaviour changed ("tool_behaviour", reserved). Unknown kinds are
+// kept and shown by their message.
+export const LaneReasonSchema = z.object({
+  kind: z.string(),
+  path: z.string(),
+  line: z.number().optional(),
+  lane: z.string().optional(),
+  rule: z.string().optional(),
+  message: z.string().optional(),
+  text: z.string().optional(),
+});
+export type LaneReason = z.infer<typeof LaneReasonSchema>;
+
 export const InputRequiredEntrySchema = z.object({
   identifier: z.string(),
   sessionId: z.string(),
@@ -645,6 +691,28 @@ export const InputRequiredEntrySchema = z.object({
   // "pipeline change"): the files (at most 50) and how many there were.
   guardrailLanePaths: z.array(z.string()).optional(),
   guardrailLanePathsTotal: z.number().optional(),
+  // Why that push needs a person, with file and line (at most 20, computed
+  // and redacted by the daemon), and how many there were. A finding's
+  // `text` (the added line) is withheld below operator scope.
+  guardrailLaneReasons: z.array(LaneReasonSchema).optional(),
+  guardrailLaneReasonsTotal: z.number().optional(),
+  // The daemon could not recompute the reasons from the worktree (it never
+  // shows the agent's own): only the paths are known.
+  guardrailLaneReasonsUnavailable: z.boolean().optional(),
+});
+
+// NeedsYouRowSchema mirrors server.NeedsYouRow (internal/server/needs_you.go):
+// one item of the "Needs you" lane — an issue blocked on a person, with the
+// one-line question or approval (already redacted for every scope) and when
+// it started waiting. The daemon sends the lane oldest first.
+export const NeedsYouRowSchema = z.object({
+  kind: tolerantEnum('needsYou.kind', ['question', 'approval', 'pipeline-change'], 'question'),
+  identifier: z.string(),
+  title: z.string().optional(),
+  project: z.string().optional(),
+  sessionId: z.string().optional(),
+  summary: z.string(),
+  waitingSince: z.string().optional(),
 });
 
 export const AutomationQueueBackpressureSchema = z.object({
@@ -1093,6 +1161,9 @@ export const StateSnapshotSchema = z.object({
   inlineInput: z.boolean().optional(),
   automations: z.array(AutomationDefSchema).optional(),
   inputRequired: z.array(InputRequiredEntrySchema).optional(),
+  // The "Needs you" lane (server.NeedsYouRow), oldest first; absent when
+  // nothing waits on a person or from an older daemon.
+  needsYou: z.array(NeedsYouRowSchema).optional(),
   automationQueue: z.array(AutomationQueueRowSchema).optional(),
   automationQueueBackpressure: AutomationQueueBackpressureSchema.optional(),
   // Go-side omitempty: absent (not a zero row) until the daemon completes
@@ -1143,6 +1214,9 @@ export const StateSnapshotSchema = z.object({
   // most recent reload tick failed and the daemon is exponentially backing
   // off retries on the last-valid config (T-26).
   configInvalid: ConfigInvalidStatusSchema.optional(),
+  // Approval integrity — the latest governing-file change seen while runs
+  // were active (the policy-change banner). Absent when none was seen.
+  policyChanged: PolicyChangedStatusSchema.optional(),
   // CORE-044 — most recent tracker failure (poll outage/rate limit, or a
   // failed failed-state move). Absent when none is recorded and on snapshots
   // from daemons predating the field.
@@ -1260,6 +1334,8 @@ export const ReviewCommentSchema = z.object({
   path: z.string(),
   line: z.number().optional(),
   body: z.string(),
+  // "P0".."P3" (P0 blocks merge); absent when the reviewer gave none.
+  priority: z.string().optional(),
 });
 
 export const ReviewVerdictSchema = z.object({
@@ -1328,6 +1404,24 @@ export const TrackerIssueSchema = z.object({
       started: z.boolean(),
     })
     .optional(),
+  // Cost and outcome visibility — the issue's recorded runs summed, and its
+  // latest PR's outcome (single-issue read only; internal/server/outcomes.go).
+  outcome: z
+    .object({
+      runs: z.number(),
+      succeeded: z.number(),
+      retries: z.number(),
+      turns: z.number(),
+      elapsedMs: z.number(),
+      inputTokens: z.number(),
+      outputTokens: z.number(),
+      cacheReadTokens: z.number().optional(),
+      cacheWriteTokens: z.number().optional(),
+      lastStatus: z.string(),
+      prUrl: z.string().optional(),
+      prOutcome: z.string().optional(),
+    })
+    .optional(),
 });
 
 // Inferred TypeScript types — re-exported from itervox.ts for backward compatibility.
@@ -1354,6 +1448,7 @@ export type IssueReview = z.infer<typeof IssueReviewSchema>;
 export type ReviewVerdict = z.infer<typeof ReviewVerdictSchema>;
 export type TrackerIssue = z.infer<typeof TrackerIssueSchema>;
 export type InputRequiredEntry = z.infer<typeof InputRequiredEntrySchema>;
+export type NeedsYouRow = z.infer<typeof NeedsYouRowSchema>;
 export type AutomationQueueRow = z.infer<typeof AutomationQueueRowSchema>;
 export type AutomationQueueBackpressure = z.infer<typeof AutomationQueueBackpressureSchema>;
 export type DependencyAuditRow = z.infer<typeof DependencyAuditRowSchema>;
@@ -1364,6 +1459,7 @@ export type DependencyAttentionRow = z.infer<typeof DependencyAttentionRowSchema
 export type DepsAnalyzeJob = z.infer<typeof DepsAnalyzeJobSchema>;
 export type DepsAnalyzeEnqueueResponse = z.infer<typeof DepsAnalyzeEnqueueResponseSchema>;
 export type ConfigInvalidStatus = z.infer<typeof ConfigInvalidStatusSchema>;
+export type PolicyChangedStatus = z.infer<typeof PolicyChangedStatusSchema>;
 export type OutboxEntryRow = z.infer<typeof OutboxEntryRowSchema>;
 export type FailureRow = z.infer<typeof FailureRowSchema>;
 
@@ -1406,6 +1502,45 @@ export const PromptSchema = z.object({
   ApproxTokens: z.number(),
 });
 
+// omp slash command from .omp/commands or the omp agent directory, run as /<name>.
+export const SlashCommandSchema = z.object({
+  Name: z.string(),
+  Description: z.string().optional(),
+  Provider: z.string(),
+  Source: z.string(),
+  FilePath: z.string().optional(),
+  ApproxTokens: z.number(),
+});
+
+// omp custom tool (tools/*): listed by name and path, never run.
+export const CustomToolSchema = z.object({
+  Name: z.string(),
+  Provider: z.string(),
+  Source: z.string(),
+  FilePath: z.string(),
+});
+
+// omp extension module. NoTrustStep: a project-level module omp loads
+// without asking whether the directory is trusted.
+export const ExtensionSchema = z.object({
+  Name: z.string(),
+  Provider: z.string(),
+  Source: z.string(),
+  Scope: z.string(),
+  FilePath: z.string(),
+  NoTrustStep: z.boolean().optional(),
+});
+
+// omp rule file (rules/*.md, *.mdc).
+export const RuleFileSchema = z.object({
+  Name: z.string(),
+  Description: z.string().optional(),
+  Provider: z.string(),
+  Source: z.string(),
+  FilePath: z.string().optional(),
+  ApproxTokens: z.number(),
+});
+
 export const InstructionDocSchema = z.object({
   Name: z.string(),
   Provider: z.string(),
@@ -1434,6 +1569,7 @@ export const MCPServerSchema = z.object({
 
 export const PluginSchema = z.object({
   Name: z.string(),
+  Version: z.string().optional(), // omp marketplace plugins
   Provider: z.string(),
   FilePath: z.string().optional(),
   Source: z.string(),
@@ -1486,6 +1622,10 @@ export const InventorySchema = z.object({
   Skills: z.array(SkillSchema).nullable().optional(),
   Subagents: z.array(SubagentSchema).nullable().optional(),
   Prompts: z.array(PromptSchema).nullable().optional(),
+  Commands: z.array(SlashCommandSchema).nullable().optional(),
+  Tools: z.array(CustomToolSchema).nullable().optional(),
+  Extensions: z.array(ExtensionSchema).nullable().optional(),
+  Rules: z.array(RuleFileSchema).nullable().optional(),
   Plugins: z.array(PluginSchema).nullable().optional(),
   MCPServers: z.array(MCPServerSchema).nullable().optional(),
   Hooks: z.array(HookEntrySchema).nullable().optional(),
@@ -1527,6 +1667,10 @@ export type ProfileBackends = z.infer<typeof ProfileBackendsSchema>;
 export type CodexPrompt = z.infer<typeof PromptSchema>;
 export type Skill = z.infer<typeof SkillSchema>;
 export type Subagent = z.infer<typeof SubagentSchema>;
+export type SlashCommand = z.infer<typeof SlashCommandSchema>;
+export type CustomTool = z.infer<typeof CustomToolSchema>;
+export type OmpExtension = z.infer<typeof ExtensionSchema>;
+export type RuleFile = z.infer<typeof RuleFileSchema>;
 export type InstructionDocEntry = z.infer<typeof InstructionDocSchema>;
 export type HookEntry = z.infer<typeof HookEntrySchema>;
 export type MCPServer = z.infer<typeof MCPServerSchema>;
@@ -1641,7 +1785,8 @@ export const SessionRowSchema = z.object({
 // POST /api/v1/sessions/{id}/stop — internal/server SessionStopResult.
 // "stopped": the CLI quit on its interrupt; "killed": tmux kill-session
 // (forced, or after the wait); "interrupted": the keys reached a
-// hand-started session that is still running.
+// hand-started session that is still running; "interrupt_sent": Esc was
+// sent to omp, which may or may not have stopped its turn.
 export const SessionStopResultSchema = z.object({
   id: z.string(),
   outcome: z.string(),
@@ -1713,6 +1858,9 @@ export const SessionTranscriptSchema = z.object({
   // Cursor of the next older page; present only when hasMore.
   before: z.number().optional(),
   hasMore: z.boolean(),
+  // The daemon stopped reading at its byte bound: history older than this
+  // page is not shown (omp transcripts only).
+  truncated: z.boolean().optional(),
   size: z.number(),
 });
 
@@ -2122,6 +2270,41 @@ export const PromptVersionsResponseSchema = z.object({
   unversionedRuns: z.number().optional(),
 });
 
+// GET /api/v1/outcomes?window= — internal/server/outcomes.go OutcomesResponse.
+export const OutcomeGroupRowSchema = z.object({
+  name: z.string(),
+  runs: z.number(),
+  finished: z.number(),
+  succeeded: z.number(),
+  successRate: z.number(),
+  retries: z.number(),
+  retryRate: z.number(),
+  prs: z.number(),
+  prsMerged: z.number(),
+  prsClosed: z.number(),
+  prsReverted: z.number(),
+  prsOpen: z.number(),
+  medianElapsedMs: z.number(),
+  medianTokens: z.number(),
+  totalTokens: z.number(),
+  cacheReadTokens: z.number(),
+});
+
+export const OutcomesResponseSchema = z.object({
+  window: z.string(),
+  windowStart: z.string(),
+  generatedAt: z.string(),
+  historyRuns: z.number(),
+  earliestRunAt: z.string().optional(),
+  total: OutcomeGroupRowSchema,
+  profiles: z.array(OutcomeGroupRowSchema).nullable(),
+  playbooks: z.array(OutcomeGroupRowSchema).nullable(),
+});
+
+export type OutcomeGroupRow = z.infer<typeof OutcomeGroupRowSchema>;
+export type OutcomesResponse = z.infer<typeof OutcomesResponseSchema>;
+export type IssueOutcome = NonNullable<z.infer<typeof TrackerIssueSchema>['outcome']>;
+
 // GET /api/v1/history[?prompt=] — internal/server/history.go HistoryResponse.
 export const HistoryResponseSchema = z.object({
   history: z.array(HistoryRowSchema).nullable(),
@@ -2288,6 +2471,8 @@ export const RunContextRunSchema = z.object({
   totalTokens: z.number().default(0),
   pendingInput: z.string().optional(),
   pendingApproval: z.boolean().optional(),
+  // guardrails.lanes — why a held push needs a person, one line each.
+  pendingReasons: z.array(z.string()).optional(),
   queuedSteers: z.number().default(0),
   steers: z
     .array(z.object({ text: z.string(), at: z.string(), delivery: z.string().optional() }))
@@ -2349,6 +2534,67 @@ export const FileDiffResponseSchema = z.object({
   source: z.string().optional(), // #238
 });
 export type FileDiffResponse = z.infer<typeof FileDiffResponseSchema>;
+
+// guardrails.lanes — GET /api/v1/issues/{identifier}/lanes: the worktree's
+// files in their lanes (with the pattern that put each there), the audit
+// findings per file (a finding's `text` only for operator and above), why
+// the change needs a person, and the stack split decision.
+export const LaneFileSchema = DiffFileSchema.extend({
+  lane: z.string(),
+  rule: z.string().optional(),
+  findings: z
+    .array(LaneReasonSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+});
+export type LaneFile = z.infer<typeof LaneFileSchema>;
+
+export const StackSplitSchema = z.object({
+  order: z.string(), // code_first | pipeline_first | combined
+  reason: z.string().optional(),
+  codeFiles: z
+    .array(z.string())
+    .nullish()
+    .transform((v) => v ?? []),
+  codeFilesTotal: z.number().default(0),
+  pipelineFiles: z
+    .array(z.string())
+    .nullish()
+    .transform((v) => v ?? []),
+  pipelineFilesTotal: z.number().default(0),
+  codeLane: z.string().optional(),
+  lowerBranch: z.string().optional(),
+  upperBranch: z.string().optional(),
+  lowerPr: z.number().optional(),
+  lowerPrUrl: z.string().optional(),
+  upperPrUrl: z.string().optional(),
+  decidedAt: z.string().optional(),
+});
+export type StackSplit = z.infer<typeof StackSplitSchema>;
+
+export const IssueLanesResponseSchema = z.object({
+  identifier: z.string(),
+  base: z.string(),
+  mergeBase: z.string(),
+  enforced: z.boolean(),
+  lane: z.string(),
+  files: z
+    .array(LaneFileSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+  truncated: z.boolean().optional(),
+  findingsTruncated: z.boolean().optional(),
+  reasons: z
+    .array(LaneReasonSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+  reasonsTotal: z.number().default(0),
+  split: StackSplitSchema.optional(),
+  recordedLane: z.string().optional(),
+  approvalPending: z.boolean().optional(),
+  textAllowed: z.boolean().default(false),
+});
+export type IssueLanesResponse = z.infer<typeof IssueLanesResponseSchema>;
 
 // #238 — change review: a line comment sent to the running agent or posted
 // on the PR, and an operator's PR review (one GitHub review, never a merge).
@@ -2422,6 +2668,75 @@ export const PlaybooksResponseSchema = z.object({
     .transform((v) => v ?? []),
 });
 export type PlaybooksResponse = z.infer<typeof PlaybooksResponseSchema>;
+
+// Project brief — GET /api/v1/knowledge. Brief and proposal text is tracker
+// text the daemon redacted before writing it.
+const knowledgeKeyList = z
+  .array(z.string())
+  .nullish()
+  .transform((v) => v ?? []);
+
+export const KnowledgeCitationSchema = z.object({
+  kind: z.string(),
+  id: z.string(),
+  title: z.string().optional(),
+  url: z.string().optional(),
+  updatedAt: z.string().optional(),
+});
+export type KnowledgeCitation = z.infer<typeof KnowledgeCitationSchema>;
+
+export const KnowledgeStalenessSchema = z.object({
+  stale: knowledgeKeyList,
+  removed: knowledgeKeyList,
+  new: knowledgeKeyList,
+});
+export type KnowledgeStaleness = z.infer<typeof KnowledgeStalenessSchema>;
+
+export const KnowledgeProposalSchema = z.object({
+  slug: z.string(),
+  projectName: z.string().optional(),
+  createdAt: z.string(),
+  draftedBy: z.string(),
+  fingerprint: z.string(),
+  reason: z.string(),
+  brief: z.string(),
+  sources: z
+    .array(KnowledgeCitationSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+});
+export type KnowledgeProposal = z.infer<typeof KnowledgeProposalSchema>;
+
+export const KnowledgeProjectSchema = z.object({
+  slug: z.string(),
+  brief: z.string().optional(),
+  briefPath: z.string(),
+  citations: z
+    .array(KnowledgeCitationSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+  status: z.object({
+    slug: z.string(),
+    checkedAt: z.string().optional(),
+    fingerprint: z.string().optional(),
+    staleness: KnowledgeStalenessSchema.optional(),
+    rejected: z.string().optional(),
+    error: z.string().optional(),
+  }),
+  proposal: KnowledgeProposalSchema.optional(),
+  error: z.string().optional(),
+});
+export type KnowledgeProject = z.infer<typeof KnowledgeProjectSchema>;
+
+export const KnowledgeResponseSchema = z.object({
+  enabled: z.boolean(),
+  supported: z.boolean(),
+  projects: z
+    .array(KnowledgeProjectSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+});
+export type KnowledgeResponse = z.infer<typeof KnowledgeResponseSchema>;
 
 export const DecisionRowSchema = z.object({
   time: z.string().optional(),
@@ -2498,6 +2813,154 @@ export const AttestationsResponseSchema = z.object({
     .transform((v) => v ?? []),
 });
 export type AttestationsResponse = z.infer<typeof AttestationsResponseSchema>;
+
+// Evidence report — GET /api/v1/issues/{identifier}/evidence: what ran,
+// what was checked, who approved. Hashes, ids, names, counts and outcomes
+// only; the daemon redacts it for the caller's scope (internal/server/
+// evidence.go). Every list may arrive null from an older shape: [] here.
+const evidenceList = <T extends z.ZodType>(item: T) =>
+  z
+    .array(item)
+    .nullish()
+    .transform((v) => v ?? []);
+
+export const EvidenceGateSchema = z.object({
+  required: evidenceList(z.string()),
+  failed: evidenceList(z.string()),
+  passed: z.boolean(),
+  checkedAt: z.string(),
+  attestRunId: z.string().optional(),
+});
+export type EvidenceGate = z.infer<typeof EvidenceGateSchema>;
+
+export const EvidenceRunSchema = z.object({
+  runId: z.string().optional(),
+  kind: z.string(),
+  profile: z.string().optional(),
+  backend: z.string().optional(),
+  profileModel: z.string().optional(),
+  workerHost: z.string().optional(),
+  status: z.string(),
+  live: z.boolean().optional(),
+  startedAt: z.string(),
+  finishedAt: z.string().optional(),
+  elapsedMs: z.number().default(0),
+  turnCount: z.number().default(0),
+  retryAttempt: z.number().optional(),
+  automationId: z.string().optional(),
+  triggerType: z.string().optional(),
+  promptDigest: z.string().optional(),
+  promptParts: PromptPartsSchema.optional(),
+  rulesHash: z.string().optional(),
+  ruleIds: evidenceList(z.string()),
+  memoryIds: evidenceList(z.string()),
+  playbook: z.string().optional(),
+  steers: evidenceList(
+    z.object({ at: z.string(), delivery: z.string(), text: z.string().optional() }),
+  ),
+  steersDropped: z.number().optional(),
+  branchName: z.string().optional(),
+  prUrl: z.string().optional(),
+  reviewVerdict: z.string().optional(),
+  checks: z
+    .object({ evidence: EvidenceGateSchema.optional(), signed: EvidenceGateSchema.optional() })
+    .optional(),
+});
+export type EvidenceRun = z.infer<typeof EvidenceRunSchema>;
+
+export const EvidenceApprovalSchema = z.object({
+  at: z.string(),
+  kind: z.string(),
+  decision: z.string(),
+  via: z.string().optional(),
+  runId: z.string().optional(),
+  push: z.boolean().optional(),
+  pathsTotal: z.number().optional(),
+  actor: z.string().optional(),
+  actorName: z.string().optional(),
+});
+export type EvidenceApproval = z.infer<typeof EvidenceApprovalSchema>;
+
+export const EvidenceReportSchema = z.object({
+  identifier: z.string(),
+  title: z.string().optional(),
+  generatedAt: z.string(),
+  scope: z.string(),
+  runs: evidenceList(EvidenceRunSchema),
+  retry: z.object({ attempt: z.number(), dueAt: z.string() }).optional(),
+  reviews: z
+    .object({
+      verdicts: evidenceList(
+        z.object({
+          profile: z.string(),
+          verdict: z.string(),
+          backend: z.string().optional(),
+          recordedAt: z.string(),
+          reasons: z.number(),
+          comments: z.number(),
+        }),
+      ),
+      outcome: z
+        .object({
+          blocked: z.boolean(),
+          approvals: z.number(),
+          blocks: z.number(),
+          quorum: z.string().optional(),
+        })
+        .optional(),
+    })
+    .default({ verdicts: [] }),
+  signedChecks: evidenceList(
+    z.object({
+      attestRunId: z.string(),
+      profile: z.string().optional(),
+      checks: evidenceList(
+        z.object({
+          name: z.string(),
+          passed: z.boolean(),
+          exitCode: z.number(),
+          timedOut: z.boolean().optional(),
+          verified: z.boolean(),
+          startedAt: z.string(),
+          durationMs: z.number().default(0),
+        }),
+      ),
+      sealed: z.boolean(),
+      verified: z.boolean(),
+    }),
+  ),
+  guardrailBlocks: evidenceList(z.object({ at: z.string(), kind: z.string() })),
+  pushLane: z
+    .object({
+      lane: z.string(),
+      pathsTotal: z.number(),
+      pathsKept: z.number(),
+      truncated: z.boolean(),
+      writerBackends: evidenceList(z.string()),
+      runId: z.string().optional(),
+      updatedAt: z.string(),
+    })
+    .optional(),
+  approvals: evidenceList(EvidenceApprovalSchema),
+  pullRequests: evidenceList(
+    z.object({
+      url: z.string(),
+      branch: z.string().optional(),
+      state: z.string(),
+      recordedAt: z.string().optional(),
+      mergedAt: z.string().optional(),
+    }),
+  ),
+  limits: z
+    .object({
+      feedSince: z.string().optional(),
+      feedMaxAgeHours: z.number(),
+      historyRuns: z.number(),
+      reviewsSessionOnly: z.boolean(),
+    })
+    .optional(),
+});
+export type EvidenceReport = z.infer<typeof EvidenceReportSchema>;
 
 export const SteeringPhraseSchema = z.object({ label: z.string(), message: z.string() });
 export type SteeringPhrase = z.infer<typeof SteeringPhraseSchema>;

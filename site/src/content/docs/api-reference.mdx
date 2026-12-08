@@ -89,6 +89,7 @@ API token. These routes are:
 - `POST /agent-actions/{identifier}/move-state`
 - `POST /agent-actions/{identifier}/merge_pr`
 - `POST /agent-actions/{identifier}/provide-input`
+- `POST /agent-actions/{identifier}/memory-search`
 
 Profiles opt into these capabilities with `allowed_actions`,
 `create_issue_state` and `create_issue_labels` in `WORKFLOW.md`.
@@ -200,6 +201,8 @@ curl -H "Authorization: Bearer $ITERVOX_API_TOKEN" http://localhost:8090/metrics
 | `itervox_client_errors_total` | counter | `kind`, `outcome` | Dashboard error reports on `POST /api/v1/client-errors`; `kind` is `render`, `error`, `unhandledrejection`, `schema` or `other`, `outcome` is `accepted`, `rate_limited` or `dropped`. |
 | `itervox_tracker_webhooks_total` | counter | `tracker`, `result` | Tracker webhook deliveries (`tracker.webhooks`); `result` is `accepted`, `ignored` (another repository, a pull request, a comment), `bad_signature`, `stale` (a Linear delivery outside the one-minute replay window) or `malformed`. |
 | `itervox_tracker_store_pulls_total` | counter | `trigger` | List pulls of the tracker store: `cold` (first pull), `interval` (the periodic pull; with webhooks on, the safety net), `webhook` (a delivery whose by-ID read failed) or `view` (a state set read for the first time). |
+| `itervox_agent_tokens_total` | counter | `kind` | Tokens of finished runs as their backends reported them: `input`, `output`, `cache_read`, `cache_write`. Counted once per run recorded in history. |
+| `itervox_pr_outcomes_total` | counter | `outcome` | PR outcome transitions recorded: `merged`, `closed` (unmerged), `reverted`, `open` (reopened). |
 | `itervox_persist_write_errors_total` | counter | | Failed runtime-ledger writes. Resets on a `WORKFLOW.md` reload. |
 | `itervox_transport_failures_total` | counter | | Retry-exhausted runs classified as transport failures. Resets on reload. |
 | `itervox_dispatch_ticks_total` | counter | `bound` | Poll ticks observed (`any`), and those that were slot-bound (`slot`) or dependency-bound (`dependency`). Resets on reload. |
@@ -379,6 +382,19 @@ Useful top-level fields include:
   [guardrail approval](/guides/guardrails/) request (#240): `approve` (or
   `itervox approve <issue>`) runs the held command once, any other reply
   rejects it.
+- `needsYou[]` is the "Needs you" lane: every issue blocked on a person,
+  oldest first (rows without a time last), derived from the waiting
+  `inputRequired[]` rows (an answered question that is only resuming is
+  left out). Each row is `{ "kind": "question" | "approval" |
+  "pipeline-change", "identifier", "title"?, "project"?, "sessionId"?,
+  "summary", "waitingSince"? }`: `kind` is `pipeline-change` for a push held
+  by `guardrails.lanes.human`, `approval` for another guardrail approval;
+  `summary` is the request's first line with secrets redacted and control
+  characters dropped, at most 200 characters, the same for every scope;
+  `waitingSince` (RFC 3339) is when the entry started waiting (its
+  `queuedAt`, persisted with the entry; a question rebuilt from the
+  tracker keeps its comment's time). Omitted when nothing waits. Treat
+  unknown `kind` values as `question`.
 - `proposedLessons` (#203) — how many proposed lessons wait in the Memory
   page's review queue (the Memory nav item's count); omitted when none.
 - `autoSwitches` (CORE-055) — issues whose next run uses an automatic
@@ -413,8 +429,8 @@ Useful top-level fields include:
   reports a cost. Codex reports no cost: `codexRuns > 0` means the estimate
   covers Claude runs only. `costCoverage` also carries `runsByBackend` (runs
   per backend name, e.g. `{ "claude": 1, "opencode": 2, "cursor": 1 }`) and
-  `costBackends` (the backends that reported a cost; OpenCode and custom
-  backends can report one). A backend with runs that is not in
+  `costBackends` (the backends that reported a cost; OpenCode, omp and
+  custom backends can report one). A backend with runs that is not in
   `costBackends` is left out of the estimate. `claudeRuns` and `codexRuns`
   count only their own backend; both new fields are omitted until a run has
   counted.
@@ -500,10 +516,18 @@ token like `/state`, and built from the same snapshot.
   "paused": true,
   "pauseReason": "deploy freeze",
   "pausedUntil": "2026-10-22T12:00:00Z",
+  "needsYou": [
+    { "kind": "question", "identifier": "ENG-12", "project": "web-app",
+      "summary": "Which database should I use?", "waitingSince": "2026-10-22T07:46:00Z" }
+  ],
   "generatedAt": "2026-10-22T10:00:00Z"
 }
 ```
 
+- `needsYou` is the oldest 20 rows of `GET /state`'s `needsYou[]` (the
+  counts stay exact), part of the ETag digest. The hub's project list hands
+  each member's summary on unchanged, so the desktop app lists hub-routed
+  projects' items from it.
 - `counts.running`, `counts.retrying` and `counts.paused` are `counts` of
   `GET /state` (`paused` counts paused issues); `counts.inputRequired` and
   `counts.pendingInputResume` split `inputRequired[]` by `state`;
@@ -585,21 +609,30 @@ endpoint.
 | `run_finished` | A run succeeded, was cancelled (`outcome: "cancelled"`) or stopped by reconciliation | run fields, `outcome` |
 | `run_failed` | A run failed, stalled, was rate limited, … | run fields, `outcome` (the terminal reason) |
 | `input_required` | An agent asked a question, or a guardrail approval waits (`kind: "guardrail_approval"`) | run fields |
-| `input_answered` | A question was answered (`via`: `dashboard`, `slack`, `tracker`, `agent`) or dismissed (`via: "dismiss"`) | `via`, `outcome` |
+| `input_answered` | A question was answered (`via`: `dashboard`, `slack`, `tracker`, `agent`) or dismissed (`via: "dismiss"`) | `via`, `outcome`, `actor` |
 | `review_verdict` | A reviewer finished | `profile`, `verdict`, `outcome` (`passed` / `blocked`, once the review is complete) |
 | `pr_opened` | A run recorded a PR itervox did not manage yet | `prUrl`, `runId` |
 | `pr_merged` | The `merge_pr` action merged a PR | `prUrl` |
-| `guardrail_blocked` | A shim or hook refused an operation, or an approval was rejected | `kind`, `via` |
-| `guardrail_approved` | A guardrail approval was granted | `via` |
+| `guardrail_blocked` | A shim or hook refused an operation, or an approval was rejected | `kind`, `via`; for a rejected approval `actor`, `runId` |
+| `guardrail_approved` | A guardrail approval was granted (`kind: "lane_human"` for a held push) | `via`, `actor`, `runId`, `kind` |
+| `policy_changed` | A file that governs agents (WORKFLOW.md, settings or rules layers, playbooks, profiles) changed while runs were active (`source`: `config_watcher`, `dispatch`), or a run's policy fingerprint changed between its start and exit (`source: "run_exit"`) | `source`, `files` (names only; config keys as `config:<key>`), `runIds`, `possiblyAgent` |
 | `lesson_proposed` | A lesson was proposed (or auto-approved) | `outcome`, `memoryId` |
 | `dispatch_paused` | All dispatch was paused | `reason`, `until` |
 | `dispatch_resumed` | Dispatch resumed (`via`: `operator` or `expired`) | `via` |
 | `review_comment_posted` | An operator's line comment went to the running agent (`via: "agent"`) or the PR (`via: "github"`) (#238) | `via`, `runId` or `prUrl` |
 | `pr_review_submitted_by_operator` | An operator submitted a PR review from the dashboard (#238) | `prUrl`, `verdict` (`approve`, `request_changes`, `comment`), `count` |
+| `session_stopped` | An operator stopped a session from the Sessions panel (the identifier is the session id) | `backend`, `outcome` (`stopped`, `killed`, `interrupted`), `reason` (the mode), `via` |
+| `session_interrupt_sent` | An operator's Stop sent Esc to a hand-started omp session; omp keeps running and the turn may not have stopped | `backend`, `outcome` (`interrupt_sent`), `reason`, `via` |
+| `egress_refused` | A sandboxed run's egress proxy (`agent.egress: allowlist`) refused a connection; once per destination per run | `runId`, `kind` (`not_allowed`, `push_remote`, `local_address`, `bad_request`), `reason` (the destination `host:port`, never a URL) |
 
 Payloads are small and structured. They never contain agent output, prompt
 text, a question or reply, failure text or a guardrail command line; the
 pause reason is redacted before it is stored.
+
+`actor` names who answered a question or an approval: the API token that
+sent it (`dashboard:<token id>`, `dashboard:bootstrap`) or the tracker
+comment's author (`tracker:<name>`). An agent's relayed answer has none. It
+is served to operator and admin tokens only; a viewer's page leaves it out.
 
 ---
 
@@ -907,6 +940,16 @@ to the daemon's history file). Each row may carry, besides the fields above
   its newest 20, and `steersDropped` counts older ones that were let go.
   Typing into a tmux pane is not recorded.
 
+- `cacheReadTokens` / `cacheWriteTokens` — the run's prompt-cache tokens where
+  the backend reports them: cached input read (Codex `cached_input_tokens`,
+  Claude `cache_read_input_tokens`) and Claude's `cache_creation_input_tokens`.
+  Not part of `tokens`. Omitted when zero.
+- `attempt` — the run's retry attempt; omitted for a first run (0).
+- `prUrl` / `prOutcome` — the PR the run created or continued, and what became
+  of it: `open`, `merged`, `closed` (closed without merging) or `reverted`
+  (see [Run and PR outcomes](#get-apiv1outcomes)). `prOutcome` is omitted when
+  the outcome ledger no longer holds the PR.
+
 All of these are omitted on rows recorded before they existed.
 
 ### `GET /api/v1/history`
@@ -943,6 +986,70 @@ succeeded (0–1), `firstSeenAt` / `lastSeenAt` are the earliest and latest run
 start, `avgDurationMs` is the mean run duration (#200), and `unversionedRuns`
 counts rows recorded without a digest. The dashboard's Repo Analysis →
 Prompt versions section reads this endpoint.
+
+### `GET /api/v1/outcomes`
+
+How runs turned out, per profile and per playbook, over a window (viewer
+scope). `?window=` is `<days>d` or a duration such as `36h`, from `1h` to
+`90d`; the default is `30d`. Anything else is `400 invalid_window`
+(`field: "window"`). Nothing is stored for it: the figures are computed on
+request from the same run history as `GET /api/v1/history`, so they cover at
+most its 200 runs — `earliestRunAt` says where history starts.
+
+```json
+{
+  "window": "30d",
+  "windowStart": "2026-10-23T12:00:00Z",
+  "generatedAt": "2026-11-22T12:00:00Z",
+  "historyRuns": 140,
+  "earliestRunAt": "2026-10-02T08:10:00Z",
+  "total": { "name": "", "runs": 96, "finished": 92, "succeeded": 71, "successRate": 0.77, "...": "..." },
+  "profiles": [
+    {
+      "name": "implementer",
+      "runs": 64, "finished": 61, "succeeded": 47, "successRate": 0.77,
+      "retries": 9, "retryRate": 0.14,
+      "prs": 30, "prsMerged": 24, "prsClosed": 3, "prsReverted": 1, "prsOpen": 2,
+      "medianElapsedMs": 412000, "medianTokens": 18400,
+      "totalTokens": 1380000, "cacheReadTokens": 9100000
+    }
+  ],
+  "playbooks": [ { "name": "bugfix", "runs": 22, "...": "..." } ]
+}
+```
+
+- A run counts in the window when it **finished** inside it. `name: ""` is
+  the default profile, or runs given no playbook.
+- `successRate` is `succeeded / finished`; `finished` leaves out
+  `input_required` runs (paused for an answer, not ended).
+- `retries` counts runs that were retries (`attempt > 0`); `retryRate` is
+  `retries / runs`.
+- `prs` counts the distinct PRs the group's runs created or continued, split
+  by outcome; a PR worked on by two profiles counts for both.
+- `medianElapsedMs` and `medianTokens` are per-run medians (the mean of the
+  two middle runs for an even count); tokens are input + output, as `tokens`
+  on a history row.
+
+The single-issue read (`GET /api/v1/issues/{identifier}`) carries the same
+figures for one issue as `outcome`: `{ runs, succeeded, retries, turns,
+elapsedMs, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?,
+lastStatus, prUrl?, prOutcome? }`, summed over the issue's runs in history
+(the PR is the newest run's that carried one). The dashboard shows it as the
+outcome line of the issue panel, and the table as **Repo Analysis → Outcomes**.
+
+**Where PR outcomes come from.** A run whose exit carries a PR records it as
+`open` in the PR outcome ledger (`pr_outcomes.json` next to the run history).
+The PR-event watcher reads each open (or closed-unmerged, which can be
+reopened) GitHub PR once per poll — a conditional request, answered 304 while the PR
+is unchanged — and the `pull_request` `closed` / `reopened` webhook deliveries
+it already receives move it to `merged` or `closed`; itervox's own `merge_pr`
+records `merged` at once. `reverted` comes from the base branch's revert
+commits (the same scan as reverted-PR lessons, every 30 minutes, run while any
+merged PR is in the ledger): a merged PR whose number a revert names. A
+revert is found only once its commit is on the base branch of the repository
+the daemon reads (a GitHub "Revert" PR, `This reverts commit …`, or
+`Revert "… (#N)"`). Non-GitHub PRs stay `open`. Entries are kept 90 days
+after their last change, at most 1000.
 
 ---
 
@@ -1279,6 +1386,64 @@ Errors: `404 no_worktree` (never dispatched, or the worktree was cleared),
 not_supported` (a daemon built without the endpoint). Every git call runs
 through `internal/gitexec` on the request's goroutine — never on the
 orchestrator's event loop — under a 15-second timeout.
+
+#### `GET /issues/{identifier}/lanes`
+
+**Viewer.** The [Lanes view](/guides/now-and-changes/#lanes-view): the same
+worktree-against-merge-base file list as `/diff`, each file in its
+[`guardrails.lanes`](/guides/lanes/) lane with the pattern that put it there,
+the audit findings on each file (the rules of `itervox referee audit`, with
+the line in the working tree), why the change needs a person, and the
+issue's stack split decision.
+
+```json
+{
+  "identifier": "ENG-12", "base": "origin/main", "mergeBase": "3f9c2e1d…",
+  "enforced": true, "lane": "human",
+  "files": [
+    {"path": ".github/workflows/ci.yml", "status": "modified", "additions": 1, "deletions": 0,
+     "lane": "human", "rule": ".github/**",
+     "findings": [{"kind": "finding", "path": ".github/workflows/ci.yml", "line": 10,
+                   "rule": "ci_continue_on_error", "message": "failure ignored in a CI workflow (…)",
+                   "text": "continue-on-error: true"}]},
+    {"path": "main.go", "status": "modified", "additions": 2, "deletions": 1, "lane": "auto", "findings": []}
+  ],
+  "reasons": [
+    {"kind": "finding", "path": ".github/workflows/ci.yml", "line": 10, "rule": "ci_continue_on_error", "…": "…"},
+    {"kind": "lane_rule", "path": ".github/workflows/ci.yml", "lane": "human", "rule": ".github/**"}
+  ],
+  "reasonsTotal": 2,
+  "split": {"order": "code_first", "reason": "…", "codeFiles": ["main.go"], "codeFilesTotal": 1,
+            "pipelineFiles": [".github/workflows/ci.yml"], "pipelineFilesTotal": 1,
+            "lowerBranch": "itervox/eng-12-code", "upperBranch": "itervox/eng-12",
+            "lowerPr": 41, "lowerPrUrl": "…", "upperPrUrl": "…"},
+  "recordedLane": "human", "approvalPending": true, "textAllowed": true
+}
+```
+
+- `enforced` is false when the guardrails are off or every lane is empty:
+  the files are still sorted by the configured patterns.
+- A reason's `kind` is `finding`, `lane_rule` or `tool_behaviour` (reserved;
+  nothing produces it yet). At most 10 findings per file and 20 reasons
+  (`reasonsTotal` counts them all); `findingsTruncated` when the diff was
+  only partly audited. Untracked files are audited as new files.
+- `lane` is the highest lane of every changed path, also those past the
+  2,000-file list (`truncated` is then true).
+- `split` is present once the run decided a [stack split](/guides/lanes/#stack-split-code-and-pipeline-as-two-pull-requests)
+  (`order` `combined` means one pull request, with the reason).
+- A finding's `text` is the added line. Like hunks it needs **operator**
+  (`textAllowed`); a viewer gets the rest without it. Every field is
+  redacted and clipped by the daemon. The same holds for
+  `inputRequired[].guardrailLaneReasons[].text` on `/state` and the SSE
+  stream; the question text (`context`) and the run context's
+  `pendingReasons` never carry the added line at any scope.
+- A held agent push's reasons are computed by the daemon from the worktree
+  and the pushed commits; `inputRequired[].guardrailLaneReasonsUnavailable`
+  is true when it could not recompute them (only the paths are shown).
+
+Errors as `/diff`. git runs on the request's goroutine, never on the event
+loop, under the same 15-second timeout; the split, the recorded lane and the
+pending approval come from the published snapshot.
 
 ### System visibility
 
@@ -1751,6 +1916,73 @@ not wired.
 ]}
 ```
 
+#### `GET /api/v1/issues/{identifier}/evidence`
+
+The issue's [evidence report](/guides/evidence/): what ran, what was
+checked, who approved (viewer). It is assembled on the request from what the
+daemon already keeps: the run history and the live run, the gate results
+recorded on each run, the signed check records, the reviewer verdicts, the
+push lane, the event feed, the pending input request and the managed PRs.
+It holds hashes, ids, names, counts and outcomes. It never holds prompt
+text, agent output, a reviewer's reasons or line comments, pushed paths,
+a held command line or an output tail.
+
+Redaction follows the caller's scope (`scope` echoes it): below operator,
+`runs[].steers[].text` and `approvals[].actor` are left out. Operators get
+the actor, and admins also get `actorName`, the stored token's name. Every
+list is an array, never `null`. An issue the daemon knows nothing about
+answers the same shape with empty lists. `503 not_supported` when the
+report is not wired.
+
+```json
+{"identifier": "ENG-7", "title": "Fix the parser", "generatedAt": "2026-11-20T11:10:00Z", "scope": "admin",
+ "runs": [
+   {"runId": "run-2", "kind": "worker", "profile": "coder", "backend": "claude",
+    "profileModel": "claude-sonnet-4-5", "status": "succeeded",
+    "startedAt": "2026-11-20T09:40:00Z", "finishedAt": "2026-11-20T10:10:00Z",
+    "elapsedMs": 1800000, "turnCount": 6, "promptDigest": "9b1f…",
+    "promptParts": {"soul": "1a2b…", "instructions": "3c4d…", "template": "5e6f…"},
+    "rulesHash": "77aa…", "ruleIds": ["no-force"], "memoryIds": ["m1"], "playbook": "bugfix",
+    "steers": [{"at": "2026-11-20T09:50:00Z", "delivery": "live", "text": "check the tests"}],
+    "branchName": "eng-7", "prUrl": "https://github.com/o/r/pull/9",
+    "checks": {"evidence": {"required": ["tests", "ci"], "passed": true, "checkedAt": "2026-11-20T10:09:00Z"},
+               "signed": {"required": ["lint"], "passed": true, "checkedAt": "2026-11-20T10:08:00Z",
+                          "attestRunId": "2026-11-20T09-40-00.000Z_coder"}}},
+   {"runId": "run-3", "kind": "reviewer", "profile": "reviewer", "backend": "codex",
+    "status": "running", "live": true, "startedAt": "2026-11-20T11:00:00Z",
+    "elapsedMs": 600000, "turnCount": 2, "retryAttempt": 1}],
+ "retry": {"attempt": 2, "dueAt": "2026-11-20T12:00:00Z"},
+ "reviews": {"verdicts": [{"profile": "reviewer", "verdict": "approve", "backend": "codex",
+                           "recordedAt": "2026-11-20T10:30:00Z", "reasons": 1, "comments": 2}],
+             "outcome": {"blocked": false, "approvals": 1, "blocks": 0, "quorum": "any_block"}},
+ "signedChecks": [{"attestRunId": "2026-11-20T09-40-00.000Z_coder", "profile": "coder",
+                   "checks": [{"name": "lint", "passed": true, "exitCode": 0, "verified": true,
+                               "startedAt": "2026-11-20T10:07:00Z", "durationMs": 1200}],
+                   "sealed": true, "verified": true}],
+ "guardrailBlocks": [{"at": "2026-11-20T09:20:00Z", "kind": "force_push"}],
+ "pushLane": {"lane": "human", "pathsTotal": 3, "pathsKept": 1, "truncated": true,
+              "writerBackends": ["claude"], "runId": "run-1", "updatedAt": "2026-11-20T09:30:00Z"},
+ "approvals": [
+   {"at": "2026-11-20T09:25:00Z", "kind": "guardrail", "decision": "approved", "via": "dashboard",
+    "runId": "run-1", "push": true, "actor": "dashboard:tok_3f1c9a0b", "actorName": "ops laptop"},
+   {"at": "2026-11-20T11:05:00Z", "kind": "guardrail", "decision": "pending", "runId": "run-3", "pathsTotal": 4}],
+ "pullRequests": [{"url": "https://github.com/o/r/pull/9", "branch": "eng-7", "state": "merged",
+                   "recordedAt": "2026-11-20T10:00:00Z", "mergedAt": "2026-11-20T10:20:00Z"}],
+ "limits": {"feedSince": "2026-11-14T08:00:00Z", "feedMaxAgeHours": 168, "historyRuns": 2,
+            "reviewsSessionOnly": true}}
+```
+
+| Field | Meaning |
+|---|---|
+| `runs[].status` | `succeeded`, `failed`, `cancelled`, `stalled`, `input_required`, or `running` for the live run (`live: true`). |
+| `runs[].profileModel` | The model the profile's command names now (`--model`). Runs do not record their model. |
+| `runs[].checks` | The run's gates: `evidence` (`require_evidence`) and `signed` (`verify`). `failed` lists the names that were not proved. A signed-checks failure stops the list, so the checks after it never ran. Absent when no gate ran, or for a run recorded before gates were. |
+| `approvals[].kind` | `guardrail` (a held command; `push: true` for a held push in the human lane) or `input` (an answer to the agent's question). |
+| `approvals[].decision` | `approved`, `rejected`, `answered`, `dismissed`, or `pending` for the request still waiting (always last). |
+| `approvals[].via` | `dashboard` (also the Mac app and the terminal commands), `slack`, `tracker`, `dismiss`, or `agent` for an agent's relayed answer. |
+| `pullRequests[].state` | `merged` when this daemon saw the merge (`pr_merged`), else `recorded`. |
+| `limits` | How far back the sources reach: the oldest feed event (approvals, refusals and merges come from the feed), the feed's age window, how many of the issue's runs the history holds, and whether reviewer verdicts are session-only. |
+
 #### `GET /api/v1/steering/phrases`
 
 The steering chips (`sessions.steering_phrases`, viewer):
@@ -1771,7 +2003,7 @@ message) when the tracker refuses.
 |---|---|---|---|
 | `POST` | `/issues/{identifier}/profile` | `{"profile":"frontend"}` or `{"profile":""}` | `{"ok":true,"identifier":"ENG-1","profile":"frontend"}` |
 | `POST` | `/issues/{identifier}/playbook` | `{"playbook":"bug-fix"}`, `{"playbook":"none"}` or `{"playbook":""}` | `202 {"identifier":"ENG-1","playbook":"bug-fix"}` |
-| `POST` | `/issues/{identifier}/backend` | `{"backend":"claude"}` (any of `claude`, `codex`, `opencode`, `cursor`, `custom`) or `{"backend":""}` | `{"ok":true,"identifier":"ENG-1","backend":"claude"}` |
+| `POST` | `/issues/{identifier}/backend` | `{"backend":"claude"}` (any of `claude`, `codex`, `opencode`, `cursor`, `omp`, `custom`) or `{"backend":""}` | `{"ok":true,"identifier":"ENG-1","backend":"claude"}` |
 | `POST` | `/issues/{identifier}/provide-input` | `{"message":"...","fromAgent"?:true,"via"?:"slack"}` | `{"ok":true}` |
 | `POST` | `/issues/{identifier}/dismiss-input` | — | `{"ok":true}` |
 | `POST` | `/issues/{identifier}/failures/ack` | `{"upTo":"2026-09-27T10:00:00Z"}` | `202 {"queued":true}` |
@@ -1939,7 +2171,7 @@ by hand come last, most recently written first.
 | `attachCommand` | A session itervox started in tmux: the command that attaches a terminal to it. |
 | `startedAt` / `queuedAt` | When the run started / when it started waiting for input. |
 | `inputContext` | The agent's question while it waits. |
-| `steering` | Running sessions: `live` (a message is written into the running turn — local Claude with `agent.live_steering`) or `resume` (delivered as the prompt of the next turn, which resumes the session). |
+| `steering` | Running sessions: `live` (a message is written into the running turn — local Claude or omp with `agent.live_steering`) or `resume` (delivered as the prompt of the next turn, which resumes the session). |
 | `messages` | Operator messages sent to the issue's sessions, newest last (at most 20): `status` `queued`, `delivered` (with `delivery` `live` or `resume`) or `dropped` (with `reason`). |
 
 The response also carries `tmux` — `{"available": true, "version": "tmux 3.4",
@@ -2244,6 +2476,19 @@ when no rule applied).
 
 ---
 
+## Project briefs
+
+The [project brief](/guides/project-brief/) endpoints, behind the Memory page's Knowledge tab. Brief and proposal text is tracker text the daemon redacted before writing it.
+
+| Method | Path | Scope | Request body | Success response | Errors |
+|---|---|---|---|---|---|
+| `GET` | `/knowledge` | viewer | — | `{"enabled","supported","projects":[{"slug","brief"?,"briefPath","citations":[Citation],"status":{"slug","checkedAt"?,"fingerprint"?,"staleness"?:{"stale"?,"removed"?,"new"?},"rejected"?,"error"?},"proposal"?:{"slug","projectName"?,"createdAt","draftedBy","fingerprint","reason":"new"\|"stale","brief","sources":[Citation]},"error"?}]}` | `503 not_supported` |
+| `POST` | `/knowledge/refresh` | operator | `{"slug"?}` (empty: every project the daemon has seen) | `202 {"slug"}` | `400 bad_slug`, `503 orchestrator_busy` |
+| `POST` | `/knowledge/{slug}/approve` | operator | — | `{"slug","decision":"approved","draftedBy","briefPath"}` | `400 bad_slug`, `404 no_proposal` |
+| `POST` | `/knowledge/{slug}/reject` | operator | — | `{"slug","decision":"rejected","draftedBy"}` | `400 bad_slug`, `404 no_proposal` |
+
+A `Citation` is `{"kind":"project"|"document"|"initiative"|"milestone","id","title"?,"url"?,"updatedAt"?}`. The run history's `promptParts` gains `knowledge`, the digest of the approved brief a run carried.
+
 ## Memory
 
 The Memory page's endpoints (#202). Memory lives in two files the daemon
@@ -2367,7 +2612,7 @@ field derived from `instructions`; new clients should use the file-backed fields
 | `GET` | `/settings/reviewer` | `{"profile":"reviewer","auto_review":true}` |
 | `PUT` | `/settings/reviewer` | `{"ok":true}` |
 | `GET` | `/settings/models` | `{ "<backend>": [ModelOption] }` |
-| `POST` | `/settings/models/refresh` | `{"ok":true,"models":{ "<backend>": [ModelOption] }}` — body `{"backend":"claude" \| "codex" \| "opencode" \| "all"}` (default `all`; `opencode` lists `opencode models` and is left out of `all` when that finds none); rewrites `agent.available_models` in `WORKFLOW.md` and the live model list, without a reload. `503 settings_reloading` like the other settings writes |
+| `POST` | `/settings/models/refresh` | `{"ok":true,"models":{ "<backend>": [ModelOption] }}` — body `{"backend":"claude" \| "codex" \| "opencode" \| "omp" \| "all"}` (default `all`; `opencode` lists `opencode models` and is left out of `all` when that finds none); rewrites `agent.available_models` in `WORKFLOW.md` and the live model list, without a reload. `503 settings_reloading` like the other settings writes |
 
 `PUT /settings/reviewer` request body:
 
@@ -2569,6 +2814,7 @@ daemon-backed permissions through profile `allowed_actions`.
 | `POST` | `/agent-actions/{identifier}/create-issue` | `{"title":"...","body":"...","labels":["repo:web"],"blocked_by_source":true}` (`labels` and `blocked_by_source` optional) | `{"ok":true,"issue":{...}}` |
 | `POST` | `/agent-actions/{identifier}/move-state` | `{"state":"Todo"}` | `{"ok":true}` |
 | `POST` | `/agent-actions/{identifier}/provide-input` | `{"message":"..."}` | `{"ok":true}` |
+| `POST` | `/agent-actions/{identifier}/memory-search` | `{"query":"...","limit":5}` (`limit` 1–20, default 5; `query` at most 2000 bytes) | `{"search":"bm25","results":[{"id":"...","type":"fact","text":"...","tags":["..."],"score":1.7}]}`; `"partial":true,"unreadable":["private"]` when a memory file could not be read |
 
 These routes require an `Authorization: Bearer <grant-token>` header carrying a
 short-lived action grant for the specific issue and action.
@@ -2677,7 +2923,8 @@ Important fields include:
   compatibility string-array form.
 - `review` (`GET /issues/{identifier}` only): the issue's latest review, when it
   has one. `verdicts` lists each finished reviewer (`profile`, `verdict`
-  `approve`/`block`, `reasons`, line `comments`, `recordedAt`); `outcome`
+  `approve`/`block`, `reasons`, line `comments` — each `path`, `line`,
+  `body` and an optional `priority` `P0`–`P3` — `recordedAt`); `outcome`
   (`blocked`, `approvals`, `blocks`, `quorum`) appears once every reviewer has
   run; `inProgress` is set while a multi-reviewer chain is still running.
 

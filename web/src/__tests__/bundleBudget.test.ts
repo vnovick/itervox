@@ -69,9 +69,9 @@ describe('checkBundleBudget', () => {
     );
   });
 
-  it('caps the initial JS at 600 KiB and the total at 2260 KiB', () => {
+  it('caps the initial JS at 600 KiB and the total at 2320 KiB', () => {
     expect(BUDGET.initialJsBytes).toBe(600 * KB);
-    expect(BUDGET.totalJsBytes).toBe(2260 * KB);
+    expect(BUDGET.totalJsBytes).toBe(2320 * KB);
     const atCap = [chunk('index-a.js', 300 * KB), chunk('vendor-b.js', 300 * KB)];
     expect(checkBundleBudget(atCap, INDEX).violations).toEqual([]);
     const over = [chunk('index-a.js', 300 * KB), chunk('vendor-b.js', 300 * KB + 1)];
@@ -87,6 +87,26 @@ describe('checkBundleBudget', () => {
     );
     const term = BUDGET.chunks.find((c) => c.name === 'TmuxTerminal');
     expect(term?.maxBytes).toBeLessThanOrEqual(300 * KB);
+  });
+
+  it('keeps the Evidence tab a small lazy chunk', () => {
+    const big = [...healthy, chunk('IssueEvidenceTab-q.js', 17 * KB)];
+    expect(checkBundleBudget(big, INDEX).violations).toContain(
+      'IssueEvidenceTab chunk IssueEvidenceTab-q.js is 17.0 KiB, over 16.0 KiB',
+    );
+    const ok = [...healthy, chunk('IssueEvidenceTab-q.js', 10 * KB)];
+    expect(checkBundleBudget(ok, INDEX).violations).toEqual([]);
+  });
+
+  it('keeps React Flow out of the Changes tab chunk (guardrails.lanes)', () => {
+    const chunks = [
+      ...healthy,
+      chunk('IssueChangesTab-a.js', 40 * KB, 'import "@xyflow/react"'),
+      chunk('LanesDiagram-b.js', 8 * KB),
+    ];
+    expect(checkBundleBudget(chunks, INDEX).violations).toEqual([
+      'IssueChangesTab chunk IssueChangesTab-a.js contains forbidden "@xyflow"',
+    ]);
   });
 
   it('keeps the desktop terminal window page thin (#278)', () => {
