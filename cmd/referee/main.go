@@ -34,10 +34,14 @@ func main() {
 // run handles the binary's own flags (--version) and hands everything else
 // to referee.Run, which owns the subcommands, help and exit codes.
 func run(ctx context.Context, args []string, env func(string) string, stdout, stderr io.Writer) int {
+	referee.SetBuild(version, commit) // named in the signed referee record
 	if len(args) > 0 {
 		switch args[0] {
 		case "--version", "-version", "version":
-			_, _ = fmt.Fprintf(stdout, "referee %s (commit: %s, built: %s)\n", version, commit, date)
+			// The version and commit referee records name (after the build
+			// info fallbacks), so --version gives what verify expects.
+			v, c := referee.Build()
+			_, _ = fmt.Fprintf(stdout, "referee %s (commit: %s, built: %s, ruleset: %s)\n", v, c, date, referee.RulesetVersion())
 			return 0
 		}
 	}

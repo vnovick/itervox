@@ -131,7 +131,7 @@ Each project shows its state and running agents, for example `running · 2 agent
 
 To do as little as possible while idle, the app reads the daemon registry (`~/.itervox/daemons/`) itself instead of running `itervox status --all --json` on every refresh. It still runs that command at start, when you open the menu (at most every 30 seconds) or choose **Refresh Now**, and whenever the registry holds a format it does not know, so daemons started by an itervox older than the registry still show. Each daemon is read over one kept-alive connection: a small `GET /api/v1/summary` with the last `ETag`, and the full state only when the daemon answers that something changed ([`GET /summary`](/api-reference/#get-summary)).
 
-When a profile points its agent at a model server on your computer (`ANTHROPIC_BASE_URL=http://127.0.0.1:8000 claude`), the menu adds a **Model servers** section with each server's state and the GPU, the end of the project tabs shows them (hover for each server), and the app notifies you when a server stops answering and when it is back. See [Local models](/guides/local-models/#in-the-desktop-app).
+When a profile points its agent at a model server on your computer (`model_server: http://127.0.0.1:<port>`, or `ANTHROPIC_BASE_URL=http://127.0.0.1:<port> claude`), the menu adds a **Model servers** section with each server's state and the GPU, the end of the project tabs shows them (hover for each server), and the app notifies you when a server stops answering and when it is back. See [Local models](/guides/local-models/#in-the-desktop-app).
 
 ### With a hub (v0.2.9)
 
@@ -186,6 +186,10 @@ Clicking the notification opens that issue in the project's dashboard (`<dashboa
 The first notification may ask for permission; you can change it later in **System Settings → Notifications → Itervox**.
 
 **With a hub (v0.2.9).** When an [itervox hub](/guides/hub/#notifications) runs on your Mac, the app takes its notifications from the hub instead: one connection to the hub's event stream for every local project, following the hub's notification settings (per project and kind, snooze, digests of low-priority events). The app creates a viewer hub token for this on first use (`itervox-desktop`, kept in the Keychain; revoke it with `itervox token revoke <id> --hub` and the app makes a new one). Clicking a hub notification opens the hub dashboard at that issue. While the hub's stream is up, the per-project alerts above are not raised for local projects; remote daemons notify as before. If the hub stops, the app goes back to its own alerts.
+
+## Needs you
+
+While anything waits on a person, the menu has **Needs you (N)** right under its header: every issue blocked on a person across all the projects the app knows — local daemons, projects read through the machine's [hub](/guides/hub/) and remote daemons — oldest first. Each item shows how long it has waited, the issue, the kind (question, approval or pipeline change) and the question or approval line, with the project's name, for example `2h 14m · ENG-12 · question: Which database? — web-app`. Choosing one opens that project's dashboard at the issue (`<dashboard>/?issue=<identifier>`), where you answer or approve it; the app itself never answers. The menu is rebuilt on every refresh, so the waits move with it. A hub member older than this release sends counts only: the title counts its requests and the submenu ends with "…and N more". New items notify as described under [Notifications](#notifications); the menu adds no notifications of its own. See [Needs you](/guides/needs-you/).
 
 ## Dashboard windows
 
@@ -256,6 +260,34 @@ A tmux session the app may attach to — one the daemon started with **New sessi
 
 The action is absent for a session the app may not attach to: a dispatched run (it has no tmux session), a hand-started session without `sessions.tmux_control`, and a session whose tmux name is not a plain one (letters, digits, `-`, `_`). A daemon reached through a plain IAP port tunnel has no SSH to attach over, and a local daemon on Windows has no tmux; the window says so under the daemon instead. On Windows, run itervox in WSL and add it as an SSH remote. The command is passed to the terminal as separate arguments, built only from the checked session name and host; on the Mac the app writes a one-time `.command` file (readable only by you, deleted when it runs) because Terminal opens files, not argument lists.
 
+#### Choosing the terminal
+
+The app does not look for installed terminals and has no list of them: without a setting it uses the system terminal as described above, and with one it runs exactly what you set. Set it in the Sessions window under **Terminal command** — a JSON list of arguments, never a shell line — and choose **Save**; **Reset to default** goes back to the system terminal. It is saved as `terminal_command` in the app's `projects.json` (see [Files](#files)), which you can also edit by hand while the app is closed.
+
+The first element is the program: an absolute path, or a name looked up on the same `PATH` the app uses for `ssh` and `gcloud` (your login shell's). One other element must be a placeholder, on its own:
+
+- `{command}` becomes the attach command as separate arguments: `tmux attach -t itervox-<id>`, or the `ssh -t …` or `gcloud compute ssh …` form for a remote daemon.
+- `{script}` becomes the path of a one-time script that runs the attach command and deletes itself (the same `.command` file Terminal opens on the Mac; a `.sh` file on Linux), for apps that only open files. It is not available on Windows.
+
+Exactly one of the two must appear, as a whole element (`"exec {command}"` is refused). The first element may not start with `-`, and no element may be empty or hold a control character (on Windows, nor a `;`, which Windows Terminal reads as a command separator). A value that breaks a rule is refused when you save it; one that does not validate when the app reads `projects.json` is never run — the Sessions window shows why, and **Open in Terminal** uses the system terminal until you fix it. The button reads **Open in** followed by a name: the program's file name without its extension (**Open in ghostty**), or the app's name for the Mac's `open -a <App>` (**Open in iTerm**).
+
+Examples — written from each terminal's documented command line, so check them against your version:
+
+| Terminal | `terminal_command` |
+|---|---|
+| Ghostty (Linux) | `["ghostty", "-e", "{command}"]` |
+| WezTerm | `["wezterm", "start", "--", "{command}"]` |
+| kitty (Linux) | `["kitty", "{command}"]` |
+| kitty (Mac) | `["/Applications/kitty.app/Contents/MacOS/kitty", "-o", "macos_quit_when_last_window_closed=yes", "{command}"]` |
+| iTerm (Mac) | `["open", "-a", "iTerm", "{script}"]` |
+| Alacritty | `["alacritty", "-e", "{command}"]` |
+| GNOME Ptyxis | `["ptyxis", "--", "{command}"]` |
+| GNOME Console | `["kgx", "--", "{command}"]` |
+| Konsole | `["konsole", "-e", "{command}"]` |
+| Windows Terminal | `["wt.exe", "new-tab", "{command}"]` |
+
+On Windows only Windows Terminal is listed: other shells inside it (for example PowerShell's `-Command`, which reads the rest as a script line rather than as arguments) are not covered here.
+
 ### Live terminal
 
 A session the daemon offers a [live terminal](/guides/sessions/#live-terminal) for — a tmux session it may control, on a daemon whose host runs the live terminal (Linux or macOS) — has **Live terminal** beside it. It opens the session in its own app window, titled with the session and the project (and the remote connection), showing the same live terminal as the dashboard's Sessions page and nothing else. The window follows the session, not the daemon: choosing **Live terminal** again for the same session brings its window to the front rather than opening a second one, and each session gets its own window. If the daemon's address or token changed since the window opened — the local daemon restarted with a new token or port, or a remote daemon's tunnel came back on another local port — the old window can no longer connect, so the app closes it and opens a fresh one instead.
@@ -264,7 +296,9 @@ The window is the daemon's own terminal page (`<dashboard>/sessions/terminal?id=
 
 The daemon decides what you may do: a read-only attach for an operator token, and typing only for an admin token on a daemon with `sessions.terminal_write: true`. The window shows the mode the daemon granted (**read-only** or **typing goes to the session**), the connection state, and — when the daemon closes the terminal — the close code and reason, with **Reconnect**. The terminal's size follows the window. Closing the window detaches: tmux keeps the session running and the dashboard keeps showing it.
 
-Unlike **Open in Terminal**, **Live terminal** needs no SSH or system terminal on your machine: it works for a daemon reached through a plain IAP port tunnel and from the app on Windows (for a remote daemon). It is absent for a daemon reached through its host's hub, which does not carry the live terminal (the window says so under the daemon), for a dispatched run, for a hand-started session without `sessions.tmux_control`, and for a daemon whose host has no tmux or no live terminal (Windows, older releases).
+Unlike **Open in Terminal**, **Live terminal** needs no SSH or system terminal on your machine: it works for a daemon reached through a plain IAP port tunnel and from the app on Windows (for a remote daemon). It is absent for a dispatched run, for a hand-started session without `sessions.tmux_control`, and for a daemon whose host has no tmux or no live terminal (Windows, older releases).
+
+**Through a host's hub.** For a project the app reads through its host's [hub](/guides/hub/#the-live-terminal) (one tunnel to the hub for every member), the action is **Live terminal (read-only)**, and the window says under the daemon that the live terminal is read-only there. Its window opens the hub's page for that project, `<hub>/hub/p/<project>/sessions/terminal?id=<session>`, on the local end of the hub's tunnel, with the hub token the app holds for that connection — handed over the same way, through a script that runs only on the hub's address, never in the window's address — and the window does not leave the hub's address. The terminal is the hub's read-only pass-through: the page asks the hub for a read ticket, the hub brokers it with the project, and nothing you type leaves the hub, whatever the token's scope or `sessions.terminal_write` say. To type into the session, use its own dashboard on the daemon's own tunnel, or **Open in Terminal**. The window is titled with the session, the project and `(<connection> hub)` and **Live terminal (read-only)**; each (hub, project, session) has its own window, separate from the same session opened on the daemon's own tunnel. The action is offered only where the hub offers it: the hub marks every answer it proxies for a token that may open the terminal through it (`X-Itervox-Hub-Terminal: read`), so a hub older than the pass-through gets no action and a note saying to update itervox on the host. If the project's route changed since the Sessions window showed it (the hub stopped and the app went back to the daemon's own tunnel, or the other way round), the app asks you to choose the action again.
 
 The window only reads. It never types into a terminal or drives another app (**Open in Terminal** starts a new terminal window that you type into; **Live terminal** shows the daemon's live terminal, where only the daemon writes, under its own rules): messages and keys go through the daemon, which writes only to agent processes it started itself and — through tmux only — to sessions in tmux panes as described in [Sessions in tmux](/guides/sessions/#sessions-in-tmux).
 
@@ -352,7 +386,7 @@ A Mac app started from Finder or at login gets launchd's minimal `PATH`, which d
 
 | Path | What |
 |---|---|
-| `~/Library/Application Support/dev.itervox.desktop/projects.json` | The projects you added, and the project tabs' order, pins and compact setting |
+| `~/Library/Application Support/dev.itervox.desktop/projects.json` | The projects you added, and the project tabs' order, pins and compact setting, and the [terminal command](#choosing-the-terminal) |
 | `~/Library/Logs/dev.itervox.desktop/daemons/` | Output of daemons the app started (the daemons' own logs stay under `~/.itervox/logs/`) |
 | Login Keychain, `dev.itervox.desktop.supervisor-token` | One supervisor token per project |
 | `~/Library/Application Support/dev.itervox.desktop/remotes.json` | The remotes you added: transport, host, their daemons and the local port each last used (no tokens) |
@@ -398,7 +432,7 @@ The app needs WebKitGTK 4.1 and an AppIndicator library (`libayatana-appindicato
 
 | Path (Linux) | What |
 |---|---|
-| `~/.config/dev.itervox.desktop/projects.json`, `remotes.json` | The projects and remotes you added |
+| `~/.config/dev.itervox.desktop/projects.json`, `remotes.json` | The projects and remotes you added (and the [terminal command](#choosing-the-terminal), in `projects.json`) |
 | `~/.local/share/dev.itervox.desktop/logs/daemons/`, `…/tunnels/` | Output of daemons the app started, and of each tunnel |
 | `~/.local/bin/itervox` | The command-line tool, when installed from the tray |
 | `~/.config/autostart/itervox-desktop.desktop` | Start at Login, when on |
@@ -431,7 +465,7 @@ When a release bundles a native `itervox.exe`, the installers carry it as the ap
 
 | Path (Windows) | What |
 |---|---|
-| `%APPDATA%\dev.itervox.desktop\projects.json`, `remotes.json` | The projects and remotes you added |
+| `%APPDATA%\dev.itervox.desktop\projects.json`, `remotes.json` | The projects and remotes you added (and the [terminal command](#choosing-the-terminal), in `projects.json`) |
 | `%LOCALAPPDATA%\dev.itervox.desktop\logs\` | Output of daemons the app started (`daemons\`) and of each tunnel (`tunnels\`) |
 
 ## Platform differences
@@ -455,6 +489,7 @@ Each macOS-only part of the app, and what Linux and Windows do instead:
 | Wake detected from the clocks, network change from `getifaddrs` | Same | Network change from the default routes' source addresses; a wake that keeps the address is caught by the tunnel health checks |
 | `open` for logs and links | `xdg-open` | `explorer` |
 | [Open in Terminal](#open-in-terminal): Terminal, through a one-time `.command` file | `$TERMINAL`, else `x-terminal-emulator`, with `-e` | Windows Terminal (`wt new-tab`); remote daemons only |
+| [Terminal command](#choosing-the-terminal): `{command}` or `{script}` | `{command}` or `{script}` (a `.sh` file) | `{command}` only |
 | Liquid Glass (macOS 26) or vibrancy behind the Sessions window ([System material](#system-material)) | Not on this platform: the drawn panels | Mica on Windows 11; the drawn panels on Windows 10 |
 | Tray **Quit Itervox** with <kbd>⌘Q</kbd> | <kbd>Ctrl</kbd>+<kbd>Q</kbd>, shown and bound only where the panel's menu supports shortcuts (AppIndicator menus often do not) | <kbd>Ctrl</kbd>+<kbd>Q</kbd> |
 

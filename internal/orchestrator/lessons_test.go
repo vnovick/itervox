@@ -96,6 +96,25 @@ func awaitLessonEvent(t *testing.T, o *Orchestrator, state *State) LessonReport 
 	}
 }
 
+// noLessonDrafted asserts that nothing was proposed for identifier: the
+// issue holds exactly slots rate-limit stamps (taken synchronously on the
+// loop when a lesson is proposed), and once every drafting goroutine has
+// finished (lessonWg) no EventLessonDrafted is waiting. Other events are
+// dropped.
+func noLessonDrafted(t *testing.T, o *Orchestrator, state *State, identifier string, slots int, msg string) {
+	t.Helper()
+	assert.Len(t, state.LessonProposals[identifier], slots, msg)
+	o.lessonWg.Wait()
+	for {
+		select {
+		case ev := <-o.events:
+			require.NotEqual(t, EventLessonDrafted, ev.Type, msg)
+		default:
+			return
+		}
+	}
+}
+
 // lessons lists the lesson entries of both files.
 func (f *lessonFixture) lessons(t *testing.T) []memory.Entry {
 	t.Helper()
@@ -126,7 +145,7 @@ func TestLessonProposedFromInputReplyCorrection(t *testing.T) {
 	f := newLessonFixture(t, &blockedRunner{})
 
 	f.reply(t, "Which port should the dev server use?", "Yes, go ahead.")
-	require.Empty(t, f.o.events, "an approval is not a correction: nothing drafted")
+	noLessonDrafted(t, f.o, &f.state, "ENG-1", 0, "an approval is not a correction: nothing drafted")
 	assert.Len(t, f.state.LessonCorrections["ENG-1"], 1, "the reply is still recorded as what changed")
 
 	f.reply(t, lessonQuestion, lessonReply)
@@ -177,7 +196,7 @@ func TestLessonProposedAfterFailedThenSucceededRun(t *testing.T) {
 	exit(r0, TerminalFailed)
 	r1 := f.start(t)
 	exit(r1, TerminalSucceeded)
-	require.Empty(t, f.o.events, "a plain retry that worked teaches nothing")
+	noLessonDrafted(t, f.o, &f.state, "ENG-1", 0, "a plain retry that worked teaches nothing")
 
 	// Failed, then a steer, then succeeded: a lesson.
 	failed := f.start(t)
@@ -188,7 +207,7 @@ func TestLessonProposedAfterFailedThenSucceededRun(t *testing.T) {
 		Type: EventSessionMessageDelivered, RunID: fixed.RunID,
 		SessionDelivery: &SessionDelivery{Identifier: "ENG-1", IDs: []string{"m1"}, Texts: []string{change}, Delivery: SteeringResume},
 	})
-	require.Empty(t, f.o.events, "the steer alone is not a correction")
+	noLessonDrafted(t, f.o, &f.state, "ENG-1", 0, "the steer alone is not a correction")
 	exit(fixed, TerminalSucceeded)
 
 	rep := awaitLessonEvent(t, f.o, &f.state)
@@ -223,7 +242,7 @@ func TestProposedLessonNotUsedUntilApproved(t *testing.T) {
 	require.Equal(t, memory.LessonProposed, rep.Outcome)
 
 	issue := domain.Issue{Identifier: "ENG-2", Title: "Export the CSV report", Labels: []string{"csv"}}
-	sel, errs := resolveMemoryFor(f.cfg, "", issue, rules.Set{})
+	sel, errs := resolveMemoryFor(f.cfg, "", issue, rules.Set{}, nil)
 	require.Empty(t, errs)
 	assert.NotContains(t, sel.IDs(), rep.EntryID, "a proposed lesson is not used")
 	assert.NotContains(t, sel.Block(), "csv helper")
@@ -235,7 +254,7 @@ func TestProposedLessonNotUsedUntilApproved(t *testing.T) {
 	assert.Equal(t, memory.ScopeProject, approved.Scope)
 	require.NotNil(t, approved.Lesson.ApprovedAt)
 
-	sel, _ = resolveMemoryFor(f.cfg, "", issue, rules.Set{})
+	sel, _ = resolveMemoryFor(f.cfg, "", issue, rules.Set{}, nil)
 	assert.Contains(t, sel.IDs(), rep.EntryID, "an approved lesson is used")
 	assert.Contains(t, sel.Block(), edited)
 }
@@ -427,7 +446,7 @@ func TestLessonRateLimitedPerIssue(t *testing.T) {
 	f.reply(t, lessonQuestion, lessonReply)
 	require.Equal(t, memory.LessonProposed, f.awaitLesson(t).Outcome)
 	f.reply(t, "Should I log the token?", "Never log tokens; redact them instead of printing.")
-	require.Empty(t, f.o.events, "rate-limited: nothing drafted")
+	noLessonDrafted(t, f.o, &f.state, "ENG-1", 1, "rate-limited: nothing drafted")
 	assert.Len(t, f.lessons(t), 1)
 }
 

@@ -52,6 +52,38 @@ describe('IssueReviews', () => {
     expect(screen.getByRole('button', { name: 'Re-run review' })).toBeDisabled();
   });
 
+  it('lists line comments by priority, P0 first and unprioritised last, with labels', () => {
+    const review = IssueReviewSchema.parse({
+      verdicts: [
+        {
+          profile: 'reviewer',
+          verdict: 'block',
+          comments: [
+            { path: 'none.go', body: 'unranked' },
+            { path: 'nit.go', body: 'a nit', priority: 'P3' },
+            { path: 'bad.go', body: 'odd value', priority: 'urgent' },
+            { path: 'race.go', line: 9, body: 'data race', priority: 'p0' },
+            { path: 'test.go', body: 'missing test', priority: 'P1' },
+          ],
+          recordedAt: '2026-10-11T10:00:00Z',
+        },
+      ],
+    });
+    render(<IssueReviews review={review} />);
+    const items = within(screen.getByRole('region', { name: 'Review' }))
+      .getAllByRole('listitem')
+      .filter((li) => li.querySelector(':scope > code'));
+    expect(items.map((li) => li.textContent)).toEqual([
+      'P0race.go:9 data race',
+      'P1test.go missing test',
+      'P3nit.go a nit',
+      'none.go unranked',
+      'bad.go odd value',
+    ]);
+    expect(screen.getByTitle('Must fix: blocks merge')).toHaveTextContent('P0');
+    expect(screen.queryByText('urgent')).not.toBeInTheDocument();
+  });
+
   it('re-runs the review', () => {
     const onRerun = vi.fn();
     render(<IssueReviews review={closed} onRerun={onRerun} />);

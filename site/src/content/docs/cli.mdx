@@ -127,31 +127,35 @@ Everything the daemon writes stays in the scratch directory: `WORKFLOW.md`, `log
 
 ---
 
-## `itervox quickstart` — From a repository to a running board
+## `itervox quickstart` — From a repository to a first run
 
 ```bash
-itervox quickstart [--tracker github|linear|local] [--runner claude|codex] [--dir .] [--workflow path] [--yes] [--no-start]
+itervox quickstart [--tracker github|linear|local] [--runner claude|codex] [--dir .] [--workflow path] [--yes] [--no-start] [--no-demo] [--model-server URL | --no-local-model]
 ```
 
 | Flag | Default | Description |
 |---|---|---|
-| `--tracker` | detected | Tracker for a **new** workflow. Detected as Linear when `LINEAR_API_KEY` is set, else GitHub when `origin` is on github.com, else `local` ([issue files](/guides/local-issues/), no account needed). |
+| `--tracker` | detected | Tracker for a **new** workflow. Detected as Linear when `LINEAR_API_KEY` is set, else GitHub when `origin` is on github.com and `GITHUB_TOKEN` is set or `gh auth status` exits 0, else `local` ([issue files](/guides/local-issues/), no account needed). |
 | `--runner` | detected | Agent CLI for a new workflow: `claude` if on `PATH`, else `codex`. |
 | `--dir` | `.` | Repository directory (the workflow's directory when only `--workflow` is given). |
 | `--workflow` | `<dir>/WORKFLOW.md` | Workflow path. The `.itervox/.env` next to it is loaded even when you run quickstart from another directory. |
-| `--yes`, `-y` | `false` | Answer yes to every confirmation (migration, saving the `gh` token, creating labels, adding the issue template). |
+| `--yes`, `-y` | `false` | Answer yes to every confirmation (the plan, migration, saving the `gh` token, creating labels, adding the issue template). |
 | `--no-start` | `false` | Stop after the checks; do not start the daemon. |
+| `--no-demo` | `false` | With the local tracker, do not write the demo issue `DEMO-1`; start the daemon instead of printing the demo command. |
 | `--ready-timeout` | `90s` | How long to wait for the daemon to report ready. |
+| `--model-server` | — | Add a `local` profile whose agent uses this model server (`model_server`), without asking: a URL with its port, `http://127.0.0.1:<port>`; a URL without an explicit port is refused. The server is probed; one that does not answer is reported and the profile is still written. |
+| `--no-local-model` | `false` | Do not look for or ask about a local model server. Without either flag, an interactive run, once the doctor checks pass, lists the model servers answering on `127.0.0.1` at the usual ports of common local servers (`11434` Ollama, `1234` LM Studio, `8080` llama.cpp server, `8000` vLLM) and lets you pick one or type a port, `host:port` or URL; with none found it asks whether to use one and for its port, with no default. An empty answer skips. `--yes` alone never adds the profile. |
 
 Steps, in order:
 
-1. With no workflow, write a schema-2 `WORKFLOW.md` and the `.itervox/agents/` profiles exactly as `itervox init` does. It also offers the [agent-ready issue template](/guides/github-issues/#agent-ready-issue-template). With a schema-2 workflow, use it unchanged; with an older one, ask before migrating it with `itervox init --update` (which keeps `WORKFLOW.md.bak`).
+1. With no workflow, show the plan — what it found (tracker, the `claude`, `codex`, `opencode` and `cursor-agent` CLIs on `PATH` by name only, local model servers, CI, the deploy tools `itervox referee envcheck` knows, test and lint commands from `Makefile`, `package.json` and `go.mod`, with suggested `verify` checks) and the files it will write — and ask `Write this setup? [Y/n]`. Without a terminal and without `--yes`, print the plan, write nothing and exit 1. Then write a schema-2 `WORKFLOW.md` and the `.itervox/agents/` profiles exactly as `itervox init` does. With the local tracker it also writes the demo issue `.itervox/issues/DEMO-1.md` (Todo: one README section on how to run the tests, nothing else). It also offers the [agent-ready issue template](/guides/github-issues/#agent-ready-issue-template). With a schema-2 workflow, use it unchanged; with an older one, ask before migrating it with `itervox init --update` (which keeps `WORKFLOW.md.bak`).
 2. If a daemon is already running for this workflow, print its dashboard URL and stop. Otherwise remove a `HEARTBEAT.md` and `dashboard_url` left behind by a daemon that died (the next daemon rewrites both).
 3. Make sure the tracker credential is set: for GitHub, offer `gh auth token` and save it as `GITHUB_TOKEN` in `.itervox/.env` (0600, gitignored) after confirmation; a real value already in that file is never replaced. For Linear, `LINEAR_API_KEY` must be set. The local tracker needs none.
-4. Run `itervox doctor --fix`: missing GitHub state labels are created after confirmation. Any doctor error stops quickstart with the report.
-5. Start the daemon in its own session (output in `.itervox/logs/quickstart-daemon.log`), wait until it publishes `.itervox/dashboard_url` and `GET /api/v1/ready` returns 200, then print the URL and where the API token is: `<logs-dir>/api-token` for a generated token, or your `ITERVOX_API_TOKEN`.
+4. Run the `itervox doctor --fix` checks in-process: missing GitHub state labels are created after confirmation. Any doctor error stops quickstart, which prints only the failing lines with their fixes (`itervox doctor` prints the full report).
+5. Optionally add a `local` profile on a model server: asked, or set by `--model-server`. The server is probed and the profile is written with `model_server` (and its starter `SOUL.md` / `INSTRUCTIONS.md`); a `local` profile that already exists is left alone. Pass the model your server serves with `--model <name>` in the profile's command afterwards. See [Local models](/guides/local-models/).
+6. With the demo issue, print `itervox run --issue DEMO-1 --worktree` and how to open the dashboard, and stop: a daemon started now would pick up `DEMO-1` itself. Otherwise start the daemon in its own session (output in `.itervox/logs/quickstart-daemon.log`), wait until it publishes `.itervox/dashboard_url` and `GET /api/v1/ready` returns 200, then print the URL and where the API token is: `<logs-dir>/api-token` for a generated token, or your `ITERVOX_API_TOKEN`; for Linear or GitHub, then print how to hand an issue to the agent (nothing is created on the service).
 
-Exit code `0` when the board is running (or already was, or `--no-start` passed the checks); `1` when a step stopped it.
+Exit code `0` when the board is running (or already was, or `--no-start` passed the checks, or the demo command was printed); `1` when a step stopped it or the plan was not confirmed.
 
 ---
 
@@ -187,9 +191,12 @@ Scans the repository and generates a `WORKFLOW.md` starter file pre-populated wi
 | `--output` | string | `WORKFLOW.md` | Output file path |
 | `--workflow` | string | `WORKFLOW.md` | Workflow path to migrate when `--update` is set |
 | `--dir` | string | `.` | Directory to scan for repo metadata |
-| `--force` | bool | `false` | Overwrite output file if it already exists |
+| `--force` | bool | `false` | Overwrite output file if it already exists. With `--from-omp` it never replaces an existing `WORKFLOW.md` (the import always goes into it): it only lets the import move a stale `WORKFLOW.md.bak` aside to `WORKFLOW.md.bak.<UTC time>` and write a new backup |
 | `--update` | bool | `false` | Migrate an existing workflow to the latest schema, and move its layered settings to `.itervox/settings.jsonc`, without requiring `--tracker` |
-| `--dry-run` | bool | `false` | With `--update`: print the settings file the move would write and the keys that would leave `WORKFLOW.md`; write nothing |
+| `--dry-run` | bool | `false` | With `--update`: print the settings file the move would write and the keys that would leave `WORKFLOW.md`; with `--from-omp`: print the whole import plan. Writes nothing |
+| `--from-omp` | bool | `false` | Import an Oh My Pi (omp) setup from `.omp/`: the default agent becomes omp (`agent.command: omp --model <task or default role>`, `agent.backend: omp`, written to `.itervox/settings.jsonc`; the previous value is printed), agents become `backend: omp` profiles, `modelRoles` set their models, commands become playbooks, `tools.approvalMode` sets `permission_mode` (and `agent.permission_mode` when the default agent switches; each existing profile that sets no `permission_mode` is first pinned to the mode it runs with now, and the plan lists the pins) and `tools.restrictedFolders` join `guardrails.lanes.human`. Into an existing `WORKFLOW.md` (no `--tracker` needed; `WORKFLOW.md.bak` first; never scaffolded again, even with `--force`), or with `--tracker` on a new project. Never overwrites a profile or playbook. See [Migrate from Oh My Pi](/guides/migrate-from-omp/). |
+| `--omp-user` | bool | `false` | With `--from-omp`: also read omp's user directory (`~/.omp/agent`, honouring `OMP_PROFILE` and `PI_CODING_AGENT_DIR`); the project's definitions win |
+| `--keep-default` | bool | `false` | With `--from-omp`: leave the default agent (`agent.command` / `agent.backend`) as it is and add an `omp-worker` profile instead |
 | `--template` | string | `""` | Starter template: `minimal`, `full`, `rate-limit-fallback`, `pr-review` or `daily-qa` (see [Starter templates](#starter-templates)). Without it, init writes the standard scaffold: implementer, reviewer, input-responder and deps-analyzer profiles and no automations. Combines with `--preset cross-review` and works with every `--tracker` and `--runner`. |
 | `--preset` | string | `""` | `cross-review`: the runner writes, and two read-only reviewers, one on each backend, review every successful run (`reviewer_profiles`, `review_quorum: any_block`, `auto_review`). Without it, init offers the preset `[y/N]` in a terminal when both `claude` and `codex` are installed. See [Cross-review preset](/guides/cross-review/). |
 | `--issue-template` | bool | `false` | Add the agent-ready issue template without asking: `.github/ISSUE_TEMPLATE/agent-task.md` for GitHub (never over an existing file), printed for Linear. Without it, init asks `[y/N]` when run in a terminal and skips the question otherwise (it never waits on a pipe). With a workflow already at `--output` (and no `--force`), `init --issue-template` adds only the template and changes nothing else. See [Agent-ready issue template](/guides/github-issues/#agent-ready-issue-template). |
@@ -278,11 +285,15 @@ itervox init --tracker github --force
 # Migrate an existing inline-profile workflow to schema 2 profile files,
 # and move its settings to .itervox/settings.jsonc (preview with --dry-run)
 itervox init --update --workflow WORKFLOW.md
+
+# Import an Oh My Pi (omp) setup into this project (preview first)
+itervox init --from-omp --dry-run
+itervox init --from-omp
 ```
 
 `itervox init --update` creates `WORKFLOW.md.bak`, extracts each legacy inline `agent.profiles.<name>.prompt` into `.itervox/agents/<name>/INSTRUCTIONS.md`, creates compact `SOUL.md` files, rewrites the profile to `soul_file` and `instructions_file`, and sets `itervox_schema_version: 2` as the first key of the front matter. Schema 2 requires a `command` on every profile that is not built in: a profile without one gets `agent.command` (its issues ran on `agent.command` before, since the older daemon ignored a profile with no command), or its own backend's CLI when it names another backend (`backend: codex` → `codex`), and the migration prints each command it set. It also patches broad root `.gitignore` rules so `.itervox/agents/**` remains committable, and adds `.WORKFLOW.md.lock` (the edit lock), `WORKFLOW.md.bak` and the local settings and rules layers to the root `.gitignore` — creating it in a git repository that has none. The runtime files inside `.itervox/` (`daemon.pid`, `dashboard_url`, `HEARTBEAT.md`, `tokens.json.lock`, `runtime/`, `run/`) are ignored by `.itervox/.gitignore`. Run again on a migrated project, it prints `nothing to migrate` and exits `0` without reading or writing `WORKFLOW.md.bak`. Comments, key order, quoting and indent width in `WORKFLOW.md` are preserved — only the migrated keys change, so the diff against `WORKFLOW.md.bak` is small enough to review line by line.
 
-Then (#239) it moves the layered settings out of the front matter — `tracker`, `hooks`, `dependencies`, `automations`, `agent`, `hub`, `polling`, `server` and `workspace` — into `.itervox/settings.jsonc`, keeping the YAML comments as `//` comments and every comment already in that file. `WORKFLOW.md` keeps the prompt (its body), the schema marker, the non-layered sections, `agent.profiles`, `agent.available_models` and the legacy `agent.reviewer_prompt`. A secret moves only as a `$VAR` reference; a key holding an inline secret stays in `WORKFLOW.md` and is named. A key the settings file already sets keeps the file's value (it was already in effect). Nothing in effect changes: the move is refused if the merged config would differ. `WORKFLOW.md.bak` holds the workflow as it was before the run (an existing backup is not overwritten without `--force`), and `--dry-run` prints the result without writing anything. See [Moving settings out of WORKFLOW.md](/guides/settings-migration/).
+Then (#239) it moves the layered settings out of the front matter — `tracker`, `hooks`, `dependencies`, `automations`, `agent`, `hub`, `memory`, `polling`, `server` and `workspace` — into `.itervox/settings.jsonc`, keeping the YAML comments as `//` comments and every comment already in that file. `WORKFLOW.md` keeps the prompt (its body), the schema marker, the non-layered sections, `agent.profiles`, `agent.available_models` and the legacy `agent.reviewer_prompt`. A secret moves only as a `$VAR` reference; a key holding an inline secret stays in `WORKFLOW.md` and is named. A key the settings file already sets keeps the file's value (it was already in effect). Nothing in effect changes: the move is refused if the merged config would differ. `WORKFLOW.md.bak` holds the workflow as it was before the run (an existing backup is not overwritten without `--force`), and `--dry-run` prints the result without writing anything. See [Moving settings out of WORKFLOW.md](/guides/settings-migration/).
 
 A fresh `itervox init` (every `--template` and `--preset`, and `itervox quickstart`) already writes the layered settings to `.itervox/settings.jsonc` and leaves `WORKFLOW.md` with the schema marker, the non-layered sections, the profiles and the prompt, so a new project starts with nothing deprecated.
 
@@ -340,7 +351,7 @@ After it, an `Isolation` section (#258) lists each sandbox mechanism this machin
 
 Then a `Permissions` section lists `agent.command` as `(default)` and every enabled profile, each with its backend, its permission mode and its isolation. A run is *full permissions* when no operating-system sandbox wraps it and its permission mode does not confine its backend: `bypass`, or any mode on Cursor or a custom backend. When any run has full permissions, doctor prints a `WARNING:` naming them, with what that lets an agent do (on this machine, or on the SSH worker hosts) and how to confine it. The warning does not change the exit code. See [Safety](/guides/safety/).
 
-When a profile's command sets `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` or `OPENAI_API_BASE` before the program (`ANTHROPIC_BASE_URL=http://127.0.0.1:8000 claude`), a `Model servers` section probes each server with a 3-second request. Any HTTP answer counts. The section lists which profiles use each server, and prints a `WARNING:` for one that does not answer; the warning does not change the exit code. A URL taken from a variable is listed but not checked. See [Local models](/guides/local-models/).
+When a profile sets `model_server`, or its command sets `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` or `OPENAI_API_BASE` before the program (`ANTHROPIC_BASE_URL=http://127.0.0.1:<port> claude`), a `Model servers` section probes each server with a 3-second request; a `model_server` row is marked `(model_server)`. Any HTTP answer counts. The section lists which profiles use each server, and prints a `WARNING:` for one that does not answer; the warning does not change the exit code. A URL taken from a variable in a command is listed but not checked (a `model_server` variable is resolved at load and checked). See [Local models](/guides/local-models/).
 
 A `Lanes` section prints the `guardrails.lanes` globs in effect: `human` (marked `(default)` when not set, `off` for `[]`) and `second_opinion`. It prints a `WARNING:` when the human lane or the guardrails are off. It also warns, per profile, about a `verify` check whose command is defined by a file outside the human lane, such as `make` with a `Makefile` or `pnpm` with a `package.json` the lane does not match. Last, it lists `require_evidence` names that no `verify` check runs as *agent-reported, not daemon-run*. None of it changes the exit code. `itervox config show` prints the same section after "How agents run". See [Lanes](/guides/guardrails/#lanes).
 
@@ -350,7 +361,7 @@ Isolation
   landlock: available
   profiles with isolation: process: coder
   sandbox: landlock
-  writable: <workspace>, <worktree git dir>, <shared git objects, refs, logs>, <temp dir>, ~/.claude, ~/.claude.json, ~/.codex, ~/.cache, ~/.local/share/opencode, ~/.local/state/opencode, ~/.config/opencode, ~/.cursor, ~/.config/cursor (+ isolation_extra_write)
+  writable: <workspace>, <worktree git dir>, <shared git objects, refs, logs>, <temp dir>, ~/.claude, ~/.claude.json, ~/.codex, ~/.cache, ~/.local/share/opencode, ~/.local/state/opencode, ~/.config/opencode, ~/.cursor, ~/.config/cursor, ~/.omp, ~/.local/share/omp, ~/.local/state/omp (+ isolation_extra_write)
   unreadable: ~/.ssh, ~/.aws, …, every other workspace under /Users/me/.itervox/workspaces/app-1a2b3c4d (+ isolation_extra_deny)
   network: allowed; hooks: not sandboxed
 ```
@@ -425,6 +436,18 @@ itervox token ... --hub        # the hub's own token store
 Manages the stored API tokens in `.itervox/tokens.json` next to `--workflow` (default `WORKFLOW.md`): named tokens with a `viewer`, `operator` or `admin` scope, kept as SHA-256 hashes only (mode 0600, gitignored). It writes the file directly, so it works with or without a running daemon; a running daemon picks up the change within a second, without a restart. `create` and `rotate` print the new secret (`itx_…`) once, alone on stdout, with the details on stderr — store it right away. `--expires` takes `90d`, `12h`, a date or an RFC 3339 time (default: never). `rotate` keeps the token's id, name, scope and expiry; with no `ID` it rotates the one stored admin token. `ITERVOX_API_TOKEN` (or the auto-generated token) is always admin and not in the store. A stored token also works as `ITERVOX_API_TOKEN` for `itervox watch` and the quick actions, within its scope. See [Security & access tokens](/guides/security/).
 
 `--hub` (#228) points every subcommand at the [hub](/guides/hub/)'s own store, `~/.itervox/hub/tokens.json`, instead of the project's: hub tokens open the hub URL, and their scope caps what the hub may do on every member (`itervox token create --hub --name phone --scope viewer`).
+
+## `itervox knowledge` — Project briefs
+
+```bash
+itervox knowledge status
+itervox knowledge show SLUG [--proposal]
+itervox knowledge approve SLUG
+itervox knowledge reject SLUG
+itervox knowledge refresh [SLUG]
+```
+
+The [project brief](/guides/project-brief/) (`knowledge.enabled`). `status` lists every project with a brief, a proposal or a refresh status: its cited sources, stale sections, the pending proposal and the last check. `show` prints the approved brief, or with `--proposal` the proposal waiting for approval. `approve` writes the proposal to `.itervox/knowledge/<slug>.md` (review and commit it); `reject` discards it, and the same source revisions are not proposed again. These four work on the files next to `--workflow` and need no daemon. `refresh` asks the running daemon (like the quick actions: `--url`, `--project`) to re-read the tracker for one project, or every project it has seen, at its next tick. Exit codes: 0 done, 1 failed, 2 usage.
 
 ## `itervox attest` — Check signed check records
 
@@ -523,6 +546,25 @@ nothing. The hook reads the command before the shell expands it: a
 convenience layer, not the enforcement the shims give the runs Itervox
 starts.
 
+## `itervox pack` — Packs
+
+```bash
+itervox pack new DIR --name publisher/name
+itervox pack validate DIR|ZIP
+itervox pack install DIR|ZIP [--yes] [--workflow WORKFLOW.md]
+itervox pack list [--json] [--workflow WORKFLOW.md]
+itervox pack enable NAME[@RANGE] [--profiles a,b] [--local] [--workflow WORKFLOW.md]
+itervox pack disable NAME [--local] [--workflow WORKFLOW.md]
+itervox pack remove NAME@VERSION [--workflow WORKFLOW.md]
+itervox pack update NAME [--yes] [--workflow WORKFLOW.md]
+itervox pack import DIR|ZIP --out DIR [--name publisher/name] [--version X.Y.Z] [--agents-md instructions|rules] [--dry-run]
+itervox pack schema
+```
+
+`install` prints the pack's permissions envelope, the exact `verify` commands, its MCP servers and the tools it needs, then asks before it copies the pack to `.itervox/packs/` and records it in `.itervox/packs.lock.json`; without a terminal it needs `--yes`. `enable` and `disable` edit the `packs` list of `.itervox/settings.jsonc` (`--local`: `.itervox/settings.local.jsonc`). `update` reads the pack again from the source the lock recorded, and installs a newer version only when the enabled range selects it (old version kept, lock rewritten atomically). `import` converts a Claude Code plugin, a project `.claude` tree, Codex skills and `AGENTS.md`, Cursor rules or an OpenCode tree into a pack directory with a conservative envelope, prints what it imported and dropped (hooks, plugins, remote MCP servers, secret values), and validates the result; `--dry-run` writes nothing. `itervox doctor` reports missing tools, lock mismatches, a loosened envelope, unsupported backends, incompatible daemon versions and where a pack's MCP servers cannot be delivered. See [Packs](/guides/packs/).
+
+---
+
 ## `itervox config` — Settings and where they come from
 
 ```bash
@@ -600,7 +642,15 @@ A read-only live panel over the daemon running in this project (#240). It shows:
 - **A status header**: running agents against slots, queued automation runs, retries, requests waiting for you, issues waiting for a slot and issues blocked by dependencies — with a `slot-bound` or `dependency-bound` line when one of them is what holds work back —, paused issues, `ALL DISPATCH PAUSED` while all dispatch is paused, and the hub when this daemon serves it.
 - **One lane per running issue**: identifier, title, profile and backend (and `reviewer` / `@host`), elapsed time, turn, tokens and estimated cost, and the latest activity line — the run's last tool call (name and target, never its output) and current step from the [run context](/api-reference/), or the state's last event line on a daemon without run contexts. Every line is redacted like the other log surfaces, and control characters are dropped.
 - **Events as they happen**, from the event feed (`GET /api/v1/feed`): runs started, finished and failed, pull requests opened and merged, review verdicts, guardrail refusals, lessons proposed, dispatch paused and resumed. Watch reads the feed by cursor, so a dropped connection or a restarted daemon continues where it left off; events that left the daemon's feed window before they were read are reported as a gap. When it stops it prints the cursor (`stopped at feed cursor 1234; resume with: itervox watch --since 1234`).
-- **What needs you**, highlighted: each input request with `itervox reply <issue> "<your answer>"` and each guardrail approval with `itervox approve <issue>` (and the `reply` that refuses it), including the `--workflow`, `--url` or `--project` flags that reach the same daemon. Watch prints the command; it never answers.
+- **What needs you** (`NEEDS YOU`), highlighted and oldest first, each with how long it has waited — the daemon's own [Needs you](/guides/needs-you/) lane, so each request reads as in the dashboard (its first line, redacted): each input request with `itervox reply <issue> "<your answer>"` and each guardrail approval (a held pipeline push reads `pipeline change`) with `itervox approve <issue>` (and the `reply` that refuses it), including the `--workflow`, `--url` or `--project` flags that reach the same daemon. A request whose wait the daemon does not know comes last, without a wait. Watch prints the command; it never answers.
+
+  ```text
+  NEEDS YOU
+    ? ENG-12     2h14m  question: Which database should I use?
+        → itervox reply ENG-12 "<your answer>"
+    ! ENG-7      40m00s  pipeline change: Pipeline change: the agent wants to push changes to `.github/workflows/ci.yml`
+        → itervox approve ENG-7
+  ```
 
 On a terminal the panel is redrawn in place every `--interval`, coloured by state (running green, reviewers cyan, what needs you bold yellow, failures red); `NO_COLOR` (any value) or `TERM=dumb` turns colour off. Without a terminal (a pipe, a file, `ssh host itervox watch`, a CI log) it is plain text: the status again, with a time stamp, only when something other than the ticking run times, token counts, costs and retry countdowns changes, and each event once.
 
@@ -611,7 +661,7 @@ Watch never reads stdin and never changes the terminal's mode (no raw mode, no a
 | `--issue ID` | Follow one issue: its lane, its full run log (redacted, streamed like `itervox logs -f`) and its events |
 | `--project NAME` | Watch one project through the machine's [hub](/guides/hub/): the hub's address from `~/.itervox/daemons/hub.lock` (or `--url`), the hub token from `ITERVOX_HUB_TOKEN` (`itervox token create --hub`) |
 | `--events-only` | The event stream alone, one line per event — for piping |
-| `--json` | One JSON object per line: `{"type":"status",…}` when the status changes (`lanes`, `needsYou` with each `command`, the counts and `feedCursor`), `{"type":"event",…}` per feed event (the feed event's fields plus `text` and, for input requests, `command`), `{"type":"gap","after","oldestSeq"}`, and with `--issue` `{"type":"log",…}`. Never coloured |
+| `--json` | One JSON object per line: `{"type":"status",…}` when the status changes (`lanes`, `needsYou` oldest first with each `command` and its `waitingSince`, the counts and `feedCursor`), `{"type":"event",…}` per feed event (the feed event's fields plus `text` and, for input requests, `command`), `{"type":"gap","after","oldestSeq"}`, and with `--issue` `{"type":"log",…}`. Never coloured |
 | `--since SEQ` | Replay the feed events after cursor `SEQ`, then keep following. Without it, watch starts at the feed's head |
 | `--interval 2s` | Refresh interval |
 | `--once` | Print once and exit (with `--since`, the events after it too) |
@@ -627,6 +677,23 @@ itervox logs [-f] <issue>
 ```
 
 Prints the issue's run log, one line per event (`time LEVEL [tool] message`). With `-f` it keeps following new lines until Ctrl-C, resuming where it left off if the connection drops or the daemon restarts.
+
+---
+
+## `itervox evidence` — What ran, what was checked, who approved
+
+```bash
+itervox evidence <issue> [--json]
+```
+
+Prints the issue's [evidence report](/guides/evidence/) in four parts:
+
+- **Runs**, oldest first: each run's profile, backend, model, outcome and prompt digest, its rules, memory and playbook, the steering it got, and its `require_evidence` and signed-checks gates.
+- **Checks**: the signed checks, reviewer verdicts and quorum, guardrail refusals and the push lane.
+- **Approvals**: every decision on a held command, a held push or an agent's question, with its channel and who gave it.
+- **Pull requests**: the PRs the runs recorded, and whether the daemon saw them merge.
+
+`--json` prints the `GET /api/v1/issues/{identifier}/evidence` response as it came, on one line. The daemon redacts the report for your token: below operator it leaves out the steering text and who approved. It finds the daemon like `itervox watch`, and exits `1` when the daemon refuses or cannot be reached.
 
 ---
 

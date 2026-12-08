@@ -21,9 +21,13 @@ export const BUDGET = {
    * the diff review upgrades, which together leave the visual refresh no
    * headroom under the old cap. Raised from 2200 KiB by #298: the live
    * terminal's renderer (@xterm/xterm + fit, ~286 KiB) in its own lazy
-   * TmuxTerminal chunk, loaded only when a live terminal opens.
+   * TmuxTerminal chunk, loaded only when a live terminal opens. Raised from
+   * 2260 KiB for 0.3.4: the terminal follow-ups, the desktop terminal
+   * window page, the Lanes view (its React Flow diagram is a lazy chunk)
+   * and the local-models profile field together reach ~2261 KiB; 2320 KiB
+   * leaves room without hiding a regression the size of a new dependency.
    */
-  totalJsBytes: 2260 * KB,
+  totalJsBytes: 2320 * KB,
   /**
    * The entry script plus its modulepreloads from index.html (before #211:
    * 499,682). Raised from 520 KiB with the total: the visual refresh's shell
@@ -50,6 +54,30 @@ export const BUDGET = {
       forbid: [],
     },
     {
+      // The issue detail's Evidence tab (~9.3 KiB): lazy, loaded only when
+      // the tab opens, and never a carrier of a heavy dependency.
+      name: 'IssueEvidenceTab',
+      pattern: /^IssueEvidenceTab-[\w-]+\.js$/,
+      maxBytes: 16 * KB,
+      forbid: ['xterm-helper-textarea', 'react-flow__'],
+    },
+    {
+      // guardrails.lanes: the Changes tab loads React Flow only when its
+      // Lanes view opens (the LanesDiagram chunk), never with the tab.
+      name: 'IssueChangesTab',
+      pattern: /^IssueChangesTab-[\w-]+\.js$/,
+      maxBytes: 120 * KB,
+      forbid: ['react-flow__', '@xyflow'],
+    },
+    {
+      // guardrails.lanes: the Lanes diagram itself; React Flow is shared
+      // with the Deps graph in its own chunk, so this one stays small.
+      name: 'LanesDiagram',
+      pattern: /^LanesDiagram-[\w-]+\.js$/,
+      maxBytes: 40 * KB,
+      forbid: [],
+    },
+    {
       // #278 phase 2: the desktop app's terminal window page is a thin
       // shell; the renderer stays in the TmuxTerminal chunk it loads.
       name: 'TerminalWindow',
@@ -63,6 +91,21 @@ export const BUDGET = {
       pattern: /^index-[\w-]+\.js$/,
       maxBytes: 410 * KB,
       forbid: ['xterm-helper-textarea'],
+    },
+    {
+      // Repo Analysis → Outcomes (cost and outcome visibility): its own lazy
+      // chunk, ~3.6 KiB at introduction; it must stay small and lazy.
+      name: 'OutcomesSection',
+      pattern: /^OutcomesSection-[\w-]+\.js$/,
+      maxBytes: 8 * KB,
+      forbid: [],
+    },
+    {
+      // The entry chunk never carries the outcomes tables.
+      name: 'index (outcomes)',
+      pattern: /^index-[\w-]+\.js$/,
+      maxBytes: 410 * KB,
+      forbid: ['Outcomes by '],
     },
     {
       // Before #211: 295,055 bytes of antd + react-js-cron. The light cron
