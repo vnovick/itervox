@@ -89,6 +89,7 @@ API token. These routes are:
 - `POST /agent-actions/{identifier}/move-state`
 - `POST /agent-actions/{identifier}/merge_pr`
 - `POST /agent-actions/{identifier}/provide-input`
+- `POST /agent-actions/{identifier}/memory-search`
 
 Profiles opt into these capabilities with `allowed_actions`,
 `create_issue_state` and `create_issue_labels` in `WORKFLOW.md`.
@@ -620,6 +621,8 @@ endpoint.
 | `dispatch_resumed` | Dispatch resumed (`via`: `operator` or `expired`) | `via` |
 | `review_comment_posted` | An operator's line comment went to the running agent (`via: "agent"`) or the PR (`via: "github"`) (#238) | `via`, `runId` or `prUrl` |
 | `pr_review_submitted_by_operator` | An operator submitted a PR review from the dashboard (#238) | `prUrl`, `verdict` (`approve`, `request_changes`, `comment`), `count` |
+| `session_stopped` | An operator stopped a session from the Sessions panel (the identifier is the session id) | `backend`, `outcome` (`stopped`, `killed`, `interrupted`), `reason` (the mode), `via` |
+| `session_interrupt_sent` | An operator's Stop sent Esc to a hand-started omp session; omp keeps running and the turn may not have stopped | `backend`, `outcome` (`interrupt_sent`), `reason`, `via` |
 | `egress_refused` | A sandboxed run's egress proxy (`agent.egress: allowlist`) refused a connection; once per destination per run | `runId`, `kind` (`not_allowed`, `push_remote`, `local_address`, `bad_request`), `reason` (the destination `host:port`, never a URL) |
 
 Payloads are small and structured. They never contain agent output, prompt
@@ -2473,6 +2476,19 @@ when no rule applied).
 
 ---
 
+## Project briefs
+
+The [project brief](/guides/project-brief/) endpoints, behind the Memory page's Knowledge tab. Brief and proposal text is tracker text the daemon redacted before writing it.
+
+| Method | Path | Scope | Request body | Success response | Errors |
+|---|---|---|---|---|---|
+| `GET` | `/knowledge` | viewer | — | `{"enabled","supported","projects":[{"slug","brief"?,"briefPath","citations":[Citation],"status":{"slug","checkedAt"?,"fingerprint"?,"staleness"?:{"stale"?,"removed"?,"new"?},"rejected"?,"error"?},"proposal"?:{"slug","projectName"?,"createdAt","draftedBy","fingerprint","reason":"new"\|"stale","brief","sources":[Citation]},"error"?}]}` | `503 not_supported` |
+| `POST` | `/knowledge/refresh` | operator | `{"slug"?}` (empty: every project the daemon has seen) | `202 {"slug"}` | `400 bad_slug`, `503 orchestrator_busy` |
+| `POST` | `/knowledge/{slug}/approve` | operator | — | `{"slug","decision":"approved","draftedBy","briefPath"}` | `400 bad_slug`, `404 no_proposal` |
+| `POST` | `/knowledge/{slug}/reject` | operator | — | `{"slug","decision":"rejected","draftedBy"}` | `400 bad_slug`, `404 no_proposal` |
+
+A `Citation` is `{"kind":"project"|"document"|"initiative"|"milestone","id","title"?,"url"?,"updatedAt"?}`. The run history's `promptParts` gains `knowledge`, the digest of the approved brief a run carried.
+
 ## Memory
 
 The Memory page's endpoints (#202). Memory lives in two files the daemon
@@ -2798,6 +2814,7 @@ daemon-backed permissions through profile `allowed_actions`.
 | `POST` | `/agent-actions/{identifier}/create-issue` | `{"title":"...","body":"...","labels":["repo:web"],"blocked_by_source":true}` (`labels` and `blocked_by_source` optional) | `{"ok":true,"issue":{...}}` |
 | `POST` | `/agent-actions/{identifier}/move-state` | `{"state":"Todo"}` | `{"ok":true}` |
 | `POST` | `/agent-actions/{identifier}/provide-input` | `{"message":"..."}` | `{"ok":true}` |
+| `POST` | `/agent-actions/{identifier}/memory-search` | `{"query":"...","limit":5}` (`limit` 1–20, default 5; `query` at most 2000 bytes) | `{"search":"bm25","results":[{"id":"...","type":"fact","text":"...","tags":["..."],"score":1.7}]}`; `"partial":true,"unreadable":["private"]` when a memory file could not be read |
 
 These routes require an `Authorization: Bearer <grant-token>` header carrying a
 short-lived action grant for the specific issue and action.
@@ -2906,7 +2923,8 @@ Important fields include:
   compatibility string-array form.
 - `review` (`GET /issues/{identifier}` only): the issue's latest review, when it
   has one. `verdicts` lists each finished reviewer (`profile`, `verdict`
-  `approve`/`block`, `reasons`, line `comments`, `recordedAt`); `outcome`
+  `approve`/`block`, `reasons`, line `comments` — each `path`, `line`,
+  `body` and an optional `priority` `P0`–`P3` — `recordedAt`); `outcome`
   (`blocked`, `approvals`, `blocks`, `quorum`) appears once every reviewer has
   run; `inProgress` is set while a multi-reviewer chain is still running.
 

@@ -16,6 +16,11 @@ func profilesToEntries(profiles map[string]config.AgentProfile) map[string]workf
 	}
 	out := make(map[string]workflow.ProfileEntry, len(profiles))
 	for name, profile := range profiles {
+		if profile.Pack != "" {
+			// A pack profile lives in its installed pack, never in
+			// WORKFLOW.md (docs/design/packs.md).
+			continue
+		}
 		enabled := config.ProfileEnabled(profile)
 		var enabledField *bool
 		if !enabled {
@@ -52,6 +57,9 @@ func profilesToEntries(profiles map[string]config.AgentProfile) map[string]workf
 			EgressDefaults:      profile.EgressDefaults,
 			Push:                strings.TrimSpace(profile.Push),
 		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }

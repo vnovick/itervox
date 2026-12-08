@@ -90,6 +90,8 @@ func (w *watcher) eventText(ev server.FeedEvent) (line, command string) {
 		if pl.Outcome != "" {
 			what += ": " + pl.Outcome
 		}
+	case "session_interrupt_sent":
+		what = "interrupt sent to session"
 	case "policy_changed":
 		what, colour = policyChangedText(pl), sgrBold+";"+sgrRed
 	case "terminal_attached", "terminal_detached":

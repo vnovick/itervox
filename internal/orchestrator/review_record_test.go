@@ -141,3 +141,50 @@ func TestManualReviewWaitsForAPendingRetry(t *testing.T) {
 	assert.Equal(t, 1, state.ReviewChainIndex["ENG-1"], "the chain in flight is left alone")
 	assert.Equal(t, "reviewer-codex", state.RetryAttempts[issue.ID].ReviewerProfile)
 }
+
+// TestReviewerBranchChangeBlocksWhenVerdictRewriteFails: a reviewer that
+// changed the branch counts as a block even when its verdict file could not
+// be rewritten (it still says approve): the worker's exit carries the block
+// and the event loop applies it.
+func TestReviewerBranchChangeBlocksWhenVerdictRewriteFails(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	issue := domain.Issue{ID: "id1", Identifier: "ENG-1", Title: "T", State: "In Progress"}
+	o, rr := breakerOrchestrator(t, config.BackendFallbackConfig{}, issue)
+	ws := t.TempDir()
+	o.workspace = &stubWorkspaceProvider{path: ws}
+	o.cfg.Agent.ReviewerProfile = "reviewer"
+	o.cfg.Agent.ReviewQuorum = config.ReviewQuorumAnyBlock
+	state := NewState(o.cfg)
+
+	o.dispatchReviewerForIssue(ctx, &state, issue, "reviewer", time.Now())
+	run := state.Running[issue.ID]
+	require.NotNil(t, run)
+	awaitRunnerCalls(t, rr, 1)
+	// The rewrite failed: the reviewer's own approve is still on disk.
+	writeVerdictFile(t, ws, "ENG-1", "reviewer", ReviewVerdict{Verdict: ReviewVerdictApprove, Reasons: []string{"lgtm"}})
+	reason := reviewerBranchChangedReason([]string{"HEAD moved forward a → b (a commit or pull)"})
+	state = o.handleEvent(ctx, state, OrchestratorEvent{Type: EventWorkerExited, IssueID: issue.ID, RunID: run.RunID,
+		RunEntry: &RunEntry{Issue: issue, TerminalReason: TerminalSucceeded, ReviewerBlockReason: reason}})
+
+	require.Len(t, state.ReviewVerdicts["ENG-1"], 1)
+	v := state.ReviewVerdicts["ENG-1"][0]
+	assert.Equal(t, ReviewVerdictBlock, v.Verdict)
+	assert.Equal(t, []string{reason, "lgtm"}, v.Reasons)
+	assert.True(t, state.ReviewOutcomes["ENG-1"].Blocked, "a reviewer that changed the branch never counts as an approve")
+}
+
+// TestFlagReviewerVerdictReportsAFailedRewrite: the rewrite's failure is
+// returned, so the worker can carry the block on its exit.
+func TestFlagReviewerVerdictReportsAFailedRewrite(t *testing.T) {
+	ws := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(ws, ".itervox", "review"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(ws, ".itervox", "review", "ENG-1"), []byte("x"), 0o644))
+	assert.Error(t, flagReviewerVerdict(ws, "ENG-1", "reviewer", "reviewer changed the branch"))
+
+	ok := t.TempDir()
+	require.NoError(t, flagReviewerVerdict(ok, "ENG-1", "reviewer", "reviewer changed the branch"))
+	v, err := ReadReviewVerdict(ok, "ENG-1", "reviewer", time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, ReviewVerdictBlock, v.Verdict)
+}

@@ -156,9 +156,33 @@ func (s Store) load() files {
 	return set
 }
 
-// find returns the scope and index of the entry with id.
-func (f files) find(id string) (Scope, int, bool) {
-	for _, sc := range Scopes {
+// find returns the scope and index of the entry with id. An id in both
+// files resolves by scopePrecedence (the project copy), the copy run
+// selection uses. A file that cannot be read, met before the id is found,
+// is the error (ErrInvalid, naming the parse error): it may hold the id,
+// or the copy that takes precedence, so neither ErrNotFound nor the other
+// file's copy would be the truth. ErrNotFound when no file holds the id.
+func (f files) find(id string) (Scope, int, error) {
+	for _, sc := range scopePrecedence {
+		file := f.byScope[sc]
+		if file == nil {
+			continue
+		}
+		if file.Err != nil {
+			return "", 0, fmt.Errorf("%w: fix the %s memory file first: %w", ErrInvalid, sc, file.Err)
+		}
+		if i := slices.IndexFunc(file.Entries, func(e Entry) bool { return strings.EqualFold(e.ID, id) }); i >= 0 {
+			return sc, i, nil
+		}
+	}
+	return "", 0, ErrNotFound
+}
+
+// findReadable is find over the files that could be read only, the
+// files run selection takes entries from: the copy a run used is the
+// first readable one by scopePrecedence.
+func (f files) findReadable(id string) (Scope, int, bool) {
+	for _, sc := range scopePrecedence {
 		file := f.byScope[sc]
 		if file == nil || file.Err != nil {
 			continue
@@ -254,8 +278,13 @@ func (s Store) Create(e Entry) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	if _, _, dup := fs.find(e.ID); dup {
+	// Only ErrNotFound means the id is unused: a file that cannot be read
+	// may hold it, and appending a second copy to a file that already has
+	// it would make that file unreadable.
+	if _, _, err := fs.find(e.ID); err == nil {
 		return Entry{}, fmt.Errorf("%w: the id %q is already used", ErrConflict, e.ID)
+	} else if !errors.Is(err, ErrNotFound) {
+		return Entry{}, err
 	}
 	file.Entries = append(file.Entries, e)
 	fs.dirty[e.Scope] = true
@@ -312,9 +341,9 @@ func (s Store) modify(id string, change func(*Entry)) (Entry, error) {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	fs := s.load()
-	sc, i, ok := fs.find(id)
-	if !ok {
-		return Entry{}, ErrNotFound
+	sc, i, err := fs.find(id)
+	if err != nil {
+		return Entry{}, err
 	}
 	file, err := fs.writable(sc)
 	if err != nil {
@@ -338,9 +367,9 @@ func (s Store) Delete(id string) (Entry, error) {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	fs := s.load()
-	sc, i, ok := fs.find(id)
-	if !ok {
-		return Entry{}, ErrNotFound
+	sc, i, err := fs.find(id)
+	if err != nil {
+		return Entry{}, err
 	}
 	file, err := fs.writable(sc)
 	if err != nil {
@@ -358,9 +387,9 @@ func (s Store) Promote(id string) (Entry, error) {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	fs := s.load()
-	sc, i, ok := fs.find(id)
-	if !ok {
-		return Entry{}, ErrNotFound
+	sc, i, err := fs.find(id)
+	if err != nil {
+		return Entry{}, err
 	}
 	if sc == ScopeProject {
 		return Entry{}, fmt.Errorf("%w: %q is already in the project memory", ErrConflict, id)
@@ -398,7 +427,9 @@ func (s Store) RecordUse(ids []string, at time.Time) error {
 	at = at.UTC()
 	fs := s.load()
 	for _, id := range ids {
-		sc, i, ok := fs.find(id)
+		// Selection skips a file that cannot be read, so the entry a run
+		// used is in a readable one: record it there.
+		sc, i, ok := fs.findReadable(id)
 		if !ok {
 			continue
 		}
