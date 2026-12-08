@@ -36,7 +36,7 @@ export interface TerminalState {
   granted: TerminalMode | null;
   /** How the socket closed, once it did (any code, with its reason). */
   closed: TerminalClose | null;
-  /** The caller's token no longer holds the mode's scope. */
+  /** The token no longer holds the mode's scope (see below). */
   scopeLost: boolean;
 }
 

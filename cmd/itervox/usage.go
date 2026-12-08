@@ -146,6 +146,15 @@ Commands:
              --workflow path to WORKFLOW.md (default: WORKFLOW.md)
              --hub      the hub's own token store (~/.itervox/hub/tokens.json)
 
+  knowledge  The project brief (knowledge.enabled): per-project briefs
+          compiled from the tracker and approved by a person.
+             status         briefs, stale sections, pending proposals
+             show SLUG      the approved brief (--proposal: the proposal)
+             approve SLUG   the proposal becomes .itervox/knowledge/SLUG.md
+             reject SLUG    discard it (not proposed again)
+             refresh [SLUG] ask the running daemon to re-read the tracker
+             --workflow path to WORKFLOW.md (default: WORKFLOW.md)
+
   hub     Print the machine's hub URL and its member projects (--json).
           The first daemon started becomes the hub: one URL for every
           project (hub.port, default 8089, loopback), opened with a hub
@@ -178,6 +187,27 @@ Commands:
                         .itervox/settings.local.jsonc instead
              schema     print the settings JSON Schema
              --workflow path to WORKFLOW.md (default: WORKFLOW.md)
+
+  pack    Make, check, install and enable packs: profiles, playbooks and
+          rules with a permissions envelope (.itervox/packs/, locked in
+          .itervox/packs.lock.json)
+             new DIR --name publisher/name   write a starter pack
+             validate DIR|ZIP   check a pack against the manifest rules
+             install DIR|ZIP    show the envelope, verify commands, MCP
+                        servers and tools, then install (--yes without a
+                        terminal)
+             list       installed packs and which are enabled (--json)
+             enable NAME[@RANGE]  add it to the packs settings (--profiles
+                        a,b; --local for .itervox/settings.local.jsonc)
+             disable NAME   remove it from the packs settings (--local)
+             remove NAME@VERSION   uninstall a version
+             update NAME   install a newer version from the recorded
+                        source, within the enabled range (--yes)
+             import DIR|ZIP --out DIR   convert a Claude Code plugin, Codex
+                        skills, Cursor rules or an OpenCode tree into a
+                        pack (--name, --version, --agents-md
+                        instructions|rules, --dry-run)
+             schema     print the pack manifest JSON Schema
 
   import  Convert a Symphony or Itervox v0.x WORKFLOW.md: settings move
           to .itervox/settings.jsonc, profile prompts to prompt files;
@@ -219,6 +249,11 @@ Commands:
   workers  <n>             set max_concurrent_agents (saved to WORKFLOW.md)
   reply    <issue> <text>  answer an agent's question
   approve  <issue>         approve the command a guardrail is holding (once)
+  evidence <issue>         the issue's evidence report: its runs (prompt
+                           digests, rules, memory, playbook, steering), the
+                           checks (evidence gate, signed checks, reviews,
+                           push lanes), the approvals and the PRs
+             --json          the report as JSON
   task     "<title>"       create a New task: a local task file (or a tracker
                            issue with --tracker) in the first active state
              --instructions <text|@file>  custom instructions for this task

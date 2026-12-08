@@ -59,6 +59,8 @@ var agentsGitignoreCarveOuts = []string{
 	"!.itervox/handoff/**",
 	"!.itervox/playbooks/", // #218
 	"!.itervox/playbooks/**",
+	"!.itervox/knowledge/", // the project brief: approved briefs are reviewed in the repository
+	"!.itervox/knowledge/**",
 	memoryGitignoreCarveOut,
 }
 

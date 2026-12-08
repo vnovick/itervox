@@ -3,7 +3,7 @@ import { isRefreshable, REFRESHABLE_BACKENDS } from '../models';
 
 describe('isRefreshable', () => {
   it('offers a refresh for every backend the daemon can list models for', () => {
-    expect(REFRESHABLE_BACKENDS).toEqual(['claude', 'codex', 'opencode']);
+    expect(REFRESHABLE_BACKENDS).toEqual(['claude', 'codex', 'opencode', 'omp']);
     for (const backend of REFRESHABLE_BACKENDS) expect(isRefreshable(backend)).toBe(true);
   });
 

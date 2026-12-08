@@ -29,6 +29,12 @@ type MemoryTracker struct {
 	// only proven when this reaches ZERO for a batched path — a batch that
 	// happens alongside N per-issue calls has saved nothing.
 	detailCalls int
+
+	// Project knowledge fixtures (ProjectContextReader, memory_knowledge.go).
+	projectContexts map[string]domain.ProjectContext
+	goalChains      map[string]domain.GoalChain
+	projectCtxCalls int
+	goalChainCalls  int
 }
 
 // NewMemoryTracker constructs a MemoryTracker with the given issues and state config.

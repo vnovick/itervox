@@ -59,7 +59,7 @@ func TestTaskInstructionsInPromptAndDigest(t *testing.T) {
 	assert.Contains(t, text[task:], "TASK-MARK")
 
 	// Other instructions are another prompt version.
-	c := profilePromptComponents(f.cfg, "implementer", false, h.rules, h.memory, h.playbook.Playbook.Block())
+	c := profilePromptComponents(f.cfg, "implementer", "", false, h.rules, h.memory, h.playbook.Playbook.Block())
 	c.task = "## Task instructions\n\nsomething else"
 	other, otherParts := c.digest()
 	assert.NotEqual(t, entry.PromptDigest, other)

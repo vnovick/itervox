@@ -4,7 +4,7 @@ import type { ProfileDef } from '../types/schemas';
  * The agent backends the daemon accepts, in display order. Mirrors the
  * server's `config.SupportedBackends` (internal/config/backend_command.go).
  */
-export const AGENT_BACKENDS = ['claude', 'codex', 'opencode', 'cursor', 'custom'] as const;
+export const AGENT_BACKENDS = ['claude', 'codex', 'opencode', 'cursor', 'omp', 'custom'] as const;
 
 export type AgentBackend = (typeof AGENT_BACKENDS)[number];
 
@@ -13,6 +13,7 @@ export const BACKEND_LABELS: Record<AgentBackend, string> = {
   codex: 'Codex',
   opencode: 'OpenCode',
   cursor: 'Cursor',
+  omp: 'Oh My Pi',
   custom: 'Custom',
 };
 
@@ -26,6 +27,7 @@ export const BACKEND_BINARIES: Record<AgentBackend, string> = {
   codex: 'codex',
   opencode: 'opencode',
   cursor: 'cursor-agent',
+  omp: 'omp',
   custom: '',
 };
 
@@ -47,6 +49,16 @@ export function backendForBinary(base: string): AgentBackend | null {
 }
 
 /**
+ * Whether a command's text mentions `bin`. Most CLI names are distinctive
+ * enough to find anywhere in it; omp's is a substring of ordinary words
+ * ("compose", "/opt/company"), so it must be a whole word or path basename.
+ */
+function mentionsBinary(lower: string, bin: string): boolean {
+  if (bin !== 'omp') return lower.includes(bin);
+  return /(^|[\s/=])omp(\s|$)/.test(lower);
+}
+
+/**
  * A backend named by a free-form hint: a backend name, or a command whose
  * text mentions a backend's CLI ("codex exec", "/opt/bin/cursor-agent").
  * Null when the hint names none (a wrapper script).
@@ -60,7 +72,7 @@ export function backendFromHint(hint: string | undefined | null): AgentBackend |
   // wrapper or a flag value, not the program.
   for (const backend of AGENT_BACKENDS) {
     const bin = BACKEND_BINARIES[backend];
-    if (backend !== 'claude' && bin !== '' && lower.includes(bin)) return backend;
+    if (backend !== 'claude' && bin !== '' && mentionsBinary(lower, bin)) return backend;
   }
   return lower.includes('claude') ? 'claude' : null;
 }

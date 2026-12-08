@@ -4,8 +4,8 @@
 // Sections:
 //   1. Header + Re-scan
 //   2. Recommendations (accordion: click for optimization guidance; Fix)
-//   3. Capability tiles + expandable lists
-//   4. Per-provider split (claude/codex/shared)
+//   3. Capability tiles + expandable lists (commands and extensions too)
+//   4. Per-provider split (claude/codex/omp/shared)
 //   5. Context budget bars
 //
 // Runtime analytics moved to the page's Runtime usage section.
@@ -126,7 +126,7 @@ export function SkillsCard() {
       {/* Capability catalog */}
       <div className="glass-panel px-5 py-[18px]">
         <p className="section-title mb-3">Capabilities</p>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {SECTION_KEYS.map((key) => (
             <button
               key={key}

@@ -270,10 +270,30 @@ func (c Client) NewSession(ctx context.Context, name, cwd, command string) error
 	if !ValidSessionName(name) || cwd == "" || command == "" {
 		return ErrBadTarget
 	}
-	_, err := c.run(ctx, "", "new-session", "-d", "-s", name, "-c", cwd, "-x", "200", "-y", "50",
-		"/bin/sh", "-c", command)
-	return err
+	for attempt := 1; ; attempt++ {
+		_, err := c.run(ctx, "", "new-session", "-d", "-s", name, "-c", cwd, "-x", "200", "-y", "50",
+			"/bin/sh", "-c", command)
+		// A server whose last session just ended is still on its socket
+		// while it exits; new-session can reach it in passing ("server
+		// exited unexpectedly", reported as ErrNoSuchPane) and created
+		// nothing. Once it is gone, new-session starts a fresh server.
+		if err == nil || !errors.Is(err, ErrNoSuchPane) || attempt == newSessionAttempts {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(newSessionRetryGap):
+		}
+	}
 }
+
+// newSessionAttempts and newSessionRetryGap bound NewSession's retries
+// against a server that is shutting down.
+const (
+	newSessionAttempts = 5
+	newSessionRetryGap = 100 * time.Millisecond
+)
 
 // KillSession kills the session named exactly name.
 func (c Client) KillSession(ctx context.Context, name string) error {

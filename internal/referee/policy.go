@@ -104,7 +104,7 @@ func validatePattern(p string) error {
 
 // cleanPolicyPath is --policy as a repository path.
 func cleanPolicyPath(p string) (string, error) {
-	p = strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(p, `\`, "/")), "/")
+	p = normalizePolicyPath(p)
 	if p == "" {
 		return "", errors.New("--policy names no file")
 	}

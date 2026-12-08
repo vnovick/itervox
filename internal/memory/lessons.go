@@ -373,11 +373,21 @@ func boundText(s string, n int) string {
 		return s
 	}
 	const ellipsis = "…"
-	cut := n - len(ellipsis)
+	return strings.TrimSpace(truncateBytes(s, n-len(ellipsis))) + ellipsis
+}
+
+// truncateBytes cuts s to at most n bytes on a rune boundary (never
+// splitting a multi-byte rune), with no ellipsis. The one byte bound of
+// texts that go into a query, an embeddings request or a cache key.
+func truncateBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := max(n, 0)
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
-	return strings.TrimSpace(s[:cut]) + ellipsis
+	return s[:cut]
 }
 
 // boundList keeps at most MaxListItems items, the newest (last) ones, each
