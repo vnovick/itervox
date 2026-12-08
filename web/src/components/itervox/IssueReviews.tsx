@@ -1,5 +1,7 @@
 import type { IssueReview, ReviewVerdict } from '../../types/schemas';
 
+type ReviewComment = NonNullable<ReviewVerdict['comments']>[number];
+
 type IssueReviewsProps = {
   review?: IssueReview;
   /** Shown when set: dispatches the configured reviewers again. */
@@ -29,6 +31,42 @@ function occurrenceKeys<T>(items: readonly T[], text: (item: T) => string): stri
   });
 }
 
+const PRIORITY_RANK: Record<string, number> = { P0: 0, P1: 1, P2: 2, P3: 3 };
+
+const PRIORITY_TITLES: Record<string, string> = {
+  P0: 'Must fix: blocks merge',
+  P1: 'Should fix before merge',
+  P2: 'Fix soon',
+  P3: 'Nit',
+};
+
+/** "P0".."P3", or undefined for a missing or unrecognized priority. */
+function normalizePriority(raw: string | undefined): string | undefined {
+  const p = raw?.trim().toUpperCase();
+  return p !== undefined && p in PRIORITY_TITLES ? p : undefined;
+}
+
+/** Comments ordered P0 first, unprioritised last; stable within a priority. */
+function sortByPriority(comments: readonly ReviewComment[]): ReviewComment[] {
+  const rank = (c: ReviewComment) => PRIORITY_RANK[normalizePriority(c.priority) ?? ''] ?? 4;
+  return [...comments].sort((a, b) => rank(a) - rank(b));
+}
+
+function PriorityBadge({ priority }: { priority: string }) {
+  const tone =
+    priority === 'P0'
+      ? 'bg-theme-danger-soft text-theme-danger-text'
+      : 'bg-theme-bg-soft text-theme-text-secondary';
+  return (
+    <span
+      className={`mr-1 inline-flex rounded px-1 py-px text-[10px] font-semibold ${tone}`}
+      title={PRIORITY_TITLES[priority]}
+    >
+      {priority}
+    </span>
+  );
+}
+
 function VerdictBadge({ verdict }: { verdict: string }) {
   const approved = verdict === 'approve';
   return (
@@ -45,8 +83,9 @@ function VerdictBadge({ verdict }: { verdict: string }) {
 }
 
 function VerdictItem({ verdict }: { verdict: ReviewVerdict }) {
+  const comments = sortByPriority(verdict.comments ?? []);
   const commentKeys = occurrenceKeys(
-    verdict.comments ?? [],
+    comments,
     (c) => `${c.path}:${String(c.line ?? '')}:${c.body}`,
   );
   return (
@@ -63,17 +102,21 @@ function VerdictItem({ verdict }: { verdict: ReviewVerdict }) {
           ))}
         </ul>
       )}
-      {verdict.comments && verdict.comments.length > 0 && (
+      {comments.length > 0 && (
         <ul className="space-y-1 text-xs">
-          {verdict.comments.map((c, i) => (
-            <li key={commentKeys[i]} className="text-theme-text-secondary">
-              <code className="text-theme-text">
-                {c.path}
-                {c.line != null ? `:${String(c.line)}` : ''}
-              </code>{' '}
-              {c.body}
-            </li>
-          ))}
+          {comments.map((c, i) => {
+            const priority = normalizePriority(c.priority);
+            return (
+              <li key={commentKeys[i]} className="text-theme-text-secondary">
+                {priority && <PriorityBadge priority={priority} />}
+                <code className="text-theme-text">
+                  {c.path}
+                  {c.line != null ? `:${String(c.line)}` : ''}
+                </code>{' '}
+                {c.body}
+              </li>
+            );
+          })}
         </ul>
       )}
     </li>

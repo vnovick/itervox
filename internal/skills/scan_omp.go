@@ -10,9 +10,9 @@ import (
 	"sort"
 	"strings"
 
-	"gopkg.in/yaml.v3"
-
+	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/logging"
+	"gopkg.in/yaml.v3"
 )
 
 // Oh My Pi (`omp`, https://github.com/can1357/oh-my-pi) support. The layout
@@ -280,7 +280,7 @@ func parseOmpSkillFile(path, dirName, source string) (Skill, bool) {
 		}
 		return Skill{}, false
 	}
-	front, skillBody, ok := splitFrontmatter(body)
+	front, skillBody, ok := config.SplitMarkdownFrontMatter(body)
 	if !ok {
 		// omp requires a description for its own skills, so a file
 		// without frontmatter is not loaded.
@@ -327,24 +327,21 @@ type ompAgentFrontmatter struct {
 	Model       yaml.Node `yaml:"model"`
 }
 
-// readOmpAgents reads the *.md files directly in dir, in file name order.
+// readOmpAgents reads the agent files in dir (OmpMarkdownFiles), in file
+// name order.
 func readOmpAgents(dir, source string) ([]Subagent, error) {
-	entries, err := readDirIfExists(dir)
+	files, err := OmpMarkdownFiles(dir)
 	if err != nil {
 		return nil, err
 	}
 	var out []Subagent
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
-			continue
-		}
-		path := filepath.Join(dir, e.Name())
+	for _, path := range files {
 		body, err := os.ReadFile(path)
 		if err != nil {
 			slog.Warn("skills: cannot read omp agent file", "path", path, "err", err)
 			continue
 		}
-		front, _, ok := splitFrontmatter(body)
+		front, _, ok := SplitOmpFrontmatter(body)
 		if !ok {
 			continue
 		}
@@ -353,13 +350,10 @@ func readOmpAgents(dir, source string) ([]Subagent, error) {
 			slog.Warn("skills: malformed omp agent frontmatter", "path", path, "err", err)
 			continue
 		}
+		if OmpAgentSkipReason(fm.Name, fm.Description) != "" {
+			continue
+		}
 		name := strings.TrimSpace(fm.Name)
-		if name == "" || strings.TrimSpace(fm.Description) == "" {
-			continue
-		}
-		if reserved := strings.ToLower(name); reserved == "main" || reserved == "sub" {
-			continue
-		}
 		out = append(out, Subagent{
 			Name:         name,
 			Description:  ompDescription(fm.Description),
@@ -379,31 +373,26 @@ func readOmpAgents(dir, source string) ([]Subagent, error) {
 // body line cut to 60 characters (docs/slash-command-internals.md
 // "Materialization to runtime FileSlashCommand").
 func readOmpCommands(dir, source string) ([]SlashCommand, error) {
-	entries, err := readDirIfExists(dir)
+	files, err := OmpMarkdownFiles(dir)
 	if err != nil {
 		return nil, err
 	}
 	var out []SlashCommand
-	for _, e := range entries {
-		if e.IsDir() || strings.HasPrefix(e.Name(), ".") || !strings.HasSuffix(e.Name(), ".md") {
-			continue
-		}
-		path := filepath.Join(dir, e.Name())
+	for _, path := range files {
 		body, err := os.ReadFile(path)
 		if err != nil {
 			slog.Warn("skills: cannot read omp command", "path", path, "err", err)
 			continue
 		}
 		cmd := SlashCommand{
-			Name:         strings.TrimSuffix(e.Name(), ".md"),
+			Name:         strings.TrimSuffix(filepath.Base(path), ".md"),
 			Provider:     providerOmp,
 			Source:       source,
 			FilePath:     path,
 			ApproxTokens: len(body) / 4,
 		}
-		text := body
-		if front, rest, ok := splitFrontmatter(body); ok {
-			text = rest
+		front, text, ok := SplitOmpFrontmatter(body)
+		if ok {
 			var fm struct {
 				Description string `yaml:"description"`
 			}
@@ -414,7 +403,7 @@ func readOmpCommands(dir, source string) ([]SlashCommand, error) {
 			}
 		}
 		if cmd.Description == "" {
-			cmd.Description = firstLineDescription(string(text))
+			cmd.Description = OmpFirstLineDescription(text)
 		}
 		out = append(out, cmd)
 	}
@@ -431,11 +420,12 @@ func ompDescription(s string) string {
 	return logging.RedactString(strings.TrimSpace(s))
 }
 
-// firstLineDescription is omp's fallback command description: the first
-// non-empty line, cut to 60 characters with "...". The line is body text
-// (often a command line with a credential in it), so it is redacted before
-// it is cut: a secret cut in half no longer matches a redaction pattern.
-func firstLineDescription(text string) string {
+// OmpFirstLineDescription is omp's fallback command description: the first
+// non-empty line, cut to 60 characters with "..."
+// (docs/slash-command-internals.md). The line is body text (often a command
+// line with a credential in it), so it is redacted before it is cut: a
+// secret cut in half no longer matches a redaction pattern.
+func OmpFirstLineDescription(text string) string {
 	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {

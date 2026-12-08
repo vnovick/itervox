@@ -68,6 +68,10 @@ type tmuxSessions struct {
 	// the sandbox mechanism, nil meaning agent.DetectIsolation.
 	isolation       string
 	isolationDetect func() (agent.IsolationMechanism, error)
+	// permissionMode is agent.permission_mode, the mode for a session
+	// whose profile sets none when it is set; empty keeps the interactive
+	// default (sandbox).
+	permissionMode string
 	// egress is agent.egress: a session whose profile resolves to
 	// allowlist is refused (sessionIsolation).
 	egress string
@@ -271,7 +275,7 @@ func (t *tmuxSessions) start(req server.NewSessionRequest) (orchestrator.AgentSe
 	if err != nil {
 		return orchestrator.AgentSession{}, err
 	}
-	configured, mode := t.agentCommand, agent.PermissionSandbox
+	configured := t.agentCommand
 	var profile config.AgentProfile
 	if req.Profile != "" {
 		p, ok := t.orch.AgentProfileCfg(req.Profile)
@@ -282,10 +286,8 @@ func (t *tmuxSessions) start(req server.NewSessionRequest) (orchestrator.AgentSe
 		if p.Command != "" {
 			configured = p.Command
 		}
-		if p.PermissionMode != "" {
-			mode = agent.ParsePermissionMode(p.PermissionMode)
-		}
 	}
+	mode := sessionPermissionMode(profile.PermissionMode, t.permissionMode)
 	lookPath := t.lookPath
 	if lookPath == nil {
 		lookPath = exec.LookPath
@@ -418,6 +420,19 @@ func resolveSessionCwd(cwd, projectRoot, workspaceRoot string) (string, error) {
 		}
 	}
 	return "", bad("the folder must be the project folder, a folder inside it, or an itervox workspace")
+}
+
+// sessionPermissionMode is the mode a New session's CLI launches with: the
+// profile's permission_mode, else agent.permission_mode (projectMode), else
+// sandbox — the interactive default, where a dispatched run's is bypass. It
+// is one resolution (agent.ResolvePermissionMode) with sandbox as the
+// built-in fallback, so an unknown profile value resolves like an empty
+// one and never runs a session less confined than leaving it out.
+func sessionPermissionMode(profileMode, projectMode string) agent.PermissionMode {
+	if strings.TrimSpace(projectMode) == "" {
+		projectMode = config.PermissionModeSandbox
+	}
+	return agent.ResolvePermissionMode(profileMode, projectMode)
 }
 
 // interactiveCommand builds the shell command tmux runs for a new session:
