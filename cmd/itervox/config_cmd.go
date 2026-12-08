@@ -198,7 +198,10 @@ func configSet(workflow, layer string, key string, value any, out, errOut io.Wri
 	if _, statErr := os.Stat(workflow); statErr == nil {
 		cfg, err := config.Load(workflow)
 		if err != nil {
-			restoreSettingsFile(path, before, readErr == nil)
+			if rerr := restoreSettingsFile(path, before, readErr == nil); rerr != nil {
+				_, _ = fmt.Fprintf(errOut, "itervox config %s: %s does not load with this change (%v), and restoring %s failed: %v; the file still holds the change\n", verb, workflow, err, path, rerr)
+				return 1
+			}
 			_, _ = fmt.Fprintf(errOut, "itervox config %s: %s does not load with this change, so it was not made: %v\n", verb, workflow, err)
 			return 1
 		}
@@ -214,7 +217,11 @@ func configSet(workflow, layer string, key string, value any, out, errOut io.Wri
 			}
 		}
 		if effective != nil && !effective.Unread && value != nil && config.ValueKind(value) != config.ValueKind(effective.Value) {
-			restoreSettingsFile(path, before, readErr == nil)
+			if rerr := restoreSettingsFile(path, before, readErr == nil); rerr != nil {
+				_, _ = fmt.Fprintf(errOut, "itervox config set: %s takes a %s, not %s, and restoring %s failed: %v; the file still holds the change\n",
+					key, config.ValueKind(effective.Value), formatSettingValue(value), path, rerr)
+				return 1
+			}
 			_, _ = fmt.Fprintf(errOut, "itervox config set: %s takes a %s, not %s; nothing was changed\n",
 				key, config.ValueKind(effective.Value), formatSettingValue(value))
 			return 1
@@ -259,12 +266,16 @@ func truncateSettingValue(s string) string {
 	return s
 }
 
-func restoreSettingsFile(path string, before []byte, existed bool) {
+// restoreSettingsFile puts a settings file back as it was before a change
+// (removes it when it did not exist) and returns why it could not.
+func restoreSettingsFile(path string, before []byte, existed bool) error {
 	if !existed {
-		_ = os.Remove(path)
-		return
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
 	}
-	_ = atomicfs.WriteFile(path, before, 0o644)
+	return atomicfs.WriteFile(path, before, 0o644)
 }
 
 // parseSettingValue reads a command-line value as JSON (numbers, true/false,

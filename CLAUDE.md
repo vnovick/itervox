@@ -280,8 +280,10 @@ only the event loop mutates them.
   goroutine) only classifies the target against `Snapshot()` and sends
   `EventSessionMessage`; the loop records the message and hands it to the run
   through `runHandle.steer` (non-blocking). The worker reports deliveries with
-  `EventSessionMessageDelivered` — live (written into a local Claude turn's
-  stream-json stdin, `agent.live_steering`) or on resume (the next turn's
+  `EventSessionMessageDelivered` — live (only with `agent.live_steering` and
+  only into a process itervox started: a local Claude turn's stream-json
+  stdin, or a local omp turn's RPC `steer` command, `internal/agent/omp_rpc.go`)
+  or on resume (the next turn's
   prompt, `--resume` / `exec resume`) — and the run's exit marks whatever it
   did not deliver `dropped`. Session-scoped, not persisted. Invariant:
   itervox writes only to agent processes it started (no TTY injection, no
@@ -297,7 +299,10 @@ only the event loop mutates them.
   the PTY package (`creack/pty`); tmuxctl runs nothing but a literal `tmux`,
   names `attach-session` exactly once (`AttachArgs`: exactly
   `attach-session [-r] -t <target>`) and starts exactly one PTY, on its own
-  `tmux` command.
+  `tmux` command. `os.Pipe` is allowed only for the live-steering stdin
+  (the test's `osPipeAllowed`): `internal/agent/steer.go` (Claude) and
+  `internal/agent/omp_rpc.go` (omp RPC), each a pipe to a process itervox
+  started.
 - **Live terminal (#298)** is not `State`: `internal/server/terminal*.go`
   mints a single-use, 30 s ticket (`POST /api/v1/sessions/{id}/terminal/ticket`,
   operator; mode `write` also needs admin AND `sessions.terminal_write`,
@@ -323,7 +328,11 @@ only the event loop mutates them.
   checks the socket's Origin itself, dials the member with no browser
   credentials, relays only resize and control frames from the browser, and
   closes with 4403 when the hub token or the member token loses access. Any
-  other WebSocket upgrade is still `terminal_not_proxied`. Unix only
+  other WebSocket upgrade is still `terminal_not_proxied`. The hub (never a
+  member: their copy is dropped) sets `hub.TerminalHeader`
+  (`X-Itervox-Hub-Terminal: read`) on proxied answers to an operator+ hub
+  token; the desktop app offers its read-only Live terminal window for a
+  hub-routed project only on it (`terminal_window.rs`, hub origin only). Unix only
   (`tmuxctl.AttachSupported`).
 - `ExternalSessions` (#178 step 3) is event-loop state.
   Discovery of sessions started by hand (`internal/extsessions`, read-only:
@@ -366,6 +375,21 @@ only the event loop mutates them.
   `EventDispatchAutomation`, and `claimPREventDedup` in the event loop decides
   managed-ness, staleness and the once-per-event dedup. Persisted to
   `pr_events.json` by the ledger writer; pruned when the issue turns terminal.
+- `PROutcomes` (cost and outcome visibility) is the PR outcome ledger, per PR
+  URL: `open` → `merged` / `closed` (unmerged, can be reopened) → `reverted`
+  (final). A run's exit that carries a PR records it open
+  (`recordPROutcomeOpened`, beside `recordManagedPR`); off-loop observers
+  (`internal/prwatch` `PollOutcomes` and its `pull_request` webhook, the
+  `merge_pr` adapter) only call `RecordPROutcome` (bounded send of
+  `EventPROutcome`), and the #217 revert scan's `EventRevertsScanned` marks a
+  merged PR reverted (the scan also runs while lessons are off once a merged
+  PR is in the ledger). NOT pruned on terminal (a PR merges as the issue
+  closes): 90 days after its last change, bounded (1000). Persisted to
+  `pr_outcomes.json` via the ledger writer. The run-level figures (tokens incl.
+  `CacheReadTokens`/`CacheWriteTokens`, turns, wall time, `Attempt`, status)
+  stay on `CompletedRun` via `recordHistory`; the per-profile / per-playbook
+  aggregates (`GET /api/v1/outcomes`, `server.ComputeOutcomes`) are computed
+  off-loop from the snapshot's history rows, never stored.
 - Run provenance (#186) on `RunEntry` / `CompletedRun`: `PromptDigest` and
   `PromptParts` are computed once in `startRun` (SHA-256 of SOUL.md +
   INSTRUCTIONS.md + the resolved rules + the memory selection (#202, only
@@ -397,6 +421,23 @@ only the event loop mutates them.
   Payloads are structured and redacted — never agent output or prompt text.
   The ring is trimmed only by re-slicing from the front, so `State.Clone`
   shares it (allowlisted); never write through an index or reslice to `[:0]`.
+- **Policy fingerprint / policy changes** (approval integrity,
+  `internal/orchestrator/policy_fingerprint.go`, `policy_alert.go`):
+  `startRun` records on the run handle hashes of the governing files
+  (WORKFLOW.md, settings and rules layers, playbooks, `.itervox/agents/**`,
+  the profile's SOUL/INSTRUCTIONS, `.referee.yml`) and of the profile's
+  push/isolation/permission/actions/command/guardrails/lanes (hashes only);
+  the worker recomputes it in `deliverExit` (off the loop) and the exit
+  carries the changed names (`RunEntry.PolicyChanged` →
+  `CompletedRun.PolicyChanged`, keyed by run ID). `State.PolicyBaseline`
+  (event-loop, session-scoped) is the latest dispatch's file fingerprint; a
+  difference at the next dispatch, or a config-watcher report
+  (`NotePolicyFilesChanged` → `EventPolicyFilesChanged`), while runs are
+  active is logged at Warn, fed as `policy_changed` and handed to the
+  `SetPolicyChangeHook` hook (cmd/itervox: the dashboard banner,
+  `StateSnapshot.PolicyChanged`, process state like the config-invalid
+  banner). With `isolation: process`, the live policy files a writable path
+  reaches are `IsolationPolicy.Protect` (read-only).
 - `DispatchPaused` (#213) is the daemon-wide dispatch pause, set only by
   `EventSetDispatchPause` (`PauseDispatch` / `ResumeDispatch`, a loop
   round-trip) and cleared at its `Until` by `expireDispatchPause` (tick and
@@ -412,6 +453,33 @@ only the event loop mutates them.
   plus 32 finished; session-scoped. The worktree diff
   (`Orchestrator.WorktreeDiff`) runs git on the caller's goroutine, never the
   loop.
+- `Knowledge` (the project brief) is event-loop state: the project slugs
+  successful polls returned issues for (`observeKnowledgeProjects`, bounded
+  50), each project's last refresh, operator refresh requests
+  (`RequestKnowledgeRefresh` → `EventKnowledgeRefreshRequested`) and the
+  ONE refresh in flight, generation-checked by `Seq`. `maybeRefreshKnowledge`
+  (tick prelude) decides; a `goSafe` goroutine joined by `knowledgeWg`
+  reads the project context through `tracker.ProjectContextReader`
+  (optional interface: Linear, the store's `linearStore` and the
+  local-tasks join forward it; GitHub and local do not), drafts through
+  `runDraftTurn` (the lessons machinery: sandbox mode, empty temp dir, hard
+  token/time budget, fake runners in tests) or the deterministic template,
+  writes a proposal via `internal/knowledge` and reports
+  `EventKnowledgeRefreshed`; a report whose `Seq` is not current (the
+  watchdog past `knowledgeRefreshDeadline` reclaimed it) changes nothing.
+  Session-scoped, not persisted. The project contexts and goal chains read
+  from the tracker live in `knowledgeCache` — a mutex-guarded TTL cache on
+  the Orchestrator, NOT State — filled off the loop by the refresh goroutine
+  and by workers, which read the issue's goal chain before their first
+  prompt. Nothing from tracker text becomes `.itervox/knowledge/<slug>.md`
+  without an approval (dashboard, `itervox knowledge approve`), except a
+  template draft under `knowledge.auto_approve_template`. Project-wide
+  tracker text reaches a prompt ONLY through the approved brief: the goal
+  chain (`knowledge.GoalLinks`) names initiatives, the project and the
+  milestone by title (and URL) only; parent issues keep a short redacted
+  description (issue data). `TestNoProjectWideTrackerTextWithoutApprovedBrief`
+  pins it. `knowledge.*` is
+  load-time config, NOT in the cfgMu allowlist.
 - `DispatchPressure` records, per tick, whether dispatch was *slot-bound*
   (no free slots with eligible work waiting) or *dependency-bound* (free
   slots that went unused because remaining candidates were blocked). It is
@@ -496,6 +564,24 @@ self-merge (PATH shims for `git`, `gh`, `glab`), and a human approval for
   persisted nor fed to input-required automations, and they are dropped when
   the run exits. `guardrails.Approvals` is concurrency-safe and is not
   `State`.
+- **An approval allows one request once; no approval path writes policy;
+  there is no allow-always.** An approval is bound to its issue, run and
+  exact command (or held push) and is spent by its first read
+  (`guardrails.Approvals`: a re-read is `unknown`); `itervox run --approve`
+  pre-approves one command for one run, spent by an exclusive marker in the
+  run's guardrails dir (`spendPreApproval`). Every answer path — dashboard /
+  Mac provide-input and dismiss, tracker reply (`applyReplyChecks`), Slack
+  (`hub.MemberActions`), the hub proxy, `itervox run --approve` — decides
+  that one request and never saves a setting or writes WORKFLOW.md, the
+  settings or rules layers, playbooks, profiles or the referee policy: those
+  writes are admin routes, which the hub refuses. Pinned by
+  `TestApprovalPathsNeverWritePolicy`, `TestInputAnswersNeverWritePolicy`,
+  `TestPolicyWritingRoutesAreAdminOnly`,
+  `TestHubApprovalChannelsCannotReachPolicyRoutes`,
+  `TestSlackAnswersOnlyAnswer`,
+  `TestRunApproveAllowsOneCommandOnceAndWritesNoPolicy` and
+  `TestApprovalAllowsOneRequestOnce` (the spy is
+  `workflow.SelfWriteCount`). Do not add an "always allow" answer.
 - **Shim entrypoints run first in `main()`** (`runGuardrailEntrypoint`),
   before dotenv / GIT_DIR scrubbing, forward the agent's env untouched and
   exit via `exitWithoutCleanup` (no `onFatalExit` cleanup in the agent's process).
@@ -655,7 +741,8 @@ front-matter key is reported as a conflict.
 
 - **Layered sections** (`config.LayeredSections`): `agent`, `automations`
   (a list section, `config.ListSections`: a file sets the whole list),
-  `dependencies`, `hooks`, `hub`, `polling`, `server`, `tracker`, `workspace`.
+  `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `packs` (a list
+  section too), `polling`, `server`, `tracker`, `workspace`.
   Every key the loader reads in them has a `config.SettingFields` entry (the
   published schema and the Settings page come from it; the schema tests fail
   otherwise — regenerate with `make settings-schema`).
@@ -687,6 +774,62 @@ front-matter key is reported as a conflict.
   (`cfg.SettingsFiles`, present or not; the user file is off under
   `ITERVOX_USER_SETTINGS=off`) as one set: a daemon self-write never reloads,
   and a hand edit to any of them that loads drains and reloads.
+
+### Packs — load-time, resolved by `internal/packs` (docs/design/packs.md)
+
+The `packs` settings list enables installed packs
+(`.itervox/packs/<publisher>/<name>/<version>/`, pinned by
+`.itervox/packs.lock.json`, both committable). `config` parses the list
+(`cfg.PackEntries`, `cfg.PacksLayer`) but never imports `internal/packs`:
+the package registers its resolver from its `init`
+(`config.RegisterPackResolver`), `fromWorkflow` calls it last, and a binary
+without it fails a load that enables packs (`config.ErrNoPackSupport`) —
+so every binary that loads a project's config must link `internal/packs`
+(cmd/itervox does; `internal/evals` blank-imports it). The resolver verifies
+the installed files against the lock (refused on mismatch), adds pack
+profiles as `<packname>.<profile>` with `AgentProfile.Pack` set (a project
+profile of the same name wins and is listed in `ShadowedProfiles`), keeps
+the lock-checked bytes of the playbooks and the rules file on `cfg.Packs`
+(`PackPlaybook.Data`, `RulesData`: `playbook.LoadFor` and
+`rules.ResolveWithPacks` parse those and never re-read the pack directory,
+so a file changed after the load reaches no run), and applies the
+permissions envelope: defaults
+for the pack's profiles, a ceiling that fails the load naming pack + key,
+unless `override_permissions: true` in the **local** layer (recorded in
+`ResolvedPack.Loosened`). `cfg.Packs`, `cfg.PackEntries` and
+`AgentProfile.Pack` are load-time — NOT in the cfgMu allowlist. A pack
+profile is never written into WORKFLOW.md (`profilesToEntries` skips it;
+the dashboard refuses to edit or delete it). Run provenance (`Pack`,
+`PackLockHash`, `PackOverridePermissions` on `RunEntry`/`CompletedRun`,
+`Pack`/`PackLockHash` on `RunRecord`) is set in `startRun` and copied by
+`recordHistory` / the stall exit only; the pack is a prompt-digest component
+only when present (`TestNoPackDigestIsByteIdenticalToBeforePacks`).
+
+**Delivery is worker-side, never State (pass 2).** The load also keeps each
+skill's lock-checked bytes (`ResolvedPack.SkillFiles`, `ProfileSkills`), the
+MCP servers (`MCPServers`) and a pack profile's command on every other
+runnable backend its pack lists (`AgentProfile.BackendCommands`, load-time).
+`runWorker` calls `preparePackDelivery` (internal/orchestrator/pack_*.go)
+after before_run and defers its cleanup, so every exit removes what it
+wrote: skills go into the worktree as `<pack>.<skill>` under
+`.agents/skills` and `.claude/skills` (info/exclude via
+`workspace.ExcludePaths`, a marker file; a project skill of that name refuses
+the run), or — for an `inlined` backend — into a `## Skills` prompt block
+(`packSkillsBlock`, pure, shared by the worker, startRun's digest and
+`ComposeEvalPrompt`; a digest component only when present,
+`TestNoSkillsDigestIsByteIdenticalToBeforeSkills`). MCP servers
+(`<pack>_<server>`) reach the CLI by `agent.MCPRouteFor`: claude
+`--mcp-config` temp file, codex `-c mcp_servers.*`, opencode
+`OPENCODE_CONFIG_CONTENT` (RunEnv), cursor worktree `.cursor/mcp.json` +
+`--approve-mcps` (a repo file only with the local-layer
+`cursor_approve_repo_mcps`: merged, `--skip-worktree`, restored); omp is a
+registered seam with no route. Env values are never written (names only). A
+run with no route, a missing required variable or an SSH host is refused
+before the agent starts. The added flags go on each turn's command only,
+never on the command an input-required entry records. The dispatch resolver
+uses `BackendCommands` when the issue's backend changes
+(`packBackendCommand`). `itervox pack import` / `update` live in
+`internal/packs/import*.go` / `update.go` (+ cmd/itervox/pack_import_cmd.go).
 
 ### `itervox run` is the same orchestrator in one-shot mode
 
@@ -721,8 +864,16 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   the daemon's blocks (reply envelope, handoffs, run context), then the
   profile tail `profilePromptTail` shares with the eval composer: `## Rules`
   → `## Memory` (#202) → SOUL.md → INSTRUCTIONS.md → `## Playbook: <name>`
-  (#218, worker runs only) → automation instructions / action notice /
-  sub-agent roster. Concatenated and passed to the agent subprocess via
+  (#218, worker runs only) → task instructions (#251) → `## Skills` (an
+  inlined pack backend only) → automation instructions / action notice /
+  sub-agent roster. The project brief's `## Project context` block (approved
+  brief + the issue's goal chain, delimited as untrusted data, redacted,
+  bounded by `knowledge.token_budget`) is NOT in the tail: it goes right
+  after the rendered template body and before the Operator Reply Channel, so
+  every trusted block follows it; a template printing `{{ project.* }}`
+  suppresses it. `TestProjectContextBlockInPromptAfterIssueAndInDigest`
+  pins its place; the approved brief is a digest component (`knowledge`)
+  only when present. Concatenated and passed to the agent subprocess via
   stdin/argv depending on backend. SOUL is the compact identity ("who you
   are"); INSTRUCTIONS is the operational/behavioural rules; the playbook is
   how to approach this kind of task. `TestPromptAssemblyOrderRulesMemorySoul`
@@ -756,9 +907,24 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   `ITERVOX_USER_MEMORY`) and `.itervox/memory.json` (project shared,
   committable: `!/memory.json` / `!.itervox/memory.json` carve-outs, checked
   by repo readiness) on every dispatch (`startRun` → `runHandle.memory`; NOT
-  a cfg field). Pinned entries always, the rest ranked lexically against the
-  issue within `memory.token_budget` and what the rules leave of
-  `memory.prompt_share_tokens` (both load-time, NOT in the cfgMu list).
+  a cfg field). Pinned entries always, the rest ranked by BM25 against the
+  issue (or, with `memory.search: hybrid` and `memory.embeddings.endpoint`,
+  BM25 fused with cached int8 embeddings by reciprocal rank fusion) within
+  `memory.token_budget` and what the rules leave of
+  `memory.prompt_share_tokens` (all load-time, NOT in the cfgMu list).
+  Selection on the loop only reads the in-memory vector cache; embedding
+  calls run off the loop (`warmMemoryAtStart` joined by `memoryWg`, the
+  tracker-poll goroutine, and HTTP goroutines for `memory-search`), and a
+  run whose query vector (or every entry vector) is not cached is ranked,
+  reported and counted as BM25 (`itervox_memory_embedding_fallbacks_total`).
+  The poll's warm-up is bounded by what is left of the poll budget
+  (`StartedAt + Budget`, recorded as `trackerPollResult.MemoryWarm`), so an
+  embeddings outage never reaches the tracker-poll watchdog or
+  `TrackerBreaker`; `memory.embeddings.timeout_ms` is capped at 10000.
+  `Semantic.WarmEntries` is serialized and reads the memory files itself
+  under its lock; an unparseable file never shrinks its vector cache. An id
+  in both files resolves to the project copy everywhere (`scopePrecedence`:
+  selection and `Store`'s `files.find`, so `RecordUse` bumps the copy used).
   Only `active` entries are used (`proposed` lessons wait for approval).
   The run records `MemoryIDs` on `RunEntry`/`CompletedRun`; the selection is
   a prompt-digest component (`PromptParts.Memory`, written only when
@@ -813,6 +979,12 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   to `<basename>.partial.md` so partials are visible to the next agent without
   being mistaken for completed work; `TerminalInputRequired` does not rename
   (the agent will resume).
+- **`.itervox/knowledge/<slug>.md` is the approved project brief** —
+  committable (`!.itervox/knowledge/` carve-out, added by `itervox init
+  --update`), reviewed in git; each section carries a daemon-written
+  `<!-- itervox-source: … -->` citation (kind, id, revision, URL) that
+  staleness compares with the tracker. Proposals and refresh status are
+  runtime (`.itervox/runtime/knowledge/`, already ignored by `runtime/`).
 - **`.itervox/issues/*.md` is the local tracker's data (#85)** — committable
   like `agents/` (`itervox init` adds the `!.itervox/issues/` carve-out). The
   directory is the source of truth: `internal/tracker/local` rescans it on
@@ -859,6 +1031,11 @@ procgroup (stdlib, plus golang.org/x/sys/windows on Windows — own process
 winflock (Windows only, golang.org/x/sys/windows — LockFileEx behind the
           pid, WORKFLOW.md, API-token and hub locks; imports no internal package)
 
+filelock (stdlib, plus winflock on Windows — the cross-process sidecar
+          lock (flock / LockFileEx, polled to a deadline) that serializes a
+          read-modify-write of a shared file: tokens.json (apitokens) and
+          packs.lock.json (packs); imports no other internal package)
+
 metrics (stdlib only — process-wide counters + hand-written Prometheus text
          exposition; a leaf imported by tracker, orchestrator, server,
          logbuffer and depsanalysis. It imports NO internal package: the
@@ -882,12 +1059,18 @@ egress (network egress for isolation: process — the per-run allowlist
         forwarder; imports logging and metrics only; imported by config
         (allowlist entry parsing), agent and orchestrator)
 
-apitokens (stored API tokens + scopes, #214 — imports atomicfs only;
-           used by server, hub and cmd/itervox)
+apitokens (stored API tokens + scopes, #214 — imports atomicfs and
+           filelock only; used by server, hub and cmd/itervox)
 
-memory (managed memory files, selection and the `## Memory` block — imports
-        atomicfs, config, logging; imported by orchestrator, server and
-        cmd/itervox)
+memory (managed memory files, BM25/hybrid selection and the `## Memory`
+        block — imports atomicfs, config, logging, metrics; imported by
+        orchestrator, server and cmd/itervox)
+
+knowledge (the project brief: sources, cited brief compile, staleness,
+           proposals, approve/reject, the `## Project context` block —
+           imports domain, atomicfs, logging; files only, never a
+           tracker or agent; imported by orchestrator, server and
+           cmd/itervox)
 
 gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
          & co. and requires a dir; audited by TestNoRawGitExecOutsideGitexec)
@@ -899,7 +1082,16 @@ rules (layered JSONC rules, #157 — imports config only; used by orchestrator,
        server and cmd/itervox)
 
 playbook (task-type playbooks, #218 — imports config only; used by
-          orchestrator, app and cmd/itervox)
+          orchestrator, app, packs and cmd/itervox)
+
+packs (docs/design/packs.md: manifest parse/validation, install + lock,
+       the config.PackResolver, envelope, doctor checks, import + update —
+       imports agent (MCP route table, command quoter), config, atomicfs,
+       filelock, logging, playbook, rules (+ yaml.v3);
+       registers itself with config from init; imported by cmd/itervox and,
+       blank, internal/evals; never orchestrator or server: run-time
+       delivery is internal/orchestrator/pack_*.go over the load's
+       ResolvedPack, with the CLI shapes in internal/agent/mcp.go)
 
 agent (claude/codex subprocess runners — imports domain, config, egress,
        procgroup, logging)
@@ -913,7 +1105,7 @@ guardrails (agent shims, pre-push hook, approval broker, `itervox hook`
 
 orchestrator (single-goroutine state machine — imports agent, agentactions,
               atomicfs, attest, config, depsanalysis, domain, egress, extsessions, guardrails,
-              logbuffer, logging, memory, metrics, outbox, playbook, prdetector,
+              knowledge, logbuffer, logging, memory, metrics, outbox, playbook, prdetector,
               procgroup, prompt, rules, sysmon, tracker, workspace)
 
 prwatch (GitHub PR events for managed PRs: webhook handler + conditional-
@@ -921,7 +1113,7 @@ prwatch (GitHub PR events for managed PRs: webhook handler + conditional-
 
 app (EnrichIssue business logic — imports domain, tracker; playbook for the card, #218)
 
-server (HTTP API — imports domain, config, apitokens, guardrails, logging, memory, rules)
+server (HTTP API — imports domain, config, apitokens, guardrails, knowledge, logging, memory, rules)
 
 mcpserver (`itervox mcp` stdio MCP server — an HTTP client of the daemon's
            API; imports apitokens and logging only, never orchestrator)

@@ -25,7 +25,7 @@ interface DialogText {
   label: string;
 }
 
-const DIALOG: Record<'ownedStop' | 'handStop' | 'force', DialogText> = {
+const DIALOG: Record<'ownedStop' | 'handStop' | 'ompStop' | 'force', DialogText> = {
   ownedStop: {
     title: 'Stop this session?',
     description:
@@ -37,6 +37,14 @@ const DIALOG: Record<'ownedStop' | 'handStop' | 'force', DialogText> = {
     description:
       'Sends Ctrl-C to the agent in its tmux pane. Itervox did not start it, so it never kills it.',
     label: 'Stop session',
+  },
+  // omp: Esc stops the running turn and omp keeps running. With omp's
+  // input.confirmInterrupt on it asks first, and itervox never answers.
+  ompStop: {
+    title: 'Stop the running turn?',
+    description:
+      'Sends Esc to omp in its tmux pane, which stops its running turn; omp keeps running. If omp asks "Stop current turn?" (input.confirmInterrupt), confirm it in the pane. Itervox did not start it, so it never kills it.',
+    label: 'Send Esc',
   },
   force: {
     title: 'Force stop this session?',
@@ -50,7 +58,16 @@ export function SessionStopControls({ session }: { session: SessionRow }) {
   const [pending, setPending] = useState<Pending>(null);
   const stop = useStopSession();
   const owned = session.owner === 'itervox' && session.kind === 'tmux';
-  const dialog = DIALOG[pending === 'force' ? 'force' : owned ? 'ownedStop' : 'handStop'];
+  const dialog =
+    DIALOG[
+      pending === 'force'
+        ? 'force'
+        : owned
+          ? 'ownedStop'
+          : session.backend === 'omp'
+            ? 'ompStop'
+            : 'handStop'
+    ];
   return (
     <div className="space-y-1.5" data-testid="session-stop-controls">
       {owned && session.adopted && (
@@ -125,9 +142,12 @@ export function SessionStopControls({ session }: { session: SessionRow }) {
 export function ExternalStopHint({ session }: { session: SessionRow }) {
   if (session.owner !== 'external' || session.status !== 'running') return null;
   const kill = session.pid ? `, or kill ${String(session.pid)}` : '';
+  // omp: Esc stops a turn; Ctrl-C only clears the draft, twice quits.
+  const keys = session.backend === 'omp' ? 'Esc stops its turn, Ctrl-C twice quits omp' : 'Ctrl-C';
   return (
     <p data-testid="session-stop-hint" className="text-theme-muted text-xs">
-      Stop it in its own terminal: Ctrl-C{kill}.
+      Stop it in its own terminal: {keys}
+      {kill}.
     </p>
   );
 }
