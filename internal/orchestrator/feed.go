@@ -54,11 +54,16 @@ const (
 	// on its interrupt), "killed" (tmux kill-session) or "interrupted"
 	// (keys sent to a hand-started session that is still running).
 	FeedSessionStopped = "session_stopped"
+	// An operator's Stop sent an interrupt key that may not have stopped
+	// anything (omp's Esc, which omp may spend on something else first);
+	// the CLI keeps running. Outcome "interrupt_sent".
+	FeedSessionInterruptSent = "session_interrupt_sent"
 	// #298: a live terminal attached to / detached from a tmux session (the
 	// identifier is the session id): reason "read_only" or "read_write",
 	// via the caller ("dashboard:<token id>"). Never a terminal byte.
 	FeedTerminalAttached = "terminal_attached"
 	FeedTerminalDetached = "terminal_detached"
+	// FeedPolicyChanged (policy_alert.go) is declared with its producers.
 	// A sandboxed run's egress proxy (agent.egress: allowlist) refused a
 	// connection: the payload holds the run id, the refusal reason as kind
 	// (not_allowed, push_remote, local_address, bad_request) and the
@@ -126,6 +131,14 @@ type FeedPayload struct {
 	// Count is how many line comments an operator's PR review carried
 	// (pr_review_submitted_by_operator, #238).
 	Count int `json:"count,omitempty"`
+	// Source, Files, RunIDs and PossiblyAgent describe a policy change
+	// (policy_changed): who saw it (config_watcher, dispatch, run_exit),
+	// the governing files and config keys (names only), the runs active,
+	// and whether a running unsandboxed agent could have made it.
+	Source        string   `json:"source,omitempty"`
+	Files         []string `json:"files,omitempty"`
+	RunIDs        []string `json:"runIds,omitempty"`
+	PossiblyAgent bool     `json:"possiblyAgent,omitempty"`
 }
 
 // FeedEvent is one feed entry. Seq increases by one per event and never
@@ -162,12 +175,26 @@ func sanitizeFeedEvent(ev FeedEvent) FeedEvent {
 	ev.Kind = sanitizeFailureField(ev.Kind)
 	ev.Identifier = sanitizeFailureField(ev.Identifier)
 	p := &ev.Payload
-	for _, f := range []*string{&p.RunID, &p.RunKind, &p.Profile, &p.Backend, &p.Outcome, &p.Verdict, &p.Kind, &p.Via, &p.MemoryID} {
+	for _, f := range []*string{&p.RunID, &p.RunKind, &p.Profile, &p.Backend, &p.Outcome, &p.Verdict, &p.Kind, &p.Via, &p.MemoryID, &p.Source} {
 		*f = sanitizeFailureField(*f)
 	}
+	p.Files, p.RunIDs = sanitizeFeedList(p.Files), sanitizeFeedList(p.RunIDs)
 	p.PRURL = sanitizeFailureMessage(p.PRURL)
 	p.Reason = sanitizeFailureMessage(p.Reason)
 	return ev
+}
+
+// sanitizeFeedList bounds a name list (maxPolicyNames entries, each a
+// capped label) into a fresh slice.
+func sanitizeFeedList(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(in), maxPolicyNames))
+	for _, s := range in[:min(len(in), maxPolicyNames)] {
+		out = append(out, sanitizeFailureField(s))
+	}
+	return out
 }
 
 // appendFeed assigns ev the next seq, appends it and trims the ring to

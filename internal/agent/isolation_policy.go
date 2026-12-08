@@ -22,7 +22,8 @@ var (
 	// IsolationHomeWrite is the agent CLIs' own state, relative to $HOME:
 	// sessions, settings, credentials refresh, caches.
 	IsolationHomeWrite = []string{".claude", ".claude.json", ".codex", ".cache",
-		".local/share/opencode", ".local/state/opencode", ".config/opencode", ".cursor", ".config/cursor"}
+		".local/share/opencode", ".local/state/opencode", ".config/opencode", ".cursor", ".config/cursor",
+		".omp", ".local/share/omp", ".local/state/omp"}
 
 	// IsolationHomeDeny is never readable, relative to $HOME: credentials
 	// and the daemon's own per-user token stores and dashboard tokens.
@@ -44,6 +45,21 @@ var (
 	// IsolationHomeDeny (which already holds ~/.ssh, ~/.config/gh and
 	// ~/.netrc). Other runs keep reading them, as before.
 	IsolationPatchOutHomeDeny = []string{".git-credentials", ".config/git/credentials", ".config/glab-cli", ".config/hub"}
+
+	// IsolationProjectProtect is the daemon's live policy, relative to the
+	// directory holding WORKFLOW.md: readable, never writable, even when a
+	// writable path of the run (the workspace, the temp directory,
+	// isolation_extra_write) contains it. The workflow file itself is
+	// IsolationInputs.WorkflowFile. An agent's own worktree copies of these
+	// files are other paths and stay writable; only the files the daemon
+	// loads are protected. The token files are already in
+	// IsolationProjectDeny and the hub directory in IsolationHomeDeny.
+	IsolationProjectProtect = []string{".itervox/settings.jsonc", ".itervox/settings.local.jsonc",
+		".itervox/rules.json", ".itervox/rules.local.json", ".referee.yml"}
+
+	// IsolationHomeProtect is the same for the user layers, relative to
+	// $HOME.
+	IsolationHomeProtect = []string{".itervox/settings.jsonc", ".itervox/rules.json"}
 )
 
 // IsolationInputs is what one run's sandbox policy is built from.
@@ -65,6 +81,9 @@ type IsolationInputs struct {
 	ExtraDeny  []string
 	// PatchOut is push: daemon: IsolationPatchOutHomeDeny is denied too.
 	PatchOut bool
+	// WorkflowFile is the daemon's WORKFLOW.md (protected like
+	// IsolationProjectProtect); empty means ProjectDir/WORKFLOW.md.
+	WorkflowFile string
 	// Egress, when set, closes the network but for its allowlist
 	// (agent.egress: allowlist); PrepareIsolation starts the proxy.
 	Egress *EgressInputs
@@ -74,7 +93,7 @@ type IsolationInputs struct {
 // symlink-resolved and exists. Everything not listed is readable and not
 // writable. Where a path is in more than one list, or one list's path lies
 // inside another's, the more specific (deeper) rule wins, and on the same
-// path Deny wins over Read over Write.
+// path Deny wins over Protect over Read over Write.
 type IsolationPolicy struct {
 	// Write is readable and writable.
 	Write []string
@@ -83,6 +102,14 @@ type IsolationPolicy struct {
 	Read []string
 	// Deny is neither readable nor writable.
 	Deny []string
+	// Protect is readable and never writable although it lies inside a
+	// writable path: the daemon's live policy files (WORKFLOW.md, the
+	// settings and rules layers, the referee policy) when a writable path
+	// of the run reaches them, and for one that does not exist yet its
+	// nearest existing directory, whose existing entries are in Write
+	// again (protectAbsent). Only such paths are listed: everything
+	// outside Write is read-only already.
+	Protect []string `json:",omitempty"`
 	// Egress, when set, is the network policy: no network but the proxy
 	// (and the bridged local ports). Nil leaves the network open.
 	Egress *EgressPolicy
@@ -142,11 +169,107 @@ func BuildIsolationPolicy(in IsolationInputs) IsolationPolicy {
 	}
 	deny = append(deny, in.ExtraDeny...)
 
-	return IsolationPolicy{
+	p := IsolationPolicy{
 		Write: resolveExisting(write),
 		Read:  resolveExisting(read),
 		Deny:  resolveExisting(expandGlobs(deny)),
 	}
+	live := livePolicyFiles(in)
+	p.Protect = reachableProtect(p, resolveExisting(live))
+	p.protectAbsent(live, absOrEmpty(in.Workspace))
+	return p
+}
+
+// protectAbsent keeps a live policy file that does not exist yet from being
+// created: a writable path that reaches it would let the agent write a
+// policy layer the daemon then loads (.itervox/rules.local.json,
+// .itervox/settings.local.jsonc). The file's nearest existing directory is
+// protected (it takes no new entries) and each existing entry in it is put
+// back as writable, so only creating something new there is refused —
+// what Landlock already does next to any carved-out file. A symlinked entry
+// is not put back (a rule on it would grant its target). A directory in the
+// run's own workspace is left alone, so the agent can always create files
+// in its worktree.
+func (p *IsolationPolicy) protectAbsent(live []string, workspace string) {
+	if ws, err := filepath.EvalSymlinks(workspace); err == nil {
+		workspace = ws
+	}
+	for _, f := range live {
+		if f == "" || !filepath.IsAbs(f) {
+			continue
+		}
+		if _, err := filepath.EvalSymlinks(f); err == nil {
+			continue
+		}
+		dir := nearestExistingDir(filepath.Dir(f))
+		if dir == "" || slices.Contains(p.Protect, dir) || (workspace != "" && within(dir, workspace)) {
+			continue
+		}
+		if len(reachableProtect(*p, []string{dir})) == 0 {
+			continue // read-only already, or hidden
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		p.Protect = append(p.Protect, dir)
+		for _, e := range entries {
+			c := filepath.Join(dir, e.Name())
+			if e.Type()&os.ModeSymlink != 0 || slices.Contains(p.Protect, c) || slices.Contains(p.Deny, c) || slices.Contains(p.Write, c) {
+				continue
+			}
+			p.Write = append(p.Write, c)
+		}
+	}
+}
+
+// nearestExistingDir is dir, or its nearest existing ancestor,
+// symlink-resolved ("" when none resolves).
+func nearestExistingDir(dir string) string {
+	for {
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			if fi, err := os.Stat(r); err == nil && fi.IsDir() {
+				return filepath.Clean(r)
+			}
+			return ""
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+}
+
+// livePolicyFiles are the daemon's live policy files for in (they may not
+// exist): the workflow file, IsolationProjectProtect and
+// IsolationHomeProtect.
+func livePolicyFiles(in IsolationInputs) []string {
+	var out []string
+	wf := in.WorkflowFile
+	if wf == "" && in.ProjectDir != "" {
+		wf = filepath.Join(in.ProjectDir, "WORKFLOW.md")
+	}
+	if wf != "" {
+		out = append(out, absOrEmpty(wf))
+	}
+	out = append(out, joinAll(in.ProjectDir, IsolationProjectProtect)...)
+	return append(out, joinAll(in.Home, IsolationHomeProtect)...)
+}
+
+// reachableProtect keeps the files a writable path of p reaches and no
+// denied path already hides.
+func reachableProtect(p IsolationPolicy, files []string) []string {
+	var out []string
+	for _, f := range files {
+		if slices.ContainsFunc(p.Deny, func(d string) bool { return within(f, d) }) {
+			continue
+		}
+		if slices.ContainsFunc(p.Write, func(w string) bool { return within(f, w) }) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // joinAll joins each rel onto base; nothing when base is empty.
@@ -242,6 +365,7 @@ type isolationRuleKind int
 const (
 	ruleWrite isolationRuleKind = iota
 	ruleRead
+	ruleProtect
 	ruleDeny
 )
 
@@ -270,6 +394,7 @@ func (p IsolationPolicy) orderedRules() []isolationRule {
 	}
 	add(ruleWrite, p.Write)
 	add(ruleRead, p.Read)
+	add(ruleProtect, p.Protect)
 	add(ruleDeny, p.Deny)
 	sort.SliceStable(rules, func(i, j int) bool {
 		di, dj := pathDepth(rules[i].path), pathDepth(rules[j].path)

@@ -191,9 +191,12 @@ Scans the repository and generates a `WORKFLOW.md` starter file pre-populated wi
 | `--output` | string | `WORKFLOW.md` | Output file path |
 | `--workflow` | string | `WORKFLOW.md` | Workflow path to migrate when `--update` is set |
 | `--dir` | string | `.` | Directory to scan for repo metadata |
-| `--force` | bool | `false` | Overwrite output file if it already exists |
+| `--force` | bool | `false` | Overwrite output file if it already exists. With `--from-omp` it never replaces an existing `WORKFLOW.md` (the import always goes into it): it only lets the import move a stale `WORKFLOW.md.bak` aside to `WORKFLOW.md.bak.<UTC time>` and write a new backup |
 | `--update` | bool | `false` | Migrate an existing workflow to the latest schema, and move its layered settings to `.itervox/settings.jsonc`, without requiring `--tracker` |
-| `--dry-run` | bool | `false` | With `--update`: print the settings file the move would write and the keys that would leave `WORKFLOW.md`; write nothing |
+| `--dry-run` | bool | `false` | With `--update`: print the settings file the move would write and the keys that would leave `WORKFLOW.md`; with `--from-omp`: print the whole import plan. Writes nothing |
+| `--from-omp` | bool | `false` | Import an Oh My Pi (omp) setup from `.omp/`: the default agent becomes omp (`agent.command: omp --model <task or default role>`, `agent.backend: omp`, written to `.itervox/settings.jsonc`; the previous value is printed), agents become `backend: omp` profiles, `modelRoles` set their models, commands become playbooks, `tools.approvalMode` sets `permission_mode` (and `agent.permission_mode` when the default agent switches; each existing profile that sets no `permission_mode` is first pinned to the mode it runs with now, and the plan lists the pins) and `tools.restrictedFolders` join `guardrails.lanes.human`. Into an existing `WORKFLOW.md` (no `--tracker` needed; `WORKFLOW.md.bak` first; never scaffolded again, even with `--force`), or with `--tracker` on a new project. Never overwrites a profile or playbook. See [Migrate from Oh My Pi](/guides/migrate-from-omp/). |
+| `--omp-user` | bool | `false` | With `--from-omp`: also read omp's user directory (`~/.omp/agent`, honouring `OMP_PROFILE` and `PI_CODING_AGENT_DIR`); the project's definitions win |
+| `--keep-default` | bool | `false` | With `--from-omp`: leave the default agent (`agent.command` / `agent.backend`) as it is and add an `omp-worker` profile instead |
 | `--template` | string | `""` | Starter template: `minimal`, `full`, `rate-limit-fallback`, `pr-review` or `daily-qa` (see [Starter templates](#starter-templates)). Without it, init writes the standard scaffold: implementer, reviewer, input-responder and deps-analyzer profiles and no automations. Combines with `--preset cross-review` and works with every `--tracker` and `--runner`. |
 | `--preset` | string | `""` | `cross-review`: the runner writes, and two read-only reviewers, one on each backend, review every successful run (`reviewer_profiles`, `review_quorum: any_block`, `auto_review`). Without it, init offers the preset `[y/N]` in a terminal when both `claude` and `codex` are installed. See [Cross-review preset](/guides/cross-review/). |
 | `--issue-template` | bool | `false` | Add the agent-ready issue template without asking: `.github/ISSUE_TEMPLATE/agent-task.md` for GitHub (never over an existing file), printed for Linear. Without it, init asks `[y/N]` when run in a terminal and skips the question otherwise (it never waits on a pipe). With a workflow already at `--output` (and no `--force`), `init --issue-template` adds only the template and changes nothing else. See [Agent-ready issue template](/guides/github-issues/#agent-ready-issue-template). |
@@ -282,11 +285,15 @@ itervox init --tracker github --force
 # Migrate an existing inline-profile workflow to schema 2 profile files,
 # and move its settings to .itervox/settings.jsonc (preview with --dry-run)
 itervox init --update --workflow WORKFLOW.md
+
+# Import an Oh My Pi (omp) setup into this project (preview first)
+itervox init --from-omp --dry-run
+itervox init --from-omp
 ```
 
 `itervox init --update` creates `WORKFLOW.md.bak`, extracts each legacy inline `agent.profiles.<name>.prompt` into `.itervox/agents/<name>/INSTRUCTIONS.md`, creates compact `SOUL.md` files, rewrites the profile to `soul_file` and `instructions_file`, and sets `itervox_schema_version: 2` as the first key of the front matter. Schema 2 requires a `command` on every profile that is not built in: a profile without one gets `agent.command` (its issues ran on `agent.command` before, since the older daemon ignored a profile with no command), or its own backend's CLI when it names another backend (`backend: codex` → `codex`), and the migration prints each command it set. It also patches broad root `.gitignore` rules so `.itervox/agents/**` remains committable, and adds `.WORKFLOW.md.lock` (the edit lock), `WORKFLOW.md.bak` and the local settings and rules layers to the root `.gitignore` — creating it in a git repository that has none. The runtime files inside `.itervox/` (`daemon.pid`, `dashboard_url`, `HEARTBEAT.md`, `tokens.json.lock`, `runtime/`, `run/`) are ignored by `.itervox/.gitignore`. Run again on a migrated project, it prints `nothing to migrate` and exits `0` without reading or writing `WORKFLOW.md.bak`. Comments, key order, quoting and indent width in `WORKFLOW.md` are preserved — only the migrated keys change, so the diff against `WORKFLOW.md.bak` is small enough to review line by line.
 
-Then (#239) it moves the layered settings out of the front matter — `tracker`, `hooks`, `dependencies`, `automations`, `agent`, `hub`, `polling`, `server` and `workspace` — into `.itervox/settings.jsonc`, keeping the YAML comments as `//` comments and every comment already in that file. `WORKFLOW.md` keeps the prompt (its body), the schema marker, the non-layered sections, `agent.profiles`, `agent.available_models` and the legacy `agent.reviewer_prompt`. A secret moves only as a `$VAR` reference; a key holding an inline secret stays in `WORKFLOW.md` and is named. A key the settings file already sets keeps the file's value (it was already in effect). Nothing in effect changes: the move is refused if the merged config would differ. `WORKFLOW.md.bak` holds the workflow as it was before the run (an existing backup is not overwritten without `--force`), and `--dry-run` prints the result without writing anything. See [Moving settings out of WORKFLOW.md](/guides/settings-migration/).
+Then (#239) it moves the layered settings out of the front matter — `tracker`, `hooks`, `dependencies`, `automations`, `agent`, `hub`, `memory`, `polling`, `server` and `workspace` — into `.itervox/settings.jsonc`, keeping the YAML comments as `//` comments and every comment already in that file. `WORKFLOW.md` keeps the prompt (its body), the schema marker, the non-layered sections, `agent.profiles`, `agent.available_models` and the legacy `agent.reviewer_prompt`. A secret moves only as a `$VAR` reference; a key holding an inline secret stays in `WORKFLOW.md` and is named. A key the settings file already sets keeps the file's value (it was already in effect). Nothing in effect changes: the move is refused if the merged config would differ. `WORKFLOW.md.bak` holds the workflow as it was before the run (an existing backup is not overwritten without `--force`), and `--dry-run` prints the result without writing anything. See [Moving settings out of WORKFLOW.md](/guides/settings-migration/).
 
 A fresh `itervox init` (every `--template` and `--preset`, and `itervox quickstart`) already writes the layered settings to `.itervox/settings.jsonc` and leaves `WORKFLOW.md` with the schema marker, the non-layered sections, the profiles and the prompt, so a new project starts with nothing deprecated.
 
@@ -354,7 +361,7 @@ Isolation
   landlock: available
   profiles with isolation: process: coder
   sandbox: landlock
-  writable: <workspace>, <worktree git dir>, <shared git objects, refs, logs>, <temp dir>, ~/.claude, ~/.claude.json, ~/.codex, ~/.cache, ~/.local/share/opencode, ~/.local/state/opencode, ~/.config/opencode, ~/.cursor, ~/.config/cursor (+ isolation_extra_write)
+  writable: <workspace>, <worktree git dir>, <shared git objects, refs, logs>, <temp dir>, ~/.claude, ~/.claude.json, ~/.codex, ~/.cache, ~/.local/share/opencode, ~/.local/state/opencode, ~/.config/opencode, ~/.cursor, ~/.config/cursor, ~/.omp, ~/.local/share/omp, ~/.local/state/omp (+ isolation_extra_write)
   unreadable: ~/.ssh, ~/.aws, …, every other workspace under /Users/me/.itervox/workspaces/app-1a2b3c4d (+ isolation_extra_deny)
   network: allowed; hooks: not sandboxed
 ```
@@ -429,6 +436,18 @@ itervox token ... --hub        # the hub's own token store
 Manages the stored API tokens in `.itervox/tokens.json` next to `--workflow` (default `WORKFLOW.md`): named tokens with a `viewer`, `operator` or `admin` scope, kept as SHA-256 hashes only (mode 0600, gitignored). It writes the file directly, so it works with or without a running daemon; a running daemon picks up the change within a second, without a restart. `create` and `rotate` print the new secret (`itx_…`) once, alone on stdout, with the details on stderr — store it right away. `--expires` takes `90d`, `12h`, a date or an RFC 3339 time (default: never). `rotate` keeps the token's id, name, scope and expiry; with no `ID` it rotates the one stored admin token. `ITERVOX_API_TOKEN` (or the auto-generated token) is always admin and not in the store. A stored token also works as `ITERVOX_API_TOKEN` for `itervox watch` and the quick actions, within its scope. See [Security & access tokens](/guides/security/).
 
 `--hub` (#228) points every subcommand at the [hub](/guides/hub/)'s own store, `~/.itervox/hub/tokens.json`, instead of the project's: hub tokens open the hub URL, and their scope caps what the hub may do on every member (`itervox token create --hub --name phone --scope viewer`).
+
+## `itervox knowledge` — Project briefs
+
+```bash
+itervox knowledge status
+itervox knowledge show SLUG [--proposal]
+itervox knowledge approve SLUG
+itervox knowledge reject SLUG
+itervox knowledge refresh [SLUG]
+```
+
+The [project brief](/guides/project-brief/) (`knowledge.enabled`). `status` lists every project with a brief, a proposal or a refresh status: its cited sources, stale sections, the pending proposal and the last check. `show` prints the approved brief, or with `--proposal` the proposal waiting for approval. `approve` writes the proposal to `.itervox/knowledge/<slug>.md` (review and commit it); `reject` discards it, and the same source revisions are not proposed again. These four work on the files next to `--workflow` and need no daemon. `refresh` asks the running daemon (like the quick actions: `--url`, `--project`) to re-read the tracker for one project, or every project it has seen, at its next tick. Exit codes: 0 done, 1 failed, 2 usage.
 
 ## `itervox attest` — Check signed check records
 
@@ -526,6 +545,25 @@ entry as `"$CLAUDE_PROJECT_DIR"/<path>`. `--print` shows the entry and writes
 nothing. The hook reads the command before the shell expands it: a
 convenience layer, not the enforcement the shims give the runs Itervox
 starts.
+
+## `itervox pack` — Packs
+
+```bash
+itervox pack new DIR --name publisher/name
+itervox pack validate DIR|ZIP
+itervox pack install DIR|ZIP [--yes] [--workflow WORKFLOW.md]
+itervox pack list [--json] [--workflow WORKFLOW.md]
+itervox pack enable NAME[@RANGE] [--profiles a,b] [--local] [--workflow WORKFLOW.md]
+itervox pack disable NAME [--local] [--workflow WORKFLOW.md]
+itervox pack remove NAME@VERSION [--workflow WORKFLOW.md]
+itervox pack update NAME [--yes] [--workflow WORKFLOW.md]
+itervox pack import DIR|ZIP --out DIR [--name publisher/name] [--version X.Y.Z] [--agents-md instructions|rules] [--dry-run]
+itervox pack schema
+```
+
+`install` prints the pack's permissions envelope, the exact `verify` commands, its MCP servers and the tools it needs, then asks before it copies the pack to `.itervox/packs/` and records it in `.itervox/packs.lock.json`; without a terminal it needs `--yes`. `enable` and `disable` edit the `packs` list of `.itervox/settings.jsonc` (`--local`: `.itervox/settings.local.jsonc`). `update` reads the pack again from the source the lock recorded, and installs a newer version only when the enabled range selects it (old version kept, lock rewritten atomically). `import` converts a Claude Code plugin, a project `.claude` tree, Codex skills and `AGENTS.md`, Cursor rules or an OpenCode tree into a pack directory with a conservative envelope, prints what it imported and dropped (hooks, plugins, remote MCP servers, secret values), and validates the result; `--dry-run` writes nothing. `itervox doctor` reports missing tools, lock mismatches, a loosened envelope, unsupported backends, incompatible daemon versions and where a pack's MCP servers cannot be delivered. See [Packs](/guides/packs/).
+
+---
 
 ## `itervox config` — Settings and where they come from
 
