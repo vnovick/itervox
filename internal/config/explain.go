@@ -113,13 +113,14 @@ func Explain(workflowPath string) ([]Setting, error) {
 	if err != nil {
 		return nil, err
 	}
+	packLayer := packsLayer(wf.Config, layers)
 	merged, sources := mergeLayers(wf.Config, layers)
 	wf.Config = merged
 
 	explainMu.Lock()
 	r := &settingsRecorder{paths: map[uintptr]string{mapID(merged): ""}, values: map[string]any{}}
 	explaining.Store(r)
-	cfg, err := fromWorkflow(wf, workflowPath)
+	cfg, err := fromWorkflow(wf, workflowPath, packLayer)
 	explaining.Store(nil)
 	explainMu.Unlock()
 	if err != nil {
@@ -163,6 +164,7 @@ func Explain(workflowPath string) ([]Setting, error) {
 		s.Value = redactSetting(key, s.Value)
 		out = append(out, s)
 	}
+	out = append(out, packSettings(cfg)...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out, nil
 }
@@ -200,6 +202,7 @@ var effectiveValues = map[string]func(*Config) any{
 var readByHand = []string{
 	"agent.backend_fallback",
 	"automations",
+	"packs",
 	"tracker.filter",
 	"tracker.sync",
 	"server.allow_unauthenticated_lan",

@@ -158,6 +158,8 @@ type OrchestratorEvent struct { //nolint:revive
 	Lesson *LessonReport
 	// Reverts reports a reverted-PR scan (EventRevertsScanned, #217).
 	Reverts *RevertScanReport
+	// Knowledge reports a project brief refresh (EventKnowledgeRefreshed).
+	Knowledge *KnowledgeReport
 	// PROutcome is an observed PR state (EventPROutcome).
 	PROutcome *PROutcomeReport
 	// ExternalScan is a discovery pass (EventExternalSessionsDiscovered).
@@ -189,6 +191,8 @@ type OrchestratorEvent struct { //nolint:revive
 	deferReply chan bool
 	// feed is the payload of EventFeedRecorded (#213).
 	feed *FeedEvent
+	// policyFiles is the payload of EventPolicyFilesChanged.
+	policyFiles []string
 	// runContext is the payload of EventRunContext (#215).
 	runContext *runContextUpdate
 	// dispatchPause is the payload of EventSetDispatchPause (#213).
@@ -469,6 +473,13 @@ type RunEntry struct {
 	// block (#202), in block order. Set once at dispatch (startRun) and
 	// never mutated; shared with snapshot copies like RuleIDs.
 	MemoryIDs []string
+	// MemoryCandidateIDs are the ids memory selection ranked for this run
+	// (active, in scope; pinned first, at most 100), so outcomes can compare
+	// what memory could have given a run with what it did (MemoryIDs).
+	// MemorySearch is how they were ranked: "bm25" or "hybrid". Set once at
+	// dispatch (startRun) and never mutated; shared like MemoryIDs.
+	MemoryCandidateIDs []string
+	MemorySearch       string
 	// PromptDigest / PromptParts identify the prompt version the run was
 	// dispatched with (#186): SHA-256 over SOUL.md, INSTRUCTIONS.md, the
 	// resolved rules, the memory block (#202) and the prompt template (see
@@ -481,6 +492,14 @@ type RunEntry struct {
 	// "keyword"); empty when it had none. Set once at dispatch (startRun).
 	Playbook       string
 	PlaybookSource string
+	// Pack / PackLockHash name the enabled pack the run's profile came from
+	// ("publisher/name@version") and the lock hash of its files
+	// (docs/design/packs.md §8); PackOverridePermissions is set when the
+	// local layer let project settings loosen that pack's envelope. Set
+	// once at dispatch (startRun); empty for a project profile.
+	Pack                    string
+	PackLockHash            string
+	PackOverridePermissions bool
 	// Steers are the operator messages delivered to this run (#186), redacted
 	// and bounded (maxRunSteers, maxRunSteerBytes); SteersDropped counts the
 	// older ones the bound let go. Appended by the event loop on
@@ -488,6 +507,16 @@ type RunEntry struct {
 	// it (copyRunningMap).
 	Steers        []RunSteer
 	SteersDropped int
+	// PolicyChanged names the governing files and config keys that changed
+	// while the run ran (policy_fingerprint.go): computed by the worker at
+	// its exit, set once by the exit handler. Names only. Never written
+	// through.
+	PolicyChanged []string
+	// ReviewerBlockReason is set on a read-only reviewer's exit when its
+	// verdict must count as a block whatever the verdict file says (it
+	// changed the branch, or its baseline is unknown). Worker-computed,
+	// read by the exit handler (applyReviewerBlock).
+	ReviewerBlockReason string
 	// ContinuedFromReview marks a worker run that was given an operator
 	// review queued while no run was live; ReviewComments counts its line
 	// comments. Set once at dispatch (startRun).
@@ -545,6 +574,10 @@ type CompletedRun struct {
 	// MemoryIDs are the memory entries the run's prompt carried (#202);
 	// empty when it had none.
 	MemoryIDs []string `json:"memoryIDs,omitempty"`
+	// MemoryCandidateIDs / MemorySearch are what memory selection ranked
+	// for the run and how (see RunEntry); empty when memory was off.
+	MemoryCandidateIDs []string `json:"memoryCandidateIDs,omitempty"`
+	MemorySearch       string   `json:"memorySearch,omitempty"`
 	// RunID is the run's ID (#125, #186); empty for entries written before
 	// it was recorded.
 	RunID string `json:"runID,omitempty"`
@@ -557,10 +590,23 @@ type CompletedRun struct {
 	// Playbook is the task-type playbook the run was given (#218); empty
 	// when it had none.
 	Playbook string `json:"playbook,omitempty"`
+	// Pack / PackLockHash name the pack the run's profile came from and its
+	// lock hash (docs/design/packs.md §8); PackOverridePermissions marks a
+	// run whose pack envelope the local layer let project settings loosen.
+	// Empty for a project profile.
+	Pack                    string `json:"pack,omitempty"`
+	PackLockHash            string `json:"packLockHash,omitempty"`
+	PackOverridePermissions bool   `json:"packOverridePermissions,omitempty"`
 	// Steers are the operator messages delivered to the run (#186), redacted
 	// and bounded; SteersDropped counts older ones the bound let go.
 	Steers        []RunSteer `json:"steers,omitempty"`
 	SteersDropped int        `json:"steersDropped,omitempty"`
+	// PolicyChanged names the files that govern agents (WORKFLOW.md, the
+	// settings and rules layers, playbooks, profiles, the referee policy)
+	// and the config keys of the run's profile ("config:agent.push") that
+	// changed between the run's start and its exit. Names only; empty when
+	// nothing changed or the run recorded no fingerprint.
+	PolicyChanged []string `json:"policyChanged,omitempty"`
 	// BranchName is the branch the run worked on (#201): the branch its exit
 	// reported, else the issue's worktree branch. PRURL is the PR the run
 	// created or continued; empty when it reported none. Repo Analysis
@@ -859,6 +905,15 @@ type State struct {
 	// failures; reset by a successful poll. Drives the Warn→Error escalation
 	// at PollFailureEscalationThreshold and the /ready probe (CORE-043).
 	ConsecutivePollFailures int
+	// PolicyBaseline is the governing-file fingerprint the latest dispatch
+	// read (policy_alert.go): the next dispatch compares its own with it,
+	// so a change made while runs are active is raised. Session-scoped, not
+	// persisted.
+	PolicyBaseline map[string]string
+	// PolicyBaselineOwn names the PolicyBaseline files only that dispatch's
+	// profile contributed (its soul_file / instructions_file), so a dispatch
+	// of another profile does not count them as changed.
+	PolicyBaselineOwn []string
 	// RecentFailures is the bounded (RecentFailuresCap) ring of operator-
 	// relevant failures, oldest first by RecordedAt (CORE-046). Appended only
 	// by the event loop — in-loop producers call appendRecentFailure, off-loop
@@ -1158,6 +1213,12 @@ type State struct {
 	LessonRevertsSeen  map[string]time.Time
 	RevertScanAt       time.Time
 	RevertScanInFlight bool
+
+	// Knowledge is the project brief's refresh bookkeeping: the projects
+	// polls saw, when each was last refreshed, the operator's refresh
+	// requests and the one refresh in flight (generation-checked by Seq).
+	// Event-loop state, session-scoped, not persisted (knowledge.go).
+	Knowledge KnowledgeState
 
 	// RunContexts holds, per run ID, what the run is doing (#215): its last
 	// assistant step and tool call (redacted, bounded, never tool output),

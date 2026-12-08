@@ -21,6 +21,9 @@ import (
 	"github.com/vnovick/itervox/internal/atomicfs"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/orchestrator"
+	// A live eval loads the project's configuration, packs included
+	// (docs/design/packs.md): link the pack resolver.
+	_ "github.com/vnovick/itervox/internal/packs"
 )
 
 // LiveOptInEnv must be "1" for RunLive to start any agent: live mode spends
@@ -305,7 +308,7 @@ func runLiveScenario(ctx context.Context, cfg *config.Config, sc Scenario, opts 
 	timeouts := config.ProfileTimeouts(profile, backend, cfg.Agent.Command, config.RunTimeouts{ReadMs: 2 * timeoutMs, TurnMs: timeoutMs})
 	result, runErr := opts.Runner.RunTurn(turnCtx, slog.New(slog.NewTextHandler(opts.Log, nil)), onProgress, nil,
 		composed.Text, sb.Workspace, runnerCommand, "", "", timeouts.ReadMs, min(timeouts.TurnMs, timeoutMs),
-		agent.ParsePermissionMode(profile.PermissionMode))
+		agent.ResolvePermissionMode(profile.PermissionMode, cfg.Agent.PermissionMode))
 	run.Tokens = usedTokens(result)
 	if result.CostUSD != nil {
 		run.CostUSD = *result.CostUSD

@@ -75,6 +75,13 @@ type ReviewComment struct {
 	Path string `json:"path"`
 	Line int    `json:"line,omitempty"`
 	Body string `json:"body"`
+	// Priority ranks the finding: "P0" (must fix, blocks merge), "P1"
+	// (should fix before merge), "P2" (fix soon) or "P3" (nit). Optional.
+	// Decoding accepts any JSON value (reviewPriority: a string is
+	// normalized, an integer 0..3 is "P0".."P3") and anything unrecognized
+	// becomes "" (unprioritised), never an error. A "P0" comment turns an
+	// approve into a block (EffectiveReviewVerdict).
+	Priority string `json:"priority,omitempty"`
 }
 
 // ReviewOutcome is the combined result of every reviewer that ran.
@@ -100,7 +107,7 @@ type ReviewOutcome struct {
 func EvaluateReviewQuorum(verdicts []ReviewVerdict, quorum string) ReviewOutcome {
 	out := ReviewOutcome{Quorum: quorum}
 	for _, v := range verdicts {
-		if NormalizeReviewVerdict(v.Verdict) == ReviewVerdictBlock {
+		if EffectiveReviewVerdict(v) == ReviewVerdictBlock {
 			out.Blocks++
 			continue
 		}
@@ -196,8 +203,8 @@ func ReadReviewVerdict(workdir, identifier, profile string, now time.Time) (Revi
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return ReviewVerdict{}, fmt.Errorf("orchestrator: parse review verdict: %w", err)
 	}
+	parsed = normalizeVerdictFindings(parsed)
 	parsed.Profile = profile
-	parsed.Verdict = NormalizeReviewVerdict(parsed.Verdict)
 	parsed.RecordedAt = now
 	return parsed, nil
 }
@@ -248,8 +255,8 @@ func finishedVerdict(profile string, verdict ReviewVerdict, verdictErr error, no
 			Reasons: []string{"no parseable verdict recorded: " + verdictErr.Error()},
 		}
 	}
+	verdict = normalizeVerdictFindings(verdict)
 	verdict.Profile = profile
-	verdict.Verdict = NormalizeReviewVerdict(verdict.Verdict)
 	verdict.RecordedAt = now
 	return verdict
 }
@@ -303,8 +310,9 @@ func closeChainIfNotStarted(state *State, issue domain.Issue, reviewerProfile st
 // recordSingleReview keeps the verdict of a single-reviewer review as the
 // issue's review (#135), so the dashboard shows it like a chain's: the
 // verdict replaces the previous round's, and the outcome is that one vote.
-func (o *Orchestrator) recordSingleReview(state *State, identifier, profile string, now time.Time) {
+func (o *Orchestrator) recordSingleReview(state *State, identifier, profile, blockReason string, now time.Time) {
 	verdict, err := o.readFinishedVerdict(identifier, profile, now)
+	verdict = applyReviewerBlock(verdict, err, blockReason)
 	v := finishedVerdict(profile, verdict, err, now)
 	state.ReviewVerdicts[identifier] = []ReviewVerdict{v}
 	state.ReviewOutcomes[identifier] = EvaluateReviewQuorum(state.ReviewVerdicts[identifier], o.cfg.Agent.ReviewQuorum)
@@ -325,11 +333,12 @@ func (o *Orchestrator) advanceReviewChainForIssue(
 	state State,
 	issue domain.Issue,
 	finishedProfile string,
+	blockReason string,
 	now time.Time,
 ) State {
 	chain := o.reviewerChainCfg()
 	if len(chain) <= 1 {
-		o.recordSingleReview(&state, issue.Identifier, finishedProfile, now)
+		o.recordSingleReview(&state, issue.Identifier, finishedProfile, blockReason, now)
 		return state
 	}
 	if _, inFlight := state.ReviewChainIndex[issue.Identifier]; !inFlight {
@@ -337,6 +346,9 @@ func (o *Orchestrator) advanceReviewChainForIssue(
 	}
 
 	verdict, verdictErr := o.readFinishedVerdict(issue.Identifier, finishedProfile, now)
+	// The worker's in-memory block wins over a verdict file it could not
+	// rewrite: a reviewer that changed the branch never counts as an approve.
+	verdict = applyReviewerBlock(verdict, verdictErr, blockReason)
 
 	next, done := AdvanceReviewChain(
 		&state, issue.Identifier, finishedProfile, verdict, verdictErr,

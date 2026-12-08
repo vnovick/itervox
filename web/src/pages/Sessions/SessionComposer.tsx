@@ -23,6 +23,24 @@ export const TMUX_CONTROL_HINT =
   'Run claude inside tmux and enable sessions.tmux_control to control it from here.';
 
 /**
+ * The CLIs whose hand-started sessions tmux control can drive (the
+ * daemon's cliPaneKeys); another CLI's session stays read-only even in a
+ * tmux pane, so no tmux notice applies.
+ */
+const TMUX_CONTROL_BACKENDS: ReadonlySet<string> = new Set(['claude', 'codex', 'omp']);
+
+function tmuxCanControl(session: SessionRow): boolean {
+  if (session.owner === 'itervox') return session.kind === 'tmux';
+  return session.backend === undefined || TMUX_CONTROL_BACKENDS.has(session.backend);
+}
+
+/** The tmux hint naming the session's own CLI (claude when unknown). */
+function tmuxControlHint(backend: string | undefined): string {
+  if (!backend || backend === 'claude') return TMUX_CONTROL_HINT;
+  return TMUX_CONTROL_HINT.replace('Run claude', `Run ${backend}`);
+}
+
+/**
  * The composer of one session tab that is not controlled through tmux
  * (those use TmuxControls). A hand-started session is read-only; with tmux
  * missing, so is a tmux session, and the composer says how to install it.
@@ -36,7 +54,7 @@ export function SessionComposer({ session, inlineInput, tmux }: SessionComposerP
   const dismissInput = useDismissInput();
   const send = useSendSessionMessage();
 
-  const tmuxSession = session.owner !== 'itervox' || session.kind === 'tmux';
+  const tmuxSession = tmuxCanControl(session);
   if (tmuxSession && tmux && !tmux.available) {
     return <TmuxMissingComposer tmux={tmux} />;
   }
@@ -55,9 +73,9 @@ export function SessionComposer({ session, inlineInput, tmux }: SessionComposerP
           </p>
         )}
         <ExternalStopHint session={session} />
-        {tmux && (
+        {tmux && tmuxSession && (
           <p data-testid="session-tmux-hint" className="text-theme-muted text-xs">
-            {TMUX_CONTROL_HINT}
+            {tmuxControlHint(session.backend)}
           </p>
         )}
       </div>

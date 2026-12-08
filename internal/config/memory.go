@@ -1,5 +1,12 @@
 package config
 
+import (
+	"log/slog"
+	"os"
+	"slices"
+	"strings"
+)
+
 // Memory defaults (#202).
 const (
 	// DefaultMemoryTokenBudget is the most tokens a run's `## Memory` block
@@ -10,7 +17,28 @@ const (
 	// memory gets what the rules leave, up to token_budget. Rules are never
 	// cut.
 	DefaultMemoryPromptShareTokens = 8000
+	// DefaultMemoryEmbeddingsTimeoutMs bounds one embeddings request; past
+	// it the selection falls back to BM25.
+	DefaultMemoryEmbeddingsTimeoutMs = 2000
+	// MaxMemoryEmbeddingsTimeoutMs caps memory.embeddings.timeout_ms: the
+	// poll's warm-up runs inside the tracker-poll budget, and an optional
+	// embeddings server must never hold a poll near its watchdog.
+	MaxMemoryEmbeddingsTimeoutMs = 10_000
 )
+
+// Memory search modes (memory.search).
+const (
+	// MemorySearchBM25 ranks entries with BM25 over their text and tags
+	// (pure Go, no setup). The default.
+	MemorySearchBM25 = "bm25"
+	// MemorySearchHybrid fuses BM25 with embedding similarity (reciprocal
+	// rank fusion). Needs memory.embeddings.endpoint; without one it is
+	// BM25.
+	MemorySearchHybrid = "hybrid"
+)
+
+// MemorySearchModes lists the accepted memory.search values.
+var MemorySearchModes = []string{MemorySearchBM25, MemorySearchHybrid}
 
 // MemoryConfig is the memory: block (#202): managed memory injected into
 // each run. Read once at startup (load-time config, not in the cfgMu
@@ -27,18 +55,110 @@ type MemoryConfig struct {
 	// shrinks by the rules block's size so the two never exceed it (pinned
 	// entries excepted). Default 8000.
 	PromptShareTokens int
+	// Search is how entries are ranked: "bm25" (default) or "hybrid"
+	// (BM25 fused with embeddings from Embeddings.Endpoint).
+	Search string
+	// Embeddings is the optional embeddings server hybrid search uses.
+	Embeddings MemoryEmbeddingsConfig
 	// Lessons configures the lessons Itervox proposes (#203).
 	Lessons LessonsConfig
+}
+
+// MemoryEmbeddingsConfig is memory.embeddings: an OpenAI-compatible
+// `/v1/embeddings` endpoint (a local Ollama, llama.cpp or LM Studio server,
+// for example). Load-time config, not in the cfgMu allowlist. Unused unless
+// Endpoint is set and memory.search is "hybrid".
+type MemoryEmbeddingsConfig struct {
+	// Endpoint is the full embeddings URL, e.g.
+	// http://127.0.0.1:11434/v1/embeddings. Empty: no embeddings.
+	Endpoint string
+	// Model is the model name sent with each request.
+	Model string
+	// Dimensions, when positive, is sent as the requested vector size
+	// (servers that support it shorten their vectors). 0: the model's own.
+	Dimensions int
+	// TimeoutMs bounds one embeddings request. Default 2000.
+	TimeoutMs int
+	// APIKey is sent as a bearer token when set; in a settings file only as
+	// a $VAR reference (resolved from the environment at load).
+	APIKey string
+	// APIKeyUnsetVar is the variable api_key names when that variable is
+	// not set at load (APIKey is then empty, and an endpoint that needs a
+	// key answers 401: memory stays on BM25). Derived, not a setting.
+	APIKeyUnsetVar string
+}
+
+// HybridSearch reports whether runs rank memory with embeddings: memory is
+// on, memory.search is "hybrid" and an endpoint is configured.
+func (m MemoryConfig) HybridSearch() bool {
+	return m.Enabled && m.Search == MemorySearchHybrid && m.Embeddings.Endpoint != ""
+}
+
+// EmbeddingsKeyWarning is why hybrid memory search will likely fall back
+// to BM25: memory.embeddings.api_key names an environment variable that is
+// not set. "" when hybrid search is off or the key resolved. Logged at load
+// and reported by itervox doctor.
+func (m MemoryConfig) EmbeddingsKeyWarning() string {
+	if !m.HybridSearch() || m.Embeddings.APIKeyUnsetVar == "" {
+		return ""
+	}
+	return "memory.embeddings.api_key names $" + m.Embeddings.APIKeyUnsetVar +
+		", which is not set: embeddings requests carry no key, and memory search falls back to BM25 if the server needs one"
 }
 
 // parseMemoryConfig reads the memory: block. Zero or negative budgets fall
 // back to the defaults (use enabled: false to turn memory off).
 func parseMemoryConfig(m map[string]any) MemoryConfig {
+	mc := parseMemoryBlock(m)
+	if w := mc.EmbeddingsKeyWarning(); w != "" {
+		slog.Warn("config: " + w)
+	}
+	return mc
+}
+
+func parseMemoryBlock(m map[string]any) MemoryConfig {
 	return MemoryConfig{
 		Enabled:           boolField(m, "enabled", true),
 		TokenBudget:       positiveIntField(m, "token_budget", DefaultMemoryTokenBudget),
 		PromptShareTokens: positiveIntField(m, "prompt_share_tokens", DefaultMemoryPromptShareTokens),
+		Search:            parseMemorySearch(m),
+		Embeddings:        parseMemoryEmbeddings(nestedMap(m, "embeddings")),
 		Lessons:           parseLessonsConfig(nestedMap(m, "lessons")),
+	}
+}
+
+// parseMemorySearch reads memory.search; an unknown value is BM25 (logged).
+func parseMemorySearch(m map[string]any) string {
+	v := strings.ToLower(strings.TrimSpace(strField(m, "search", MemorySearchBM25)))
+	if !slices.Contains(MemorySearchModes, v) {
+		slog.Warn("config: memory.search is not bm25 or hybrid; using bm25", "value", v)
+		return MemorySearchBM25
+	}
+	return v
+}
+
+// parseMemoryEmbeddings reads memory.embeddings. A non-positive timeout
+// falls back to the default and one above MaxMemoryEmbeddingsTimeoutMs is
+// capped there; a negative dimensions value is 0.
+func parseMemoryEmbeddings(m map[string]any) MemoryEmbeddingsConfig {
+	timeout := positiveIntField(m, "timeout_ms", DefaultMemoryEmbeddingsTimeoutMs)
+	if timeout > MaxMemoryEmbeddingsTimeoutMs {
+		slog.Warn("config: memory.embeddings.timeout_ms is above its maximum; capped",
+			"value", timeout, "max", MaxMemoryEmbeddingsTimeoutMs)
+		timeout = MaxMemoryEmbeddingsTimeoutMs
+	}
+	rawKey := strField(m, "api_key", "")
+	unset := ""
+	if ref := envVarRe.FindStringSubmatch(rawKey); ref != nil && os.Getenv(ref[1]) == "" {
+		unset = ref[1]
+	}
+	return MemoryEmbeddingsConfig{
+		Endpoint:       strings.TrimSpace(strField(m, "endpoint", "")),
+		Model:          strings.TrimSpace(strField(m, "model", "")),
+		Dimensions:     max(0, intField(m, "dimensions", 0)),
+		TimeoutMs:      timeout,
+		APIKey:         resolveSecret(rawKey),
+		APIKeyUnsetVar: unset,
 	}
 }
 
@@ -154,6 +274,7 @@ func parseLessonsConfig(m map[string]any) LessonsConfig {
 		RecipeMinTurns:      positiveIntField(m, "recipe_min_turns", DefaultLessonRecipeMinTurns),
 	}
 	if l.Scope != "private" && l.Scope != "project" {
+		slog.Warn(`config: memory.lessons.scope is not "private" or "project"; using private`, "value", l.Scope)
 		l.Scope = "private"
 	}
 	if all, ok := m["auto_approve"].(bool); ok {

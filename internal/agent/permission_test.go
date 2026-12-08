@@ -12,7 +12,7 @@ import (
 // long-standing behaviour. Changing this default would silently alter how every
 // existing deployment launches agents.
 func TestPermissionModeDefaultsToBypass(t *testing.T) {
-	assert.Equal(t, PermissionBypass, ParsePermissionMode(""))
+	assert.Equal(t, PermissionBypass, ResolvePermissionMode("", ""))
 	assert.Equal(t, PermissionBypass, DefaultPermissionMode)
 }
 
@@ -20,13 +20,25 @@ func TestPermissionModeDefaultsToBypass(t *testing.T) {
 // not stop a daemon from running queued work, and the fallback is what the
 // operator was already running — never MORE permissive than what they asked for.
 func TestPermissionModeUnknownFallsBackSoftly(t *testing.T) {
-	assert.Equal(t, PermissionBypass, ParsePermissionMode("sandboxed"))
-	assert.Equal(t, PermissionBypass, ParsePermissionMode("YOLO"))
+	assert.Equal(t, PermissionBypass, ResolvePermissionMode("sandboxed", ""))
+	assert.Equal(t, PermissionBypass, ResolvePermissionMode("YOLO", ""))
+}
+
+// TestResolvePermissionModeProfileThenAgentDefault: the run's mode is the
+// profile's, else agent.permission_mode, else the built-in bypass; a
+// profile typo falls back to agent.permission_mode, not past it.
+func TestResolvePermissionModeProfileThenAgentDefault(t *testing.T) {
+	assert.Equal(t, PermissionBypass, ResolvePermissionMode("bypass", "sandbox"), "profile wins")
+	assert.Equal(t, PermissionSandbox, ResolvePermissionMode("sandbox", "bypass"), "profile wins")
+	assert.Equal(t, PermissionSandbox, ResolvePermissionMode("", "sandbox"), "empty profile takes agent.permission_mode")
+	assert.Equal(t, PermissionBypass, ResolvePermissionMode("", ""), "built-in default")
+	assert.Equal(t, PermissionSandbox, ResolvePermissionMode("sandbx", "sandbox"), "a typo falls back to agent.permission_mode")
+	assert.Equal(t, PermissionBypass, ResolvePermissionMode("sandbx", ""))
 }
 
 func TestPermissionModeParsesKnownValues(t *testing.T) {
-	assert.Equal(t, PermissionSandbox, ParsePermissionMode("sandbox"))
-	assert.Equal(t, PermissionBypass, ParsePermissionMode("bypass"))
+	assert.Equal(t, PermissionSandbox, ResolvePermissionMode("sandbox", ""))
+	assert.Equal(t, PermissionBypass, ResolvePermissionMode("bypass", ""))
 }
 
 // TestSandboxModeEmitsNoDangerousFlagForEitherBackend is issue #66's headline

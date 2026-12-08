@@ -12,21 +12,24 @@ import (
 // everywhere config names one; the binary map knows each CLI (custom has
 // none); anything else, or a near-miss spelling, is not a backend.
 func TestNewBackendsAreSupported(t *testing.T) {
-	assert.Equal(t, []string{"claude", "codex", "opencode", "cursor", "custom"}, config.SupportedBackends)
+	assert.Equal(t, []string{"claude", "codex", "opencode", "cursor", "omp", "custom"}, config.SupportedBackends)
 	for _, b := range config.SupportedBackends {
 		assert.True(t, config.IsSupportedBackend(b), b)
 	}
 	for _, b := range []string{"", "Cursor", " opencode", "cursor-agent", "agent", "gemini"} {
 		assert.False(t, config.IsSupportedBackend(b), b)
 	}
-	assert.Equal(t, "claude, codex, opencode, cursor or custom", config.SupportedBackendsText())
+	assert.Equal(t, "claude, codex, opencode, cursor, omp or custom", config.SupportedBackendsText())
 	assert.Equal(t, "cursor-agent", config.BackendBinary("cursor"))
 	assert.Equal(t, "opencode", config.BackendBinary("opencode"))
+	assert.Equal(t, "omp", config.BackendBinary("omp"))
 	assert.Equal(t, "", config.BackendBinary("custom"))
 	for cmd, want := range map[string]string{
 		"opencode --model anthropic/x":          "opencode",
 		"/opt/bin/cursor-agent --model gpt-5":   "cursor",
 		"FOO=1 env cursor-agent":                "cursor",
+		"omp --model anthropic/x":               "omp",
+		"FOO=1 /usr/local/bin/omp":              "omp",
 		"agent -p":                              "", // Cursor's generic alias is not claimed
 		"cursor":                                "", // the editor launcher is not the CLI
 		"custom":                                "", // custom has no binary
@@ -72,7 +75,7 @@ func TestNewBackendsConfigRoundTrip(t *testing.T) {
 			enum = f.Enum
 		}
 	}
-	assert.Equal(t, []string{"", "claude", "codex", "opencode", "cursor", "custom"}, enum)
+	assert.Equal(t, []string{"", "claude", "codex", "opencode", "cursor", "omp", "custom"}, enum)
 
 	// A chain naming an unknown backend is still rejected, with the list.
 	require.NoError(t, config.ValidateBackendFallback(cfg.Agent.BackendFallback, cfg.Agent.Profiles, cfg.Agent.Command))
@@ -80,17 +83,17 @@ func TestNewBackendsConfigRoundTrip(t *testing.T) {
 	bad.Chain = []string{"claude", "gemini"}
 	err = config.ValidateBackendFallback(bad, cfg.Agent.Profiles, cfg.Agent.Command)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "claude, codex, opencode, cursor or custom")
+	assert.Contains(t, err.Error(), "claude, codex, opencode, cursor, omp or custom")
 }
 
 // TestSwitchToBackendAcceptsNewBackends: a rate_limited rule may switch to
-// opencode, cursor or custom; an unknown backend is still refused.
+// opencode, cursor, omp or custom; an unknown backend is still refused.
 func TestSwitchToBackendAcceptsNewBackends(t *testing.T) {
 	profiles := map[string]config.AgentProfile{
 		"primary":  {Command: "claude"},
 		"fallback": {Command: "./wrapper.sh"},
 	}
-	for _, b := range []string{"opencode", "cursor", "custom"} {
+	for _, b := range []string{"opencode", "cursor", "omp", "custom"} {
 		rules := switchRuleAutomations()
 		rules[0].Policy.SwitchToBackend = b
 		require.NoError(t, config.ValidateAutomations(rules, profiles), b)

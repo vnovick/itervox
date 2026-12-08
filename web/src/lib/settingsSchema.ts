@@ -48,7 +48,8 @@ function kindOf(node: SettingsSchemaNode): SettingsFieldKind {
     case 'string':
       return 'string';
     case 'array':
-      return 'list';
+      // A list of objects (packs) has no one-per-line form: JSON view.
+      return node.items?.type === 'object' ? 'json' : 'list';
     case 'object':
       return typeof node.additionalProperties === 'object' ? 'map' : 'json';
   }
