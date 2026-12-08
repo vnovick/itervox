@@ -74,6 +74,15 @@ func isolationRunnerCases() []isolationRunnerCase {
 			},
 		},
 		{
+			name: "omp", runner: NewOMPRunner(), firstLine: `{"type":"session","version":3,"id":"s1"}`,
+			directArgs: func(string) []string {
+				return []string{"-p", "--mode", "json", "--no-title", "--approval-mode", "yolo"}
+			},
+			shellCmd: func(command, _ string) string {
+				return ompTurn(command, nil, PermissionBypass, &ompStream{}).shellCmd(localPromptRedirect)
+			},
+		},
+		{
 			name: "custom", runner: NewCustomRunner(), firstLine: `{"type":"session","session_id":"s1"}`,
 			directArgs: func(string) []string { return nil },
 			shellCmd: func(command, _ string) string {
@@ -196,7 +205,7 @@ func TestIsolationNoneLeavesCommandUnchanged(t *testing.T) {
 
 // TestIsolationProcessWrapsEveryLaunchPath: with process isolation every
 // local launch path — direct and login shell, for claude, codex, opencode,
-// cursor and custom — hands
+// cursor, omp and custom — hands
 // its whole command to the sandbox (the tmux path is covered by the test of
 // the same name in cmd/itervox). Claude's log directory is added to the
 // writable list for the turn.

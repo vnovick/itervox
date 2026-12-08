@@ -114,31 +114,14 @@ func ReconcileStalls(state State, cfg *config.Config, byRun map[string]int, now 
 			// Include the RunEntry so handleEvent can record stall history.
 			// Claim and retry management have already been performed inline above;
 			// the event loop will see TerminalStalled and only call recordHistory.
-			stalledEntry := RunEntry{
-				Issue:          entry.Issue,
-				RunID:          entry.RunID,
-				StartedAt:      entry.StartedAt,
-				TurnCount:      entry.TurnCount,
-				TotalTokens:    entry.TotalTokens,
-				InputTokens:    entry.InputTokens,
-				OutputTokens:   entry.OutputTokens,
-				SessionID:      entry.SessionID,
-				WorkerHost:     entry.WorkerHost,
-				Backend:        entry.Backend,
-				ProfileName:    entry.ProfileName,
-				TerminalReason: TerminalStalled,
-				// #157/#186: the stalled run's history keeps what it ran with.
-				RulesHash:     entry.RulesHash,
-				RuleIDs:       entry.RuleIDs,
-				PromptDigest:  entry.PromptDigest,
-				PromptParts:   entry.PromptParts,
-				Playbook:      entry.Playbook,
-				Steers:        entry.Steers,
-				SteersDropped: entry.SteersDropped,
-				// The stalled run's history keeps the review it continued.
-				ContinuedFromReview: entry.ContinuedFromReview,
-				ReviewComments:      entry.ReviewComments,
-			}
+			// The exit carries a copy of the whole entry, so the history row
+			// keeps everything recordHistory reads (provenance, memory, kind,
+			// the run handle with its gate outcomes) without a second,
+			// drifting field list here. Only the cancel func is dropped: the
+			// worker was cancelled above.
+			stalledEntry := *entry
+			stalledEntry.TerminalReason = TerminalStalled
+			stalledEntry.WorkerCancel = nil
 			select {
 			case events <- OrchestratorEvent{Type: EventWorkerExited, IssueID: id, RunID: entry.RunID, RunEntry: &stalledEntry}:
 			case <-time.After(100 * time.Millisecond):
