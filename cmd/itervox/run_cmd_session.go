@@ -162,6 +162,30 @@ func (t *singleIssueTracker) FetchCandidateIssues(ctx context.Context) ([]domain
 	return []domain.Issue{*issue}, nil
 }
 
+// The project brief reads go to the real tracker too: embedding the
+// tracker.Tracker interface would otherwise hide its ProjectContextReader,
+// and a run would silently get no goal chain where the daemon has one.
+var _ tracker.ProjectContextReader = (*singleIssueTracker)(nil)
+
+// FetchProjectContext forwards to the real tracker's ProjectContextReader;
+// tracker.ErrProjectContextUnsupported when it has none.
+func (t *singleIssueTracker) FetchProjectContext(ctx context.Context, slug string) (domain.ProjectContext, error) {
+	r, ok := t.Tracker.(tracker.ProjectContextReader)
+	if !ok {
+		return domain.ProjectContext{}, tracker.ErrProjectContextUnsupported
+	}
+	return r.FetchProjectContext(ctx, slug)
+}
+
+// FetchGoalChain forwards like FetchProjectContext.
+func (t *singleIssueTracker) FetchGoalChain(ctx context.Context, issueID string) (domain.GoalChain, error) {
+	r, ok := t.Tracker.(tracker.ProjectContextReader)
+	if !ok {
+		return domain.GoalChain{}, tracker.ErrProjectContextUnsupported
+	}
+	return r.FetchGoalChain(ctx, issueID)
+}
+
 // runSettled reports whether the issue's run is over: it asked for input,
 // it is paused (budget, cancel) or otherwise not running after having been
 // dispatched, or it was never dispatched after a full poll (ineligible).

@@ -48,6 +48,7 @@ describe('profileCommands', () => {
 
   it('maps OpenCode, Cursor and custom commands and selections', () => {
     expect(commandToBackend('opencode --model anthropic/claude-sonnet-4-5')).toBe('opencode');
+    expect(commandToBackend('omp --model anthropic/claude-sonnet-4-5')).toBe('omp');
     expect(commandToBackend('/usr/local/bin/cursor-agent')).toBe('cursor');
     expect(commandToBackend('./wrapper.sh', 'custom')).toBe('custom');
     expect(normalizeBackend('cursor')).toBe('cursor');

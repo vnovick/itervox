@@ -143,10 +143,20 @@ type HistoryRow struct {
 	PromptParts  *HistoryPromptParts `json:"promptParts,omitempty"`
 	// Playbook is the task-type playbook the run was given (#218).
 	Playbook string `json:"playbook,omitempty"`
+	// Pack / PackLockHash name the pack the run's profile came from
+	// (docs/design/packs.md §8); PackOverridePermissions marks a run whose
+	// pack envelope the local layer let project settings loosen.
+	Pack                    string `json:"pack,omitempty"`
+	PackLockHash            string `json:"packLockHash,omitempty"`
+	PackOverridePermissions bool   `json:"packOverridePermissions,omitempty"`
 	// Steers are the operator messages delivered to the run (#186), redacted
 	// and bounded; SteersDropped counts the older ones not kept.
 	Steers        []HistorySteer `json:"steers,omitempty"`
 	SteersDropped int            `json:"steersDropped,omitempty"`
+	// PolicyChanged names the files that govern agents and the config keys
+	// of the run's profile that changed while the run ran (names only);
+	// empty when nothing changed.
+	PolicyChanged []string `json:"policyChanged,omitempty"`
 	// ContinuedFromReview marks a run that continued from an operator
 	// review (POST .../review-continue); ReviewComments counts its line
 	// comments.
@@ -190,8 +200,14 @@ type HistoryPromptParts struct {
 	// Playbook is the digest of the run's playbook block (#218).
 	Playbook string `json:"playbook,omitempty"`
 	// Task is the digest of the run's task instructions block (#251).
-	Task     string `json:"task,omitempty"`
-	Template string `json:"template,omitempty"`
+	Task string `json:"task,omitempty"`
+	// Pack is the digest of the run's pack provenance (packs §8).
+	Pack string `json:"pack,omitempty"`
+	// Skills is the digest of the run's `## Skills` block (packs §5.2).
+	Skills string `json:"skills,omitempty"`
+	// Knowledge is the digest of the run's approved project brief.
+	Knowledge string `json:"knowledge,omitempty"`
+	Template  string `json:"template,omitempty"`
 }
 
 // HistorySteer is one operator message delivered to a run (#178, #186).
@@ -861,7 +877,10 @@ type StateSnapshot struct {
 	Automations []AutomationDef `json:"automations,omitempty"`
 	// InputRequired lists issues whose agent is either waiting for human input
 	// or has already received a reply that is pending resume.
-	InputRequired   []InputRequiredRow   `json:"inputRequired,omitempty"`
+	InputRequired []InputRequiredRow `json:"inputRequired,omitempty"`
+	// NeedsYou is the "Needs you" lane (needs_you.go): the input-required
+	// rows that wait on a person, oldest first, one summary line each.
+	NeedsYou        []NeedsYouRow        `json:"needsYou,omitempty"`
 	AutomationQueue []AutomationQueueRow `json:"automationQueue,omitempty"`
 	// AutomationQueueBackpressure reports queue saturation so the dashboard can
 	// warn when automation producers are paused by the bounded durable queue.
@@ -927,6 +946,10 @@ type StateSnapshot struct {
 	// daemon is running on the previously-valid config while exponentially
 	// backing off retries (T-26).
 	ConfigInvalid *ConfigInvalidStatus `json:"configInvalid,omitempty"`
+	// PolicyChanged is the latest change to a file that governs agents seen
+	// while runs were active (the dashboard's policy-change banner). Absent
+	// when none was seen since the daemon started.
+	PolicyChanged *PolicyChangedStatus `json:"policyChanged,omitempty"`
 	// LastTrackerError is the most recent tracker failure (CORE-044). Absent
 	// when none is recorded: a successful poll clears a poll failure, and a
 	// write failure ages out after an hour.
@@ -1203,7 +1226,8 @@ type SyncErrorRow struct {
 
 // FailureRow is the wire shape of one orchestrator.FailureRecord (CORE-046).
 // Kind is worker_failed | worker_stalled | tracker_poll | tracker_write |
-// persist | outbox | panic | client | automation | workspace_fetch (clients
+// persist | outbox | panic | client | automation | workspace_fetch |
+// guardrail | pack_delivery (clients
 // must tolerate new kinds).
 // OccurredAt is when the producer saw the failure (latest repeat when Count >
 // 1); RecordedAt is when the event loop recorded it. The ring is ordered by
@@ -1324,6 +1348,19 @@ type ConfigInvalidStatus struct {
 	Error        string `json:"error"`
 	RetryAttempt int    `json:"retryAttempt"`
 	RetryAt      string `json:"retryAt,omitempty"`
+}
+
+// PolicyChangedStatus is a change to a file that governs agents (WORKFLOW.md,
+// the settings and rules layers, playbooks, profiles) seen while runs were
+// active: when, who saw it (config_watcher, dispatch), the files (names
+// only), the runs then active, and whether a running unsandboxed agent
+// could have made it. The dashboard shows it as a dismissible banner.
+type PolicyChangedStatus struct {
+	At            time.Time `json:"at"`
+	Source        string    `json:"source"`
+	Files         []string  `json:"files"`
+	RunIDs        []string  `json:"runIds"`
+	PossiblyAgent bool      `json:"possiblyAgent,omitempty"`
 }
 
 // InputRequiredRow is one input-related issue in the snapshot.
@@ -1669,6 +1706,8 @@ type Config struct {
 	// Playbooks backs the playbook, decision-log and verify-skill-issue
 	// endpoints (#218). Nil answers 503.
 	Playbooks PlaybooksClient
+	// Knowledge backs the project brief endpoints. Nil answers 503.
+	Knowledge KnowledgeClient
 	// Attestations backs GET /api/v1/issues/{identifier}/attestations
 	// (signed checks). Nil answers 503.
 	Attestations AttestationsClient
@@ -1771,6 +1810,8 @@ type Server struct {
 	// Config.SteeringPhrases (#218).
 	playbooks       PlaybooksClient
 	steeringPhrases []config.SteeringPhrase
+	// knowledge mirrors Config.Knowledge (the project brief).
+	knowledge KnowledgeClient
 	// attestations mirrors Config.Attestations (signed checks).
 	attestations AttestationsClient
 	// evidence mirrors Config.Evidence (the per-issue evidence report).
@@ -1837,6 +1878,7 @@ func New(cfg Config) *Server {
 		changeReview:        cfg.ChangeReview,
 		github:              cfg.GitHubPRs,
 		playbooks:           cfg.Playbooks,
+		knowledge:           cfg.Knowledge,
 		attestations:        cfg.Attestations,
 		evidence:            cfg.Evidence,
 		steeringPhrases:     cfg.SteeringPhrases,
@@ -1945,6 +1987,7 @@ func (s *Server) routes() {
 		r.Post("/agent-actions/{identifier}/create-issue", s.handleAgentCreateIssue)
 		r.Post("/agent-actions/{identifier}/move-state", s.handleAgentMoveState)
 		r.Post("/agent-actions/{identifier}/provide-input", s.handleAgentProvideInput)
+		r.Post("/agent-actions/{identifier}/memory-search", s.handleAgentMemorySearch)
 		// #204: guardrail shims and hooks, gated by the run's guardrail token.
 		r.Post("/agent-actions/{identifier}/guardrail/events", s.handleGuardrailEvent)
 		r.Post("/agent-actions/{identifier}/guardrail/approvals", s.handleGuardrailApprovalRequest)
@@ -1984,6 +2027,10 @@ func (s *Server) routes() {
 			r.Get("/repo/hotspots", s.handleRepoHotspots)                          // #201
 			r.Post("/repo/readiness/verify-skill-issue", s.handleVerifySkillIssue) // #218
 			r.Get("/playbooks", s.handleListPlaybooks)                             // #218
+			r.Get("/knowledge", s.handleListKnowledge)                             // project brief
+			r.Post("/knowledge/refresh", s.handleRefreshKnowledge)                 // project brief
+			r.Post("/knowledge/{slug}/approve", s.handleApproveKnowledge)          // project brief
+			r.Post("/knowledge/{slug}/reject", s.handleRejectKnowledge)            // project brief
 			r.Get("/steering/phrases", s.handleSteeringPhrases)                    // #218
 			r.Post("/tasks", s.handleCreateTask)                                   // #251
 			r.Put("/tasks/{identifier}/instructions", s.handleSetTaskInstructions) // #251

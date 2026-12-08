@@ -29,6 +29,8 @@ func (s State) Clone() State {
 	c.PauseDispatchWhenAnyInState = cloneSlice(s.PauseDispatchWhenAnyInState)
 	c.Running = copyRunningMap(s.Running)
 	c.LatestRun = maps.Clone(s.LatestRun)
+	c.PolicyBaseline = maps.Clone(s.PolicyBaseline)
+	c.PolicyBaselineOwn = cloneSlice(s.PolicyBaselineOwn)
 	c.Spend = s.Spend.clone()
 	c.BudgetStops = maps.Clone(s.BudgetStops)
 	c.Claimed = maps.Clone(s.Claimed)
@@ -99,6 +101,7 @@ func (s State) Clone() State {
 	c.LessonProposals = copySliceMap(s.LessonProposals)     // #203
 	c.ReviewerAsks = cloneSlice(s.ReviewerAsks)             // #217
 	c.LessonRevertsSeen = maps.Clone(s.LessonRevertsSeen)   // #217
+	c.Knowledge = s.Knowledge.clone()                       // project brief
 	return c
 }
 

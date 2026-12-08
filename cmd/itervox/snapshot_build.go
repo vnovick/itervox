@@ -279,8 +279,10 @@ func buildSnapFunc(orch *orchestrator.Orchestrator, tr tracker.Tracker, cfg *con
 		// surface visually even when no automation guards against them.
 		staleAfter := longestInputRequiredMaxAge(orch.AutomationsCfg(), 24*time.Hour)
 		snap.InputRequired = sortedInputRequiredRows(s.InputRequiredIssues, s.PendingInputResumes, staleAfter, now)
+		snap.NeedsYou = server.BuildNeedsYou(snap.InputRequired, issueTitles(snap.Running, snap.History), snap.ProjectName)
 		// Surface in-flight WORKFLOW.md reload failures (T-26). nil when valid.
 		snap.ConfigInvalid = loadConfigInvalid()
+		snap.PolicyChanged = loadPolicyAlert()
 		return snap
 	}
 }
@@ -298,7 +300,7 @@ func historyPromptParts(p orchestrator.PromptParts) *server.HistoryPromptParts {
 	if p == (orchestrator.PromptParts{}) {
 		return nil
 	}
-	return &server.HistoryPromptParts{Soul: p.Soul, Instructions: p.Instructions, Rules: p.Rules, Memory: p.Memory, Playbook: p.Playbook, Task: p.Task, Template: p.Template}
+	return &server.HistoryPromptParts{Soul: p.Soul, Instructions: p.Instructions, Rules: p.Rules, Memory: p.Memory, Playbook: p.Playbook, Task: p.Task, Knowledge: p.Knowledge, Pack: p.Pack, Skills: p.Skills, Template: p.Template}
 }
 
 // historySteers maps a run's delivered operator messages (#186).
@@ -346,12 +348,17 @@ func historyRows(completedRuns []orchestrator.CompletedRun, prs []orchestrator.P
 			MemoryIDs:    r.MemoryIDs, // #202
 			ProfileName:  r.ProfileName,
 			// #186: prompt version, run ID and steering history.
-			RunID:         r.RunID,
-			PromptDigest:  r.PromptDigest,
-			PromptParts:   historyPromptParts(r.PromptParts),
-			Playbook:      r.Playbook, // #218
-			Steers:        historySteers(r.Steers),
-			SteersDropped: r.SteersDropped,
+			RunID:        r.RunID,
+			PromptDigest: r.PromptDigest,
+			PromptParts:  historyPromptParts(r.PromptParts),
+			Playbook:     r.Playbook, // #218
+			// packs §8
+			Pack:                    r.Pack,
+			PackLockHash:            r.PackLockHash,
+			PackOverridePermissions: r.PackOverridePermissions,
+			Steers:                  historySteers(r.Steers),
+			SteersDropped:           r.SteersDropped,
+			PolicyChanged:           r.PolicyChanged, // approval integrity
 			// Review and continue: the run took an operator review.
 			ContinuedFromReview: r.ContinuedFromReview,
 			ReviewComments:      r.ReviewComments,

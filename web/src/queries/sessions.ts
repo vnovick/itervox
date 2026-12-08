@@ -109,7 +109,8 @@ const EMPTY_ENTRIES: TranscriptEntry[] = [];
 /**
  * The transcript of a session started by hand,
  * newest page first in the cache; `entries` is oldest first. `fetchNextPage`
- * loads the next older page.
+ * loads the next older page. `historyCut`: a page says older history was
+ * not read back (the transcript is too large).
  */
 export function useSessionTranscript(id: string) {
   const q = useInfiniteQuery({
@@ -134,7 +135,9 @@ export function useSessionTranscript(id: string) {
     () => (pages === undefined ? EMPTY_ENTRIES : [...pages].reverse().flatMap((p) => p.entries)),
     [pages],
   );
-  return { ...q, entries };
+  // Older history the daemon did not read back (a very large transcript).
+  const historyCut = pages?.some((p) => p.truncated === true) ?? false;
+  return { ...q, entries, historyCut };
 }
 
 const EMPTY_PHRASES: SteeringPhrase[] = [];

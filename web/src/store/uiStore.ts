@@ -10,7 +10,7 @@ export type RulesLayerTab = 'user' | 'project' | 'local';
 export type RulesEditorView = 'form' | 'json';
 
 /** Memory page (#202): the Entries list or the Lessons review queue. */
-export type MemoryTab = 'entries' | 'lessons';
+export type MemoryTab = 'entries' | 'lessons' | 'knowledge';
 
 /** Lessons tab (#203): the review queue or the approved lessons not helping. */
 export type LessonsView = 'queue' | 'approved' | 'not-helping';
