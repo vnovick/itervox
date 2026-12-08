@@ -6,9 +6,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/vnovick/itervox/internal/config"
 )
 
 // scanClaudeSkills discovers SKILL.md files under <projectDir>/.claude/skills
@@ -103,7 +104,7 @@ func parseSkillFile(path, source string) (Skill, bool) {
 		slog.Warn("skills: cannot read SKILL.md", "path", path, "err", err)
 		return Skill{}, false
 	}
-	front, skillBody, ok := splitFrontmatter(body)
+	front, skillBody, ok := config.SplitMarkdownFrontMatter(body)
 	if !ok {
 		slog.Warn("skills: missing frontmatter", "path", path)
 		return Skill{}, false
@@ -131,21 +132,4 @@ func parseSkillFile(path, source string) (Skill, bool) {
 		TriggerPatterns: triggers,
 		bodyText:        string(skillBody),
 	}, true
-}
-
-// splitFrontmatter extracts the YAML block between leading `---\n` and
-// closing `\n---\n` markers. Returns frontmatter, body, ok.
-func splitFrontmatter(content []byte) (front []byte, body []byte, ok bool) {
-	s := string(content)
-	if !strings.HasPrefix(s, "---\n") && !strings.HasPrefix(s, "---\r\n") {
-		return nil, nil, false
-	}
-	rest := strings.TrimPrefix(strings.TrimPrefix(s, "---\r\n"), "---\n")
-	frontStr, bodyStr, found := strings.Cut(rest, "\n---")
-	if !found {
-		return nil, nil, false
-	}
-	front = []byte(frontStr)
-	body = []byte(strings.TrimPrefix(strings.TrimPrefix(bodyStr, "\r\n"), "\n"))
-	return front, body, true
 }

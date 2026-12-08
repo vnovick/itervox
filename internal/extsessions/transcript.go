@@ -44,6 +44,12 @@ type Page struct {
 	// HasMore.
 	Before  int64
 	HasMore bool
+	// Truncated is true when the read stopped at its byte bound with older
+	// lines unread, or an entry of the branch could not be read (a line over
+	// maxRecordBytes, or one that does not decode): history older than the
+	// page (and, on an omp session's newest page, possibly the branch the
+	// session last recorded) is not shown. Only omp transcripts set it.
+	Truncated bool
 	// Size is the transcript's size in bytes when it was read.
 	Size int64
 }
@@ -57,6 +63,9 @@ func ReadTranscript(s Session, before int64, limit int) (Page, error) {
 		limit = DefaultPageEntries
 	}
 	limit = min(limit, MaxPageEntries)
+	if s.Backend == BackendOmp {
+		return readOmpTranscript(s, before, limit)
+	}
 	parse := claudeEntries
 	if s.Backend == BackendCodex {
 		parse = codexEntries

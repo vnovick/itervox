@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,7 +38,7 @@ func (o *Orchestrator) suggestEnforcement(ctx context.Context, store memory.Stor
 		out, err := o.runDraftTurn(ctx, e.Source.Issue, enforcementDraftPrompt(e), plan)
 		if err == nil {
 			if d, ok := parseEnforcementDraft(out); ok {
-				d.DraftedBy = "profile:" + plan.Profile
+				d.DraftedBy = plan.draftedBy()
 				enf = d
 			} else {
 				err = errors.New("orchestrator: enforcement drafting turn returned no usable suggestion")
@@ -131,29 +132,40 @@ func (o *Orchestrator) enforceIssueState() string {
 // does) and records the issue on the lesson. memory.ErrConflict when there
 // is no pending suggestion. Called from an HTTP handler goroutine: it reads
 // the memory files and calls the tracker, never State.
+//
+// Accepts are serialized. When the issue was created but recording it on
+// the lesson failed, the issue is remembered (enforceCreated) and named in
+// the error, and the next accept of that lesson records it instead of
+// creating a second "Enforce:" issue.
 func (o *Orchestrator) AcceptLessonEnforcement(ctx context.Context, id string) (memory.Entry, *domain.Issue, error) {
+	o.enforceMu.Lock()
+	defer o.enforceMu.Unlock()
 	store := memory.Store{WorkflowPath: o.cfg.WorkflowPath}
 	e, err := store.Get(id)
 	if err != nil {
 		return memory.Entry{}, nil, err
 	}
 	if e.Lesson == nil || e.Lesson.Enforcement == nil || e.Lesson.Enforcement.Status != memory.EnforcementSuggested {
+		delete(o.enforceCreated, id)
 		return memory.Entry{}, nil, fmt.Errorf("%w: %q has no pending enforcement suggestion", memory.ErrConflict, id)
 	}
-	if o.tracker == nil {
-		return memory.Entry{}, nil, errors.New("orchestrator: no tracker to create the enforcement issue in")
-	}
-	sourceID := ""
-	if e.Source.Issue != "" {
-		if src, err := o.tracker.FetchIssueByIdentifier(ctx, e.Source.Issue); err == nil && src != nil {
-			sourceID = src.ID
+	created, retry := o.enforceCreated[id]
+	if !retry {
+		if o.tracker == nil {
+			return memory.Entry{}, nil, errors.New("orchestrator: no tracker to create the enforcement issue in")
 		}
-	}
-	created, err := o.tracker.CreateIssue(ctx, sourceID, tracker.NewIssue{
-		Title: memory.EnforcementIssueTitle(e), Body: memory.EnforcementIssueBody(e), State: o.enforceIssueState(),
-	})
-	if err != nil {
-		return memory.Entry{}, nil, fmt.Errorf("orchestrator: create the enforcement issue: %w", err)
+		sourceID := ""
+		if e.Source.Issue != "" {
+			if src, err := o.tracker.FetchIssueByIdentifier(ctx, e.Source.Issue); err == nil && src != nil {
+				sourceID = src.ID
+			}
+		}
+		created, err = o.tracker.CreateIssue(ctx, sourceID, tracker.NewIssue{
+			Title: memory.EnforcementIssueTitle(e), Body: memory.EnforcementIssueBody(e), State: o.enforceIssueState(),
+		})
+		if err != nil {
+			return memory.Entry{}, nil, fmt.Errorf("orchestrator: create the enforcement issue: %w", err)
+		}
 	}
 	identifier, url := "", ""
 	if created != nil {
@@ -164,10 +176,17 @@ func (o *Orchestrator) AcceptLessonEnforcement(ctx context.Context, id string) (
 	}
 	out, err := store.DecideEnforcement(id, true, identifier, url)
 	if err != nil {
-		return memory.Entry{}, created, err
+		if o.enforceCreated == nil {
+			o.enforceCreated = map[string]*domain.Issue{}
+		}
+		o.enforceCreated[id] = created
+		slog.Warn("orchestrator: enforcement issue created but not recorded on the lesson; accepting again records it without creating another",
+			"memory_id", id, "issue_identifier", identifier, "issue_url", url, "error", err)
+		return memory.Entry{}, created, fmt.Errorf("enforcement issue %s was created but not recorded on the lesson (accept again to record it): %w", cmp.Or(identifier, "(no identifier)"), err)
 	}
+	delete(o.enforceCreated, id)
 	slog.Info("orchestrator: lesson enforcement accepted; issue created",
-		"memory_id", id, "issue_identifier", identifier, "kind", e.Lesson.Enforcement.Kind)
+		"memory_id", id, "issue_identifier", identifier, "kind", e.Lesson.Enforcement.Kind, "retry", retry)
 	return out, created, nil
 }
 

@@ -44,6 +44,7 @@ type AnalyzeInputs struct {
 //   - MISSING_SKILL_REF        — a profile prompt names a skill not found for its backend (#86)
 //   - MISSING_SUBAGENT_REF     — a profile prompt names a subagent not found (#86)
 //   - USER_SCOPE_REF_ON_SSH    — a referenced skill/subagent exists only outside the repo while SSH hosts are set (#86)
+//   - OMP_PROJECT_CODE         — a project-level omp extension or hook runs code in omp without a trust step
 //
 // The remaining design-draft rules (DUPLICATE_CROSS_RUNTIME_SKILL,
 // HOOK_CONFLICT, REDUNDANT_HOOK, MODEL_MISMATCH,
@@ -67,6 +68,7 @@ func Analyze(inv *Inventory, in AnalyzeInputs) []InventoryIssue {
 	issues = append(issues, detectStaleSchedule(inv, in)...)
 	issues = append(issues, detectInstructionShadowing(inv)...)
 	issues = append(issues, detectOrphanMCP(inv)...)
+	issues = append(issues, detectOmpProjectCode(inv)...)
 	issues = append(issues, ValidateProfileRefs(inv, in.Profiles, in.BackendDefaults, in.SSHHosts)...)
 
 	sort.SliceStable(issues, func(i, j int) bool { return issues[i].ID < issues[j].ID })
@@ -229,13 +231,17 @@ func detectStaleSchedule(inv *Inventory, in AnalyzeInputs) []InventoryIssue {
 }
 
 func detectInstructionShadowing(inv *Inventory) []InventoryIssue {
-	byBaseName := make(map[string][]InstructionDoc)
+	// Grouped per provider too: omp's ~/.omp/agent/AGENTS.md does not
+	// shadow the repository's AGENTS.md that Codex reads.
+	type key struct{ provider, base string }
+	byBaseName := make(map[key][]InstructionDoc)
 	for _, d := range inv.Instructions {
-		base := filepath.Base(d.FilePath)
-		byBaseName[base] = append(byBaseName[base], d)
+		k := key{d.Provider, filepath.Base(d.FilePath)}
+		byBaseName[k] = append(byBaseName[k], d)
 	}
 	var out []InventoryIssue
-	for base, docs := range byBaseName {
+	for k, docs := range byBaseName {
+		base := k.base
 		if len(docs) <= 1 {
 			continue
 		}

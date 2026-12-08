@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync/atomic"
 	"syscall"
 	"unsafe"
@@ -22,18 +23,17 @@ import (
 // <policy-json> <argv...>` restricts itself and execs argv (#258).
 const LandlockEntrypoint = "__itervox-landlock-exec"
 
-// landlockHelperReady is set by RunIsolationHelper: only a binary that
+// landlockHelperReady is set by RunIsolationHelper (runLandlockHelper): only a binary that
 // handles LandlockEntrypoint at startup may re-execute itself as the
 // launcher. Any other binary (a test binary of another package) reports
 // Landlock unavailable instead of running its own main with that argument.
 var landlockHelperReady atomic.Bool
 
-// RunIsolationHelper must be called first thing in main (and in a test
-// binary's TestMain). When args name LandlockEntrypoint it applies the
-// policy and execs the command, returning only on failure with the exit
-// code to use (ok=true); otherwise it marks this binary as able to act as
-// the launcher and returns ok=false.
-func RunIsolationHelper(args []string) (code int, ok bool) {
+// runLandlockHelper is RunIsolationHelper's Landlock part: when args name
+// LandlockEntrypoint it applies the policy and execs the command, returning
+// only on failure with the exit code to use (ok=true); otherwise it marks
+// this binary as able to act as the launcher and returns ok=false.
+func runLandlockHelper(args []string) (code int, ok bool) {
 	if len(args) > 1 && args[1] == LandlockEntrypoint {
 		return landlockExecMain(args[2:]), true
 	}
@@ -73,6 +73,10 @@ func (l landlock) Available() error {
 }
 
 func (l landlock) Wrap(argv []string, p IsolationPolicy) ([]string, error) {
+	if p.Egress != nil {
+		// Fail closed: Landlock cannot restrict connections by host.
+		return nil, fmt.Errorf("%w: landlock cannot enforce egress: allowlist", ErrIsolationUnavailable)
+	}
 	exe := l.exe
 	if exe == "" {
 		var err error
@@ -126,21 +130,24 @@ type landlockGrant struct {
 
 // landlockGrants turns p into Landlock rules: read everywhere but the
 // denied paths, full access to the writable paths (and /dev) but their
-// denied parts, read on the re-exposed paths but their denied parts.
+// denied and protected parts, read on the re-exposed paths but their denied
+// parts. A protected path keeps only the read grant of "/": Landlock only
+// grants, so it is carved out of every writable grant instead.
 func landlockGrants(p IsolationPolicy, handled uint64) []landlockGrant {
 	var out []landlockGrant
-	add := func(root string, access uint64) {
-		for _, r := range complementRoots(root, p.Deny) {
+	add := func(root string, access uint64, except []string) {
+		for _, r := range complementRoots(root, except) {
 			out = append(out, landlockGrant{path: r, access: access & handled})
 		}
 	}
-	add("/", llRead)
+	add("/", llRead, p.Deny)
 	for _, r := range p.Read {
-		add(r, llRead)
+		add(r, llRead, p.Deny)
 	}
-	add("/dev", handled)
+	notWritable := append(slices.Clone(p.Deny), p.Protect...)
+	add("/dev", handled, notWritable)
 	for _, w := range p.Write {
-		add(w, handled)
+		add(w, handled, notWritable)
 	}
 	return out
 }
