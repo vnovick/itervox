@@ -211,3 +211,29 @@ var (
 	_ linearExtras = (*linearStoredTasks)(nil)
 	_ remoteBase   = (*linearStoredTasks)(nil)
 )
+
+var _ tracker.ProjectContextReader = (*linearTasks)(nil)
+
+// FetchProjectContext implements tracker.ProjectContextReader by forwarding
+// to the tracker (the project brief); tracker.ErrProjectContextUnsupported
+// when it cannot read project context.
+func (l *linearTasks) FetchProjectContext(ctx context.Context, slug string) (domain.ProjectContext, error) {
+	r, ok := l.main.(tracker.ProjectContextReader)
+	if !ok {
+		return domain.ProjectContext{}, tracker.ErrProjectContextUnsupported
+	}
+	return r.FetchProjectContext(ctx, slug)
+}
+
+// FetchGoalChain implements tracker.ProjectContextReader: a local task has
+// no goal chain; the tracker's issues are read from the tracker.
+func (l *linearTasks) FetchGoalChain(ctx context.Context, issueID string) (domain.GoalChain, error) {
+	if l.OwnsLocalTask(issueID) {
+		return domain.GoalChain{}, nil
+	}
+	r, ok := l.main.(tracker.ProjectContextReader)
+	if !ok {
+		return domain.GoalChain{}, tracker.ErrProjectContextUnsupported
+	}
+	return r.FetchGoalChain(ctx, issueID)
+}

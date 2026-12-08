@@ -691,6 +691,13 @@ func (s *Server) handleProvideInput(w http.ResponseWriter, r *http.Request) {
 			return viaClient.ProvideInputVia(identifier, message, body.Via)
 		}
 	}
+	if as, ok := s.client.(InputActorProvider); ok && !body.FromAgent {
+		// The evidence report's "who approved": the caller's principal.
+		actor := callerActor(r)
+		provide = func(identifier, message string) error {
+			return as.ProvideInputAs(identifier, message, body.Via, actor)
+		}
+	}
 	// ProvideInput performs no lookup of its own (CORE-005): the only error
 	// it can return is ErrBusy (event channel full). There is no "not found"
 	// branch here any more — whether the issue is actually waiting for input
@@ -749,7 +756,12 @@ func (s *Server) handleDismissInput(w http.ResponseWriter, r *http.Request) {
 	identifier := chi.URLParam(r, "identifier")
 	// Same contract as handleProvideInput: no lookup, so no "not found"
 	// branch — only ErrBusy (event channel full) can fail this (CORE-005).
-	if err := s.client.DismissInput(identifier); err != nil {
+	dismiss := s.client.DismissInput
+	if as, ok := s.client.(InputActorProvider); ok {
+		actor := callerActor(r)
+		dismiss = func(identifier string) error { return as.DismissInputAs(identifier, actor) }
+	}
+	if err := dismiss(identifier); err != nil {
 		writeBusyOr404(w, err, "not_found", "issue "+identifier+" is not in input-required state")
 		return
 	}
@@ -1042,13 +1054,19 @@ func (s *Server) handleListModels(w http.ResponseWriter, _ *http.Request) {
 // catalog and rewrites agent.available_models in WORKFLOW.md. The dashboard
 // model picker will pick up the change on the next snapshot refresh.
 // POST /api/v1/settings/models/refresh
-// Body: {"backend": "claude" | "codex" | "opencode" | "all"}  (default: "all")
+// Body: {"backend": "claude" | "codex" | "opencode" | "omp" | "all"}  (default: "all")
 func (s *Server) handleRefreshModels(w http.ResponseWriter, r *http.Request) {
 	if refresher, ok := s.client.(ModelRefresher); ok {
 		var body struct {
 			Backend string `json:"backend"`
 		}
-		_ = decodeJSONBody(w, r, &body) // tolerate empty body → "all"
+		// An empty body means "all"; any other body that does not decode
+		// (malformed, a non-string backend, oversized) is refused rather
+		// than read as "all", which would refresh every backend.
+		if err := decodeJSONBody(w, r, &body); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "invalid_body", "invalid JSON body")
+			return
+		}
 		if body.Backend == "" {
 			body.Backend = "all"
 		}
@@ -1081,7 +1099,8 @@ type ModelRefresher interface {
 
 // handleUpsertProfile creates or updates a named agent profile.
 // PUT /api/v1/settings/profiles/{name}
-// Body: {"command": "claude --model ...", "soul": "...", "instructions": "...", "backend": "codex"}
+// Body: {"command": "claude --model ...", "soul": "...", "instructions": "...", "backend": "codex",
+// "modelServer": "http://127.0.0.1:8000"} — modelServer absent keeps the saved value, "" clears it.
 func (s *Server) handleUpsertProfile(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	var body struct {
@@ -1096,10 +1115,17 @@ func (s *Server) handleUpsertProfile(w http.ResponseWriter, r *http.Request) {
 		AllowedActions   []string `json:"allowedActions"`
 		CreateIssueState string   `json:"createIssueState"`
 		OriginalName     string   `json:"originalName"`
+		ModelServer      *string  `json:"modelServer"`
 	}
 	if err := decodeJSONBody(w, r, &body); err != nil || body.Command == "" {
 		writeError(w, http.StatusBadRequest, "bad_request", "command field required")
 		return
+	}
+	if body.ModelServer != nil {
+		if err := config.CheckModelServerValue(*body.ModelServer); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_model_server", "modelServer: "+err.Error())
+			return
+		}
 	}
 	if invalid := config.InvalidAgentActions(body.AllowedActions); len(invalid) > 0 {
 		writeError(w, http.StatusBadRequest, "invalid_allowed_actions", fmt.Sprintf("unknown allowedActions: %s", strings.Join(invalid, ", ")))
@@ -1127,6 +1153,10 @@ func (s *Server) handleUpsertProfile(w http.ResponseWriter, r *http.Request) {
 	if body.Instructions != nil {
 		def.Instructions = *body.Instructions
 		def.InstructionsSet = true
+	}
+	if body.ModelServer != nil {
+		def.ModelServer = strings.TrimSpace(*body.ModelServer)
+		def.ModelServerSet = true
 	}
 	if err := s.client.UpsertProfile(name, def, strings.TrimSpace(body.OriginalName)); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "already exists") {

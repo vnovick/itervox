@@ -729,7 +729,10 @@ func copyRunningMap(m map[string]*RunEntry) map[string]*RunEntry {
 		}
 		e := *v              // copy struct value
 		e.WorkerCancel = nil // not safe to share across goroutines
-		e.run = nil          // the worker's handle stays with the live entry
+		if c := runChecksOf(v); c != nil {
+			e.Checks = c // a copy has no handle: it keeps what the gates recorded
+		}
+		e.run = nil // the worker's handle stays with the live entry
 		e.Issue = copyDomainIssue(v.Issue)
 		e.Steers = slices.Clone(v.Steers) // #186
 		cp[k] = &e
@@ -1269,6 +1272,7 @@ func (o *Orchestrator) storeSnap(s State) {
 	o.saveInputRequiredToDisk(snap.InputRequiredIssues, snap.PendingInputResumes, snap.DismissedInputQuestions)
 	o.saveAutomationQueueToDisk(snap.AutomationQueue, snap.AutomationQueueOrder, snap.AutomationQueueBackpressure, snap.DependencyAudit, snap.DependencyTransitionSeq, snap.CronCursors)
 	o.savePREventsToDisk(snap) // #173
+	o.savePROutcomesToDisk(snap)
 	if o.OnStateChange != nil {
 		o.OnStateChange()
 	}
@@ -1292,7 +1296,8 @@ func copyInputRequiredMap(m map[string]*InputRequiredEntry) map[string]*InputReq
 			continue
 		}
 		e := *v
-		e.GuardrailLanePaths = cloneSlice(v.GuardrailLanePaths) // its one reference field
+		e.GuardrailLanePaths = cloneSlice(v.GuardrailLanePaths)     // its reference fields
+		e.GuardrailLaneReasons = cloneSlice(v.GuardrailLaneReasons) // (LaneReason holds no reference)
 		cp[k] = &e
 	}
 	return cp

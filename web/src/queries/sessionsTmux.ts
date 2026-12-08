@@ -104,6 +104,8 @@ const STOP_TOAST: Record<string, string> = {
   stopped: 'Session stopped.',
   killed: 'Session killed (tmux kill-session).',
   interrupted: 'Ctrl-C sent — the session is still running.',
+  // omp: Esc may be spent on a popup, a draft or a focused sub-agent first.
+  interrupt_sent: 'Esc sent to omp — check its pane to see whether the turn stopped.',
 };
 
 /**
@@ -126,7 +128,10 @@ export function useStopSession() {
       const message = STOP_TOAST[res.outcome] ?? `Session ${res.outcome}.`;
       useToastStore
         .getState()
-        .addToast(message, res.outcome === 'interrupted' ? 'info' : 'success');
+        .addToast(
+          message,
+          res.outcome === 'interrupted' || res.outcome === 'interrupt_sent' ? 'info' : 'success',
+        );
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: SESSIONS_KEY });

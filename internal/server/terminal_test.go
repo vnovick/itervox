@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -64,6 +65,7 @@ type fakeTerminalConn struct {
 	mu     sync.Mutex
 	typed  []byte
 	sizes  [][2]int
+	reason string
 	closed chan struct{}
 	once   sync.Once
 }
@@ -97,9 +99,23 @@ func (c *fakeTerminalConn) Resize(cols, rows int) error {
 	return nil
 }
 
-func (c *fakeTerminalConn) Close() error {
-	c.once.Do(func() { close(c.closed) })
+func (c *fakeTerminalConn) Close() error { return c.CloseWithReason("") }
+
+func (c *fakeTerminalConn) CloseWithReason(reason string) error {
+	c.once.Do(func() {
+		c.mu.Lock()
+		c.reason = reason
+		c.mu.Unlock()
+		close(c.closed)
+	})
 	return nil
+}
+
+// closeReason is the reason the conn was closed with ("" for a plain Close).
+func (c *fakeTerminalConn) closeReason() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reason
 }
 
 func (c *fakeTerminalConn) snapshot() (string, [][2]int) {
@@ -165,7 +181,7 @@ func TestTerminalTicketIsSingleUseExpiresAndIsBoundToItsSession(t *testing.T) {
 	store.now = func() time.Time { return now }
 	p := Principal{Scope: apitokens.ScopeOperator, Source: principalToken, TokenID: "tok1"}
 
-	secret, expires, err := store.mint("s1", false, p)
+	secret, expires, err := store.mint("s1", false, p, "", "")
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(secret, terminalTicketPrefix))
 	assert.Equal(t, now.Add(terminalTicketTTL), expires)
@@ -176,14 +192,14 @@ func TestTerminalTicketIsSingleUseExpiresAndIsBoundToItsSession(t *testing.T) {
 	_, err = store.redeem(secret, "s1")
 	assert.ErrorIs(t, err, errTicketInvalid, "a ticket redeems once")
 
-	secret, _, err = store.mint("s1", true, p)
+	secret, _, err = store.mint("s1", true, p, "", "")
 	require.NoError(t, err)
 	_, err = store.redeem(secret, "s2")
 	assert.ErrorIs(t, err, errTicketWrongSession)
 	_, err = store.redeem(secret, "s1")
 	assert.ErrorIs(t, err, errTicketInvalid, "a ticket tried on the wrong session is spent")
 
-	secret, _, err = store.mint("s1", false, p)
+	secret, _, err = store.mint("s1", false, p, "", "")
 	require.NoError(t, err)
 	now = now.Add(terminalTicketTTL)
 	_, err = store.redeem(secret, "s1")
@@ -193,13 +209,13 @@ func TestTerminalTicketIsSingleUseExpiresAndIsBoundToItsSession(t *testing.T) {
 	assert.ErrorIs(t, err, errTicketInvalid)
 
 	for range maxTerminalTickets {
-		_, _, err = store.mint("s1", false, p)
+		_, _, err = store.mint("s1", false, p, "", "")
 		require.NoError(t, err)
 	}
-	_, _, err = store.mint("s1", false, p)
+	_, _, err = store.mint("s1", false, p, "", "")
 	assert.ErrorIs(t, err, errTicketStoreFull)
 	now = now.Add(terminalTicketTTL)
-	_, _, err = store.mint("s1", false, p)
+	_, _, err = store.mint("s1", false, p, "", "")
 	assert.NoError(t, err, "expired tickets are pruned")
 }
 
@@ -412,6 +428,50 @@ func TestTerminalSocketMapsAttachErrors(t *testing.T) {
 		_, body := r.ticket(t, r.secrets[apitokens.ScopeAdmin], "write")
 		assert.Equal(t, want, upgradeGet(t, ts, body.URL, nil).StatusCode, "%v", err)
 	}
+}
+
+// lockedLog is a slog sink safe to read while server goroutines write.
+type lockedLog struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+// An unexpected terminal failure answers a generic 500, so its cause must
+// reach the daemon log, on the ticket route and on the socket.
+func TestTerminalUnexpectedFailureIsLogged(t *testing.T) {
+	logs := &lockedLog{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	r := newTerminalRig(t, true)
+	r.sessions.checkErr = errors.New("check exploded")
+	rec, _ := r.ticket(t, r.secrets[apitokens.ScopeAdmin], "read")
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Equal(t, "terminal_failed", errCode(t, rec))
+	assert.Contains(t, logs.String(), "check exploded")
+
+	r.sessions.checkErr = nil
+	r.sessions.attachErr = errors.New("pty: no space left")
+	ts := httptest.NewServer(r.srv)
+	defer ts.Close()
+	_, body := r.ticket(t, r.secrets[apitokens.ScopeAdmin], "write")
+	require.Equal(t, http.StatusInternalServerError, upgradeGet(t, ts, body.URL, nil).StatusCode)
+	require.Eventually(t, func() bool { return strings.Contains(logs.String(), "pty: no space left") },
+		5*time.Second, 10*time.Millisecond)
+	assert.Contains(t, logs.String(), "session_id=")
 }
 
 // Shutdown (a reload or exit) closes every open terminal.

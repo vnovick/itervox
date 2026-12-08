@@ -26,8 +26,9 @@ import (
 //     (operator) mints a ticket (terminal_tickets.go). "write" needs the
 //     admin scope AND sessions.terminal_write; a viewer gets no terminal.
 //   - GET /api/v1/sessions/{id}/terminal?ticket=…&cols=…&rows=… is the
-//     socket (access class "ticket": no bearer header; the hub refuses
-//     it). Its Origin is checked against server.allowed_origins.
+//     socket (access class "ticket": no bearer header). Its Origin is
+//     checked against server.allowed_origins. Through the hub it is
+//     read-only, on a ticket the hub minted (terminal_hub.go).
 //
 // Wire format. Daemon → browser: binary frames, the raw bytes tmux draws.
 // Browser → daemon: binary frames whose first byte is the op:
@@ -73,11 +74,15 @@ type TerminalAttachRequest struct {
 
 // TerminalConn is a live attachment: Read what tmux draws, Write keys
 // (read-write only), Resize the PTY. Close detaches (the tmux session keeps
-// running); it is idempotent and records the detach.
+// running); it is idempotent and records the detach. CloseWithReason is
+// Close when the daemon ends the terminal because its caller lost access
+// (the reason is one of the terminalLost* codes, recorded with the
+// detach); whichever of the two runs first records it.
 type TerminalConn interface {
 	io.ReadWriter
 	Resize(cols, rows int) error
 	Close() error
+	CloseWithReason(reason string) error
 }
 
 // terminalTicketResponse is the POST …/terminal/ticket body.
@@ -110,6 +115,10 @@ func writeTerminalError(w http.ResponseWriter, err error, id string) bool {
 		writeError(w, http.StatusForbidden, "not_controllable",
 			"this session is not running in a tmux pane itervox may control (see sessions.tmux_control)")
 	default:
+		// The response stays generic; the cause (a PTY that would not
+		// start, tmux gone, a deadline) goes to the daemon log so an
+		// operator can see why.
+		slog.Warn("server: live terminal failed", "session_id", id, "error", err)
 		writeError(w, http.StatusInternalServerError, "terminal_failed", "the terminal could not be attached")
 	}
 	return true
@@ -147,6 +156,21 @@ func (s *Server) handleTerminalTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, _ := principalFrom(r.Context())
+	hubCaller := ""
+	if p.isHub() { // terminal_hub.go: read-only, on behalf of a named person
+		if write {
+			writeError(w, http.StatusForbidden, "terminal_write_not_proxied",
+				"typing into the live terminal is never reachable through the hub; open the project's own dashboard")
+			return
+		}
+		name, ok := hubCallerName(r.Header.Get(HubCallerHeader))
+		if !ok {
+			writeError(w, http.StatusBadRequest, "hub_caller_required",
+				"a terminal ticket for the hub needs the hub caller's name in "+HubCallerHeader)
+			return
+		}
+		hubCaller = name
+	}
 	if write {
 		if !p.Scope.Allows(apitokens.ScopeAdmin) {
 			writeInsufficientScope(w, apitokens.ScopeAdmin, p.Scope)
@@ -164,10 +188,14 @@ func (s *Server) handleTerminalTicket(w http.ResponseWriter, r *http.Request) {
 	if writeTerminalError(w, s.sessions.CheckTerminal(id), id) {
 		return
 	}
-	secret, expires, err := s.terminalTickets.mint(id, write, p)
+	secret, expires, err := s.terminalTickets.mint(id, write, p, mintingTokenHash(r, p), hubCaller)
 	if err != nil {
 		writeError(w, http.StatusTooManyRequests, "too_many_terminals", "too many terminal tickets are pending; try again shortly")
 		return
+	}
+	if hubCaller != "" {
+		slog.Info("server: terminal ticket minted through the hub", "session_id", id,
+			"actor", "hub:"+hubCaller, "hub_member_token", p.TokenID)
 	}
 	mode := "read"
 	if write {
@@ -224,7 +252,7 @@ func (s *Server) handleSessionTerminal(w http.ResponseWriter, r *http.Request) {
 	cols, _ := strconv.Atoi(r.URL.Query().Get("cols"))
 	rows, _ := strconv.Atoi(r.URL.Query().Get("rows"))
 	conn, err := s.sessions.AttachTerminal(TerminalAttachRequest{ID: id, Write: ticket.write, Cols: cols, Rows: rows,
-		Actor: ticket.principal.actor()})
+		Actor: ticket.actor()})
 	if writeTerminalError(w, err, id) {
 		return
 	}
@@ -234,7 +262,7 @@ func (s *Server) handleSessionTerminal(w http.ResponseWriter, r *http.Request) {
 		Handshake: func(*websocket.Config, *http.Request) error { return nil },
 		Handler: func(ws *websocket.Conn) {
 			ws.MaxPayloadBytes = maxTerminalFrame
-			s.pumpTerminal(ws, conn, ticket.write)
+			s.pumpTerminal(ws, conn, ticket)
 		},
 	}
 	ws.ServeHTTP(w, r)
@@ -242,30 +270,61 @@ func (s *Server) handleSessionTerminal(w http.ResponseWriter, r *http.Request) {
 
 // ticketPrincipalMatches re-checks the principal that minted the ticket:
 // still valid and still holding the scope the mode needs. A socket request
-// that also carries a bearer token must carry the same principal's.
+// that also carries a bearer token must carry the same principal's; a
+// ticket the hub minted must carry it (terminal_hub.go).
 func (s *Server) ticketPrincipalMatches(r *http.Request, t terminalTicket) bool {
-	if r.Header.Get("Authorization") != "" {
+	if r.Header.Get("Authorization") != "" || t.principal.isHub() {
 		p, ok := s.authenticate(r)
 		if !ok || !samePrincipal(p, t.principal) {
 			return false
 		}
 	}
-	return s.principalStillAllows(t.principal, t.requiredScope())
+	return s.terminalAccessLost(t) == ""
+}
+
+// mintingTokenHash is the hash of the stored token that authenticated r
+// ("" for any other principal).
+func mintingTokenHash(r *http.Request, p Principal) string {
+	if p.Source != principalToken {
+		return ""
+	}
+	secret, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || secret == "" {
+		return ""
+	}
+	return apitokens.HashSecret(secret)
 }
 
 // pumpTerminal copies the PTY to the socket and the socket to the PTY
-// until either side ends or the server shuts down.
-func (s *Server) pumpTerminal(ws *websocket.Conn, conn TerminalConn, write bool) {
+// until either side ends, the server shuts down, or the ticket's principal
+// loses access (watchTerminalAccess).
+func (s *Server) pumpTerminal(ws *websocket.Conn, conn TerminalConn, ticket terminalTicket) {
+	write := ticket.write
 	done := make(chan struct{})
 	var stop sync.Once
 	end := func() {
 		stop.Do(func() {
 			close(done)
+			// Close writes a close frame under the socket's write lock, which
+			// an output Send to a peer that stopped reading holds with no
+			// deadline. Bound the write so both fail and teardown goes on.
+			_ = ws.SetWriteDeadline(time.Now().Add(time.Second))
 			_ = ws.Close()
 			_ = conn.Close()
 		})
 	}
 	defer end()
+	revoke := func(reason string) {
+		stop.Do(func() {
+			close(done)
+			closeTerminalSocket(ws, reason)
+			_ = conn.CloseWithReason(reason)
+		})
+	}
+	go func() {
+		defer recoverServerGoroutine("terminal-access", func(any) { end() })
+		s.watchTerminalAccess(ticket, done, revoke)
+	}()
 	go func() {
 		defer recoverServerGoroutine("terminal-output", func(any) { end() })
 		defer end()

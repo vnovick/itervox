@@ -1,0 +1,2 @@
+{"type":"session","version":3,"id":"019c625b-b900-7000-8000-000000000002","timestamp":"2026-10-15T08:00:00.000Z","cwd":"/elsewhere","title":"Other project"}
+{"type":"message","id":"e0000001","parentId":null,"timestamp":"2026-10-15T08:00:01.000Z","message":{"role":"user","content":"hello elsewhere"}}

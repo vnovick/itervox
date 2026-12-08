@@ -1,6 +1,7 @@
 // Memory page (#202): what Itervox carries from one run to the next. The
 // Entries tab lists private and project-shared entries with filters and a
-// detail panel; the Lessons tab is the review queue for proposed lessons.
+// detail panel; the Lessons tab is the review queue for proposed lessons;
+// the Knowledge tab holds the project briefs and their proposals.
 
 import type { KeyboardEvent } from 'react';
 import PageMeta from '../../components/common/PageMeta';
@@ -8,12 +9,14 @@ import { Banner } from '../../components/ui/Banner';
 import { useMemory } from '../../queries/memory';
 import { useUIStore, type MemoryTab } from '../../store/uiStore';
 import { EntriesTab } from './EntriesTab';
+import { KnowledgeTab } from './KnowledgeTab';
 import { LessonsTab } from './LessonsTab';
 import { proposedEntries } from './memoryModel';
 
 const TABS: { id: MemoryTab; label: string }[] = [
   { id: 'entries', label: 'Entries' },
   { id: 'lessons', label: 'Lessons' },
+  { id: 'knowledge', label: 'Knowledge' },
 ];
 
 export default function Memory() {
@@ -85,6 +88,7 @@ export default function Memory() {
           {isError && <p className="text-theme-danger-text text-sm">Could not load the memory.</p>}
           {data && tab === 'entries' && <EntriesTab view={data} />}
           {data && tab === 'lessons' && <LessonsTab view={data} />}
+          {tab === 'knowledge' && <KnowledgeTab />}
         </div>
       </div>
     </>

@@ -132,9 +132,9 @@ fields are also mutable via the dashboard Settings page and persist back to
 | `max_concurrent_agents_by_state` | map[string]int | `{}` | Per-state concurrency cap (state keys lowercased), e.g. `{"in progress": 3}` |
 | `max_automation_queue_length` | int | `100` | Maximum durable automation dispatch entries waiting for capacity or dependency resolution. `0`/negative values fall back to the default; the queue is never unlimited |
 | `max_turns` | int | `20` | Maximum turns per issue before aborting |
-| `turn_timeout_ms` | int | `3600000` | Hard wall-clock limit for the entire agent session (ms). `0` disables |
-| `read_timeout_ms` | int | `30000` | Per-read timeout on subprocess stdout. Aborts if no bytes for this long; suspended while the run waits for a guardrail approval |
-| `stall_timeout_ms` | int | `300000` | Orchestrator-level inactivity timeout; not counted while the run waits for a guardrail approval. `≤ 0` disables stall detection |
+| `turn_timeout_ms` | int | `3600000` | Hard wall-clock limit for the entire agent session (ms). `0` disables; per-profile override, at least 3 h for a `model_server` profile on its own backend; at most `2592000000` (30 days) |
+| `read_timeout_ms` | int | `30000` | Per-read timeout on subprocess stdout. Aborts if no bytes for this long; suspended while the run waits for a guardrail approval; per-profile override, at least 5 min for a `model_server` profile on its own backend; at most 30 days |
+| `stall_timeout_ms` | int | `300000` | Orchestrator-level inactivity timeout; not counted while the run waits for a guardrail approval. `≤ 0` disables stall detection; per-profile override, at least 15 min for a `model_server` profile on its own backend; at most 30 days |
 | `max_retry_backoff_ms` | int | `300000` | Exponential back-off cap between retries (10 s × 2^(n−1), capped here). `0`/negative values fall back to the default; use `max_retries` to control retry count |
 | `max_retries` | int | `5` | Maximum retry attempts before moving to `failed_state`. `0` means unlimited. When the failed turn carried a vendor limit signal, the retry waits for the vendor's reset time or retry delay (at most 6 hours) instead of the normal back-off, if that is longer |
 | `base_branch` | string | `""` (auto-detect) | Remote base branch for PR diff enrichment (e.g. `origin/main`). Auto-detected via `git symbolic-ref` when empty |
@@ -276,8 +276,12 @@ pairs and keep `rate_limited` rules for custom mappings or helper runs.
 Each entry under `profiles:` is a named role selectable per-issue from the
 dashboard or the agent queue view. In schema `2`, profile text lives in
 files under `.itervox/agents/<profile>/`; `WORKFLOW.md` points at those files.
-Commands must not contain shell metacharacters (`;|&\`$()><`) — use a wrapper
-script.
+A command may do setup first (`{ source ~/.nvm/nvm.sh; claude; }`,
+`cd sub && codex`): the runner's flags go after the last word of its final
+command, inside the group. A command where that place is ambiguous (a pipeline,
+`&`, `||` before the agent, `if`/`for`/`while`, the agent CLI not last) is
+refused at load — use a wrapper script that ends in `exec claude "$@"`. See
+[Commands with setup steps](https://itervox.dev/guides/agent-profiles/#commands-with-setup-steps).
 
 | Field | Description |
 |---|---|
@@ -290,6 +294,9 @@ script.
 | `create_issue_state` | Required when `allowed_actions` includes `create_issue`; the tracker state/column for follow-up issues. |
 | `create_issue_labels` | Optional list, empty by default: the labels a `create_issue` call may put on the new issue (`itervox action create-issue --label …`). Any other label is refused with `agent_action_denied`; an empty list allows none. Use it to route follow-ups to another daemon whose `tracker.filter` selects the label. Kept as is when the profile is saved from the dashboard. |
 | `isolation` | Optional: `process` runs this profile's agent in an OS sandbox (bubblewrap or Landlock on Linux, sandbox-exec on macOS) that lets it write only to its workspace, its git dirs, the temp dir and the CLI's state, and hides `~/.ssh`, `~/.aws`, the daemon's tokens and other workspaces; `none` turns it off; unset inherits `agent.isolation`. No working sandbox means the run does not start. Refused at load with `agent.ssh_hosts`. See the site's [Process isolation](https://itervox.dev/guides/isolation/) guide. |
+| `model_server` | Optional base URL of a model server this profile's agent talks to (`http(s)://host:port[/path]` with the port written out, or a whole `$VAR` read at load; no port is assumed). Itervox exports `ANTHROPIC_BASE_URL` (claude) or `OPENAI_BASE_URL` (codex) ahead of the agent's command (compound commands included, locally and over SSH); refused for opencode, cursor and custom, for an unset variable, and when the command assigns the same variable to another URL. Without `pool`, the profile gets its server's pool (one per host and port; loopback hosts are one host), named by `model_server_name`, else `model-<profile>` after the server's first profile by name; no port in the name, not written back. See the site's [Local models](https://itervox.dev/guides/local-models/) guide. |
+| `model_server_name` | Optional name (`[a-z0-9-]+`) of the quota pool of this profile's model server, shared by every profile on it; for `agent.backend_fallback` lanes (`claude/<name>`). Refused without a `model_server`, when two profiles on one server disagree, and when one name covers two servers (or a server and a hosted profile's `pool`). |
+| `read_timeout_ms`, `turn_timeout_ms`, `stall_timeout_ms` | Optional per-profile timeouts (positive ms, at most 30 days). Unset on a profile with a `model_server`, while the run uses its own backend: at least `300000`, `10800000` and `900000`, never below the agent level and never enabling one the agent level turned off. |
 | `isolation_extra_write` | Optional list of absolute (or `~/`) paths a sandboxed run may also write. |
 | `isolation_extra_deny` | Optional list of absolute (or `~/`) paths a sandboxed run may not read or write. |
 | `require_evidence` | Optional list of checks (e.g. `[test, lint, ci]`) a run must prove before the issue moves to `completion_state`: named checks as passing entries in `.itervox/evidence/<profile>.json` (`run.evidence_path`) stamped with the commit they ran on (later commits may only touch `.itervox/`, and no tracked file may have an uncommitted change), `ci` as all-passing PR checks. Without it the run ends input-required with a "Needs evidence" reason. Off by default; must be a list. See the site's [Done needs evidence](https://itervox.dev/configuration/#done-needs-evidence). |
@@ -798,7 +805,8 @@ sessions:
 
 Limits on what agents Itervox starts may do with git, the GitHub and GitLab
 CLIs and deploy commands (#204). They apply to dispatched runs on the
-daemon's host and to tmux sessions started with **New session**; never to
+daemon's host and on SSH worker hosts (installed on the worker per run,
+0.3.4), and to tmux sessions started with **New session**; never to
 sessions started by hand. Read at startup. See the
 [Guardrails guide](https://itervox.dev/guides/guardrails/).
 
@@ -806,11 +814,15 @@ sessions started by hand. Read at startup. See the
 |---|---|---|---|
 | `enabled` | bool | `true` | Pushes only to the issue branch (no tags, no protected branches), no `gh pr merge` / `glab mr merge` / merge API calls / merges into the default branch, and a human approval before an `approval_commands` command runs. |
 | `allow_force_push` | bool | `false` | Let an agent force-push and delete its own issue branch. Other branches and tags stay refused. |
+| `allow_unguarded_ssh` | bool | `false` | A run on an SSH worker whose guardrails cannot be installed there (another OS/architecture than the daemon's binary, a failed upload or install) does not start; `true` runs it unguarded with a warning. |
 | `approval_commands` | []string | `vercel --prod`, `fly deploy`, `kubectl apply`, `terraform apply`, `gcloud deploy`, `npm publish`, `cargo publish` | Glob-token patterns: the first token matches the program, the rest must match arguments in order (others may sit between). A list replaces the defaults; `[]` turns approvals off. |
 
 Guidance, not a sandbox: an agent that runs git by an absolute path or
-rewrites its own `PATH` / environment is not stopped. Runs on SSH worker
-hosts are not guarded in v1.
+rewrites its own `PATH` / environment is not stopped. On an SSH worker the
+daemon uploads its own binary (same OS and architecture required) to
+`~/.cache/itervox/guardrails/`, prepares the run's shims and hooks there and
+reverse-forwards a Unix socket per turn for approvals and reports; see the
+[Guardrails guide](https://itervox.dev/guides/guardrails/#on-ssh-worker-hosts).
 
 ---
 

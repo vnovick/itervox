@@ -49,9 +49,11 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	state = o.loadDepsOverridesFromDisk(state)
 	state = o.loadPlaybookOverridesFromDisk(state) // #218
 	state = o.loadPushLanesFromDisk(state)         // guardrails.lanes
+	state = o.loadStackSplitsFromDisk(state)       // guardrails.lanes.split
 	state = o.loadPendingReviewsFromDisk(state)
 	state = o.loadSpendFromDisk(state)
 	state = o.loadPREventsFromDisk(state)           // #173
+	state = o.loadPROutcomesFromDisk(state)         // outcome visibility
 	state = o.loadDeferredStateMovesFromDisk(state) // #177
 	state = o.loadReviewContinuationsFromDisk(state)
 	state = o.loadFeedFromDisk(state)          // #213
@@ -61,6 +63,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	// the loop; the shutdown flush below lands the final storeSnap's versions.
 	o.startPersistence()
 	o.startExternalSessionDiscovery(ctx) // #178 step 3
+	o.warmMemoryAtStart(ctx)             // hybrid memory search: off-loop embeddings warm-up
 	tick := time.NewTimer(0)
 	defer tick.Stop()
 
@@ -157,8 +160,9 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	o.discardWg.Wait()
 	o.commentWg.Wait()
 	o.prRetargetWg.Wait()
-	o.memoryWg.Wait() // #202: memory usage writes
-	o.lessonWg.Wait() // #203: lesson drafting
+	o.memoryWg.Wait()    // #202: memory usage writes
+	o.lessonWg.Wait()    // #203: lesson drafting
+	o.knowledgeWg.Wait() // project brief refreshes
 	o.depsRefreshWg.Wait()
 	o.trackerReadsWg.Wait() // #187: off-loop polls and claim reads (ctx cancelled)
 	o.extSessionsWg.Wait()
@@ -227,8 +231,9 @@ func (o *Orchestrator) tickPrelude(ctx context.Context, state State, now time.Ti
 	// cancelAndCleanupWorker so stall-driven cancels release the
 	// workerCancels-map entry even if the EventWorkerExited send drops under
 	// load (T-09).
-	state = ReconcileStalls(state, o.cfg, now, o.events, o.cancelAndCleanupWorker, o.logBuf)
-	o.maybeScanReverts(&state, now) // #217: off the loop, paced
+	state = ReconcileStalls(state, o.cfg, o.runStallTimeouts(state), now, o.events, o.cancelAndCleanupWorker, o.logBuf)
+	o.maybeScanReverts(&state, now)      // #217: off the loop, paced
+	o.maybeRefreshKnowledge(&state, now) // project brief: off the loop, paced
 	return state
 }
 
@@ -286,6 +291,7 @@ func (o *Orchestrator) applyTrackerPoll(ctx context.Context, state State, res *t
 	}
 	state = o.recordPollSuccess(state, now)
 	issues := res.Issues
+	observeKnowledgeProjects(&state, issues, now) // project brief
 
 	// outbox Task 3 — reconcile pending write-ahead-outbox entries against
 	// this tick's freshly polled issues, then overlay each surviving
@@ -555,7 +561,8 @@ func (o *Orchestrator) applyTrackerPoll(ctx context.Context, state State, res *t
 	// Running workers are not cancelled — they complete naturally.
 	terminalIdents := buildTerminalIdentifierSet(&state)
 	terminalCounts := pruneTerminalRuntimeLedgers(&state, terminalIdents)
-	o.prunePushLanes(&state, func(ident string) bool { _, t := terminalIdents[ident]; return !t }) // guardrails.lanes
+	o.prunePushLanes(&state, func(ident string) bool { _, t := terminalIdents[ident]; return !t })   // guardrails.lanes
+	o.pruneStackSplits(&state, func(ident string) bool { _, t := terminalIdents[ident]; return !t }) // guardrails.lanes.split
 	absentCounts := pruneAbsentTrackerIssues(&state, currentActive, prevActive)
 	// CORE-109 — a discard marker whose completion event was lost.
 	discardsExpired := expireDiscardMarkers(&state, now)
@@ -1071,9 +1078,19 @@ func recoverInputRequired(issue domain.Issue, detailed *domain.Issue, dismissed 
 		QuestionCommentID:  questionComment.ID,
 		QuestionAuthorID:   questionComment.AuthorID,
 		QuestionAuthorName: questionComment.AuthorName,
-		QueuedAt:           time.Now(),
+		QueuedAt:           rehydratedQueuedAt(questionComment, time.Now()),
 	}
 	return entry
+}
+
+// rehydratedQueuedAt is when a question rehydrated from the tracker started
+// waiting: the question comment's own time, so the "Needs you" wait does not
+// restart on every daemon restart; now when the tracker gave no usable time.
+func rehydratedQueuedAt(c domain.Comment, now time.Time) time.Time {
+	if c.CreatedAt == nil || c.CreatedAt.IsZero() || c.CreatedAt.After(now) {
+		return now
+	}
+	return *c.CreatedAt
 }
 
 func branchNameValue(branchName *string) string {
@@ -1143,7 +1160,7 @@ func (o *Orchestrator) applyReplyChecks(ctx context.Context, state State, res *t
 			continue // no reply yet
 		}
 		if entry.GuardrailApprovalID != "" { // #204: the reply decides the approval
-			o.resolveGuardrailApproval(&state, entry, replyComment.Body, "tracker")
+			o.resolveGuardrailApproval(&state, entry, replyComment.Body, "tracker", trackerActor(replyComment))
 			continue
 		}
 		slog.Info("orchestrator: tracker comment reply detected, queuing pending resume",
@@ -1154,8 +1171,8 @@ func (o *Orchestrator) applyReplyChecks(ctx context.Context, state State, res *t
 		}
 		delete(state.InputRequiredIssues, identifier)
 		state.PendingInputResumes[identifier] = buildPendingInputResumeEntry(entry, replyComment.Body)
-		o.emitFeed(&state, FeedInputAnswered, identifier, FeedPayload{Via: "tracker"}) // #213
-		o.observeInputReply(&state, entry, replyComment.Body)                          // #203
+		o.emitFeed(&state, FeedInputAnswered, identifier, FeedPayload{Via: "tracker", Actor: trackerActor(replyComment)}) // #213
+		o.observeInputReply(&state, entry, replyComment.Body)                                                             // #203
 	}
 	return state
 }
@@ -1947,7 +1964,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 					"identifier", ev.Identifier)
 				return state
 			}
-			o.resolveGuardrailApproval(&state, entry, ev.Message, cmp.Or(ev.Via, "dashboard"))
+			o.resolveGuardrailApproval(&state, entry, ev.Message, cmp.Or(ev.Via, "dashboard"), ev.Actor)
 			return state
 		}
 		delete(state.InputRequiredIssues, ev.Identifier)
@@ -1956,7 +1973,11 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 		if ev.FromAgent {
 			via = "agent"
 		}
-		o.emitFeed(&state, FeedInputAnswered, ev.Identifier, FeedPayload{Via: via})
+		actor := ev.Actor
+		if ev.FromAgent {
+			actor = ""
+		}
+		o.emitFeed(&state, FeedInputAnswered, ev.Identifier, FeedPayload{Via: via, Actor: actor})
 		slog.Info("orchestrator: user provided input, queued pending resume",
 			"identifier", ev.Identifier, "session_id", entry.SessionID)
 		o.observeInputReply(&state, entry, ev.Message) // #203
@@ -1981,14 +2002,14 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			return state
 		}
 		if entry.GuardrailApprovalID != "" { // #204: dismissing rejects; the run keeps going
-			o.resolveGuardrailApproval(&state, entry, "dismissed", "dismiss")
+			o.resolveGuardrailApproval(&state, entry, "dismissed", "dismiss", ev.Actor)
 			return state
 		}
 		delete(state.InputRequiredIssues, ev.Identifier)
 		recordDismissedInputQuestion(&state, entry, time.Now()) // not rehydrated from this comment again
 		state.PausedIdentifiers[ev.Identifier] = entry.IssueID
 		setPauseReason(&state, ev.Identifier, PauseReasonUserDismissedInput)
-		o.emitFeed(&state, FeedInputAnswered, ev.Identifier, FeedPayload{Via: "dismiss", Outcome: "dismissed"}) // #213
+		o.emitFeed(&state, FeedInputAnswered, ev.Identifier, FeedPayload{Via: "dismiss", Outcome: "dismissed", Actor: ev.Actor}) // #213
 		o.savePausedToDisk(maps.Clone(state.PausedIdentifiers))
 		o.savePauseReasonsToDisk(maps.Clone(state.PauseReasons))
 		slog.Info("orchestrator: input-required issue dismissed and paused", "identifier", ev.Identifier)
@@ -2147,6 +2168,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 	case EventFeedRecorded: // #213
 		o.applyFeedRecorded(&state, ev)
 
+	case EventPolicyFilesChanged: // approval integrity
+		o.applyPolicyFilesChanged(&state, ev)
+
 	case EventRunContext: // #215
 		o.applyRunContext(&state, ev.runContext)
 
@@ -2181,8 +2205,21 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 	case EventLessonDrafted: // #203
 		o.applyLessonDrafted(&state, ev)
 
+	case EventKnowledgeRefreshed: // project brief
+		o.applyKnowledgeRefreshed(&state, ev.Knowledge)
+
+	case EventKnowledgeRefreshRequested: // project brief
+		// Recorded only when a refresh can run: maybeRefreshKnowledge is
+		// the only reader that drains Requested.
+		if o.knowledgeRefreshable() && !state.Knowledge.Unsupported {
+			requestKnowledgeRefresh(&state, ev.Identifier)
+		}
+
 	case EventRevertsScanned: // #217
 		o.applyRevertsScanned(&state, ev.Reverts)
+
+	case EventPROutcome: // outcome visibility: a PR merged, closed or reopened
+		applyPROutcome(&state, ev.PROutcome, time.Now())
 
 	case EventTrackerPolled: // #187
 		return o.applyTrackerPoll(ctx, state, ev.TrackerPoll, claimsOffLoop)
@@ -2194,6 +2231,8 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 		o.handleGuardrailLane(&state, ev, time.Now())
 	case EventMergeLaneCheck: // guardrails.lanes
 		o.handleMergeLaneCheck(state, ev)
+	case EventStackSplit: // guardrails.lanes.split
+		o.handleStackSplit(&state, ev, time.Now())
 	case EventWorkerExited:
 		// #187: a poll in flight may have listed this issue before its run
 		// moved it; that list must not dispatch it again.
@@ -2232,6 +2271,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			return state
 		}
 		noteRunExit(liveEntry, ev.RunEntry) // #201: branch and PR for history
+		o.notePolicyChangedOnExit(&state, liveEntry, ev)
 		if ev.RunEntry.TerminalReason != TerminalCanceledByReconciliation {
 			// Reconcile's own stop event precedes the run's exit; only the
 			// run's exit closes its record.
@@ -2253,6 +2293,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 				liveEntry.InputTokens = ev.RunEntry.InputTokens
 				liveEntry.OutputTokens = ev.RunEntry.OutputTokens
 			}
+			// Prompt-cache tokens reach the loop only on the exit entry.
+			liveEntry.CacheReadTokens = max(liveEntry.CacheReadTokens, ev.RunEntry.CacheReadTokens)
+			liveEntry.CacheWriteTokens = max(liveEntry.CacheWriteTokens, ev.RunEntry.CacheWriteTokens)
 		}
 		budgetStopped := ev.RunID != "" && state.BudgetStops[ev.RunEntry.Issue.Identifier] == ev.RunID
 		if budgetStopped {
@@ -2272,6 +2315,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 
 		now := time.Now()
 		// #173: the PR this run created or continued is managed from now on.
+		recordPROutcomeOpened(&state, ev.RunEntry, ev.RunID, now) // outcome visibility
 		if recordManagedPR(&state, liveEntry, ev.RunEntry, now) { // #213: a PR new to itervox
 			o.emitFeed(&state, FeedPROpened, ev.RunEntry.Issue.Identifier, FeedPayload{PRURL: ev.RunEntry.PRURL, RunID: ev.RunID})
 		}
@@ -2410,7 +2454,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			if finished.IsReviewer() {
 				// #58 — collect this reviewer's verdict and either dispatch
 				// the next reviewer in the chain or close the quorum.
-				state = o.advanceReviewChainForIssue(ctx, state, issue, finished.ProfileName, now)
+				state = o.advanceReviewChainForIssue(ctx, state, issue, finished.ProfileName, ev.RunEntry.ReviewerBlockReason, now)
 				stampVerdictBackend(&state, issue.Identifier, finished.ProfileName, finished.Backend) // guardrails.lanes
 				noteReviewVerdict(state, liveEntry, issue.Identifier, finished.ProfileName)           // #201
 				o.observeReviewerAsk(&state, liveEntry, issue, finished.ProfileName)                  // #217
@@ -3131,6 +3175,11 @@ func (o *Orchestrator) recordHistory(liveEntry *RunEntry, issue domain.Issue, fi
 		run.TotalTokens = liveEntry.TotalTokens
 		run.InputTokens = liveEntry.InputTokens
 		run.OutputTokens = liveEntry.OutputTokens
+		run.CacheReadTokens = liveEntry.CacheReadTokens
+		run.CacheWriteTokens = liveEntry.CacheWriteTokens
+		if liveEntry.RetryAttempt != nil {
+			run.Attempt = *liveEntry.RetryAttempt
+		}
 		run.WorkerHost = liveEntry.WorkerHost
 		run.Backend = liveEntry.Backend
 		run.ProfileName = liveEntry.ProfileName
@@ -3140,17 +3189,24 @@ func (o *Orchestrator) recordHistory(liveEntry *RunEntry, issue domain.Issue, fi
 		run.TriggerType = liveEntry.TriggerType
 		run.RulesHash = liveEntry.RulesHash
 		run.RuleIDs = liveEntry.RuleIDs
-		run.MemoryIDs = liveEntry.MemoryIDs         // #202
-		run.RunID = liveEntry.RunID                 // #186
-		run.PromptDigest = liveEntry.PromptDigest   // #186
-		run.PromptParts = liveEntry.PromptParts     // #186
-		run.Playbook = liveEntry.Playbook           // #218
+		run.MemoryIDs = liveEntry.MemoryIDs // #202
+		run.MemoryCandidateIDs = liveEntry.MemoryCandidateIDs
+		run.MemorySearch = liveEntry.MemorySearch
+		run.RunID = liveEntry.RunID               // #186
+		run.PromptDigest = liveEntry.PromptDigest // #186
+		run.PromptParts = liveEntry.PromptParts   // #186
+		run.Playbook = liveEntry.Playbook         // #218
+		run.Pack = liveEntry.Pack                 // packs §8
+		run.PackLockHash = liveEntry.PackLockHash
+		run.PackOverridePermissions = liveEntry.PackOverridePermissions
 		run.Steers = slices.Clone(liveEntry.Steers) // #186
 		run.SteersDropped = liveEntry.SteersDropped
+		run.PolicyChanged = liveEntry.PolicyChanged
 		run.PRURL = liveEntry.PRURL                 // #201
 		run.ReviewVerdict = liveEntry.reviewVerdict // #201
 		run.ContinuedFromReview = liveEntry.ContinuedFromReview
 		run.ReviewComments = liveEntry.ReviewComments
+		run.Checks = runChecksOf(liveEntry) // evidence report
 		// CommentCount on liveEntry is rarely populated directly — the live
 		// counter lives on the orchestrator (BumpCommentCount writes to the
 		// concurrent map). Prefer the orchestrator counter; fall back to the
@@ -3167,6 +3223,7 @@ func (o *Orchestrator) recordHistory(liveEntry *RunEntry, issue domain.Issue, fi
 	}
 	run.BranchName = historyBranch(liveEntry, issue) // #201
 	run.Resources = o.endRunMonitor(issue.Identifier)
+	metrics.RunTokens(run.InputTokens, run.OutputTokens, run.CacheReadTokens, run.CacheWriteTokens)
 	o.addCompletedRun(run)
 	// Reset the per-identifier counter so the next run starts fresh — without
 	// this a long-lived issue accumulates comment counts across multiple runs.
