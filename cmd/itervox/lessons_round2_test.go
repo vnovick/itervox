@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,7 +30,8 @@ import (
 // are accepted (404 otherwise).
 func TestPromoteLessonToRuleArchivesAndLinks(t *testing.T) {
 	f := newMemoryAPIFixture(t)
-	t.Setenv(rules.UserRulesEnv, filepath.Join(t.TempDir(), "rules.json"))
+	userRules := filepath.Join(t.TempDir(), "rules.json")
+	t.Setenv(rules.UserRulesEnv, userRules)
 	lesson := proposeTestLesson(t, f.wf, "Don't add a CSV dependency; use the csv helper instead.")
 	proposed := proposeTestLesson(t, f.wf, "Never log the API token; redact it.")
 	store := memory.Store{WorkflowPath: f.wf}
@@ -70,10 +73,30 @@ func TestPromoteLessonToRuleArchivesAndLinks(t *testing.T) {
 
 	set := rules.Resolve(f.wf, rules.Target{Profile: "coder", Backend: "claude"})
 	assert.Contains(t, set.IDs(), wantID, "runs of the profile get the rule")
-	sel, _ := memory.Resolve(f.wf, memory.Target{Profile: "coder", Title: "CSV export"}, 2000)
+	sel, _ := memory.Resolve(f.wf, memory.Target{Profile: "coder", Title: "CSV export"}, 2000, nil)
 	assert.NotContains(t, sel.IDs(), lesson.ID, "and no longer the archived lesson")
 
 	f.do(t, http.MethodPost, path, map[string]any{"layer": "project"}, http.StatusConflict, nil)
+
+	// The user layer is accepted too: the rule goes to the user rules file
+	// (not the project's), and the lesson points at the user layer.
+	userLesson := proposeTestLesson(t, f.wf, "Prefer table-driven tests for parsers.")
+	_, err = store.ApproveLesson(userLesson.ID, memory.ApproveOptions{Scope: memory.ScopeProject})
+	require.NoError(t, err)
+	var userRes server.LessonRuleResult
+	f.do(t, http.MethodPost, "/api/v1/memory/"+userLesson.ID+"/promote-to-rule", map[string]any{"layer": "user"}, http.StatusOK, &userRes)
+	assert.Equal(t, "user", userRes.Layer)
+	assert.Equal(t, userRules, userRes.Path)
+	userLayer := rules.ReadLayer(rules.LayerUser, userRules)
+	require.NoError(t, userLayer.Err)
+	require.Len(t, userLayer.Rules, 1, "the rule is in the user layer's file")
+	assert.Equal(t, "lesson-"+userLesson.ID, userLayer.Rules[0].ID)
+	assert.Len(t, rules.ReadLayer(rules.LayerProject, rules.ProjectPath(f.wf)).Rules, 1, "the project layer is unchanged")
+	gotUser, err := store.Get(userLesson.ID)
+	require.NoError(t, err)
+	require.NotNil(t, gotUser.Lesson.Rule)
+	assert.Equal(t, "user", gotUser.Lesson.Rule.Layer)
+	assert.Equal(t, memory.StatusArchived, gotUser.Status)
 }
 
 // TestPromoteLessonToRuleRetryAfterPartialWrite (#217): a promotion whose
@@ -103,6 +126,35 @@ func TestPromoteLessonToRuleRetryAfterPartialWrite(t *testing.T) {
 	require.NoError(t, rules.SaveRules(path, list, layer.Version))
 	_, err = a.PromoteLessonToRule(other.ID, server.LessonRuleRequest{Layer: "project"})
 	require.ErrorIs(t, err, memory.ErrConflict)
+}
+
+// TestPromoteLessonToRuleRefusesLessonWithoutRecordBeforeWriting: an
+// active entry typed "lesson" without its lesson record (a raw create, or
+// a fact retyped through the API) can never be archived as a rule, so the
+// promotion refuses it (409) BEFORE writing the rule: the layer stays
+// empty and the entry stays active. The adapter and ArchiveLessonAsRule
+// share one check (memory.PromotableToRule).
+func TestPromoteLessonToRuleRefusesLessonWithoutRecordBeforeWriting(t *testing.T) {
+	f := newMemoryAPIFixture(t)
+	store := memory.Store{WorkflowPath: f.wf}
+	bare, err := store.Create(memory.Entry{Type: memory.TypeLesson, Scope: memory.ScopeProject, Text: "Run the linter before pushing."})
+	require.NoError(t, err)
+	require.Nil(t, bare.Lesson)
+	require.Equal(t, memory.StatusActive, bare.Status)
+
+	a := &memoryAdapter{cfg: &config.Config{WorkflowPath: f.wf}}
+	_, err = a.PromoteLessonToRule(bare.ID, server.LessonRuleRequest{Layer: "project"})
+	require.ErrorIs(t, err, memory.ErrConflict)
+	layer := rules.ReadLayer(rules.LayerProject, rules.ProjectPath(f.wf))
+	require.NoError(t, layer.Err)
+	assert.Empty(t, layer.Rules, "no orphaned rule is written")
+	got, err := store.Get(bare.ID)
+	require.NoError(t, err)
+	assert.Equal(t, memory.StatusActive, got.Status)
+
+	_, err = store.ArchiveLessonAsRule(bare.ID, memory.RuleLink{Layer: "project", ID: "x"})
+	require.ErrorIs(t, err, memory.ErrConflict, "the archive applies the same check")
+	assert.ErrorIs(t, memory.PromotableToRule(got), memory.ErrConflict)
 }
 
 // fakeEnforcer stands in for the orchestrator's enforcement accept/dismiss.
@@ -200,4 +252,59 @@ func TestLessonRevertScanReadsRevertedPRs(t *testing.T) {
 	got, err = lessonRevertScan(cfg, filepath.Join(repo, "WORKFLOW.md"))(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, got)
+}
+
+// TestLessonRuleIDLongIDsDoNotCollide: two hand-written 58-character entry
+// ids that share their first 57 characters get different rule ids, each a
+// valid rules id (64 characters at most); a short id keeps lesson-<id>.
+func TestLessonRuleIDLongIDsDoNotCollide(t *testing.T) {
+	prefix := strings.Repeat("a", 57)
+	idA, idB := prefix+"x", prefix+"y"
+	require.Len(t, idA, 58)
+	ruleA, ruleB := lessonRuleID(idA), lessonRuleID(idB)
+	assert.NotEqual(t, ruleA, ruleB)
+	assert.LessOrEqual(t, len(ruleA), 64)
+	assert.LessOrEqual(t, len(ruleB), 64)
+	assert.Equal(t, "lesson-m-0123456789", lessonRuleID("m-0123456789"))
+	assert.Equal(t, ruleA, lessonRuleID(idA), "stable, so a retry finds its own rule")
+
+	path := filepath.Join(t.TempDir(), "rules.json")
+	require.NoError(t, rules.SaveRules(path, []rules.Rule{
+		{ID: ruleA, Severity: rules.SeverityShould, Text: "one"},
+		{ID: ruleB, Severity: rules.SeverityShould, Text: "two"},
+	}, ""), "the rules layer accepts both ids side by side")
+	assert.Len(t, rules.ReadLayer(rules.LayerProject, path).Rules, 2)
+}
+
+// TestLessonRevertScanReportsGitFailures: a missing base branch is no
+// error, but git failing for any other reason is, so the loop's
+// "reverted-PR scan failed" warning fires: a cancelled context, git not
+// starting, a directory that is no repository, and the base-branch log
+// failing after the ref resolved.
+func TestLessonRevertScanReportsGitFailures(t *testing.T) {
+	repo := hotspotFixture(t)
+	got, err := revertScanWith(gitexecHotspotGit, hotspotSource{repo: repo, base: "trunk"})(t.Context())
+	require.NoError(t, err, "a missing base branch is nothing to scan")
+	assert.Empty(t, got)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = revertScanWith(gitexecHotspotGit, hotspotSource{repo: repo, base: "main"})(ctx)
+	require.Error(t, err, "a cancelled context")
+
+	_, err = revertScanWith(gitexecHotspotGit, hotspotSource{repo: t.TempDir(), base: "main"})(t.Context())
+	require.Error(t, err, "not a git repository (exit 128)")
+
+	noGit := func(context.Context, string, ...string) ([]byte, error) { return nil, exec.ErrNotFound }
+	_, err = revertScanWith(noGit, hotspotSource{repo: repo, base: "main"})(t.Context())
+	require.ErrorIs(t, err, exec.ErrNotFound, "git did not start")
+
+	logFails := func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		if args[0] == "log" {
+			return nil, errors.New("log failed")
+		}
+		return gitexecHotspotGit(ctx, dir, args...)
+	}
+	_, err = revertScanWith(logFails, hotspotSource{repo: repo, base: "main"})(t.Context())
+	require.ErrorContains(t, err, "log failed")
 }

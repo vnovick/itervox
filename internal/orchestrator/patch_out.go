@@ -73,7 +73,23 @@ func (o *Orchestrator) runPatchOut(profile config.AgentProfile) bool {
 // tracker key, whatever it is called. tracker.api_key is read-only after
 // startup.
 func (o *Orchestrator) patchOutStripEnv() []string {
-	return guardrails.EnvNamesWithValue(os.Environ(), o.cfg.Tracker.APIKey)
+	return patchOutStripEnvFor(o.cfg)
+}
+
+func patchOutStripEnvFor(cfg *config.Config) []string {
+	return guardrails.EnvNamesWithValue(os.Environ(), cfg.Tracker.APIKey)
+}
+
+// PatchOutRunUnset is what a local run of profile strips from the agent's
+// environment, nil when nothing: push: daemon with the guardrails on
+// (prepareRunGuardrails passes patchOutStripEnv as StripEnv, and the
+// guardrails runtime unsets guardrails.PatchOutUnset of it). doctor uses
+// it to predict the run's MCP env refusal with the worker's own rule.
+func PatchOutRunUnset(cfg *config.Config, profile config.AgentProfile) []string {
+	if cfg == nil || !cfg.Guardrails.Enabled || config.ResolvePush(profile.Push, cfg.Agent.Push) != config.PushDaemon {
+		return nil
+	}
+	return guardrails.PatchOutUnset(patchOutStripEnvFor(cfg))
 }
 
 // SetPRCreator replaces how the daemon opens the pull request for its own
@@ -193,7 +209,7 @@ func (o *Orchestrator) daemonPush(ctx context.Context, run daemonPushRun) daemon
 	lr := guardrails.ClassifyPush(ws, branch, sha, remoteSHA,
 		guardrails.Lanes{Human: g.Lanes.Human, SecondOpinion: g.Lanes.SecondOpinion}, run.baseRefs)
 	if lr.Lane == guardrails.LaneHuman {
-		if reason, ok := o.awaitDaemonPushApproval(ctx, run, branch, sha, lr); !ok {
+		if reason, ok := o.awaitDaemonPushApproval(ctx, run, branch, sha, remoteSHA, lr); !ok {
 			return hold(reason)
 		}
 	}
@@ -219,20 +235,25 @@ func (o *Orchestrator) daemonPush(ctx context.Context, run daemonPushRun) daemon
 // approval, through the approval flow an agent's held push uses. ok means
 // approved (the lane is then recorded by resolveGuardrailApproval);
 // otherwise reason says why the push is refused.
-func (o *Orchestrator) awaitDaemonPushApproval(ctx context.Context, run daemonPushRun, branch, sha string, lr guardrails.LaneResult) (reason string, ok bool) {
+func (o *Orchestrator) awaitDaemonPushApproval(ctx context.Context, run daemonPushRun, branch, sha, remoteSHA string, lr guardrails.LaneResult) (reason string, ok bool) {
 	identifier := run.issue.Identifier
 	sent := lr.Human[:min(len(lr.Human), guardrails.MaxLanePathsSent)]
+	g := o.cfg.Guardrails // read-only after startup
+	reasons, reasonsTotal := guardrails.PushReasons(run.wsPath, branch, sha, remoteSHA,
+		guardrails.Lanes{Human: g.Lanes.Human, SecondOpinion: g.Lanes.SecondOpinion}, run.baseRefs, lr)
 	req := guardrails.ApprovalRequest{
-		Key:        guardrails.DaemonPushKey(run.wsPath, branch, sha),
-		Command:    "git push origin " + branch + " (by Itervox for a patches-only run)",
-		Lane:       guardrails.LaneHuman,
-		Paths:      sent,
-		PathsTotal: len(lr.Human),
+		Key:          guardrails.DaemonPushKey(run.wsPath, branch, sha),
+		Command:      "git push origin " + branch + " (by Itervox for a patches-only run)",
+		Lane:         guardrails.LaneHuman,
+		Paths:        sent,
+		PathsTotal:   len(lr.Human),
+		Reasons:      reasons,
+		ReasonsTotal: reasonsTotal,
 	}
 	var st guardrails.ApprovalStatus
 	err := o.retryBusy(ctx, func() error {
 		var rerr error
-		st, rerr = o.RequestGuardrailApproval(identifier, run.runLogID, req)
+		st, rerr = o.raiseGuardrailApproval(identifier, run.runLogID, req) // reasons computed here, by the daemon
 		return rerr
 	})
 	if err != nil {

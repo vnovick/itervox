@@ -124,3 +124,38 @@ var errSimulatedFailure = &simulatedError{msg: "anthropic 503 (simulated)"}
 type simulatedError struct{ msg string }
 
 func (e *simulatedError) Error() string { return e.msg }
+
+// TestHandleRefreshModels_RejectsUndecodableBody: only an empty body
+// defaults to "all"; a malformed body or a backend that is not a string is
+// a 400 and refreshes nothing.
+func TestHandleRefreshModels_RejectsUndecodableBody(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		code int
+		want string
+	}{
+		"empty":     {"", http.StatusOK, "all"},
+		"truncated": {`{"backend":"codex"`, http.StatusBadRequest, ""},
+		"number":    {`{"backend":1}`, http.StatusBadRequest, ""},
+		"array":     {`{"backend":["claude"]}`, http.StatusBadRequest, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := ""
+			cfg := makeTestConfig(baseSnap())
+			cfg.Client = &refreshClient{
+				FuncClient: &server.FuncClient{},
+				refreshFn: func(_ context.Context, backend string) (map[string][]server.ModelOption, error) {
+					got = backend
+					return map[string][]server.ModelOption{}, nil
+				},
+			}
+			srv := server.New(cfg)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/settings/models/refresh", bytes.NewReader([]byte(tc.body)))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, req)
+			require.Equal(t, tc.code, w.Code, "body: %s", w.Body.String())
+			assert.Equal(t, tc.want, got, "the backend refreshed")
+		})
+	}
+}

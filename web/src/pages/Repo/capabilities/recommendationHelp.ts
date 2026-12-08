@@ -98,6 +98,14 @@ export const RECOMMENDATION_HELP: Partial<Record<string, RecommendationHelp>> = 
       'If you genuinely need different content per scope, that is fine — just verify the override is intentional.',
     ],
   },
+  OMP_PROJECT_CODE: {
+    what: "The repository's .omp/ holds extension or hook modules. omp loads project extensions and hooks without asking whether the directory is trusted, so this code runs inside every omp session started in the repository, including agent runs.",
+    howToFix: [
+      'Read each listed module like any other code that runs on this machine.',
+      'Keep them under code review: an agent or a pull request can add or change one.',
+      'Move a module you only want for yourself to the omp user agent directory (~/.omp/agent/extensions or ~/.omp/agent/hooks).',
+    ],
+  },
   MISSING_SKILL_REF: {
     what: "A profile's SOUL.md or INSTRUCTIONS.md names a skill (`name` skill) that is not installed for that profile's backend, so the agent runs without it.",
     howToFix: [

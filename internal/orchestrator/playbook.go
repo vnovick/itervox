@@ -45,7 +45,7 @@ func resolvePlaybookFor(cfg *config.Config, issue domain.Issue, override string)
 	if cfg == nil || !cfg.Agent.Playbooks.Enabled {
 		return playbook.Choice{}, nil
 	}
-	set, errs := playbook.Load(playbook.Dir(cfg))
+	set, errs := playbook.LoadFor(cfg)
 	return playbook.Choose(set, cfg.Agent.Playbooks, playbookInput(issue, override)), errs
 }
 
@@ -181,7 +181,7 @@ func (o *Orchestrator) loadPlaybookOverridesFromDisk(state State) State {
 		state.PlaybookOverrides = make(map[string]string, len(disk))
 	}
 	for id, name := range disk {
-		if id != "" && (name == playbook.None || playbook.ValidName(name)) {
+		if id != "" && (name == playbook.None || playbook.ValidRef(name)) {
 			state.PlaybookOverrides[id] = name
 		}
 	}
@@ -215,7 +215,7 @@ func (o *Orchestrator) Playbooks() []playbook.Playbook {
 	if o == nil || o.cfg == nil || !o.cfg.Agent.Playbooks.Enabled {
 		return nil
 	}
-	set, _ := playbook.Load(playbook.Dir(o.cfg))
+	set, _ := playbook.LoadFor(o.cfg)
 	return set.Playbooks
 }
 
@@ -226,7 +226,7 @@ func (o *Orchestrator) PlaybookChooser() func(issue domain.Issue, override strin
 	if o == nil || o.cfg == nil || !o.cfg.Agent.Playbooks.Enabled {
 		return func(domain.Issue, string) playbook.Choice { return playbook.Choice{} }
 	}
-	set, _ := playbook.Load(playbook.Dir(o.cfg))
+	set, _ := playbook.LoadFor(o.cfg)
 	pc := o.cfg.Agent.Playbooks
 	return func(issue domain.Issue, override string) playbook.Choice {
 		return playbook.Choose(set, pc, playbookInput(issue, override))

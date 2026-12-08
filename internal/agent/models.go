@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -205,6 +206,55 @@ func ListOpenCodeModels() []ModelOption {
 		return nil
 	}
 	return parseOpenCodeModels(string(out))
+}
+
+// ListOMPModels lists the chat models Oh My Pi can use, from
+// `omp models --json` ({"models": [{"selector": "provider/id", "name",
+// …}]}; renderProviderModels in packages/coding-agent/src/cli/models-cli.ts
+// of oh-my-pi 19.4.2). The selector is the form --model takes. It returns
+// nil when the CLI is not installed, fails or lists nothing: omp's catalog
+// depends on the providers the user logged in to.
+func ListOMPModels() []ModelOption {
+	bin, err := exec.LookPath("omp")
+	if err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), openCodeModelsTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "models", "--json")
+	procgroup.Configure(cmd, 2*time.Second)
+	cmd.Env = itervoxAgentEnv()
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	return parseOMPModels(out)
+}
+
+// parseOMPModels reads `omp models --json` output; a row without a
+// provider/id selector is skipped.
+func parseOMPModels(out []byte) []ModelOption {
+	var listing struct {
+		Models []struct {
+			Selector string `json:"selector"`
+			Name     string `json:"name"`
+		} `json:"models"`
+	}
+	if json.Unmarshal(out, &listing) != nil {
+		return nil
+	}
+	var models []ModelOption
+	seen := map[string]bool{}
+	for _, m := range listing.Models {
+		id := strings.TrimSpace(m.Selector)
+		if id == "" || strings.ContainsAny(id, " \t") || !strings.Contains(id, "/") || seen[id] {
+			continue
+		}
+		seen[id] = true
+		models = append(models, ModelOption{ID: id, Label: cmp.Or(strings.TrimSpace(m.Name), id)})
+	}
+	sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
+	return models
 }
 
 // parseOpenCodeModels reads `opencode models` output: one provider/model

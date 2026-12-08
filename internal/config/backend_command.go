@@ -18,7 +18,7 @@ import (
 // config, never the reverse (CORE-010). internal/agent delegates to these.
 const BackendHintPrefix = "@@itervox-backend="
 
-// Agent backend names (#OpenCode/Cursor/custom). SupportedBackends is the
+// Agent backend names (#OpenCode/Cursor/omp/custom). SupportedBackends is the
 // one ordered list every surface that names a backend reads (the settings
 // enum, validation messages, the dashboard selector mirrors it).
 const (
@@ -26,6 +26,9 @@ const (
 	BackendCodex    = "codex"
 	BackendOpenCode = "opencode"
 	BackendCursor   = "cursor"
+	// BackendOMP is Oh My Pi (github.com/can1357/oh-my-pi), whose CLI is
+	// `omp`.
+	BackendOMP = "omp"
 	// BackendCustom runs any command that speaks the itervox JSON-lines
 	// agent protocol (docs/guides/backends.md). It has no binary of its
 	// own, so it is only ever selected explicitly (backend: custom).
@@ -34,10 +37,10 @@ const (
 
 // SupportedBackends lists every agent backend itervox can run, in display
 // order.
-var SupportedBackends = []string{BackendClaude, BackendCodex, BackendOpenCode, BackendCursor, BackendCustom}
+var SupportedBackends = []string{BackendClaude, BackendCodex, BackendOpenCode, BackendCursor, BackendOMP, BackendCustom}
 
 // SupportedBackendsText is SupportedBackends for error messages:
-// "claude, codex, opencode, cursor or custom".
+// "claude, codex, opencode, cursor, omp or custom".
 func SupportedBackendsText() string {
 	n := len(SupportedBackends)
 	return strings.Join(SupportedBackends[:n-1], ", ") + " or " + SupportedBackends[n-1]
@@ -51,6 +54,7 @@ var binaryBackends = map[string]string{
 	"codex":        BackendCodex,
 	"opencode":     BackendOpenCode,
 	"cursor-agent": BackendCursor,
+	"omp":          BackendOMP,
 }
 
 // BackendForBinary returns the backend whose CLI has the executable
@@ -128,34 +132,39 @@ func ParseBackendHint(command string) (backend, cleaned string) {
 }
 
 // FirstCommandToken returns the first token of command that is the program
-// to run: env assignments are skipped, and `env [-flags] [VAR=val...] prog`
-// resolves to prog.
+// to run (ProgramWordIndex): env assignments are skipped, and
+// `env [-flags] [VAR=val...] prog`, `exec prog` and `command prog` resolve
+// to prog. For a command that is not one simple command (a
+// `{ source ~/.nvm/nvm.sh; claude; }` group, `cd sub && claude`) it is the
+// program of the final simple command — the one the runner's flags go to
+// (ParseAgentCommand) — so the backend is read from it.
 func FirstCommandToken(command string) string {
-	fields := strings.Fields(command)
-	for i := 0; i < len(fields); i++ {
-		token := fields[i]
-		if token == "" {
-			continue
-		}
-		if IsEnvAssignment(token) {
-			continue
-		}
-		if filepath.Base(token) == "env" {
-			for j := i + 1; j < len(fields); j++ {
-				next := fields[j]
-				if next == "" {
-					continue
-				}
-				if IsEnvAssignment(next) || strings.HasPrefix(next, "-") {
-					continue
-				}
-				return next
-			}
-			return ""
-		}
-		return token
+	if shape, err := ParseAgentCommand(command); err == nil && shape.Compound {
+		return shape.Program
 	}
-	return ""
+	_, program := CommandPrefix(command)
+	return program
+}
+
+// CommandPrefix splits the start of a simple command into the NAME=value
+// assignments in front of the program and the program itself
+// (ProgramWordIndex: leading assignments, an optional `env` (any path to
+// it) with its flags and further assignments, `exec` or `command`, then the
+// program; "" when there is none). It is the one parse of that grammar:
+// FirstCommandToken (the program, and so the backend) and ModelServerURLs
+// (the assignments) both use it.
+func CommandPrefix(command string) (assignments []string, program string) {
+	fields := strings.Fields(command)
+	end := len(fields)
+	if i := ProgramWordIndex(fields); i >= 0 {
+		end, program = i, fields[i]
+	}
+	for _, token := range fields[:end] {
+		if IsEnvAssignment(token) {
+			assignments = append(assignments, token)
+		}
+	}
+	return assignments, program
 }
 
 // IsEnvAssignment reports whether token has the shell NAME=value form.
@@ -198,6 +207,9 @@ func validateSwitchBackendCommand(id, switchProfileName string, switchProfile Ag
 	derived := BackendFromCommand(effective)
 	if derived == "" || derived == switchToBackend {
 		return nil
+	}
+	if switchProfile.BackendCommands[switchToBackend] != "" {
+		return nil // a pack profile's command on that backend (packs §5.4)
 	}
 	// Deliberately does not contain the substring "switch_to_profile": the
 	// dashboard maps validation errors to a form field by substring

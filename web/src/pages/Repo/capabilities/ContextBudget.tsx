@@ -1,17 +1,18 @@
 // Approximate context cost per capability kind, as bars (#200; moved from
-// Settings → SkillsCard).
+// Settings → SkillsCard). Commands and extensions are not context: a
+// command's body loads only when it runs, and extensions are code.
 
 import {
+  BUDGET_KEYS,
   SECTION_FILL,
-  SECTION_KEYS,
   SECTION_LABELS,
   fmtTokens,
-  type SectionKey,
+  type BudgetKey,
 } from './skillsFormat';
 
-export function ContextBudget({ tokens }: { tokens: Record<SectionKey, number> }) {
-  const totalTokens = Object.values(tokens).reduce((s, n) => s + n, 0);
-  const maxTokens = Math.max(1, ...Object.values(tokens));
+export function ContextBudget({ tokens }: { tokens: Record<BudgetKey, number> }) {
+  const totalTokens = BUDGET_KEYS.reduce((s, key) => s + tokens[key], 0);
+  const maxTokens = Math.max(1, ...BUDGET_KEYS.map((key) => tokens[key]));
   return (
     <div className="glass-panel px-5 py-[18px]">
       <p className="section-title mb-2">
@@ -19,7 +20,7 @@ export function ContextBudget({ tokens }: { tokens: Record<SectionKey, number> }
         <span className="text-theme-muted text-xs">(approx {fmtTokens(totalTokens)} total)</span>
       </p>
       <div className="space-y-2">
-        {SECTION_KEYS.map((key) => {
+        {BUDGET_KEYS.map((key) => {
           const pct = Math.round((tokens[key] / maxTokens) * 100);
           return (
             <div key={key} className="flex items-center gap-2 text-xs">

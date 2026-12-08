@@ -1,0 +1,94 @@
+---
+title: Packs
+description: Install a ready-made agent crew (profiles, playbooks, rules, skills and MCP servers) into a project, bounded by a permissions envelope, on every backend.
+sidebar:
+  order: 12
+---
+
+A **pack** is a directory, or a zip of one, with an `itervox-pack.jsonc` manifest. It adds profiles, playbooks, rules, skills and MCP servers to a project, and a **permissions envelope** the daemon enforces around the pack's agents. One pack runs on Claude Code, Codex, Cursor CLI, OpenCode and omp: Itervox delivers each part the way each CLI reads it. The format is in the [pack design](https://github.com/vnovick/itervox/blob/main/docs/design/packs.md) and the [manifest schema](https://itervox.dev/schema/pack.schema.json).
+
+## Install and enable
+
+```bash
+itervox pack validate ./acme-secfix          # or a .zip
+itervox pack install ./acme-secfix           # shows the envelope, verify commands, MCP servers and tools, then asks
+itervox pack enable acme/secfix@^1.2         # adds it to .itervox/settings.jsonc
+itervox pack list
+```
+
+`install` copies the pack to `.itervox/packs/<publisher>/<name>/<version>/` and records the SHA-256 of every file in `.itervox/packs.lock.json`. Commit both, so the whole team runs the same bytes. The daemon refuses a pack whose files no longer match the lock, and runs only use the bytes it checked when it loaded the configuration.
+
+The pack's profiles appear as `<packname>.<profile>` (`secfix.fixer`), its playbooks as `<packname>.<name>`, and its rule ids get the `<packname>.` prefix. A project profile, playbook or rule with the same full name wins. See [`packs` in the configuration reference](/configuration/#packs) for the envelope rules.
+
+## Skills
+
+A pack keeps one copy of each skill (`skills/<name>/SKILL.md`). Before a run of one of the pack's profiles, the worker writes the profile's skills into the issue's worktree as `<packname>.<skill>`, under both `.agents/skills/` (Codex, Cursor CLI, OpenCode) and `.claude/skills/` (Claude Code, Cursor CLI, OpenCode). It adds those paths to the repository's `info/exclude`, so they are never committed, and removes them when the run ends, also after a failure, a stall or a stop.
+
+A skill never overwrites one of the project's own: if the worktree already has `.claude/skills/secfix.sarif-reading/`, the run is refused before anything is written. (A folder Itervox left behind after a crash carries a marker file and is replaced.)
+
+A backend the manifest lists as `inlined` gets no files. Instead the prompt gets a `## Skills` block with each skill's name, description and the path of its `SKILL.md` in the installed pack, which the agent reads when it needs it. The block is part of the run's prompt digest; runs without it keep the digest they had.
+
+## MCP servers
+
+`mcp.jsonc` holds neutral definitions. `env` lists variable names only, and a trailing `?` marks one optional:
+
+```jsonc
+{ "servers": {
+    "osv": { "command": "osv-mcp", "args": ["--stdio"], "env": ["OSV_TOKEN?"] }
+} }
+```
+
+Each server is named `<packname>_<server>` (`secfix_osv`), which every backend accepts (Codex reads a dot in a `-c` key as nesting). Delivery per backend:
+
+| Backend | How the run gets the servers |
+|---|---|
+| Claude Code | `--mcp-config <file>`: a private (0600) temp file outside the worktree, removed after the run. Env values are written as `${NAME}`. |
+| Codex | `-c mcp_servers.<name>.command=…`, `.args=…` and `.env_vars=[…]` (variables forwarded by name). |
+| OpenCode | `OPENCODE_CONFIG_CONTENT` in the agent's environment: `mcp.servers.<name>` with `type: local`, the command as an array and `environment` values as `{env:NAME}`. A value the daemon's environment already sets is kept and extended. |
+| Cursor CLI | The worktree's `.cursor/mcp.json` (values as `${env:NAME}`), kept out of commits and removed after the run, plus `--approve-mcps`. |
+| omp | The worktree's `.omp/mcp.json` (`mcpServers`, values as `${NAME}`), kept out of commits and removed after the run. omp loads its project MCP file without asking, so no flag is passed; when the repository has its own `.omp/mcp.json`, the pack's servers are merged into a copy of it (hidden from `git add`) and the repository's file is restored afterwards: omp would start the repository's servers anyway. |
+
+No variable value is written into a file or onto a command line: each CLI reads it from its own environment, which it inherits from the daemon. A run is refused before the agent starts when a required (no `?`) variable is missing from the daemon's environment, or when `push: daemon` removes it. MCP servers are delivered to local runs only; on an SSH worker host the run is refused.
+
+**Cursor CLI and the repository's own servers.** `--approve-mcps` approves every server in `.cursor/mcp.json`. If the repository has its own file, approving would also start the repository's servers in an unattended run, so a pack profile that needs MCP servers is refused on Cursor CLI. A project that trusts its own servers can set `cursor_approve_repo_mcps: true` on the pack's entry in `.itervox/settings.local.jsonc`; the run then merges the pack's servers into a copy of the file (hidden from `git add`) and restores the repository's file afterwards.
+
+`itervox doctor` lists each of these refusals before any run: a listed backend with no route, the Cursor case, SSH workers, and missing variables.
+
+## Models and flags per backend
+
+A pack profile's `models.<backend>` and `args.<backend>` build its command on every backend the pack lists. When the issue's backend changes (you pin another backend, `rate_limited` switches it, or [`agent.backend_fallback`](/guides/backend-health/) reroutes it), the run uses the pack's command for that backend, with its model and flags. A backend the pack does not list is refused as for any profile.
+
+## Import an existing plugin or rules
+
+```bash
+itervox pack import ./my-claude-plugin --out ./my-pack --name acme/helper
+itervox pack import ./repo --out ./repo-pack --agents-md rules
+itervox pack import ./plugin.zip --dry-run
+```
+
+`import` detects and converts:
+
+| Source | Becomes |
+|---|---|
+| Claude Code plugin (`.claude-plugin/plugin.json`) | manifest name, version, description, author, license |
+| `agents/*.md` (Claude Code, OpenCode) | a profile each: body → `INSTRUCTIONS.md`, description → a generated `SOUL.md`, model → `models.<backend>` |
+| `skills/*/SKILL.md`, `.agents/skills`, `.codex/skills`, `.opencode/skills` | skills |
+| `commands/*.md`, `.opencode/commands` | playbooks |
+| `.mcp.json`, `opencode.json` `mcp` (local servers) | `mcp.jsonc`, variable names kept, values dropped |
+| `.cursor/rules/**/*.mdc` | `rules.json` entries |
+| `AGENTS.md` | `INSTRUCTIONS.md` text (default) or `rules.json` entries (`--agents-md rules`) |
+| hooks, plugins, remote MCP servers, Codex `.toml` agents and config | not imported; listed in the report |
+
+The pack gets a conservative envelope (`isolation: process`, `push: daemon`, `permission_mode: sandbox`, `egress: allowlist` with the defaults only). Anything that looks like a credential is redacted, and the report lists what was imported, what was dropped and what to review. The output is validated before it is written; `--dry-run` writes nothing. Then review it, `itervox pack validate` it and `itervox pack install` it.
+
+## Update
+
+```bash
+itervox pack update acme/secfix
+```
+
+`update` reads the pack again from the source the lock recorded for its newest installed version. A newer version inside the range the project enables is shown for review and installed next to the old one (the lock is rewritten atomically); the range then picks it on the next reload. A newer version outside the range is refused: widen it with `itervox pack enable acme/secfix@^2` first. `itervox pack remove acme/secfix@1.2.0` drops the old version.
+
+## Not yet
+
+Signatures and a registry, licence checks, a project-wide `permission_mode`, and a pack's `automations.jsonc` and `evals/` (validated and recorded, not wired in) come later.

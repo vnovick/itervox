@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -74,6 +75,71 @@ func TestAdapterVercelFixture(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"VERCEL_ORG_ID", "VERCEL_PROJECT_ID", "VERCEL_TOKEN"}, names(reads))
 	assert.Equal(t, EnvRead{Name: "VERCEL_ORG_ID", Path: "dist/index.js", Line: 2, Count: 2}, reads[0])
+}
+
+// TestAdapterInngestFixture: the inngest adapter scans the SDK
+// (node_modules/inngest) and finds every INNGEST_* word in its JS files
+// (an alias of process.env, a bracket read, a destructured read, a
+// message), with its first file:line: INNGEST_SIGNING_KEY and the longer
+// INNGEST_SIGNING_KEY_FALLBACK are separate words, and a longer word that
+// contains the prefix, a lowercase name, NODE_ENV and a README are not
+// mentions. A dependency on the SDK or on the CLI shows it is used; the
+// probes run the CLI.
+func TestAdapterInngestFixture(t *testing.T) {
+	tool := load(t, "inngest", Config{})
+	assert.Equal(t, "inngest", tool.Name())
+	assert.Equal(t, "node_modules/inngest", tool.InstallRoot())
+	assert.True(t, tool.Detect("testdata/inngest/repo"), "the SDK")
+	assert.True(t, tool.Detect("testdata/inngest/repo-cli"), "the CLI alone")
+	assert.False(t, tool.Detect("testdata/none/repo"), "inngest-fixture-helpers is not inngest")
+	assert.False(t, tool.Detect("testdata/supabase/repo"))
+	assert.True(t, tool.DeployVar("INNGEST_EVENT_KEY"))
+	assert.False(t, tool.DeployVar("SUPABASE_ACCESS_TOKEN"))
+
+	reads, err := tool.EnvReads("testdata/inngest/install")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"INNGEST_BASE_URL", "INNGEST_DEV", "INNGEST_ENV", "INNGEST_EVENT_KEY", "INNGEST_SIGNING_KEY", "INNGEST_SIGNING_KEY_FALLBACK"}, names(reads))
+	assert.Equal(t, EnvRead{Name: "INNGEST_SIGNING_KEY", Path: "components/Inngest.js", Line: 4, Count: 2}, reads[4])
+	assert.Equal(t, EnvRead{Name: "INNGEST_SIGNING_KEY_FALLBACK", Path: "components/Inngest.js", Line: 5, Count: 1}, reads[5])
+	assert.Equal(t, 6, reads[2].Line)
+	assert.Equal(t, 7, reads[0].Line)
+
+	var probes []string
+	for _, p := range tool.Probes() {
+		probes = append(probes, p.Text)
+		assert.Equal(t, "inngest-cli", p.Argv[0])
+	}
+	assert.Equal(t, []string{"inngest-cli --help", "inngest-cli dev --help"}, probes)
+}
+
+// TestAdapterSupabaseFixture: the supabase adapter scans the CLI's npm
+// package for SUPABASE_* words, and is detected by a dependency on the CLI
+// or by supabase/config.toml alone (a project with the CLI installed
+// elsewhere). The client library (@supabase/supabase-js) is not the CLI.
+func TestAdapterSupabaseFixture(t *testing.T) {
+	tool := load(t, "supabase", Config{})
+	assert.Equal(t, "supabase", tool.Name())
+	assert.Equal(t, "node_modules/supabase", tool.InstallRoot())
+	assert.True(t, tool.Detect("testdata/supabase/repo"), "the CLI dependency")
+	assert.True(t, tool.Detect("testdata/supabase/repo-config"), "supabase/config.toml")
+	assert.False(t, tool.Detect("testdata/none/repo"), "@supabase/supabase-js is not the CLI")
+	assert.False(t, tool.Detect("testdata/inngest/repo"))
+	assert.True(t, tool.DeployVar("SUPABASE_DB_PASSWORD"))
+	assert.False(t, tool.DeployVar("INNGEST_EVENT_KEY"))
+
+	reads, err := tool.EnvReads("testdata/supabase/install")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"SUPABASE_ACCESS_TOKEN", "SUPABASE_DB_PASSWORD", "SUPABASE_PROJECT_ID"}, names(reads))
+	assert.Equal(t, EnvRead{Name: "SUPABASE_ACCESS_TOKEN", Path: "scripts/postinstall.js", Line: 3, Count: 2}, reads[0])
+	assert.Equal(t, 4, reads[1].Line)
+	assert.Equal(t, 5, reads[2].Line)
+
+	var probes []string
+	for _, p := range tool.Probes() {
+		probes = append(probes, p.Text)
+		assert.Equal(t, "supabase", p.Argv[0])
+	}
+	assert.Equal(t, []string{"supabase --version", "supabase db push --help", "supabase functions deploy --help"}, probes)
 }
 
 // TestAdapterBuiltinOverrides: a built-in's install, deploy_vars and
@@ -175,7 +241,7 @@ func TestAdapterLoadRejects(t *testing.T) {
 		"absolute guard":               {"convex", Config{Guard: "/etc/guard.mjs"}},
 		"escaping guard":               {"convex", Config{Guard: "../guard.mjs"}},
 		"unclean guard":                {"convex", Config{Guard: "scripts//guard.mjs"}},
-		"escaping install":             {"convex", Config{Guard: g, Install: "node_modules/../../x"}},
+		"unclean install":              {"convex", Config{Guard: g, Install: "node_modules/../../x"}},
 		"builtin with env_scan":        {"convex", Config{Guard: g, EnvScan: "node_modules/convex/**/*.js"}},
 		"builtin with command":         {"vercel", Config{Guard: g, Command: "vc"}},
 		"builtin empty deploy_vars":    {"convex", Config{Guard: g, DeployVars: list()}},
@@ -200,6 +266,23 @@ func TestAdapterLoadRejects(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := Load(c.name, c.c)
 			assert.Error(t, err)
+		})
+	}
+	// A clean path that escapes the repository passes the clean check
+	// and must be refused by the `..` check itself.
+	for name, c := range map[string]struct {
+		name, field string
+		c           Config
+	}{
+		"escaping install":         {"convex", "install:", Config{Guard: g, Install: "../x"}},
+		"escaping generic install": {"mycli", "install:", generic(Config{Install: "../x"})},
+		"escaping guard text":      {"convex", "guard:", Config{Guard: "../guard.mjs"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(c.name, c.c)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), c.field)
+			assert.Contains(t, err.Error(), "must stay inside the repository")
 		})
 	}
 }
@@ -270,11 +353,39 @@ func TestAdapterJSReadsStillFound(t *testing.T) {
 
 // TestAdapterBuiltinsAreValid: every built-in loads with its defaults.
 func TestAdapterBuiltinsAreValid(t *testing.T) {
-	assert.Equal(t, []string{"convex", "vercel"}, BuiltinNames())
+	assert.Equal(t, []string{"convex", "inngest", "supabase", "vercel"}, BuiltinNames())
 	for _, a := range Builtins() {
 		assert.NotEmpty(t, a.Probes(), a.Name())
 		assert.True(t, strings.HasPrefix(a.InstallRoot(), "node_modules/"), a.Name())
+		// Every default probe only asks for a version or help text: nothing
+		// that deploys, pushes a migration or sends an event.
+		for _, p := range a.Probes() {
+			last := p.Argv[len(p.Argv)-1]
+			assert.True(t, last == "--help" || last == "--version", "%s probe %q is not --help/--version", a.Name(), p.Text)
+		}
 	}
+	// Each built-in loads from a tools: entry, install override included.
+	for _, n := range BuiltinNames() {
+		_, err := Load(n, Config{Guard: "scripts/guard.mjs", Install: "apps/web/node_modules/" + n})
+		assert.NoError(t, err, n)
+	}
+}
+
+// TestAdapterProbeSetupForNativeBinaries: inngest and supabase run a
+// native binary that an install with --ignore-scripts does not provide, and
+// say so; convex, vercel and a generic tool need nothing more.
+func TestAdapterProbeSetupForNativeBinaries(t *testing.T) {
+	for _, n := range []string{"inngest", "supabase"} {
+		setup := load(t, n, Config{}).ProbeSetup()
+		assert.Contains(t, setup, "--ignore-scripts", n)
+		assert.Contains(t, setup, "npm rebuild --ignore-scripts=false", n)
+	}
+	assert.Contains(t, load(t, "inngest", Config{}).ProbeSetup(), "Inngest CLI binary not found")
+	assert.Contains(t, load(t, "supabase", Config{}).ProbeSetup(), "npx supabase --version")
+	for _, n := range []string{"convex", "vercel"} {
+		assert.Empty(t, load(t, n, Config{}).ProbeSetup(), n)
+	}
+	assert.Empty(t, load(t, "mycli", Config{EnvScan: "node_modules/mycli/*.js", DeployVars: list("MYCLI_*")}).ProbeSetup())
 }
 
 // TestAdaptersImportGuard keeps the package where CLAUDE.md puts it: its
@@ -315,5 +426,38 @@ func TestAdaptersImportGuard(t *testing.T) {
 			return nil
 		})
 		require.NoError(t, err)
+	}
+}
+
+// TestAdapterEnvScanGlobIsNotExponential: env_scan's matcher runs on every
+// file under the install root, so a glob with many `**` segments must cost
+// a bounded number of segment matches on a deep path, not one per split.
+func TestAdapterEnvScanGlobIsNotExponential(t *testing.T) {
+	glob := strings.Split(strings.Repeat("**/", 16)+"*.ts", "/")
+	deep := strings.Split(strings.Repeat("d/", 40)+"x.js", "/")
+	done := make(chan bool, 1)
+	go func() { done <- matchSegments(glob, deep) }()
+	select {
+	case got := <-done:
+		assert.False(t, got)
+	case <-time.After(10 * time.Second):
+		t.Fatal("matchSegments did not finish within 10s on a 16-** glob")
+	}
+	cases := []struct {
+		glob, path string
+		want       bool
+	}{
+		{"**/*.js", "x.js", true},
+		{"**/*.js", "a/b/x.js", true},
+		{"dist/**/*.js", "dist/x.js", true},
+		{"dist/**/*.js", "dist/a/b/x.js", true},
+		{"dist/**/*.js", "lib/x.js", false},
+		{"dist/*.js", "dist/a/x.js", false},
+		{"**", "a/b", true},
+		{"a/**/b/**/c.js", "a/x/b/y/z/c.js", true},
+		{"a/**/b/**/c.js", "a/x/y/c.js", false},
+	}
+	for _, c := range cases {
+		assert.Equal(t, c.want, matchSegments(strings.Split(c.glob, "/"), strings.Split(c.path, "/")), "%s vs %s", c.glob, c.path)
 	}
 }
