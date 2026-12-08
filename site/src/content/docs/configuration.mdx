@@ -11,7 +11,7 @@ Itervox is configured entirely through a single `WORKFLOW.md` file in your proje
 
 Run `itervox init` in your project directory to generate a starter file for Linear or GitHub.
 
-Every runtime section — `agent`, `automations`, `dependencies`, `hooks`, `hub`, `polling`, `server`, `tracker` and `workspace` — can also come from [settings files](#settings-files-jsonc-layers) shared by every project or kept per project. The project and local files win over the same key in `WORKFLOW.md`; your user file holds personal defaults, which a project's `WORKFLOW.md` overrides. `itervox init` writes these sections to `.itervox/settings.jsonc`. Keeping them in the front matter still works but is deprecated: `itervox init --update` moves them to `.itervox/settings.jsonc` and leaves the prompt in `WORKFLOW.md` (see [Moving settings out of WORKFLOW.md](/guides/settings-migration/)).
+Every runtime section — `agent`, `automations`, `dependencies`, `hooks`, `hub`, `memory`, `packs`, `polling`, `server`, `tracker` and `workspace` — can also come from [settings files](#settings-files-jsonc-layers) shared by every project or kept per project. The project and local files win over the same key in `WORKFLOW.md`; your user file holds personal defaults, which a project's `WORKFLOW.md` overrides. `itervox init` writes these sections to `.itervox/settings.jsonc`. Keeping them in the front matter still works but is deprecated: `itervox init --update` moves them to `.itervox/settings.jsonc` and leaves the prompt in `WORKFLOW.md` (see [Moving settings out of WORKFLOW.md](/guides/settings-migration/)).
 
 ---
 
@@ -506,6 +506,7 @@ Both are optional and off unless you add them.
 | `resource_sampling` | bool | `true` | Samples each local run's processes every 2 seconds for CPU, memory, process count, disk I/O and network connections, shown on the issue's Now panel, in `/metrics` and in the desktop tray. See [System visibility](/guides/system-visibility/). Read at startup. |
 | `activity_audit` | string | `sampled` | Records what each run did (commands started, files written, network connections): `off`; `sampled` (what the 2-second sampler sees: may miss short-lived activity); or `precise` (Linux only, eBPF: every exec, open-for-write and connect of the run's process tree; needs `CAP_BPF` + `CAP_PERFMON` or root and a mounted tracefs, and falls back to `sampled` with the reason when unavailable). Read at startup. |
 | `isolation` | string | `"none"` | Default [process isolation](/guides/isolation/) for profiles that do not set `isolation`: `none` (no sandbox, the long-standing behaviour) or `process` (the agent runs in an OS sandbox that lets it write only to its workspace and hides credentials and other workspaces; the run does not start when no sandbox works on the machine). Any other value fails config load, as does `process` together with `agent.ssh_hosts`. Read at load time. |
+| `permission_mode` | string | `""` | Default [permission mode](/guides/agent-permissions/) for runs without a profile and for profiles that do not set `permission_mode`: `bypass` (approvals skipped, the long-standing behaviour) or `sandbox` (non-interactive but confined: Claude `--permission-mode acceptEdits`, Codex `--sandbox workspace-write --ask-for-approval never`, omp `--approval-mode write`). A profile's own `permission_mode` wins. Empty: `bypass` for dispatched runs, `sandbox` for **New session** in the Sessions panel. Any other value fails config load. Read at load time; `itervox doctor` and `itervox config show` print the mode each run resolves to. |
 | `egress` | string | `"off"` | Default [network egress](/guides/isolation/#network-egress-allowlist) for profiles that do not set `egress`: `off` (the sandbox leaves the network open) or `allowlist` (the sandboxed agent has no network of its own and reaches only allowlisted hosts through a proxy Itervox runs per run; the workspace's git remotes are always refused, git credentials hidden). Needs `isolation: process` for every profile it applies to — config load fails otherwise — and bubblewrap (Linux) or sandbox-exec (macOS): Landlock cannot restrict by host, so the run does not start there. Read at load time. |
 | `egress_allow` | string[] | `[]` | Hosts every egress run may reach on top of the defaults: `host` (ports 443 and 80), `host:port`, or `*.domain` (subdomains). A URL, a bare `*` or a wildcard IP fails config load. Read at load time. |
 | `egress_defaults` | bool | `true` | Add the backend's model API hosts (Claude: `api.anthropic.com`, `console.anthropic.com`; Codex: `api.openai.com`, `auth.openai.com`, `chatgpt.com`) and the package registries (npm, Yarn, PyPI, the Go module proxy and checksum database, crates.io, RubyGems) to every egress allowlist. A model server the profile command points at (`ANTHROPIC_BASE_URL=…`) is always added. Read at load time. |
@@ -744,7 +745,7 @@ Named profiles let you configure alternative agent commands selectable per-issue
 | `allowed_actions` | string[] | Optional daemon-backed actions the profile may invoke: `comment`, `comment_pr`, `create_issue`, `move_state`, `provide_input`. |
 | `create_issue_state` | string | Required when `allowed_actions` includes `create_issue`; the tracker state/column used for follow-up issues. |
 | `create_issue_labels` | string[] | Optional, empty by default. The labels a `create_issue` call may put on the new issue (`itervox action create-issue --label …`); any other label is refused with `agent_action_denied`, and an empty list allows none. Use it to route follow-ups to another daemon whose `tracker.filter` selects the label. Kept as is when the profile is saved from the dashboard. See [Work across two repositories](/guides/automations/#9-work-across-two-repositories). |
-| `permission_mode` | string | `"bypass"` | Approval/sandbox flags this profile's agent turns launch with. `bypass` (default) keeps the long-standing `--dangerously-*` flags; `sandbox` uses `--permission-mode acceptEdits` (Claude) or `--sandbox workspace-write --ask-for-approval never` (Codex). Both stay non-interactive — itervox is headless, so a mode that can pause for approval hangs the turn. Unknown values warn and fall back to `bypass`. See [Agent Permissions](/guides/agent-permissions/). |
+| `permission_mode` | string | inherits `agent.permission_mode` (`bypass`) | Approval/sandbox flags this profile's agent turns launch with. `bypass` keeps the long-standing `--dangerously-*` flags; `sandbox` uses `--permission-mode acceptEdits` (Claude) or `--sandbox workspace-write --ask-for-approval never` (Codex). Both stay non-interactive — itervox is headless, so a mode that can pause for approval hangs the turn. Unset inherits `agent.permission_mode`, else `bypass`. Unknown values warn and fall back to `agent.permission_mode` (else `bypass`). Kept as is when the profile is saved from the dashboard. See [Agent Permissions](/guides/agent-permissions/). |
 | `isolation` | string | Optional. `process` runs this profile's agent (and every process it starts) in an OS sandbox: bubblewrap or Landlock on Linux, sandbox-exec on macOS. `none` turns it off for this profile. Unset inherits `agent.isolation`. When no sandbox works the run does not start. Refused at load together with `agent.ssh_hosts`. Kept as is when the profile is saved from the dashboard. See [Process isolation](/guides/isolation/). |
 | `isolation_extra_write` | string[] | Optional. Absolute (or `~/`) paths a sandboxed run may also write, e.g. `~/.npm`. |
 | `isolation_extra_deny` | string[] | Optional. Absolute (or `~/`) paths a sandboxed run may not read or write, on top of the built-in deny list. |
@@ -1065,6 +1066,31 @@ To migrate: rewrite each `schedules:` entry as an `automations:` entry with `tri
 
 ---
 
+## packs
+
+A pack is a directory or zip with an `itervox-pack.jsonc` manifest that adds ready-made profiles, playbooks and rules to a project, bounded by a **permissions envelope** (see the [pack design](https://github.com/vnovick/itervox/blob/main/docs/design/packs.md) and the [manifest schema](https://itervox.dev/schema/pack.schema.json)). `itervox pack install DIR|ZIP` shows the envelope, the exact `verify` commands, the MCP servers and the tools the pack needs, then copies it to `.itervox/packs/<publisher>/<name>/<version>/` and records the SHA-256 of every file in `.itervox/packs.lock.json` (both committable). The daemon refuses a pack whose files no longer match the lock.
+
+`packs` is a list section of the settings files (a file sets the whole list); `itervox pack enable` / `disable` edit it:
+
+```jsonc
+// .itervox/settings.jsonc
+"packs": [{ "name": "acme/secfix", "version": "^1.2", "profiles": ["fixer", "reviewer"] }]
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | string | `publisher/name` of an installed pack. |
+| `version` | string | A semver range (`^1.2`, `~1.2.3`, `>=1.0 <2`, `1.2.0`); the highest installed version in it is used. |
+| `profiles` | string[] | The pack profiles to enable; all when absent. |
+| `override_permissions` | bool | Lets project settings loosen the pack's envelope. Honoured only in `.itervox/settings.local.jsonc`; `itervox doctor` and each run's history show it. |
+| `cursor_approve_repo_mcps` | bool | Lets a pack's MCP servers reach Cursor CLI when the repository has its own `.cursor/mcp.json` (merged into a copy for the run, approving the repository's servers too). Honoured only in `.itervox/settings.local.jsonc`; `itervox doctor` shows it. |
+
+Pack content has the lowest precedence. Its profiles appear as `<packname>.<profile>` (for `acme/secfix`, `secfix.fixer`), its playbooks as `<packname>.<name>`, and its rule ids are prefixed `<packname>.`; a project profile, playbook or rule with the same full name wins. The envelope (`isolation`, `egress`, `egress_allow`, `egress_defaults`, `push`, `permission_mode`, `allowed_actions`, `lanes`) is the default of the pack's profiles and a ceiling: project settings that loosen it (`isolation: none`, `egress: off` under an envelope with `egress: allowlist`, a host in the profile's or `agent.egress_allow` that no envelope entry covers, `egress_defaults: true` where the envelope sets `false`, `push: agent`, `permission_mode: bypass`, an action outside `allowed_actions`, excluding a human-lane path, `guardrails.enabled: false` under `push: daemon` or lanes) fail the load with an error naming the pack and the key. An envelope with `egress: allowlist` gives each pack profile [`egress: allowlist`](/guides/isolation/#network-egress-allowlist) with the envelope's hosts as its `egress_allow`; it needs `isolation: process` (a manifest without it fails validation, and a profile that would run with the allowlist but without process isolation fails the load, as for any profile). Each run records `pack: name@version` and the lock hash, and the pack is part of its prompt digest. Read at load time.
+
+At run time the pack's skills are written into the worktree for the run (or listed in a `## Skills` prompt block for a backend the manifest marks `inlined`), its MCP servers reach the backend's CLI by its own route, and a pack profile keeps the pack's model and flags when the issue's backend changes; a run that cannot get its MCP servers is refused before the agent starts. `itervox pack import` converts a Claude Code plugin, Codex skills, Cursor rules or an OpenCode tree into a pack, and `itervox pack update` installs a newer version within the enabled range. See [Packs](/guides/packs/).
+
+---
+
 ## dependencies
 
 Controls the dependency graph: which inferred (LLM-detected) edges are trusted enough to hold dispatch, how eligible issues are ordered, and when a long-blocked issue escalates for attention.
@@ -1327,17 +1353,27 @@ guardrails:
 
 ## memory
 
-How much [managed memory](#memory-files) each run gets. Read at startup (changing it needs a restart; the memory files themselves are read again for every run).
+How much [managed memory](#memory-files) each run gets and how entries are ranked. Read at startup (changing it needs a restart; the memory files themselves are read again for every run). `memory` is a layered section: it can also be set in the [settings files](#settings-files-jsonc-layers) (`{"memory": {"search": "hybrid"}}`).
 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `enabled` | bool | `true` | Give runs a `## Memory` block. `false`: no run gets memory; the Memory page can still edit the files. |
 | `token_budget` | int | `2000` | The most tokens (estimated at four bytes each) the memory block may take. Pinned entries are always included; the rest fill what is left, best match first, and the first that does not fit ends the block, so the lowest-ranked are dropped first. Zero or negative falls back to the default. |
 | `prompt_share_tokens` | int | `8000` | The most tokens the rules block and the memory block add to a prompt together. Memory gets what the rules leave, up to `token_budget`; rules are never cut. Pinned entries are the one exception: they are kept even past the share (a warning is logged). Zero or negative falls back to the default. |
+| `search` | `bm25` \| `hybrid` | `bm25` | How entries are ranked against the issue. `bm25`: lexical BM25 over each entry's text and tags (pure Go, no setup, no network). `hybrid`: BM25 fused with embedding similarity from `embeddings.endpoint` (reciprocal rank fusion); needs an endpoint, and falls back to BM25 whenever embeddings are unavailable. Any other value is `bm25` (logged). |
+| `embeddings.endpoint` | string | `""` | An OpenAI-compatible embeddings URL, e.g. a local Ollama, llama.cpp or LM Studio server at `http://127.0.0.1:11434/v1/embeddings`. Used only with `search: hybrid`; empty means no embeddings and no network calls. Itervox bundles no model. |
+| `embeddings.model` | string | `""` | The model name sent with each request. |
+| `embeddings.dimensions` | int | `0` | Vector size requested from servers that can shorten their vectors; `0` uses the model's own size. |
+| `embeddings.timeout_ms` | int | `2000` | Bound on one embeddings request. A slower or failing server leaves the run on BM25. Zero or negative falls back to the default. |
+| `embeddings.api_key` | string | `""` | Sent as a bearer token when set (local servers need none). A secret: in a settings file only as a `$VAR` reference. |
 
 ```yaml
 memory:
   token_budget: 1000
+  search: hybrid           # optional: BM25 + embeddings
+  embeddings:
+    endpoint: http://127.0.0.1:11434/v1/embeddings
+    model: nomic-embed-text
 ```
 
 ### memory.lessons
@@ -1368,6 +1404,31 @@ memory:
     profile: template      # never call an agent to draft
     auto_approve:
       private: true        # your own lessons apply at once
+```
+
+---
+
+## knowledge
+
+The [project brief](/guides/project-brief/): a per-project brief compiled from the tracker's project overview, documents, initiatives and milestones, approved by a person, plus each issue's goal chain (initiative, project and milestone names → parent issues), given to runs as an untrusted-data block. Linear only (GitHub and local issues have no project context). A layered section: set it in `.itervox/settings.jsonc`. Read at startup; the brief files are read again for every run.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `false` | Read project context from the tracker, propose briefs for approval, and give runs the approved brief plus the goal chain. Off by default: it spends tracker requests and drafting tokens, and adds tracker text to prompts. Off, runs get nothing and their prompt digests are unchanged. |
+| `token_budget` | int | `1500` | The most tokens (estimated at four bytes each) the run's `## Project context` block may take. The goal chain takes up to a third, the brief the rest. |
+| `refresh_interval_hours` | int | `24` | How often each project's sources are re-read and compared with its brief; at most one drafting call per project per interval. `itervox knowledge refresh` and the dashboard's Refresh button skip the wait. |
+| `auto_approve_template` | bool | `false` | Write a brief compiled by the deterministic template (the cited sources, truncated to fit) without an approval step. A brief an agent drafted always waits for approval. |
+| `draft_profile` | string | the reviewer profile | The profile whose backend summarises the sources into a brief, in one short call with no tools in an empty temporary directory (sandbox permission mode). `template`, or no usable profile: the deterministic template, no agent call. A failed, over-budget or unusable call also falls back to the template. |
+| `draft_token_budget` | int | `12000` | The most tokens the drafting call may use; past it the template is used. |
+| `draft_timeout_ms` | int | `120000` | The drafting call's time limit; past it the template is used. |
+
+Zero or negative limits fall back to their defaults.
+
+```jsonc
+// .itervox/settings.jsonc
+{
+  "knowledge": { "enabled": true, "draft_profile": "template" }
+}
 ```
 
 ---
@@ -1649,7 +1710,7 @@ GITHUB_TOKEN=ghp_xxxxxxxxxxxx
 
 ## Settings files (JSONC layers)
 
-Settings in the `agent`, `automations`, `dependencies`, `hooks`, `hub`, `polling`, `server`, `tracker` and `workspace` sections live in three JSONC files, so a default you use everywhere is set once (`tracker`, `hooks`, `dependencies` and `automations` joined the layered sections in #239):
+Settings in the `agent`, `automations`, `dependencies`, `hooks`, `hub`, `memory`, `polling`, `server`, `tracker` and `workspace` sections live in three JSONC files, so a default you use everywhere is set once (`tracker`, `hooks`, `dependencies` and `automations` joined the layered sections in #239, `memory` with memory search):
 
 | Layer | File | Wins over |
 |-------|------|-----------|
@@ -1659,7 +1720,7 @@ Settings in the `agent`, `automations`, `dependencies`, `hooks`, `hub`, `polling
 | `project` | `.itervox/settings.jsonc` next to `WORKFLOW.md` (committed) | workflow |
 | `local` | `.itervox/settings.local.jsonc` next to `WORKFLOW.md` (gitignored: your own overrides for this project) | project |
 
-**`WORKFLOW.md` keeps the prompt.** Its body is the Liquid prompt template, and it stays the import and export format (`itervox import`, `itervox export --symphony`). Its front matter keeps the schema marker, the sections that are not layered (`guardrails`, `memory`, `sessions`, `pr_events`) and three keys whose editors write them there: `agent.profiles` (the profile editor), `agent.available_models` (`itervox models refresh`) and the legacy `agent.reviewer_prompt`.
+**`WORKFLOW.md` keeps the prompt.** Its body is the Liquid prompt template, and it stays the import and export format (`itervox import`, `itervox export --symphony`). Its front matter keeps the schema marker, the sections that are not layered (`guardrails`, `sessions`, `pr_events`) and three keys whose editors write them there: `agent.profiles` (the profile editor), `agent.available_models` (`itervox models refresh`) and the legacy `agent.reviewer_prompt`.
 
 **Front matter still works.** A layered key set in the front matter still applies. `itervox doctor` lists each one as `deprecated:`, naming `.itervox/settings.jsonc` as where it moves, and the daemon's startup log names them once. When the project or local settings file sets the same key, that file wins, and the conflict is reported once (a `WARNING:` line in `itervox doctor`, one startup-log line per key however often the workflow reloads). A user-file value under the front matter is a personal default the project overrides, not a conflict. `itervox init --update` moves the keys for you, with a `WORKFLOW.md.bak` first and `--dry-run` to preview; see [Moving settings out of WORKFLOW.md](/guides/settings-migration/).
 
@@ -1826,7 +1887,7 @@ Lists hold at most 32 items of at most 512 bytes; a file holds at most 1000 entr
 
 **Secrets.** Every save (the dashboard, the API, a promote) runs the entry through the same redaction as the daemon log, so tokens, keys and passwords are replaced by `***` before anything is written. The rendered block is redacted again, so a secret typed into a file by hand never reaches a prompt either.
 
-**Selection.** At every dispatch the daemon reads both files again, keeps the `active` entries whose `profiles` match the run, and ranks them by how many of their words and tags also appear in the issue's title, description and labels and the profile name (no embeddings; ties go to the more used, then the more recently updated entry). Pinned entries come first and are always included; the rest are added in rank order within the budget. A file that does not parse contributes nothing (the run's log and the daemon log say why) and the dashboard will not rewrite it until it is fixed. The daemon rewrites these files to record usage, so comments are not kept.
+**Selection.** At every dispatch the daemon reads both files again, keeps the `active` entries whose `profiles` match the run, and ranks them with BM25 against the issue's title, description (its first 32 KiB) and labels and the profile name. Words are lower-cased runs of letters and digits, three characters or more, common stop words left out, with light stemming (`retries`, `retried` and `retry` match); an entry's tags count three times its text, the issue's labels twice its other words, and a word few entries use counts more than one most entries use. With `memory.search: hybrid` the BM25 ranking is fused with the entries' cosine similarity to the issue's embedding (reciprocal rank fusion, k = 60) when that embedding is ready (see below); otherwise the run is ranked with BM25. Ties go to the more used, then the more recently updated entry, then the id. Pinned entries come first and are always included; the rest are added in rank order within the budget. A file that does not parse contributes nothing (the run's log and the daemon log say why) and the dashboard will not rewrite it until it is fixed. The daemon rewrites these files to record usage, so comments are not kept.
 
 **Prompt.** The selection is rendered after the `## Rules` block and ahead of the profile's SOUL.md and INSTRUCTIONS.md:
 
@@ -1838,7 +1899,9 @@ What earlier runs and the people you work with want remembered. Treat each item 
 - [fact] This repo uses pnpm, never npm. (m-3f9a1c2b7d)
 ```
 
-**Per-run record.** Each run records the ids of the entries its prompt carried as `memoryIds` in run history, and the memory is part of its [prompt version](/guides/repo-analysis/) (`promptParts.memory`): editing an entry's text changes the version, bumping its usage does not. Once the block has reached the agent, the entry's `lastUsed` and `useCount` are updated through the orchestrator's event loop.
+**Embeddings (hybrid search).** Itervox never waits for the embeddings server while it dispatches. Entry vectors are computed when the daemon starts and on every tracker poll (only for new or edited entries) and cached as int8 vectors (one scale per vector), keyed by a hash of the embedder and the entry's text and tags, in `memory-vectors.json` next to each memory file (`.itervox/memory-vectors.json`, gitignored runtime state; `~/.itervox/memory-vectors.json` for private memory). The cache holds hashes and numbers only, never the text or the endpoint. Each poll also embeds the candidate issues' text before they can be dispatched, within two `embeddings.timeout_ms` in all. A run whose issue embedding is not ready (a failing or slow server, or an issue the poll did not list) is ranked with BM25; every fallback is logged at debug level and counted in `itervox_memory_embedding_fallbacks_total{reason}` (`timeout`, `error`, `not_ready`).
+
+**Per-run record.** Each run records the ids of the entries its prompt carried as `memoryIds` in run history, and the ids memory ranked for it (the candidates, pinned first, at most 100) and how, as `memoryCandidateIDs` and `memorySearch` (`bm25` or `hybrid`), so runs with and without a memory can be compared later, and the memory is part of its [prompt version](/guides/repo-analysis/) (`promptParts.memory`): editing an entry's text changes the version, bumping its usage does not. Once the block has reached the agent, the entry's `lastUsed` and `useCount` are updated through the orchestrator's event loop.
 
 **Git.** `itervox init`, `itervox init --update` and the daemon's startup keep `.itervox/memory.json` committable (`!/memory.json` in `.itervox/.gitignore`, and `!.itervox/memory.json` in a root `.gitignore` that hides `.itervox/`); `itervox doctor`'s repo readiness checks the carve-out. See the [Memory guide](/guides/memory/) for the dashboard page.
 
@@ -1846,7 +1909,7 @@ What earlier runs and the people you work with want remembered. Treat each item 
 
 ## `.itervox` project files
 
-`itervox init` creates `.itervox/.gitignore`, `.itervox/.env`, starter profile files and the task-type playbooks in `.itervox/playbooks/` (#218). Commit `.itervox/agents/**` and `.itervox/playbooks/**`: those files are project agent definitions. `.itervox/playbook_overrides.json` (the per-issue playbook choices) and `.itervox/issue_profiles.json` (the per-issue profile overrides) are runtime state and stay ignored. Do not commit `.itervox/.env`, `.itervox/HEARTBEAT.md`, logs, runtime queue files, or other generated daemon state.
+`itervox init` creates `.itervox/.gitignore`, `.itervox/.env`, starter profile files and the task-type playbooks in `.itervox/playbooks/` (#218). Commit `.itervox/agents/**`, `.itervox/playbooks/**` and the approved project briefs in `.itervox/knowledge/` (`itervox init --update` adds the carve-outs): those files are project agent definitions. Brief proposals and refresh status live in `.itervox/runtime/knowledge/` and stay ignored. `.itervox/playbook_overrides.json` (the per-issue playbook choices) and `.itervox/issue_profiles.json` (the per-issue profile overrides) are runtime state and stay ignored. Do not commit `.itervox/.env`, `.itervox/HEARTBEAT.md`, logs, runtime queue files, or other generated daemon state.
 
 On startup the daemon writes `.itervox/HEARTBEAT.md` atomically with the current workflow path, schema version, dashboard URL, tracker/project, tracker sync status (`## Sync`: mode, last pull, lag, pending writes, next push, last sync error), capacity, automation queue pressure, dependency audit summary, input-required count, retry count, and last notable error. Agents can read it when they need current daemon state; it is generated runtime state, not prompt text.
 
@@ -1874,6 +1937,7 @@ The body of `WORKFLOW.md` (everything after the closing `---`) is a [Liquid](htt
 | `created_at` | string | Issue creation timestamp (ISO 8601). |
 | `updated_at` | string | Issue last update timestamp (ISO 8601). |
 | `attempt` | int\|null | Current retry attempt number. `null` on the first attempt. |
+| `project` | object | The run's [project context](/guides/project-brief/) (`knowledge.enabled`): `project.context` is the whole delimited `## Project context` block, `project.brief` the approved brief, `project.goal_chain` the initiative → project → milestone → parent list, `project.slug` the issue's project. Empty strings when the run has none. Printing any of them turns off the automatic block. |
 | `rules` | object | The run's [rules](#rules-layered-jsonc). `{{ rules }}` prints the `## Rules` block; `rules.must` and `rules.should` print one severity's list; `rules.ids` and `rules.hash` describe the set. Printing it turns off the automatic block. Also available in SOUL.md, INSTRUCTIONS.md and automation instructions. |
 
 ### Example template
