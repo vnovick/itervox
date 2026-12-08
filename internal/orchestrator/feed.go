@@ -54,6 +54,10 @@ const (
 	// on its interrupt), "killed" (tmux kill-session) or "interrupted"
 	// (keys sent to a hand-started session that is still running).
 	FeedSessionStopped = "session_stopped"
+	// An operator's Stop sent an interrupt key that may not have stopped
+	// anything (omp's Esc, which omp may spend on something else first);
+	// the CLI keeps running. Outcome "interrupt_sent".
+	FeedSessionInterruptSent = "session_interrupt_sent"
 	// #298: a live terminal attached to / detached from a tmux session (the
 	// identifier is the session id): reason "read_only" or "read_write",
 	// via the caller ("dashboard:<token id>"). Never a terminal byte.

@@ -15,6 +15,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -347,6 +348,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	reviewDiffBlock := ""
 	var reviewerBefore reviewerBranchState
 	reviewerTracked := false
+	var reviewerBaselineErr error
 	if readOnlyReviewer && wsPath != "" {
 		// Own context: reconciliation may cancel a reviewer's ctx when the
 		// implementer's completion_state is terminal (see the #58 notes), and
@@ -355,7 +357,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		reviewDiffBlock = buildReviewDiffBlock(gitCtx, wsPath, reviewBaseCandidates(o.prBaseBranch(cmp.Or(stackedOn, taskBase)), o.cfg.Agent.BaseBranch))
 		// The baseline survives a failed or interrupted attempt: a retry
 		// compares against the branch as the reviewer first found it.
-		reviewerBefore, reviewerTracked = reviewerBaseline(gitCtx, wsPath, issue.Identifier, profileName, attempt == 0)
+		reviewerBefore, reviewerTracked, reviewerBaselineErr = reviewerBaseline(gitCtx, wsPath, issue.Identifier, profileName, attempt == 0)
 		gitCancel()
 		// A verdict left by an earlier review round must not be read as
 		// this run's: the reviewer writes a fresh one or counts as a block.
@@ -416,7 +418,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// Resolved once from the same cfgMu snapshot as the rest of the profile,
 	// so every turn of this run launches with a consistent permission mode
 	// even if the profile is edited mid-run (issue #66).
-	permissionMode := agent.ParsePermissionMode(profilesSnap[profileName].PermissionMode)
+	// A profile that leaves it empty (and a run with no profile) takes
+	// agent.permission_mode, load-time config read without cfgMu.
+	permissionMode := agent.ResolvePermissionMode(profilesSnap[profileName].PermissionMode, o.cfg.Agent.PermissionMode)
 	profileCreateIssueState := strings.TrimSpace(profilesSnap[profileName].CreateIssueState)
 	profileMoveIssueState := ""
 	if automation != nil && automation.Trigger.Type == config.AutomationTriggerBlockersResolved {
@@ -426,6 +430,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		CreateIssueState:  profileCreateIssueState,
 		CreateIssueLabels: config.NormalizeCreateIssueLabels(profilesSnap[profileName].CreateIssueLabels),
 		MoveIssueState:    profileMoveIssueState,
+		Profile:           profileName,
 	}
 	actionContext := ""
 	if len(profileAllowedActions) > 0 {
@@ -532,6 +537,34 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		}
 	}
 
+	// Packs (docs/design/packs.md §5.2, §5.3): the pack profile's skills
+	// and MCP servers, delivered for this run only, after before_run (which
+	// may clean the worktree) and removed when the run ends, however it
+	// ends. A run that cannot get them does not start.
+	// The flags go on each turn's command (turnCommand), never on
+	// agentCommand, which an input-required entry records for the resume.
+	// The cleanup runs before the exit is sent (deliverExit → runBeforeExit),
+	// never after: handling the exit, the event loop may start a reviewer
+	// on this worktree or clear it at once. The defer covers a path that
+	// ends without an exit; sync.OnceFunc makes the second call a no-op.
+	packCtx, packArgs, packCleanup, packErr := o.preparePackDelivery(ctx, issue.Identifier, profileName, profilesSnap[profileName], backend, wsPath, workerHost)
+	packCleanup = sync.OnceFunc(packCleanup)
+	defer packCleanup()
+	ctx = withBeforeExit(packCtx, packCleanup)
+	turnCommand := agentCommand
+	if packErr == nil {
+		turnCommand, packErr = agent.AppendCommandArgs(agentCommand, packArgs)
+	}
+	if packErr != nil {
+		slog.Warn("worker: pack delivery failed; run not started",
+			"issue_id", issue.ID, "issue_identifier", issue.Identifier, "profile", profileName, "backend", backend, "error", packErr)
+		if o.logBuf != nil {
+			o.logBuf.Add(issue.Identifier, makeBufLineWithSession("ERROR", fmt.Sprintf("worker: run not started: %v", packErr), runLogID))
+		}
+		o.sendExit(ctx, issue, attempt, TerminalFailed, packErr)
+		return
+	}
+
 	var claudeSessionID *string
 	// Pre-populate sessionID for --resume when this worker is continuing an
 	// existing agent session (pause/resume or input-required resume).
@@ -608,6 +641,11 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// agent.
 	memSel := o.runMemory(ctx, profileName, issue, ruleSet)
 	memoryReported := false
+	// The project brief: the approved brief plus the issue's goal chain
+	// (read here, off the event loop), as an untrusted-data block right
+	// after the issue, unless a template prints `project` itself.
+	projectCtx := o.runProjectContext(ctx, issue)
+	runVars["project"] = projectBindings(issue.ProjectSlug, projectCtx)
 	// Result of the most recent after_run hook invocation. When
 	// hooks.after_run_required is set, the final turn's hook result gates
 	// TerminalSucceeded (spec F3: a unit is not done on the agent's
@@ -690,6 +728,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		// input often escalate via tracker / external API calls instead of
 		// exiting input_required, because nothing in their prompt tells them
 		// a reply lane exists.
+		if projectCtx.Text != "" && !projectPlacedByTemplates(promptTemplate, profilesSnap[profileName], automation) {
+			renderedPrompt += "\n\n" + projectCtx.Text
+		}
 		renderedPrompt += "\n\n" + operatorReplyEnvelope
 
 		// Agent handoff plumbing: inline any prior agents' handoffs from the
@@ -740,6 +781,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			Memory:           memSel,
 			Playbook:         pb.Playbook.Block(),
 			TaskInstructions: taskBlock,
+			Skills:           packSkillsBlock(o.cfg.Packs, profileName, profilesSnap[profileName], backend),
 			Template:         promptTemplate,
 			ProfileName:      profileName,
 			Profiles:         profilesSnap,
@@ -869,7 +911,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			logDir = filepath.Join(o.agentLogDir, workspace.SanitizeKey(issue.Identifier))
 		}
 		result, runErr := o.runner.RunTurn(steerCtx, workerLog, onProgress, claudeSessionID, renderedPrompt, wsPath,
-			withRemoteModelServer(withRemoteWorkspacePort(agentCommand, wsPort, workerHost), modelServerEnv, workerHost),
+			withRemoteModelServer(withRemoteWorkspacePort(turnCommand, wsPort, workerHost), modelServerEnv, workerHost),
 			workerHost, logDir, readTimeoutMs, turnTimeoutMs, permissionMode)
 		rcReport.endTurn(result) // #215
 		// #136: the turn's usage counts whatever its outcome; every exit
@@ -1399,17 +1441,37 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 				changes = reviewerChanges(reviewCtx, wsPath, reviewerBefore, after)
 			}
 		}
-		if len(changes) > 0 {
+		// blockReason is why this reviewer's verdict cannot count as an
+		// approve: it changed the branch, or its baseline is unknown.
+		blockReason := ""
+		switch {
+		case len(changes) > 0:
+			blockReason = reviewerBranchChangedReason(changes)
 			slog.Warn("worker: read-only reviewer changed the branch; its verdict counts as a block",
 				"issue_identifier", issue.Identifier, "profile", profileName, "changes", strings.Join(changes, "; "))
 			if o.logBuf != nil {
 				o.logBuf.Add(issue.Identifier, makeBufLineWithSession("WARN",
 					"worker: reviewer changed the branch ("+strings.Join(changes, "; ")+"); verdict recorded as block", runLogID))
 			}
-			flagReviewerVerdict(wsPath, issue.Identifier, profileName, changes)
+		case reviewerBaselineErr != nil:
+			blockReason = reviewerBaselineUnknownReason(reviewerBaselineErr)
+			if o.logBuf != nil {
+				o.logBuf.Add(issue.Identifier, makeBufLineWithSession("WARN",
+					"worker: "+blockReason+"; verdict recorded as block", runLogID))
+			}
+		}
+		if blockReason != "" {
+			// The exit carries the block too, so the quorum counts it even
+			// when the verdict file could not be rewritten.
+			setReviewerBlock(ctx, blockReason)
+			if err := flagReviewerVerdict(wsPath, issue.Identifier, profileName, blockReason); err != nil {
+				slog.Warn("worker: cannot record the reviewer's flagged verdict; the block is carried by its exit",
+					"issue_identifier", issue.Identifier, "profile", profileName, "error", err)
+			}
 		}
 		clearReviewerBaseline(wsPath, issue.Identifier, profileName)
 		verdict, verdictErr := ReadReviewVerdict(wsPath, issue.Identifier, profileName, time.Now())
+		verdict = applyReviewerBlock(verdict, verdictErr, blockReason)
 		body := formatReviewVerdictComment(profileName, displayBackend, verdict, verdictErr, changes)
 		if err := o.writeSink().CreateComment(reviewCtx, issue.ID, issue.Identifier, tracker.MarkManagedComment(body)); err != nil {
 			slog.Warn("worker: posting review verdict failed (ignored)",
@@ -2023,6 +2085,8 @@ func buildAgentActionContext(actions []string, scope agentactions.Scope, remoteU
 			lines = append(lines, "- `itervox action comment-pr --summary \"...\" --findings findings.json` posts a structured review comment (summary + sorted findings) on the issue's open GitHub PR when one is known, otherwise on the tracker issue.")
 		case config.AgentActionMergePR:
 			lines = append(lines, "- `itervox action merge-pr --pr <number>` finalizes a PR through the daemon's guarded merge_pr action.")
+		case config.AgentActionMemorySearch:
+			lines = append(lines, "- `itervox action memory-search --query \"...\" [--limit N]` searches Itervox memory (facts, preferences, decisions, lessons) beyond the `## Memory` block and prints the matches as JSON (read-only).")
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -2165,10 +2229,14 @@ func (o *Orchestrator) deliverExit(ctx context.Context, issue domain.Issue, ev O
 	// The run is finishing from here: a reconcile tick that runs while this
 	// exit is queued must leave the run to it (#125).
 	markFinishing(ctx)
+	// What the run delivered into the worktree (pack skills, MCP files) is
+	// removed before the loop can act on the exit (C21).
+	runBeforeExit(ctx)
 	ev.RunID = runIDFrom(ctx)
 	settleRunUsage(ctx, ev.RunEntry) // #136: the run's final usage
 	if ev.RunEntry != nil {          // what governs the run, compared with its start (off the loop)
 		ev.RunEntry.PolicyChanged = o.runPolicyChanged(runFrom(ctx))
+		ev.RunEntry.ReviewerBlockReason = reviewerBlockFrom(ctx)
 	}
 	// If the worker context is already cancelled (e.g. user-triggered pause via
 	// CancelIssue), the exit event must still reach the event loop so that

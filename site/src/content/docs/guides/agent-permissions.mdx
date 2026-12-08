@@ -145,15 +145,26 @@ does once it is running. If you need containment rather than guardrails:
   `--allowedTools` list. Workable, but you must enumerate every tool your agents
   need, and anything missing fails the run rather than prompting.
 
-This is configurable per profile via `permission_mode`:
+This is configurable per profile via `permission_mode`, with
+`agent.permission_mode` as the project-wide default:
 
 ```yaml
 agent:
+  permission_mode: sandbox       # default for runs without a profile and
+                                 # profiles that set none (unset: bypass)
   profiles:
     cautious:
-      command: codex
-      permission_mode: sandbox   # bypass (default) | sandbox
+      command: codex             # no permission_mode: inherits sandbox
+    trusted:
+      command: claude
+      permission_mode: bypass    # a profile's own mode wins
 ```
+
+The order is: the profile's `permission_mode`, else `agent.permission_mode`,
+else `bypass`. `agent.permission_mode` is a layered setting, so it can also go
+in `.itervox/settings.jsonc` (`{"agent": {"permission_mode": "sandbox"}}`);
+it is read at load time. `itervox doctor` (Permissions) and
+`itervox config show` print the mode each run resolves to.
 
 | Mode | Claude | Codex |
 |---|---|---|
@@ -161,8 +172,11 @@ agent:
 | `sandbox` | `--permission-mode acceptEdits` | `--sandbox workspace-write --ask-for-approval never` |
 
 Both modes stay non-interactive — that is not optional, since a run that pauses
-for approval hangs until the turn timeout. An unrecognised value warns and falls
-back to `bypass`, which is what the profile was already running.
+for approval hangs until the turn timeout. An unrecognised profile value warns
+and falls back to `agent.permission_mode` (else `bypass`), which is what the
+profile was already running. An unrecognised `agent.permission_mode` fails
+config load: falling back to `bypass` would run every unprofiled issue less
+confined than asked.
 
 :::caution[`sandbox` means different things to each backend]
 Codex genuinely confines filesystem writes to the workspace. Claude has no

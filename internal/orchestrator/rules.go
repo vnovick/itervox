@@ -30,7 +30,9 @@ func resolveRulesFor(cfg *config.Config, profile, backend string) rules.Set {
 		return rules.Set{}
 	}
 	wf := cfg.WorkflowPath
-	return rules.Resolve(wf, rules.Target{
+	// Packs (docs/design/packs.md §7): the enabled packs' rules are layers
+	// below the user layer. cfg.Packs is load-time.
+	return rules.ResolveWithPacks(wf, cfg.Packs, rules.Target{
 		Projects: rules.ProjectNames(wf, cfg.Tracker.ProjectSlug),
 		Profile:  profile,
 		Backend:  cmp.Or(backend, "claude"), // "" runs claude (see runWorker)

@@ -89,6 +89,7 @@ API token. These routes are:
 - `POST /agent-actions/{identifier}/move-state`
 - `POST /agent-actions/{identifier}/merge_pr`
 - `POST /agent-actions/{identifier}/provide-input`
+- `POST /agent-actions/{identifier}/memory-search`
 
 Profiles opt into these capabilities with `allowed_actions`,
 `create_issue_state` and `create_issue_labels` in `WORKFLOW.md`.
@@ -428,8 +429,8 @@ Useful top-level fields include:
   reports a cost. Codex reports no cost: `codexRuns > 0` means the estimate
   covers Claude runs only. `costCoverage` also carries `runsByBackend` (runs
   per backend name, e.g. `{ "claude": 1, "opencode": 2, "cursor": 1 }`) and
-  `costBackends` (the backends that reported a cost; OpenCode and custom
-  backends can report one). A backend with runs that is not in
+  `costBackends` (the backends that reported a cost; OpenCode, omp and
+  custom backends can report one). A backend with runs that is not in
   `costBackends` is left out of the estimate. `claudeRuns` and `codexRuns`
   count only their own backend; both new fields are omitted until a run has
   counted.
@@ -620,6 +621,8 @@ endpoint.
 | `dispatch_resumed` | Dispatch resumed (`via`: `operator` or `expired`) | `via` |
 | `review_comment_posted` | An operator's line comment went to the running agent (`via: "agent"`) or the PR (`via: "github"`) (#238) | `via`, `runId` or `prUrl` |
 | `pr_review_submitted_by_operator` | An operator submitted a PR review from the dashboard (#238) | `prUrl`, `verdict` (`approve`, `request_changes`, `comment`), `count` |
+| `session_stopped` | An operator stopped a session from the Sessions panel (the identifier is the session id) | `backend`, `outcome` (`stopped`, `killed`, `interrupted`), `reason` (the mode), `via` |
+| `session_interrupt_sent` | An operator's Stop sent Esc to a hand-started omp session; omp keeps running and the turn may not have stopped | `backend`, `outcome` (`interrupt_sent`), `reason`, `via` |
 | `egress_refused` | A sandboxed run's egress proxy (`agent.egress: allowlist`) refused a connection; once per destination per run | `runId`, `kind` (`not_allowed`, `push_remote`, `local_address`, `bad_request`), `reason` (the destination `host:port`, never a URL) |
 
 Payloads are small and structured. They never contain agent output, prompt
@@ -2000,7 +2003,7 @@ message) when the tracker refuses.
 |---|---|---|---|
 | `POST` | `/issues/{identifier}/profile` | `{"profile":"frontend"}` or `{"profile":""}` | `{"ok":true,"identifier":"ENG-1","profile":"frontend"}` |
 | `POST` | `/issues/{identifier}/playbook` | `{"playbook":"bug-fix"}`, `{"playbook":"none"}` or `{"playbook":""}` | `202 {"identifier":"ENG-1","playbook":"bug-fix"}` |
-| `POST` | `/issues/{identifier}/backend` | `{"backend":"claude"}` (any of `claude`, `codex`, `opencode`, `cursor`, `custom`) or `{"backend":""}` | `{"ok":true,"identifier":"ENG-1","backend":"claude"}` |
+| `POST` | `/issues/{identifier}/backend` | `{"backend":"claude"}` (any of `claude`, `codex`, `opencode`, `cursor`, `omp`, `custom`) or `{"backend":""}` | `{"ok":true,"identifier":"ENG-1","backend":"claude"}` |
 | `POST` | `/issues/{identifier}/provide-input` | `{"message":"...","fromAgent"?:true,"via"?:"slack"}` | `{"ok":true}` |
 | `POST` | `/issues/{identifier}/dismiss-input` | — | `{"ok":true}` |
 | `POST` | `/issues/{identifier}/failures/ack` | `{"upTo":"2026-09-27T10:00:00Z"}` | `202 {"queued":true}` |
@@ -2168,7 +2171,7 @@ by hand come last, most recently written first.
 | `attachCommand` | A session itervox started in tmux: the command that attaches a terminal to it. |
 | `startedAt` / `queuedAt` | When the run started / when it started waiting for input. |
 | `inputContext` | The agent's question while it waits. |
-| `steering` | Running sessions: `live` (a message is written into the running turn — local Claude with `agent.live_steering`) or `resume` (delivered as the prompt of the next turn, which resumes the session). |
+| `steering` | Running sessions: `live` (a message is written into the running turn — local Claude or omp with `agent.live_steering`) or `resume` (delivered as the prompt of the next turn, which resumes the session). |
 | `messages` | Operator messages sent to the issue's sessions, newest last (at most 20): `status` `queued`, `delivered` (with `delivery` `live` or `resume`) or `dropped` (with `reason`). |
 
 The response also carries `tmux` — `{"available": true, "version": "tmux 3.4",
@@ -2473,6 +2476,19 @@ when no rule applied).
 
 ---
 
+## Project briefs
+
+The [project brief](/guides/project-brief/) endpoints, behind the Memory page's Knowledge tab. Brief and proposal text is tracker text the daemon redacted before writing it.
+
+| Method | Path | Scope | Request body | Success response | Errors |
+|---|---|---|---|---|---|
+| `GET` | `/knowledge` | viewer | — | `{"enabled","supported","projects":[{"slug","brief"?,"briefPath","citations":[Citation],"status":{"slug","checkedAt"?,"fingerprint"?,"staleness"?:{"stale"?,"removed"?,"new"?},"rejected"?,"error"?},"proposal"?:{"slug","projectName"?,"createdAt","draftedBy","fingerprint","reason":"new"\|"stale","brief","sources":[Citation]},"error"?}]}` | `503 not_supported` |
+| `POST` | `/knowledge/refresh` | operator | `{"slug"?}` (empty: every project the daemon has seen) | `202 {"slug"}` | `400 bad_slug`, `503 orchestrator_busy` |
+| `POST` | `/knowledge/{slug}/approve` | operator | — | `{"slug","decision":"approved","draftedBy","briefPath"}` | `400 bad_slug`, `404 no_proposal` |
+| `POST` | `/knowledge/{slug}/reject` | operator | — | `{"slug","decision":"rejected","draftedBy"}` | `400 bad_slug`, `404 no_proposal` |
+
+A `Citation` is `{"kind":"project"|"document"|"initiative"|"milestone","id","title"?,"url"?,"updatedAt"?}`. The run history's `promptParts` gains `knowledge`, the digest of the approved brief a run carried.
+
 ## Memory
 
 The Memory page's endpoints (#202). Memory lives in two files the daemon
@@ -2596,7 +2612,7 @@ field derived from `instructions`; new clients should use the file-backed fields
 | `GET` | `/settings/reviewer` | `{"profile":"reviewer","auto_review":true}` |
 | `PUT` | `/settings/reviewer` | `{"ok":true}` |
 | `GET` | `/settings/models` | `{ "<backend>": [ModelOption] }` |
-| `POST` | `/settings/models/refresh` | `{"ok":true,"models":{ "<backend>": [ModelOption] }}` — body `{"backend":"claude" \| "codex" \| "opencode" \| "all"}` (default `all`; `opencode` lists `opencode models` and is left out of `all` when that finds none); rewrites `agent.available_models` in `WORKFLOW.md` and the live model list, without a reload. `503 settings_reloading` like the other settings writes |
+| `POST` | `/settings/models/refresh` | `{"ok":true,"models":{ "<backend>": [ModelOption] }}` — body `{"backend":"claude" \| "codex" \| "opencode" \| "omp" \| "all"}` (default `all`; `opencode` lists `opencode models` and is left out of `all` when that finds none); rewrites `agent.available_models` in `WORKFLOW.md` and the live model list, without a reload. `503 settings_reloading` like the other settings writes |
 
 `PUT /settings/reviewer` request body:
 
@@ -2798,6 +2814,7 @@ daemon-backed permissions through profile `allowed_actions`.
 | `POST` | `/agent-actions/{identifier}/create-issue` | `{"title":"...","body":"...","labels":["repo:web"],"blocked_by_source":true}` (`labels` and `blocked_by_source` optional) | `{"ok":true,"issue":{...}}` |
 | `POST` | `/agent-actions/{identifier}/move-state` | `{"state":"Todo"}` | `{"ok":true}` |
 | `POST` | `/agent-actions/{identifier}/provide-input` | `{"message":"..."}` | `{"ok":true}` |
+| `POST` | `/agent-actions/{identifier}/memory-search` | `{"query":"...","limit":5}` (`limit` 1–20, default 5; `query` at most 2000 bytes) | `{"search":"bm25","results":[{"id":"...","type":"fact","text":"...","tags":["..."],"score":1.7}]}`; `"partial":true,"unreadable":["private"]` when a memory file could not be read |
 
 These routes require an `Authorization: Bearer <grant-token>` header carrying a
 short-lived action grant for the specific issue and action.
@@ -2906,7 +2923,8 @@ Important fields include:
   compatibility string-array form.
 - `review` (`GET /issues/{identifier}` only): the issue's latest review, when it
   has one. `verdicts` lists each finished reviewer (`profile`, `verdict`
-  `approve`/`block`, `reasons`, line `comments`, `recordedAt`); `outcome`
+  `approve`/`block`, `reasons`, line `comments` — each `path`, `line`,
+  `body` and an optional `priority` `P0`–`P3` — `recordedAt`); `outcome`
   (`blocked`, `approvals`, `blocks`, `quorum`) appears once every reviewer has
   run; `inProgress` is set while a multi-reviewer chain is still running.
 

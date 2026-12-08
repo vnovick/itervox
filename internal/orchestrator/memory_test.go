@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -144,8 +145,27 @@ func TestMemoryUsedIDsRecordedOnCompletedRun(t *testing.T) {
 	}
 	require.NotNil(t, used, "the worker reports the memory its prompt carried")
 	assert.Equal(t, entry.RunID, used.RunID)
-	state = o.handleEvent(t.Context(), state, *used)
+	// The write is held until the loop's handler has returned: a write on
+	// the loop would block handleEvent here and fail the test.
+	release := make(chan struct{})
+	var wrote atomic.Bool
+	o.recordMemoryUse = func(s memory.Store, ids []string, at time.Time) error {
+		<-release
+		wrote.Store(true)
+		return s.RecordUse(ids, at)
+	}
+	handled := make(chan State, 1)
+	go func() { handled <- o.handleEvent(t.Context(), state, *used) }()
+	select {
+	case state = <-handled:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("handleEvent waited for the memory usage write: it must run off the loop")
+	}
+	assert.False(t, wrote.Load(), "the loop returned before the write")
+	close(release)
 	o.memoryWg.Wait()
+	assert.True(t, wrote.Load(), "the write ran on the goroutine memoryWg joins")
 
 	files := memory.ReadAll(wf)
 	counts := map[string]int{}
@@ -191,11 +211,11 @@ func TestMemoryBudgetSharesThePromptWithRules(t *testing.T) {
 	set := resolveRulesFor(cfg, "implementer", "claude")
 	rulesTokens := memory.ApproxTokens(set.Block())
 
-	full, _ := resolveMemoryFor(cfg, "implementer", issue, set)
+	full, _ := resolveMemoryFor(cfg, "implementer", issue, set, nil)
 	assert.Equal(t, []string{"pr-size", "pnpm"}, full.IDs())
 
 	cfg.Memory.PromptShareTokens = rulesTokens + 1 // rules leave memory 1 token
-	tight, _ := resolveMemoryFor(cfg, "implementer", issue, set)
+	tight, _ := resolveMemoryFor(cfg, "implementer", issue, set, nil)
 	assert.Equal(t, []string{"pr-size"}, tight.IDs(), "only the pinned entry survives")
 	assert.Equal(t, 1, tight.Dropped)
 
