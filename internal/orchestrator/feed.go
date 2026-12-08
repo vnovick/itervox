@@ -54,11 +54,22 @@ const (
 	// on its interrupt), "killed" (tmux kill-session) or "interrupted"
 	// (keys sent to a hand-started session that is still running).
 	FeedSessionStopped = "session_stopped"
+	// An operator's Stop sent an interrupt key that may not have stopped
+	// anything (omp's Esc, which omp may spend on something else first);
+	// the CLI keeps running. Outcome "interrupt_sent".
+	FeedSessionInterruptSent = "session_interrupt_sent"
 	// #298: a live terminal attached to / detached from a tmux session (the
 	// identifier is the session id): reason "read_only" or "read_write",
 	// via the caller ("dashboard:<token id>"). Never a terminal byte.
 	FeedTerminalAttached = "terminal_attached"
 	FeedTerminalDetached = "terminal_detached"
+	// FeedPolicyChanged (policy_alert.go) is declared with its producers.
+	// A sandboxed run's egress proxy (agent.egress: allowlist) refused a
+	// connection: the payload holds the run id, the refusal reason as kind
+	// (not_allowed, push_remote, local_address, bad_request) and the
+	// destination host:port as reason. Never a URL, path or header. One
+	// event per destination per run.
+	FeedEgressRefused = "egress_refused"
 )
 
 // FeedCap and FeedMaxAge bound the feed: the newest FeedCap events, none
@@ -89,27 +100,45 @@ type FeedPayload struct {
 	Profile string `json:"profile,omitempty"`
 	Backend string `json:"backend,omitempty"`
 	// Outcome is the run's terminal reason (run_finished, run_failed), the
-	// lesson outcome (lesson_proposed) or the quorum outcome
-	// (review_verdict).
+	// lesson outcome (lesson_proposed), the quorum outcome
+	// (review_verdict) or why the daemon ended a live terminal
+	// (terminal_detached: token_revoked, scope_insufficient, …; empty for
+	// an ordinary detach).
 	Outcome string `json:"outcome,omitempty"`
 	// Verdict is a reviewer's normalized verdict (review_verdict).
 	Verdict string `json:"verdict,omitempty"`
 	// PRURL is the pull request (pr_opened, pr_merged).
 	PRURL string `json:"prUrl,omitempty"`
-	// Kind is the guardrail kind (guardrail_blocked).
+	// Kind is the guardrail kind (guardrail_blocked; guardrail_approved:
+	// "lane_human" for a held push, empty for a held command), or the
+	// egress refusal reason (egress_refused).
 	Kind string `json:"kind,omitempty"`
 	// Via is how an input or approval was answered ("dashboard",
 	// "slack" (#230), "agent", "tracker", "dismiss").
 	Via string `json:"via,omitempty"`
+	// Actor names who answered an input or approval when it is known: the
+	// API principal ("dashboard:<token id>", "dashboard:bootstrap") or the
+	// tracker comment's author ("tracker:<name>"). Never a secret. The feed
+	// and the evidence report show it to operators and admins only.
+	Actor string `json:"actor,omitempty"`
 	// MemoryID is the proposed lesson's entry (lesson_proposed).
 	MemoryID string `json:"memoryId,omitempty"`
-	// Reason is the operator's redacted pause reason (dispatch_paused).
+	// Reason is the operator's redacted pause reason (dispatch_paused), or
+	// the refused destination host:port (egress_refused).
 	Reason string `json:"reason,omitempty"`
 	// Until is when a pause expires (dispatch_paused); zero = until resumed.
 	Until time.Time `json:"until,omitzero"`
 	// Count is how many line comments an operator's PR review carried
 	// (pr_review_submitted_by_operator, #238).
 	Count int `json:"count,omitempty"`
+	// Source, Files, RunIDs and PossiblyAgent describe a policy change
+	// (policy_changed): who saw it (config_watcher, dispatch, run_exit),
+	// the governing files and config keys (names only), the runs active,
+	// and whether a running unsandboxed agent could have made it.
+	Source        string   `json:"source,omitempty"`
+	Files         []string `json:"files,omitempty"`
+	RunIDs        []string `json:"runIds,omitempty"`
+	PossiblyAgent bool     `json:"possiblyAgent,omitempty"`
 }
 
 // FeedEvent is one feed entry. Seq increases by one per event and never
@@ -146,12 +175,26 @@ func sanitizeFeedEvent(ev FeedEvent) FeedEvent {
 	ev.Kind = sanitizeFailureField(ev.Kind)
 	ev.Identifier = sanitizeFailureField(ev.Identifier)
 	p := &ev.Payload
-	for _, f := range []*string{&p.RunID, &p.RunKind, &p.Profile, &p.Backend, &p.Outcome, &p.Verdict, &p.Kind, &p.Via, &p.MemoryID} {
+	for _, f := range []*string{&p.RunID, &p.RunKind, &p.Profile, &p.Backend, &p.Outcome, &p.Verdict, &p.Kind, &p.Via, &p.MemoryID, &p.Source} {
 		*f = sanitizeFailureField(*f)
 	}
+	p.Files, p.RunIDs = sanitizeFeedList(p.Files), sanitizeFeedList(p.RunIDs)
 	p.PRURL = sanitizeFailureMessage(p.PRURL)
 	p.Reason = sanitizeFailureMessage(p.Reason)
 	return ev
+}
+
+// sanitizeFeedList bounds a name list (maxPolicyNames entries, each a
+// capped label) into a fresh slice.
+func sanitizeFeedList(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(in), maxPolicyNames))
+	for _, s := range in[:min(len(in), maxPolicyNames)] {
+		out = append(out, sanitizeFailureField(s))
+	}
+	return out
 }
 
 // appendFeed assigns ev the next seq, appends it and trims the ring to

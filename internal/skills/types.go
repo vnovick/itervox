@@ -1,7 +1,7 @@
 // Package skills implements the read-mostly skills inventory + runtime
-// analytics surface. It scans Claude / Codex skill, plugin, hook, MCP, and
-// instruction-doc layouts under both the project working directory and the
-// user home, then surfaces static issues plus runtime analytics. Capability
+// analytics surface. It scans Claude / Codex / Oh My Pi (omp) skill, plugin,
+// hook, MCP, and instruction-doc layouts under both the project working
+// directory and the user home, then surfaces static issues plus runtime analytics. Capability
 // graph fields are reserved for a future phase; current callers should treat
 // Inventory as direct inventory/recommendation data.
 //
@@ -21,10 +21,14 @@ type Inventory struct {
 	Stale        bool                           // true when tracked capability files changed or disappeared since ScanTime
 	Profiles     map[string]ProfileCapabilities // reserved daemon-managed profile graph
 	Capabilities []Capability                   // reserved normalized graph nodes
-	Skills       []Skill                        // Claude + Codex + shared
-	Subagents    []Subagent                     // Claude Code subagents: .claude/agents (project, user) + plugin agents
-	Prompts      []Prompt                       // Codex custom prompts: ~/.codex/prompts/*.md (#123)
-	Plugins      []Plugin
+	Skills       []Skill                        // Claude + Codex + omp + shared
+	Subagents    []Subagent                     // Claude Code subagents: .claude/agents (project, user) + plugin agents; omp task agents: .omp/agents, ~/.omp/agent/agents
+	Prompts      []Prompt                       // Codex custom prompts: ~/.codex/prompts/*.md (#123); omp prompt templates: .omp/prompts, ~/.omp/agent/prompts
+	Commands     []SlashCommand                 // omp slash commands: .omp/commands, ~/.omp/agent/commands
+	Tools        []CustomTool                   // omp custom tools: .omp/tools, ~/.omp/agent/tools (listed, never run)
+	Extensions   []Extension                    // omp extension modules: .omp/extensions, ~/.omp/agent/extensions, settings.json "extensions"
+	Rules        []RuleFile                     // omp rule files: .omp/rules, ~/.omp/agent/rules (*.md, *.mdc)
+	Plugins      []Plugin                       // Claude / Codex plugins; omp marketplace plugins (name@marketplace + version only)
 	MCPServers   []MCPServer
 	Hooks        []HookEntry
 	Instructions []InstructionDoc
@@ -33,11 +37,12 @@ type Inventory struct {
 	Runtime      *RuntimeEvidenceSnapshot
 	Analytics    *AnalyticsSnapshot
 	Issues       []InventoryIssue
-	// WatchDirs are directories whose mtime gates the cache's staleness check
-	// (every directory the subagent scanner walked, plus the agents roots it
-	// looked for), so an agent file added to an existing — even empty —
-	// directory, or a root that appears later, marks the inventory stale.
-	// Not part of the API payload.
+	// WatchDirs are directories (and optional files) whose mtime gates the
+	// cache's staleness check (every directory the subagent scanner walked,
+	// plus the agents roots it looked for, and the omp config directories
+	// and files, present or not), so an agent file added to an existing —
+	// even empty — directory, or a root that appears later, marks the
+	// inventory stale. Not part of the API payload.
 	WatchDirs []string `json:"-"`
 }
 
@@ -46,8 +51,8 @@ type Inventory struct {
 type Skill struct {
 	Name            string
 	Description     string
-	Provider        string // "claude" | "codex" | "shared"
-	Source          string // "project" | "user" | "system" | "plugin:{name}"
+	Provider        string // "claude" | "codex" | "omp" | "shared"
+	Source          string // "project" | "user" | "system" | "plugin:{name}" | "project-omp" | "user-omp" | ...
 	FilePath        string
 	ApproxTokens    int
 	TriggerPatterns []string
@@ -56,27 +61,82 @@ type Skill struct {
 
 // Subagent is a Claude Code subagent definition: a Markdown file with YAML
 // frontmatter under `.claude/agents/` (project or user) or one declared by a
-// plugin manifest (#86). Codex has no subagent concept.
+// plugin manifest (#86); or an omp task agent from `.omp/agents/` or the
+// omp user agent directory's `agents/` (Provider "omp"). Codex has no
+// subagent concept.
 type Subagent struct {
 	Name         string
 	Description  string
 	Tools        []string // from the `tools` frontmatter; empty means "inherits all tools"
-	Model        string   // from the `model` frontmatter; empty means "inherit"
-	Provider     string   // always "claude"
-	Source       string   // "project" | "user" | "plugin:{name}"
+	Model        string   // from the `model` frontmatter; empty means "inherit" (omp: its selector list joined with ", ")
+	Provider     string   // "claude" | "omp"
+	Source       string   // "project" | "user" | "plugin:{name}" | "project-omp" | "user-omp"
 	FilePath     string
 	ApproxTokens int
 }
 
 // Prompt is a Codex custom prompt: a Markdown file directly under
 // ~/.codex/prompts/ that Codex runs as the slash command
-// `/prompts:<name>` (#123). Claude Code has no equivalent, so Provider is
-// always "codex". The optional YAML frontmatter supplies a description.
+// `/prompts:<name>` (#123); or an omp prompt template (same format, same
+// `/prompts:` menu) from `.omp/prompts/` or the omp user agent directory's
+// `prompts/` (Provider "omp"). Claude Code has no equivalent. The optional
+// YAML frontmatter supplies a description.
 type Prompt struct {
 	Name         string
 	Description  string
-	Provider     string // always "codex"
-	Source       string // "user-codex"
+	Provider     string // "codex" | "omp"
+	Source       string // "user-codex" | "project-omp" | "user-omp"
+	FilePath     string
+	ApproxTokens int
+}
+
+// SlashCommand is an omp custom slash command: a Markdown file directly
+// under `.omp/commands/` or the omp user agent directory's `commands/`, run
+// as `/<name>`. The description is the frontmatter `description`, else the
+// body's first non-empty line.
+type SlashCommand struct {
+	Name         string
+	Description  string
+	Provider     string // "omp"
+	Source       string // "project-omp" | "user-omp"
+	FilePath     string
+	ApproxTokens int
+}
+
+// CustomTool is an omp custom tool: a file of a tool type (`.ts`, `.js`,
+// `.sh`, `.bash`, `.py`, `.json`, `.md`) directly under `tools/`, or a
+// `tools/<name>/index.ts` package. Only its name and path are read; the
+// inventory never imports or runs it.
+type CustomTool struct {
+	Name     string
+	Provider string // "omp"
+	Source   string // "project-omp" | "user-omp"
+	FilePath string
+}
+
+// Extension is an omp extension module (code loaded into the omp process):
+// a `*.ts` / `*.js` file or `<dir>/index.ts` under `extensions/`, a
+// package.json `omp.extensions` entry, or a `settings.json` `extensions`
+// entry. NoTrustStep is set for project-level modules: omp loads them
+// without asking whether the directory is trusted (omp docs/extensions.md:
+// isProjectTrusted() is always true).
+type Extension struct {
+	Name        string
+	Provider    string // "omp"
+	Source      string // "project-omp" | "user-omp"
+	Scope       string // "project" | "user"
+	FilePath    string
+	NoTrustStep bool
+}
+
+// RuleFile is an omp rule: a Markdown file (`.md` / `.mdc`) directly under
+// `rules/`, named after the file. Rules load on demand unless their
+// frontmatter says alwaysApply; the sticky RULES.md is an InstructionDoc.
+type RuleFile struct {
+	Name         string
+	Description  string
+	Provider     string // "omp"
+	Source       string // "project-omp" | "user-omp"
 	FilePath     string
 	ApproxTokens int
 }
@@ -98,7 +158,7 @@ type Capability struct {
 // InstructionDoc captures CLAUDE.md / AGENTS.md / system instruction layers.
 type InstructionDoc struct {
 	Name         string
-	Provider     string // "claude" | "codex" | "shared"
+	Provider     string // "claude" | "codex" | "omp" | "shared"
 	Scope        string // "project" | "user" | "system"
 	FilePath     string
 	ApproxTokens int
@@ -107,8 +167,13 @@ type InstructionDoc struct {
 // Plugin is a Claude Code plugin (`.claude/plugins/<name>/plugin.json`) or a
 // Codex equivalent. Aggregates child skills/hooks/agents/commands so the UI
 // can present plugin-rooted views.
+//
+// An omp plugin (Provider "omp") comes from a marketplace registry
+// (`installed_plugins.json`): Name is its `name@marketplace` id, Version
+// its installed version, FilePath the registry file; nothing else is read.
 type Plugin struct {
 	Name         string
+	Version      string `json:",omitempty"`
 	Provider     string
 	FilePath     string
 	Skills       []Skill
@@ -137,7 +202,7 @@ type HookEntry struct {
 	Event        string
 	Matcher      string // optional — e.g. "Bash", "Read|Edit"
 	Command      string
-	Provider     string // "claude" | "codex" | "daemon"
+	Provider     string // "claude" | "codex" | "omp" | "daemon"
 	Source       string
 	ApproxTokens int
 }

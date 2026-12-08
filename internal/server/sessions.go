@@ -161,8 +161,10 @@ type SessionsClient interface {
 type SessionStopResult struct {
 	ID string `json:"id"`
 	// Outcome is "stopped" (the CLI quit on its interrupt), "killed"
-	// (tmux kill-session, forced or after the wait) or "interrupted" (the
-	// keys reached a hand-started session that is still running).
+	// (tmux kill-session, forced or after the wait), "interrupted" (the
+	// keys reached a hand-started session that is still running) or
+	// "interrupt_sent" (omp: Esc was sent, which may stop the running
+	// turn; omp keeps running and nothing confirms the turn stopped).
 	Outcome string `json:"outcome"`
 }
 

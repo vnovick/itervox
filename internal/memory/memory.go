@@ -9,8 +9,9 @@
 // Both files hold the same JSON shape (a "memories" array, schema published
 // at SchemaURL). At dispatch the daemon reads them again, keeps the active
 // entries in scope for the run's profile, always includes the pinned ones,
-// ranks the rest against the issue with simple lexical scoring and adds them
-// within a token budget, and renders the result as a `## Memory` block after
+// ranks the rest against the issue with BM25 (fused with embeddings from an
+// optional OpenAI-compatible server when memory.search is hybrid; see
+// semantic.go) and adds them within a token budget, and renders the result as a `## Memory` block after
 // the `## Rules` block and ahead of the profile's SOUL.md and INSTRUCTIONS.md.
 //
 // Every save redacts secrets (internal/logging's RedactString) and rejects
@@ -23,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -75,6 +77,22 @@ const (
 
 // Scopes lists the scopes, private first.
 var Scopes = []Scope{ScopePrivate, ScopeProject}
+
+// scopePrecedence is THE rule for an id present in both files (a pulled
+// project file reusing a private id, a move interrupted between its two
+// writes): the project file's copy wins. Run selection (applicable) and
+// every Store operation that looks an id up (files.find: RecordUse, edits,
+// Promote, lessons) follow it, so the entry a run used is the one whose
+// usage is recorded and the one the dashboard edits.
+var scopePrecedence = []Scope{ScopeProject, ScopePrivate}
+
+// scopeRank is s's place in scopePrecedence (lower wins).
+func scopeRank(s Scope) int {
+	if i := slices.Index(scopePrecedence, s); i >= 0 {
+		return i
+	}
+	return len(scopePrecedence)
+}
 
 // Source is an entry's provenance: where it came from and the evidence for
 // it.
@@ -304,6 +322,13 @@ func validate(e Entry) error {
 			if len(s) > MaxItemBytes {
 				return fieldError{fmt.Sprintf("%s[%d]", name, i), fmt.Sprintf("is %d bytes, at most %d", len(s), MaxItemBytes), true}
 			}
+		}
+	}
+	for i, p := range e.Profiles {
+		// A malformed glob would never match any profile (Applies), so the
+		// entry would silently never be used: refuse it.
+		if _, err := path.Match(p, ""); err != nil {
+			return fieldError{fmt.Sprintf("profiles[%d]", i), fmt.Sprintf("%q is not a valid glob: %v", p, err), false}
 		}
 	}
 	for name, s := range map[string]string{"source.kind": e.Source.Kind, "source.issue": e.Source.Issue} {

@@ -21,7 +21,7 @@ func TestReviewRow(t *testing.T) {
 	at := time.Date(2026, 10, 11, 10, 0, 0, 0, time.UTC)
 	state.ReviewVerdicts["ENG-1"] = []orchestrator.ReviewVerdict{{
 		Profile: "reviewer-codex", Verdict: "block", Reasons: []string{"no tests"},
-		Comments: []orchestrator.ReviewComment{{Path: "a.go", Line: 7, Body: "nil map"}}, RecordedAt: at,
+		Comments: []orchestrator.ReviewComment{{Path: "a.go", Line: 7, Body: "nil map", Priority: "P1"}}, RecordedAt: at,
 	}}
 	state.ReviewChainIndex["ENG-1"] = 1
 	// A previous round's result never shows under a review in progress.
@@ -32,7 +32,7 @@ func TestReviewRow(t *testing.T) {
 	assert.Nil(t, row.Outcome, "no quorum while reviewers are still running")
 	assert.Equal(t, []server.ReviewVerdictRow{{
 		Profile: "reviewer-codex", Verdict: "block", Reasons: []string{"no tests"},
-		Comments: []server.ReviewCommentRow{{Path: "a.go", Line: 7, Body: "nil map"}}, RecordedAt: at,
+		Comments: []server.ReviewCommentRow{{Path: "a.go", Line: 7, Body: "nil map", Priority: "P1"}}, RecordedAt: at,
 	}}, row.Verdicts)
 
 	delete(state.ReviewChainIndex, "ENG-1")

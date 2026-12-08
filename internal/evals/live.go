@@ -21,6 +21,9 @@ import (
 	"github.com/vnovick/itervox/internal/atomicfs"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/orchestrator"
+	// A live eval loads the project's configuration, packs included
+	// (docs/design/packs.md): link the pack resolver.
+	_ "github.com/vnovick/itervox/internal/packs"
 )
 
 // LiveOptInEnv must be "1" for RunLive to start any agent: live mode spends
@@ -207,7 +210,11 @@ func automationFor(cfg *config.Config, profile string, in ScenarioInput, now tim
 }
 
 // resolveCommand picks the command and backend the scenario runs with:
-// the overrides, else the profile's own command and backend.
+// the overrides, else the profile's own command and backend. As at
+// dispatch (config.ProfileRunsBackend, CORE-115), a recognisable binary
+// wins over the profile's backend:, so the eval runs the backend a
+// dispatched run would, and its model_server and timeouts
+// (config.ProfileModelServerEnv, config.ProfileTimeouts) match too.
 func resolveCommand(opts LiveOptions, profile config.AgentProfile) (command, backend string) {
 	command = strings.TrimSpace(opts.Command)
 	if command == "" {
@@ -215,10 +222,10 @@ func resolveCommand(opts LiveOptions, profile config.AgentProfile) (command, bac
 	}
 	backend = opts.Backend
 	if backend == "" {
-		backend = profile.Backend
-	}
-	if backend == "" {
 		backend = config.BackendFromCommand(command)
+	}
+	if backend == "" && config.IsSupportedBackend(profile.Backend) {
+		backend = profile.Backend
 	}
 	if backend == "" {
 		backend = "claude"
@@ -270,12 +277,22 @@ func runLiveScenario(ctx context.Context, cfg *config.Config, sc Scenario, opts 
 
 	// #258: the profile's sandbox, as on a dispatched run; no sandbox
 	// available means no eval run rather than an unconfined one.
-	iso, err := agent.PrepareIsolation(config.ResolveIsolation(profile.Isolation, cfg.Agent.Isolation),
-		agent.RunIsolationInputs(sb.Workspace, "", filepath.Dir(cfg.WorkflowPath), profile), nil)
+	isoMode := config.ResolveIsolation(profile.Isolation, cfg.Agent.Isolation)
+	isoIn := agent.RunIsolationInputs(sb.Workspace, "", filepath.Dir(cfg.WorkflowPath), profile)
+	if isoMode == config.IsolationProcess { // agent.egress: allowlist, as on a dispatched run
+		isoIn.Egress = agent.EgressInputsFor(config.ResolveEgress(profile, cfg.Agent.EgressSettings(), backend, command, config.EnvModelServerURLs()), "eval")
+	}
+	iso, err := agent.PrepareIsolation(isoMode, isoIn, nil)
 	if err != nil {
 		return fail("isolation: %v", err)
 	}
-	turnCtx, cancel := context.WithTimeout(agent.WithIsolation(ctx, iso), opts.Budget.Timeout)
+	defer iso.Close()
+	// Local models: the profile's model_server reaches the agent as on a
+	// dispatched run (the variable its backend reads, exported after the
+	// login profile), and the run gets the profile's timeouts within the
+	// scenario's wall-clock budget.
+	runCtx := agent.WithSetEnv(agent.WithIsolation(ctx, iso), config.ProfileModelServerEnv(profile, backend, cfg.Agent.Command))
+	turnCtx, cancel := context.WithTimeout(runCtx, opts.Budget.Timeout)
 	defer cancel()
 	var overBudget atomic.Bool
 	onProgress := func(p agent.TurnResult) {
@@ -286,10 +303,12 @@ func runLiveScenario(ctx context.Context, cfg *config.Config, sc Scenario, opts 
 	}
 	timeoutMs := int(opts.Budget.Timeout / time.Millisecond)
 	// The idle read deadline sits past the wall-clock budget so a silent
-	// agent is reported as the budget timeout it is.
+	// agent is reported as the budget timeout it is, unless the profile sets
+	// a read timeout of its own; the budget bounds the turn.
+	timeouts := config.ProfileTimeouts(profile, backend, cfg.Agent.Command, config.RunTimeouts{ReadMs: 2 * timeoutMs, TurnMs: timeoutMs})
 	result, runErr := opts.Runner.RunTurn(turnCtx, slog.New(slog.NewTextHandler(opts.Log, nil)), onProgress, nil,
-		composed.Text, sb.Workspace, runnerCommand, "", "", 2*timeoutMs, timeoutMs,
-		agent.ParsePermissionMode(profile.PermissionMode))
+		composed.Text, sb.Workspace, runnerCommand, "", "", timeouts.ReadMs, min(timeouts.TurnMs, timeoutMs),
+		agent.ResolvePermissionMode(profile.PermissionMode, cfg.Agent.PermissionMode))
 	run.Tokens = usedTokens(result)
 	if result.CostUSD != nil {
 		run.CostUSD = *result.CostUSD
