@@ -151,6 +151,7 @@ func buildIssueEvidence(in evidenceInputs) server.EvidenceReport {
 			prs.merged(p.PRURL, ev.TS)
 		}
 	}
+	prs.applyOutcomes(s.PROutcomes, id)
 	if wait, ok := s.InputRequiredIssues[id]; ok && wait != nil {
 		a := server.EvidenceApproval{At: wait.QueuedAt, Kind: server.EvidenceApprovalInput, Decision: server.EvidenceDecisionPending}
 		if wait.GuardrailApprovalID != "" {
@@ -315,6 +316,35 @@ func (p *evidencePRs) add(url, branch string, recordedAt *time.Time) *server.Evi
 func (p *evidencePRs) merged(url string, at time.Time) {
 	if pr := p.add(url, "", nil); pr != nil {
 		pr.State, pr.MergedAt = "merged", &at
+	}
+}
+
+// applyOutcomes takes each of the issue's PRs' state from the PR outcome
+// ledger (fed by the outcome poll, the webhook and merge_pr), the same
+// source as the issue's outcome line: merged, closed or reverted there wins
+// over the feed. An open ledger entry keeps a merge the feed saw. Ledger
+// PRs the other sources did not name are added in URL order.
+func (p *evidencePRs) applyOutcomes(ledger map[string]orchestrator.PROutcome, id string) {
+	urls := make([]string, 0, len(ledger))
+	for url, o := range ledger {
+		if o.Identifier == id {
+			urls = append(urls, url)
+		}
+	}
+	slices.Sort(urls)
+	for _, url := range urls {
+		o := ledger[url]
+		pr := p.add(url, "", nil)
+		switch o.State {
+		case orchestrator.PROutcomeMerged, orchestrator.PROutcomeReverted, orchestrator.PROutcomeClosed:
+			pr.State = o.State
+			if o.State == orchestrator.PROutcomeClosed {
+				pr.MergedAt = nil
+			} else if !o.ClosedAt.IsZero() {
+				at := o.ClosedAt
+				pr.MergedAt = &at
+			}
+		}
 	}
 }
 

@@ -4,7 +4,7 @@ import "sync/atomic"
 
 // resetForTest clears every counter. Tests only.
 func resetForTest() {
-	for _, c := range []*counterVec{workerExits, trackerRequests, clientErrors, tmuxSends, guardrailBlocks, egressDecisions} {
+	for _, c := range []*counterVec{workerExits, trackerRequests, clientErrors, tmuxSends, guardrailBlocks, runTokens, prOutcomes, egressDecisions, memoryFallbacks} {
 		c.mu.Lock()
 		c.vals = map[string]*atomic.Uint64{}
 		c.mu.Unlock()

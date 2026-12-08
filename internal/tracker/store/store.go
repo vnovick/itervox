@@ -1268,3 +1268,25 @@ func (a *scopedStore) ScopeKey() string { return a.sm().ScopeKey() }
 
 // ScopeLabel implements tracker.ScopeManager.
 func (a *scopedStore) ScopeLabel() string { return a.sm().ScopeLabel() }
+
+var _ tracker.ProjectContextReader = (*linearStore)(nil)
+
+// FetchProjectContext implements tracker.ProjectContextReader by forwarding
+// to the tracker (project knowledge is not stored); an upstream without it
+// answers tracker.ErrProjectContextUnsupported.
+func (l *linearStore) FetchProjectContext(ctx context.Context, slug string) (domain.ProjectContext, error) {
+	r, ok := l.up.(tracker.ProjectContextReader)
+	if !ok {
+		return domain.ProjectContext{}, tracker.ErrProjectContextUnsupported
+	}
+	return r.FetchProjectContext(ctx, slug)
+}
+
+// FetchGoalChain implements tracker.ProjectContextReader by forwarding.
+func (l *linearStore) FetchGoalChain(ctx context.Context, issueID string) (domain.GoalChain, error) {
+	r, ok := l.up.(tracker.ProjectContextReader)
+	if !ok {
+		return domain.GoalChain{}, tracker.ErrProjectContextUnsupported
+	}
+	return r.FetchGoalChain(ctx, issueID)
+}

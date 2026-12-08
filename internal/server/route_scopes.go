@@ -53,6 +53,7 @@ var routeScopes = map[string]routeAccess{
 	"POST /api/v1/agent-actions/{identifier}/create-issue":            accessAgentGrant,
 	"POST /api/v1/agent-actions/{identifier}/move-state":              accessAgentGrant,
 	"POST /api/v1/agent-actions/{identifier}/provide-input":           accessAgentGrant,
+	"POST /api/v1/agent-actions/{identifier}/memory-search":           accessAgentGrant, // read-only, the run's profile
 	"POST /api/v1/agent-actions/{identifier}/guardrail/events":        accessAgentGrant,
 	"POST /api/v1/agent-actions/{identifier}/guardrail/approvals":     accessAgentGrant,
 	"GET /api/v1/agent-actions/{identifier}/guardrail/approvals/{id}": accessAgentGrant,
@@ -69,6 +70,7 @@ var routeScopes = map[string]routeAccess{
 	"GET /api/v1/events":                            accessViewer,
 	"GET /api/v1/history":                           accessViewer,
 	"GET /api/v1/history/prompt-versions":           accessViewer,
+	"GET /api/v1/outcomes":                          accessViewer, // run and PR outcomes per profile / playbook
 	"GET /api/v1/repo/readiness":                    accessViewer,
 	"GET /api/v1/repo/evals":                        accessViewer,
 	"GET /api/v1/repo/hotspots":                     accessViewer,
@@ -87,6 +89,7 @@ var routeScopes = map[string]routeAccess{
 	"GET /api/v1/issues/{identifier}/attestations":  accessViewer, // signed checks: redacted at record time
 	"GET /api/v1/issues/{identifier}/evidence":      accessViewer, // evidence report: redacted per scope (evidenceForScope)
 	"GET /api/v1/playbooks":                         accessViewer, // #218
+	"GET /api/v1/knowledge":                         accessViewer, // project brief: redacted tracker text
 	"GET /api/v1/task-templates":                    accessViewer, // #251
 	"GET /api/v1/steering/phrases":                  accessViewer, // #218
 	"GET /api/v1/logs/identifiers":                  accessViewer,
@@ -161,6 +164,9 @@ var routeScopes = map[string]routeAccess{
 	"POST /api/v1/memory/{id}/promote":                       accessOperator,
 	"POST /api/v1/memory/{id}/approve":                       accessOperator,
 	"POST /api/v1/memory/{id}/reject":                        accessOperator,
+	"POST /api/v1/knowledge/refresh":                         accessOperator, // project brief
+	"POST /api/v1/knowledge/{slug}/approve":                  accessOperator, // project brief: the proposal becomes the brief
+	"POST /api/v1/knowledge/{slug}/reject":                   accessOperator, // project brief
 	"POST /api/v1/memory/{id}/enforcement/accept":            accessOperator, // #217: creates an Enforce: issue
 	"POST /api/v1/memory/{id}/enforcement/dismiss":           accessOperator, // #217
 	"POST /api/v1/skills/scan":                               accessOperator,

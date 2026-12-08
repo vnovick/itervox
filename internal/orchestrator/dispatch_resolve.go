@@ -87,7 +87,10 @@ func stripBackendHint(command string) string {
 // the pair would route e.g. "claude ..." to the Codex runner, which runs
 // `claude ... exec --json`. Refusing is preferred over inventing the other
 // backend's command, which would drop the configured flags and model
-// (mapping to a configured per-backend command is CORE-054).
+// (mapping to a configured per-backend command is CORE-054). The one
+// exception is a pack profile, which carries its own command per backend
+// its pack lists (AgentProfile.BackendCommands, packs §5.4): the request is
+// then honoured with that command.
 //
 // Pure: no goroutines, no locks, no global reads.
 func resolveDispatchTarget(in dispatchTargetInput) dispatchTarget {
@@ -102,6 +105,13 @@ func resolveDispatchTarget(in dispatchTargetInput) dispatchTarget {
 		}
 		bin := commandBinaryBackend(t.Command)
 		if bin != "" && bin != backend {
+			// A pack profile carries its command on each backend its pack
+			// lists (packs §5.4): use that one, with the pack's model and
+			// args for the backend, instead of refusing the request.
+			if cmd := packBackendCommand(in.Profile, t.Command, backend); cmd != "" {
+				t.Command, t.RunnerCommand, t.Backend, t.Reason = cmd, cmd, backend, ""
+				return
+			}
 			t.Reason = fmt.Sprintf("%s requested backend %q but the command runs %q; kept %q",
 				source, backend, bin, bin)
 			t.Backend = bin
@@ -132,6 +142,35 @@ func resolveDispatchTarget(in dispatchTargetInput) dispatchTarget {
 		t.Pool = ""
 	}
 	return t
+}
+
+// ProfileBackend is the backend a dispatch of profile runs on with no
+// per-issue or recovery backend: resolveDispatchTarget's own answer, for
+// doctor (cmd/itervox), which must check the backend a run really uses.
+// agentCommand / agentBackend are cfg.Agent.Command / cfg.Agent.Backend.
+func ProfileBackend(agentCommand, agentBackend string, profile config.AgentProfile) string {
+	return resolveDispatchTarget(dispatchTargetInput{DefaultCommand: agentCommand, DefaultBackend: agentBackend, Profile: &profile}).Backend
+}
+
+// packBackendCommand is a pack profile's command on backend when current is
+// one of that profile's own commands (its Command or one of its
+// BackendCommands) — "" otherwise, so a command that replaced the
+// profile's (none does today) is never swapped behind its back.
+func packBackendCommand(p *config.AgentProfile, current, backend string) string {
+	if p == nil || len(p.BackendCommands) == 0 {
+		return ""
+	}
+	own := current == p.Command
+	for _, c := range p.BackendCommands {
+		own = own || current == c
+	}
+	if !own {
+		return ""
+	}
+	if commandBinaryBackend(p.Command) == backend {
+		return p.Command
+	}
+	return p.BackendCommands[backend]
 }
 
 // resolveResumeTarget resolves the command for resuming a stored

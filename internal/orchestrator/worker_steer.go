@@ -12,7 +12,7 @@ import (
 
 // runSteering returns the steering of the worker's run, or nil when the
 // worker runs without a run handle (tests that call runWorker directly).
-// Messages are written live only into a local Claude turn with
+// Messages are written live only into a local Claude or omp turn with
 // agent.live_steering; otherwise they wait for the next resumed turn.
 func (o *Orchestrator) runSteering(ctx context.Context, identifier, backend, workerHost string) *agent.Steering {
 	h := runFrom(ctx)

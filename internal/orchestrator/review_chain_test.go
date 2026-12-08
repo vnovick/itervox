@@ -156,4 +156,8 @@ func TestReviewVerdictBlockStatesTheFailClosedRule(t *testing.T) {
 	require.Contains(t, block, "is recorded as `block`")
 	require.Contains(t, block, "You are read-only: do not edit files, commit, push or move the issue.")
 	require.Contains(t, block, `"comments": [{"path"`)
+	require.Contains(t, block, `"priority": "P0"`)
+	for _, p := range []string{"`P0`: must fix; blocks merge.", "`P1`:", "`P2`:", "`P3`:"} {
+		require.Contains(t, block, p)
+	}
 }

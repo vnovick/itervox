@@ -6,10 +6,13 @@ import (
 )
 
 const (
-	AgentActionComment      = "comment"
-	AgentActionCommentPR    = "comment_pr"
-	AgentActionCreateIssue  = "create_issue"
-	AgentActionMergePR      = "merge_pr"
+	AgentActionComment     = "comment"
+	AgentActionCommentPR   = "comment_pr"
+	AgentActionCreateIssue = "create_issue"
+	AgentActionMergePR     = "merge_pr"
+	// AgentActionMemorySearch is the read-only memory search a running
+	// agent calls (`itervox action memory-search`).
+	AgentActionMemorySearch = "memory_search"
 	AgentActionMoveState    = "move_state"
 	AgentActionProvideInput = "provide_input"
 )
@@ -18,6 +21,7 @@ var supportedAgentActions = []string{
 	AgentActionComment,
 	AgentActionCommentPR,
 	AgentActionCreateIssue,
+	AgentActionMemorySearch,
 	AgentActionMergePR,
 	AgentActionMoveState,
 	AgentActionProvideInput,
@@ -27,6 +31,7 @@ var supportedAgentActionSet = map[string]struct{}{
 	AgentActionComment:      {},
 	AgentActionCommentPR:    {},
 	AgentActionCreateIssue:  {},
+	AgentActionMemorySearch: {},
 	AgentActionMergePR:      {},
 	AgentActionMoveState:    {},
 	AgentActionProvideInput: {},

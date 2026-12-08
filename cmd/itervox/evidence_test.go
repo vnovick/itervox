@@ -201,6 +201,36 @@ func TestBuildIssueEvidenceFromRealState(t *testing.T) {
 	}
 }
 
+// TestBuildIssueEvidencePRStateFromOutcomeLedger: a PR the outcome ledger
+// saw merged on GitHub (poll or webhook, no merge_pr feed event) is merged
+// in the report too, with the ledger's merge time; a closed or reverted
+// ledger entry says so; another issue's ledger entry is not shown.
+func TestBuildIssueEvidencePRStateFromOutcomeLedger(t *testing.T) {
+	s := orchestrator.NewState(&config.Config{})
+	mergedAt := evT0.Add(3 * time.Hour)
+	const prMerged, prClosed, prReverted = "https://github.com/o/r/pull/21", "https://github.com/o/r/pull/22", "https://github.com/o/r/pull/23"
+	s.ManagedPRs[prMerged] = orchestrator.ManagedPR{PRURL: prMerged, Identifier: "ENG-7", Branch: "eng-7", RecordedAt: evT0}
+	s.PROutcomes = map[string]orchestrator.PROutcome{
+		prMerged:                         {PRURL: prMerged, Identifier: "ENG-7", State: orchestrator.PROutcomeMerged, ClosedAt: mergedAt, Source: "poll"},
+		prClosed:                         {PRURL: prClosed, Identifier: "ENG-7", State: orchestrator.PROutcomeClosed, ClosedAt: mergedAt},
+		prReverted:                       {PRURL: prReverted, Identifier: "ENG-7", State: orchestrator.PROutcomeReverted, ClosedAt: mergedAt},
+		"https://github.com/o/r/pull/99": {Identifier: "ENG-8", State: orchestrator.PROutcomeMerged},
+	}
+	rep := buildIssueEvidence(evidenceInputs{identifier: "ENG-7", state: s, now: evT0.Add(4 * time.Hour)})
+	require.Len(t, rep.PullRequests, 3)
+	byURL := map[string]server.EvidencePullRequest{}
+	for _, pr := range rep.PullRequests {
+		byURL[pr.URL] = pr
+	}
+	assert.Equal(t, "merged", byURL[prMerged].State, "merged on GitHub, seen by the ledger")
+	require.NotNil(t, byURL[prMerged].MergedAt)
+	assert.Equal(t, mergedAt, *byURL[prMerged].MergedAt)
+	assert.Equal(t, "eng-7", byURL[prMerged].Branch)
+	assert.Equal(t, "closed", byURL[prClosed].State)
+	assert.Nil(t, byURL[prClosed].MergedAt)
+	assert.Equal(t, "reverted", byURL[prReverted].State)
+}
+
 // TestBuildIssueEvidenceEmptyIssue: an issue the daemon knows nothing about
 // gets an empty report with arrays, not nulls.
 func TestBuildIssueEvidenceEmptyIssue(t *testing.T) {

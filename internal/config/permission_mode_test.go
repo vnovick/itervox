@@ -27,5 +27,5 @@ func TestProfilePermissionModeParses(t *testing.T) {
 	assert.Equal(t, "sandbox", cfg.Agent.Profiles["sandboxed"].PermissionMode,
 		"an explicit permission_mode must reach the profile")
 	assert.Empty(t, cfg.Agent.Profiles["legacy"].PermissionMode,
-		"an unset field stays empty so agent.ParsePermissionMode applies the default")
+		"an unset field stays empty so agent.ResolvePermissionMode applies the default")
 }

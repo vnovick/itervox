@@ -53,6 +53,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	state = o.loadPendingReviewsFromDisk(state)
 	state = o.loadSpendFromDisk(state)
 	state = o.loadPREventsFromDisk(state)           // #173
+	state = o.loadPROutcomesFromDisk(state)         // outcome visibility
 	state = o.loadDeferredStateMovesFromDisk(state) // #177
 	state = o.loadReviewContinuationsFromDisk(state)
 	state = o.loadFeedFromDisk(state)          // #213
@@ -62,6 +63,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	// the loop; the shutdown flush below lands the final storeSnap's versions.
 	o.startPersistence()
 	o.startExternalSessionDiscovery(ctx) // #178 step 3
+	o.warmMemoryAtStart(ctx)             // hybrid memory search: off-loop embeddings warm-up
 	tick := time.NewTimer(0)
 	defer tick.Stop()
 
@@ -158,8 +160,9 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	o.discardWg.Wait()
 	o.commentWg.Wait()
 	o.prRetargetWg.Wait()
-	o.memoryWg.Wait() // #202: memory usage writes
-	o.lessonWg.Wait() // #203: lesson drafting
+	o.memoryWg.Wait()    // #202: memory usage writes
+	o.lessonWg.Wait()    // #203: lesson drafting
+	o.knowledgeWg.Wait() // project brief refreshes
 	o.depsRefreshWg.Wait()
 	o.trackerReadsWg.Wait() // #187: off-loop polls and claim reads (ctx cancelled)
 	o.extSessionsWg.Wait()
@@ -229,7 +232,8 @@ func (o *Orchestrator) tickPrelude(ctx context.Context, state State, now time.Ti
 	// workerCancels-map entry even if the EventWorkerExited send drops under
 	// load (T-09).
 	state = ReconcileStalls(state, o.cfg, o.runStallTimeouts(state), now, o.events, o.cancelAndCleanupWorker, o.logBuf)
-	o.maybeScanReverts(&state, now) // #217: off the loop, paced
+	o.maybeScanReverts(&state, now)      // #217: off the loop, paced
+	o.maybeRefreshKnowledge(&state, now) // project brief: off the loop, paced
 	return state
 }
 
@@ -287,6 +291,7 @@ func (o *Orchestrator) applyTrackerPoll(ctx context.Context, state State, res *t
 	}
 	state = o.recordPollSuccess(state, now)
 	issues := res.Issues
+	observeKnowledgeProjects(&state, issues, now) // project brief
 
 	// outbox Task 3 — reconcile pending write-ahead-outbox entries against
 	// this tick's freshly polled issues, then overlay each surviving
@@ -1073,9 +1078,19 @@ func recoverInputRequired(issue domain.Issue, detailed *domain.Issue, dismissed 
 		QuestionCommentID:  questionComment.ID,
 		QuestionAuthorID:   questionComment.AuthorID,
 		QuestionAuthorName: questionComment.AuthorName,
-		QueuedAt:           time.Now(),
+		QueuedAt:           rehydratedQueuedAt(questionComment, time.Now()),
 	}
 	return entry
+}
+
+// rehydratedQueuedAt is when a question rehydrated from the tracker started
+// waiting: the question comment's own time, so the "Needs you" wait does not
+// restart on every daemon restart; now when the tracker gave no usable time.
+func rehydratedQueuedAt(c domain.Comment, now time.Time) time.Time {
+	if c.CreatedAt == nil || c.CreatedAt.IsZero() || c.CreatedAt.After(now) {
+		return now
+	}
+	return *c.CreatedAt
 }
 
 func branchNameValue(branchName *string) string {
@@ -2153,6 +2168,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 	case EventFeedRecorded: // #213
 		o.applyFeedRecorded(&state, ev)
 
+	case EventPolicyFilesChanged: // approval integrity
+		o.applyPolicyFilesChanged(&state, ev)
+
 	case EventRunContext: // #215
 		o.applyRunContext(&state, ev.runContext)
 
@@ -2187,8 +2205,21 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 	case EventLessonDrafted: // #203
 		o.applyLessonDrafted(&state, ev)
 
+	case EventKnowledgeRefreshed: // project brief
+		o.applyKnowledgeRefreshed(&state, ev.Knowledge)
+
+	case EventKnowledgeRefreshRequested: // project brief
+		// Recorded only when a refresh can run: maybeRefreshKnowledge is
+		// the only reader that drains Requested.
+		if o.knowledgeRefreshable() && !state.Knowledge.Unsupported {
+			requestKnowledgeRefresh(&state, ev.Identifier)
+		}
+
 	case EventRevertsScanned: // #217
 		o.applyRevertsScanned(&state, ev.Reverts)
+
+	case EventPROutcome: // outcome visibility: a PR merged, closed or reopened
+		applyPROutcome(&state, ev.PROutcome, time.Now())
 
 	case EventTrackerPolled: // #187
 		return o.applyTrackerPoll(ctx, state, ev.TrackerPoll, claimsOffLoop)
@@ -2240,6 +2271,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			return state
 		}
 		noteRunExit(liveEntry, ev.RunEntry) // #201: branch and PR for history
+		o.notePolicyChangedOnExit(&state, liveEntry, ev)
 		if ev.RunEntry.TerminalReason != TerminalCanceledByReconciliation {
 			// Reconcile's own stop event precedes the run's exit; only the
 			// run's exit closes its record.
@@ -2261,6 +2293,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 				liveEntry.InputTokens = ev.RunEntry.InputTokens
 				liveEntry.OutputTokens = ev.RunEntry.OutputTokens
 			}
+			// Prompt-cache tokens reach the loop only on the exit entry.
+			liveEntry.CacheReadTokens = max(liveEntry.CacheReadTokens, ev.RunEntry.CacheReadTokens)
+			liveEntry.CacheWriteTokens = max(liveEntry.CacheWriteTokens, ev.RunEntry.CacheWriteTokens)
 		}
 		budgetStopped := ev.RunID != "" && state.BudgetStops[ev.RunEntry.Issue.Identifier] == ev.RunID
 		if budgetStopped {
@@ -2280,6 +2315,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 
 		now := time.Now()
 		// #173: the PR this run created or continued is managed from now on.
+		recordPROutcomeOpened(&state, ev.RunEntry, ev.RunID, now) // outcome visibility
 		if recordManagedPR(&state, liveEntry, ev.RunEntry, now) { // #213: a PR new to itervox
 			o.emitFeed(&state, FeedPROpened, ev.RunEntry.Issue.Identifier, FeedPayload{PRURL: ev.RunEntry.PRURL, RunID: ev.RunID})
 		}
@@ -2418,7 +2454,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			if finished.IsReviewer() {
 				// #58 — collect this reviewer's verdict and either dispatch
 				// the next reviewer in the chain or close the quorum.
-				state = o.advanceReviewChainForIssue(ctx, state, issue, finished.ProfileName, now)
+				state = o.advanceReviewChainForIssue(ctx, state, issue, finished.ProfileName, ev.RunEntry.ReviewerBlockReason, now)
 				stampVerdictBackend(&state, issue.Identifier, finished.ProfileName, finished.Backend) // guardrails.lanes
 				noteReviewVerdict(state, liveEntry, issue.Identifier, finished.ProfileName)           // #201
 				o.observeReviewerAsk(&state, liveEntry, issue, finished.ProfileName)                  // #217
@@ -3139,6 +3175,11 @@ func (o *Orchestrator) recordHistory(liveEntry *RunEntry, issue domain.Issue, fi
 		run.TotalTokens = liveEntry.TotalTokens
 		run.InputTokens = liveEntry.InputTokens
 		run.OutputTokens = liveEntry.OutputTokens
+		run.CacheReadTokens = liveEntry.CacheReadTokens
+		run.CacheWriteTokens = liveEntry.CacheWriteTokens
+		if liveEntry.RetryAttempt != nil {
+			run.Attempt = *liveEntry.RetryAttempt
+		}
 		run.WorkerHost = liveEntry.WorkerHost
 		run.Backend = liveEntry.Backend
 		run.ProfileName = liveEntry.ProfileName
@@ -3148,13 +3189,19 @@ func (o *Orchestrator) recordHistory(liveEntry *RunEntry, issue domain.Issue, fi
 		run.TriggerType = liveEntry.TriggerType
 		run.RulesHash = liveEntry.RulesHash
 		run.RuleIDs = liveEntry.RuleIDs
-		run.MemoryIDs = liveEntry.MemoryIDs         // #202
-		run.RunID = liveEntry.RunID                 // #186
-		run.PromptDigest = liveEntry.PromptDigest   // #186
-		run.PromptParts = liveEntry.PromptParts     // #186
-		run.Playbook = liveEntry.Playbook           // #218
+		run.MemoryIDs = liveEntry.MemoryIDs // #202
+		run.MemoryCandidateIDs = liveEntry.MemoryCandidateIDs
+		run.MemorySearch = liveEntry.MemorySearch
+		run.RunID = liveEntry.RunID               // #186
+		run.PromptDigest = liveEntry.PromptDigest // #186
+		run.PromptParts = liveEntry.PromptParts   // #186
+		run.Playbook = liveEntry.Playbook         // #218
+		run.Pack = liveEntry.Pack                 // packs §8
+		run.PackLockHash = liveEntry.PackLockHash
+		run.PackOverridePermissions = liveEntry.PackOverridePermissions
 		run.Steers = slices.Clone(liveEntry.Steers) // #186
 		run.SteersDropped = liveEntry.SteersDropped
+		run.PolicyChanged = liveEntry.PolicyChanged
 		run.PRURL = liveEntry.PRURL                 // #201
 		run.ReviewVerdict = liveEntry.reviewVerdict // #201
 		run.ContinuedFromReview = liveEntry.ContinuedFromReview
@@ -3176,6 +3223,7 @@ func (o *Orchestrator) recordHistory(liveEntry *RunEntry, issue domain.Issue, fi
 	}
 	run.BranchName = historyBranch(liveEntry, issue) // #201
 	run.Resources = o.endRunMonitor(issue.Identifier)
+	metrics.RunTokens(run.InputTokens, run.OutputTokens, run.CacheReadTokens, run.CacheWriteTokens)
 	o.addCompletedRun(run)
 	// Reset the per-identifier counter so the next run starts fresh — without
 	// this a long-lived issue accumulates comment counts across multiple runs.
