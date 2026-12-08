@@ -91,48 +91,86 @@ type prompt struct {
 	// Command answers it; Reject (approvals only) refuses it with a reason.
 	Command string `json:"command"`
 	Reject  string `json:"reject,omitempty"`
+	// WaitingSince is when the request started waiting (RFC 3339, UTC);
+	// absent when the daemon did not say.
+	WaitingSince *time.Time `json:"waitingSince,omitempty"`
 	// Reasons say why a held push needs a person, one line each with file
 	// and line (guardrails.lanes; the text view prints the first few).
 	Reasons []string `json:"reasons,omitempty"`
+	// pipeline marks a held pipeline change (an approval of a push that
+	// changes guardrails.lanes.human files).
+	pipeline bool
 }
 
 // watchReasonsShown is how many reasons the text view prints per prompt.
 const watchReasonsShown = 3
 
+// prompts lists the requests waiting for a human: the daemon's "Needs you"
+// lane (server.BuildNeedsYou — its order, kind, one-line summary and
+// waiting time), with the commands that answer each and, for a held push,
+// the lane reasons from its input-required row. A daemon older than the
+// lane, or one with nothing waiting, sends no needsYou; the same derivation
+// then runs here over its input-required rows, so watch never words or
+// orders the lane differently from the dashboard.
 func (w *watcher) prompts(st *watchState) []prompt {
-	var out []prompt
+	lane := st.NeedsYou
+	if lane == nil {
+		lane = server.BuildNeedsYou(st.inputRows(), nil, "")
+	}
+	rows := make(map[string]watchInput, len(st.InputRequired))
 	for _, in := range st.InputRequired {
-		if !in.waiting() {
+		if in.waiting() {
+			rows[in.Identifier] = in
+		}
+	}
+	out := make([]prompt, 0, len(lane))
+	for _, n := range lane {
+		var since *time.Time
+		if t, err := time.Parse(time.RFC3339, n.WaitingSince); err == nil && t.Year() > 1 {
+			t = t.UTC()
+			since = &t
+		}
+		// The summary is already one redacted line; redactLine again keeps
+		// any escape sequence a daemon sent off the terminal.
+		summary := clip(redactLine(n.Summary), 120)
+		if n.Kind == server.NeedsYouQuestion {
+			out = append(out, prompt{Identifier: n.Identifier, Kind: "input", Context: summary,
+				Command: w.replyCommand(n.Identifier), WaitingSince: since})
 			continue
 		}
-		if in.GuardrailApproval {
-			first, _, _ := strings.Cut(strings.TrimSpace(in.Context), "\n")
-			pr := prompt{Identifier: in.Identifier, Kind: "approval", Context: clip(redactLine(first), 120),
-				Command: w.approveCommandLine(in.Identifier), Reject: w.command("reply", in.Identifier, `"<why not>"`)}
-			for _, r := range guardrails.LaneReasonLines(in.GuardrailLaneReasons, in.GuardrailLaneReasonsTotal, guardrails.MaxLaneReasonsShown) {
-				pr.Reasons = append(pr.Reasons, clip(redactLine(r), 160))
-			}
-			out = append(out, pr)
-			continue
+		pr := prompt{Identifier: n.Identifier, Kind: "approval", Context: summary,
+			Command: w.approveCommandLine(n.Identifier), Reject: w.command("reply", n.Identifier, `"<why not>"`),
+			WaitingSince: since, pipeline: n.Kind == server.NeedsYouPipelineChange}
+		in := rows[n.Identifier]
+		for _, r := range guardrails.LaneReasonLines(in.GuardrailLaneReasons, in.GuardrailLaneReasonsTotal, guardrails.MaxLaneReasonsShown) {
+			pr.Reasons = append(pr.Reasons, clip(redactLine(r), 160))
 		}
-		out = append(out, prompt{Identifier: in.Identifier, Kind: "input", Context: clip(redactLine(in.Context), 120),
-			Command: w.replyCommand(in.Identifier)})
+		out = append(out, pr)
 	}
 	return out
 }
 
-// renderPrompts is the NEEDS YOU block.
-func (w *watcher) renderPrompts(b *strings.Builder, ps []prompt) {
+// renderPrompts is the NEEDS YOU block, oldest first. With live, each
+// request shows how long it has waited (left out otherwise: the stream
+// modes compare the view without it).
+func (w *watcher) renderPrompts(b *strings.Builder, ps []prompt, now time.Time, live bool) {
 	if len(ps) == 0 {
 		return
 	}
 	fmt.Fprintf(b, "\n%s\n", w.p.c(sgrBold+";"+sgrYellow, "NEEDS YOU"))
 	for _, pr := range ps {
 		label, mark := "question", "?"
-		if pr.Kind == "approval" {
+		switch {
+		case pr.pipeline:
+			label, mark = "pipeline change", "!"
+		case pr.Kind == "approval":
 			label, mark = "approval", "!"
 		}
-		fmt.Fprintf(b, "  %s %-10s %s: %s\n", w.p.c(sgrBold+";"+sgrYellow, mark), pr.Identifier, label, pr.Context)
+		wait := ""
+		if live && pr.WaitingSince != nil {
+			wait = shortDuration(max(now.Sub(*pr.WaitingSince), 0)) + "  "
+		}
+		fmt.Fprintf(b, "  %s %-10s %s%s: %s\n", w.p.c(sgrBold+";"+sgrYellow, mark), pr.Identifier, w.p.c(sgrDim, wait), label, pr.Context)
 		for i, r := range pr.Reasons {
 			if i == watchReasonsShown {
 				fmt.Fprintf(b, "      %s\n", w.p.c(sgrDim, "why: … more in the dashboard's Lanes view"))
@@ -223,7 +261,7 @@ func (w *watcher) renderStatus(s *watchState, now time.Time, live bool) string {
 	if w.opt.issue != "" {
 		return b.String()
 	}
-	w.renderPrompts(&b, prompts)
+	w.renderPrompts(&b, prompts, now, live)
 	section := func(title string, n int) bool {
 		if n == 0 {
 			return false

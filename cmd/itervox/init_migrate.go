@@ -643,6 +643,11 @@ func patchRootGitignoreForAgents(projectDir string) error {
 			"!.itervox/tasks/**",
 			// #157: the project rules layer is committed with the code.
 			"!.itervox/rules.json",
+			// Packs (docs/design/packs.md §7): installed packs and their
+			// lock are committed, so the whole team gets the same packs.
+			"!.itervox/packs/",
+			"!.itervox/packs/**",
+			"!.itervox/packs.lock.json",
 		)
 		for _, line := range needed {
 			if !containsLine(lines, line) {

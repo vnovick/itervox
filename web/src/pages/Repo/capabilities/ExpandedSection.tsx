@@ -1,7 +1,10 @@
 // The expanded list under a capability tile: skills, subagents, plugins, MCP
-// servers, hooks or instruction docs (#200; moved from Settings → SkillsCard).
+// servers, hooks, instruction docs, commands or extensions (#200; moved from
+// Settings → SkillsCard).
 
 import type { SkillsInventory } from '../../../types/schemas';
+import { CommandsList } from './CommandsList';
+import { ExtensionsList } from './ExtensionsList';
 import { SubagentsList } from './SubagentsList';
 import { fmtTokens, labelSource, type SectionKey } from './skillsFormat';
 
@@ -15,6 +18,10 @@ export function ExpandedSection({
   switch (sectionKey) {
     case 'subagents':
       return <SubagentsList subagents={inventory.Subagents} />;
+    case 'commands':
+      return <CommandsList inventory={inventory} />;
+    case 'extensions':
+      return <ExtensionsList extensions={inventory.Extensions} tools={inventory.Tools} />;
     case 'skills': {
       const items = inventory.Skills ?? [];
       return (
@@ -49,8 +56,14 @@ export function ExpandedSection({
             >
               <span className="text-theme-text font-mono">{p.Name}</span>
               <span className="text-theme-muted">
-                {labelSource(p.Source)} · {(p.Skills ?? []).length} skills ·{' '}
-                {(p.Hooks ?? []).length} hooks · {fmtTokens(p.ApproxTokens)} tok
+                {p.Version ? (
+                  `${labelSource(p.Source)} · v${p.Version}`
+                ) : (
+                  <>
+                    {labelSource(p.Source)} · {(p.Skills ?? []).length} skills ·{' '}
+                    {(p.Hooks ?? []).length} hooks · {fmtTokens(p.ApproxTokens)} tok
+                  </>
+                )}
               </span>
             </li>
           ))}

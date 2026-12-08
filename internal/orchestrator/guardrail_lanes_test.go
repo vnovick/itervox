@@ -172,6 +172,28 @@ func TestMergeRefusedForHumanLaneRun(t *testing.T) {
 	assert.Empty(t, rej.orch.MergeLaneRefusal(context.Background(), "ENG-1"), "a rejected push leaves no lane")
 }
 
+// TestLaneApprovalRecordsLaneHumanKind (evidence report): approving a held
+// human-lane push records guardrail_approved with Kind lane_human, so the
+// report can tell an approved push from an approved command.
+func TestLaneApprovalRecordsLaneHumanKind(t *testing.T) {
+	r := newLaneRig(t, ".github/workflows/ci.yml")
+	require.Eventually(t, func() bool {
+		e := r.orch.Snapshot().InputRequiredIssues["ENG-1"]
+		return e != nil && e.GuardrailApprovalID != ""
+	}, 30*time.Second, 20*time.Millisecond, "the pipeline push never raised an input request")
+	require.NoError(t, r.orch.ProvideInputAs("ENG-1", "approve", "", "dashboard:tok_abc"))
+	out := r.agentOutput()
+	assert.Contains(t, out, "exit=0", out)
+	require.Eventually(t, func() bool {
+		for _, ev := range r.orch.Snapshot().Feed {
+			if ev.Kind == orchestrator.FeedGuardrailApproved && ev.Identifier == "ENG-1" {
+				return ev.Payload.Kind == guardrails.KindLaneHuman && ev.Payload.Actor == "dashboard:tok_abc"
+			}
+		}
+		return false
+	}, 5*time.Second, 20*time.Millisecond, "the approved push names its lane")
+}
+
 // guardrails.lanes: a held push says WHY, with file and line — the audit
 // finding on the pushed workflow and the lane pattern it matched — on the
 // input-required entry (the dashboard card), in its question (the tracker
