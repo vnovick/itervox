@@ -85,3 +85,27 @@ describe('backendItems (#123)', () => {
     expect(backendItems(null, 'claude')).toEqual([]);
   });
 });
+
+describe('backendItems with omp entries', () => {
+  const withOmp: SkillsInventory = {
+    ...inv,
+    Skills: [
+      ...(inv.Skills ?? []),
+      { Name: 'omp-skill', Provider: 'omp', Source: 'project-omp', ApproxTokens: 1 },
+    ],
+    Subagents: [
+      ...(inv.Subagents ?? []),
+      { Name: 'omp-agent', Provider: 'omp', Source: 'project-omp', ApproxTokens: 1 },
+    ],
+  };
+
+  it('offers neither Claude nor Codex profiles omp skills or agents', () => {
+    const claude = backendItems(withOmp, 'claude').map((i) => i.name);
+    const codex = backendItems(withOmp, 'codex').map((i) => i.name);
+    expect(claude).not.toContain('omp-skill');
+    expect(claude).not.toContain('omp-agent');
+    expect(claude).toContain('code-reviewer');
+    expect(codex).not.toContain('omp-skill');
+    expect(codex).not.toContain('omp-agent');
+  });
+});

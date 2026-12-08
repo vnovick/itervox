@@ -179,6 +179,22 @@ describe('tmux session queries (#178)', () => {
     );
   });
 
+  it('says an Esc sent to omp may not have stopped its turn', async () => {
+    mockAuthedFetch.mockResolvedValueOnce(json({ id: 'omp-1', outcome: 'interrupt_sent' }));
+    const { result } = renderHook(() => useStopSession(), { wrapper });
+    act(() => {
+      result.current.mutate({ id: 'omp-1', force: false });
+    });
+    await waitFor(() => {
+      expect(result.current.isSuccess).toBe(true);
+    });
+    const toast = useToastStore.getState().toasts.at(-1);
+    expect(toast?.message).toBe(
+      'Esc sent to omp — check its pane to see whether the turn stopped.',
+    );
+    expect(toast?.variant).toBe('info');
+  });
+
   it('toasts a refused stop with the daemon message', async () => {
     mockAuthedFetch.mockResolvedValueOnce(
       json({ error: { code: 'not_controllable', message: 'not in a tmux pane' } }, 403),

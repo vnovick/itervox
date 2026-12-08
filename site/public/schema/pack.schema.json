@@ -1,0 +1,333 @@
+{
+  "$id": "https://itervox.dev/schema/pack.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "itervox-pack.jsonc: a pack's manifest (docs/design/packs.md). JSONC: comments and trailing commas are allowed. Paths are relative to the pack and stay inside it; secrets are $VAR references only; profiles reference SOUL.md and INSTRUCTIONS.md files, never inline prompts. Generated from the Itervox pack parser; do not edit by hand.",
+  "properties": {
+    "$schema": {
+      "description": "The schema URL, for editor support.",
+      "type": "string"
+    },
+    "authors": {
+      "description": "Authors (\"Name <email>\").",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "backends": {
+      "additionalProperties": {
+        "enum": [
+          "native",
+          "inlined"
+        ],
+        "type": "string"
+      },
+      "description": "Supported backends and how: native or inlined.",
+      "propertyNames": {
+        "pattern": "^(claude|codex|cursor|opencode|omp)$"
+      },
+      "type": "object"
+    },
+    "description": {
+      "description": "One or two sentences.",
+      "type": "string"
+    },
+    "itervox": {
+      "description": "The daemon versions the pack works with: a version range (e.g. \">=0.3.5\").",
+      "type": "string"
+    },
+    "license": {
+      "description": "An SPDX license expression (e.g. Apache-2.0).",
+      "type": "string"
+    },
+    "name": {
+      "description": "publisher/name: lowercase letters, digits and '-'.",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}/[a-z0-9][a-z0-9-]{0,63}$",
+      "type": "string"
+    },
+    "permissions": {
+      "additionalProperties": false,
+      "description": "The permissions envelope: a ceiling for, and the defaults of, the pack's profiles.",
+      "properties": {
+        "allowed_actions": {
+          "description": "Daemon-backed actions the pack's profiles may use.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "egress": {
+          "description": "Network egress: allowlist gives every pack profile egress: allowlist (needs isolation: process).",
+          "enum": [
+            "off",
+            "allowlist"
+          ],
+          "type": "string"
+        },
+        "egress_allow": {
+          "description": "Hosts the pack's agents may reach (host, host:port or *.domain).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "egress_defaults": {
+          "description": "Add the backend's model API hosts and the package registries.",
+          "type": "boolean"
+        },
+        "isolation": {
+          "description": "Process isolation for the pack's agents.",
+          "enum": [
+            "none",
+            "process"
+          ],
+          "type": "string"
+        },
+        "lanes": {
+          "additionalProperties": false,
+          "description": "Guardrail lanes the pack's pushes are classified with.",
+          "properties": {
+            "human": {
+              "description": "Paths whose change needs a human approval.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "second_opinion": {
+              "description": "Paths whose change needs a review from another backend.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "permission_mode": {
+          "description": "The agents' permission mode.",
+          "enum": [
+            "bypass",
+            "sandbox"
+          ],
+          "type": "string"
+        },
+        "push": {
+          "description": "Who pushes: agent, or daemon (patches only).",
+          "enum": [
+            "agent",
+            "daemon"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "provides": {
+      "additionalProperties": false,
+      "description": "What the pack provides.",
+      "properties": {
+        "automations": {
+          "description": "An automations.jsonc file of automation rules.",
+          "type": "string"
+        },
+        "evals": {
+          "description": "A directory of eval scenarios.",
+          "type": "string"
+        },
+        "mcp": {
+          "description": "An mcp.jsonc file of neutral MCP server definitions.",
+          "type": "string"
+        },
+        "playbooks": {
+          "description": "Playbook files (.md, playbook front matter).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "profiles": {
+          "additionalProperties": {
+            "additionalProperties": false,
+            "description": "A pack profile. Its name is namespaced <packname>.<profile> in the project.",
+            "properties": {
+              "args": {
+                "additionalProperties": {
+                  "description": "Arguments.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "description": "Extra command-line arguments per backend.",
+                "propertyNames": {
+                  "pattern": "^(claude|codex|cursor|opencode|omp)$"
+                },
+                "type": "object"
+              },
+              "backend": {
+                "description": "Default backend; must be listed in backends.",
+                "pattern": "^(claude|codex|cursor|opencode|omp)$",
+                "type": "string"
+              },
+              "instructions_file": {
+                "description": "INSTRUCTIONS.md inside the pack (relative path).",
+                "type": "string"
+              },
+              "models": {
+                "additionalProperties": {
+                  "description": "Model id.",
+                  "type": "string"
+                },
+                "description": "Model per backend.",
+                "propertyNames": {
+                  "pattern": "^(claude|codex|cursor|opencode|omp)$"
+                },
+                "type": "object"
+              },
+              "require_evidence": {
+                "description": "Checks a run must prove before completion (#80).",
+                "items": {
+                  "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "skills": {
+                "description": "Skill names (a subset of provides.skills).",
+                "items": {
+                  "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "soul_file": {
+                "description": "SOUL.md inside the pack (relative path).",
+                "type": "string"
+              },
+              "verify": {
+                "description": "Checks the daemon runs itself after a successful run.",
+                "items": {
+                  "additionalProperties": false,
+                  "description": "A check the daemon runs in the run's worktree after a successful run (the profile verify shape).",
+                  "properties": {
+                    "name": {
+                      "description": "Check name: lower-case letters, digits, '-' or '_' (not \"ci\").",
+                      "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+                      "type": "string"
+                    },
+                    "run": {
+                      "description": "The command line, run by bash in the worktree.",
+                      "type": "string"
+                    },
+                    "timeout_ms": {
+                      "description": "Kill the check after this many milliseconds (default 600000).",
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "run"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "soul_file",
+              "instructions_file"
+            ],
+            "type": "object"
+          },
+          "description": "Profiles by pack-local name.",
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+          },
+          "type": "object"
+        },
+        "reviewer_chain": {
+          "description": "Pack profiles that review, in order.",
+          "items": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rules": {
+          "description": "A rules.json file (the rules schema).",
+          "type": "string"
+        },
+        "skills": {
+          "description": "Skill folders, each holding SKILL.md.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "requires": {
+      "additionalProperties": false,
+      "description": "What the pack needs on the machine.",
+      "properties": {
+        "env": {
+          "description": "Environment variable names (never values); a trailing ? marks one optional.",
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\??$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tools": {
+          "description": "Programs `itervox doctor` looks for on PATH.",
+          "items": {
+            "pattern": "^[A-Za-z0-9._+-]+$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tracker": {
+          "description": "Trackers the pack works with.",
+          "items": {
+            "enum": [
+              "github",
+              "linear",
+              "local"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "schema": {
+      "const": 1,
+      "description": "Manifest schema version; must be 1.",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "title": {
+      "description": "A short human title.",
+      "type": "string"
+    },
+    "version": {
+      "description": "The pack's semantic version (MAJOR.MINOR.PATCH).",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "name",
+    "version",
+    "license",
+    "itervox",
+    "backends"
+  ],
+  "title": "Itervox pack manifest",
+  "type": "object"
+}

@@ -25,6 +25,10 @@ const (
 
 var optionNameRe = regexp.MustCompile(`^@itervox-[a-z]+$`)
 
+// sessionOptionOrder is the order SetSessionOptions sets the tags in:
+// OptProject last (see SetSessionOptions).
+var sessionOptionOrder = []string{OptBackend, OptProfile, OptCwd, OptGuarded, OptProject}
+
 // SessionInfo is one tmux session with itervox's tags (empty when unset).
 type SessionInfo struct {
 	Name     string
@@ -44,6 +48,11 @@ const sessionFormat = "#{session_name}" + sessionSep + "#{session_created}" + se
 
 // SetSessionOptions sets itervox's tags on the session named exactly name.
 // Only @itervox-* names are accepted; empty values are skipped.
+//
+// Each tag is its own tmux call, so a ListSessions in between sees some
+// tags and not others. OptProject goes last: it is what makes a session
+// adoptable (cmd/itervox adoptableSessions), so a session is never
+// adopted with its other tags (OptGuarded above all) still unset.
 func (c Client) SetSessionOptions(ctx context.Context, name string, opts map[string]string) error {
 	if !ValidSessionName(name) {
 		return ErrBadTarget
@@ -53,7 +62,7 @@ func (c Client) SetSessionOptions(ctx context.Context, name string, opts map[str
 			return ErrBadTarget
 		}
 	}
-	for _, k := range []string{OptProject, OptBackend, OptProfile, OptCwd, OptGuarded} {
+	for _, k := range sessionOptionOrder {
 		if v := opts[k]; v != "" {
 			if _, err := c.run(ctx, "", "set-option", "-t", "="+name+":", k, v); err != nil {
 				return err

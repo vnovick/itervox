@@ -57,8 +57,15 @@ function entryKeys(entries: readonly TranscriptEntry[]): string[] {
 }
 
 export function SessionTranscriptView({ id }: { id: string }) {
-  const { entries, isLoading, isError, hasNextPage, fetchNextPage, isFetchingNextPage } =
-    useSessionTranscript(id);
+  const {
+    entries,
+    isLoading,
+    isError,
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+    historyCut,
+  } = useSessionTranscript(id);
   const keys = useMemo(() => entryKeys(entries), [entries]);
   const endRef = useRef<HTMLLIElement>(null);
   const count = entries.length;
@@ -70,7 +77,13 @@ export function SessionTranscriptView({ id }: { id: string }) {
     end?.scrollIntoView?.({ block: 'end' }); // absent in jsdom
   }, [lastKey]);
 
+  const cutNote = historyCut && (
+    <p data-testid="transcript-history-cut" className="text-theme-muted text-xs">
+      Older history not shown: this transcript is too large to read back in full.
+    </p>
+  );
   if (count === 0) {
+    if (cutNote) return cutNote;
     return (
       <EmptyState
         title={
@@ -85,6 +98,7 @@ export function SessionTranscriptView({ id }: { id: string }) {
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto" data-testid="transcript">
+      {cutNote}
       {hasNextPage && (
         <Button
           size="sm"
