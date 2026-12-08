@@ -143,9 +143,10 @@ func runInitDepsAnalysis(workflowPath, requestedMode string) (issueCount, analyz
 		TurnTimeoutMs: cfg.Agent.TurnTimeoutMs,
 		RulesBlock:    analyzerRulesBlock(cfg, profileName, profile, slog.Default()), // #157
 
-		DefaultIsolation: cfg.Agent.Isolation, // #258
-		ProjectDir:       filepath.Dir(cfg.WorkflowPath),
-		Egress:           analyzerEgress(profile, cfg.Agent.EgressSettings()),
+		DefaultIsolation:      cfg.Agent.Isolation, // #258
+		ProjectDir:            filepath.Dir(cfg.WorkflowPath),
+		DefaultPermissionMode: cfg.Agent.PermissionMode,
+		Egress:                analyzerEgress(profile, cfg.Agent.EgressSettings()),
 	}, plan.ToAnalyze, trackerEdges, chunkSize, nil)
 	if err != nil {
 		return 0, 0, 0, "", false, fmt.Errorf("agent pass: %w", err)

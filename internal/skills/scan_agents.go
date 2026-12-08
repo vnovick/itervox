@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/vnovick/itervox/internal/config"
 )
 
 // scanClaudeAgents discovers Claude Code subagent definitions (#86): every
@@ -101,7 +103,7 @@ func parseAgentFile(path, source string) (Subagent, bool) {
 		slog.Warn("skills: cannot read subagent file", "path", path, "err", err)
 		return Subagent{}, false
 	}
-	front, _, ok := splitFrontmatter(body)
+	front, _, ok := config.SplitMarkdownFrontMatter(body)
 	if !ok {
 		// README.md and other notes in the directory are not agents.
 		return Subagent{}, false

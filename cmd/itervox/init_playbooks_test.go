@@ -60,4 +60,7 @@ func TestInitScaffoldsPlaybooksWithoutOverwriting(t *testing.T) {
 	lines := strings.Split(string(gi), "\n")
 	assert.Contains(t, lines, "!.itervox/playbooks/")
 	assert.Contains(t, lines, "!.itervox/playbooks/**")
+	// The project brief: approved briefs are committable too.
+	assert.Contains(t, lines, "!.itervox/knowledge/")
+	assert.Contains(t, lines, "!.itervox/knowledge/**")
 }

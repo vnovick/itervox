@@ -295,6 +295,39 @@ func TestStalledRunHistoryKeepsPromptDigestAndSteers(t *testing.T) {
 	assert.Equal(t, "hurry up", got.Steers[0].Text)
 }
 
+// TestStalledRunHistoryKeepsMemoryAndKind: a stalled run's history row
+// keeps the memory it used and what kind of run it was, the same as a run
+// that exited on its own, so lesson health counts it and a stalled
+// automation or reviewer is never recorded as a failed worker.
+func TestStalledRunHistoryKeepsMemoryAndKind(t *testing.T) {
+	f := newProvenanceFixture(t)
+	f.cfg.Agent.StallTimeoutMs = 1
+	entry := f.start(t)
+	entry.Kind = "automation"
+	entry.AutomationID = "nightly"
+	entry.TriggerType = "cron"
+	entry.MemoryIDs = []string{"m-1"}
+	entry.MemoryCandidateIDs = []string{"m-1", "m-2"}
+	entry.MemorySearch = "bm25"
+	entry.CacheReadTokens = 42
+	entry.StartedAt = time.Now().Add(-time.Minute)
+	events := make(chan OrchestratorEvent, 4)
+	f.state = ReconcileStalls(f.state, f.cfg, nil, time.Now(), events, nil)
+	ev := <-events
+	f.state = f.o.handleEvent(t.Context(), f.state, ev)
+	hist := f.o.RunHistory()
+	require.NotEmpty(t, hist)
+	got := hist[len(hist)-1]
+	assert.Equal(t, "stalled", got.Status)
+	assert.Equal(t, "automation", got.Kind)
+	assert.Equal(t, "nightly", got.AutomationID)
+	assert.Equal(t, "cron", got.TriggerType)
+	assert.Equal(t, []string{"m-1"}, got.MemoryIDs)
+	assert.Equal(t, []string{"m-1", "m-2"}, got.MemoryCandidateIDs)
+	assert.Equal(t, "bm25", got.MemorySearch)
+	assert.Equal(t, 42, got.CacheReadTokens)
+}
+
 // TestHistoryFileWithoutProvenanceStillLoads (#186): history written before
 // these fields existed loads unchanged, and a run without them writes none
 // of the new keys.

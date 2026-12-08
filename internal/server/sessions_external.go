@@ -35,6 +35,9 @@ type TranscriptResponse struct {
 	// present only when HasMore.
 	Before  *int64 `json:"before,omitempty"`
 	HasMore bool   `json:"hasMore"`
+	// Truncated: the read stopped at its byte bound with older history
+	// unread, so history older than this page is not shown (omp only).
+	Truncated bool `json:"truncated,omitempty"`
 	// Size is the transcript's size in bytes when it was read.
 	Size int64 `json:"size"`
 }

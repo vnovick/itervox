@@ -73,8 +73,8 @@ func (iso *Isolation) Describe() string {
 	if iso == nil {
 		return "isolation: none"
 	}
-	return fmt.Sprintf("isolation: process via %s; write: %s; read-only re-exposed: %s; denied: %s; %s",
-		iso.Name(), listOrNone(iso.Policy.Write), listOrNone(iso.Policy.Read), listOrNone(iso.Policy.Deny), iso.describeEgress())
+	return fmt.Sprintf("isolation: process via %s; write: %s; read-only re-exposed: %s; protected policy files: %s; denied: %s; %s",
+		iso.Name(), listOrNone(iso.Policy.Write), listOrNone(iso.Policy.Read), listOrNone(iso.Policy.Protect), listOrNone(iso.Policy.Deny), iso.describeEgress())
 }
 
 func listOrNone(paths []string) string {

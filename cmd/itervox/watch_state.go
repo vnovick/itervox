@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/vnovick/itervox/internal/guardrails"
+	"github.com/vnovick/itervox/internal/server"
 )
 
 // The parts of GET /api/v1/state that `itervox watch` and `itervox approve`
@@ -21,7 +22,10 @@ type watchState struct {
 		DueAt      time.Time `json:"dueAt"`
 		Error      string    `json:"error"`
 	} `json:"retrying"`
-	InputRequired   []watchInput `json:"inputRequired"`
+	InputRequired []watchInput `json:"inputRequired"`
+	// NeedsYou is the daemon's "Needs you" lane (server.BuildNeedsYou);
+	// absent from an older daemon and when nothing waits.
+	NeedsYou        []server.NeedsYouRow `json:"needsYou"`
 	AutomationQueue []struct {
 		Identifier   string `json:"identifier"`
 		AutomationID string `json:"automationId"`
@@ -62,10 +66,26 @@ type watchInput struct {
 	State             string `json:"state"`
 	Context           string `json:"context"`
 	GuardrailApproval bool   `json:"guardrailApproval"`
+	// QueuedAt is when the request started waiting (RFC 3339): NEEDS YOU
+	// lists the oldest first, with the wait.
+	QueuedAt string `json:"queuedAt"`
+	// GuardrailLanePaths marks a held pipeline change (guardrails.lanes).
+	GuardrailLanePaths []string `json:"guardrailLanePaths"`
 	// GuardrailLaneReasons say why a held push needs a person
 	// (guardrails.lanes), with their total.
 	GuardrailLaneReasons      []guardrails.LaneReason `json:"guardrailLaneReasons"`
 	GuardrailLaneReasonsTotal int                     `json:"guardrailLaneReasonsTotal"`
+}
+
+// inputRows is the input-required rows in the daemon's own shape, for
+// server.BuildNeedsYou when the daemon sent no lane.
+func (st *watchState) inputRows() []server.InputRequiredRow {
+	rows := make([]server.InputRequiredRow, len(st.InputRequired))
+	for i, in := range st.InputRequired {
+		rows[i] = server.InputRequiredRow{Identifier: in.Identifier, State: in.State, Context: in.Context,
+			QueuedAt: in.QueuedAt, GuardrailApproval: in.GuardrailApproval, GuardrailLanePaths: in.GuardrailLanePaths}
+	}
+	return rows
 }
 
 // waiting reports whether the entry waits for a human (not an answered

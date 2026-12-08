@@ -119,3 +119,50 @@ func TestScanCodexPrompts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, none.Prompts)
 }
+
+// TestCheckPromptRefsOmp: an omp profile resolves omp skills and agents,
+// the repository's .claude/skills and ~/.agents/skills (omp reads both,
+// docs/skills.md in the omp repository), but not ~/.claude/skills, Claude
+// subagents or plugin skills; Claude and Codex profiles never resolve omp
+// entries.
+func TestCheckPromptRefsOmp(t *testing.T) {
+	inv := &Inventory{
+		Skills: []Skill{
+			{Name: "omp-skill", Provider: providerOmp, Source: sourceOmpProject},
+			{Name: "omp-user-skill", Provider: providerOmp, Source: sourceOmpUser},
+			{Name: "claude-project", Provider: "claude", Source: "project"},
+			{Name: "claude-user", Provider: "claude", Source: "user"},
+			{Name: "agents-shared", Provider: "codex", Source: "shared-agents"},
+		},
+		Plugins: []Plugin{{Name: "plug", Provider: "claude", Source: "user", Skills: []Skill{{Name: "plugin-skill"}}}},
+		Subagents: []Subagent{
+			{Name: "omp-agent", Provider: providerOmp, Source: sourceOmpProject},
+			{Name: "claude-agent", Provider: "claude", Source: "project"},
+		},
+	}
+	text := "Ask @agent-omp-agent and @agent-claude-agent. Use the `omp-skill`, `omp-user-skill`, `claude-project`, `claude-user`, `agents-shared` and `plugin-skill` skills."
+	status := func(backend string, ssh []string) []string {
+		var out []string
+		for _, f := range CheckPromptRefs(inv, "p", backend, text, ssh) {
+			out = append(out, f.Name+"="+f.Status)
+		}
+		return out
+	}
+	assert.Equal(t, []string{
+		"omp-agent=ok", "claude-agent=missing",
+		"omp-skill=ok", "omp-user-skill=ok", "claude-project=ok", "claude-user=missing", "agents-shared=ok", "plugin-skill=missing",
+	}, status(providerOmp, nil))
+	assert.Equal(t, []string{
+		"omp-agent=missing", "claude-agent=ok",
+		"omp-skill=missing", "omp-user-skill=missing", "claude-project=ok", "claude-user=ok", "agents-shared=missing", "plugin-skill=ok",
+	}, status("claude", nil))
+	assert.Equal(t, []string{
+		"omp-agent=ok", "claude-agent=missing",
+		"omp-skill=ok", "omp-user-skill=outside_repo", "claude-project=ok", "claude-user=missing", "agents-shared=outside_repo", "plugin-skill=missing",
+	}, status(providerOmp, []string{"host-a"}), "a project .omp skill travels with the repo; a user one does not")
+
+	missing := CheckPromptRefs(inv, "p", providerOmp, "Use the `nope` skill.", nil)
+	require.Len(t, missing, 1)
+	require.NotNil(t, missing[0].Issue)
+	assert.Contains(t, missing[0].Issue.Description, ".omp/skills")
+}
