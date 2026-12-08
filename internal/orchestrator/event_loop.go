@@ -160,8 +160,9 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	o.discardWg.Wait()
 	o.commentWg.Wait()
 	o.prRetargetWg.Wait()
-	o.memoryWg.Wait() // #202: memory usage writes
-	o.lessonWg.Wait() // #203: lesson drafting
+	o.memoryWg.Wait()    // #202: memory usage writes
+	o.lessonWg.Wait()    // #203: lesson drafting
+	o.knowledgeWg.Wait() // project brief refreshes
 	o.depsRefreshWg.Wait()
 	o.trackerReadsWg.Wait() // #187: off-loop polls and claim reads (ctx cancelled)
 	o.extSessionsWg.Wait()
@@ -231,7 +232,8 @@ func (o *Orchestrator) tickPrelude(ctx context.Context, state State, now time.Ti
 	// workerCancels-map entry even if the EventWorkerExited send drops under
 	// load (T-09).
 	state = ReconcileStalls(state, o.cfg, o.runStallTimeouts(state), now, o.events, o.cancelAndCleanupWorker, o.logBuf)
-	o.maybeScanReverts(&state, now) // #217: off the loop, paced
+	o.maybeScanReverts(&state, now)      // #217: off the loop, paced
+	o.maybeRefreshKnowledge(&state, now) // project brief: off the loop, paced
 	return state
 }
 
@@ -289,6 +291,7 @@ func (o *Orchestrator) applyTrackerPoll(ctx context.Context, state State, res *t
 	}
 	state = o.recordPollSuccess(state, now)
 	issues := res.Issues
+	observeKnowledgeProjects(&state, issues, now) // project brief
 
 	// outbox Task 3 — reconcile pending write-ahead-outbox entries against
 	// this tick's freshly polled issues, then overlay each surviving
@@ -2201,6 +2204,16 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 
 	case EventLessonDrafted: // #203
 		o.applyLessonDrafted(&state, ev)
+
+	case EventKnowledgeRefreshed: // project brief
+		o.applyKnowledgeRefreshed(&state, ev.Knowledge)
+
+	case EventKnowledgeRefreshRequested: // project brief
+		// Recorded only when a refresh can run: maybeRefreshKnowledge is
+		// the only reader that drains Requested.
+		if o.knowledgeRefreshable() && !state.Knowledge.Unsupported {
+			requestKnowledgeRefresh(&state, ev.Identifier)
+		}
 
 	case EventRevertsScanned: // #217
 		o.applyRevertsScanned(&state, ev.Reverts)

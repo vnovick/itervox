@@ -57,8 +57,11 @@ type PromptParts struct {
 	// lock hash, docs/design/packs.md §8).
 	Pack string `json:"pack,omitempty"`
 	// Skills is the digest of the run's `## Skills` block (packs §5.2).
-	Skills   string `json:"skills,omitempty"`
-	Template string `json:"template,omitempty"`
+	Skills string `json:"skills,omitempty"`
+	// Knowledge is the digest of the approved project brief the run was
+	// given (the project brief); the per-issue goal chain is not part of it.
+	Knowledge string `json:"knowledge,omitempty"`
+	Template  string `json:"template,omitempty"`
 }
 
 // promptComponents are the inputs of a run's prompt version.
@@ -76,6 +79,9 @@ type promptComponents struct {
 	// skills is the run's `## Skills` block (packs §5.2: an inlined pack's
 	// skills), "" for none.
 	skills string
+	// knowledge is the approved project brief as the run's prompt carries
+	// it (knowledge.PromptBrief), "" for none.
+	knowledge string
 }
 
 // writeField writes a length-prefixed field: an 8-byte big-endian length,
@@ -161,14 +167,14 @@ type digestField struct {
 // length-prefixed concatenation of SOUL.md, INSTRUCTIONS.md, the canonical
 // rule set, the canonical memory selection (#202), the playbook block (#218),
 // the task instructions block (#251), the pack provenance (packs §8), the
-// `## Skills` block (packs §5.2) and the prompt template source, in that
-// order. The memory, playbook, task, pack and skills fields are written only
-// when the run has them, so a run without them keeps the digest it had
-// before they existed.
+// `## Skills` block (packs §5.2), the approved project brief and the prompt
+// template source, in that order. The memory, playbook, task, pack, skills
+// and knowledge fields are written only when the run has them, so a run
+// without them keeps the digest it had before they existed.
 func (c promptComponents) digest() (string, PromptParts) {
 	soul, instructions, template := []byte(c.soul), []byte(c.instructions), []byte(c.template)
 	ruleBytes, memBytes, pbBytes := canonicalRules(c.rules), canonicalMemory(c.memory), []byte(c.playbook)
-	taskBytes, packBytes, skillBytes := []byte(c.task), []byte(c.pack), []byte(c.skills)
+	taskBytes, packBytes, skillBytes, knowledgeBytes := []byte(c.task), []byte(c.pack), []byte(c.skills), []byte(c.knowledge)
 	fields := []digestField{{"soul", soul}, {"instructions", instructions}, {"rules", ruleBytes}}
 	if len(memBytes) > 0 {
 		fields = append(fields, digestField{"memory", memBytes})
@@ -184,6 +190,9 @@ func (c promptComponents) digest() (string, PromptParts) {
 	}
 	if len(skillBytes) > 0 {
 		fields = append(fields, digestField{"skills", skillBytes})
+	}
+	if len(knowledgeBytes) > 0 {
+		fields = append(fields, digestField{"knowledge", knowledgeBytes})
 	}
 	fields = append(fields, digestField{"template", template})
 	h := sha256.New()
@@ -201,6 +210,7 @@ func (c promptComponents) digest() (string, PromptParts) {
 		Task:         partDigest(taskBytes),
 		Pack:         partDigest(packBytes),
 		Skills:       partDigest(skillBytes),
+		Knowledge:    partDigest(knowledgeBytes),
 		Template:     partDigest(template),
 	}
 }

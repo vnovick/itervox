@@ -75,6 +75,7 @@ var sectionInfo = map[string][2]string{
 	"dependencies": {"Dependencies", "Dependency analysis and how blockers gate dispatch (#239)."},
 	"hooks":        {"Hooks", "Shell scripts run around each workspace and agent run (#239)."},
 	"hub":          {"Hub", "The machine's itervox hub: one URL for every project (#228). Read at startup."},
+	"knowledge":    {"Knowledge", "The project brief: per-project context from the tracker, approved by a person, given to runs as untrusted data. Read at startup."},
 	"memory":       {"Memory", "Managed memory: the `## Memory` block, how entries are ranked (BM25, optional embeddings) and lesson proposals (#202, #203). Read at load time."},
 	"packs":        {"Packs", "The installed packs this project enables (itervox pack enable): profiles, playbooks and rules with a permissions envelope."},
 	"polling":      {"Polling", "How often the tracker is polled."},

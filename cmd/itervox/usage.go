@@ -146,6 +146,15 @@ Commands:
              --workflow path to WORKFLOW.md (default: WORKFLOW.md)
              --hub      the hub's own token store (~/.itervox/hub/tokens.json)
 
+  knowledge  The project brief (knowledge.enabled): per-project briefs
+          compiled from the tracker and approved by a person.
+             status         briefs, stale sections, pending proposals
+             show SLUG      the approved brief (--proposal: the proposal)
+             approve SLUG   the proposal becomes .itervox/knowledge/SLUG.md
+             reject SLUG    discard it (not proposed again)
+             refresh [SLUG] ask the running daemon to re-read the tracker
+             --workflow path to WORKFLOW.md (default: WORKFLOW.md)
+
   hub     Print the machine's hub URL and its member projects (--json).
           The first daemon started becomes the hub: one URL for every
           project (hub.port, default 8089, loopback), opened with a hub

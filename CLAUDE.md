@@ -453,6 +453,33 @@ only the event loop mutates them.
   plus 32 finished; session-scoped. The worktree diff
   (`Orchestrator.WorktreeDiff`) runs git on the caller's goroutine, never the
   loop.
+- `Knowledge` (the project brief) is event-loop state: the project slugs
+  successful polls returned issues for (`observeKnowledgeProjects`, bounded
+  50), each project's last refresh, operator refresh requests
+  (`RequestKnowledgeRefresh` → `EventKnowledgeRefreshRequested`) and the
+  ONE refresh in flight, generation-checked by `Seq`. `maybeRefreshKnowledge`
+  (tick prelude) decides; a `goSafe` goroutine joined by `knowledgeWg`
+  reads the project context through `tracker.ProjectContextReader`
+  (optional interface: Linear, the store's `linearStore` and the
+  local-tasks join forward it; GitHub and local do not), drafts through
+  `runDraftTurn` (the lessons machinery: sandbox mode, empty temp dir, hard
+  token/time budget, fake runners in tests) or the deterministic template,
+  writes a proposal via `internal/knowledge` and reports
+  `EventKnowledgeRefreshed`; a report whose `Seq` is not current (the
+  watchdog past `knowledgeRefreshDeadline` reclaimed it) changes nothing.
+  Session-scoped, not persisted. The project contexts and goal chains read
+  from the tracker live in `knowledgeCache` — a mutex-guarded TTL cache on
+  the Orchestrator, NOT State — filled off the loop by the refresh goroutine
+  and by workers, which read the issue's goal chain before their first
+  prompt. Nothing from tracker text becomes `.itervox/knowledge/<slug>.md`
+  without an approval (dashboard, `itervox knowledge approve`), except a
+  template draft under `knowledge.auto_approve_template`. Project-wide
+  tracker text reaches a prompt ONLY through the approved brief: the goal
+  chain (`knowledge.GoalLinks`) names initiatives, the project and the
+  milestone by title (and URL) only; parent issues keep a short redacted
+  description (issue data). `TestNoProjectWideTrackerTextWithoutApprovedBrief`
+  pins it. `knowledge.*` is
+  load-time config, NOT in the cfgMu allowlist.
 - `DispatchPressure` records, per tick, whether dispatch was *slot-bound*
   (no free slots with eligible work waiting) or *dependency-bound* (free
   slots that went unused because remaining candidates were blocked). It is
@@ -714,8 +741,8 @@ front-matter key is reported as a conflict.
 
 - **Layered sections** (`config.LayeredSections`): `agent`, `automations`
   (a list section, `config.ListSections`: a file sets the whole list),
-  `dependencies`, `hooks`, `hub`, `memory`, `packs` (a list section too),
-  `polling`, `server`, `tracker`, `workspace`.
+  `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `packs` (a list
+  section too), `polling`, `server`, `tracker`, `workspace`.
   Every key the loader reads in them has a `config.SettingFields` entry (the
   published schema and the Settings page come from it; the schema tests fail
   otherwise — regenerate with `make settings-schema`).
@@ -839,7 +866,14 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   → `## Memory` (#202) → SOUL.md → INSTRUCTIONS.md → `## Playbook: <name>`
   (#218, worker runs only) → task instructions (#251) → `## Skills` (an
   inlined pack backend only) → automation instructions / action notice /
-  sub-agent roster. Concatenated and passed to the agent subprocess via
+  sub-agent roster. The project brief's `## Project context` block (approved
+  brief + the issue's goal chain, delimited as untrusted data, redacted,
+  bounded by `knowledge.token_budget`) is NOT in the tail: it goes right
+  after the rendered template body and before the Operator Reply Channel, so
+  every trusted block follows it; a template printing `{{ project.* }}`
+  suppresses it. `TestProjectContextBlockInPromptAfterIssueAndInDigest`
+  pins its place; the approved brief is a digest component (`knowledge`)
+  only when present. Concatenated and passed to the agent subprocess via
   stdin/argv depending on backend. SOUL is the compact identity ("who you
   are"); INSTRUCTIONS is the operational/behavioural rules; the playbook is
   how to approach this kind of task. `TestPromptAssemblyOrderRulesMemorySoul`
@@ -945,6 +979,12 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   to `<basename>.partial.md` so partials are visible to the next agent without
   being mistaken for completed work; `TerminalInputRequired` does not rename
   (the agent will resume).
+- **`.itervox/knowledge/<slug>.md` is the approved project brief** —
+  committable (`!.itervox/knowledge/` carve-out, added by `itervox init
+  --update`), reviewed in git; each section carries a daemon-written
+  `<!-- itervox-source: … -->` citation (kind, id, revision, URL) that
+  staleness compares with the tracker. Proposals and refresh status are
+  runtime (`.itervox/runtime/knowledge/`, already ignored by `runtime/`).
 - **`.itervox/issues/*.md` is the local tracker's data (#85)** — committable
   like `agents/` (`itervox init` adds the `!.itervox/issues/` carve-out). The
   directory is the source of truth: `internal/tracker/local` rescans it on
@@ -1026,6 +1066,12 @@ memory (managed memory files, BM25/hybrid selection and the `## Memory`
         block — imports atomicfs, config, logging, metrics; imported by
         orchestrator, server and cmd/itervox)
 
+knowledge (the project brief: sources, cited brief compile, staleness,
+           proposals, approve/reject, the `## Project context` block —
+           imports domain, atomicfs, logging; files only, never a
+           tracker or agent; imported by orchestrator, server and
+           cmd/itervox)
+
 gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
          & co. and requires a dir; audited by TestNoRawGitExecOutsideGitexec)
 
@@ -1059,7 +1105,7 @@ guardrails (agent shims, pre-push hook, approval broker, `itervox hook`
 
 orchestrator (single-goroutine state machine — imports agent, agentactions,
               atomicfs, attest, config, depsanalysis, domain, egress, extsessions, guardrails,
-              logbuffer, logging, memory, metrics, outbox, playbook, prdetector,
+              knowledge, logbuffer, logging, memory, metrics, outbox, playbook, prdetector,
               procgroup, prompt, rules, sysmon, tracker, workspace)
 
 prwatch (GitHub PR events for managed PRs: webhook handler + conditional-
@@ -1067,7 +1113,7 @@ prwatch (GitHub PR events for managed PRs: webhook handler + conditional-
 
 app (EnrichIssue business logic — imports domain, tracker; playbook for the card, #218)
 
-server (HTTP API — imports domain, config, apitokens, guardrails, logging, memory, rules)
+server (HTTP API — imports domain, config, apitokens, guardrails, knowledge, logging, memory, rules)
 
 mcpserver (`itervox mcp` stdio MCP server — an HTTP client of the daemon's
            API; imports apitokens and logging only, never orchestrator)

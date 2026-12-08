@@ -641,6 +641,11 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// agent.
 	memSel := o.runMemory(ctx, profileName, issue, ruleSet)
 	memoryReported := false
+	// The project brief: the approved brief plus the issue's goal chain
+	// (read here, off the event loop), as an untrusted-data block right
+	// after the issue, unless a template prints `project` itself.
+	projectCtx := o.runProjectContext(ctx, issue)
+	runVars["project"] = projectBindings(issue.ProjectSlug, projectCtx)
 	// Result of the most recent after_run hook invocation. When
 	// hooks.after_run_required is set, the final turn's hook result gates
 	// TerminalSucceeded (spec F3: a unit is not done on the agent's
@@ -723,6 +728,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		// input often escalate via tracker / external API calls instead of
 		// exiting input_required, because nothing in their prompt tells them
 		// a reply lane exists.
+		if projectCtx.Text != "" && !projectPlacedByTemplates(promptTemplate, profilesSnap[profileName], automation) {
+			renderedPrompt += "\n\n" + projectCtx.Text
+		}
 		renderedPrompt += "\n\n" + operatorReplyEnvelope
 
 		// Agent handoff plumbing: inline any prior agents' handoffs from the

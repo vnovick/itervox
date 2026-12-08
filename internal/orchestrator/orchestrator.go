@@ -451,6 +451,18 @@ type Orchestrator struct {
 	// loop exits (the drafting call's context is Run's, so it ends
 	// promptly).
 	lessonWg sync.WaitGroup
+	// knowledgeWg tracks the project brief refresh goroutines: the event
+	// loop decides (maybeRefreshKnowledge) and a goroutine reads the
+	// tracker, drafts and writes the proposal, reporting back with
+	// EventKnowledgeRefreshed. Run joins it after the loop exits.
+	knowledgeWg sync.WaitGroup
+	// knowledgeUnsupported mirrors State.Knowledge.Unsupported for
+	// RequestKnowledgeRefresh (HTTP goroutines): set by the event loop only.
+	knowledgeUnsupported atomic.Bool
+	// knowledgeCache holds project contexts and goal chains read from the
+	// tracker (the project brief): a mutex-guarded TTL cache, NOT State —
+	// the refresh goroutine and the workers fill it off the loop.
+	knowledgeCache knowledgeCache
 	// enforceMu serializes AcceptLessonEnforcement (HTTP goroutines, never
 	// the loop) and guards enforceCreated: the "Enforce:" issues created
 	// whose acceptance could not be recorded on the lesson yet (lesson id

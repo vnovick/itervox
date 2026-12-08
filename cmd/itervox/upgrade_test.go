@@ -188,11 +188,12 @@ func TestUpgradeFromV021(t *testing.T) {
 	// (v0.2.5: the project layer committed, the local one ignored), the
 	// project-local settings layer's ignore line (#158), the project-shared
 	// memory's carve-out (v0.2.7, #202), the playbooks' carve-outs (v0.2.8,
-	// #218), the task templates' carve-outs (#251), the packs' carve-outs
+	// #218), the project briefs' carve-outs, the task
+	// templates' carve-outs (#251), the packs' carve-outs
 	// (docs/design/packs.md §7), and changes nothing else.
 	gitignore, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
 	require.NoError(t, err)
-	assert.Equal(t, string(originalIgnore)+"!.itervox/playbooks/\n!.itervox/playbooks/**\n!.itervox/memory.json\n!.itervox/issues/\n!.itervox/issues/**\n!.itervox/tasks/\n!.itervox/tasks/**\n"+
+	assert.Equal(t, string(originalIgnore)+"!.itervox/playbooks/\n!.itervox/playbooks/**\n!.itervox/knowledge/\n!.itervox/knowledge/**\n!.itervox/memory.json\n!.itervox/issues/\n!.itervox/issues/**\n!.itervox/tasks/\n!.itervox/tasks/**\n"+
 		"!.itervox/rules.json\n!.itervox/packs/\n!.itervox/packs/**\n!.itervox/packs.lock.json\n.itervox/rules.local.json\n.itervox/settings.local.jsonc\n", string(gitignore))
 
 	// 2. The migrated config loads, profiles and all.

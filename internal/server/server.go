@@ -204,8 +204,10 @@ type HistoryPromptParts struct {
 	// Pack is the digest of the run's pack provenance (packs §8).
 	Pack string `json:"pack,omitempty"`
 	// Skills is the digest of the run's `## Skills` block (packs §5.2).
-	Skills   string `json:"skills,omitempty"`
-	Template string `json:"template,omitempty"`
+	Skills string `json:"skills,omitempty"`
+	// Knowledge is the digest of the run's approved project brief.
+	Knowledge string `json:"knowledge,omitempty"`
+	Template  string `json:"template,omitempty"`
 }
 
 // HistorySteer is one operator message delivered to a run (#178, #186).
@@ -1704,6 +1706,8 @@ type Config struct {
 	// Playbooks backs the playbook, decision-log and verify-skill-issue
 	// endpoints (#218). Nil answers 503.
 	Playbooks PlaybooksClient
+	// Knowledge backs the project brief endpoints. Nil answers 503.
+	Knowledge KnowledgeClient
 	// Attestations backs GET /api/v1/issues/{identifier}/attestations
 	// (signed checks). Nil answers 503.
 	Attestations AttestationsClient
@@ -1806,6 +1810,8 @@ type Server struct {
 	// Config.SteeringPhrases (#218).
 	playbooks       PlaybooksClient
 	steeringPhrases []config.SteeringPhrase
+	// knowledge mirrors Config.Knowledge (the project brief).
+	knowledge KnowledgeClient
 	// attestations mirrors Config.Attestations (signed checks).
 	attestations AttestationsClient
 	// evidence mirrors Config.Evidence (the per-issue evidence report).
@@ -1872,6 +1878,7 @@ func New(cfg Config) *Server {
 		changeReview:        cfg.ChangeReview,
 		github:              cfg.GitHubPRs,
 		playbooks:           cfg.Playbooks,
+		knowledge:           cfg.Knowledge,
 		attestations:        cfg.Attestations,
 		evidence:            cfg.Evidence,
 		steeringPhrases:     cfg.SteeringPhrases,
@@ -2020,6 +2027,10 @@ func (s *Server) routes() {
 			r.Get("/repo/hotspots", s.handleRepoHotspots)                          // #201
 			r.Post("/repo/readiness/verify-skill-issue", s.handleVerifySkillIssue) // #218
 			r.Get("/playbooks", s.handleListPlaybooks)                             // #218
+			r.Get("/knowledge", s.handleListKnowledge)                             // project brief
+			r.Post("/knowledge/refresh", s.handleRefreshKnowledge)                 // project brief
+			r.Post("/knowledge/{slug}/approve", s.handleApproveKnowledge)          // project brief
+			r.Post("/knowledge/{slug}/reject", s.handleRejectKnowledge)            // project brief
 			r.Get("/steering/phrases", s.handleSteeringPhrases)                    // #218
 			r.Post("/tasks", s.handleCreateTask)                                   // #251
 			r.Put("/tasks/{identifier}/instructions", s.handleSetTaskInstructions) // #251

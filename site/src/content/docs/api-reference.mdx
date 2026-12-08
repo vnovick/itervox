@@ -2476,6 +2476,19 @@ when no rule applied).
 
 ---
 
+## Project briefs
+
+The [project brief](/guides/project-brief/) endpoints, behind the Memory page's Knowledge tab. Brief and proposal text is tracker text the daemon redacted before writing it.
+
+| Method | Path | Scope | Request body | Success response | Errors |
+|---|---|---|---|---|---|
+| `GET` | `/knowledge` | viewer | — | `{"enabled","supported","projects":[{"slug","brief"?,"briefPath","citations":[Citation],"status":{"slug","checkedAt"?,"fingerprint"?,"staleness"?:{"stale"?,"removed"?,"new"?},"rejected"?,"error"?},"proposal"?:{"slug","projectName"?,"createdAt","draftedBy","fingerprint","reason":"new"\|"stale","brief","sources":[Citation]},"error"?}]}` | `503 not_supported` |
+| `POST` | `/knowledge/refresh` | operator | `{"slug"?}` (empty: every project the daemon has seen) | `202 {"slug"}` | `400 bad_slug`, `503 orchestrator_busy` |
+| `POST` | `/knowledge/{slug}/approve` | operator | — | `{"slug","decision":"approved","draftedBy","briefPath"}` | `400 bad_slug`, `404 no_proposal` |
+| `POST` | `/knowledge/{slug}/reject` | operator | — | `{"slug","decision":"rejected","draftedBy"}` | `400 bad_slug`, `404 no_proposal` |
+
+A `Citation` is `{"kind":"project"|"document"|"initiative"|"milestone","id","title"?,"url"?,"updatedAt"?}`. The run history's `promptParts` gains `knowledge`, the digest of the approved brief a run carried.
+
 ## Memory
 
 The Memory page's endpoints (#202). Memory lives in two files the daemon
