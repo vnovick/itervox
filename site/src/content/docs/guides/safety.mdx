@@ -29,6 +29,9 @@ its agent with **full permissions**:
   what it reads anywhere.
 
 On SSH worker hosts (`agent.ssh_hosts`), the same applies on those machines.
+The [guardrails](/guides/guardrails/#on-ssh-worker-hosts) are installed on
+the worker for each run (a worker that cannot be guarded does not run unless
+`guardrails.allow_unguarded_ssh`), but process isolation is local only.
 
 ## Check what yours do
 
@@ -75,7 +78,9 @@ From strongest to weakest:
 3. **`permission_mode: sandbox`.** It limits what the agent does without asking:
    - on Codex, it writes only to the workspace;
    - on Claude, it auto-accepts edits only;
-   - on OpenCode, only what its permission config allows.
+   - on OpenCode, only what its permission config allows;
+   - on omp, reads, file edits and MCP tools; shell and other `exec`-tier
+     calls are refused.
 
    It does not confine the process, and on Cursor and custom backends it
    changes nothing.
@@ -85,6 +90,19 @@ From strongest to weakest:
    push at all; see [Patches only](#patches-only-the-daemon-pushes).
 5. **Your repository's own rules.** For example, `PreToolUse` deny hooks, branch
    protection and required CI. See [Agent permissions](/guides/agent-permissions/).
+
+## Approvals and policy changes
+
+- **An approval allows one request, once.** Approving a held command runs
+  that command once in that run. There is no "always allow", and no answer —
+  from the dashboard, a tracker comment, Slack, the hub or
+  `itervox run --approve` — changes a rule, a setting or a profile. See
+  [Approvals allow one request, once](/guides/guardrails/#approvals-allow-one-request-once).
+- **A policy change during a run is loud.** When `WORKFLOW.md`, a settings or
+  rules file, a playbook or a profile changes while agents run, you get a
+  warning, a `policy_changed` feed event, a dashboard banner and a line in
+  `itervox watch`, and each affected run's history records what changed.
+  See [Policy changes during a run](/guides/guardrails/#policy-changes-during-a-run).
 
 ## Patches only: the daemon pushes
 

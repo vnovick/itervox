@@ -31,8 +31,8 @@ use crate::machine_health::HealthAlert;
 use crate::machine_poll::MachinePoller;
 use crate::material::{self, Surface};
 use crate::menu::{
-    append_app_section, append_hub_section, append_model_servers_section, build_menu, MenuAction,
-    MenuEntry, MenuSpec,
+    append_app_section, append_hub_section, append_model_servers_section, append_needs_you_section,
+    build_menu, MenuAction, MenuEntry, MenuSpec,
 };
 use crate::model::{refresh_interval, Core, NotificationTargets, PendingOp};
 use crate::projects::{project_key, validate_workflow_file, SavedProjects, PROJECTS_FILE};
@@ -554,18 +554,33 @@ fn machine_changed(app: &AppHandle, shared: &Arc<Shared>, alerts: Vec<HealthAler
 
 /// Rebuilds the tray menu from the model, on the main thread.
 fn update_menu(app: &AppHandle, shared: &Arc<Shared>) {
-    let mut spec = {
+    let (mut spec, needs_you, waiting) = {
         let core = lock(&shared.core);
         let status_error = lock(&shared.status_error).clone();
         let remotes = shared.remote.views();
-        build_menu(
-            core.views(),
-            &remotes,
-            core.recent_alerts(),
-            status_error.as_deref(),
+        let waiting = core.views().iter().map(|v| v.needs_input()).sum::<usize>()
+            + remotes
+                .iter()
+                .flat_map(|c| c.daemons.iter())
+                .map(|d| d.needs_input())
+                .sum::<usize>();
+        (
+            build_menu(
+                core.views(),
+                &remotes,
+                core.recent_alerts(),
+                status_error.as_deref(),
+            ),
+            crate::needs_you::collect(core.views(), &remotes),
+            waiting,
         )
     };
     append_hub_section(&mut spec, &lock(&shared.hub_status));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    append_needs_you_section(&mut spec, &needs_you, waiting, now);
     append_model_servers_section(&mut spec, &shared.machine.menu_lines());
     let mut app_items = Vec::new();
     // #260: Windows without a bundled itervox.exe (#259) runs no local
@@ -1267,6 +1282,10 @@ fn set_terminal_command(app: &AppHandle, shared: &Arc<Shared>, value: &str) {
 /// terminal_window.rs): the daemon's terminal-only page from its own
 /// origin, the token handed over by the origin-guarded initialization
 /// script, never in the URL. One window per session; closing it detaches.
+/// For a project read through its host's hub (#334) the page is the hub's
+/// (`<hub>/hub/p/<member>/sessions/terminal`), with the hub token and
+/// bound to the hub's origin, and the terminal is read-only; it opens only
+/// on the route the Sessions window offered it for.
 fn open_live_terminal(
     app: &AppHandle,
     shared: &Arc<Shared>,
@@ -1295,6 +1314,16 @@ fn open_live_terminal(
             return;
         }
     };
+    // The route must still be the one "Live terminal" was offered for: a
+    // hub-routed project (read-only through the hub) whose hub went down
+    // since, or the other way round, is chosen again from the window.
+    if crate::terminal_window::hub_member(&t.url) != target.hub_member {
+        error_dialog(
+            app,
+            "That project's connection changed since the Sessions window showed it: choose Live terminal again.",
+        );
+        return;
+    }
     let (Ok(url), Some(origin)) = (tauri::Url::parse(&t.url), t.origin.clone()) else {
         error_dialog(app, "That project's dashboard has no web address to open.");
         return;

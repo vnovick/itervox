@@ -248,7 +248,7 @@ func (s *Server) handleKillSession(w http.ResponseWriter, r *http.Request) {
 // hand-started session outside a controllable tmux pane is refused with
 // 403 not_controllable (writeTmuxError): it is stopped in its own terminal.
 // POST /api/v1/sessions/{id}/stop {"force":false}
-// 200 {"id":"...","outcome":"stopped"|"killed"|"interrupted"}
+// 200 {"id":"...","outcome":"stopped"|"killed"|"interrupted"|"interrupt_sent"}
 func (s *Server) handleStopSession(w http.ResponseWriter, r *http.Request) {
 	if s.sessions == nil {
 		writeError(w, http.StatusServiceUnavailable, "not_configured", "sessions are not available")

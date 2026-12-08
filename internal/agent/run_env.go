@@ -27,6 +27,10 @@ type RunEnv struct {
 	// that exports a token does not hand it back. Names must be shell
 	// identifiers; others are ignored.
 	Unset []string
+	// Remote is the environment of an SSH worker's turns (#204 on SSH
+	// hosts; ssh_remote_env.go). The fields above apply to local turns
+	// only: a local cmd.Env never reaches the remote shell.
+	Remote *RemoteEnv
 	// Set are NAME=value entries that must reach the CLI as given, even
 	// through a login shell whose profile exports the same name: directly
 	// they join the environment like Vars, and through a shell they are

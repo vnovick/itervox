@@ -54,6 +54,14 @@ export const BUDGET = {
       forbid: [],
     },
     {
+      // The issue detail's Evidence tab (~9.3 KiB): lazy, loaded only when
+      // the tab opens, and never a carrier of a heavy dependency.
+      name: 'IssueEvidenceTab',
+      pattern: /^IssueEvidenceTab-[\w-]+\.js$/,
+      maxBytes: 16 * KB,
+      forbid: ['xterm-helper-textarea', 'react-flow__'],
+    },
+    {
       // guardrails.lanes: the Changes tab loads React Flow only when its
       // Lanes view opens (the LanesDiagram chunk), never with the tab.
       name: 'IssueChangesTab',
@@ -83,6 +91,21 @@ export const BUDGET = {
       pattern: /^index-[\w-]+\.js$/,
       maxBytes: 410 * KB,
       forbid: ['xterm-helper-textarea'],
+    },
+    {
+      // Repo Analysis → Outcomes (cost and outcome visibility): its own lazy
+      // chunk, ~3.6 KiB at introduction; it must stay small and lazy.
+      name: 'OutcomesSection',
+      pattern: /^OutcomesSection-[\w-]+\.js$/,
+      maxBytes: 8 * KB,
+      forbid: [],
+    },
+    {
+      // The entry chunk never carries the outcomes tables.
+      name: 'index (outcomes)',
+      pattern: /^index-[\w-]+\.js$/,
+      maxBytes: 410 * KB,
+      forbid: ['Outcomes by '],
     },
     {
       // Before #211: 295,055 bytes of antd + react-js-cron. The light cron
