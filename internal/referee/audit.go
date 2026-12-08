@@ -13,6 +13,7 @@ import (
 )
 
 const auditUsage = `usage: referee audit --base <ref> [--head HEAD] [--json] [--dir .]
+                    [--key <private key> --record <referee.jsonl>]
 
 Lists changes in the diff from the merge base of <base> and <head> to <head>
 that weaken what CI checks:
@@ -44,11 +45,13 @@ TypeScript, lint and JS test runners:
                         exit 0 or echo
   test_pass_with_no_tests  --passWithNoTests / passWithNoTests: true added
   snapshot_update       jest/vitest -u, --updateSnapshot, --ci=false in CI
-  test_path_ignored     a test file excluded (testPathIgnorePatterns, exclude)
+  test_path_ignored     a test file excluded (testPathIgnorePatterns, test
+                        exclude) or testMatch narrowed; configs read whole
 
 Only added lines are read, and comment lines are skipped (except by the
 rules whose construct is a comment). --base defaults to
-origin/$GITHUB_BASE_REF in a pull_request workflow.
+origin/$GITHUB_BASE_REF in a pull_request workflow. --key and --record
+append a signed referee record (as for lanes, with the finding count).
 
 Exit codes: 0 no findings, 20 findings, 2 usage or error.`
 
@@ -62,7 +65,7 @@ type auditReport struct {
 	Findings   []finding `json:"findings"`
 }
 
-func auditCmd(ctx context.Context, args []string, env envFunc, stdout, stderr io.Writer) int {
+func auditCmd(ctx context.Context, args []string, env envFunc, stdout, stderr io.Writer) (code int) {
 	fs := flag.NewFlagSet("referee audit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, auditUsage) }
@@ -70,6 +73,7 @@ func auditCmd(ctx context.Context, args []string, env envFunc, stdout, stderr io
 	head := fs.String("head", "HEAD", "head ref under review")
 	asJSON := fs.Bool("json", false, "print a JSON report")
 	dir := fs.String("dir", ".", "repository directory")
+	self := addSelfRecordFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return exitError
 	}
@@ -80,10 +84,18 @@ func auditCmd(ctx context.Context, args []string, env envFunc, stdout, stderr io
 	if err != nil {
 		return usageError(stderr, auditUsage, "%v", err)
 	}
+	sr, err := openSelfRecord(ctx, "audit", *dir, *self.key, *self.record)
+	if err != nil {
+		return usageError(stderr, auditUsage, "%v", err)
+	}
+	sr.setRefs(baseRef, *head, defaultPolicyPath)
+	defer func() { code = sr.finish(ctx, code, stderr) }()
 	rep, err := audit(ctx, *dir, baseRef, *head)
 	if err != nil {
 		return failf(stderr, "audit", "%v", err)
 	}
+	sr.setCommits("", rep.HeadCommit)
+	sr.setFindings(len(rep.Findings))
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -111,13 +123,12 @@ func audit(ctx context.Context, dir, base, head string) (auditReport, error) {
 	if err != nil {
 		return auditReport{}, err
 	}
-	rep.Findings = append(rep.Findings, deletedTests(status)...)
 	patch, err := git(ctx, dir, "-c", "core.quotePath=false", "diff", "-U"+strconv.Itoa(guardrails.AuditContext), "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
 		"--src-prefix=a/", "--dst-prefix=b/", r.MergeBase, r.Head, "--")
 	if err != nil {
 		return auditReport{}, err
 	}
-	found, err := auditPatch(patch)
+	found, err := guardrails.AuditDiff(ctx, dir, r.MergeBase, r.Head, status, patch)
 	if err != nil {
 		return auditReport{}, err
 	}
@@ -129,12 +140,8 @@ func audit(ctx context.Context, dir, base, head string) (auditReport, error) {
 }
 
 // The rules and the patch reader live in internal/guardrails (the daemon
-// shares them); these names keep the referee's code and tests readable.
+// shares them); this name keeps the referee's code and tests readable.
 type finding = guardrails.AuditFinding
-
-func deletedTests(status []byte) []finding { return guardrails.AuditDeletedTests(status) }
-
-func auditPatch(patch []byte) ([]finding, error) { return guardrails.AuditPatch(patch) }
 
 func printAudit(w io.Writer, rep auditReport) {
 	if len(rep.Findings) == 0 {

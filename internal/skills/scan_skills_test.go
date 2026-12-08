@@ -133,6 +133,22 @@ func TestScanClaudeSkills_MalformedYamlSkipped(t *testing.T) {
 	}
 }
 
+// TestScanClaudeSkills_BOMAndCRLF: a SKILL.md saved with a BOM and CRLF
+// line ends is read like the pack loader reads it (one splitter,
+// config.SplitMarkdownFrontMatter), not dropped as "missing frontmatter".
+func TestScanClaudeSkills_BOMAndCRLF(t *testing.T) {
+	t.Parallel()
+	proj := t.TempDir()
+	writeSkill(t, proj, "bom-skill", "\xEF\xBB\xBF"+strings.ReplaceAll(wellFormed, "\n", "\r\n"))
+	skills, err := scanClaudeSkills(proj, "")
+	if err != nil {
+		t.Fatalf("scanClaudeSkills: %v", err)
+	}
+	if len(skills) != 1 || skills[0].Name != "my-skill" || skills[0].Description != "Use when X happens" {
+		t.Fatalf("expected the BOM/CRLF skill to parse, got %#v", skills)
+	}
+}
+
 func TestScanClaudeSkills_EmptyDirReturnsNilNil(t *testing.T) {
 	t.Parallel()
 	skills, err := scanClaudeSkills(t.TempDir(), "")

@@ -1,20 +1,25 @@
-// Skill cost split by provider (claude / codex / shared), inferred from each
-// skill's source path (#200; moved from Settings → SkillsCard).
+// Skill cost split by provider (claude / codex / omp / shared), inferred from
+// each skill's source path (#200; moved from Settings → SkillsCard).
 
 import { useMemo } from 'react';
 import type { Skill, SkillsInventory } from '../../../types/schemas';
-import { PROVIDER_FILL, classifyProvider, fmtTokens } from './skillsFormat';
-
-const PROVIDERS = ['claude', 'codex', 'shared'] as const;
+import {
+  PROVIDER_FILL,
+  SKILL_PROVIDERS as PROVIDERS,
+  type SkillProvider,
+  classifyProvider,
+  fmtTokens,
+} from './skillsFormat';
 
 export function ProviderBreakdown({ inventory }: { inventory: SkillsInventory }) {
   const stats = useMemo(() => {
     const allSkills: Skill[] = [...(inventory.Skills ?? [])];
     for (const p of inventory.Plugins ?? []) allSkills.push(...(p.Skills ?? []));
 
-    const byProvider = {
+    const byProvider: Record<SkillProvider, { count: number; tokens: number }> = {
       claude: { count: 0, tokens: 0 },
       codex: { count: 0, tokens: 0 },
+      omp: { count: 0, tokens: 0 },
       shared: { count: 0, tokens: 0 },
     };
     for (const s of allSkills) {
@@ -25,8 +30,8 @@ export function ProviderBreakdown({ inventory }: { inventory: SkillsInventory })
     return byProvider;
   }, [inventory]);
 
-  const total = stats.claude.tokens + stats.codex.tokens + stats.shared.tokens;
-  const max = Math.max(1, stats.claude.tokens, stats.codex.tokens, stats.shared.tokens);
+  const total = PROVIDERS.reduce((sum, p) => sum + stats[p].tokens, 0);
+  const max = Math.max(1, ...PROVIDERS.map((p) => stats[p].tokens));
 
   return (
     <div className="glass-panel px-5 py-[18px]">
@@ -62,6 +67,7 @@ export function ProviderBreakdown({ inventory }: { inventory: SkillsInventory })
         Total skill cost: {fmtTokens(total)}. Provider is inferred from the source path:{' '}
         <code className="font-mono">~/.claude/skills/</code> = claude,{' '}
         <code className="font-mono">~/.codex/skills/</code> = codex,{' '}
+        <code className="font-mono">.omp/skills/</code> = omp,{' '}
         <code className="font-mono">~/.agents/skills/</code> = shared (loaded by both).
       </p>
     </div>

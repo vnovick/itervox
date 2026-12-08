@@ -28,6 +28,7 @@ func ifaceSet(v any) map[string]bool {
 	_, sm := v.(tracker.ScopeManager)
 	_, sma := v.(tracker.ScopeMatcher)
 	_, fm := v.(tracker.FilterManager)
+	_, pcr := v.(tracker.ProjectContextReader)
 	_, up := v.(interface{ Upstream() tracker.Tracker })
 	_, sps := v.(interface {
 		SetPendingStates(func() map[string]string)
@@ -38,7 +39,7 @@ func ifaceSet(v any) map[string]bool {
 	})
 	return map[string]bool{"RateLimiter": rl, "DetailBatcher": db, "IdempotentCommenter": ic, "ProjectManager": pm,
 		"StateListSetter": sls, "ScopeManager": sm, "ScopeMatcher": sma, "FilterManager": fm,
-		"Upstream": up, "SetPendingStates": sps, "Forget": fg, "TrackerCopy": tc}
+		"Upstream": up, "SetPendingStates": sps, "Forget": fg, "TrackerCopy": tc, "ProjectContextReader": pcr}
 }
 
 // TestWithTasksKeepsTheTrackersInterfaces (#251): joined with local tasks,
@@ -126,4 +127,61 @@ func TestWithTasksRoutesByID(t *testing.T) {
 	match, known := sm.MatchesFilter(domain.Issue{ID: "TASK-1", Identifier: "TASK-1"})
 	assert.True(t, match)
 	assert.True(t, known)
+}
+
+// knowledgeLinear is a Linear client whose project brief reads are
+// answered from fixtures (no network), counting the calls.
+type knowledgeLinear struct {
+	*linear.Client
+	pcCalls, gcCalls int
+	gcIDs            []string
+}
+
+func (k *knowledgeLinear) FetchProjectContext(_ context.Context, slug string) (domain.ProjectContext, error) {
+	k.pcCalls++
+	return domain.ProjectContext{Slug: slug, Name: "Checkout"}, nil
+}
+
+func (k *knowledgeLinear) FetchGoalChain(_ context.Context, issueID string) (domain.GoalChain, error) {
+	k.gcCalls++
+	k.gcIDs = append(k.gcIDs, issueID)
+	return domain.GoalChain{ProjectSlug: "checkout"}, nil
+}
+
+// TestWithTasksForwardsProjectContext (project brief): over Linear (and the
+// store over Linear) the join forwards the project context and a tracker
+// issue's goal chain to the tracker, and answers a local task's goal chain
+// itself (the zero chain) without a tracker read.
+func TestWithTasksForwardsProjectContext(t *testing.T) {
+	ctx := context.Background()
+	for _, stored := range []bool{false, true} {
+		kl := &knowledgeLinear{Client: linear.NewClient(linear.ClientConfig{APIKey: "x", ProjectSlug: "p"})}
+		var tr tracker.Tracker = kl
+		if stored {
+			ls, _, err := store.Wrap(kl, store.Config{Path: filepath.Join(t.TempDir(), "l.json"), SyncInterval: time.Minute})
+			require.NoError(t, err)
+			tr = ls
+		}
+		tasks := local.New(local.Config{Dir: t.TempDir(), Prefix: local.TaskPrefix, ActiveStates: []string{"Todo"}, TerminalStates: []string{"Done"}})
+		joined := local.WithTasks(tr, tasks)
+		r, ok := joined.(tracker.ProjectContextReader)
+		require.True(t, ok, "stored=%v", stored)
+
+		pc, err := r.FetchProjectContext(ctx, "checkout")
+		require.NoError(t, err)
+		assert.Equal(t, "Checkout", pc.Name, "stored=%v", stored)
+		assert.Equal(t, 1, kl.pcCalls, "stored=%v", stored)
+
+		gc, err := r.FetchGoalChain(ctx, "6f1c2a52-0b5e-4b8e-9a59-0d2e3f4a5b6c")
+		require.NoError(t, err)
+		assert.Equal(t, "checkout", gc.ProjectSlug, "stored=%v: a tracker issue's chain comes from the tracker", stored)
+		assert.Equal(t, []string{"6f1c2a52-0b5e-4b8e-9a59-0d2e3f4a5b6c"}, kl.gcIDs, "stored=%v", stored)
+
+		task, err := joined.(local.TaskCreator).CreateLocalTask(ctx, "A task", "", "Todo")
+		require.NoError(t, err)
+		gc, err = r.FetchGoalChain(ctx, task.ID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.GoalChain{}, gc, "stored=%v: a local task has no goal chain", stored)
+		assert.Equal(t, 1, kl.gcCalls, "stored=%v: and costs no tracker read", stored)
+	}
 }

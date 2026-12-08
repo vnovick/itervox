@@ -135,21 +135,50 @@ func TestReviewerChangeDetection(t *testing.T) {
 // flags the commit; the baseline is dropped once the review was checked.
 func TestReviewerBaselineSurvivesARetry(t *testing.T) {
 	ws, git := reviewRepo(t)
-	first, ok := reviewerBaseline(context.Background(), ws, "ENG-1", "reviewer", true)
+	first, ok, err := reviewerBaseline(context.Background(), ws, "ENG-1", "reviewer", true)
+	require.NoError(t, err)
 	require.True(t, ok)
 	git(ws, "commit", "-q", "--allow-empty", "-m", "reviewer fix") // then the turn fails
 
-	again, ok := reviewerBaseline(context.Background(), ws, "ENG-1", "reviewer", false)
+	again, ok, err := reviewerBaseline(context.Background(), ws, "ENG-1", "reviewer", false)
+	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, first.Head, again.Head, "the retry reuses the first baseline")
 	now, _ := captureReviewerBranchState(context.Background(), ws)
 	assert.NotEmpty(t, reviewerChanges(context.Background(), ws, again, now), "the earlier commit is still flagged")
 
 	// A new review round never reuses a file left by an abandoned one.
-	fresh, _ := reviewerBaseline(context.Background(), ws, "ENG-1", "reviewer", true)
+	fresh, _, _ := reviewerBaseline(context.Background(), ws, "ENG-1", "reviewer", true)
 	assert.Equal(t, now.Head, fresh.Head, "a new review starts from the current branch")
 
 	clearReviewerBaseline(ws, "ENG-1", "reviewer")
-	_, err := os.Stat(reviewerBaselinePath(ws, "ENG-1", "reviewer"))
+	_, err = os.Stat(reviewerBaselinePath(ws, "ENG-1", "reviewer"))
 	assert.True(t, os.IsNotExist(err))
+}
+
+// TestReviewerBaselineWriteFailureIsNotTracked: a baseline that cannot be
+// recorded is reported, not silently treated as tracked. Without the file a
+// retry would take the branch after the failed turn as its baseline and
+// miss the reviewer's commit, so the review counts as a block instead.
+func TestReviewerBaselineWriteFailureIsNotTracked(t *testing.T) {
+	ws, git := reviewRepo(t)
+	// A regular file where the issue's review dir goes: the write fails
+	// even as root.
+	require.NoError(t, os.MkdirAll(filepath.Join(ws, ".itervox", "review"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(ws, ".itervox", "review", "ENG-1"), []byte("x"), 0o644))
+
+	_, ok, err := reviewerBaseline(context.Background(), ws, "ENG-1", "reviewer", true)
+	require.Error(t, err, "the failed write is reported")
+	assert.False(t, ok, "an unrecorded baseline is not tracked")
+	git(ws, "commit", "-q", "--allow-empty", "-m", "reviewer fix") // then the turn fails
+
+	_, ok, err = reviewerBaseline(context.Background(), ws, "ENG-1", "reviewer", false)
+	require.Error(t, err, "the retry cannot know what the reviewer first found")
+	assert.False(t, ok)
+
+	// The worker turns the unknown baseline into a block: the reviewer's
+	// approve does not count.
+	v := applyReviewerBlock(ReviewVerdict{Verdict: ReviewVerdictApprove}, nil, reviewerBaselineUnknownReason(err))
+	assert.Equal(t, ReviewVerdictBlock, v.Verdict)
+	assert.Contains(t, v.Reasons[0], "could not be recorded")
 }

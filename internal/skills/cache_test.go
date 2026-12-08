@@ -260,3 +260,41 @@ func TestTrackedPathsFor_ReturnsBothScopes(t *testing.T) {
 		t.Errorf("expected proj+home tracked: proj=%v home=%v", foundProj, foundHome)
 	}
 }
+
+// Get must not write into the inventory it has already handed out: callers
+// (the inventory handler's JSON encoder, Analyze) read it without the lock.
+func TestCache_GetDoesNotWriteSharedInventory(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	tracked := filepath.Join(dir, "file.txt")
+	if err := os.WriteFile(tracked, []byte("v1"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	c := NewCache()
+	if err := c.Refresh(func() (*Inventory, error) { return &Inventory{}, nil }, []string{tracked}); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if err := os.WriteFile(tracked, []byte("v2"), 0o644); err != nil {
+		t.Fatalf("rewrite: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 50; j++ {
+				inv := c.Get()
+				if inv == nil || !inv.Stale { // unlocked read, like the handler's encoder
+					t.Errorf("Get() = %+v, want a stale inventory", inv)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if a, b := c.Get(), c.Get(); a != b {
+		t.Errorf("repeated stale Get returned different pointers")
+	}
+}

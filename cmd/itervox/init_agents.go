@@ -98,8 +98,11 @@ func ensureItervoxGitignore(itervoxDir string) error {
 	// the same way, as are the hub's member tokens hub-<scope>-token.json
 	// (#228). attest.key is the signed-checks private key and attestations/
 	// the per-run signed records; attest.pub, the public key, is left
-	// committable so others can verify.
-	lines := []string{".env", "HEARTBEAT.md", "daemon.pid", "dashboard_url", "STARTUP_ERROR.md", "logs/", "runtime/", "run/", "/*.json", "!/rules.json", "!/memory.json", "/tokens.json", "/tokens.json.lock", "/mcp-token.json", "/hub-*-token.json", "/rules.local.json", "/settings.local.jsonc", "bin/", "*.db", "evals/", "/attest.key", "attestations/"}
+	// committable so others can verify. packs.lock.json is the committed
+	// pack lock (docs/design/packs.md §7), carved out like rules.json; a
+	// pack install's staging and in-progress directories under packs/ are
+	// never committed, nor the lock's flock sidecar packs.lock.json.lock.
+	lines := []string{".env", "HEARTBEAT.md", "daemon.pid", "dashboard_url", "STARTUP_ERROR.md", "logs/", "runtime/", "run/", "/*.json", "!/rules.json", "!/memory.json", "!/packs.lock.json", "/packs/.staging-*/", "/packs/**/.installing-*/", "/packs.lock.json.lock", "/tokens.json", "/tokens.json.lock", "/mcp-token.json", "/hub-*-token.json", "/rules.local.json", "/settings.local.jsonc", "bin/", "*.db", "evals/", "/attest.key", "attestations/"}
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("itervox init: read %s: %w", path, err)
@@ -328,6 +331,7 @@ the dashboard miss an inferred relation over showing a false one.
 - Prioritize real bugs, regressions, race conditions, missing tests, and security issues.
 - Do not edit files, commit, push or move the issue. Itervox flags a reviewer that changes the branch and counts its verdict as a block.
 - Record your verdict at the path the "## Review Verdict (required)" block names: approve, or block with reasons and line comments the implementer must address. Itervox posts it on the issue.
+- Tag each line comment with a priority: P0 must fix (blocks merge; never approve with one), P1 should fix before merge, P2 fix soon, P3 nit.
 
 ## Done Criteria
 - The verdict file is written; every block reason is specific and actionable.

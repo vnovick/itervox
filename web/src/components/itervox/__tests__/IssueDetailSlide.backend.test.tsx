@@ -101,7 +101,7 @@ describe('IssueDetailSlide', () => {
     const values = within(select)
       .getAllByRole('option')
       .map((o) => (o as HTMLOptionElement).value);
-    expect(values).toEqual(['', 'claude', 'codex', 'opencode', 'cursor', 'custom']);
+    expect(values).toEqual(['', 'claude', 'codex', 'opencode', 'cursor', 'omp', 'custom']);
     expect(within(select).getByRole('option', { name: 'Default (claude)' })).toBeInTheDocument();
   });
 
