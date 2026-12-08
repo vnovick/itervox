@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/knowledge"
 )
 
 // backendSwitchNoticeHeading is the heading of the daemon-owned prompt block
@@ -135,5 +136,7 @@ func runBindings(timestamp, handoffPath, prBaseBranch, evidencePath string, n *B
 			run["limit_resets_at"] = n.LimitResetsAt.UTC().Format(time.RFC3339)
 		}
 	}
-	return map[string]any{"run": run}
+	// The project brief: `project` is always bound (strict variables); the
+	// worker fills it when the run has project context.
+	return map[string]any{"run": run, "project": projectBindings("", knowledge.Block{})}
 }

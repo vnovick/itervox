@@ -1,18 +1,16 @@
 package skills
 
 import (
-	"bytes"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/vnovick/itervox/internal/config"
 )
 
 // The omp agent and command file rules shared by the inventory
 // (readOmpAgents, readOmpCommands) and `itervox init --from-omp`, so the
 // two never disagree on which files omp loads.
-
-// utf8BOM is the byte order mark an editor may put first in a file.
-var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
 // SplitOmpFrontmatter splits an omp Markdown file (agent or command) into
 // its YAML frontmatter and body: a leading UTF-8 BOM is dropped, CRLF line
@@ -20,22 +18,11 @@ var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 // false when the file has no (closed) frontmatter; body is then the whole
 // text.
 func SplitOmpFrontmatter(data []byte) (front []byte, body string, ok bool) {
-	text := strings.ReplaceAll(string(bytes.TrimPrefix(data, utf8BOM)), "\r\n", "\n")
-	rest, found := strings.CutPrefix(text, "---\n")
-	if !found {
-		return nil, text, false
+	f, b, ok := config.SplitMarkdownFrontMatter(data)
+	if ok && f == nil {
+		f = []byte{} // an empty block is frontmatter
 	}
-	if strings.HasPrefix(rest, "---") {
-		// Empty frontmatter.
-		_, after, _ := strings.Cut(rest, "\n")
-		return []byte{}, after, true
-	}
-	head, tail, closed := strings.Cut(rest, "\n---")
-	if !closed {
-		return nil, text, false
-	}
-	_, body, _ = strings.Cut(tail, "\n")
-	return []byte(head), body, true
+	return f, string(b), ok
 }
 
 // OmpMarkdownFiles lists the omp agent or command files directly in dir

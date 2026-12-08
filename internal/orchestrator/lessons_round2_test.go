@@ -76,28 +76,21 @@ func TestLessonProposedFromRepeatedReviewerAsk(t *testing.T) {
 			RunEntry: &RunEntry{Issue: issue, TerminalReason: TerminalSucceeded}})
 		return run.RunID
 	}
-	noLessonEvent := func(msg string) {
+	noLessonEvent := func(issue domain.Issue, msg string) {
 		t.Helper()
-		for {
-			select {
-			case ev := <-o.events:
-				require.NotEqual(t, EventLessonDrafted, ev.Type, msg)
-			default:
-				return
-			}
-		}
+		noLessonDrafted(t, o, &state, issue.Identifier, 0, msg)
 	}
 
 	first := review(eng1, ReviewVerdict{Verdict: ReviewVerdictBlock, Reasons: []string{
 		"Add a regression test for the bug fix before merging the change.",
 	}})
-	noLessonEvent("a first ask is not a lesson yet")
+	noLessonEvent(eng1, "a first ask is not a lesson yet")
 	require.Len(t, state.ReviewerAsks, 1, "the ask is recorded")
 
 	review(eng2, ReviewVerdict{Verdict: ReviewVerdictApprove, Reasons: []string{"Add a regression test for the bug fix before merging the change."}})
-	noLessonEvent("an approval asks for nothing")
+	noLessonEvent(eng2, "an approval asks for nothing")
 	review(eng2, ReviewVerdict{Verdict: ReviewVerdictBlock, Reasons: []string{"no parseable verdict recorded: add a regression test for the bug fix"}})
-	noLessonEvent("the daemon's synthetic reason is not a reviewer's ask")
+	noLessonEvent(eng2, "the daemon's synthetic reason is not a reviewer's ask")
 
 	second := review(eng2, ReviewVerdict{Verdict: ReviewVerdictBlock, Reasons: []string{
 		"Please add a regression test for this bug fix before merging.",
@@ -184,8 +177,7 @@ func TestLessonProposedFromRevertedAgentPR(t *testing.T) {
 	f.state = f.o.tickPrelude(t.Context(), f.state, now.Add(revertScanEvery+time.Minute))
 	awaitScan()
 	assert.Equal(t, int64(2), scans.Load())
-	assert.Len(t, f.state.LessonProposals["ENG-1"], 1, "a revert seen before is not proposed again (no drafting slot taken)")
-	require.Empty(t, f.o.events, "a revert seen before is not proposed again")
+	noLessonDrafted(t, f.o, &f.state, "ENG-1", 1, "a revert seen before is not proposed again (no drafting slot taken)")
 	assert.Len(t, f.lessons(t), 1)
 
 	// A failed scan is logged and frees the next one.
@@ -225,7 +217,7 @@ func TestRecipeLessonFromHardWonSuccess(t *testing.T) {
 	r1 := f.start(t)
 	writeHandoff("2026-10-01T09-00-00Z_implementer.md", "# ENG-1\n\n## Summary\n\nRetried.\n")
 	exit(r1, TerminalSucceeded)
-	require.Empty(t, f.o.events, "one failure and a short run is not hard-won")
+	noLessonDrafted(t, f.o, &f.state, "ENG-1", 0, "one failure and a short run is not hard-won")
 
 	// Two failures, then a success with nothing recorded in between.
 	a := f.start(t)
