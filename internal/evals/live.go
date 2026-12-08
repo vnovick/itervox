@@ -21,6 +21,9 @@ import (
 	"github.com/vnovick/itervox/internal/atomicfs"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/orchestrator"
+	// A live eval loads the project's configuration, packs included
+	// (docs/design/packs.md): link the pack resolver.
+	_ "github.com/vnovick/itervox/internal/packs"
 )
 
 // LiveOptInEnv must be "1" for RunLive to start any agent: live mode spends

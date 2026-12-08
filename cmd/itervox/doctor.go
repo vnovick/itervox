@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/packs"
 	"github.com/vnovick/itervox/internal/profiles"
 	"github.com/vnovick/itervox/internal/server"
 	"github.com/vnovick/itervox/internal/skills"
@@ -176,6 +177,9 @@ type DoctorReport struct {
 	// GitignoreMissingLines reports missing required lines in .itervox/.gitignore,
 	// if the file exists but is incomplete.
 	GitignoreMissingLines []string
+	// StaleKnowledgeBriefs are the projects whose approved brief the last
+	// refresh found stale (the project brief), each with what changed.
+	StaleKnowledgeBriefs []string
 	// UnresolvableProfileCommands lists "profile: command" pairs whose agent
 	// binary is not on PATH. Without this, a mis-resolved command surfaced
 	// only at dispatch time as a runtime failure buried in the daemon log —
@@ -244,6 +248,13 @@ type DoctorReport struct {
 	// verify check is defined by a file outside the human lane. Never
 	// changes the exit code.
 	Lanes LanesCheck
+	// Packs are the findings about the enabled packs (docs/design/packs.md
+	// §11); an error-level finding (lock mismatch, incompatible daemon
+	// version, no installed version) fails doctor.
+	Packs []packs.Finding
+	// packsCfg is the loaded config the packs section names enabled packs
+	// from; nil when the workflow did not load.
+	packsCfg *config.Config
 	// TerminalWriteWarning: sessions.terminal_write is set on Windows,
 	// which has no live terminal, so the setting does nothing. Never
 	// changes the exit code.
@@ -450,6 +461,7 @@ func collectDoctorReport(workflowPath string) (DoctorReport, *config.Config) {
 		}
 	}
 	report.APIToken = doctorAPITokenSource(workflowPath, cfg)
+	report.StaleKnowledgeBriefs = staleKnowledgeBriefs(workflowPath) // the project brief: files only
 
 	// Gitignore completeness check: verify that .itervox/.gitignore contains
 	// all required lines. If the file exists but is incomplete (e.g., after a
@@ -518,6 +530,7 @@ func collectDoctorReport(workflowPath string) (DoctorReport, *config.Config) {
 		report.MemoryEmbeddingsWarning = cfg.Memory.EmbeddingsKeyWarning()
 	}
 	report.Lanes = checkLanes(cfg)
+	report.Packs, report.packsCfg = checkPacks(workflowPath, cfg), cfg
 	if cfg != nil {
 		report.TerminalWriteWarning = config.TerminalWriteIgnored(cfg.Sessions, doctorGOOS)
 	}
@@ -572,6 +585,9 @@ func doctorExitCode(report DoctorReport) int {
 		exitCode = 1
 	case report.Isolation.Failing():
 		// #258: every run of those profiles is refused.
+		exitCode = 1
+	case packs.HasErrors(report.Packs):
+		// A pack the daemon refuses (lock mismatch, incompatible version).
 		exitCode = 1
 	}
 	return exitCode
@@ -679,8 +695,12 @@ func renderDoctorReport(r DoctorReport) string {
 		fmt.Fprintf(&b, "WARNING: %s\n", r.MemoryEmbeddingsWarning)
 	}
 	renderLanesCheck(&b, r.Lanes)
+	renderPacksCheck(&b, r.Packs, r.packsCfg)
 	if r.TerminalWriteWarning != "" {
 		fmt.Fprintf(&b, "WARNING: %s\n", r.TerminalWriteWarning)
+	}
+	for _, s := range r.StaleKnowledgeBriefs {
+		fmt.Fprintf(&b, "WARNING: project brief is stale: %s — review the proposal with `itervox knowledge status`\n", s)
 	}
 	if len(r.GitignoreMissingLines) > 0 {
 		fmt.Fprintf(&b, "WARNING: .itervox/.gitignore missing lines (add to prevent accidental commits): %s — run `itervox init --update --workflow %s` to fix\n",

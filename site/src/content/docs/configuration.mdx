@@ -11,7 +11,7 @@ Itervox is configured entirely through a single `WORKFLOW.md` file in your proje
 
 Run `itervox init` in your project directory to generate a starter file for Linear or GitHub.
 
-Every runtime section — `agent`, `automations`, `dependencies`, `hooks`, `hub`, `memory`, `polling`, `server`, `tracker` and `workspace` — can also come from [settings files](#settings-files-jsonc-layers) shared by every project or kept per project. The project and local files win over the same key in `WORKFLOW.md`; your user file holds personal defaults, which a project's `WORKFLOW.md` overrides. `itervox init` writes these sections to `.itervox/settings.jsonc`. Keeping them in the front matter still works but is deprecated: `itervox init --update` moves them to `.itervox/settings.jsonc` and leaves the prompt in `WORKFLOW.md` (see [Moving settings out of WORKFLOW.md](/guides/settings-migration/)).
+Every runtime section — `agent`, `automations`, `dependencies`, `hooks`, `hub`, `memory`, `packs`, `polling`, `server`, `tracker` and `workspace` — can also come from [settings files](#settings-files-jsonc-layers) shared by every project or kept per project. The project and local files win over the same key in `WORKFLOW.md`; your user file holds personal defaults, which a project's `WORKFLOW.md` overrides. `itervox init` writes these sections to `.itervox/settings.jsonc`. Keeping them in the front matter still works but is deprecated: `itervox init --update` moves them to `.itervox/settings.jsonc` and leaves the prompt in `WORKFLOW.md` (see [Moving settings out of WORKFLOW.md](/guides/settings-migration/)).
 
 ---
 
@@ -1066,6 +1066,31 @@ To migrate: rewrite each `schedules:` entry as an `automations:` entry with `tri
 
 ---
 
+## packs
+
+A pack is a directory or zip with an `itervox-pack.jsonc` manifest that adds ready-made profiles, playbooks and rules to a project, bounded by a **permissions envelope** (see the [pack design](https://github.com/vnovick/itervox/blob/main/docs/design/packs.md) and the [manifest schema](https://itervox.dev/schema/pack.schema.json)). `itervox pack install DIR|ZIP` shows the envelope, the exact `verify` commands, the MCP servers and the tools the pack needs, then copies it to `.itervox/packs/<publisher>/<name>/<version>/` and records the SHA-256 of every file in `.itervox/packs.lock.json` (both committable). The daemon refuses a pack whose files no longer match the lock.
+
+`packs` is a list section of the settings files (a file sets the whole list); `itervox pack enable` / `disable` edit it:
+
+```jsonc
+// .itervox/settings.jsonc
+"packs": [{ "name": "acme/secfix", "version": "^1.2", "profiles": ["fixer", "reviewer"] }]
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | string | `publisher/name` of an installed pack. |
+| `version` | string | A semver range (`^1.2`, `~1.2.3`, `>=1.0 <2`, `1.2.0`); the highest installed version in it is used. |
+| `profiles` | string[] | The pack profiles to enable; all when absent. |
+| `override_permissions` | bool | Lets project settings loosen the pack's envelope. Honoured only in `.itervox/settings.local.jsonc`; `itervox doctor` and each run's history show it. |
+| `cursor_approve_repo_mcps` | bool | Lets a pack's MCP servers reach Cursor CLI when the repository has its own `.cursor/mcp.json` (merged into a copy for the run, approving the repository's servers too). Honoured only in `.itervox/settings.local.jsonc`; `itervox doctor` shows it. |
+
+Pack content has the lowest precedence. Its profiles appear as `<packname>.<profile>` (for `acme/secfix`, `secfix.fixer`), its playbooks as `<packname>.<name>`, and its rule ids are prefixed `<packname>.`; a project profile, playbook or rule with the same full name wins. The envelope (`isolation`, `egress`, `egress_allow`, `egress_defaults`, `push`, `permission_mode`, `allowed_actions`, `lanes`) is the default of the pack's profiles and a ceiling: project settings that loosen it (`isolation: none`, `egress: off` under an envelope with `egress: allowlist`, a host in the profile's or `agent.egress_allow` that no envelope entry covers, `egress_defaults: true` where the envelope sets `false`, `push: agent`, `permission_mode: bypass`, an action outside `allowed_actions`, excluding a human-lane path, `guardrails.enabled: false` under `push: daemon` or lanes) fail the load with an error naming the pack and the key. An envelope with `egress: allowlist` gives each pack profile [`egress: allowlist`](/guides/isolation/#network-egress-allowlist) with the envelope's hosts as its `egress_allow`; it needs `isolation: process` (a manifest without it fails validation, and a profile that would run with the allowlist but without process isolation fails the load, as for any profile). Each run records `pack: name@version` and the lock hash, and the pack is part of its prompt digest. Read at load time.
+
+At run time the pack's skills are written into the worktree for the run (or listed in a `## Skills` prompt block for a backend the manifest marks `inlined`), its MCP servers reach the backend's CLI by its own route, and a pack profile keeps the pack's model and flags when the issue's backend changes; a run that cannot get its MCP servers is refused before the agent starts. `itervox pack import` converts a Claude Code plugin, Codex skills, Cursor rules or an OpenCode tree into a pack, and `itervox pack update` installs a newer version within the enabled range. See [Packs](/guides/packs/).
+
+---
+
 ## dependencies
 
 Controls the dependency graph: which inferred (LLM-detected) edges are trusted enough to hold dispatch, how eligible issues are ordered, and when a long-blocked issue escalates for attention.
@@ -1379,6 +1404,31 @@ memory:
     profile: template      # never call an agent to draft
     auto_approve:
       private: true        # your own lessons apply at once
+```
+
+---
+
+## knowledge
+
+The [project brief](/guides/project-brief/): a per-project brief compiled from the tracker's project overview, documents, initiatives and milestones, approved by a person, plus each issue's goal chain (initiative, project and milestone names → parent issues), given to runs as an untrusted-data block. Linear only (GitHub and local issues have no project context). A layered section: set it in `.itervox/settings.jsonc`. Read at startup; the brief files are read again for every run.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `false` | Read project context from the tracker, propose briefs for approval, and give runs the approved brief plus the goal chain. Off by default: it spends tracker requests and drafting tokens, and adds tracker text to prompts. Off, runs get nothing and their prompt digests are unchanged. |
+| `token_budget` | int | `1500` | The most tokens (estimated at four bytes each) the run's `## Project context` block may take. The goal chain takes up to a third, the brief the rest. |
+| `refresh_interval_hours` | int | `24` | How often each project's sources are re-read and compared with its brief; at most one drafting call per project per interval. `itervox knowledge refresh` and the dashboard's Refresh button skip the wait. |
+| `auto_approve_template` | bool | `false` | Write a brief compiled by the deterministic template (the cited sources, truncated to fit) without an approval step. A brief an agent drafted always waits for approval. |
+| `draft_profile` | string | the reviewer profile | The profile whose backend summarises the sources into a brief, in one short call with no tools in an empty temporary directory (sandbox permission mode). `template`, or no usable profile: the deterministic template, no agent call. A failed, over-budget or unusable call also falls back to the template. |
+| `draft_token_budget` | int | `12000` | The most tokens the drafting call may use; past it the template is used. |
+| `draft_timeout_ms` | int | `120000` | The drafting call's time limit; past it the template is used. |
+
+Zero or negative limits fall back to their defaults.
+
+```jsonc
+// .itervox/settings.jsonc
+{
+  "knowledge": { "enabled": true, "draft_profile": "template" }
+}
 ```
 
 ---
@@ -1859,7 +1909,7 @@ What earlier runs and the people you work with want remembered. Treat each item 
 
 ## `.itervox` project files
 
-`itervox init` creates `.itervox/.gitignore`, `.itervox/.env`, starter profile files and the task-type playbooks in `.itervox/playbooks/` (#218). Commit `.itervox/agents/**` and `.itervox/playbooks/**`: those files are project agent definitions. `.itervox/playbook_overrides.json` (the per-issue playbook choices) and `.itervox/issue_profiles.json` (the per-issue profile overrides) are runtime state and stay ignored. Do not commit `.itervox/.env`, `.itervox/HEARTBEAT.md`, logs, runtime queue files, or other generated daemon state.
+`itervox init` creates `.itervox/.gitignore`, `.itervox/.env`, starter profile files and the task-type playbooks in `.itervox/playbooks/` (#218). Commit `.itervox/agents/**`, `.itervox/playbooks/**` and the approved project briefs in `.itervox/knowledge/` (`itervox init --update` adds the carve-outs): those files are project agent definitions. Brief proposals and refresh status live in `.itervox/runtime/knowledge/` and stay ignored. `.itervox/playbook_overrides.json` (the per-issue playbook choices) and `.itervox/issue_profiles.json` (the per-issue profile overrides) are runtime state and stay ignored. Do not commit `.itervox/.env`, `.itervox/HEARTBEAT.md`, logs, runtime queue files, or other generated daemon state.
 
 On startup the daemon writes `.itervox/HEARTBEAT.md` atomically with the current workflow path, schema version, dashboard URL, tracker/project, tracker sync status (`## Sync`: mode, last pull, lag, pending writes, next push, last sync error), capacity, automation queue pressure, dependency audit summary, input-required count, retry count, and last notable error. Agents can read it when they need current daemon state; it is generated runtime state, not prompt text.
 
@@ -1887,6 +1937,7 @@ The body of `WORKFLOW.md` (everything after the closing `---`) is a [Liquid](htt
 | `created_at` | string | Issue creation timestamp (ISO 8601). |
 | `updated_at` | string | Issue last update timestamp (ISO 8601). |
 | `attempt` | int\|null | Current retry attempt number. `null` on the first attempt. |
+| `project` | object | The run's [project context](/guides/project-brief/) (`knowledge.enabled`): `project.context` is the whole delimited `## Project context` block, `project.brief` the approved brief, `project.goal_chain` the initiative → project → milestone → parent list, `project.slug` the issue's project. Empty strings when the run has none. Printing any of them turns off the automatic block. |
 | `rules` | object | The run's [rules](#rules-layered-jsonc). `{{ rules }}` prints the `## Rules` block; `rules.must` and `rules.should` print one severity's list; `rules.ids` and `rules.hash` describe the set. Printing it turns off the automatic block. Also available in SOUL.md, INSTRUCTIONS.md and automation instructions. |
 
 ### Example template

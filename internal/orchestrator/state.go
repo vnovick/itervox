@@ -158,6 +158,8 @@ type OrchestratorEvent struct { //nolint:revive
 	Lesson *LessonReport
 	// Reverts reports a reverted-PR scan (EventRevertsScanned, #217).
 	Reverts *RevertScanReport
+	// Knowledge reports a project brief refresh (EventKnowledgeRefreshed).
+	Knowledge *KnowledgeReport
 	// PROutcome is an observed PR state (EventPROutcome).
 	PROutcome *PROutcomeReport
 	// ExternalScan is a discovery pass (EventExternalSessionsDiscovered).
@@ -490,6 +492,14 @@ type RunEntry struct {
 	// "keyword"); empty when it had none. Set once at dispatch (startRun).
 	Playbook       string
 	PlaybookSource string
+	// Pack / PackLockHash name the enabled pack the run's profile came from
+	// ("publisher/name@version") and the lock hash of its files
+	// (docs/design/packs.md §8); PackOverridePermissions is set when the
+	// local layer let project settings loosen that pack's envelope. Set
+	// once at dispatch (startRun); empty for a project profile.
+	Pack                    string
+	PackLockHash            string
+	PackOverridePermissions bool
 	// Steers are the operator messages delivered to this run (#186), redacted
 	// and bounded (maxRunSteers, maxRunSteerBytes); SteersDropped counts the
 	// older ones the bound let go. Appended by the event loop on
@@ -580,6 +590,13 @@ type CompletedRun struct {
 	// Playbook is the task-type playbook the run was given (#218); empty
 	// when it had none.
 	Playbook string `json:"playbook,omitempty"`
+	// Pack / PackLockHash name the pack the run's profile came from and its
+	// lock hash (docs/design/packs.md §8); PackOverridePermissions marks a
+	// run whose pack envelope the local layer let project settings loosen.
+	// Empty for a project profile.
+	Pack                    string `json:"pack,omitempty"`
+	PackLockHash            string `json:"packLockHash,omitempty"`
+	PackOverridePermissions bool   `json:"packOverridePermissions,omitempty"`
 	// Steers are the operator messages delivered to the run (#186), redacted
 	// and bounded; SteersDropped counts older ones the bound let go.
 	Steers        []RunSteer `json:"steers,omitempty"`
@@ -1196,6 +1213,12 @@ type State struct {
 	LessonRevertsSeen  map[string]time.Time
 	RevertScanAt       time.Time
 	RevertScanInFlight bool
+
+	// Knowledge is the project brief's refresh bookkeeping: the projects
+	// polls saw, when each was last refreshed, the operator's refresh
+	// requests and the one refresh in flight (generation-checked by Seq).
+	// Event-loop state, session-scoped, not persisted (knowledge.go).
+	Knowledge KnowledgeState
 
 	// RunContexts holds, per run ID, what the run is doing (#215): its last
 	// assistant step and tool call (redacted, bounded, never tool output),

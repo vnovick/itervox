@@ -1,6 +1,8 @@
 # Packs: format and manifest (v1 draft)
 
-**Status:** Proposed. Nothing here is implemented yet.
+**Status:** v1 implemented on `packs/v1` except signatures, a registry and
+automations/evals wiring; see
+`site/src/content/docs/guides/packs.mdx` for what ships.
 **Date:** 2026-11-28
 
 A pack is a directory, or a zip of one, that installs a ready-made agent crew
@@ -132,8 +134,8 @@ Every file format is one Itervox already reads: profile files follow schema 2
 ```
 
 `verify` entries are the existing `VerifyCheck` shape (`name`, `run`,
-`timeout_ms`). The `egress*` keys follow #349; they are provisional until it
-merges.
+`timeout_ms`). The `egress*` keys are #349's profile keys (`agent.egress`,
+`egress_allow`, `egress_defaults`).
 
 ## 4. Permissions envelope
 
@@ -141,9 +143,17 @@ A pack's `permissions` are a ceiling, not a suggestion.
 
 - **Defaults.** A profile that comes from a pack takes the pack's isolation,
   egress, push mode, permission mode and lanes unless the project sets a
-  stricter value.
+  stricter value. With `egress: allowlist` the profile runs with egress
+  allowlist, the envelope's hosts as its `egress_allow` and the envelope's
+  `egress_defaults`. An allowlist holds only inside the sandbox, so a
+  manifest with `egress: allowlist` must set `isolation: process`, and a
+  load where a pack profile would run with the allowlist but without
+  process isolation fails (`config.ValidateEgress`), so no run carries an
+  allowlist nothing enforces.
 - **Loosening is refused at load.** Project settings that would loosen the
-  envelope (`isolation: none`, a host outside `egress_allow`, `push: agent`,
+  envelope (`isolation: none`, `egress: off`, a host in the profile's or
+  `agent.egress_allow` that no `egress_allow` entry covers, default hosts the
+  envelope turned off, `push: agent`,
   `permission_mode: bypass`, removing a human-lane path) fail config load with
   an error naming the pack and the key. The only way through is
   `packs[].override_permissions: true` in the **local** layer
@@ -215,10 +225,15 @@ flags, so nothing is written into the repository's own config:
 | Backend | Delivery |
 |---|---|
 | Claude Code | `--mcp-config <generated JSON>` (`mcpServers` shape) |
-| Codex | `-c mcp_servers.<name>.command=...` overrides (a project `.codex/config.toml` is ignored when the project is untrusted, so flags are the reliable route) |
-| OpenCode | `OPENCODE_CONFIG_CONTENT` (inline JSON config, merged above the project's `opencode.json` and below managed settings) carrying `mcp.servers.<pack>.<name>` entries (`type: local`, `command`, `environment` values as `{env:NAME}`); nothing is written to disk, and namespaced names never replace the repo's own servers |
+| Codex | `-c mcp_servers.<name>.command=...` / `.args` / `.env_vars` overrides (a project `.codex/config.toml` is ignored when the project is untrusted, so flags are the reliable route) |
+| OpenCode | `OPENCODE_CONFIG_CONTENT` (inline JSON config, merged above the project's `opencode.json` and below managed settings) carrying `mcp.servers.<pack>_<name>` entries (OpenCode's current V2 shape; `type: local`, `command`, `environment` values as `{env:NAME}`); OpenCode still reads the older V1 shape `mcp.<name>`, so `pack import` reads both and a name either shape already uses is refused, as is an `mcp` or `mcp.servers` that is not an object (never overwritten); nothing is written to disk, and namespaced names never replace the repo's own servers |
 | Cursor CLI | no config-path flag; the run writes the servers into the worktree's `.cursor/mcp.json` (`mcpServers`, values as `${env:NAME}` interpolation, so no secret reaches the file) and passes `--approve-mcps`, only when the repo has no `.cursor/mcp.json` of its own (see below); the file is removed when the run exits |
-| omp | no config-path flag found; omp loads project MCP files without asking, so the run writes the pack's servers (`mcpServers` shape) into the worktree's `.omp/mcp.json`, merged into a copy of the repo's own file when it has one, and restores or removes it when the run exits; secret values are passed from the daemon's environment, never written. omp already loads the repo's own servers, so this widens nothing |
+| omp | no config-path flag; omp loads its project `.omp/mcp.json` without asking (unless the operator turned off `mcp.enableProjectConfig`), so no flag is passed and the run writes the pack's servers (`mcpServers` shape) into the worktree's `.omp/mcp.json`, merged into a copy of the repo's own file when it has one, and restores or removes it when the run exits (a merged copy is hidden from `git add` with skip-worktree); values are written as `${NAME}`, which omp expands from its environment, so no secret reaches the file. omp already loads the repo's own servers, so this widens nothing |
+
+Server names are `<pack>_<name>` on every backend: Codex reads a `-c` key
+as a dotted path, so a dot would nest (checked in `codex-rs`
+`utils/cli/src/config_override.rs`), and pack names hold no `_`, so the
+split is unambiguous.
 
 A backend with no confirmed delivery route makes `validate` downgrade that
 backend to "no MCP" and say so; a profile that requires an MCP server is then

@@ -15,6 +15,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -536,6 +537,34 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		}
 	}
 
+	// Packs (docs/design/packs.md §5.2, §5.3): the pack profile's skills
+	// and MCP servers, delivered for this run only, after before_run (which
+	// may clean the worktree) and removed when the run ends, however it
+	// ends. A run that cannot get them does not start.
+	// The flags go on each turn's command (turnCommand), never on
+	// agentCommand, which an input-required entry records for the resume.
+	// The cleanup runs before the exit is sent (deliverExit → runBeforeExit),
+	// never after: handling the exit, the event loop may start a reviewer
+	// on this worktree or clear it at once. The defer covers a path that
+	// ends without an exit; sync.OnceFunc makes the second call a no-op.
+	packCtx, packArgs, packCleanup, packErr := o.preparePackDelivery(ctx, issue.Identifier, profileName, profilesSnap[profileName], backend, wsPath, workerHost)
+	packCleanup = sync.OnceFunc(packCleanup)
+	defer packCleanup()
+	ctx = withBeforeExit(packCtx, packCleanup)
+	turnCommand := agentCommand
+	if packErr == nil {
+		turnCommand, packErr = agent.AppendCommandArgs(agentCommand, packArgs)
+	}
+	if packErr != nil {
+		slog.Warn("worker: pack delivery failed; run not started",
+			"issue_id", issue.ID, "issue_identifier", issue.Identifier, "profile", profileName, "backend", backend, "error", packErr)
+		if o.logBuf != nil {
+			o.logBuf.Add(issue.Identifier, makeBufLineWithSession("ERROR", fmt.Sprintf("worker: run not started: %v", packErr), runLogID))
+		}
+		o.sendExit(ctx, issue, attempt, TerminalFailed, packErr)
+		return
+	}
+
 	var claudeSessionID *string
 	// Pre-populate sessionID for --resume when this worker is continuing an
 	// existing agent session (pause/resume or input-required resume).
@@ -612,6 +641,11 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// agent.
 	memSel := o.runMemory(ctx, profileName, issue, ruleSet)
 	memoryReported := false
+	// The project brief: the approved brief plus the issue's goal chain
+	// (read here, off the event loop), as an untrusted-data block right
+	// after the issue, unless a template prints `project` itself.
+	projectCtx := o.runProjectContext(ctx, issue)
+	runVars["project"] = projectBindings(issue.ProjectSlug, projectCtx)
 	// Result of the most recent after_run hook invocation. When
 	// hooks.after_run_required is set, the final turn's hook result gates
 	// TerminalSucceeded (spec F3: a unit is not done on the agent's
@@ -694,6 +728,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		// input often escalate via tracker / external API calls instead of
 		// exiting input_required, because nothing in their prompt tells them
 		// a reply lane exists.
+		if projectCtx.Text != "" && !projectPlacedByTemplates(promptTemplate, profilesSnap[profileName], automation) {
+			renderedPrompt += "\n\n" + projectCtx.Text
+		}
 		renderedPrompt += "\n\n" + operatorReplyEnvelope
 
 		// Agent handoff plumbing: inline any prior agents' handoffs from the
@@ -744,6 +781,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			Memory:           memSel,
 			Playbook:         pb.Playbook.Block(),
 			TaskInstructions: taskBlock,
+			Skills:           packSkillsBlock(o.cfg.Packs, profileName, profilesSnap[profileName], backend),
 			Template:         promptTemplate,
 			ProfileName:      profileName,
 			Profiles:         profilesSnap,
@@ -873,7 +911,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			logDir = filepath.Join(o.agentLogDir, workspace.SanitizeKey(issue.Identifier))
 		}
 		result, runErr := o.runner.RunTurn(steerCtx, workerLog, onProgress, claudeSessionID, renderedPrompt, wsPath,
-			withRemoteModelServer(withRemoteWorkspacePort(agentCommand, wsPort, workerHost), modelServerEnv, workerHost),
+			withRemoteModelServer(withRemoteWorkspacePort(turnCommand, wsPort, workerHost), modelServerEnv, workerHost),
 			workerHost, logDir, readTimeoutMs, turnTimeoutMs, permissionMode)
 		rcReport.endTurn(result) // #215
 		// #136: the turn's usage counts whatever its outcome; every exit
@@ -2191,6 +2229,9 @@ func (o *Orchestrator) deliverExit(ctx context.Context, issue domain.Issue, ev O
 	// The run is finishing from here: a reconcile tick that runs while this
 	// exit is queued must leave the run to it (#125).
 	markFinishing(ctx)
+	// What the run delivered into the worktree (pack skills, MCP files) is
+	// removed before the loop can act on the exit (C21).
+	runBeforeExit(ctx)
 	ev.RunID = runIDFrom(ctx)
 	settleRunUsage(ctx, ev.RunEntry) // #136: the run's final usage
 	if ev.RunEntry != nil {          // what governs the run, compared with its start (off the loop)
