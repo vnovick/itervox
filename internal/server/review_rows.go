@@ -27,6 +27,8 @@ type ReviewCommentRow struct {
 	Path string `json:"path"`
 	Line int    `json:"line,omitempty"`
 	Body string `json:"body"`
+	// Priority is "P0".."P3", or absent when the reviewer gave none.
+	Priority string `json:"priority,omitempty"`
 }
 
 // ReviewOutcomeRow is the quorum result over every verdict.

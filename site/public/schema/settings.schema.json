@@ -56,6 +56,7 @@
             "codex",
             "opencode",
             "cursor",
+            "omp",
             "custom"
           ],
           "title": "Backend",
@@ -164,6 +165,34 @@
           "x-itervox-group": "SSH",
           "x-itervox-live": true
         },
+        "egress": {
+          "default": "off",
+          "description": "Default for profiles that do not set egress: off, or allowlist (needs isolation: process; the agent has no network of its own and reaches only allowlisted hosts through a proxy Itervox runs per run; git traffic stays with the daemon). Read at load time.",
+          "enum": [
+            "off",
+            "allowlist"
+          ],
+          "title": "Network egress",
+          "type": "string",
+          "x-itervox-group": "Core"
+        },
+        "egress_allow": {
+          "default": [],
+          "description": "Hosts every egress run may reach on top of the defaults: host (ports 443 and 80), host:port, or *.domain. Read at load time.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Egress allowlist",
+          "type": "array",
+          "x-itervox-group": "Core"
+        },
+        "egress_defaults": {
+          "default": true,
+          "description": "Add the backend's model API hosts and the package registries (npm, PyPI, Go proxy, crates.io, RubyGems) to every egress allowlist. Read at load time.",
+          "title": "Egress defaults",
+          "type": "boolean",
+          "x-itervox-group": "Core"
+        },
         "inline_input": {
           "default": false,
           "description": "When an agent asks for input, the tracker issue is the only place to reply (the dashboard reply box is hidden).",
@@ -185,7 +214,7 @@
         },
         "live_steering": {
           "default": false,
-          "description": "Lets a Sessions-panel message reach a running local Claude turn mid-turn (stream-json stdin). Off, and always for Codex and SSH workers, a message is delivered as the next turn's prompt. Keep off when agent.command is a wrapper script that reads stdin to EOF. Read at startup.",
+          "description": "Lets a Sessions-panel message reach a running local Claude turn (stream-json stdin) or omp turn (RPC mode) mid-turn. Off, and always for other backends and SSH workers, a message is delivered as the next turn's prompt. Keep off when agent.command is a wrapper script that reads stdin to EOF. Read at startup.",
           "title": "Live steering",
           "type": "boolean",
           "x-itervox-group": "Core"
@@ -288,6 +317,18 @@
           "title": "Pause dispatch while any issue is in",
           "type": "array",
           "x-itervox-group": "Capacity"
+        },
+        "permission_mode": {
+          "default": "",
+          "description": "Default for runs without a profile and for profiles that do not set permission_mode: bypass (approvals skipped), or sandbox (non-interactive but confined: claude acceptEdits, codex workspace-write, omp approval-mode write). Empty: bypass for dispatched runs, sandbox for New session in the Sessions panel. A profile's own value wins. Read at load time.",
+          "enum": [
+            "",
+            "bypass",
+            "sandbox"
+          ],
+          "title": "Permission mode",
+          "type": "string",
+          "x-itervox-group": "Core"
         },
         "playbooks": {
           "additionalProperties": false,
@@ -758,6 +799,284 @@
       },
       "title": "Hub",
       "type": "object"
+    },
+    "knowledge": {
+      "additionalProperties": false,
+      "description": "The project brief: per-project context from the tracker, approved by a person, given to runs as untrusted data. Read at startup.",
+      "properties": {
+        "auto_approve_template": {
+          "default": false,
+          "description": "Write a brief compiled by the deterministic template (the cited, truncated tracker sources) without an approval step. An agent-drafted brief always waits for approval. Read at startup.",
+          "title": "Auto-approve template briefs",
+          "type": "boolean",
+          "x-itervox-group": "Knowledge"
+        },
+        "draft_profile": {
+          "default": "",
+          "description": "Profile whose backend summarises the sources into a brief in a short, sandboxed, budgeted call. Empty: the reviewer profile; \"template\": never call an agent. Read at startup.",
+          "title": "Drafting profile",
+          "type": "string",
+          "x-itervox-group": "Knowledge"
+        },
+        "draft_timeout_ms": {
+          "default": 120000,
+          "description": "Past this the drafting call is stopped and the template is used. Read at startup.",
+          "minimum": 1,
+          "title": "Drafting timeout (ms)",
+          "type": "integer",
+          "x-itervox-group": "Knowledge"
+        },
+        "draft_token_budget": {
+          "default": 12000,
+          "description": "Past this many tokens the drafting call is stopped and the template is used. Read at startup.",
+          "minimum": 1,
+          "title": "Drafting token budget",
+          "type": "integer",
+          "x-itervox-group": "Knowledge"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Read each project's overview, documents, initiatives and milestones from the tracker (Linear), propose a cited brief for approval, and give runs the approved brief plus the issue's goal chain. Read at startup.",
+          "title": "Project brief",
+          "type": "boolean",
+          "x-itervox-group": "Knowledge"
+        },
+        "refresh_interval_hours": {
+          "default": 24,
+          "description": "How often each project's sources are re-read and compared with its brief; at most one drafting call per project per interval. Read at startup.",
+          "minimum": 1,
+          "title": "Refresh interval (hours)",
+          "type": "integer",
+          "x-itervox-group": "Knowledge"
+        },
+        "token_budget": {
+          "default": 1500,
+          "description": "The most tokens a run's project context block (goal chain + brief) may take. Read at startup.",
+          "minimum": 1,
+          "title": "Prompt budget (tokens)",
+          "type": "integer",
+          "x-itervox-group": "Knowledge"
+        }
+      },
+      "title": "Knowledge",
+      "type": "object"
+    },
+    "memory": {
+      "additionalProperties": false,
+      "description": "Managed memory: the `## Memory` block, how entries are ranked (BM25, optional embeddings) and lesson proposals (#202, #203). Read at load time.",
+      "properties": {
+        "embeddings": {
+          "additionalProperties": false,
+          "properties": {
+            "api_key": {
+              "default": "",
+              "description": "Bearer token for the embeddings endpoint, as a $VAR reference (local servers need none). Read at load time.",
+              "title": "Embeddings API key",
+              "type": "string",
+              "x-itervox-group": "Memory search"
+            },
+            "dimensions": {
+              "default": 0,
+              "description": "Vector size requested from servers that can shorten their vectors. 0: the model's own size. Read at load time.",
+              "minimum": 0,
+              "title": "Embedding dimensions",
+              "type": "integer",
+              "x-itervox-group": "Memory search"
+            },
+            "endpoint": {
+              "default": "",
+              "description": "OpenAI-compatible embeddings URL (e.g. a local Ollama, llama.cpp or LM Studio server at http://127.0.0.1:11434/v1/embeddings). Used only with memory.search hybrid; empty: no embeddings and no network calls. Read at load time.",
+              "title": "Embeddings endpoint",
+              "type": "string",
+              "x-itervox-group": "Memory search"
+            },
+            "model": {
+              "default": "",
+              "description": "Model name sent with each embeddings request. Read at load time.",
+              "title": "Embeddings model",
+              "type": "string",
+              "x-itervox-group": "Memory search"
+            },
+            "timeout_ms": {
+              "default": 2000,
+              "description": "Bound on one embeddings request (at most 10000). A slow or failing server falls back to BM25. Read at load time.",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Embeddings timeout (ms)",
+              "type": "integer",
+              "x-itervox-group": "Memory search"
+            }
+          },
+          "type": "object"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Add the `## Memory` block to each run's prompt. Off, runs get no memory; the Memory page can still edit the files. Read at load time.",
+          "title": "Memory",
+          "type": "boolean",
+          "x-itervox-group": "Memory"
+        },
+        "lessons": {
+          "additionalProperties": false,
+          "properties": {
+            "auto_approve": {
+              "additionalProperties": false,
+              "properties": {
+                "private": {
+                  "default": false,
+                  "description": "A lesson proposed into the private memory file is active at once instead of waiting for review. Read at load time.",
+                  "title": "Auto-approve private lessons",
+                  "type": "boolean",
+                  "x-itervox-group": "Lessons"
+                },
+                "project": {
+                  "default": false,
+                  "description": "A lesson proposed into the project memory file is active at once instead of waiting for review. Read at load time.",
+                  "title": "Auto-approve project lessons",
+                  "type": "boolean",
+                  "x-itervox-group": "Lessons"
+                }
+              },
+              "type": "object"
+            },
+            "draft_timeout_ms": {
+              "default": 60000,
+              "description": "Bound on one lesson-drafting call; past it the template is used. Read at load time.",
+              "minimum": 1,
+              "title": "Lesson drafting timeout (ms)",
+              "type": "integer",
+              "x-itervox-group": "Lessons"
+            },
+            "draft_token_budget": {
+              "default": 6000,
+              "description": "Most tokens (input plus output) one lesson-drafting call may use; past it the template is used. Read at load time.",
+              "minimum": 1,
+              "title": "Lesson drafting token budget",
+              "type": "integer",
+              "x-itervox-group": "Lessons"
+            },
+            "enabled": {
+              "default": true,
+              "description": "Propose lessons from corrections and failed-then-succeeded runs (they also need memory.enabled). Read at load time.",
+              "title": "Propose lessons",
+              "type": "boolean",
+              "x-itervox-group": "Lessons"
+            },
+            "enforce_issue_state": {
+              "default": "",
+              "description": "Tracker state an accepted enforcement suggestion's issue is created in. Empty: the first backlog state, else the first active state. Read at load time.",
+              "title": "Enforce issue state",
+              "type": "string",
+              "x-itervox-group": "Lessons"
+            },
+            "enforce_threshold": {
+              "default": 3,
+              "description": "How many times a lesson is seen before Itervox suggests enforcing it. Read at load time.",
+              "minimum": 1,
+              "title": "Enforce threshold",
+              "type": "integer",
+              "x-itervox-group": "Lessons"
+            },
+            "max_per_issue": {
+              "default": 3,
+              "description": "Most lessons one issue may propose within the rate window. Read at load time.",
+              "minimum": 1,
+              "title": "Lessons per issue",
+              "type": "integer",
+              "x-itervox-group": "Lessons"
+            },
+            "profile": {
+              "default": "",
+              "description": "Agent profile whose backend drafts a lesson's text. Empty: the reviewer profile; template: always the template. Read at load time.",
+              "title": "Lesson drafting profile",
+              "type": "string",
+              "x-itervox-group": "Lessons"
+            },
+            "rate_window_hours": {
+              "default": 24,
+              "description": "Window of the per-issue lesson limit. Read at load time.",
+              "minimum": 1,
+              "title": "Lesson rate window (hours)",
+              "type": "integer",
+              "x-itervox-group": "Lessons"
+            },
+            "recipe_min_failed_runs": {
+              "default": 2,
+              "description": "Failed or stalled runs before a success that make it hard-won (a recipe lesson). Read at load time.",
+              "minimum": 1,
+              "title": "Recipe: failed runs",
+              "type": "integer",
+              "x-itervox-group": "Lessons"
+            },
+            "recipe_min_turns": {
+              "default": 40,
+              "description": "Turn count that makes a successful run hard-won (a recipe lesson). Read at load time.",
+              "minimum": 1,
+              "title": "Recipe: turns",
+              "type": "integer",
+              "x-itervox-group": "Lessons"
+            },
+            "scope": {
+              "default": "private",
+              "description": "Memory file new lesson proposals are written to. Read at load time.",
+              "enum": [
+                "private",
+                "project"
+              ],
+              "title": "Lesson scope",
+              "type": "string",
+              "x-itervox-group": "Lessons"
+            },
+            "stale_after_runs": {
+              "default": 20,
+              "description": "Runs an approved lesson may go unused before the Memory page lists it as not helping. Read at load time.",
+              "minimum": 1,
+              "title": "Lesson stale after (runs)",
+              "type": "integer",
+              "x-itervox-group": "Lessons"
+            }
+          },
+          "type": "object"
+        },
+        "prompt_share_tokens": {
+          "default": 8000,
+          "description": "Most tokens the rules and memory blocks add to a prompt together; memory gets what the rules leave. Read at load time.",
+          "minimum": 1,
+          "title": "Rules + memory token share",
+          "type": "integer",
+          "x-itervox-group": "Memory"
+        },
+        "search": {
+          "default": "bm25",
+          "description": "How entries are ranked against the issue: bm25 (lexical, no setup) or hybrid (BM25 fused with embeddings from memory.embeddings.endpoint; falls back to BM25 on any embeddings error). Read at load time.",
+          "enum": [
+            "bm25",
+            "hybrid"
+          ],
+          "title": "Memory search",
+          "type": "string",
+          "x-itervox-group": "Memory search"
+        },
+        "token_budget": {
+          "default": 2000,
+          "description": "Most tokens a run's memory block may take. Pinned entries are always included. Read at load time.",
+          "minimum": 1,
+          "title": "Memory token budget",
+          "type": "integer",
+          "x-itervox-group": "Memory"
+        }
+      },
+      "title": "Memory",
+      "type": "object"
+    },
+    "packs": {
+      "description": "The installed packs this project enables (itervox pack enable): profiles, playbooks and rules with a permissions envelope.",
+      "items": {
+        "type": "object"
+      },
+      "title": "Packs",
+      "type": "array",
+      "x-itervox-group": "Packs"
     },
     "polling": {
       "additionalProperties": false,

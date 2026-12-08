@@ -2,7 +2,6 @@ package main
 
 import (
 	"sort"
-	"strings"
 
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/config"
@@ -48,12 +47,9 @@ func runModeFor(name string, p config.AgentProfile, a config.AgentConfig) profil
 		Name:      name,
 		Backend:   config.ProfileRunsBackend(p, a.Command),
 		Isolation: config.ResolveIsolation(p.Isolation, a.Isolation),
-		// The worker's agent.ParsePermissionMode: an empty or unknown value
-		// runs as bypass. Resolved here without its warning log.
-		Permission: agent.DefaultPermissionMode,
-	}
-	if agent.PermissionMode(strings.TrimSpace(p.PermissionMode)) == agent.PermissionSandbox {
-		m.Permission = agent.PermissionSandbox
+		// The worker's agent.ResolvePermissionMode (profile, else
+		// agent.permission_mode, else bypass), without its warning log.
+		Permission: agent.PermissionMode(config.ResolvePermissionMode(p.PermissionMode, a.PermissionMode)),
 	}
 	// Cursor passes --force --trust in both modes and a custom backend gets
 	// no permission flags at all, so sandbox mode confines neither.

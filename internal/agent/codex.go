@@ -90,7 +90,8 @@ func (c *CodexRunner) RunTurn(
 	defer func() { closePromptFile(promptIn) }()
 	if workerHost != "" {
 		shellCmd := remotePromptAssignment(prompt) + buildCodexShellCmd(command, sessionID, workspacePath, remotePromptRedirect, permissionMode)
-		shellCmd = itervoxAgentExportPrefix() + shellCmd
+		remoteArgs, remotePrefix := RunEnvFrom(ctx).remoteTurn() // #204 on SSH hosts
+		shellCmd = itervoxAgentExportPrefix() + remotePrefix + shellCmd
 		if logDir != "" {
 			// Tee codex stdout to a file on the remote host so sshFetchLogs can read it later.
 			shellCmd = shellCmd + " | tee " + ShellQuote(filepath.Join(logDir, logFileName))
@@ -119,7 +120,7 @@ func (c *CodexRunner) RunTurn(
 		sshArgs := []string{"-T"}
 		sshArgs = append(sshArgs, sshStrictHostOption(workerHost)...)
 		remoteArg, payload := remoteBashInvocation("-lc", shellCmd)
-		sshArgs = append(sshArgs, "-o", "BatchMode=yes", workerHost, remoteArg)
+		sshArgs = append(append(sshArgs, remoteArgs...), "-o", "BatchMode=yes", workerHost, remoteArg)
 		cmd = exec.CommandContext(turnCtx, "ssh", sshArgs...)
 		var err error
 		if stdinFeed, err = attachRemoteStdin(cmd, payload); err != nil {
@@ -141,7 +142,7 @@ func (c *CodexRunner) RunTurn(
 			// fd 3, not stdin: a login profile that reads stdin cannot eat
 			// the prompt (see ClaudeRunner.RunTurn).
 			argv := []string{shell, "-lc",
-				RunEnvFrom(ctx).shellPrefix() + buildCodexShellCmd(command, sessionID, workspacePath, localPromptRedirect, permissionMode)}
+				turnEnv(ctx).shellPrefix() + buildCodexShellCmd(command, sessionID, workspacePath, localPromptRedirect, permissionMode)}
 			if cmd, err = agentCommand(ctx, turnCtx, argv); err != nil { // #258
 				return TurnResult{Failed: true, FailureText: err.Error()}, err
 			}
@@ -158,9 +159,9 @@ func (c *CodexRunner) RunTurn(
 	// travels in the shell command instead (see above).
 	var runEnv []string
 	if workerHost == "" {
-		runEnv = RunEnvFrom(ctx).direct() // #204; through a shell, PATH also travels in the command line
+		runEnv = turnEnv(ctx).direct() // #204; through a shell, PATH also travels in the command line
 	}
-	cmd.Env = RunEnvFrom(ctx).strip(itervoxAgentEnv(runEnv...))
+	cmd.Env = turnEnv(ctx).strip(itervoxAgentEnv(runEnv...))
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

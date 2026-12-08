@@ -18,7 +18,7 @@ import (
 // config, never the reverse (CORE-010). internal/agent delegates to these.
 const BackendHintPrefix = "@@itervox-backend="
 
-// Agent backend names (#OpenCode/Cursor/custom). SupportedBackends is the
+// Agent backend names (#OpenCode/Cursor/omp/custom). SupportedBackends is the
 // one ordered list every surface that names a backend reads (the settings
 // enum, validation messages, the dashboard selector mirrors it).
 const (
@@ -26,6 +26,9 @@ const (
 	BackendCodex    = "codex"
 	BackendOpenCode = "opencode"
 	BackendCursor   = "cursor"
+	// BackendOMP is Oh My Pi (github.com/can1357/oh-my-pi), whose CLI is
+	// `omp`.
+	BackendOMP = "omp"
 	// BackendCustom runs any command that speaks the itervox JSON-lines
 	// agent protocol (docs/guides/backends.md). It has no binary of its
 	// own, so it is only ever selected explicitly (backend: custom).
@@ -34,10 +37,10 @@ const (
 
 // SupportedBackends lists every agent backend itervox can run, in display
 // order.
-var SupportedBackends = []string{BackendClaude, BackendCodex, BackendOpenCode, BackendCursor, BackendCustom}
+var SupportedBackends = []string{BackendClaude, BackendCodex, BackendOpenCode, BackendCursor, BackendOMP, BackendCustom}
 
 // SupportedBackendsText is SupportedBackends for error messages:
-// "claude, codex, opencode, cursor or custom".
+// "claude, codex, opencode, cursor, omp or custom".
 func SupportedBackendsText() string {
 	n := len(SupportedBackends)
 	return strings.Join(SupportedBackends[:n-1], ", ") + " or " + SupportedBackends[n-1]
@@ -51,6 +54,7 @@ var binaryBackends = map[string]string{
 	"codex":        BackendCodex,
 	"opencode":     BackendOpenCode,
 	"cursor-agent": BackendCursor,
+	"omp":          BackendOMP,
 }
 
 // BackendForBinary returns the backend whose CLI has the executable
@@ -203,6 +207,9 @@ func validateSwitchBackendCommand(id, switchProfileName string, switchProfile Ag
 	derived := BackendFromCommand(effective)
 	if derived == "" || derived == switchToBackend {
 		return nil
+	}
+	if switchProfile.BackendCommands[switchToBackend] != "" {
+		return nil // a pack profile's command on that backend (packs §5.4)
 	}
 	// Deliberately does not contain the substring "switch_to_profile": the
 	// dashboard maps validation errors to a form field by substring

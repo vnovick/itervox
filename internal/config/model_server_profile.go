@@ -206,14 +206,6 @@ func ModelServerInClearText(rawURL string) bool {
 	return !isLoopbackHost(strings.ToLower(u.Hostname()))
 }
 
-func isLoopbackHost(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
 // poolSlug maps s to a valid pool name: runs of anything but [a-z0-9]
 // become one '-', trimmed at both ends.
 func poolSlug(s string) string {

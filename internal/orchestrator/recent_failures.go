@@ -87,6 +87,10 @@ const (
 	// human rejected a command that needed approval (#204). Source is the
 	// guardrail kind.
 	FailureKindGuardrail FailureKind = "guardrail"
+	// FailureKindPackDelivery — a run's pack cleanup could not undo what
+	// it wrote into the worktree (packs §5.3: the repository's
+	// .cursor/mcp.json not restored, or its skip-worktree bit left set).
+	FailureKindPackDelivery FailureKind = "pack_delivery"
 )
 
 // RecentFailuresCap bounds State.RecentFailures.

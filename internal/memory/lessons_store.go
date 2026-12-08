@@ -57,8 +57,10 @@ type rejectedDoc struct {
 	Rejected []Rejection `json:"rejected"`
 }
 
-// readRejected reads the sidecar; a missing or unreadable file is empty
-// (an unreadable one is reported and left alone by writes).
+// readRejected reads the sidecar; a missing file is empty. An unreadable
+// or malformed one is an error: the callers that decide whether a lesson
+// may be proposed fail closed on it (nothing is proposed while the list of
+// rejections cannot be read), and writes leave such a file alone.
 func readRejected(path string) ([]Rejection, error) {
 	if path == "" {
 		return nil, nil
@@ -130,8 +132,10 @@ type ProposeOptions struct {
 	// Scope is the file a new proposal goes to; private falls back to the
 	// project file when private memory is off.
 	Scope Scope
-	// AutoApprove writes a new lesson as active.
-	AutoApprove bool
+	// AutoApprove writes a new lesson as active when it is set for the
+	// scope the lesson actually lands in (after the private-to-project
+	// fallback): memory.lessons.auto_approve.<scope>.
+	AutoApprove map[Scope]bool
 }
 
 // ProposeResult is the outcome of ProposeLesson.
@@ -144,7 +148,7 @@ type ProposeResult struct {
 // lessonMatch finds a lesson entry (proposed or active, either file) that is
 // the same lesson as (text, correction).
 func (f files) lessonMatch(text, correction string) (Scope, int, bool) {
-	for _, sc := range Scopes {
+	for _, sc := range scopePrecedence {
 		file := f.byScope[sc]
 		if file == nil || file.Err != nil {
 			continue
@@ -168,18 +172,23 @@ func (f files) lessonMatch(text, correction string) (Scope, int, bool) {
 // PrecheckLesson tells, before any drafting, whether a correction would be
 // suppressed (rejected before), bump an existing lesson, or be new. It
 // compares the correction text only (the draft does not exist yet) and
-// writes nothing.
-func (s Store) PrecheckLesson(correction string) LessonOutcome {
+// writes nothing. An unreadable rejections file fails closed: the outcome
+// is LessonSuppressed with the error, so no lesson the operator may have
+// rejected is drafted again.
+func (s Store) PrecheckLesson(correction string) (LessonOutcome, error) {
 	writeMu.Lock()
 	defer writeMu.Unlock()
-	rejected, _ := readRejected(RejectedPath(s.WorkflowPath))
+	rejected, err := readRejected(RejectedPath(s.WorkflowPath))
+	if err != nil {
+		return LessonSuppressed, err
+	}
 	if rejectedMatch(rejected, "", correction) {
-		return LessonSuppressed
+		return LessonSuppressed, nil
 	}
 	if _, _, ok := s.load().lessonMatch("", correction); ok {
-		return LessonBumped
+		return LessonBumped, nil
 	}
-	return LessonNew
+	return LessonNew, nil
 }
 
 // ProposeLesson writes a lesson Itervox drafted. A lesson rejected before is
@@ -196,7 +205,12 @@ func (s Store) ProposeLesson(e Entry, opt ProposeOptions) (ProposeResult, error)
 	defer writeMu.Unlock()
 	now := s.now()
 	e = scrub(e)
-	rejected, _ := readRejected(RejectedPath(s.WorkflowPath))
+	rejected, err := readRejected(RejectedPath(s.WorkflowPath))
+	if err != nil {
+		// Fail closed: without the rejections a rejected lesson could come
+		// back (and be auto-approved). Nothing is written.
+		return ProposeResult{}, fmt.Errorf("%w: lessons are not proposed until the rejected-lessons file can be read: %w", ErrInvalid, err)
+	}
 	if rejectedMatch(rejected, e.Text, e.Lesson.Correction) {
 		return ProposeResult{Outcome: LessonSuppressed}, nil
 	}
@@ -234,7 +248,7 @@ func (s Store) ProposeLesson(e Entry, opt ProposeOptions) (ProposeResult, error)
 	e.Created, e.Updated = now, now
 	e.Status = StatusProposed
 	out := LessonProposed
-	if opt.AutoApprove {
+	if opt.AutoApprove[sc] {
 		e.Status = StatusActive
 		t := now
 		e.Lesson.ApprovedAt = &t
@@ -316,9 +330,9 @@ func (s Store) ApproveLesson(id string, opt ApproveOptions) (Entry, error) {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	fs := s.load()
-	from, i, ok := fs.find(id)
-	if !ok {
-		return Entry{}, ErrNotFound
+	from, i, err := fs.find(id)
+	if err != nil {
+		return Entry{}, err
 	}
 	src, err := fs.writable(from)
 	if err != nil {
@@ -332,6 +346,11 @@ func (s Store) ApproveLesson(id string, opt ApproveOptions) (Entry, error) {
 	dst, err := fs.writable(to)
 	if err != nil {
 		return Entry{}, err
+	}
+	if to != from && slices.ContainsFunc(dst.Entries, func(o Entry) bool { return strings.EqualFold(o.ID, id) }) {
+		// Both files hold the id (a move interrupted between its two
+		// writes): appending would make the destination unparseable.
+		return Entry{}, fmt.Errorf("%w: the %s memory file already has an entry %q; remove one copy first", ErrConflict, to, id)
 	}
 	now := s.now()
 	if opt.Text != nil {
@@ -372,9 +391,9 @@ func (s Store) RejectLesson(id string) (Entry, error) {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	fs := s.load()
-	sc, i, ok := fs.find(id)
-	if !ok {
-		return Entry{}, ErrNotFound
+	sc, i, err := fs.find(id)
+	if err != nil {
+		return Entry{}, err
 	}
 	file, err := fs.writable(sc)
 	if err != nil {

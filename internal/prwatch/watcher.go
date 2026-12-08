@@ -47,6 +47,10 @@ type Event struct {
 	ReviewState  string // lower case
 	SubmittedAt  time.Time
 	Source       string
+	// Outcome / OutcomeAt: an outcome event queued by the webhook handler
+	// (kind kindOutcome only, outcomes.go).
+	Outcome   string
+	OutcomeAt time.Time
 }
 
 // Managed is a pull request itervox manages.
@@ -73,6 +77,12 @@ type Config struct {
 	// poll reads only each PR (its head SHA and mergeable_state, which no
 	// webhook reports).
 	Webhooks bool
+	// TrackedOutcomes lists the PRs whose outcome can still change (open,
+	// or closed unmerged) from the orchestrator's PR outcome ledger;
+	// Outcome receives what PollOutcomes and the webhook observe about them
+	// (outcomes.go). Either nil: no outcome tracking.
+	TrackedOutcomes func() []Tracked
+	Outcome         func(ctx context.Context, o Outcome)
 }
 
 // Watcher polls the open managed PRs and routes webhook deliveries to them.
@@ -84,6 +94,12 @@ type Watcher struct {
 
 	mu  sync.Mutex
 	prs map[string]*prState // key: lower-case PR URL
+	// outcomeCursor is the lower-case URL of the last PR PollOutcomes read,
+	// so a pass over more than maxOutcomePollsPerPass PRs resumes after it.
+	outcomeCursor string
+	// outcomeUnreadable holds the PRs (lower-case URL) the outcome poll got
+	// a 404 for; they are not read again this session.
+	outcomeUnreadable map[string]bool
 }
 
 type prState struct {
