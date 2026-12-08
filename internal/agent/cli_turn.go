@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -17,7 +17,7 @@ import (
 
 // cliTurn describes one headless turn of an agent CLI that runs to
 // completion per invocation and prints a JSON-lines event stream: the
-// OpenCode, Cursor and custom-protocol runners. runCLITurn launches it on
+// OpenCode, Cursor, omp and custom-protocol runners. runCLITurn launches it on
 // exactly the paths the Claude and Codex runners use — a clean absolute
 // path directly, anything else through the login shell, an SSH worker
 // through the remote bash wrapper — and through agentCommand, so process
@@ -45,6 +45,25 @@ type cliTurn struct {
 	env []string
 	// parse maps one stdout line to a StreamEvent.
 	parse func([]byte) (StreamEvent, error)
+	// input, when set, owns the agent's stdin for the whole turn in place
+	// of the prompt file: a protocol the runner speaks while the turn runs
+	// (omp's RPC mode, omp_rpc.go). Local turns only.
+	input cliTurnInput
+}
+
+// cliTurnInput is a turn's stdin when the runner talks to the agent while
+// it runs. runCLITurn opens it before the agent starts, starts it once the
+// agent is running, and closes it on every return.
+type cliTurnInput interface {
+	// open returns the agent's end of a new pipe: its stdin (direct exec)
+	// or fd 3 (login shell, see localPromptRedirect).
+	open() (*os.File, error)
+	// start begins writing. The parent's copy of the agent's end is
+	// closed, so the agent's exit makes writes fail instead of block.
+	start()
+	// close ends the input and waits for its writer; started reports
+	// whether start ran (the agent started).
+	close(started bool)
 }
 
 // shellSafeWord matches an argument bash reads literally without quotes.
@@ -66,17 +85,40 @@ func (t cliTurn) shellCmd(promptTail string) string {
 	if command == "" {
 		command = t.fallback
 	}
-	if t.subcommand != "" {
-		command = insertAfterProgram(command, t.subcommand)
-	}
 	var b strings.Builder
-	b.WriteString(command)
 	for _, a := range t.args {
 		b.WriteString(" ")
 		b.WriteString(shellWord(a))
 	}
 	b.WriteString(promptTail)
-	return b.String()
+	return spliceTurnArgs(command, t.subcommand, b.String())
+}
+
+// spliceTurnArgs is the turn's command line: command with subcommand after
+// the program of its final simple command and tail (the turn's arguments,
+// with their leading space) after that command's last word
+// (config.SpliceAgentArgs), so `{ source ~/.nvm/nvm.sh; claude; }` gets
+// its flags inside the group. A command config validation would refuse
+// (config.ValidateAgentCommand; one that reached a runner without it, e.g.
+// from a caller that skipped validation) keeps the plain form: tail
+// appended to the whole command, with a warning naming the reason (never
+// the command, which can carry an env prefix's values).
+func spliceTurnArgs(command, subcommand, tail string) string {
+	command = strings.TrimSpace(command)
+	out, err := config.SpliceAgentArgs(command, subcommand, tail)
+	if err == nil {
+		return out
+	}
+	reason := "unparseable command"
+	var cmdErr *config.AgentCommandError
+	if errors.As(err, &cmdErr) {
+		reason = cmdErr.Reason
+	}
+	slog.Warn("agent: the command has no predictable place for the runner's flags; appending them after the whole command", "reason", reason)
+	if subcommand != "" {
+		command = insertAfterProgram(command, subcommand)
+	}
+	return command + tail
 }
 
 // programOf is the program a command runs (config.FirstCommandToken), or
@@ -92,24 +134,17 @@ func programOf(command, fallback string) string {
 var commandWord = regexp.MustCompile(`\S+`)
 
 // insertAfterProgram returns command with word inserted after its program
-// token — the first word that is not an env assignment, skipping an
-// `env [-flags] [VAR=val...]` prefix (config.FirstCommandToken's rule) —
+// token (config.ProgramWordIndex, the rule config.FirstCommandToken uses)
 // or appended when there is none.
 func insertAfterProgram(command, word string) string {
 	spans := commandWord.FindAllStringIndex(command, -1)
-	inEnv := false
-	for _, sp := range spans {
-		tok := command[sp[0]:sp[1]]
-		switch {
-		case config.IsEnvAssignment(tok):
-			continue
-		case inEnv && strings.HasPrefix(tok, "-"):
-			continue
-		case !inEnv && filepath.Base(tok) == "env":
-			inEnv = true
-			continue
-		}
-		return command[:sp[1]] + " " + word + command[sp[1]:]
+	words := make([]string, len(spans))
+	for i, sp := range spans {
+		words[i] = command[sp[0]:sp[1]]
+	}
+	if i := config.ProgramWordIndex(words); i >= 0 {
+		end := spans[i][1]
+		return command[:end] + " " + word + command[end:]
 	}
 	return strings.TrimRight(command, " \t") + " " + word
 }
@@ -186,14 +221,24 @@ func runCLITurn(ctx context.Context, log Logger, onProgress func(TurnResult), t 
 		}
 	}
 	defer cancel()
+	if t.input != nil && workerHost != "" {
+		err := fmt.Errorf("%s: a live input needs a local turn", t.name)
+		return TurnResult{Failed: true, FailureText: err.Error()}, out, err
+	}
 
 	var cmd *exec.Cmd
 	var stdinFeed *remoteStdin // SSH only: the script, then held open (CORE-155)
-	var promptIn *os.File      // local only: the prompt, for the CLI's stdin or fd 3 (CORE-156)
+	var liveIn *os.File        // local only: t.input's end for the agent
+	inputStarted := false
+	if t.input != nil {
+		defer func() { t.input.close(inputStarted) }()
+	}
+	var promptIn *os.File // local only: the prompt, for the CLI's stdin or fd 3 (CORE-156)
 	defer func() { closePromptFile(promptIn) }()
 	if workerHost != "" {
 		shellCmd := remotePromptAssignment(prompt) + t.shellCmd(t.remotePromptTail())
-		shellCmd = itervoxAgentExportPrefix() + t.exportPrefix() + shellCmd
+		remoteArgs, remotePrefix := RunEnvFrom(ctx).remoteTurn() // #204 on SSH hosts
+		shellCmd = itervoxAgentExportPrefix() + remotePrefix + t.exportPrefix() + shellCmd
 		if workspacePath != "" {
 			shellCmd = "cd " + ShellQuote(workspacePath) + "; " + shellCmd
 		}
@@ -203,7 +248,7 @@ func runCLITurn(ctx context.Context, log Logger, onProgress func(TurnResult), t 
 		sshArgs := []string{"-T"}
 		sshArgs = append(sshArgs, sshStrictHostOption(workerHost)...)
 		remoteArg, payload := remoteBashInvocation("-lc", shellCmd)
-		sshArgs = append(sshArgs, "-o", "BatchMode=yes", workerHost, remoteArg)
+		sshArgs = append(append(sshArgs, remoteArgs...), "-o", "BatchMode=yes", workerHost, remoteArg)
 		cmd = exec.CommandContext(turnCtx, "ssh", sshArgs...)
 		var err error
 		if stdinFeed, err = attachRemoteStdin(cmd, payload); err != nil {
@@ -212,6 +257,11 @@ func runCLITurn(ctx context.Context, log Logger, onProgress func(TurnResult), t 
 	} else {
 		shell := loginShell()
 		var err error
+		if t.input != nil {
+			if liveIn, err = t.input.open(); err != nil {
+				return TurnResult{Failed: true, FailureText: err.Error()}, out, err
+			}
+		}
 		if name, head, direct := directInvocation(t.command, shell, t.fallback); direct {
 			argv := []string{name}
 			if t.subcommand != "" {
@@ -221,23 +271,31 @@ func runCLITurn(ctx context.Context, log Logger, onProgress func(TurnResult), t 
 			if cmd, err = agentCommand(ctx, turnCtx, argv); err != nil { // #258: sandboxed when the run asks
 				return TurnResult{Failed: true, FailureText: err.Error()}, out, err
 			}
-			if !t.promptArg {
+			if liveIn != nil {
+				cmd.Stdin = liveIn
+			} else if !t.promptArg {
 				if promptIn, err = promptFile(prompt); err != nil {
 					return TurnResult{Failed: true, FailureText: err.Error()}, out, err
 				}
 				setPromptStdin(cmd, promptIn)
 			}
 		} else {
-			if promptIn, err = promptFile(prompt); err != nil {
-				return TurnResult{Failed: true, FailureText: err.Error()}, out, err
+			if liveIn == nil {
+				if promptIn, err = promptFile(prompt); err != nil {
+					return TurnResult{Failed: true, FailureText: err.Error()}, out, err
+				}
 			}
 			// fd 3, not stdin: a login profile that reads stdin cannot
 			// eat the prompt (see ClaudeRunner.RunTurn).
-			argv := []string{shell, "-lc", RunEnvFrom(ctx).shellPrefix() + t.shellCmd(t.localPromptTail())}
+			argv := []string{shell, "-lc", turnEnv(ctx).shellPrefix() + t.shellCmd(t.localPromptTail())}
 			if cmd, err = agentCommand(ctx, turnCtx, argv); err != nil { // #258
 				return TurnResult{Failed: true, FailureText: err.Error()}, out, err
 			}
-			setPromptFD3(cmd, promptIn)
+			if liveIn != nil {
+				setPromptFD3(cmd, liveIn)
+			} else {
+				setPromptFD3(cmd, promptIn)
+			}
 		}
 	}
 	setProcessGroup(cmd)
@@ -248,9 +306,9 @@ func runCLITurn(ctx context.Context, log Logger, onProgress func(TurnResult), t 
 	// inherit the environment without the itervox marker.
 	var extra []string
 	if workerHost == "" {
-		extra = append(RunEnvFrom(ctx).direct(), t.env...) // #204
+		extra = append(turnEnv(ctx).direct(), t.env...) // #204
 	}
-	cmd.Env = RunEnvFrom(ctx).strip(itervoxAgentEnv(extra...))
+	cmd.Env = turnEnv(ctx).strip(itervoxAgentEnv(extra...))
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -263,6 +321,10 @@ func runCLITurn(ctx context.Context, log Logger, onProgress func(TurnResult), t 
 		return TurnResult{Failed: true}, out, fmt.Errorf("%s: start: %w", t.name, err)
 	}
 	stdinFeed.start()
+	if t.input != nil {
+		inputStarted = true
+		t.input.start()
+	}
 	if workerHost == "" {
 		defer procgroup.Track(ctx, cmd)() // CORE-042
 	}

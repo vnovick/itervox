@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -69,15 +71,38 @@ func splitNUL(out []byte) []string {
 
 // resolveBaseRef is the base branch as origin has it, else the local branch.
 func resolveBaseRef(ctx context.Context, git hotspotGit, src hotspotSource) string {
+	ref, _ := resolveBaseRefErr(ctx, git, src)
+	return ref
+}
+
+// resolveBaseRefErr is resolveBaseRef with git's failures: "" and nil when
+// neither ref exists, an error when git could not answer (the context
+// ended, git did not run, the repository is broken).
+func resolveBaseRefErr(ctx context.Context, git hotspotGit, src hotspotSource) (string, error) {
 	if !safeRefPart(src.base) {
-		return ""
+		return "", nil
 	}
 	for _, ref := range []string{"refs/remotes/origin/" + src.base, "refs/heads/" + src.base} {
-		if _, err := git(ctx, src.repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil {
-			return ref
+		_, err := git(ctx, src.repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+		if err == nil {
+			return ref, nil
+		}
+		if !refMissing(ctx, err) {
+			return "", fmt.Errorf("resolve %s: %w", ref, err)
 		}
 	}
-	return ""
+	return "", nil
+}
+
+// refMissing reports whether a failed `rev-parse --verify --quiet` only
+// found no such ref: git ran to completion and exited 1. A context that
+// ended, a git that did not start or any other exit is a failure.
+func refMissing(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == 1
 }
 
 // revertedPRs scans the newest hotspotsRevertScanDepth commits on the base
@@ -88,9 +113,16 @@ func resolveBaseRef(ctx context.Context, git hotspotGit, src hotspotSource) stri
 // maps to the subject of the revert that undid it (reverted-PR lessons,
 // #217, quote it).
 func revertedPRs(ctx context.Context, git hotspotGit, repo, baseRef string) map[int]string {
+	reverted, _ := revertedPRsErr(ctx, git, repo, baseRef)
+	return reverted
+}
+
+// revertedPRsErr is revertedPRs with the base-branch log's failure (the
+// lookup of the reverted commits' subjects stays best effort).
+func revertedPRsErr(ctx context.Context, git hotspotGit, repo, baseRef string) (map[int]string, error) {
 	out, err := git(ctx, repo, "log", "-n", strconv.Itoa(hotspotsRevertScanDepth), "--format=%H%x1f%s%x1f%b%x1e", baseRef, "--")
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("log %s: %w", baseRef, err)
 	}
 	reverted := map[int]string{}
 	addRefs := func(s string, re *regexp.Regexp, revert string) {
@@ -141,7 +173,7 @@ func revertedPRs(ctx context.Context, git hotspotGit, repo, baseRef string) map[
 			}
 		}
 	}
-	return reverted
+	return reverted, nil
 }
 
 // revertSubjectFor is the subject of the revert that named the commit sha

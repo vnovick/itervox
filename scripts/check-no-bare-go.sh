@@ -12,6 +12,9 @@
 #       recoverHubGoroutine(...) (internal/hub and internal/hub/slack: logs
 #       and counts the panic and ends only that hub goroutine, never the
 #       hosting daemon), or
+#       recoverEgressGoroutine(...) (internal/egress: logs and counts the
+#       panic and ends only that tunnel, relay or forwarder goroutine;
+#       egress must not import orchestrator), or
 #   (b) appear on the reasoned ALLOWLIST below, with the exact number of
 #       occurrences expected in that file.
 # goSafe(&o.<wg>, ...) launches are not `go` statements at their call sites;
@@ -44,11 +47,14 @@ internal/logbuffer/diskwriter.go|go b.runWriter()|1|per-Buffer disk writer (M0-c
 internal/agent/claude.go|go func() {|1|readLines stdout scanner: stdlib-only reads, no callbacks; file holds staged CORE-001 work
 internal/agent/steer.go|go func() {|1|live-steering stdin writer (#178): writes stream-json lines into the pipe of the claude turn RunTurn started; recovers its own panic (logged, stdin closed) and is joined by RunTurn after cmd.Wait, which closes the write end and so unblocks it
 internal/agent/ssh.go|go func() {|1|remoteStdin payload writer (CORE-155): one io.WriteString into the ssh stdin pipe, no callbacks; joined by the caller after cmd.Wait, which closes that pipe and so unblocks it
+internal/guardrails/sshtest/sshtest.go|go func() {|4|test-only fake ssh client (imported by test files only, never linked into itervox): the reverse-forward accept loop, one relay per connection and its two io.Copy halves; the fake exits when the remote command is done
 internal/agent/testdata/fakesshd/main.go|go func() {|2|test-only fake sshd (built by internal/agent TestMain, never linked into itervox): the stdin relay and the stdout/stderr relays, each one io.Copy between pipes; the process exits when the remote command is done
 cmd/itervox/demo.go|go demoOpenWhenReady(|1|demoOpenWhenReady defers RecoverGoroutine itself; a panic only loses the browser opening
 cmd/itervox/demo.go|go d.control(|1|demoRun.control defers RecoverGoroutine itself; a panic only stops the demo's stand-in operator
 internal/procgroup/procgroup_windows.go|go func() {|1|Windows Job Object watcher (#259): one WaitForSingleObject on the child, then release the job and close the handle; two syscalls, no callbacks; procgroup must not import orchestrator
 internal/tracker/github/client.go|go func(i int, it T) {|1|boundedDo fan-out joined by wg.Wait in the calling goroutine (event-loop tick); fail-fast like the event loop
+internal/agent/omp_rpc.go|go r.run()|1|omp RPC stdin writer (live steering): run defers its own recover (logged, stdin closed) and closes done, which the turn waits on
+internal/referee/diff_probe.go|go func() {|1|runProbe output reader: one io.Copy of the probe's own output pipe into a capped buffer (its idle callback only resets a timer); joined via drained before runProbe returns; referee must not import orchestrator
 ALLOW
 
 files=$(find cmd internal -name '*.go' ! -name '*_test.go' -type f | sort)
@@ -77,7 +83,7 @@ function report(file, line, text) { printf "%s:%d: %s\n", file, line, text }
   line = $0
   t = trim(line)
   if (pending) {
-    if (t ~ /^defer[ \t]+(orchestrator\.)?(RecoverGoroutine|failFastOnPanic|recoverServerGoroutine|recoverHubGoroutine)\(/) {
+    if (t ~ /^defer[ \t]+(orchestrator\.)?(RecoverGoroutine|failFastOnPanic|recoverServerGoroutine|recoverHubGoroutine|recoverEgressGoroutine)\(/) {
       pending = 0
     } else if (t == "" || t ~ /^\/\// || t ~ /^defer[ \t]/) {
       # keep scanning the leading defers / comments

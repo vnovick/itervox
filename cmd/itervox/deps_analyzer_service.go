@@ -289,8 +289,10 @@ func (s *depsAnalyzerService) run(ctx context.Context, profile string) (*depsana
 		TurnTimeoutMs: s.cfg.Agent.TurnTimeoutMs,
 		RulesBlock:    analyzerRulesBlock(s.cfg, profile, prof, s.logger), // #157
 
-		DefaultIsolation: s.cfg.Agent.Isolation, // #258
-		ProjectDir:       filepath.Dir(s.cfg.WorkflowPath),
+		DefaultIsolation:      s.cfg.Agent.Isolation, // #258
+		ProjectDir:            filepath.Dir(s.cfg.WorkflowPath),
+		DefaultPermissionMode: s.cfg.Agent.PermissionMode,
+		Egress:                analyzerEgress(prof, s.cfg.Agent.EgressSettings()),
 	}, plan.ToAnalyze, trackerEdges, chunkSize, onChunkDone)
 	if err != nil {
 		return nil, err

@@ -8,7 +8,7 @@ import { UnauthorizedError } from '../auth/UnauthorizedError';
 import { useToastStore } from '../store/toastStore';
 
 /** Backends the daemon can discover models for (`itervox models refresh`). */
-export const REFRESHABLE_BACKENDS = ['claude', 'codex', 'opencode'] as const;
+export const REFRESHABLE_BACKENDS = ['claude', 'codex', 'opencode', 'omp'] as const;
 
 export type ModelsBackend = 'all' | (typeof REFRESHABLE_BACKENDS)[number];
 

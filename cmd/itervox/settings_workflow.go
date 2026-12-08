@@ -16,10 +16,19 @@ func profilesToEntries(profiles map[string]config.AgentProfile) map[string]workf
 	}
 	out := make(map[string]workflow.ProfileEntry, len(profiles))
 	for name, profile := range profiles {
+		if profile.Pack != "" {
+			// A pack profile lives in its installed pack, never in
+			// WORKFLOW.md (docs/design/packs.md).
+			continue
+		}
 		enabled := config.ProfileEnabled(profile)
 		var enabledField *bool
 		if !enabled {
 			enabledField = &enabled
+		}
+		pool := strings.TrimSpace(profile.Pool)
+		if profile.PoolAuto {
+			pool = "" // derived from model_server at load, never configured
 		}
 		out[name] = workflow.ProfileEntry{
 			Command:             profile.Command,
@@ -27,7 +36,12 @@ func profilesToEntries(profiles map[string]config.AgentProfile) map[string]workf
 			SoulFile:            strings.TrimSpace(profile.SoulFile),
 			InstructionsFile:    strings.TrimSpace(profile.InstructionsFile),
 			Backend:             profile.Backend,
-			Pool:                strings.TrimSpace(profile.Pool),
+			Pool:                pool,
+			ModelServer:         strings.TrimSpace(profile.ModelServer),
+			ModelServerName:     strings.TrimSpace(profile.ModelServerName),
+			ReadTimeoutMs:       profile.ReadTimeoutMs,
+			TurnTimeoutMs:       profile.TurnTimeoutMs,
+			StallTimeoutMs:      profile.StallTimeoutMs,
 			Enabled:             enabledField,
 			AllowedActions:      config.NormalizeAllowedActions(profile.AllowedActions),
 			CreateIssueState:    strings.TrimSpace(profile.CreateIssueState),
@@ -38,8 +52,14 @@ func profilesToEntries(profiles map[string]config.AgentProfile) map[string]workf
 			Isolation:           strings.TrimSpace(profile.Isolation),
 			IsolationExtraWrite: profile.IsolationExtraWrite,
 			IsolationExtraDeny:  profile.IsolationExtraDeny,
+			Egress:              strings.TrimSpace(profile.Egress),
+			EgressAllow:         profile.EgressAllow,
+			EgressDefaults:      profile.EgressDefaults,
 			Push:                strings.TrimSpace(profile.Push),
 		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
