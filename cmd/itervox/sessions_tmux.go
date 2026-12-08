@@ -68,6 +68,13 @@ type tmuxSessions struct {
 	// the sandbox mechanism, nil meaning agent.DetectIsolation.
 	isolation       string
 	isolationDetect func() (agent.IsolationMechanism, error)
+	// permissionMode is agent.permission_mode, the mode for a session
+	// whose profile sets none when it is set; empty keeps the interactive
+	// default (sandbox).
+	permissionMode string
+	// egress is agent.egress: a session whose profile resolves to
+	// allowlist is refused (sessionIsolation).
+	egress string
 	// stopWait is how long a graceful stop waits for the CLI to quit on
 	// its interrupt (<= 0: defaultStopWait).
 	stopWait time.Duration
@@ -268,7 +275,7 @@ func (t *tmuxSessions) start(req server.NewSessionRequest) (orchestrator.AgentSe
 	if err != nil {
 		return orchestrator.AgentSession{}, err
 	}
-	configured, mode := t.agentCommand, agent.PermissionSandbox
+	configured := t.agentCommand
 	var profile config.AgentProfile
 	if req.Profile != "" {
 		p, ok := t.orch.AgentProfileCfg(req.Profile)
@@ -279,10 +286,8 @@ func (t *tmuxSessions) start(req server.NewSessionRequest) (orchestrator.AgentSe
 		if p.Command != "" {
 			configured = p.Command
 		}
-		if p.PermissionMode != "" {
-			mode = agent.ParsePermissionMode(p.PermissionMode)
-		}
 	}
+	mode := sessionPermissionMode(profile.PermissionMode, t.permissionMode)
 	lookPath := t.lookPath
 	if lookPath == nil {
 		lookPath = exec.LookPath
@@ -337,9 +342,17 @@ func (t *tmuxSessions) start(req server.NewSessionRequest) (orchestrator.AgentSe
 // sessionIsolation resolves the sandbox a session's profile asks for
 // (#258): nil for isolation none, an error when no sandbox works here.
 // The session's command line goes through agent.IsolateShellCommand.
+//
+// A profile with egress: allowlist is refused: a tmux session outlives any
+// one request, and its proxy would have no owner to stop it. Refusing is
+// fail closed; the session never starts with an open network.
 func (t *tmuxSessions) sessionIsolation(profile config.AgentProfile, cwd string) (*agent.Isolation, error) {
-	return agent.PrepareIsolation(config.ResolveIsolation(profile.Isolation, t.isolation),
-		agent.RunIsolationInputs(cwd, t.workspaceRoot, t.projectRoot, profile), t.isolationDetect)
+	mode := config.ResolveIsolation(profile.Isolation, t.isolation)
+	if mode == config.IsolationProcess && config.ResolveEgressMode(profile.Egress, t.egress) == config.EgressAllowlist {
+		return nil, fmt.Errorf("%w: egress: allowlist is not supported for New session yet; use a profile with egress: off",
+			agent.ErrIsolationUnavailable)
+	}
+	return agent.PrepareIsolation(mode, agent.RunIsolationInputs(cwd, t.workspaceRoot, t.projectRoot, profile), t.isolationDetect)
 }
 
 // kill kills one of itervox's tmux sessions at once (DELETE, the same as
@@ -409,6 +422,19 @@ func resolveSessionCwd(cwd, projectRoot, workspaceRoot string) (string, error) {
 	return "", bad("the folder must be the project folder, a folder inside it, or an itervox workspace")
 }
 
+// sessionPermissionMode is the mode a New session's CLI launches with: the
+// profile's permission_mode, else agent.permission_mode (projectMode), else
+// sandbox — the interactive default, where a dispatched run's is bypass. It
+// is one resolution (agent.ResolvePermissionMode) with sandbox as the
+// built-in fallback, so an unknown profile value resolves like an empty
+// one and never runs a session less confined than leaving it out.
+func sessionPermissionMode(profileMode, projectMode string) agent.PermissionMode {
+	if strings.TrimSpace(projectMode) == "" {
+		projectMode = config.PermissionModeSandbox
+	}
+	return agent.ResolvePermissionMode(profileMode, projectMode)
+}
+
 // interactiveCommand builds the shell command tmux runs for a new session:
 // the INTERACTIVE CLI (no -p, no stream-json), the configured command when
 // its binary is the backend (keeping its own flags), else the backend's
@@ -424,14 +450,23 @@ func interactiveCommand(backend, configured string, mode agent.PermissionMode, p
 	if _, err := lookPath(first); err != nil {
 		return "", fmt.Errorf("%s was not found on the daemon's PATH", first)
 	}
-	parts := []string{cmd}
+	var parts []string
 	for _, f := range agent.InteractivePermissionFlags(backend, mode) {
 		parts = append(parts, shellQuote(f))
 	}
 	if p := strings.TrimSpace(prompt); p != "" {
 		parts = append(parts, shellQuote(p))
 	}
-	return strings.Join(parts, " "), nil
+	if len(parts) == 0 {
+		return cmd, nil
+	}
+	tail := " " + strings.Join(parts, " ")
+	// A `{ source ~/.nvm/nvm.sh; claude; }` command takes the flags after
+	// its final command, as the runners do (config.SpliceAgentArgs).
+	if spliced, err := config.SpliceAgentArgs(cmd, "", tail); err == nil {
+		return spliced, nil
+	}
+	return cmd + tail, nil
 }
 
 // shellQuote single-quotes s for a POSIX shell.

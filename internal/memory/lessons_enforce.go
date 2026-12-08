@@ -190,9 +190,9 @@ func (s Store) Get(id string) (Entry, error) {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	fs := s.load()
-	sc, i, ok := fs.find(id)
-	if !ok {
-		return Entry{}, ErrNotFound
+	sc, i, err := fs.find(id)
+	if err != nil {
+		return Entry{}, err
 	}
 	return fs.byScope[sc].Entries[i], nil
 }
@@ -204,9 +204,9 @@ func (s Store) modifyLesson(id string, change func(e *Entry, now time.Time) (boo
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	fs := s.load()
-	sc, i, ok := fs.find(id)
-	if !ok {
-		return Entry{}, false, ErrNotFound
+	sc, i, err := fs.find(id)
+	if err != nil {
+		return Entry{}, false, err
 	}
 	file, err := fs.writable(sc)
 	if err != nil {
@@ -270,13 +270,28 @@ func (s Store) DecideEnforcement(id string, accepted bool, issue, issueURL strin
 	return e, err
 }
 
+// PromotableToRule is THE check that an entry may become a rule: an
+// approved (active) lesson with its lesson record. ErrConflict otherwise.
+// ArchiveLessonAsRule applies it, and a caller that writes the rule first
+// (the dashboard's promote) must apply it before writing, so a rule is
+// never written for an entry that can never be archived.
+func PromotableToRule(e Entry) error {
+	if e.Type != TypeLesson || e.Lesson == nil {
+		return fmt.Errorf("%w: %q is not a lesson; only an approved lesson can become a rule", ErrConflict, e.ID)
+	}
+	if e.Status != StatusActive {
+		return fmt.Errorf("%w: %q is %s; only an approved lesson can become a rule", ErrConflict, e.ID, e.Status)
+	}
+	return nil
+}
+
 // ArchiveLessonAsRule archives an approved (active) lesson that was promoted
 // to a rule, pointing it at the rule. ErrConflict when the entry is not an
 // active lesson.
 func (s Store) ArchiveLessonAsRule(id string, link RuleLink) (Entry, error) {
 	e, _, err := s.modifyLesson(id, func(e *Entry, now time.Time) (bool, error) {
-		if e.Status != StatusActive {
-			return false, fmt.Errorf("%w: %q is %s; only an approved lesson can become a rule", ErrConflict, e.ID, e.Status)
+		if err := PromotableToRule(*e); err != nil {
+			return false, err
 		}
 		link.At = now
 		e.Lesson.Rule = &link

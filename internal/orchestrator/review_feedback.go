@@ -208,26 +208,49 @@ func reviewerBaselinePath(wsPath, identifier, profile string) string {
 // reuses the recorded one, so a change made before a failed turn is still
 // caught. A file left by an abandoned or crashed review is overwritten by
 // the next fresh review, never reused.
-func reviewerBaseline(ctx context.Context, wsPath, identifier, profile string, fresh bool) (reviewerBranchState, bool) {
+//
+// tracked is false when the workspace has no readable branch (nothing to
+// check). A non-nil error means the baseline could not be recorded: a retry
+// could not tell what the reviewer found, so the review is not tracked and
+// the caller counts its verdict as a block rather than trust an unchecked
+// approve. Any stale file is removed so a retry never reads it.
+func reviewerBaseline(ctx context.Context, wsPath, identifier, profile string, fresh bool) (reviewerBranchState, bool, error) {
 	path := reviewerBaselinePath(wsPath, identifier, profile)
 	if !fresh {
 		if raw, err := os.ReadFile(path); err == nil { //nolint:gosec // daemon-controlled path
 			var st reviewerBranchState
 			if json.Unmarshal(raw, &st) == nil && st.Head != "" {
-				return st, true
+				return st, true, nil
 			}
 		}
 	}
 	st, ok := captureReviewerBranchState(ctx, wsPath)
 	if !ok {
-		return st, false
+		return st, false, nil
 	}
-	if data, err := json.Marshal(st); err == nil {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err == nil {
-			_ = atomicfs.WriteFile(path, data, 0o644)
+	if err := writeReviewerBaseline(path, st); err != nil {
+		if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
+			slog.Warn("review: cannot remove a stale reviewer baseline", "identifier", identifier, "profile", profile, "error", rmErr)
 		}
+		slog.Warn("review: cannot record the reviewer's branch baseline; its verdict counts as a block",
+			"identifier", identifier, "profile", profile, "error", err)
+		return st, false, err
 	}
-	return st, true
+	return st, true, nil
+}
+
+func writeReviewerBaseline(path string, st reviewerBranchState) error {
+	data, err := json.Marshal(st)
+	if err != nil {
+		return fmt.Errorf("orchestrator: encode reviewer baseline: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("orchestrator: record reviewer baseline: %w", err)
+	}
+	if err := atomicfs.WriteFile(path, data, 0o644); err != nil {
+		return fmt.Errorf("orchestrator: record reviewer baseline: %w", err)
+	}
+	return nil
 }
 
 // clearReviewerBaseline drops the baseline once the review was checked.
@@ -299,12 +322,25 @@ func reviewerChanges(ctx context.Context, wsPath string, before, after reviewerB
 
 func short(sha string) string { return sha[:min(12, len(sha))] }
 
+// reviewerBranchChangedReason is the block reason of a reviewer that
+// changed the branch.
+func reviewerBranchChangedReason(changes []string) string {
+	return "reviewer changed the branch, which reviewers must not do: " + strings.Join(changes, "; ")
+}
+
+// reviewerBaselineUnknownReason is the block reason of a reviewer whose
+// starting branch state could not be recorded.
+func reviewerBaselineUnknownReason(err error) string {
+	return "the branch state this reviewer started from could not be recorded (" + err.Error() + "), so changes it made cannot be ruled out"
+}
+
 // flagReviewerVerdict rewrites the reviewer's verdict file as a block that
-// records how it changed the branch, so the quorum (and the posted comment)
-// count it as one. A reviewer that changed the code has reviewed its own
-// change, not the implementer's.
-func flagReviewerVerdict(wsPath, identifier, profile string, changes []string) {
-	reason := "reviewer changed the branch, which reviewers must not do: " + strings.Join(changes, "; ")
+// records reason (how it changed the branch), so the quorum (and the posted
+// comment) count it as one. A reviewer that changed the code has reviewed
+// its own change, not the implementer's. The error reports a rewrite that
+// failed; the caller then carries the block in memory (applyReviewerBlock),
+// so the file's approve never counts.
+func flagReviewerVerdict(wsPath, identifier, profile, reason string) error {
 	v := ReviewVerdict{Verdict: ReviewVerdictBlock}
 	path := filepath.Join(ReviewDir(wsPath, identifier, profile), ReviewVerdictFileName)
 	if raw, err := os.ReadFile(path); err == nil { //nolint:gosec // daemon-controlled path
@@ -314,15 +350,29 @@ func flagReviewerVerdict(wsPath, identifier, profile string, changes []string) {
 	v.Reasons = append([]string{reason}, v.Reasons...)
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		return
+		return fmt.Errorf("orchestrator: encode flagged verdict: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		slog.Warn("review: cannot record flagged verdict", "identifier", identifier, "error", err)
-		return
+		return fmt.Errorf("orchestrator: record flagged verdict: %w", err)
 	}
 	if err := atomicfs.WriteFile(path, data, 0o644); err != nil {
-		slog.Warn("review: cannot record flagged verdict", "identifier", identifier, "error", err)
+		return fmt.Errorf("orchestrator: record flagged verdict: %w", err)
 	}
+	return nil
+}
+
+// applyReviewerBlock turns a reviewer's verdict into a block when the
+// worker found a reason it cannot count (reason non-empty): it changed the
+// branch, or its baseline is unknown. A verdict that is already a block, or
+// that could not be read (a block anyway), is returned unchanged, so a
+// successful flagReviewerVerdict rewrite is not flagged twice.
+func applyReviewerBlock(v ReviewVerdict, readErr error, reason string) ReviewVerdict {
+	if reason == "" || readErr != nil || NormalizeReviewVerdict(v.Verdict) == ReviewVerdictBlock {
+		return v
+	}
+	v.Verdict = ReviewVerdictBlock
+	v.Reasons = append([]string{reason}, v.Reasons...)
+	return v
 }
 
 // formatReviewVerdictComment is the issue comment for one reviewer's verdict.
@@ -351,12 +401,16 @@ func formatReviewVerdictComment(profile, backend string, v ReviewVerdict, readEr
 	}
 	if len(v.Comments) > 0 {
 		b.WriteString("\n**Line comments**\n\n")
-		for _, c := range v.Comments {
+		// Highest priority first, unprioritised last, each with its label.
+		for _, c := range SortReviewCommentsByPriority(v.Comments) {
 			loc := "`" + c.Path
 			if c.Line > 0 {
 				loc += fmt.Sprintf(":%d", c.Line)
 			}
 			loc += "`"
+			if p := NormalizeReviewPriority(c.Priority); p != "" {
+				loc = "**" + p + "** " + loc
+			}
 			fmt.Fprintf(&b, "- %s %s\n", loc, strings.TrimSpace(c.Body))
 		}
 	}

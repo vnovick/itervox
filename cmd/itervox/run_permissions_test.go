@@ -12,7 +12,8 @@ import (
 
 // TestRunModesFlagFullPermissions: a run is "full permissions" unless an
 // operating-system sandbox wraps it or a permission mode that confines its
-// backend applies. agent.command always runs in bypass mode.
+// backend applies. agent.command runs in agent.permission_mode (bypass when
+// unset).
 func TestRunModesFlagFullPermissions(t *testing.T) {
 	a := config.AgentConfig{
 		Command: "claude",
@@ -21,6 +22,7 @@ func TestRunModesFlagFullPermissions(t *testing.T) {
 			"restricted": {Command: "codex", PermissionMode: "sandbox"},
 			"cursor":     {Command: "cursor-agent", PermissionMode: "sandbox"},
 			"custom":     {Command: "./my-agent", Backend: config.BackendCustom, PermissionMode: "sandbox"},
+			"pi":         {Command: "omp", PermissionMode: "sandbox"},
 			"typo":       {Command: "claude", PermissionMode: "sandbx"},
 			"off":        {Command: "claude", Enabled: new(false)},
 		},
@@ -31,7 +33,7 @@ func TestRunModesFlagFullPermissions(t *testing.T) {
 		byName[m.Name] = m
 		order = append(order, m.Name)
 	}
-	assert.Equal(t, []string{defaultProfileLabel, "boxed", "cursor", "custom", "restricted", "typo"}, order,
+	assert.Equal(t, []string{defaultProfileLabel, "boxed", "cursor", "custom", "pi", "restricted", "typo"}, order,
 		"agent.command first, then enabled profiles by name")
 
 	assert.True(t, byName[defaultProfileLabel].Full)
@@ -40,6 +42,7 @@ func TestRunModesFlagFullPermissions(t *testing.T) {
 	assert.False(t, byName["restricted"].Full, "codex sandbox mode confines")
 	assert.True(t, byName["cursor"].Full, "Cursor passes --force --trust in sandbox mode too")
 	assert.True(t, byName["custom"].Full, "a custom backend gets no permission flags")
+	assert.False(t, byName["pi"].Full, "omp sandbox mode (--approval-mode write) refuses exec-tier calls")
 	assert.True(t, byName["typo"].Full, "an unknown mode runs as bypass")
 	assert.Equal(t, agent.PermissionBypass, byName["typo"].Permission)
 
@@ -81,6 +84,36 @@ func TestDoctorWarnsOnFullPermissions(t *testing.T) {
 	renderPermissionsCheck(&b, checkPermissions(cfg))
 	assert.NotContains(t, b.String(), "WARNING", "everything sandboxed: no warning")
 	assert.Contains(t, b.String(), "operating-system sandbox")
+}
+
+// TestDoctorReportsEffectivePermissionMode: with agent.permission_mode set,
+// doctor reports the mode each run resolves to — agent.command and a
+// profile that sets none take it, a profile's own mode wins.
+func TestDoctorReportsEffectivePermissionMode(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Agent.Command = "codex"
+	cfg.Agent.PermissionMode = config.PermissionModeSandbox
+	cfg.Agent.Profiles = map[string]config.AgentProfile{
+		"inherits": {Command: "codex"},
+		"loose":    {Command: "codex", PermissionMode: "bypass"},
+		"typo":     {Command: "codex", PermissionMode: "sandbx"},
+	}
+	byName := map[string]profileRunMode{}
+	for _, m := range runModes(cfg.Agent) {
+		byName[m.Name] = m
+	}
+	assert.Equal(t, agent.PermissionSandbox, byName[defaultProfileLabel].Permission)
+	assert.Equal(t, agent.PermissionSandbox, byName["inherits"].Permission)
+	assert.Equal(t, agent.PermissionBypass, byName["loose"].Permission)
+	assert.Equal(t, agent.PermissionSandbox, byName["typo"].Permission, "a typo falls back to agent.permission_mode")
+
+	var b strings.Builder
+	renderPermissionsCheck(&b, checkPermissions(cfg))
+	out := b.String()
+	assert.Contains(t, out, "(default): codex, permission_mode sandbox, isolation none — restricted permission mode")
+	assert.Contains(t, out, "inherits: codex, permission_mode sandbox")
+	assert.Contains(t, out, "loose: codex, permission_mode bypass, isolation none — full permissions")
+	assert.Contains(t, out, "WARNING: loose run with full permissions")
 }
 
 // TestConfigShowListsHowAgentsRun: `config show` ends with how each agent

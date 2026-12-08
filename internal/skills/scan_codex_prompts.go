@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/vnovick/itervox/internal/config"
 )
 
 // codexPromptFrontmatter is the subset of a custom prompt's frontmatter the
@@ -52,7 +54,7 @@ func scanCodexPrompts(homeDir string) ([]Prompt, string, error) {
 			FilePath:     path,
 			ApproxTokens: len(body) / 4,
 		}
-		if front, _, ok := splitFrontmatter(body); ok {
+		if front, _, ok := config.SplitMarkdownFrontMatter(body); ok {
 			var fm codexPromptFrontmatter
 			if err := yaml.Unmarshal(front, &fm); err != nil {
 				slog.Warn("skills: malformed codex prompt frontmatter", "path", path, "err", err)

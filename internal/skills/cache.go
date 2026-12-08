@@ -12,13 +12,15 @@ import (
 // mtimes that produced it. Refresh() rescans only when Stale() reports any
 // tracked file's mtime has moved.
 //
-// Concurrency: Get() takes Lock long enough to refresh the derived Stale flag
-// before returning the inventory pointer. Callers should treat the returned
-// *Inventory as read-only. Refresh() takes Lock so concurrent reads block
-// briefly during swap-in.
+// Concurrency: Get() takes Lock long enough to compute the derived Stale flag
+// and returns a pointer nobody writes after it is published: the stored
+// inventory (Stale false) or a copy of it with Stale set. Callers must treat
+// the returned *Inventory as read-only. Refresh() takes Lock so concurrent
+// reads block briefly during swap-in.
 type Cache struct {
 	mu        sync.RWMutex
 	inventory *Inventory
+	staleView *Inventory // copy of inventory with Stale set; built on first stale Get
 	mtimes    map[string]int64
 	tracked   []string // file paths whose mtime gates re-scan
 }
@@ -40,10 +42,17 @@ func NewCache() *Cache {
 func (c *Cache) Get() *Inventory {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.inventory != nil {
-		c.inventory.Stale = c.staleLocked()
+	if c.inventory == nil || !c.staleLocked() {
+		return c.inventory
 	}
-	return c.inventory
+	// Never write Stale into the shared inventory: callers read it after the
+	// lock is released. Hand out one stale copy per stored inventory instead.
+	if c.staleView == nil {
+		view := *c.inventory
+		view.Stale = true
+		c.staleView = &view
+	}
+	return c.staleView
 }
 
 // Stale returns true if any tracked file's mtime has moved since the last
@@ -116,8 +125,10 @@ func (c *Cache) store(inv *Inventory, trackedFiles []string) {
 		}
 		mtimes[p] = fi.ModTime().UnixNano()
 	}
+	inv.Stale = false // inv is not published yet
 	c.mu.Lock()
 	c.inventory = inv
+	c.staleView = nil
 	c.mtimes = mtimes
 	c.tracked = append([]string(nil), trackedFiles...)
 	c.mu.Unlock()
@@ -166,6 +177,18 @@ func trackedInventoryFiles(inv *Inventory, base []string) []string {
 	}
 	for _, prompt := range inv.Prompts {
 		add(prompt.FilePath)
+	}
+	for _, command := range inv.Commands {
+		add(command.FilePath)
+	}
+	for _, tool := range inv.Tools {
+		add(tool.FilePath)
+	}
+	for _, ext := range inv.Extensions {
+		add(ext.FilePath)
+	}
+	for _, rule := range inv.Rules {
+		add(rule.FilePath)
 	}
 	for _, dir := range inv.WatchDirs {
 		add(dir)
