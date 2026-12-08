@@ -322,6 +322,9 @@ export const PromptPartsSchema = z.object({
   memory: z.string().optional(), // #202 — absent when the run had no memory block
   playbook: z.string().optional(), // #218 — absent when the run had no playbook
   task: z.string().optional(), // #251 — absent when the run had no task instructions
+  pack: z.string().optional(), // packs §8 — absent when the profile came from no pack
+  skills: z.string().optional(), // packs §5.2 — absent unless an inlined pack's skills block was in the prompt
+  knowledge: z.string().optional(), // project brief — absent when the run had no approved brief
   template: z.string().optional(),
 });
 
@@ -372,6 +375,11 @@ export const HistoryRowSchema = z.object({
   promptParts: PromptPartsSchema.optional(),
   // #218 — the task-type playbook the run was given; absent when none.
   playbook: z.string().optional(),
+  // Packs §8 — the pack ("publisher/name@version") the run's profile came
+  // from and its lock hash; absent for a project profile.
+  pack: z.string().optional(),
+  packLockHash: z.string().optional(),
+  packOverridePermissions: z.boolean().optional(),
   // Approval integrity — governing files / config keys that changed while
   // the run ran (names only); absent when nothing changed.
   policyChanged: z.array(z.string()).optional(),
@@ -427,6 +435,7 @@ const AGENT_ACTIONS = [
   'comment',
   'comment_pr',
   'create_issue',
+  'memory_search',
   'merge_pr',
   'move_state',
   'provide_input',
@@ -1325,6 +1334,8 @@ export const ReviewCommentSchema = z.object({
   path: z.string(),
   line: z.number().optional(),
   body: z.string(),
+  // "P0".."P3" (P0 blocks merge); absent when the reviewer gave none.
+  priority: z.string().optional(),
 });
 
 export const ReviewVerdictSchema = z.object({
@@ -1491,6 +1502,45 @@ export const PromptSchema = z.object({
   ApproxTokens: z.number(),
 });
 
+// omp slash command from .omp/commands or the omp agent directory, run as /<name>.
+export const SlashCommandSchema = z.object({
+  Name: z.string(),
+  Description: z.string().optional(),
+  Provider: z.string(),
+  Source: z.string(),
+  FilePath: z.string().optional(),
+  ApproxTokens: z.number(),
+});
+
+// omp custom tool (tools/*): listed by name and path, never run.
+export const CustomToolSchema = z.object({
+  Name: z.string(),
+  Provider: z.string(),
+  Source: z.string(),
+  FilePath: z.string(),
+});
+
+// omp extension module. NoTrustStep: a project-level module omp loads
+// without asking whether the directory is trusted.
+export const ExtensionSchema = z.object({
+  Name: z.string(),
+  Provider: z.string(),
+  Source: z.string(),
+  Scope: z.string(),
+  FilePath: z.string(),
+  NoTrustStep: z.boolean().optional(),
+});
+
+// omp rule file (rules/*.md, *.mdc).
+export const RuleFileSchema = z.object({
+  Name: z.string(),
+  Description: z.string().optional(),
+  Provider: z.string(),
+  Source: z.string(),
+  FilePath: z.string().optional(),
+  ApproxTokens: z.number(),
+});
+
 export const InstructionDocSchema = z.object({
   Name: z.string(),
   Provider: z.string(),
@@ -1519,6 +1569,7 @@ export const MCPServerSchema = z.object({
 
 export const PluginSchema = z.object({
   Name: z.string(),
+  Version: z.string().optional(), // omp marketplace plugins
   Provider: z.string(),
   FilePath: z.string().optional(),
   Source: z.string(),
@@ -1571,6 +1622,10 @@ export const InventorySchema = z.object({
   Skills: z.array(SkillSchema).nullable().optional(),
   Subagents: z.array(SubagentSchema).nullable().optional(),
   Prompts: z.array(PromptSchema).nullable().optional(),
+  Commands: z.array(SlashCommandSchema).nullable().optional(),
+  Tools: z.array(CustomToolSchema).nullable().optional(),
+  Extensions: z.array(ExtensionSchema).nullable().optional(),
+  Rules: z.array(RuleFileSchema).nullable().optional(),
   Plugins: z.array(PluginSchema).nullable().optional(),
   MCPServers: z.array(MCPServerSchema).nullable().optional(),
   Hooks: z.array(HookEntrySchema).nullable().optional(),
@@ -1612,6 +1667,10 @@ export type ProfileBackends = z.infer<typeof ProfileBackendsSchema>;
 export type CodexPrompt = z.infer<typeof PromptSchema>;
 export type Skill = z.infer<typeof SkillSchema>;
 export type Subagent = z.infer<typeof SubagentSchema>;
+export type SlashCommand = z.infer<typeof SlashCommandSchema>;
+export type CustomTool = z.infer<typeof CustomToolSchema>;
+export type OmpExtension = z.infer<typeof ExtensionSchema>;
+export type RuleFile = z.infer<typeof RuleFileSchema>;
 export type InstructionDocEntry = z.infer<typeof InstructionDocSchema>;
 export type HookEntry = z.infer<typeof HookEntrySchema>;
 export type MCPServer = z.infer<typeof MCPServerSchema>;
@@ -2609,6 +2668,75 @@ export const PlaybooksResponseSchema = z.object({
     .transform((v) => v ?? []),
 });
 export type PlaybooksResponse = z.infer<typeof PlaybooksResponseSchema>;
+
+// Project brief — GET /api/v1/knowledge. Brief and proposal text is tracker
+// text the daemon redacted before writing it.
+const knowledgeKeyList = z
+  .array(z.string())
+  .nullish()
+  .transform((v) => v ?? []);
+
+export const KnowledgeCitationSchema = z.object({
+  kind: z.string(),
+  id: z.string(),
+  title: z.string().optional(),
+  url: z.string().optional(),
+  updatedAt: z.string().optional(),
+});
+export type KnowledgeCitation = z.infer<typeof KnowledgeCitationSchema>;
+
+export const KnowledgeStalenessSchema = z.object({
+  stale: knowledgeKeyList,
+  removed: knowledgeKeyList,
+  new: knowledgeKeyList,
+});
+export type KnowledgeStaleness = z.infer<typeof KnowledgeStalenessSchema>;
+
+export const KnowledgeProposalSchema = z.object({
+  slug: z.string(),
+  projectName: z.string().optional(),
+  createdAt: z.string(),
+  draftedBy: z.string(),
+  fingerprint: z.string(),
+  reason: z.string(),
+  brief: z.string(),
+  sources: z
+    .array(KnowledgeCitationSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+});
+export type KnowledgeProposal = z.infer<typeof KnowledgeProposalSchema>;
+
+export const KnowledgeProjectSchema = z.object({
+  slug: z.string(),
+  brief: z.string().optional(),
+  briefPath: z.string(),
+  citations: z
+    .array(KnowledgeCitationSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+  status: z.object({
+    slug: z.string(),
+    checkedAt: z.string().optional(),
+    fingerprint: z.string().optional(),
+    staleness: KnowledgeStalenessSchema.optional(),
+    rejected: z.string().optional(),
+    error: z.string().optional(),
+  }),
+  proposal: KnowledgeProposalSchema.optional(),
+  error: z.string().optional(),
+});
+export type KnowledgeProject = z.infer<typeof KnowledgeProjectSchema>;
+
+export const KnowledgeResponseSchema = z.object({
+  enabled: z.boolean(),
+  supported: z.boolean(),
+  projects: z
+    .array(KnowledgeProjectSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+});
+export type KnowledgeResponse = z.infer<typeof KnowledgeResponseSchema>;
 
 export const DecisionRowSchema = z.object({
   time: z.string().optional(),

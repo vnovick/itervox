@@ -11,6 +11,7 @@ internal/metrics/counters.go ClientErrorCount | counter reader used by internal/
 internal/metrics/counters.go WebhookCount | counter reader used by internal/tracker/webhook and internal/tracker/store tests (cross-package)
 internal/metrics/counters.go StorePullCount | counter reader used by internal/tracker/store tests (cross-package)
 internal/metrics/counters.go GuardrailBlockCount | counter reader used by internal/orchestrator and cmd/itervox guardrail tests (cross-package)
+internal/metrics/counters.go MemoryEmbeddingFallbackCount | counter reader used by internal/memory search tests (cross-package)
 internal/metrics/counters.go RunTokensCount | counter reader used by internal/orchestrator outcome tests (cross-package)
 internal/metrics/counters.go PROutcomeCount | counter reader used by internal/orchestrator outcome tests (cross-package)
 internal/metrics/counters.go EgressDecisionCount | counter reader used by internal/egress tests (cross-package)

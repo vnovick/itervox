@@ -290,7 +290,13 @@ func (o *Orchestrator) proposeLesson(state *State, cand memory.Candidate, now ti
 	}
 	plan := o.lessonDraftPlan()
 	store := memory.Store{WorkflowPath: o.cfg.WorkflowPath}
-	opts := memory.ProposeOptions{Scope: memory.Scope(lc.Scope), AutoApprove: lc.AutoApprove(lc.Scope)}
+	// Auto-approval follows the scope the lesson lands in, decided by the
+	// store (a private proposal falls back to the project file when private
+	// memory is off): each scope's own auto_approve setting.
+	opts := memory.ProposeOptions{Scope: memory.Scope(lc.Scope), AutoApprove: map[memory.Scope]bool{
+		memory.ScopePrivate: lc.AutoApprove(string(memory.ScopePrivate)),
+		memory.ScopeProject: lc.AutoApprove(string(memory.ScopeProject)),
+	}}
 	ctx := context.Background()
 	if p := o.runCtx.Load(); p != nil {
 		ctx = *p

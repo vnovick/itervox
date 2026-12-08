@@ -60,6 +60,10 @@ export const PROFILE_VARIABLES: readonly Completion[] = [
   v('run.previous_profile', 'Profile before a switch (empty otherwise)'),
   v('run.switch_reason', 'Why the backend was switched'),
   v('run.limit_resets_at', "When the previous backend's limit resets"),
+  v('project.context', 'Project context block: goal chain + approved brief (knowledge.enabled)'),
+  v('project.brief', "The project's approved brief (empty without one)"),
+  v('project.goal_chain', 'Initiative → project → milestone → parent issues'),
+  v('project.slug', "The issue's project slug"),
 ];
 
 /** Extra variables for automation instructions. */
