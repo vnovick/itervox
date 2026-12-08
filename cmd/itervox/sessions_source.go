@@ -173,25 +173,44 @@ func paneRef(p tmuxctl.Pane) extsessions.TmuxPane {
 
 // matchSessionPanes attaches to each session the tmux pane its CLI process
 // runs in: the process is the pane's own or a descendant of it, and the
-// pane's directory is the session's. Claude Code does not keep its
-// transcript open, so several sessions of one directory can point at the
-// same process; a pane then goes to the most recently written of them
-// only, the one that CLI is most likely writing now.
+// pane's directory is the session's. Liveness ties a session to its
+// process either certainly (the process has the transcript open, holds
+// omp's ownership lease or was started for the session) or only as a
+// guess (a process of that CLI runs in the session's directory — Claude
+// Code does not keep its transcript open). So:
+//
+//   - a guessed session is never matched through a process that certainly
+//     belongs to another session;
+//   - when several sessions reach one pane, a certain one beats a guessed
+//     one, and among equals the most recently written wins (the one that
+//     CLI is most likely writing now).
 func matchSessionPanes(sessions []extsessions.Session, procs []extsessions.Process, panes []tmuxctl.Pane) {
 	if len(panes) == 0 || len(procs) == 0 {
 		return
 	}
+	claimed := map[int]bool{} // PIDs certainly some session's
+	for _, s := range sessions {
+		if s.PID > 0 && s.PIDCertain {
+			claimed[s.PID] = true
+		}
+	}
+	beats := func(a, b extsessions.Session) bool {
+		if a.PIDCertain != b.PIDCertain {
+			return a.PIDCertain
+		}
+		return a.UpdatedAt.After(b.UpdatedAt)
+	}
 	owner := map[string]int{} // pane id -> session index
 	for i := range sessions {
 		s := &sessions[i]
-		if s.PID <= 0 {
+		if s.PID <= 0 || !tmuxControllableBackend(s.Backend) || (!s.PIDCertain && claimed[s.PID]) {
 			continue
 		}
 		pane, ok := tmuxctl.MatchPane(panes, s.PID, extsessions.Ancestors(procs, s.PID), s.Cwd)
 		if !ok {
 			continue
 		}
-		if j, taken := owner[pane.ID]; taken && !s.UpdatedAt.After(sessions[j].UpdatedAt) {
+		if j, taken := owner[pane.ID]; taken && !beats(*s, sessions[j]) {
 			continue
 		} else if taken {
 			sessions[j].TmuxPane = extsessions.TmuxPane{}
@@ -199,6 +218,15 @@ func matchSessionPanes(sessions []extsessions.Session, procs []extsessions.Proce
 		owner[pane.ID] = i
 		s.TmuxPane = paneRef(pane)
 	}
+}
+
+// tmuxControllableBackend reports whether a hand-started session of
+// backend may be controlled through its tmux pane: a CLI whose keys
+// itervox knows (cliPaneKeys: Claude Code, Codex, omp). Any other CLI's
+// session stays read-only even in a pane.
+func tmuxControllableBackend(backend string) bool {
+	_, ok := cliPaneKeys[backend]
+	return ok
 }
 
 // sessionPane returns the first pane (lowest window, then pane index) of
