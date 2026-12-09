@@ -575,8 +575,10 @@ workspace as the original worker and can also be auto-dispatched with
 Reviewers are **read-only**: a reviewer records a verdict (approve or block,
 with reasons and line comments) that Itervox posts on the issue, and never
 commits or pushes. A reviewer that changes the branch is flagged and its
-verdict counts as a block. For two reviewers on different backends, see the
-[cross-review preset](/guides/cross-review/).
+verdict counts as a block. A line comment may carry a `priority` from `P0`
+(must fix) to `P3` (nit); an approve that holds a `P0` comment counts as a
+block. For two reviewers on different backends, and the priority scale, see
+the [cross-review preset](/guides/cross-review/).
 
 ```yaml
 agent:
