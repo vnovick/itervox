@@ -17,7 +17,7 @@ The dashboard's **Repo Analysis** page (`/repo`, in the sidebar after Rules) gat
 | [Evals](#evals) | `/repo#evals` | The latest saved eval result per profile and scenario: pass / fail, failed assertions, prompt digest, regressions |
 | [Hotspots](#hotspots) | `/repo#hotspots` | Files and directories ranked by failed or stalled runs, change requests, input requests and reverted PRs |
 
-In the [Mac app](/guides/desktop-app/), each daemon's menu has a **Repo Analysis** item that opens this page in the daemon's dashboard window. The command palette lists it too (`g p`).
+In the [desktop app](/guides/desktop-app/), each daemon's menu has a **Repo Analysis** item that opens this page in the daemon's dashboard window. The command palette lists it too (`g p`).
 
 ## Capabilities
 
@@ -44,7 +44,13 @@ How the agents' work turned out, per profile and per playbook, over the last **7
 
 The figures are computed from the run history when the page asks for them (`GET /api/v1/outcomes?window=30d`, [API reference](/api-reference/#get-apiv1outcomes)); nothing extra is stored. History keeps the last 200 runs, so on a busy daemon a 30-day window may start later than 30 days ago — the section says so when it does.
 
-**PR outcomes.** A PR a run created or continued is tracked from that run's exit: `open`, then `merged` or `closed` (closed without merging) when the PR-event watcher reads it on GitHub (one conditional request per open PR per poll, or the `pull_request` webhook when [`pr_events.webhook_secret`](/configuration/) is set), at once when itervox merges it itself (`merge_pr`). It becomes `reverted` when a revert of it lands on the base branch of the repository the daemon reads: the same scan of the base branch's revert commits as [reverted-PR lessons](/guides/memory/). A PR on another forge stays `open`.
+**PR outcomes.** A PR a run created or continued is tracked from that run's exit: `open`, then `merged` or `closed` (closed without merging) when the PR-event watcher reads it on GitHub (one conditional request per open PR per poll, or the `pull_request` webhook when [`pr_events.webhook_secret`](/configuration/#pr_events) is set), at once when itervox merges it itself (`merge_pr`). A closed PR that is reopened goes back to `open`. It becomes `reverted` when a revert of it lands on the base branch of the repository the daemon reads: the same scan of the base branch's revert commits as [reverted-PR lessons](/guides/memory/), which runs even while lessons are off. A PR on another forge stays `open`.
+
+The outcomes are kept in `pr_outcomes.json` in the daemon log directory: each PR for 90 days after its last change, at most 1000 PRs.
+
+**Metrics.** [`/metrics`](/api-reference/#get-metrics) counts the same data for a scraper: `itervox_agent_tokens_total{kind}` adds each finished run's tokens by `kind` (`input`, `output`, `cache_read`, `cache_write`), and `itervox_pr_outcomes_total{outcome}` counts each outcome a PR reaches (`merged`, `closed`, `reverted`, and `open` when one is reopened).
+
+The API also takes other windows: `?window=<days>d` or a duration such as `36h`, from `1h` to `90d`; anything else is `400 invalid_window`.
 
 **Per issue.** The issue panel shows one line under its actions: runs (and how many succeeded), retries, turns, wall time, input and output tokens (and prompt-cache reads where the backend reports them), the last run's status and a link to the latest PR labelled with its outcome.
 

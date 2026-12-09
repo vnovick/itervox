@@ -265,7 +265,7 @@ A command where that place is not clear is refused when the config loads
 - the final command is in a pipeline (`claude | tee log`), runs in the
   background (`claude &`), or runs only when an earlier one fails
   (`setup || claude`);
-- `claude`, `codex`, `opencode` or `cursor-agent` runs, but not last
+- `claude`, `codex`, `opencode`, `cursor-agent` or `omp` runs, but not last
   (`claude; echo done`);
 - `if`, `for`, `while`, `case` and other compound commands, here-documents,
   a group closed without `;` (`{ claude }`), unbalanced quotes or brackets.
@@ -634,7 +634,7 @@ agent:
 | Field | Default | Description |
 |---|---|---|
 | `command` | `"claude"` | Default agent runner command |
-| `backend` | `""` | Override runner detection (`"claude"` or `"codex"`) |
+| `backend` | `""` | Override runner detection: `claude`, `codex`, `opencode`, `cursor`, `omp` or `custom` |
 | `max_concurrent_agents` | `10` | Maximum simultaneous agents |
 | `max_turns` | `20` | Maximum turns per agent session |
 | `turn_timeout_ms` | `3600000` | Hard time limit per session (ms) |
@@ -663,6 +663,12 @@ agent:
 | `soul_file` | *(required in schema 2)* | Path to `SOUL.md`, relative to `WORKFLOW.md` when not absolute |
 | `instructions_file` | *(required in schema 2)* | Path to `INSTRUCTIONS.md`, relative to `WORKFLOW.md` when not absolute |
 | `backend` | `""` | Override runner detection for wrapper scripts |
+| `model_server` | `""` | Base URL of a model server for this profile's agent (`http://127.0.0.1:<port>`, port required, or a whole `$VAR`); Claude Code and Codex only. See [Local models](/guides/local-models/) |
+| `model_server_name` | `""` | Name of the quota pool for the profile's model server; default `model-<profile>` |
+| `pool` | `""` | Quota pool for [backend fallback](/configuration/#backend-health-and-fallback-agentbackend_fallback); wins over the model server's pool |
+| `read_timeout_ms` | inherits `agent.read_timeout_ms` | Time to the first output of a turn; with a `model_server`, at least `300000` (5 min) |
+| `turn_timeout_ms` | inherits `agent.turn_timeout_ms` | Time for a whole run; with a `model_server`, at least `10800000` (3 h) |
+| `stall_timeout_ms` | inherits `agent.stall_timeout_ms` | Time without an event; with a `model_server`, at least `900000` (15 min) |
 | `enabled` | `true` | Set to `false` to hide from dispatch selectors and automations |
 | `allowed_actions` | `[]` | Daemon-backed actions: `comment`, `comment_pr`, `create_issue`, `memory_search`, `merge_pr`, `move_state`, `provide_input` |
 | `create_issue_state` | `""` | Tracker state for new issues (required when `create_issue` is in `allowed_actions`) |
