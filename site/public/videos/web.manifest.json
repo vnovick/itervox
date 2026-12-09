@@ -1,0 +1,100 @@
+[
+  {
+    "slug": "agent-profiles/create-an-agent-profile",
+    "files": {
+      "mp4": "/videos/agent-profiles/create-an-agent-profile.mp4",
+      "poster": "/videos/agent-profiles/create-an-agent-profile.webp",
+      "gif": "/videos/agent-profiles/create-an-agent-profile.gif"
+    },
+    "title": "Create an agent profile",
+    "caption": "Add a profile on the Agents page: backend, model, the daemon actions it may use, and its SOUL.md and INSTRUCTIONS.md.",
+    "targetGuide": "site/src/content/docs/guides/agent-profiles.mdx",
+    "targetSection": "Dashboard",
+    "readme": false,
+    "durationSec": 36.2
+  },
+  {
+    "slug": "automations/create-an-automation",
+    "files": {
+      "mp4": "/videos/automations/create-an-automation.mp4",
+      "poster": "/videos/automations/create-an-automation.webp",
+      "gif": "/videos/automations/create-an-automation.gif"
+    },
+    "title": "Create an automation",
+    "caption": "Add a cron automation that runs the qa profile on issues in Ready for QA, save it, and watch it fire.",
+    "targetGuide": "site/src/content/docs/guides/automations.mdx",
+    "targetSection": "Dashboard",
+    "readme": true,
+    "durationSec": 46.8
+  },
+  {
+    "slug": "evidence/evidence-report",
+    "files": {
+      "mp4": "/videos/evidence/evidence-report.mp4",
+      "poster": "/videos/evidence/evidence-report.webp",
+      "gif": "/videos/evidence/evidence-report.gif"
+    },
+    "title": "The evidence report of an issue",
+    "caption": "Open an issue’s Evidence tab: what ran, what was checked, who approved, and the pull request, in one report.",
+    "targetGuide": "site/src/content/docs/guides/evidence.mdx",
+    "targetSection": "Where to see it",
+    "readme": false,
+    "durationSec": 27.8
+  },
+  {
+    "slug": "lanes/held-push-lanes-view",
+    "files": {
+      "mp4": "/videos/lanes/held-push-lanes-view.mp4",
+      "poster": "/videos/lanes/held-push-lanes-view.webp",
+      "gif": "/videos/lanes/held-push-lanes-view.gif"
+    },
+    "title": "A held push in the Lanes view",
+    "caption": "A push that changes CI is held for a person; the Lanes view shows each file’s lane and the finding, with file and line, that put it there.",
+    "targetGuide": "site/src/content/docs/guides/now-and-changes.mdx",
+    "targetSection": "Lanes view",
+    "readme": true,
+    "durationSec": 38.5
+  },
+  {
+    "slug": "memory/search-memory",
+    "files": {
+      "mp4": "/videos/memory/search-memory.mp4",
+      "poster": "/videos/memory/search-memory.webp",
+      "gif": "/videos/memory/search-memory.gif"
+    },
+    "title": "Search memory",
+    "caption": "Search the facts, decisions and lessons your agents get in their prompts, and see where one came from and which runs used it.",
+    "targetGuide": "site/src/content/docs/guides/memory.mdx",
+    "targetSection": "The Memory page",
+    "readme": false,
+    "durationSec": 20.6
+  },
+  {
+    "slug": "needs-you/answer-and-approve",
+    "files": {
+      "mp4": "/videos/needs-you/answer-and-approve.mp4",
+      "poster": "/videos/needs-you/answer-and-approve.webp",
+      "gif": "/videos/needs-you/answer-and-approve.gif"
+    },
+    "title": "Needs you: answer and approve",
+    "caption": "The Needs you lane lists every agent waiting on a person; answer a question and approve a held command from the dashboard.",
+    "targetGuide": "site/src/content/docs/guides/needs-you.mdx",
+    "targetSection": "On the dashboard",
+    "readme": false,
+    "durationSec": 25
+  },
+  {
+    "slug": "new-task/create-a-task-and-watch-it-run",
+    "files": {
+      "mp4": "/videos/new-task/create-a-task-and-watch-it-run.mp4",
+      "poster": "/videos/new-task/create-a-task-and-watch-it-run.webp",
+      "gif": "/videos/new-task/create-a-task-and-watch-it-run.gif"
+    },
+    "title": "Create a task and watch it run",
+    "caption": "Create a task from the dashboard, start it, and follow the agent in the Now panel and the Changes tab.",
+    "targetGuide": "site/src/content/docs/guides/new-task.mdx",
+    "targetSection": "Where to start one",
+    "readme": true,
+    "durationSec": 42.8
+  }
+]
