@@ -30,4 +30,4 @@ case "$prompt" in
 esac
 sleep "$pace"
 printf '{"type":"input_required","question":"%s"}\n' "$q"
-printf '{"type":"done","result":"waiting for the operator"}\n'
+printf '{"type":"done","result":"%s"}\n' "$q"

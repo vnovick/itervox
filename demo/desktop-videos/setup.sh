@@ -27,6 +27,8 @@ if [[ -e "$root" ]]; then
 fi
 mkdir -p "$root/home" "$root/bin" "$root/gh"
 touch "$root/.itervox-desktop-demo"
+# tmux's default status-right shows the pane title, which is the host name.
+printf 'set -g status-right ""\nset -g status-right-length 0\n' >"$root/home/.tmux.conf"
 cp "$pg/scripted-agent.sh" "$root/bin/scripted-agent.sh"
 cp "$pg/gh-stub.sh" "$root/bin/gh"
 cp "$here/asker-agent.sh" "$root/bin/asker-agent.sh"
