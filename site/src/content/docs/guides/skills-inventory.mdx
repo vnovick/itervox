@@ -5,7 +5,7 @@ sidebar:
   order: 8
 ---
 
-Itervox v0.2.0 introduces a skills inventory dashboard that scans every layer your agents see — Claude skills, Codex skills, shared skills, plugins, MCP servers, hooks, and instruction files — then surfaces severity-graded recommendations for trimming, deduplicating, and right-sizing your fleet.
+Itervox v0.2.0 introduces a skills inventory dashboard that scans every layer your agents see — Claude skills, Codex skills, shared skills, Oh My Pi (omp) files, plugins, MCP servers, hooks, and instruction files — then surfaces severity-graded recommendations for trimming, deduplicating, and right-sizing your fleet.
 
 The system has two complementary halves:
 
@@ -31,7 +31,7 @@ The two halves combine into a single dashboard surface. Understanding the differ
 | MCP servers | `<project>/.claude/settings.json`, `~/.claude/settings.json`, `<project>/.mcp.json` | claude |
 | Hooks | `<project>/.claude/settings.json::hooks`, `~/.claude/settings.json::hooks` (flat or nested form) | claude |
 | Instructions | `<project>/CLAUDE.md`, nested `<project>/**/CLAUDE.md`, `~/.claude/CLAUDE.md`, `<project>/AGENTS.md` | shared |
-| omp skills | `.omp/skills/<name>/SKILL.md` in the project and every parent up to the repository root, `<omp agent dir>/skills/<name>/SKILL.md` (one level, `description` required) | omp |
+| omp skills | `.omp/skills/<name>/SKILL.md` in the project and every parent up to the repository root, `<omp agent dir>/skills/<name>/SKILL.md` (one level, `description` required, `enabled: false` skipped; `globs` kept as the skill's trigger patterns) | omp |
 | omp agents | the nearest `.omp/agents/*.md` at or above the project, `<omp agent dir>/agents/*.md` (listed as subagents) | omp |
 | omp commands | `<project>/.omp/commands/*.md`, `<omp agent dir>/commands/*.md` (run as `/<name>`, listed in `Commands`) | omp |
 | omp prompts | `prompts/*.md` in `<project>/.omp/` and the omp agent dir (run as `/prompts:<name>`, listed in `Prompts`) | omp |
@@ -43,7 +43,7 @@ The two halves combine into a single dashboard surface. Understanding the differ
 | omp hooks | `hooks/pre/*` and `hooks/post/*` in `<project>/.omp/` and the omp agent dir | omp |
 | omp instructions | `AGENTS.md`, `RULES.md`, `SYSTEM.md`, `SYSTEM_TEMPLATE.md` in the nearest non-empty `.omp/` at or above the project and in the omp agent dir | omp |
 
-The omp agent dir is the one [Oh My Pi](https://github.com/can1357/oh-my-pi) uses: `~/.omp/agent/`, or `~/.omp/profiles/<name>/agent/` when the daemon's environment sets `OMP_PROFILE` (or `PI_PROFILE`), or the absolute path in `PI_CODING_AGENT_DIR`. The scan only reads files; it never runs omp, and MCP `env` and `headers` values are never read. A profile that runs on omp resolves omp skills and agents plus the repository's `.claude/skills/` and `~/.agents/skills/`, which omp also loads.
+The omp agent dir is the one [Oh My Pi](https://github.com/can1357/oh-my-pi) uses: `~/.omp/agent/`, or `~/.omp/profiles/<name>/agent/` when the daemon's environment sets `OMP_PROFILE` (or `PI_PROFILE`), or the path in `PI_CODING_AGENT_DIR` (a relative one against the project directory). `PI_CONFIG_DIR` replaces `.omp` in these paths. The scan only reads files; it never runs omp, and MCP `env` and `headers` values are never read. A profile that runs on omp resolves omp skills and agents plus the repository's `.claude/skills/` and `~/.agents/skills/`, which omp also loads.
 
 A project in a monorepo subfolder sees the repository's `.omp/` the way omp does: skills from `.omp/skills/` in every parent up to the repository root (or up to, never including, the home directory when there is no repository); `AGENTS.md`, `RULES.md`, `SYSTEM.md` and `SYSTEM_TEMPLATE.md` from the nearest non-empty `.omp/` only; task agents from the nearest `.omp/agents/`. Commands, prompts, rules, tools, extensions, hooks and MCP files come from the project directory's own `.omp/` only.
 

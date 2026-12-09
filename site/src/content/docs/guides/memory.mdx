@@ -18,7 +18,7 @@ An entry is a short piece of text with a type:
 | Decision | "We chose Tauri over Electron for the Mac app." |
 | Lesson | "pnpm test flakes on the SSE test; rerun once before failing." |
 
-Entries live in two files: **private** (`~/.itervox/memory.json`, only you, never committed) and **project shared** (`.itervox/memory.json`, committed with the code, so every run on the repository uses it). The file format, the size caps and the selection rules are in the [configuration reference](/configuration/#memory-files); the budget settings are under [`memory`](/configuration/#memory).
+Entries live in two files: **private** (`~/.itervox/memory.json`, only you, never committed) and **project shared** (`.itervox/memory.json`, committed with the code, so every run on the repository uses it). The file format, the size caps and the selection rules are in the [configuration reference](/configuration/#memory-files); the budget settings are under [`memory`](/configuration/#memory). `memory` is a layered settings section, so it goes in `.itervox/settings.jsonc` (or your user or local settings file); a `memory:` block in the `WORKFLOW.md` front matter still applies but is deprecated, and `itervox init --update` moves it.
 
 ## How a run uses memory
 
@@ -98,7 +98,7 @@ For meaning rather than words, point Itervox at an embeddings server you run you
 }
 ```
 
-Any OpenAI-compatible `/v1/embeddings` endpoint works; Itervox bundles no model. The BM25 and embedding rankings are fused with reciprocal rank fusion, so an entry that says "SSO callback" can surface for an issue about "sign-in" with no word in common. Dispatch never waits for the server: vectors are computed off the dispatch path (at startup and on each tracker poll) and cached as int8 in `.itervox/memory-vectors.json` (gitignored) and `~/.itervox/memory-vectors.json`, keyed by a hash of each entry, so an edited entry is embedded again and nothing else is. If the server is down, slow (`embeddings.timeout_ms`, default 2000, at most 10000) or the issue was not embedded yet, the run is ranked with BM25 and the fallback is counted in `itervox_memory_embedding_fallbacks_total`. See [`memory`](/configuration/#memory) for every key.
+Any OpenAI-compatible `/v1/embeddings` endpoint works; Itervox bundles no model. The BM25 and embedding rankings are fused with reciprocal rank fusion, so an entry that says "SSO callback" can surface for an issue about "sign-in" with no word in common. Dispatch never waits for the server: vectors are computed off the dispatch path (at startup and on each tracker poll) and cached as int8 in `.itervox/memory-vectors.json` (gitignored) and `~/.itervox/memory-vectors.json`, keyed by a hash of each entry, so an edited entry is embedded again and nothing else is. If the server is down, slow (`embeddings.timeout_ms`, default 2000, at most 10000) or the issue was not embedded yet, the run is ranked with BM25 and the fallback is counted in `itervox_memory_embedding_fallbacks_total` (label `reason`: `timeout`, `error` or `not_ready`). A query from `memory-search` or recall (below) is embedded when it arrives, bounded by the same timeout, and falls back the same way. `itervox doctor` warns when `embeddings.api_key` names a variable that is not set. See [`memory`](/configuration/#memory) for every key.
 
 ## Searching memory mid-run
 

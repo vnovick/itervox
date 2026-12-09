@@ -42,7 +42,7 @@ NEEDS YOU
       to refuse it: itervox reply ENG-7 "<why not>"
 ```
 
-With `--json`, each status line's `needsYou` rows carry `waitingSince` (RFC 3339).
+A held pipeline push also lists why it needs a person: up to three `why:` lines under it (a file, line and rule, or a held file and the pattern that put it in the lane); the rest are in the dashboard's [Lanes view](/guides/lanes/). With `--json`, each status line's `needsYou` rows carry `waitingSince` (RFC 3339) and, for a held push, `reasons`.
 
 ## In the desktop app
 

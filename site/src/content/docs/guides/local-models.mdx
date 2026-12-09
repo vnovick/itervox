@@ -77,14 +77,15 @@ agent:
 Itervox sets the variable the profile's backend reads when it runs the agent,
 after your login shell's profile, so a value exported there does not replace
 it. It is exported as a statement of its own ahead of the command
-(`export ANTHROPIC_BASE_URL='…'; <command>`), so a command that is not a
+(`export ANTHROPIC_BASE_URL='…' || exit 1; <command>`), so a command that is not a
 single program, such as `source ~/.nvm/nvm.sh && claude`, `cd sub && claude`
 or `exec claude`, gets it too, on this machine and on an SSH worker. If the
 variable cannot be set (a read-only variable, or a login shell without
 POSIX `export`), the turn fails instead of reaching the hosted API. Nothing
 else changes: the profile is still the `claude` backend, with the
 same flags, resume and parsing. The **Model server** field on the Agents page
-edits the same key.
+edits the same key (`modelServer` on `PUT /api/v1/settings/profiles/{name}`:
+left out keeps it, `""` clears it).
 
 - **Claude Code** gets `ANTHROPIC_BASE_URL`; give the URL without `/v1`. If
   the server wants a key, put `ANTHROPIC_AUTH_TOKEN` in `.itervox/.env`, not

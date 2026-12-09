@@ -1,6 +1,6 @@
 ---
 title: Sessions panel
-description: One tab per Claude Code or Codex session of a daemon — waiting-for-input sessions first, sessions started by hand last — with the transcript, a reply box for questions, a composer to message a running agent, read-only transcripts of sessions you started yourself, and control of sessions running in tmux.
+description: One tab per Claude Code, Codex or Oh My Pi (omp) session of a daemon — waiting-for-input sessions first, sessions started by hand last — with the transcript, a reply box for questions, a composer to message a running agent, read-only transcripts of sessions you started yourself, and control of sessions running in tmux.
 sidebar:
   order: 3
 ---
@@ -9,7 +9,7 @@ import GuideShot from '../../../components/GuideShot.astro';
 
 The dashboard's **Sessions** page (`/sessions`, in the sidebar) shows every agent session the daemon is running, one tab per session, with its live transcript and a composer. The [Mac app's Sessions window](/guides/desktop-app/#sessions-window) lists the sessions of every daemon you have — local and remote — and opens each one here.
 
-A **session** is an agent CLI session, identified by the CLI's own session ID (Claude Code's session, Codex's thread), not by the issue: a run that resumes the same session keeps its tab. In the first seconds of a run, before the CLI has reported its ID, the session is addressed by itervox's run ID.
+A **session** is an agent CLI session, identified by the CLI's own session ID (Claude Code's session, Codex's thread, omp's session), not by the issue: a run that resumes the same session keeps its tab. In the first seconds of a run, before the CLI has reported its ID, the session is addressed by itervox's run ID.
 
 <GuideShot name="itervox-sessions" alt="The Sessions panel: a list of sessions with one waiting for input, and a tmux session's live screen with key buttons and a message box" caption="The Sessions panel: one tab per agent session, with its transcript and a box to reply or message it." />
 
@@ -57,7 +57,7 @@ Claude Code, Codex and [omp (Oh My Pi)](https://github.com/can1357/oh-my-pi) ses
 
 - Claude Code: `~/.claude/projects/<encoded directory>/<session id>.jsonl` (under `$CLAUDE_CONFIG_DIR/projects` when that is set);
 - Codex: `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl` (under `$CODEX_HOME/sessions` when set), both the current layout with a `session_meta` header and the earlier one;
-- omp: `~/.omp/agent/sessions/<encoded directory>/<time>_<session id>.jsonl` — under `~/.omp/profiles/<name>/agent/sessions` when `OMP_PROFILE` is set in the daemon's environment, under `$PI_CODING_AGENT_DIR/sessions` when that is set, and under `$XDG_DATA_HOME/omp/sessions` once omp has moved its data there. The title is omp's current session title; an omp session can branch (`/tree`), and its transcript shows the active branch only. An omp process is recognised by its `omp` executable (omp also sets that as its process title) or by omp's own package, `@oh-my-pi/pi-coding-agent`; upstream pi (`pi-coding-agent` from other publishers) is a different CLI and is not listed. A page of an omp transcript reads back at most 128 MiB; when a very large transcript hits that bound, the panel says *Older history not shown* above what it could read.
+- omp: `~/.omp/agent/sessions/<encoded directory>/<time>_<session id>.jsonl`, resolved from the daemon's environment the way omp resolves it: under `~/.omp/profiles/<name>/agent/sessions` when `OMP_PROFILE` (else `PI_PROFILE`) names a profile, under `$PI_CODING_AGENT_DIR/sessions` when that is set (and no profile is), with `PI_CONFIG_DIR` in place of `.omp` when that is set, and under `$XDG_DATA_HOME/omp/sessions` (Linux and macOS) once omp has moved its data there. Itervox never starts, resumes or types into these sessions unless they run in a tmux pane you opted in (below). The title is omp's current session title; an omp session can branch (`/tree`), and its transcript shows the active branch only. An omp process is recognised by its `omp` executable (omp also sets that as its process title) or by omp's own package, `@oh-my-pi/pi-coding-agent`; upstream pi (`pi-coding-agent` from other publishers) is a different CLI and is not listed. A page of an omp transcript reads back at most 128 MiB; when a very large transcript hits that bound, the panel says *Older history not shown* above what it could read.
 
 These are the CLIs' private file formats, not APIs. The daemon reads them tolerantly — it skips records it does not know — and if a future CLI release changes the layout, sessions simply stop appearing rather than showing garbage.
 

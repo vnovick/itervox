@@ -123,6 +123,12 @@ too. The run keeps going while it waits — nothing is paused or resumed.
 - Tmux sessions have no approval channel: matching commands are refused there,
   and the agent is told to ask you to run them.
 
+Patterns are glob tokens: the first matches the program name, the rest must
+each match an argument, in order, with other arguments allowed between them.
+`kubectl apply` matches `kubectl -n prod apply -f k8s/`; `helm upgrade *-prod`
+matches `helm upgrade api-prod ./chart`. Setting `approval_commands` replaces
+the default list.
+
 ### Approvals allow one request, once
 
 An approval is an answer to one request, never a change of policy:
@@ -168,12 +174,6 @@ them changes while agents are running, Itervox does not change it quietly:
   `config:agent.push`) and a `policy_changed` event names the run.
 - With [`isolation: process`](/guides/isolation/) the daemon's live policy
   files are read-only to the agent even when a writable path contains them.
-
-Patterns are glob tokens: the first matches the program name, the rest must
-each match an argument, in order, with other arguments allowed between them.
-`kubectl apply` matches `kubectl -n prod apply -f k8s/`; `helm upgrade *-prod`
-matches `helm upgrade api-prod ./chart`. Setting `approval_commands` replaces
-the default list.
 
 ## Environment-scoped rules
 
@@ -236,7 +236,7 @@ lane, the highest that matches:
 | Lane | Files | What happens |
 |---|---|---|
 | `human` | `guardrails.lanes.human` (default below) | The push waits for a human approval, like an approval command; `merge_pr` never merges the issue's pull request |
-| `second_opinion` | `guardrails.lanes.second_opinion` (default: none) | The push goes through; `merge_pr` refuses until a reviewer on a **different backend** than the writer's has approved, after the last such push |
+| `second_opinion` | `guardrails.lanes.second_opinion` (default: dependency lockfiles, below) | The push goes through; `merge_pr` refuses until a reviewer on a **different backend** than the writer's has approved, after the last such push |
 | `auto` | everything else | Unchanged |
 
 The default human lane is deliberately short — files that decide how a
@@ -256,6 +256,13 @@ coverage sections cannot be told apart from dependencies by path. Add what
 your project uses (`setup.cfg`, `tox.ini`, `noxfile.py`, `turbo.json`, a
 `scripts/ci/**` directory, …). Setting `human` **replaces** the default
 list, so copy it to keep it; `human: []` turns the lane off.
+
+The default second-opinion lane is the dependency lockfiles, at any depth:
+`go.sum`, `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`,
+`yarn.lock`, `bun.lock`, `bun.lockb`, `Cargo.lock`, `poetry.lock`, `uv.lock`,
+`Pipfile.lock`, `Gemfile.lock` and `composer.lock`. A lockfile change pushes,
+and `merge_pr` waits for a reviewer on another backend. Setting
+`second_opinion` replaces the list; `second_opinion: []` turns the lane off.
 
 Patterns are gitignore-style, over paths relative to the repository root:
 
@@ -290,6 +297,10 @@ refuses the push, and the agent is told your reply. The agent cannot answer
 its own request. Tmux sessions have no approval channel: the push is
 refused and the agent is told to ask you.
 
+The request also says why the push needs a person, with file and line: audit
+findings on what the push adds, then each held file and the pattern that put
+it in the lane. See [A held push](/guides/lanes/#a-held-push-pipeline-change).
+
 <GuideFlow title="Approve a held push from your phone (through the hub)">
   <GuideShot name="guides/guardrails/03-phone-hub-list" alt="The hub on a phone: Needs you, one card for DEMO-1 in web-app labelled Pipeline change, changes .github/workflows/ci.yml (+1), with an Answer button" caption="The hub's phone page lists the held push with its first file." />
   <GuideShot name="guides/guardrails/04-phone-approval-card" alt="The DEMO-1 page on a phone: Waiting for your approval, the pipeline change with .github/workflows/ci.yml and Makefile, Approve and Reject buttons, and the run's Now panel below" caption="Answer opens the issue: the files the push changes sit right above Approve and Reject." />
@@ -318,7 +329,7 @@ guardrails:
 ```
 
 **Check the lanes with `itervox doctor`.** Its `Lanes` section prints the
-human and second-opinion globs in effect (`(default)` when `human` is not
+human and second-opinion globs in effect (`(default)` when a lane is not
 set, `off` for an empty list) and warns when the human lane is off. It also
 warns when a profile's [`verify`](#signed-checks) check is defined by a file
 the agent could change on its own. `make test` runs whatever the Makefile
@@ -391,7 +402,8 @@ the same directory, shims and hooks, on the worker:
    uploads that binary once (per content hash) to
    `~/.cache/itervox/guardrails/<hash>/itervox` on the worker, and checks the
    hash the uploaded copy reports.
-2. That binary prepares the run's directory in the worker's `/tmp`, so the
+2. That binary prepares the run's directory in the worker's `/tmp`
+   (`itervox guardrail-remote install`, an internal command), so the
    shims and the pre-push hook run the very code the daemon was built with,
    and the worker's git resolves your repository's own hooks directory.
 3. Each turn's `ssh` reverse-forwards a fresh Unix socket in that directory

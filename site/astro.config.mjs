@@ -26,6 +26,7 @@ export default defineConfig({
         {
           label: 'Guides',
           items: [
+            { label: "What's New in v0.3.4 (upgrading from v0.3.3)", slug: 'guides/whats-new-v034' },
             { label: "What's New in v0.3.3 (upgrading from v0.3.1)", slug: 'guides/whats-new-v033' },
             { label: "What's New in v0.3 (upgrading from v0.2.1)", slug: 'guides/whats-new-v030' },
             { label: "What's New in v0.2.0", slug: 'guides/whats-new-v020' },

@@ -21,7 +21,7 @@ itervox watch
 
 ```text
 14:02:11  itervox watch · Ctrl-C to quit · feed #1842
-itervox · 2/2 running · 0 queued · 0 retrying · 2 waiting for you · 1 waiting for a slot · 0 blocked by dependencies · 0 paused
+itervox · 2/2 running · 0 queued · 0 retrying · 3 waiting for you · 1 waiting for a slot · 0 blocked by dependencies · 0 paused
 slot-bound: every slot is busy and work is waiting (itervox workers N adds slots)
 
 ● ENG-142    Fix the login race in the session s… coder · claude             1m05s  turn 3   12.0k tok  $0.42
@@ -29,10 +29,14 @@ slot-bound: every slot is busy and work is waiting (itervox workers N adds slots
 ● ENG-139    Add a response cache                 codex reviewer                5s  turn 1     900 tok
 
 NEEDS YOU
-  ! ENG-140    approval: Agent wants to run: `vercel --prod`
+  ! ENG-140    12m04s  approval: Agent wants to run: `vercel --prod`
       → itervox approve ENG-140
       to refuse it: itervox reply ENG-140 "<why not>"
-  ? ENG-137    question: Which database should the migration target?
+  ! ENG-133    6m30s  pipeline change: Pipeline change: the agent wants to push changes to `.github/workflows/ci.yml`
+      why: .github/workflows/ci.yml matched .github/workflows/** → human
+      → itervox approve ENG-133
+      to refuse it: itervox reply ENG-133 "<why not>"
+  ? ENG-137    41s  question: Which database should the migration target?
       → itervox reply ENG-137 "<your answer>"
 
 EVENTS
@@ -53,9 +57,19 @@ EVENTS
   call (its name and target, never its output) and the agent's current step.
   The activity is redacted like every other log surface.
 - **NEEDS YOU** lists the input requests and the
-  [guardrail approvals](/guides/guardrails/) waiting for a human, each with
-  the command that answers it. Copy it; watch never answers by itself.
+  [guardrail approvals](/guides/guardrails/) waiting for a human, oldest
+  first, each with how long it has waited and the command that answers it.
+  Copy it; watch never answers by itself. A push held because it changes
+  files in the [human lane](/guides/lanes/) is labelled **pipeline change**,
+  with up to three `why:` lines (file, line and the rule that matched; the
+  rest are in the dashboard's Lanes view). The list and its order are the
+  same as the dashboard's [Needs you](/guides/needs-you/) lane.
 - **EVENTS** are the latest entries of the [event feed](/guides/pause-and-feed/).
+  Among them, `policy_changed` (a file that governs agents changed while
+  runs were active, marked when a running agent could have made the change)
+  is printed in bold red as **POLICY CHANGED**, and `egress_refused` (a
+  connection the run's egress proxy refused under `agent.egress: allowlist`)
+  in red as `egress refused: <host:port> (<why>)`.
 
 Colours follow the state (running green, reviewers cyan, what needs you bold
 yellow, failures red). Set `NO_COLOR=1` (or `TERM=dumb`) for plain text.
@@ -95,6 +109,19 @@ itervox watch --events-only | grep --line-buffered failed
 
 # One JSON object per line, for jq or another program:
 itervox watch --json | jq -c 'select(.type == "event" and .kind == "input_required") | .command'
+```
+
+With `--json`, each status line carries `needsYou`: one object per waiting
+request, oldest first, with `identifier`, `kind` (`input` or `approval`; a
+held pipeline change is an `approval`), `context`, `command`, `reject` (for
+approvals), `waitingSince` (RFC 3339, UTC; absent when the daemon did not
+record it) and, for a held push, `reasons` (up to eight reason lines, then
+`and N more`; the text view prints the first three). The plain-text view
+in a pipe leaves the waiting time out, so the status block is printed again
+only when something else changes.
+
+```bash
+itervox watch --json | jq -c 'select(.type == "status") | .needsYou[] | {identifier, waitingSince}'
 ```
 
 Events come from the feed by cursor. When watch stops it prints where it

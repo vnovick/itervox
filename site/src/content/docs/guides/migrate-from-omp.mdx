@@ -72,7 +72,7 @@ issue — with itervox's implementer instructions and the same model.
 | Task agents | `.omp/agents/*.md` |
 | Slash commands | `.omp/commands/*.md` |
 | Settings | `.omp/config.yml` (or `config.yaml`): only `modelRoles`, `tools.approvalMode` and `tools.restrictedFolders` |
-| With `--omp-user` | the same files in omp's user directory: `~/.omp/agent`, or `~/.omp/profiles/<name>/agent` when `OMP_PROFILE` (or `PI_PROFILE`) names a profile, or `PI_CODING_AGENT_DIR` |
+| With `--omp-user` | the same files in omp's user directory: `~/.omp/agent`, or `~/.omp/profiles/<name>/agent` when `OMP_PROFILE` (or `PI_PROFILE`) names a profile, or the absolute path in `PI_CODING_AGENT_DIR`; `PI_CONFIG_DIR` replaces `.omp` in these paths |
 
 As in omp, a project agent or command replaces a user one of the same name,
 and project settings win over user settings. Files omp itself would not load
