@@ -71,7 +71,7 @@ quorum, then the completion path — push the issue branch, open the PR (`gh pr
 create`), comment on the issue, move it to `tracker.completion_state`. No HTTP
 server, hub, dashboard, automations or polling of other issues; no listening
 socket is opened. The current checkout is the workspace: the issue branch is
-created (or continued from `origin`) in place. Guide: [Running in CI](/guides/ci/).
+created (or continued from `origin`) in place. When the checkout has an `origin` that cannot be reached (authentication or network), setup fails with git's message instead of starting from a stale local issue branch; a checkout without an `origin`, or a branch `origin` does not have yet, starts as before. Guide: [Running in CI](/guides/ci/).
 
 | Flag | Description |
 |------|-------------|
@@ -79,7 +79,7 @@ created (or continued from `origin`) in place. Guide: [Running in CI](/guides/ci
 | `--workflow PATH` | Path to `WORKFLOW.md` (default `WORKFLOW.md`); its git checkout is the workspace |
 | `--worktree` | Work in a git worktree under `.itervox/run/worktrees/` instead of switching the checkout's branch |
 | `--answer TEXT` | Continue a run that exited `3` with a question: the new run continues from the handoffs committed on the issue branch, told the question and this answer. `@FILE` reads the answer from a file |
-| `--approve CMD` | Allow this [guardrail approval command](/guides/guardrails/) for this run only (the command an earlier run named when it exited `3`); every other approval command is still refused |
+| `--approve CMD` | Allow this [guardrail approval command](/guides/guardrails/) for this run only (the command an earlier run named when it exited `3`): it runs once, a second attempt in the same run is refused, and every other approval command is still refused. It changes no policy file |
 | `--timeout DUR` | Cap the whole run; the agent turn timeout is lowered below it. Default: no cap |
 | `--json` | Print one JSON object instead of the Markdown summary |
 | `--log-dir DIR` | Write redacted logs: `itervox.log`, the per-issue logs under `issues/`, and the spend ledger `issue_spend.json` (so `agent.budget` counts across runs that share the directory) |
@@ -194,9 +194,11 @@ Scans the repository and generates a `WORKFLOW.md` starter file pre-populated wi
 | `--force` | bool | `false` | Overwrite output file if it already exists. With `--from-omp` it never replaces an existing `WORKFLOW.md` (the import always goes into it): it only lets the import move a stale `WORKFLOW.md.bak` aside to `WORKFLOW.md.bak.<UTC time>` and write a new backup |
 | `--update` | bool | `false` | Migrate an existing workflow to the latest schema, and move its layered settings to `.itervox/settings.jsonc`, without requiring `--tracker` |
 | `--dry-run` | bool | `false` | With `--update`: print the settings file the move would write and the keys that would leave `WORKFLOW.md`; with `--from-omp`: print the whole import plan. Writes nothing |
-| `--from-omp` | bool | `false` | Import an Oh My Pi (omp) setup from `.omp/`: the default agent becomes omp (`agent.command: omp --model <task or default role>`, `agent.backend: omp`, written to `.itervox/settings.jsonc`; the previous value is printed), agents become `backend: omp` profiles, `modelRoles` set their models, commands become playbooks, `tools.approvalMode` sets `permission_mode` (and `agent.permission_mode` when the default agent switches; each existing profile that sets no `permission_mode` is first pinned to the mode it runs with now, and the plan lists the pins) and `tools.restrictedFolders` join `guardrails.lanes.human`. Into an existing `WORKFLOW.md` (no `--tracker` needed; `WORKFLOW.md.bak` first; never scaffolded again, even with `--force`), or with `--tracker` on a new project. Never overwrites a profile or playbook. See [Migrate from Oh My Pi](/guides/migrate-from-omp/). |
+| `--from-omp` | bool | `false` | Import an Oh My Pi (omp) setup from `.omp/`: the default agent becomes omp (`agent.command: omp --model <task or default role>`, `agent.backend: omp`, written to `.itervox/settings.jsonc`; the previous value is printed), agents become `backend: omp` profiles, `modelRoles` set their models, commands become playbooks, `tools.approvalMode` sets `permission_mode` (and `agent.permission_mode` when the default agent switches; each existing profile that sets no `permission_mode` is first pinned to the mode it runs with now, and the plan lists the pins) and `tools.restrictedFolders` join `guardrails.lanes.human`. Into an existing `WORKFLOW.md` (no `--tracker` needed; `WORKFLOW.md.bak` first; never scaffolded again, even with `--force`), or with `--tracker` on a new project. Never overwrites a profile or playbook. Not together with `--update` (exit `2`: run `--update` first). Without `--tracker` and with no `WORKFLOW.md`, it exits `1`. A missing `--runner` CLI is only a warning here. See [Migrate from Oh My Pi](/guides/migrate-from-omp/). |
 | `--omp-user` | bool | `false` | With `--from-omp`: also read omp's user directory (`~/.omp/agent`, honouring `OMP_PROFILE` and `PI_CODING_AGENT_DIR`); the project's definitions win |
 | `--keep-default` | bool | `false` | With `--from-omp`: leave the default agent (`agent.command` / `agent.backend`) as it is and add an `omp-worker` profile instead |
+| `--server-port` | int | `-1` | With `--update`: rewrite `server.port` (`0` lets the OS pick a free port; `-1` leaves it unchanged) |
+| `--analyze` | string | `auto` | Initial dependency analysis on a fresh init: `auto` (run it when `.itervox/.env` no longer holds the placeholder key), `always` or `never` |
 | `--template` | string | `""` | Starter template: `minimal`, `full`, `rate-limit-fallback`, `pr-review` or `daily-qa` (see [Starter templates](#starter-templates)). Without it, init writes the standard scaffold: implementer, reviewer, input-responder and deps-analyzer profiles and no automations. Combines with `--preset cross-review` and works with every `--tracker` and `--runner`. |
 | `--preset` | string | `""` | `cross-review`: the runner writes, and two read-only reviewers, one on each backend, review every successful run (`reviewer_profiles`, `review_quorum: any_block`, `auto_review`). Without it, init offers the preset `[y/N]` in a terminal when both `claude` and `codex` are installed. See [Cross-review preset](/guides/cross-review/). |
 | `--issue-template` | bool | `false` | Add the agent-ready issue template without asking: `.github/ISSUE_TEMPLATE/agent-task.md` for GitHub (never over an existing file), printed for Linear. Without it, init asks `[y/N]` when run in a terminal and skips the question otherwise (it never waits on a pipe). With a workflow already at `--output` (and no `--force`), `init --issue-template` adds only the template and changes nothing else. See [Agent-ready issue template](/guides/github-issues/#agent-ready-issue-template). |
@@ -353,7 +355,9 @@ Then a `Permissions` section lists `agent.command` as `(default)` and every enab
 
 When a profile sets `model_server`, or its command sets `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` or `OPENAI_API_BASE` before the program (`ANTHROPIC_BASE_URL=http://127.0.0.1:<port> claude`), a `Model servers` section probes each server with a 3-second request; a `model_server` row is marked `(model_server)`. Any HTTP answer counts. The section lists which profiles use each server, and prints a `WARNING:` for one that does not answer; the warning does not change the exit code. A URL taken from a variable in a command is listed but not checked (a `model_server` variable is resolved at load and checked). See [Local models](/guides/local-models/).
 
-A `Lanes` section prints the `guardrails.lanes` globs in effect: `human` (marked `(default)` when not set, `off` for `[]`) and `second_opinion`. It prints a `WARNING:` when the human lane or the guardrails are off. It also warns, per profile, about a `verify` check whose command is defined by a file outside the human lane, such as `make` with a `Makefile` or `pnpm` with a `package.json` the lane does not match. Last, it lists `require_evidence` names that no `verify` check runs as *agent-reported, not daemon-run*. None of it changes the exit code. `itervox config show` prints the same section after "How agents run". See [Lanes](/guides/guardrails/#lanes).
+A `Lanes` section prints the `guardrails.lanes` globs in effect, `human` and `second_opinion`, each marked `(default)` when not set (`second_opinion` defaults to the dependency lockfiles) and `off` for `[]`. It prints a `WARNING:` when the human lane or the guardrails are off. It also warns, per profile, about a `verify` check whose command is defined by a file outside the human lane, such as `make` with a `Makefile` or `pnpm` with a `package.json` the lane does not match. Last, it lists `require_evidence` names that no `verify` check runs as *agent-reported, not daemon-run*. None of it changes the exit code. `itervox config show` prints the same section after "How agents run". See [Lanes](/guides/guardrails/#lanes).
+
+With [packs](/guides/packs/) enabled, a `Packs` section lists them (`name@version`, marked `(override_permissions)` when the local layer sets it) and reports, per pack, missing tools, a lock mismatch, a loosened envelope, a pack profile on a backend the pack does not list, MCP servers a run could not get, and a daemon version the pack does not support. An `ERROR:` there (a pack the daemon refuses) makes doctor exit `1`. Doctor also prints a `WARNING:` for `sessions.terminal_write` on Windows (no live terminal there), for a `memory.embeddings.api_key` that names an unset variable, and for each [project brief](/guides/project-brief/) the last refresh found stale; none of these changes the exit code.
 
 ```
 Isolation
@@ -462,9 +466,12 @@ key (default: `.itervox/attest.pub` next to `--workflow`), and every check
 must have run on the run's final tree (its `seal` record). `--tree DIR` also
 requires each check's tree to be the working tree in `DIR` now — tracked plus
 untracked, non-ignored files, computed without touching `DIR`'s index — so a
-record from an earlier version of the code fails. It prints one line per
-record (`ok` or `FAIL` with the reason) and exits `0` when all verify, `1`
-when one does not, `2` for a usage or read error.
+record from an earlier version of the code fails. A referee record in the
+file (from `itervox referee lanes` or `audit` with `--key`) has its content
+checked the same way `itervox referee verify` checks it, so the two commands
+never disagree on one file. It prints one line per record (`ok` or `FAIL`
+with the reason) and exits `0` when all verify, `1` when one does not, `2`
+for a usage or read error or a file with no records.
 
 ## `itervox evals` — Profile evals
 
@@ -512,9 +519,20 @@ itervox referee run --name test --key KEY --out checks.jsonl -- go test ./...
 itervox referee verify checks.jsonl --pubkey attest.pub --tree .
 ```
 
+| Command | Flags |
+|---|---|
+| `lanes` | `--base REF` (its `.referee.yml` is the policy), `--head` (default `HEAD`), `--policy` (default `.referee.yml`), `--dir` (default `.`), `--json`, `--key KEY --record FILE.jsonl` (also append a signed [referee record](/guides/referee/#the-referee-record)) |
+| `audit` | `--base`, `--head`, `--dir`, `--json`, `--key KEY --record FILE.jsonl` |
+| `envcheck` | `--base`, `--head`, `--policy`, `--dir` (the repository root, with the head's dependencies installed), `--json`. See [`referee envcheck`](/guides/referee/#referee-envcheck) |
+| `diff` | `--base`, `--base-dir DIR` (a checkout of the merge base with its dependencies installed), `--head`, `--policy`, `--dir`, `--timeout` (default `30s`, per probe), `--idle` (default `3s`: output then silence this long counts as waiting for input), `--json`. See [`referee diff`](/guides/referee/#referee-diff) |
+| `pin` | `--file` (default `.referee.yml`), `--policy-sha256 HEX`, `--print` |
+| `run` | `--name`, `--key`, `--out`, `--dir` (default `.`), `--timeout` (default `10m`), `--base REF` and `--policy` (record the base commit and the policy's sha256 at it) |
+| `keygen` | `--out DIR` (writes `attest.key` and `attest.pub`) |
+| `verify` | `--pubkey`, `--tree DIR`; for referee records: `--require-referee`, `--base REF`, `--head REF`, `--dir`, `--expect-referee-commit HEX`, `--expect-ruleset VERSION`, `--expect-exit CODE` |
+
 Errors exit 2, never 0. It starts before `.itervox/.env` is loaded, so the
-checks it runs never see those secrets. Full guide:
-[CI referee](/guides/referee/).
+checks it runs never see those secrets. `itervox referee <command> -h` lists
+the flags. Full guide: [CI referee](/guides/referee/).
 
 ## `itervox hook` — Guardrails for your own agent sessions
 
@@ -577,6 +595,17 @@ itervox config schema
 `show` prints every setting Itervox reads with its effective value and the layer it came from: `default`, `user` (`~/.itervox/settings.jsonc`), `workflow` (`WORKFLOW.md`, which wins over the user file), `project` (`.itervox/settings.jsonc`), `local` (`.itervox/settings.local.jsonc`) or `environment` (the server bind variables). Keys a layer sets that Itervox does not read, and wrong-typed values it ignored, carry a note. Secrets are hidden wherever they appear: in a note, and under any key of a map or list. `workspace.root` is the directory the daemon uses (the per-project default when unset, `~` and `$VAR` expanded). `set` and `unset` edit the project file, the user file with `--user`, or the gitignored project-local file with `--local` (which also makes sure `.itervox/.gitignore` ignores it), keeping its comments; a wrong-typed value, or a change the workflow does not load with, is refused and nothing changes. A running daemon watches the settings files and reloads once for the change (#245). `schema` prints the settings JSON Schema, generated from the config registry; it is the file published at [`https://itervox.dev/schema/settings.schema.json`](https://itervox.dev/schema/settings.schema.json). See [Settings files](/configuration/#settings-files-jsonc-layers).
 
 After the table, `show` prints **How agents run**. That section lists `agent.command` as `(default)` and every enabled profile, each with its backend, its permission mode and its isolation, as dispatch resolves them. It marks the ones nothing confines as *full permissions*. Then **Lanes**: the `guardrails.lanes` globs in effect, with doctor's lane warnings ([Lanes](/guides/guardrails/#lanes)). `--json` prints the settings only. See [Safety](/guides/safety/).
+
+---
+
+## `itervox models` — The model lists the dashboard offers
+
+```bash
+itervox models list [--workflow WORKFLOW.md]
+itervox models refresh [--backend claude|codex|opencode|omp|all] [--dry-run] [--workflow WORKFLOW.md]
+```
+
+`list` prints `agent.available_models` as JSON (the settings layers merged over `WORKFLOW.md`). `refresh` reads the models each backend offers and replaces that backend's list in [`agent.available_models`](/configuration/#available-models): `claude` and `codex` from the vendor APIs, `opencode` from `opencode models`, `omp` from `omp models --json`. With `all` (the default), an `opencode` or `omp` CLI that lists no models (not installed) is left out, so a hand-written list is kept; a `cursor` list is always written by hand. The lists go to the settings file that sets `agent.available_models`, else to `WORKFLOW.md`. `--dry-run` prints them and writes nothing. An unknown `--backend` exits `2`.
 
 ---
 
@@ -661,7 +690,7 @@ Watch never reads stdin and never changes the terminal's mode (no raw mode, no a
 | `--issue ID` | Follow one issue: its lane, its full run log (redacted, streamed like `itervox logs -f`) and its events |
 | `--project NAME` | Watch one project through the machine's [hub](/guides/hub/): the hub's address from `~/.itervox/daemons/hub.lock` (or `--url`), the hub token from `ITERVOX_HUB_TOKEN` (`itervox token create --hub`) |
 | `--events-only` | The event stream alone, one line per event — for piping |
-| `--json` | One JSON object per line: `{"type":"status",…}` when the status changes (`lanes`, `needsYou` oldest first with each `command` and its `waitingSince`, the counts and `feedCursor`), `{"type":"event",…}` per feed event (the feed event's fields plus `text` and, for input requests, `command`), `{"type":"gap","after","oldestSeq"}`, and with `--issue` `{"type":"log",…}`. Never coloured |
+| `--json` | One JSON object per line: `{"type":"status",…}` when the status changes (`lanes`, `needsYou` oldest first, the counts and `feedCursor`; each `needsYou` entry is `{identifier, kind, context, command, reject?, waitingSince?, reasons?}`: `kind` is `input` or `approval`, `command` answers it, `reject` refuses an approval, `reasons` say why a held push needs a person), `{"type":"event",…}` per feed event (the feed event's fields plus `text` and, for input requests, `command`), `{"type":"gap","after","oldestSeq"}`, and with `--issue` `{"type":"log",…}`. Never coloured |
 | `--since SEQ` | Replay the feed events after cursor `SEQ`, then keep following. Without it, watch starts at the feed's head |
 | `--interval 2s` | Refresh interval |
 | `--once` | Print once and exit (with `--since`, the events after it too) |
