@@ -13,12 +13,34 @@ A **pack** is a directory, or a zip of one, with an `itervox-pack.jsonc` manifes
 itervox pack validate ./acme-secfix          # or a .zip
 itervox pack install ./acme-secfix           # shows the envelope, verify commands, MCP servers and tools, then asks
 itervox pack enable acme/secfix@^1.2         # adds it to .itervox/settings.jsonc
-itervox pack list
+itervox pack list                            # --json for scripts
 ```
+
+`install` asks before it writes anything; without a terminal pass `--yes`. `enable` takes `--profiles fixer,reviewer` to enable only some of the pack's profiles (all by default) and `--local` to write `.itervox/settings.local.jsonc` instead. `itervox pack disable acme/secfix` takes the entry out again; the installed files stay until `itervox pack remove acme/secfix@1.2.0`.
 
 `install` copies the pack to `.itervox/packs/<publisher>/<name>/<version>/` and records the SHA-256 of every file in `.itervox/packs.lock.json`. Commit both, so the whole team runs the same bytes. The daemon refuses a pack whose files no longer match the lock, and runs only use the bytes it checked when it loaded the configuration.
 
-The pack's profiles appear as `<packname>.<profile>` (`secfix.fixer`), its playbooks as `<packname>.<name>`, and its rule ids get the `<packname>.` prefix. A project profile, playbook or rule with the same full name wins. See [`packs` in the configuration reference](/configuration/#packs) for the envelope rules.
+The pack's profiles appear as `<packname>.<profile>` (`secfix.fixer`), its playbooks as `<packname>.<name>`, and its rule ids get the `<packname>.` prefix. A project profile, playbook or rule with the same full name wins. See [`packs` in the configuration reference](/configuration/#packs) for the entry fields.
+
+## Write a pack
+
+```bash
+itervox pack new ./acme-helper --name acme/helper   # a starter pack: one profile, a playbook, rules, an envelope
+itervox pack validate ./acme-helper
+itervox pack schema > pack.schema.json              # the manifest JSON Schema
+```
+
+`new` writes into a directory that does not exist yet or is empty, and its output passes `validate`. The manifest's `$schema` points at the [published schema](https://itervox.dev/schema/pack.schema.json), so an editor completes and checks the keys.
+
+## Permissions envelope
+
+The manifest's `permissions` block (`isolation`, `egress`, `egress_allow`, `egress_defaults`, `push`, `permission_mode`, `allowed_actions`, `lanes`) is the default for the pack's profiles and a ceiling. Project settings that would loosen it, such as `isolation: none`, `push: agent` or `permission_mode: bypass` on a pack profile, fail the load with an error that names the pack and the key. The full list is in the [configuration reference](/configuration/#packs).
+
+To loosen it on purpose, set `override_permissions: true` on the pack's entry in `.itervox/settings.local.jsonc`. Set to `true` in any other settings file it is a load error, so a committed file cannot turn it on for the team (the same holds for `cursor_approve_repo_mcps`). `itervox doctor` shows it, and each run it applies to is marked in run history.
+
+## Where a run came from
+
+Each run of a pack profile records the pack (`pack`, as `name@version`) and the lock hash of its files (`packLockHash`) in run history, plus `packOverridePermissions` when the local layer loosened the envelope. The pack is also part of the run's [prompt version](/guides/repo-analysis/#prompt-versions).
 
 ## Skills
 
@@ -53,6 +75,10 @@ No variable value is written into a file or onto a command line: each CLI reads 
 **Cursor CLI and the repository's own servers.** `--approve-mcps` approves every server in `.cursor/mcp.json`. If the repository has its own file, approving would also start the repository's servers in an unattended run, so a pack profile that needs MCP servers is refused on Cursor CLI. A project that trusts its own servers can set `cursor_approve_repo_mcps: true` on the pack's entry in `.itervox/settings.local.jsonc`; the run then merges the pack's servers into a copy of the file (hidden from `git add`) and restores the repository's file afterwards.
 
 `itervox doctor` lists each of these refusals before any run: a listed backend with no route, the Cursor case, SSH workers, and missing variables.
+
+## Doctor
+
+`itervox doctor` has a **Packs** section for every enabled pack: no installed version in the enabled range, files that no longer match the lock, a daemon version outside the pack's `itervox` range, required tools not on `PATH` and required variables not set, a tracker the pack does not work with, a pack profile on a backend the pack does not list, MCP delivery problems, and `override_permissions` or `cursor_approve_repo_mcps` when the local layer turns them on. A pack the daemon would refuse (no matching version, a lock mismatch, an incompatible daemon version) makes `doctor` exit 1.
 
 ## Models and flags per backend
 
