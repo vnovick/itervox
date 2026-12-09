@@ -1,4 +1,4 @@
-.PHONY: all build referee referee-action-test referee-ci-test verify evals evals-fast evals-live evals-record evals-promote chaos release-check release-hooks-clean govulncheck-check goreleaser-check dev test lint lint-go fmt vet web-deps web-typecheck web-lint web-format web-build web-bundle-budget web-test web-coverage web-spelling coverage clean benchmark settings-schema size-budget no-os-exit no-bare-go deadcode dco-test check-changelog-split e2e fuzz
+.PHONY: all build cli-videos referee referee-action-test referee-ci-test verify evals evals-fast evals-live evals-record evals-promote chaos release-check release-hooks-clean govulncheck-check goreleaser-check dev test lint lint-go fmt vet web-deps web-typecheck web-lint web-format web-build web-bundle-budget web-test web-coverage web-spelling coverage clean benchmark settings-schema size-budget no-os-exit no-bare-go deadcode dco-test check-changelog-split e2e fuzz
 
 # Pin to the toolchain declared in go.mod so `go tool cover` and other tools
 # always use go1.26.11, even on machines where /usr/local/go is an older version.
@@ -28,6 +28,11 @@ build: web-deps web-build
 # (the root has a referee/ directory, the Action, so the binary goes to bin/).
 referee:
 	go build -o bin/referee ./cmd/referee
+
+# cli-videos records the terminal videos in site/public/videos/cli/ with vhs
+# (demo/cli-videos/README.md). VIDEO=name records one tape.
+cli-videos: build referee
+	@demo/cli-videos/record.sh $(VIDEO)
 
 # referee-action-test runs the referee Action's step script against a fake
 # referee binary (fail-on mapping, outputs). Needs bash.
