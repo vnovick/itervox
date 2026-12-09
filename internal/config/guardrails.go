@@ -50,6 +50,28 @@ var DefaultGuardrailHumanLane = []string{
 	"Makefile",
 }
 
+// DefaultGuardrailSecondOpinionLane is guardrails.lanes.second_opinion when
+// the key is absent: dependency lockfiles. A lockfile change is a new set of
+// third-party code; nothing in CI checks HOW, but it deserves a second look,
+// so the push goes through and merge_pr waits for an approving review from a
+// reviewer on a different backend than the writer's. Bare names match at any
+// depth. Manifests (go.mod, package.json) stay out, for the reason above.
+var DefaultGuardrailSecondOpinionLane = []string{
+	"go.sum",
+	"package-lock.json",
+	"npm-shrinkwrap.json",
+	"pnpm-lock.yaml",
+	"yarn.lock",
+	"bun.lock",
+	"bun.lockb",
+	"Cargo.lock",
+	"poetry.lock",
+	"uv.lock",
+	"Pipfile.lock",
+	"Gemfile.lock",
+	"composer.lock",
+}
+
 // GuardrailLanesConfig is guardrails.lanes: which changed files take an
 // agent's push out of the auto lane. Patterns are gitignore-style globs
 // over repository-relative paths (internal/guardrails Lanes: `**` spans
@@ -61,7 +83,8 @@ type GuardrailLanesConfig struct {
 	Human []string
 	// SecondOpinion: a push changing one of these goes through, and merge_pr
 	// then needs an approving review from a reviewer on a different backend
-	// than the writer's. Default empty.
+	// than the writer's. Absent: DefaultGuardrailSecondOpinionLane; a list
+	// replaces it; [] turns the lane off.
 	SecondOpinion []string
 	// Split (guardrails.lanes.split, default false): a patches-only run
 	// (push: daemon) whose changes touch human-lane files and other files
@@ -252,17 +275,21 @@ func ValidateGuardrailApprovals(g GuardrailsConfig) error {
 	return nil
 }
 
-// parseGuardrailLanes reads guardrails.lanes. An absent or null human list
-// is the default; a list (even []) replaces it. Patterns are trimmed and
-// de-duplicated.
+// parseGuardrailLanes reads guardrails.lanes. An absent or null list is
+// that lane's default; a list (even []) replaces it. Patterns are trimmed
+// and de-duplicated.
 func parseGuardrailLanes(m map[string]any) GuardrailLanesConfig {
 	human := strSliceField(m, "human", nil)
 	if v, set := m["human"]; !set || v == nil {
 		human = DefaultGuardrailHumanLane
 	}
+	second := strSliceField(m, "second_opinion", nil)
+	if v, set := m["second_opinion"]; !set || v == nil {
+		second = DefaultGuardrailSecondOpinionLane
+	}
 	return GuardrailLanesConfig{
 		Human:         cleanLanePatterns(human),
-		SecondOpinion: cleanLanePatterns(strSliceField(m, "second_opinion", nil)),
+		SecondOpinion: cleanLanePatterns(second),
 		Split:         boolField(m, "split", false),
 	}
 }
