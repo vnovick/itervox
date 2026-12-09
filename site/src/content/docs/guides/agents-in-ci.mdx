@@ -33,15 +33,18 @@ a change touches into a lane; the highest lane decides:
 | `human` | CI config, deploy tooling, test and coverage config, the lanes policy itself | a person |
 
 The default human lane covers CI config, test-runner and coverage config,
-`CODEOWNERS` and `Makefile`. The second-opinion lane is empty until you fill
-it. `referee` always adds its policy file to the human lane, so a change
-cannot loosen the rules it is judged by.
+`CODEOWNERS` and `Makefile`. The default second-opinion lane is the
+dependency lockfiles (`go.sum`, `package-lock.json`, `pnpm-lock.yaml`,
+`yarn.lock`, `Cargo.lock`, `poetry.lock` and the like). `referee` always
+adds its policy file to the human lane, so a change cannot loosen the rules
+it is judged by.
 
 Watch the files that change *how* without looking like CI. A version bump in
 a lockfile or `go.mod` can swap the linter or the test runner, and no CI file
-changes. Build manifests are not in the default human lane (by path, their
-tool sections cannot be told apart from their dependencies), so put them in
-the second-opinion lane yourself:
+changes. Lockfiles take the second-opinion lane by default. Build manifests
+are in no default lane (by path, their tool sections cannot be told apart
+from their dependencies), so add them yourself. A list replaces the default,
+so keep the lockfiles you use:
 
 ```yaml
 # .referee.yml on your default branch

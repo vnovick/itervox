@@ -156,7 +156,9 @@ itervox attest verify .itervox/attestations/ENG-1/2026-11-14T10-00-00.000Z_imple
   fails it.
 
 An edited exit code or output hash fails the signature. Exit `0` when every
-record verifies, `1` when one does not, `2` on a usage or read error. See the
+record verifies, `1` when one does not, `2` on a usage or read error or a
+file with no records. A [referee record](/guides/referee/#the-referee-record)
+in the file is checked as `referee verify` checks it. See the
 [CLI reference](/cli/#itervox-attest--check-signed-check-records).
 
 ## Signed checks in CI: itervox referee
@@ -170,11 +172,15 @@ itervox referee run --name test --key "$RUNNER_TEMP/keys/attest.key" --out check
 itervox referee verify checks.jsonl --pubkey "$RUNNER_TEMP/keys/attest.pub" --tree .
 ```
 
-- `run` appends a check record and a seal, and exits with the check's own exit
+- `run` appends a check record, a seal and a signed
+  [referee record](/guides/referee/#the-referee-record), and exits with the check's own exit
   code (`1` when it was killed, timed out or did not start; `2` when it cannot
   sign or write). It refuses a key inside the working tree.
 - `verify` exits `0` when every record verifies, `1` when one does not, `2` on
   an error. The records have the same format as the daemon's.
+- `lanes` and `audit` with `--key` and `--record` also append a referee
+  record, and `verify --base/--head/--expect-referee-commit/--expect-ruleset/--expect-exit`
+  checks which build judged which commits, and with what exit code.
 
 Keep the private key in a CI secret available only to the job that runs the
 checks, not to the job the agent runs in. See [referee](/guides/referee/#referee-run-keygen-and-verify).

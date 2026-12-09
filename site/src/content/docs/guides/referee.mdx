@@ -662,6 +662,7 @@ checkout is an error, not an empty diff; fetch it (`fetch-depth: 0`).
 | `policy-sha256` | | pin: the pinned hash |
 | `fail-on` | `human` | lanes: `human`, `second_opinion` or `never`; audit, envcheck: `never` reports without failing; diff: `second_opinion` fails on a behaviour change (otherwise a warning) |
 | `base-dir` | | diff: the checkout of the merge base with its dependencies installed |
+| `idle` | `3s` | diff: how long a probe that printed something may then print nothing before it counts as waiting for input (`--idle`) |
 | `records`, `pubkey`, `tree` | | verify |
 | `key`, `record` | `record`: `$RUNNER_TEMP/referee.jsonl` | lanes, audit: append a signed [referee record](#the-referee-record) |
 | `require-referee`, `expect-referee-commit`, `expect-ruleset`, `expect-exit` | | verify: check the referee records; with `base`, also `--base <base> --head <head>` |
