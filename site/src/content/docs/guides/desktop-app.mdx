@@ -7,6 +7,7 @@ sidebar:
 
 import GuideShot from '../../../components/GuideShot.astro';
 import Downloads from '../../../components/Downloads.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
 
 <Downloads />
 
@@ -124,6 +125,8 @@ open desktop/src-tauri/target/release/bundle/macos/Itervox.app
 
 The menu lists, sorted by name:
 
+<GuideVideo name="esktop/desktop-model-servers" title="Model servers and GPU" caption="A profile with model_server adds Model servers to the tab strip and the menu: each server's state, the projects using it, and the GPU." />
+
 - every daemon `itervox status --all --json` reports — started by the app, from a terminal, or by launchd;
 - every project you added with **Add Project…** (choose its `WORKFLOW.md`), also while its daemon is stopped.
 
@@ -191,6 +194,8 @@ The first notification may ask for permission; you can change it later in **Syst
 
 While anything waits on a person, the menu has **Needs you (N)** right under its header: every issue blocked on a person across all the projects the app knows — local daemons, projects read through the machine's [hub](/guides/hub/) and remote daemons — oldest first. Each item shows how long it has waited, the issue, the kind (question, approval or pipeline change) and the question or approval line, with the project's name, for example `2h 14m · ENG-12 · question: Which database? — web-app`. Choosing one opens that project's dashboard at the issue (`<dashboard>/?issue=<identifier>`), where you answer or approve it; the app itself never answers. The menu is rebuilt on every refresh, so the waits move with it. A hub member older than this release sends counts only: the title counts its requests and the submenu ends with "…and N more". New items notify as described under [Notifications](#notifications); the menu adds no notifications of its own. See [Needs you](/guides/needs-you/).
 
+<GuideVideo name="esktop/desktop-needs-you" title="Needs you in the desktop app" caption="The menu's Needs you lists every waiting question and approval across projects; choosing one opens that issue in its project's dashboard." />
+
 ## Dashboard windows
 
 **Open Dashboard** opens the project's dashboard in a window (the Dock icon shows while a window is open), or brings forward the window already showing it. The app hands the window the daemon's token through a script that runs before the dashboard loads and only on the daemon's own address, which writes it where the dashboard keeps its token for the session. The token is never part of a URL, so it does not appear in the window's history, the daemon's request log, or a link you copy. The dashboard's `?token=` link form still works in a browser; the app does not need it.
@@ -210,6 +215,8 @@ While anything waits on a person, the menu has **Needs you (N)** right under its
 ### Project tabs
 
 Every dashboard window shows its projects as tabs across the top, under the title bar, with the dashboard under them at the full width: every project the app knows, so you can switch projects without the menu bar.
+
+<GuideVideo name="esktop/desktop-project-tabs" title="Projects as tabs" caption="Each project is a tab with its health, running agents and waiting requests. A tab opens that project's embedded dashboard, right-click gives the tab menu, and + adds a project." />
 
 - **Order.** Pinned projects first, then the members of this Mac's [hub](/guides/hub/), the daemons outside the hub (and added projects that are stopped), and one group per remote. A thin line separates the groups; the **⌄** list names them.
 - **Each tab** shows a health dot (green running, grey stopped, red unreachable, amber token required, blue starting or stopping), the project's name, the number of running agents, and a badge counting the questions and guardrail approvals waiting for you. The project the window shows has the raised tab. Hover a tab for its full status line and shortcut.
@@ -264,6 +271,8 @@ The action is absent for a session the app may not attach to: a dispatched run (
 
 The app does not look for installed terminals and has no list of them: without a setting it uses the system terminal as described above, and with one it runs exactly what you set. Set it in the Sessions window under **Terminal command** — a JSON list of arguments, never a shell line — and choose **Save**; **Reset to default** goes back to the system terminal. It is saved as `terminal_command` in the app's `projects.json` (see [Files](#files)), which you can also edit by hand while the app is closed.
 
+<GuideVideo name="esktop/desktop-open-in-terminal" title="Open in Terminal with a chosen terminal" caption="Set terminal_command to [\"open\", \"-a\", \"iTerm\", \"{script}\"] and Open in iTerm attaches iTerm to the tmux session." />
+
 The first element is the program: an absolute path, or a name looked up on the same `PATH` the app uses for `ssh` and `gcloud` (your login shell's). One other element must be a placeholder, on its own:
 
 - `{command}` becomes the attach command as separate arguments: `tmux attach -t itervox-<id>`, or the `ssh -t …` or `gcloud compute ssh …` form for a remote daemon.
@@ -291,6 +300,8 @@ On Windows only Windows Terminal is listed: other shells inside it (for example 
 ### Live terminal
 
 A session the daemon offers a [live terminal](/guides/sessions/#live-terminal) for — a tmux session it may control, on a daemon whose host runs the live terminal (Linux or macOS) — has **Live terminal** beside it. It opens the session in its own app window, titled with the session and the project (and the remote connection), showing the same live terminal as the dashboard's Sessions page and nothing else. The window follows the session, not the daemon: choosing **Live terminal** again for the same session brings its window to the front rather than opening a second one, and each session gets its own window. If the daemon's address or token changed since the window opened — the local daemon restarted with a new token or port, or a remote daemon's tunnel came back on another local port — the old window can no longer connect, so the app closes it and opens a fresh one instead.
+
+<GuideVideo name="esktop/desktop-live-terminal" title="Live terminal in its own window" caption="From the Sessions window, Live terminal opens a tmux session in its own app window; with sessions.terminal_write on, typing goes to the session." />
 
 The window is the daemon's own terminal page (`<dashboard>/sessions/terminal?id=<session>`), loaded from the daemon's address — for a remote daemon, the local end of its SSH or IAP tunnel, the same address **Open Dashboard** uses. The token the app already holds for that daemon is handed to the window as for **Open Dashboard**, through a script that runs only on the daemon's address and writes it to that window's session storage; it is never part of the window's address, so it is not in the page history, the daemon's request log or anything the window could be reopened from, and it is gone when the window closes. The page asks the daemon for a single-use terminal ticket and opens the terminal's socket from the daemon's own address, so the daemon's origin check passes for local and tunnelled daemons alike; the window does not follow links to other sites.
 

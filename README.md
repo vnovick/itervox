@@ -39,6 +39,7 @@ Short recordings of the real dashboard and CLI (scripted agents and generated de
   </tr>
   <tr>
     <td width="50%" valign="top"><a href="https://itervox.dev/guides/new-task/"><img src="https://raw.githubusercontent.com/vnovick/itervox/main/site/public/videos/new-task/create-a-task-and-watch-it-run.gif" width="440" alt="Create a task and watch it run" /></a><br/><b>Create a task and watch it run</b> — Create a task from the dashboard, start it, and follow the agent in the Now panel and the Changes tab.</td>
+    <td width="50%" valign="top"><a href="https://itervox.dev/guides/desktop-app/"><img src="https://raw.githubusercontent.com/vnovick/itervox/main/site/publicvideos/desktop/desktop-project-tabs.gif" width="440" alt="Projects as tabs" /></a><br/><b>Projects as tabs</b> — Each project is a tab with its health, running agents and waiting requests. A tab opens that project's embedded dashboard, right-click gives the tab menu, and + adds a project.</td>
   </tr>
 </table>
 
