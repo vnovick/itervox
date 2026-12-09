@@ -5,6 +5,8 @@ sidebar:
   order: 1
 ---
 
+import GuideVideo from '../../components/GuideVideo.astro';
+
 ## Install
 
 Itervox is a single Go binary. Install it with Homebrew:
@@ -31,6 +33,8 @@ The [desktop app](/guides/desktop-app/) also runs on Linux and Windows, from the
 ## Five minutes to a first run
 
 You need Itervox (above), an agent CLI — [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`) or [Codex](https://github.com/openai/codex) (`codex`), logged in — and a git repository. No tracker account: without one, issues are Markdown files in the repository ([local tracker](/guides/local-issues/)).
+
+<GuideVideo name="cli/quickstart" title="itervox quickstart" caption="From a fresh repository to a first run: quickstart shows what it found and what it will write, asks once, then prints the first-run command." />
 
 **1. In your repository, run quickstart.**
 

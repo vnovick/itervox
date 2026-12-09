@@ -5,6 +5,8 @@ sidebar:
   order: 4
 ---
 
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 If you already run [Oh My Pi (omp)](https://github.com/can1357/oh-my-pi) in a
 repository, one command brings its setup into itervox. Itervox then runs your
 issues on omp (the [`omp` backend](/guides/backends/#oh-my-pi-omp)) with the
@@ -22,6 +24,8 @@ itervox init --from-omp --keep-default   # keep the default agent; add an omp-wo
 
 A run with no profile uses the default agent (`agent.command` and
 `agent.backend`). The import makes it omp:
+
+<GuideVideo name="cli/from-omp" title="Migrate from omp" caption="itervox init --from-omp: omp agents become profiles, modelRoles pick their models, commands become playbooks, the approval mode carries over." />
 
 ```text
 Default agent: claude → omp --model anthropic/claude-opus-4-5

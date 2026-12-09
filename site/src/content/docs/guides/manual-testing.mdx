@@ -877,7 +877,7 @@ cd "$(mktemp -d)" && git init -q && mkdir -p .omp/agents .omp/commands infra
 printf -- '---\nname: researcher\ndescription: Reads the code\n---\nRead the code.\n' > .omp/agents/researcher.md
 printf -- '---\ndescription: Fix a bug\n---\nFix the bug in $ARGUMENTS.\n' > .omp/commands/fix.md
 printf 'modelRoles:\n  default: anthropic/claude-sonnet-4-5\ntools:\n  approvalMode: write\n  restrictedFolders: [infra]\n' > .omp/config.yml
-"$ITERVOX" init --from-omp --tracker local --dry-run --output "$PWD/WORKFLOW.md"
+"$ITERVOX" init --from-omp --tracker local --dry-run
 ```
 
 **Expect:** `Default agent: claude → omp --model anthropic/claude-sonnet-4-5`, the `researcher` profile (backend omp, `permission_mode: sandbox`), the existing profiles pinned to `bypass`, the `fix` playbook, `tools.approvalMode write → permission_mode: sandbox`, `guardrails.lanes.human would add infra/**`, and the last line `dry run, nothing written`. No file is written.

@@ -3,6 +3,8 @@ title: Working from the terminal
 description: Watch your agents live with itervox watch, answer them with reply and approve, and script the event stream — over SSH, in tmux or without a terminal.
 ---
 
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 The daemon always runs headless: it logs to stderr and serves the dashboard.
 To see what your agents are doing from a terminal, run **`itervox watch`** in
 another shell, a tmux pane or over SSH. To act, use the
@@ -18,6 +20,8 @@ in tmux, over SSH and in a pipe, and Ctrl-C always stops it cleanly.
 ```bash
 itervox watch
 ```
+
+<GuideVideo name="cli/demo-watch" title="itervox demo and itervox watch" caption="A scripted demo board in the background, the live terminal panel, and answering the agent that asked a question with itervox reply." />
 
 ```text
 14:02:11  itervox watch · Ctrl-C to quit · feed #1842

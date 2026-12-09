@@ -31,8 +31,7 @@
     "slug": "automations",
     "files": {
       "mp4": "/videos/cli/automations.mp4",
-      "poster": "/videos/cli/automations.webp",
-      "gif": "/videos/cli/automations.gif"
+      "poster": "/videos/cli/automations.webp"
     },
     "title": "Automations from the config",
     "caption": "init --template daily-qa writes a cron automation to .itervox/settings.jsonc; itervox doctor refuses a rule that names an unknown profile.",
@@ -45,8 +44,7 @@
     "slug": "referee-lanes",
     "files": {
       "mp4": "/videos/cli/referee-lanes.mp4",
-      "poster": "/videos/cli/referee-lanes.webp",
-      "gif": "/videos/cli/referee-lanes.gif"
+      "poster": "/videos/cli/referee-lanes.webp"
     },
     "title": "referee lanes and audit",
     "caption": "A lockfile change needs a second opinion (exit 10); a CI file change needs a human (exit 20), and referee audit names the line that weakens the check.",
@@ -59,8 +57,7 @@
     "slug": "referee-tools",
     "files": {
       "mp4": "/videos/cli/referee-tools.mp4",
-      "poster": "/videos/cli/referee-tools.webp",
-      "gif": "/videos/cli/referee-tools.gif"
+      "poster": "/videos/cli/referee-tools.webp"
     },
     "title": "referee envcheck and diff",
     "caption": "A deploy CLI bump reads a deploy-target variable the guard does not classify (envcheck, exit 20) and asks a new question (diff, exit 10).",
@@ -73,8 +70,7 @@
     "slug": "packs",
     "files": {
       "mp4": "/videos/cli/packs.mp4",
-      "poster": "/videos/cli/packs.webp",
-      "gif": "/videos/cli/packs.gif"
+      "poster": "/videos/cli/packs.webp"
     },
     "title": "Install a pack",
     "caption": "itervox pack validate, install (the permissions envelope and verify commands are shown before you say yes), enable, list, and the lock file.",
@@ -87,8 +83,7 @@
     "slug": "from-omp",
     "files": {
       "mp4": "/videos/cli/from-omp.mp4",
-      "poster": "/videos/cli/from-omp.webp",
-      "gif": "/videos/cli/from-omp.gif"
+      "poster": "/videos/cli/from-omp.webp"
     },
     "title": "Migrate from omp",
     "caption": "itervox init --from-omp: omp agents become profiles, modelRoles pick their models, commands become playbooks, the approval mode carries over.",
@@ -101,8 +96,7 @@
     "slug": "evidence",
     "files": {
       "mp4": "/videos/cli/evidence.mp4",
-      "poster": "/videos/cli/evidence.webp",
-      "gif": "/videos/cli/evidence.gif"
+      "poster": "/videos/cli/evidence.webp"
     },
     "title": "itervox evidence",
     "caption": "One issue's evidence in the terminal: the runs, the signed checks (failed, then passed), the rejected push and the pull request. Reproduced with scripted agents.",
@@ -115,8 +109,7 @@
     "slug": "doctor",
     "files": {
       "mp4": "/videos/cli/doctor.mp4",
-      "poster": "/videos/cli/doctor.webp",
-      "gif": "/videos/cli/doctor.gif"
+      "poster": "/videos/cli/doctor.webp"
     },
     "title": "itervox doctor: permissions and lanes",
     "caption": "The Permissions, Lanes and Packs sections of itervox doctor: which profiles run with full permissions, the default human and second-opinion lanes.",

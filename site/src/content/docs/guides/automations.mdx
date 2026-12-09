@@ -6,6 +6,7 @@ sidebar:
 ---
 
 import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
 
 Automations let Itervox dispatch an agent profile automatically when a trigger fires.
 
@@ -72,6 +73,8 @@ Operationally, use these current-safe patterns:
 
 The Automations page's **Configure** tab lets you manage all automation rules without editing YAML. Starter templates sit under your rules in **Start From A Template**:
 
+<GuideVideo name="automations/create-an-automation" title="Create an automation" caption="Add a cron automation that runs the qa profile on issues in Ready for QA, save it, and watch it fire." />
+
 <GuideShot name="itervox-automations" alt="Automations page, Configure tab: three automations (answer-from-docs on input required, nightly-deps on a cron, review-on-pr on PR opened) with Edit and Delete, and the Start From A Template grid" />
 
 Clicking **Add Automation** or **Use Template** opens the automation editor modal, where you can configure every field — trigger type, cron expression, profile, filters, and instructions:
@@ -107,6 +110,8 @@ automations:
       match_mode: all
       limit: 10
 ```
+
+<GuideVideo name="cli/automations" title="Automations from the config" caption="init --template daily-qa writes a cron automation to .itervox/settings.jsonc; itervox doctor refuses a rule that names an unknown profile." />
 
 ## Triggers
 

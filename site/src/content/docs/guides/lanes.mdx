@@ -7,6 +7,7 @@ sidebar:
 
 import GuideFlow from '../../../components/GuideFlow.astro';
 import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
 
 An agent asked to fix a red build has two ways to make it green. It can fix
 the code, or it can add `continue-on-error: true` to
@@ -303,6 +304,8 @@ Limits of this version:
 ## Check your lanes
 
 `itervox doctor` (and `itervox config show`) print a **Lanes** section:
+
+<GuideVideo name="cli/doctor" title="itervox doctor: permissions and lanes" caption="The Permissions, Lanes and Packs sections of itervox doctor: which profiles run with full permissions, the default human and second-opinion lanes." />
 
 ```text
 Lanes

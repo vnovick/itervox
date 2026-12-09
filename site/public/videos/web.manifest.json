@@ -3,8 +3,7 @@
     "slug": "agent-profiles/create-an-agent-profile",
     "files": {
       "mp4": "/videos/agent-profiles/create-an-agent-profile.mp4",
-      "poster": "/videos/agent-profiles/create-an-agent-profile.webp",
-      "gif": "/videos/agent-profiles/create-an-agent-profile.gif"
+      "poster": "/videos/agent-profiles/create-an-agent-profile.webp"
     },
     "title": "Create an agent profile",
     "caption": "Add a profile on the Agents page: backend, model, the daemon actions it may use, and its SOUL.md and INSTRUCTIONS.md.",
@@ -31,8 +30,7 @@
     "slug": "evidence/evidence-report",
     "files": {
       "mp4": "/videos/evidence/evidence-report.mp4",
-      "poster": "/videos/evidence/evidence-report.webp",
-      "gif": "/videos/evidence/evidence-report.gif"
+      "poster": "/videos/evidence/evidence-report.webp"
     },
     "title": "The evidence report of an issue",
     "caption": "Open an issue’s Evidence tab: what ran, what was checked, who approved, and the pull request, in one report.",
@@ -59,8 +57,7 @@
     "slug": "memory/search-memory",
     "files": {
       "mp4": "/videos/memory/search-memory.mp4",
-      "poster": "/videos/memory/search-memory.webp",
-      "gif": "/videos/memory/search-memory.gif"
+      "poster": "/videos/memory/search-memory.webp"
     },
     "title": "Search memory",
     "caption": "Search the facts, decisions and lessons your agents get in their prompts, and see where one came from and which runs used it.",
@@ -73,8 +70,7 @@
     "slug": "needs-you/answer-and-approve",
     "files": {
       "mp4": "/videos/needs-you/answer-and-approve.mp4",
-      "poster": "/videos/needs-you/answer-and-approve.webp",
-      "gif": "/videos/needs-you/answer-and-approve.gif"
+      "poster": "/videos/needs-you/answer-and-approve.webp"
     },
     "title": "Needs you: answer and approve",
     "caption": "The Needs you lane lists every agent waiting on a person; answer a question and approve a held command from the dashboard.",

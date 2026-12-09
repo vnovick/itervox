@@ -5,6 +5,8 @@ sidebar:
   order: 13
 ---
 
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 Before you merge a pull request an agent opened, you want three answers:
 
 - **What ran?** Which runs worked on the issue, with which profile, backend and prompt version.
@@ -24,6 +26,10 @@ Turning it on records nothing new about your code or your prompts.
   does: `--workflow`, `--url`, or `--project NAME` through the hub.
 - **API.** `GET /api/v1/issues/{identifier}/evidence` (viewer scope). See the
   [API reference](/api-reference/#get-apiv1issuesidentifierevidence).
+
+<GuideVideo name="evidence/evidence-report" title="The evidence report of an issue" caption="Open an issue’s Evidence tab: what ran, what was checked, who approved, and the pull request, in one report." />
+
+<GuideVideo name="cli/evidence" title="itervox evidence" caption="One issue's evidence in the terminal: the runs, the signed checks (failed, then passed), the rejected push and the pull request. Reproduced with scripted agents." />
 
 ## What it contains
 

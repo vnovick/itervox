@@ -6,6 +6,7 @@ sidebar:
 ---
 
 import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
 
 Itervox forgets everything between runs except the handoff files. **Memory** fixes the most common case: you correct an agent once ("this repo uses pnpm, not npm") and every later run is told, without you repeating it.
 
@@ -35,6 +36,8 @@ Each finished run lists the memory it was given (`memoryIds` in run history) and
 ## The Memory page
 
 Open **Memory** in the sidebar (after Repo Analysis), with `g m`, from the command palette, or from the [Mac app](/guides/desktop-app/)'s per-daemon menu.
+
+<GuideVideo name="memory/search-memory" title="Search memory" caption="Search the facts, decisions and lessons your agents get in their prompts, and see where one came from and which runs used it." />
 
 - **Add memory**: write the text, pick a type, private or project scope, and tags. Text over 2000 bytes is refused. Secrets (tokens, keys, passwords) are redacted before the entry is saved.
 - **Search and filter** by text, type, scope, profile, tag and usage (used by a run / never used).

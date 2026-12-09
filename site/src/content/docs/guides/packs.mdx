@@ -5,6 +5,8 @@ sidebar:
   order: 12
 ---
 
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 A **pack** is a directory, or a zip of one, with an `itervox-pack.jsonc` manifest. It adds profiles, playbooks, rules, skills and MCP servers to a project, and a **permissions envelope** the daemon enforces around the pack's agents. One pack runs on Claude Code, Codex, Cursor CLI, OpenCode and omp: Itervox delivers each part the way each CLI reads it. The format is in the [pack design](https://github.com/vnovick/itervox/blob/main/docs/design/packs.md) and the [manifest schema](https://itervox.dev/schema/pack.schema.json).
 
 ## Install and enable
@@ -15,6 +17,8 @@ itervox pack install ./acme-secfix           # shows the envelope, verify comman
 itervox pack enable acme/secfix@^1.2         # adds it to .itervox/settings.jsonc
 itervox pack list                            # --json for scripts
 ```
+
+<GuideVideo name="cli/packs" title="Install a pack" caption="itervox pack validate, install (the permissions envelope and verify commands are shown before you say yes), enable, list, and the lock file." />
 
 `install` asks before it writes anything; without a terminal pass `--yes`. `enable` takes `--profiles fixer,reviewer` to enable only some of the pack's profiles (all by default) and `--local` to write `.itervox/settings.local.jsonc` instead. `itervox pack disable acme/secfix` takes the entry out again; the installed files stay until `itervox pack remove acme/secfix@1.2.0`.
 

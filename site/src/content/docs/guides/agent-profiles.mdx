@@ -6,12 +6,15 @@ sidebar:
 ---
 
 import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
 
 Itervox supports named agent profiles with per-profile commands, file-backed SOUL/INSTRUCTIONS guidance, and daemon-backed actions, plus SSH-based remote execution and a reviewer-profile flow. This guide covers all of these.
 
 ## Dashboard
 
 The Agents page provides a visual overview of all configured profiles, their backends, models, estimated context cost, and quick actions:
+
+<GuideVideo name="agent-profiles/create-an-agent-profile" title="Create an agent profile" caption="Add a profile on the Agents page: backend, model, the daemon actions it may use, and its SOUL.md and INSTRUCTIONS.md." />
 
 <GuideShot name="itervox-agent-profiles" alt="Agents page: four profile cards (default, implementer, merge-bot, reviewer) with backend, model and daemon-action chips, a grid of profile templates, the Code Review Agent card and Available Models" />
 
