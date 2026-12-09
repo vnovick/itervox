@@ -1,0 +1,128 @@
+[
+  {
+    "slug": "quickstart",
+    "files": {
+      "mp4": "/videos/cli/quickstart.mp4",
+      "poster": "/videos/cli/quickstart.webp",
+      "gif": "/videos/cli/quickstart.gif"
+    },
+    "title": "itervox quickstart",
+    "caption": "From a fresh repository to a first run: quickstart shows what it found and what it will write, asks once, then prints the first-run command.",
+    "targetGuide": "site/src/content/docs/getting-started.mdx",
+    "targetSection": "Five minutes to a first run",
+    "readme": true,
+    "durationSec": 22.4
+  },
+  {
+    "slug": "demo-watch",
+    "files": {
+      "mp4": "/videos/cli/demo-watch.mp4",
+      "poster": "/videos/cli/demo-watch.webp",
+      "gif": "/videos/cli/demo-watch.gif"
+    },
+    "title": "itervox demo and itervox watch",
+    "caption": "A scripted demo board in the background, the live terminal panel, and answering the agent that asked a question with itervox reply.",
+    "targetGuide": "site/src/content/docs/guides/terminal.mdx",
+    "targetSection": "The live panel",
+    "readme": true,
+    "durationSec": 42.8
+  },
+  {
+    "slug": "automations",
+    "files": {
+      "mp4": "/videos/cli/automations.mp4",
+      "poster": "/videos/cli/automations.webp",
+      "gif": "/videos/cli/automations.gif"
+    },
+    "title": "Automations from the config",
+    "caption": "init --template daily-qa writes a cron automation to .itervox/settings.jsonc; itervox doctor refuses a rule that names an unknown profile.",
+    "targetGuide": "site/src/content/docs/guides/automations.mdx",
+    "targetSection": "Configuration shape",
+    "readme": false,
+    "durationSec": 45.1
+  },
+  {
+    "slug": "referee-lanes",
+    "files": {
+      "mp4": "/videos/cli/referee-lanes.mp4",
+      "poster": "/videos/cli/referee-lanes.webp",
+      "gif": "/videos/cli/referee-lanes.gif"
+    },
+    "title": "referee lanes and audit",
+    "caption": "A lockfile change needs a second opinion (exit 10); a CI file change needs a human (exit 20), and referee audit names the line that weakens the check.",
+    "targetGuide": "site/src/content/docs/guides/referee.mdx",
+    "targetSection": "referee lanes",
+    "readme": false,
+    "durationSec": 34.4
+  },
+  {
+    "slug": "referee-tools",
+    "files": {
+      "mp4": "/videos/cli/referee-tools.mp4",
+      "poster": "/videos/cli/referee-tools.webp",
+      "gif": "/videos/cli/referee-tools.gif"
+    },
+    "title": "referee envcheck and diff",
+    "caption": "A deploy CLI bump reads a deploy-target variable the guard does not classify (envcheck, exit 20) and asks a new question (diff, exit 10).",
+    "targetGuide": "site/src/content/docs/guides/referee.mdx",
+    "targetSection": "referee envcheck",
+    "readme": false,
+    "durationSec": 29.7
+  },
+  {
+    "slug": "packs",
+    "files": {
+      "mp4": "/videos/cli/packs.mp4",
+      "poster": "/videos/cli/packs.webp",
+      "gif": "/videos/cli/packs.gif"
+    },
+    "title": "Install a pack",
+    "caption": "itervox pack validate, install (the permissions envelope and verify commands are shown before you say yes), enable, list, and the lock file.",
+    "targetGuide": "site/src/content/docs/guides/packs.mdx",
+    "targetSection": "Install and enable",
+    "readme": false,
+    "durationSec": 34.0
+  },
+  {
+    "slug": "from-omp",
+    "files": {
+      "mp4": "/videos/cli/from-omp.mp4",
+      "poster": "/videos/cli/from-omp.webp",
+      "gif": "/videos/cli/from-omp.gif"
+    },
+    "title": "Migrate from omp",
+    "caption": "itervox init --from-omp: omp agents become profiles, modelRoles pick their models, commands become playbooks, the approval mode carries over.",
+    "targetGuide": "site/src/content/docs/guides/migrate-from-omp.mdx",
+    "targetSection": "The default agent becomes omp",
+    "readme": false,
+    "durationSec": 30.6
+  },
+  {
+    "slug": "evidence",
+    "files": {
+      "mp4": "/videos/cli/evidence.mp4",
+      "poster": "/videos/cli/evidence.webp",
+      "gif": "/videos/cli/evidence.gif"
+    },
+    "title": "itervox evidence",
+    "caption": "One issue's evidence in the terminal: the runs, the signed checks (failed, then passed), the rejected push and the pull request. Reproduced with scripted agents.",
+    "targetGuide": "site/src/content/docs/guides/evidence.mdx",
+    "targetSection": "Where to see it",
+    "readme": false,
+    "durationSec": 19.6
+  },
+  {
+    "slug": "doctor",
+    "files": {
+      "mp4": "/videos/cli/doctor.mp4",
+      "poster": "/videos/cli/doctor.webp",
+      "gif": "/videos/cli/doctor.gif"
+    },
+    "title": "itervox doctor: permissions and lanes",
+    "caption": "The Permissions, Lanes and Packs sections of itervox doctor: which profiles run with full permissions, the default human and second-opinion lanes.",
+    "targetGuide": "site/src/content/docs/guides/lanes.mdx",
+    "targetSection": "Check your lanes",
+    "readme": false,
+    "durationSec": 19.0
+  }
+]
