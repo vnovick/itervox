@@ -1,0 +1,73 @@
+---
+title: Plan and review an issue — the companion window
+description: Have a planner agent draft an issue's plan as steps, a flow diagram and open questions, approve it to start the worker, then review the result against the plan in one window beside your editor.
+---
+
+Before an agent writes code, Itervox can draft a **plan** for the issue:
+the steps it will take, a diagram of how the change moves through the
+code, the decisions it needs from you, and the checks that will show it
+works. You answer the questions and approve; the plan becomes the first
+thing the worker reads. When the work is done, the same window shows the
+change against the plan.
+
+## Open the companion
+
+- **In the dashboard**: the issue detail has a **Plan** tab, and an
+  **Open companion** button.
+- **In the desktop app**: **Open companion** opens one window per issue,
+  beside your editor. It loads the daemon's own page, so it works for a
+  local daemon, a remote one and through a hub (where your token's scope
+  decides what you can do).
+- **In a browser**: `/companion/<identifier>` on the dashboard's address.
+
+The window follows the issue: **Plan** before a run, **Run** while an
+agent works, **Review** once there is a diff or a pull request. You can
+switch modes yourself.
+
+## Plan
+
+1. **Draft plan** (operator). Add guidance if you like ("keep it to the
+   Jira client"). The planner reads a throwaway checkout of the repository
+   at its current commit, never your working copy or an issue's workspace,
+   and the checkout is deleted afterwards. It runs with the sandbox
+   permission mode and is told not to change anything.
+2. **Read it.** Steps with the files each touches and their size (steps
+   that change shared code are marked), a flow diagram (new, changed,
+   unchanged and outside-the-repository parts), the blast radius per
+   package, assumptions, risks, and **Done means**: the commands and tests
+   the worker will run.
+3. **Answer the open questions.** Each has options; the planner's pick is
+   marked.
+4. **Approve & dispatch.** The plan, with your answers, is queued for the
+   issue's next worker run, and the issue is dispatched the same way
+   **Send to agent** does it ([Review changes](/guides/change-review/)):
+   moved to the first active state and started by the next tick, under
+   every gate a tick applies. The run writes the plan into its worktree as
+   `.itervox/handoff/<time>_plan.md`, so it is first in the **Prior Agent
+   Handoffs** block.
+
+**Redraft** asks for a new revision; **Discard** deletes the plan. Plans
+live in `.itervox/plans/` next to `WORKFLOW.md` and never reach the
+tracker.
+
+### Which agent plans
+
+`agent.planner_profile`, else `agent.reviewer_profile`, else
+`agent.command` ([configuration](/configuration/)). A planner profile with
+a strong model and `isolation: process` is a good fit. Like the
+dependency analyzer, the planner is not wrapped by
+[guardrails](/guides/guardrails/): its instructions say read only, and the
+checkout it reads is thrown away, but an agent that ignores its
+instructions could still reach your remotes. Branch protection is the real
+control.
+
+## Review
+
+- **Plan vs. diff**: each step is done, partly done or not done, and any
+  file the plan did not mention is listed as not planned.
+- **Change map**: every changed file, grouped by package, with lines
+  added and removed drawn to scale, the plan step it belongs to, and a
+  marker only where it needs a look: a reviewer's finding, a test, a
+  [lane](/guides/lanes/) flag.
+- Click a file to read its diff; findings and [evidence](/guides/evidence/)
+  sit beside it.

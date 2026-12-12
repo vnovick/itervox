@@ -1590,6 +1590,54 @@ One line or range comment, sent to the running agent or posted on the PR.
   pr_closed` (closed or merged), `404 pr_not_found` (the credentials cannot
   read the PR), `502 github_failed`.
 
+#### `GET /issues/{identifier}/plan`, `POST /issues/{identifier}/plan`, `POST /issues/{identifier}/plan/approve`, `DELETE /issues/{identifier}/plan`
+
+An issue's plan: what a planner agent proposes to change before a worker
+starts ([Plan and review an issue](/guides/plan-and-review/)). Advertised as
+the `issue_plan` capability. `GET` is viewer; the rest are operator.
+
+- **`GET`** answers the plan, or `404 no_plan`. While `status` is
+  `drafting`, poll it.
+- **`POST .../plan`** with `{"note": "…"}` (optional guidance, at most
+  4 KiB) starts drafting and answers `202` with the plan in status
+  `drafting`; a redraft is the next `revision`. The planner is
+  `agent.planner_profile`, else `agent.reviewer_profile`, else
+  `agent.command`; it runs in a throwaway detached checkout of the
+  project's repository at its `HEAD` (no checkout outside a git
+  repository: `grounded: false`) with the sandbox permission mode, and
+  never in an issue's workspace. Refusals: `409 plan_drafting`,
+  `409 run_live`, `409 draining`, `503 backend_limited`,
+  `404 issue_not_found`, `400 no_planner`.
+- **`POST .../plan/approve`** with `{"answers": {"q1": "…"}, "moveToActive": true}`
+  approves a `draft` (`409 plan_not_draft` otherwise) and queues it for the
+  issue's next worker run through the same path as `review-continue`
+  below (same `moveToActive`, refusals and gates). That run writes it into
+  its worktree as `.itervox/handoff/<ISO8601>_plan.md` ahead of its own
+  handoff. Answers to unknown questions are dropped; each is at most
+  1 KiB. If queueing fails, the plan is a draft again. Answers
+  `{"plan": {…}, "queuedAt": "…", "movedTo": "Todo"}`.
+- **`DELETE`** cancels a draft in progress and deletes the plan (`204`).
+
+```json
+{
+  "version": 1, "identifier": "ENG-412", "status": "draft", "revision": 2,
+  "draftedBy": "profile:planner", "baseCommit": "3f1c…", "grounded": true,
+  "summary": "Look comments up by key before a retry posts them again.",
+  "steps": [{"id": "s1", "title": "Add a by-key lookup", "files": ["internal/tracker/jira/issue.go"], "size": "S"}],
+  "flow": {"nodes": [{"id": "n1", "label": "Outbox", "status": "changed"}, {"id": "n2", "label": "Jira API", "status": "external"}],
+           "edges": [{"from": "n1", "to": "n2", "label": "on retry", "new": true}]},
+  "questions": [{"id": "q1", "text": "If Jira refuses comment properties?", "options": ["Fail the comment", "Post without a key"], "recommended": 0}],
+  "assumptions": ["…"], "risks": ["…"], "checks": ["go test -race ./internal/tracker/jira/..."],
+  "tokens": {"input": 41000, "output": 3200}
+}
+```
+
+Plans are local runtime state: one file per issue under
+`.itervox/plans/` next to `WORKFLOW.md`, never a tracker write. Every text
+field is redacted and bounded (12 steps, 24 flow nodes, 40 edges, 6
+questions). A plan left `drafting` by a daemon that stopped is reported as
+`failed`.
+
 #### `POST /issues/{identifier}/review-continue`
 
 The operator's whole draft review — line and range comments plus an

@@ -330,6 +330,13 @@
           "type": "string",
           "x-itervox-group": "Core"
         },
+        "planner_profile": {
+          "default": "",
+          "description": "Agent profile that drafts an issue's plan before a worker starts. Empty: the reviewer profile, else agent.command.",
+          "title": "Planner profile",
+          "type": "string",
+          "x-itervox-group": "Review"
+        },
         "playbooks": {
           "additionalProperties": false,
           "properties": {

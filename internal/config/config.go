@@ -674,6 +674,12 @@ type AgentConfig struct {
 	// instead of the legacy ReviewerPrompt field. The reviewer runs as a
 	// regular worker in the queue with Kind="reviewer".
 	ReviewerProfile string
+	// PlannerProfile is the agent profile that drafts an issue's plan
+	// (internal/issueplan) in a throwaway checkout, read-only by
+	// instruction and in the sandbox permission mode. Empty falls back to
+	// ReviewerProfile, then to the default agent.command. Load-time only
+	// (not in the cfgMu allowlist).
+	PlannerProfile string
 	// ReviewerProfiles is the ordered list of profiles used for multi-reviewer
 	// fan-out (#58). When it has more than one entry, each reviewer runs
 	// SEQUENTIALLY and independently over the same issue and emits a verdict;
@@ -1220,6 +1226,7 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	cfg.Agent.DispatchStrategy = strField(agent, "dispatch_strategy", "round-robin")
 	cfg.Agent.ReviewerPrompt = strField(agent, "reviewer_prompt", DefaultReviewerPrompt)
 	cfg.Agent.ReviewerProfile = strField(agent, "reviewer_profile", "")
+	cfg.Agent.PlannerProfile = strField(agent, "planner_profile", "")
 	cfg.Agent.ReviewerProfiles = strSliceField(agent, "reviewer_profiles", nil)
 	normalizeReviewerProfiles(&cfg.Agent)
 	cfg.Agent.ReviewQuorum = strField(agent, "review_quorum", DefaultReviewQuorum)

@@ -410,3 +410,67 @@ func TestReviewContinueInPlaceRunKeepsTakingTurns(t *testing.T) {
 		})
 	}
 }
+
+// TestApprovedPlanIsTheRunsFirstHandoff: a continuation carrying only an
+// approved plan is accepted (not ErrReviewContinueEmpty), its run writes
+// the plan as <ISO8601>_plan.md ahead of its own handoff, the prompt's
+// Prior Agent Handoffs block carries it, and no operator-review file is
+// written for an empty review. A review queued afterwards keeps the plan
+// and adds its own file, sorted after the plan.
+func TestApprovedPlanIsTheRunsFirstHandoff(t *testing.T) {
+	root := t.TempDir()
+	cfg := reviewCfg(root)
+	issue := domain.Issue{ID: "id-1", Identifier: "ENG-1", Title: "T", State: "In Review"}
+	mt := tracker.NewMemoryTracker([]domain.Issue{issue}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	rr := &reviewPromptRunner{release: make(chan struct{})}
+	o := New(cfg, mt, rr, workspace.NewManager(cfg))
+	o.SetReviewContinuationsFile(filepath.Join(t.TempDir(), "review_continuations.json"))
+	stop := startLoop(t, o)
+	defer stop()
+
+	_, err := o.QueueReviewContinuation(context.Background(), ReviewContinuation{
+		IssueID: issue.ID, Identifier: issue.Identifier,
+		Plan: "# Approved plan\n\n1. **Add the lookup by key**\n"})
+	require.NoError(t, err, "a plan alone is a continuation")
+	_, err = o.QueueReviewContinuation(context.Background(), ReviewContinuation{
+		IssueID: issue.ID, Identifier: issue.Identifier, Note: "Keep the old retry count."})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return rr.count() == 1 }, 5*time.Second, 5*time.Millisecond, "the run starts")
+
+	p := rr.prompt(0)
+	assert.Contains(t, p, "_"+PlanHandoffRole+".md")
+	assert.Contains(t, p, "Add the lookup by key")
+	assert.Contains(t, p, "Keep the old retry count.", "the later review joins the plan")
+	plans, err := filepath.Glob(filepath.Join(root, "ENG-1", HandoffDirRelPath, "*_"+PlanHandoffRole+".md"))
+	require.NoError(t, err)
+	require.Len(t, plans, 1)
+	reviews := operatorReviewFiles(t, filepath.Join(root, "ENG-1"))
+	require.Len(t, reviews, 1)
+	assert.Less(t, filepath.Base(plans[0]), filepath.Base(reviews[0]), "the plan sorts before the review")
+	assert.Less(t, strings.Index(p, "Add the lookup by key"), strings.Index(p, "Keep the old retry count."))
+	close(rr.release)
+}
+
+// TestPlanOnlyContinuationWritesNoReviewFile: a plan with no note and no
+// comments writes the plan file alone.
+func TestPlanOnlyContinuationWritesNoReviewFile(t *testing.T) {
+	root := t.TempDir()
+	cfg := reviewCfg(root)
+	issue := domain.Issue{ID: "id-1", Identifier: "ENG-1", Title: "T", State: "In Review"}
+	mt := tracker.NewMemoryTracker([]domain.Issue{issue}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	rr := &reviewPromptRunner{release: make(chan struct{})}
+	o := New(cfg, mt, rr, workspace.NewManager(cfg))
+	o.SetReviewContinuationsFile(filepath.Join(t.TempDir(), "review_continuations.json"))
+	stop := startLoop(t, o)
+	defer stop()
+
+	_, err := o.QueueReviewContinuation(context.Background(), ReviewContinuation{
+		IssueID: issue.ID, Identifier: issue.Identifier, Plan: "# Approved plan\n"})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return rr.count() == 1 }, 5*time.Second, 5*time.Millisecond)
+	assert.Empty(t, operatorReviewFiles(t, filepath.Join(root, "ENG-1")), "no review file for a plan alone")
+	assert.Equal(t, "approved plan", continuationSummary(ReviewContinuation{Plan: "x"}))
+	assert.Equal(t, "approved plan and operator review (1 comment)",
+		continuationSummary(ReviewContinuation{Plan: "x", Comments: []ReviewContinueComment{{Body: "b"}}}))
+	close(rr.release)
+}

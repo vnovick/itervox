@@ -182,9 +182,11 @@ type HistoryRow struct {
 // QueuedReviewRow is an operator review waiting for its issue's next
 // worker run: never the review text.
 type QueuedReviewRow struct {
-	Identifier   string    `json:"identifier"`
-	Comments     int       `json:"comments"`
-	HasNote      bool      `json:"hasNote,omitempty"`
+	Identifier string `json:"identifier"`
+	Comments   int    `json:"comments"`
+	HasNote    bool   `json:"hasNote,omitempty"`
+	// HasPlan marks an approved plan waiting for the run.
+	HasPlan      bool      `json:"hasPlan,omitempty"`
 	MoveToActive bool      `json:"moveToActive"`
 	QueuedAt     time.Time `json:"queuedAt"`
 }
@@ -1617,6 +1619,9 @@ type Config struct {
 	// DepsAnalyzer backs the /api/v1/deps/analyze endpoints (Phase 2.3 of
 	// v0.2.0 todolist6). Nil makes the endpoints return 503.
 	DepsAnalyzer DepsAnalyzer
+	// Plans backs the /api/v1/issues/{identifier}/plan routes
+	// (internal/issueplan). Nil makes them return 503.
+	Plans PlanService
 	// MergeStrategy is the operator-configured default strategy for the
 	// merge_pr agent action (agent.merge_strategy). Used when a request omits
 	// its own strategy; empty falls back to "squash". Read-only after startup
@@ -1756,6 +1761,7 @@ type Server struct {
 	// settingsLayers mirrors Config.SettingsLayers (#158).
 	settingsLayers SettingsLayersClient
 	depsAnalyzer   DepsAnalyzer
+	plans          PlanService
 	// mergeStrategy / mergeBlockLabels mirror Config.MergeStrategy /
 	// Config.MergeBlockLabels — startup-fixed merge_pr policy. gaps_11 G-3.
 	mergeStrategy    string
@@ -1854,6 +1860,7 @@ func New(cfg Config) *Server {
 		guardrails:     cfg.Guardrails,
 		settingsLayers: cfg.SettingsLayers,
 		depsAnalyzer:   cfg.DepsAnalyzer,
+		plans:          cfg.Plans,
 
 		mergeStrategy:       cfg.MergeStrategy,
 		mergeBlockLabels:    cfg.MergeBlockLabels,
@@ -2060,6 +2067,10 @@ func (s *Server) routes() {
 			r.Get("/issues/{identifier}/lanes", s.handleIssueLanes)               // guardrails.lanes: the Lanes view
 			r.Post("/issues/{identifier}/review-comments", s.handleReviewComment) // #238
 			r.Post("/issues/{identifier}/review-continue", s.handleReviewContinue)
+			r.Get("/issues/{identifier}/plan", s.handleGetPlan)              // planning: viewer
+			r.Post("/issues/{identifier}/plan", s.handleDraftPlan)           // planning: runs the planner
+			r.Post("/issues/{identifier}/plan/approve", s.handleApprovePlan) // planning: queues + dispatches
+			r.Delete("/issues/{identifier}/plan", s.handleDiscardPlan)
 			r.Post("/issues/{identifier}/pr-review", s.handlePRReview)            // #238: never merges
 			r.Get("/issues/{identifier}/decisions", s.handleIssueDecisions)       // #218
 			r.Get("/issues/{identifier}/attestations", s.handleIssueAttestations) // signed checks

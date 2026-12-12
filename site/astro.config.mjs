@@ -71,6 +71,7 @@ export default defineConfig({
             { label: 'Pause dispatch & event feed', slug: 'guides/pause-and-feed' },
             { label: 'Now & Changes', slug: 'guides/now-and-changes' },
             { label: 'Command palette', slug: 'guides/command-palette' },
+            { label: 'Plan and review an issue', slug: 'guides/plan-and-review' },
             { label: 'Review changes', slug: 'guides/change-review' },
             { label: 'System visibility', slug: 'guides/system-visibility' },
             { label: 'MCP server (Claude Code, Codex)', slug: 'guides/mcp' },
