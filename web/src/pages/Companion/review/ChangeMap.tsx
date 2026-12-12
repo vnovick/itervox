@@ -56,7 +56,7 @@ export function ChangeMap({
       <table className="w-full text-xs">
         <thead className="text-theme-muted text-left text-[11px]">
           <tr>
-            <th className="py-1 font-medium">File</th>
+            <th className="w-[40%] py-1 font-medium">File</th>
             {hasPlan && <th className="py-1 font-medium">Step</th>}
             <th className="py-1 font-medium">Lines, to scale</th>
             <th className="py-1 font-medium">Why look</th>

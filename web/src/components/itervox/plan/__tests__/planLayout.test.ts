@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LAYER_GAP_X, ROW_GAP_Y, layoutPlanFlow } from '../planLayout';
+import { LAYER_GAP_X, ROW_GAP_Y, SKIP_OFFSET_Y, layoutPlanFlow } from '../planLayout';
 import { blastArea, blastRadius, stepFileMatches } from '../planFiles';
 import {
   draftedByLabel,
@@ -28,9 +28,10 @@ describe('layoutPlanFlow', () => {
     const b = placed.find((p) => p.node.id === 'b');
     const d = placed.find((p) => p.node.id === 'd');
     expect(b?.x).toBe(LAYER_GAP_X);
-    // Two nodes in layer 1 centred around y = 0, in input order.
-    expect(b?.y).toBe(-ROW_GAP_Y / 2);
-    expect(d?.y).toBe(ROW_GAP_Y / 2);
+    // Two nodes in layer 1 centred around y = 0, in input order, dropped
+    // by SKIP_OFFSET_Y because a -> c jumps over layer 1.
+    expect(b?.y).toBe(-ROW_GAP_Y / 2 + SKIP_OFFSET_Y);
+    expect(d?.y).toBe(ROW_GAP_Y / 2 + SKIP_OFFSET_Y);
   });
 
   it('is deterministic, ignores bad edges and places cycle nodes', () => {
@@ -57,6 +58,27 @@ describe('layoutPlanFlow', () => {
       [0, 0],
       [0, 1],
     ]);
+  });
+});
+
+describe('layoutPlanFlow skipped layers', () => {
+  it('drops a layer an edge jumps over, so the edge does not run behind it', () => {
+    const placed = layoutPlanFlow(
+      [
+        { id: 'a', label: 'A', status: 'changed' },
+        { id: 'b', label: 'B', status: 'new' },
+        { id: 'c', label: 'C', status: 'external' },
+      ],
+      [
+        { from: 'a', to: 'b' },
+        { from: 'b', to: 'c' },
+        { from: 'a', to: 'c' },
+      ],
+    );
+    const y = Object.fromEntries(placed.map((p) => [p.node.id, p.y]));
+    expect(y.a).toBe(0);
+    expect(y.c).toBe(0);
+    expect(y.b).toBe(SKIP_OFFSET_Y);
   });
 });
 

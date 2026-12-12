@@ -28,6 +28,7 @@ func TestStoreUpdateLoadDelete(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "ENG-1", p.Identifier)
+	assert.Equal(t, Version, p.Version, "the returned plan carries the file format too")
 	got, ok, err := s.Load("ENG-1")
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -133,4 +134,28 @@ func TestTempCheckoutOutsideGit(t *testing.T) {
 	cleanup()
 	_, err = os.Stat(co.Dir)
 	assert.True(t, os.IsNotExist(err))
+}
+
+// TestSweepStaleCheckouts: a planner checkout left registered by a stopped
+// daemon is removed; the operator's own worktrees are not.
+func TestSweepStaleCheckouts(t *testing.T) {
+	repo := t.TempDir()
+	run := func(dir string, args ...string) {
+		out, err := gitexec.Command(context.Background(), dir, args...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	run(repo, "init", "-q")
+	run(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base")
+	mine := filepath.Join(t.TempDir(), "feature")
+	run(repo, "worktree", "add", "--detach", "--quiet", mine)
+	co, _, err := TempCheckout(context.Background(), repo) // cleanup never runs: a killed daemon
+	require.NoError(t, err)
+
+	assert.Equal(t, 1, SweepStaleCheckouts(context.Background(), repo))
+	_, err = os.Stat(co.Dir)
+	assert.True(t, os.IsNotExist(err), "the stale planner checkout is gone")
+	_, err = os.Stat(mine)
+	assert.NoError(t, err, "the operator's worktree stays")
+	assert.Equal(t, 0, SweepStaleCheckouts(context.Background(), repo))
+	assert.Equal(t, 0, SweepStaleCheckouts(context.Background(), t.TempDir()), "outside git: nothing to do")
 }

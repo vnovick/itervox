@@ -14,6 +14,7 @@ const mockFetch = vi.mocked(authedFetch);
 // The page keeps its own snapshot stream; the store is seeded here instead.
 vi.mock('../../../hooks/useItervoxSSE', () => ({ useItervoxSSE: () => undefined }));
 vi.mock('@xyflow/react', () => ({
+  Position: { Left: 'left', Right: 'right', Top: 'top', Bottom: 'bottom' },
   ReactFlow: () => <div data-testid="react-flow" />,
   Background: () => null,
 }));

@@ -62,16 +62,16 @@ function PlanBody({ identifier, plan }: { identifier: string; plan: Plan }) {
       {plan.summary && <p className="text-theme-text text-sm leading-relaxed">{plan.summary}</p>}
       {plan.status !== 'drafting' && (
         <div className="@container">
-          <div className="grid gap-5 @4xl:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_minmax(0,1fr)]">
-            <PlanSteps steps={plan.steps} selected={selected} onSelect={setSelected} />
-            <div className="space-y-4">
-              {hasFlow && plan.flow && (
-                <Suspense fallback={<p className="text-theme-muted text-xs">Loading the flow…</p>}>
-                  <PlanFlow flow={plan.flow} />
-                </Suspense>
-              )}
-              <PlanBlastRadius steps={plan.steps} selectedStep={selected} />
+          {hasFlow && plan.flow && (
+            <div className="mb-5">
+              <Suspense fallback={<p className="text-theme-muted text-xs">Loading the flow…</p>}>
+                <PlanFlow flow={plan.flow} />
+              </Suspense>
             </div>
+          )}
+          <div className="grid gap-5 @4xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]">
+            <PlanSteps steps={plan.steps} selected={selected} onSelect={setSelected} />
+            <PlanBlastRadius steps={plan.steps} selectedStep={selected} />
             <PlanQuestions
               plan={plan}
               answers={answers}

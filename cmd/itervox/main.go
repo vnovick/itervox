@@ -970,6 +970,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	// The plan service (internal/issueplan): drafts on demand, no goroutine
 	// until a plan is requested.
 	planSvc := newPlanService(ctx, orch, cfg, tr, runner, workflowPath, agentSessionsDir)
+	defer planSvc.Close()
 
 	// System visibility: the run monitor (sysmon_wire.go).
 	runMon, removeRunMon := startRunMonitor(ctx, cfg, workflowPath, orch)

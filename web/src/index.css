@@ -1641,3 +1641,8 @@ body::before {
     animation: none;
   }
 }
+
+/* The plan's flow diagram is read-only: no connection handles. */
+.plan-flow .react-flow__handle {
+  opacity: 0;
+}

@@ -4,6 +4,8 @@ import type { PlanFlowEdge, PlanFlowNode } from '../../../types/schemas';
 export const LAYER_GAP_X = 230;
 /** Vertical distance between two nodes of one layer. */
 export const ROW_GAP_Y = 90;
+/** How far a layer that an edge jumps over drops. */
+export const SKIP_OFFSET_Y = 80;
 
 export interface PlacedFlowNode {
   node: PlanFlowNode;
@@ -19,7 +21,8 @@ export interface PlacedFlowNode {
  * layer is the longest path to it from a node with no incoming edge
  * (Kahn's order); nodes left over by a cycle go one layer after the
  * deepest of their already placed predecessors, in input order. Within a
- * layer nodes keep their input order, centred on y = 0. Edges naming an
+ * layer nodes keep their input order, centred on y = 0; a layer that an
+ * edge jumps over drops by SKIP_OFFSET_Y. Edges naming an
  * unknown node and self-edges are ignored. Same input, same output.
  */
 export function layoutPlanFlow(
@@ -74,6 +77,14 @@ export function layoutPlanFlow(
     const l = layer.get(n.id) ?? 0;
     counts.set(l, (counts.get(l) ?? 0) + 1);
   }
+  // A layer that an edge jumps over (from an earlier layer to a later one)
+  // drops by SKIP_OFFSET_Y, so the long edge does not run behind its nodes.
+  const jumped = new Set<number>();
+  for (const e of valid) {
+    const a = layer.get(e.from) ?? 0;
+    const b = layer.get(e.to) ?? 0;
+    for (let l = Math.min(a, b) + 1; l < Math.max(a, b); l++) jumped.add(l);
+  }
   const seen = new Map<number, number>();
   return nodes.map((node) => {
     const l = layer.get(node.id) ?? 0;
@@ -85,7 +96,7 @@ export function layoutPlanFlow(
       layer: l,
       row,
       x: l * LAYER_GAP_X,
-      y: (row - (size - 1) / 2) * ROW_GAP_Y,
+      y: (row - (size - 1) / 2) * ROW_GAP_Y + (jumped.has(l) ? SKIP_OFFSET_Y : 0),
     };
   });
 }

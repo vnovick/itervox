@@ -12,6 +12,7 @@ const mockFetch = vi.mocked(authedFetch);
 
 // React Flow needs a measured canvas: draw nodes and edges as plain text.
 vi.mock('@xyflow/react', () => ({
+  Position: { Left: 'left', Right: 'right', Top: 'top', Bottom: 'bottom' },
   ReactFlow: ({
     nodes,
     edges,

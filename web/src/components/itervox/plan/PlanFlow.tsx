@@ -1,10 +1,12 @@
 import { useMemo, type CSSProperties } from 'react';
-import { Background, ReactFlow, type Edge, type Node } from '@xyflow/react';
+import { Background, Position, ReactFlow, type Edge, type Node } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { Plan } from '../../../types/schemas';
-import { layoutPlanFlow } from './planLayout';
+import { layoutPlanFlow, ROW_GAP_Y } from './planLayout';
 
-const NODE_WIDTH = 170;
+const NODE_WIDTH = 180;
+/** The diagram's height: its tallest layer plus room, within bounds. */
+const flowHeight = (rows: number) => Math.min(420, Math.max(180, rows * ROW_GAP_Y + 90));
 
 /** Node look per flow status (theme variables only). */
 const NODE_STYLE: Record<string, CSSProperties> = {
@@ -26,20 +28,28 @@ const FLOW_LEGEND: readonly { status: string; label: string; swatch: string }[] 
 ];
 
 /** The plan's flow as React Flow nodes and edges, laid out in layers. */
-function planFlowElements(flow: NonNullable<Plan['flow']>): { nodes: Node[]; edges: Edge[] } {
+function planFlowElements(flow: NonNullable<Plan['flow']>): {
+  nodes: Node[];
+  edges: Edge[];
+  rows: number;
+} {
   const placed = layoutPlanFlow(flow.nodes, flow.edges);
+  const rows = Math.max(1, ...placed.map((p) => p.row + 1));
   const ids = new Set(flow.nodes.map((n) => n.id));
   const nodes: Node[] = placed.map((p) => {
     const status = p.node.status ?? 'unchanged';
     return {
       id: p.node.id,
       position: { x: p.x, y: p.y },
+      // Layers run left to right: edges leave a node's right side.
+      sourcePosition: Position.Right,
+      targetPosition: Position.Left,
       data: {
         label: (
           <span className="block text-left">
-            <b className="text-theme-text block text-xs">{p.node.label}</b>
+            <b className="text-theme-text block text-[13px] leading-snug">{p.node.label}</b>
             {status !== 'unchanged' && status !== 'external' && (
-              <span className="text-theme-muted text-[10px]">{status}</span>
+              <span className="text-theme-muted text-[11px]">{status}</span>
             )}
           </span>
         ),
@@ -59,8 +69,9 @@ function planFlowElements(flow: NonNullable<Plan['flow']>): { nodes: Node[]; edg
       id: `${e.from}->${e.to}-${String(i)}`,
       source: e.from,
       target: e.to,
+      type: 'smoothstep',
       label: e.label,
-      labelStyle: { fill: 'var(--text-secondary)', fontSize: 10 },
+      labelStyle: { fill: 'var(--text-secondary)', fontSize: 11 },
       labelBgStyle: { fill: 'var(--bg)' },
       style: {
         stroke: e.new ? 'var(--accent)' : 'var(--muted)',
@@ -68,7 +79,7 @@ function planFlowElements(flow: NonNullable<Plan['flow']>): { nodes: Node[]; edg
         strokeDasharray: e.new ? '5 4' : undefined,
       },
     }));
-  return { nodes, edges };
+  return { nodes, edges, rows };
 }
 
 /**
@@ -77,20 +88,23 @@ function planFlowElements(flow: NonNullable<Plan['flow']>): { nodes: Node[]; edg
  * so @xyflow/react stays in its own chunk.
  */
 export default function PlanFlow({ flow }: { flow: NonNullable<Plan['flow']> }) {
-  const { nodes, edges } = useMemo(() => planFlowElements(flow), [flow]);
+  const { nodes, edges, rows } = useMemo(() => planFlowElements(flow), [flow]);
   return (
     <section aria-label="How the flow changes" className="space-y-2">
       <h4 className="eyebrow text-theme-muted">How the flow changes</h4>
       <div
-        className="border-theme-line h-72 overflow-hidden rounded-[14px] border"
+        className="plan-flow border-theme-line overflow-hidden rounded-[14px] border"
+        style={{ height: flowHeight(rows) }}
         data-testid="plan-flow"
       >
         <ReactFlow
           nodes={nodes}
           edges={edges}
           fitView
+          fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
           minZoom={0.3}
           maxZoom={1.6}
+          proOptions={{ hideAttribution: true }}
           nodesDraggable={false}
           nodesConnectable={false}
           elementsSelectable={false}

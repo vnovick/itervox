@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isBookkeeping,
   buildChangeMap,
   changeScale,
   isTestPath,
@@ -113,5 +114,15 @@ describe('plan vs. diff', () => {
     expect(planVsDiff(p, ['x'])[0]?.progress).toBe('no_files');
     expect(planVsDiff(null, ['x'])).toEqual([]);
     expect(unplannedFiles(undefined, ['x'])).toEqual([]);
+  });
+});
+
+describe('itervox bookkeeping', () => {
+  it('never counts .itervox/ files as not planned', () => {
+    const plan = { steps: [{ id: 's1', title: 'T', files: ['a.go'] }] } as unknown as Parameters<
+      typeof unplannedFiles
+    >[0];
+    expect(isBookkeeping('.itervox/handoff/x_plan.md')).toBe(true);
+    expect(unplannedFiles(plan, ['.itervox/handoff/x_agent.md', 'b.go', 'a.go'])).toEqual(['b.go']);
   });
 });

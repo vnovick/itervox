@@ -62,6 +62,11 @@ func (p planner) draftedBy() string {
 // <WORKFLOW.md dir>/.itervox/plans/.
 func newPlanService(ctx context.Context, orch *orchestrator.Orchestrator, cfg *config.Config, tr tracker.Tracker,
 	runner agent.Runner, workflowPath, agentLogDir string) *planService {
+	// A daemon stopped mid-draft (killed, or past its grace period) leaves
+	// its throwaway checkout registered with the repository.
+	if n := issueplan.SweepStaleCheckouts(ctx, filepath.Dir(workflowPath)); n > 0 {
+		slog.Info("planner: removed checkouts a stopped daemon left behind", "count", n)
+	}
 	return &planService{
 		ctx: ctx, orch: orch, cfg: cfg, tracker: tr, runner: runner,
 		store:       issueplan.NewStore(filepath.Join(filepath.Dir(workflowPath), ".itervox", issueplan.DirName)),
@@ -324,6 +329,31 @@ func (s *planService) RevertApproval(identifier string, revision int) error {
 		return nil
 	}
 	return err
+}
+
+// planCloseWait bounds how long Close waits for drafts to clean up.
+const planCloseWait = 10 * time.Second
+
+// Close cancels every draft in progress and waits, at most planCloseWait,
+// for their goroutines to remove their checkouts and record the
+// cancellation. Called when the daemon's generation ends.
+func (s *planService) Close() {
+	s.mu.Lock()
+	for _, cancel := range s.jobs {
+		cancel()
+	}
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer orchestrator.RecoverGoroutine("planner-close", "", nil)
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(planCloseWait):
+		s.logger.Warn("planner: a draft did not stop in time; its checkout is removed at the next start")
+	}
 }
 
 // DiscardPlan implements server.PlanService.

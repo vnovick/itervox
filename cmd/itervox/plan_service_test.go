@@ -205,3 +205,17 @@ func TestPlanServiceCancelledWhenDaemonContextEnds(t *testing.T) {
 	assert.Equal(t, issueplan.StatusFailed, p.Status)
 	assert.Contains(t, p.Error, "cancelled")
 }
+
+// TestPlanServiceCloseStopsDrafts: Close cancels a draft in progress and
+// waits for it; the plan records the cancellation.
+func TestPlanServiceCloseStopsDrafts(t *testing.T) {
+	f := &planDraftFake{release: make(chan struct{})}
+	svc, _ := newTestPlanService(t, f)
+	_, err := svc.StartPlan(context.Background(), "ENG-1", "")
+	require.NoError(t, err)
+	svc.Close()
+	assert.False(t, svc.running("ENG-1"), "Close returns once the draft has stopped")
+	p, _, err := svc.Plan("ENG-1")
+	require.NoError(t, err)
+	assert.Equal(t, issueplan.StatusFailed, p.Status)
+}

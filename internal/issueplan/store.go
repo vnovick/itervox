@@ -111,7 +111,7 @@ func (s *Store) Update(identifier string, fn func(p *Plan, exists bool) error) (
 	if err := fn(&plan, ok); err != nil {
 		return Plan{}, err
 	}
-	plan.Identifier = identifier
+	plan.Identifier, plan.Version = identifier, Version
 	if err := s.save(plan); err != nil {
 		return Plan{}, err
 	}

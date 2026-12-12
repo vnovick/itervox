@@ -27,7 +27,7 @@ type Checkout struct {
 // repository it returns an empty temporary directory (Grounded false).
 // cleanup removes either; it is never nil when err is nil.
 func TempCheckout(ctx context.Context, projectDir string) (co Checkout, cleanup func(), err error) {
-	tmp, err := os.MkdirTemp("", "itervox-plan-")
+	tmp, err := os.MkdirTemp("", checkoutDirPrefix)
 	if err != nil {
 		return Checkout{}, nil, fmt.Errorf("issueplan: temp dir: %w", err)
 	}
@@ -60,4 +60,41 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// checkoutDirPrefix names TempCheckout's directories (os.MkdirTemp pattern).
+const checkoutDirPrefix = "itervox-plan-"
+
+// SweepStaleCheckouts removes the planner checkouts a stopped daemon left
+// registered with the repository that holds projectDir: detached
+// worktrees at <temp dir>/itervox-plan-*/wt. It returns how many it
+// removed. Call it before any draft starts; a repository it cannot read
+// is not an error.
+func SweepStaleCheckouts(ctx context.Context, projectDir string) int {
+	root, err := gitOutput(ctx, projectDir, "rev-parse", "--show-toplevel")
+	if err != nil || root == "" {
+		return 0
+	}
+	list, err := gitOutput(ctx, root, "worktree", "list", "--porcelain")
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, line := range strings.Split(list, "\n") {
+		wt, ok := strings.CutPrefix(line, "worktree ")
+		if !ok || filepath.Base(wt) != "wt" {
+			continue
+		}
+		parent := filepath.Dir(wt)
+		if !strings.HasPrefix(filepath.Base(parent), checkoutDirPrefix) || filepath.Dir(parent) != filepath.Clean(os.TempDir()) {
+			continue
+		}
+		_ = gitexec.Command(ctx, root, "worktree", "remove", "--force", wt).Run()
+		_ = os.RemoveAll(parent)
+		removed++
+	}
+	if removed > 0 {
+		_ = gitexec.Command(ctx, root, "worktree", "prune").Run()
+	}
+	return removed
 }

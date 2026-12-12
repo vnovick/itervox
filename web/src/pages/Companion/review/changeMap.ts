@@ -107,6 +107,14 @@ export function laneMap(files: readonly LaneFile[] | undefined): Map<string, str
  * in the order the diff first names them, the repository root last), each
  * with the plan steps that name it and why it deserves a look.
  */
+/**
+ * Itervox's own bookkeeping (handoffs, decision logs, evidence under
+ * .itervox/) is never "not planned": no plan names it, every run writes it.
+ */
+export function isBookkeeping(path: string): boolean {
+  return path.startsWith('.itervox/');
+}
+
 export function buildChangeMap(
   files: readonly DiffFile[],
   plan: Plan | null | undefined,
@@ -122,7 +130,7 @@ export function buildChangeMap(
       file,
       name: file.path.slice(dir.length),
       steps: s,
-      unplanned: steps.length > 0 && s.length === 0,
+      unplanned: steps.length > 0 && s.length === 0 && !isBookkeeping(file.path),
       why: whyLook(file.path, findings, lanes),
     };
     groups.set(dir, [...(groups.get(dir) ?? []), row]);
@@ -173,5 +181,5 @@ export function planVsDiff(
 export function unplannedFiles(plan: Plan | null | undefined, paths: readonly string[]): string[] {
   const steps = plan?.steps ?? [];
   if (steps.length === 0) return [];
-  return paths.filter((p) => stepsForFile(p, steps).length === 0);
+  return paths.filter((p) => !isBookkeeping(p) && stepsForFile(p, steps).length === 0);
 }
