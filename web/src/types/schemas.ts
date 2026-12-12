@@ -1085,6 +1085,8 @@ export const QueuedReviewRowSchema = z.object({
   hasNote: z.boolean().optional(),
   moveToActive: z.boolean(),
   queuedAt: z.string(),
+  // Plan & review companion — the queued handoff carries an approved plan.
+  hasPlan: z.boolean().optional(),
 });
 export type QueuedReviewRow = z.infer<typeof QueuedReviewRowSchema>;
 
@@ -3169,3 +3171,80 @@ export const TaskCreateResultSchema = z.object({
   started: z.boolean(),
 });
 export type TaskCreateResult = z.infer<typeof TaskCreateResultSchema>;
+
+// Plan & review companion — GET /api/v1/issues/{identifier}/plan: the
+// issue's plan (drafting | draft | failed | approved; an unknown status is
+// kept as a string). Optional lists become [] so views never null-check.
+const planList = <T extends z.ZodType>(item: T) =>
+  z
+    .array(item)
+    .nullish()
+    .transform((v) => v ?? []);
+
+export const PlanStepSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  detail: z.string().optional(),
+  files: planList(z.string()),
+  size: z.string().optional(), // S | M | L
+  shared: z.boolean().optional(),
+});
+export type PlanStep = z.infer<typeof PlanStepSchema>;
+
+export const PlanFlowNodeSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  status: z.string().optional(), // new | changed | unchanged | external
+});
+export type PlanFlowNode = z.infer<typeof PlanFlowNodeSchema>;
+
+export const PlanFlowEdgeSchema = z.object({
+  from: z.string(),
+  to: z.string(),
+  label: z.string().optional(),
+  new: z.boolean().optional(),
+});
+export type PlanFlowEdge = z.infer<typeof PlanFlowEdgeSchema>;
+
+export const PlanQuestionSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  options: planList(z.string()),
+  recommended: z.number().int().nonnegative().optional(),
+});
+export type PlanQuestion = z.infer<typeof PlanQuestionSchema>;
+
+export const PlanSchema = z.object({
+  version: z.number().optional(),
+  identifier: z.string(),
+  status: z.string(), // drafting | draft | failed | approved
+  revision: z.number().optional(),
+  createdAt: z.string().optional(),
+  updatedAt: z.string().optional(),
+  draftedBy: z.string().optional(),
+  baseCommit: z.string().optional(),
+  grounded: z.boolean().optional(),
+  note: z.string().optional(),
+  summary: z.string().optional(),
+  steps: planList(PlanStepSchema),
+  flow: z
+    .object({ nodes: planList(PlanFlowNodeSchema), edges: planList(PlanFlowEdgeSchema) })
+    .optional(),
+  questions: planList(PlanQuestionSchema),
+  assumptions: planList(z.string()),
+  risks: planList(z.string()),
+  checks: planList(z.string()),
+  answers: z.record(z.string(), z.string()).optional(),
+  approvedAt: z.string().optional(),
+  error: z.string().optional(),
+  tokens: z.object({ input: z.number().optional(), output: z.number().optional() }).optional(),
+});
+export type Plan = z.infer<typeof PlanSchema>;
+
+// POST /api/v1/issues/{identifier}/plan/approve
+export const PlanApproveResultSchema = z.object({
+  plan: PlanSchema,
+  queuedAt: z.string().optional(),
+  movedTo: z.string().optional(),
+});
+export type PlanApproveResult = z.infer<typeof PlanApproveResultSchema>;

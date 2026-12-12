@@ -1,0 +1,167 @@
+// Plan & review companion — the issue's plan: read it, draft (or redraft)
+// it, approve it (the plan becomes the next worker run's first handoff and
+// the issue is dispatched) or discard it. Every request goes through
+// apiRequest → authedFetch. There is no SSE event for plans in v1, so a
+// plan that is drafting is re-read every PLAN_POLL_MS.
+//
+// GET    /api/v1/issues/{identifier}/plan          viewer
+// POST   /api/v1/issues/{identifier}/plan          operator (draft)
+// POST   /api/v1/issues/{identifier}/plan/approve  operator
+// DELETE /api/v1/issues/{identifier}/plan          operator
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError, apiRequest } from '../auth/apiRequest';
+import { UnauthorizedError } from '../auth/UnauthorizedError';
+import { useItervoxStore } from '../store/itervoxStore';
+import { useToastStore } from '../store/toastStore';
+import {
+  PlanApproveResultSchema,
+  PlanSchema,
+  type Plan,
+  type PlanApproveResult,
+} from '../types/schemas';
+
+/** StateSnapshot.capabilities entry of a daemon that serves the plan routes. */
+export const PLAN_CAPABILITY = 'issue_plan';
+
+/** How often a drafting plan is re-read. */
+export const PLAN_POLL_MS = 2_000;
+const PLAN_STALE_MS = 10_000;
+
+export const PLAN_KEY = (identifier: string) => ['issuePlan', identifier] as const;
+
+const enc = encodeURIComponent;
+const planPath = (identifier: string) => `/api/v1/issues/${enc(identifier)}/plan`;
+
+/** Readable text for the daemon's plan error codes. */
+const PLAN_ERROR_TEXT: Record<string, string> = {
+  no_plan: 'This issue has no plan.',
+  plan_drafting: 'A plan is already being drafted for this issue.',
+  run_live: 'The issue has a live run; wait for it to finish.',
+  draining: 'The daemon is draining; try again once it has restarted.',
+  backend_limited: "The planner's backend is limited right now; try again later.",
+  issue_not_found: 'The tracker has no such issue.',
+  no_planner: 'No planner is configured for this project.',
+  plan_not_draft: 'Only a draft plan can be approved.',
+  input_required: 'The issue is waiting for an answer; reply to it first.',
+  issue_closed: 'The issue is closed.',
+};
+
+/**
+ * The error code of a failed plan request: the usual `{error:{code}}`
+ * envelope, or a flat `{error: "code"}` body.
+ */
+export function planErrorCode(err: unknown): string | undefined {
+  if (!(err instanceof ApiError)) return undefined;
+  if (err.code) return err.code;
+  const body = err.body as { error?: unknown } | undefined;
+  return typeof body?.error === 'string' ? body.error : undefined;
+}
+
+/** A readable message for a failed plan request. */
+export function planErrorMessage(err: unknown): string {
+  const code = planErrorCode(err);
+  if (code && PLAN_ERROR_TEXT[code]) return PLAN_ERROR_TEXT[code];
+  return err instanceof Error ? err.message : 'unknown error';
+}
+
+function toastPlanError(prefix: string, err: unknown) {
+  if (err instanceof UnauthorizedError) return; // AuthGate handles the UI
+  useToastStore.getState().addToast(`${prefix}: ${planErrorMessage(err)}`, 'error');
+}
+
+/**
+ * The issue's plan; null when it has none (404 no_plan). Re-read every
+ * PLAN_POLL_MS while the plan is drafting.
+ */
+export function usePlan(identifier: string, enabled = true) {
+  return useQuery({
+    queryKey: PLAN_KEY(identifier),
+    enabled: enabled && identifier !== '',
+    queryFn: async (): Promise<Plan | null> => {
+      try {
+        const { data } = await apiRequest(planPath(identifier), { op: 'plan fetch' });
+        return PlanSchema.parse(data);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) return null;
+        throw err;
+      }
+    },
+    refetchInterval: (query) => (query.state.data?.status === 'drafting' ? PLAN_POLL_MS : false),
+    staleTime: PLAN_STALE_MS,
+  });
+}
+
+/** Starts drafting (or redrafting) the plan, with optional guidance. */
+export function useDraftPlan(identifier: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (vars: { note?: string } = {}): Promise<Plan> => {
+      const note = vars.note?.trim();
+      const { data } = await apiRequest(planPath(identifier), {
+        op: 'plan draft',
+        method: 'POST',
+        json: note ? { note } : {},
+      });
+      return PlanSchema.parse(data);
+    },
+    onSuccess: (plan) => {
+      queryClient.setQueryData(PLAN_KEY(identifier), plan);
+      void queryClient.invalidateQueries({ queryKey: PLAN_KEY(identifier) });
+    },
+    onError: (err: unknown) => {
+      toastPlanError('Plan not drafted', err);
+    },
+  });
+}
+
+/** Approves the draft with the chosen answers and dispatches the issue. */
+export function useApprovePlan(identifier: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (vars: {
+      answers: Record<string, string>;
+      moveToActive?: boolean;
+    }): Promise<PlanApproveResult> => {
+      const { data } = await apiRequest(`${planPath(identifier)}/approve`, {
+        op: 'plan approve',
+        method: 'POST',
+        json: { answers: vars.answers, moveToActive: vars.moveToActive ?? true },
+      });
+      return PlanApproveResultSchema.parse(data);
+    },
+    onSuccess: (res) => {
+      queryClient.setQueryData(PLAN_KEY(identifier), res.plan);
+      void queryClient.invalidateQueries({ queryKey: PLAN_KEY(identifier) });
+      void useItervoxStore.getState().refreshSnapshot();
+      useToastStore
+        .getState()
+        .addToast(
+          res.movedTo
+            ? `Plan approved; ${identifier} moved to ${res.movedTo} and its run starts when admitted`
+            : `Plan approved; a run starts on ${identifier} when admitted`,
+          'success',
+        );
+    },
+    onError: (err: unknown) => {
+      toastPlanError('Plan not approved', err);
+    },
+  });
+}
+
+/** Discards the plan (cancels a draft in progress). */
+export function useDiscardPlan(identifier: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (): Promise<void> => {
+      await apiRequest(planPath(identifier), { op: 'plan discard', method: 'DELETE' });
+    },
+    onSuccess: () => {
+      queryClient.setQueryData(PLAN_KEY(identifier), null);
+      void queryClient.invalidateQueries({ queryKey: PLAN_KEY(identifier) });
+    },
+    onError: (err: unknown) => {
+      toastPlanError('Plan not discarded', err);
+    },
+  });
+}
