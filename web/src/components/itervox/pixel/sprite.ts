@@ -327,12 +327,42 @@ function drawPerson(g: Grid, id: CrewIdentity, state: CrewState, f: number) {
   }
 }
 
-function drawBubble(g: Grid, key: IconKey) {
-  rect(g, 18, 0, 28, 7, '#ffffff');
-  px(g, 19, 8, '#ffffff');
-  px(g, 20, 8, '#ffffff');
-  px(g, 19, 9, '#ffffff');
-  const c = ICON_COLOUR[key];
+/** Bright icon colours for the neon bubble (dark fill). */
+const NEON: Record<IconKey, string> = {
+  q: '#fbbf24',
+  bang: '#f87171',
+  z: '#94a3b8',
+  dots: '#94a3b8',
+  term: '#67e8f9',
+  check: '#4ade80',
+  lock: '#fbbf24',
+  clock: '#38bdf8',
+  mag: '#60a5fa',
+  pen: '#60a5fa',
+  file: '#fbbf24',
+};
+
+export type BubbleStyle = 'paper' | 'neon';
+
+function drawBubble(g: Grid, key: IconKey, style: BubbleStyle) {
+  const neon = style === 'neon';
+  const fill = neon ? '#0a1022' : '#ffffff';
+  const c = neon ? NEON[key] : ICON_COLOUR[key];
+  rect(g, 18, 0, 28, 7, fill);
+  px(g, 19, 8, fill);
+  px(g, 20, 8, fill);
+  px(g, 19, 9, fill);
+  if (neon) {
+    // A 1 px tube in the icon's colour around the callout.
+    rect(g, 18, 0, 28, 0, c);
+    rect(g, 18, 7, 18, 7, c);
+    rect(g, 21, 7, 28, 7, c);
+    rect(g, 18, 0, 18, 7, c);
+    rect(g, 28, 0, 28, 7, c);
+    px(g, 19, 8, c);
+    px(g, 20, 8, c);
+    px(g, 19, 9, c);
+  }
   ICON[key].forEach((row, yy) => {
     for (let xx = 0; xx < row.length; xx++) if (row[xx] === '#') px(g, 21 + xx, 1 + yy, c);
   });
@@ -351,13 +381,14 @@ export function crewSprite(
   state: CrewState,
   f: number,
   withBubble: boolean,
+  style: BubbleStyle = 'paper',
 ): Grid {
   const g = grid();
   drawPerson(g, id, state, f);
   outline(g, 0, PERSON_W - 1);
   const b = withBubble ? bubbleFor(state, f) : null;
   if (b) {
-    drawBubble(g, b);
+    drawBubble(g, b, style);
     outline(g, PERSON_W - 1, SPRITE_W - 1);
   }
   return g;

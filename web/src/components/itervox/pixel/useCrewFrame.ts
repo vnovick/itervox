@@ -8,7 +8,7 @@ let frame = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
 const listeners = new Set<() => void>();
 
-function reducedMotion(): boolean {
+export function reducedMotion(): boolean {
   // jsdom and some embedded views have no matchMedia: animate there.
   try {
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
