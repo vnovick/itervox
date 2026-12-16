@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -14,7 +15,10 @@ import (
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/issueplan"
+	"github.com/vnovick/itervox/internal/memory"
+	"github.com/vnovick/itervox/internal/orchestrator"
 	"github.com/vnovick/itervox/internal/tracker"
+	"github.com/vnovick/itervox/internal/workspace"
 )
 
 type planDraftFake struct {
@@ -332,4 +336,28 @@ func TestPlanServiceSplitRefusals(t *testing.T) {
 	assert.ErrorIs(t, err, issueplan.ErrNothingToSplit)
 	p, _, _ := svc.Plan("PAR-1")
 	assert.Equal(t, issueplan.StatusDraft, p.Status, "a refused split changes nothing")
+}
+
+// TestPlanServiceHandsThePlannerTheProjectContext: with an orchestrator,
+// the planner's request carries the memory a worker run of the issue would
+// get (the brief and playbook come through the same call,
+// orchestrator.PlannerContextFor).
+func TestPlanServiceHandsThePlannerTheProjectContext(t *testing.T) {
+	f := &planDraftFake{}
+	svc, dir := newTestPlanService(t, f)
+	t.Setenv(memory.UserMemoryEnv, filepath.Join(t.TempDir(), "none.json"))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".itervox"), 0o755))
+	require.NoError(t, os.WriteFile(memory.ProjectPath(svc.cfg.WorkflowPath),
+		[]byte(`{"memories":[{"id":"retries","type":"fact","status":"active","text":"MEM-MARK retries go through the outbox."}]}`), 0o644))
+	svc.cfg.Memory = config.MemoryConfig{Enabled: true, TokenBudget: 800, PromptShareTokens: 4000}
+	svc.orch = orchestrator.New(svc.cfg, svc.tracker, nil, workspace.NewManager(svc.cfg))
+
+	_, err := svc.StartPlan(context.Background(), "ENG-1", "")
+	require.NoError(t, err)
+	svc.wg.Wait()
+	require.Len(t, f.calls, 1)
+	req := f.calls[0].Request
+	assert.Contains(t, req.MemoryBlock, "## Memory")
+	assert.Contains(t, req.MemoryBlock, "MEM-MARK retries go through the outbox.")
+	assert.Contains(t, issueplan.BuildPrompt(req), "MEM-MARK", "and it reaches the prompt")
 }

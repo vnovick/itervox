@@ -19,6 +19,16 @@ type Request struct {
 	Note string
 	// RulesBlock is the `## Rules` block for the planner profile.
 	RulesBlock string
+	// MemoryBlock is the `## Memory` block a worker run of the issue would
+	// get; it follows the rules.
+	MemoryBlock string
+	// ProjectBlock is the issue's project context block (the approved
+	// brief and goal chain, delimited as untrusted data); it follows the
+	// issue.
+	ProjectBlock string
+	// PlaybookBlock is the issue's `## Playbook: <name>` block; it comes
+	// before the output contract.
+	PlaybookBlock string
 	// Grounded is false when the planner runs without a checkout.
 	Grounded bool
 }
@@ -36,6 +46,10 @@ func BuildPrompt(r Request) string {
 	var b strings.Builder
 	if r.RulesBlock != "" {
 		b.WriteString(r.RulesBlock)
+		b.WriteString("\n\n")
+	}
+	if m := strings.TrimSpace(r.MemoryBlock); m != "" {
+		b.WriteString(m)
 		b.WriteString("\n\n")
 	}
 	b.WriteString("You are planning a code change before an AI coding agent implements it. Your plan is shown to a person as steps, a flow diagram and open questions; once they approve it, it is handed to the implementing agent.\n\n")
@@ -64,10 +78,18 @@ func BuildPrompt(r Request) string {
 		}
 		b.WriteString("\n")
 	}
+	if pc := strings.TrimSpace(r.ProjectBlock); pc != "" {
+		b.WriteString(pc)
+		b.WriteString("\n\n")
+	}
 	if n := strings.TrimSpace(r.Note); n != "" {
 		b.WriteString("### Guidance from the operator for this plan\n\n")
 		b.WriteString(Cut(n, MaxNoteBytes))
 		b.WriteString("\n\n")
+	}
+	if pb := strings.TrimSpace(r.PlaybookBlock); pb != "" {
+		b.WriteString(pb)
+		b.WriteString("\n\nPlan the change the way this playbook approaches this kind of task; the steps and checks should follow it.\n\n")
 	}
 	b.WriteString(outputContract)
 	return b.String()

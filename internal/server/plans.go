@@ -171,7 +171,7 @@ func (s *Server) handleApprovePlan(w http.ResponseWriter, r *http.Request) {
 	}
 	moveToActive := req.MoveToActive == nil || *req.MoveToActive
 	out, err := cont.ContinueFromReview(r.Context(), id, ReviewContinueInput{
-		Plan: issueplan.RenderHandoff(p), MoveToActive: moveToActive})
+		Plan: issueplan.RenderHandoff(p), PlanChecks: p.Checks, MoveToActive: moveToActive})
 	if err != nil {
 		if rerr := s.plans.RevertApproval(id, p.Revision); rerr != nil {
 			slog.Warn("plans: could not give the plan back its draft status", "identifier", id, "error", rerr)

@@ -226,7 +226,7 @@ func (s *planService) StartPlan(ctx context.Context, identifier, note string) (i
 		defer s.wg.Done()
 		defer cancel()
 		defer s.finish(identifier)
-		s.runDraft(jctx, p, pl, req)
+		s.runDraft(jctx, p, pl, req, *issue)
 	}()
 	return p, nil
 }
@@ -239,7 +239,7 @@ func (s *planService) finish(identifier string) {
 
 // runDraft drafts revision p.Revision and saves the result, unless the
 // plan was discarded or redrafted meanwhile.
-func (s *planService) runDraft(ctx context.Context, p issueplan.Plan, pl planner, req issueplan.Request) {
+func (s *planService) runDraft(ctx context.Context, p issueplan.Plan, pl planner, req issueplan.Request, issue domain.Issue) {
 	projectDir := filepath.Dir(s.cfg.WorkflowPath)
 	co, cleanup, err := s.checkout(ctx, projectDir)
 	if err != nil {
@@ -249,6 +249,16 @@ func (s *planService) runDraft(ctx context.Context, p issueplan.Plan, pl planner
 	defer cleanup()
 	req.Grounded = co.Grounded
 	req.RulesBlock = analyzerRulesBlock(s.cfg, cmp.Or(pl.name, "planner"), pl.profile, s.logger)
+	// What a worker run of the issue would know about the project: the
+	// approved brief and goal chain, the memory selection and the playbook.
+	if s.orch != nil {
+		pc := s.orch.PlannerContextFor(ctx, issue, cmp.Or(pl.name, "planner"), req.RulesBlock)
+		req.ProjectBlock, req.MemoryBlock, req.PlaybookBlock = pc.Project, pc.Memory, pc.Playbook
+		if pc.Project != "" || pc.Memory != "" || pc.Playbook != "" {
+			s.logger.Info("planner: project context", "issue_identifier", p.Identifier,
+				"brief", pc.Project != "", "memory_ids", pc.MemoryIDs, "playbook", pc.Playbook != "")
+		}
+	}
 	logDir := ""
 	if s.agentLogDir != "" {
 		logDir = filepath.Join(s.agentLogDir, "planner")

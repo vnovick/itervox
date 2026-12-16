@@ -615,6 +615,16 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	pb := runPlaybook(ctx)
 	_, taskBlock := runTask(ctx) // #251
 	requiredEvidence := runEvidenceChecks(profilesSnap[profileName].RequireEvidence, pb)
+	// An approved plan's checks (written by the plan's delivery above or an
+	// earlier run) are required too, for worker runs that move the issue.
+	var planChecks []string
+	if !automationRun && !readOnlyReviewer {
+		var perr error
+		if planChecks, perr = readPlanChecks(wsPath); perr != nil {
+			slog.Warn("worker: ignoring the approved plan's checks", "issue_identifier", issue.Identifier, "error", perr)
+		}
+		requiredEvidence = config.NormalizeEvidenceChecks(append(requiredEvidence, planEvidenceNames(planChecks)...))
+	}
 	// Signed checks: the daemon runs these itself after the run; a
 	// require_evidence name they cover is not read from the agent's file.
 	verifyChecks := profilesSnap[profileName].Verify
@@ -626,6 +636,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	if len(requiredEvidence) > 0 || len(verifyChecks) > 0 {
 		runEvidenceRelPath = evidenceRelPathFor(profileName)
 		evidenceBlock = buildRunEvidenceBlock(requiredEvidence, verifyChecks, runEvidenceRelPath)
+		if pcb := buildPlanChecksBlock(planChecks); pcb != "" {
+			evidenceBlock += "\n\n" + pcb
+		}
 	}
 	runVars := runBindings(runTimestamp, runHandoffRelPath, o.prBaseBranch(cmp.Or(stackedOn, taskBase)), runEvidenceRelPath, switchNotice)
 	setRunPort(runVars, wsPort)                                                                             // #250

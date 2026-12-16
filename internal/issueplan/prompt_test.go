@@ -99,3 +99,30 @@ func TestDraftFailures(t *testing.T) {
 		Profile: config.AgentProfile{Command: "claude"}, Dir: t.TempDir()})
 	assert.Error(t, err, "a reply without a plan is an error")
 }
+
+// TestBuildPromptPlacesProjectContext: rules then memory lead the prompt,
+// the project context follows the issue, and the playbook comes right
+// before the output contract; empty blocks leave no trace.
+func TestBuildPromptPlacesProjectContext(t *testing.T) {
+	p := BuildPrompt(Request{Identifier: "ENG-1", Title: "Crash", Description: "ISSUE-BODY",
+		RulesBlock: "## Rules\n\n- RULE-MARK", MemoryBlock: "## Memory\n\n- MEM-MARK",
+		ProjectBlock: "<project-context>BRIEF-MARK</project-context>", PlaybookBlock: "## Playbook: bug-fix\n\nPLAYBOOK-MARK",
+		Note: "NOTE-MARK", Grounded: true})
+	at := func(s string) int {
+		i := strings.Index(p, s)
+		require.GreaterOrEqual(t, i, 0, "%q missing:\n%s", s, p)
+		return i
+	}
+	rules, mem, body, brief, note, pb, out := at("RULE-MARK"), at("MEM-MARK"), at("ISSUE-BODY"), at("BRIEF-MARK"), at("NOTE-MARK"), at("PLAYBOOK-MARK"), at("## Output")
+	assert.Less(t, rules, mem)
+	assert.Less(t, mem, body)
+	assert.Less(t, body, brief, "project context after the issue, as for a worker")
+	assert.Less(t, brief, note)
+	assert.Less(t, note, pb)
+	assert.Less(t, pb, out)
+
+	bare := BuildPrompt(Request{Identifier: "ENG-1", Title: "Crash", Grounded: true})
+	for _, s := range []string{"## Memory", "project-context", "## Playbook", "playbook approaches"} {
+		assert.NotContains(t, bare, s)
+	}
+}
