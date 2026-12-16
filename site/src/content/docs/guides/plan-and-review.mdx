@@ -95,7 +95,8 @@ until its plan is approved: its card says **Needs an approved plan**
 plan for you, even while every slot is busy, so the plan is ready when you
 look; turn that off with `agent.plan_auto_draft: false`. **Approve &
 dispatch** (or a split) lets it through. Redrafting or discarding the plan
-holds it again. Approvals come from the plan files, so they survive a
+holds it again; after a discard, a fresh plan is drafted while
+auto-drafting is on. Approvals come from the plan files, so they survive a
 restart. `itervox run --issue` applies the same gate and reports
 `plan_required`; it does not draft.
 

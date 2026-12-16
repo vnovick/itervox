@@ -41,6 +41,8 @@ type planService struct {
 	jobs map[string]context.CancelFunc
 	// splitting marks the plans being split now.
 	splitting map[string]bool
+	// closed is set by Close: the plan gate's hook starts nothing after.
+	closed bool
 	// draft is the drafting call; tests replace it.
 	draft func(ctx context.Context, in issueplan.DraftInput) (issueplan.Content, issueplan.Tokens, error)
 	// checkout makes the planner's directory; tests replace it.
@@ -364,6 +366,7 @@ const planCloseWait = 10 * time.Second
 // cancellation. Called when the daemon's generation ends.
 func (s *planService) Close() {
 	s.mu.Lock()
+	s.closed = true
 	for _, cancel := range s.jobs {
 		cancel()
 	}

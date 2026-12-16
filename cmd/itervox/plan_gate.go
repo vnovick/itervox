@@ -68,7 +68,14 @@ func (s *planService) planRequired(issue domain.Issue) {
 		return
 	}
 	id := issue.Identifier
+	// Add under mu, after the closed check, so Close's Wait never races it.
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
 	s.wg.Add(1)
+	s.mu.Unlock()
 	go func() {
 		defer orchestrator.RecoverGoroutine("planner-auto", id, nil)
 		defer s.wg.Done()

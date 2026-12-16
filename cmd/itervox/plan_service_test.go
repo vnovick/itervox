@@ -383,13 +383,12 @@ func TestPlanGateAutoDraftsAndRecordsApproval(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); _ = orch.Run(ctx) }()
-	defer func() { cancel(); <-done }()
+	defer cancel()
 
 	require.Eventually(t, func() bool {
 		p, ok, _ := svc.store.Load("ENG-1")
 		return ok && p.Status == issueplan.StatusDraft
 	}, 5*time.Second, 10*time.Millisecond, "the held issue's plan is drafted")
-	require.Len(t, f.calls, 1)
 	assert.Equal(t, orchestrator.IneligiblePlanRequired, orchestrator.IneligibleReason(
 		domain.Issue{ID: "id-1", Identifier: "ENG-1", Title: "Fix retries", State: "Todo", Labels: []string{"bug"}}, orch.Snapshot(), svc.cfg))
 
@@ -398,9 +397,24 @@ func TestPlanGateAutoDraftsAndRecordsApproval(t *testing.T) {
 	require.Eventually(t, func() bool { return orch.Snapshot().PlanApprovals["ENG-1"] }, 5*time.Second, 10*time.Millisecond)
 	assert.Equal(t, []string{"ENG-1"}, planApprovalSeed(svc.store), "a restart seeds the approval")
 
+	f.mu.Lock()
+	assert.Len(t, f.calls, 1, "drafted once while held: the hook is asked once, not every tick")
+	f.mu.Unlock()
+
+	// Discarding closes the gate again, and the issue gets a fresh draft.
 	require.NoError(t, svc.DiscardPlan("ENG-1"))
 	require.Eventually(t, func() bool { return !orch.Snapshot().PlanApprovals["ENG-1"] }, 5*time.Second, 10*time.Millisecond)
-	assert.Empty(t, planApprovalSeed(svc.store))
-	svc.wg.Wait()
-	assert.Len(t, f.calls, 1, "drafted once: the hook is asked once per session")
+	require.Eventually(t, func() bool {
+		p, ok, _ := svc.store.Load("ENG-1")
+		return ok && p.Status == issueplan.StatusDraft && p.Revision == 1
+	}, 5*time.Second, 10*time.Millisecond, "a new plan is drafted for the held issue")
+	assert.Empty(t, planApprovalSeed(svc.store), "a draft approves nothing")
+
+	cancel()
+	<-done
+	svc.Close()
+	svc.planRequired(domain.Issue{Identifier: "ENG-1"}) // after Close: starts nothing
+	f.mu.Lock()
+	assert.Len(t, f.calls, 2)
+	f.mu.Unlock()
 }
