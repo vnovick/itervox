@@ -99,7 +99,7 @@ export function PlanActions({
             {approving ? 'Approving…' : 'Approve & dispatch'}
           </button>
         )}
-        {(canSplit || canResume) && onSplit && (
+        {(canSplit || canResume) && (
           <ConfirmButton
             label={canResume ? 'Continue split' : `Split into ${String(steps)} sub-issues`}
             confirmLabel={canResume ? 'Yes, continue' : `Yes, create ${String(steps)} issues`}
