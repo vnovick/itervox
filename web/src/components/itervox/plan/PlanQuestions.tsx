@@ -16,7 +16,9 @@ function Lines({ items, mono = false }: { items: readonly string[]; mono?: boole
       {items.map((t) => (
         <li
           key={t}
-          className={`text-theme-text-secondary text-xs leading-relaxed ${mono ? 'code-line font-mono' : ''}`}
+          // .code-line brings its own text colour for its dark strip; the
+          // theme's secondary text would be dark on it in the light theme.
+          className={`text-xs leading-relaxed ${mono ? 'code-line font-mono' : 'text-theme-text-secondary'}`}
         >
           {t}
         </li>
@@ -91,7 +93,8 @@ export function PlanQuestions({
         <Block title="Done means">
           <Lines items={plan.checks} mono />
           <p className="text-theme-muted text-[11px]">
-            The run&apos;s evidence should show these after approval.
+            Once approved, the issue&apos;s runs must prove each one as evidence (plan-1, plan-2, …)
+            before it moves on.
           </p>
         </Block>
       )}

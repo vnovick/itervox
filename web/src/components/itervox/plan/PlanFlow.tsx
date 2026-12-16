@@ -73,6 +73,8 @@ function planFlowElements(flow: NonNullable<Plan['flow']>): {
       label: e.label,
       labelStyle: { fill: 'var(--text-secondary)', fontSize: 11 },
       labelBgStyle: { fill: 'var(--bg)' },
+      labelBgPadding: [6, 3] as [number, number],
+      labelBgBorderRadius: 4,
       style: {
         stroke: e.new ? 'var(--accent)' : 'var(--muted)',
         strokeWidth: e.new ? 1.8 : 1.2,
