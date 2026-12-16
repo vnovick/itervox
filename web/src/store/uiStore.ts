@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { MemoryEntry, MemoryScope, MemoryType } from '../types/schemas';
 
-type ViewMode = 'board' | 'list' | 'agents' | 'deps' | 'notifications';
+type ViewMode = 'board' | 'list' | 'agents' | 'deps' | 'notifications' | 'floor';
 
 export type AutomationsTab = 'configure' | 'activity';
 
@@ -35,6 +35,16 @@ export const DEFAULT_MEMORY_FILTERS: MemoryFilters = {
   usage: 'all',
 };
 
+const CREW_MODE_KEY = 'itervox.crewMode';
+
+function readCrewMode(): boolean {
+  try {
+    return localStorage.getItem(CREW_MODE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 interface UIState {
   // Dashboard preferences (ZUSTAND-3) — persist across navigation
   dashboardViewMode: ViewMode;
@@ -55,6 +65,10 @@ interface UIState {
   // polled snapshot (false) when both are available.
   sessionsLiveTerminal: boolean;
   logsIssueSearch: string;
+
+  // Crew mode: agents shown as pixel people, plus the Floor view. A
+  // per-viewer preference, kept in this browser's localStorage.
+  crewMode: boolean;
 
   // Timeline page chip — restrict to runs with an automationId.
   timelineAutomationOnly: boolean;
@@ -100,6 +114,7 @@ interface UIActions {
   setAutomationsTab: (tab: AutomationsTab) => void;
   setLogsAutomationOnly: (value: boolean) => void;
   setSessionsLiveTerminal: (value: boolean) => void;
+  setCrewMode: (on: boolean) => void;
   setLogsIssueSearch: (search: string) => void;
   setTimelineAutomationOnly: (value: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
@@ -127,6 +142,7 @@ export const useUIStore = create<UIState & UIActions>((set) => ({
   automationsTab: 'configure',
   logsAutomationOnly: false,
   sessionsLiveTerminal: true,
+  crewMode: readCrewMode(),
   logsIssueSearch: '',
   timelineAutomationOnly: false,
   commandPaletteOpen: false,
@@ -167,6 +183,19 @@ export const useUIStore = create<UIState & UIActions>((set) => ({
   },
   setSessionsLiveTerminal: (sessionsLiveTerminal) => {
     set({ sessionsLiveTerminal });
+  },
+  setCrewMode: (crewMode) => {
+    try {
+      localStorage.setItem(CREW_MODE_KEY, crewMode ? '1' : '0');
+    } catch {
+      // Private mode or blocked storage: the choice lasts this page only.
+    }
+    // Leaving crew mode leaves the Floor view too.
+    set((s) => ({
+      crewMode,
+      dashboardViewMode:
+        !crewMode && s.dashboardViewMode === 'floor' ? 'board' : s.dashboardViewMode,
+    }));
   },
   setLogsIssueSearch: (logsIssueSearch) => {
     set({ logsIssueSearch });

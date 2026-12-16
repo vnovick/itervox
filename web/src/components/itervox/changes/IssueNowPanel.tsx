@@ -6,6 +6,7 @@ import { useItervoxStore } from '../../../store/itervoxStore';
 import { SYSTEM_VISIBILITY_CAPABILITY } from '../../../queries/activity';
 import { RunResources } from '../resources/RunResources';
 import { PipelineChangeNotice } from '../PipelineChangeNotice';
+import { CrewAvatar } from '../pixel/CrewAvatar';
 // The activity section pulls in the field primitives (and their class
 // merger); this panel ships with the app shell, so load it on demand.
 const IssueActivity = lazy(() =>
@@ -45,6 +46,16 @@ export function IssueNowPanel({
       className="glass-card space-y-2 rounded-[22px] px-4 py-3.5"
       data-testid="issue-now-panel"
     >
+      {run && (
+        <div className="float-right ml-3">
+          <CrewAvatar
+            issue={{ identifier, orchestratorState: run.live ? 'running' : 'idle' }}
+            profile={run.profile}
+            backend={run.backend}
+            scale={3}
+          />
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-theme-text flex items-center gap-2 text-sm font-semibold">
           {run?.live && (

@@ -20,6 +20,7 @@ import { InputReplyBox } from '../../../components/itervox/InputReplyBox';
 import { PipelineChangeNotice } from '../../../components/itervox/PipelineChangeNotice';
 import { ReviewSourcePill } from '../../../components/itervox/ReviewSourcePill';
 import { RequireScope } from '../../../components/itervox/RequireScope';
+import { CrewAvatar } from '../../../components/itervox/pixel/CrewAvatar';
 import { plainButtonClass } from '../../../components/ui/button/buttonRecipe';
 
 // CORE-077 — the attention inbox, pinned at the top of the Dashboard. One
@@ -228,6 +229,7 @@ export function AttentionInbox({ onSelectIssue }: { onSelectIssue: (identifier: 
                     aria-hidden="true"
                     className={`status-dot ${operatorToneDotClass(item.tone)}`}
                   />
+                  {id && <CrewAvatar issue={{ identifier: id, orchestratorState: 'idle' }} />}
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5">
                     <span className="text-theme-text font-mono text-xs font-medium">
                       {item.title}

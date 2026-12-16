@@ -11,6 +11,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { bootApp } from '../fixtures/commands';
+import { HOLD_SSE } from '../fixtures/holdSse';
 import type { MockApiHandle } from '../fixtures/mockApi';
 import type { Scenario } from '../fixtures/scenarios';
 
@@ -102,6 +103,8 @@ export function defineGuideShots(guide: string, shots: GuideShot[]): void {
           if (shot.viewport) await page.setViewportSize(shot.viewport);
           // The app keeps its theme in localStorage, not prefers-color-scheme.
           await page.addInitScript((t) => window.localStorage.setItem('theme', t), theme);
+          // A live daemon keeps its event stream open: no "Reconnecting…".
+          await page.addInitScript(HOLD_SSE);
           await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: theme });
           await bootApp(page, {
             scenario: shot.scenario,

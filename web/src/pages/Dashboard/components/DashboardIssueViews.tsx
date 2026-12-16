@@ -11,6 +11,7 @@ import type {
   TrackerIssue,
 } from '../../../types/schemas';
 import { BoardView } from './BoardView';
+import { FloorView } from './FloorView';
 import { ListView } from './ListView';
 import type { DashboardViewMode } from './viewModeLabel';
 
@@ -87,6 +88,7 @@ export function DashboardIssueViews({
           onProfileChange={onProfileChange}
         />
       )}
+      {viewMode === 'floor' && <FloorView issues={allIssues} onSelect={onIssueSelect} />}
       {viewMode === 'list' && (
         <ListView
           issues={filteredIssues}

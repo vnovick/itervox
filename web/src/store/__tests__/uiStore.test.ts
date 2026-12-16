@@ -28,6 +28,7 @@ describe('uiStore', () => {
     expect(dataKeys).toEqual([
       'automationsTab',
       'commandPaletteOpen',
+      'crewMode', // crew mode: pixel agents and the Floor view
       'dashboardSearch',
       'dashboardStateFilter',
       'dashboardViewMode',
@@ -93,5 +94,15 @@ describe('uiStore', () => {
   it('sets expanded paused ID', () => {
     useUIStore.getState().setExpandedPausedId('ENG-99');
     expect(useUIStore.getState().expandedPausedId).toBe('ENG-99');
+  });
+
+  it('crew mode: remembered in localStorage, and leaving it leaves the Floor view', () => {
+    useUIStore.getState().setCrewMode(true);
+    useUIStore.getState().setDashboardViewMode('floor');
+    expect(localStorage.getItem('itervox.crewMode')).toBe('1');
+    useUIStore.getState().setCrewMode(false);
+    expect(useUIStore.getState().crewMode).toBe(false);
+    expect(useUIStore.getState().dashboardViewMode).toBe('board');
+    expect(localStorage.getItem('itervox.crewMode')).toBe('0');
   });
 });

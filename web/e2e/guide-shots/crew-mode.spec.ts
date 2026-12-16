@@ -1,0 +1,82 @@
+// Crew mode, off and on, on the dashboard the site videos use.
+
+import { expect, type Page } from '@playwright/test';
+import { defineGuideShots } from './shoot';
+import { dashboardMocks, dashboardScenario, RUNNING } from '../guide-videos/fixtures/dashboard';
+
+const crewOn = async (p: Page) => {
+  await p.getByRole('button', { name: 'Crew' }).click();
+  await expect(p.getByTestId('pixel-agent').first()).toBeVisible();
+};
+const issues = (p: Page) => p.getByRole('region', { name: 'Issues' });
+const ready = (p: Page) => expect(issues(p)).toBeVisible();
+
+defineGuideShots('crew-mode', [
+  { slug: '01-dashboard-off', scenario: dashboardScenario, mocks: dashboardMocks, ready },
+  {
+    slug: '02-dashboard-crew',
+    scenario: dashboardScenario,
+    mocks: dashboardMocks,
+    ready: async (p) => {
+      await ready(p);
+      await crewOn(p);
+    },
+  },
+  {
+    slug: '03-board-off',
+    scenario: dashboardScenario,
+    mocks: dashboardMocks,
+    ready: async (p) => {
+      await ready(p);
+      await issues(p).scrollIntoViewIfNeeded();
+    },
+    crop: issues,
+  },
+  {
+    slug: '04-board-crew',
+    scenario: dashboardScenario,
+    mocks: dashboardMocks,
+    ready: async (p) => {
+      await ready(p);
+      await crewOn(p);
+      await issues(p).scrollIntoViewIfNeeded();
+    },
+    crop: issues,
+  },
+  {
+    slug: '05-floor',
+    scenario: dashboardScenario,
+    mocks: dashboardMocks,
+    ready: async (p) => {
+      await ready(p);
+      await crewOn(p);
+      await p.getByRole('button', { name: 'Floor', exact: true }).click();
+      await expect(p.getByTestId('floor-view')).toBeVisible();
+    },
+    crop: issues,
+  },
+  {
+    slug: '06-running-crew',
+    scenario: dashboardScenario,
+    mocks: dashboardMocks,
+    ready: async (p) => {
+      await ready(p);
+      await crewOn(p);
+    },
+    crop: (p) => p.getByRole('region', { name: 'Running Sessions' }),
+  },
+  {
+    slug: '07-now-crew',
+    scenario: dashboardScenario,
+    mocks: dashboardMocks,
+    route: `/?issue=${RUNNING}`,
+    ready: async (p) => {
+      // The dialog covers the top bar: turn crew mode on by its saved setting.
+      await p.evaluate(() => localStorage.setItem('itervox.crewMode', '1'));
+      await p.reload();
+      await expect(p.getByTestId('issue-now-panel')).toBeVisible();
+      await expect(p.getByTestId('pixel-agent').first()).toBeVisible();
+    },
+    crop: (p) => p.getByRole('dialog', { name: RUNNING }),
+  },
+]);

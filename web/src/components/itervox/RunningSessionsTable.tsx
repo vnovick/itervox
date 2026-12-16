@@ -18,6 +18,7 @@ import { EMPTY_RUNNING, EMPTY_PAUSED, EMPTY_PROFILES } from '../../utils/constan
 import { SessionAccordion } from './SessionAccordion';
 import { AgentProfileSelector } from './selectors';
 import { RunningRowMeta } from './RunningRowMeta';
+import { CrewAvatar } from './pixel/CrewAvatar';
 import { useNow } from '../../hooks/useNow';
 import { plainButtonClass } from '../ui/button/buttonRecipe';
 
@@ -146,6 +147,12 @@ export default function RunningSessionsTable() {
               </span>
             </button>
 
+            <CrewAvatar
+              issue={{ identifier: row.identifier, orchestratorState: 'running' }}
+              profile={profileMap[row.identifier]}
+              backend={row.backend}
+              bubble={false}
+            />
             {/* Identifier — opens the detail slide */}
             <button
               type="button"
