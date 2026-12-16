@@ -1,6 +1,6 @@
 ---
 title: What's new in v0.3.4 (upgrading from v0.3.3)
-description: Everything since v0.3.3 in one place — the Oh My Pi backend and import, packs, memory search, the project brief, Needs you, the evidence report, run outcomes, approvals that allow one request once, network egress, guarded SSH workers, lockfiles in the second-opinion lane, the Lanes view, stack split, referee envcheck and diff, the live terminal, quickstart and model servers on profiles — and what to check when you upgrade.
+description: Everything since v0.3.3 in one place — the planner and its companion, the Oh My Pi backend and import, packs, memory search, the project brief, Needs you, the evidence report, run outcomes, approvals that allow one request once, network egress, guarded SSH workers, lockfiles in the second-opinion lane, the Lanes view, stack split, referee envcheck and diff, the live terminal, quickstart and model servers on profiles — and what to check when you upgrade.
 sidebar:
   order: 0
 ---
@@ -13,6 +13,36 @@ every entry.
 
 The theme of v0.3.4: **the policy an agent runs under stays out of its
 reach, and what waits on you is in one place.**
+
+## Plan and review an issue
+
+### The planner drafts, you approve
+
+Before a worker starts, a planner agent drafts the issue's plan: ordered
+steps with the files each touches and its size, a flow diagram of the parts
+the change touches, open questions with the planner's pick, assumptions,
+risks, and **Done means**: the commands and tests that will show it works.
+Answer the questions and **Approve & dispatch**. The worker gets the plan as
+a handoff in its worktree, and the issue is dispatched like **Send to
+agent**. The planner is `agent.planner_profile`, else
+`agent.reviewer_profile`, else `agent.command`, and it reads a throwaway
+checkout, never your working copy. Plans stay local under `.itervox/plans/`.
+→ [Plan and review an issue](/guides/plan-and-review/)
+
+### Split a plan into sub-issues
+
+A plan of two or more steps can become one tracker issue per step. A step
+that depends on another is created blocked by it, so independent steps run
+in parallel and the rest wait for the dependency gate.
+→ [Split into sub-issues](/guides/plan-and-review/#split-into-sub-issues)
+
+### The companion: plan vs. diff
+
+The same page reviews the result: each plan step against the diff, files
+nobody planned, and a change map grouped by package with a marker only where
+a file needs a look. It opens from the issue's **Plan** tab, in a browser at
+`/companion/<identifier>`, or in the desktop app as one window per issue.
+→ [Review](/guides/plan-and-review/#review)
 
 ## Oh My Pi (omp)
 
