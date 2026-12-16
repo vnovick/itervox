@@ -73,7 +73,7 @@ func newPlanService(ctx context.Context, orch *orchestrator.Orchestrator, cfg *c
 	}
 	return &planService{
 		ctx: ctx, orch: orch, cfg: cfg, tracker: tr, runner: runner,
-		store:       issueplan.NewStore(filepath.Join(filepath.Dir(workflowPath), ".itervox", issueplan.DirName)),
+		store:       planStoreFor(workflowPath),
 		agentLogDir: agentLogDir,
 		logger:      slog.Default().With("component", "planner"),
 		jobs:        map[string]context.CancelFunc{},
@@ -218,6 +218,7 @@ func (s *planService) StartPlan(ctx context.Context, identifier, note string) (i
 		cancel()
 		return issueplan.Plan{}, err
 	}
+	s.syncPlanApproval(p) // a redraft takes an approval back
 	s.wg.Add(1)
 	go func() {
 		defer orchestrator.RecoverGoroutine("planner", identifier, func() {
@@ -319,7 +320,7 @@ func (s *planService) fail(identifier string, revision int, reason string) {
 
 // ApprovePlan implements server.PlanService.
 func (s *planService) ApprovePlan(identifier string, answers map[string]string) (issueplan.Plan, error) {
-	return s.store.Update(identifier, func(cur *issueplan.Plan, exists bool) error {
+	p, err := s.store.Update(identifier, func(cur *issueplan.Plan, exists bool) error {
 		if !exists {
 			return issueplan.ErrNoPlan
 		}
@@ -331,11 +332,15 @@ func (s *planService) ApprovePlan(identifier string, answers map[string]string) 
 		cur.Answers = issueplan.NormalizeAnswers(*cur, answers)
 		return nil
 	})
+	if err == nil {
+		s.syncPlanApproval(p)
+	}
+	return p, err
 }
 
 // RevertApproval implements server.PlanService.
 func (s *planService) RevertApproval(identifier string, revision int) error {
-	_, err := s.store.Update(identifier, func(cur *issueplan.Plan, exists bool) error {
+	p, err := s.store.Update(identifier, func(cur *issueplan.Plan, exists bool) error {
 		if !exists || cur.Revision != revision || cur.Status != issueplan.StatusApproved {
 			return issueplan.ErrRevisionChanged
 		}
@@ -344,6 +349,9 @@ func (s *planService) RevertApproval(identifier string, revision int) error {
 	})
 	if errors.Is(err, issueplan.ErrRevisionChanged) {
 		return nil
+	}
+	if err == nil {
+		s.syncPlanApproval(p)
 	}
 	return err
 }
@@ -383,7 +391,11 @@ func (s *planService) DiscardPlan(identifier string) error {
 		cancel()
 	}
 	s.mu.Unlock()
-	return s.store.Delete(identifier)
+	if err := s.store.Delete(identifier); err != nil {
+		return err
+	}
+	s.syncPlanApproval(issueplan.Plan{Identifier: identifier})
+	return nil
 }
 
 // planSplitter is the tracker surface a split needs.
@@ -478,6 +490,7 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 	if err != nil {
 		return issueplan.Plan{}, err
 	}
+	s.syncPlanApproval(p)
 
 	children := map[string]issueplan.Child{}
 	for _, c := range p.Children {
@@ -515,6 +528,7 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 		}); err != nil {
 			return issueplan.Plan{}, err
 		}
+		s.syncPlanApproval(p)
 		s.logger.Info("planner: sub-issue created", "issue_identifier", identifier, "step", i+1, "sub_issue", child.Identifier, "blocked", blocked)
 	}
 

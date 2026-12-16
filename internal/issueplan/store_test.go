@@ -159,3 +159,35 @@ func TestSweepStaleCheckouts(t *testing.T) {
 	assert.Equal(t, 0, SweepStaleCheckouts(context.Background(), repo))
 	assert.Equal(t, 0, SweepStaleCheckouts(context.Background(), t.TempDir()), "outside git: nothing to do")
 }
+
+// TestStoreListAndApprovedIdentifiers: List reads every plan file (and
+// reports an unreadable one); ApprovedIdentifiers names the issues the
+// plan gate admits.
+func TestStoreListAndApprovedIdentifiers(t *testing.T) {
+	dir := t.TempDir()
+	s := NewStore(dir)
+	plans, errs := NewStore(filepath.Join(dir, "missing")).List()
+	assert.Empty(t, plans)
+	assert.Empty(t, errs, "no directory: no plans")
+
+	for _, p := range []Plan{
+		{Identifier: "ENG-1", Status: StatusApproved},
+		{Identifier: "ENG-2", Status: StatusDraft},
+		{Identifier: "ENG-3", Status: StatusSplit, Children: []Child{{StepID: "s1", Identifier: "ENG-4"}, {StepID: "s2"}}},
+	} {
+		_, err := s.Update(p.Identifier, func(cur *Plan, _ bool) error { *cur = p; return nil })
+		require.NoError(t, err)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ENG-9.json"), []byte("{bad"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o644))
+
+	plans, errs = s.List()
+	assert.Len(t, plans, 3)
+	assert.Len(t, errs, 1, "the malformed file is reported")
+	var approved []string
+	for _, p := range plans {
+		approved = append(approved, ApprovedIdentifiers(p)...)
+	}
+	assert.ElementsMatch(t, []string{"ENG-1", "ENG-3", "ENG-4"}, approved)
+	assert.Empty(t, ApprovedIdentifiers(Plan{Identifier: "ENG-5", Status: StatusDrafting}))
+}

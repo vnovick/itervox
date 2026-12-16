@@ -1,0 +1,92 @@
+package main
+
+import (
+	"errors"
+	"log/slog"
+	"path/filepath"
+
+	"github.com/vnovick/itervox/internal/domain"
+	"github.com/vnovick/itervox/internal/issueplan"
+	"github.com/vnovick/itervox/internal/orchestrator"
+)
+
+// The plan gate's daemon side (agent.plan_required_labels): the plan
+// service tells the orchestrator which issues have an approved plan, and
+// drafts a plan for an issue the gate holds. The orchestrator keeps the set
+// as event-loop state (State.PlanApprovals); the plan files are the record.
+
+// planStoreFor is the plan store of the project at workflowPath.
+func planStoreFor(workflowPath string) *issueplan.Store {
+	return issueplan.NewStore(filepath.Join(filepath.Dir(workflowPath), ".itervox", issueplan.DirName))
+}
+
+// planApprovalSeed reads the issues the plan files approve, for
+// Orchestrator.SeedPlanApprovals. An unreadable plan approves nothing.
+func planApprovalSeed(store *issueplan.Store) []string {
+	plans, errs := store.List()
+	for _, err := range errs {
+		slog.Warn("planner: plan file ignored", "error", err)
+	}
+	var ids []string
+	for _, p := range plans {
+		ids = append(ids, issueplan.ApprovedIdentifiers(p)...)
+	}
+	return ids
+}
+
+// seedPlanGate seeds the orchestrator's plan gate before Run. A no-op
+// when no label needs a plan.
+func seedPlanGate(orch *orchestrator.Orchestrator, labels []string, store *issueplan.Store) {
+	if len(labels) == 0 {
+		return
+	}
+	ids := planApprovalSeed(store)
+	orch.SeedPlanApprovals(ids)
+	slog.Info("planner: plan gate on", "labels", labels, "approved", len(ids))
+}
+
+// syncPlanApproval tells the plan gate what p approves now: the issue
+// (and a split's sub-issues), or nothing, which takes the issue's
+// approval back.
+func (s *planService) syncPlanApproval(p issueplan.Plan) {
+	if s.orch == nil || len(s.cfg.Agent.PlanRequiredLabels) == 0 {
+		return
+	}
+	if ids := issueplan.ApprovedIdentifiers(p); len(ids) > 0 {
+		s.orch.SetPlanApproval(s.ctx, true, ids...)
+		return
+	}
+	s.orch.SetPlanApproval(s.ctx, false, p.Identifier)
+}
+
+// planRequired is the orchestrator's plan-required hook: the gate holds
+// issue and, unless agent.plan_auto_draft is off, it gets a plan drafted
+// when it has none yet. Called on the event loop, so it only starts a
+// goroutine.
+func (s *planService) planRequired(issue domain.Issue) {
+	if !s.cfg.Agent.PlanAutoDraft {
+		return
+	}
+	id := issue.Identifier
+	s.wg.Add(1)
+	go func() {
+		defer orchestrator.RecoverGoroutine("planner-auto", id, nil)
+		defer s.wg.Done()
+		if _, exists, err := s.store.Load(id); err != nil || exists {
+			// A plan (any status, a failed draft included) is the
+			// operator's to act on; an unreadable one too.
+			if err != nil {
+				s.logger.Warn("planner: plan unreadable; not drafting", "issue_identifier", id, "error", err)
+			}
+			return
+		}
+		_, err := s.StartPlan(s.ctx, id, "")
+		switch {
+		case err == nil:
+			s.logger.Info("planner: drafting a plan the plan gate needs", "issue_identifier", id)
+		case errors.Is(err, issueplan.ErrDrafting):
+		default:
+			s.logger.Warn("planner: cannot draft the plan the plan gate needs", "issue_identifier", id, "error", err)
+		}
+	}()
+}

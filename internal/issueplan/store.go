@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/vnovick/itervox/internal/atomicfs"
@@ -128,6 +129,56 @@ func (s *Store) Delete(identifier string) error {
 	}
 	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("issueplan: delete plan: %w", err)
+	}
+	return nil
+}
+
+// List returns every readable plan in the store, in no set order, with
+// the files it could not read. A missing directory is no plans.
+func (s *Store) List() ([]Plan, []error) {
+	entries, err := os.ReadDir(s.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, []error{fmt.Errorf("issueplan: list plans: %w", err)}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var plans []Plan
+	var errs []error
+	for _, e := range entries {
+		name := e.Name()
+		id, ok := strings.CutSuffix(name, ".json")
+		if !ok || e.IsDir() || !ValidIdentifier(id) {
+			continue
+		}
+		p, found, err := s.load(id)
+		switch {
+		case err != nil:
+			errs = append(errs, err)
+		case found:
+			plans = append(plans, p)
+		}
+	}
+	return plans, errs
+}
+
+// ApprovedIdentifiers are the issues a plan approves for the plan gate:
+// the issue itself once its plan is approved or split, and the sub-issues
+// a split created. None for any other status.
+func ApprovedIdentifiers(p Plan) []string {
+	switch p.Status {
+	case StatusApproved:
+		return []string{p.Identifier}
+	case StatusSplit:
+		ids := []string{p.Identifier}
+		for _, c := range p.Children {
+			if c.Identifier != "" {
+				ids = append(ids, c.Identifier)
+			}
+		}
+		return ids
 	}
 	return nil
 }

@@ -680,6 +680,14 @@ type AgentConfig struct {
 	// ReviewerProfile, then to the default agent.command. Load-time only
 	// (not in the cfgMu allowlist).
 	PlannerProfile string
+	// PlanRequiredLabels gates dispatch on a plan: an issue with one of
+	// these labels (case-insensitive) is held as plan_required until its
+	// plan is approved, and a plan is drafted for it unless PlanAutoDraft
+	// is off. Empty turns the gate off. Load-time only.
+	PlanRequiredLabels []string
+	// PlanAutoDraft drafts a plan for an issue the plan gate holds that
+	// has none yet (default true). Load-time only.
+	PlanAutoDraft bool
 	// ReviewerProfiles is the ordered list of profiles used for multi-reviewer
 	// fan-out (#58). When it has more than one entry, each reviewer runs
 	// SEQUENTIALLY and independently over the same issue and emits a verdict;
@@ -1227,6 +1235,8 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	cfg.Agent.ReviewerPrompt = strField(agent, "reviewer_prompt", DefaultReviewerPrompt)
 	cfg.Agent.ReviewerProfile = strField(agent, "reviewer_profile", "")
 	cfg.Agent.PlannerProfile = strField(agent, "planner_profile", "")
+	cfg.Agent.PlanRequiredLabels = cleanLabelList(strSliceField(agent, "plan_required_labels", nil))
+	cfg.Agent.PlanAutoDraft = boolField(agent, "plan_auto_draft", true)
 	cfg.Agent.ReviewerProfiles = strSliceField(agent, "reviewer_profiles", nil)
 	normalizeReviewerProfiles(&cfg.Agent)
 	cfg.Agent.ReviewQuorum = strField(agent, "review_quorum", DefaultReviewQuorum)
@@ -2193,4 +2203,18 @@ func normalizeReviewerProfiles(agent *AgentConfig) {
 		slog.Info("config: agent.reviewer_profile was unset; using the first agent.reviewer_profiles entry as the primary reviewer",
 			"reviewer_profile", trimmed[0], "reviewer_profiles", trimmed)
 	}
+}
+
+// cleanLabelList trims labels and drops blanks and case-insensitive
+// duplicates, keeping order. Nil when none remain.
+func cleanLabelList(in []string) []string {
+	var out []string
+	for _, l := range in {
+		l = strings.TrimSpace(l)
+		if l == "" || slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, l) }) {
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
 }

@@ -29,6 +29,9 @@ const EXACT: Record<string, string> = {
   branch_in_use: 'Branch checked out elsewhere',
   // #213: the operator paused all dispatch.
   dispatch_paused: 'Dispatch paused',
+  // agent.plan_required_labels: the issue waits for its plan to be
+  // approved on the Plan tab.
+  plan_required: 'Needs an approved plan',
   missing_fields: 'Missing required fields',
   // Filtered out by enrich.go today; mapped so they stay readable if not.
   terminal_state: 'Not in an active state',

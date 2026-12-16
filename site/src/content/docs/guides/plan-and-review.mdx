@@ -79,6 +79,47 @@ them and names the rest in its description.
 live in `.itervox/plans/` next to `WORKFLOW.md`; only a split writes to
 the tracker (the sub-issues, the parent's move and its comment).
 
+### Plans required before dispatch
+
+To make certain issues wait for a plan, list their labels in
+`agent.plan_required_labels` ([configuration](/configuration/)):
+
+```jsonc
+// .itervox/settings.jsonc
+{ "agent": { "plan_required_labels": ["needs-plan", "epic"] } }
+```
+
+An issue with one of those labels (any letter case) is not dispatched
+until its plan is approved: its card says **Needs an approved plan**
+(reason `plan_required`). The first time Itervox sees it, it drafts the
+plan for you, even while every slot is busy, so the plan is ready when you
+look; turn that off with `agent.plan_auto_draft: false`. **Approve &
+dispatch** (or a split) lets it through. Redrafting or discarding the plan
+holds it again. Approvals come from the plan files, so they survive a
+restart. `itervox run --issue` applies the same gate and reports
+`plan_required`; it does not draft.
+
+### Done means is enforced
+
+The plan's **Done means** checks become required evidence, joining the
+profile's `require_evidence` ([Evidence](/guides/evidence/)). The run that
+takes the plan records them as `.itervox/handoff/plan-checks.json`, which
+is committed with the handoffs, so every later run of the issue (a retry,
+a fresh workspace) keeps them until another plan replaces them. Each check
+is required under the name `plan-1`, `plan-2`, …, and the run's prompt
+lists what each one means. The agent proves them the usual way, in its
+evidence file; until it does, the issue does not move to
+`completion_state`.
+
+### What the planner knows
+
+The planner gets what a worker run of the issue would: the
+[rules](/configuration/#rules-layered-jsonc), the [memory](/guides/memory/) selection, the
+approved [project brief](/guides/project-brief/) with the issue's goal
+chain, and the issue's [playbook](/guides/playbooks/), so the steps and
+checks follow how your project does this kind of task. Memory the planner
+reads is not counted as used.
+
 ### Which agent plans
 
 `agent.planner_profile`, else `agent.reviewer_profile`, else

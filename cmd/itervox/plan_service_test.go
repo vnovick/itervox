@@ -361,3 +361,46 @@ func TestPlanServiceHandsThePlannerTheProjectContext(t *testing.T) {
 	assert.Contains(t, req.MemoryBlock, "MEM-MARK retries go through the outbox.")
 	assert.Contains(t, issueplan.BuildPrompt(req), "MEM-MARK", "and it reaches the prompt")
 }
+
+// TestPlanGateAutoDraftsAndRecordsApproval: with the gate on, the loop
+// holds the labelled issue and the plan service drafts its plan; approving
+// it admits the issue (State.PlanApprovals), discarding takes it back, and
+// a restart is seeded from the plan files.
+func TestPlanGateAutoDraftsAndRecordsApproval(t *testing.T) {
+	f := &planDraftFake{}
+	svc, _ := newTestPlanService(t, f)
+	svc.cfg.Agent.PlanRequiredLabels = []string{"BUG"}
+	svc.cfg.Agent.PlanAutoDraft = true
+	svc.cfg.Agent.MaxConcurrentAgents = 0 // nothing is dispatched; the gate is checked first
+	svc.cfg.Tracker.ActiveStates = []string{"Todo"}
+	svc.cfg.Tracker.TerminalStates = []string{"Done"}
+	svc.cfg.Polling.IntervalMs = 20
+	svc.cfg.Workspace.Root = t.TempDir()
+	orch := orchestrator.New(svc.cfg, svc.tracker, nil, workspace.NewManager(svc.cfg))
+	svc.orch = orch
+	seedPlanGate(orch, svc.cfg.Agent.PlanRequiredLabels, svc.store)
+	orch.SetPlanRequiredHook(svc.planRequired)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = orch.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	require.Eventually(t, func() bool {
+		p, ok, _ := svc.store.Load("ENG-1")
+		return ok && p.Status == issueplan.StatusDraft
+	}, 5*time.Second, 10*time.Millisecond, "the held issue's plan is drafted")
+	require.Len(t, f.calls, 1)
+	assert.Equal(t, orchestrator.IneligiblePlanRequired, orchestrator.IneligibleReason(
+		domain.Issue{ID: "id-1", Identifier: "ENG-1", Title: "Fix retries", State: "Todo", Labels: []string{"bug"}}, orch.Snapshot(), svc.cfg))
+
+	_, err := svc.ApprovePlan("ENG-1", nil)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return orch.Snapshot().PlanApprovals["ENG-1"] }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, []string{"ENG-1"}, planApprovalSeed(svc.store), "a restart seeds the approval")
+
+	require.NoError(t, svc.DiscardPlan("ENG-1"))
+	require.Eventually(t, func() bool { return !orch.Snapshot().PlanApprovals["ENG-1"] }, 5*time.Second, 10*time.Millisecond)
+	assert.Empty(t, planApprovalSeed(svc.store))
+	svc.wg.Wait()
+	assert.Len(t, f.calls, 1, "drafted once: the hook is asked once per session")
+}
