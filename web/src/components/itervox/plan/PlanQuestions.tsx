@@ -93,8 +93,9 @@ export function PlanQuestions({
         <Block title="Done means">
           <Lines items={plan.checks} mono />
           <p className="text-theme-muted text-[11px]">
-            Once approved, the issue&apos;s runs must prove each one as evidence (plan-1, plan-2, …)
-            before it moves on.
+            Once approved, the issue&apos;s runs must prove each one as evidence (
+            <span className="whitespace-nowrap">plan-1</span>,{' '}
+            <span className="whitespace-nowrap">plan-2</span>, …) before it moves on.
           </p>
         </Block>
       )}

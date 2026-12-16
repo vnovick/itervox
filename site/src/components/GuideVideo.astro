@@ -1,0 +1,54 @@
+---
+// A product video in a docs guide: public/videos/<name>.mp4 with its
+// <name>-poster.webp (recorded by `make guide-videos`, see
+// web/e2e/guide-videos/README.md). Muted, with controls; nothing loads until
+// it is played.
+//
+//   <GuideVideo name="plan-and-review" label="…" caption="…" />
+interface Props {
+  name: string;
+  /** What the video shows, for assistive tech (it has no audio). */
+  label: string;
+  caption?: string;
+}
+const { name, label, caption } = Astro.props;
+// AV1 in WebM (Chrome, Firefox, Safari 17+), else the H.264 MP4.
+const AV1 = 'video/webm; codecs="av01.0.08M.08"';
+---
+<figure class="guide-video not-content">
+  <video
+    poster={`/videos/${name}-poster.webp`}
+    width="1920"
+    height="1200"
+    aria-label={label}
+    controls
+    muted
+    playsinline
+    preload="none"
+  >
+    <source src={`/videos/${name}.webm`} type={AV1} />
+    <source src={`/videos/${name}.mp4`} type="video/mp4" />
+  </video>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style is:global>
+  .guide-video {
+    margin: 1.5rem 0;
+  }
+  .guide-video video {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 10;
+    border: 1px solid var(--sl-color-hairline);
+    border-radius: 14px;
+    background: #0b1020;
+  }
+  .guide-video figcaption {
+    margin-top: 0.6rem;
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
+    line-height: 1.5;
+  }
+</style>

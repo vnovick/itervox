@@ -5,6 +5,7 @@ description: Have a planner agent draft an issue's plan as steps, a flow diagram
 
 import GuideFlow from '../../../components/GuideFlow.astro';
 import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
 
 Before an agent writes code, Itervox can draft a **plan** for the issue:
 the steps it will take, a diagram of how the change moves through the
@@ -12,6 +13,8 @@ code, the decisions it needs from you, and the checks that will show it
 works. You answer the questions and approve; the plan becomes the first
 thing the worker reads. When the work is done, the same window shows the
 change against the plan.
+
+<GuideVideo name="plan-and-review" label="The companion window: a drafted plan with its flow diagram, a step opened, a question answered, the plan approved, then Review mode with plan vs. diff, a file's diff and the evidence report" caption="From a drafted plan to the review of the finished change, in the companion window (sample data)." />
 
 <GuideShot name="guides/plan-and-review/03-companion-plan" eager alt="The companion window in Plan mode for DEMO-7: a draft plan with Redraft, Add guidance, Approve & dispatch, Split into 4 sub-issues and Discard; a flow diagram (Agent run, Outbox changed, Comment key and Find comment by key new, Tracker API outside the repo); four steps with their files and sizes; blast radius per package; two open questions with the planner's picks; assumptions, risks and Done means" caption="The companion in Plan mode: the planner's steps, how the flow changes, the blast radius, its open questions and what done means." />
 

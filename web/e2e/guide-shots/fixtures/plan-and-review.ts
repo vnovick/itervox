@@ -292,6 +292,11 @@ export const splitMocks = (api: MockApiHandle) => planMocks(api, split);
 
 export function reviewMocks(api: MockApiHandle): void {
   planMocks(api, approved);
+  reviewDataMocks(api);
+}
+
+/** The finished change: its diff, one file's patch, the evidence and lanes. */
+function reviewDataMocks(api: MockApiHandle): void {
   api.override(/\/api\/v1\/issues\/[^/]+\/diff(\?.*)?$/, (route) => {
     const url = route.request().url();
     if (url.includes('file=')) {
@@ -316,5 +321,24 @@ export function reviewMocks(api: MockApiHandle): void {
     enforced: true,
     lane: 'second_opinion',
     files: [{ ...diff.files[5], lane: 'second_opinion' }],
+  });
+}
+
+/**
+ * For the site's video: the draft until someone approves it (POST
+ * …/plan/approve), then the approved plan, with the review data in place.
+ */
+export function liveMocks(api: MockApiHandle): void {
+  quietIssuePanels(api);
+  fixed(api, /\/api\/v1\/issues\/[^/]+\/context$/, runContext({ identifier: ISSUE, run: null }));
+  reviewDataMocks(api);
+  let current: unknown = plan;
+  api.override(/\/api\/v1\/issues\/[^/]+\/plan(\/approve)?$/, (route) => {
+    const req = route.request();
+    if (req.method() === 'POST' && req.url().endsWith('/approve')) {
+      current = approved;
+      return route.fulfill(json({ plan: approved, queuedAt: T, movedTo: 'In Progress' }));
+    }
+    return route.fulfill(json(current));
   });
 }

@@ -1,0 +1,60 @@
+---
+// One product video from public/videos/ (recorded by `make guide-videos`):
+// <name>.webm (AV1) and <name>.mp4 (H.264) with <name>-poster.webp. Muted and inline. With `autoplay` it
+// loops on its own while on screen; visitors who ask for reduced motion
+// get the poster and the player's controls instead. Without `autoplay` it
+// shows controls and loads nothing until played.
+interface Props {
+  name: string;
+  /** What the video shows, for assistive tech (it has no audio). */
+  label: string;
+  autoplay?: boolean;
+  class?: string;
+}
+const { name, label, autoplay = false, class: extra = '' } = Astro.props;
+// AV1 in WebM (Chrome, Firefox, Safari 17+), else the H.264 MP4.
+const AV1 = 'video/webm; codecs="av01.0.08M.08"';
+---
+<video
+  class={`shot video ${extra}`}
+  poster={`/videos/${name}-poster.webp`}
+  width="1920"
+  height="1200"
+  aria-label={label}
+  muted
+  playsinline
+  loop={autoplay}
+  controls={!autoplay}
+  preload={autoplay ? 'metadata' : 'none'}
+  data-autoplay={autoplay ? '' : undefined}
+>
+  <source src={`/videos/${name}.webm`} type={AV1} />
+  <source src={`/videos/${name}.mp4`} type="video/mp4" />
+</video>
+
+<script>
+  // Play an autoplay video only while it is on screen, and never for
+  // visitors who ask for reduced motion (they get the controls).
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  for (const v of document.querySelectorAll<HTMLVideoElement>('video[data-autoplay]')) {
+    if (reduce) {
+      v.controls = true;
+      continue;
+    }
+    new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) void v.play().catch(() => (v.controls = true));
+        else v.pause();
+      },
+      { threshold: 0.25 },
+    ).observe(v);
+  }
+</script>
+
+<style>
+  .video {
+    aspect-ratio: 16 / 10;
+    background: #0b1020;
+    object-fit: cover;
+  }
+</style>
