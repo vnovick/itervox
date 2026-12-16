@@ -219,3 +219,117 @@ func TestPlanServiceCloseStopsDrafts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, issueplan.StatusFailed, p.Status)
 }
+
+// failingCreator fails CreateIssue on call failAt (1-based); 0 never.
+type failingCreator struct {
+	*tracker.MemoryTracker
+	calls, failAt int
+}
+
+func (f *failingCreator) CreateIssue(ctx context.Context, source string, in tracker.NewIssue) (*domain.Issue, error) {
+	f.calls++
+	if f.calls == f.failAt {
+		return nil, errors.New("tracker down")
+	}
+	return f.MemoryTracker.CreateIssue(ctx, source, in)
+}
+
+func newSplitService(t *testing.T, parentState string, backlog []string) (*planService, *failingCreator) {
+	t.Helper()
+	dir := t.TempDir()
+	parent := domain.Issue{ID: "parent", Identifier: "PAR-1", Title: "Fix retries", State: parentState}
+	mt := tracker.NewMemoryTracker([]domain.Issue{parent}, []string{"Todo", "In Progress"}, []string{"Done"})
+	fc := &failingCreator{MemoryTracker: mt}
+	cfg := &config.Config{WorkflowPath: filepath.Join(dir, "WORKFLOW.md")}
+	cfg.Tracker.ActiveStates = []string{"Todo", "In Progress"}
+	cfg.Tracker.BacklogStates = backlog
+	svc := newPlanService(context.Background(), nil, cfg, fc, nil, cfg.WorkflowPath, "")
+	_, err := svc.store.Update("PAR-1", func(p *issueplan.Plan, _ bool) error {
+		p.Status, p.Revision, p.Summary = issueplan.StatusDraft, 1, "Retry safely."
+		p.Steps = []issueplan.Step{
+			{ID: "s1", Title: "Lookup"},
+			{ID: "s2", Title: "Write key"},
+			{ID: "s3", Title: "Test", DependsOn: []string{"s1", "s2"}},
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	return svc, fc
+}
+
+// TestPlanServiceSplitCreatesSubIssuesWithBlockers: one sub-issue per step
+// in the first active state, independent steps blocked by nothing, a
+// dependent step blocked by its last dependency's sub-issue; the parent in
+// an active state moves to the backlog and gets a comment naming them.
+func TestPlanServiceSplitCreatesSubIssuesWithBlockers(t *testing.T) {
+	svc, fc := newSplitService(t, "Todo", []string{"Backlog"})
+	p, err := svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	require.NoError(t, err)
+	assert.Equal(t, issueplan.StatusSplit, p.Status)
+	require.Len(t, p.Children, 3)
+	assert.Empty(t, p.Error)
+
+	byID := map[string]*domain.Issue{}
+	for _, c := range p.Children {
+		iss, err := fc.FetchIssueByIdentifier(context.Background(), c.Identifier)
+		require.NoError(t, err)
+		byID[c.StepID] = iss
+	}
+	assert.Equal(t, "Todo", byID["s1"].State, "dispatch: the first active state")
+	assert.Empty(t, byID["s1"].BlockedBy)
+	assert.Empty(t, byID["s2"].BlockedBy, "independent steps run in parallel")
+	require.Len(t, byID["s3"].BlockedBy, 1)
+	assert.Equal(t, byID["s2"].ID, *byID["s3"].BlockedBy[0].ID, "blocked by the last step it depends on")
+	assert.Contains(t, *byID["s3"].Description, "Step 3 of 3 of PAR-1 (Fix retries)")
+
+	parent, _ := fc.FetchIssueByIdentifier(context.Background(), "PAR-1")
+	assert.Equal(t, "Backlog", parent.State, "the parent is not run as a whole as well")
+	comments, _ := fc.FetchIssueDetail(context.Background(), "parent")
+	require.NotEmpty(t, comments.Comments)
+	assert.Contains(t, comments.Comments[len(comments.Comments)-1].Body, p.Children[0].Identifier)
+
+	_, err = svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	assert.ErrorIs(t, err, issueplan.ErrNotDraft, "a finished split is not split again")
+	_, err = svc.StartPlan(context.Background(), "PAR-1", "")
+	assert.Error(t, err, "nor redrafted")
+}
+
+// TestPlanServiceSplitResumesAfterAFailure: a tracker failure keeps the
+// sub-issues already made and the reason; splitting again creates only the
+// missing ones.
+func TestPlanServiceSplitResumesAfterAFailure(t *testing.T) {
+	svc, fc := newSplitService(t, "Backlog", []string{"Backlog"})
+	fc.failAt = 2
+	p, err := svc.SplitPlan(context.Background(), "PAR-1", nil, false)
+	assert.ErrorIs(t, err, issueplan.ErrSplitIncomplete)
+	require.Len(t, p.Children, 1)
+	assert.Contains(t, p.Error, "split stopped after 1 of 3")
+
+	fc.failAt = 0
+	p, err = svc.SplitPlan(context.Background(), "PAR-1", nil, false)
+	require.NoError(t, err)
+	require.Len(t, p.Children, 3)
+	assert.Empty(t, p.Error)
+	assert.Equal(t, 4, fc.calls, "the first sub-issue was not created twice")
+	first, _ := fc.FetchIssueByIdentifier(context.Background(), p.Children[0].Identifier)
+	assert.Equal(t, "Backlog", first.State, "no dispatch: the first backlog state")
+}
+
+func TestPlanServiceSplitRefusals(t *testing.T) {
+	svc, _ := newSplitService(t, "Todo", nil)
+	_, err := svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	assert.ErrorIs(t, err, issueplan.ErrParentActive, "an active parent with nowhere to move it")
+	_, err = svc.SplitPlan(context.Background(), "PAR-1", nil, false)
+	assert.ErrorIs(t, err, issueplan.ErrNoSplitState)
+
+	svc, _ = newSplitService(t, "Backlog", []string{"Backlog"})
+	_, err = svc.store.Update("PAR-1", func(p *issueplan.Plan, _ bool) error {
+		p.Steps = p.Steps[:1]
+		return nil
+	})
+	require.NoError(t, err)
+	_, err = svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	assert.ErrorIs(t, err, issueplan.ErrNothingToSplit)
+	p, _, _ := svc.Plan("PAR-1")
+	assert.Equal(t, issueplan.StatusDraft, p.Status, "a refused split changes nothing")
+}

@@ -1590,7 +1590,7 @@ One line or range comment, sent to the running agent or posted on the PR.
   pr_closed` (closed or merged), `404 pr_not_found` (the credentials cannot
   read the PR), `502 github_failed`.
 
-#### `GET /issues/{identifier}/plan`, `POST /issues/{identifier}/plan`, `POST /issues/{identifier}/plan/approve`, `DELETE /issues/{identifier}/plan`
+#### `GET /issues/{identifier}/plan`, `POST /issues/{identifier}/plan`, `POST /issues/{identifier}/plan/approve`, `POST /issues/{identifier}/plan/split`, `DELETE /issues/{identifier}/plan`
 
 An issue's plan: what a planner agent proposes to change before a worker
 starts ([Plan and review an issue](/guides/plan-and-review/)). Advertised as
@@ -1616,6 +1616,26 @@ the `issue_plan` capability. `GET` is viewer; the rest are operator.
   handoff. Answers to unknown questions are dropped; each is at most
   1 KiB. If queueing fails, the plan is a draft again. Answers
   `{"plan": {…}, "queuedAt": "…", "movedTo": "Todo"}`.
+- **`POST .../plan/split`** with `{"answers": {…}, "dispatch": true}` turns
+  a `draft` of two or more steps into one tracker sub-issue per step and
+  answers `{"plan": {…}}` with `status: "split"` and `children`
+  (`stepId`, `issueId`, `identifier`, `url`). A step's `dependsOn` (earlier
+  steps only) decides its blocker: the sub-issue is created from the
+  sub-issue of the last step it depends on, which becomes its tracker
+  blocker, so dispatch holds it until that step lands; an independent step
+  is created from the parent and can run at once. Each description carries
+  the step, its files, what it depends on, the whole plan's summary and
+  steps, the decisions and the checks. `dispatch` (default `true`) creates
+  them in the first active state, else the first backlog state. A parent
+  in an active state is moved to the first backlog state (refused,
+  `409 parent_active`, when `tracker.backlog_states` is empty), and gets a
+  comment naming the sub-issues. A tracker failure answers
+  `502 split_incomplete` with the plan: the sub-issues made so far stay in
+  `children`, `error` says why, and splitting again creates only the
+  missing ones. A split plan is not approved or redrafted
+  (`409 plan_split`; discard it to plan again). Other refusals:
+  `400 plan_too_small`, `409 no_state`, `409 plan_splitting`,
+  `409 run_live`.
 - **`DELETE`** cancels a draft in progress and deletes the plan (`204`).
 
 ```json
@@ -1623,7 +1643,8 @@ the `issue_plan` capability. `GET` is viewer; the rest are operator.
   "version": 1, "identifier": "ENG-412", "status": "draft", "revision": 2,
   "draftedBy": "profile:planner", "baseCommit": "3f1c…", "grounded": true,
   "summary": "Look comments up by key before a retry posts them again.",
-  "steps": [{"id": "s1", "title": "Add a by-key lookup", "files": ["internal/tracker/jira/issue.go"], "size": "S"}],
+  "steps": [{"id": "s1", "title": "Add a by-key lookup", "files": ["internal/tracker/jira/issue.go"], "size": "S"},
+            {"id": "s2", "title": "Test a lost response", "files": ["internal/tracker/jira/issue_test.go"], "dependsOn": ["s1"]}],
   "flow": {"nodes": [{"id": "n1", "label": "Outbox", "status": "changed"}, {"id": "n2", "label": "Jira API", "status": "external"}],
            "edges": [{"from": "n1", "to": "n2", "label": "on retry", "new": true}]},
   "questions": [{"id": "q1", "text": "If Jira refuses comment properties?", "options": ["Fail the comment", "Post without a key"], "recommended": 0}],
@@ -1633,7 +1654,7 @@ the `issue_plan` capability. `GET` is viewer; the rest are operator.
 ```
 
 Plans are local runtime state: one file per issue under
-`.itervox/plans/` next to `WORKFLOW.md`, never a tracker write. Every text
+`.itervox/plans/` next to `WORKFLOW.md`; only a split writes to the tracker. Every text
 field is redacted and bounded (12 steps, 24 flow nodes, 40 edges, 6
 questions). A plan left `drafting` by a daemon that stopped is reported as
 `failed`.

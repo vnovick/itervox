@@ -2070,6 +2070,7 @@ func (s *Server) routes() {
 			r.Get("/issues/{identifier}/plan", s.handleGetPlan)              // planning: viewer
 			r.Post("/issues/{identifier}/plan", s.handleDraftPlan)           // planning: runs the planner
 			r.Post("/issues/{identifier}/plan/approve", s.handleApprovePlan) // planning: queues + dispatches
+			r.Post("/issues/{identifier}/plan/split", s.handleSplitPlan)     // planning: one sub-issue per step
 			r.Delete("/issues/{identifier}/plan", s.handleDiscardPlan)
 			r.Post("/issues/{identifier}/pr-review", s.handlePRReview)            // #238: never merges
 			r.Get("/issues/{identifier}/decisions", s.handleIssueDecisions)       // #218

@@ -3188,8 +3188,18 @@ export const PlanStepSchema = z.object({
   files: planList(z.string()),
   size: z.string().optional(), // S | M | L
   shared: z.boolean().optional(),
+  dependsOn: planList(z.string()), // earlier steps that must land first
 });
 export type PlanStep = z.infer<typeof PlanStepSchema>;
+
+/** The sub-issue a step became when the plan was split. */
+export const PlanChildSchema = z.object({
+  stepId: z.string(),
+  issueId: z.string().optional(),
+  identifier: z.string(),
+  url: z.string().optional(),
+});
+export type PlanChild = z.infer<typeof PlanChildSchema>;
 
 export const PlanFlowNodeSchema = z.object({
   id: z.string(),
@@ -3217,7 +3227,7 @@ export type PlanQuestion = z.infer<typeof PlanQuestionSchema>;
 export const PlanSchema = z.object({
   version: z.number().optional(),
   identifier: z.string(),
-  status: z.string(), // drafting | draft | failed | approved
+  status: z.string(), // drafting | draft | failed | approved | split
   revision: z.number().optional(),
   createdAt: z.string().optional(),
   updatedAt: z.string().optional(),
@@ -3236,6 +3246,7 @@ export const PlanSchema = z.object({
   checks: planList(z.string()),
   answers: z.record(z.string(), z.string()).optional(),
   approvedAt: z.string().optional(),
+  children: planList(PlanChildSchema),
   error: z.string().optional(),
   tokens: z.object({ input: z.number().optional(), output: z.number().optional() }).optional(),
 });
@@ -3248,3 +3259,6 @@ export const PlanApproveResultSchema = z.object({
   movedTo: z.string().optional(),
 });
 export type PlanApproveResult = z.infer<typeof PlanApproveResultSchema>;
+
+// POST /api/v1/issues/{identifier}/plan/split
+export const PlanSplitResultSchema = z.object({ plan: PlanSchema });

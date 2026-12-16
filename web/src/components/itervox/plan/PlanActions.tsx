@@ -12,20 +12,25 @@ const NOTE_MAX = 4096;
 
 /**
  * The plan's actions: Draft plan / Redraft (with an optional guidance note
- * for the planner), Approve & dispatch and Discard. Approve is enabled only
- * for a draft and an operator token; viewers see it disabled and nothing
- * else.
+ * for the planner), Approve & dispatch, Split into sub-issues (one tracker
+ * issue per step; Continue split after a partial one) and Discard. Approve
+ * is enabled only for a draft and an operator token; viewers see it
+ * disabled and nothing else. A split plan is not redrafted or approved.
  */
 export function PlanActions({
   identifier,
   plan,
   approving,
   onApprove,
+  splitting = false,
+  onSplit,
 }: {
   identifier: string;
   plan: Plan | null;
   approving: boolean;
   onApprove: () => void;
+  splitting?: boolean;
+  onSplit?: () => void;
 }) {
   const operator = useScopeAllows('operator');
   const draft = useDraftPlan(identifier);
@@ -34,7 +39,11 @@ export function PlanActions({
   const [note, setNote] = useState('');
   const status = plan?.status;
   const drafting = status === 'drafting';
-  const canApprove = operator && status === 'draft' && !approving;
+  const split = status === 'split';
+  const canApprove = operator && status === 'draft' && !approving && !splitting;
+  const steps = plan?.steps.length ?? 0;
+  const canSplit = operator && onSplit && status === 'draft' && steps >= 2 && !approving;
+  const canResume = operator && onSplit && split && Boolean(plan?.error);
 
   const startDraft = () => {
     draft.mutate(
@@ -51,7 +60,7 @@ export function PlanActions({
   return (
     <div className="space-y-2" data-testid="plan-actions">
       <div className="flex flex-wrap items-center gap-2">
-        {operator && !drafting && (
+        {operator && !drafting && !split && (
           <>
             <button
               type="button"
@@ -73,7 +82,7 @@ export function PlanActions({
             </button>
           </>
         )}
-        {plan && status !== 'approved' && (
+        {plan && status !== 'approved' && !split && (
           <button
             type="button"
             className={PRIMARY}
@@ -89,6 +98,15 @@ export function PlanActions({
           >
             {approving ? 'Approving…' : 'Approve & dispatch'}
           </button>
+        )}
+        {(canSplit || canResume) && onSplit && (
+          <ConfirmButton
+            label={canResume ? 'Continue split' : `Split into ${String(steps)} sub-issues`}
+            confirmLabel={canResume ? 'Yes, continue' : `Yes, create ${String(steps)} issues`}
+            pendingLabel="Splitting…"
+            isPending={splitting}
+            onConfirm={onSplit}
+          />
         )}
         {operator && plan && (
           <ConfirmButton

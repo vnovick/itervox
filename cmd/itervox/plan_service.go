@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/issueplan"
 	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/orchestrator"
@@ -37,6 +39,8 @@ type planService struct {
 	mu sync.Mutex
 	// jobs holds the cancel of each draft running in this process.
 	jobs map[string]context.CancelFunc
+	// splitting marks the plans being split now.
+	splitting map[string]bool
 	// draft is the drafting call; tests replace it.
 	draft func(ctx context.Context, in issueplan.DraftInput) (issueplan.Content, issueplan.Tokens, error)
 	// checkout makes the planner's directory; tests replace it.
@@ -197,6 +201,9 @@ func (s *planService) StartPlan(ctx context.Context, identifier, note string) (i
 
 	now := time.Now().UTC()
 	p, err := s.store.Update(identifier, func(cur *issueplan.Plan, exists bool) error {
+		if exists && cur.Status == issueplan.StatusSplit {
+			return issueplan.ErrAlreadySplit
+		}
 		rev := cur.Revision + 1
 		created := cur.CreatedAt
 		if !exists || created.IsZero() {
@@ -367,4 +374,177 @@ func (s *planService) DiscardPlan(identifier string) error {
 	}
 	s.mu.Unlock()
 	return s.store.Delete(identifier)
+}
+
+// planSplitter is the tracker surface a split needs.
+type planSplitter interface {
+	FetchIssueByIdentifier(ctx context.Context, identifier string) (*domain.Issue, error)
+	CreateIssue(ctx context.Context, sourceIssueID string, in tracker.NewIssue) (*domain.Issue, error)
+	UpdateIssueState(ctx context.Context, issueID, stateName string) error
+	CreateComment(ctx context.Context, issueID, body string) (*domain.Comment, error)
+}
+
+// SplitPlan implements server.PlanService: one sub-issue per step, created
+// in step order. A step's sub-issue is created from the sub-issue of the
+// last step it depends on, with that one as its tracker blocker, so the
+// dispatch gate holds it until that step lands; an independent step is
+// created from the parent and can run at once. dispatch creates them in
+// the first active state, else the first backlog state. A parent in an
+// active state is moved to the first backlog state, so it is not run as a
+// whole as well. A split that stops part way keeps the sub-issues it made
+// (Plan.Children, Error); splitting again continues from there.
+func (s *planService) SplitPlan(ctx context.Context, identifier string, answers map[string]string, dispatch bool) (issueplan.Plan, error) {
+	if !issueplan.ValidIdentifier(identifier) {
+		return issueplan.Plan{}, issueplan.ErrInvalidIdentifier
+	}
+	if s.issueHasLiveRun(identifier) {
+		return issueplan.Plan{}, issueplan.ErrRunLive
+	}
+	s.mu.Lock()
+	if s.splitting == nil {
+		s.splitting = map[string]bool{}
+	}
+	if s.splitting[identifier] {
+		s.mu.Unlock()
+		return issueplan.Plan{}, issueplan.ErrSplitting
+	}
+	s.splitting[identifier] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.splitting, identifier)
+		s.mu.Unlock()
+	}()
+
+	tr, ok := s.tracker.(planSplitter)
+	if !ok || tr == nil {
+		return issueplan.Plan{}, errors.New("the tracker cannot create issues")
+	}
+	active, _, _ := s.trackerStates()
+	backlog := s.cfg.Tracker.BacklogStates // load-time only
+	state := ""
+	switch {
+	case dispatch && len(active) > 0:
+		state = active[0]
+	case !dispatch && len(backlog) > 0:
+		state = backlog[0]
+	}
+	if state == "" {
+		return issueplan.Plan{}, issueplan.ErrNoSplitState
+	}
+	parent, err := tr.FetchIssueByIdentifier(ctx, identifier)
+	if errors.Is(err, tracker.ErrNotFound) || (err == nil && parent == nil) {
+		return issueplan.Plan{}, issueplan.ErrIssueNotFound
+	}
+	if err != nil {
+		return issueplan.Plan{}, fmt.Errorf("fetch issue: %w", err)
+	}
+	parentActive := slices.ContainsFunc(active, func(a string) bool { return strings.EqualFold(a, parent.State) })
+	if parentActive && len(backlog) == 0 {
+		return issueplan.Plan{}, issueplan.ErrParentActive
+	}
+
+	// Mark the plan split before any tracker write: approve and redraft
+	// refuse it from here, and a retry resumes it.
+	p, err := s.store.Update(identifier, func(cur *issueplan.Plan, exists bool) error {
+		if !exists {
+			return issueplan.ErrNoPlan
+		}
+		switch {
+		case cur.Status == issueplan.StatusDraft:
+			if len(cur.Steps) < 2 {
+				return issueplan.ErrNothingToSplit
+			}
+			now := time.Now().UTC()
+			cur.Status, cur.ApprovedAt, cur.UpdatedAt = issueplan.StatusSplit, &now, now
+			cur.Answers = issueplan.NormalizeAnswers(*cur, answers)
+		case cur.Status == issueplan.StatusSplit && (len(cur.Children) < len(cur.Steps) || cur.Error != ""):
+			// Resume a split that stopped part way; the answers stay.
+		default:
+			return issueplan.ErrNotDraft
+		}
+		return nil
+	})
+	if err != nil {
+		return issueplan.Plan{}, err
+	}
+
+	children := map[string]issueplan.Child{}
+	for _, c := range p.Children {
+		children[c.StepID] = c
+	}
+	subs := issueplan.SplitPlan(p, parent.Title)
+	for i, sub := range subs {
+		if _, done := children[sub.StepID]; done {
+			continue
+		}
+		source, blocked := parent.ID, false
+		if sub.BlockerStepID != "" {
+			b, ok := children[sub.BlockerStepID]
+			if !ok || b.IssueID == "" {
+				return s.splitStopped(identifier, len(children), len(subs), errors.New("a step's blocker has no sub-issue"))
+			}
+			source, blocked = b.IssueID, true
+		}
+		created, cerr := tr.CreateIssue(ctx, source, tracker.NewIssue{Title: sub.Title, Body: sub.Body, State: state, BlockedBySource: blocked})
+		if cerr == nil && (created == nil || created.Identifier == "" || created.ID == "") {
+			cerr = errors.New("the tracker did not return the new issue")
+		}
+		if cerr != nil {
+			return s.splitStopped(identifier, len(children), len(subs), cerr)
+		}
+		child := issueplan.Child{StepID: sub.StepID, IssueID: created.ID, Identifier: created.Identifier}
+		if created.URL != nil {
+			child.URL = *created.URL
+		}
+		children[sub.StepID] = child
+		if p, err = s.store.Update(identifier, func(cur *issueplan.Plan, _ bool) error {
+			cur.Children = append(cur.Children, child)
+			cur.UpdatedAt = time.Now().UTC()
+			return nil
+		}); err != nil {
+			return issueplan.Plan{}, err
+		}
+		s.logger.Info("planner: sub-issue created", "issue_identifier", identifier, "step", i+1, "sub_issue", child.Identifier, "blocked", blocked)
+	}
+
+	if parentActive {
+		if err := tr.UpdateIssueState(ctx, parent.ID, backlog[0]); err != nil {
+			return s.splitStopped(identifier, len(children), len(subs), fmt.Errorf("move the parent to %q: %w", backlog[0], err))
+		}
+	}
+	var ids []string
+	for _, c := range p.Children {
+		ids = append(ids, c.Identifier)
+	}
+	if _, err := tr.CreateComment(ctx, parent.ID, "Itervox split this issue's approved plan into "+strings.Join(ids, ", ")+"."); err != nil {
+		s.logger.Warn("planner: cannot comment the split on the parent", "issue_identifier", identifier, "error", err)
+	}
+	return s.store.Update(identifier, func(cur *issueplan.Plan, _ bool) error {
+		cur.Error, cur.UpdatedAt = "", time.Now().UTC()
+		return nil
+	})
+}
+
+// splitStopped records why a split stopped and returns ErrSplitIncomplete.
+func (s *planService) splitStopped(identifier string, made, total int, cause error) (issueplan.Plan, error) {
+	reason := issueplan.Cut(logging.RedactString(fmt.Sprintf("split stopped after %d of %d sub-issues: %v", made, total, cause)), 500)
+	p, err := s.store.Update(identifier, func(cur *issueplan.Plan, _ bool) error {
+		cur.Error, cur.UpdatedAt = reason, time.Now().UTC()
+		return nil
+	})
+	if err != nil {
+		return issueplan.Plan{}, err
+	}
+	s.logger.Warn("planner: split stopped", "issue_identifier", identifier, "error", reason)
+	return p, fmt.Errorf("%w: %s", issueplan.ErrSplitIncomplete, reason)
+}
+
+// trackerStates reads the active, terminal and completion states (cfgMu
+// fields, through the orchestrator's getter).
+func (s *planService) trackerStates() (active, terminal []string, completion string) {
+	if s.orch != nil {
+		return s.orch.TrackerStatesCfg()
+	}
+	return s.cfg.Tracker.ActiveStates, s.cfg.Tracker.TerminalStates, s.cfg.Tracker.CompletionState
 }

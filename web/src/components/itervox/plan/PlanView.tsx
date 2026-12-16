@@ -1,10 +1,11 @@
 import { lazy, Suspense, useState } from 'react';
-import { useApprovePlan, usePlan } from '../../../queries/plan';
+import { useApprovePlan, usePlan, useSplitPlan } from '../../../queries/plan';
 import { useScopeAllows } from '../../../hooks/useCallerScope';
 import { useNow } from '../../../hooks/useNow';
 import type { Plan } from '../../../types/schemas';
 import { PlanActions } from './PlanActions';
 import { PlanBlastRadius } from './PlanBlastRadius';
+import { PlanChildren } from './PlanChildren';
 import { PlanQuestions } from './PlanQuestions';
 import { PlanSteps } from './PlanSteps';
 import { effectiveAnswers, planByline, planStatusPill, planTokens } from './planFormat';
@@ -15,6 +16,7 @@ const PlanFlow = lazy(() => import('./PlanFlow'));
 function PlanBody({ identifier, plan }: { identifier: string; plan: Plan }) {
   const operator = useScopeAllows('operator');
   const approve = useApprovePlan(identifier);
+  const split = useSplitPlan(identifier);
   const [selected, setSelected] = useState<string | null>(null);
   // The operator's picks belong to one revision; a redraft starts over.
   const rev = `${plan.identifier}:${String(plan.revision ?? 0)}`;
@@ -37,7 +39,12 @@ function PlanBody({ identifier, plan }: { identifier: string; plan: Plan }) {
         onApprove={() => {
           approve.mutate({ answers });
         }}
+        splitting={split.isPending}
+        onSplit={() => {
+          split.mutate({ answers });
+        }}
       />
+      {plan.children.length > 0 && <PlanChildren plan={plan} />}
       {plan.status === 'drafting' && (
         <p className="text-theme-text-secondary flex items-center gap-2 text-sm" role="status">
           <span aria-hidden="true" className="status-dot dot-warn animate-pulse" />

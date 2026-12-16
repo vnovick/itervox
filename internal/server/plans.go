@@ -42,6 +42,19 @@ type PlanService interface {
 	RevertApproval(identifier string, revision int) error
 	// DiscardPlan cancels a draft in progress and deletes the plan.
 	DiscardPlan(identifier string) error
+	// SplitPlan turns a draft into one tracker sub-issue per step (or
+	// resumes a split that stopped part way); dispatch creates them in the
+	// first active state, else the first backlog state.
+	SplitPlan(ctx context.Context, identifier string, answers map[string]string, dispatch bool) (issueplan.Plan, error)
+}
+
+// PlanSplitRequest is POST /api/v1/issues/{identifier}/plan/split.
+type PlanSplitRequest struct {
+	Answers map[string]string `json:"answers,omitempty"`
+	// Dispatch creates the sub-issues in the first active state, so the
+	// tick starts the independent ones; false creates them in the first
+	// backlog state. Defaults to true.
+	Dispatch *bool `json:"dispatch,omitempty"`
 }
 
 // PlanDraftRequest is POST /api/v1/issues/{identifier}/plan.
@@ -185,6 +198,51 @@ func (s *Server) handleApprovePlan(w http.ResponseWriter, r *http.Request) {
 		MovedTo: out.MovedTo, Resumed: out.Resumed})
 }
 
+func (s *Server) handleSplitPlan(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.planIdentifier(w, r)
+	if !ok {
+		return
+	}
+	var req PlanSplitRequest
+	if r.ContentLength != 0 {
+		if err := decodeJSONBody(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", "invalid body")
+			return
+		}
+	}
+	for k, v := range req.Answers {
+		if len(k) > 64 || len(v) > issueplan.MaxAnswerBytes {
+			writeErrorWithField(w, http.StatusBadRequest, "bad_request", "an answer exceeds 1 KiB", "answers")
+			return
+		}
+	}
+	if s.issueRunID(id) != "" {
+		writeError(w, http.StatusConflict, "run_live", "the issue has a live run")
+		return
+	}
+	dispatch := req.Dispatch == nil || *req.Dispatch
+	p, err := s.plans.SplitPlan(r.Context(), id, req.Answers, dispatch)
+	if err != nil {
+		if errors.Is(err, issueplan.ErrSplitIncomplete) {
+			// The sub-issues made so far are on the plan; the caller shows
+			// them with the error and can split again to continue.
+			writeJSON(w, http.StatusBadGateway, map[string]any{
+				"error": map[string]string{"code": "split_incomplete", "message": err.Error()}, "plan": p})
+			return
+		}
+		writePlanError(w, id, err)
+		return
+	}
+	slog.Info("plans: plan split into sub-issues", "identifier", id, "sub_issues", len(p.Children), "dispatch", dispatch)
+	// Poll now, so the new sub-issues reach the board without waiting for
+	// the next tick.
+	select {
+	case s.refreshChan <- struct{}{}:
+	default:
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"plan": p})
+}
+
 func (s *Server) handleDiscardPlan(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.planIdentifier(w, r)
 	if !ok {
@@ -213,6 +271,16 @@ func writePlanError(w http.ResponseWriter, id string, err error) {
 		writeError(w, http.StatusBadRequest, "no_planner", "no planner is configured: set agent.planner_profile, agent.reviewer_profile or agent.command")
 	case errors.Is(err, issueplan.ErrIssueNotFound):
 		writeError(w, http.StatusNotFound, "issue_not_found", "issue not found")
+	case errors.Is(err, issueplan.ErrSplitting):
+		writeError(w, http.StatusConflict, "plan_splitting", "the plan is already being split")
+	case errors.Is(err, issueplan.ErrAlreadySplit):
+		writeError(w, http.StatusConflict, "plan_split", "the plan was split into sub-issues: discard it to plan again")
+	case errors.Is(err, issueplan.ErrNothingToSplit):
+		writeError(w, http.StatusBadRequest, "plan_too_small", "a plan needs at least two steps to split")
+	case errors.Is(err, issueplan.ErrNoSplitState):
+		writeError(w, http.StatusConflict, "no_state", "no tracker state to create the sub-issues in (tracker.active_states, or tracker.backlog_states without dispatch)")
+	case errors.Is(err, issueplan.ErrParentActive):
+		writeError(w, http.StatusConflict, "parent_active", "the issue is in an active state and tracker.backlog_states is empty: move it out of the active states first")
 	case errors.Is(err, ErrDraining):
 		writeError(w, http.StatusConflict, "draining", "the daemon is shutting down")
 	case errors.Is(err, ErrBackendLimited):

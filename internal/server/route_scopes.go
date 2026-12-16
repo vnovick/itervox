@@ -147,6 +147,7 @@ var routeScopes = map[string]routeAccess{
 	"POST /api/v1/issues/{identifier}/review-continue":       accessOperator, // the draft review to the agent: steer, or queue for the next run
 	"POST /api/v1/issues/{identifier}/plan":                  accessOperator, // planning: runs the planner agent
 	"POST /api/v1/issues/{identifier}/plan/approve":          accessOperator, // planning: queues the plan for the next run and dispatches
+	"POST /api/v1/issues/{identifier}/plan/split":            accessOperator, // planning: creates one tracker sub-issue per step
 	"DELETE /api/v1/issues/{identifier}/plan":                accessOperator, // planning
 	"POST /api/v1/repo/readiness/verify-skill-issue":         accessOperator, // #218: creates a tracker issue
 	"DELETE /api/v1/issues/{identifier}/deps-override":       accessOperator,

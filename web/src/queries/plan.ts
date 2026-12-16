@@ -16,6 +16,7 @@ import { useItervoxStore } from '../store/itervoxStore';
 import { useToastStore } from '../store/toastStore';
 import {
   PlanApproveResultSchema,
+  PlanSplitResultSchema,
   PlanSchema,
   type Plan,
   type PlanApproveResult,
@@ -45,6 +46,13 @@ const PLAN_ERROR_TEXT: Record<string, string> = {
   plan_not_draft: 'Only a draft plan can be approved.',
   input_required: 'The issue is waiting for an answer; reply to it first.',
   issue_closed: 'The issue is closed.',
+  plan_split: 'The plan was already split into sub-issues.',
+  plan_splitting: 'The plan is being split right now.',
+  plan_too_small: 'A plan needs at least two steps to split.',
+  no_state: 'No tracker state is configured to create the sub-issues in.',
+  parent_active:
+    'The issue is in an active state and no backlog state is configured to move it to; move it out of the active states first.',
+  split_incomplete: 'The split stopped part way; split again to continue.',
 };
 
 /**
@@ -145,6 +153,46 @@ export function useApprovePlan(identifier: string) {
     },
     onError: (err: unknown) => {
       toastPlanError('Plan not approved', err);
+    },
+  });
+}
+
+/**
+ * Splits a draft plan into one tracker sub-issue per step (or continues a
+ * split that stopped part way). A partial split answers 502 with the plan;
+ * the plan query is refetched either way so the sub-issues made so far show.
+ */
+export function useSplitPlan(identifier: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (vars: {
+      answers: Record<string, string>;
+      dispatch?: boolean;
+    }): Promise<Plan> => {
+      const { data } = await apiRequest(`${planPath(identifier)}/split`, {
+        op: 'plan split',
+        method: 'POST',
+        json: { answers: vars.answers, dispatch: vars.dispatch ?? true },
+      });
+      return PlanSplitResultSchema.parse(data).plan;
+    },
+    onSuccess: (plan) => {
+      queryClient.setQueryData(PLAN_KEY(identifier), plan);
+      void useItervoxStore.getState().refreshSnapshot();
+      useToastStore
+        .getState()
+        .addToast(
+          `${identifier} split into ${String(plan.children.length)} sub-issues: ${plan.children
+            .map((c) => c.identifier)
+            .join(', ')}`,
+          'success',
+        );
+    },
+    onError: (err: unknown) => {
+      toastPlanError('Plan not split', err);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: PLAN_KEY(identifier) });
     },
   });
 }

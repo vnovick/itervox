@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -24,6 +25,19 @@ type fakePlans struct {
 	notes     []string
 	reverted  []int
 	discarded []string
+	splitErr  error
+	splits    []bool
+}
+
+func (f *fakePlans) SplitPlan(_ context.Context, id string, _ map[string]string, dispatch bool) (issueplan.Plan, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.splits = append(f.splits, dispatch)
+	p := f.plans[id]
+	p.Status = issueplan.StatusSplit
+	p.Children = []issueplan.Child{{StepID: "s1", Identifier: "ENG-2"}}
+	f.plans[id] = p
+	return p, f.splitErr
 }
 
 func (f *fakePlans) Plan(id string) (issueplan.Plan, bool, error) {
@@ -245,4 +259,38 @@ func TestPlanRoutesWithoutService(t *testing.T) {
 	rig := newContinueRig(t, false)
 	rec := doJSON(t, rig.srv, http.MethodGet, "/api/v1/issues/ENG-1/plan", rig.secrets[apitokens.ScopeViewer], nil)
 	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}
+
+func TestSplitPlanRoute(t *testing.T) {
+	rig := newPlanRig(t, false)
+	rig.plans.plans["ENG-1"] = draftPlan()
+	rec := doJSON(t, rig.srv, http.MethodPost, "/api/v1/issues/ENG-1/plan/split", rig.secrets[apitokens.ScopeViewer], nil)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+
+	op := rig.secrets[apitokens.ScopeOperator]
+	rec = doJSON(t, rig.srv, http.MethodPost, "/api/v1/issues/ENG-1/plan/split", op, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `"identifier":"ENG-2"`)
+	rec = doJSON(t, rig.srv, http.MethodPost, "/api/v1/issues/ENG-1/plan/split", op, map[string]any{"dispatch": false})
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, []bool{true, false}, rig.plans.splits, "dispatch defaults to true")
+
+	rig.plans.splitErr = fmt.Errorf("%w: tracker down", issueplan.ErrSplitIncomplete)
+	rec = doJSON(t, rig.srv, http.MethodPost, "/api/v1/issues/ENG-1/plan/split", op, nil)
+	assert.Equal(t, http.StatusBadGateway, rec.Code)
+	assert.Contains(t, rec.Body.String(), "split_incomplete")
+	assert.Contains(t, rec.Body.String(), `"children"`, "the sub-issues made so far come back")
+
+	for err, code := range map[error]string{issueplan.ErrParentActive: "parent_active", issueplan.ErrNothingToSplit: "plan_too_small",
+		issueplan.ErrNoSplitState: "no_state", issueplan.ErrSplitting: "plan_splitting"} {
+		rig.plans.splitErr = err
+		rec = doJSON(t, rig.srv, http.MethodPost, "/api/v1/issues/ENG-1/plan/split", op, nil)
+		assert.Contains(t, rec.Body.String(), code)
+	}
+
+	live := newPlanRig(t, true)
+	live.plans.plans["ENG-1"] = draftPlan()
+	rec = doJSON(t, live.srv, http.MethodPost, "/api/v1/issues/ENG-1/plan/split", live.secrets[apitokens.ScopeOperator], nil)
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Empty(t, live.plans.splits)
 }

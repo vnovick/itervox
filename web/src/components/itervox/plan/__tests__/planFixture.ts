@@ -61,6 +61,7 @@ export function makePlan(over: Partial<Plan> = {}): Plan {
     identifier: 'ITV-1',
     status: 'draft',
     steps: [],
+    children: [],
     questions: [],
     assumptions: [],
     risks: [],

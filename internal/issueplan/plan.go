@@ -32,6 +32,8 @@ const (
 	StatusDraft    = "draft"
 	StatusFailed   = "failed"
 	StatusApproved = "approved"
+	// StatusSplit: the plan became one sub-issue per step (Children).
+	StatusSplit = "split"
 )
 
 // Flow node statuses.
@@ -71,6 +73,12 @@ var (
 	ErrIssueNotFound     = errors.New("issueplan: issue not found")
 	ErrInvalidIdentifier = errors.New("issueplan: invalid issue identifier")
 	ErrRevisionChanged   = errors.New("issueplan: the plan changed meanwhile")
+	ErrSplitting         = errors.New("issueplan: the plan is already being split")
+	ErrNothingToSplit    = errors.New("issueplan: a plan needs at least two steps to split")
+	ErrNoSplitState      = errors.New("issueplan: no tracker state to create the sub-issues in")
+	ErrParentActive      = errors.New("issueplan: the parent issue is in an active state and no backlog state is configured to move it to")
+	ErrSplitIncomplete   = errors.New("issueplan: the split stopped part way")
+	ErrAlreadySplit      = errors.New("issueplan: the plan was split into sub-issues")
 )
 
 // Step is one ordered piece of the change.
@@ -83,6 +91,17 @@ type Step struct {
 	Size string `json:"size,omitempty"`
 	// Shared marks a step that changes code other features use too.
 	Shared bool `json:"shared,omitempty"`
+	// DependsOn names earlier steps that must land before this one; empty
+	// when the step can run in parallel with the others.
+	DependsOn []string `json:"dependsOn,omitempty"`
+}
+
+// Child is the sub-issue a step became when the plan was split.
+type Child struct {
+	StepID     string `json:"stepId"`
+	IssueID    string `json:"issueId,omitempty"`
+	Identifier string `json:"identifier"`
+	URL        string `json:"url,omitempty"`
 }
 
 // FlowNode is one box of the plan's flow diagram.
@@ -148,6 +167,9 @@ type Plan struct {
 	Checks      []string          `json:"checks,omitempty"`
 	Answers     map[string]string `json:"answers,omitempty"`
 	ApprovedAt  *time.Time        `json:"approvedAt,omitempty"`
+	// Children are the sub-issues of a split plan, in step order; a split
+	// that stopped part way keeps the ones it created (and Error).
+	Children []Child `json:"children,omitempty"`
 	// Error is why drafting failed (status failed), redacted.
 	Error  string  `json:"error,omitempty"`
 	Tokens *Tokens `json:"tokens,omitempty"`
@@ -278,12 +300,27 @@ func Normalize(c Content) Content {
 		Checks:      cleanList(c.Checks, MaxListItems, maxTextBytes),
 	}
 	seen := map[string]bool{}
+	stepIDs := map[string]string{} // the planner's id → ours, earlier steps only
 	for _, s := range c.Steps {
 		title := clean(s.Title, maxTitleBytes)
 		if title == "" {
 			continue
 		}
 		st := Step{ID: uniqueID(s.ID, "s", seen), Title: title, Detail: cleanText(s.Detail, maxTextBytes), Shared: s.Shared}
+		// A dependency is kept only when it names an EARLIER step: no
+		// cycles, no forward or unknown references.
+		deps := map[string]bool{}
+		for _, d := range s.DependsOn {
+			if id, ok := stepIDs[strings.TrimSpace(d)]; ok && !deps[id] {
+				deps[id] = true
+				st.DependsOn = append(st.DependsOn, id)
+			}
+		}
+		if raw := strings.TrimSpace(s.ID); raw != "" {
+			if _, dup := stepIDs[raw]; !dup {
+				stepIDs[raw] = st.ID
+			}
+		}
 		switch strings.ToUpper(strings.TrimSpace(s.Size)) {
 		case "S", "M", "L":
 			st.Size = strings.ToUpper(strings.TrimSpace(s.Size))

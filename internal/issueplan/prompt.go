@@ -81,7 +81,7 @@ Reply with ONLY one JSON object, no prose before or after it and no code fence:
   "summary": "two or three sentences: what changes and why",
   "steps": [
     {"id": "s1", "title": "imperative, under 80 characters", "detail": "what to do and how, briefly",
-     "files": ["path/relative/to/repo.go"], "size": "S", "shared": false}
+     "files": ["path/relative/to/repo.go"], "size": "S", "shared": false, "dependsOn": []}
   ],
   "flow": {
     "nodes": [{"id": "n1", "label": "short component name", "status": "changed"}],
@@ -96,7 +96,7 @@ Reply with ONLY one JSON object, no prose before or after it and no code fence:
 }
 
 Rules:
-- steps: 2 to 8 ordered steps; files are repository-relative paths you expect to change (existing or new); size S/M/L; shared is true when the step changes code that other features also use.
+- steps: 2 to 8 ordered steps; files are repository-relative paths you expect to change (existing or new); size S/M/L; shared is true when the step changes code that other features also use. dependsOn lists the ids of EARLIER steps that must land first; leave it empty when a step can be built in parallel. The person may split the plan into one issue per step, each done by its own agent on its own branch, so make each step a change that builds and passes its tests on its own.
 - flow: 3 to 12 nodes for the components the change touches and their neighbours. status is "new" (added by this change), "changed", "unchanged" or "external" (outside the repository: an API, a service). Edges show how data or control moves; "new": true for a connection this change adds.
 - questions: only real decisions you cannot make from the issue and the code (0 to 3). Each has 2 to 4 options; recommended is the index of the option you would pick, or omit it.
 - checks: concrete commands or test names in this repository's own conventions; include the new test you expect.

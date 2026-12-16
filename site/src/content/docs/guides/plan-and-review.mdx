@@ -46,9 +46,38 @@ switch modes yourself.
    `.itervox/handoff/<time>_plan.md`, so it is first in the **Prior Agent
    Handoffs** block.
 
+### Split into sub-issues
+
+A plan whose steps are independent enough can run as several issues at
+once instead of one long run. **Split into N sub-issues** creates one
+tracker issue per step:
+
+- Each sub-issue's description has its step, the files, the steps it
+  depends on, the whole plan's summary and steps, your decisions and the
+  checks, so its agent knows its part of the change.
+- A step that depends on others is created **blocked by** the sub-issue of
+  the last one it depends on, so Itervox's dependency gate holds it until
+  that step lands. Independent steps start right away, in parallel, up to
+  your `max_concurrent_agents`. With
+  `dependencies.stacked_prs` a blocked step can start on its blocker's
+  branch once that one is in review.
+- They are created in the first active state, so the next tick dispatches
+  the independent ones; turn **dispatch** off (API) to create them in the
+  backlog instead.
+- The parent leaves the active states (it moves to the first backlog
+  state, so it is not also run as a whole) and gets a comment listing its
+  sub-issues. With no backlog state configured, a parent in an active state
+  is refused: move it out first.
+- If the tracker fails part way, the sub-issues already made are kept and
+  shown with the error; **Continue split** creates only the missing ones.
+
+The tracker records one blocker per sub-issue (the issue it is created
+from). A step that depends on several others is blocked by the last of
+them and names the rest in its description.
+
 **Redraft** asks for a new revision; **Discard** deletes the plan. Plans
-live in `.itervox/plans/` next to `WORKFLOW.md` and never reach the
-tracker.
+live in `.itervox/plans/` next to `WORKFLOW.md`; only a split writes to
+the tracker (the sub-issues, the parent's move and its comment).
 
 ### Which agent plans
 

@@ -34,7 +34,15 @@ export function PlanSteps({
         {steps.map((s, i) => {
           const isSel = selected === s.id;
           const mark = marks?.[s.id];
-          const meta = [s.files.join(', '), s.size, s.shared ? 'shared code' : '']
+          const after = s.dependsOn
+            .map((d) => steps.findIndex((o) => o.id === d) + 1)
+            .filter((n) => n > 0);
+          const meta = [
+            s.files.join(', '),
+            s.size,
+            s.shared ? 'shared code' : '',
+            after.length > 0 ? `after ${after.join(', ')}` : '',
+          ]
             .filter(Boolean)
             .join(' · ');
           return (

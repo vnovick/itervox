@@ -48,15 +48,27 @@ function json(body: unknown, status = 200): Response {
 }
 
 function routes(plan: unknown) {
+  // Stateful: a split or approval changes what the next GET answers.
+  let current = plan;
   mockFetch.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = input as string;
+    if (url.endsWith('/plan/split')) {
+      current = {
+        ...(current as object),
+        status: 'split',
+        children: [
+          { stepId: 's1', identifier: 'ITV-500', url: 'https://tracker/ITV-500' },
+          { stepId: 's2', identifier: 'ITV-501' },
+        ],
+      };
+      return Promise.resolve(json({ plan: current }));
+    }
     if (url.endsWith('/plan/approve')) {
-      return Promise.resolve(
-        json({ plan: { ...(plan as object), status: 'approved' }, queuedAt: 't' }),
-      );
+      current = { ...(current as object), status: 'approved' };
+      return Promise.resolve(json({ plan: current, queuedAt: 't' }));
     }
     if (url.endsWith('/plan') && (init?.method ?? 'GET') === 'GET') {
-      return Promise.resolve(plan === null ? json({ error: 'no_plan' }, 404) : json(plan));
+      return Promise.resolve(current === null ? json({ error: 'no_plan' }, 404) : json(current));
     }
     return Promise.resolve(json({}, 200));
   });
@@ -144,5 +156,48 @@ describe('PlanView', () => {
       const post = mockFetch.mock.calls.find(([, init]) => init?.method === 'POST');
       expect(JSON.parse(post?.[1]?.body as string)).toEqual({ note: 'stay small' });
     });
+  });
+
+  it('splits a draft into one sub-issue per step and lists them', async () => {
+    routes(draftPlanJson);
+    render(<PlanView identifier="ITV-412" />);
+    const split = await screen.findByRole('button', { name: /Split into \d+ sub-issues/ });
+    await userEvent.click(split);
+    await userEvent.click(screen.getByRole('button', { name: /Yes, create \d+ issues/ }));
+    await waitFor(() => {
+      expect(mockFetch.mock.calls.some(([u]) => (u as string).endsWith('/plan/split'))).toBe(true);
+    });
+    const call = mockFetch.mock.calls.find(([u]) => (u as string).endsWith('/plan/split'));
+    expect(JSON.parse(call?.[1]?.body as string)).toEqual({
+      answers: { q1: 'Fail the comment' },
+      dispatch: true,
+    });
+    const list = await screen.findByTestId('plan-children');
+    expect(within(list).getByRole('link', { name: 'ITV-500' })).toHaveAttribute(
+      'href',
+      '/companion/ITV-500',
+    );
+    expect(within(list).getByRole('link', { name: 'tracker' })).toHaveAttribute(
+      'href',
+      'https://tracker/ITV-500',
+    );
+    // A split plan is neither approved nor redrafted.
+    expect(screen.queryByRole('button', { name: 'Approve & dispatch' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Redraft' })).not.toBeInTheDocument();
+  });
+
+  it('labels a step with the steps it depends on and resumes a partial split', async () => {
+    const steps = (draftPlanJson as { steps: { id: string }[] }).steps;
+    routes({
+      ...draftPlanJson,
+      status: 'split',
+      error: 'split stopped after 1 of 2 sub-issues: tracker down',
+      steps: steps.map((s, i) => (i === 1 ? { ...s, dependsOn: [steps[0].id] } : s)),
+      children: [{ stepId: steps[0].id, identifier: 'ITV-500' }],
+    });
+    render(<PlanView identifier="ITV-412" />);
+    expect((await screen.findAllByText(/after 1/)).length).toBeGreaterThan(0);
+    expect(screen.getByRole('alert')).toHaveTextContent('split stopped after 1 of 2');
+    expect(screen.getByRole('button', { name: 'Continue split' })).toBeInTheDocument();
   });
 });

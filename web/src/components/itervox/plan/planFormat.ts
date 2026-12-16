@@ -6,6 +6,7 @@ const STATUS_PILL: Record<string, string> = {
   draft: 'pill-warn',
   failed: 'pill-danger',
   approved: 'pill-ok',
+  split: 'pill-ok',
 };
 
 /** The pill tone of a plan status (an unknown status is neutral). */
