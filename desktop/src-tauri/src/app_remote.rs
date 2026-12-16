@@ -248,6 +248,20 @@ impl RemoteShared {
             .ok_or_else(|| "That remote daemon is not connected yet.".into())
     }
 
+    /// A remote daemon's project name and its connection's name, as its
+    /// dashboard window's title shows them ([`Self::dashboard`]).
+    pub fn names(&self, key: &str) -> (String, String) {
+        let project = lock(&self.core)
+            .daemon(key)
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| "remote".into());
+        let conn = lock(&self.remotes)
+            .daemon(key)
+            .map(|(c, _)| c.name.clone())
+            .unwrap_or_default();
+        (project, conn)
+    }
+
     /// Where a remote daemon's dashboard opens in the browser: Open
     /// Dashboard's tunnel URL and token, refused through a host's hub
     /// ([`RemoteCore::browser_target`]).

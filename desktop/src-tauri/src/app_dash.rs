@@ -204,12 +204,39 @@ pub(super) fn open(
     });
 }
 
+/// A project's dashboard webview. Its navigations go through as before,
+/// except the dashboard's request for an issue's companion window
+/// ([`crate::companion_window::companion_request`], on the origin the
+/// webview's token script is bound to), which opens that window for the
+/// project the webview shows at the time.
 fn dash_webview(
+    app: &AppHandle,
+    shared: &Arc<Shared>,
     label: &str,
     url: tauri::Url,
     init_script: Option<String>,
 ) -> WebviewBuilder<tauri::Wry> {
-    let b = WebviewBuilder::new(label, WebviewUrl::External(url));
+    let (nav_app, nav_shared, view) = (app.clone(), Arc::clone(shared), label.to_string());
+    let b = WebviewBuilder::new(label, WebviewUrl::External(url)).on_navigation(move |u| {
+        // The project and origin this webview shows now (a tab switch may
+        // have navigated it in place since it was built).
+        let shown = lock(&nav_shared.dash.windows)
+            .values()
+            .find(|w| w.view == view)
+            .and_then(|w| Some((w.project.clone(), w.origin.clone()?)));
+        let Some((project, origin)) = shown else {
+            return true;
+        };
+        let Some(req) = crate::companion_window::companion_request(&origin, u.as_str()) else {
+            return true;
+        };
+        let (app, shared) = (nav_app.clone(), Arc::clone(&nav_shared));
+        // Off the navigation callback: opening reads state and builds a window.
+        let _ = std::thread::Builder::new()
+            .name("itervox-companion".into())
+            .spawn(move || super::open_companion_window(&app, &shared, &project, req));
+        false
+    });
     match init_script {
         Some(s) => b.initialization_script(s),
         None => b,
@@ -254,7 +281,7 @@ fn switch(
             let view = format!("{label}-view-{n}");
             let (_, d) = bounds(window);
             match window.add_child(
-                dash_webview(&view, parsed, init_script),
+                dash_webview(app, shared, &view, parsed, init_script),
                 LogicalPosition::new(d.x, d.y),
                 LogicalSize::new(d.width, d.height),
             ) {
@@ -373,7 +400,7 @@ fn create(
 
     let view = format!("{label}-view-{n}");
     let dash = window.add_child(
-        dash_webview(&view, parsed, crate::rail::init_script_for(t)),
+        dash_webview(app, shared, &view, parsed, crate::rail::init_script_for(t)),
         LogicalPosition::new(d.x, d.y),
         LogicalSize::new(d.width, d.height),
     )?;

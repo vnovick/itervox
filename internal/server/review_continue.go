@@ -74,6 +74,9 @@ type ReviewContinueRequest struct {
 
 // ReviewContinueInput is what the daemon queues for the next run.
 type ReviewContinueInput struct {
+	// Plan is an approved plan rendered for the run's handoff dir
+	// (issueplan.RenderHandoff); "" for a review.
+	Plan         string
 	Note         string
 	Comments     []ReviewContinueComment
 	MoveToActive bool
