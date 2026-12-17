@@ -27,6 +27,7 @@ describe('uiStore', () => {
       .sort();
     expect(dataKeys).toEqual([
       'automationsTab',
+      'collapsedPanels', // dashboard panels folded to their header
       'commandPaletteOpen',
       'crewMode', // crew mode: pixel agents and the Floor view
       'dashboardSearch',
@@ -95,6 +96,17 @@ describe('uiStore', () => {
   it('sets expanded paused ID', () => {
     useUIStore.getState().setExpandedPausedId('ENG-99');
     expect(useUIStore.getState().expandedPausedId).toBe('ENG-99');
+  });
+
+  it('folded panels are remembered per panel in localStorage', () => {
+    expect(useUIStore.getState().collapsedPanels).toEqual({ sessions: false, issues: false });
+    useUIStore.getState().setPanelCollapsed('issues', true);
+    expect(useUIStore.getState().collapsedPanels).toEqual({ sessions: false, issues: true });
+    expect(JSON.parse(localStorage.getItem('itervox.collapsedPanels') ?? '{}')).toEqual({
+      sessions: false,
+      issues: true,
+    });
+    useUIStore.getState().setPanelCollapsed('issues', false);
   });
 
   it('crew mode and its sessions view are remembered in localStorage', () => {

@@ -72,6 +72,36 @@ defineGuideShots('crew-mode', [
     },
   },
   {
+    // Folded, the Floor keeps a strip of small agents and the board comes
+    // up: what a 1280×800 screen shows.
+    slug: '05c-floor-folded',
+    scenario: dashboardScenario,
+    mocks: dashboardMocks,
+    viewport: { width: 1280, height: 800 },
+    ready: async (p) => {
+      await ready(p);
+      await crewOn(p);
+      await p.getByRole('button', { name: 'Collapse Running Sessions' }).click();
+      await expect(p.getByTestId('crew-strip')).toBeVisible();
+      await p.getByRole('region', { name: 'Running Sessions' }).evaluate((el) => {
+        el.scrollIntoView({ block: 'start' });
+        window.scrollBy(0, -88); // clear the sticky top bar
+      });
+    },
+  },
+  {
+    slug: '05d-board-folded',
+    scenario: dashboardScenario,
+    mocks: dashboardMocks,
+    ready: async (p) => {
+      await ready(p);
+      await crewOn(p);
+      await p.getByRole('button', { name: 'Collapse Issues' }).click();
+      await expect(p.getByRole('list', { name: 'Issues per column' })).toBeVisible();
+    },
+    crop: issues,
+  },
+  {
     slug: '06-running-crew',
     scenario: dashboardScenario,
     mocks: dashboardMocks,

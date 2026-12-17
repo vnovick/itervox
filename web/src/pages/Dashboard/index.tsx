@@ -264,7 +264,13 @@ export default function Dashboard() {
               <RunningSessionsTable />
             </div>
           )}
-          <div className="flex min-w-0 flex-col gap-4 empty:hidden xl:flex-1">
+          {/* With the Floor on its own row this column has the whole width:
+              the queue and the host pool sit side by side, not stacked. */}
+          <div
+            className={`flex min-w-0 flex-col gap-4 empty:hidden xl:flex-1 ${
+              showFloor ? 'xl:flex-row xl:items-start xl:*:min-w-0 xl:*:flex-1' : ''
+            }`}
+          >
             <AutomationQueueList
               queue={automationQueue}
               running={running}

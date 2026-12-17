@@ -1,12 +1,16 @@
 import { useShallow } from 'zustand/react/shallow';
+import { CollapseButton } from '../../../components/itervox/CollapseButton';
+import { CrewStrip } from '../../../components/itervox/pixel/CrewStrip';
 import { SessionsViewToggle } from '../../../components/itervox/pixel/SessionsViewToggle';
 import { useItervoxStore } from '../../../store/itervoxStore';
+import { useUIStore } from '../../../store/uiStore';
 import type { TrackerIssue } from '../../../types/schemas';
 import { FloorView } from './FloorView';
 
 // Crew mode's live panel as the Floor: the same running, paused, waiting
 // and asking sessions as the Running Sessions list, drawn as the office.
-// It takes the full row, so the board below stays in view with it.
+// It takes the full row; folded, it keeps a strip of small agents, so the
+// board below comes up while the crew stays in view.
 
 export function FloorPanel({
   issues,
@@ -21,6 +25,8 @@ export function FloorPanel({
       paused: s.snapshot?.paused.length ?? 0,
     })),
   );
+  const collapsed = useUIStore((s) => s.collapsedPanels.sessions);
+  const setCollapsed = useUIStore((s) => s.setPanelCollapsed);
   return (
     <section
       id="running-sessions"
@@ -37,9 +43,25 @@ export function FloorPanel({
           )}
           {running} active{paused > 0 ? ` · ${String(paused)} paused` : ''}
         </span>
-        <SessionsViewToggle />
+        <div className="ml-auto flex items-center gap-2">
+          <SessionsViewToggle />
+          <CollapseButton
+            collapsed={collapsed}
+            onToggle={() => {
+              setCollapsed('sessions', !collapsed);
+            }}
+            label="Running Sessions"
+            controls="running-sessions-body"
+          />
+        </div>
       </div>
-      <FloorView issues={issues} onSelect={onSelect} />
+      <div id="running-sessions-body">
+        {collapsed ? (
+          <CrewStrip onSelect={onSelect} />
+        ) : (
+          <FloorView issues={issues} onSelect={onSelect} />
+        )}
+      </div>
     </section>
   );
 }

@@ -18,7 +18,7 @@ export function SessionsViewToggle() {
     <div
       role="group"
       aria-label="Show running sessions as"
-      className="glass-chip ml-auto inline-flex items-center gap-0.5 rounded-full p-0.5"
+      className="glass-chip inline-flex items-center gap-0.5 rounded-full p-0.5"
     >
       {VIEWS.map((v) => (
         <button

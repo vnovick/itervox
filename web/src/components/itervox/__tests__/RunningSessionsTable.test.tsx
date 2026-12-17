@@ -527,4 +527,28 @@ describe('RunningSessionsTable', () => {
     render(<RunningSessionsTable />, { wrapper: makeWrapper() });
     expect(screen.queryByRole('group', { name: 'Show running sessions as' })).toBeNull();
   });
+
+  it('folds to its header; in crew mode a strip of agents opens each issue', async () => {
+    withSnapshot({ running: [baseRow], paused: ['ISS-99'] });
+    useUIStore.setState({ crewMode: true, sessionsView: 'list' });
+    try {
+      render(<RunningSessionsTable />, { wrapper: makeWrapper() });
+      await userEvent.click(screen.getByRole('button', { name: 'Collapse Running Sessions' }));
+      expect(useUIStore.getState().collapsedPanels.sessions).toBe(true);
+      expect(screen.queryByTestId('running-row-ISS-42')).toBeNull();
+      expect(screen.queryByTestId('paused-row-ISS-99')).toBeNull();
+      const strip = screen.getByTestId('crew-strip');
+      expect(within(strip).getAllByRole('img')).toHaveLength(2);
+      await userEvent.click(within(strip).getByRole('button', { name: 'Open ISS-99' }));
+      expect(mockSetSelectedIdentifier).toHaveBeenCalledWith('ISS-99');
+      await userEvent.click(screen.getByRole('button', { name: 'Expand Running Sessions' }));
+      expect(screen.getByTestId('running-row-ISS-42')).toBeInTheDocument();
+    } finally {
+      useUIStore.setState({
+        crewMode: false,
+        sessionsView: 'floor',
+        collapsedPanels: { sessions: false, issues: false },
+      });
+    }
+  });
 });
