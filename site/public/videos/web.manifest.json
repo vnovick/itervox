@@ -27,6 +27,19 @@
     "durationSec": 46.8
   },
   {
+    "slug": "dependency-management/blocked-issue-unblocks",
+    "files": {
+      "mp4": "/videos/dependency-management/blocked-issue-unblocks.mp4",
+      "poster": "/videos/dependency-management/blocked-issue-unblocks.webp"
+    },
+    "title": "A blocked issue unblocks",
+    "caption": "DEMO-33 is not dispatched while its blocker DEMO-32 is in review; when DEMO-32 is observed as done, the audit marks DEMO-33 unblocked and the next tick starts it.",
+    "targetGuide": "site/src/content/docs/guides/dependency-management.mdx",
+    "targetSection": "Eligibility",
+    "readme": false,
+    "durationSec": 32.7
+  },
+  {
     "slug": "evidence/evidence-report",
     "files": {
       "mp4": "/videos/evidence/evidence-report.mp4",
@@ -52,6 +65,19 @@
     "targetSection": "Lanes view",
     "readme": true,
     "durationSec": 38.5
+  },
+  {
+    "slug": "local-issues/create-a-local-issue",
+    "files": {
+      "mp4": "/videos/local-issues/create-a-local-issue.mp4",
+      "poster": "/videos/local-issues/create-a-local-issue.webp"
+    },
+    "title": "Create a local issue",
+    "caption": "With the local tracker, New task writes an issue file in .itervox/issues/: it shows on the board at once, and a comment posted from the dashboard is written to the file.",
+    "targetGuide": "site/src/content/docs/guides/local-issues.mdx",
+    "targetSection": "Working with the files",
+    "readme": false,
+    "durationSec": 36.7
   },
   {
     "slug": "memory/search-memory",
