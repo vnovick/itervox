@@ -67,7 +67,10 @@ defineGuideVideo({
   ready: async (p) => {
     await expect(p.getByRole('region', { name: 'Issues' })).toBeVisible();
     await p.getByRole('button', { name: 'Crew' }).click();
-    await p.getByRole('button', { name: 'Floor', exact: true }).click();
+    await p
+      .getByRole('group', { name: 'Show running sessions as' })
+      .getByRole('button', { name: 'Floor', exact: true })
+      .click();
     await expect(p.getByTestId('floor-view')).toBeVisible();
     await p.getByTestId('floor-view').evaluate((el) => {
       el.scrollIntoView({ block: 'end' });
