@@ -19,6 +19,10 @@ const DESK_W = 38;
 const MAX_LOCAL = 8;
 const MAX_ROW = 6;
 const SLOT_W = 60;
+/** The hallway between the two rows of rooms. */
+const HALL_H = 26;
+/** A doorway: a person (18 px wide) fits with room to spare. */
+export const DOOR_W = 20;
 
 export type RoomKind = 'local' | 'ssh' | 'help' | 'lobby';
 export interface FloorRoom {
@@ -30,6 +34,10 @@ export interface FloorRoom {
   h: number;
   /** Working agents in an SSH room: packets run to the main floor. */
   busy?: boolean;
+  /** Doorways onto the hallway: each one's centre x and the wall it is in. */
+  doors: { x: number; y: number }[];
+  /** Where people walk inside the room (a person's y). */
+  aisleY: number;
 }
 export interface FloorDesk {
   x: number;
@@ -56,6 +64,9 @@ export interface FloorLayout {
   elevator: { x: number; y: number };
   /** The hallway between the two rows, where people walk between rooms. */
   corridorY: number;
+  hall: { y: number; h: number };
+  /** Where a lobby idler stands to use the vending machine. */
+  vending: { x: number; y: number };
   /** Free wall at the end of the top row: a neon billboard goes there. */
   billboard: { x: number; y: number; w: number; h: number } | null;
   more: number;
@@ -105,15 +116,20 @@ export function computeFloorLayout(
   const desks: FloorDesk[] = [];
   const people: FloorPerson[] = [];
 
-  let x = 4;
-  rooms.push({
-    kind: 'local',
-    name: `LOCAL // ${String(cap)} SLOTS`,
-    x,
+  // Top-row rooms open onto the hallway through their bottom wall; people
+  // walk along an aisle under the last row of desks.
+  const topRoom = (kind: RoomKind, name: string, rx: number, w: number): FloorRoom => ({
+    kind,
+    name,
+    x: rx,
     y: topY,
-    w: 14 + localCols * DESK_W,
+    w,
     h: topH,
+    doors: [{ x: rx + Math.round(w / 2), y: topY + topH }],
+    aisleY: topY + topH - 22,
   });
+  let x = 4;
+  rooms.push(topRoom('local', `LOCAL // ${String(cap)} SLOTS`, x, 14 + localCols * DESK_W));
   for (let i = 0; i < slots; i++) {
     const dx = x + 9 + (i % 4) * DESK_W;
     const dy = topY + 24 + Math.floor(i / 4) * 48;
@@ -133,15 +149,7 @@ export function computeFloorLayout(
     const cols = Math.max(1, here.length);
     // Wide enough for its sign (6 px monospace, about 3.7 px a character).
     const w = Math.max(70, 24 + cols * DESK_W, Math.ceil(`REMOTE // ${host}`.length * 3.7) + 12);
-    const room: FloorRoom = {
-      kind: 'ssh',
-      name: `REMOTE // ${host}`,
-      x,
-      y: topY,
-      w,
-      h: topH,
-      busy: false,
-    };
+    const room: FloorRoom = { ...topRoom('ssh', `REMOTE // ${host}`, x, w), busy: false };
     rooms.push(room);
     for (let i = 0; i < cols; i++) {
       const dx = x + 9 + i * DESK_W;
@@ -171,14 +179,39 @@ export function computeFloorLayout(
     if (st === 'plan' || st === 'queued') waiting.push({ id, state: st });
   }
   const lobby = waiting.slice(0, MAX_ROW);
-  const by = topY + topH + 8;
+  const hallY = topY + topH;
+  const by = hallY + HALL_H;
   const helpW = Math.max(110, 20 + help.length * SLOT_W);
   const lobbyMin = 60 + Math.max(2, lobby.length) * SLOT_W;
   const w = Math.max(x, 4 + helpW + 6 + lobbyMin + 4, 360, Math.floor(minW));
   const lobbyX = 4 + helpW + 6;
   const lobbyW = w - lobbyX - 4;
-  rooms.push({ kind: 'help', name: 'HELP DESK', x: 4, y: by, w: helpW, h: 74 });
-  rooms.push({ kind: 'lobby', name: 'LOBBY', x: lobbyX, y: by, w: lobbyW, h: 74 });
+  // Bottom-row rooms open onto the hallway through their top wall; people
+  // walk along the line where they stand.
+  rooms.push({
+    kind: 'help',
+    name: 'HELP DESK',
+    x: 4,
+    y: by,
+    w: helpW,
+    h: 74,
+    doors: [{ x: 4 + helpW - 18, y: by }],
+    aisleY: by + 24,
+  });
+  rooms.push({
+    kind: 'lobby',
+    name: 'LOBBY',
+    x: lobbyX,
+    y: by,
+    w: lobbyW,
+    h: 74,
+    // One door by the waiting line, one by the elevator.
+    doors: [
+      { x: lobbyX + 79, y: by },
+      { x: lobbyX + lobbyW - 62, y: by },
+    ],
+    aisleY: by + 24,
+  });
   help.forEach((e, i) => {
     people.push(
       person(
@@ -200,7 +233,9 @@ export function computeFloorLayout(
     desks,
     people,
     elevator: { x: lobbyX + lobbyW - 26, y: by + 24 },
-    corridorY: by - 12,
+    corridorY: hallY + 10,
+    hall: { y: hallY, h: HALL_H },
+    vending: { x: lobbyX + 24, y: by + 26 },
     billboard: w - 4 - x >= 80 ? { x, y: topY, w: w - 4 - x, h: topH } : null,
     more: waiting.length - lobby.length + Math.max(0, inputs.length - help.length),
   };

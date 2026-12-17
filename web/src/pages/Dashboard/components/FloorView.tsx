@@ -7,7 +7,7 @@ import { CREW_STATES, PERSON_W } from '../../../components/itervox/pixel/sprite'
 import { reducedMotion } from '../../../components/itervox/pixel/useCrewFrame';
 import { computeFloorLayout } from './floor/floorLayout';
 import { drawScene, type Placed } from './floor/floorScene';
-import { moving, newMotion, retarget, step } from './floor/floorMotion';
+import { newMotion, retarget, step } from './floor/floorMotion';
 
 // Crew mode's Floor view: the fleet as a night-shift office in a neon city.
 // One desk per agent slot in the local room, a room per SSH host, the help
@@ -81,7 +81,7 @@ export function FloorView({
       const dt = Math.min(100, now - last);
       last = now;
       painted = now;
-      paint(now, moving(motion.current) ? dt : 0);
+      paint(now, dt);
     };
     raf = requestAnimationFrame(loop);
     return () => {

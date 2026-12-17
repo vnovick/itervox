@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { TrackerIssue } from '../../../../../types/schemas';
 import { computeFloorLayout, type CrewSnap } from '../floorLayout';
-import { moving, newMotion, retarget, step } from '../floorMotion';
+import { DOOR_W } from '../floorLayout';
+import { moving, newMotion, retarget, roomAt, step } from '../floorMotion';
 
 const issue = (identifier: string, orchestratorState = 'idle'): TrackerIssue =>
   ({ identifier, title: identifier, orchestratorState }) as unknown as TrackerIssue;
@@ -75,7 +76,7 @@ describe('floor motion', () => {
     retarget(m, L);
     const newcomer = step(m, 0).find((p) => p.p.identifier === 'A-2');
     expect(newcomer).toMatchObject({ x: L.elevator.x, y: L.elevator.y, walking: true });
-    for (let i = 0; i < 200 && moving(m); i++) step(m, 50);
+    for (let i = 0; i < 2000 && moving(m); i++) step(m, 50);
     expect(moving(m)).toBe(false);
     const seated = step(m, 0).find((p) => p.p.identifier === 'A-2');
     expect(seated).toMatchObject({ x: seated?.p.x, y: seated?.p.y, walking: false });
@@ -100,7 +101,64 @@ describe('floor motion', () => {
     retarget(m, run([]));
     step(m, 200);
     retarget(m, L);
-    for (let i = 0; i < 200 && moving(m); i++) step(m, 50);
+    for (let i = 0; i < 2000 && moving(m); i++) step(m, 50);
     expect(step(m, 0)[0]).toMatchObject({ x: L.people[0].x, y: L.people[0].y, alpha: 1 });
+  });
+
+  it('walks between rooms only through doors, never through a wall', () => {
+    const m = newMotion();
+    const start = run(['A-1']);
+    retarget(m, start);
+    // A-1 stops running and waits in the lobby to retry.
+    const L = computeFloorLayout(
+      [issue('A-1')],
+      snap({ retrying: [{ identifier: 'A-1' }] as CrewSnap['retrying'] }),
+    );
+    retarget(m, L);
+    let prev = start.people[0];
+    let crossings = 0;
+    for (let i = 0; i < 2000 && moving(m); i++) {
+      const [pl] = step(m, 10);
+      const a = roomAt(L, prev);
+      const b = roomAt(L, pl);
+      if (a !== b) {
+        crossings++;
+        const room = a ?? b;
+        expect(room).not.toBeNull();
+        if (room) {
+          const off = Math.min(...room.doors.map((d) => Math.abs(pl.x + 7 - d.x)));
+          expect(off).toBeLessThanOrEqual(DOOR_W / 2);
+        }
+      }
+      prev = pl;
+    }
+    expect(crossings).toBe(2); // out of the local room, into the lobby
+    expect(step(m, 0)[0]).toMatchObject({ x: L.people[0].x, y: L.people[0].y });
+  });
+
+  it('someone waiting in the lobby goes on errands and comes back', () => {
+    const L = computeFloorLayout(
+      [issue('W-1')],
+      snap({ retrying: [{ identifier: 'W-1' }] as CrewSnap['retrying'] }),
+    );
+    const m = newMotion();
+    retarget(m, L);
+    const home = L.people[0];
+    let away = false;
+    for (let i = 0; i < 4000; i++) {
+      const [pl] = step(m, 10);
+      if (pl.x !== home.x || pl.y !== home.y) away = true;
+      if (away && !moving(m)) break;
+    }
+    expect(away).toBe(true);
+    expect(step(m, 0)[0]).toMatchObject({ x: home.x, y: home.y, alpha: 1 });
+  });
+
+  it('a seated agent stays at the desk', () => {
+    const m = newMotion();
+    const L = run(['A-1']);
+    retarget(m, L);
+    for (let i = 0; i < 3000; i++) step(m, 10);
+    expect(step(m, 0)[0]).toMatchObject({ x: L.people[0].x, y: L.people[0].y, walking: false });
   });
 });

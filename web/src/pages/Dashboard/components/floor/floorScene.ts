@@ -2,7 +2,8 @@
 // passing lights), rooms with neon signs that hum and flicker, holo
 // monitors, server racks, data packets from remote rooms to the main floor,
 // the help desk's projector, the lobby's vending machine and steam vent, the
-// elevator, and over everything scanlines, fog and a vignette. Pure drawing:
+// elevator, and over everything scanlines, fog and a vignette. The life in
+// between (doors, hallway, drone, legs, particles) is in floorAmbient.ts. Pure drawing:
 // the component owns time, positions and the canvas.
 
 import {
@@ -14,6 +15,16 @@ import {
   paintGrid,
 } from '../../../../components/itervox/pixel/sprite';
 import { WINDOW_H, type FloorLayout, type FloorPerson, type RoomKind } from './floorLayout';
+import { flicker, makePainter, noise } from './floorPaint';
+import {
+  drawBot,
+  drawBreath,
+  drawDoors,
+  drawDrone,
+  drawHall,
+  drawLegs,
+  drawSkyLife,
+} from './floorAmbient';
 
 export interface Placed {
   p: FloorPerson;
@@ -30,21 +41,6 @@ const NEON: Record<RoomKind, string> = {
   help: '#fbbf24',
   lobby: '#a78bfa',
 };
-
-/** Deterministic noise in [0, 1). */
-function noise(n: number): number {
-  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
-  return x - Math.floor(x);
-}
-
-/** A neon's brightness: mostly steady, with brief dips. */
-function flicker(t: number, seed: number): number {
-  const slot = Math.floor(t / 90);
-  const n = noise(slot * 0.37 + seed * 13.1);
-  if (n > 0.985) return 0.25;
-  if (n > 0.95) return 0.7;
-  return 0.92 + 0.08 * Math.sin(t / 300 + seed);
-}
 
 interface Building {
   x: number;
@@ -103,22 +99,8 @@ export function drawScene(
   focus: string | null,
 ): void {
   const frame = Math.floor(t / 400);
-  const R = (x: number, y: number, w: number, h: number, c: string) => {
-    ctx.fillStyle = c;
-    ctx.fillRect(x * s, y * s, w * s, h * s);
-  };
-  const glow = (c: string, blur: number) => {
-    ctx.shadowColor = c;
-    ctx.shadowBlur = blur * s;
-  };
-  const noGlow = () => {
-    ctx.shadowBlur = 0;
-  };
-  const text = (str: string, x: number, y: number, c: string, size: number) => {
-    ctx.fillStyle = c;
-    ctx.font = `600 ${String(size * s)}px "IBM Plex Mono", ui-monospace, monospace`;
-    ctx.fillText(str, x * s, y * s);
-  };
+  const P = makePainter(ctx, s);
+  const { R, glow, noGlow, text } = P;
   ctx.globalAlpha = 1;
   noGlow();
   R(0, 0, L.w, L.h, '#05060f');
@@ -157,6 +139,7 @@ export function drawScene(
     R(x, y, 1 / s, 4, '#7dd3fc');
   }
   ctx.globalAlpha = 1;
+  drawSkyLife(P, L, t);
   // Mullions and the sill.
   for (let mx = 0; mx < L.w; mx += 48) R(mx, 0, 2, WINDOW_H, '#0a0c18');
   R(0, WINDOW_H, L.w, 3, '#141a2e');
@@ -182,6 +165,8 @@ export function drawScene(
     noGlow();
     ctx.globalAlpha = 1;
   });
+  drawHall(P, L, t);
+  drawDoors(P, L, placed, (room) => NEON[room.kind]);
 
   // The billboard on the free wall: a flickering sign and a ticker.
   const bb = L.billboard;
@@ -347,7 +332,13 @@ export function drawScene(
     noGlow();
     glow('#a78bfa', 5);
     R(ex + 8, ey - 5, 6, 2, open > 0 ? '#4ade80' : '#a78bfa');
+    // The floor indicator counts while the car moves.
+    const floorNo = open > 0 ? 'G' : String(1 + (Math.floor(t / 1100) % 42));
+    ctx.textAlign = 'center';
+    text(floorNo, ex + 11, ey - 7, open > 0 ? '#4ade80' : '#c4b5fd', 4);
+    ctx.textAlign = 'left';
     noGlow();
+    drawBot(P, lobby, t);
   }
 
   // --- People, then the desk fronts (over seated legs), then the labels.
@@ -375,6 +366,7 @@ export function drawScene(
     ctx.fillStyle = g;
     ctx.fillRect((pl.x - 8) * s, (pl.y + 4) * s, 30 * s, 24 * s);
     ctx.drawImage(sprite(p, frame, s), (pl.x - 2) * s, (pl.y - 8 + bob) * s);
+    if (!seat) drawLegs(P, pl, t, bob);
     glow(visor, 6);
     ctx.globalAlpha = pl.alpha * 0.35;
     R(pl.x + 2, pl.y + 2 + bob, 10, 2, visor);
@@ -382,6 +374,7 @@ export function drawScene(
     ctx.globalAlpha = 1;
   }
   for (const d of L.desks) deskFront(d.x, d.y, lit(d));
+  drawBreath(P, placed, t);
   for (const pl of sorted) {
     const seat = pl.p.seated && !pl.walking;
     const hot = focus === pl.p.identifier;
@@ -391,6 +384,8 @@ export function drawScene(
     noGlow();
     ctx.globalAlpha = 1;
   }
+
+  drawDrone(P, L, t);
 
   // --- Atmosphere: fog, scanlines, vignette.
   const fog = ctx.createLinearGradient(0, L.h * s * 0.55, 0, L.h * s);

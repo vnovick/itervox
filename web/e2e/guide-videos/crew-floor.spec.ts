@@ -84,6 +84,6 @@ defineGuideVideo({
     await push(p, step3); // the remote review fails: into the lobby to retry
     await d.pause(5000);
     await push(p, step4); // a new run arrives by the elevator
-    await d.pause(8500);
+    await d.pause(11000);
   },
 });
