@@ -11,7 +11,7 @@ import {
   stepsForFile,
   unplannedFiles,
   whyLook,
-} from '../review/changeMap';
+} from '../review/changeMapModel';
 import { PlanSchema } from '../../../types/schemas';
 import { draftPlanJson } from '../../../components/itervox/plan/__tests__/planFixture';
 

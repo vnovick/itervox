@@ -1,4 +1,4 @@
-import type { PlanVsDiffRow } from './changeMap';
+import type { PlanVsDiffRow } from './changeMapModel';
 
 const TONE: Record<PlanVsDiffRow['progress'], string> = {
   done: 'pill-ok',

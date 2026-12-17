@@ -79,6 +79,12 @@ func SweepStaleCheckouts(ctx context.Context, projectDir string) int {
 	if err != nil {
 		return 0
 	}
+	// Compare symlink-resolved paths: on macOS os.TempDir() is under /var,
+	// which git reports through its target, /private/var.
+	tmp := filepath.Clean(os.TempDir())
+	if r, err := filepath.EvalSymlinks(tmp); err == nil {
+		tmp = r
+	}
 	removed := 0
 	for _, line := range strings.Split(list, "\n") {
 		wt, ok := strings.CutPrefix(line, "worktree ")
@@ -86,7 +92,11 @@ func SweepStaleCheckouts(ctx context.Context, projectDir string) int {
 			continue
 		}
 		parent := filepath.Dir(wt)
-		if !strings.HasPrefix(filepath.Base(parent), checkoutDirPrefix) || filepath.Dir(parent) != filepath.Clean(os.TempDir()) {
+		grand := filepath.Dir(parent)
+		if r, err := filepath.EvalSymlinks(grand); err == nil {
+			grand = r
+		}
+		if !strings.HasPrefix(filepath.Base(parent), checkoutDirPrefix) || grand != tmp {
 			continue
 		}
 		_ = gitexec.Command(ctx, root, "worktree", "remove", "--force", wt).Run()

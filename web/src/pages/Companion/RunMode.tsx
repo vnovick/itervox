@@ -4,7 +4,7 @@ import { PlanSteps } from '../../components/itervox/plan/PlanSteps';
 import type { StepProgress } from '../../components/itervox/plan/planFiles';
 import { useRunContext } from '../../queries/changes';
 import { usePlan } from '../../queries/plan';
-import { planVsDiff } from './review/changeMap';
+import { planVsDiff } from './review/changeMapModel';
 
 /**
  * The companion's Run mode: the run's live context (the Changes tab's Now
