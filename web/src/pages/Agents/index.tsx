@@ -5,6 +5,7 @@ import { ModelsCard } from '../Settings/ModelsCard';
 import { ProfilesCard } from '../Settings/ProfilesCard';
 import { ReviewerCard } from '../Settings/ReviewerCard';
 import { useSettingsPageData } from '../Settings/useSettingsPageData';
+import { CrewRoster } from './crew/CrewRoster';
 
 export default function Agents() {
   const {
@@ -40,6 +41,8 @@ export default function Agents() {
             with <code className="font-mono text-[13px]">WORKFLOW.md</code>.
           </p>
         </div>
+
+        <CrewRoster profileDefs={profileDefs} />
 
         <ProfilesCard
           headingId="section-profiles"

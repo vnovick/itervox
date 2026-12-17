@@ -3,6 +3,7 @@
 import { expect, type Page } from '@playwright/test';
 import { defineGuideShots } from './shoot';
 import { dashboardMocks, dashboardScenario, RUNNING } from '../guide-videos/fixtures/dashboard';
+import { crewAgentsMocks, crewAgentsScenario } from './fixtures/crewAgents';
 
 const crewOn = async (p: Page) => {
   await p.getByRole('button', { name: 'Crew' }).click();
@@ -78,5 +79,20 @@ defineGuideShots('crew-mode', [
       await expect(p.getByTestId('pixel-agent').first()).toBeVisible();
     },
     crop: (p) => p.getByRole('dialog', { name: RUNNING }),
+  },
+  {
+    slug: '08-agents-crew',
+    scenario: crewAgentsScenario,
+    mocks: crewAgentsMocks,
+    route: '/agents',
+    // Tall enough that the roster fits under the sticky top bar.
+    viewport: { width: 1280, height: 1500 },
+    ready: async (p) => {
+      await p.evaluate(() => localStorage.setItem('itervox.crewMode', '1'));
+      await p.reload();
+      await expect(p.getByTestId('crew-card').first()).toBeVisible();
+      await expect(p.getByText('Runs').first()).toBeVisible();
+    },
+    crop: (p) => p.getByTestId('crew-roster'),
   },
 ]);
