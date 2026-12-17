@@ -27,6 +27,7 @@ defineGuideShots('crew-mobile', [
   {
     slug: 'm01-dashboard',
     scenario: dashboardScenario,
+    live: true,
     mocks: dashboardMocks,
     viewport: PHONE,
     ready: crewOn,
@@ -34,6 +35,7 @@ defineGuideShots('crew-mobile', [
   {
     slug: 'm02-floor',
     scenario: dashboardScenario,
+    live: true,
     mocks: dashboardMocks,
     viewport: TALL,
     ready: async (p) => {
@@ -46,6 +48,7 @@ defineGuideShots('crew-mobile', [
   {
     slug: 'm03-floor-folded',
     scenario: dashboardScenario,
+    live: true,
     mocks: dashboardMocks,
     viewport: TALL,
     ready: async (p) => {
@@ -58,6 +61,7 @@ defineGuideShots('crew-mobile', [
   {
     slug: 'm04-board',
     scenario: dashboardScenario,
+    live: true,
     mocks: dashboardMocks,
     viewport: TALL,
     ready: async (p) => {
@@ -69,6 +73,7 @@ defineGuideShots('crew-mobile', [
   {
     slug: 'm05-agents',
     scenario: crewAgentsScenario,
+    live: true,
     mocks: crewAgentsMocks,
     viewport: TALL,
     route: '/agents',
@@ -81,6 +86,7 @@ defineGuideShots('crew-mobile', [
   {
     slug: 'm06-now',
     scenario: dashboardScenario,
+    live: true,
     mocks: dashboardMocks,
     viewport: PHONE,
     route: `/?issue=${RUNNING}`,

@@ -1,6 +1,5 @@
 ---
 import Shot from './Shot.astro';
-import Video from './Video.astro';
 
 const install = 'brew install vnovick/tap/itervox';
 const worksWith = ['Linear', 'GitHub Issues', 'Markdown issues in your repo'];
@@ -38,9 +37,9 @@ const agents = ['Claude Code', 'Codex', 'OpenCode', 'Cursor CLI', 'Oh My Pi'];
   <div class="glass window hide-sm">
     <div class="window-bar" aria-hidden="true">
       <span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span>
-      <span>localhost:8090 — Demo Project</span>
+      <span>localhost:8090 — acme/backend</span>
     </div>
-    <Video name="dashboard" autoplay label="The Itervox dashboard: what needs you, live status, the issue board, then a running issue's Now panel, a message sent to its agent and its diff" />
+    <Shot name="live-dashboard" eager alt="The Itervox dashboard: what needs you, live status chips, capacity and the fleet overview" />
   </div>
 </div>
 

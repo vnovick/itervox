@@ -5,6 +5,10 @@ sidebar:
   order: 5
 ---
 
+import GuideFlow from '../../../components/GuideFlow.astro';
+import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 The local tracker keeps each issue in a Markdown file in your repository, in `.itervox/issues/`. It needs no Linear or GitHub account, no API key and no labels, so it suits solo projects, demos and trying Itervox out. Files are the source of truth: edit one in your editor and the board follows within a moment.
 
 ## Set it up
@@ -76,8 +80,16 @@ Everything after the front matter is the description, up to the last `## Comment
 ## Working with the files
 
 - **By hand.** Create `ITX-2.md`, change `state: Backlog` to `state: Todo`, add a comment: the change appears within a moment, without a restart: the daemon watches `.itervox/issues/` and polls at once when a file is added, edited or removed (an issue moved to an active state is dispatched right away, not at the next `polling.interval_ms`). Where the filesystem gives no change events, a rescan every 10 seconds catches changes; while the directory is watched, a safety-net rescan every 60 seconds catches a missed event. Itervox's own writes do not count as changes. While the directory is watched, the board is served from what the watch has read; without a watch (no change events, or the directory missing) every read rescans the directory. Itervox re-reads the files whose size or modification time changed, and any file changed within two seconds of its last read (for filesystems with coarse timestamps). Before writing a file it always reads it again, so a change is applied to what is on disk.
-- **From the dashboard.** Moving a card or posting a comment writes the file.
+- **From the dashboard.** **New task** writes a new issue file (the next free number, in the first active state; see [New task](/guides/new-task/)), and moving a card or posting a comment writes the file.
 - **By agents.** The agent actions that create issues, comment and move state work the same as with Linear or GitHub. A new issue takes the next free number for the prefix.
+
+<GuideFlow title="Local issues in the dashboard">
+  <GuideShot name="guides/local-issues/01-board" alt="The board over issue files: Backlog ITX-1 and ITX-7, Todo ITX-4, In Progress ITX-5 and ITX-6 running, In Review ITX-3, Done ITX-2" caption="The board reads the files in .itervox/issues/: one card per file, in the column of its state." />
+  <GuideShot name="guides/local-issues/02-new-local-issue" alt="The New task form: title Colour the diff output, custom instructions, Create as Local issue (Itervox only) selected, profile, backend, playbook and base branch, and the Create and Create and start buttons" caption="New task with Create as: Local issue writes a new issue file." />
+  <GuideShot name="guides/local-issues/03-issue-detail" alt="The issue detail of ITX-4: Todo, priority P2, label cli, the description, two comments signed dev and Itervox, and the comment box" caption="An issue file in the detail panel: its front matter, description and comments; a comment posted here is written to the file." />
+</GuideFlow>
+
+<GuideVideo name="local-issues/create-a-local-issue" title="Create a local issue" caption="With the local tracker, New task writes an issue file in .itervox/issues/: it shows on the board at once, and a comment posted from the dashboard is written to the file." />
 
 Itervox writes a file atomically (a temporary file, then a rename), so an editor never sees half a file.
 

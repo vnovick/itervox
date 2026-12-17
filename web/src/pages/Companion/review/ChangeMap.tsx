@@ -1,4 +1,4 @@
-import type { ChangeMapGroup, WhyLook } from './changeMap';
+import type { ChangeMapGroup, WhyLook } from './changeMapModel';
 
 const DOT: Record<WhyLook['kind'], string> = {
   blocking: 'bg-theme-danger',

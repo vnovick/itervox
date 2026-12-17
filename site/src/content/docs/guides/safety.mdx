@@ -5,6 +5,9 @@ sidebar:
   order: 9
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 Itervox starts coding agents that run commands and edit files with no human
 watching. By default nothing confines them. This page is the short version of
 what that means and what to do about it. The linked guides have the details.
@@ -55,6 +58,8 @@ WARNING: (default) run with full permissions: …
 The warning does not change doctor's exit code. Full permissions are a choice
 you can make knowingly; doctor makes sure it is not one you made by accident.
 
+<GuideVideo name="cli/doctor" title="itervox doctor: permissions and lanes" caption="The Permissions section of itervox doctor: each profile with its backend, permission mode and isolation, and a warning for full permissions." />
+
 ## Confine your agents
 
 From strongest to weakest:
@@ -103,6 +108,8 @@ From strongest to weakest:
   warning, a `policy_changed` feed event, a dashboard banner and a line in
   `itervox watch`, and each affected run's history records what changed.
   See [Policy changes during a run](/guides/guardrails/#policy-changes-during-a-run).
+
+<GuideShot name="guides/guardrails/01-approval-in-inbox" alt="The Needs attention panel: DEMO-4, Agent wants to run: vercel --prod, awaiting reply, with a reply being typed: no, deploy to staging first" caption="A held command waits in Needs attention. Your reply answers that one request; it changes no rule." />
 
 ## Patches only: the daemon pushes
 
@@ -171,6 +178,8 @@ pre-push hook are guidance that a program calling git by absolute path or
 rewriting `PATH` can get around. Branch protection and required CI on the
 remote stay the control for everything outside Itervox. See
 [Egress plus patches only](/guides/isolation/#egress-plus-patches-only-the-agent-cannot-push).
+
+<GuideShot name="guides/isolation/02-egress-refused-log" alt="The Logs page for DEMO-1: the isolation line with the egress allowlist, a refused upload to uploads.example.com:443, and guardrails: refused patch_out: git push origin HEAD" caption="Blocked actions in a sandboxed run’s log: the proxy refuses a host off the allowlist, and the guardrails refuse the agent’s push." />
 
 ## Keep secrets out of reach
 

@@ -1,4 +1,4 @@
-import { isBlocking, type FileFinding } from './changeMap';
+import { isBlocking, type FileFinding } from './changeMapModel';
 
 /**
  * The reviewers' comments (the issue's latest review): all of them, or

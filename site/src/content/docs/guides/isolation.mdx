@@ -5,6 +5,9 @@ sidebar:
   order: 11
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 [Permission modes](/guides/agent-permissions/) and [guardrails](/guides/guardrails/)
 decide what an agent is *asked* to do and refuse dangerous commands through
 shims. Neither confines the process itself: a backend without its own sandbox,
@@ -36,6 +39,13 @@ agent:
 Existing projects see no change: nothing is sandboxed until you ask for it.
 An unknown value fails config load — falling back to `none` would be less
 confined than what you asked for.
+
+The project-wide defaults `agent.isolation`, `agent.egress`,
+`agent.egress_allow` and `agent.egress_defaults` also appear on the Settings
+page under **All settings** (the **Core** group). They are read at load time,
+so a save there applies after a restart. The per-profile keys (`isolation`,
+`isolation_extra_write`, `isolation_extra_deny`, `egress`, `egress_allow`,
+`egress_defaults`) have no dashboard control: set them in the config file.
 
 ## What a sandboxed run may do
 
@@ -189,6 +199,8 @@ error reports and update checks, which the allowlist would refuse anyway. A
 refused request gets `403` with `itervox egress: <host>:<port> refused
 (not_allowed)`; a tool that ignores the proxy variables gets no route at all.
 
+<GuideVideo name="cli/isolation" title="A sandboxed run with an egress allowlist" caption={'A run under isolation: process and egress: allowlist (macOS, sandbox-exec, a scripted agent): the registry answers, the upload to uploads.example.com gets 403 from the proxy, and the agent\'s git push is refused.'} />
+
 ### How the proxy reaches the sandbox
 
 - **Linux (bubblewrap):** the agent runs in new network and pid namespaces —
@@ -217,10 +229,12 @@ refused request gets `403` with `itervox egress: <host>:<port> refused
 
 Every proxy decision is logged with the host and port only (never a path,
 query or header): `egress: allowed` at info, `egress: refused` at warn. The
-run log gets `worker: egress refused: <host>:<port> (<reason>)` once per
+run log gets `worker: egress refused: <host>:<port> (<reason>); add it to agent.egress_allow to allow it` once per
 destination, the [event feed](/guides/pause-and-feed/) an `egress_refused`
 event (run id, reason, host:port), and `/metrics`
 `itervox_egress_decisions_total{outcome="allowed|refused"}`.
+
+<GuideShot name="guides/isolation/02-egress-refused-log" alt="The Logs page for DEMO-1: the worker's isolation line (process via bubblewrap, the writable paths, network: egress allowlist via proxy with the allowed hosts), then a curl upload to uploads.example.com, a warning worker: egress refused: uploads.example.com:443 (not_allowed), the agent saying the upload was refused, and guardrails: refused patch_out: git push origin HEAD" caption="The run's log on the dashboard's Logs page: the sandbox and its allowlist, the refused upload, and the refused push." />
 
 ### Egress plus patches only: the agent cannot push
 
@@ -304,7 +318,9 @@ scripts and run as before, outside the sandbox.
 ## Seeing it
 
 - The run's log states the mechanism and the policy:
-  `worker: isolation: process via bubblewrap; write: …; denied: …; network: allowed`.
+  `worker: isolation: process via bubblewrap; write: …; read-only re-exposed: …; protected policy files: …; denied: …; network: allowed`.
+  With `egress: allowlist` the last part reads
+  `network: egress allowlist via proxy (<allowed hosts>); local ports: <ports>`.
 - The issue detail shows **Sandboxed (bubblewrap)** (or `landlock`,
   `sandbox-exec`) while the run is live; `/api/v1/state` carries it as
   `running[].isolation`.
@@ -329,6 +345,8 @@ Isolation
   default allowlist: model API hosts per backend (claude: api.anthropic.com, console.anthropic.com; codex: …), registries: … (agent.egress_defaults)
   hooks: not sandboxed
 ```
+
+<GuideShot name="guides/isolation/01-sandboxed-run" alt="The issue panel for DEMO-1 with the badges In Progress, running and Sandboxed (bubblewrap); the Now panel says the agent is committing the change and Itervox pushes after its checks, with Guardrails blocked 1 operation" caption="A live sandboxed run: the issue panel's Sandboxed (bubblewrap) badge." />
 
 ## Not covered
 

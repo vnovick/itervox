@@ -1,9 +1,9 @@
-.PHONY: all build referee referee-action-test referee-ci-test verify evals evals-fast evals-live evals-record evals-promote chaos release-check release-hooks-clean govulncheck-check goreleaser-check dev test lint lint-go fmt vet web-deps web-typecheck web-lint web-format web-build web-bundle-budget web-test web-coverage web-spelling coverage clean benchmark settings-schema size-budget no-os-exit no-bare-go deadcode dco-test check-changelog-split e2e fuzz
+.PHONY: all build cli-videos referee referee-action-test referee-ci-test verify evals evals-fast evals-live evals-record evals-promote chaos release-check release-hooks-clean govulncheck-check goreleaser-check dev test lint lint-go fmt vet web-deps web-typecheck web-lint web-format web-build web-bundle-budget web-test web-coverage web-spelling coverage clean benchmark settings-schema size-budget no-os-exit no-bare-go deadcode dco-test check-changelog-split e2e fuzz
 
 # Pin to the toolchain declared in go.mod so `go tool cover` and other tools
-# always use go1.26.11, even on machines where /usr/local/go is an older version.
+# always use go1.26.12, even on machines where /usr/local/go is an older version.
 # Must stay in sync with the `go` directive in go.mod.
-export GOTOOLCHAIN := go1.26.11
+export GOTOOLCHAIN := go1.26.12
 GO_PACKAGES := ./cmd/... ./internal/...
 # Explicit go test timeout: internal/agent alone takes ~8-9 min under -race
 # (SSH process-group tests), too close to go test's 10-minute default.
@@ -28,6 +28,11 @@ build: web-deps web-build
 # (the root has a referee/ directory, the Action, so the binary goes to bin/).
 referee:
 	go build -o bin/referee ./cmd/referee
+
+# cli-videos records the terminal videos in site/public/videos/cli/ with vhs
+# (demo/cli-videos/README.md). VIDEO=name records one tape.
+cli-videos: build referee
+	@demo/cli-videos/record.sh $(VIDEO)
 
 # referee-action-test runs the referee Action's step script against a fake
 # referee binary (fail-on mapping, outputs). Needs bash.
@@ -396,10 +401,11 @@ qa-current-ui:
 guide-shots:
 	cd web && pnpm guide-shots $(GUIDE)
 
-# Record the site's product videos (H.264 MP4 + WebP poster) into
-# site/public/videos/ from web/e2e/guide-videos/*.spec.ts, against the
-# route-mocked dashboard. Needs ffmpeg with libx264. VIDEO=<slug> records
-# one. See web/e2e/guide-videos/README.md. Not part of verify.
+# Guide videos (docs + README): records the route-mocked dashboard flows in
+# web/e2e/guide-videos/*.spec.ts to site/public/videos/<guide>/<slug>.{mp4,webp,gif}
+# and updates site/public/videos/web.manifest.json. Needs ffmpeg (libx264) and
+# `pnpm install` in web/ and site/. VIDEO=<name> records one spec file.
+# See web/e2e/guide-videos/README.md. Not part of verify.
 .PHONY: guide-videos
 guide-videos:
 	cd web && pnpm guide-videos $(VIDEO)

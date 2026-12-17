@@ -424,6 +424,17 @@ func TestRestrictedFolderGlob(t *testing.T) {
 		got, _ := restrictedFolderGlob(folder, project, home)
 		assert.Equal(t, want, got, folder)
 	}
+	// The default --output is the relative "WORKFLOW.md", so projectRoot
+	// can be "." or a relative directory; relative folders must still
+	// resolve inside it.
+	t.Chdir(project)
+	require.NoError(t, os.MkdirAll(filepath.Join(project, "infra"), 0o755))
+	for _, root := range []string{".", "./"} {
+		got, note := restrictedFolderGlob("infra", root, home)
+		assert.Equal(t, "infra/**", got, "root %q: %s", root, note)
+		got, _ = restrictedFolderGlob("new/dir", root, home)
+		assert.Equal(t, "new/dir/**", got, root)
+	}
 	if filepath.Separator == '/' {
 		got, note := restrictedFolderGlob("C:/work/payments", project, home)
 		assert.Empty(t, got)

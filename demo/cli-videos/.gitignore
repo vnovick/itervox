@@ -1,0 +1,5 @@
+out/
+.itervox/rules.local.json
+.itervox/settings.local.jsonc
+WORKFLOW.md.bak
+.WORKFLOW.md.lock

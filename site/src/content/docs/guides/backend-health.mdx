@@ -5,6 +5,8 @@ sidebar:
   order: 9
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 Claude and Codex both stop working when an account reaches its usage limit,
 and both publish (most of the time) when the limit resets. Itervox reads
 those signals so that a limit does not burn through retries or fail issues:
@@ -75,6 +77,10 @@ the daemon's log directory (runtime state; never commit it).
   `ineligibleReason: "backend_limited"` on held issues
   ([API reference](/api-reference/#backend-health)).
 
+<GuideShot name="guides/backend-health/01-status-strip" alt={'The dashboard status strip with the chips Claude limited until its reset time, 1 held, 2 rerouted, a Clear Claude button, Codex@build-1 probing (DEMO-15) with Clear, and Auto-switched 2'} caption={'The status strip shows a chip, with Clear, for each backend that is not healthy.'} />
+
+<GuideShot name="guides/backend-health/02-settings-rate-limits" alt={'Settings, Rate limits and failover: the agent backends Claude limited and Codex@build-1 probing, each with Clear, then the Backend fallback, Rate-limit automations and switch cap sections'} caption={'Settings → Rate limits & failover lists the same breakers and says where backend_fallback is set.'} />
+
 ### Closing a breaker early
 
 If you know the backend is available again (for example, you switched the
@@ -126,7 +132,10 @@ example with an implementer on each backend
 
 The block is read when the configuration loads: a hand edit of the settings
 file (or `WORKFLOW.md`) reloads the daemon and applies it. It has no runtime
-setter, and the Settings page shows it read-only outside its JSON view.
+setter. The **Rate limits & failover** card only describes it and points to
+`.itervox/settings.jsonc`. **All settings** shows it as read-only JSON; you
+can change it in the JSON view, and a save there takes effect at the next
+restart or reload.
 
 ### What a switch does
 

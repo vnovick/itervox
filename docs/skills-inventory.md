@@ -24,7 +24,7 @@ The Capabilities tiles are Skills, Subagents, Plugins, MCP Servers, Hooks, Instr
 | Codex custom prompts | `~/.codex/prompts/*.md` (top level; run as `/prompts:<name>`, listed in `Prompts`) | codex |
 | Codex superpowers hooks | `~/.codex/superpowers/hooks/hooks.json` | codex |
 | Marketplace provenance | `~/.agents/.skill-lock.json` | (overlay) |
-| omp skills | `.omp/skills/<name>/SKILL.md` in the project and every parent up to the repository root (closest first), `<omp agent dir>/skills/<name>/SKILL.md` (one level; `description` required, `name` defaults to the directory, `enabled: false` skipped; source `project-omp` / `user-omp`) | omp |
+| omp skills | `.omp/skills/<name>/SKILL.md` in the project and every parent up to the repository root (closest first), `<omp agent dir>/skills/<name>/SKILL.md` (one level; `description` required, `name` defaults to the directory, `enabled: false` skipped; `globs` kept as the skill's `TriggerPatterns`; source `project-omp` / `user-omp`) | omp |
 | omp agents | the nearest `.omp/agents/*.md` at or above the project, `<omp agent dir>/agents/*.md` (`name` and `description` required; listed as subagents) | omp |
 | omp commands | `<project>/.omp/commands/*.md`, `<omp agent dir>/commands/*.md` (run as `/<name>`, listed in `Commands`) | omp |
 | omp prompts | `<project>/.omp/prompts/*.md`, `<omp agent dir>/prompts/*.md` (Codex-format templates run as `/prompts:<name>`, listed in `Prompts`) | omp |
@@ -199,6 +199,7 @@ internal/skills/
 ├── scan_instructions.go # CLAUDE.md / AGENTS.md (recursive, capped)
 ├── scan_codex.go        # Codex 8-path scanner + .skill-lock provenance
 ├── scan_omp.go          # Oh My Pi .omp/ + agent dir (skills, agents, commands, MCP, hooks, docs)
+├── scan_omp_dirs.go     # per-directory omp readers (commands, MCP, hooks, rules, prompts, context files)
 ├── scan_omp_walk.go     # which parent .omp/ directories each omp kind is read from
 ├── scan_omp_code.go     # omp tools, extensions, rules, prompts, plugin registries (listed, never run)
 ├── analyze_omp.go       # OMP_PROJECT_CODE

@@ -17,6 +17,7 @@ defineGuideShots('crew-mode', [
   {
     slug: '02-dashboard-crew',
     scenario: dashboardScenario,
+    live: true,
     mocks: dashboardMocks,
     ready: async (p) => {
       await ready(p);
@@ -26,6 +27,7 @@ defineGuideShots('crew-mode', [
   {
     slug: '03-board-off',
     scenario: dashboardScenario,
+    live: true,
     mocks: dashboardMocks,
     ready: async (p) => {
       await ready(p);
@@ -36,6 +38,7 @@ defineGuideShots('crew-mode', [
   {
     slug: '04-board-crew',
     scenario: dashboardScenario,
+    live: true,
     mocks: dashboardMocks,
     ready: async (p) => {
       await ready(p);
@@ -49,6 +52,7 @@ defineGuideShots('crew-mode', [
     // brings the rows back); the board stays below.
     slug: '05-floor',
     scenario: dashboardScenario,
+    live: true,
     mocks: dashboardMocks,
     ready: async (p) => {
       await ready(p);
@@ -60,6 +64,7 @@ defineGuideShots('crew-mode', [
   {
     slug: '05b-floor-and-board',
     scenario: dashboardScenario,
+    live: true,
     mocks: dashboardMocks,
     viewport: { width: 1280, height: 1900 },
     ready: async (p) => {
@@ -76,6 +81,7 @@ defineGuideShots('crew-mode', [
     // up: what a 1280×800 screen shows.
     slug: '05c-floor-folded',
     scenario: dashboardScenario,
+    live: true,
     mocks: dashboardMocks,
     viewport: { width: 1280, height: 800 },
     ready: async (p) => {
@@ -92,6 +98,7 @@ defineGuideShots('crew-mode', [
   {
     slug: '05d-board-folded',
     scenario: dashboardScenario,
+    live: true,
     mocks: dashboardMocks,
     ready: async (p) => {
       await ready(p);
@@ -104,6 +111,7 @@ defineGuideShots('crew-mode', [
   {
     slug: '06-running-crew',
     scenario: dashboardScenario,
+    live: true,
     mocks: dashboardMocks,
     ready: async (p) => {
       await ready(p);
@@ -118,6 +126,7 @@ defineGuideShots('crew-mode', [
   {
     slug: '07-now-crew',
     scenario: dashboardScenario,
+    live: true,
     mocks: dashboardMocks,
     route: `/?issue=${RUNNING}`,
     ready: async (p) => {
@@ -132,6 +141,7 @@ defineGuideShots('crew-mode', [
   {
     slug: '08-agents-crew',
     scenario: crewAgentsScenario,
+    live: true,
     mocks: crewAgentsMocks,
     route: '/agents',
     // Tall enough that the roster fits under the sticky top bar.
@@ -147,6 +157,7 @@ defineGuideShots('crew-mode', [
   {
     slug: '09-agents-off',
     scenario: crewAgentsScenario,
+    live: true,
     mocks: crewAgentsMocks,
     route: '/agents',
     viewport: { width: 1280, height: 1500 },

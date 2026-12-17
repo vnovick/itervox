@@ -11,7 +11,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { bootApp } from '../fixtures/commands';
-import { HOLD_SSE } from '../fixtures/holdSse';
+import { liveEventStream } from '../guide-videos/record';
 import type { MockApiHandle } from '../fixtures/mockApi';
 import type { Scenario } from '../fixtures/scenarios';
 
@@ -35,6 +35,12 @@ export interface GuideShot {
   crop?: (page: Page) => Locator;
   /** CSS px of page kept around `crop` (default 12). */
   pad?: number;
+  /**
+   * Keep /api/v1/events open (the guide videos' live stream), so the status
+   * bar reads Live instead of Reconnecting. Use it when the shot shows the
+   * top bar.
+   */
+  live?: boolean;
   /** Viewport in CSS px; default 1440×900. */
   viewport?: { width: number; height: number };
 }
@@ -103,8 +109,7 @@ export function defineGuideShots(guide: string, shots: GuideShot[]): void {
           if (shot.viewport) await page.setViewportSize(shot.viewport);
           // The app keeps its theme in localStorage, not prefers-color-scheme.
           await page.addInitScript((t) => window.localStorage.setItem('theme', t), theme);
-          // A live daemon keeps its event stream open: no "Reconnecting…".
-          await page.addInitScript(HOLD_SSE);
+          if (shot.live) await page.addInitScript(liveEventStream);
           await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: theme });
           await bootApp(page, {
             scenario: shot.scenario,

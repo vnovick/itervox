@@ -97,12 +97,6 @@ code,
 }
 
 /* Type */
-.num {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  letter-spacing: 0.06em;
-  color: var(--accent-text);
-}
 .eyebrow {
   font-size: 12px;
   letter-spacing: 0.16em;

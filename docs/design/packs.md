@@ -1,7 +1,7 @@
 # Packs: format and manifest (v1 draft)
 
-**Status:** v1 implemented on `packs/v1` except signatures, a registry and
-automations/evals wiring; see
+**Status:** v1 shipped in 0.3.4 (#365) except signatures, a registry, licence
+checks, a project-wide `permission_mode` and automations/evals wiring; see
 `site/src/content/docs/guides/packs.mdx` for what ships.
 **Date:** 2026-11-28
 

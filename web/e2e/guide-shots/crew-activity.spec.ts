@@ -105,6 +105,7 @@ defineGuideShots('crew-activity', [
   {
     slug: 'a01-floor-activity',
     scenario,
+    live: true,
     mocks,
     ready: async (p) => {
       await crewOn(p);
@@ -117,6 +118,7 @@ defineGuideShots('crew-activity', [
   {
     slug: 'a02-list-activity',
     scenario,
+    live: true,
     mocks,
     ready: async (p) => {
       await crewOn(p);

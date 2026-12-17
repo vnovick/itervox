@@ -1,116 +1,101 @@
-// Shots for site/src/content/docs/guides/plan-and-review.mdx: an issue held
-// for a plan, the drafted plan (steps, flow, questions, Done means), the
-// split into sub-issues, and the companion's Review mode.
+// Shots for site/src/content/docs/guides/plan-and-review.mdx: an issue's
+// Plan tab, the plan's parts in the companion (flow, open questions, Done
+// means), the companion's header, a split plan's sub-issues, and Review
+// mode's plan vs. diff and change map.
 
 import { expect, type Page } from '@playwright/test';
 import { defineGuideShots } from './shoot';
 import {
-  draftMocks,
-  draftScenario,
-  draftingMocks,
-  ISSUE,
-  reviewMocks,
-  reviewScenario,
-  splitMocks,
+  RECEIPT_ID,
+  ROUNDING_ID,
+  SEARCH_ID,
+  planMocks as mocks,
+  planScenario as scenario,
 } from './fixtures/plan-and-review';
 
-const companion = `/companion/${ISSUE}`;
-const planView = (p: Page) => p.getByTestId('plan-view');
+const dialog = (p: Page, id: string) => p.getByRole('dialog', { name: id });
+const region = (name: string | RegExp) => (p: Page) => p.getByRole('region', { name });
+const drafted = (p: Page) => expect(p.getByTestId('plan-step-s1')).toBeVisible();
+const companion = `/companion/${RECEIPT_ID}`;
+const review = `/companion/${ROUNDING_ID}`;
 
-async function planReady(p: Page) {
-  await expect(planView(p).getByTestId('plan-step-s4')).toBeVisible();
-  await expect(planView(p).getByTestId('plan-flow')).toBeVisible();
+async function planTab(p: Page, id: string) {
+  await dialog(p, id).getByRole('tab', { name: 'Plan' }).click();
+  await expect(dialog(p, id).getByTestId('plan-view')).toBeVisible();
 }
 
 defineGuideShots('plan-and-review', [
   {
-    slug: '01-held-for-a-plan',
-    scenario: draftScenario,
-    mocks: draftMocks,
+    slug: '01-plan-tab',
+    scenario,
+    mocks,
+    route: `/?issue=${RECEIPT_ID}`,
+    viewport: { width: 1440, height: 1100 },
     ready: async (p) => {
-      await p.getByRole('region', { name: 'Issues' }).scrollIntoViewIfNeeded();
-      await expect(
-        p.getByTestId('why-idle-chip').filter({ hasText: 'Needs an approved plan' }),
-      ).toBeVisible();
+      await planTab(p, RECEIPT_ID);
+      await drafted(p);
+      await expect(p.getByTestId('plan-flow')).toBeVisible();
     },
-    crop: (p) => p.getByRole('region', { name: 'Issues' }),
-    viewport: { width: 1280, height: 900 },
+    crop: (p) => dialog(p, RECEIPT_ID),
+    pad: 0,
   },
   {
-    slug: '02-plan-tab',
-    scenario: draftScenario,
-    mocks: draftMocks,
-    route: `/?issue=${ISSUE}`,
-    ready: async (p) => {
-      await p.getByRole('tab', { name: 'Plan' }).click();
-      await planReady(p);
-    },
-    crop: (p) => p.getByRole('dialog'),
+    slug: '02-flow',
+    scenario,
+    mocks,
+    route: companion,
+    ready: (p) => expect(p.getByTestId('plan-flow')).toBeVisible(),
+    crop: region('How the flow changes'),
   },
   {
-    slug: '03-companion-plan',
-    scenario: draftScenario,
-    mocks: draftMocks,
-    route: `${companion}?mode=plan`,
-    ready: planReady,
+    slug: '03-open-questions',
+    scenario,
+    mocks,
+    route: companion,
+    ready: drafted,
+    crop: region(/^Open questions/),
   },
   {
-    slug: '04-flow',
-    scenario: draftScenario,
-    mocks: draftMocks,
-    route: `${companion}?mode=plan`,
-    ready: planReady,
-    crop: (p) => p.getByTestId('plan-flow'),
+    slug: '04-done-means',
+    scenario,
+    mocks,
+    route: companion,
+    ready: drafted,
+    crop: region('Done means'),
   },
   {
-    slug: '05-questions-and-approve',
-    scenario: draftScenario,
-    mocks: draftMocks,
-    route: `${companion}?mode=plan`,
-    ready: async (p) => {
-      await planReady(p);
-      await p
-        .getByTestId('plan-question-q2')
-        .getByRole('button', { name: /Every comment/ })
-        .click();
-      await p.getByTestId('plan-actions').scrollIntoViewIfNeeded();
-    },
-    crop: (p) => p.getByTestId('plan-actions').locator('xpath=..'),
+    slug: '05-companion-header',
+    scenario,
+    mocks,
+    route: companion,
+    viewport: { width: 900, height: 600 },
+    ready: drafted,
+    crop: (p) => p.getByTestId('companion').locator('header'),
   },
   {
-    slug: '06-drafting',
-    scenario: draftScenario,
-    mocks: draftingMocks,
-    route: `${companion}?mode=plan`,
-    ready: (p) => expect(planView(p).getByTestId('plan-status')).toBeVisible(),
-    crop: planView,
-  },
-  {
-    slug: '07-split',
-    scenario: draftScenario,
-    mocks: splitMocks,
-    route: `${companion}?mode=plan`,
+    slug: '06-split-sub-issues',
+    scenario,
+    mocks,
+    route: `/companion/${SEARCH_ID}`,
     ready: (p) => expect(p.getByTestId('plan-children')).toBeVisible(),
-    viewport: { width: 1280, height: 720 },
+    crop: (p) => p.getByTestId('plan-view'),
   },
   {
-    slug: '08-review',
-    scenario: reviewScenario,
-    mocks: reviewMocks,
-    route: `${companion}?mode=review`,
-    ready: async (p) => {
-      await expect(p.getByTestId('review-mode')).toBeVisible();
-      await expect(p.getByTestId('plan-vs-diff-s1')).toBeVisible();
-    },
+    slug: '07-plan-vs-diff',
+    scenario,
+    mocks,
+    route: review,
+    // Narrow, so the step pills wrap and stay readable.
+    viewport: { width: 720, height: 900 },
+    ready: (p) => expect(p.getByTestId('review-mode')).toBeVisible(),
+    crop: region('Plan vs. diff'),
   },
   {
-    slug: '09-review-file',
-    scenario: reviewScenario,
-    mocks: reviewMocks,
-    route: `${companion}?mode=review`,
-    ready: async (p) => {
-      await p.getByRole('button', { name: 'flush.go', exact: true }).click();
-      await expect(p.getByTestId('diff-viewer')).toBeVisible();
-    },
+    slug: '08-change-map',
+    scenario,
+    mocks,
+    route: review,
+    ready: (p) => expect(p.getByTestId('review-mode')).toBeVisible(),
+    crop: region('Change map'),
   },
 ]);
