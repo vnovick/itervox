@@ -160,5 +160,44 @@
     "targetSection": "Split into sub-issues",
     "readme": false,
     "durationSec": 31.4
+  },
+  {
+    "slug": "automation-queue/watch-the-queue-drain",
+    "files": {
+      "mp4": "/videos/automation-queue/watch-the-queue-drain.mp4",
+      "poster": "/videos/automation-queue/watch-the-queue-drain.webp"
+    },
+    "title": "Watch the automation queue drain",
+    "caption": "Triggered automations wait for a free worker or a finished blocker; as runs end, the queue drains into Running, and the blocked entry starts once its blocker is done.",
+    "targetGuide": "site/src/content/docs/guides/automation-queue.mdx",
+    "targetSection": "Dashboard queue panels",
+    "readme": false,
+    "durationSec": 20.3
+  },
+  {
+    "slug": "local-models/profile-on-a-local-model-server",
+    "files": {
+      "mp4": "/videos/local-models/profile-on-a-local-model-server.mp4",
+      "poster": "/videos/local-models/profile-on-a-local-model-server.webp"
+    },
+    "title": "A profile on a local model server",
+    "caption": "Create a Codex profile on the Agents page, give it a model your server serves, and point it at the model server on this machine.",
+    "targetGuide": "site/src/content/docs/guides/local-models.mdx",
+    "targetSection": "2. Point a profile at it",
+    "readme": false,
+    "durationSec": 38
+  },
+  {
+    "slug": "playbooks/run-a-playbook-on-an-issue",
+    "files": {
+      "mp4": "/videos/playbooks/run-a-playbook-on-an-issue.mp4",
+      "poster": "/videos/playbooks/run-a-playbook-on-an-issue.webp"
+    },
+    "title": "Run a playbook on an issue",
+    "caption": "The bug-fix playbook is chosen from the issue’s title, pinned in the issue detail, and the run that starts with it logs its decisions and takes a steering chip.",
+    "targetGuide": "site/src/content/docs/guides/playbooks.mdx",
+    "targetSection": "How a playbook is chosen",
+    "readme": false,
+    "durationSec": 21.4
   }
 ]

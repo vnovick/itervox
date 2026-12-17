@@ -5,6 +5,9 @@ sidebar:
   order: 13
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 Itervox runs agent CLIs, and most of them can talk to a model server other
 than their vendor's. Point one at a server on your own machine and that
 profile's runs cost nothing per token, and your code and prompts never leave
@@ -87,6 +90,10 @@ same flags, resume and parsing. The **Model server** field on the Agents page
 edits the same key (`modelServer` on `PUT /api/v1/settings/profiles/{name}`:
 left out keeps it, `""` clears it).
 
+<GuideShot name="guides/local-models/01-model-server-field" alt={'The Model server field set to http://127.0.0.1:8080, with the help text: Itervox sets ANTHROPIC_BASE_URL when it runs the agent; its runs get their own quota pool and longer timeouts'} caption={'The Model server field on a Claude profile names the variable Itervox sets for it.'} />
+
+<GuideVideo name="local-models/profile-on-a-local-model-server" title={'A profile on a local model server'} caption={'Create a Codex profile, give it a model the server serves with --model, and point it at the model server on this machine (Codex wants the /v1 path).'} />
+
 - **Claude Code** gets `ANTHROPIC_BASE_URL`; give the URL without `/v1`. If
   the server wants a key, put `ANTHROPIC_AUTH_TOKEN` in `.itervox/.env`, not
   in the command.
@@ -98,6 +105,8 @@ left out keeps it, `""` clears it).
   provider you define in `opencode.json` (base URL
   `http://127.0.0.1:<port>/v1`); choose it with `--model <provider>/<model>`.
   See [Agent backends](/guides/backends/#opencode).
+
+<GuideShot name="guides/local-models/02-opencode-own-config" alt={'The Model server field on an OpenCode profile, empty, with the note: OpenCode reads its model server from its own config, not from this field'} caption={'On an OpenCode or Cursor profile the field says the CLI reads its server from its own config.'} />
 
 The URL can be a variable, `model_server: $LOCAL_MODEL_URL`, read from the
 environment or `.itervox/.env` when the config loads; an unset variable stops

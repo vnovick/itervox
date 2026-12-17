@@ -5,6 +5,8 @@ sidebar:
   order: 6
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 Claude vs Codex debate is a planning workflow for issues where two strong models may reasonably choose different approaches.
 
 Use it for architecture decisions, risky refactors, migration strategy, performance tradeoffs, and release-blocker analysis. Do not use it for routine implementation work where a single focused profile is enough.
@@ -60,6 +62,10 @@ agent:
       soul_file: .itervox/agents/debate-moderator/SOUL.md
       instructions_file: .itervox/agents/debate-moderator/INSTRUCTIONS.md
 ```
+
+The Agents page has templates for the three roles under **Start From A Template**: Planner Claude, Planner Codex and Debate Moderator. They are comment-only, and their prompts mark the plans with `ITERVOX PLAN CLAUDE` and `ITERVOX PLAN CODEX` instead of the HTML-comment sentinels used below, so keep one convention across the three profiles.
+
+<GuideShot name="guides/claude-vs-codex-debate/01-planner-template" alt={'The profile editor opened from the Planner Codex template: backend Codex, model gpt-5.3-codex, only Comment on current issue checked, and instructions starting You are a planning specialist running on Codex'} caption={'The Planner Codex template: a comment-only profile on Codex.'} />
 
 The corresponding profile files:
 
@@ -129,6 +135,8 @@ automations:
 :::note
 `tracker_comment_added` is poll-derived and currently observes the latest comment between polls. Automation filters do not regex-match tracker comment bodies today, so the moderator must inspect `{{ trigger.comment_body }}` and `{{ issue.comments }}` in its prompt. For production debate workflows, prefer native multi-step workflow execution once available.
 :::
+
+<GuideShot name="guides/claude-vs-codex-debate/02-debate-comments" alt={'The issue detail’s Agent reviews list with three comments: ITERVOX PLAN CLAUDE, ITERVOX PLAN CODEX, and the debate decision'} caption={'The two plans and the moderator’s decision, as the issue detail lists agent comments.'} />
 
 ## Safety Rules
 
