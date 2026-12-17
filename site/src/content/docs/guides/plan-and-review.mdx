@@ -3,6 +3,8 @@ title: Plan and review an issue — the companion window
 description: Have a planner agent draft an issue's plan as steps, a flow diagram and open questions, approve it to start the worker, then review the result against the plan in one window beside your editor.
 ---
 
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 Before an agent writes code, Itervox can draft a **plan** for the issue:
 the steps it will take, a diagram of how the change moves through the
 code, the decisions it needs from you, and the checks that will show it
@@ -46,6 +48,8 @@ switch modes yourself.
    `.itervox/handoff/<time>_plan.md`, so it is first in the **Prior Agent
    Handoffs** block.
 
+<GuideVideo name="plan-and-review/draft-and-approve-a-plan" title="Draft and approve a plan" caption="Have a planner draft the issue’s plan (steps, a flow diagram, open questions, Done means), answer its questions, and approve it to start the worker." />
+
 ### Split into sub-issues
 
 A plan whose steps are independent enough can run as several issues at
@@ -70,6 +74,8 @@ tracker issue per step:
   is refused: move it out first.
 - If the tracker fails part way, the sub-issues already made are kept and
   shown with the error; **Continue split** creates only the missing ones.
+
+<GuideVideo name="plan-and-review/split-into-sub-issues" title="Split a plan into sub-issues" caption="Split a multi-step plan into one tracker issue per step: independent steps start in parallel, a step that depends on another waits for it." />
 
 The tracker records one blocker per sub-issue (the issue it is created
 from). A step that depends on several others is blocked by the last of
@@ -100,3 +106,5 @@ control.
   [lane](/guides/lanes/) flag.
 - Click a file to read its diff; findings and [evidence](/guides/evidence/)
   sit beside it.
+
+<GuideVideo name="plan-and-review/review-the-change" title="Review the change against the plan" caption="The companion’s Review mode: each plan step done or not, files the plan did not mention, the change map, and a file’s diff with its findings and the evidence." />
