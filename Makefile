@@ -396,6 +396,14 @@ qa-current-ui:
 guide-shots:
 	cd web && pnpm guide-shots $(GUIDE)
 
+# Record the site's product videos (H.264 MP4 + WebP poster) into
+# site/public/videos/ from web/e2e/guide-videos/*.spec.ts, against the
+# route-mocked dashboard. Needs ffmpeg with libx264. VIDEO=<slug> records
+# one. See web/e2e/guide-videos/README.md. Not part of verify.
+.PHONY: guide-videos
+guide-videos:
+	cd web && pnpm guide-videos $(VIDEO)
+
 # Alias for the real-daemon Lane-3 specs. Same prerequisites as `make e2e`.
 .PHONY: qa-daemon
 qa-daemon: e2e

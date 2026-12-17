@@ -76,7 +76,10 @@ type ReviewContinueRequest struct {
 type ReviewContinueInput struct {
 	// Plan is an approved plan rendered for the run's handoff dir
 	// (issueplan.RenderHandoff); "" for a review.
-	Plan         string
+	Plan string
+	// PlanChecks are the approved plan's checks; each becomes required
+	// evidence (plan-1, …) for the issue's later worker runs.
+	PlanChecks   []string
 	Note         string
 	Comments     []ReviewContinueComment
 	MoveToActive bool

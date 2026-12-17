@@ -1,9 +1,12 @@
 import type { PlanFlowEdge, PlanFlowNode } from '../../../types/schemas';
 
-/** Horizontal distance between two layers of the plan's flow. */
-export const LAYER_GAP_X = 230;
+/**
+ * Horizontal distance between two layers of the plan's flow: a 180 px node
+ * plus room for an edge label between two layers.
+ */
+export const LAYER_GAP_X = 330;
 /** Vertical distance between two nodes of one layer. */
-export const ROW_GAP_Y = 90;
+export const ROW_GAP_Y = 100;
 /** How far a layer that an edge jumps over drops. */
 export const SKIP_OFFSET_Y = 80;
 

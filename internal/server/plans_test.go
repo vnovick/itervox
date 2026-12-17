@@ -96,6 +96,7 @@ func draftPlan() issueplan.Plan {
 	rec := 0
 	return issueplan.Plan{Identifier: "ENG-1", Status: issueplan.StatusDraft, Revision: 3, Grounded: true,
 		Summary: "Retry safely.", Steps: []issueplan.Step{{ID: "s1", Title: "Add lookup", Files: []string{"a.go"}}},
+		Checks:    []string{"go test ./... passes"},
 		Questions: []issueplan.Question{{ID: "q1", Text: "Fail?", Options: []string{"yes", "no"}, Recommended: &rec}}}
 }
 
@@ -200,6 +201,7 @@ func TestApprovePlanQueuesTheRenderedPlan(t *testing.T) {
 	assert.Contains(t, q[0].Plan, "# Approved plan")
 	assert.Contains(t, q[0].Plan, "Add lookup")
 	assert.Contains(t, q[0].Plan, "Decision: no")
+	assert.Equal(t, []string{"go test ./... passes"}, q[0].PlanChecks, "the checks become required evidence")
 
 	rec = doJSON(t, rig.srv, http.MethodPost, "/api/v1/issues/ENG-1/plan/approve", op, nil)
 	assert.Equal(t, http.StatusConflict, rec.Code, "an approved plan is not a draft")

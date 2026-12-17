@@ -971,6 +971,12 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	// until a plan is requested.
 	planSvc := newPlanService(ctx, orch, cfg, tr, runner, workflowPath, agentSessionsDir)
 	defer planSvc.Close()
+	// The plan gate (agent.plan_required_labels): approvals from the plan
+	// files, and drafts for the issues it holds.
+	seedPlanGate(orch, cfg.Agent.PlanRequiredLabels, planSvc.store)
+	if len(cfg.Agent.PlanRequiredLabels) > 0 {
+		orch.SetPlanRequiredHook(planSvc.planRequired)
+	}
 
 	// System visibility: the run monitor (sysmon_wire.go).
 	runMon, removeRunMon := startRunMonitor(ctx, cfg, workflowPath, orch)

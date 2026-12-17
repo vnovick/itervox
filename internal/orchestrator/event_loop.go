@@ -32,6 +32,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	state := NewState(o.cfg)
 	// CORE-046: the ring survives a WORKFLOW.md reload via cmd/itervox.
 	state.RecentFailures = o.seedFailures
+	state.PlanApprovals = o.seededPlanApprovals()
 	o.seedFailures = nil
 	// M6-close V3: the acks for that ring come with it.
 	state.FailureAcks = o.seedFailureAcks
@@ -467,6 +468,9 @@ func (o *Orchestrator) applyTrackerPoll(ctx context.Context, state State, res *t
 		// critical_path itself or a State assembled outside the loader.
 		sorted = SortForDispatchCriticalPath(issues, tickGraphMetrics)
 	}
+	// The plan gate drafts ahead: every held candidate is noted, whether or
+	// not a slot is free.
+	o.notePlanRequiredCandidates(&state, sorted)
 	for _, issue := range sorted {
 		if AvailableSlots(state) <= 0 {
 			slog.Debug("orchestrator: no slots available, stopping dispatch",
@@ -2149,6 +2153,8 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 	case EventSetDepsOverride:
 		state = o.applyDepsOverrideEvent(state, ev)
 
+	case EventPlanApproval:
+		applyPlanApproval(&state, ev)
 	case EventSetPlaybookOverride: // #218
 		o.applyPlaybookOverrideEvent(&state, ev)
 

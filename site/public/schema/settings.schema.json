@@ -330,6 +330,23 @@
           "type": "string",
           "x-itervox-group": "Core"
         },
+        "plan_auto_draft": {
+          "default": true,
+          "description": "Draft a plan for an issue held as plan_required that has none yet. Off: the issue waits until someone drafts one. Read at load time.",
+          "title": "Draft plans automatically",
+          "type": "boolean",
+          "x-itervox-group": "Review"
+        },
+        "plan_required_labels": {
+          "default": [],
+          "description": "Issues with one of these labels wait as plan_required until their plan is approved on the Plan tab. Empty: no issue needs a plan. Read at load time.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Labels that need a plan",
+          "type": "array",
+          "x-itervox-group": "Review"
+        },
         "planner_profile": {
           "default": "",
           "description": "Agent profile that drafts an issue's plan before a worker starts. Empty: the reviewer profile, else agent.command.",

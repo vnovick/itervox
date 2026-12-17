@@ -21,6 +21,8 @@ describe('ineligibleReasonLabel', () => {
       ['backend_limited', 'Agent backend limited'],
       // #193: the worktree branch is checked out in another worktree.
       ['branch_in_use', 'Branch checked out elsewhere'],
+      // agent.plan_required_labels: the issue waits for an approved plan.
+      ['plan_required', 'Needs an approved plan'],
       ['missing_fields', 'Missing required fields'],
       ['terminal_state', 'Not in an active state'],
       ['not_active_state', 'Not in an active state'],
