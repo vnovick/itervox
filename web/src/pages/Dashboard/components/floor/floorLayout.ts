@@ -19,6 +19,8 @@ const DESK_W = 38;
 const MAX_LOCAL = 8;
 const MAX_ROW = 6;
 const SLOT_W = 60;
+/** Where the lobby's waiting line starts, clear of the vending machine. */
+const LOBBY_LINE = 70;
 /** The hallway between the two rows of rooms. */
 const HALL_H = 26;
 /** A doorway: a person (18 px wide) fits with room to spare. */
@@ -182,7 +184,9 @@ export function computeFloorLayout(
   const hallY = topY + topH;
   const by = hallY + HALL_H;
   const helpW = Math.max(110, 20 + help.length * SLOT_W);
-  const lobbyMin = 60 + Math.max(2, lobby.length) * SLOT_W;
+  // Room for the vending machine and its customer, the line, and the
+  // elevator with its door.
+  const lobbyMin = 120 + Math.max(2, lobby.length) * SLOT_W;
   const w = Math.max(x, 4 + helpW + 6 + lobbyMin + 4, 360, Math.floor(minW));
   const lobbyX = 4 + helpW + 6;
   const lobbyW = w - lobbyX - 4;
@@ -207,7 +211,7 @@ export function computeFloorLayout(
     h: 74,
     // One door by the waiting line, one by the elevator.
     doors: [
-      { x: lobbyX + 79, y: by },
+      { x: lobbyX + 109, y: by },
       { x: lobbyX + lobbyW - 62, y: by },
     ],
     aisleY: by + 24,
@@ -224,7 +228,7 @@ export function computeFloorLayout(
     );
   });
   lobby.forEach((e, i) => {
-    people.push(person(e.id, e.state, lobbyX + 40 + i * SLOT_W, by + 24, false));
+    people.push(person(e.id, e.state, lobbyX + LOBBY_LINE + i * SLOT_W, by + 24, false));
   });
   return {
     w,
@@ -235,7 +239,7 @@ export function computeFloorLayout(
     elevator: { x: lobbyX + lobbyW - 26, y: by + 24 },
     corridorY: hallY + 10,
     hall: { y: hallY, h: HALL_H },
-    vending: { x: lobbyX + 24, y: by + 26 },
+    vending: { x: lobbyX + 30, y: by + 26 },
     billboard: w - 4 - x >= 80 ? { x, y: topY, w: w - 4 - x, h: topH } : null,
     more: waiting.length - lobby.length + Math.max(0, inputs.length - help.length),
   };

@@ -49,6 +49,7 @@ describe('uiStore', () => {
       'rulesPreviewProfile',
       'rulesView',
       'sessionsLiveTerminal', // #298 — live terminal vs snapshot
+      'sessionsView', // crew mode: the live panel shows the Floor or the list
       'settingsLayer',
       'settingsView',
       'timelineAutomationOnly',
@@ -96,13 +97,15 @@ describe('uiStore', () => {
     expect(useUIStore.getState().expandedPausedId).toBe('ENG-99');
   });
 
-  it('crew mode: remembered in localStorage, and leaving it leaves the Floor view', () => {
+  it('crew mode and its sessions view are remembered in localStorage', () => {
     useUIStore.getState().setCrewMode(true);
-    useUIStore.getState().setDashboardViewMode('floor');
     expect(localStorage.getItem('itervox.crewMode')).toBe('1');
+    expect(useUIStore.getState().sessionsView).toBe('floor'); // the default
+    useUIStore.getState().setSessionsView('list');
+    expect(localStorage.getItem('itervox.sessionsView')).toBe('list');
     useUIStore.getState().setCrewMode(false);
     expect(useUIStore.getState().crewMode).toBe(false);
-    expect(useUIStore.getState().dashboardViewMode).toBe('board');
     expect(localStorage.getItem('itervox.crewMode')).toBe('0');
+    useUIStore.getState().setSessionsView('floor');
   });
 });

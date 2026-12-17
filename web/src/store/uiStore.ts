@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import type { MemoryEntry, MemoryScope, MemoryType } from '../types/schemas';
 
-type ViewMode = 'board' | 'list' | 'agents' | 'deps' | 'notifications' | 'floor';
+type ViewMode = 'board' | 'list' | 'agents' | 'deps' | 'notifications';
+/** Crew mode's live panel: the sessions list or the Floor. */
+export type SessionsView = 'list' | 'floor';
 
 export type AutomationsTab = 'configure' | 'activity';
 
@@ -36,12 +38,22 @@ export const DEFAULT_MEMORY_FILTERS: MemoryFilters = {
 };
 
 const CREW_MODE_KEY = 'itervox.crewMode';
+const SESSIONS_VIEW_KEY = 'itervox.sessionsView';
 
 function readCrewMode(): boolean {
   try {
     return localStorage.getItem(CREW_MODE_KEY) === '1';
   } catch {
     return false;
+  }
+}
+
+/** The Floor unless the viewer picked the list (crew mode only). */
+function readSessionsView(): SessionsView {
+  try {
+    return localStorage.getItem(SESSIONS_VIEW_KEY) === 'list' ? 'list' : 'floor';
+  } catch {
+    return 'floor';
   }
 }
 
@@ -69,6 +81,9 @@ interface UIState {
   // Crew mode: agents shown as pixel people, plus the Floor view. A
   // per-viewer preference, kept in this browser's localStorage.
   crewMode: boolean;
+  // In crew mode, the live panel shows the Floor or the sessions list
+  // (the board stays below either way). Kept in localStorage too.
+  sessionsView: SessionsView;
 
   // Timeline page chip — restrict to runs with an automationId.
   timelineAutomationOnly: boolean;
@@ -115,6 +130,7 @@ interface UIActions {
   setLogsAutomationOnly: (value: boolean) => void;
   setSessionsLiveTerminal: (value: boolean) => void;
   setCrewMode: (on: boolean) => void;
+  setSessionsView: (view: SessionsView) => void;
   setLogsIssueSearch: (search: string) => void;
   setTimelineAutomationOnly: (value: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
@@ -143,6 +159,7 @@ export const useUIStore = create<UIState & UIActions>((set) => ({
   logsAutomationOnly: false,
   sessionsLiveTerminal: true,
   crewMode: readCrewMode(),
+  sessionsView: readSessionsView(),
   logsIssueSearch: '',
   timelineAutomationOnly: false,
   commandPaletteOpen: false,
@@ -190,12 +207,15 @@ export const useUIStore = create<UIState & UIActions>((set) => ({
     } catch {
       // Private mode or blocked storage: the choice lasts this page only.
     }
-    // Leaving crew mode leaves the Floor view too.
-    set((s) => ({
-      crewMode,
-      dashboardViewMode:
-        !crewMode && s.dashboardViewMode === 'floor' ? 'board' : s.dashboardViewMode,
-    }));
+    set({ crewMode });
+  },
+  setSessionsView: (sessionsView) => {
+    try {
+      localStorage.setItem(SESSIONS_VIEW_KEY, sessionsView);
+    } catch {
+      // Private mode or blocked storage: the choice lasts this page only.
+    }
+    set({ sessionsView });
   },
   setLogsIssueSearch: (logsIssueSearch) => {
     set({ logsIssueSearch });

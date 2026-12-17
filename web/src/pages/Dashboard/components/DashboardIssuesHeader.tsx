@@ -1,6 +1,5 @@
 import { FilterPills, type FilterPill } from '../../../components/itervox/FilterPills';
 import { SearchInput } from '../../../components/itervox/SearchInput';
-import { useUIStore } from '../../../store/uiStore';
 import { dashboardViewModes, type DashboardViewMode, viewModeLabel } from './viewModeLabel';
 
 interface DashboardIssuesHeaderProps {
@@ -32,7 +31,6 @@ export function DashboardIssuesHeader({
   search,
   setSearch,
 }: DashboardIssuesHeaderProps) {
-  const crewMode = useUIStore((s) => s.crewMode);
   const filtersShown = viewMode !== 'agents' && viewMode !== 'deps' && viewMode !== 'notifications';
   return (
     <div className="flex flex-wrap items-center gap-2.5 px-1">
@@ -41,7 +39,7 @@ export function DashboardIssuesHeader({
         <span className="text-theme-muted font-medium tabular-nums">{filteredCount}</span>
       </h2>
       <div role="group" aria-label="Issue view" className="segmented">
-        {dashboardViewModes(availableProfileCount > 0, crewMode).map((mode) => (
+        {dashboardViewModes(availableProfileCount > 0).map((mode) => (
           <button
             key={mode}
             type="button"

@@ -3,6 +3,8 @@ import { useConnectionState } from '../../hooks/useConnectionState';
 import { useShallow } from 'zustand/react/shallow';
 import PageMeta from '../../components/common/PageMeta';
 import RunningSessionsTable from '../../components/itervox/RunningSessionsTable';
+import { FloorPanel } from './components/FloorPanel';
+import { useUIStore } from '../../store/uiStore';
 import RetryQueueTable from '../../components/itervox/RetryQueueTable';
 import { PendingResumePanel } from '../../components/itervox/PendingResumePanel';
 import { ReviewQueueSection } from '../../components/itervox/ReviewQueueSection';
@@ -198,6 +200,8 @@ export default function Dashboard() {
     [updateIssueState],
   );
 
+  const showFloor = useUIStore((s) => s.crewMode && s.sessionsView === 'floor');
+
   const handleProfileChange = useCallback(
     (identifier: string, profile: string) => {
       setIssueProfile({ identifier, profile });
@@ -247,13 +251,19 @@ export default function Dashboard() {
           <HeroStats />
         </section>
 
+        {/* Crew mode's Floor shows the running sessions as the office, on a
+            row of its own so the board below stays in view with it. */}
+        {showFloor && <FloorPanel issues={issues} onSelect={handleIssueSelect} />}
+
         {/* Wide screens: Running Sessions beside the Automation Queue and
             the Host pool; a section that renders nothing frees its column
             (empty:hidden), and narrow screens stack as before. */}
         <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
-          <div className="min-w-0 empty:hidden xl:flex-1">
-            <RunningSessionsTable />
-          </div>
+          {!showFloor && (
+            <div className="min-w-0 empty:hidden xl:flex-1">
+              <RunningSessionsTable />
+            </div>
+          )}
           <div className="flex min-w-0 flex-col gap-4 empty:hidden xl:flex-1">
             <AutomationQueueList
               queue={automationQueue}

@@ -19,6 +19,7 @@ import { SessionAccordion } from './SessionAccordion';
 import { AgentProfileSelector } from './selectors';
 import { RunningRowMeta } from './RunningRowMeta';
 import { CrewAvatar } from './pixel/CrewAvatar';
+import { SessionsViewToggle } from './pixel/SessionsViewToggle';
 import { useNow } from '../../hooks/useNow';
 import { plainButtonClass } from '../ui/button/buttonRecipe';
 
@@ -85,7 +86,10 @@ export default function RunningSessionsTable() {
     [expandedPausedId, setExpandedPausedId],
   );
 
-  if (sorted.length === 0 && paused.length === 0) {
+  // Crew mode keeps the header (and its Floor/List switch) on screen even
+  // with nothing running, so the viewer can always get back to the Floor.
+  const showHeader = sorted.length > 0 || crewMode;
+  if (sorted.length === 0 && paused.length === 0 && !crewMode) {
     return (
       <div className="glass-panel text-theme-muted p-8 text-center text-sm">No agents running</div>
     );
@@ -94,20 +98,27 @@ export default function RunningSessionsTable() {
   return (
     <section
       id="running-sessions"
-      aria-labelledby={sorted.length > 0 ? 'running-sessions-heading' : undefined}
+      aria-labelledby={showHeader ? 'running-sessions-heading' : undefined}
       className="glass-panel flex scroll-mt-20 flex-col gap-2 px-3 py-4 sm:px-[18px]"
     >
-      {/* Header — visible whenever there are running sessions */}
-      {sorted.length > 0 && (
+      {/* Header — visible whenever there are running sessions (always in
+          crew mode, which adds the Floor/List switch) */}
+      {showHeader && (
         <div className="flex items-center gap-2 px-1">
           <h3 id="running-sessions-heading" className="section-title">
             Running Sessions
           </h3>
-          <span className="text-theme-text-secondary inline-flex items-center gap-1.5 text-xs">
-            <span aria-hidden="true" className="status-dot dot-ok h-1.5 w-1.5 animate-pulse" />
-            {sorted.length} active
-          </span>
+          {sorted.length > 0 && (
+            <span className="text-theme-text-secondary inline-flex items-center gap-1.5 text-xs">
+              <span aria-hidden="true" className="status-dot dot-ok h-1.5 w-1.5 animate-pulse" />
+              {sorted.length} active
+            </span>
+          )}
+          <SessionsViewToggle />
         </div>
+      )}
+      {sorted.length === 0 && paused.length === 0 && (
+        <p className="text-theme-muted px-1 py-4 text-center text-sm">No agents running</p>
       )}
 
       {/* Running session rows — one card each */}

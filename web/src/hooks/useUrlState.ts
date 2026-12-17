@@ -155,7 +155,7 @@ export function useIssueUrlSync(): void {
 }
 
 type ViewMode = ReturnType<typeof useUIStore.getState>['dashboardViewMode'];
-const VIEW_MODES: readonly ViewMode[] = ['board', 'list', 'agents', 'deps', 'notifications', 'floor'];
+const VIEW_MODES: readonly ViewMode[] = ['board', 'list', 'agents', 'deps', 'notifications'];
 const DEFAULTS = { view: 'board', q: '', state: 'all' } as const;
 
 interface DashboardUrlFilters {

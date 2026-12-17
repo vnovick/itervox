@@ -45,16 +45,31 @@ defineGuideShots('crew-mode', [
     crop: issues,
   },
   {
+    // Crew mode shows the running sessions as the Floor (the List switch
+    // brings the rows back); the board stays below.
     slug: '05-floor',
     scenario: dashboardScenario,
     mocks: dashboardMocks,
     ready: async (p) => {
       await ready(p);
       await crewOn(p);
-      await p.getByRole('button', { name: 'Floor', exact: true }).click();
       await expect(p.getByTestId('floor-view')).toBeVisible();
     },
-    crop: issues,
+    crop: (p) => p.getByRole('region', { name: 'Running Sessions' }),
+  },
+  {
+    slug: '05b-floor-and-board',
+    scenario: dashboardScenario,
+    mocks: dashboardMocks,
+    viewport: { width: 1280, height: 1900 },
+    ready: async (p) => {
+      await ready(p);
+      await crewOn(p);
+      await p.getByRole('region', { name: 'Running Sessions' }).evaluate((el) => {
+        el.scrollIntoView({ block: 'start' });
+        window.scrollBy(0, -88); // clear the sticky top bar
+      });
+    },
   },
   {
     slug: '06-running-crew',
@@ -63,6 +78,10 @@ defineGuideShots('crew-mode', [
     ready: async (p) => {
       await ready(p);
       await crewOn(p);
+      await p
+        .getByRole('group', { name: 'Show running sessions as' })
+        .getByRole('button', { name: 'List' })
+        .click();
     },
     crop: (p) => p.getByRole('region', { name: 'Running Sessions' }),
   },

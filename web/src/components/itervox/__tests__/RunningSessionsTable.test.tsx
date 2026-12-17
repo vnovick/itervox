@@ -502,4 +502,29 @@ describe('RunningSessionsTable', () => {
       useUIStore.setState({ crewMode: false });
     }
   });
+
+  it('in crew mode the header stays with a Floor/List switch, even with nothing running', async () => {
+    withSnapshot({ running: [] });
+    useUIStore.setState({ crewMode: true, sessionsView: 'list' });
+    try {
+      render(<RunningSessionsTable />, { wrapper: makeWrapper() });
+      expect(screen.getByRole('heading', { name: 'Running Sessions' })).toBeInTheDocument();
+      expect(screen.getByText('No agents running')).toBeInTheDocument();
+      const group = screen.getByRole('group', { name: 'Show running sessions as' });
+      expect(within(group).getByRole('button', { name: 'List' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      await userEvent.click(within(group).getByRole('button', { name: 'Floor' }));
+      expect(useUIStore.getState().sessionsView).toBe('floor');
+    } finally {
+      useUIStore.setState({ crewMode: false, sessionsView: 'floor' });
+    }
+  });
+
+  it('outside crew mode there is no switch', () => {
+    withSnapshot({ running: [baseRow] });
+    render(<RunningSessionsTable />, { wrapper: makeWrapper() });
+    expect(screen.queryByRole('group', { name: 'Show running sessions as' })).toBeNull();
+  });
 });
