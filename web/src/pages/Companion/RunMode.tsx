@@ -4,7 +4,7 @@ import { PlanSteps } from '../../components/itervox/plan/PlanSteps';
 import type { StepProgress } from '../../components/itervox/plan/planFiles';
 import { useRunContext } from '../../queries/changes';
 import { usePlan } from '../../queries/plan';
-import { planVsDiff } from './review/changeMap';
+import { planVsDiff } from './review/changeMapModel';
 
 /**
  * The companion's Run mode: the run's live context (the Changes tab's Now
@@ -27,7 +27,7 @@ export function RunMode({ identifier, live }: { identifier: string; live: boolea
       <div className="grid gap-5 @4xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         <div className="min-w-0">
           <IssueNowPanel identifier={identifier} live={live} />
-          {!ctx && (
+          {!ctx?.run && (
             <p className="text-theme-muted text-sm italic">
               No run yet — the run&apos;s progress shows here once it starts.
             </p>

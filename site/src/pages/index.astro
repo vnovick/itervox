@@ -7,7 +7,6 @@ import '../styles/landing.css';
 import Nav from '../components/landing/Nav.astro';
 import Hero from '../components/landing/Hero.astro';
 import HowItWorks from '../components/landing/HowItWorks.astro';
-import Watch from '../components/landing/Watch.astro';
 import Features from '../components/landing/Features.astro';
 import Showcase from '../components/landing/Showcase.astro';
 import InControl from '../components/landing/InControl.astro';
@@ -15,6 +14,8 @@ import Backends from '../components/landing/Backends.astro';
 import Desktop from '../components/landing/Desktop.astro';
 import Start from '../components/landing/Start.astro';
 import Footer from '../components/landing/Footer.astro';
+import Planner from '../components/landing/Planner.astro';
+import Tour from '../components/landing/Tour.astro';
 
 const title = "Itervox — Your codebase's journey, narrated by agents";
 const description =
@@ -68,8 +69,9 @@ const description =
     <Nav />
     <main id="main">
       <Hero />
+      <Tour />
       <HowItWorks />
-      <Watch />
+      <Planner />
       <Features />
       <Showcase />
       <InControl />

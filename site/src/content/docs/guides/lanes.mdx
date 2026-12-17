@@ -20,8 +20,6 @@ A fix, a new test, a new lint finding: that is what CI checks, and the push
 goes through. A workflow file, the test runner's config, a coverage threshold:
 that is how CI checks, and a human looks first.
 
-<GuideVideo name="held-push" label="Needs attention shows a held pipeline change; the operator opens the reply, reads which files it touches and sends it back with a reason" caption="A held pipeline change, sent back with a reason from the dashboard's Needs attention (sample data)." />
-
 Lanes are part of the [guardrails](/guides/guardrails/) and on by default. To
 see them stop a real pipeline edit on your machine, run the
 [pipeline-guard demo](/guides/pipeline-guard-demo/).
@@ -168,6 +166,18 @@ failed for being quiet. `agent.turn_timeout_ms` still bounds the wait.
   <GuideShot name="guides/lanes/05-agent-fixes-the-code" alt="The Now panel after the rejection: the agent is fixing the total in cart.go and leaving the CI config as it is; changed files are cart.go and cart_test.go" caption="The agent fixes the code instead. A push that only changes code takes the auto lane and goes through." />
 </GuideFlow>
 
+### The Lanes view
+
+The issue's Changes tab has a **Files | Lanes** switch. **Lanes** draws the
+worktree's changes against the base in the three lane columns, with the
+pattern behind each file, the audit findings with their line, the pull
+request (or the two of a [stack split](#stack-split-code-and-pipeline-as-two-pull-requests))
+and the same "why this needs a person" list. A held push's approval card has
+**Open the Lanes view**; the Slack message links to `?issue=<id>&lanes=1`.
+The data is `GET /api/v1/issues/{identifier}/lanes` (viewer scope; a
+finding's added line needs operator). See
+[Lanes view](/guides/now-and-changes/#lanes-view).
+
 ## Merging: merge_pr refuses
 
 The daemon records each issue's pushes that reached the `human` or
@@ -259,6 +269,7 @@ the issue, the pipeline one included, by the issue's lane (`lane_human`).
 The code's own lane holds only for the commit the split pushed (kept as
 `lowerSha` in the record): `merge_pr` reads the pull request's head
 (`gh pr view --json headRefOid`) and merges it with `--match-head-commit`.
+A head that is another commit is refused with `head_moved`; ask again.
 Once anything else reaches `<branch>-code` (the pipeline pull request merged
 into it first, a push by hand), it is judged by the issue's lane, which a
 split's pipeline files make `lane_human`.
@@ -293,6 +304,8 @@ Limits of this version:
 ## Check your lanes
 
 `itervox doctor` (and `itervox config show`) print a **Lanes** section:
+
+<GuideVideo name="cli/doctor" title="itervox doctor: permissions and lanes" caption="The Permissions, Lanes and Packs sections of itervox doctor: which profiles run with full permissions, the default human and second-opinion lanes." />
 
 ```text
 Lanes

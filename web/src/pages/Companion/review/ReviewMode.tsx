@@ -15,7 +15,7 @@ import {
   planVsDiff,
   reviewFindings,
   unplannedFiles,
-} from './changeMap';
+} from './changeMapModel';
 
 // The evidence report is the issue detail's Evidence tab, reused as is.
 const IssueEvidenceTab = lazy(

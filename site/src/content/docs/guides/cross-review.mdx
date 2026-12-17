@@ -3,6 +3,8 @@ title: Cross-review preset
 description: Claude writes, Codex reviews (or the reverse) — two read-only reviewers on different backends review every run.
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 A second model catches what the first one missed. The **cross-review** preset
 runs your implementer on one backend and has every successful run reviewed by
 two **read-only** reviewers, one on each backend:
@@ -163,3 +165,5 @@ To spend less:
 ## Verdicts in the dashboard
 
 The issue detail panel shows the issue's latest review: each reviewer's verdict (approved or changes requested), its reasons and line comments, and, once every reviewer has run, the quorum result (for example "Blocked — 1 approve / 1 block (any_block)"). While the reviewers are still running it shows "Reviewing…". **Re-run review** starts a fresh review by the configured reviewers, from the first one in `reviewer_profiles`; the previous round's verdicts are cleared. A single `reviewer_profile` setup shows its one verdict the same way.
+
+<GuideShot name="guides/cross-review/01-review-verdicts" alt={'The Review section of an issue: Blocked, 1 approve / 1 block (any_block), Re-run review; reviewer-codex Changes requested with a P0 and a P2 line comment; reviewer Approved with a P3 comment'} caption={'Each reviewer’s verdict with its line comments, P0 first, and the quorum result.'} />

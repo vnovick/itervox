@@ -26,8 +26,8 @@ itervox
 itervox hub
 # hub: http://127.0.0.1:8089/hub/ (pid 4182, itervox v0.2.9)
 # members (2):
-#   api   http://127.0.0.1:8090/  /Users/you/code/api/WORKFLOW.md
-#   web   http://127.0.0.1:8091/  /Users/you/code/web/WORKFLOW.md
+#   api   http://127.0.0.1:8090/  ~/code/api/WORKFLOW.md
+#   web   http://127.0.0.1:8091/  ~/code/web/WORKFLOW.md
 
 # Create a hub token (shown once):
 itervox token create --hub --name laptop --scope operator
@@ -36,6 +36,8 @@ itervox token create --hub --name laptop --scope operator
 Open `http://127.0.0.1:8089/hub/`, paste the hub token, and pick a project.
 Each project opens its usual dashboard at `/hub/p/<project>/`; a selector in
 the header switches projects or returns to the list.
+
+<GuideShot name="guides/hub/02-project-through-the-hub" alt="acme-shop's dashboard opened through the hub, with the project selector in the top bar next to the project name" caption={'A project\'s usual dashboard through the hub; the selector in the top bar switches projects.'} />
 
 ## Who is the hub
 
@@ -48,7 +50,7 @@ the header switches projects or returns to the list.
   of a crash and at once after a clean stop.
 - While it serves, the hub writes its address into `hub.lock` as JSON
   (`pid`, `url`, `host`, `port`, `version`, `workflow`, `started_at`), which
-  is how `itervox hub` and the Mac app find it. It never holds a token.
+  is how `itervox hub` and the desktop app find it. It never holds a token.
 - The hub listens on `hub.bind:hub.port` (`127.0.0.1:8089`). If the port is
   busy it takes the next free one and records it in `hub.lock`.
 
@@ -275,6 +277,8 @@ Open **Hub → Notifications** in the dashboard (an admin hub token), or edit
 [`notifications.schema.json`](https://itervox.dev/schema/notifications.schema.json))
 and restart the hub.
 
+<GuideShot name="guides/hub/03-notifications" alt="Hub Notifications: the digest interval, Send test buttons for Push, Slack and Desktop, and acme-api's matrix of event kinds against the Push, Slack and Desktop channels with a Snooze menu" caption="Hub → Notifications: the digest interval, a Send test per channel, and one routing matrix per project." />
+
 **Kinds.** Each kind comes from a feed event:
 
 | Kind | Feed event | Default | Batched |
@@ -292,7 +296,7 @@ event.
 
 **Channels.** `push` (Web Push to your phones, #231: see
 [Your phone](/guides/phone/)), `slack` (your own Slack app, #230:
-see [Slack](/guides/slack/)) and `desktop` (the Mac app). `push` and
+see [Slack](/guides/slack/)) and `desktop` (the desktop app). `push` and
 `desktop` are built in. A channel that is not set up yet shows as unavailable and receives
 nothing; `channels.<name>.enabled: false` switches one off for every project.
 
@@ -328,7 +332,7 @@ drops the pending one.
 **Test.** Each channel has a **Send test** button
 (`POST /hub/api/v1/notifications/test`, operator).
 
-**Desktop.** The Mac app holds one `GET /hub/api/v1/events` stream to the
+**Desktop.** The desktop app holds one `GET /hub/api/v1/events` stream to the
 local hub, with a viewer hub token it creates for itself
 (`itervox token create --hub --name itervox-desktop --scope viewer`, kept in
 the Keychain), and shows every `event: notification` frame as a native
@@ -341,16 +345,21 @@ window.
 
 Quiet hours, escalation and role-based routing are not part of the hub.
 
-## The Mac app
+## The desktop app
 
-The [Mac app](/guides/desktop-app/#with-a-hub-v029) uses the hub when one runs
-on the Mac (v0.2.9, #232):
+The [desktop app](/guides/desktop-app/#with-a-hub-v029) uses the hub when one runs
+on the machine (v0.2.9, #232):
 
 - it holds **one** `GET /hub/api/v1/events` stream for every local project
   (viewer token `itervox-desktop`) and reads all members with one
   `GET /hub/api/v1/projects` per refresh, woken by the stream's `projects`
   events, instead of polling each member daemon; daemons that are not
   members (`--no-hub`, older releases) are polled as before;
+- each project in that list carries the member's `GET /api/v1/summary`,
+  with its oldest 20 [Needs you](/guides/needs-you/) rows, which the tray's
+  **Needs you (N)** reads;
+- for a remote host's hub, its Sessions window offers **Live terminal
+  (read-only)**, the [read-only terminal](#the-live-terminal) above;
 - its menu shows the hub's status and member count, with **Open Hub
   Dashboard**, **Phone…** (the [Phones](/guides/phone/) view with the
   pairing QR code) and **Notification Settings…** — the hub page opened at

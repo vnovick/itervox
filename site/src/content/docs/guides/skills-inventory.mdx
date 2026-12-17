@@ -5,7 +5,9 @@ sidebar:
   order: 8
 ---
 
-Itervox v0.2.0 introduces a skills inventory dashboard that scans every layer your agents see — Claude skills, Codex skills, shared skills, plugins, MCP servers, hooks, and instruction files — then surfaces severity-graded recommendations for trimming, deduplicating, and right-sizing your fleet.
+import GuideShot from '../../../components/GuideShot.astro';
+
+Itervox v0.2.0 introduces a skills inventory dashboard that scans every layer your agents see — Claude skills, Codex skills, shared skills, Oh My Pi (omp) files, plugins, MCP servers, hooks, and instruction files — then surfaces severity-graded recommendations for trimming, deduplicating, and right-sizing your fleet.
 
 The system has two complementary halves:
 
@@ -31,7 +33,7 @@ The two halves combine into a single dashboard surface. Understanding the differ
 | MCP servers | `<project>/.claude/settings.json`, `~/.claude/settings.json`, `<project>/.mcp.json` | claude |
 | Hooks | `<project>/.claude/settings.json::hooks`, `~/.claude/settings.json::hooks` (flat or nested form) | claude |
 | Instructions | `<project>/CLAUDE.md`, nested `<project>/**/CLAUDE.md`, `~/.claude/CLAUDE.md`, `<project>/AGENTS.md` | shared |
-| omp skills | `.omp/skills/<name>/SKILL.md` in the project and every parent up to the repository root, `<omp agent dir>/skills/<name>/SKILL.md` (one level, `description` required) | omp |
+| omp skills | `.omp/skills/<name>/SKILL.md` in the project and every parent up to the repository root, `<omp agent dir>/skills/<name>/SKILL.md` (one level, `description` required, `enabled: false` skipped; `globs` kept as the skill's trigger patterns) | omp |
 | omp agents | the nearest `.omp/agents/*.md` at or above the project, `<omp agent dir>/agents/*.md` (listed as subagents) | omp |
 | omp commands | `<project>/.omp/commands/*.md`, `<omp agent dir>/commands/*.md` (run as `/<name>`, listed in `Commands`) | omp |
 | omp prompts | `prompts/*.md` in `<project>/.omp/` and the omp agent dir (run as `/prompts:<name>`, listed in `Prompts`) | omp |
@@ -43,7 +45,7 @@ The two halves combine into a single dashboard surface. Understanding the differ
 | omp hooks | `hooks/pre/*` and `hooks/post/*` in `<project>/.omp/` and the omp agent dir | omp |
 | omp instructions | `AGENTS.md`, `RULES.md`, `SYSTEM.md`, `SYSTEM_TEMPLATE.md` in the nearest non-empty `.omp/` at or above the project and in the omp agent dir | omp |
 
-The omp agent dir is the one [Oh My Pi](https://github.com/can1357/oh-my-pi) uses: `~/.omp/agent/`, or `~/.omp/profiles/<name>/agent/` when the daemon's environment sets `OMP_PROFILE` (or `PI_PROFILE`), or the absolute path in `PI_CODING_AGENT_DIR`. The scan only reads files; it never runs omp, and MCP `env` and `headers` values are never read. A profile that runs on omp resolves omp skills and agents plus the repository's `.claude/skills/` and `~/.agents/skills/`, which omp also loads.
+The omp agent dir is the one [Oh My Pi](https://github.com/can1357/oh-my-pi) uses: `~/.omp/agent/`, or `~/.omp/profiles/<name>/agent/` when the daemon's environment sets `OMP_PROFILE` (or `PI_PROFILE`), or the path in `PI_CODING_AGENT_DIR` (a relative one against the project directory). `PI_CONFIG_DIR` replaces `.omp` in these paths. The scan only reads files; it never runs omp, and MCP `env` and `headers` values are never read. A profile that runs on omp resolves omp skills and agents plus the repository's `.claude/skills/` and `~/.agents/skills/`, which omp also loads.
 
 A project in a monorepo subfolder sees the repository's `.omp/` the way omp does: skills from `.omp/skills/` in every parent up to the repository root (or up to, never including, the home directory when there is no repository); `AGENTS.md`, `RULES.md`, `SYSTEM.md` and `SYSTEM_TEMPLATE.md` from the nearest non-empty `.omp/` only; task agents from the nearest `.omp/agents/`. Commands, prompts, rules, tools, extensions, hooks and MCP files come from the project directory's own `.omp/` only.
 
@@ -95,6 +97,8 @@ These feed five evidence-based recommendations:
 | `LOADED_NOT_CONFIGURED` | info | Skill the model used implicitly but isn't in the static inventory |
 | (analytics surface) | — | Per-profile cost projections used by the dashboard's per-provider bar chart |
 
+<GuideShot name="guides/skills-inventory/02-runtime-usage" alt={'Repo Analysis, Runtime usage and cost: 3 of 4 skills runtime-verified, 2 hooks with activity, recommendations HIGH_COST_LOW_USAGE, HOOK_STORM and CONFIGURED_NOT_LOADED, and the Tokens per profile table'} caption={'Runtime usage and cost: what recent sessions loaded, the runtime recommendations and the tokens per profile.'} />
+
 ### Recommendations need representative runtime evidence
 
 Runtime analytics are **evidence-based**, not prescriptive. Every Phase-2 recommendation is derived from real session history, not from your config. This has three consequences operators should plan around:
@@ -117,6 +121,8 @@ The **Repo Analysis → Capabilities** section (`/repo#capabilities`) and **Repo
 - `GET /api/v1/skills/analytics/recommendations` — runtime-side recommendation list.
 
 The capability tiles are Skills, Subagents, Plugins, MCP Servers, Hooks, Instructions, **Commands** and **Extensions**. Commands lists every slash command the inventory carries, per provider: omp commands (`/<name>`), Codex and omp prompt templates (`/prompts:<name>`), and commands Claude plugins declare. Extensions lists omp extension modules and custom tools; omp plugins show their version under Plugins. Commands and extensions are not part of the context budget.
+
+<GuideShot name="guides/skills-inventory/01-capabilities" alt={'Repo Analysis, Capabilities: the inventory scan status with Re-scan, three recommendations (Duplicate MCP server, Duplicate skill: deploy, Unused profile: coder-cursor with a Disable profile button), the capability tiles, the cost split by provider and the context budget'} caption={'Repo Analysis → Capabilities: the scan status, the analyzer’s recommendations with Fix, the capability tiles and the context budget.'} />
 
 The card also exposes:
 

@@ -5,6 +5,10 @@ sidebar:
   order: 7
 ---
 
+import GuideFlow from '../../../components/GuideFlow.astro';
+import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 Itervox treats dependencies as dispatch eligibility and observable audit state. It does not implement a full DAG scheduler and it does not mutate tracker state from the core audit path.
 
 ## Dependency sources
@@ -47,6 +51,14 @@ An issue with unresolved blockers is not eligible for normal dispatch. A queued 
 Unknown blocker state is not treated as resolved. A paused blocker is still unresolved; pausing only stops local work, it does not prove the blocker is terminal. The dependent issue remains blocked until the tracker adapter can prove the blocker is terminal. GitHub's missing/deleted referenced issue fallback maps that blocker to closed, matching the GitHub adapter behavior.
 
 Merged PRs do not unblock dependents by themselves. Itervox waits until the blocking issue itself is observed as terminal, closed, or done by the tracker.
+
+<GuideFlow title="A blocked issue, from held to running">
+  <GuideShot name="guides/dependency-management/01-blocked-on-the-board" alt="The board: DEMO-33 in Todo with Blocked by DEMO-32 and Blocked 2; DEMO-35 with Inferred block: DEMO-32; DEMO-34 in Backlog with Blocked 1; DEMO-32 in In Review; DEMO-31 in Done" caption="On the board, a held issue says why: Blocked by DEMO-32, or an inferred block." />
+  <GuideShot name="guides/dependency-management/02-blocked-issue-detail" alt="The issue detail of DEMO-33: Not dispatchable, Blocked by DEMO-32 (blocked_by:DEMO-32); Blocked by DEMO-31 Done and DEMO-32 In Review" caption="The issue panel names the unresolved blocker and lists every blocker with its state." />
+  <GuideShot name="guides/dependency-management/03-unblocked-and-running" alt="The board after DEMO-32 moved to Done: DEMO-33 running in In Progress, DEMO-35 in Todo with no block, DEMO-31 and DEMO-32 in Done" caption="Once DEMO-32 is observed as done, DEMO-33 is dispatched by the next tick." />
+</GuideFlow>
+
+<GuideVideo name="dependency-management/blocked-issue-unblocks" title="A blocked issue unblocks" caption="DEMO-33 is not dispatched while its blocker DEMO-32 is in review; when DEMO-32 is observed as done, the audit marks DEMO-33 unblocked and the next tick starts it." />
 
 With `dependencies.stacked_prs: true` there is one exception: an issue whose only unresolved blocker is in review (`tracker.completion_state`) starts right away on the blocker's branch. See [Stacked pull requests](/guides/stacked-prs/).
 

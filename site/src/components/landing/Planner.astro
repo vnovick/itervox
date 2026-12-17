@@ -1,0 +1,123 @@
+---
+// The planner: a plan you approve before an agent writes code, and a review
+// of the diff against it. Claims follow guides/plan-and-review.mdx.
+import LandingVideo from './LandingVideo.astro';
+
+const steps = [
+  { title: 'Draft', body: 'A planner reads the repository and drafts steps, a flow diagram, open questions and the checks that prove it works.' },
+  { title: 'Approve', body: 'Answer its questions and approve. The worker starts from the plan, or one sub-issue per independent step.' },
+  { title: 'Review', body: 'When the work is done, the companion checks the diff against the same plan.' },
+];
+---
+<section id="planner" class="wrap section">
+  <div class="section-head">
+    <div>
+      <h2 class="h2">Plan the change before an agent writes it</h2>
+    </div>
+  </div>
+
+  <div class="glass planner">
+    <div class="planner-video">
+      <LandingVideo name="plan-and-review/draft-and-approve-a-plan" title="Draft and approve a plan" />
+    </div>
+    <div class="planner-copy">
+      <ol class="planner-steps">
+        {steps.map((s) => (
+          <li>
+            <strong>{s.title}</strong>
+            <span class="body">{s.body}</span>
+          </li>
+        ))}
+      </ol>
+      <a class="btn btn-glass planner-cta" href="/guides/plan-and-review/">Plan and review an issue</a>
+    </div>
+  </div>
+</section>
+
+<style>
+  .planner {
+    display: grid;
+    grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+    gap: 8px 36px;
+    padding: 12px;
+    border-radius: 36px;
+  }
+  .planner-video :global(video) {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 25px;
+    background: var(--subtle);
+  }
+  .planner-copy {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 26px;
+    padding: 22px 22px 22px 0;
+  }
+  .planner-steps {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .planner-steps li {
+    counter-increment: step;
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr);
+    gap: 4px 12px;
+  }
+  .planner-steps li::before {
+    content: counter(step);
+    grid-row: 1 / span 2;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent-text);
+    background: var(--accent-soft);
+  }
+  .planner-steps strong {
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 26px;
+  }
+  .planner-steps .body {
+    font-size: 14.5px;
+    line-height: 1.55;
+  }
+  .planner-cta {
+    align-self: flex-start;
+  }
+
+  @media (max-width: 1000px) {
+    .planner {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .planner-copy {
+      padding: 14px 14px 16px;
+    }
+  }
+  @media (max-width: 820px) {
+    .planner {
+      padding: 6px;
+      border-radius: 24px;
+    }
+    .planner-video :global(video) {
+      border-radius: 19px;
+    }
+    .planner-copy {
+      padding: 10px 10px 14px;
+    }
+  }
+</style>

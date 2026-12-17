@@ -5,6 +5,8 @@ sidebar:
   order: 9
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 Issue detail panels include a bounded status-change timeline so you can see how an issue moved during the current daemon session.
 
 ## Sources
@@ -19,6 +21,8 @@ Status changes can come from:
 
 Automation rows include automation ID, trigger type, profile, backend, and worker host when available.
 
+<GuideShot name="guides/status-history/01-status-changes" alt="Status changes, 4 changes, newest first: In Review to Done (tracker_observed); In Progress to In Review and Todo to In Progress (worker_lifecycle, coder, claude, local); Backlog to Todo (automation, unblock-backlog-to-todo, blockers_resolved, pm, claude)" caption="The status timeline, newest first: each row's source, and the automation, trigger, profile, backend and worker host when known." />
+
 ## Retention
 
 v0.2.0 keeps the last 50 status changes per issue in memory. The timeline is session-local and is not a restart-durable audit log.
@@ -28,5 +32,7 @@ For durable history, rely on the tracker, PR history, and daemon logs. The statu
 ## Dashboard behavior
 
 The timeline appears near the top of the issue detail panel, before the long description. Long state names and worker metadata wrap inside the panel for mobile readability.
+
+<GuideShot name="guides/status-history/02-in-the-issue-panel" alt="The issue detail of DEMO-32 with the Status changes card near the top, above signed checks, the agent profile and backend, the branch and the description" caption="The timeline sits near the top of the issue panel, above the description." />
 
 The timeline is read-only. It does not add controls that silently mutate tracker state.

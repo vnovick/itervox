@@ -1,9 +1,12 @@
 ---
 title: Agent Permissions & Repo Rules
-description: How Itervox runs Claude Code and Codex, why it bypasses approval prompts, and how to enforce your repository's rules with PreToolUse hooks and branch protection.
+description: How Itervox runs Claude Code, Codex and the other agent backends, why it bypasses approval prompts, and how to enforce your repository's rules with PreToolUse hooks and branch protection.
 sidebar:
   order: 10
 ---
+
+import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
 
 Itervox runs agents **non-interactively**. There is no human at the keyboard to
 answer an approval prompt, so by default every turn is dispatched with approvals
@@ -13,6 +16,10 @@ bypassed:
 |---|---|
 | Claude Code | `--output-format stream-json --verbose --dangerously-skip-permissions` |
 | Codex | `exec --json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check` |
+
+The other [backends](/guides/backends/) (OpenCode, the Cursor CLI, Oh My Pi
+and custom commands) get their own equivalents; the table under
+[If you want a real sandbox](#if-you-want-a-real-sandbox) lists them.
 
 That reads alarming, and it is worth being precise about what it does and does
 not mean.
@@ -166,10 +173,26 @@ in `.itervox/settings.jsonc` (`{"agent": {"permission_mode": "sandbox"}}`);
 it is read at load time. `itervox doctor` (Permissions) and
 `itervox config show` print the mode each run resolves to.
 
+<GuideVideo name="cli/doctor" title={'itervox doctor: permissions'} caption={'The Permissions section of itervox doctor lists the mode each profile resolves to and which run with full permissions.'} />
+
 | Mode | Claude | Codex |
 |---|---|---|
 | `bypass` *(default)* | `--dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` |
 | `sandbox` | `--permission-mode acceptEdits` | `--sandbox workspace-write --ask-for-approval never` |
+
+The other backends map the two modes like this (details in
+[Agent backends](/guides/backends/)):
+
+| Backend | `bypass` | `sandbox` |
+|---|---|---|
+| OpenCode | `--auto` | no `--auto`: requests your OpenCode rules leave at `ask` are rejected |
+| Cursor CLI | `--force --trust` | `--force --trust` (no confining mode) |
+| Oh My Pi (`omp`) | `--approval-mode yolo` | `--approval-mode write`: `exec`-tier calls (`bash`, `eval`, browser, subagents) are refused unless your omp `tools.approval` policy allows them |
+| custom | `ITERVOX_PERMISSION_MODE=bypass` | `ITERVOX_PERMISSION_MODE=sandbox`; your wrapper maps it |
+
+Without `isolation: process`, `itervox doctor` and `itervox config show`
+report Cursor and custom runs as full permissions in either mode, since
+sandbox does not confine them.
 
 Both modes stay non-interactive — that is not optional, since a run that pauses
 for approval hangs until the turn timeout. An unrecognised profile value warns
@@ -181,9 +204,11 @@ confined than asked.
 :::caution[`sandbox` means different things to each backend]
 Codex genuinely confines filesystem writes to the workspace. Claude has no
 equivalent sandbox — `acceptEdits` bounds what the agent is asked to confirm,
-not what the process can reach.
+not what the process can reach. The same is true of OpenCode and omp: their
+sandbox mode limits which tool calls run, not which files the process can
+reach.
 
-If you need real containment on the Claude side, use
+If you need real containment on those backends, use
 [process isolation](/guides/isolation/) (`isolation: process`), or run the
 daemon itself in a container. The mode name should not be read as promising
 more than the backend delivers.
@@ -197,9 +222,11 @@ process it starts run inside an operating-system sandbox (bubblewrap or
 Landlock on Linux, sandbox-exec on macOS) that lets them write only to the
 issue's workspace, its git directories, the temp directory and the CLI's own
 state, and hides `~/.ssh`, `~/.aws`, the daemon's tokens and every other
-workspace. It works the same for Claude and Codex and combines with either
+workspace. It works the same for every backend and combines with either
 permission mode. When no sandbox works on the machine the run does not start.
 See [Process isolation](/guides/isolation/).
+
+<GuideShot name="guides/agent-permissions/01-sandboxed-run" alt={'The issue detail header of DEMO-12: In Progress, running, and a Sandboxed (sandbox-exec) badge'} caption={'A run under process isolation is marked Sandboxed in the issue detail, with the sandbox it uses.'} />
 
 ## Recommended setup
 

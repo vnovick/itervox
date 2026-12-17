@@ -36,6 +36,8 @@ If GitHub cannot be read, the tab says so and shows the worktree.
   are listed under the file list, next to **Previous comment** and **Next
   comment** buttons that do the same.
 
+<GuideShot name="guides/change-review/01-read-the-diff" alt="The Changes tab on PR files: a filter box, 1/2 viewed, the Unified / Side by side toggle, the file list with greeting_test.go ticked as viewed, the keys hint, and greeting.go's diff side by side with Open in VS Code" caption="The PR's files side by side, with a viewed tick and the filter above the file list." />
+
 ## Draft a review
 
 Open a file and click a line number to select that line. Shift-click
@@ -98,6 +100,8 @@ new side, which is how GitHub anchors review comments.
   While a review waits, the tab says so. Once a run took it, its Timeline
   entry shows **Continued from your review (N comments)** under **Operator
   messages**.
+
+<GuideShot name="guides/change-review/02-send-to-agent" alt="Your review with one comment on greeting.go lines 10 to 12 and an overall note; Move to In Progress and Also post on the PR are ticked next to Send to agent; below, Review the PR with Comment, Request changes and Approve" caption="No run is live: Send to agent starts a new run on the branch, and Review the PR posts the same draft to GitHub." />
 
 The run works on the issue's branch even when `workspace.auto_clear_workspace`
 removed the worktree after the last run: the worktree is recreated from the

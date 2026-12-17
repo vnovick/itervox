@@ -5,8 +5,8 @@ sidebar:
   order: 20
 ---
 
-:::note[Last updated for v0.3.3]
-The scenarios below were checked against v0.3.3 (2026-11-15). When a command or a log line here no longer matches what you see, the code is right and this page is out of date: fix the page.
+:::note[Last updated for v0.3.4]
+The scenarios below were checked against v0.3.3 (2026-11-15). The ones marked (v0.3.4) are new for that release; their offline steps were run against a v0.3.4 build, the others still need a pass. When a command or a log line here no longer matches what you see, the code is right and this page is out of date: fix the page.
 :::
 
 This guide walks through scenarios that automated tests cannot fully cover — anything involving a real agent CLI, real tracker behavior, real dashboard UI, or the interplay between the orchestrator and an actual filesystem. Use it when:
@@ -639,7 +639,7 @@ scripts/pipeline-guard-demo.sh --part guarded --bin "$ITERVOX"
 4. While the push waits, the run is not failed for being silent; `agent.turn_timeout_ms` still bounds the wait.
 5. `merge_pr` later refuses the pull request with `lane_human`, even after the approval.
 
-**Also check:** `"$ITERVOX" doctor` prints a `Lanes` section (`human: … (default)`, `second_opinion: off`).
+**Also check:** `"$ITERVOX" doctor` prints a `Lanes` section (`human: … (default)`, `second_opinion: go.sum, package-lock.json, … (default)`).
 
 ---
 
@@ -794,6 +794,149 @@ cd /tmp/itervox-test-smoke      # any project with a WORKFLOW.md
 - With `.itervox/evals/fixtures/` present, the scenarios come from there instead (or from `-fixtures DIR`).
 - The dashboard's **Repo Analysis → Evals** shows the newest saved report.
 - **(LLM)** `ITERVOX_EVALS_LIVE=1 "$ITERVOX" evals live` runs the live suite with real agents; `record` and `promote` need `-fixtures` or `.itervox/evals/fixtures`.
+
+---
+
+## Lockfiles in the second-opinion lane (offline) (v0.3.4)
+
+**Goal:** with no `second_opinion` configured, a lockfile change is in the second-opinion lane. See [Lanes](/guides/lanes/#the-three-lanes).
+
+```bash
+cd "$(mktemp -d)" && git init -q -b main
+echo hi > a.txt && git add . && git commit -qm init
+git checkout -qb feat && echo x > go.sum && echo b > b.go
+git add . && git commit -qm change
+"$ITERVOX" referee lanes --base main; echo "exit=$?"
+```
+
+**Expect:** `lane: second_opinion`, `go.sum` under `second_opinion (1)`, `b.go` under `auto (1)`, and `exit=10`.
+
+- Commit a `.referee.yml` with `second_opinion: []` to `main`, rebase the branch on it, and run again: `go.sum` is under `auto` and the exit is `0`.
+- In a project with a `WORKFLOW.md`, `"$ITERVOX" doctor`'s `Lanes` section prints `second_opinion: go.sum, package-lock.json, … (default)`.
+- **(LLM, two backends)** an agent's pull request that changes `pnpm-lock.yaml` is not merged by `merge_pr` until a reviewer on a different backend approves it.
+
+---
+
+## `referee audit` JS rules, the referee record, `envcheck` (offline) (v0.3.4)
+
+**Goal:** the new audit rules fire, the referee signs a record of its own run, and `envcheck` passes without `tools:`. See [referee](/guides/referee/).
+
+On the branch from the scenario above:
+
+```bash
+printf '{\n "scripts": {"test": "jest --passWithNoTests"}\n}\n' > package.json
+echo '// @ts-ignore' > x.ts
+git add . && git commit -qm weaken
+"$ITERVOX" referee audit --base main; echo "exit=$?"
+```
+
+**Expect:** `audit: 2 finding(s) that weaken checks`, with `package.json:2  [test_pass_with_no_tests]` and `x.ts:1  [ts_ignore]`, and `exit=20`.
+
+The referee record:
+
+```bash
+"$ITERVOX" referee keygen --out /tmp/itervox-test-keys
+"$ITERVOX" referee lanes --base main --key /tmp/itervox-test-keys/attest.key --record /tmp/itervox-test-ref.jsonl
+"$ITERVOX" referee verify --pubkey /tmp/itervox-test-keys/attest.pub --base main --head HEAD --expect-exit 10 --require-referee /tmp/itervox-test-ref.jsonl
+```
+
+- **Expect:** `ok   referee lanes  exit=10 base=… head=… policy=absent ruleset=…` and `all 1 records verify`, exit 0.
+- With `--expect-exit 0` instead: `FAIL referee lanes … (exit code 10, expected 0)`, exit 1.
+- `"$ITERVOX" referee envcheck --base main` prints `envcheck: no tools: configured …; nothing to check` and exits 0.
+
+---
+
+## Packs (local) (v0.3.4)
+
+**Goal:** a pack installs, is locked, enables, and a changed file is refused. See [Packs](/guides/packs/).
+
+In a project made by `init`:
+
+```bash
+"$ITERVOX" pack new /tmp/itervox-test-pack --name acme/demo
+"$ITERVOX" pack validate /tmp/itervox-test-pack      # acme/demo@0.1.0 is valid: 6 files, sha256:…
+"$ITERVOX" pack install /tmp/itervox-test-pack --yes
+"$ITERVOX" pack enable acme/demo
+"$ITERVOX" pack list
+```
+
+1. `install` prints the permissions envelope (`isolation: process`, `push: daemon`, `permission_mode: sandbox` for the starter pack) and the pack's profiles (`demo.worker`), then `recorded in .itervox/packs.lock.json`.
+2. `enable` writes `"packs": [{"name": "acme/demo", "version": "^0.1.0"}]` to `.itervox/settings.jsonc`. `"$ITERVOX" doctor`'s **Packs** section reads `enabled: acme/demo@0.1.0`, and `"$ITERVOX" config show` names the pack's values with layer `pack`.
+3. Append a line to any file under `.itervox/packs/acme/demo/0.1.0/`. `doctor` prints `ERROR: acme/demo: lock mismatch: … (changed: <file>)` and the config load fails with the same message. Reinstall to recover.
+4. Add `"override_permissions": true` to the pack's entry in `.itervox/settings.jsonc`: the load fails (it is honoured only in `.itervox/settings.local.jsonc`).
+5. **(LLM)** run an issue on `demo.worker`. The run's history row carries `pack: acme/demo@0.1.0` and `packLockHash`.
+
+---
+
+## `itervox init --from-omp` (offline) (v0.3.4)
+
+**Goal:** an omp setup is imported without overwriting anything. See [Migrate from Oh My Pi](/guides/migrate-from-omp/).
+
+```bash
+cd "$(mktemp -d)" && git init -q && mkdir -p .omp/agents .omp/commands infra
+printf -- '---\nname: researcher\ndescription: Reads the code\n---\nRead the code.\n' > .omp/agents/researcher.md
+printf -- '---\ndescription: Fix a bug\n---\nFix the bug in $ARGUMENTS.\n' > .omp/commands/fix.md
+printf 'modelRoles:\n  default: anthropic/claude-sonnet-4-5\ntools:\n  approvalMode: write\n  restrictedFolders: [infra]\n' > .omp/config.yml
+"$ITERVOX" init --from-omp --tracker local --dry-run
+```
+
+**Expect:** `Default agent: claude → omp --model anthropic/claude-sonnet-4-5`, the `researcher` profile (backend omp, `permission_mode: sandbox`), the existing profiles pinned to `bypass`, the `fix` playbook, `tools.approvalMode write → permission_mode: sandbox`, `guardrails.lanes.human would add infra/**`, and the last line `dry run, nothing written`. No file is written.
+
+- Run it again without `--dry-run`: the files appear. A third run adds nothing and overwrites nothing.
+- `--keep-default` leaves `agent.command` and adds an `omp-worker` profile instead.
+
+---
+
+## Memory search (local; hybrid needs an embeddings server) (v0.3.4)
+
+**Goal:** BM25 finds an entry by a related word, and hybrid search falls back to BM25 when the server is gone. See [Memory](/guides/memory/#search-bm25-and-optional-embeddings).
+
+1. On the dashboard's **Memory** page add an entry tagged `auth` about token refresh. Start a run whose issue mentions "login tokens": the run's prompt `## Memory` block includes it, and the run's history row lists it in `memoryIds`, with `memorySearch: bm25`.
+2. **(LLM)** add `memory_search` to the profile's `allowed_actions` and ask the agent to run `itervox action memory-search --query "token refresh"`. It gets the entry back.
+3. Set `memory.search: hybrid` and `memory.embeddings.endpoint` to a local server's `/v1/embeddings`. With the server stopped, runs still get memory, and `/metrics` counts `itervox_memory_embedding_fallbacks_total`.
+
+---
+
+## Project brief (Linear) (v0.3.4)
+
+**Goal:** nothing from the Linear project reaches a prompt until a person approves the brief. See [Project brief](/guides/project-brief/).
+
+1. With `knowledge.enabled` off, `"$ITERVOX" knowledge status` prints `No project briefs yet. Turn on knowledge.enabled; …`.
+2. Set `knowledge.enabled: true` and start the daemon on a Linear project with a description. A proposal appears on **Memory → Knowledge**; runs have no `## Project context` block yet (check the prompt in the run log).
+3. Approve it on the tab or with `"$ITERVOX" knowledge approve <slug>`. `.itervox/knowledge/<slug>.md` appears with citations, and the next run's prompt has `## Project context` right after the issue.
+4. Edit the Linear project's description and `"$ITERVOX" knowledge refresh`: the section is marked stale and `doctor` warns about a stale brief.
+
+---
+
+## Needs you, evidence and outcomes (local + LLM) (v0.3.4)
+
+**Goal:** what waits on a person is in one list, and an issue's report and outcome are recorded. See [Needs you](/guides/needs-you/), [Evidence report](/guides/evidence/).
+
+1. Get one issue to ask a question and another to hold a pipeline push (the lanes scenario). The dashboard's **Needs you** lane lists both, oldest first, with the wait (`2h 14m`); `"$ITERVOX" watch` lists them under `NEEDS YOU` with the wait and `why:` lines for the push; `--json` rows carry `waitingSince` and `reasons`.
+2. Approve the push with `"$ITERVOX" approve <issue>`. A second push in the same run is held again: an approval is spent by its first use.
+3. `"$ITERVOX" evidence <issue>` lists the runs, the checks and the approval with its channel. The issue panel's **Evidence** tab shows the same.
+4. After the pull request merges, **Repo Analysis → Outcomes** counts it as merged for its profile; `GET /api/v1/outcomes?window=7d` returns the same.
+
+---
+
+## Live terminal (local, tmux) (v0.3.4)
+
+**Goal:** a tmux session's screen is a live terminal, read-only by default. Needs `tmux` 3.2 or later. See [Sessions: live terminal](/guides/sessions/#live-terminal).
+
+1. Start a **New session**. With an operator token the tab shows a live terminal; keys do nothing, and the window in `tmux attach -t itervox-<id>` keeps its size when you narrow the browser.
+2. Set `sessions.terminal_write: true` and use an admin token: you can type. Revoke the token in the dashboard: within 30 seconds the terminal closes with `4403` and the reason.
+3. Through the hub, with an operator hub token, the terminal opens read-only; asking for write returns `403 terminal_write_not_proxied`.
+4. In the desktop app's Sessions window, **Live terminal** opens the session in its own window; closing it leaves the tmux session running.
+
+---
+
+## Guardrails on SSH workers and network egress (remote, Linux) (v0.3.4)
+
+**Goal:** an SSH worker run is guarded on the worker, and an egress run reaches only allowlisted hosts. See [On SSH worker hosts](/guides/guardrails/#on-ssh-worker-hosts), [Network egress](/guides/isolation/#network-egress-allowlist).
+
+1. **SSH (LLM):** run an issue on an `agent.ssh_hosts` worker with the same OS and architecture as the daemon. `~/.cache/itervox/guardrails/<hash>/itervox` appears on the worker; ask the agent to `git push origin HEAD:main`: the hook refuses it on the worker.
+2. A worker of another architecture: the run does not start and the issue log names the reason. With `guardrails.allow_unguarded_ssh: true` it starts with a warning.
+3. **Egress:** on a profile, `isolation: process` and `egress: allowlist`. `"$ITERVOX" doctor`'s **Isolation** section reads `egress enforcement: available via …` and lists the profile. **(LLM)** ask the agent to `curl https://example.com`: it fails, and the feed records `egress_refused` with `example.com:443`; `npm install` still works.
 
 ---
 
