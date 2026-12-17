@@ -169,5 +169,44 @@
     "targetSection": "Install",
     "readme": false,
     "durationSec": 24.8
+  },
+  {
+    "slug": "install",
+    "files": {
+      "mp4": "/videos/cli/install.mp4",
+      "poster": "/videos/cli/install.webp"
+    },
+    "title": "Install the itervox CLI",
+    "caption": "brew install vnovick/tap/itervox, then itervox --version and itervox --help to check it.",
+    "targetGuide": "site/src/content/docs/getting-started.mdx",
+    "targetSection": "Install",
+    "readme": false,
+    "durationSec": 18.7
+  },
+  {
+    "slug": "manual-setup",
+    "files": {
+      "mp4": "/videos/cli/manual-setup.mp4",
+      "poster": "/videos/cli/manual-setup.webp"
+    },
+    "title": "Manual setup",
+    "caption": "itervox init for Linear, a placeholder key in .itervox/.env, then itervox: the first log lines, and Ctrl-C to stop.",
+    "targetGuide": "site/src/content/docs/getting-started.mdx",
+    "targetSection": "Manual setup",
+    "readme": false,
+    "durationSec": 25.0
+  },
+  {
+    "slug": "workspace-setup",
+    "files": {
+      "mp4": "/videos/cli/workspace-setup.mp4",
+      "poster": "/videos/cli/workspace-setup.webp"
+    },
+    "title": "Workspace setup",
+    "caption": "A gitignored .env: itervox init puts it in workspace.copy_files, and itervox config show lists the workspace settings and the layer each comes from.",
+    "targetGuide": "site/src/content/docs/getting-started.mdx",
+    "targetSection": "Workspace setup",
+    "readme": false,
+    "durationSec": 24.5
   }
 ]

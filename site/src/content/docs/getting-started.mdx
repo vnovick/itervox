@@ -17,6 +17,10 @@ brew install vnovick/tap/itervox
 
 Or download the latest release from [GitHub Releases](https://github.com/vnovick/itervox/releases).
 
+Check the install with `itervox --version`; `itervox --help` lists every command.
+
+<GuideVideo name="cli/install" title="Install the itervox CLI" caption={'brew install vnovick/tap/itervox, then itervox --version and itervox --help to check it.'} />
+
 On Windows, download `itervox_windows_amd64.zip` (or `_arm64`) from the release, put `itervox.exe` on your PATH and install Git for Windows: see [Running on Windows](/guides/windows/).
 
 On a Mac, the [menu bar app](/guides/desktop-app/#install) is the other option: its disk image from the release, or `brew install --cask vnovick/tap/itervox-app` once a signed release has published the cask. It carries its own `itervox` daemon, so install one or the other, not both.
@@ -121,9 +125,13 @@ itervox demo
 
 Opens a throwaway board with fake issues and a scripted agent: no tracker account, API keys or agent CLI needed, and nothing is written outside a temporary directory. Within about a minute you see issues run, ask for input, fail and retry, go to review and finish. See [`itervox demo`](/cli/#itervox-demo--try-it-in-30-seconds).
 
+<GuideVideo name="cli/demo-watch" title="itervox demo and itervox watch" caption={'The demo board in the background, its issues in the live terminal panel (itervox watch), and answering the agent that asked with itervox reply.'} />
+
 The steps below do what quickstart does, by hand.
 
 ## Manual setup
+
+<GuideVideo name="cli/manual-setup" title="Manual setup" caption={'itervox init for Linear, a placeholder key in .itervox/.env, then itervox: the first log lines, and Ctrl-C to stop.'} />
 
 ### 1. Initialize WORKFLOW.md
 
@@ -145,7 +153,7 @@ GitHub tracks states as **labels**, so create them before the first run (`itervo
 
 ### 2. Configure secrets
 
-Create a `.itervox/.env` file (gitignored) with your API keys:
+`itervox init` writes `.itervox/.env` (gitignored) with a placeholder for the tracker's key. Put your API keys in it:
 
 ```bash
 # For Linear
@@ -258,6 +266,8 @@ pnpm run db:migrate
 # and in the prompt or a hook: pnpm dev --port "$ITERVOX_PORT"
 ```
 
+<GuideVideo name="cli/workspace-setup" title="Workspace setup" caption={'A gitignored .env: itervox init puts it in workspace.copy_files, and itervox config show lists the workspace settings and the layer each comes from.'} />
+
 With SSH workers nothing is copied over: the agent runs in the same
 workspace path on the worker host, which must be shared with this machine.
 See [Workspace setup](/configuration/#workspace-setup) for the full rules.
@@ -270,6 +280,8 @@ See [Workspace setup](/configuration/#workspace-setup) for the full rules.
 4. The agent works on the issue, creates a branch, and submits a PR
 5. If the agent needs a human decision, Itervox pauses the issue in `input_required` and lets you reply from the dashboard or tracker
 6. Otherwise Itervox transitions the issue state on success
+
+<GuideVideo name="new-task/create-a-task-and-watch-it-run" title="Create a task and watch it run" caption={'Create a task from the dashboard, start it, and follow the agent in the Now panel and the Changes tab.'} />
 
 All of this is visible in real time via the web dashboard, or from a terminal with `itervox watch` and `itervox logs -f <issue>`.
 

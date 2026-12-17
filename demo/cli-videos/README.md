@@ -50,5 +50,8 @@ target guide and length; update `durationSec` there if a tape changes.
 | `ci-safe-mode` | The GitHub Action's pipeline check (`action/pipeline-check.sh`) refusing a branch that changes `WORKFLOW.md`, a workflow-scoped token (`gh` stubbed) and a deploy credential (exit 5); passing on main |
 | `mcp` | `itervox status`, `claude mcp add itervox -- itervox mcp`, then `claude mcp list` connects (the demo daemon runs) |
 | `claude-code-plugin` | `claude plugin marketplace add vnovick/itervox` and `claude plugin install itervox@itervox` (needs network: it clones the repository) |
+| `install` | `brew install vnovick/tap/itervox` (a stand-in brew on the demo PATH: nothing is downloaded), `itervox --version`, `itervox --help` |
+| `manual-setup` | `itervox init --tracker linear`, a placeholder key in `.itervox/.env`, then `itervox` and Ctrl-C (Linear is `linear-stub.py` on loopback) |
+| `workspace-setup` | `workspace.copy_files` and the workspace settings in `itervox config show` |
 
 `settings.tape` holds the shared look (theme, font, size, typing speed).
