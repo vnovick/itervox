@@ -1,5 +1,5 @@
 ---
-// The feature tour: each main feature as a short recording, in the order an
+// The feature tour: the main features as short recordings, in the order an
 // issue meets them. Titles and captions follow the video manifests in
 // public/videos/*.manifest.json.
 import VideoTour, { type TourItem } from './VideoTour.astro';
@@ -8,62 +8,38 @@ const items: TourItem[] = [
   {
     name: 'cli/quickstart', where: 'Terminal', label: 'Set up a repository',
     title: 'A first run in five minutes',
-    caption: 'itervox quickstart shows what it found and what it will write, asks once, then prints the first-run command.',
+    caption: 'itervox quickstart finds your tracker and agents, shows what it will write, and asks once.',
     href: '/getting-started/#five-minutes-to-a-first-run',
   },
   {
     name: 'new-task/create-a-task-and-watch-it-run', where: 'Dashboard', label: 'Start a task',
     title: 'Create a task and watch it run',
-    caption: 'Create a task from the dashboard, start it, and follow the agent in the Now panel and the Changes tab.',
+    caption: 'Follow the agent live: its current step, the files it changed, and the diff.',
     href: '/guides/new-task/',
   },
   {
     name: 'needs-you/answer-and-approve', where: 'Dashboard', label: 'Answer the agent',
-    title: 'Needs you: answer and approve',
-    caption: 'Every agent waiting on a person in one list. Answer a question and approve a held command from the dashboard.',
+    title: 'Answer and approve',
+    caption: 'Every agent waiting on you, in one list.',
     href: '/guides/needs-you/',
   },
   {
     name: 'lanes/held-push-lanes-view', where: 'Dashboard', label: 'Review a held push',
-    title: 'A held push in the Lanes view',
-    caption: 'A push that changes CI is held for a person; the Lanes view shows each file’s lane and the finding, with file and line, that put it there.',
+    title: 'A held push, and why',
+    caption: 'A push that touches CI waits for a person, with the file and line that held it.',
     href: '/guides/lanes/#the-lanes-view',
   },
   {
     name: 'evidence/evidence-report', where: 'Dashboard', label: 'Read the evidence',
-    title: 'The evidence report of an issue',
-    caption: 'What ran, what was checked, who approved, and the pull request, in one report.',
+    title: 'The evidence report',
+    caption: 'What ran, what was checked, and who approved.',
     href: '/guides/evidence/',
   },
   {
-    name: 'automations/create-an-automation', where: 'Dashboard', label: 'Automate a helper run',
+    name: 'automations/create-an-automation', where: 'Dashboard', label: 'Automate',
     title: 'Create an automation',
-    caption: 'Add a cron automation that runs the qa profile on issues in Ready for QA, save it, and watch it fire.',
+    caption: 'Run a helper profile on a schedule or on tracker events.',
     href: '/guides/automations/',
-  },
-  {
-    name: 'agent-profiles/create-an-agent-profile', where: 'Dashboard', label: 'Add an agent profile',
-    title: 'Create an agent profile',
-    caption: 'Pick the backend, the model, the daemon actions it may use, and write its SOUL.md and INSTRUCTIONS.md.',
-    href: '/guides/agent-profiles/',
-  },
-  {
-    name: 'memory/search-memory', where: 'Dashboard', label: 'Search memory',
-    title: 'Search what your agents know',
-    caption: 'Search the facts, decisions and lessons your agents get in their prompts, and see where one came from and which runs used it.',
-    href: '/guides/memory/',
-  },
-  {
-    name: 'cli/packs', where: 'Terminal', label: 'Install a pack',
-    title: 'Install a pack',
-    caption: 'Validate, install and enable a ready-made agent crew. Its permissions and verify commands are shown before you say yes, and the lock file pins it.',
-    href: '/guides/packs/',
-  },
-  {
-    name: 'cli/referee-lanes', where: 'Terminal', label: 'Guard CI with the referee',
-    title: 'referee lanes and audit',
-    caption: 'A lockfile change needs a second opinion, a CI file change needs a person, and referee audit names the line that weakens the check.',
-    href: '/guides/referee/',
   },
 ];
 ---
@@ -72,7 +48,7 @@ const items: TourItem[] = [
     <div>
       <h2 class="h2">See it work</h2>
     </div>
-    <p class="lead">Short recordings of the real app, from a fresh repository to a reviewed pull request. Pick one, or let them play through.</p>
+    <p class="lead">Recordings of the real app, from a fresh repository to a reviewed pull request.</p>
   </div>
   <VideoTour id="tour" items={items} label="Features" />
 </section>
