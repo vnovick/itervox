@@ -46,5 +46,8 @@ target guide and length; update `durationSec` there if a tape changes.
 | `from-omp` | `itervox init --from-omp` on a repository with `.omp/` agents, commands and model roles |
 | `evidence` | `itervox evidence DEMO-1` after the guarded pipeline-guard run |
 | `doctor` | `itervox doctor`: the Permissions, Lanes and Packs sections |
+| `install` | `brew install vnovick/tap/itervox` (a stand-in brew on the demo PATH: nothing is downloaded), `itervox --version`, `itervox --help` |
+| `manual-setup` | `itervox init --tracker linear`, a placeholder key in `.itervox/.env`, then `itervox` and Ctrl-C (Linear is `linear-stub.py` on loopback) |
+| `workspace-setup` | `workspace.copy_files` and the workspace settings in `itervox config show` |
 
 `settings.tape` holds the shared look (theme, font, size, typing speed).
