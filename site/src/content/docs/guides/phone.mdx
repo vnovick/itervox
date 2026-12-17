@@ -4,6 +4,7 @@ description: Install the hub as a web app on your phone, pair it with a QR code,
 ---
 
 import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
 
 The [hub](/guides/hub/) (v0.2.9, #231) works on a phone: an installable web
 app with a layout made for it, and Web Push notifications when an agent needs
@@ -28,6 +29,14 @@ on this page needs it.
   with your phone's token's scope.
 - **This phone**: turn notifications on, and see or remove every device the
   hub pushes to.
+
+<GuideVideo name="phone/phone-tour" title="The hub on your phone" caption="Needs you across every project: answer a question, approve a held push, then Projects and This phone." />
+
+<GuideShot name="guides/phone/03-answer-a-question" alt="DEMO-21 on a phone: the agent's question with a reply box, Reply & Resume Agent, the Now card, and the steering chips" caption="An issue's page: the question with a reply box, what the run is doing now, and steering." />
+
+<GuideShot name="guides/phone/04-approve-a-pipeline-change" alt="DEMO-31 on a phone: a pipeline change waiting for approval, the CI file it changes, and Approve and Reject" caption="A guardrail approval: Approve or Reject the held push from the phone." />
+
+<GuideShot name="guides/phone/02-projects" alt="Projects on a phone: acme-shop, acme-api and acme-docs with their health and counts" caption="Projects: every project on the hub with its health and counts." />
 
 The full dashboard is one tap away on every page.
 
@@ -94,6 +103,10 @@ and choose **Phones**:
 2. Choose **Show pairing QR code** and scan it with the phone's camera.
 3. On the phone, name the device and tap **Pair**.
 
+<GuideShot name="guides/phone/06-phones-pairing" alt="The hub's Phones view: the hub address set to https://hub.example.com, a pairing QR code with its expiry and link, and Paired devices with Revoke" caption="Hub → Phones: the pairing QR code for the address the phone reaches, and the paired devices." />
+
+<GuideShot name="guides/phone/07-pair-this-device" alt="The phone's Pair this device with the hub screen: a device name field and Pair" caption="On the phone: name the device and tap Pair." />
+
 The phone exchanges the one-time code for **its own operator token**, kept on
 the phone, and opens the app. A code works once and expires after **10
 minutes**; it travels in the link's `#fragment`, so no server or proxy logs
@@ -119,6 +132,8 @@ operator hub token by hand (`itervox token create --hub --name phone
 In the app, open **This phone**, keep or change the device name and tap
 **Notify this device**, then allow notifications. The hub sends Web Push
 through your browser's push service (Apple, Google, Mozilla or Microsoft):
+
+<GuideShot name="guides/phone/05-this-phone" alt="This phone: a device name field, Notify this device, and the hub's push devices with Remove" caption="This phone: turn on notifications for this device, or remove one the hub pushes to." />
 
 - **What a push carries:** the kind, the project, the issue, a short
   redacted title ("ENG-12 needs input") and a link into the app. Never agent

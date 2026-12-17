@@ -5,6 +5,8 @@ sidebar:
   order: 5
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 Itervox serves its dashboard and REST/SSE API from one daemon. This page
 covers who can do what on it.
 
@@ -71,10 +73,16 @@ project's `WORKFLOW.md`.
 creation, last use and expiry, creates new ones and rotates or revokes them.
 A created or rotated secret is shown once with a copy button.
 
+<GuideShot name="guides/security/01-access-tokens" alt="Settings, Access: the New token form with Name, Scope and Expires, and three stored tokens (teammate laptop, ci, mcp) with their scope, creation, last use, expiry, Rotate and Revoke" caption="Settings → Access: the stored tokens, and the form that creates a new one with a scope and an expiry." />
+
+<GuideShot name="guides/security/02-new-token-shown-once" alt="A new operator token named phone, its secret (an example value shown here masked) with Copy and Done, and the note that it is shown only once" caption="A created or rotated secret is shown once, with a copy button. (The value here is a masked example.)" />
+
 ### Rotation and revocation
 
 Rotating gives a token a new secret and keeps its id, name, scope and expiry;
 revoking deletes it. Either way the old secret stops working:
+
+<GuideShot name="guides/security/03-revoke" alt="The token list with Revoke pressed on teammate laptop: Are you sure? Yes, revoke or Cancel" caption="Revoke asks first; the old secret stops working at once." />
 
 - at once, when done through the dashboard or API;
 - within one second, when done with `itervox token` in another process —

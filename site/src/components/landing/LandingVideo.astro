@@ -1,0 +1,85 @@
+---
+// One how-to video on the landing page: public/videos/<name>.mp4 with its
+// <name>.webp poster, recorded by `make guide-videos` (web/e2e/guide-videos/).
+// Like GuideVideo, a missing file fails the build, so a page that points at a
+// video nobody recorded cannot ship.
+//
+// Never with sound, nothing loads before it is needed (preload="none", the
+// poster shows), and it plays on its own only while on screen and only when
+// the viewer has not asked for reduced motion. A video the viewer paused
+// stays paused.
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { publicImageSize } from '../../lib/imageSize';
+
+interface Props {
+  /** Path under /videos/ without the extension, e.g. `cli/quickstart`. */
+  name: string;
+  /** Accessible name of the video. */
+  title: string;
+  class?: string;
+  /** Play (muted) while on screen, unless the viewer prefers reduced motion. */
+  autoplay?: boolean;
+}
+const { name, title, class: extra = '', autoplay = true } = Astro.props;
+
+function file(ext: 'mp4' | 'webp') {
+  const p = `/videos/${name}.${ext}`;
+  if (!existsSync(join(process.cwd(), 'public', p))) {
+    throw new Error(`LandingVideo: no ${p} in site/public (run \`make guide-videos\`)`);
+  }
+  return p;
+}
+const mp4 = file('mp4');
+const poster = file('webp');
+const [width, height] = publicImageSize(poster);
+---
+<video
+  class={`lv ${extra}`}
+  controls
+  muted
+  playsinline
+  preload="none"
+  poster={poster}
+  width={width}
+  height={height}
+  aria-label={title}
+  data-lv-auto={autoplay ? '' : undefined}
+>
+  <source src={mp4} type="video/mp4" />
+  <a href={mp4}>{title} (MP4)</a>
+</video>
+
+<script>
+  // Muted autoplay while a video is on screen. A video that is display:none
+  // (an inactive tab) never intersects, so switching tabs starts the new one
+  // and pauses the old one without any extra wiring.
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const ours = new WeakSet<HTMLVideoElement>();
+
+  const io = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        const v = e.target as HTMLVideoElement;
+        if (e.isIntersecting && e.intersectionRatio >= 0.5) {
+          if (reduce.matches || v.dataset.lvUserPaused === '1' || !v.paused) continue;
+          v.muted = true;
+          v.play().catch(() => {});
+        } else if (!v.paused) {
+          ours.add(v);
+          v.pause();
+        }
+      }
+    },
+    { threshold: [0, 0.5] },
+  );
+
+  for (const v of document.querySelectorAll<HTMLVideoElement>('video.lv')) {
+    v.addEventListener('pause', () => {
+      if (ours.has(v)) ours.delete(v);
+      else if (!v.ended) v.dataset.lvUserPaused = '1';
+    });
+    v.addEventListener('play', () => delete v.dataset.lvUserPaused);
+    if (v.hasAttribute('data-lv-auto')) io.observe(v);
+  }
+</script>

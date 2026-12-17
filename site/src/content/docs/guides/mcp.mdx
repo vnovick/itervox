@@ -3,6 +3,8 @@ title: MCP server for Claude Code, Claude Desktop and Codex
 description: Ask your editor's agent what is blocked, dispatch an issue or recall what the team knows, through `itervox mcp`.
 ---
 
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 `itervox mcp` (v0.2.8, #216) is a local [Model Context Protocol](https://modelcontextprotocol.io)
 server. It runs on your machine, talks to the running Itervox daemon of the
 project over its API, and gives an MCP client — Claude Code, Claude Desktop,
@@ -29,6 +31,8 @@ In the project directory:
 ```bash
 claude mcp add itervox -- itervox mcp
 ```
+
+<GuideVideo name="cli/mcp" title="itervox mcp in Claude Code" caption="In a project whose daemon runs: claude mcp add registers itervox mcp, and claude mcp list connects to it." />
 
 Claude Code starts the server in the project directory, so it finds that
 project's daemon. To share the setup with your team, add it to the

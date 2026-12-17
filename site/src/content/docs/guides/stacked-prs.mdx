@@ -5,6 +5,8 @@ sidebar:
   order: 8
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 By default Itervox does not start an issue while any of its blockers is
 unresolved, and every worktree branches from `workspace.base_branch`. A chain
 of dependent issues therefore moves one merge at a time: B waits until A is
@@ -43,8 +45,13 @@ dependencies:
 ```
 
 On the Settings page it is **Stacked PRs** in the **All settings** section
-(the `dependencies` section, under **Dependency gating**). A hand edit of
-either file reloads the daemon.
+(the `dependencies` section, under **Dependency gating**). The page marks it
+"applies after a restart": a save from Settings is written to the file, but
+the daemon does not reload for its own saves, so the change takes effect at
+the next restart or config reload. A hand edit of either file does reload the
+daemon, so it takes effect within a few seconds.
+
+<GuideShot name="guides/stacked-prs/01-stacked-prs-setting" alt="Settings, All settings on the Project layer (.itervox/settings.jsonc), filtered to stacked: Dependencies, Dependency gating, Stacked PRs (dependencies.stacked_prs) checked, set in this layer, applies after a restart" caption="Settings → All settings, filtered to stacked: the Stacked PRs switch under Dependency gating." />
 
 It is off by default.
 

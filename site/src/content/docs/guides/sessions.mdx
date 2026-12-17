@@ -17,6 +17,8 @@ A **session** is an agent CLI session, identified by the CLI's own session ID (C
 
 Each running itervox agent run has a tab: the issue, its profile, backend and SSH host. Sessions itervox started in tmux ([New session](#new-session)) have a tab too. Sessions **waiting for input** are badged **needs input** and listed first, then sessions whose reply was received and are resuming, then running sessions, oldest first. [Sessions started by hand](#sessions-started-by-hand) come last, greyed and labelled **started outside itervox**, most recent first. The sidebar's Sessions icon shows how many are waiting.
 
+<GuideShot name="guides/sessions/01-tabs-and-reply" alt="The Sessions page: DEMO-21 badged needs input at the top of the tab list, two running runs, a tmux session, and two sessions started outside itervox; DEMO-21's log, its question and a reply box" caption="Waiting sessions come first; hand-started ones last, greyed. The selected one shows its log and the agent's question." />
+
 Move between tabs with the arrow keys, **Home** and **End**. The selected tab is in the address (`/sessions?id=<session>`), so a link opens that session directly.
 
 ## Transcript
@@ -39,6 +41,8 @@ What the composer does depends on the session:
 The composer says which delivery applies to the selected session.
 
 Above the message box, one-click **steering chips** ("Prove it works", "Fix the root cause", "Smallest change", "Reproduce first", "Explain the number", "Subtract before you add") send a short, documented steering message the same way. The issue detail's **Steer the run** box has the same chips while the issue runs. The list is configurable with `sessions.steering_phrases`; see [Steering phrases](/guides/playbooks/#steering-phrases).
+
+<GuideShot name="guides/sessions/02-message-a-running-agent" alt="A running session: the live log of DEMO-12, a message marked delivered live, the steering chips and a message box with Send" caption="A running session: each message shows how it was delivered, with steering chips above the message box." />
 
 ### Live steering
 
@@ -71,6 +75,8 @@ These are the CLIs' private file formats, not APIs. The daemon reads them tolera
 - the transcript was written to within the last two minutes.
 
 When in doubt, it is treated as running. Quit the CLI (or wait for it to finish) and the tab becomes **exited** within a few seconds.
+
+<GuideShot name="guides/sessions/03-started-by-hand" alt="A session started by hand: its Claude Code transcript with user, tool, result and agent rows, and the read-only note saying why its CLI counts as running" caption="A session started by hand: its transcript, read-only, and why its CLI counts as running." />
 
 ## Sessions in tmux
 
@@ -130,6 +136,8 @@ The live terminal is not available on Windows, where tmux does not run: the snap
 - the profile's command when one is chosen, else `agent.command`, when its binary is that agent; otherwise the agent's own binary (`claude` / `codex`) — a wrapper script is not used, since it would usually run the CLI headless;
 - the profile's `permission_mode`, else the confining default: `--permission-mode acceptEdits` for Claude, `--sandbox workspace-write` for Codex (`bypass` maps to the usual skip/bypass flags);
 - the first prompt as the CLI's positional argument.
+
+<GuideShot name="guides/sessions/04-new-session" alt="The New session in tmux form: Agent, Folder, Profile and First prompt fields with Start session and Cancel" caption="New session: pick the agent, the folder, an optional profile and a first prompt." />
 
 These sessions are itervox's (tab detail **started in tmux**): controllable whatever `sessions.tmux_control` says, with the attach command (`tmux attach -t itervox-<id>`) and a copy button, so you can take over in a terminal, and **Stop session** / **Force stop** (see [Stopping a session](#stopping-a-session)). They do not count toward `max_concurrent_agents`; at most 8 run at once. When you quit the CLI the tmux session ends and the tab goes away. They survive a `WORKFLOW.md` reload and a daemon restart.
 

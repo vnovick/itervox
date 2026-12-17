@@ -5,6 +5,8 @@ sidebar:
   order: 8
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 Itervox v0.2.0 introduces a skills inventory dashboard that scans every layer your agents see — Claude skills, Codex skills, shared skills, Oh My Pi (omp) files, plugins, MCP servers, hooks, and instruction files — then surfaces severity-graded recommendations for trimming, deduplicating, and right-sizing your fleet.
 
 The system has two complementary halves:
@@ -95,6 +97,8 @@ These feed five evidence-based recommendations:
 | `LOADED_NOT_CONFIGURED` | info | Skill the model used implicitly but isn't in the static inventory |
 | (analytics surface) | — | Per-profile cost projections used by the dashboard's per-provider bar chart |
 
+<GuideShot name="guides/skills-inventory/02-runtime-usage" alt={'Repo Analysis, Runtime usage and cost: 3 of 4 skills runtime-verified, 2 hooks with activity, recommendations HIGH_COST_LOW_USAGE, HOOK_STORM and CONFIGURED_NOT_LOADED, and the Tokens per profile table'} caption={'Runtime usage and cost: what recent sessions loaded, the runtime recommendations and the tokens per profile.'} />
+
 ### Recommendations need representative runtime evidence
 
 Runtime analytics are **evidence-based**, not prescriptive. Every Phase-2 recommendation is derived from real session history, not from your config. This has three consequences operators should plan around:
@@ -117,6 +121,8 @@ The **Repo Analysis → Capabilities** section (`/repo#capabilities`) and **Repo
 - `GET /api/v1/skills/analytics/recommendations` — runtime-side recommendation list.
 
 The capability tiles are Skills, Subagents, Plugins, MCP Servers, Hooks, Instructions, **Commands** and **Extensions**. Commands lists every slash command the inventory carries, per provider: omp commands (`/<name>`), Codex and omp prompt templates (`/prompts:<name>`), and commands Claude plugins declare. Extensions lists omp extension modules and custom tools; omp plugins show their version under Plugins. Commands and extensions are not part of the context budget.
+
+<GuideShot name="guides/skills-inventory/01-capabilities" alt={'Repo Analysis, Capabilities: the inventory scan status with Re-scan, three recommendations (Duplicate MCP server, Duplicate skill: deploy, Unused profile: coder-cursor with a Disable profile button), the capability tiles, the cost split by provider and the context budget'} caption={'Repo Analysis → Capabilities: the scan status, the analyzer’s recommendations with Fix, the capability tiles and the context budget.'} />
 
 The card also exposes:
 

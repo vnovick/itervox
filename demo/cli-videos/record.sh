@@ -33,7 +33,7 @@ poster_at() {
   esac
 }
 
-all=(quickstart demo-watch automations referee-lanes referee-tools packs from-omp evidence doctor)
+all=(install manual-setup workspace-setup quickstart demo-watch automations referee-lanes referee-tools packs from-omp evidence doctor isolation ci-safe-mode mcp claude-code-plugin)
 videos=("$@")
 [ ${#videos[@]} -gt 0 ] || videos=("${all[@]}")
 
@@ -41,6 +41,7 @@ cleanup() {
   touch /tmp/demo/.release 2>/dev/null || true
   pkill -f /tmp/demo/.local/bin/itervox 2>/dev/null || true
   pkill -f "itervox demo --no-open" 2>/dev/null || true
+  pkill -f linear-stub.py 2>/dev/null || true
 }
 trap cleanup EXIT
 

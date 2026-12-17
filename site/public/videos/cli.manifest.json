@@ -117,5 +117,96 @@
     "targetSection": "Check your lanes",
     "readme": false,
     "durationSec": 19.0
+  },
+  {
+    "slug": "isolation",
+    "files": {
+      "mp4": "/videos/cli/isolation.mp4",
+      "poster": "/videos/cli/isolation.webp"
+    },
+    "title": "A sandboxed run with an egress allowlist",
+    "caption": "isolation: process with egress: allowlist: the registry is reached through the run's proxy, an upload to another host is refused with 403, and the agent's own git push is refused. A scripted agent.",
+    "targetGuide": "site/src/content/docs/guides/isolation.mdx",
+    "targetSection": "Network egress allowlist",
+    "readme": false,
+    "durationSec": 37.0
+  },
+  {
+    "slug": "ci-safe-mode",
+    "files": {
+      "mp4": "/videos/cli/ci-safe-mode.mp4",
+      "poster": "/videos/cli/ci-safe-mode.webp"
+    },
+    "title": "Safer CI mode: the pipeline check",
+    "caption": "The GitHub Action's pipeline check on a branch that relaxes WORKFLOW.md, in a job with a deploy credential and a workflow-scoped token: three refusals and exit 5. On main it passes. gh is a stub.",
+    "targetGuide": "site/src/content/docs/guides/ci.mdx",
+    "targetSection": "Safer CI mode",
+    "readme": false,
+    "durationSec": 34.6
+  },
+  {
+    "slug": "mcp",
+    "files": {
+      "mp4": "/videos/cli/mcp.mp4",
+      "poster": "/videos/cli/mcp.webp"
+    },
+    "title": "itervox mcp in Claude Code",
+    "caption": "In a project whose daemon runs, claude mcp add registers itervox mcp, and claude mcp list connects to it.",
+    "targetGuide": "site/src/content/docs/guides/mcp.mdx",
+    "targetSection": "Claude Code",
+    "readme": false,
+    "durationSec": 16.8
+  },
+  {
+    "slug": "claude-code-plugin",
+    "files": {
+      "mp4": "/videos/cli/claude-code-plugin.mp4",
+      "poster": "/videos/cli/claude-code-plugin.webp"
+    },
+    "title": "Install the Claude Code plugin",
+    "caption": "Add the repository's marketplace and install the itervox plugin from the shell.",
+    "targetGuide": "site/src/content/docs/guides/claude-code-plugin.mdx",
+    "targetSection": "Install",
+    "readme": false,
+    "durationSec": 24.8
+  },
+  {
+    "slug": "install",
+    "files": {
+      "mp4": "/videos/cli/install.mp4",
+      "poster": "/videos/cli/install.webp"
+    },
+    "title": "Install the itervox CLI",
+    "caption": "brew install vnovick/tap/itervox, then itervox --version and itervox --help to check it.",
+    "targetGuide": "site/src/content/docs/getting-started.mdx",
+    "targetSection": "Install",
+    "readme": false,
+    "durationSec": 18.7
+  },
+  {
+    "slug": "manual-setup",
+    "files": {
+      "mp4": "/videos/cli/manual-setup.mp4",
+      "poster": "/videos/cli/manual-setup.webp"
+    },
+    "title": "Manual setup",
+    "caption": "itervox init for Linear, a placeholder key in .itervox/.env, then itervox: the first log lines, and Ctrl-C to stop.",
+    "targetGuide": "site/src/content/docs/getting-started.mdx",
+    "targetSection": "Manual setup",
+    "readme": false,
+    "durationSec": 25.0
+  },
+  {
+    "slug": "workspace-setup",
+    "files": {
+      "mp4": "/videos/cli/workspace-setup.mp4",
+      "poster": "/videos/cli/workspace-setup.webp"
+    },
+    "title": "Workspace setup",
+    "caption": "A gitignored .env: itervox init puts it in workspace.copy_files, and itervox config show lists the workspace settings and the layer each comes from.",
+    "targetGuide": "site/src/content/docs/getting-started.mdx",
+    "targetSection": "Workspace setup",
+    "readme": false,
+    "durationSec": 24.5
   }
 ]

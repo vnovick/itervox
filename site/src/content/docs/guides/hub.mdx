@@ -37,6 +37,8 @@ Open `http://127.0.0.1:8089/hub/`, paste the hub token, and pick a project.
 Each project opens its usual dashboard at `/hub/p/<project>/`; a selector in
 the header switches projects or returns to the list.
 
+<GuideShot name="guides/hub/02-project-through-the-hub" alt="acme-shop's dashboard opened through the hub, with the project selector in the top bar next to the project name" caption={'A project\'s usual dashboard through the hub; the selector in the top bar switches projects.'} />
+
 ## Who is the hub
 
 - Each daemon that takes part tries to take an exclusive lock on
@@ -274,6 +276,8 @@ Open **Hub → Notifications** in the dashboard (an admin hub token), or edit
 `~/.itervox/hub/notifications.json` (`0600`, schema
 [`notifications.schema.json`](https://itervox.dev/schema/notifications.schema.json))
 and restart the hub.
+
+<GuideShot name="guides/hub/03-notifications" alt="Hub Notifications: the digest interval, Send test buttons for Push, Slack and Desktop, and acme-api's matrix of event kinds against the Push, Slack and Desktop channels with a Snooze menu" caption="Hub → Notifications: the digest interval, a Send test per channel, and one routing matrix per project." />
 
 **Kinds.** Each kind comes from a feed event:
 

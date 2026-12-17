@@ -1,0 +1,299 @@
+---
+// A selectable video player: one large video and a list of features to switch
+// between (tabs). The visible video plays muted while on screen (see
+// LandingVideo) and, when it ends, the next one is selected; with reduced
+// motion nothing plays until the viewer presses play. Without JavaScript the
+// first video shows.
+import LandingVideo from './LandingVideo.astro';
+
+export interface TourItem {
+  /** Video path under /videos/, without the extension. */
+  name: string;
+  /** Short name in the list. */
+  label: string;
+  /** Where it happens: Dashboard, Terminal, Desktop app. */
+  where: string;
+  /** Heading under the video. */
+  title: string;
+  caption: string;
+  href: string;
+}
+interface Props {
+  id: string;
+  items: TourItem[];
+  /** `side`: list beside the video; `top`: a row of tabs above it. */
+  layout?: 'side' | 'top';
+  label: string;
+}
+const { id, items, layout = 'side', label } = Astro.props;
+const tab = (i: number) => `${id}-tab-${i}`;
+const panel = (i: number) => `${id}-panel-${i}`;
+---
+<div class={`tour tour-${layout}`} data-tour>
+  <div class="tour-list" role="tablist" aria-label={label} aria-orientation={layout === 'side' ? 'vertical' : 'horizontal'}>
+    {items.map((it, i) => (
+      <button
+        class="tour-tab"
+        type="button"
+        role="tab"
+        id={tab(i)}
+        aria-controls={panel(i)}
+        aria-selected={i === 0 ? 'true' : 'false'}
+        tabindex={i === 0 ? 0 : -1}
+      >
+        {layout === 'side' && <span class="tour-where">{it.where}</span>}
+        <span class="tour-label">{it.label}</span>
+        <span class="tour-progress" aria-hidden="true"></span>
+      </button>
+    ))}
+  </div>
+  <div class="tour-stage">
+    {items.map((it, i) => (
+      <div class="tour-panel" role="tabpanel" id={panel(i)} aria-labelledby={tab(i)} hidden={i !== 0}>
+        <div class="glass tour-screen">
+          <LandingVideo name={it.name} title={it.title} />
+        </div>
+        <div class="tour-caption">
+          <h3 class="h3">{it.title}</h3>
+          <p class="body">{it.caption}</p>
+          <a class="tour-guide" href={it.href}>Read the guide</a>
+        </div>
+      </div>
+    ))}
+  </div>
+</div>
+
+<script>
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  for (const root of document.querySelectorAll<HTMLElement>('[data-tour]')) {
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const panels = tabs.map((t) => document.getElementById(t.getAttribute('aria-controls') ?? '')!);
+    const videos = panels.map((p) => p.querySelector('video')!);
+    let current = 0;
+
+    const select = (i: number, focus = false) => {
+      if (i === current) return;
+      videos[current].pause();
+      tabs[current].setAttribute('aria-selected', 'false');
+      tabs[current].tabIndex = -1;
+      tabs[current].style.removeProperty('--p');
+      panels[current].hidden = true;
+      current = i;
+      tabs[i].setAttribute('aria-selected', 'true');
+      tabs[i].tabIndex = 0;
+      panels[i].hidden = false;
+      delete videos[i].dataset.lvUserPaused;
+      if (videos[i].currentTime > 0 && !videos[i].ended) videos[i].currentTime = 0;
+      if (focus) tabs[i].focus();
+      // Keep the chosen tab in view in a scrolling row, without moving the page.
+      const list = tabs[i].parentElement!;
+      if (list.scrollWidth > list.clientWidth) {
+        list.scrollTo({ left: tabs[i].offsetLeft - 16, behavior: reduce.matches ? 'auto' : 'smooth' });
+      }
+    };
+
+    tabs.forEach((t, i) => {
+      t.addEventListener('click', () => select(i));
+      t.addEventListener('keydown', (e) => {
+        const next = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+        if (next) {
+          e.preventDefault();
+          select((current + next + tabs.length) % tabs.length, true);
+        } else if (e.key === 'Home' || e.key === 'End') {
+          e.preventDefault();
+          select(e.key === 'Home' ? 0 : tabs.length - 1, true);
+        }
+      });
+    });
+
+    videos.forEach((v, i) => {
+      v.addEventListener('timeupdate', () => {
+        if (v.duration) tabs[i].style.setProperty('--p', String(v.currentTime / v.duration));
+      });
+      v.addEventListener('ended', () => {
+        if (i === current && !reduce.matches) select((i + 1) % tabs.length);
+      });
+    });
+  }
+</script>
+
+<style>
+  .tour {
+    display: grid;
+    gap: 20px;
+  }
+  .tour-side {
+    grid-template-columns: minmax(0, 1fr) 300px;
+    align-items: start;
+  }
+  .tour-side .tour-list {
+    order: 2;
+  }
+  .tour-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .tour-tab {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    padding: 11px 16px 13px;
+    border: 1px solid transparent;
+    border-radius: 16px;
+    background: none;
+    color: var(--text2);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .tour-tab:hover {
+    color: var(--text);
+    background: var(--subtle);
+  }
+  .tour-tab[aria-selected='true'] {
+    color: var(--text);
+    background: var(--card);
+    border-color: var(--card-border);
+    box-shadow: var(--card-shadow);
+  }
+  .tour-where {
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .tour-label {
+    font-size: 15.5px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  /* How far the selected video has played. */
+  .tour-progress {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    bottom: 6px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--accent-text);
+    transform-origin: left;
+    transform: scaleX(var(--p, 0));
+    opacity: 0;
+  }
+  .tour-tab[aria-selected='true'] .tour-progress {
+    opacity: 0.85;
+  }
+  .tour-screen {
+    padding: 10px;
+    border-radius: 30px;
+  }
+  .tour-screen :global(video) {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 10;
+    object-fit: contain;
+    border-radius: 21px;
+    background: var(--subtle);
+  }
+  .tour-caption {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 24px;
+    align-items: baseline;
+    padding: 18px 12px 0;
+  }
+  .tour-caption .body {
+    grid-column: 1;
+    max-width: 66ch;
+  }
+  .tour-guide {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  /* Tabs above the video. */
+  .tour-top .tour-list {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .tour-top .tour-tab {
+    width: auto;
+    padding: 9px 16px 11px;
+    border-radius: 999px;
+  }
+  .tour-top .tour-label {
+    font-size: 14px;
+  }
+  .tour-top .tour-progress {
+    bottom: 4px;
+  }
+
+  @media (max-width: 1000px) {
+    .tour-side {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .tour-side .tour-list {
+      order: 0;
+    }
+    /* One scrolling row of tabs above the video. */
+    .tour-list,
+    .tour-top .tour-list {
+      flex-direction: row;
+      flex-wrap: nowrap;
+      gap: 6px;
+      margin: 0 -16px;
+      padding: 2px 16px 4px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      scroll-snap-type: x proximity;
+    }
+    .tour-list::-webkit-scrollbar {
+      display: none;
+    }
+    .tour-tab {
+      flex: none;
+      width: auto;
+      padding: 9px 15px 11px;
+      border-radius: 999px;
+      scroll-snap-align: start;
+    }
+    .tour-where {
+      display: none;
+    }
+    .tour-label {
+      font-size: 14px;
+      white-space: nowrap;
+    }
+    .tour-progress {
+      bottom: 4px;
+    }
+  }
+  @media (max-width: 820px) {
+    .tour-screen {
+      padding: 6px;
+      border-radius: 20px;
+    }
+    .tour-screen :global(video) {
+      border-radius: 15px;
+    }
+    .tour-caption {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 14px 4px 0;
+    }
+    .tour-guide {
+      grid-column: 1;
+      grid-row: auto;
+      justify-self: start;
+      margin-top: 4px;
+    }
+  }
+</style>
