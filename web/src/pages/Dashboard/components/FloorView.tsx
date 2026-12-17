@@ -7,11 +7,13 @@ import type { TrackerIssue } from '../../../types/schemas';
 import { useActivityMap } from '../../../components/itervox/pixel/crewActivityContext';
 import { selectCrewSnap } from '../../../components/itervox/pixel/crewState';
 import { toFloorInput } from '../../../components/itervox/pixel/floorInput';
+import { useFloorCues } from '../../../components/itervox/pixel/useFloorCues';
 
 // Crew mode's Floor view: the fleet as a night-shift office in a neon city,
-// drawn by @itervox/pixel-crew from the snapshot. Under the canvas, a
-// button per person opens the issue (the keyboard and screen-reader way
-// in); hovering either highlights the other.
+// drawn by @itervox/pixel-crew from the snapshot, with short animations for
+// what just happened (the event feed, through choreographer.ts). Under the
+// canvas, a button per person opens the issue (the keyboard and
+// screen-reader way in); hovering either highlights the other.
 
 export function FloorView({
   issues,
@@ -22,9 +24,10 @@ export function FloorView({
 }) {
   const snap = useItervoxStore(useShallow(selectCrewSnap));
   const activity = useActivityMap();
+  const { cues, mail } = useFloorCues(snap.loaded ? snap : null, true);
   const input = useMemo(
-    () => toFloorInput(issues, snap.loaded ? snap : null, activity),
-    [issues, snap, activity],
+    () => toFloorInput(issues, snap.loaded ? snap : null, activity, mail),
+    [issues, snap, activity, mail],
   );
   // Who is on the floor and how many did not fit, for the list below.
   const listed = useMemo(() => computeFloorLayout(input), [input]);
@@ -38,12 +41,13 @@ export function FloorView({
           onSelect={onSelect}
           onHover={setFocus}
           focus={focus}
+          cues={cues}
           label={`The floor: ${String(listed.people.length)} agents. The list below opens each issue.`}
         />
       </div>
       <ul className="flex flex-wrap gap-1.5" aria-label="On the floor">
         {listed.people.map((p) => (
-          <li key={p.identifier}>
+          <li key={p.key ?? p.identifier}>
             <button
               type="button"
               className="glass-chip text-theme-text-secondary hover:text-theme-text inline-flex min-h-8 items-center gap-1.5 px-2.5 text-xs"

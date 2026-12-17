@@ -23,6 +23,16 @@ export interface FloorAgent {
    * it at its desk; 0 or absent shows none.
    */
   helpers?: number;
+  /**
+   * Who this is, when one work item can have several agents (its worker
+   * and then its reviewer): each key is its own person, who walks in and
+   * out on their own. Defaults to `identifier`. Cues name people by it.
+   */
+  key?: string;
+  /** Something the agent holds while the snapshot says so (a partial page while it waits to retry). */
+  carry?: 'page' | 'partial' | 'envelope' | 'ticket';
+  /** A steering message for this agent: waiting on its desk, or dropped (greyed). */
+  mail?: 'queued' | 'dropped';
 }
 
 /** Who is where. Anything that does not fit is counted in `more`. */
@@ -31,8 +41,11 @@ export interface FloorInput {
   slots: number;
   /** The capacity shown on the local room's sign (defaults to `slots`). */
   capacity?: number;
-  /** Agents at the local desks, in desk order. */
-  local: FloorAgent[];
+  /**
+   * Agents at the local desks, in desk order; null leaves that desk empty
+   * (keepDesks uses it, so people keep their desk when someone leaves).
+   */
+  local: (FloorAgent | null)[];
   /** A room per remote host (at most 3 shown), with its agents. */
   remote: { host: string; agents: FloorAgent[] }[];
   /** Agents waiting on a person. */
@@ -129,6 +142,42 @@ export function computeFloorLayout(
   return orientation === 'portrait' ? portrait(input, minW) : landscape(input, minW);
 }
 
+/**
+ * `local` with everyone at the desk `prev` gave them (by key, see
+ * FloorAgent.key), so nobody changes desks when someone else leaves;
+ * newcomers take the free desks in order. Returns the desk list for
+ * FloorInput.local (null: an empty desk) and the assignment to pass as
+ * `prev` next time.
+ */
+export function keepDesks(
+  prev: ReadonlyMap<string, number>,
+  local: readonly (FloorAgent | null)[],
+  slots: number,
+): { local: (FloorAgent | null)[]; desks: Map<string, number> } {
+  const agents = local.filter((a): a is FloorAgent => a !== null);
+  const size = Math.max(1, Math.min(MAX_LOCAL, Math.max(slots, agents.length)));
+  const out: (FloorAgent | null)[] = Array.from({ length: size }, () => null);
+  const desks = new Map<string, number>();
+  const rest: FloorAgent[] = [];
+  for (const a of agents) {
+    const key = a.key ?? a.identifier;
+    const at = prev.get(key);
+    if (at !== undefined && at < size && out[at] === null && !desks.has(key)) {
+      out[at] = a;
+      desks.set(key, at);
+    } else rest.push(a);
+  }
+  let free = 0;
+  for (const a of rest) {
+    while (free < size && out[free] !== null) free++;
+    if (free >= size) break;
+    out[free] = a;
+    desks.set(a.key ?? a.identifier, free);
+  }
+  while (out.length > 0 && out[out.length - 1] === null) out.pop();
+  return { local: out, desks };
+}
+
 function landscape(input: FloorInput, minW: number): FloorLayout {
   const slots = Math.max(1, Math.min(MAX_LOCAL, Math.max(input.slots, input.local.length)));
   const cap = input.capacity ?? input.slots;
@@ -156,7 +205,7 @@ function landscape(input: FloorInput, minW: number): FloorLayout {
   for (let i = 0; i < slots; i++) {
     const dx = x + 9 + (i % 4) * DESK_W;
     const dy = topY + 24 + Math.floor(i / 4) * 48;
-    const a = i < input.local.length ? input.local[i] : undefined;
+    const a = input.local[i] ?? undefined;
     desks.push({ x: dx, y: dy, glow: deskGlow(a) });
     if (a) people.push(place(a, dx, dy, true));
   }
@@ -282,7 +331,7 @@ function portrait(input: FloorInput, minW: number): FloorLayout {
   for (let i = 0; i < slots; i++) {
     const dx = local.x + 9 + (i % PER_ROW) * DESK_W;
     const dy = local.y + 24 + Math.floor(i / PER_ROW) * 48;
-    const a = i < input.local.length ? input.local[i] : undefined;
+    const a = input.local[i] ?? undefined;
     desks.push({ x: dx, y: dy, glow: deskGlow(a) });
     if (a) people.push(place(a, dx, dy, true));
   }

@@ -13,6 +13,19 @@
     "durationSec": 36.2
   },
   {
+    "slug": "automation-queue/watch-the-queue-drain",
+    "files": {
+      "mp4": "/videos/automation-queue/watch-the-queue-drain.mp4",
+      "poster": "/videos/automation-queue/watch-the-queue-drain.webp"
+    },
+    "title": "Watch the automation queue drain",
+    "caption": "Triggered automations wait for a free worker or a finished blocker; as runs end, the queue drains into Running, and the blocked entry starts once its blocker is done.",
+    "targetGuide": "site/src/content/docs/guides/automation-queue.mdx",
+    "targetSection": "Dashboard queue panels",
+    "readme": false,
+    "durationSec": 20.3
+  },
+  {
     "slug": "automations/create-an-automation",
     "files": {
       "mp4": "/videos/automations/create-an-automation.mp4",
@@ -25,6 +38,32 @@
     "targetSection": "Dashboard",
     "readme": true,
     "durationSec": 46.8
+  },
+  {
+    "slug": "command-palette/search-and-run",
+    "files": {
+      "mp4": "/videos/command-palette/search-and-run.mp4",
+      "poster": "/videos/command-palette/search-and-run.webp"
+    },
+    "title": "Search and run from the command palette",
+    "caption": "Open the palette, find an issue with a fuzzy query, then pause dispatch from the keyboard.",
+    "targetGuide": "site/src/content/docs/guides/command-palette.mdx",
+    "targetSection": "Command palette",
+    "readme": false,
+    "durationSec": 25.4
+  },
+  {
+    "slug": "crew-mode/crew-floor",
+    "files": {
+      "mp4": "/videos/crew-mode/crew-floor.mp4",
+      "poster": "/videos/crew-mode/crew-floor.webp"
+    },
+    "title": "The crew Floor",
+    "caption": "Each animation on the Floor is something that happened: a reply, a question, a handoff to the reviewer, a merge, a failed run.",
+    "targetGuide": "site/src/content/docs/guides/crew-mode.mdx",
+    "targetSection": "The Floor",
+    "readme": false,
+    "durationSec": 42
   },
   {
     "slug": "dependency-management/blocked-issue-unblocks",
@@ -46,7 +85,7 @@
       "poster": "/videos/evidence/evidence-report.webp"
     },
     "title": "The evidence report of an issue",
-    "caption": "Open an issue’s Evidence tab: what ran, what was checked, who approved, and the pull request, in one report.",
+    "caption": "Open an issue\u2019s Evidence tab: what ran, what was checked, who approved, and the pull request, in one report.",
     "targetGuide": "site/src/content/docs/guides/evidence.mdx",
     "targetSection": "Where to see it",
     "readme": false,
@@ -60,7 +99,7 @@
       "gif": "/videos/lanes/held-push-lanes-view.gif"
     },
     "title": "A held push in the Lanes view",
-    "caption": "A push that changes CI is held for a person; the Lanes view shows each file’s lane and the finding, with file and line, that put it there.",
+    "caption": "A push that changes CI is held for a person; the Lanes view shows each file\u2019s lane and the finding, with file and line, that put it there.",
     "targetGuide": "site/src/content/docs/guides/now-and-changes.mdx",
     "targetSection": "Lanes view",
     "readme": true,
@@ -78,6 +117,19 @@
     "targetSection": "Working with the files",
     "readme": false,
     "durationSec": 36.7
+  },
+  {
+    "slug": "local-models/profile-on-a-local-model-server",
+    "files": {
+      "mp4": "/videos/local-models/profile-on-a-local-model-server.mp4",
+      "poster": "/videos/local-models/profile-on-a-local-model-server.webp"
+    },
+    "title": "A profile on a local model server",
+    "caption": "Create a Codex profile on the Agents page, give it a model your server serves, and point it at the model server on this machine.",
+    "targetGuide": "site/src/content/docs/guides/local-models.mdx",
+    "targetSection": "2. Point a profile at it",
+    "readme": false,
+    "durationSec": 38
   },
   {
     "slug": "memory/search-memory",
@@ -120,100 +172,6 @@
     "durationSec": 42.8
   },
   {
-    "slug": "plan-and-review/draft-and-approve-a-plan",
-    "files": {
-      "mp4": "/videos/plan-and-review/draft-and-approve-a-plan.mp4",
-      "poster": "/videos/plan-and-review/draft-and-approve-a-plan.webp",
-      "gif": "/videos/plan-and-review/draft-and-approve-a-plan.gif"
-    },
-    "title": "Draft and approve a plan",
-    "caption": "Have a planner draft the issue’s plan (steps, a flow diagram, open questions, Done means), answer its questions, and approve it to start the worker.",
-    "targetGuide": "site/src/content/docs/guides/plan-and-review.mdx",
-    "targetSection": "Plan",
-    "readme": true,
-    "durationSec": 42
-  },
-  {
-    "slug": "plan-and-review/review-the-change",
-    "files": {
-      "mp4": "/videos/plan-and-review/review-the-change.mp4",
-      "poster": "/videos/plan-and-review/review-the-change.webp",
-      "gif": "/videos/plan-and-review/review-the-change.gif"
-    },
-    "title": "Review the change against the plan",
-    "caption": "The companion’s Review mode: each plan step done or not, files the plan did not mention, the change map, and a file’s diff with its findings and the evidence.",
-    "targetGuide": "site/src/content/docs/guides/plan-and-review.mdx",
-    "targetSection": "Review",
-    "readme": false,
-    "durationSec": 31.3
-  },
-  {
-    "slug": "plan-and-review/split-into-sub-issues",
-    "files": {
-      "mp4": "/videos/plan-and-review/split-into-sub-issues.mp4",
-      "poster": "/videos/plan-and-review/split-into-sub-issues.webp",
-      "gif": "/videos/plan-and-review/split-into-sub-issues.gif"
-    },
-    "title": "Split a plan into sub-issues",
-    "caption": "Split a multi-step plan into one tracker issue per step: independent steps start in parallel, a step that depends on another waits for it.",
-    "targetGuide": "site/src/content/docs/guides/plan-and-review.mdx",
-    "targetSection": "Split into sub-issues",
-    "readme": false,
-    "durationSec": 31.4
-  },
-  {
-    "slug": "automation-queue/watch-the-queue-drain",
-    "files": {
-      "mp4": "/videos/automation-queue/watch-the-queue-drain.mp4",
-      "poster": "/videos/automation-queue/watch-the-queue-drain.webp"
-    },
-    "title": "Watch the automation queue drain",
-    "caption": "Triggered automations wait for a free worker or a finished blocker; as runs end, the queue drains into Running, and the blocked entry starts once its blocker is done.",
-    "targetGuide": "site/src/content/docs/guides/automation-queue.mdx",
-    "targetSection": "Dashboard queue panels",
-    "readme": false,
-    "durationSec": 20.3
-  },
-  {
-    "slug": "local-models/profile-on-a-local-model-server",
-    "files": {
-      "mp4": "/videos/local-models/profile-on-a-local-model-server.mp4",
-      "poster": "/videos/local-models/profile-on-a-local-model-server.webp"
-    },
-    "title": "A profile on a local model server",
-    "caption": "Create a Codex profile on the Agents page, give it a model your server serves, and point it at the model server on this machine.",
-    "targetGuide": "site/src/content/docs/guides/local-models.mdx",
-    "targetSection": "2. Point a profile at it",
-    "readme": false,
-    "durationSec": 38
-  },
-  {
-    "slug": "playbooks/run-a-playbook-on-an-issue",
-    "files": {
-      "mp4": "/videos/playbooks/run-a-playbook-on-an-issue.mp4",
-      "poster": "/videos/playbooks/run-a-playbook-on-an-issue.webp"
-    },
-    "title": "Run a playbook on an issue",
-    "caption": "The bug-fix playbook is chosen from the issue’s title, pinned in the issue detail, and the run that starts with it logs its decisions and takes a steering chip.",
-    "targetGuide": "site/src/content/docs/guides/playbooks.mdx",
-    "targetSection": "How a playbook is chosen",
-    "readme": false,
-    "durationSec": 21.4
-  },
-  {
-    "slug": "command-palette/search-and-run",
-    "files": {
-      "mp4": "/videos/command-palette/search-and-run.mp4",
-      "poster": "/videos/command-palette/search-and-run.webp"
-    },
-    "title": "Search and run from the command palette",
-    "caption": "Open the palette, find an issue with a fuzzy query, then pause dispatch from the keyboard.",
-    "targetGuide": "site/src/content/docs/guides/command-palette.mdx",
-    "targetSection": "Command palette",
-    "readme": false,
-    "durationSec": 25.4
-  },
-  {
     "slug": "pause-and-feed/pause-and-resume",
     "files": {
       "mp4": "/videos/pause-and-feed/pause-and-resume.mp4",
@@ -238,5 +196,60 @@
     "targetSection": "What the phone shows",
     "readme": false,
     "durationSec": 36.4
+  },
+  {
+    "slug": "plan-and-review/draft-and-approve-a-plan",
+    "files": {
+      "mp4": "/videos/plan-and-review/draft-and-approve-a-plan.mp4",
+      "poster": "/videos/plan-and-review/draft-and-approve-a-plan.webp",
+      "gif": "/videos/plan-and-review/draft-and-approve-a-plan.gif"
+    },
+    "title": "Draft and approve a plan",
+    "caption": "Have a planner draft the issue\u2019s plan (steps, a flow diagram, open questions, Done means), answer its questions, and approve it to start the worker.",
+    "targetGuide": "site/src/content/docs/guides/plan-and-review.mdx",
+    "targetSection": "Plan",
+    "readme": true,
+    "durationSec": 42
+  },
+  {
+    "slug": "plan-and-review/review-the-change",
+    "files": {
+      "mp4": "/videos/plan-and-review/review-the-change.mp4",
+      "poster": "/videos/plan-and-review/review-the-change.webp",
+      "gif": "/videos/plan-and-review/review-the-change.gif"
+    },
+    "title": "Review the change against the plan",
+    "caption": "The companion\u2019s Review mode: each plan step done or not, files the plan did not mention, the change map, and a file\u2019s diff with its findings and the evidence.",
+    "targetGuide": "site/src/content/docs/guides/plan-and-review.mdx",
+    "targetSection": "Review",
+    "readme": false,
+    "durationSec": 31.3
+  },
+  {
+    "slug": "plan-and-review/split-into-sub-issues",
+    "files": {
+      "mp4": "/videos/plan-and-review/split-into-sub-issues.mp4",
+      "poster": "/videos/plan-and-review/split-into-sub-issues.webp",
+      "gif": "/videos/plan-and-review/split-into-sub-issues.gif"
+    },
+    "title": "Split a plan into sub-issues",
+    "caption": "Split a multi-step plan into one tracker issue per step: independent steps start in parallel, a step that depends on another waits for it.",
+    "targetGuide": "site/src/content/docs/guides/plan-and-review.mdx",
+    "targetSection": "Split into sub-issues",
+    "readme": false,
+    "durationSec": 31.4
+  },
+  {
+    "slug": "playbooks/run-a-playbook-on-an-issue",
+    "files": {
+      "mp4": "/videos/playbooks/run-a-playbook-on-an-issue.mp4",
+      "poster": "/videos/playbooks/run-a-playbook-on-an-issue.webp"
+    },
+    "title": "Run a playbook on an issue",
+    "caption": "The bug-fix playbook is chosen from the issue\u2019s title, pinned in the issue detail, and the run that starts with it logs its decisions and takes a steering chip.",
+    "targetGuide": "site/src/content/docs/guides/playbooks.mdx",
+    "targetSection": "How a playbook is chosen",
+    "readme": false,
+    "durationSec": 21.4
   }
 ]

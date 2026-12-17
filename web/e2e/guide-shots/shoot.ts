@@ -41,6 +41,12 @@ export interface GuideShot {
    * top bar.
    */
   live?: boolean;
+  /**
+   * Leave motion on: no reduced-motion emulation, so the crew Floor plays
+   * its animations (it shows only end states under reduced motion). The shot
+   * is then timing-dependent; `ready` waits for the moment to capture.
+   */
+  motion?: boolean;
   /** Viewport in CSS px; default 1440×900. */
   viewport?: { width: number; height: number };
 }
@@ -110,7 +116,10 @@ export function defineGuideShots(guide: string, shots: GuideShot[]): void {
           // The app keeps its theme in localStorage, not prefers-color-scheme.
           await page.addInitScript((t) => window.localStorage.setItem('theme', t), theme);
           if (shot.live) await page.addInitScript(liveEventStream);
-          await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: theme });
+          await page.emulateMedia({
+            reducedMotion: shot.motion ? 'no-preference' : 'reduce',
+            colorScheme: theme,
+          });
           await bootApp(page, {
             scenario: shot.scenario,
             route: shot.route ?? '/',

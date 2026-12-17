@@ -1,8 +1,23 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { onSceneFrame, reducedMotion } from '../clock';
-import { computeFloorLayout, type FloorInput, type FloorOrientation } from '../floor/layout';
-import { newMotion, retarget, step, type Placed } from '../floor/motion';
+import { newEffects } from '../floor/effects';
+import {
+  computeFloorLayout,
+  keepDesks,
+  type FloorInput,
+  type FloorOrientation,
+} from '../floor/layout';
+import {
+  collapse,
+  newMotion,
+  playCue,
+  retarget,
+  step,
+  type FloorCue,
+  type Placed,
+} from '../floor/motion';
 import { drawBackground, drawForeground, newSceneCache } from '../floor/scene';
+import { nextZoom, type Zoom } from '../floor/zoom';
 import { PERSON_W } from '../sprite';
 import { observeVisibility } from '../visible';
 
@@ -19,9 +34,17 @@ export interface FloorProps {
   className?: string;
   /** Accessible description of the canvas. */
   label?: string;
+  /**
+   * Short animations (motion.ts cues). Each id plays once, in id order;
+   * the ones already there when the floor mounts do not. While the floor is
+   * off screen, and under reduced motion, they are skipped.
+   */
+  cues?: readonly FloorCue[];
 }
 
 const PORTRAIT_BELOW = 600;
+/** A longer gap between two frames means the floor was hidden: the backlog collapses. */
+const BACKLOG_MS = 1500;
 
 const OVERLAY = {
   position: 'absolute',
@@ -46,13 +69,14 @@ function devicePixelRatio(): number {
  * motion it is one still frame with everyone in place.
  */
 export function Floor({
-  input,
+  input: given,
   onSelect,
   onHover,
   focus = null,
   orientation = 'auto',
   className = '',
   label,
+  cues,
 }: FloorProps) {
   const box = useRef<HTMLDivElement>(null);
   const bg = useRef<HTMLCanvasElement>(null);
@@ -76,6 +100,20 @@ export function Floor({
     };
   }, []);
 
+  // People keep their desk when someone else leaves: the assignment is
+  // state, adjusted while rendering when the desks given change.
+  const [desks, setDesks] = useState(() => ({
+    local: given.local,
+    slots: given.slots,
+    kept: keepDesks(new Map(), given.local, given.slots),
+  }));
+  let kept = desks.kept;
+  if (desks.local !== given.local || desks.slots !== given.slots) {
+    kept = keepDesks(desks.kept.desks, given.local, given.slots);
+    setDesks({ local: given.local, slots: given.slots, kept });
+  }
+  const input = useMemo(() => ({ ...given, local: kept.local }), [given, kept]);
+
   const orient: FloorOrientation =
     orientation === 'auto'
       ? boxW > 0 && boxW < PORTRAIT_BELOW
@@ -83,18 +121,23 @@ export function Floor({
         : 'landscape'
       : orientation;
   const base = useMemo(() => computeFloorLayout(input, 0, orient), [input, orient]);
-  // Device pixels per floor pixel: a whole number, so every pixel is sharp.
-  const dev =
-    boxW > 0
-      ? Math.max(1, Math.min(Math.round(4 * dpr), Math.floor((boxW * dpr) / base.w)))
-      : Math.round(3 * dpr);
+  // Device pixels per floor pixel (floor/zoom.ts): state, adjusted while
+  // rendering, so it can stay put while people come and go.
+  const [zoom, setZoom] = useState<Zoom | null>(null);
+  const z = nextZoom(zoom, input, boxW, dpr, orient);
+  if (z !== zoom) setZoom(z);
+  const dev = z.dev > 0 ? z.dev : Math.round(3 * dpr);
   const layout = useMemo(
     () => (boxW > 0 ? computeFloorLayout(input, (boxW * dpr) / dev, orient) : base),
     [input, boxW, dpr, dev, orient, base],
   );
 
   const motion = useRef(newMotion());
+  const fx = useRef(newEffects());
   const cache = useRef(newSceneCache());
+  /** The newest cue id handled (played or skipped); null until mounted. */
+  const played = useRef<number | null>(null);
+  const lastNow = useRef<number | null>(null);
   const placed = useRef<Placed[]>([]);
   const latest = useRef({ layout, dev, focus });
   useEffect(() => {
@@ -104,6 +147,22 @@ export function Floor({
   useEffect(() => {
     retarget(motion.current, layout);
   }, [layout]);
+
+  // After the layout above, so a cue can name someone who just arrived.
+  useEffect(() => {
+    const list = cues ?? [];
+    if (played.current === null) {
+      played.current = list.reduce((m, c) => Math.max(m, c.id), -Infinity);
+      return;
+    }
+    const seen = played.current;
+    const fresh = list.filter((c) => c.id > seen).sort((a, b) => a.id - b.id);
+    if (fresh.length === 0) return;
+    played.current = fresh[fresh.length - 1].id;
+    if (!visible || reducedMotion()) return;
+    const now = performance.now();
+    for (const c of fresh) playCue(motion.current, c, fx.current, now);
+  }, [cues, visible]);
 
   useEffect(() => {
     const el = canvas.current;
@@ -119,9 +178,13 @@ export function Floor({
     cache.current.bgKey = '';
     const paint = (now: number, dt: number) => {
       const { layout: L, dev: s, focus: f } = latest.current;
-      placed.current = step(motion.current, dt);
+      // Back from a hidden tab or from off screen: jump to the end state.
+      if (lastNow.current !== null && now - lastNow.current > BACKLOG_MS)
+        collapse(motion.current, fx.current);
+      lastNow.current = now;
+      placed.current = step(motion.current, dt, { fx: fx.current, now });
       drawBackground(bgCtx, L, s, now, cache.current);
-      drawForeground(ctx, L, s, now, placed.current, f, cache.current);
+      drawForeground(ctx, L, s, now, placed.current, f, cache.current, fx.current);
     };
     if (reducedMotion()) {
       paint(0, 1e9);

@@ -355,6 +355,45 @@ export function labelBitmap(
   return out;
 }
 
+/**
+ * A speech bubble with `str` in it (5 px monospace on the neon bubble's
+ * dark fill, an amber tube around it and a tail at the bottom left), one
+ * per text. Its size in device pixels is the surface's; the caller divides
+ * by `s` for logical pixels.
+ */
+export function sayBitmap(layers: Layers, str: string, s: number): Surface | null {
+  const key = `say|${str}`;
+  const hit = layers.labels.get(key);
+  if (hit !== undefined) return hit;
+  if (layers.labels.size > 400) layers.labels.clear();
+  const size = 5 * s;
+  const font = `600 ${String(size)}px ${FONT}`;
+  const probe = context2d(makeSurface(1, 1));
+  if (probe) probe.font = font;
+  const textW = Math.ceil(probe ? probe.measureText(str).width : str.length * size * 0.6);
+  const w = textW + 6 * s;
+  const h = size + 6 * s;
+  const surface = makeSurface(w, h);
+  const ctx = context2d(surface);
+  if (ctx) {
+    const body = h - 2 * s;
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(0, 0, w, body);
+    ctx.fillRect(2 * s, body, 2 * s, s);
+    ctx.fillRect(2 * s, body + s, s, s);
+    ctx.fillStyle = '#0a1022';
+    ctx.fillRect(s, s, w - 2 * s, body - 2 * s);
+    ctx.fillRect(3 * s, body - s, s, s);
+    ctx.font = font;
+    ctx.fillStyle = '#f8fafc';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(str, 3 * s, s + size * 0.95);
+  }
+  const out = ctx ? surface : null;
+  layers.labels.set(key, out);
+  return out;
+}
+
 /** The billboard ticker's text strip, rebuilt when the counts change. */
 export function tickerBitmap(layers: Layers, text: string, s: number) {
   if (layers.ticker.text === text) return layers.ticker;

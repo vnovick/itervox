@@ -205,3 +205,65 @@ describe('floor motion', () => {
     expect(step(m, 0)[0]).toMatchObject({ x: L.people[0].x, y: L.people[0].y, walking: false });
   });
 });
+
+describe('toFloorInput: people, items and mail', () => {
+  it('makes a worker and its reviewer two people, keyed by run kind', () => {
+    const s = (kind: string) =>
+      snap({ running: [{ identifier: 'A-1', kind, backend: 'claude' }] as CrewSnap['running'] });
+    expect(toFloorInput([issue('A-1', 'running')], s('worker')).local[0].key).toBe('A-1:worker');
+    expect(toFloorInput([issue('A-1', 'running')], s('reviewer')).local[0].key).toBe(
+      'A-1:reviewer',
+    );
+    const waiting = toFloorInput([issue('A-2')], snap({ paused: ['A-2'] }));
+    expect(waiting.lobby[0].key).toBe('A-2:worker');
+  });
+
+  it('hands a striped page to an issue waiting to retry after an error', () => {
+    const input = toFloorInput(
+      [issue('A-1'), issue('A-2')],
+      snap({
+        retrying: [
+          { identifier: 'A-1', error: 'agent exited 1' },
+          { identifier: 'A-2' },
+        ] as CrewSnap['retrying'],
+      }),
+    );
+    expect(input.lobby.map((a) => [a.identifier, a.carry])).toEqual([
+      ['A-1', 'partial'],
+      ['A-2', undefined],
+    ]);
+  });
+
+  it('gives a held approval a ticket at the help desk', () => {
+    const input = toFloorInput(
+      [issue('A-1'), issue('A-2')],
+      snap({
+        inputRequired: [
+          { identifier: 'A-1', guardrailApproval: true, context: '' },
+          { identifier: 'A-2', context: 'Which?' },
+        ] as CrewSnap['inputRequired'],
+      }),
+    );
+    expect(input.help.map((a) => [a.state, a.carry])).toEqual([
+      ['approval', 'ticket'],
+      ['input', undefined],
+    ]);
+  });
+
+  it('puts steering mail on working agents’ desks only', () => {
+    const input = toFloorInput(
+      [issue('A-1', 'running'), issue('A-2')],
+      snap({
+        running: [{ identifier: 'A-1', backend: 'claude' }] as CrewSnap['running'],
+        paused: ['A-2'],
+      }),
+      undefined,
+      new Map([
+        ['A-1', 'queued'],
+        ['A-2', 'dropped'],
+      ]),
+    );
+    expect(input.local[0].mail).toBe('queued');
+    expect(input.lobby[0].mail).toBeUndefined();
+  });
+});

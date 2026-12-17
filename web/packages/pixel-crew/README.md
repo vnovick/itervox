@@ -19,8 +19,14 @@ Pixel people for agent dashboards, and the office they work in.
   `drawHelper`).
 - **The Floor.** A night office with rooms, desks, doors, a hallway and an
   elevator. People walk through the doors when their state changes, and
-  wait, pace and fetch drinks while they wait. Landscape on wide screens,
-  portrait (rooms stacked, a hallway down the side) on phones.
+  wait, pace and fetch drinks while they wait. Everyone keeps their desk
+  when someone else leaves. Landscape on wide screens, portrait (rooms
+  stacked, a hallway down the side) on phones.
+- **Animations for what happened.** Short cues (walk to someone and hand
+  over a page, say something, set off a burst) and an effects layer:
+  sparks, fireworks, stamps, a barrier, a light bulb. The host decides
+  what each event looks like; the Floor plays it and always ends where the
+  input says.
 
 No image files and no runtime dependencies: everything is drawn in code on
 canvas. React bindings are optional (`@itervox/pixel-crew/react`).
@@ -60,9 +66,73 @@ const handle = animateAgent(canvas, {
 // later: handle.update({...}); handle.dispose();
 ```
 
-`computeFloorLayout`, the motion functions (`newMotion`, `retarget`,
-`step`) and `drawBackground` / `drawForeground` / `drawScene` are exported
-for hosts that run their own canvas loop.
+`computeFloorLayout`, `keepDesks`, the motion functions (`newMotion`,
+`retarget`, `step`, `playCue`, `collapse`) and `drawBackground` /
+`drawForeground` / `drawScene` are exported for hosts that run their own
+canvas loop.
+
+## Animations: cues and effects
+
+A cue is a short animation for one person, played once. Pass them to the
+Floor as they happen; each `id` plays once, in id order (a feed sequence
+number works), and the ones already there when the Floor mounts do not.
+
+```tsx
+<Floor
+  input={input}
+  cues={[
+    // A run failed: sparks from its screen, a "!" bubble, a moment at the desk.
+    {
+      id: 41,
+      who: 'ENG-42',
+      steps: [
+        { do: 'burst', kind: 'sparks' },
+        { do: 'say', icon: 'bang' },
+        { do: 'wait', ms: 1200 },
+      ],
+    },
+    // A worker meets its reviewer coming in and hands over the page.
+    {
+      id: 42,
+      who: 'ENG-43:worker',
+      steps: [
+        { do: 'carry', item: 'page' },
+        { do: 'walk', to: { person: 'ENG-43:reviewer', follow: true } },
+        { do: 'give', to: 'ENG-43:reviewer' },
+        { do: 'burst', kind: 'handoff' },
+      ],
+    },
+    // No one person: fireworks over the city.
+    { id: 43, who: null, steps: [{ do: 'burst', kind: 'fireworks', at: { place: 'sky' } }] },
+  ]}
+/>
+```
+
+| Step | What it does |
+| --- | --- |
+| `walk` | To a spot `{x, y}`, a person's place `{person}`, the person themself as they move `{person, follow: true}` (it ends `FOLLOW_GAP` px from them), or a named place: `help`, `elevator`, `hall`, `sky`, `door`. |
+| `carry` | Something in hand: `page`, `partial` (a striped page), `envelope`, `ticket`, or `null`. |
+| `give` | Hands what they carry to another person, who holds it until they reach their own spot. |
+| `say` | A bubble: an icon, a short text (cut to `SAY_TEXT_MAX`, 40 characters), or both. |
+| `burst` | An effect where they stand (or `at`): `sparks`, `fireworks`, `stamp-ok`, `stamp-no`, `barrier`, `bulb`, `reply`, `open`, `handoff`. |
+| `wait` | Stands still for `ms`. |
+
+People are named by `FloorAgent.key` (default: the identifier), so a work
+item's worker and its reviewer can be two people. The rules:
+
+- **The input always wins.** A cue can delay a walk, never change where
+  someone ends up, and lasts at most `CUE_MAX_MS` (4 s); then the person
+  goes where the input puts them. Someone the input removed finishes their
+  cue, then leaves by the elevator.
+- **Backlogs collapse.** At most `CUE_QUEUE_MAX` (3) cues wait per person.
+  After a gap between frames (a hidden tab), every cue and burst is dropped
+  and everyone is shown where they belong.
+- **Only while seen.** Cues are skipped while the Floor is off screen and
+  under `prefers-reduced-motion`, which shows still end states.
+- **Bounded effects.** At most `MAX_BURSTS` (32) bursts live at once and
+  `MAX_PARTICLES` (256) particles are drawn per frame. A particle is a
+  closed-form function of the time and a seed: the same time and seed draw
+  the same pixels, and nothing ticks forward while hidden.
 
 ## Fast by design
 
@@ -84,7 +154,10 @@ replaced:
 | One Floor frame | 12.6–14.9 ms | 0.67–0.76 ms |
 | 200 running avatars, one animation tick | 15–24 ms (plus a React render each) | 2.2–2.8 ms (no React render) |
 
-Still or off-screen avatars cost nothing per tick.
+Still or off-screen avatars cost nothing per tick. With the animations
+(`pnpm bench:floor`: 10 agents at 3 device pixels per pixel, a burst every
+three seconds and a page handed over every four), a frame takes 0.34–0.39 ms
+on average, 0.9–1.0 ms at the 95th percentile.
 
 ## In this repository
 
@@ -92,6 +165,12 @@ The dashboard uses the package from source (a path alias in
 `web/vite.config.ts`, `web/vitest.config.ts` and `web/tsconfig.app.json`);
 its tests run with the dashboard's (`pnpm test`). It knows nothing about
 itervox's API: the dashboard maps its snapshot to `FloorInput` in
-`web/src/components/itervox/pixel/floorInput.ts`, and each run's activity
-(`GET /api/v1/run-activity`) to a state in `crewActivity.ts`. To publish it on npm, add
-a build step (e.g. `tsc` to `dist/`) and point `exports` at the output.
+`web/src/components/itervox/pixel/floorInput.ts`, each run's activity
+(`GET /api/v1/run-activity`) to a state in `crewActivity.ts`, and the event
+feed (`GET /api/v1/feed`) to cues in `choreographer.ts`. To publish it on
+npm, add a build step (e.g. `tsc` to `dist/`) and point `exports` at the
+output.
+
+`pnpm bench:floor` (in `web/`) times Floor frames in headless Chromium with
+cues and bursts playing: `AGENTS`, `FRAMES`, `SCALE` and `MAX_MS` set the
+run, and it fails when the mean frame takes `MAX_MS` or more.

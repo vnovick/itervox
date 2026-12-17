@@ -51,7 +51,10 @@ export type IconKey =
   | 'code'
   | 'pair'
   | 'gear'
-  | 'eye';
+  | 'eye'
+  | 'hand'
+  | 'bulb'
+  | 'mail';
 
 export interface StateLook {
   label: string;
@@ -174,6 +177,10 @@ const ICON: Record<IconKey, readonly string[]> = {
   pair: ['.#...#.', '###.###', '###.###', '.#...#.', '.#...#.'],
   gear: ['.#.#.', '#####', '##.##', '#####', '.#.#.'],
   eye: ['.....', '.###.', '#.#.#', '.###.', '.....'],
+  // Cue bubbles (never a state's): a raised hand, a light bulb, an envelope.
+  hand: ['#.#.#', '#.#.#', '#####', '#####', '.###.'],
+  bulb: ['.###.', '#####', '#####', '.###.', '..#..'],
+  mail: ['#####', '##.##', '#.#.#', '#...#', '#####'],
 };
 const ICON_COLOUR: Record<IconKey, string> = {
   q: '#d97706',
@@ -191,6 +198,9 @@ const ICON_COLOUR: Record<IconKey, string> = {
   pair: '#0d9488',
   gear: '#475569',
   eye: '#2563eb',
+  hand: '#d97706',
+  bulb: '#ca8a04',
+  mail: '#2563eb',
 };
 
 export interface CrewIdentity {
@@ -413,6 +423,9 @@ const NEON: Record<IconKey, string> = {
   pair: '#5eead4',
   gear: '#cbd5e1',
   eye: '#93c5fd',
+  hand: '#fbbf24',
+  bulb: '#fde047',
+  mail: '#93c5fd',
 };
 
 export type BubbleStyle = 'paper' | 'neon';
@@ -451,18 +464,23 @@ export function bubbleFor(state: CrewState, f: number): IconKey | null {
   return CREW_STATES[state].bubble;
 }
 
-/** The sprite for `id` in `state` on animation frame `f`. */
+/**
+ * The sprite for `id` in `state` on animation frame `f`. `icon`, when
+ * given, replaces the state's bubble for a moment (a cue's raised hand or
+ * nod); null shows none.
+ */
 export function crewSprite(
   id: CrewIdentity,
   state: CrewState,
   f: number,
   withBubble: boolean,
   style: BubbleStyle = 'paper',
+  icon?: IconKey | null,
 ): Grid {
   const g = grid();
   drawPerson(g, id, state, f);
   outline(g, 0, PERSON_W - 1);
-  const b = withBubble ? bubbleFor(state, f) : null;
+  const b = withBubble ? (icon !== undefined ? icon : bubbleFor(state, f)) : null;
   if (b) {
     drawBubble(g, b, style);
     outline(g, PERSON_W - 1, SPRITE_W - 1);

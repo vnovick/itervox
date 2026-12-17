@@ -26,7 +26,8 @@
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"packages/*/src/**/*.{ts,tsx}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"packages/*/src/**/*.{ts,tsx}\"",
     "lint:outline": "node scripts/outlineGuard.mjs src",
-    "bundle:budget": "node scripts/checkBundleBudget.mjs"
+    "bundle:budget": "node scripts/checkBundleBudget.mjs",
+    "bench:floor": "node scripts/floorBench.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.3",

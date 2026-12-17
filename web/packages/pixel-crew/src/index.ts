@@ -50,7 +50,7 @@ export {
 export { animateAgent, animatedCount } from './animator';
 export type { AgentHandle } from './animator';
 export { observeVisibility } from './visible';
-export { DOOR_W, WINDOW_H, computeFloorLayout } from './floor/layout';
+export { DOOR_W, WINDOW_H, computeFloorLayout, keepDesks } from './floor/layout';
 export type {
   FloorAgent,
   FloorDesk,
@@ -62,7 +62,45 @@ export type {
   FloorRoom,
   RoomKind,
 } from './floor/layout';
-export { moving, newMotion, retarget, roomAt, route, step } from './floor/motion';
-export type { FloorMotion, Placed, Waypoint } from './floor/motion';
+export {
+  CUE_MAX_MS,
+  CUE_QUEUE_MAX,
+  FOLLOW_GAP,
+  HELD_AFTER_MS,
+  HELD_MS,
+  SAY_MS,
+  SAY_TEXT_MAX,
+  collapse,
+  moving,
+  newMotion,
+  personKey,
+  playCue,
+  retarget,
+  roomAt,
+  route,
+  step,
+} from './floor/motion';
+export type {
+  CarryItem,
+  CueStep,
+  CueTarget,
+  FloorCue,
+  FloorMotion,
+  Placed,
+  Say,
+  StepOptions,
+  Waypoint,
+} from './floor/motion';
+export {
+  BURST_MS,
+  MAX_BURSTS,
+  MAX_PARTICLES,
+  addBurst,
+  burstParticles,
+  clearEffects,
+  drawEffects,
+  newEffects,
+} from './floor/effects';
+export type { Burst, BurstKind, Effects, Particle } from './floor/effects';
 export { drawBackground, drawForeground, drawScene, newSceneCache } from './floor/scene';
 export type { SceneCache } from './floor/scene';

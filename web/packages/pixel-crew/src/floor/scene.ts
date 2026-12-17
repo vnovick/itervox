@@ -19,6 +19,8 @@ import {
   drawRacks,
   drawSkyLife,
 } from './ambient';
+import { drawEffects, type Effects } from './effects';
+import { drawCarry, drawMail } from './items';
 import {
   NEON,
   drawDeskFront,
@@ -26,6 +28,7 @@ import {
   labelBitmap,
   lampBlob,
   layersFor,
+  sayBitmap,
   skyFor,
   tickerBitmap,
   type Layers,
@@ -92,7 +95,8 @@ export function drawBackground(
 
 /**
  * Everything that moves, on a transparent canvas over the background:
- * the sky's life, flickering neon, doors, desks, people, labels, the drone.
+ * the sky's life, flickering neon, doors, desks, people, labels, the drone,
+ * and the bursts in `fx` (effects.ts).
  */
 export function drawForeground(
   ctx: CanvasRenderingContext2D,
@@ -102,9 +106,10 @@ export function drawForeground(
   placed: readonly Placed[],
   focus: string | null,
   cache: SceneCache,
+  fx?: Effects,
 ): void {
   ctx.clearRect(0, 0, L.w * s, L.h * s);
-  paintMoving(ctx, L, s, t, placed, focus, cache);
+  paintMoving(ctx, L, s, t, placed, focus, cache, fx);
 }
 
 /**
@@ -121,6 +126,7 @@ export function drawScene(
   placed: readonly Placed[],
   focus: string | null,
   cache: SceneCache,
+  fx?: Effects,
 ): void {
   const layers = layersFor(cache.layers, L, s);
   cache.layers = layers;
@@ -129,7 +135,7 @@ export function drawScene(
   if (layers.base) ctx.drawImage(layers.base, 0, 0);
   const sky = skyFor(layers, L, s, t);
   if (sky) ctx.drawImage(sky, 0, 0);
-  paintMoving(ctx, L, s, t, placed, focus, cache);
+  paintMoving(ctx, L, s, t, placed, focus, cache, fx);
   if (layers.overlay) ctx.drawImage(layers.overlay, 0, 0);
 }
 
@@ -141,6 +147,7 @@ function paintMoving(
   placed: readonly Placed[],
   focus: string | null,
   cache: SceneCache,
+  fx?: Effects,
 ): void {
   const layers = layersFor(cache.layers, L, s);
   cache.layers = layers;
@@ -206,7 +213,7 @@ function paintMoving(
   for (const pl of sorted) {
     const { p } = pl;
     const visor = visorFor(p.backend);
-    const seat = p.seated && !pl.walking;
+    const seat = pl.seated;
     const bob = pl.walking
       ? Math.floor(t / 140) % 2
       : !seat && Math.floor(t / 900 + noise(p.identifier.length)) % 3 === 0
@@ -217,7 +224,14 @@ function paintMoving(
     if (blob) ctx.drawImage(blob, (pl.x - 7) * s, (pl.y + 2) * s);
     drawSprite(
       ctx,
-      { identity: identityOf(cache, p), state: p.state, bubble: true, style: 'neon' },
+      {
+        identity: identityOf(cache, p),
+        state: p.state,
+        bubble: true,
+        style: 'neon',
+        // A cue's icon stands in for the state's while it lasts.
+        icon: pl.say?.icon,
+      },
       frame,
       (pl.x - 2) * s,
       (pl.y - 8 + bob) * s,
@@ -227,6 +241,8 @@ function paintMoving(
     P.R(pl.x + 2, pl.y + 2 + bob, 10, 2, visor);
     ctx.globalAlpha = pl.alpha;
     if (!seat) drawLegs(P, pl, t, bob);
+    // Held at the side while standing; on the desk top while seated.
+    if (pl.carry) drawCarry(P, pl.carry, pl.x + (seat ? 16 : 13), pl.y + (seat ? 11 : 8) + bob);
     ctx.globalAlpha = 1;
   }
 
@@ -239,14 +255,21 @@ function paintMoving(
   // Sub-agents: small holograms of their agent, on the right of its desk.
   for (const pl of placed) {
     const n = Math.min(3, Math.max(0, Math.floor(pl.p.helpers ?? 0)));
-    if (n > 0 && pl.p.seated && !pl.walking)
-      drawHelpers(ctx, P, identityOf(cache, pl.p), pl, n, t, frame);
+    if (n > 0 && pl.seated) drawHelpers(ctx, P, identityOf(cache, pl.p), pl, n, t, frame);
   }
   drawBreath(P, placed, t);
+  // A steering message waiting on the desk (or dropped, greyed).
+  for (const pl of placed)
+    if (pl.p.mail && pl.seated) {
+      ctx.globalAlpha = pl.alpha;
+      drawMail(P, pl.p.mail, pl.x + 16, pl.y + 11, t);
+      ctx.globalAlpha = 1;
+    }
+  if (fx) drawEffects(P, fx, t);
 
   // Labels, from cached bitmaps.
   for (const pl of sorted) {
-    const seat = pl.p.seated && !pl.walking;
+    const seat = pl.seated;
     const hot = focus === pl.p.identifier;
     const img = labelBitmap(layers, pl.p.identifier, hot ? '#ffffff' : '#94a3b8', s);
     if (!img) continue;
@@ -261,6 +284,19 @@ function paintMoving(
   }
 
   drawDrone(P, L, t);
+
+  // What people say: short text bubbles over their heads, drawn last.
+  for (const pl of sorted) {
+    const text = pl.say?.text;
+    if (!text) continue;
+    const img = sayBitmap(layers, text, s);
+    if (!img) continue;
+    const w = img.width / s;
+    const x = Math.max(1, Math.min(L.w - w - 1, pl.x + 7 - Math.round(w / 2)));
+    ctx.globalAlpha = pl.alpha;
+    ctx.drawImage(img, Math.round(x) * s, Math.max(0, pl.y - 22) * s);
+    ctx.globalAlpha = 1;
+  }
 }
 
 /**

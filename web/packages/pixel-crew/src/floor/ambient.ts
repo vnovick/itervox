@@ -7,10 +7,11 @@
 //    packets, lit desks, the help desk projector, steam, the elevator, a
 //    patrol drone and a cleaning bot
 //  - people: legs and a stride, code bits from busy screens, z's from
-//    sleepers
+//    sleepers (the particles themselves live in effects.ts)
 
 import { WINDOW_H, type FloorLayout } from './layout';
 import type { Placed } from './motion';
+import { codeBitParticles, drawParticles, steamParticles, zParticles } from './effects';
 import { flicker, noise, type Painter } from './paint';
 import type { CrewState } from '../sprite';
 import type { Surface } from '../surface';
@@ -218,22 +219,8 @@ export function drawLobbyLife(
 ): void {
   const lobby = L.rooms.find((r) => r.kind === 'lobby');
   if (!lobby) return;
-  const { ctx, s, R } = P;
-  const gx = lobby.x + lobby.w / 2;
-  ctx.fillStyle = '#cbd5e1';
-  for (let k = 0; k < 4; k++) {
-    const u = (t / 2600 + k / 4) % 1;
-    ctx.globalAlpha = 0.18 * (1 - u);
-    ctx.beginPath();
-    ctx.arc(
-      (gx + Math.sin(u * 6 + k) * 3) * s,
-      (lobby.y + lobby.h - 7 - u * 30) * s,
-      (2 + u * 5) * s,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
-  }
+  const { ctx, R } = P;
+  drawParticles(P, steamParticles(lobby.x + lobby.w / 2, lobby.y + lobby.h - 7, t));
   ctx.globalAlpha = 1;
   const ex = L.elevator.x - 4;
   const ey = lobby.y + 12;
@@ -321,26 +308,13 @@ const CODE_BITS: ReadonlySet<CrewState> = new Set<CrewState>([
   'reviewing',
 ]);
 
-/** Code bits rising from busy screens; z's from people asleep. */
+/** Code bits rising from busy screens; z's from people asleep (effects.ts). */
 export function drawBreath(P: Painter, placed: readonly Placed[], t: number): void {
-  const { ctx, R, text } = P;
   for (const pl of placed) {
     const seed = pl.p.identifier.length * 7.3 + pl.p.identifier.charCodeAt(0);
-    if (pl.p.seated && !pl.walking && CODE_BITS.has(pl.p.state)) {
-      for (let k = 0; k < 4; k++) {
-        const u = (t / 1700 + k / 4 + noise(seed + k)) % 1;
-        ctx.globalAlpha = 0.9 * (1 - u);
-        const bx = pl.x + 8 + Math.round(noise(seed + k * 3 + Math.floor(t / 1700)) * 10);
-        R(bx, pl.y + 6 - u * 18, 1, 1, k % 2 ? '#67e8f9' : '#a5f3fc');
-      }
-    }
-    if (pl.p.state === 'paused') {
-      for (let k = 0; k < 2; k++) {
-        const u = (t / 2600 + k / 2) % 1;
-        ctx.globalAlpha = 0.8 * (1 - u);
-        text('z', pl.x + 13 + u * 5, pl.y - 6 - u * 12, '#cbd5e1', 4 + Math.round(u * 2));
-      }
-    }
+    if (pl.seated && CODE_BITS.has(pl.p.state))
+      drawParticles(P, codeBitParticles(pl.x, pl.y, seed, t));
+    if (pl.p.state === 'paused') drawParticles(P, zParticles(pl.x, pl.y, t));
   }
-  ctx.globalAlpha = 1;
+  P.ctx.globalAlpha = 1;
 }

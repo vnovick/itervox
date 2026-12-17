@@ -18,6 +18,7 @@ import {
   type CrewIdentity,
   type CrewState,
   type Grid,
+  type IconKey,
 } from './sprite';
 import { context2d, makeSurface, type Surface } from './surface';
 
@@ -29,6 +30,8 @@ export interface SpriteSpec {
   /** Draw the state bubble (adds columns 18..29). */
   bubble: boolean;
   style?: BubbleStyle;
+  /** Show this icon in the bubble instead of the state's (null: none). */
+  icon?: IconKey | null;
 }
 
 type SurfaceFactory = (w: number, h: number) => Surface | null;
@@ -79,7 +82,8 @@ export class SpriteAtlas {
   }
 
   private specKey(spec: SpriteSpec): string {
-    return `${identityKey(spec.identity)}|${spec.state}|${spec.bubble ? 'b' : '-'}|${spec.style ?? 'paper'}`;
+    const icon = spec.icon === undefined ? '' : `|i:${spec.icon ?? 'none'}`;
+    return `${identityKey(spec.identity)}|${spec.state}|${spec.bubble ? 'b' : '-'}|${spec.style ?? 'paper'}${icon}`;
   }
 
   /** The bitmap for `spec` on animation frame `frame` (null without a canvas). */
@@ -89,7 +93,7 @@ export class SpriteAtlas {
     const hit = this.byFrame.get(key);
     if (hit !== undefined) return hit;
     const width = spec.bubble ? SPRITE_W : PERSON_W;
-    const g = crewSprite(spec.identity, spec.state, f, spec.bubble, spec.style);
+    const g = crewSprite(spec.identity, spec.state, f, spec.bubble, spec.style, spec.icon);
     const h = gridHash(g, width);
     let surface = this.byPixels.get(h) ?? null;
     if (!surface) {
@@ -141,14 +145,16 @@ export class SpriteAtlas {
     if (hit !== undefined) return hit;
     const width = spec.bubble ? SPRITE_W : PERSON_W;
     const first = gridHash(
-      crewSprite(spec.identity, spec.state, 0, spec.bubble, spec.style),
+      crewSprite(spec.identity, spec.state, 0, spec.bubble, spec.style, spec.icon),
       width,
     );
     let moves = false;
     for (let f = 1; f < FRAME_PERIOD && !moves; f++)
       moves =
-        gridHash(crewSprite(spec.identity, spec.state, f, spec.bubble, spec.style), width) !==
-        first;
+        gridHash(
+          crewSprite(spec.identity, spec.state, f, spec.bubble, spec.style, spec.icon),
+          width,
+        ) !== first;
     this.animated.set(key, moves);
     return moves;
   }
