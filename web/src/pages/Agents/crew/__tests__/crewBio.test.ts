@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ProfileDef, StateSnapshot } from '../../../../types/schemas';
-import {
-  buildRoster,
-  profileBackend,
-  rosterNow,
-  soulPersona,
-  trackRecord,
-  type OutcomeRow,
-} from '../crewBio';
+import { buildRoster, profileBackend, rosterNow, soulPersona } from '../crewBio';
+import { trackRecord, type OutcomeRow } from '../../trackRecord';
 
 const row = (over: Partial<OutcomeRow>): OutcomeRow => ({
   name: 'reviewer',

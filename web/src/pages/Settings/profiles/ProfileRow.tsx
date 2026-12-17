@@ -25,6 +25,9 @@ interface ProfileRowProps {
   onToggleEnabled: (name: string, def: ProfileDef, enabled: boolean) => Promise<void>;
   onDelete: (name: string) => Promise<void>;
   supportedAgentActions?: readonly string[];
+  /** Track record over the outcomes window; [] = no runs; absent = not shown. */
+  record?: readonly { label: string; value: string }[];
+  recordWindow?: string;
 }
 
 export function ProfileRow({
@@ -34,6 +37,8 @@ export function ProfileRow({
   onToggleEnabled,
   onDelete,
   supportedAgentActions,
+  record,
+  recordWindow = '7 days',
 }: ProfileRowProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [pendingAction, setPendingAction] = useState<'toggle' | 'delete' | null>(null);
@@ -172,6 +177,27 @@ export function ProfileRow({
           </span>
         ))}
       </div>
+
+      {record && (
+        <dl
+          className="text-theme-muted flex w-full flex-wrap items-baseline gap-x-4 gap-y-1 text-xs"
+          aria-label={`${name}: last ${recordWindow}`}
+          data-testid={`profile-record-${name}`}
+        >
+          <dt className="sr-only">Window</dt>
+          <dd>Last {recordWindow}:</dd>
+          {record.length === 0 ? (
+            <dd>no runs</dd>
+          ) : (
+            record.map((r) => (
+              <div key={r.label} className="flex items-baseline gap-1">
+                <dt>{r.label}</dt>
+                <dd className="text-theme-text font-mono">{r.value}</dd>
+              </div>
+            ))
+          )}
+        </dl>
+      )}
     </article>
   );
 }

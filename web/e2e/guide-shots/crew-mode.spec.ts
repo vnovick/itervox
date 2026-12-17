@@ -95,4 +95,16 @@ defineGuideShots('crew-mode', [
     },
     crop: (p) => p.getByTestId('crew-roster'),
   },
+  {
+    slug: '09-agents-off',
+    scenario: crewAgentsScenario,
+    mocks: crewAgentsMocks,
+    route: '/agents',
+    viewport: { width: 1280, height: 1500 },
+    ready: async (p) => {
+      await expect(p.getByTestId('profile-record-reviewer')).toBeVisible();
+      await expect(p.getByTestId('crew-roster')).toHaveCount(0);
+    },
+    crop: (p) => p.locator('section[aria-labelledby="section-profiles"]'),
+  },
 ]);

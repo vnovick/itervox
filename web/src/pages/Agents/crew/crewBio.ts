@@ -4,9 +4,8 @@
 // bio is SOUL.md's first paragraph, and the record is the outcomes ledger.
 
 import { VISOR, type CrewState } from '../../../components/itervox/pixel/sprite';
-import type { OutcomesResponse, ProfileDef, StateSnapshot } from '../../../types/schemas';
-
-export type OutcomeRow = NonNullable<OutcomesResponse['profiles']>[number];
+import type { ProfileDef, StateSnapshot } from '../../../types/schemas';
+import { recordFor, trackRecord, type OutcomeRow, type RecordFact } from '../trackRecord';
 
 /** Profiles whose issues each get their own face: no one fixed person. */
 export const UNNAMED_PROFILES = new Set(['', 'default']);
@@ -106,34 +105,6 @@ export function rosterNow(
   return { state: 'idle', busy };
 }
 
-const pct = (n: number) => `${String(Math.round(n * 100))}%`;
-
-function duration(ms: number): string {
-  const min = Math.round(ms / 60000);
-  if (min < 1) return '<1 min';
-  if (min < 90) return `${String(min)} min`;
-  return `${(min / 60).toFixed(1)} h`;
-}
-
-/** The record as short facts; empty when the profile has not run lately. */
-export function trackRecord(row: OutcomeRow | undefined): { label: string; value: string }[] {
-  if (!row || row.runs === 0) return [];
-  const out = [
-    { label: 'Runs', value: String(row.runs) },
-    { label: 'Succeeded', value: row.finished > 0 ? pct(row.successRate) : '—' },
-  ];
-  if (row.prs > 0) {
-    const reverted = row.prsReverted > 0 ? `, ${String(row.prsReverted)} reverted` : '';
-    out.push({
-      label: 'PRs merged',
-      value: `${String(row.prsMerged)} of ${String(row.prs)}${reverted}`,
-    });
-  }
-  if (row.medianElapsedMs > 0)
-    out.push({ label: 'Typical run', value: duration(row.medianElapsedMs) });
-  return out;
-}
-
 export interface CrewMember {
   /** The profile's key in agent.profiles ("default" for the temps). */
   profile: string;
@@ -144,7 +115,7 @@ export interface CrewMember {
   actions: readonly string[];
   enabled: boolean;
   now: { state: CrewState; identifier?: string; busy: number };
-  record: { label: string; value: string }[];
+  record: RecordFact[];
   temps?: boolean;
 }
 
@@ -153,8 +124,7 @@ export function buildRoster(
   snap: Pick<StateSnapshot, 'running' | 'inputRequired'> | null,
   outcomes: readonly OutcomeRow[],
 ): CrewMember[] {
-  const rowFor = (name: string) =>
-    outcomes.find((r) => r.name === name || (UNNAMED_PROFILES.has(name) && r.name === ''));
+  const rowFor = (name: string) => recordFor(name, outcomes);
   const named: CrewMember[] = Object.entries(profileDefs)
     .filter(([name]) => !UNNAMED_PROFILES.has(name))
     .map(([profile, def]) => {
