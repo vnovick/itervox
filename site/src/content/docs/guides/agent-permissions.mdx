@@ -5,6 +5,9 @@ sidebar:
   order: 10
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 Itervox runs agents **non-interactively**. There is no human at the keyboard to
 answer an approval prompt, so by default every turn is dispatched with approvals
 bypassed:
@@ -170,6 +173,8 @@ in `.itervox/settings.jsonc` (`{"agent": {"permission_mode": "sandbox"}}`);
 it is read at load time. `itervox doctor` (Permissions) and
 `itervox config show` print the mode each run resolves to.
 
+<GuideVideo name="cli/doctor" title={'itervox doctor: permissions'} caption={'The Permissions section of itervox doctor lists the mode each profile resolves to and which run with full permissions.'} />
+
 | Mode | Claude | Codex |
 |---|---|---|
 | `bypass` *(default)* | `--dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` |
@@ -220,6 +225,8 @@ state, and hides `~/.ssh`, `~/.aws`, the daemon's tokens and every other
 workspace. It works the same for every backend and combines with either
 permission mode. When no sandbox works on the machine the run does not start.
 See [Process isolation](/guides/isolation/).
+
+<GuideShot name="guides/agent-permissions/01-sandboxed-run" alt={'The issue detail header of DEMO-12: In Progress, running, and a Sandboxed (sandbox-exec) badge'} caption={'A run under process isolation is marked Sandboxed in the issue detail, with the sandbox it uses.'} />
 
 ## Recommended setup
 
