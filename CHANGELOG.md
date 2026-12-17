@@ -155,6 +155,10 @@ Each release has its own section, newest first. Changes merged since the last ta
 - **Lessons: fixes found while reworking memory search.** A rejected lesson was proposed again when the rejections file could not be read (now it is not proposed); a private lesson could be approved into the project's lessons file; a retry could open a second "Enforce:" issue for the same lesson; and the check that turns a lesson into a rule was written twice.
 - **Desktop release: the jobs build the tag, and a busy disk image is retried.** The desktop release jobs checked out the release tag by its short name, which resolves to a branch of the same name first, so v0.3.3's first run built a stale branch. They now check out `refs/tags/<tag>`. `make-dmg` retries `hdiutil create` up to 5 times (waiting 5 s, then 10 s, and so on) when it fails with `Resource busy`.
 
+### Security
+
+- **Go toolchain bumped to 1.26.12 and `golang.org/x/net` to v0.64.0.** `govulncheck` flagged GO-2026-7049 and GO-2026-7037 (`net/http` in Go 1.26.11, fixed in 1.26.12) and GO-2026-7052 and GO-2026-7051 (`net/http` and `golang.org/x/net` v0.60.0, fixed in Go 1.26.12 and x/net v0.64.0). `go.mod`, the `Makefile` `GOTOOLCHAIN` pin and the Docker image's `GO_VERSION` move together. The newer `golang.org/x/sys` renames a Landlock field (`Handled_access_fs`); sandboxing is unchanged.
+
 ## [0.3.3] — 2026-11-16
 
 ### Added
