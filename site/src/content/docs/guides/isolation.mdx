@@ -40,6 +40,13 @@ Existing projects see no change: nothing is sandboxed until you ask for it.
 An unknown value fails config load — falling back to `none` would be less
 confined than what you asked for.
 
+The project-wide defaults `agent.isolation`, `agent.egress`,
+`agent.egress_allow` and `agent.egress_defaults` also appear on the Settings
+page under **All settings** (the **Core** group). They are read at load time,
+so a save there applies after a restart. The per-profile keys (`isolation`,
+`isolation_extra_write`, `isolation_extra_deny`, `egress`, `egress_allow`,
+`egress_defaults`) have no dashboard control: set them in the config file.
+
 ## What a sandboxed run may do
 
 **Write** only to:
@@ -222,7 +229,7 @@ refused request gets `403` with `itervox egress: <host>:<port> refused
 
 Every proxy decision is logged with the host and port only (never a path,
 query or header): `egress: allowed` at info, `egress: refused` at warn. The
-run log gets `worker: egress refused: <host>:<port> (<reason>)` once per
+run log gets `worker: egress refused: <host>:<port> (<reason>); add it to agent.egress_allow to allow it` once per
 destination, the [event feed](/guides/pause-and-feed/) an `egress_refused`
 event (run id, reason, host:port), and `/metrics`
 `itervox_egress_decisions_total{outcome="allowed|refused"}`.
@@ -311,7 +318,9 @@ scripts and run as before, outside the sandbox.
 ## Seeing it
 
 - The run's log states the mechanism and the policy:
-  `worker: isolation: process via bubblewrap; write: …; denied: …; network: allowed`.
+  `worker: isolation: process via bubblewrap; write: …; read-only re-exposed: …; protected policy files: …; denied: …; network: allowed`.
+  With `egress: allowlist` the last part reads
+  `network: egress allowlist via proxy (<allowed hosts>); local ports: <ports>`.
 - The issue detail shows **Sandboxed (bubblewrap)** (or `landlock`,
   `sandbox-exec`) while the run is live; `/api/v1/state` carries it as
   `running[].isolation`.

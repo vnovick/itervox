@@ -31,6 +31,18 @@ claude plugin install itervox@itervox
 
 <GuideVideo name="cli/claude-code-plugin" title="Install the Claude Code plugin" caption="From the shell: add the repository's marketplace, then install the itervox plugin." />
 
+After the install, Claude Code prints
+`1 userConfig option not yet set — run /plugin configure itervox@itervox`. The option is the MCP token scope
+(`userConfig.token_scope` in `plugins/itervox/.claude-plugin/plugin.json`).
+Run `/plugin configure itervox@itervox` and set **Itervox MCP token scope** to
+`viewer` (read tools only, the default) or `operator`. See
+[The MCP server and its scopes](#the-mcp-server-and-its-scopes).
+
+The plugin's MCP server starts only in a folder Claude Code trusts. Until you
+trust the project folder, `claude mcp list` shows the server as
+``Not checked (folder not trusted; run `claude` here)``. Run `claude` in the project
+directory once and accept the trust prompt.
+
 `itervox` must be on the `PATH` Claude Code starts with: the MCP server runs
 it, and so do the skills. If it is not installed yet, ask for the
 `setup` skill; it installs it first.

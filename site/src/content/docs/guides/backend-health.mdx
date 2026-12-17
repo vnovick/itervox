@@ -132,7 +132,10 @@ example with an implementer on each backend
 
 The block is read when the configuration loads: a hand edit of the settings
 file (or `WORKFLOW.md`) reloads the daemon and applies it. It has no runtime
-setter, and the Settings page shows it read-only outside its JSON view.
+setter. The **Rate limits & failover** card only describes it and points to
+`.itervox/settings.jsonc`. **All settings** shows it as read-only JSON; you
+can change it in the JSON view, and a save there takes effect at the next
+restart or reload.
 
 ### What a switch does
 

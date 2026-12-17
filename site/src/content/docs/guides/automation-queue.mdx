@@ -47,7 +47,7 @@ The dashboard Live Ops strip turns into a red queue-full alert while producers a
 
 ## Dashboard queue panels
 
-The Automation Queue panel shows queued, blocked, dispatching, and ready entries with local search. Open details to inspect trigger payload, automation policy, profile permissions, dependency audit state, worker capacity, and activity path.
+The Automation Queue panel lists entries with local search. Each entry has a status and a reason. The status is `queued` (waiting for a retryable condition), `blocked` (dependency blockers, tracker or inferred, still hold it) or `dispatching` (being turned into a run). The reason says why it waits, e.g. no slots, a blocker, or `ready` (nothing holds it; a `blockers_resolved` entry with a target state shows `move to <state>`). Open details to inspect trigger payload, automation policy, profile permissions, dependency audit state, worker capacity, and activity path.
 
 <GuideShot name="guides/automation-queue/01-queue" alt={'The Automation Queue panel with five entries: ci-fixer blocked on DEMO-15, unblock-backlog ready to move DEMO-18 to Todo, and pr-review, answer-questions and nightly-qa queued with no slots, 3/3 workers busy'} caption={'The Automation Queue: each entry’s trigger, issue, profile and backend, why it waits, and its attempts.'} />
 

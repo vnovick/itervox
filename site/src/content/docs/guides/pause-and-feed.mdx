@@ -16,9 +16,11 @@ catch up on what happened.
 Pause when you need the daemon to stop starting work without stopping it:
 a deploy freeze, a broken main branch, a tracker cleanup, an incident.
 
-- **Dashboard:** the status strip's **Pause dispatch** button (with a
-  confirm). While paused the strip shows a red *Dispatch paused* chip with
-  the reason and the end time, and the button reads **Resume dispatch**.
+- **Dashboard:** the status strip's **Pause dispatch** button. It asks you
+  to confirm, and sets no reason and no end time: the pause lasts until you
+  resume. While paused the strip shows a red *Dispatch paused* chip, and the
+  button reads **Resume dispatch**. The chip adds the reason and the end time
+  only for a pause set with them from the terminal or the API.
 - **Mac app:** the tray's **Pause all agents** pauses every running local
   daemon; once all of them are paused it reads **Resume all agents**. Each
   project's line shows *dispatch paused*.
@@ -31,7 +33,7 @@ a deploy freeze, a broken main branch, a tracker cleanup, an incident.
 
 <GuideShot name="guides/pause-and-feed/01-pause-confirm" alt="The Pause all dispatch? confirmation: running agents continue, nothing new starts until you resume, with Cancel and Pause dispatch" caption="Pause dispatch asks first and says what a pause stops." />
 
-<GuideShot name="guides/pause-and-feed/02-paused" alt="The status strip while paused: a red chip reading Dispatch paused, Deploy freeze, until a time, and a Resume dispatch button" caption="While paused, the strip shows the reason and the end time, and the button resumes." />
+<GuideShot name="guides/pause-and-feed/02-paused" alt="The status strip while paused: a red chip reading Dispatch paused, Deploy freeze, until a time, and a Resume dispatch button" caption="A pause set with a reason and an end time (here from the terminal) shows both on the chip; the button resumes." />
 
 What a pause does:
 
@@ -75,8 +77,11 @@ curl -s -H "Authorization: Bearer $ITERVOX_API_TOKEN" \
 - `truncated: true` means the client was away longer than the window (the
   newest 5000 events, none older than 7 days): reload `GET /api/v1/state`
   and continue from `headSeq`.
-- A live dashboard connection receives `event: feed` with the newest seq on
-  the `/api/v1/events` stream, so it reads the feed only when it moved.
+- A client connected to the `/api/v1/events` stream receives `event: feed`
+  with the newest seq, so it reads the feed only when it moved.
+
+The dashboard has no view of the feed. Its **Recent Events** panel shows the
+daemon's log stream, not the feed. Read the feed through the API.
 
 The feed is stored in `feed.jsonl` and the pause in `dispatch_paused.json`,
 both in the daemon log directory (`~/.itervox/logs/<project>/`). They are
