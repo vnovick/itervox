@@ -92,5 +92,47 @@
     "targetSection": "Where to start one",
     "readme": true,
     "durationSec": 42.8
+  },
+  {
+    "slug": "plan-and-review/draft-and-approve-a-plan",
+    "files": {
+      "mp4": "/videos/plan-and-review/draft-and-approve-a-plan.mp4",
+      "poster": "/videos/plan-and-review/draft-and-approve-a-plan.webp",
+      "gif": "/videos/plan-and-review/draft-and-approve-a-plan.gif"
+    },
+    "title": "Draft and approve a plan",
+    "caption": "Have a planner draft the issue’s plan (steps, a flow diagram, open questions, Done means), answer its questions, and approve it to start the worker.",
+    "targetGuide": "site/src/content/docs/guides/plan-and-review.mdx",
+    "targetSection": "Plan",
+    "readme": true,
+    "durationSec": 42
+  },
+  {
+    "slug": "plan-and-review/review-the-change",
+    "files": {
+      "mp4": "/videos/plan-and-review/review-the-change.mp4",
+      "poster": "/videos/plan-and-review/review-the-change.webp",
+      "gif": "/videos/plan-and-review/review-the-change.gif"
+    },
+    "title": "Review the change against the plan",
+    "caption": "The companion’s Review mode: each plan step done or not, files the plan did not mention, the change map, and a file’s diff with its findings and the evidence.",
+    "targetGuide": "site/src/content/docs/guides/plan-and-review.mdx",
+    "targetSection": "Review",
+    "readme": false,
+    "durationSec": 31.3
+  },
+  {
+    "slug": "plan-and-review/split-into-sub-issues",
+    "files": {
+      "mp4": "/videos/plan-and-review/split-into-sub-issues.mp4",
+      "poster": "/videos/plan-and-review/split-into-sub-issues.webp",
+      "gif": "/videos/plan-and-review/split-into-sub-issues.gif"
+    },
+    "title": "Split a plan into sub-issues",
+    "caption": "Split a multi-step plan into one tracker issue per step: independent steps start in parallel, a step that depends on another waits for it.",
+    "targetGuide": "site/src/content/docs/guides/plan-and-review.mdx",
+    "targetSection": "Split into sub-issues",
+    "readme": false,
+    "durationSec": 31.4
   }
 ]
