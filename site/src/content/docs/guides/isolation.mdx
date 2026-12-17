@@ -5,6 +5,9 @@ sidebar:
   order: 11
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 [Permission modes](/guides/agent-permissions/) and [guardrails](/guides/guardrails/)
 decide what an agent is *asked* to do and refuse dangerous commands through
 shims. Neither confines the process itself: a backend without its own sandbox,
@@ -189,6 +192,8 @@ error reports and update checks, which the allowlist would refuse anyway. A
 refused request gets `403` with `itervox egress: <host>:<port> refused
 (not_allowed)`; a tool that ignores the proxy variables gets no route at all.
 
+<GuideVideo name="cli/isolation" title="A sandboxed run with an egress allowlist" caption={'A run under isolation: process and egress: allowlist (macOS, sandbox-exec, a scripted agent): the registry answers, the upload to uploads.example.com gets 403 from the proxy, and the agent\'s git push is refused.'} />
+
 ### How the proxy reaches the sandbox
 
 - **Linux (bubblewrap):** the agent runs in new network and pid namespaces —
@@ -221,6 +226,8 @@ run log gets `worker: egress refused: <host>:<port> (<reason>)` once per
 destination, the [event feed](/guides/pause-and-feed/) an `egress_refused`
 event (run id, reason, host:port), and `/metrics`
 `itervox_egress_decisions_total{outcome="allowed|refused"}`.
+
+<GuideShot name="guides/isolation/02-egress-refused-log" alt="The Logs page for DEMO-1: the worker's isolation line (process via bubblewrap, the writable paths, network: egress allowlist via proxy with the allowed hosts), then a curl upload to uploads.example.com, a warning worker: egress refused: uploads.example.com:443 (not_allowed), the agent saying the upload was refused, and guardrails: refused patch_out: git push origin HEAD" caption="The run's log on the dashboard's Logs page: the sandbox and its allowlist, the refused upload, and the refused push." />
 
 ### Egress plus patches only: the agent cannot push
 
@@ -329,6 +336,8 @@ Isolation
   default allowlist: model API hosts per backend (claude: api.anthropic.com, console.anthropic.com; codex: …), registries: … (agent.egress_defaults)
   hooks: not sandboxed
 ```
+
+<GuideShot name="guides/isolation/01-sandboxed-run" alt="The issue panel for DEMO-1 with the badges In Progress, running and Sandboxed (bubblewrap); the Now panel says the agent is committing the change and Itervox pushes after its checks, with Guardrails blocked 1 operation" caption="A live sandboxed run: the issue panel's Sandboxed (bubblewrap) badge." />
 
 ## Not covered
 

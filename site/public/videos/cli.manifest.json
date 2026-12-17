@@ -117,5 +117,31 @@
     "targetSection": "Check your lanes",
     "readme": false,
     "durationSec": 19.0
+  },
+  {
+    "slug": "isolation",
+    "files": {
+      "mp4": "/videos/cli/isolation.mp4",
+      "poster": "/videos/cli/isolation.webp"
+    },
+    "title": "A sandboxed run with an egress allowlist",
+    "caption": "isolation: process with egress: allowlist: the registry is reached through the run's proxy, an upload to another host is refused with 403, and the agent's own git push is refused. A scripted agent.",
+    "targetGuide": "site/src/content/docs/guides/isolation.mdx",
+    "targetSection": "Network egress allowlist",
+    "readme": false,
+    "durationSec": 37.0
+  },
+  {
+    "slug": "ci-safe-mode",
+    "files": {
+      "mp4": "/videos/cli/ci-safe-mode.mp4",
+      "poster": "/videos/cli/ci-safe-mode.webp"
+    },
+    "title": "Safer CI mode: the pipeline check",
+    "caption": "The GitHub Action's pipeline check on a branch that relaxes WORKFLOW.md, in a job with a deploy credential and a workflow-scoped token: three refusals and exit 5. On main it passes. gh is a stub.",
+    "targetGuide": "site/src/content/docs/guides/ci.mdx",
+    "targetSection": "Safer CI mode",
+    "readme": false,
+    "durationSec": 34.6
   }
 ]
