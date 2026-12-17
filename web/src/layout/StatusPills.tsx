@@ -5,8 +5,8 @@ import { useStatusSummary } from '../hooks/useStatusSummary';
 import { useDashboardHref, type DashboardTarget } from '../hooks/useDashboardHref';
 
 // CORE-076 — pill colour per status-model tone (one palette for all pills).
-// The `.pill-*` classes live in index.css (tokens.contrast.test.ts measures
-// them on the top bar's glass).
+// The `.pill-*` classes live in @itervox/ui's surfaces.css
+// (tokens.contrast.test.ts measures them on the top bar's glass).
 const PILL_TONE_CLASS: Record<string, string> = {
   success: 'pill-ok',
   warning: 'pill-warn',

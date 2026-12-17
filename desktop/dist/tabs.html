@@ -32,15 +32,15 @@
   .slot { position:relative; flex:none; display:flex; align-items:center; height:100%; }
   button.tab { display:flex; align-items:center; gap:6px; height:28px; min-width:72px; max-width:200px;
     padding:0 10px; border:1px solid transparent; border-radius:var(--r-item); background:none;
-    color:var(--text2); font-size:13px; white-space:nowrap; cursor:pointer; }
-  button.tab:hover { background:var(--hover); }
+    color:var(--text-secondary); font-size:13px; white-space:nowrap; cursor:pointer; }
+  button.tab:hover { background:var(--subtle); }
   button.tab[aria-selected="true"] { background:var(--tab-active); border-color:var(--tab-active-border);
     color:var(--text); font-weight:600; box-shadow:var(--shadow-tab); }
   button.tab.closed { color:var(--muted); cursor:default; }
   button.tab:focus-visible, .tool:focus-visible, #machine:focus-visible { outline-offset:-2px; }
   .dot { width:8px; height:8px; border-radius:50%; flex:none; background:var(--dot-idle); }
   .dot.running, .dot.answering { background:var(--dot-ok); }
-  .dot.unreachable, .dot.not_answering { background:var(--dot-down); }
+  .dot.unreachable, .dot.not_answering { background:var(--danger); }
   .dot.token_required { background:var(--dot-warn); }
   .dot.pending, .dot.checking { background:var(--dot-pending); }
   .name { min-width:0; overflow:hidden; text-overflow:ellipsis; }
@@ -57,9 +57,9 @@
   .slot.drop-before::before { left:-2px; }
   .slot.drop-after::after { right:-2px; }
   .tool { flex:none; display:flex; align-items:center; justify-content:center; width:28px; height:28px;
-    padding:0; border:1px solid transparent; border-radius:var(--r-item); background:none; color:var(--text2);
+    padding:0; border:1px solid transparent; border-radius:var(--r-item); background:none; color:var(--text-secondary);
     cursor:pointer; font-size:18px; }
-  .tool:hover { background:var(--hover); }
+  .tool:hover { background:var(--subtle); }
   .tool svg { width:14px; height:14px; }
   .tool[hidden], #machine[hidden] { display:none; }
   .spacer { flex:1 1 0; min-width:0; }

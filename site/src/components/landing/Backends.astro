@@ -20,8 +20,8 @@ const trackers = [
     </div>
   </div>
   <div class="split">
-    <div class="glass panel">
-      <div class="panel-head"><h3 class="h3">Agent backends</h3><span class="pill">5 built in</span></div>
+    <div class="glass-shell panel">
+      <div class="panel-head"><h3 class="h3">Agent backends</h3><span class="pill pill-neutral">5 built in</span></div>
       {backends.map((b) => (
         <div class="glass-card backend">
           <code class="backend-cmd">{b.cmd}</code><span class="body">{b.name}</span><span class="pill pill-ok">Active</span>
@@ -33,7 +33,7 @@ const trackers = [
       <a class="panel-link" href="/guides/backends/">How each backend is launched →</a>
     </div>
     <div class="side">
-      <div class="glass panel">
+      <div class="glass-shell panel">
         <h3 class="h3">Trackers</h3>
         {trackers.map((t) => (
           <a class="tracker" href={t.href}><code>{t.kind}</code><span class="body">{t.text}</span></a>

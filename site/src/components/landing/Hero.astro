@@ -19,7 +19,7 @@ const agents = ['Claude Code', 'Codex', 'OpenCode', 'Cursor CLI', 'Oh My Pi'];
     </a>
     <a class="btn btn-glass" href="https://github.com/vnovick/itervox">Star on GitHub</a>
   </div>
-  <div class="glass install">
+  <div class="glass-shell install">
     <span class="mono install-prompt" aria-hidden="true">$</span>
     <code class="install-cmd">{install}</code>
     <button class="btn btn-glass install-copy" type="button" data-copy={install}>
@@ -31,10 +31,10 @@ const agents = ['Claude Code', 'Codex', 'OpenCode', 'Cursor CLI', 'Oh My Pi'];
 </section>
 
 <div class="wrap">
-  <div class="glass phone-frame show-sm">
+  <div class="glass-shell phone-frame show-sm">
     <Shot name="phone-dashboard" alt="The Itervox dashboard on a phone: status bar, what needs you, status chips" sizes="300px" />
   </div>
-  <div class="glass window hide-sm">
+  <div class="glass-shell window hide-sm">
     <div class="window-bar" aria-hidden="true">
       <span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span>
       <span>localhost:8090 — acme/backend</span>
@@ -91,7 +91,7 @@ const agents = ['Claude Code', 'Codex', 'OpenCode', 'Cursor CLI', 'Oh My Pi'];
     align-items: center;
     gap: 10px;
     padding: 6px 16px 6px 6px;
-    color: var(--text2);
+    color: var(--text-secondary);
     font-size: 14px;
     text-decoration: none;
   }
@@ -129,7 +129,7 @@ const agents = ['Claude Code', 'Codex', 'OpenCode', 'Cursor CLI', 'Oh My Pi'];
     color: var(--muted);
   }
   .hero-alt a {
-    color: var(--text2);
+    color: var(--text-secondary);
     text-decoration: underline;
     text-decoration-color: var(--hairline);
     text-underline-offset: 3px;

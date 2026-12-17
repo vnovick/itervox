@@ -21,7 +21,7 @@ const steps = [
     body: "When the work is done the PR link lands on the issue and its state moves on. You review and merge — that's it.",
     rows: [
       { color: '#3b6cf0', id: 'ENG-142', text: 'pull/87', pill: 'In Review', tone: 'pill-accent' },
-      { color: '#3b6cf0', id: 'ENG-136', text: 'merged', pill: 'Done', tone: '' },
+      { color: '#3b6cf0', id: 'ENG-136', text: 'merged', pill: 'Done', tone: 'pill-neutral' },
     ],
   },
 ];
@@ -35,8 +35,8 @@ const steps = [
   </div>
   <div class="grid-3">
     {steps.map((s) => (
-      <article class="glass step">
-        <div class="step-top"><span class="step-n">{s.n}</span><span class="pill">{s.tag}</span></div>
+      <article class="glass-shell step">
+        <div class="step-top"><span class="step-n">{s.n}</span><span class="pill pill-neutral">{s.tag}</span></div>
         <h3 class="h3">{s.title}</h3>
         <p class="body" set:html={s.body} />
         <div class="glass-card rows">

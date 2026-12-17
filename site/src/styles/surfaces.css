@@ -1,0 +1,63 @@
+/*
+ * itervox.dev's surfaces: the shared classes of the @itervox/ui package
+ * (web/packages/ui/surfaces.css: .glass-shell, .glass-card, .glass-chip,
+ * .pill and its tones, …) plus what only the site draws: the specular edge
+ * on its glass panels and cards, its larger card corner, the fixed glow
+ * field, and the theme-paired screenshots. Shared by the landing page and the
+ * docs (custom.css imports this file).
+ */
+@import '../../../web/packages/ui/surfaces.css';
+
+/* The landing page's cards are larger than the dashboard's rows (a 20px
+   corner); cards and chips stack their edge like the panels do. */
+.glass-card {
+  position: relative;
+  isolation: isolate;
+  border-radius: 20px;
+}
+.glass-chip {
+  position: relative;
+  isolation: isolate;
+}
+
+/* The specular edge: a 1px gradient ring over the border. On ::after, since
+   the package's glass panel blurs on ::before. */
+.glass-shell::after,
+.glass-card::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    150deg,
+    var(--sheen),
+    rgba(255, 255, 255, 0) 30%,
+    rgba(255, 255, 255, 0) 70%,
+    rgba(255, 255, 255, 0.14)
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* The fixed glow field every glass surface blurs. */
+.glow-field {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background:
+    radial-gradient(circle 520px at 8% 6%, var(--glow-blue), transparent),
+    radial-gradient(circle 460px at 94% 30%, var(--glow-peach), transparent),
+    radial-gradient(circle 560px at 45% 96%, var(--glow-mint), transparent);
+}
+
+/* Theme-paired screenshots: one image per theme, the other hidden. */
+:root[data-theme='light'] .only-dark,
+:root:not([data-theme='light']) .only-light {
+  display: none !important;
+}

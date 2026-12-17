@@ -20,7 +20,7 @@ const cards: { name: ShotName; title: string; body: string; href: string; alt: s
   </div>
   <div class="grid-3">
     {cards.map((c) => (
-      <figure class="glass figure">
+      <figure class="glass-shell figure">
         <div class="shotbox"><Shot name={c.name} alt={c.alt} class={c.fit ?? ''} sizes="(max-width: 820px) 100vw, 380px" /></div>
         <figcaption>
           <strong class="h3"><a href={c.href}>{c.title}</a></strong>

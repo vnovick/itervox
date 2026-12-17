@@ -1,13 +1,22 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
+// The Itervox look (tokens, surfaces, the Starlight colour map, the logo)
+// comes from the @itervox/ui package in ../web/packages/ui. The build reads
+// it like any file; the dev server only serves files it is allowed to.
+const uiPackage = fileURLToPath(new URL('../web/packages/ui', import.meta.url));
+
 export default defineConfig({
   site: 'https://itervox.dev',
+  vite: {
+    server: { fs: { allow: ['.', uiPackage] } },
+  },
   integrations: [
     starlight({
       title: 'Itervox',
       logo: {
-        src: './src/assets/logo.svg',
+        src: '../web/packages/ui/brand/mark.svg',
         alt: '',
       },
       favicon: '/favicon.svg',
