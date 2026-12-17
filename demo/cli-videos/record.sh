@@ -33,7 +33,7 @@ poster_at() {
   esac
 }
 
-all=(quickstart demo-watch automations referee-lanes referee-tools packs from-omp evidence doctor isolation ci-safe-mode)
+all=(quickstart demo-watch automations referee-lanes referee-tools packs from-omp evidence doctor isolation ci-safe-mode mcp claude-code-plugin)
 videos=("$@")
 [ ${#videos[@]} -gt 0 ] || videos=("${all[@]}")
 

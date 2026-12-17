@@ -68,6 +68,12 @@ export interface GuideVideo {
   ready?: (page: Page) => Promise<void>;
   /** The scripted flow. */
   play: (v: Director) => Promise<void>;
+  /**
+   * Window size in CSS px; default 1440×900. A phone (e.g. 390×844) is
+   * encoded at its capture size (2×) rather than scaled up to 1920 wide,
+   * and the caption bar wraps above the phone's bottom navigation.
+   */
+  viewport?: { width: number; height: number };
 }
 
 // --- the overlay -------------------------------------------------------------
@@ -100,6 +106,14 @@ const OVERLAY_CSS = `
 .gv-focus { outline: 3px solid rgba(140, 125, 255, 0.95) !important; outline-offset: 3px !important;
   border-radius: 10px; transition: outline-color 300ms; }
 .tsqd-parent-container { display: none !important; }
+@media (max-width: 600px) {
+  #gv-caption { bottom: 104px; width: calc(100vw - 32px); max-width: none; padding: 8px 14px 10px;
+    border-radius: 12px; white-space: normal; }
+  #gv-caption .t { font-size: 19px; }
+  #gv-caption .s { font-size: 13px; }
+  #gv-caption .n { min-width: 24px; height: 24px; margin-right: 8px; padding: 0 6px; font-size: 14px;
+    vertical-align: 2px; }
+}
 `;
 
 const POINTER_SVG =
@@ -483,7 +497,13 @@ function probeDuration(file: string): number {
   return Math.round(Number(r.stdout.trim()) * 10) / 10;
 }
 
-function encodeMp4(dir: string, frames: Frame[], end: number, mp4: string): void {
+function encodeMp4(
+  dir: string,
+  frames: Frame[],
+  end: number,
+  mp4: string,
+  width = MP4_WIDTH,
+): void {
   const lines = ['ffconcat version 1.0'];
   frames.forEach((f, i) => {
     const nextT = i + 1 < frames.length ? frames[i + 1].t : end;
@@ -502,7 +522,7 @@ function encodeMp4(dir: string, frames: Frame[], end: number, mp4: string): void
       '-i',
       list,
       '-vf',
-      `scale=${String(MP4_WIDTH)}:-2:flags=lanczos:in_range=pc:out_range=tv,fps=30,format=yuv420p`,
+      `scale=${String(width)}:-2:flags=lanczos:in_range=pc:out_range=tv,fps=30,format=yuv420p`,
       '-r',
       '30',
       '-pix_fmt',
@@ -594,8 +614,19 @@ export function defineGuideVideo(guide: string, video: GuideVideo): void {
     page.on('response', (r) => {
       if (r.status() === 599) console.warn(`guide-videos: unmocked ${new URL(r.url()).pathname}`);
     });
+    if (video.viewport) await page.setViewportSize(video.viewport);
     await page.addInitScript(() => window.localStorage.setItem('theme', 'dark'));
     await page.addInitScript(liveEventStream);
+    // The dev server's TanStack Query devtools button, hidden on every page
+    // load (a full navigation drops the overlay's own style until the next
+    // caption).
+    await page.addInitScript(() => {
+      document.addEventListener('DOMContentLoaded', () => {
+        const st = document.createElement('style');
+        st.textContent = '.tsqd-parent-container{display:none!important}';
+        document.head.appendChild(st);
+      });
+    });
     await page.emulateMedia({ colorScheme: 'dark' });
     const { api } = await bootApp(page, {
       scenario: video.scenario,
@@ -640,7 +671,13 @@ export function defineGuideVideo(guide: string, video: GuideVideo): void {
     const mp4 = resolve(outDir, `${video.slug}.mp4`);
     const gif = resolve(outDir, `${video.slug}.gif`);
     const webp = resolve(outDir, `${video.slug}.webp`);
-    encodeMp4(dir, frames, end, mp4);
+    encodeMp4(
+      dir,
+      frames,
+      end,
+      mp4,
+      Math.min(MP4_WIDTH, (video.viewport?.width ?? 1440) * 2),
+    );
     encodeGif(mp4, gif);
     // The poster is the mp4's frame at the time `v.poster()` marked (default: 1 s before the end).
     const marked = director.posterTime() ?? end - 1.5;

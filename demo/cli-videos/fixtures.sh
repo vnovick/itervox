@@ -366,6 +366,17 @@ fx_doctor() {
   itervox pack enable 'acme/secfix@^1.2' >/dev/null
 }
 
+# itervox mcp: the tape starts the demo daemon itself (hidden).
+fx_mcp() {
+  reset_home
+}
+
+# The Claude Code plugin: a project to run claude in.
+fx_claude_code_plugin() {
+  reset_home
+  node_repo "$DEMO_HOME/acme-shop"
+}
+
 case "$video" in
   quickstart) fx_quickstart ;;
   demo-watch) fx_demo_watch ;;
@@ -378,5 +389,7 @@ case "$video" in
   doctor) fx_doctor ;;
   isolation) fx_isolation ;;
   ci-safe-mode) fx_ci_safe_mode ;;
+  mcp) fx_mcp ;;
+  claude-code-plugin) fx_claude_code_plugin ;;
   *) echo "unknown video: $video" >&2; exit 2 ;;
 esac

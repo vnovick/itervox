@@ -3,6 +3,8 @@ title: Slack (your own app, through the hub)
 description: Get agent questions, guardrail approvals and failures in Slack, and answer, approve and steer from there, through a Slack app you create yourself over Socket Mode.
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 The [hub](/guides/hub/) (v0.2.9, #230) can post to Slack and take your answers
 back: an agent's question with a reply box, a guardrail approval with
 **Approve** and **Reject**, a failed run or a review verdict with a dashboard
@@ -207,6 +209,8 @@ itervox hub slack status --json
 **Hub > Notifications > Send test** on the `slack` row posts a test message to
 `hub.slack.default_channel` (a test belongs to no project, so without a default
 channel nothing is posted).
+
+<GuideShot name="guides/hub/03-notifications" alt="Hub Notifications: Send test Slack next to the other channels' test buttons, and a project's matrix with a Slack column" caption={'Slack is a column of the hub\'s notification matrix; Send test Slack posts to the default channel.'} />
 
 ## Reference
 

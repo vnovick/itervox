@@ -48,5 +48,7 @@ target guide and length; update `durationSec` there if a tape changes.
 | `doctor` | `itervox doctor`: the Permissions, Lanes and Packs sections |
 | `isolation` | `itervox run` under `isolation: process` and `egress: allowlist` (scripted agent): the upload refused by the proxy, the push refused; the run log |
 | `ci-safe-mode` | The GitHub Action's pipeline check (`action/pipeline-check.sh`) refusing a branch that changes `WORKFLOW.md`, a workflow-scoped token (`gh` stubbed) and a deploy credential (exit 5); passing on main |
+| `mcp` | `itervox status`, `claude mcp add itervox -- itervox mcp`, then `claude mcp list` connects (the demo daemon runs) |
+| `claude-code-plugin` | `claude plugin marketplace add vnovick/itervox` and `claude plugin install itervox@itervox` (needs network: it clones the repository) |
 
 `settings.tape` holds the shared look (theme, font, size, typing speed).
