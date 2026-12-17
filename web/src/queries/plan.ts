@@ -14,6 +14,7 @@ import { ApiError, apiRequest } from '../auth/apiRequest';
 import { UnauthorizedError } from '../auth/UnauthorizedError';
 import { useItervoxStore } from '../store/itervoxStore';
 import { useToastStore } from '../store/toastStore';
+import { ISSUE_KEY, ISSUES_KEY } from './issues';
 import {
   PlanApproveResultSchema,
   PlanSplitResultSchema,
@@ -141,6 +142,10 @@ export function useApprovePlan(identifier: string) {
     onSuccess: (res) => {
       queryClient.setQueryData(PLAN_KEY(identifier), res.plan);
       void queryClient.invalidateQueries({ queryKey: PLAN_KEY(identifier) });
+      // Approving can move the issue to an active state: re-read it so the
+      // companion header does not keep showing the old state.
+      void queryClient.invalidateQueries({ queryKey: ISSUE_KEY(identifier) });
+      void queryClient.invalidateQueries({ queryKey: ISSUES_KEY });
       void useItervoxStore.getState().refreshSnapshot();
       useToastStore
         .getState()
@@ -178,6 +183,9 @@ export function useSplitPlan(identifier: string) {
     },
     onSuccess: (plan) => {
       queryClient.setQueryData(PLAN_KEY(identifier), plan);
+      // A split may move the parent to the backlog and creates sub-issues.
+      void queryClient.invalidateQueries({ queryKey: ISSUE_KEY(identifier) });
+      void queryClient.invalidateQueries({ queryKey: ISSUES_KEY });
       void useItervoxStore.getState().refreshSnapshot();
       useToastStore
         .getState()
