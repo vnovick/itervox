@@ -12,7 +12,7 @@ never the judge.
 | Command | Does | Exit |
 |---|---|---|
 | `referee lanes --base <ref>` | classifies the diff into human / second_opinion / auto by `.referee.yml` on the base ref | 0 auto, 10 second_opinion, 20 human |
-| `referee audit --base <ref>` | lists changes that weaken checks (deleted tests, `t.Skip`, `.only(`, lowered coverage, `continue-on-error: true`, `\|\| true`, `--no-verify`) | 0 none, 20 findings |
+| `referee audit --base <ref>` | lists changes that weaken checks (deleted tests, `t.Skip`, `.only(`, lowered coverage, `continue-on-error: true`, `\|\| true`, `--no-verify`; for JS/TS: `@ts-ignore`, `eslint-disable`, a rule or strict check turned off, a stubbed test script, a test file added to Jest's or Vitest's ignore list) | 0 none, 20 findings |
 | `referee envcheck --base <ref>` | fails when an installed tool (`tools:` in `.referee.yml` on the base ref) mentions a deploy-target environment variable its guard file does not classify | 0 none, 20 findings |
 | `referee diff --base <ref> --base-dir <dir>` | runs each tool's probes (`tools:` on the base ref) on the base install (`--base-dir`, a checkout of the merge base with its dependencies installed) and the head install, and reports changed exit codes, output, new confirmation prompts and processes left running (`--idle`, default 3s, from the first byte of output, decides when a quiet probe is waiting for input); a probe that cannot run (exit 126/127) is an error; no network sandbox | 0 none, 10 a change, 2 error |
 | `referee pin --policy-sha256 <hex>` | fails when the policy file's sha256 changed (`--print` prints it) | 0 match, 20 mismatch |
@@ -28,10 +28,14 @@ policy file's sha256 at the base, the base and head commits, what it decided
 and its exit code. `verify` checks it (`--base`, `--head`,
 `--expect-referee-commit`, `--expect-ruleset`, `--expect-exit`,
 `--require-referee`); the Action takes `key` / `record` and outputs `record`.
+`referee --version` prints the version, commit and ruleset the records name.
 
 ```yaml
-# .referee.yml on the default branch (absent: a default human lane of CI
-# workflows, test-runner, coverage and lint config, CODEOWNERS, Makefile)
+# .referee.yml on the default branch. A missing key takes its default: a
+# human lane of CI workflows, test-runner, coverage and lint config,
+# CODEOWNERS and Makefile, and a second_opinion lane of dependency lockfiles
+# (go.sum, package-lock.json, pnpm-lock.yaml, yarn.lock, Cargo.lock, ...).
+# A list replaces the default; [] turns the lane off.
 human: [".github/**", "Makefile", "jest.config.*"]
 second_opinion: ["src/auth/**"]
 ```

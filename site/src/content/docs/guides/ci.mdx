@@ -5,6 +5,8 @@ sidebar:
   order: 12
 ---
 
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 Itervox normally runs as a daemon on a machine you keep running. In CI there is
 no machine to keep: a job starts, does one thing and ends. `itervox run --issue
 <id>` is that one thing. It loads the same `WORKFLOW.md` and settings files as
@@ -162,6 +164,8 @@ If the agent itself needs cloud credentials (Claude Code on Bedrock or Vertex), 
 
 With `safe-mode: false` each refusal becomes a `::warning::` and the run goes
 on.
+
+<GuideVideo name="cli/ci-safe-mode" title="Safer CI mode: the pipeline check" caption="The action’s pipeline check, run locally: a branch that relaxes WORKFLOW.md, a token with the workflow scope (gh stubbed) and a deploy credential give three refusals and exit 5; main passes." />
 
 The [example workflows](#example-workflows) pass as they are. They run on
 `issues`, `issue_comment` and `schedule` events, whose checkout is the default

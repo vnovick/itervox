@@ -5,6 +5,8 @@ sidebar:
   order: 9
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 A **backend** is the agent CLI a run executes on. Itervox ships six:
 
 | Backend | Program | Selected by |
@@ -35,6 +37,10 @@ agent:
       command: ./scripts/my-agent.sh
       backend: custom
 ```
+
+<GuideShot name="guides/backends/01-profiles-per-backend" alt={'The Agents page listing six profiles: coder on Claude, coder-cursor on Cursor, coder-mine on Custom, coder-omp on Oh My Pi, coder-opencode on OpenCode and reviewer on Codex, each with its model'} caption={'On the Agents page each profile shows its backend and model.'} />
+
+<GuideShot name="guides/backends/02-backend-select" alt={'The profile editor with Profile Name coder-opencode, Backend OpenCode and the model anthropic/claude-sonnet-4-5'} caption={'In the profile editor, Backend picks the CLI and Model lists the models that backend offers.'} />
 
 Every backend runs the same way around the CLI: directly when the command
 is a plain absolute path, otherwise through your login shell (so `nvm`,
@@ -259,6 +265,8 @@ agent:
   backend: custom
   command: ./docs/examples/custom-agent.sh
 ```
+
+<GuideShot name="guides/backends/03-custom-command" alt={'The profile editor’s Advanced runner command section with ./scripts/my-agent.sh and the note that a custom backend reads the prompt on stdin and prints itervox agent protocol events'} caption={'A custom profile’s command is set under Advanced runner command in the profile editor.'} />
 
 ### Input
 

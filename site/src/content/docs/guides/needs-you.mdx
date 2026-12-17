@@ -3,6 +3,8 @@ title: Needs you
 description: One place for every issue blocked on a person — the questions agents asked, the guardrail approvals and the held pipeline pushes — oldest first, with how long each has waited, on the dashboard, in itervox watch and in the desktop app.
 ---
 
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 An agent that asks a question, a command held for a [guardrail approval](/guides/guardrails/) and a push held as a [pipeline change](/guides/lanes/) all wait on a person. **Needs you** lists every one of them in one place, the longest wait first, each with the single question or approval it is stuck on and how long it has waited.
 
 ## What is listed
@@ -20,6 +22,8 @@ Each item's wait starts when its request did. The time is the input-required ent
 ## On the dashboard
 
 The **Needs you** lane sits at the top of the dashboard, above the attention inbox and the board, and is hidden while nothing waits. Each row shows:
+
+<GuideVideo name="needs-you/answer-and-approve" title="Needs you: answer and approve" caption="The Needs you lane lists every agent waiting on a person; answer a question and approve a held command from the dashboard." />
 
 - how long it has waited (`2h 14m`, moving on its own between updates; hover it for the exact time);
 - the issue and, when the daemon knows it, its title;
@@ -42,7 +46,7 @@ NEEDS YOU
       to refuse it: itervox reply ENG-7 "<why not>"
 ```
 
-With `--json`, each status line's `needsYou` rows carry `waitingSince` (RFC 3339).
+A held pipeline push also lists why it needs a person: up to three `why:` lines under it (a file, line and rule, or a held file and the pattern that put it in the lane); the rest are in the dashboard's [Lanes view](/guides/lanes/). With `--json`, each status line's `needsYou` rows carry `waitingSince` (RFC 3339) and, for a held push, `reasons`.
 
 ## In the desktop app
 

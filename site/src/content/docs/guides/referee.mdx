@@ -5,6 +5,8 @@ sidebar:
   order: 13
 ---
 
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 Agents in CI can fix the build. Don't let them touch the pipeline.
 
 **AI may change what CI checks. Never how.** For the ideas behind it, read
@@ -57,6 +59,8 @@ which install a pinned release and check its SHA-256.
 ```bash
 referee lanes --base origin/main [--head HEAD] [--policy .referee.yml] [--json]
 ```
+
+<GuideVideo name="cli/referee-lanes" title="referee lanes and audit" caption="A lockfile change needs a second opinion (exit 10); a CI file change needs a human (exit 20), and referee audit names the line that weakens the check." />
 
 Lists the files that differ between the merge base of `--base` and `--head`,
 and `--head` (`git diff --name-only -z --no-renames`: a moved file counts as its
@@ -210,6 +214,8 @@ error. `GITHUB_STEP_SUMMARY` gets a summary here too.
 ```bash
 referee envcheck --base origin/main [--head HEAD] [--policy .referee.yml] [--json]
 ```
+
+<GuideVideo name="cli/referee-tools" title="referee envcheck and diff" caption="A deploy CLI bump reads a deploy-target variable the guard does not classify (envcheck, exit 20) and asks a new question (diff, exit 10)." />
 
 A dependency bump can change how a deploy CLI behaves without touching any
 CI file. Say the repository's deploy step runs a guard script first, which
@@ -662,6 +668,7 @@ checkout is an error, not an empty diff; fetch it (`fetch-depth: 0`).
 | `policy-sha256` | | pin: the pinned hash |
 | `fail-on` | `human` | lanes: `human`, `second_opinion` or `never`; audit, envcheck: `never` reports without failing; diff: `second_opinion` fails on a behaviour change (otherwise a warning) |
 | `base-dir` | | diff: the checkout of the merge base with its dependencies installed |
+| `idle` | `3s` | diff: how long a probe that printed something may then print nothing before it counts as waiting for input (`--idle`) |
 | `records`, `pubkey`, `tree` | | verify |
 | `key`, `record` | `record`: `$RUNNER_TEMP/referee.jsonl` | lanes, audit: append a signed [referee record](#the-referee-record) |
 | `require-referee`, `expect-referee-commit`, `expect-ruleset`, `expect-exit` | | verify: check the referee records; with `base`, also `--base <base> --head <head>` |

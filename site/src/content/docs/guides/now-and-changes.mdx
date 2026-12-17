@@ -4,6 +4,7 @@ description: See what a running agent is doing and review what it has changed, f
 ---
 
 import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
 
 Two views on the issue detail panel, added in v0.2.8 (#215), answer the
 questions you otherwise dig through the log stream for: *what is the agent
@@ -63,6 +64,8 @@ loop, under a 15-second timeout, so a large worktree cannot slow dispatch.
 
 **Files | Lanes** at the top of the Changes tab switches to a diagram of the
 same changes sorted by [lanes](/guides/lanes/):
+
+<GuideVideo name="lanes/held-push-lanes-view" title="A held push in the Lanes view" caption="A push that changes CI is held for a person; the Lanes view shows each file’s lane and the finding, with file and line, that put it there." />
 
 - **Three columns**, Auto, Second opinion and Human, of file cards. Under
   each file is the pattern that put it in its lane (`matched .github/**`)

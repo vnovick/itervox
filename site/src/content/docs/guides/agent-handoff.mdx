@@ -5,6 +5,8 @@ sidebar:
   order: 6
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 When multiple agent profiles run on the same issue — for example a research profile followed by an implementer followed by a reviewer — they can share structured deliverables via a per-issue handoff directory on the worktree branch. This guide walks through the convention and a three-profile worked example.
 
 ## The convention
@@ -209,6 +211,10 @@ $ ls .itervox/handoff/
 ```
 
 Each agent's prompt contained everything that came before it. The implementer saw the researcher's brief; the reviewer saw both. The full reasoning trail lives in the PR alongside the code changes.
+
+While a run is live, the issue detail's **Now** panel lists the handoffs already on the branch by their first heading, and marks a partial one.
+
+<GuideShot name="guides/agent-handoff/01-prior-handoffs" alt={'The issue Now panel while the reviewer runs: reading the implementer handoff, two changed files, and Prior handoffs: Research, Implementation (first try) marked partial, and Implementation with tests'} caption={'The reviewer’s run, with the researcher’s and the implementer’s handoffs listed under Prior handoffs.'} />
 
 ## Re-runs and the .partial.md case
 

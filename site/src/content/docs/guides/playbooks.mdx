@@ -5,6 +5,9 @@ sidebar:
   order: 11
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 Every dispatched run gets its profile's `SOUL.md` and `INSTRUCTIONS.md`, whatever the issue is. A bug fix, a performance task and a refactor need different habits, though: a bug fix should reproduce the problem first, perf work should measure a baseline first, and a refactor must keep behaviour the same. **Playbooks** add that per-task-type guidance to the run's prompt. Three related features make agent work easier to audit and steer: the **decision log**, **steering phrases**, and the **verification readiness** check.
 
 ## Playbooks
@@ -54,6 +57,10 @@ At every dispatch the daemon reads the directory again (no restart after an edit
 
 The issue card shows the chosen playbook, and the detail view says why ("from a label", "from the title and description", "chosen here"). A running issue shows the playbook its run actually has.
 
+<GuideShot name="guides/playbooks/01-playbook-picker" alt={'The issue detail row with Agent Profile coder (locked while running), Playbook set to Automatic with the line Runs with the bug-fix playbook (from a label), and Agent Backend Claude'} caption={'The issue detail’s Playbook picker, and the line that says which playbook the run gets and why.'} />
+
+<GuideVideo name="playbooks/run-a-playbook-on-an-issue" title={'Run a playbook on an issue'} caption={'A bug report gets the bug-fix playbook from its title; pin it in the issue detail, and the run that starts logs its decisions and takes a steering chip.'} />
+
 Only worker runs get a playbook. Reviewer runs, runs of a reviewer profile, and automation runs keep the prompt they had.
 
 ### Where it goes in the prompt
@@ -101,6 +108,8 @@ One line per decision, four tab-separated fields:
 
 The file sits next to the run's handoff, so it is committed with the handoffs. The issue detail view shows the decisions of every run as a timeline, oldest run first. The daemon reads at most 64 KiB and 200 rows per run and 50 runs, cuts each field to 500 bytes and redacts known secret shapes. The timeline comes from `GET /api/v1/issues/{identifier}/decisions` (viewer scope); it is not on the dashboard's live event stream.
 
+<GuideShot name="guides/playbooks/02-decisions" alt={'The Decisions timeline of a coder run: Reproduce with an empty-cart test first, Return a zero total for an empty cart, Keep the fix in tax.ts only, each with its why and the alternative'} caption={'The issue detail’s Decisions timeline: each decision with why, and what it was chosen instead of.'} />
+
 ## Steering phrases
 
 The [Sessions panel](/guides/sessions/) composer and the issue detail's **Steer the run** box (shown while the issue runs) have one-click chips. Each chip sends a short steering message through the same endpoint as a typed message (`POST /api/v1/sessions/{id}/message`, operator scope):
@@ -113,6 +122,8 @@ The [Sessions panel](/guides/sessions/) composer and the issue detail's **Steer 
 | Reproduce first | Reproduce the problem first: write a failing test or a command that shows it, then fix it. |
 | Explain the number | Explain the number: say where each figure you report comes from and how you measured it. |
 | Subtract before you add | Subtract before you add: look for code, config or steps you can remove before adding new ones. |
+
+<GuideShot name="guides/playbooks/03-steering-chips" alt={'The Steer the run box with six chips (Prove it works, Fix the root cause, Smallest change, Reproduce first, Explain the number, Subtract before you add) above the message box and Send'} caption={'The issue detail’s Steer the run box with the default chips.'} />
 
 Change the list with `sessions.steering_phrases`:
 
@@ -136,3 +147,5 @@ An empty list (`steering_phrases: []`) shows no chips. A label is at most 40 byt
 - a `verify` script in `package.json`.
 
 Otherwise it warns "no project verification skill or script". On the Repo Analysis page the row then offers **Generate verify skill** (operator scope), which creates a tracker issue asking an agent to write `.claude/skills/verify/SKILL.md` (and a script when the commands are long). The issue is created the same way as an accepted [enforcement suggestion](/guides/memory/): in `memory.lessons.enforce_issue_state`, else the first backlog state, else the first active state.
+
+<GuideShot name="guides/repo-analysis/03-readiness" alt={'Repo Analysis, Agent readiness, with the Project verification skill or script check warning and a Generate verify skill button'} caption={'The verify_skill check warns on Repo Analysis → Agent readiness, with Generate verify skill.'} />

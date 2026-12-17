@@ -5,12 +5,14 @@ sidebar:
   order: 6
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 Claude vs Codex debate is a planning workflow for issues where two strong models may reasonably choose different approaches.
 
 Use it for architecture decisions, risky refactors, migration strategy, performance tradeoffs, and release-blocker analysis. Do not use it for routine implementation work where a single focused profile is enough.
 
 :::caution
-Native multi-step debate workflow execution is not production-ready in v0.2.0. The workflow below is an experimental pattern built from existing automations, labels, comment sentinels, and comment-only planner profiles.
+Itervox has no native multi-step debate workflow. The workflow below is a pattern built from existing automations, a label, comment markers and comment-only planner profiles. The moderator step depends on its prompt.
 :::
 
 ## Mental Model
@@ -27,12 +29,14 @@ All three profiles should be comment-only by default. Debate profiles should not
 
 Current automations dispatch one profile per trigger. There is no native barrier that says "wait until Claude and Codex are both done, then run the moderator." The workaround is:
 
-- add a label such as `needs-debate`
-- run two comment-only planner automations for that label
-- have each planner post a managed comment with a stable sentinel
-- run a moderator automation only when both sentinel comments are visible
+- add a `planning` label to the issue
+- post a comment that asks for the plans; two comment-only planner automations fire on new comments on issues with that label
+- each planner posts one comment that starts with a fixed marker: `ITERVOX PLAN CLAUDE` or `ITERVOX PLAN CODEX`
+- post a second comment once both plans are in; a moderator automation fires on it and posts a decision only when both marked comments are present
 
 The moderator step is prompt-governed today. It must inspect issue comments and decide whether both planner outputs exist.
+
+This is the pattern the dashboard's templates set up. Use the templates, or write the same config by hand as below.
 
 ## Example Profiles
 
@@ -40,14 +44,14 @@ The moderator step is prompt-governed today. It must inspect issue comments and 
 agent:
   profiles:
     planner-claude:
-      command: claude --model claude-opus-4-6
+      command: claude --model claude-sonnet-4-6
       backend: claude
       allowed_actions: [comment]
       soul_file: .itervox/agents/planner-claude/SOUL.md
       instructions_file: .itervox/agents/planner-claude/INSTRUCTIONS.md
 
     planner-codex:
-      command: codex
+      command: codex --model gpt-5.3-codex
       backend: codex
       allowed_actions: [comment]
       soul_file: .itervox/agents/planner-codex/SOUL.md
@@ -61,13 +65,17 @@ agent:
       instructions_file: .itervox/agents/debate-moderator/INSTRUCTIONS.md
 ```
 
+The Agents page has templates for the three roles under **Start From A Template**: Planner Claude, Planner Codex and Debate Moderator. They are comment-only, and their prompts mark the plans with `ITERVOX PLAN CLAUDE` and `ITERVOX PLAN CODEX`, the markers used on this page.
+
+<GuideShot name="guides/claude-vs-codex-debate/01-planner-template" alt={'The profile editor opened from the Planner Codex template: backend Codex, model gpt-5.3-codex, only Comment on current issue checked, and instructions starting You are a planning specialist running on Codex'} caption={'The Planner Codex template: a comment-only profile on Codex.'} />
+
 The corresponding profile files:
 
 ```markdown
 # .itervox/agents/planner-claude/INSTRUCTIONS.md
 ## Workflow
 - You are the Claude planning profile. Do not modify code.
-- Post exactly one tracker comment starting with the sentinel `<!-- itervox:debate:claude-plan -->`.
+- Post exactly one tracker comment that starts with `ITERVOX PLAN CLAUDE`.
 - Include the recommended approach, risks, tests, and rollout plan.
 ```
 
@@ -75,7 +83,7 @@ The corresponding profile files:
 # .itervox/agents/planner-codex/INSTRUCTIONS.md
 ## Workflow
 - You are the Codex planning profile. Do not modify code.
-- Post exactly one tracker comment starting with the sentinel `<!-- itervox:debate:codex-plan -->`.
+- Post exactly one tracker comment that starts with `ITERVOX PLAN CODEX`.
 - Include the recommended approach, risks, tests, and rollout plan.
 ```
 
@@ -83,36 +91,42 @@ The corresponding profile files:
 # .itervox/agents/debate-moderator/INSTRUCTIONS.md
 ## Workflow
 - You are the debate moderator.
-- Read the Claude and Codex debate comments.
-- If either sentinel is missing, post a short "debate incomplete" comment and stop.
-- If both are present, compare the plans and post one decision comment starting with `<!-- itervox:debate:decision -->`.
+- Find the latest `ITERVOX PLAN CLAUDE` and `ITERVOX PLAN CODEX` comments.
+- If either is missing, post a short "debate incomplete" comment and stop.
+- If both are present, compare correctness, risk, scope control and verification strength. Post one decision comment with the chosen plan or a merged plan.
 ```
 
 ## Example Automations
 
+The Automations card has templates for these under **Start From A Template**: Planner Pair Claude, Planner Pair Codex and Debate Moderator. All three fire on `tracker_comment_added` for issues labelled `planning`:
+
 ```yaml
 automations:
-  - id: debate-claude-plan
+  - id: planner-pair-claude
     enabled: true
     trigger:
-      type: issue_entered_state
-      state: "Planning"
+      type: tracker_comment_added
     profile: planner-claude
     filter:
-      labels_any: ["needs-debate"]
+      labels_any: ["planning"]
+      match_mode: all
     instructions: |
-      Write the Claude side of the debate. Do not change code or move state.
+      If the latest comment asks for a Claude plan or planner-pair review, write the Claude plan.
 
-  - id: debate-codex-plan
+      Prefix the comment with ITERVOX PLAN CLAUDE. If the comment is unrelated, stop without posting.
+
+  - id: planner-pair-codex
     enabled: true
     trigger:
-      type: issue_entered_state
-      state: "Planning"
+      type: tracker_comment_added
     profile: planner-codex
     filter:
-      labels_any: ["needs-debate"]
+      labels_any: ["planning"]
+      match_mode: all
     instructions: |
-      Write the Codex side of the debate. Do not change code or move state.
+      If the latest comment asks for a Codex plan or planner-pair review, write the Codex plan.
+
+      Prefix the comment with ITERVOX PLAN CODEX. If the comment is unrelated, stop without posting.
 
   - id: debate-moderator
     enabled: true
@@ -120,15 +134,25 @@ automations:
       type: tracker_comment_added
     profile: debate-moderator
     filter:
-      labels_any: ["needs-debate"]
+      labels_any: ["planning"]
+      match_mode: all
     instructions: |
-      Run only if both debate sentinels are present in the issue comments.
-      If both are present, synthesize the decision.
+      Look for ITERVOX PLAN CLAUDE and ITERVOX PLAN CODEX comments.
+
+      - If either plan is missing, comment that the debate is incomplete and stop.
+      - If both are present, compare risks, scope control, and verification strength.
+      - Post the selected plan or a merged plan. Do not move state.
 ```
 
+To start a debate, add the `planning` label and post a comment that asks for a planner-pair review. All three automations fire on that comment. The moderator runs too, finds no plans yet, and says the debate is incomplete.
+
+Comments that agents post are marked as Itervox's own, and they never fire `tracker_comment_added`. So the planners' plans do not wake the moderator. When both plans are in, post another comment that does not ask for a plan. The planners stop without posting, and the moderator compares the plans.
+
 :::note
-`tracker_comment_added` is poll-derived and currently observes the latest comment between polls. Automation filters do not regex-match tracker comment bodies today, so the moderator must inspect `{{ trigger.comment_body }}` and `{{ issue.comments }}` in its prompt. For production debate workflows, prefer native multi-step workflow execution once available.
+`tracker_comment_added` is poll-derived and observes only the latest comment between polls. To wake an automation only on a set phrase, add `filter.body_contains` or `filter.body_regex` (the templates do not). The filter sees only the triggering comment, so the moderator must still read `{{ issue.comments }}` to find both plans.
 :::
+
+<GuideShot name="guides/claude-vs-codex-debate/02-debate-comments" alt={'The issue detail’s Agent reviews list with three comments: ITERVOX PLAN CLAUDE, ITERVOX PLAN CODEX, and the debate decision'} caption={'The two plans and the moderator’s decision, as the issue detail lists agent comments.'} />
 
 ## Safety Rules
 
@@ -136,30 +160,29 @@ automations:
 - Do not run debate profiles on untrusted issue comments with broad daemon actions enabled.
 - Avoid debate on secrets, credentials, customer data, or irreversible operations.
 - Require a human to approve the final decision before implementation starts.
-- Use short, stable sentinel comments so the moderator can detect participants reliably.
+- Keep the `ITERVOX PLAN CLAUDE` and `ITERVOX PLAN CODEX` markers the same in every profile and automation, so the moderator can find both plans.
 
 ## Failure Modes
 
 | Failure | What happens today | Production fix |
 |---|---|---|
-| One planner fails | Moderator must notice missing sentinel | Run-group participant status |
-| Both planners post at once | Latest-comment polling can miss one trigger | Native multi-step workflow join barrier |
-| Moderator loops | Prompt must dedupe by decision sentinel | Run-group idempotency key |
+| One planner fails | Moderator must notice the missing marker | Run-group participant status |
+| Two comments land between polls | Only the latest one fires the automations | Native multi-step workflow join barrier |
+| Moderator loops | Prompt must skip a debate it already decided | Run-group idempotency key |
 | Planner writes code | Prevent with comment-only action grants and prompt | Enforced planner profile mode |
 | Debate burns tokens | Manual monitoring today | Cost caps and debate deadlines |
 
 ## Production Target
 
-Native debate should be modeled as a multi-step automation workflow:
+Itervox does not implement this yet. The keys below are a sketch, not valid config. Native debate should be modeled as a multi-step automation workflow:
 
 ```yaml
 automations:
   - id: debate-on-planning
     trigger:
-      type: issue_entered_state
-      state: "Planning"
+      type: tracker_comment_added
     filter:
-      labels_any: ["needs-debate"]
+      labels_any: ["planning"]
     parallel_profiles:
       - planner-claude
       - planner-codex

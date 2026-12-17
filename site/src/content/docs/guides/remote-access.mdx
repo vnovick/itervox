@@ -5,6 +5,8 @@ sidebar:
   order: 4
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 By default Itervox binds the HTTP server to `127.0.0.1:8090` — only reachable
 from the same machine that runs the daemon. To view the dashboard from your
 phone or another computer, you have five options.
@@ -43,6 +45,8 @@ for you:
    (closing the tab), you'll see a login screen that accepts the token via a
    paste input. Tick **Remember on this device** to persist it in
    `localStorage` instead of `sessionStorage`.
+
+<GuideShot name="guides/security/04-sign-in" alt="The Sign in to Itervox screen: an API token field, Remember on this device, the message Server requires an API token, and Sign in" caption="Without a token, the dashboard asks for one; Remember on this device keeps it in localStorage." />
 
 For scripted access (curl, other backends), attach the header manually:
 

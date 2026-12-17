@@ -3,6 +3,8 @@ title: Slack (your own app, through the hub)
 description: Get agent questions, guardrail approvals and failures in Slack, and answer, approve and steer from there, through a Slack app you create yourself over Socket Mode.
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 The [hub](/guides/hub/) (v0.2.9, #230) can post to Slack and take your answers
 back: an agent's question with a reply box, a guardrail approval with
 **Approve** and **Reject**, a failed run or a review verdict with a dashboard
@@ -129,6 +131,7 @@ as every channel decide what is sent; Slack never routes on its own.
 |---|---|
 | Input required | The agent's question and a reply box. Type the answer and press Enter. |
 | Guardrail approval | The command the agent wants to run, with **Approve** and **Reject**. |
+| Pipeline change (a push held by [`guardrails.lanes.human`](/guides/lanes/)) | The request, a **Why this needs a person** list (file, line and rule for each reason), and **Approve** and **Reject**. Its dashboard link opens the issue's Lanes view. |
 | Run failed, review verdict, PR merged, ... | A one-line summary with an **Open in dashboard** link. |
 | Digest | One message listing every batched update. |
 
@@ -206,6 +209,8 @@ itervox hub slack status --json
 **Hub > Notifications > Send test** on the `slack` row posts a test message to
 `hub.slack.default_channel` (a test belongs to no project, so without a default
 channel nothing is posted).
+
+<GuideShot name="guides/hub/03-notifications" alt="Hub Notifications: Send test Slack next to the other channels' test buttons, and a project's matrix with a Slack column" caption={'Slack is a column of the hub\'s notification matrix; Send test Slack posts to the default channel.'} />
 
 ## Reference
 
