@@ -7,6 +7,7 @@ sidebar:
 
 import GuideFlow from '../../../components/GuideFlow.astro';
 import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
 
 An agent asked to fix a red build has two ways to make it green. It can fix
 the code, or it can add `continue-on-error: true` to
@@ -18,6 +19,8 @@ branch. Lanes tell them apart:
 A fix, a new test, a new lint finding: that is what CI checks, and the push
 goes through. A workflow file, the test runner's config, a coverage threshold:
 that is how CI checks, and a human looks first.
+
+<GuideVideo name="held-push" label="Needs attention shows a held pipeline change; the operator opens the reply, reads which files it touches and sends it back with a reason" caption="A held pipeline change, sent back with a reason from the dashboard's Needs attention (sample data)." />
 
 Lanes are part of the [guardrails](/guides/guardrails/) and on by default. To
 see them stop a real pipeline edit on your machine, run the

@@ -3,12 +3,20 @@ title: Plan and review an issue — the companion window
 description: Have a planner agent draft an issue's plan as steps, a flow diagram and open questions, approve it to start the worker, then review the result against the plan in one window beside your editor.
 ---
 
+import GuideFlow from '../../../components/GuideFlow.astro';
+import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 Before an agent writes code, Itervox can draft a **plan** for the issue:
 the steps it will take, a diagram of how the change moves through the
 code, the decisions it needs from you, and the checks that will show it
 works. You answer the questions and approve; the plan becomes the first
 thing the worker reads. When the work is done, the same window shows the
 change against the plan.
+
+<GuideVideo name="plan-and-review" label="The companion window: a drafted plan with its flow diagram, a step opened, a question answered, the plan approved, then Review mode with plan vs. diff, a file's diff and the evidence report" caption="From a drafted plan to the review of the finished change, in the companion window (sample data)." />
+
+<GuideShot name="guides/plan-and-review/03-companion-plan" eager alt="The companion window in Plan mode for DEMO-7: a draft plan with Redraft, Add guidance, Approve & dispatch, Split into 4 sub-issues and Discard; a flow diagram (Agent run, Outbox changed, Comment key and Find comment by key new, Tracker API outside the repo); four steps with their files and sizes; blast radius per package; two open questions with the planner's picks; assumptions, risks and Done means" caption="The companion in Plan mode: the planner's steps, how the flow changes, the blast radius, its open questions and what done means." />
 
 ## Open the companion
 
@@ -23,6 +31,8 @@ change against the plan.
 The window follows the issue: **Plan** before a run, **Run** while an
 agent works, **Review** once there is a diff or a pull request. You can
 switch modes yourself.
+
+<GuideShot name="guides/plan-and-review/02-plan-tab" alt="Issue detail for DEMO-7 with the Plan tab open: the draft plan, its actions, the flow diagram and the first steps, with an Open companion button at the top" caption="The same plan in the issue detail's Plan tab." />
 
 ## Plan
 
@@ -45,6 +55,12 @@ switch modes yourself.
    every gate a tick applies. The run writes the plan into its worktree as
    `.itervox/handoff/<time>_plan.md`, so it is first in the **Prior Agent
    Handoffs** block.
+
+<GuideFlow title="From a draft to a running worker">
+  <GuideShot name="guides/plan-and-review/06-drafting" alt="Plan view while the planner works: drafting status" caption="Draft plan: the planner reads a throwaway checkout of the repository. One draft per issue." />
+  <GuideShot name="guides/plan-and-review/04-flow" alt="Flow diagram: Agent run queues comment to Outbox (changed); Outbox stamps a new Comment key and, on retry, calls the new Find comment by key, which reads keys from the Tracker API; Outbox posts to the Tracker API" caption="How the flow changes: new parts in blue, changed in orange, outside the repository dashed; new edges are dashed." />
+  <GuideShot name="guides/plan-and-review/05-questions-and-approve" alt="Plan actions above the flow, steps, blast radius, two open questions with one answer changed from the planner's pick, assumptions, risks and the Done means checks" caption="Answer the open questions (the planner's pick is marked), check Done means, then Approve & dispatch." />
+</GuideFlow>
 
 ### Split into sub-issues
 
@@ -71,6 +87,8 @@ tracker issue per step:
 - If the tracker fails part way, the sub-issues already made are kept and
   shown with the error; **Continue split** creates only the missing ones.
 
+<GuideShot name="guides/plan-and-review/07-split" alt="A split plan: status split, Split into 4 of 4 sub-issues listing DEMO-8 to DEMO-11 with their steps and tracker links, above the plan's flow diagram" caption="A split plan lists its sub-issues; each links to the tracker." />
+
 The tracker records one blocker per sub-issue (the issue it is created
 from). A step that depends on several others is blocked by the last of
 them and names the rest in its description.
@@ -80,6 +98,8 @@ live in `.itervox/plans/` next to `WORKFLOW.md`; only a split writes to
 the tracker (the sub-issues, the parent's move and its comment).
 
 ### Plans required before dispatch
+
+<GuideShot name="guides/plan-and-review/01-held-for-a-plan" alt="Issues board: DEMO-7 in Todo with the label Needs an approved plan, beside a running issue and an issue in review" caption="An issue labelled needs-plan waits on the board until its plan is approved." />
 
 To make certain issues wait for a plan, list their labels in
 `agent.plan_required_labels` ([configuration](/configuration/)):
@@ -134,6 +154,8 @@ control.
 
 ## Review
 
+<GuideShot name="guides/plan-and-review/08-review" alt="Companion in Review mode: branch, totals and files in the worktree; plan vs. diff with four steps checked and go.sum not planned; the change map grouped by package with lines to scale, the step each file belongs to and markers (Finding, Tests, Second opinion); a reviewer's P1 finding; the evidence report" caption="Review mode: plan vs. diff, the change map and the reviewer's findings." />
+
 - **Plan vs. diff**: each step is done, partly done or not done, and any
   file the plan did not mention is listed as not planned.
 - **Change map**: every changed file, grouped by package, with lines
@@ -142,3 +164,5 @@ control.
   [lane](/guides/lanes/) flag.
 - Click a file to read its diff; findings and [evidence](/guides/evidence/)
   sit beside it.
+
+<GuideShot name="guides/plan-and-review/09-review-file" alt="Review mode with flush.go selected: its diff adds a find-by-key lookup before a retry posts again, the reviewer's finding on line 95, and the evidence report showing the evidence gate test, plan-1, plan-2 passed" caption="A file's diff beside its finding. The evidence report shows the plan's checks (plan-1, plan-2) passing with the profile's own." />
