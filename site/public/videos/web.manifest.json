@@ -27,6 +27,19 @@
     "durationSec": 46.8
   },
   {
+    "slug": "command-palette/search-and-run",
+    "files": {
+      "mp4": "/videos/command-palette/search-and-run.mp4",
+      "poster": "/videos/command-palette/search-and-run.webp"
+    },
+    "title": "Search and run from the command palette",
+    "caption": "Open the palette, find an issue with a fuzzy query, then pause dispatch from the keyboard.",
+    "targetGuide": "site/src/content/docs/guides/command-palette.mdx",
+    "targetSection": "Command palette",
+    "readme": false,
+    "durationSec": 25.4
+  },
+  {
     "slug": "evidence/evidence-report",
     "files": {
       "mp4": "/videos/evidence/evidence-report.mp4",
@@ -92,6 +105,32 @@
     "targetSection": "Where to start one",
     "readme": true,
     "durationSec": 42.8
+  },
+  {
+    "slug": "pause-and-feed/pause-and-resume",
+    "files": {
+      "mp4": "/videos/pause-and-feed/pause-and-resume.mp4",
+      "poster": "/videos/pause-and-feed/pause-and-resume.webp"
+    },
+    "title": "Pause and resume all dispatch",
+    "caption": "Pause dispatch from the status strip: running agents carry on, nothing new starts, then resume.",
+    "targetGuide": "site/src/content/docs/guides/pause-and-feed.mdx",
+    "targetSection": "Pause all dispatch",
+    "readme": false,
+    "durationSec": 23.5
+  },
+  {
+    "slug": "phone/phone-tour",
+    "files": {
+      "mp4": "/videos/phone/phone-tour.mp4",
+      "poster": "/videos/phone/phone-tour.webp"
+    },
+    "title": "The hub on your phone",
+    "caption": "Needs you across every project, answering a question, approving a held push, then Projects and This phone.",
+    "targetGuide": "site/src/content/docs/guides/phone.mdx",
+    "targetSection": "What the phone shows",
+    "readme": false,
+    "durationSec": 36.4
   },
   {
     "slug": "plan-and-review/draft-and-approve-a-plan",

@@ -117,5 +117,31 @@
     "targetSection": "Check your lanes",
     "readme": false,
     "durationSec": 19.0
+  },
+  {
+    "slug": "mcp",
+    "files": {
+      "mp4": "/videos/cli/mcp.mp4",
+      "poster": "/videos/cli/mcp.webp"
+    },
+    "title": "itervox mcp in Claude Code",
+    "caption": "In a project whose daemon runs, claude mcp add registers itervox mcp, and claude mcp list connects to it.",
+    "targetGuide": "site/src/content/docs/guides/mcp.mdx",
+    "targetSection": "Claude Code",
+    "readme": false,
+    "durationSec": 16.8
+  },
+  {
+    "slug": "claude-code-plugin",
+    "files": {
+      "mp4": "/videos/cli/claude-code-plugin.mp4",
+      "poster": "/videos/cli/claude-code-plugin.webp"
+    },
+    "title": "Install the Claude Code plugin",
+    "caption": "Add the repository's marketplace and install the itervox plugin from the shell.",
+    "targetGuide": "site/src/content/docs/guides/claude-code-plugin.mdx",
+    "targetSection": "Install",
+    "readme": false,
+    "durationSec": 24.8
   }
 ]

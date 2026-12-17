@@ -46,5 +46,7 @@ target guide and length; update `durationSec` there if a tape changes.
 | `from-omp` | `itervox init --from-omp` on a repository with `.omp/` agents, commands and model roles |
 | `evidence` | `itervox evidence DEMO-1` after the guarded pipeline-guard run |
 | `doctor` | `itervox doctor`: the Permissions, Lanes and Packs sections |
+| `mcp` | `itervox status`, `claude mcp add itervox -- itervox mcp`, then `claude mcp list` connects (the demo daemon runs) |
+| `claude-code-plugin` | `claude plugin marketplace add vnovick/itervox` and `claude plugin install itervox@itervox` (needs network: it clones the repository) |
 
 `settings.tape` holds the shared look (theme, font, size, typing speed).

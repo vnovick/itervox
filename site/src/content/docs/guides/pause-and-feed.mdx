@@ -3,6 +3,9 @@ title: Pause all dispatch and catch up with the feed
 description: Stop every new agent run with one control, and find out what happened while a client was away.
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 Two daemon-wide controls added in v0.2.8 (#213): a **dispatch pause** that
 stops everything new from starting, and an **event feed** with a cursor that
 lets a client which was offline — a closed Mac app window, a phone, a relay —
@@ -24,6 +27,12 @@ a deploy freeze, a broken main branch, a tracker cleanup, an incident.
 - **API:** `POST /api/v1/dispatch/pause` and `/resume`
   (see the [API reference](/api-reference/#dispatch-pause)).
 
+<GuideVideo name="pause-and-feed/pause-and-resume" title="Pause and resume all dispatch" caption="Pause dispatch from the status strip, watch the running agents carry on, then resume." />
+
+<GuideShot name="guides/pause-and-feed/01-pause-confirm" alt="The Pause all dispatch? confirmation: running agents continue, nothing new starts until you resume, with Cancel and Pause dispatch" caption="Pause dispatch asks first and says what a pause stops." />
+
+<GuideShot name="guides/pause-and-feed/02-paused" alt="The status strip while paused: a red chip reading Dispatch paused, Deploy freeze, until a time, and a Resume dispatch button" caption="While paused, the strip shows the reason and the end time, and the button resumes." />
+
 What a pause does:
 
 - **Running agents continue.** Their turns finish, their results are
@@ -38,6 +47,8 @@ What a pause does:
 - **It survives a restart** and a `WORKFLOW.md` reload. With `--for` (or an
   `until` in the API) it ends by itself; a pause whose end passed while the
   daemon was down ends on its first tick.
+
+<GuideShot name="guides/pause-and-feed/03-idle-reason" alt="The issue list: DEMO-15 running, DEMO-17 in Todo marked Dispatch paused and idle" caption="A waiting issue shows Dispatch paused as the reason it is not running." />
 
 The pause does not stop operator actions that do not start an agent, the
 tracker poll, reconciliation or the dependency audit. An on-demand
