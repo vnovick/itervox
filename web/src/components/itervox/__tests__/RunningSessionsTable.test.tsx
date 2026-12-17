@@ -489,4 +489,17 @@ describe('RunningSessionsTable', () => {
       }
     });
   });
+
+  it('in crew mode a paused row shows its agent asleep in place of the dot', () => {
+    withSnapshot({ running: [baseRow], paused: ['ISS-99'] });
+    useUIStore.setState({ crewMode: true });
+    try {
+      render(<RunningSessionsTable />, { wrapper: makeWrapper() });
+      const row = screen.getByTestId('paused-row-ISS-99');
+      expect(within(row).getByRole('img', { name: /: paused$/ })).toBeInTheDocument();
+      expect(row.querySelector('.status-dot')).toBeNull();
+    } finally {
+      useUIStore.setState({ crewMode: false });
+    }
+  });
 });

@@ -61,6 +61,7 @@ export default function RunningSessionsTable() {
   const setExpandedId = useUIStore((s) => s.setExpandedRunningId);
   const expandedPausedId = useUIStore((s) => s.expandedPausedId);
   const setExpandedPausedId = useUIStore((s) => s.setExpandedPausedId);
+  const crewMode = useUIStore((s) => s.crewMode);
 
   const sorted = useMemo(
     () =>
@@ -284,7 +285,15 @@ export default function RunningSessionsTable() {
                     </span>
                   </button>
 
-                  <span aria-hidden="true" className="status-dot dot-warn" />
+                  {/* Crew mode: the agent asleep at the desk, else the dot. */}
+                  {crewMode ? (
+                    <CrewAvatar
+                      issue={{ identifier, orchestratorState: 'paused' }}
+                      profile={profileMap[identifier]}
+                    />
+                  ) : (
+                    <span aria-hidden="true" className="status-dot dot-warn" />
+                  )}
 
                   {/* Identifier — opens the detail slide */}
                   <button
