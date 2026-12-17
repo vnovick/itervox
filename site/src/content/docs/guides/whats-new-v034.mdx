@@ -5,6 +5,8 @@ sidebar:
   order: 0
 ---
 
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 This page lists what each feature since v0.3.3 brings and links to its
 guide. It ends with [what to check when you upgrade from
 v0.3.3](#upgrading-from-v033). The
@@ -29,12 +31,16 @@ agent**. The planner is `agent.planner_profile`, else
 checkout, never your working copy. Plans stay local under `.itervox/plans/`.
 → [Plan and review an issue](/guides/plan-and-review/)
 
+<GuideVideo name="plan-and-review/draft-and-approve-a-plan" title="Draft and approve a plan" caption="A planner drafts the plan with steps, a flow diagram, open questions and Done means; you answer and approve it to start the worker." />
+
 ### Split a plan into sub-issues
 
 A plan of two or more steps can become one tracker issue per step. A step
 that depends on another is created blocked by it, so independent steps run
 in parallel and the rest wait for the dependency gate.
 → [Split into sub-issues](/guides/plan-and-review/#split-into-sub-issues)
+
+<GuideVideo name="plan-and-review/split-into-sub-issues" title="Split a plan into sub-issues" caption="A multi-step plan split into one tracker issue per step: independent steps start in parallel, a dependent step waits." />
 
 ### The companion: plan vs. diff
 
@@ -43,6 +49,8 @@ nobody planned, and a change map grouped by package with a marker only where
 a file needs a look. It opens from the issue's **Plan** tab, in a browser at
 `/companion/<identifier>`, or in the desktop app as one window per issue.
 → [Review](/guides/plan-and-review/#review)
+
+<GuideVideo name="plan-and-review/review-the-change" title="Review the change against the plan" caption="The companion in Review mode: each plan step done or not, unplanned files, the change map, and a file’s diff with its findings." />
 
 ## Oh My Pi (omp)
 
@@ -62,6 +70,8 @@ Imports an omp setup: `.omp/agents/*.md` become `backend: omp` profiles,
 `tools.approvalMode` sets the permission mode and `tools.restrictedFolders`
 join the human lane. `--dry-run` writes nothing; nothing is overwritten.
 → [Migrate from Oh My Pi](/guides/migrate-from-omp/)
+
+<GuideVideo name="cli/from-omp" title="Migrate from omp" caption="itervox init --from-omp turns omp agents into profiles, modelRoles into their models and commands into playbooks." />
 
 ### omp sessions and files
 
@@ -90,12 +100,16 @@ settings cannot loosen without `override_permissions` in the local layer.
 or an OpenCode tree into a pack.
 → [Packs](/guides/packs/)
 
+<GuideVideo name="cli/packs" title="Install a pack" caption="itervox pack validate, install (with the permissions envelope and verify commands shown first), enable, list, and the lock file." />
+
 ### Memory search
 
 Memory is ranked with BM25, so "login" finds "auth". `memory.search: hybrid`
 with `memory.embeddings.endpoint` adds embeddings from any OpenAI-compatible
 server. Agents can search memory mid-run with the `memory_search` action.
 → [Memory: search](/guides/memory/#search-bm25-and-optional-embeddings)
+
+<GuideVideo name="memory/search-memory" title="Search memory" caption="Searching the facts, decisions and lessons agents get in their prompts, with where each came from and which runs used it." />
 
 ### The project brief (Linear)
 
@@ -120,12 +134,16 @@ has waited: on the dashboard, in `itervox watch`, in the desktop app's tray
 and in `GET /api/v1/state`.
 → [Needs you](/guides/needs-you/)
 
+<GuideVideo name="needs-you/answer-and-approve" title="Needs you: answer and approve" caption="The Needs you lane on the dashboard: answering an agent’s question and approving a held command." />
+
 ### Evidence report
 
 One report per issue: what ran, what was checked, and who approved. In the
 issue panel's **Evidence** tab, with `itervox evidence <issue>` and at
 `GET /api/v1/issues/{identifier}/evidence`.
 → [Evidence report](/guides/evidence/)
+
+<GuideVideo name="evidence/evidence-report" title="The evidence report of an issue" caption="An issue’s Evidence tab: what ran, what was checked, who approved, and the pull request." />
 
 ### Run and PR outcomes
 
@@ -160,6 +178,8 @@ and `agent.egress_allow` hosts, through a proxy the daemon runs; git remotes
 are always refused.
 → [Process isolation: egress](/guides/isolation/#network-egress-allowlist)
 
+<GuideVideo name="cli/isolation" title="A sandboxed run with an egress allowlist" caption={'A sandboxed run with egress: allowlist: the registry answers, an upload to another host gets 403 from the proxy, and the agent\'s git push is refused.'} />
+
 ### Guardrails on SSH workers
 
 A run on an `agent.ssh_hosts` worker gets the same shims and pre-push hook
@@ -176,12 +196,16 @@ installed does not start.
 and others). See [Upgrading](#upgrading-from-v033).
 → [Lanes](/guides/lanes/#the-three-lanes)
 
+<GuideVideo name="cli/referee-lanes" title="referee lanes and audit" caption="referee lanes: a lockfile change needs a second opinion (exit 10), a CI file change needs a human (exit 20)." />
+
 ### Why a push needs a person, and the Lanes view
 
 A held push lists its reasons with file and line (a `continue-on-error`, a
 skipped test, a lowered threshold) and the pattern that put each file in the
 lane. **Files | Lanes** in the Changes tab draws the lanes as a diagram.
 → [Lanes: the Lanes view](/guides/lanes/#the-lanes-view)
+
+<GuideVideo name="lanes/held-push-lanes-view" title="A held push in the Lanes view" caption="A push that changes CI is held for a person; the Lanes view shows each file’s lane and the finding, with file and line, that put it there." />
 
 ### Stack split
 
@@ -200,6 +224,8 @@ guard does not classify. `diff` runs each tool's probes on the base and head
 installs and reports new prompts, flags and exit codes.
 → [referee envcheck](/guides/referee/#referee-envcheck),
 [referee diff](/guides/referee/#referee-diff)
+
+<GuideVideo name="cli/referee-tools" title="referee envcheck and diff" caption="referee envcheck flags a deploy-target variable the guard does not classify (exit 20); referee diff reports a new prompt (exit 10)." />
 
 ### A signed record of the referee itself
 
@@ -237,6 +263,8 @@ attaches your terminal to it, and `terminal_command` picks which terminal.
 → [Desktop app: Live terminal](/guides/desktop-app/#live-terminal),
 [Open in Terminal](/guides/desktop-app/#open-in-terminal)
 
+<GuideVideo name="desktop/desktop-live-terminal" title="Live terminal in its own window" caption="Live terminal opens a tmux session in its own desktop window; with sessions.terminal_write on, typing goes to the session." />
+
 ## Setup
 
 ### Quickstart in five minutes
@@ -246,12 +274,16 @@ test commands, shows a plan before it writes anything, and with the local
 tracker writes a demo issue, `DEMO-1`.
 → [Getting started](/getting-started/#five-minutes-to-a-first-run)
 
+<GuideVideo name="cli/quickstart" title="itervox quickstart" caption="quickstart shows what it found and what it will write, asks once, then prints the first-run command." />
+
 ### `model_server` on a profile
 
 `model_server: http://127.0.0.1:<port>` replaces writing
 `ANTHROPIC_BASE_URL=…` into the command. The profile gets its own quota pool
 and longer timeouts.
 → [Local models](/guides/local-models/#2-point-a-profile-at-it)
+
+<GuideVideo name="desktop/desktop-model-servers" title="Model servers and GPU" caption="A profile with model_server adds Model servers to the desktop app: each server’s state, the projects using it, and the GPU." />
 
 ### Profile commands with setup steps
 

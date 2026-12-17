@@ -46,5 +46,7 @@ target guide and length; update `durationSec` there if a tape changes.
 | `from-omp` | `itervox init --from-omp` on a repository with `.omp/` agents, commands and model roles |
 | `evidence` | `itervox evidence DEMO-1` after the guarded pipeline-guard run |
 | `doctor` | `itervox doctor`: the Permissions, Lanes and Packs sections |
+| `isolation` | `itervox run` under `isolation: process` and `egress: allowlist` (scripted agent): the upload refused by the proxy, the push refused; the run log |
+| `ci-safe-mode` | The GitHub Action's pipeline check (`action/pipeline-check.sh`) refusing a branch that changes `WORKFLOW.md`, a workflow-scoped token (`gh` stubbed) and a deploy credential (exit 5); passing on main |
 
 `settings.tape` holds the shared look (theme, font, size, typing speed).
