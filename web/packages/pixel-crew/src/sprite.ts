@@ -1,13 +1,19 @@
-// Crew mode's pixel people: a pure sprite generator. A person is an 18×22
-// grid of colours drawn from a few rectangles, with a 1 px outline added
-// around whatever is drawn; a state bubble sits to the right (x 17..29).
-// The profile name picks the person (same profile, same face), the backend
-// tints the visor, and the crew state picks the pose and the bubble. No
-// image files: canvases paint these grids at integer scales.
+// @itervox/pixel-crew — the pixel people: a pure sprite generator. A person
+// is an 18×22 grid of colours drawn from a few rectangles, with a 1 px
+// outline added around whatever is drawn; a state bubble sits to the right
+// (x 17..29). The profile name picks the person (same profile, same face),
+// the backend tints the visor, and the state picks the pose and the bubble.
+// No image files. Grids are built once per frame and cached as bitmaps by
+// the atlas (atlas.ts); nothing here touches the DOM.
 
 export const SPRITE_W = 30;
 export const PERSON_W = 18;
 export const SPRITE_H = 24;
+/**
+ * Every animation repeats within this many frames (arms 2, visor scan 8,
+ * the running bubble 12), so frame f looks exactly like f % FRAME_PERIOD.
+ */
+export const FRAME_PERIOD = 24;
 
 export type CrewState =
   | 'running'
@@ -24,9 +30,9 @@ export type CrewState =
   | 'done'
   | 'idle';
 
-type Pose = 'type' | 'raise' | 'still' | 'slump' | 'hop';
-type Visor = 'scan' | 'on' | 'dim' | 'off' | 'alarm';
-type IconKey =
+export type Pose = 'type' | 'raise' | 'still' | 'slump' | 'hop';
+export type Visor = 'scan' | 'on' | 'dim' | 'off' | 'alarm';
+export type IconKey =
   | 'q'
   | 'bang'
   | 'z'
@@ -39,7 +45,7 @@ type IconKey =
   | 'pen'
   | 'file';
 
-interface StateLook {
+export interface StateLook {
   label: string;
   bubble: IconKey | null;
   pose: Pose;
@@ -103,7 +109,27 @@ export const VISOR: Record<string, string> = {
   cursor: '#7cc8ff',
   omp: '#ffd56b',
 };
-const VISOR_DEFAULT = '#9db7ff';
+export const VISOR_DEFAULT = '#9db7ff';
+
+/**
+ * The night office's own colours, for hosts that frame a sprite or the
+ * Floor (a portrait's backdrop, the Floor's surround): part of the art, so
+ * they do not follow a light theme.
+ */
+export const NIGHT = {
+  /** Behind the Floor. */
+  floor: '#05060f',
+  /** The top of a portrait backdrop. */
+  backdropTop: '#0b1024',
+} as const;
+
+/** The visor colour for a backend. */
+export function visorFor(backend: string): string {
+  return VISOR[backend] ?? VISOR_DEFAULT;
+}
+
+/** States in which an agent is at work (its desk lights up). */
+export const WORKING_STATES: readonly CrewState[] = ['running', 'thinking', 'reviewing'];
 
 const ICON: Record<IconKey, readonly string[]> = {
   q: ['.###.', '#...#', '..##.', '.....', '..#..'],
@@ -140,6 +166,14 @@ export interface CrewIdentity {
   style: (typeof STYLES)[number];
   shirt: string;
   beard: boolean;
+}
+
+/**
+ * A key for how a person looks: two identities with the same key draw the
+ * same pixels, so the atlas shares their bitmaps.
+ */
+export function identityKey(id: CrewIdentity): string {
+  return `${id.skin[0]}|${id.hair}|${id.style}|${id.shirt}|${id.beard ? 'b' : '-'}|${id.backend}`;
 }
 
 /** FNV-1a, so a profile name always gives the same person. */

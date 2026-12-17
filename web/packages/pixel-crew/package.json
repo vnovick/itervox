@@ -1,0 +1,31 @@
+{
+  "name": "@itervox/pixel-crew",
+  "version": "0.1.0",
+  "description": "Pixel people for agent dashboards: faces from a profile, a visor per backend, a pose and bubble per state, and an animated office floor.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./react": "./src/react/index.ts"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "keywords": [
+    "pixel-art",
+    "agents",
+    "canvas",
+    "avatars",
+    "react"
+  ]
+}

@@ -72,7 +72,17 @@ if (daemonTarget !== DEFAULT_DAEMON_TARGET) {
   );
 }
 
+// @itervox/pixel-crew lives in packages/pixel-crew and is used from its
+// source (no build step inside the repo).
+const pixelCrew = path.resolve(process.cwd(), "packages/pixel-crew/src");
+
 export default defineConfig({
+  resolve: {
+    alias: {
+      "@itervox/pixel-crew/react": `${pixelCrew}/react/index.ts`,
+      "@itervox/pixel-crew": `${pixelCrew}/index.ts`,
+    },
+  },
   plugins: [
     react(),
     svgr({

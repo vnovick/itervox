@@ -3,7 +3,6 @@ import { useConnectionState } from '../../hooks/useConnectionState';
 import { useShallow } from 'zustand/react/shallow';
 import PageMeta from '../../components/common/PageMeta';
 import RunningSessionsTable from '../../components/itervox/RunningSessionsTable';
-import { FloorPanel } from './components/FloorPanel';
 import { useUIStore } from '../../store/uiStore';
 import RetryQueueTable from '../../components/itervox/RetryQueueTable';
 import { PendingResumePanel } from '../../components/itervox/PendingResumePanel';
@@ -54,6 +53,10 @@ const EMPTY_ISSUES: TrackerIssue[] = [];
 
 // The "Needs you" lane is its own chunk, loaded only once something waits on
 // a person (the daemon omits an empty lane).
+// Crew mode's Floor: the scene engine loads only when the Floor is shown.
+const FloorPanel = lazy(() =>
+  import('./components/FloorPanel').then((m) => ({ default: m.FloorPanel })),
+);
 const NeedsYouLane = lazy(() =>
   import('./components/NeedsYouLane').then((m) => ({ default: m.NeedsYouLane })),
 );
@@ -253,7 +256,11 @@ export default function Dashboard() {
 
         {/* Crew mode's Floor shows the running sessions as the office, on a
             row of its own so the board below stays in view with it. */}
-        {showFloor && <FloorPanel issues={issues} onSelect={handleIssueSelect} />}
+        {showFloor && (
+          <Suspense fallback={<div id="running-sessions" className="glass-panel min-h-[240px]" />}>
+            <FloorPanel issues={issues} onSelect={handleIssueSelect} />
+          </Suspense>
+        )}
 
         {/* Wide screens: Running Sessions beside the Automation Queue and
             the Host pool; a section that renders nothing frees its column

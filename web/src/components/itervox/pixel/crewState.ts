@@ -3,7 +3,7 @@
 // lists, and the issue's own orchestrator state and ineligible reason.
 
 import type { StateSnapshot, TrackerIssue } from '../../../types/schemas';
-import type { CrewState } from './sprite';
+import type { CrewState } from '@itervox/pixel-crew';
 
 type IssueLike = Pick<
   TrackerIssue,

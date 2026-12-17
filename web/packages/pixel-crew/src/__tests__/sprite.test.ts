@@ -8,7 +8,6 @@ import {
   crewSprite,
   type CrewState,
 } from '../sprite';
-import { crewBackendFor, crewStateFor } from '../crewState';
 
 const filled = (g: (string | null)[][], x0: number, x1: number) =>
   g.reduce((n, row) => n + row.slice(x0, x1 + 1).filter(Boolean).length, 0);
@@ -45,45 +44,6 @@ describe('crew sprite', () => {
     const id = crewIdentity('fixer', 'opencode');
     expect(crewSprite(id, 'running', 0, true)).not.toEqual(crewSprite(id, 'running', 1, true));
     expect(crewSprite(id, 'paused', 0, true)).toEqual(crewSprite(id, 'paused', 0, true));
-  });
-});
-
-describe('crewStateFor', () => {
-  const snap = {
-    running: [
-      { identifier: 'A', kind: 'worker', lastEvent: 'tool_use:Edit', backend: 'codex' },
-      { identifier: 'B', kind: 'reviewer' },
-      { identifier: 'C' },
-    ],
-    retrying: [{ identifier: 'D', dueAt: '' }],
-    paused: ['E'],
-    inputRequired: [
-      { identifier: 'F', guardrailApproval: true, backend: 'opencode' },
-      { identifier: 'G' },
-    ],
-  } as unknown as Parameters<typeof crewStateFor>[1];
-  const issue = (identifier: string, over: Record<string, unknown> = {}) =>
-    ({ identifier, orchestratorState: 'idle', ...over }) as Parameters<typeof crewStateFor>[0];
-
-  it('maps the snapshot to crew states', () => {
-    expect(crewStateFor(issue('A'), snap)).toBe('running');
-    expect(crewStateFor(issue('B'), snap)).toBe('reviewing');
-    expect(crewStateFor(issue('C'), snap)).toBe('thinking');
-    expect(crewStateFor(issue('D'), snap)).toBe('retrying');
-    expect(crewStateFor(issue('E'), snap)).toBe('paused');
-    expect(crewStateFor(issue('F'), snap)).toBe('approval');
-    expect(crewStateFor(issue('G'), snap)).toBe('input');
-    expect(crewStateFor(issue('H', { ineligibleReason: 'plan_required' }), snap)).toBe('plan');
-    expect(crewStateFor(issue('I', { ineligibleReason: 'blocked_by:A' }), snap)).toBe('queued');
-    expect(crewStateFor(issue('J'), snap)).toBe('idle');
-    expect(crewStateFor(issue('K', { orchestratorState: 'running' }), null)).toBe('running');
-  });
-
-  it('takes the visor from the live run, then the input entry, then the issue', () => {
-    expect(crewBackendFor(issue('A', { agentBackend: 'claude' }), snap)).toBe('codex');
-    expect(crewBackendFor(issue('F'), snap)).toBe('opencode');
-    expect(crewBackendFor(issue('J', { agentBackend: 'cursor' }), snap)).toBe('cursor');
-    expect(crewBackendFor(issue('J'), snap)).toBe('claude');
   });
 });
 

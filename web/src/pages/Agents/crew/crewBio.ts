@@ -3,7 +3,7 @@
 // the name is the profile's own (or the first heading of its SOUL.md), the
 // bio is SOUL.md's first paragraph, and the record is the outcomes ledger.
 
-import { VISOR, type CrewState } from '../../../components/itervox/pixel/sprite';
+import { VISOR, type CrewState } from '@itervox/pixel-crew';
 import type { ProfileDef, StateSnapshot } from '../../../types/schemas';
 import { recordFor, trackRecord, type OutcomeRow, type RecordFact } from '../trackRecord';
 

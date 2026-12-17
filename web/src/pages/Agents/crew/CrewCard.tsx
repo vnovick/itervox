@@ -1,18 +1,18 @@
 import { Link } from 'react-router';
-import { PixelAgent } from '../../../components/itervox/pixel/PixelAgent';
-import { CREW_STATES, VISOR } from '../../../components/itervox/pixel/sprite';
+import { PixelAgent } from '@itervox/pixel-crew/react';
+import { CREW_STATES, NIGHT, visorFor } from '@itervox/pixel-crew';
 import type { CrewMember } from './crewBio';
 
 const TEMP_SEEDS = ['TEMP-1', 'TEMP-2', 'TEMP-3'];
 
 function Portrait({ m }: { m: CrewMember }) {
-  const visor = VISOR[m.backend] ?? '#9db7ff';
+  const visor = visorFor(m.backend);
   const busy = m.now.state !== 'idle';
   return (
     <div
       className="relative flex h-[148px] w-[132px] shrink-0 items-end justify-center overflow-hidden rounded-2xl"
       style={{
-        background: `radial-gradient(circle at 50% 85%, ${visor}33, transparent 62%), linear-gradient(180deg, #0b1024, #05060f)`,
+        background: `radial-gradient(circle at 50% 85%, ${visor}33, transparent 62%), linear-gradient(180deg, ${NIGHT.backdropTop}, ${NIGHT.floor})`,
         boxShadow: `inset 0 0 0 1px ${visor}66, 0 0 18px ${visor}22`,
       }}
     >
@@ -54,7 +54,7 @@ function Portrait({ m }: { m: CrewMember }) {
 }
 
 export function CrewCard({ m }: { m: CrewMember }) {
-  const visor = VISOR[m.backend] ?? '#9db7ff';
+  const visor = visorFor(m.backend);
   const status =
     m.now.state === 'idle'
       ? m.enabled
@@ -86,8 +86,7 @@ export function CrewCard({ m }: { m: CrewMember }) {
         <p className="text-theme-text-secondary flex items-center gap-1.5 text-xs">
           <span
             aria-hidden
-            className="inline-block h-1.5 w-1.5 rounded-full"
-            style={{ background: m.now.state === 'idle' ? '#64748b' : '#4ade80' }}
+            className={`status-dot h-1.5 w-1.5 ${m.now.state === 'idle' ? 'dot-idle' : 'dot-ok'}`}
           />
           {status}
         </p>

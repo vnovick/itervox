@@ -6,8 +6,17 @@
 // something from the vending machine, stroll, or pace. Plain data so it
 // can be tested; the randomness is seeded by the person's identifier.
 
-import type { FloorLayout, FloorPerson, FloorRoom } from './floorLayout';
-import type { Placed } from './floorScene';
+import type { FloorLayout, FloorPerson, FloorRoom } from './layout';
+
+/** A person as drawn this frame. */
+export interface Placed {
+  p: FloorPerson;
+  x: number;
+  y: number;
+  walking: boolean;
+  /** 1 on the floor, fading to 0 as a leaver steps into the elevator. */
+  alpha: number;
+}
 
 const SPEED = 80; // logical px per second
 const FADE_MS = 600;
@@ -65,6 +74,14 @@ export function route(L: FloorLayout, from: Waypoint, to: Waypoint): Waypoint[] 
   const pts: Waypoint[] = [];
   if (a && a === b) {
     pts.push({ x: from.x, y: a.aisleY }, { x: to.x, y: a.aisleY });
+  } else if (L.orientation === 'portrait') {
+    // Out through the right-wall door at aisle height, along the hallway
+    // down the right side, in through the other room's door.
+    const cx = L.hall.walk;
+    if (a) pts.push({ x: from.x, y: a.aisleY }, { x: cx, y: a.aisleY });
+    else pts.push({ x: cx, y: from.y });
+    if (b) pts.push({ x: cx, y: b.aisleY }, { x: to.x, y: b.aisleY });
+    else pts.push({ x: cx, y: to.y });
   } else {
     // The pair of doors that makes the shortest walk.
     let out = from.x;
@@ -80,7 +97,7 @@ export function route(L: FloorLayout, from: Waypoint, to: Waypoint): Waypoint[] 
         }
       }
     if (a) pts.push({ x: from.x, y: a.aisleY }, { x: out, y: a.aisleY });
-    pts.push({ x: out, y: L.corridorY }, { x: into, y: L.corridorY });
+    pts.push({ x: out, y: L.hall.walk }, { x: into, y: L.hall.walk });
     if (b) pts.push({ x: into, y: b.aisleY }, { x: to.x, y: b.aisleY });
   }
   pts.push({ x: to.x, y: to.y });

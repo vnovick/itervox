@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import type { TrackerIssue } from '../../../../../types/schemas';
-import { computeFloorLayout, type CrewSnap } from '../floorLayout';
-import { DOOR_W } from '../floorLayout';
-import { moving, newMotion, retarget, roomAt, step } from '../floorMotion';
+import {
+  DOOR_W,
+  computeFloorLayout as layoutFromInput,
+  moving,
+  newMotion,
+  retarget,
+  roomAt,
+  step,
+} from '@itervox/pixel-crew';
+import type { TrackerIssue } from '../../../../types/schemas';
+import { toFloorInput, type CrewSnap } from '../floorInput';
+
+// The itervox side of the Floor end to end: issues and snapshot fields in,
+// through toFloorInput, to the package's layout and walking.
+const computeFloorLayout = (issues: TrackerIssue[], s: CrewSnap | null) =>
+  layoutFromInput(toFloorInput(issues, s));
 
 const issue = (identifier: string, orchestratorState = 'idle'): TrackerIssue =>
   ({ identifier, title: identifier, orchestratorState }) as unknown as TrackerIssue;

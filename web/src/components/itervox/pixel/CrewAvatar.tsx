@@ -3,7 +3,7 @@ import { useItervoxStore } from '../../../store/itervoxStore';
 import { useUIStore } from '../../../store/uiStore';
 import type { TrackerIssue } from '../../../types/schemas';
 import { crewBackendFor, crewStateFor, selectCrewSnap } from './crewState';
-import { PixelAgent } from './PixelAgent';
+import { PixelAgent } from '@itervox/pixel-crew/react';
 
 type IssueLike = Pick<
   TrackerIssue,

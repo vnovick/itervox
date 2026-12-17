@@ -1,5 +1,5 @@
 import { useUIStore } from '../../../store/uiStore';
-import { PixelAgent } from './PixelAgent';
+import { PixelAgent } from '@itervox/pixel-crew/react';
 
 /** Crew mode on/off, in the top bar. A per-viewer preference. */
 export function CrewToggle() {
