@@ -16,8 +16,8 @@ import Badge from '../ui/badge/Badge';
 import { ConfirmButton } from '../ui/button/ConfirmButton';
 import { EMPTY_RUNNING, EMPTY_PAUSED, EMPTY_PROFILES } from '../../utils/constants';
 import { SessionAccordion } from './SessionAccordion';
-import { AgentProfileSelector } from './selectors';
 import { RunningRowMeta } from './RunningRowMeta';
+import { PausedSessionRow } from './PausedSessionRow';
 import { CrewAvatar } from './pixel/CrewAvatar';
 import { SessionsViewToggle } from './pixel/SessionsViewToggle';
 import { CrewStrip } from './pixel/CrewStrip';
@@ -282,143 +282,30 @@ export default function RunningSessionsTable() {
                 ⏸ Paused ({paused.length})
               </h4>
 
-              {paused.map((identifier) => {
-                const prURL = pausedWithPR[identifier];
-                const issueTitle = issues?.find((i) => i.identifier === identifier)?.title;
-                const isExpanded = expandedPausedId === identifier;
-                return (
-                  <div key={identifier} className="glass-card overflow-hidden">
-                    {/* Paused row — a mouse click toggles the accordion; the
-                    chevron button is the keyboard toggle (M5-close). */}
-                    {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- mouse shortcut only; the chevron button is the keyboard toggle (M5-close) */}
-                    <div
-                      data-testid={`paused-row-${identifier}`}
-                      onClick={() => {
-                        togglePaused(identifier);
-                      }}
-                      className="flex cursor-pointer flex-wrap items-center gap-2 px-3 py-2.5"
-                    >
-                      {/* Chevron — the accordion toggle */}
-                      <button
-                        type="button"
-                        aria-label={`Toggle details for paused issue ${identifier}`}
-                        aria-expanded={isExpanded}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          togglePaused(identifier);
-                        }}
-                        className="text-theme-text-secondary hover:bg-theme-bg-soft inline-flex h-6 w-6 items-center justify-center rounded-full text-sm"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={`inline-block transition-transform duration-200 ${
-                            isExpanded ? 'rotate-90' : ''
-                          }`}
-                        >
-                          ›
-                        </span>
-                      </button>
-
-                      {/* Crew mode: the agent asleep at the desk, else the dot. */}
-                      {crewMode ? (
-                        <CrewAvatar
-                          issue={{ identifier, orchestratorState: 'paused' }}
-                          profile={profileMap[identifier]}
-                        />
-                      ) : (
-                        <span aria-hidden="true" className="status-dot dot-warn" />
-                      )}
-
-                      {/* Identifier — opens the detail slide */}
-                      <button
-                        type="button"
-                        aria-label={`View details for paused issue ${identifier}`}
-                        className="text-theme-text min-h-6 cursor-pointer font-mono text-xs font-semibold hover:underline"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedIdentifier(identifier);
-                        }}
-                      >
-                        {identifier}
-                      </button>
-
-                      {/* Title — truncated, fills remaining space */}
-                      {issueTitle && (
-                        <span className="text-theme-text-secondary hidden min-w-0 flex-1 truncate text-[13px] sm:inline">
-                          {issueTitle}
-                        </span>
-                      )}
-
-                      {/* PR badge */}
-                      <div
-                        role="presentation"
-                        className="ml-auto flex items-center gap-2"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                        }}
-                      >
-                        {prURL && (
-                          <a
-                            href={prURL}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="tag pill-accent flex-shrink-0"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                            }}
-                          >
-                            PR
-                          </a>
-                        )}
-                      </div>
-
-                      {/* Actions — wrap on mobile */}
-                      <div
-                        role="presentation"
-                        className="mt-1 flex w-full flex-shrink-0 flex-wrap items-center gap-1.5 sm:mt-0 sm:w-auto"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                        }}
-                      >
-                        <AgentProfileSelector
-                          value={profileMap[identifier] ?? ''}
-                          availableProfiles={availableProfiles}
-                          onChange={(profile) => {
-                            setIssueProfileMutation.mutate({ identifier, profile });
-                          }}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            resumeIssueMutation.mutate(identifier);
-                          }}
-                          className={ACTION_BUTTON}
-                        >
-                          ▶ Resume
-                        </button>
-                        <ConfirmButton
-                          label="✕ Discard"
-                          confirmLabel="Yes, discard"
-                          pendingLabel="Discarding…"
-                          isPending={terminateIssueMutation.isPending}
-                          onConfirm={() => {
-                            terminateIssueMutation.mutate(identifier);
-                          }}
-                        />
-                      </div>
-                    </div>
-
-                    {/* Expandable accordion — reuses SessionAccordion */}
-                    {isExpanded && (
-                      <SessionAccordion
-                        identifier={identifier}
-                        workerHost={undefined}
-                        sessionId={undefined}
-                      />
-                    )}
-                  </div>
-                );
-              })}
+              {paused.map((identifier) => (
+                <PausedSessionRow
+                  key={identifier}
+                  identifier={identifier}
+                  prURL={pausedWithPR[identifier]}
+                  title={issues?.find((i) => i.identifier === identifier)?.title}
+                  expanded={expandedPausedId === identifier}
+                  crewMode={crewMode}
+                  profile={profileMap[identifier]}
+                  availableProfiles={availableProfiles}
+                  discardPending={terminateIssueMutation.isPending}
+                  onToggle={togglePaused}
+                  onSelect={setSelectedIdentifier}
+                  onSetProfile={(id, profile) => {
+                    setIssueProfileMutation.mutate({ identifier: id, profile });
+                  }}
+                  onResume={(id) => {
+                    resumeIssueMutation.mutate(id);
+                  }}
+                  onDiscard={(id) => {
+                    terminateIssueMutation.mutate(id);
+                  }}
+                />
+              ))}
             </div>
           )}
         </div>
