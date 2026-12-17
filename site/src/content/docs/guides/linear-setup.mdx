@@ -5,6 +5,8 @@ sidebar:
   order: 3
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 This guide walks you through connecting Itervox to your Linear workspace so AI agents can pick up issues and resolve them automatically.
 
 ## Prerequisites
@@ -60,6 +62,8 @@ tracker:
 - `itervox doctor` checks that the assignee resolves to a user the key can see (exit 1 if not, or if `team` names no team the key can read) and that the key can read the issues assigned to that user across its teams.
 - `tracker.sync` (the local issue sync) accepts `assignee` and `labels` with its required `project_slug`: they narrow the project it pulls from.
 
+<GuideShot name="guides/linear-setup/01-source-scope" alt="The dashboard header chip: Source Linear, checkout · label: agent, OR, me" caption="The dashboard header names the tracker and the scope it reads." />
+
 ### Filter groups: AND, OR and NOT
 
 The keys above are one AND of three filters. For anything else — several required labels, excluded labels, OR across fields, teams, priority, states, cycles or milestones — write `tracker.filter` instead (#198): a list of groups, every condition in a group must match, and an issue is read when **any** group matches.
@@ -83,6 +87,8 @@ tracker:
 - Itervox compiles the filter to one Linear `IssueFilter` (`{or: [{and: [...]}, ...]}`), so the poll, the store's pulls, the webhook refresh, the dependency analyzer and automation polls read the same issues. `labels_all` requires each label (one `labels.some` per label); `labels_none` keeps unlabelled issues.
 - **Settings → Tracker Scope** is a group builder: add or remove groups, add conditions with pickers fed by your projects, teams, labels and users, with **AND** inside a group and **OR** between groups marked, and a live count of the issues the draft matches (read-only, refreshed as you edit). Saving writes `tracker.filter` to `WORKFLOW.md` as one line and comments the legacy keys out, without a reload. The header summarises it, e.g. `eng-platform · agent|ai · ¬blocked ¬needs-human  OR  me`.
 - `itervox doctor` validates the filter, resolves its assignees and prints how many issues in the active states it matches.
+
+<GuideShot name="guides/linear-setup/03-tracker-scope" alt="Settings, Tracker Scope with two groups: Group 1 Projects checkout AND Labels (any of) agent; OR Group 2 Assignee Me; the summary checkout · agent OR me and the preview: 5 issues in the active states match" caption="Settings → Tracker Scope: AND inside a group, OR between groups, and a live count of the issues the draft matches." />
 
 ## Initialize WORKFLOW.md
 
@@ -170,6 +176,8 @@ itervox
 Itervox starts polling Linear every `interval_ms` milliseconds. When it finds an issue in an `active_states` state it spawns an agent and transitions the issue to `working_state`.
 
 Open the dashboard at [http://localhost:8090](http://localhost:8090) to watch issues move through the board in real time.
+
+<GuideShot name="guides/linear-setup/02-board" alt="The dashboard board for a Linear project: Backlog ENG-58; Todo ENG-52 and ENG-55; In Progress ENG-49 and ENG-47 running; In Review ENG-42; Done empty" caption="The board of a Linear project: one column per workflow state, issues by their ENG- identifiers." />
 
 ## State transition flow
 

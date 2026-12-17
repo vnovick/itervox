@@ -5,6 +5,8 @@ sidebar:
   order: 4
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 This guide connects Itervox to a GitHub repository so agents pick up issues and open pull requests. GitHub is the quickest tracker to start with, but it works differently from Linear in a few ways that matter: **states are labels**, **priority is a label**, and **blockers are phrases in the issue body**. Each is covered below.
 
 ## Prerequisites
@@ -106,6 +108,8 @@ Two consequences that catch people out:
 
 - **`active_states: ["open"]` does not mean "all open issues".** `open` is read as a label name, so only issues labelled `open` are dispatched. Use a real label such as `todo`.
 - **`completion_state: closed` does not close the issue.** It adds a label named `closed`; the issue stays open on GitHub. Let the pull request close it instead: a PR body containing `Closes #42` closes issue #42 when the PR merges into the default branch.
+
+<GuideShot name="guides/github-issues/02-tracker-states" alt="Settings, Tracker States: active states todo and in-progress, terminal states done and cancelled, completion state in-review, and Save Changes" caption="Settings → Tracker States on a GitHub project: the state names are the label names." />
 
 ### Create the labels
 
@@ -291,6 +295,8 @@ permission check per commenter, cached for 10 minutes.
   commenter's permission cannot be read, the command is retried for about
   five minutes, then ignored.
 
+<GuideShot name="guides/github-issues/03-tracker-scope" alt="Settings, Tracker Scope with one group: Labels (any of) agent AND Labels (none of) needs-human; the summary agent · ¬needs-human and the preview: 4 issues in the active states match (#44, #45, #41, #36)" caption="Settings → Tracker Scope on GitHub: one group of label conditions and a live count of the issues it matches." />
+
 ## Identifiers
 
 A GitHub issue's identifier is its number with a hash: `#42`. That is what the dashboard, logs and `itervox` commands show. In prompt templates:
@@ -332,6 +338,8 @@ itervox            # start the daemon
 ```
 
 Itervox polls every `polling.interval_ms`, dispatches labelled issues up to `agent.max_concurrent_agents`, and serves the dashboard (the URL is in `.itervox/dashboard_url`).
+
+<GuideShot name="guides/github-issues/01-board" alt="The dashboard board for acme/shop on GitHub: columns Backlog, todo, in-progress, in-review and done named after the state labels; issues #48, #44, #45 (Blocked 1), #41 and #39 running, and #36" caption="The board of a GitHub repository: one column per state label, issues by number, and #45 held by its blocker #41." />
 
 ## Differences from Linear
 

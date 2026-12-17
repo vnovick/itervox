@@ -3,6 +3,8 @@ title: Plan and review an issue — the companion window
 description: Have a planner agent draft an issue's plan as steps, a flow diagram and open questions, approve it to start the worker, then review the result against the plan in one window beside your editor.
 ---
 
+import GuideFlow from '../../../components/GuideFlow.astro';
+import GuideShot from '../../../components/GuideShot.astro';
 import GuideVideo from '../../../components/GuideVideo.astro';
 
 Before an agent writes code, Itervox can draft a **plan** for the issue:
@@ -22,9 +24,13 @@ change against the plan.
   decides what you can do).
 - **In a browser**: `/companion/<identifier>` on the dashboard's address.
 
+<GuideShot name="guides/plan-and-review/01-plan-tab" alt="The issue detail of DEMO-17 on its Plan tab: a draft plan with Redraft, Add guidance, Approve & dispatch, Split into 4 sub-issues and Discard, the summary, the flow diagram, and four steps with their files, sizes and dependencies" caption="The Plan tab of an issue: the draft's actions, its summary, the flow and the steps with their files and size; Open companion is top right." />
+
 The window follows the issue: **Plan** before a run, **Run** while an
 agent works, **Review** once there is a diff or a pull request. You can
 switch modes yourself.
+
+<GuideShot name="guides/plan-and-review/05-companion-header" alt="The companion window's header: DEMO-17, Backlog, acme/shop, the title Email receipt after payment, and the Plan, Run and Review mode tabs with the note Follows the issue" caption="The companion's header: the issue, its state and project, and the Plan, Run and Review modes it follows on its own." />
 
 ## Plan
 
@@ -47,6 +53,12 @@ switch modes yourself.
    every gate a tick applies. The run writes the plan into its worktree as
    `.itervox/handoff/<time>_plan.md`, so it is first in the **Prior Agent
    Handoffs** block.
+
+<GuideFlow title="The parts of a drafted plan">
+  <GuideShot name="guides/plan-and-review/02-flow" alt="How the flow changes: Payment provider (outside the repository) to Payment webhook (changed), which marks the Order store (changed) paid and calls Send receipt (new) once per order, which sends through the Email service (outside the repository)" caption="The flow diagram: new parts in blue, changed ones in orange, dashed for what lives outside the repository." />
+  <GuideShot name="guides/plan-and-review/03-open-questions" alt="Two open questions, each with two options; the planner's pick is marked on No, skip it and on The account email" caption="Open questions: pick an option, or leave the planner's pick." />
+  <GuideShot name="guides/plan-and-review/04-done-means" alt="Done means: pnpm test src/payments src/email and pnpm lint, with the note that the run's evidence should show these after approval" caption="Done means: the checks the worker will run, which the run's evidence should show." />
+</GuideFlow>
 
 <GuideVideo name="plan-and-review/draft-and-approve-a-plan" title="Draft and approve a plan" caption="Have a planner draft the issue’s plan (steps, a flow diagram, open questions, Done means), answer its questions, and approve it to start the worker." />
 
@@ -74,6 +86,8 @@ tracker issue per step:
   is refused: move it out first.
 - If the tracker fails part way, the sub-issues already made are kept and
   shown with the error; **Continue split** creates only the missing ones.
+
+<GuideShot name="guides/plan-and-review/06-split-sub-issues" alt="A split plan in the companion: status split, then Split into 3 of 3 sub-issues listing DEMO-31, DEMO-32 and DEMO-33 with their step titles and tracker links, above the plan's flow, steps, blast radius and Done means" caption="After a split, the plan lists its sub-issues, one per step, each linked to its own companion and to the tracker." />
 
 <GuideVideo name="plan-and-review/split-into-sub-issues" title="Split a plan into sub-issues" caption="Split a multi-step plan into one tracker issue per step: independent steps start in parallel, a step that depends on another waits for it." />
 
@@ -106,5 +120,10 @@ control.
   [lane](/guides/lanes/) flag.
 - Click a file to read its diff; findings and [evidence](/guides/evidence/)
   sit beside it.
+
+<GuideFlow title="Review mode">
+  <GuideShot name="guides/plan-and-review/07-plan-vs-diff" alt="Plan vs. diff: step 1 Round once, on the total, done; step 2 Same rounding in the receipt, partly; step 3 Test totals with many small items, done; and not planned: discount.ts" caption="Plan vs. diff: each step done or partly done, and the file the plan did not mention." />
+  <GuideShot name="guides/plan-and-review/08-change-map" alt="Change map grouped by package: src/cart/ with tax.ts (step 1, +14 −9, Finding), tax.test.ts (step 3, +32, Tests) and discount.ts (no step, +3 −2, Finding and Second opinion), and src/email/ with receipt.tsx (step 2, +4 −4)" caption="The change map: files by package, lines to scale, the step each belongs to, and why a file needs a look." />
+</GuideFlow>
 
 <GuideVideo name="plan-and-review/review-the-change" title="Review the change against the plan" caption="The companion’s Review mode: each plan step done or not, files the plan did not mention, the change map, and a file’s diff with its findings and the evidence." />

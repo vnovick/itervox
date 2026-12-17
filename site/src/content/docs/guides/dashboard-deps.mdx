@@ -23,6 +23,8 @@ This means `ENG-42` is blocked by `ENG-10`.
 
 Nodes are included for both sides of each edge, even when the blocker issue is not visible in the current board columns. Missing or unknown blocker state is shown explicitly instead of being treated as resolved.
 
+<GuideShot name="guides/dashboard-deps/01-graph" alt="The Deps tab: Analyze dependencies with the reviewer profile and Last analyzed 25m ago; DEMO-31 (Done) to DEMO-33 resolved, DEMO-32 (In Review) to DEMO-33 blocking, DEMO-33 to DEMO-34 blocking, and an inferred edge from DEMO-32 to DEMO-35 with its evidence" caption="Edges run from blocker to blocked: DEMO-31 is resolved, DEMO-32 still blocks DEMO-33, and the dashed edge is an inferred blocker with its evidence." />
+
 ## Badges
 
 Node badges come from real snapshot data:
@@ -38,6 +40,8 @@ Unknown state remains blocking. Fix the tracker relation/reference or wait for f
 ## Details panel
 
 Click an issue node to open the same issue detail panel used by the board and list views. The Deps graph does not duplicate issue-detail behavior.
+
+<GuideShot name="guides/dashboard-deps/02-node-opens-the-issue" alt="The issue detail panel of DEMO-33 open over the Deps tab: Not dispatchable, Blocked by DEMO-32, and Blocked by DEMO-31 Done and DEMO-32 In Review" caption="Clicking DEMO-33 in the graph opens its issue panel, with why it is not dispatched and its blockers." />
 
 ## Boundary
 

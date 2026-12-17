@@ -5,6 +5,8 @@ sidebar:
   order: 10
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 An issue says *what* to do. The reasons usually live elsewhere: the project's overview, its PRDs and specs, the initiative it serves, the milestone it ships in, the parent issue it is part of. With `knowledge.enabled` (off by default: it costs tracker requests and drafting tokens), Itervox gives every run of a Linear issue that context too, as a bounded block marked as information, not instructions.
 
 ## What a run gets
@@ -61,6 +63,8 @@ You can edit an approved brief by hand; keep the `itervox-source` lines so stale
 ## The Knowledge tab
 
 **Memory → Knowledge** has one card per project the daemon has seen: the approved brief and its path, how many sources it cites, when the sources were last checked, which sections are stale, and the last refresh error. A pending proposal shows why it was drafted (a new brief or changed sources) and which profile drafted it, with **Approve** and **Reject**. **Refresh** re-reads that project's sources now. Refresh, Approve and Reject need the operator scope. On GitHub Issues or local issue files the tab says the tracker cannot read project context.
+
+<GuideShot name="guides/project-brief/01-knowledge-tab" alt="Memory, Knowledge: the checkout card with Approved brief, 3 cited sources, .itervox/knowledge/checkout.md and when it was checked; Stale: document:prd changed; and a proposal (sources changed) drafted by profile:reviewer, not used until approved, with Approve and Reject" caption="Memory → Knowledge: the approved brief, its stale section, and the proposal waiting for Approve or Reject." />
 
 ## Commands
 
