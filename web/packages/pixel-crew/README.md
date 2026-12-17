@@ -7,9 +7,16 @@ Pixel people for agent dashboards, and the office they work in.
   work item pick the face, so a board of unnamed issues is not one face.
 - **A visor per backend.** Claude, Codex, OpenCode, Cursor and omp each have a
   visor colour (`VISOR`); anything else gets a default.
-- **A pose and bubble per state.** `running`, `thinking`, `input`,
-  `approval`, `reviewing`, `planning`, `plan`, `queued`, `retrying`,
-  `paused`, `failed`, `done`, `idle` (`CREW_STATES`).
+- **A pose and bubble per state** (`CREW_STATES`). What a working agent is
+  doing: `searching` (reading), `editing`, `command` (running one),
+  `delegating` (to sub-agents) and `thinking` between tool calls, with
+  `running` for work whose activity is not known. Then `reviewing`,
+  `planning`, `input`, `approval`, `plan`, `queued`, `retrying`, `paused`,
+  `failed`, `done` and `idle`. A bubble shows what the host says the agent
+  is doing and never cycles through others; only `thinking` blinks.
+- **Sub-agents as holograms.** Give a seated agent `helpers` (up to 3) and
+  that many small holograms of it stand at its desk (`helperSprite`,
+  `drawHelper`).
 - **The Floor.** A night office with rooms, desks, doors, a hallway and an
   elevator. People walk through the doors when their state changes, and
   wait, pace and fetch drinks while they wait. Landscape on wide screens,
@@ -28,7 +35,10 @@ import { PixelAgent, Floor } from '@itervox/pixel-crew/react';
 <Floor
   input={{
     slots: 4,
-    local: [{ identifier: 'ENG-42', profile: 'reviewer', backend: 'codex', state: 'reviewing' }],
+    local: [
+      { identifier: 'ENG-42', profile: 'reviewer', backend: 'codex', state: 'reviewing' },
+      { identifier: 'ENG-43', profile: 'lead', backend: 'claude', state: 'delegating', helpers: 2 },
+    ],
     remote: [{ host: 'gpu-1', agents: [] }],
     help: [{ identifier: 'ENG-7', profile: 'default', backend: 'claude', state: 'input' }],
     lobby: [{ identifier: 'ENG-9', profile: 'default', backend: 'claude', state: 'retrying' }],
@@ -82,5 +92,6 @@ The dashboard uses the package from source (a path alias in
 `web/vite.config.ts`, `web/vitest.config.ts` and `web/tsconfig.app.json`);
 its tests run with the dashboard's (`pnpm test`). It knows nothing about
 itervox's API: the dashboard maps its snapshot to `FloorInput` in
-`web/src/components/itervox/pixel/floorInput.ts`. To publish it on npm, add
+`web/src/components/itervox/pixel/floorInput.ts`, and each run's activity
+(`GET /api/v1/run-activity`) to a state in `crewActivity.ts`. To publish it on npm, add
 a build step (e.g. `tsc` to `dist/`) and point `exports` at the output.

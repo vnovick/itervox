@@ -4,6 +4,7 @@ import { CREW_STATES, NIGHT, computeFloorLayout } from '@itervox/pixel-crew';
 import { Floor } from '@itervox/pixel-crew/react';
 import { useItervoxStore } from '../../../store/itervoxStore';
 import type { TrackerIssue } from '../../../types/schemas';
+import { useActivityMap } from '../../../components/itervox/pixel/crewActivityContext';
 import { selectCrewSnap } from '../../../components/itervox/pixel/crewState';
 import { toFloorInput } from '../../../components/itervox/pixel/floorInput';
 
@@ -20,7 +21,11 @@ export function FloorView({
   onSelect: (identifier: string) => void;
 }) {
   const snap = useItervoxStore(useShallow(selectCrewSnap));
-  const input = useMemo(() => toFloorInput(issues, snap.loaded ? snap : null), [issues, snap]);
+  const activity = useActivityMap();
+  const input = useMemo(
+    () => toFloorInput(issues, snap.loaded ? snap : null, activity),
+    [issues, snap, activity],
+  );
   // Who is on the floor and how many did not fit, for the list below.
   const listed = useMemo(() => computeFloorLayout(input), [input]);
   const [focus, setFocus] = useState<string | null>(null);

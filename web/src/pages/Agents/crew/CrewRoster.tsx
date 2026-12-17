@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { useActivityMap } from '../../../components/itervox/pixel/crewActivityContext';
 import { useOutcomes } from '../../../queries/outcomes';
 import { useItervoxStore } from '../../../store/itervoxStore';
 import { useUIStore } from '../../../store/uiStore';
@@ -28,9 +29,10 @@ function Roster({ profileDefs }: { profileDefs: Record<string, ProfileDef> }) {
     })),
   );
   const { data } = useOutcomes('7d');
+  const activity = useActivityMap();
   const roster = useMemo(
-    () => buildRoster(profileDefs, snap, data?.profiles ?? []),
-    [profileDefs, snap, data],
+    () => buildRoster(profileDefs, snap, data?.profiles ?? [], activity),
+    [profileDefs, snap, data, activity],
   );
   return (
     <section

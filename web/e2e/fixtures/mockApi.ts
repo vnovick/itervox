@@ -22,7 +22,7 @@ export interface MockApiHandle {
   recordedMutations: RecordedMutation[];
   /** Replace the active scenario after install — useful for mid-test transitions. */
   setScenario: (scenario: Scenario) => void;
-  /** Override one route's response. Last writer wins. */
+  /** Override one route's response. The first override registered for a URL wins. */
   override: (matcher: RegExp, handler: (route: Route) => Promise<void> | void) => void;
 }
 
@@ -137,7 +137,7 @@ export async function installMockApi(page: Page, scenario: Scenario): Promise<Mo
         // SSE stream stub — emit the matching log entries (or empty for sublog) and close.
         const id = decodeURIComponent(m[1]);
         const kind = m[2];
-        const entries: IssueLogEntry[] = kind === 'log-stream' ? current.logs[id] ?? [] : [];
+        const entries: IssueLogEntry[] = kind === 'log-stream' ? (current.logs[id] ?? []) : [];
         // Frames carry `<generation>-<seq>` ids like the daemon's logbuffer
         // (CORE-027). The mock closes the stream after the last frame, so the
         // client reconnects and receives the same frames again; without ids
@@ -150,7 +150,10 @@ export async function installMockApi(page: Page, scenario: Scenario): Promise<Mo
       }
     }
     if (/\/api\/v1\/logs\/identifiers$/.test(path)) {
-      return jsonRoute(route, current.issues.map((i) => i.identifier));
+      return jsonRoute(
+        route,
+        current.issues.map((i) => i.identifier),
+      );
     }
     if (/\/api\/v1\/logs$/.test(path)) {
       return jsonRoute(route, []);

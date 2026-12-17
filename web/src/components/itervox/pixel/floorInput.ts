@@ -4,13 +4,18 @@
 
 import type { FloorAgent, FloorInput } from '@itervox/pixel-crew';
 import type { TrackerIssue } from '../../../types/schemas';
+import { helpersFor, type ActivityMap } from './crewActivity';
 import { crewBackendFor, crewStateFor, type selectCrewSnap } from './crewState';
 
 export type CrewSnap = ReturnType<typeof selectCrewSnap>;
 
 const MAX_HOSTS = 3;
 
-export function toFloorInput(issues: readonly TrackerIssue[], snap: CrewSnap | null): FloorInput {
+export function toFloorInput(
+  issues: readonly TrackerIssue[],
+  snap: CrewSnap | null,
+  activity?: ActivityMap,
+): FloorInput {
   const byId = new Map(issues.map((i) => [i.identifier, i]));
   const running = snap?.running ?? [];
   const inputs = snap?.inputRequired ?? [];
@@ -23,7 +28,11 @@ export function toFloorInput(issues: readonly TrackerIssue[], snap: CrewSnap | n
       title: issue?.title ?? identifier,
       profile: run?.profile ?? issue?.agentProfile ?? input?.profile ?? 'default',
       backend: issue ? crewBackendFor(issue, snap) : (run?.backend ?? input?.backend ?? 'claude'),
-      state: state ?? crewStateFor(issue ?? { identifier, orchestratorState: 'running' }, snap),
+      state:
+        state ??
+        crewStateFor(issue ?? { identifier, orchestratorState: 'running' }, snap, activity),
+      // Sub-agents are shown at a desk only: a waiting agent has none running.
+      helpers: state ? 0 : helpersFor(activity?.get(identifier)),
     };
   };
 

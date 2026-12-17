@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   CREW_STATES,
+  FRAME_PERIOD,
+  HELPER_H,
+  HELPER_W,
   PERSON_W,
   SPRITE_H,
   SPRITE_W,
+  WORKING_STATES,
+  bubbleFor,
   crewIdentity,
   crewSprite,
+  helperSprite,
   type CrewState,
 } from '../sprite';
 
@@ -44,6 +50,58 @@ describe('crew sprite', () => {
     const id = crewIdentity('fixer', 'opencode');
     expect(crewSprite(id, 'running', 0, true)).not.toEqual(crewSprite(id, 'running', 1, true));
     expect(crewSprite(id, 'paused', 0, true)).toEqual(crewSprite(id, 'paused', 0, true));
+  });
+});
+
+describe('activity states', () => {
+  const activities: CrewState[] = ['running', 'searching', 'editing', 'command', 'delegating'];
+
+  it('shows the activity it is given and never cycles through others', () => {
+    for (const state of activities) {
+      const seen = new Set(Array.from({ length: FRAME_PERIOD }, (_, f) => bubbleFor(state, f)));
+      expect([...seen], state).toEqual([CREW_STATES[state].bubble]);
+    }
+    // Thinking alone blinks: its bubble and nothing.
+    const thinking = new Set(Array.from({ length: 4 }, (_, f) => bubbleFor('thinking', f)));
+    expect([...thinking].sort()).toEqual(['dots', null].sort());
+  });
+
+  it('lights the desk for every activity and gives each its own icon', () => {
+    for (const state of [...activities, 'thinking', 'reviewing'] as CrewState[])
+      expect(WORKING_STATES, state).toContain(state);
+    const icons = [...activities, 'thinking', 'reviewing'].map(
+      (s) => CREW_STATES[s as CrewState].bubble,
+    );
+    expect(new Set(icons).size).toBe(icons.length);
+  });
+
+  it('centres the 7-wide two-person icon inside the bubble', () => {
+    const g = crewSprite(crewIdentity('lead', 'claude'), 'delegating', 0, true, 'paper');
+    // Row 2 of the icon is "###.###" from x 20: both people, a gap between.
+    expect(g[2][20]).toBe('#0d9488');
+    expect(g[2][26]).toBe('#0d9488');
+    expect(g[2][23]).toBe('#ffffff');
+  });
+});
+
+describe('helper hologram', () => {
+  const id = crewIdentity('implementer', 'codex');
+
+  it('is a small, outlined figure of its agent', () => {
+    const g = helperSprite(id, 0);
+    expect(g).toHaveLength(HELPER_H);
+    expect(g[0]).toHaveLength(HELPER_W);
+    expect(filled(g, 0, HELPER_W - 1)).toBeGreaterThan(40);
+    // The same agent's helper looks the same every time, frame by frame.
+    expect(helperSprite(id, 0)).toEqual(g);
+    expect(helperSprite(crewIdentity('implementer', 'claude'), 0)).not.toEqual(g);
+  });
+
+  it('is tinted toward the hologram colour, with scanlines that drift', () => {
+    const colours = new Set(helperSprite(id, 0).flat().filter(Boolean));
+    expect(colours.has(id.shirt)).toBe(false);
+    expect(helperSprite(id, 1)).not.toEqual(helperSprite(id, 0));
+    expect(helperSprite(id, 2)).toEqual(helperSprite(id, 0));
   });
 });
 

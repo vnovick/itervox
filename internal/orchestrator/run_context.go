@@ -74,6 +74,10 @@ type RunContext struct {
 	LastToolAt     time.Time
 	// ToolCalls counts the run's completed tool calls.
 	ToolCalls int
+	// Subagents counts the sub-agents the run started this turn whose
+	// results have not come back (agent.TurnResult.OpenSubagents; streams
+	// that carry tool_use ids only).
+	Subagents int
 	// GuardrailBlocks counts the operations a guardrail refused in this run;
 	// LastGuardrailKind is the newest one's kind.
 	GuardrailBlocks   int
@@ -101,6 +105,7 @@ type runContextUpdate struct {
 	LastToolName   string
 	LastToolTarget string
 	ToolCalls      int
+	Subagents      int
 	At             time.Time
 }
 
@@ -157,10 +162,14 @@ func (r *runContextReporter) observe(partial agent.TurnResult, force bool) {
 		r.cur.LastToolTarget = sanitizeRunText(partial.LastToolTarget, runContextTargetMaxBytes)
 	}
 	r.cur.ToolCalls = r.doneToolCalls + partial.ToolCalls
+	r.cur.Subagents = len(partial.OpenSubagents)
 	r.cur.RunID, r.cur.Identifier, r.cur.BaseBranch = r.runID, r.identifier, r.baseBranch
 	if r.cur == r.sent && !r.lastSent.IsZero() {
 		return
 	}
+	// A sub-agent starting or coming back is rare and is all the crew view
+	// waits for, so it is never held back by the interval.
+	force = force || r.cur.Subagents != r.sent.Subagents
 	now := r.now()
 	if !force && !r.lastSent.IsZero() && now.Sub(r.lastSent) < r.interval {
 		return
@@ -228,6 +237,7 @@ func (o *Orchestrator) applyRunContext(state *State, u *runContextUpdate) {
 	}
 	rc.LastToolName, rc.LastToolTarget = u.LastToolName, u.LastToolTarget
 	rc.ToolCalls = u.ToolCalls
+	rc.Subagents = u.Subagents
 	rc.UpdatedAt = u.At
 	state.RunContexts[u.RunID] = rc
 	o.publishRunContexts(state)

@@ -1,9 +1,11 @@
 // Which crew state an issue shows, from data the dashboard already has: the
 // snapshot's running rows, input-required entries, paused and retrying
-// lists, and the issue's own orchestrator state and ineligible reason.
+// lists, the issue's own orchestrator state and ineligible reason, and
+// what each running run is doing (crewActivity.ts).
 
 import type { StateSnapshot, TrackerIssue } from '../../../types/schemas';
 import type { CrewState } from '@itervox/pixel-crew';
+import { activityFor, type ActivityMap } from './crewActivity';
 
 type IssueLike = Pick<
   TrackerIssue,
@@ -12,14 +14,22 @@ type IssueLike = Pick<
 type SnapLike = Pick<StateSnapshot, 'running' | 'retrying' | 'paused'> &
   Partial<Pick<StateSnapshot, 'inputRequired'>>;
 
-export function crewStateFor(issue: IssueLike, snap: SnapLike | null): CrewState {
+/**
+ * An issue's crew state. A running worker shows its activity when `activity`
+ * has its run, else `running` (working, activity not known yet).
+ */
+export function crewStateFor(
+  issue: IssueLike,
+  snap: SnapLike | null,
+  activity?: ActivityMap,
+): CrewState {
   const id = issue.identifier;
   const input = snap?.inputRequired?.find((e) => e.identifier === id);
   if (input) return input.guardrailApproval ? 'approval' : 'input';
   const run = snap?.running.find((r) => r.identifier === id);
   if (run) {
     if (run.kind === 'reviewer') return 'reviewing';
-    return run.lastEvent?.startsWith('tool_use') ? 'running' : 'thinking';
+    return activityFor(activity?.get(id)) ?? 'running';
   }
   if (snap?.paused.includes(id)) return 'paused';
   if (snap?.retrying.some((r) => r.identifier === id)) return 'retrying';

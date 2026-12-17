@@ -5,6 +5,7 @@
 
 import { VISOR, type CrewState } from '@itervox/pixel-crew';
 import type { ProfileDef, StateSnapshot } from '../../../types/schemas';
+import { activityFor, type ActivityMap } from '../../../components/itervox/pixel/crewActivity';
 import { recordFor, trackRecord, type OutcomeRow, type RecordFact } from '../trackRecord';
 
 /** Profiles whose issues each get their own face: no one fixed person. */
@@ -83,6 +84,7 @@ type Snap = Pick<StateSnapshot, 'running' | 'inputRequired'>;
 export function rosterNow(
   name: string,
   snap: Snap | null,
+  activity?: ActivityMap,
 ): { state: CrewState; identifier?: string; busy: number } {
   const mine = (p: string | undefined) => (p ?? 'default') === name;
   const runs = (snap?.running ?? []).filter((r) => mine(r.profile));
@@ -95,11 +97,7 @@ export function rosterNow(
   if (runs.length > 0) {
     const r = runs[0];
     const state: CrewState =
-      r.kind === 'reviewer'
-        ? 'reviewing'
-        : (r.lastEvent ?? '').startsWith('tool_use')
-          ? 'running'
-          : 'thinking';
+      r.kind === 'reviewer' ? 'reviewing' : (activityFor(activity?.get(r.identifier)) ?? 'running');
     return { state, identifier: r.identifier, busy };
   }
   return { state: 'idle', busy };
@@ -123,6 +121,7 @@ export function buildRoster(
   profileDefs: Record<string, ProfileDef>,
   snap: Pick<StateSnapshot, 'running' | 'inputRequired'> | null,
   outcomes: readonly OutcomeRow[],
+  activity?: ActivityMap,
 ): CrewMember[] {
   const rowFor = (name: string) => recordFor(name, outcomes);
   const named: CrewMember[] = Object.entries(profileDefs)
@@ -136,7 +135,7 @@ export function buildRoster(
         bio: persona.bio,
         actions: def.allowedActions ?? [],
         enabled: def.enabled !== false,
-        now: rosterNow(profile, snap),
+        now: rosterNow(profile, snap, activity),
         record: trackRecord(rowFor(profile)),
       };
     })
@@ -149,7 +148,7 @@ export function buildRoster(
     bio: 'Issues with no profile. Each gets its own face and none has a fixed name: they come in for one issue and leave when it is done.',
     actions: def?.allowedActions ?? [],
     enabled: true,
-    now: rosterNow('default', snap),
+    now: rosterNow('default', snap, activity),
     record: trackRecord(rowFor('default')),
     temps: true,
   };

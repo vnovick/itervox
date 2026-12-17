@@ -9,6 +9,7 @@ import {
   step,
 } from '@itervox/pixel-crew';
 import type { TrackerIssue } from '../../../../types/schemas';
+import { activityMap } from '../crewActivity';
 import { toFloorInput, type CrewSnap } from '../floorInput';
 
 // The itervox side of the Floor end to end: issues and snapshot fields in,
@@ -52,6 +53,36 @@ describe('computeFloorLayout', () => {
     expect(lobby).toBeDefined();
     expect(L.elevator.x).toBeGreaterThan(byId['A-3'].x);
     expect(L.rooms.every((r) => r.y >= 30)).toBe(true);
+  });
+
+  it('seats a delegating agent with its sub-agents, and none for those waiting', () => {
+    const t = '2026-12-17T10:00:00Z';
+    const issues = [issue('A-1', 'running'), issue('A-2', 'running'), issue('A-3')];
+    const s = snap({
+      running: [
+        { identifier: 'A-1', backend: 'claude' },
+        { identifier: 'A-2', backend: 'codex' },
+      ] as CrewSnap['running'],
+      retrying: [{ identifier: 'A-3' }] as CrewSnap['retrying'],
+    });
+    const activity = activityMap([
+      {
+        identifier: 'A-1',
+        runId: 'r1',
+        lastTool: 'Task',
+        lastToolAt: t,
+        updatedAt: t,
+        subagents: 2,
+      },
+      { identifier: 'A-2', runId: 'r2', lastTool: 'apply_patch', lastToolAt: t, updatedAt: t },
+      { identifier: 'A-3', runId: 'r3', subagents: 1 },
+    ]);
+    const L = layoutFromInput(toFloorInput(issues, s, activity));
+    const byId = Object.fromEntries(L.people.map((p) => [p.identifier, p]));
+    expect([byId['A-1'].state, byId['A-1'].helpers]).toEqual(['delegating', 2]);
+    expect([byId['A-2'].state, byId['A-2'].helpers]).toEqual(['editing', 0]);
+    // A retrying issue waits in the lobby with no helpers, whatever its row says.
+    expect([byId['A-3'].state, byId['A-3'].helpers]).toEqual(['retrying', 0]);
   });
 
   it('marks an SSH room busy only while a remote agent works', () => {

@@ -12,6 +12,7 @@
 import { WINDOW_H, type FloorLayout } from './layout';
 import type { Placed } from './motion';
 import { flicker, noise, type Painter } from './paint';
+import type { CrewState } from '../sprite';
 import type { Surface } from '../surface';
 
 /** Searchlights, a passing train, flying lights, rain and lightning. */
@@ -311,12 +312,21 @@ export function drawLegs(P: Painter, pl: Placed, t: number, bob: number): void {
   }
 }
 
+/** The states whose screen gives off code bits: work at the keyboard. */
+const CODE_BITS: ReadonlySet<CrewState> = new Set<CrewState>([
+  'running',
+  'searching',
+  'editing',
+  'command',
+  'reviewing',
+]);
+
 /** Code bits rising from busy screens; z's from people asleep. */
 export function drawBreath(P: Painter, placed: readonly Placed[], t: number): void {
   const { ctx, R, text } = P;
   for (const pl of placed) {
     const seed = pl.p.identifier.length * 7.3 + pl.p.identifier.charCodeAt(0);
-    if (pl.p.seated && !pl.walking && (pl.p.state === 'running' || pl.p.state === 'reviewing')) {
+    if (pl.p.seated && !pl.walking && CODE_BITS.has(pl.p.state)) {
       for (let k = 0; k < 4; k++) {
         const u = (t / 1700 + k / 4 + noise(seed + k)) % 1;
         ctx.globalAlpha = 0.9 * (1 - u);

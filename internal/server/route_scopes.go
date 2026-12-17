@@ -83,6 +83,7 @@ var routeScopes = map[string]routeAccess{
 	"GET /api/v1/issues/{identifier}/sublogs":       accessViewer,
 	"GET /api/v1/issues/{identifier}/sublog-stream": accessViewer,
 	"GET /api/v1/issues/{identifier}/context":       accessViewer, // #215: redacted, never tool output
+	"GET /api/v1/run-activity":                      accessViewer, // crew mode: tool names, counts and times only
 	"GET /api/v1/issues/{identifier}/diff":          accessViewer, // #215: ?file= hunks need operator (handleIssueDiff)
 	"GET /api/v1/issues/{identifier}/lanes":         accessViewer, // guardrails.lanes: finding text needs operator (lanesForScope)
 	"GET /api/v1/issues/{identifier}/decisions":     accessViewer, // #218: redacted, bounded decision logs

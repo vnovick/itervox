@@ -153,6 +153,7 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `GET` | `/api/v1/issues` | viewer |
 | `GET` | `/api/v1/issues/{identifier}` | viewer |
 | `GET` | `/api/v1/issues/{identifier}/context` | viewer |
+| `GET` | `/api/v1/run-activity` | viewer (tool names, counts and times; no git) |
 | `GET` | `/api/v1/issues/{identifier}/attestations` | viewer (signed check records with `verified`; redacted at record time) |
 | `GET` | `/api/v1/issues/{identifier}/evidence` | viewer (the evidence report; below operator no steering text and no approver) |
 | `GET` | `/api/v1/issues/{identifier}/decisions` | viewer (redacted, bounded decision logs, #218) |
@@ -1662,6 +1663,28 @@ runs, this session only), plus the worktree's changed files and handoffs.
 The run context is updated by each worker at most once a second (plus once
 at the end of every turn) through the event loop, and is not part of the
 `/state` snapshot or the SSE frames: read it here.
+
+#### `GET /run-activity`
+
+What every running run did last, for crew mode: its latest tool call's
+name, when that call and the run's context last changed, and how many
+sub-agents it has running. Names, counts and times only, never a tool's
+target, step text or output. It reads the daemon's memory only (the context
+route also runs git for the changed files), so a dashboard can poll it.
+
+```json
+{
+  "runs": [
+    {"identifier": "ENG-12", "runId": "r-8f2c", "kind": "worker", "lastTool": "Task",
+     "lastToolAt": "2026-10-22T10:04:31Z", "updatedAt": "2026-10-22T10:04:31Z", "subagents": 2}
+  ]
+}
+```
+
+- `subagents` counts the sub-agents the run started this turn whose results
+  have not come back. Only backends whose streams carry tool-use ids
+  (Claude) report it.
+- `503 not_supported` when the daemon serves no run context.
 
 #### `GET /issues/{identifier}/diff`
 

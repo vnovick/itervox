@@ -99,3 +99,19 @@ describe('animateAgent', () => {
     expect(animatedCount()).toBe(0);
   });
 });
+
+describe('helper holograms', () => {
+  it('caches one bitmap per agent and scanline phase', () => {
+    const made: number[] = [];
+    const atlas = new SpriteAtlas((w, h) => {
+      made.push(w * 100 + h);
+      return fakeSurface(w, h) as unknown as HTMLCanvasElement;
+    });
+    const id = crewIdentity('implementer', 'claude');
+    const a = atlas.helper(id, 0);
+    expect(atlas.helper(id, 2)).toBe(a);
+    expect(atlas.helper(id, 1)).not.toBe(a);
+    expect(atlas.helper(crewIdentity('reviewer', 'codex'), 0)).not.toBe(a);
+    expect(made).toEqual([710, 710, 710]);
+  });
+});

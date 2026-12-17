@@ -18,6 +18,11 @@ export interface FloorAgent {
   profile: string;
   backend: string;
   state: CrewState;
+  /**
+   * Sub-agents this agent has running. Up to 3 show as small holograms of
+   * it at its desk; 0 or absent shows none.
+   */
+  helpers?: number;
 }
 
 /** Who is where. Anything that does not fit is counted in `more`. */

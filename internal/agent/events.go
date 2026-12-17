@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -26,6 +27,9 @@ type UsageSnapshot struct {
 type ToolCall struct {
 	Name  string
 	Input json.RawMessage
+	// ID is the call's tool_use id when the stream carries one (Claude);
+	// its result names it, which is how an open sub-agent is closed.
+	ID string
 }
 
 // StreamEvent is a normalized parsed line from a supported agent CLI stream.
@@ -52,6 +56,9 @@ type StreamEvent struct {
 	// a client-side ESTIMATE, cumulative for the session. nil when absent
 	// (and always for Codex, which reports no cost).
 	CostUSD *float64
+	// ToolResults are the tool_use ids whose results this line carries (a
+	// Claude "user" line). Only the ids are read, never the results.
+	ToolResults []string
 }
 
 type rawEvent struct {
@@ -114,6 +121,7 @@ func ParseLine(line []byte) (StreamEvent, error) {
 					Type  string          `json:"type"`
 					Text  string          `json:"text"`
 					Name  string          `json:"name"`
+					ID    string          `json:"id"`
 					Input json.RawMessage `json:"input"`
 				} `json:"content"`
 				// Claude CLI stream-json puts usage inside the message object.
@@ -133,6 +141,7 @@ func ParseLine(line []byte) (StreamEvent, error) {
 						ev.ToolCalls = append(ev.ToolCalls, ToolCall{
 							Name:  block.Name,
 							Input: block.Input,
+							ID:    block.ID,
 						})
 					}
 				}
@@ -141,6 +150,11 @@ func ParseLine(line []byte) (StreamEvent, error) {
 				}
 			}
 		}
+
+	case "user":
+		// A tool's result comes back on a user line: only its tool_use_id
+		// is read, to close the sub-agents a turn started (ApplyEvent).
+		ev.ToolResults = toolResultIDs(raw.Message)
 
 	case "result":
 		ev.IsError = raw.IsError || raw.Subtype == "error"
@@ -250,6 +264,41 @@ func IsSentinelInputRequired(text string) bool {
 		if !inFence && trimmed == InputRequiredSentinel {
 			return true
 		}
+	}
+	return false
+}
+
+// toolResultIDs returns the tool_use ids of the tool_result blocks in a
+// Claude user message. The results' content is skipped, never kept; a
+// message without tool results (a plain prompt) answers nil.
+func toolResultIDs(message json.RawMessage) []string {
+	if len(message) == 0 || !bytes.Contains(message, []byte(`"tool_result"`)) {
+		return nil
+	}
+	var msg struct {
+		Content []struct {
+			Type      string `json:"type"`
+			ToolUseID string `json:"tool_use_id"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(message, &msg); err != nil {
+		return nil
+	}
+	var ids []string
+	for _, b := range msg.Content {
+		if b.Type == "tool_result" && b.ToolUseID != "" {
+			ids = append(ids, b.ToolUseID)
+		}
+	}
+	return ids
+}
+
+// IsSubagentTool reports whether a tool call starts a sub-agent: Claude's
+// Task or Agent, Codex's spawn_agent.
+func IsSubagentTool(name string) bool {
+	switch strings.ToLower(name) {
+	case "agent", "task", "spawn_agent":
+		return true
 	}
 	return false
 }

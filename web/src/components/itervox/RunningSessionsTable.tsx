@@ -22,6 +22,7 @@ import { CrewAvatar } from './pixel/CrewAvatar';
 import { SessionsViewToggle } from './pixel/SessionsViewToggle';
 import { CrewStrip } from './pixel/CrewStrip';
 import { CollapseButton } from './CollapseButton';
+import { useIsNarrow } from '../../hooks/useIsNarrow';
 import { useNow } from '../../hooks/useNow';
 import { plainButtonClass } from '../ui/button/buttonRecipe';
 
@@ -65,6 +66,8 @@ export default function RunningSessionsTable() {
   const expandedPausedId = useUIStore((s) => s.expandedPausedId);
   const setExpandedPausedId = useUIStore((s) => s.setExpandedPausedId);
   const crewMode = useUIStore((s) => s.crewMode);
+  // The activity bubble, off on a phone where the row has no room for it.
+  const narrow = useIsNarrow();
   const collapsed = useUIStore((s) => s.collapsedPanels.sessions);
   const setPanelCollapsed = useUIStore((s) => s.setPanelCollapsed);
 
@@ -181,9 +184,9 @@ export default function RunningSessionsTable() {
 
                 <CrewAvatar
                   issue={{ identifier: row.identifier, orchestratorState: 'running' }}
-                  profile={profileMap[row.identifier]}
+                  profile={row.profile ?? profileMap[row.identifier]}
                   backend={row.backend}
-                  bubble={false}
+                  bubble={!narrow}
                 />
                 {/* Identifier — opens the detail slide */}
                 <button

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProfileDef, StateSnapshot } from '../../../../types/schemas';
+import { activityMap } from '../../../../components/itervox/pixel/crewActivity';
 import { buildRoster, profileBackend, rosterNow, soulPersona } from '../crewBio';
 import { trackRecord, type OutcomeRow } from '../../trackRecord';
 
@@ -63,6 +64,23 @@ describe('roster', () => {
     expect(rosterNow('reviewer', snap)).toEqual({ state: 'reviewing', identifier: 'A-1', busy: 1 });
     expect(rosterNow('planner', snap)).toMatchObject({ state: 'input', identifier: 'B-2' });
     expect(rosterNow('idle-one', snap)).toEqual({ state: 'idle', busy: 0 });
+  });
+
+  it("shows a working profile's activity, or plain work without one", () => {
+    const snap = {
+      running: [{ identifier: 'C-3', profile: 'implementer', kind: 'worker' }],
+      inputRequired: [],
+    } as unknown as Pick<StateSnapshot, 'running' | 'inputRequired'>;
+    expect(rosterNow('implementer', snap).state).toBe('running');
+    const t = '2026-12-17T10:00:00Z';
+    const activity = activityMap([
+      { identifier: 'C-3', runId: 'r3', lastTool: 'Bash', lastToolAt: t, updatedAt: t },
+    ]);
+    expect(rosterNow('implementer', snap, activity)).toEqual({
+      state: 'command',
+      identifier: 'C-3',
+      busy: 1,
+    });
   });
 
   it('turns the outcomes row into facts, and nothing without runs', () => {

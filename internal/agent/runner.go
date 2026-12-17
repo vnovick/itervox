@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"slices"
 	"strings"
 )
 
@@ -50,6 +51,10 @@ type TurnResult struct {
 	LastToolTarget string
 	// ToolCalls counts the turn's completed tool calls (#215).
 	ToolCalls int
+	// OpenSubagents are the tool_use ids of the sub-agents this turn started
+	// (IsSubagentTool) whose results have not come back yet. Only streams
+	// that carry tool_use ids (Claude) fill it.
+	OpenSubagents []string
 }
 
 // Logger is a minimal structured logging interface, satisfied by *slog.Logger.
@@ -123,6 +128,21 @@ func ApplyEvent(r TurnResult, ev StreamEvent) TurnResult {
 		if !ev.InProgress {
 			r.ToolCalls += len(ev.ToolCalls)
 		}
+	}
+	// The sub-agents the turn started and has not heard back from yet.
+	// Clone or clip before changing the list: an earlier TurnResult value
+	// keeps its own.
+	if ev.Type == EventAssistant && !ev.InProgress {
+		for _, tc := range ev.ToolCalls {
+			if tc.ID != "" && IsSubagentTool(tc.Name) && !slices.Contains(r.OpenSubagents, tc.ID) {
+				r.OpenSubagents = append(slices.Clip(r.OpenSubagents), tc.ID)
+			}
+		}
+	}
+	if len(ev.ToolResults) > 0 && len(r.OpenSubagents) > 0 {
+		r.OpenSubagents = slices.DeleteFunc(slices.Clone(r.OpenSubagents), func(id string) bool {
+			return slices.Contains(ev.ToolResults, id)
+		})
 	}
 	switch ev.Type {
 	case EventSystem:

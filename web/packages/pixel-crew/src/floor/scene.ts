@@ -4,8 +4,8 @@
 // copies plus a few hundred small rectangles; no blur, no per-pixel work.
 // Pure drawing: the caller owns time, positions and the canvas.
 
-import { drawSprite } from '../atlas';
-import { crewIdentity, visorFor, type CrewIdentity } from '../sprite';
+import { drawHelper, drawSprite } from '../atlas';
+import { HOLO, crewIdentity, visorFor, type CrewIdentity } from '../sprite';
 import {
   drawBreath,
   drawDeskStrip,
@@ -32,7 +32,7 @@ import {
 } from './layers';
 import type { FloorLayout } from './layout';
 import type { Placed } from './motion';
-import { flicker, makePainter, noise } from './paint';
+import { flicker, makePainter, noise, type Painter } from './paint';
 
 export type { Placed } from './motion';
 
@@ -236,6 +236,12 @@ function paintMoving(
     const [x, y] = k.split(',').map(Number);
     drawDeskStrip(P, x, y, glow);
   }
+  // Sub-agents: small holograms of their agent, on the right of its desk.
+  for (const pl of placed) {
+    const n = Math.min(3, Math.max(0, Math.floor(pl.p.helpers ?? 0)));
+    if (n > 0 && pl.p.seated && !pl.walking)
+      drawHelpers(ctx, P, identityOf(cache, pl.p), pl, n, t, frame);
+  }
   drawBreath(P, placed, t);
 
   // Labels, from cached bitmaps.
@@ -255,4 +261,34 @@ function paintMoving(
   }
 
   drawDrone(P, L, t);
+}
+
+/**
+ * `n` holograms of `id` standing on the right of its desk, each over the
+ * projector's spot on the desk top, bobbing a pixel out of step.
+ */
+function drawHelpers(
+  ctx: CanvasRenderingContext2D,
+  P: Painter,
+  id: CrewIdentity,
+  pl: Placed,
+  n: number,
+  t: number,
+  frame: number,
+): void {
+  const { R, s } = P;
+  // 6 apart, so three end clear of the next desk's agent (desks are 38 apart).
+  for (let i = 0; i < n; i++) {
+    const hx = pl.x + 15 + i * 6;
+    const hy = pl.y + 5 - (Math.floor(t / 600 + i / 2) % 2);
+    ctx.globalAlpha = pl.alpha * 0.1;
+    R(hx - 1, hy - 1, 9, 12, HOLO);
+    ctx.globalAlpha = pl.alpha * 0.5;
+    R(hx + 1, pl.y + 15, 5, 1, HOLO);
+    ctx.globalAlpha = pl.alpha * 0.16;
+    R(hx + 1, hy + 9, 5, Math.max(1, pl.y + 15 - (hy + 9)), HOLO);
+    ctx.globalAlpha = pl.alpha * 0.95;
+    drawHelper(ctx, id, frame + i, hx * s, hy * s, s);
+  }
+  ctx.globalAlpha = 1;
 }

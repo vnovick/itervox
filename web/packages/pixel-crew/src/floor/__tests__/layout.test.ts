@@ -91,6 +91,24 @@ describe('computeFloorLayout', () => {
     for (const p of L.people) expect(p.x + 18).toBeLessThanOrEqual(L.w);
   });
 
+  it("keeps an agent's sub-agent count, and lights the desk of every activity", () => {
+    const L = computeFloorLayout(
+      input({
+        local: [
+          { ...agent('A-1', 'delegating'), helpers: 2 },
+          agent('A-2', 'searching'),
+          agent('A-3', 'thinking'),
+        ],
+      }),
+    );
+    expect(L.people.map((p) => [p.identifier, p.helpers ?? 0])).toEqual([
+      ['A-1', 2],
+      ['A-2', 0],
+      ['A-3', 0],
+    ]);
+    expect(L.desks.filter((d) => d.glow)).toHaveLength(3);
+  });
+
   it('counts who did not fit', () => {
     const lobby = Array.from({ length: 9 }, (_, i) => agent(`Q-${String(i)}`, 'queued'));
     expect(computeFloorLayout(input({ lobby, more: 2 })).more).toBe(5);

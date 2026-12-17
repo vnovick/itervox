@@ -162,11 +162,32 @@ type RunContextResponse struct {
 	Handoffs          []HandoffRow  `json:"handoffs"`
 }
 
+// RunActivityRow is one running run's latest activity, for crew mode: its
+// last tool call's name, when that call and the run's context last
+// changed, and how many sub-agents it has running. Names, counts and times
+// only: never a tool's target, step text or output.
+type RunActivityRow struct {
+	Identifier string    `json:"identifier"`
+	RunID      string    `json:"runId"`
+	Kind       string    `json:"kind"`
+	LastTool   string    `json:"lastTool,omitempty"`
+	LastToolAt time.Time `json:"lastToolAt,omitzero"`
+	UpdatedAt  time.Time `json:"updatedAt,omitzero"`
+	Subagents  int       `json:"subagents,omitempty"`
+}
+
+// RunActivityResponse is GET /api/v1/run-activity.
+type RunActivityResponse struct {
+	Runs []RunActivityRow `json:"runs"`
+}
+
 // ChangesClient backs the run-context and diff endpoints (#215).
 // cmd/itervox adapts the orchestrator. Diff and FileDiff run git and must
 // be called off the event loop (they are: an HTTP handler goroutine).
 type ChangesClient interface {
 	RunContext(identifier string) (RunContextRow, bool)
+	// RunActivities is every running run's activity, from memory (no git).
+	RunActivities() []RunActivityRow
 	Diff(ctx context.Context, identifier, base string) (DiffResponse, error)
 	FileDiff(ctx context.Context, identifier, base, file string) (FileDiffResponse, error)
 	Handoffs(identifier string) []HandoffRow
@@ -190,6 +211,22 @@ func writeChangesError(w http.ResponseWriter, err error) {
 	default:
 		writeError(w, http.StatusInternalServerError, "diff_failed", "the diff could not be computed")
 	}
+}
+
+// handleRunActivity serves GET /api/v1/run-activity: every running run's
+// latest activity for crew mode. It reads the daemon's memory only (the
+// context route also runs git for the changed files), so a dashboard can
+// poll it.
+func (s *Server) handleRunActivity(w http.ResponseWriter, _ *http.Request) {
+	if s.changes == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_supported", "run activity is not available")
+		return
+	}
+	runs := s.changes.RunActivities()
+	if runs == nil {
+		runs = []RunActivityRow{}
+	}
+	writeJSON(w, http.StatusOK, RunActivityResponse{Runs: runs})
 }
 
 // handleIssueContext serves GET /api/v1/issues/{identifier}/context.

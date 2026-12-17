@@ -6,10 +6,13 @@
 
 import {
   FRAME_PERIOD,
+  HELPER_H,
+  HELPER_W,
   PERSON_W,
   SPRITE_H,
   SPRITE_W,
   crewSprite,
+  helperSprite,
   identityKey,
   type BubbleStyle,
   type CrewIdentity,
@@ -50,6 +53,7 @@ export class SpriteAtlas {
   private readonly byFrame = new Map<string, Surface | null>();
   private readonly byPixels = new Map<number, Surface>();
   private readonly animated = new Map<string, boolean>();
+  private readonly helpers = new Map<string, Surface | null>();
 
   constructor(
     private factory: SurfaceFactory = makeSurface,
@@ -67,6 +71,7 @@ export class SpriteAtlas {
     this.byFrame.clear();
     this.byPixels.clear();
     this.animated.clear();
+    this.helpers.clear();
   }
 
   get size(): number {
@@ -103,6 +108,29 @@ export class SpriteAtlas {
     }
     if (this.byFrame.size >= this.max) this.evict();
     this.byFrame.set(key, surface);
+    return surface;
+  }
+
+  /** The bitmap of `identity`'s sub-agent hologram on frame `frame` (period 2). */
+  helper(identity: CrewIdentity, frame: number): Surface | null {
+    const f = ((frame % 2) + 2) % 2;
+    const key = `${identityKey(identity)}|${String(f)}`;
+    const hit = this.helpers.get(key);
+    if (hit !== undefined) return hit;
+    const g = helperSprite(identity, f);
+    let surface = this.factory(HELPER_W, HELPER_H);
+    const ctx = context2d(surface);
+    if (surface && ctx) {
+      for (let y = 0; y < HELPER_H; y++)
+        for (let x = 0; x < HELPER_W; x++) {
+          const c = g[y][x];
+          if (!c) continue;
+          ctx.fillStyle = c;
+          ctx.fillRect(x, y, 1, 1);
+        }
+    } else surface = null;
+    if (this.helpers.size >= 512) this.helpers.clear();
+    this.helpers.set(key, surface);
     return surface;
   }
 
@@ -156,4 +184,21 @@ export function drawSprite(
   if (!surface) return;
   const w = spec.bubble ? SPRITE_W : PERSON_W;
   ctx.drawImage(surface, 0, 0, w, SPRITE_H, x, y, w * scale, SPRITE_H * scale);
+}
+
+/**
+ * Draws `identity`'s sub-agent hologram (HELPER_W × HELPER_H sprite pixels)
+ * at (x, y) on `ctx`, `scale` device pixels per sprite pixel.
+ */
+export function drawHelper(
+  ctx: CanvasRenderingContext2D,
+  identity: CrewIdentity,
+  frame: number,
+  x: number,
+  y: number,
+  scale: number,
+): void {
+  const surface = spriteAtlas.helper(identity, frame);
+  if (!surface) return;
+  ctx.drawImage(surface, 0, 0, HELPER_W, HELPER_H, x, y, HELPER_W * scale, HELPER_H * scale);
 }

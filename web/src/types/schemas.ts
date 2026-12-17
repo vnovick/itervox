@@ -2503,6 +2503,30 @@ export const RunContextResponseSchema = z.object({
 });
 export type RunContextResponse = z.infer<typeof RunContextResponseSchema>;
 
+// GET /api/v1/run-activity — what every running run did last, for crew
+// mode: its latest tool call's name, when that call and its context last
+// changed, and how many sub-agents it has running (backends whose streams
+// carry tool-use ids). Names, counts and times only: never a tool's target,
+// step text or output.
+export const RunActivityRowSchema = z.object({
+  identifier: z.string(),
+  runId: z.string(),
+  kind: z.string().optional(),
+  lastTool: z.string().optional(),
+  lastToolAt: z.string().optional(),
+  updatedAt: z.string().optional(),
+  subagents: z.number().optional(),
+});
+export type RunActivityRow = z.infer<typeof RunActivityRowSchema>;
+
+export const RunActivityResponseSchema = z.object({
+  runs: z
+    .array(RunActivityRowSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+});
+export type RunActivityResponse = z.infer<typeof RunActivityResponseSchema>;
+
 export const DiffResponseSchema = z.object({
   identifier: z.string(),
   base: z.string(),

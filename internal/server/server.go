@@ -2062,6 +2062,7 @@ func (s *Server) routes() {
 			r.Get("/issues/{identifier}/sublogs", s.handleSubLogs)
 			r.Get("/issues/{identifier}/sublog-stream", s.handleSubLogStream)
 			r.Get("/issues/{identifier}/context", s.handleIssueContext)           // #215
+			r.Get("/run-activity", s.handleRunActivity)                           // crew mode: names and counts, no git
 			r.Get("/issues/{identifier}/activity", s.handleIssueActivity)         // system visibility: operator
 			r.Get("/issues/{identifier}/diff", s.handleIssueDiff)                 // #215: hunks need operator
 			r.Get("/issues/{identifier}/lanes", s.handleIssueLanes)               // guardrails.lanes: the Lanes view

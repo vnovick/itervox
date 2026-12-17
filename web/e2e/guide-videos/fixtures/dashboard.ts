@@ -117,4 +117,32 @@ export function dashboardMocks(api: MockApiHandle): void {
   api.override(/\/api\/v1\/sessions\/[^/]+\/message$/, (route) =>
     route.fulfill({ status: 202, contentType: 'application/json', body: '{"status":"queued"}' }),
   );
+  // Crew mode: what each run is doing (the worker edits, the reviewer reads).
+  const at = '2026-12-17T10:00:00Z';
+  api.override(/\/api\/v1\/run-activity$/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        runs: [
+          {
+            identifier: RUNNING,
+            runId: 'run-1',
+            kind: 'worker',
+            lastTool: 'Edit',
+            lastToolAt: at,
+            updatedAt: at,
+          },
+          {
+            identifier: 'DEMO-RUN-2',
+            runId: 'run-2',
+            kind: 'reviewer',
+            lastTool: 'Read',
+            lastToolAt: at,
+            updatedAt: at,
+          },
+        ],
+      }),
+    }),
+  );
 }

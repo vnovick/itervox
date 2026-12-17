@@ -11,13 +11,17 @@ export const PERSON_W = 18;
 export const SPRITE_H = 24;
 /**
  * Every animation repeats within this many frames (arms 2, visor scan 8,
- * the running bubble 12), so frame f looks exactly like f % FRAME_PERIOD.
+ * a helper's scanlines 2), so frame f looks exactly like f % FRAME_PERIOD.
  */
 export const FRAME_PERIOD = 24;
 
 export type CrewState =
   | 'running'
   | 'thinking'
+  | 'searching'
+  | 'editing'
+  | 'command'
+  | 'delegating'
   | 'input'
   | 'approval'
   | 'reviewing'
@@ -43,7 +47,11 @@ export type IconKey =
   | 'clock'
   | 'mag'
   | 'pen'
-  | 'file';
+  | 'file'
+  | 'code'
+  | 'pair'
+  | 'gear'
+  | 'eye';
 
 export interface StateLook {
   label: string;
@@ -52,12 +60,22 @@ export interface StateLook {
   visor: Visor;
 }
 
+/**
+ * Every state's look. `running` is work whose activity is not known yet;
+ * `searching`, `editing`, `command` and `delegating` are what the agent's
+ * latest tool call says it is doing, and `thinking` is the time between
+ * tool calls.
+ */
 export const CREW_STATES: Record<CrewState, StateLook> = {
-  running: { label: 'Running', bubble: 'term', pose: 'type', visor: 'scan' },
+  running: { label: 'Working', bubble: 'gear', pose: 'type', visor: 'scan' },
   thinking: { label: 'Thinking', bubble: 'dots', pose: 'type', visor: 'scan' },
+  searching: { label: 'Reading', bubble: 'mag', pose: 'type', visor: 'scan' },
+  editing: { label: 'Editing', bubble: 'code', pose: 'type', visor: 'scan' },
+  command: { label: 'Running a command', bubble: 'term', pose: 'type', visor: 'scan' },
+  delegating: { label: 'Delegating', bubble: 'pair', pose: 'still', visor: 'scan' },
   input: { label: 'Needs you', bubble: 'q', pose: 'raise', visor: 'on' },
   approval: { label: 'Approval held', bubble: 'lock', pose: 'raise', visor: 'on' },
-  reviewing: { label: 'Reviewing', bubble: 'mag', pose: 'type', visor: 'scan' },
+  reviewing: { label: 'Reviewing', bubble: 'eye', pose: 'type', visor: 'scan' },
   planning: { label: 'Planning', bubble: 'pen', pose: 'still', visor: 'scan' },
   plan: { label: 'Needs a plan', bubble: 'file', pose: 'still', visor: 'dim' },
   queued: { label: 'Waiting', bubble: 'dots', pose: 'still', visor: 'dim' },
@@ -129,7 +147,15 @@ export function visorFor(backend: string): string {
 }
 
 /** States in which an agent is at work (its desk lights up). */
-export const WORKING_STATES: readonly CrewState[] = ['running', 'thinking', 'reviewing'];
+export const WORKING_STATES: readonly CrewState[] = [
+  'running',
+  'thinking',
+  'searching',
+  'editing',
+  'command',
+  'delegating',
+  'reviewing',
+];
 
 const ICON: Record<IconKey, readonly string[]> = {
   q: ['.###.', '#...#', '..##.', '.....', '..#..'],
@@ -143,6 +169,11 @@ const ICON: Record<IconKey, readonly string[]> = {
   mag: ['.##..', '#..#.', '#..#.', '.##..', '....#'],
   pen: ['...##', '..###', '.###.', '###..', '#....'],
   file: ['###..', '#.##.', '#..#.', '#..#.', '####.'],
+  code: ['.....', '.#.#.', '#...#', '.#.#.', '.....'],
+  // Two people: the only 7-wide icon, centred in the bubble.
+  pair: ['.#...#.', '###.###', '###.###', '.#...#.', '.#...#.'],
+  gear: ['.#.#.', '#####', '##.##', '#####', '.#.#.'],
+  eye: ['.....', '.###.', '#.#.#', '.###.', '.....'],
 };
 const ICON_COLOUR: Record<IconKey, string> = {
   q: '#d97706',
@@ -156,6 +187,10 @@ const ICON_COLOUR: Record<IconKey, string> = {
   mag: '#2563eb',
   pen: '#2563eb',
   file: '#b45309',
+  code: '#7c3aed',
+  pair: '#0d9488',
+  gear: '#475569',
+  eye: '#2563eb',
 };
 
 export interface CrewIdentity {
@@ -374,6 +409,10 @@ const NEON: Record<IconKey, string> = {
   mag: '#60a5fa',
   pen: '#60a5fa',
   file: '#fbbf24',
+  code: '#c4b5fd',
+  pair: '#5eead4',
+  gear: '#cbd5e1',
+  eye: '#93c5fd',
 };
 
 export type BubbleStyle = 'paper' | 'neon';
@@ -398,13 +437,16 @@ function drawBubble(g: Grid, key: IconKey, style: BubbleStyle) {
     px(g, 19, 9, c);
   }
   ICON[key].forEach((row, yy) => {
-    for (let xx = 0; xx < row.length; xx++) if (row[xx] === '#') px(g, 21 + xx, 1 + yy, c);
+    const ox = 21 - Math.floor((row.length - 5) / 2);
+    for (let xx = 0; xx < row.length; xx++) if (row[xx] === '#') px(g, ox + xx, 1 + yy, c);
   });
 }
 
-/** The bubble a state shows on frame `f`; null for none. */
+/**
+ * The bubble a state shows on frame `f`; null for none. Only thinking
+ * blinks: a bubble never cycles through activities the agent is not doing.
+ */
 export function bubbleFor(state: CrewState, f: number): IconKey | null {
-  if (state === 'running') return (['term', 'file', 'mag'] as const)[Math.floor(f / 4) % 3];
   if (state === 'thinking' && f % 2) return null;
   return CREW_STATES[state].bubble;
 }
@@ -444,4 +486,71 @@ export function paintGrid(
       ctx.fillStyle = c;
       ctx.fillRect(ox + xx * scale, oy + yy * scale, scale, scale);
     }
+}
+
+export const HELPER_W = 7;
+export const HELPER_H = 10;
+/** The tint of a helper hologram. */
+export const HOLO = '#5eead4';
+
+/** Mixes `hex` toward `to` by `k` (0..1). */
+function mix(hex: string, to: string, k: number): string {
+  const a = Number.parseInt(hex.slice(1), 16);
+  const b = Number.parseInt(to.slice(1), 16);
+  const m = (sh: number) => {
+    const va = (a >> sh) & 255;
+    const vb = (b >> sh) & 255;
+    return Math.round(va + (vb - va) * k);
+  };
+  return `#${((1 << 24) | (m(16) << 16) | (m(8) << 8) | m(0)).toString(16).slice(1)}`;
+}
+
+/**
+ * A sub-agent as a small hologram of the agent that started it: the same
+ * hair, skin, shirt and visor, tinted toward HOLO, with scanlines that
+ * drift on frame `f` (period 2). HELPER_W × HELPER_H, outline included.
+ */
+export function helperSprite(id: CrewIdentity, f: number): Grid {
+  const g: Grid = Array.from({ length: HELPER_H }, () => Array<string | null>(HELPER_W).fill(null));
+  const put = (x: number, y: number, c: string) => {
+    if (y >= 0 && y < HELPER_H && x >= 0 && x < HELPER_W) g[y][x] = c;
+  };
+  const row = (y: number, x0: number, x1: number, c: string) => {
+    for (let x = x0; x <= x1; x++) put(x, y, c);
+  };
+  const [sk] = id.skin;
+  row(1, 1, 5, id.hair);
+  row(2, 1, 5, sk);
+  row(3, 1, 5, VISOR[id.backend] ?? VISOR_DEFAULT);
+  put(2, 3, '#ffffff');
+  row(4, 1, 5, sk);
+  row(5, 2, 4, id.shirt);
+  row(6, 1, 5, id.shirt);
+  row(7, 1, 5, id.shirt);
+  put(2, 8, '#1e293b');
+  put(4, 8, '#1e293b');
+  // A 1 px outline around the figure, inside the grid.
+  const edge: [number, number][] = [];
+  for (let y = 0; y < HELPER_H; y++)
+    for (let x = 0; x < HELPER_W; x++) {
+      if (g[y][x]) continue;
+      const near = [
+        [x + 1, y],
+        [x - 1, y],
+        [x, y + 1],
+        [x, y - 1],
+      ].some(([xx, yy]) => yy >= 0 && yy < HELPER_H && xx >= 0 && xx < HELPER_W && g[yy][xx]);
+      if (near) edge.push([x, y]);
+    }
+  for (const [x, y] of edge) g[y][x] = OUT;
+  // The hologram: every colour drawn toward HOLO, every other line dimmer.
+  for (let y = 0; y < HELPER_H; y++)
+    for (let x = 0; x < HELPER_W; x++) {
+      const c = g[y][x];
+      if (!c) continue;
+      // The outline glows: drawn most of the way to HOLO.
+      const lit = mix(c, HOLO, c === OUT ? 0.7 : 0.45);
+      g[y][x] = (y + f) % 2 ? shade(lit, 0.82) : lit;
+    }
+  return g;
 }

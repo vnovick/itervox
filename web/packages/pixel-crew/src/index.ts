@@ -7,6 +7,9 @@
 export {
   CREW_STATES,
   FRAME_PERIOD,
+  HELPER_H,
+  HELPER_W,
+  HOLO,
   PERSON_W,
   SPRITE_H,
   SPRITE_W,
@@ -18,6 +21,7 @@ export {
   crewIdentity,
   crewSprite,
   hashName,
+  helperSprite,
   identityKey,
   paintGrid,
   shade,
@@ -33,7 +37,7 @@ export type {
   StateLook,
   Visor,
 } from './sprite';
-export { SpriteAtlas, drawSprite, spriteAtlas } from './atlas';
+export { SpriteAtlas, drawHelper, drawSprite, spriteAtlas } from './atlas';
 export type { SpriteSpec, Surface } from './atlas';
 export {
   SCENE_MS,

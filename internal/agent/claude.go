@@ -1172,7 +1172,7 @@ func readLines(ctx context.Context, log Logger, onProgress func(TurnResult), r i
 						// item.started: log as action_started so operators can see
 						// long-running shell/collab work immediately, not only on completion.
 						log.Info(logPrefix+": action_started", "session_id", ev.SessionID, "tool", tc.Name, "description", desc)
-					} else if nameLower == "agent" || nameLower == "task" || nameLower == "spawn_agent" {
+					} else if IsSubagentTool(tc.Name) {
 						log.Info(logPrefix+": subagent", "session_id", ev.SessionID, "tool", tc.Name, "description", desc)
 					} else {
 						log.Info(logPrefix+": action", "session_id", ev.SessionID, "tool", tc.Name, "description", desc)
