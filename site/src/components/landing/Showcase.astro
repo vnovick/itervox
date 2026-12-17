@@ -14,12 +14,12 @@ const pair: { name: ShotName; title: string; body: string; href: string; alt: st
     </div>
     <p class="lead">A real-time board, issue inspector and dependency graph — and <code>itervox watch</code> for the same view in a terminal.</p>
   </div>
-  <div class="glass window">
+  <div class="glass-shell window">
     <Shot name="kanban-board" alt="Kanban board with Backlog, Todo, In Progress, In Review and Done columns; each card shows its profile, backend and run state" />
   </div>
   <div class="grid-2 pair">
     {pair.map((p) => (
-      <figure class="glass figure">
+      <figure class="glass-shell figure">
         <div class="shotbox"><Shot name={p.name} alt={p.alt} sizes="(max-width: 820px) 100vw, 580px" /></div>
         <figcaption>
           <strong class="h3"><a href={p.href}>{p.title}</a></strong>

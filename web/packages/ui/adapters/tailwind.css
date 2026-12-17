@@ -1,0 +1,128 @@
+/* @itervox/ui — the Tailwind v4 theme for the dashboard. Import it after
+   `@import 'tailwindcss'` and tokens.css: it turns the tokens into
+   utilities (text-theme-text, bg-theme-panel, border-theme-line,
+   shadow-theme-glow, rounded-md, font-sans …) and defines no value of its
+   own. The dashboard's other Tailwind settings (breakpoints, type scale,
+   palettes) stay in web/src/index.css. */
+
+@theme {
+  /* Surface / text / signal colours: text-theme-text, bg-theme-panel,
+     border-theme-line, bg-theme-glass, bg-theme-dot-ok … */
+  --color-theme-bg: var(--bg);
+  --color-theme-bg-soft: var(--bg-soft);
+  --color-theme-bg-elevated: var(--bg-elevated);
+  --color-theme-panel: var(--panel);
+  --color-theme-panel-strong: var(--panel-strong);
+  --color-theme-panel-dark: var(--panel-dark);
+
+  --color-theme-text: var(--text);
+  --color-theme-text-secondary: var(--text-secondary);
+  --color-theme-muted: var(--muted);
+
+  --color-theme-line: var(--line);
+  --color-theme-line-strong: var(--line-strong);
+
+  --color-theme-accent: var(--accent);
+  --color-theme-accent-soft: var(--accent-soft);
+  --color-theme-accent-strong: var(--accent-strong);
+  --color-theme-accent-text: var(--accent-text);
+  --color-theme-teal: var(--teal);
+  --color-theme-teal-soft: var(--teal-soft);
+  --color-theme-purple: var(--purple);
+  --color-theme-purple-soft: var(--purple-soft);
+  --color-theme-purple-text: var(--purple-text);
+
+  /* Glass surfaces and dots (bg-theme-glass, bg-theme-card, bg-theme-dot-ok …) */
+  --color-theme-glass: var(--glass);
+  --color-theme-card: var(--card);
+  --color-theme-chip: var(--chip);
+  --color-theme-sheet: var(--sheet);
+  --color-theme-subtle: var(--subtle);
+  --color-theme-hairline: var(--hairline);
+  --color-theme-surface: var(--surface);
+  --color-theme-dot-ok: var(--dot-ok);
+  --color-theme-dot-warn: var(--dot-warn);
+  --color-theme-dot-idle: var(--dot-idle);
+
+  --color-theme-success: var(--success);
+  --color-theme-success-soft: var(--success-soft);
+  --color-theme-success-strong: var(--success-strong);
+  --color-theme-warning: var(--warning);
+  --color-theme-warning-soft: var(--warning-soft);
+  --color-theme-danger: var(--danger);
+  --color-theme-danger-soft: var(--danger-soft);
+  --color-theme-success-text: var(--success-text);
+  --color-theme-warning-text: var(--warning-text);
+  --color-theme-danger-text: var(--danger-text);
+  --color-theme-series-1: var(--series-1);
+  --color-theme-series-2: var(--series-2);
+  --color-theme-series-3: var(--series-3);
+  --color-theme-series-4: var(--series-4);
+  --color-theme-series-5: var(--series-5);
+  --color-theme-series-6: var(--series-6);
+
+  --shadow-theme-glow: var(--shadow-glow);
+}
+
+/* Radii and fonts are the tokens themselves: `inline reference` makes the
+   utilities read them directly (rounded-md is var(--radius-md), font-sans is
+   var(--font-sans)) and keeps Tailwind from emitting a second definition.
+   Tailwind's own font families are dropped first. */
+@theme {
+  --font-*: initial;
+}
+@theme inline reference {
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-full: var(--radius-full);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+}
+
+@layer components {
+  /* Scoped themes: a subtree with its own data-theme (the console) re-reads
+     the colour utilities, since the @theme mappings resolve once on :root. */
+  [data-theme] [data-theme] {
+    --color-theme-bg: var(--bg);
+    --color-theme-bg-soft: var(--bg-soft);
+    --color-theme-bg-elevated: var(--bg-elevated);
+    --color-theme-panel: var(--panel);
+    --color-theme-panel-strong: var(--panel-strong);
+    --color-theme-panel-dark: var(--panel-dark);
+    --color-theme-text: var(--text);
+    --color-theme-text-secondary: var(--text-secondary);
+    --color-theme-muted: var(--muted);
+    --color-theme-line: var(--line);
+    --color-theme-line-strong: var(--line-strong);
+    --color-theme-accent: var(--accent);
+    --color-theme-accent-soft: var(--accent-soft);
+    --color-theme-accent-strong: var(--accent-strong);
+    --color-theme-accent-text: var(--accent-text);
+    --color-theme-teal: var(--teal);
+    --color-theme-teal-soft: var(--teal-soft);
+    --color-theme-purple: var(--purple);
+    --color-theme-purple-soft: var(--purple-soft);
+    --color-theme-purple-text: var(--purple-text);
+    --color-theme-glass: var(--glass);
+    --color-theme-card: var(--card);
+    --color-theme-chip: var(--chip);
+    --color-theme-sheet: var(--sheet);
+    --color-theme-subtle: var(--subtle);
+    --color-theme-hairline: var(--hairline);
+    --color-theme-surface: var(--surface);
+    --color-theme-dot-ok: var(--dot-ok);
+    --color-theme-dot-warn: var(--dot-warn);
+    --color-theme-dot-idle: var(--dot-idle);
+    --color-theme-success: var(--success);
+    --color-theme-success-soft: var(--success-soft);
+    --color-theme-success-strong: var(--success-strong);
+    --color-theme-warning: var(--warning);
+    --color-theme-warning-soft: var(--warning-soft);
+    --color-theme-danger: var(--danger);
+    --color-theme-danger-soft: var(--danger-soft);
+    --color-theme-success-text: var(--success-text);
+    --color-theme-warning-text: var(--warning-text);
+    --color-theme-danger-text: var(--danger-text);
+  }
+}

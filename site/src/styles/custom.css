@@ -1,51 +1,18 @@
 /*
  * Starlight docs in the Liquid Glass style of the landing page and the
  * dashboard: a floating glass header, the sidebar and the page as glass
- * panels over the shared glow field, capsule controls. Tokens: glass.css.
+ * panels over the shared glow field, capsule controls. Tokens: glass.css
+ * (the @itervox/ui package); Starlight's colours: the package's Starlight
+ * colour map.
  */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
 @import './glass.css';
+@import './surfaces.css';
+@import '../../../web/packages/ui/adapters/starlight.css';
 
-:root,
-:root[data-theme='dark'] {
-  --sl-font: var(--font-sans);
-  --sl-font-mono: var(--font-mono);
+/* The floating header capsule is taller than Starlight's bar. */
+:root {
   --sl-nav-height: 4.75rem;
-  --sl-color-white: #ffffff;
-  --sl-color-gray-1: #e8edf7;
-  --sl-color-gray-2: #b4bfd3;
-  --sl-color-gray-3: #a3aec2;
-  --sl-color-gray-4: #6b7891;
-  --sl-color-gray-5: #2c3448;
-  --sl-color-gray-6: #161c2c;
-  --sl-color-black: #080c17;
-  --sl-color-accent-low: #1c2a5a;
-  --sl-color-accent: #3b6cf0;
-  --sl-color-accent-high: #c3d4ff;
-  --sl-color-text-accent: #a8c0ff;
-  --sl-color-bg: transparent;
-  --sl-color-bg-nav: transparent;
-  --sl-color-bg-sidebar: transparent;
-  --sl-color-bg-inline-code: var(--inline-code);
-  --sl-color-hairline: var(--hairline);
-  --sl-color-hairline-light: var(--hairline);
-  --sl-color-hairline-shade: transparent;
-}
-
-:root[data-theme='light'] {
-  --sl-color-white: #0f172a;
-  --sl-color-gray-1: #172033;
-  --sl-color-gray-2: #3b465c;
-  --sl-color-gray-3: #4b5568;
-  --sl-color-gray-4: #6b7589;
-  --sl-color-gray-5: #c5cbd8;
-  --sl-color-gray-6: #e3e8f1;
-  --sl-color-gray-7: #eef1f7;
-  --sl-color-black: #e9edf5;
-  --sl-color-accent-low: #dbe6ff;
-  --sl-color-accent: #1d4ed8;
-  --sl-color-accent-high: #1e3a8a;
-  --sl-color-text-accent: #1d4ed8;
 }
 
 html {
@@ -87,7 +54,7 @@ header.header > .header {
   border-radius: 999px;
   background: var(--glass);
   border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-hi), var(--glass-shadow);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
 }
@@ -107,7 +74,7 @@ site-search button[data-open-modal] {
   border-radius: 999px;
   background: var(--chip);
   border: 1px solid var(--chip-border);
-  box-shadow: var(--chip-hi);
+  box-shadow: var(--chip-highlight);
 }
 starlight-theme-select select,
 .social-icons a {
@@ -128,7 +95,7 @@ starlight-theme-select select,
     border-radius: var(--radius-shell);
     background: var(--glass);
     border: 1px solid var(--glass-border);
-    box-shadow: var(--glass-hi), var(--glass-shadow);
+    box-shadow: var(--glass-highlight), var(--glass-shadow);
   }
 }
 @media (max-width: 49.99rem) {
@@ -144,7 +111,7 @@ starlight-theme-select select,
   background: var(--seg-on);
   color: var(--text);
   font-weight: 600;
-  box-shadow: var(--chip-hi);
+  box-shadow: var(--chip-highlight);
 }
 .sidebar-content summary .large {
   font-size: 0.75rem;
@@ -160,7 +127,7 @@ starlight-theme-select select,
     border-radius: 32px;
     background: var(--glass);
     border: 1px solid var(--glass-border);
-    box-shadow: var(--glass-hi), var(--glass-shadow);
+    box-shadow: var(--glass-highlight), var(--glass-shadow);
     overflow: clip;
   }
 }

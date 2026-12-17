@@ -9,6 +9,10 @@ Each release has its own section, newest first. Changes merged since the last ta
 
 ## [Unreleased]
 
+### Changed
+
+- **One look, one package.** The dashboard, itervox.dev and the desktop app's own windows now read the same design tokens, surface classes, logo and app icon from one CSS package, `@itervox/ui` (`web/packages/ui`, with a Tailwind theme for the dashboard and a Starlight colour map for the docs), and `make ui-drift` (part of `make verify`) fails when any of them redefines a token. Where the site and the desktop windows had drifted they now use the dashboard's values (a few colours, glows, shadows and the landing page's pills); the desktop overrides only the glows of its veiled backdrop.
+
 ## [0.3.4] — Unreleased
 
 ### Added

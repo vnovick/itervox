@@ -1182,6 +1182,7 @@ cmd/itervox (wires everything)
 ## Frontend architecture
 
 - **Vite + React 19 + TypeScript + TailwindCSS**
+- **Design tokens**: `@itervox/ui` (`web/packages/ui`, CSS only) holds the Itervox look for the dashboard, the site and the desktop app's pages: `tokens.css` (colours, glass surfaces, radii, shadows, fonts; light/dark by `data-theme`, else the system setting), `surfaces.css` (`.glass-*`, `.pill`, `.segmented`, `.status-dot`), `adapters/tailwind.css` (the `theme-*` utilities) and `adapters/starlight.css`. `web/src/index.css` imports it and keeps only dashboard recipes. Change a token there, never in `web/src`, `site/src` or `desktop/dist`: `make ui-drift` (in `make verify`) fails on a redefinition, on a stale `desktop/dist/ui/` copy (`make desktop-ui`) and on favicon/app-icon copies that differ from `brand/`. Desktop translucency overrides go only in `desktop/dist/theme-overrides.css`, each with its reason.
 - **State**: Zustand (`itervoxStore` for snapshot, `toastStore` for notifications, `uiStore` for view mode/filters, `tokenStore`/`authStore` for auth)
 - **Server state**: TanStack Query (issues, logs — `staleTime: 10_000`)
 - **Real-time**: SSE via `@microsoft/fetch-event-source` (NOT native `EventSource`) — needed so the connection can carry an `Authorization: Bearer` header. Single seam is `web/src/auth/authedEventStream.ts`, consumed by `useItervoxSSE`, `useLogStream`, and the per-issue log-stream in `queries/logs.ts`.

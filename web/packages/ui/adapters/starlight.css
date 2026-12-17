@@ -1,0 +1,49 @@
+/* @itervox/ui — the Starlight colour map for the docs: Starlight's --sl-*
+   variables over the package tokens. Import it after tokens.css, from a file
+   in Starlight's `customCss` (unlayered, so it wins over Starlight's own
+   layered defaults). The values Starlight needs and the tokens have no
+   equivalent for (the outer greys, the low accent, inline code) are its
+   own. */
+
+:root,
+:root[data-theme='dark'] {
+  --sl-font: var(--font-sans);
+  --sl-font-mono: var(--font-mono);
+
+  /* Starlight's grey ramp, darkest text to page: 1-3 are the text tokens,
+     black is the page colour. */
+  --sl-color-white: #ffffff;
+  --sl-color-gray-1: var(--text);
+  --sl-color-gray-2: var(--text-secondary);
+  --sl-color-gray-3: var(--muted);
+  --sl-color-gray-4: #6b7891;
+  --sl-color-gray-5: #2c3448;
+  --sl-color-gray-6: #161c2c;
+  --sl-color-black: var(--bg);
+  --sl-color-accent-low: #1c2a5a;
+  --sl-color-accent: var(--accent);
+  --sl-color-accent-high: var(--accent-strong);
+  --sl-color-text-accent: var(--accent-text);
+
+  /* Glass: the page, the header and the sidebar are transparent over the
+     glow field; the panels draw their own glass (site/src/styles/custom.css). */
+  --sl-color-bg: transparent;
+  --sl-color-bg-nav: transparent;
+  --sl-color-bg-sidebar: transparent;
+  --sl-color-bg-inline-code: rgba(255, 255, 255, 0.09);
+  --sl-color-hairline: var(--hairline);
+  --sl-color-hairline-light: var(--hairline);
+  --sl-color-hairline-shade: transparent;
+}
+
+/* Light: the token-backed entries above follow the theme on their own; only
+   Starlight's own values change. */
+:root[data-theme='light'] {
+  --sl-color-white: #0f172a;
+  --sl-color-gray-4: #6b7589;
+  --sl-color-gray-5: #c5cbd8;
+  --sl-color-gray-6: #e3e8f1;
+  --sl-color-gray-7: #eef1f7;
+  --sl-color-accent-low: #dbe6ff;
+  --sl-color-bg-inline-code: rgba(23, 32, 51, 0.07);
+}
