@@ -35,7 +35,8 @@ export function SuggestedAnswer({
   onEdit,
   onOpenSource,
 }: SuggestedAnswerProps) {
-  const sources = suggestion.sources;
+  // Keyed by text: the daemon sends each source once; a repeat is dropped here too.
+  const sources = Array.from(new Set(suggestion.sources));
   return (
     <div
       data-testid="suggested-answer"

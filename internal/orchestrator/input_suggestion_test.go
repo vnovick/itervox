@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -98,7 +99,7 @@ func TestSuggestionRefusals(t *testing.T) {
 	<-o.events
 	many := make([]string, MaxSuggestionSources+1)
 	for i := range many {
-		many[i] = "DEMO-1"
+		many[i] = "DEMO-" + strconv.Itoa(i) // distinct: a repeated source counts once
 	}
 	assert.ErrorIs(t, o.SuggestInput("ENG-1", InputSuggestion{Text: "x", Sources: many}), ErrSuggestionInvalid)
 	assert.ErrorIs(t, o.SuggestInput("ENG-1", InputSuggestion{Text: "x", Sources: []string{strings.Repeat("s", MaxSuggestionSourceRunes+1)}}), ErrSuggestionInvalid)
@@ -119,6 +120,14 @@ func TestSuggestionIsRedacted(t *testing.T) {
 	require.NotNil(t, s)
 	assert.NotContains(t, s.Text, token)
 	assert.NotContains(t, s.Sources[0], token)
+}
+
+// TestSuggestionSourcesAreDistinct: a source named twice is kept once, in
+// the order first named (each source is shown, and keyed, by its text).
+func TestSuggestionSourcesAreDistinct(t *testing.T) {
+	o, state := suggestionRig(t)
+	state = suggest(t, o, state, "ENG-1", InputSuggestion{Text: "Round half-up.", Sources: []string{"DEMO-9", " DEMO-9 ", "https://example.com/adr", "DEMO-9"}})
+	assert.Equal(t, []string{"DEMO-9", "https://example.com/adr"}, state.InputRequiredIssues["ENG-1"].Suggestion.Sources)
 }
 
 // TestSuggestionSurvivesRestart: the draft is persisted with its waiting

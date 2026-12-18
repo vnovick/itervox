@@ -97,7 +97,9 @@ func normalizeSuggestion(s InputSuggestion) (InputSuggestion, error) {
 		if utf8.RuneCountInString(src) > MaxSuggestionSourceRunes {
 			return s, fmt.Errorf("%w: a source is longer than %d characters", ErrSuggestionInvalid, MaxSuggestionSourceRunes)
 		}
-		out.Sources = append(out.Sources, logging.RedactString(src))
+		if src = logging.RedactString(src); !slices.Contains(out.Sources, src) {
+			out.Sources = append(out.Sources, src)
+		}
 	}
 	if len(out.Sources) > MaxSuggestionSources {
 		return s, fmt.Errorf("%w: more than %d sources", ErrSuggestionInvalid, MaxSuggestionSources)
