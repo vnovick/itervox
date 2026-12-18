@@ -56,7 +56,9 @@ function styleShadow(root: ShadowRoot): void {
 /** The element's own API, beyond HTMLElement's. */
 export interface FloorElement extends HTMLElement {
   /** Who is where: people walk to their new places when it changes. */
-  input: FloorInput;
+  get input(): FloorInput;
+  /** A FloorInput, or its JSON (as React 19 passes the `input` attribute). */
+  set input(next: FloorInput | string);
   /** Plays cues (each id once, in id order). */
   play(cues: readonly FloorCue[]): void;
 }
@@ -105,9 +107,16 @@ export function defineFloorElement(tag = FLOOR_ELEMENT_TAG): CustomElementConstr
       return this.#input;
     }
 
-    set input(next: FloorInput) {
-      this.#input = next;
-      this.#view?.update(next);
+    /**
+     * A FloorInput, or its JSON: React 19 sets a custom element's known
+     * properties directly, so `<itervox-floor input='{…}'>` in JSX arrives
+     * here as a string. JSON that is not a FloorInput changes nothing.
+     */
+    set input(next: FloorInput | string) {
+      const value = typeof next === 'string' ? parseFloorInput(next) : next;
+      if (!value) return;
+      this.#input = value;
+      this.#view?.update(value);
     }
 
     play(cues: readonly FloorCue[]): void {
@@ -117,8 +126,8 @@ export function defineFloorElement(tag = FLOOR_ELEMENT_TAG): CustomElementConstr
     connectedCallback(): void {
       // A value set before the element was defined shadows the accessor.
       if (Object.prototype.hasOwnProperty.call(this, 'input')) {
-        const early = (this as { input?: FloorInput }).input;
-        delete (this as { input?: FloorInput }).input;
+        const early = (this as { input?: FloorInput | string }).input;
+        delete (this as { input?: FloorInput | string }).input;
         if (early) this.input = early;
       }
       if (!this.#host) {

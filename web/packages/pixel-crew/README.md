@@ -104,12 +104,15 @@ One file, no framework: load it, then give the element its input.
 
 <script type="module">
   const floor = document.querySelector('itervox-floor');
-  floor.input = nextInput; // people walk to their new places
+  floor.input = nextInput; // people walk to their new places (an object, or its JSON)
   floor.play([cue]); // see "Animations" below
   floor.addEventListener('floor-select', (e) => open(e.detail.identifier));
 </script>
 ```
 
+The `input` property takes the JSON text as well, so frameworks that set a
+custom element's properties rather than its attributes (React 19) work with
+`input='{…}'` in markup; text that is not a floor's input changes nothing.
 The element fits its width (portrait under 600 px unless
 `orientation="landscape"` or `"portrait"`), draws only while on screen and
 carries a small link to itervox.dev. It styles itself with a constructed

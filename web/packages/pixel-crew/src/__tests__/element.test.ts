@@ -153,6 +153,18 @@ describe('<itervox-floor>', () => {
     expect(playCue).toHaveBeenCalledTimes(1);
   });
 
+  it('takes JSON in its input property, as React 19 sets it, and ignores what is not a FloorInput', () => {
+    const t = tag();
+    defineFloorElement(t);
+    const el = document.createElement(t) as Floor;
+    document.body.append(el);
+    (el as { input: FloorInput | string }).input = JSON.stringify(input(['A-1', 'A-2']));
+    expect(label(el)).toBe('The floor: 2 agents.');
+    expect(el.input.local).toHaveLength(2);
+    (el as { input: FloorInput | string }).input = 'not json';
+    expect(label(el)).toBe('The floor: 2 agents.');
+  });
+
   it('keeps an input set before the element was defined', () => {
     const t = tag();
     const el = document.createElement(t) as Floor;
