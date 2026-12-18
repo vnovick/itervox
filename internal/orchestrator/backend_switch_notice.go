@@ -7,6 +7,7 @@ import (
 
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/knowledge"
+	"github.com/vnovick/itervox/internal/related"
 )
 
 // backendSwitchNoticeHeading is the heading of the daemon-owned prompt block
@@ -137,6 +138,7 @@ func runBindings(timestamp, handoffPath, prBaseBranch, evidencePath string, n *B
 		}
 	}
 	// The project brief: `project` is always bound (strict variables); the
-	// worker fills it when the run has project context.
-	return map[string]any{"run": run, "project": projectBindings("", knowledge.Block{})}
+	// worker fills it when the run has project context. So is `related`
+	// (manager.md §3), filled when the run has related work.
+	return map[string]any{"run": run, "project": projectBindings("", knowledge.Block{}), "related": related.Block{}.Binding()}
 }

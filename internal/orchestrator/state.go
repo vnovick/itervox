@@ -481,6 +481,11 @@ type RunEntry struct {
 	// dispatch (startRun) and never mutated; shared like MemoryIDs.
 	MemoryCandidateIDs []string
 	MemorySearch       string
+	// RelatedIDs are the identifiers of the issues in this run's `## Related
+	// work` block (docs/design/manager.md §3), in block order. Set once at
+	// dispatch (startRun) and never mutated; shared with snapshot copies
+	// like MemoryIDs.
+	RelatedIDs []string
 	// PromptDigest / PromptParts identify the prompt version the run was
 	// dispatched with (#186): SHA-256 over SOUL.md, INSTRUCTIONS.md, the
 	// resolved rules, the memory block (#202) and the prompt template (see
@@ -579,6 +584,9 @@ type CompletedRun struct {
 	// for the run and how (see RunEntry); empty when memory was off.
 	MemoryCandidateIDs []string `json:"memoryCandidateIDs,omitempty"`
 	MemorySearch       string   `json:"memorySearch,omitempty"`
+	// RelatedIDs are the issues the run's `## Related work` block listed
+	// (docs/design/manager.md §3); empty when it had none.
+	RelatedIDs []string `json:"relatedIDs,omitempty"`
 	// RunID is the run's ID (#125, #186); empty for entries written before
 	// it was recorded.
 	RunID string `json:"runID,omitempty"`

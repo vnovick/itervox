@@ -507,6 +507,23 @@ only the event loop mutates them.
   description (issue data). `TestNoProjectWideTrackerTextWithoutApprovedBrief`
   pins it. `knowledge.*` is
   load-time config, NOT in the cfgMu allowlist.
+- **Related work** (docs/design/manager.md §3, `internal/related`) is NOT
+  `State`: the index lives in `relatedCache` (its own lock) and is built by
+  ONE goroutine joined by `relatedWg` (`related_index.go`), on a coalescing
+  nudge (Run start, each successful poll, each run's exit,
+  `NoteRelatedWorkChanged` from the plan service) at most every
+  `relatedRebuildGap`. A build reads `Snapshot()`, the tracked issues
+  (`RelatedSources.Issues`, wired only when the tracker lists from this
+  machine — the tracker store or local files; else the polled issues), the
+  plans (`RelatedSources.Plans`; the orchestrator never imports
+  `issueplan`), worktree handoff titles and the live/continuing runs'
+  `WorktreeDiff`. `startRun` only reads the cache (`resolveRunRelated`: the
+  declared links come from the loop's own `DependencyAudit`/`InferredDeps`
+  and the goal-chain cache); an index not built yet gives no block, never a
+  wait. The block carries titles and links only — never another issue's
+  description, comments, plan or handoff text
+  (`TestRelatedBlockHasNoForeignIssueText`). `related.*` is load-time
+  config, NOT in the cfgMu allowlist.
 - `DispatchPressure` records, per tick, whether dispatch was *slot-bound*
   (no free slots with eligible work waiting) or *dependency-bound* (free
   slots that went unused because remaining candidates were blocked). It is
@@ -900,7 +917,12 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   every trusted block follows it; a template printing `{{ project.* }}`
   suppresses it. `TestProjectContextBlockInPromptAfterIssueAndInDigest`
   pins its place; the approved brief is a digest component (`knowledge`)
-  only when present. Concatenated and passed to the agent subprocess via
+  only when present. The `## Related work` block (`related.enabled`,
+  manager.md §3) follows the project context, same rules: `{{ related }}`
+  (or a field) suppresses it, a digest component (`related`) and
+  `RunEntry.RelatedIDs` only when present
+  (`TestRelatedBlockInPromptAfterProjectContextAndInDigest`,
+  `TestNoRelatedBlockIsByteIdenticalToBefore`). Concatenated and passed to the agent subprocess via
   stdin/argv depending on backend. SOUL is the compact identity ("who you
   are"); INSTRUCTIONS is the operational/behavioural rules; the playbook is
   how to approach this kind of task. `TestPromptAssemblyOrderRulesMemorySoul`
@@ -1099,6 +1121,11 @@ knowledge (the project brief: sources, cited brief compile, staleness,
            tracker or agent; imported by orchestrator, server and
            cmd/itervox)
 
+related (related work, docs/design/manager.md §3: the index, the
+         relevance bar and the `## Related work` block — imports logging
+         and memory (BM25 terms and formula); pure, no tracker, files or
+         network; imported by orchestrator and cmd/itervox)
+
 gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
          & co. and requires a dir; audited by TestNoRawGitExecOutsideGitexec)
 
@@ -1137,7 +1164,7 @@ guardrails (agent shims, pre-push hook, approval broker, `itervox hook`
 orchestrator (single-goroutine state machine — imports agent, agentactions,
               atomicfs, attest, config, depsanalysis, domain, egress, extsessions, guardrails,
               knowledge, logbuffer, logging, memory, metrics, outbox, playbook, prdetector,
-              procgroup, prompt, rules, sysmon, tracker, workspace)
+              procgroup, prompt, related, rules, sysmon, tracker, workspace)
 
 prwatch (GitHub PR events for managed PRs: webhook handler + conditional-
          request poller — imports metrics, tracker; used by cmd/itervox)

@@ -9,6 +9,7 @@ import (
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/memory"
 	"github.com/vnovick/itervox/internal/playbook"
+	"github.com/vnovick/itervox/internal/related"
 	"github.com/vnovick/itervox/internal/rules"
 )
 
@@ -61,6 +62,10 @@ type runHandle struct {
 	// with (the project brief, knowledge.PromptBrief form), "" for none.
 	// Set by startRun before the worker starts and never changed.
 	knowledgeBrief string
+	// related is the related-work block the run was dispatched with
+	// (docs/design/manager.md §3), picked by startRun from the index cache;
+	// empty for none. Set before the worker starts and never changed.
+	related related.Block
 	// usage is the run's latest cumulative usage, recorded by its worker
 	// after every turn whatever the turn's outcome (#136). The worker's exit
 	// carries it, so the event loop settles a run's final usage even when
@@ -227,6 +232,10 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 	// The project brief: read from disk like the rules and memory, part
 	// of the prompt version when present.
 	h.knowledgeBrief = o.resolveRunKnowledge(entry)
+	// Related work (manager.md §3): picked from the index's cache, never a
+	// wait; part of the prompt version and the run's record when present.
+	h.related = o.resolveRunRelated(state, entry)
+	entry.RelatedIDs = h.related.IDs()
 	// #186: the prompt version this run is dispatched with.
 	// Packs (docs/design/packs.md §8): the pack the profile came from.
 	// cfg.Packs is load-time (not a cfgMu field).
@@ -235,6 +244,7 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 	}
 	pc := o.runPromptComponents(entry, h.rules, h.memory, h.playbook.Playbook.Block(), h.taskBlock)
 	pc.knowledge = h.knowledgeBrief
+	pc.related = h.related.Text
 	entry.PromptDigest, entry.PromptParts = pc.digest()
 	// Approval integrity: what governs the run now, to compare at its exit;
 	// a change since the previous dispatch is raised while runs are active.

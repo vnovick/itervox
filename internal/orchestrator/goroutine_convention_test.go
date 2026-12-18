@@ -39,7 +39,9 @@ func TestEventLoopGoroutinesAreWaitgroupTracked(t *testing.T) {
 		// #202: the memory usage writes.
 		"memory.go",
 		// #203: lesson drafting.
-		"lessons.go"}
+		"lessons.go",
+		// Related work (manager.md §3.3): the index goroutine.
+		"related_index.go"}
 
 	knownWGs := map[string]struct{}{
 		"autoClearWg":  {},
@@ -52,6 +54,8 @@ func TestEventLoopGoroutinesAreWaitgroupTracked(t *testing.T) {
 		"memoryWg": {},
 		// #203: joined in Run after the loop.
 		"lessonWg": {},
+		// Related work: joined in Run after the loop.
+		"relatedWg": {},
 	}
 
 	var violations []string
