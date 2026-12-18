@@ -12,6 +12,7 @@ import (
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/answers"
 	"github.com/vnovick/itervox/internal/logging"
+	"github.com/vnovick/itervox/internal/memory"
 	"github.com/vnovick/itervox/internal/metrics"
 )
 
@@ -170,8 +171,49 @@ func (o *Orchestrator) recordAnswer(entry *InputRequiredEntry, answer, via strin
 		e.Draft, e.DraftedBy = answers.DraftOutcome(s.Text, answer), s.DraftedBy
 	}
 	goSafe(&o.answersWg, "answers-log", entry.Identifier, func() {
-		if _, err := l.Append(e); err != nil {
+		stored, err := l.Append(e)
+		if err != nil {
 			slog.Warn("orchestrator: answered question not logged", "identifier", e.Identifier, "error", err)
+			return
 		}
+		o.proposeRepeatedAnswer(l, stored)
 	}, nil)
+}
+
+// proposeRepeatedAnswer proposes a memory entry when a person's answer
+// repeats the answer people gave the same question on other issues
+// (answers.FindRepeat, docs/design/manager.md §5). It goes through the
+// lesson proposal path: a rejected one stays rejected, a duplicate bumps
+// the existing lesson, and nothing reaches a prompt before it is approved
+// (unless memory.lessons.auto_approve says so). On the answers goroutine,
+// never the event loop: the loop hears of it only as a feed event.
+func (o *Orchestrator) proposeRepeatedAnswer(l *answers.Log, latest answers.Entry) {
+	if !o.lessonsOn() {
+		return
+	}
+	entries, err := l.Read()
+	if err != nil {
+		return
+	}
+	rep, ok := answers.FindRepeat(entries, latest)
+	if !ok {
+		return
+	}
+	lc := o.cfg.Memory.Lessons
+	store := memory.Store{WorkflowPath: o.cfg.WorkflowPath}
+	opts := memory.ProposeOptions{Scope: memory.Scope(lc.Scope), AutoApprove: map[memory.Scope]bool{
+		memory.ScopePrivate: lc.AutoApprove(string(memory.ScopePrivate)),
+		memory.ScopeProject: lc.AutoApprove(string(memory.ScopeProject)),
+	}}
+	res, err := store.ProposeLesson(memory.RepeatedAnswerEntry(rep.Question, rep.Answer, rep.Issues), opts)
+	if err != nil {
+		slog.Warn("orchestrator: repeated answer not proposed as memory", "identifier", latest.Identifier, "error", err)
+		return
+	}
+	slog.Info("orchestrator: a question answered the same way on several issues",
+		"identifier", latest.Identifier, "issues", len(rep.Issues), "outcome", res.Outcome, "memory_id", res.Entry.ID)
+	if res.Outcome == memory.LessonProposed || res.Outcome == memory.LessonApproved {
+		o.RecordFeedEvent(FeedEvent{Kind: FeedLessonProposed, Identifier: latest.Identifier,
+			Payload: FeedPayload{Outcome: string(res.Outcome), MemoryID: res.Entry.ID}})
+	}
 }

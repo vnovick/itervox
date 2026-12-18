@@ -44,6 +44,10 @@ const (
 	// failed attempts, a steer, or a long turn count); the lesson is a
 	// recipe: what worked and the verification that proved it (#217).
 	TriggerRecipe LessonTrigger = "recipe"
+	// TriggerRepeatedAnswer: people answered the same question the same way
+	// on several issues (docs/design/manager.md §5); the lesson is the
+	// answer, so the next agent has it in its prompt and stops asking.
+	TriggerRepeatedAnswer LessonTrigger = "repeated_answer"
 )
 
 // Lesson is the review record of a lesson entry.
@@ -86,7 +90,7 @@ var lessonKeys = []string{"trigger", "situation", "wentWrong", "worked", "correc
 // LessonTriggers lists the triggers.
 var LessonTriggers = []LessonTrigger{
 	TriggerInputReply, TriggerSteering, TriggerFailedThenSucceeded,
-	TriggerReviewerAsk, TriggerRevertedPR, TriggerRecipe,
+	TriggerReviewerAsk, TriggerRevertedPR, TriggerRecipe, TriggerRepeatedAnswer,
 }
 
 func validateLesson(l *Lesson) error {
@@ -201,6 +205,7 @@ var triggerConfidence = map[LessonTrigger]float64{
 	TriggerReviewerAsk:         0.6,
 	TriggerRevertedPR:          0.7,
 	TriggerRecipe:              0.6,
+	TriggerRepeatedAnswer:      0.7,
 }
 
 // confidenceStep is how much each repeat sighting raises confidence, up to
@@ -281,6 +286,32 @@ func NewLessonEntry(c Candidate, d Draft) Entry {
 	if c.Profile != "" {
 		e.Profiles = []string{c.Profile}
 	}
+	return e
+}
+
+// RepeatedAnswerEntry is the proposed entry for a question people answered
+// the same way on several issues (TriggerRepeatedAnswer): "When an agent
+// asks “…”: <the answer>." The issues are its evidence, the answer its
+// correction (so a rejected one is not proposed again).
+func RepeatedAnswerEntry(question, answer string, issues []string) Entry {
+	q := strings.TrimRight(boundText(oneLine(question), 300), " ")
+	a := boundText(oneLine(answer), 1200)
+	situation := "an agent asks “" + q + "”"
+	if len(issues) > 0 {
+		situation += " (answered the same way on " + strings.Join(issues, ", ") + ")"
+	}
+	last := ""
+	if len(issues) > 0 {
+		last = issues[len(issues)-1]
+	}
+	cand := Candidate{Trigger: TriggerRepeatedAnswer, Issue: last, Situation: situation, Corrections: []string{answer}}
+	d := Draft{
+		Text:      boundText("When an agent asks “"+q+"”: "+sentence(a), MaxTextBytes),
+		Situation: boundText(situation, 600), Worked: a, DraftedBy: "template",
+	}
+	e := NewLessonEntry(cand, d)
+	e.Lesson.Evidence = max(len(issues), 1)
+	e.Tags = append(e.Tags, "answers")
 	return e
 }
 
