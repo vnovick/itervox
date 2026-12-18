@@ -224,7 +224,14 @@ func (r *runContextReporter) flush() {
 	if r.stopped || r.cur == r.sent {
 		return
 	}
-	r.sendLocked(r.now())
+	// A turn's end may have sent since this timer was set: the interval
+	// still holds, so wait out the rest of it.
+	now := r.now()
+	if since := now.Sub(r.lastSent); since < r.interval {
+		r.flushStop = r.after(r.interval-since, r.flush)
+		return
+	}
+	r.sendLocked(now)
 }
 
 // endTurn flushes the turn's final result and banks its tool calls.

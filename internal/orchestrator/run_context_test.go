@@ -319,6 +319,21 @@ func TestRunContextSendsHeldUpdateWhenIntervalEnds(t *testing.T) {
 	f.rep.endTurn(partial)
 	assert.Equal(t, 0, f.drain(t), "nothing new: the end-of-turn flush has nothing to send")
 
+	// A flush that comes due less than an interval after a turn's end sent
+	// waits out the rest of the interval: never two updates in one.
+	f.clock = f.clock.Add(100 * time.Millisecond)
+	partial = f.feed(t, partial, agent.ParseLine, claudeToolLine("Grep", map[string]any{"pattern": "a"}))
+	f.clock = f.clock.Add(100 * time.Millisecond)
+	f.rep.endTurn(agent.ApplyEvent(partial, mustParse(t, claudeToolLine("Glob", map[string]any{"pattern": "*.go"}))))
+	require.Equal(t, 1, f.drain(t), "the end of the turn sends at once")
+	_ = f.feed(t, agent.TurnResult{}, agent.ParseLine, claudeToolLine("Read", map[string]any{"file_path": "c.go"}))
+	f.clock = f.clock.Add(700 * time.Millisecond)
+	f.fire(t) // the timer set before the turn ended
+	assert.Equal(t, 0, f.drain(t), "0.7 s after the last send: still held")
+	f.clock = f.clock.Add(300 * time.Millisecond)
+	f.fire(t)
+	assert.Equal(t, 1, f.drain(t), "sent once the interval is up")
+
 	// Once the worker is done, a pending flush is cancelled and sends nothing.
 	f.clock = f.clock.Add(100 * time.Millisecond)
 	_ = f.feed(t, agent.TurnResult{}, agent.ParseLine, claudeToolLine("Grep", map[string]any{"pattern": "x"}))
