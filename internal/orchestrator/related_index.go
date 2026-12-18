@@ -259,7 +259,9 @@ func (o *Orchestrator) relatedCorpus(ctx context.Context, now time.Time) related
 	}
 	for _, id := range relatedHandoffWorktrees(snap, o.RunHistory()) {
 		for _, h := range o.Handoffs(id) {
-			if !h.Partial {
+			// A finished run's own heading says what it changed; a file
+			// without one is titled by its name, which says nothing.
+			if !h.Partial && h.Title != path.Base(h.Path) {
 				c.Handoffs[id] = append(c.Handoffs[id], h.Title)
 			}
 		}

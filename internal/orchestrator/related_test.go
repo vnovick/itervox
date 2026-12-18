@@ -453,6 +453,12 @@ func TestRelatedCorpusReadsPlansDiffsHandoffsAndPRs(t *testing.T) {
 	require.NoError(t, os.MkdirAll(hd, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(hd, "2026-12-01T10-00-00.000Z_implementer.md"),
 		[]byte("# FOREIGN-HANDOFF-MARK wired the CSV writer\n\nbody"), 0o644))
+	// No heading: titled by its file name, which is not indexed.
+	require.NoError(t, os.WriteFile(filepath.Join(hd, "2026-12-02T10-00-00.000Z_implementer.md"),
+		[]byte("> Synthesized handoff\n\nno summary"), 0o644))
+	// A run that did not finish.
+	require.NoError(t, os.WriteFile(filepath.Join(hd, "2026-12-03T10-00-00.000Z_implementer.partial.md"),
+		[]byte("# half done"), 0o644))
 
 	state := NewState(cfg)
 	state.Running["id1"] = &RunEntry{Issue: issues[0]}
