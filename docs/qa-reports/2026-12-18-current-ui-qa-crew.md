@@ -2,7 +2,7 @@
 
 ## Summary
 
-- **Commit:** `625b22af` (PR #380). Fixes from this pass: `f5accc61`, `a7815a69`, `169d21a7`, `680e6950`.
+- **Commit:** `625b22af` (PR #380). Fixes from this pass: `f5accc61`, `a7815a69`, `169d21a7`, `680e6950`, `419825ca`.
 - **Branch:** `claude/crew-mode-prototype`
 - **Lane:** both, plus a real editor:
   - route-mocked (`playwright.ui.config.ts`);
@@ -65,10 +65,10 @@ None. The editor run found no crash, no data loss (a checkout over uncommitted c
    - Found against the real daemon. The run is both running and at the help desk; its two entries shared one key, which also makes React warn in development builds.
    - Fix: a run at the help desk is not seated too. A test fails without it.
    - Screenshot: `floor-desktop-live-daemon-before-fix.webp`.
-6. **A run's first tool call never reached its activity bubble or the "Now" panel**, nor did any call soon after another (`169d21a7`).
+6. **A run's first tool call never reached its activity bubble or the "Now" panel**, nor did any call soon after another (`169d21a7`, `419825ca`).
    - Cause: the reporter's one-update-a-second limit dropped what it held back until the agent's next event.
    - Effect: a long command showed the tool before it, and a command held for approval showed nothing for its whole wait.
-   - Fix: the held update is sent when the second is up.
+   - Fix: the held update is sent when the second is up, and never less than a second after the update before it, including the one a turn's end sends (`419825ca`).
    - Tests: `TestRunContextSendsHeldUpdateWhenIntervalEnds` (fails without the fix) and `TestRunContextTrailingFlushIsRaceFree` (`-race`).
    - On the real daemon, every run's first tool now shows within a second.
 
