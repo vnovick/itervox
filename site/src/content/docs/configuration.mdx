@@ -1436,6 +1436,30 @@ Zero or negative limits fall back to their defaults.
 
 ---
 
+## related
+
+[Related work](/guides/project-brief/#related-work-in-every-run): a short `## Related work` block in every run, listing the other issues that matter to the run's issue. Issues are picked without a model call, from data Itervox already holds: linked issues (blockers, parent and sub-issues, inferred dependencies), issues that change the same files, and issues with similar text. The block names them by identifier, title, state and link only, never their descriptions or comments. Works with every tracker. A layered section: set it in `.itervox/settings.jsonc`. Read at startup.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `false` | Give runs the block and show a **Related** section in the dashboard's issue detail. Off, runs get nothing and their prompt digests are unchanged. |
+| `max_items` | int | `5` | The most issues a block lists (up to 20). A ceiling, not a target: most runs get none to three. |
+| `token_budget` | int | `400` | The most tokens (estimated at four bytes each) the block may take. Lines that do not fit are left out, weakest last. |
+| `max_age_days` | int | `90` | Leave out finished issues last active longer ago than this, unless they are linked to the run's issue. |
+
+Zero or negative values fall back to their defaults.
+
+```jsonc
+// .itervox/settings.jsonc
+{
+  "related": { "enabled": true }
+}
+```
+
+With Linear or GitHub, related work reads the [tracker store](#tracker) (on by default), so it can list issues in every state at no tracker request. With `tracker.store.enabled: false` it covers only the issues each poll returns: the active ones.
+
+---
+
 ## hub
 
 The machine's itervox hub (#228): the first daemon started on a machine serves
@@ -1941,6 +1965,7 @@ The body of `WORKFLOW.md` (everything after the closing `---`) is a [Liquid](htt
 | `updated_at` | string | Issue last update timestamp (ISO 8601). |
 | `attempt` | int\|null | Current retry attempt number. `null` on the first attempt. |
 | `project` | object | The run's [project context](/guides/project-brief/) (`knowledge.enabled`): `project.context` is the whole delimited `## Project context` block, `project.brief` the approved brief, `project.goal_chain` the initiative → project → milestone → parent list, `project.slug` the issue's project. Empty strings when the run has none. Printing any of them turns off the automatic block. |
+| `related` | object | The run's [related work](/guides/project-brief/#related-work-in-every-run) (`related.enabled`): `{{ related }}` prints the whole `## Related work` block, `related.list` just its item lines, `related.ids` the identifiers it lists. Empty when the run has none. Printing any of them turns off the automatic block. |
 | `rules` | object | The run's [rules](#rules-layered-jsonc). `{{ rules }}` prints the `## Rules` block; `rules.must` and `rules.should` print one severity's list; `rules.ids` and `rules.hash` describe the set. Printing it turns off the automatic block. Also available in SOUL.md, INSTRUCTIONS.md and automation instructions. |
 
 ### Example template
