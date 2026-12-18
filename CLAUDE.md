@@ -140,8 +140,13 @@ route table (viewer/operator routes only — fail closed). Every Slack action
 needs an allow-listed Slack user (`hub.slack.allowed_users`, empty = nobody),
 a value the hub signed (HMAC binding project, member, issue, run, kind), a
 still-pending request and a first use; a reply is provide-input with
-`via: "slack"`, never `fromAgent`. Slack tokens live in `~/.itervox/hub/.env`,
-never in settings or logs.
+`via: "slack"`, never `fromAgent`. A drafted answer (`input_suggested`, a
+notification kind routed to Slack by default) is posted in its question's
+thread with a box that opens with the draft (`internal/hub/slack/drafts.go`);
+the box is signed like any reply box, and the channel's per-request message
+refs (bounded, expiring with the action TTL) are hub-side state used only to
+thread the draft and mark both messages answered. Slack tokens live in
+`~/.itervox/hub/.env`, never in settings or logs.
 
 ### `orchestrator.State` is a value type
 
@@ -286,6 +291,25 @@ only the event loop mutates them.
   does not rehydrate an input-required entry from that same comment again; a
   new question still blocks. Event-loop state, persisted as `dismissed` in
   `input_required.json`, pruned when the issue turns terminal, bounded (500).
+- `InputRequiredEntry.Suggestion` is a waiting question's drafted answer
+  (`suggest_input`, docs/design/manager.md §4.4): event-loop state, set only
+  by `EventInputSuggested`, which `SuggestInput` sends without blocking from
+  the agent-grant route (`POST /api/v1/agent-actions/{identifier}/suggest-input`,
+  action `suggest_input`); persisted with the entry in `input_required.json`
+  and gone when the question is answered or dismissed. The loop refuses a
+  draft for an issue that waits on nothing, for a guardrail approval, and a
+  second draft. A draft never answers: every surface sends it as a person's
+  ordinary provide-input. Its feed event (`input_suggested`) carries the
+  drafting profile only, never the text.
+- The **answers log** (`internal/answers`, `answers.jsonl` in the daemon's
+  log directory, bounded 1000 entries / 180 days, redacted, its own lock) is
+  NOT `State`: the `EventProvideInput` handler and the tracker-reply path
+  hand each answer to `recordAnswer`, which writes it on a `goSafe`
+  goroutine joined by `answersWg`. On that goroutine a person's answer that
+  repeats the answer given to the same question on `answers.RepeatIssues`
+  issues (negation kept, `answers.FindRepeat`) proposes a `repeated_answer`
+  lesson through `memory.Store.ProposeLesson` (rejections and duplicates
+  as for any lesson) and tells the loop only through `RecordFeedEvent`.
 - `PendingRestacks` holds dependents whose blockers landed while they were
   running: the restack is never run under an agent, so it is deferred to the
   first dependency audit that finds the issue idle (dropped if it is blocked
@@ -507,6 +531,23 @@ only the event loop mutates them.
   description (issue data). `TestNoProjectWideTrackerTextWithoutApprovedBrief`
   pins it. `knowledge.*` is
   load-time config, NOT in the cfgMu allowlist.
+- **Related work** (docs/design/manager.md §3, `internal/related`) is NOT
+  `State`: the index lives in `relatedCache` (its own lock) and is built by
+  ONE goroutine joined by `relatedWg` (`related_index.go`), on a coalescing
+  nudge (Run start, each successful poll, each run's exit,
+  `NoteRelatedWorkChanged` from the plan service) at most every
+  `relatedRebuildGap`. A build reads `Snapshot()`, the tracked issues
+  (`RelatedSources.Issues`, wired only when the tracker lists from this
+  machine — the tracker store or local files; else the polled issues), the
+  plans (`RelatedSources.Plans`; the orchestrator never imports
+  `issueplan`), worktree handoff titles and the live/continuing runs'
+  `WorktreeDiff`. `startRun` only reads the cache (`resolveRunRelated`: the
+  declared links come from the loop's own `DependencyAudit`/`InferredDeps`
+  and the goal-chain cache); an index not built yet gives no block, never a
+  wait. The block carries titles and links only — never another issue's
+  description, comments, plan or handoff text
+  (`TestRelatedBlockHasNoForeignIssueText`). `related.*` is load-time
+  config, NOT in the cfgMu allowlist.
 - `DispatchPressure` records, per tick, whether dispatch was *slot-bound*
   (no free slots with eligible work waiting) or *dependency-bound* (free
   slots that went unused because remaining candidates were blocked). It is
@@ -900,7 +941,12 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   every trusted block follows it; a template printing `{{ project.* }}`
   suppresses it. `TestProjectContextBlockInPromptAfterIssueAndInDigest`
   pins its place; the approved brief is a digest component (`knowledge`)
-  only when present. Concatenated and passed to the agent subprocess via
+  only when present. The `## Related work` block (`related.enabled`,
+  manager.md §3) follows the project context, same rules: `{{ related }}`
+  (or a field) suppresses it, a digest component (`related`) and
+  `RunEntry.RelatedIDs` only when present
+  (`TestRelatedBlockInPromptAfterProjectContextAndInDigest`,
+  `TestNoRelatedBlockIsByteIdenticalToBefore`). Concatenated and passed to the agent subprocess via
   stdin/argv depending on backend. SOUL is the compact identity ("who you
   are"); INSTRUCTIONS is the operational/behavioural rules; the playbook is
   how to approach this kind of task. `TestPromptAssemblyOrderRulesMemorySoul`
@@ -963,7 +1009,8 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   package's process-wide lock.
 - **Lessons (#203)** are `lesson` memory entries Itervox proposes itself
   (`status: proposed`, never used until approved). Detection is event-loop
-  only: `EventProvideInput` / a tracker reply (`applyReplyChecks`) →
+  only: a person's `EventProvideInput` (never an agent's answer, `FromAgent`)
+  / a tracker reply (`applyReplyChecks`) →
   `observeInputReply`, `EventSessionMessageDelivered` → `observeSteers`, and a
   worker's `TerminalSucceeded` after a failed/stalled run → `observeRunSucceeded`.
   The loop records corrections in `State.LessonCorrections`, applies the
@@ -975,7 +1022,12 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   falling back to `memory.TemplateDraft`. Tests must use fake runners
   (`gateRunner`, `blockedRunner`); never a real CLI. `memory.lessons.*` is
   load-time config, NOT in the cfgMu list. Rejections live in
-  `.itervox/lessons-rejected.json` (normalized words + fingerprint).
+  `.itervox/lessons-rejected.json` (normalized words + fingerprint, and
+  the signed words that keep a lesson's opposite apart). Lesson matching
+  (`memory.Similarity`) keeps negation (`signedWords`,
+  `lessons_negation.go`): "Do not round totals" and "Round totals" are
+  different lessons; a rejection recorded without signed words still
+  matches both (fail closed).
 - **Git policy.** `.itervox/agents/**` is committable — `itervox init` patches the
   root `.gitignore` so the files are not swept under a broad `.itervox/` ignore.
   Conversely, `.itervox/HEARTBEAT.md`, `.itervox/.env`, runtime queue files, and
@@ -1093,11 +1145,20 @@ memory (managed memory files, BM25/hybrid selection and the `## Memory`
         block — imports atomicfs, config, logging, metrics; imported by
         orchestrator, server and cmd/itervox)
 
+answers (the answers log and repeated-answer detection — imports
+         atomicfs, logging, memory; imported by orchestrator and
+         cmd/itervox)
+
 knowledge (the project brief: sources, cited brief compile, staleness,
            proposals, approve/reject, the `## Project context` block —
            imports domain, atomicfs, logging; files only, never a
            tracker or agent; imported by orchestrator, server and
            cmd/itervox)
+
+related (related work, docs/design/manager.md §3: the index, the
+         relevance bar and the `## Related work` block — imports logging
+         and memory (BM25 terms and formula); pure, no tracker, files or
+         network; imported by orchestrator and cmd/itervox)
 
 gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
          & co. and requires a dir; audited by TestNoRawGitExecOutsideGitexec)
@@ -1135,9 +1196,9 @@ guardrails (agent shims, pre-push hook, approval broker, `itervox hook`
             procgroup; never orchestrator or server)
 
 orchestrator (single-goroutine state machine — imports agent, agentactions,
-              atomicfs, attest, config, depsanalysis, domain, egress, extsessions, guardrails,
+              answers, atomicfs, attest, config, depsanalysis, domain, egress, extsessions, guardrails,
               knowledge, logbuffer, logging, memory, metrics, outbox, playbook, prdetector,
-              procgroup, prompt, rules, sysmon, tracker, workspace)
+              procgroup, prompt, related, rules, sysmon, tracker, workspace)
 
 prwatch (GitHub PR events for managed PRs: webhook handler + conditional-
          request poller — imports metrics, tracker; used by cmd/itervox)

@@ -185,6 +185,8 @@ func initSoulContent(profile string) string {
 		return prReviewerSoul
 	case qaProfileName:
 		return qaSoul
+	case managerProfileName:
+		return managerSoul
 	case initDepsAnalyzerProfileName:
 		return `# deps-analyzer SOUL
 
@@ -283,6 +285,8 @@ func initInstructionsContent(profile string, runner string) string {
 		return prReviewerInstructions
 	case qaProfileName:
 		return qaInstructions
+	case managerProfileName:
+		return managerInstructions
 	case initDepsAnalyzerProfileName:
 		return `# deps-analyzer INSTRUCTIONS
 
@@ -353,7 +357,7 @@ the dashboard miss an inferred relation over showing a false one.
 - Use repository evidence when the answer depends on code: read files and run read-only commands; change nothing.
 - Send the answer once, with ` + "`itervox action provide-input`" + `. It resumes the blocked agent; then stop. Itervox gives this run one turn, so do not wait for or repeat anything.
 - Ask for human input if the requested decision is ambiguous or high risk: do not call provide-input then, so a human answers.
-- Other automations that use this profile (failure triage) say what they want in their instructions; the same read-only scope applies.
+- Other automations that use this profile say what they want in their instructions; the same read-only scope applies.
 
 ## Done Criteria
 - The answer was sent once and is concise enough to unblock the waiting run.

@@ -65,6 +65,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	o.startPersistence()
 	o.startExternalSessionDiscovery(ctx) // #178 step 3
 	o.warmMemoryAtStart(ctx)             // hybrid memory search: off-loop embeddings warm-up
+	o.startRelatedIndex(ctx)             // related work: the off-loop index (manager.md §3.3)
 	tick := time.NewTimer(0)
 	defer tick.Stop()
 
@@ -162,8 +163,10 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	o.commentWg.Wait()
 	o.prRetargetWg.Wait()
 	o.memoryWg.Wait()    // #202: memory usage writes
+	o.answersWg.Wait()   // answers log appends (recordAnswer)
 	o.lessonWg.Wait()    // #203: lesson drafting
 	o.knowledgeWg.Wait() // project brief refreshes
+	o.relatedWg.Wait()   // the related-work index (manager.md §3.3)
 	o.depsRefreshWg.Wait()
 	o.trackerReadsWg.Wait() // #187: off-loop polls and claim reads (ctx cancelled)
 	o.extSessionsWg.Wait()
@@ -1176,7 +1179,8 @@ func (o *Orchestrator) applyReplyChecks(ctx context.Context, state State, res *t
 		delete(state.InputRequiredIssues, identifier)
 		state.PendingInputResumes[identifier] = buildPendingInputResumeEntry(entry, replyComment.Body)
 		o.emitFeed(&state, FeedInputAnswered, identifier, FeedPayload{Via: "tracker", Actor: trackerActor(replyComment)}) // #213
-		o.observeInputReply(&state, entry, replyComment.Body)                                                             // #203
+		o.recordAnswer(entry, replyComment.Body, "tracker")
+		o.observeInputReply(&state, entry, replyComment.Body) // #203
 	}
 	return state
 }
@@ -1982,9 +1986,12 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			actor = ""
 		}
 		o.emitFeed(&state, FeedInputAnswered, ev.Identifier, FeedPayload{Via: via, Actor: actor})
+		o.recordAnswer(entry, ev.Message, via)
 		slog.Info("orchestrator: user provided input, queued pending resume",
 			"identifier", ev.Identifier, "session_id", entry.SessionID)
-		o.observeInputReply(&state, entry, ev.Message) // #203
+		if !ev.FromAgent { // #203: an agent's answer is not a human correction
+			o.observeInputReply(&state, entry, ev.Message)
+		}
 		// Post the user's reply so the conversation is visible in the
 		// tracker. Enqueued after the question (see postInputRequiredComment).
 		// A failed reply enqueue only loses the tracker mirror: the resume
@@ -1998,6 +2005,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 		if o.OnStateChange != nil {
 			o.OnStateChange()
 		}
+
+	case EventInputSuggested:
+		o.handleInputSuggested(&state, ev)
 
 	case EventDismissInput:
 		entry, ok := state.InputRequiredIssues[ev.Identifier]
@@ -3198,6 +3208,7 @@ func (o *Orchestrator) recordHistory(liveEntry *RunEntry, issue domain.Issue, fi
 		run.MemoryIDs = liveEntry.MemoryIDs // #202
 		run.MemoryCandidateIDs = liveEntry.MemoryCandidateIDs
 		run.MemorySearch = liveEntry.MemorySearch
+		run.RelatedIDs = liveEntry.RelatedIDs     // manager.md §3
 		run.RunID = liveEntry.RunID               // #186
 		run.PromptDigest = liveEntry.PromptDigest // #186
 		run.PromptParts = liveEntry.PromptParts   // #186
@@ -3234,6 +3245,8 @@ func (o *Orchestrator) recordHistory(liveEntry *RunEntry, issue domain.Issue, fi
 	// Reset the per-identifier counter so the next run starts fresh — without
 	// this a long-lived issue accumulates comment counts across multiple runs.
 	o.ResetCommentCount(issue.Identifier)
+	// Its handoffs and diff changed: the related-work index is rebuilt soon.
+	o.nudgeRelated()
 }
 
 // runStartsAReview reports whether a successful exit of the finished run

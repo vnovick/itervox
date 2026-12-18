@@ -33,21 +33,30 @@ const notificationsVersion = 1
 const (
 	KindInputRequired     = "input_required"
 	KindGuardrailApproval = "guardrail_approval"
-	KindRunFailed         = "run_failed"
-	KindReviewVerdict     = "review_verdict"
-	KindPRMerged          = "pr_merged"
-	KindLessonProposed    = "lesson_proposed"
-	KindDispatchPaused    = "dispatch_paused"
+	// KindInputSuggested is a drafted answer on a waiting question
+	// (suggest_input, docs/design/manager.md §4.5): Slack posts it in the
+	// question's thread, ready to send.
+	KindInputSuggested = "input_suggested"
+	KindRunFailed      = "run_failed"
+	KindReviewVerdict  = "review_verdict"
+	KindPRMerged       = "pr_merged"
+	KindLessonProposed = "lesson_proposed"
+	KindDispatchPaused = "dispatch_paused"
 )
 
 // NotificationKinds lists every notification kind, in display order.
 var NotificationKinds = []string{
-	KindInputRequired, KindGuardrailApproval, KindRunFailed, KindReviewVerdict,
+	KindInputRequired, KindGuardrailApproval, KindInputSuggested, KindRunFailed, KindReviewVerdict,
 	KindPRMerged, KindLessonProposed, KindDispatchPaused,
 }
 
 // urgentKinds are delivered at once and never batched into a digest.
-var urgentKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true}
+var urgentKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindInputSuggested: true}
+
+// defaultRoutes are kinds whose built-in route is a few channels, not all
+// or none: a drafted answer goes to Slack, where it arrives ready to send;
+// the question itself already reached every channel.
+var defaultRoutes = map[string][]string{KindInputSuggested: {ChannelSlack}}
 
 // defaultOnKinds go to every enabled channel unless a project says
 // otherwise; every other kind is off by default.
@@ -107,8 +116,8 @@ type ProjectNotificationSettings struct {
 }
 
 // DefaultNotificationSettings is the built-in configuration: input
-// required, guardrail approval and run failed go to every channel; the
-// other kinds are off.
+// required, guardrail approval and run failed go to every channel, a
+// drafted answer to Slack; the other kinds are off.
 func DefaultNotificationSettings() NotificationSettings {
 	s := NotificationSettings{}
 	s.normalize()
@@ -139,6 +148,9 @@ func (s *NotificationSettings) normalize() {
 			s.Defaults[k] = []string{}
 			if defaultOnKinds[k] {
 				s.Defaults[k] = slices.Clone(ChannelNames)
+			}
+			if chs, ok := defaultRoutes[k]; ok {
+				s.Defaults[k] = slices.Clone(chs)
 			}
 		}
 	}
@@ -299,6 +311,8 @@ func NotificationKindOf(ev Event) string {
 			return KindGuardrailApproval
 		}
 		return KindInputRequired
+	case "input_suggested":
+		return KindInputSuggested
 	case "run_failed":
 		return KindRunFailed
 	case "review_verdict":

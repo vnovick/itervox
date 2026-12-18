@@ -13,6 +13,7 @@ import (
 
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/agentactions"
+	"github.com/vnovick/itervox/internal/answers"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/depsanalysis"
 	"github.com/vnovick/itervox/internal/domain"
@@ -440,6 +441,11 @@ type Orchestrator struct {
 	// EventMemoryUsed hands the lastUsed/useCount rewrite of the memory
 	// files to one, and Run waits for them before returning.
 	memoryWg sync.WaitGroup
+	// answersWg tracks the goroutines that append to the answers log
+	// (recordAnswer); Run waits for them before returning. answersLog is
+	// where answered questions are logged (SetAnswersLog); nil logs nothing.
+	answersWg  sync.WaitGroup
+	answersLog atomic.Pointer[answers.Log]
 	// memorySemantic holds the embeddings of hybrid memory search; nil
 	// unless memory.search is hybrid with an embeddings endpoint (then no
 	// embeddings request is ever made). Set in New, never replaced; the
@@ -467,6 +473,15 @@ type Orchestrator struct {
 	// tracker (the project brief): a mutex-guarded TTL cache, NOT State —
 	// the refresh goroutine and the workers fill it off the loop.
 	knowledgeCache knowledgeCache
+	// relatedWg tracks the related-work index goroutine (manager.md §3.3,
+	// related_index.go). Run joins it after the loop exits.
+	relatedWg sync.WaitGroup
+	// relatedIdx is the related-work index: built off the loop, read by
+	// startRun and the related route. Its own lock, NOT State.
+	relatedIdx relatedCache
+	// relatedSources are the index's inputs from outside the orchestrator
+	// (SetRelatedSources, before Run; never changed after).
+	relatedSources RelatedSources
 	// enforceMu serializes AcceptLessonEnforcement (HTTP goroutines, never
 	// the loop) and guards enforceCreated: the "Enforce:" issues created
 	// whose acceptance could not be recorded on the lesson yet (lesson id

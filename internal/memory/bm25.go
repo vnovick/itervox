@@ -39,20 +39,59 @@ var stopWords = map[string]bool{
 // digits at least three long, stop words left out, each stemmed.
 func tokens(s string) []string {
 	var out []string
+	for _, t := range TextTerms(s) {
+		out = append(out, t.Stem)
+	}
+	return out
+}
+
+// Term is one ranking term of a text: the stem search compares and the
+// lowercase word it came from.
+type Term struct {
+	Word string
+	Stem string
+}
+
+// TextTerms returns the ranking terms of s in order, as memory search reads
+// text: lowercase runs of letters and digits at least three long, stop
+// words left out, each stemmed. Related work (docs/design/manager.md §3.2)
+// ranks issues with the same terms.
+func TextTerms(s string) []Term {
+	var out []Term
 	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	}) {
 		if len(w) >= 3 && !stopWords[w] {
-			out = append(out, stem(w))
+			out = append(out, Term{Word: w, Stem: stem(w)})
 		}
 	}
 	return out
 }
 
+// BM25IDF is the inverse document frequency memory search gives a term
+// found in df of n documents: the non-negative ln(1 + (n − df + 0.5)/(df +
+// 0.5)), so a term in every document still counts a little.
+func BM25IDF(n, df int) float64 {
+	return math.Log(1 + (float64(n)-float64(df)+0.5)/(float64(df)+0.5))
+}
+
+// BM25TF is memory search's saturated, length-normalised term frequency: a
+// term counted tf times in a document of docLen terms, in a corpus whose
+// documents average avgLen terms (k1 = 1.2, b = 0.75). 0 for an absent term
+// or an empty corpus.
+func BM25TF(tf, docLen, avgLen float64) float64 {
+	if tf <= 0 || avgLen <= 0 {
+		return 0
+	}
+	return tf * (bm25K1 + 1) / (tf + bm25K1*(1-bm25B+bm25B*docLen/avgLen))
+}
+
 // words returns the distinct lowercase words of s (letters and digits, at
 // least three long), stop words left out, unstemmed. The lesson
-// fingerprints and similarity use it (lessons.go); their stored form must
-// not change, so ranking's stemming lives in tokens, not here.
+// fingerprints use it (lessons.go), and lesson similarity through
+// signedWords, which agrees with it on text without a negation
+// (lessons_negation.go); their stored form must not change, so ranking's
+// stemming lives in tokens, not here.
 func words(s string) map[string]bool {
 	out := map[string]bool{}
 	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {

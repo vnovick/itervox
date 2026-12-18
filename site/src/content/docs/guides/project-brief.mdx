@@ -159,6 +159,51 @@ The approved brief is a prompt-version component (the run history's `knowledge` 
 
 `GET /api/v1/knowledge` (viewer) lists each project's brief, citations, staleness and proposal. `POST /api/v1/knowledge/refresh` (operator, body `{"slug": "checkout"}` or empty for every project), `POST /api/v1/knowledge/{slug}/approve` and `POST /api/v1/knowledge/{slug}/reject` (operator) act on them. See the [API reference](/api-reference/#project-briefs).
 
+## Related work in every run
+
+The brief says why a project exists. *Related work* says what is happening next to an issue: another issue that blocks it, one that edits the same files right now, one that shipped the parser this issue needs. It works with every tracker (Linear, GitHub and local issue files), and it needs no approved brief.
+
+Turn it on in `.itervox/settings.jsonc` and restart the daemon:
+
+```jsonc
+// .itervox/settings.jsonc
+{
+  "related": { "enabled": true }
+}
+```
+
+From then on every run gets a short block right after the project context:
+
+```text
+## Related work
+Other issues in this project that may matter to this one: titles and links only. Open one if you need it; ask before changing what another issue owns.
+
+- DEMO-12 · Add CSV parser · Done · PR #87 (merged) · shares: export, csv
+- DEMO-15 · Paginate the orders list · In progress, an agent is running · also edits src/export.ts
+```
+
+### How issues are picked
+
+No model call is made. Itervox looks at what it already holds, strongest signal first:
+
+1. **Linked issues:** the issue's blockers, the issues it blocks, its parent and sub-issues, and inferred dependencies at or above their confidence threshold. A linked issue always makes the list.
+2. **The same files:** the files this issue's plan names (or, on a retry, the files its own run changed), against the files other live runs are changing and the files in recent plans. One shared file is enough.
+3. **Similar text:** words this issue shares with what other work changed (plan steps, handoffs, issues whose PR merged), then with other issues' titles and descriptions. A match on a change ranks above a match on a description. At most two text matches make the list, and only when they score at least half as well as the best one.
+
+Five issues is the limit (`related.max_items`), not the goal: most runs get none to three, and a run with nothing related gets no block. Ties go to the issue that was active most recently. Finished issues last active more than `related.max_age_days` (90) ago are left out, unless they are linked.
+
+### What it never shows
+
+The block names other issues by identifier, title, state and link. It never copies their descriptions, comments, plans or handoffs into the prompt, so text in one issue cannot steer the agents on another. Titles are redacted like every other block. To read an issue, the agent opens it.
+
+### In the dashboard
+
+The issue detail shows the same list under **Related**, with the reason each issue was picked. Click an identifier to open that issue.
+
+### Prompt templates and versions
+
+`{{ related }}` prints the block, `{{ related.list }}` just its lines and `{{ related.ids }}` the identifiers. Printing any of them turns the automatic block off, as `{{ project.* }}` does. The block is a part of the prompt version (`related` in the run history): a run without one keeps the digest it had before the feature existed.
+
 ## Settings
 
 `knowledge` is a layered settings section, read at startup.
@@ -192,6 +237,10 @@ Its source changed in the tracker after the brief was approved. Read the new pro
 ### Runs do not get the project context
 
 Check that `knowledge.enabled` is `true` (restart after changing it), that the project has an approved brief, and that your templates do not print `{{ project.* }}`, which turns the automatic block off.
+
+### Runs get no related work
+
+Check that `related.enabled` is `true` (restart after changing it) and that your templates do not print `{{ related }}`. The daemon builds its index shortly after it starts: runs dispatched before that get no block. A run with nothing related gets none either, and that is expected for most new work.
 
 ## Related
 

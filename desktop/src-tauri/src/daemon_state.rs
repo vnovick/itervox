@@ -26,6 +26,27 @@ pub struct NeedsYou {
     pub summary: String,
     /// RFC 3339; empty when unknown.
     pub waiting_since: String,
+    /// A question's drafted answer (suggest_input). The app only says one
+    /// is ready: the dashboard it opens shows the draft and sends it.
+    pub suggestion: Option<Suggestion>,
+}
+
+/// A drafted answer on a "Needs you" question (`needsYou[].suggestion`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Suggestion {
+    pub text: String,
+}
+
+impl NeedsYou {
+    /// Whether a drafted answer waits on this question.
+    pub fn has_draft(&self) -> bool {
+        self.kind == NEEDS_YOU_QUESTION
+            && self
+                .suggestion
+                .as_ref()
+                .is_some_and(|s| !s.text.trim().is_empty())
+    }
 }
 
 /// `needsYou[].kind` values.
@@ -151,6 +172,7 @@ fn needs_you_of(i: &RawInput) -> NeedsYou {
         title: String::new(),
         summary,
         waiting_since: i.queued_at.clone(),
+        suggestion: None,
     }
 }
 
@@ -304,7 +326,8 @@ mod tests {
         let s = parse_state(
             br#"{"needsYou": [
               {"kind": "pipeline-change", "identifier": "ENG-7", "summary": "Pipeline change: ci.yml", "waitingSince": "2026-10-14T08:00:00Z", "project": "web-app"},
-              {"kind": "question", "identifier": "ENG-1", "title": "Pick a DB", "summary": "Which DB?", "waitingSince": "2026-10-14T09:00:00Z"},
+              {"kind": "question", "identifier": "ENG-1", "title": "Pick a DB", "summary": "Which DB?", "waitingSince": "2026-10-14T09:00:00Z",
+               "suggestion": {"text": "Postgres, as on ENG-9.", "sources": ["ENG-9"], "draftedBy": "manager"}},
               {"kind": "question", "identifier": "", "summary": "no id"}
             ]}"#,
         )
@@ -313,6 +336,8 @@ mod tests {
         assert_eq!(ids, vec!["ENG-7", "ENG-1"]);
         assert_eq!(s.needs_you[1].title, "Pick a DB");
         assert_eq!(s.needs_you[0].waiting_since, "2026-10-14T08:00:00Z");
+        assert!(s.needs_you[1].has_draft(), "a question's draft is noticed");
+        assert!(!s.needs_you[0].has_draft());
 
         let old = parse_state(
             br#"{"inputRequired": [

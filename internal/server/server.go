@@ -134,6 +134,9 @@ type HistoryRow struct {
 	RuleIDs   []string `json:"ruleIds,omitempty"`
 	// MemoryIDs are the memory entries the run's prompt carried (#202).
 	MemoryIDs []string `json:"memoryIds,omitempty"`
+	// RelatedIDs are the issues the run's related-work block listed
+	// (docs/design/manager.md §3).
+	RelatedIDs []string `json:"relatedIds,omitempty"`
 	// RunID names the run (#125, #186); empty for runs recorded before it was kept.
 	RunID string `json:"runId,omitempty"`
 	// PromptDigest identifies the prompt version the run was dispatched with
@@ -210,7 +213,9 @@ type HistoryPromptParts struct {
 	Skills string `json:"skills,omitempty"`
 	// Knowledge is the digest of the run's approved project brief.
 	Knowledge string `json:"knowledge,omitempty"`
-	Template  string `json:"template,omitempty"`
+	// Related is the digest of the run's related-work block.
+	Related  string `json:"related,omitempty"`
+	Template string `json:"template,omitempty"`
 }
 
 // HistorySteer is one operator message delivered to a run (#178, #186).
@@ -1405,6 +1410,9 @@ type InputRequiredRow struct {
 	// held push's reasons from the worktree (it never shows the hook's);
 	// only the paths are known.
 	GuardrailLaneReasonsUnavailable bool `json:"guardrailLaneReasonsUnavailable,omitempty"`
+	// Suggestion is the question's drafted answer (suggest_input), for a
+	// person to send as it is or edit; never on a guardrail approval.
+	Suggestion *InputSuggestionView `json:"suggestion,omitempty"`
 }
 
 // SSHHostInfo is one entry in the configured SSH host pool.
@@ -1629,6 +1637,9 @@ type Config struct {
 	// Plans backs the /api/v1/issues/{identifier}/plan routes
 	// (internal/issueplan). Nil makes them return 503.
 	Plans PlanService
+	// Research backs the research agent action's search-work and read-work
+	// routes (allowed_actions: research). Nil answers 503.
+	Research WorkResearcher
 	// MergeStrategy is the operator-configured default strategy for the
 	// merge_pr agent action (agent.merge_strategy). Used when a request omits
 	// its own strategy; empty falls back to "squash". Read-only after startup
@@ -1720,6 +1731,9 @@ type Config struct {
 	Playbooks PlaybooksClient
 	// Knowledge backs the project brief endpoints. Nil answers 503.
 	Knowledge KnowledgeClient
+	// Related backs GET /api/v1/issues/{identifier}/related (related work,
+	// docs/design/manager.md §3). Nil answers 503.
+	Related RelatedClient
 	// Attestations backs GET /api/v1/issues/{identifier}/attestations
 	// (signed checks). Nil answers 503.
 	Attestations AttestationsClient
@@ -1770,6 +1784,8 @@ type Server struct {
 	settingsLayers SettingsLayersClient
 	depsAnalyzer   DepsAnalyzer
 	plans          PlanService
+	// research mirrors Config.Research (the research agent action).
+	research WorkResearcher
 	// mergeStrategy / mergeBlockLabels mirror Config.MergeStrategy /
 	// Config.MergeBlockLabels — startup-fixed merge_pr policy. gaps_11 G-3.
 	mergeStrategy    string
@@ -1826,6 +1842,8 @@ type Server struct {
 	steeringPhrases []config.SteeringPhrase
 	// knowledge mirrors Config.Knowledge (the project brief).
 	knowledge KnowledgeClient
+	// related mirrors Config.Related (related work).
+	related RelatedClient
 	// attestations mirrors Config.Attestations (signed checks).
 	attestations AttestationsClient
 	// evidence mirrors Config.Evidence (the per-issue evidence report).
@@ -1870,6 +1888,7 @@ func New(cfg Config) *Server {
 		settingsLayers: cfg.SettingsLayers,
 		depsAnalyzer:   cfg.DepsAnalyzer,
 		plans:          cfg.Plans,
+		research:       cfg.Research,
 
 		mergeStrategy:       cfg.MergeStrategy,
 		mergeBlockLabels:    cfg.MergeBlockLabels,
@@ -1895,6 +1914,7 @@ func New(cfg Config) *Server {
 		github:              cfg.GitHubPRs,
 		playbooks:           cfg.Playbooks,
 		knowledge:           cfg.Knowledge,
+		related:             cfg.Related,
 		attestations:        cfg.Attestations,
 		evidence:            cfg.Evidence,
 		steeringPhrases:     cfg.SteeringPhrases,
@@ -2004,6 +2024,9 @@ func (s *Server) routes() {
 		r.Post("/agent-actions/{identifier}/move-state", s.handleAgentMoveState)
 		r.Post("/agent-actions/{identifier}/provide-input", s.handleAgentProvideInput)
 		r.Post("/agent-actions/{identifier}/memory-search", s.handleAgentMemorySearch)
+		r.Post("/agent-actions/{identifier}/suggest-input", s.handleAgentSuggestInput)
+		r.Post("/agent-actions/{identifier}/search-work", s.handleAgentSearchWork) // research (read-only)
+		r.Post("/agent-actions/{identifier}/read-work", s.handleAgentReadWork)     // research (read-only)
 		// #204: guardrail shims and hooks, gated by the run's guardrail token.
 		r.Post("/agent-actions/{identifier}/guardrail/events", s.handleGuardrailEvent)
 		r.Post("/agent-actions/{identifier}/guardrail/approvals", s.handleGuardrailApprovalRequest)
@@ -2084,6 +2107,7 @@ func (s *Server) routes() {
 			r.Delete("/issues/{identifier}/plan", s.handleDiscardPlan)
 			r.Post("/issues/{identifier}/pr-review", s.handlePRReview)            // #238: never merges
 			r.Get("/issues/{identifier}/decisions", s.handleIssueDecisions)       // #218
+			r.Get("/issues/{identifier}/related", s.handleIssueRelated)           // related work: titles and links only
 			r.Get("/issues/{identifier}/attestations", s.handleIssueAttestations) // signed checks
 			r.Get("/issues/{identifier}/evidence", s.handleIssueEvidence)         // what ran, what was checked, who approved
 			r.Post("/issues/{identifier}/playbook", s.handleSetIssuePlaybook)     // #218

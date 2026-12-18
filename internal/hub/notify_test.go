@@ -107,7 +107,8 @@ func TestNotificationSettingsRouteKindsToChannels(t *testing.T) {
 	assert.Equal(t, KindInputRequired, NotificationKindOf(feedEv("p", "input_required", "A-1", `{"runKind":"worker"}`)))
 	assert.Equal(t, KindGuardrailApproval, NotificationKindOf(feedEv("p", "input_required", "A-1", `{"kind":"guardrail_approval"}`)))
 	for feed, want := range map[string]string{
-		"run_failed": KindRunFailed, "review_verdict": KindReviewVerdict, "pr_merged": KindPRMerged,
+		"input_suggested": KindInputSuggested,
+		"run_failed":      KindRunFailed, "review_verdict": KindReviewVerdict, "pr_merged": KindPRMerged,
 		"lesson_proposed": KindLessonProposed, "dispatch_paused": KindDispatchPaused,
 		"run_started": "", "run_finished": "", "input_answered": "", "pr_opened": "", "dispatch_resumed": "",
 	} {
@@ -123,6 +124,11 @@ func TestNotificationSettingsRouteKindsToChannels(t *testing.T) {
 	for _, k := range []string{KindReviewVerdict, KindPRMerged, KindLessonProposed, KindDispatchPaused} {
 		assert.Empty(t, s.Route("any", k, now), "%s is off by default", k)
 	}
+	assert.Equal(t, []string{ChannelSlack}, s.Route("any", KindInputSuggested, now),
+		"a drafted answer goes to Slack, where it arrives ready to send; the question already reached every channel")
+	assert.True(t, IsUrgentKind(KindInputSuggested), "a draft is sent at once, never batched")
+	assert.Equal(t, "ENG-1 has a drafted answer",
+		eventNotification(ChannelSlack, KindInputSuggested, feedEv("p", "input_suggested", "ENG-1", `{"profile":"manager"}`)).Title)
 	assert.Nil(t, s.Route("any", "budget_hit", now), "an unknown kind routes nowhere")
 
 	s.Projects["alpha"] = ProjectNotificationSettings{Routes: map[string][]string{

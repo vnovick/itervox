@@ -1,0 +1,227 @@
+package orchestrator
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/vnovick/itervox/internal/agent"
+	"github.com/vnovick/itervox/internal/answers"
+	"github.com/vnovick/itervox/internal/logging"
+	"github.com/vnovick/itervox/internal/memory"
+	"github.com/vnovick/itervox/internal/metrics"
+)
+
+// Drafted answers (docs/design/manager.md §4.4). A profile whose
+// allowed_actions lists suggest_input attaches a drafted answer, and the
+// items it relied on, to an issue's waiting question. A draft never
+// answers: only a person's reply does, through the paths that exist. It is
+// event-loop state on the InputRequiredEntry, persisted with the entry in
+// input_required.json and gone when the question is answered or dismissed.
+// A guardrail approval never gets one, and a question gets at most one.
+
+// Bounds of a drafted answer. MaxSuggestionRunes matches Slack's reply box,
+// so a draft fits every surface.
+const (
+	MaxSuggestionRunes       = 3000
+	MaxSuggestionSources     = 8
+	MaxSuggestionSourceRunes = 300
+)
+
+// InputSuggestion is a drafted answer to a waiting question.
+type InputSuggestion struct {
+	// Text is the drafted answer, redacted.
+	Text string
+	// Sources are what the draft relied on: issue identifiers, PR or plan
+	// links, earlier answers. Redacted, at most MaxSuggestionSources.
+	Sources []string
+	// DraftedBy is the drafting run's profile; RunID that run.
+	DraftedBy string
+	RunID     string
+	DraftedAt time.Time
+}
+
+// EventInputSuggested carries a drafted answer to the event loop.
+const EventInputSuggested EventType = "InputSuggested"
+
+// FeedInputSuggested: a drafted answer was attached to a waiting question.
+// The payload names the drafting profile only, never the draft.
+const FeedInputSuggested = "input_suggested"
+
+// ErrSuggestionInvalid is returned for an empty or oversized draft.
+var ErrSuggestionInvalid = errors.New("orchestrator: invalid drafted answer")
+
+// SuggestInput hands a drafted answer for identifier's waiting question to
+// the event loop. Like ProvideInput it looks nothing up: the loop decides
+// whether the issue waits on a question that can take a draft. It returns
+// ErrSuggestionInvalid for an empty or oversized draft, ErrBusy when the
+// event channel is full, and nil once the draft is queued. Safe from any
+// goroutine.
+func (o *Orchestrator) SuggestInput(identifier string, s InputSuggestion) error {
+	s, err := normalizeSuggestion(s)
+	if err != nil {
+		return err
+	}
+	if s.DraftedAt.IsZero() {
+		s.DraftedAt = time.Now()
+	}
+	select {
+	case o.events <- OrchestratorEvent{Type: EventInputSuggested, Identifier: identifier, suggestion: &s}:
+		return nil
+	default:
+		metrics.EventDropped()
+		slog.Warn("orchestrator: drafted-answer event channel full", "identifier", identifier)
+		return ErrBusy
+	}
+}
+
+// normalizeSuggestion trims, checks the bounds of, and redacts a draft.
+func normalizeSuggestion(s InputSuggestion) (InputSuggestion, error) {
+	text := strings.TrimSpace(s.Text)
+	if text == "" {
+		return s, fmt.Errorf("%w: the text is empty", ErrSuggestionInvalid)
+	}
+	if utf8.RuneCountInString(text) > MaxSuggestionRunes {
+		return s, fmt.Errorf("%w: the text is longer than %d characters", ErrSuggestionInvalid, MaxSuggestionRunes)
+	}
+	out := InputSuggestion{Text: logging.RedactString(text), DraftedBy: s.DraftedBy, RunID: s.RunID, DraftedAt: s.DraftedAt}
+	for _, src := range s.Sources {
+		src = strings.TrimSpace(src)
+		if src == "" {
+			continue
+		}
+		if utf8.RuneCountInString(src) > MaxSuggestionSourceRunes {
+			return s, fmt.Errorf("%w: a source is longer than %d characters", ErrSuggestionInvalid, MaxSuggestionSourceRunes)
+		}
+		if src = logging.RedactString(src); !slices.Contains(out.Sources, src) {
+			out.Sources = append(out.Sources, src)
+		}
+	}
+	if len(out.Sources) > MaxSuggestionSources {
+		return s, fmt.Errorf("%w: more than %d sources", ErrSuggestionInvalid, MaxSuggestionSources)
+	}
+	return out, nil
+}
+
+// handleInputSuggested attaches a draft to the issue's waiting question.
+// It is ignored for an issue that waits on nothing, for a guardrail
+// approval, and when the question already has a draft. Event loop only.
+func (o *Orchestrator) handleInputSuggested(state *State, ev OrchestratorEvent) {
+	s := ev.suggestion
+	entry := state.InputRequiredIssues[ev.Identifier]
+	switch {
+	case s == nil:
+		o.eventLeftStateUnchanged = true
+		return
+	case entry == nil:
+		slog.Info("orchestrator: drafted answer for an issue with no waiting question; ignored", "identifier", ev.Identifier)
+		o.eventLeftStateUnchanged = true
+		return
+	case entry.GuardrailApprovalID != "":
+		slog.Warn("orchestrator: a drafted answer for a guardrail approval; ignored", "identifier", ev.Identifier)
+		o.eventLeftStateUnchanged = true
+		return
+	case entry.Suggestion != nil:
+		slog.Info("orchestrator: the question already has a drafted answer; ignored", "identifier", ev.Identifier)
+		o.eventLeftStateUnchanged = true
+		return
+	}
+	entry.Suggestion = cloneSuggestion(s)
+	o.emitFeed(state, FeedInputSuggested, ev.Identifier, FeedPayload{Profile: s.DraftedBy})
+	slog.Info("orchestrator: drafted answer attached to the waiting question",
+		"identifier", ev.Identifier, "drafted_by", s.DraftedBy, "sources", len(s.Sources))
+	if o.OnStateChange != nil {
+		o.OnStateChange()
+	}
+}
+
+func cloneSuggestion(s *InputSuggestion) *InputSuggestion {
+	if s == nil {
+		return nil
+	}
+	c := *s
+	c.Sources = slices.Clone(s.Sources)
+	return &c
+}
+
+// SetAnswersLog sets where answered questions are logged (answers.jsonl in
+// the project's log directory). Nil logs nothing. Safe before or during Run.
+func (o *Orchestrator) SetAnswersLog(l *answers.Log) {
+	o.answersLog.Store(l)
+}
+
+// AnswersLog is the answers log SetAnswersLog set (nil when none); the
+// research action reads it. Safe from any goroutine.
+func (o *Orchestrator) AnswersLog() *answers.Log {
+	return o.answersLog.Load()
+}
+
+// recordAnswer hands an answered question to the answers log, off the
+// loop: the question's first lines, the answer, how it arrived, and what
+// the person did with a drafted answer. Event loop only.
+func (o *Orchestrator) recordAnswer(entry *InputRequiredEntry, answer, via string) {
+	l := o.answersLog.Load()
+	if l == nil || entry == nil {
+		return
+	}
+	e := answers.Entry{
+		At:         time.Now(),
+		Identifier: entry.Identifier,
+		Question:   strings.ReplaceAll(entry.Context, agent.InputRequiredSentinel, ""),
+		Answer:     answer,
+		Via:        via,
+	}
+	if s := entry.Suggestion; s != nil {
+		e.Draft, e.DraftedBy = answers.DraftOutcome(s.Text, answer), s.DraftedBy
+	}
+	goSafe(&o.answersWg, "answers-log", entry.Identifier, func() {
+		stored, err := l.Append(e)
+		if err != nil {
+			slog.Warn("orchestrator: answered question not logged", "identifier", e.Identifier, "error", err)
+			return
+		}
+		o.proposeRepeatedAnswer(l, stored)
+	}, nil)
+}
+
+// proposeRepeatedAnswer proposes a memory entry when a person's answer
+// repeats the answer people gave the same question on other issues
+// (answers.FindRepeat, docs/design/manager.md §5). It goes through the
+// lesson proposal path: a rejected one stays rejected, a duplicate bumps
+// the existing lesson, and nothing reaches a prompt before it is approved
+// (unless memory.lessons.auto_approve says so). On the answers goroutine,
+// never the event loop: the loop hears of it only as a feed event.
+func (o *Orchestrator) proposeRepeatedAnswer(l *answers.Log, latest answers.Entry) {
+	if !o.lessonsOn() {
+		return
+	}
+	entries, err := l.Read()
+	if err != nil {
+		return
+	}
+	rep, ok := answers.FindRepeat(entries, latest)
+	if !ok {
+		return
+	}
+	lc := o.cfg.Memory.Lessons
+	store := memory.Store{WorkflowPath: o.cfg.WorkflowPath}
+	opts := memory.ProposeOptions{Scope: memory.Scope(lc.Scope), AutoApprove: map[memory.Scope]bool{
+		memory.ScopePrivate: lc.AutoApprove(string(memory.ScopePrivate)),
+		memory.ScopeProject: lc.AutoApprove(string(memory.ScopeProject)),
+	}}
+	res, err := store.ProposeLesson(memory.RepeatedAnswerEntry(rep.Question, rep.Answer, rep.Issues), opts)
+	if err != nil {
+		slog.Warn("orchestrator: repeated answer not proposed as memory", "identifier", latest.Identifier, "error", err)
+		return
+	}
+	slog.Info("orchestrator: a question answered the same way on several issues",
+		"identifier", latest.Identifier, "issues", len(rep.Issues), "outcome", res.Outcome, "memory_id", res.Entry.ID)
+	if res.Outcome == memory.LessonProposed || res.Outcome == memory.LessonApproved {
+		o.RecordFeedEvent(FeedEvent{Kind: FeedLessonProposed, Identifier: latest.Identifier,
+			Payload: FeedPayload{Outcome: string(res.Outcome), MemoryID: res.Entry.ID}})
+	}
+}

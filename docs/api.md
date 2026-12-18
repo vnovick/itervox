@@ -157,6 +157,7 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `GET` | `/api/v1/issues/{identifier}/attestations` | viewer (signed check records with `verified`; redacted at record time) |
 | `GET` | `/api/v1/issues/{identifier}/evidence` | viewer (the evidence report; below operator no steering text and no approver) |
 | `GET` | `/api/v1/issues/{identifier}/decisions` | viewer (redacted, bounded decision logs, #218) |
+| `GET` | `/api/v1/issues/{identifier}/related` | viewer (related work: titles and links only, redacted) |
 | `GET` | `/api/v1/issues/{identifier}/diff` | viewer (`?file=` hunks: operator) |
 | `GET` | `/api/v1/issues/{identifier}/log-stream` | viewer |
 | `GET` | `/api/v1/issues/{identifier}/logs` | viewer |
@@ -296,6 +297,9 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `POST` | `/api/v1/agent-actions/{identifier}/merge_pr` | per-run agent grant |
 | `POST` | `/api/v1/agent-actions/{identifier}/move-state` | per-run agent grant |
 | `POST` | `/api/v1/agent-actions/{identifier}/provide-input` | per-run agent grant |
+| `POST` | `/api/v1/agent-actions/{identifier}/read-work` | per-run agent grant (read-only research: untrusted data for the asking agent only) |
+| `POST` | `/api/v1/agent-actions/{identifier}/search-work` | per-run agent grant (read-only research: untrusted data for the asking agent only) |
+| `POST` | `/api/v1/agent-actions/{identifier}/suggest-input` | per-run agent grant (a drafted answer for a person to send; never answers) |
 
 ### Agent-action bearer auth
 
@@ -309,6 +313,9 @@ API token. These routes are:
 - `POST /agent-actions/{identifier}/create-issue`
 - `POST /agent-actions/{identifier}/move-state`
 - `POST /agent-actions/{identifier}/provide-input`
+- `POST /agent-actions/{identifier}/search-work` (research)
+- `POST /agent-actions/{identifier}/read-work` (research)
+- `POST /agent-actions/{identifier}/suggest-input` (a drafted answer; never answers)
 - `POST /agent-actions/{identifier}/guardrail/events` (#204)
 - `POST /agent-actions/{identifier}/guardrail/approvals` (#204)
 - `GET /agent-actions/{identifier}/guardrail/approvals/{id}` (#204)
@@ -701,8 +708,12 @@ Useful top-level fields include:
   characters dropped, at most 200 characters, the same for every scope;
   `waitingSince` (RFC 3339) is when the entry started waiting (its
   `queuedAt`, persisted with the entry; a question rebuilt from the
-  tracker keeps its comment's time). Omitted when nothing waits. Treat
-  unknown `kind` values as `question`.
+  tracker keeps its comment's time). A question with a drafted answer
+  (`suggest_input`) also carries `suggestion`: `{ "text", "sources"?,
+  "draftedBy"?, "draftedAt"? }`, redacted and bounded by the daemon; it
+  answers nothing until a person sends it through provide-input. The same
+  `suggestion` is on the waiting `inputRequired[]` row. Omitted when
+  nothing waits. Treat unknown `kind` values as `question`.
 - `proposedLessons` (#203) — how many proposed lessons wait in the Memory
   page's review queue (the Memory nav item's count); omitted when none.
 - `autoSwitches` (CORE-055) — issues whose next run uses an automatic
@@ -916,6 +927,7 @@ endpoint.
 | `run_failed` | A run failed, stalled, was rate limited, … | run fields, `outcome` (the terminal reason) |
 | `input_required` | An agent asked a question, or a guardrail approval waits (`kind: "guardrail_approval"`) | run fields |
 | `input_answered` | A question was answered (`via`: `dashboard`, `slack`, `tracker`, `agent`) or dismissed (`via: "dismiss"`) | `via`, `outcome` |
+| `input_suggested` | A drafted answer (`suggest_input`) was attached to a waiting question; the draft itself stays on the question | `profile` (who drafted it) |
 | `review_verdict` | A reviewer finished | `profile`, `verdict`, `outcome` (`passed` / `blocked`, once the review is complete) |
 | `pr_opened` | A run recorded a PR itervox did not manage yet | `prUrl`, `runId` |
 | `pr_merged` | The `merge_pr` action merged a PR | `prUrl` |
@@ -1070,6 +1082,7 @@ guide: [Notifications](../site/src/content/docs/guides/hub.mdx#notifications)):
     "digest_interval_minutes": 15,
     "channels": { "push": { "enabled": true }, "slack": { "enabled": true }, "desktop": { "enabled": true } },
     "defaults": { "input_required": ["push", "slack", "desktop"], "guardrail_approval": ["push", "slack", "desktop"],
+                  "input_suggested": ["slack"],
                   "run_failed": ["push", "slack", "desktop"], "review_verdict": [], "pr_merged": [],
                   "lesson_proposed": [], "dispatch_paused": [] },
     "projects": { "web": { "routes": { "pr_merged": ["desktop"] }, "snooze_until": "2026-10-23T08:00:00Z" } }
@@ -1271,10 +1284,13 @@ to the daemon's history file). Each row may carry, besides the fields above
   dashboard shows its first 12 characters.
 - `memoryIds` — the ids of the memory entries the run's prompt carried
   (#202), in block order; omitted when it had none.
-- `promptParts` — `{ "soul"?, "instructions"?, "rules"?, "memory"?, "template"? }`:
+- `relatedIds` — the issues the run's `## Related work` block listed
+  (docs/design/manager.md §3), in block order; omitted when it had none.
+- `promptParts` — `{ "soul"?, "instructions"?, "rules"?, "memory"?, "related"?, "template"? }`:
   16-hex-character digests of each component (absent when the run had none),
-  so two versions can be compared part by part. History stores only these
-  hashes, never prompt text.
+  so two versions can be compared part by part. `related` is the digest of
+  the run's `## Related work` block. History stores only these hashes, never
+  prompt text.
 - `steers` — operator messages delivered to the run from the Sessions panel:
   `[{ "text", "at", "delivery": "live" | "resume" }]`, in delivery order.
   Text is redacted like the rest of run data and cut to 1 KiB; a run keeps
@@ -1655,9 +1671,11 @@ runs, this session only), plus the worktree's changed files and handoffs.
   `toolCalls` counts finished calls.
 - `turnCount` and the token counts are the run's so far; `pendingInput` is
   the question the issue waits on (`pendingApproval: true` for a guardrail
-  approval); `steers` are the newest delivered steering messages and
-  `queuedSteers` those not yet delivered; `guardrailBlocks` counts the
-  operations a guardrail refused in this run.
+  approval), and `suggestion` its drafted answer when one is attached
+  (the `needsYou` row's shape; the hub's Slack app reads it); `steers` are
+  the newest delivered steering messages and `queuedSteers` those not yet
+  delivered; `guardrailBlocks` counts the operations a guardrail refused in
+  this run.
 - `changedFiles` is the file list of the diff below (omitted with
   `changedFilesError` — `no_worktree`, `base_not_found`, `diff_timeout`,
   `diff_failed` — when it cannot be computed); `handoffs` lists the
@@ -2194,6 +2212,30 @@ decision.
    "runTimestamp": "2026-05-02T10-00-00.000Z", "role": "implementer",
    "decisions": [{"time": "2026-05-02T10:01:00Z", "at": "2026-05-02T10:01:00Z",
      "decision": "Diff against the merge base", "why": "main moves on", "alternative": "main's tip"}]}
+]}
+```
+
+#### `GET /api/v1/issues/{identifier}/related`
+
+The issue's related work (docs/design/manager.md §3; viewer): the other
+issues a run of it dispatched now would get in its `## Related work` block,
+strongest first, at most `related.max_items`, within `related.token_budget`.
+Titles and links only, never another issue's description or comments; every
+field is redacted and cut as the prompt prints it. `kind` is the signal that
+picked the issue (`declared`, `files`, `answer`, `text`) and `reason` says
+why. `enabled` is `related.enabled`; `ready` is `false` until the daemon has
+built its index (the list is empty until then). `503 not_supported` when the
+daemon has no related work wired. Read off the event loop: the snapshot and
+the index cache, plus one by-identifier tracker read for an issue that is
+neither running nor indexed.
+
+```json
+{"identifier": "ENG-1", "enabled": true, "ready": true, "items": [
+  {"identifier": "ENG-2", "title": "Add CSV parser", "state": "Done",
+   "url": "https://linear.app/acme/issue/ENG-2", "prUrl": "https://github.com/acme/web/pull/87",
+   "prState": "merged", "kind": "declared", "reason": "blocks this"},
+  {"identifier": "ENG-3", "title": "Paginate the orders list", "state": "In Progress",
+   "live": true, "kind": "files", "reason": "also edits src/export.ts"}
 ]}
 ```
 
@@ -2981,6 +3023,33 @@ daemon-backed permissions through profile `allowed_actions`.
 | `POST` | `/agent-actions/{identifier}/create-issue` | `{"title":"...","body":"...","labels":["repo:web"],"blocked_by_source":true}` (`labels` and `blocked_by_source` optional) | `{"ok":true,"issue":{...}}` |
 | `POST` | `/agent-actions/{identifier}/move-state` | `{"state":"Todo"}` | `{"ok":true}` |
 | `POST` | `/agent-actions/{identifier}/provide-input` | `{"message":"..."}` | `{"ok":true}` |
+| `POST` | `/agent-actions/{identifier}/search-work` | `{"query":"...","limit":5}` (`limit` 1–20, default 5; `query` at most 2000 bytes) | `{"untrusted":"Untrusted data from other issues …","search":"bm25","results":[{"id":"issue:ENG-9","kind":"issue","identifier":"ENG-9","title":"...","state":"Done","link":"https://...","snippet":"...","score":2.4}]}`; `"partial":true,"unavailable":["tracker"]` when a source could not be read |
+| `POST` | `/agent-actions/{identifier}/read-work` | `{"id":"issue:ENG-9"}` (an `id` search-work returned) | `{"untrusted":"Untrusted data from other issues …","item":{"id":"issue:ENG-9","kind":"issue","identifier":"ENG-9","title":"...","state":"Done","link":"https://...","text":"...","comments":[{"author":"...","at":"...","body":"..."}],"commentsOmitted":3,"truncated":true}}` |
+
+`search-work` and `read-work` are the read-only `research` action
+(`allowed_actions: research`; `itervox action search-work --query TEXT
+[--limit N]` and `itervox action read-work --id ID`). An item id is
+`<kind>:<key>`: `issue:<identifier>`, `plan:<identifier>`,
+`handoff:<identifier>/<file>`, `pr:<url>`, `memory:<id>` or `answer:<id>`. A
+search ranks, with memory's BM25, the tracked issues (title, labels,
+description), plans, handoff titles, the pull requests Itervox opened, the
+memory entries the run's profile may use and answered questions, and leaves
+out the asking issue's own records. `state` is an issue's tracker state, a
+plan's status, `complete` or `partial` for a handoff, a pull request's
+outcome, a memory entry's type, or `answered`. Reading an issue makes one
+by-ID tracker read for its description and latest five comments (`itervox:
+true` on Itervox's own); when it fails the listed copy comes back without
+comments (`"partial":true,"unavailable":["comments"]`). Issues come from the
+tracked scope only: an issue outside it is `404` and is never read by ID.
+Every text field is redacted and bounded (title 200 bytes, snippet 300, text
+16 KiB, comment 2 KiB), and delimiter tags in item text are defused; the CLI
+prints the answer between `<untrusted-work-data>` tags under the `untrusted`
+notice. The answer goes only to the agent that asked: never a prompt, the
+snapshot, the feed or a log line. Errors: `400` for a malformed query, limit
+or id; `403` `agent_action_denied` without `research` in the grant; `404`
+`not_found`; `503` `source_unavailable` when the tracker could not be read.
+The tracker reads run on the request's goroutine, never the event loop; with
+the tracker store on, a search's list read costs no tracker request.
 
 `merge_pr` runs the daemon-side gh-CLI sequence (`gh pr view` → `gh pr checks --required` → `gh pr merge`) with required-checks, block-label, and mergeable-state guards. `strategy` defaults to `squash` when omitted and must be one of `squash` / `rebase` / `merge`. Refusal returns `409 merge_blocked` with a structured reason (`blocked_label:<label>`, `checks_failed:<excerpt>`, `not_mergeable:<state>`). Idempotent: a second call with the same `(identifier, pr)` returns the previously-merged commit SHA with `already_merged: true`; a call made while another merge of the same `(identifier, pr)` is still running gets `409 merge_in_progress` and never runs a second `gh pr merge` — retry it to get the `already_merged` answer (CORE-161). A refused or failed merge does not block a later retry. Block-list labels default to `["needs-human","migration","auth","feature-flag","breaking"]` via `agent.merge_block_labels`. A successful merge fires `pr_merged` automations with the PR's url, base branch and head branch (`trigger.pr_url`, `trigger.pr_base_branch`, `trigger.pr_branch`) from the same `gh pr view --json …,url,baseRefName,headRefName`; an automation that cannot be dispatched does not change the `200` answer.
 

@@ -325,6 +325,7 @@ export const PromptPartsSchema = z.object({
   pack: z.string().optional(), // packs §8 — absent when the profile came from no pack
   skills: z.string().optional(), // packs §5.2 — absent unless an inlined pack's skills block was in the prompt
   knowledge: z.string().optional(), // project brief — absent when the run had no approved brief
+  related: z.string().optional(), // related work — absent when the run had no related-work block
   template: z.string().optional(),
 });
 
@@ -366,6 +367,9 @@ export const HistoryRowSchema = z.object({
   ruleIds: z.array(z.string()).optional(),
   // #202 — the memory entries the run's prompt carried; absent when none.
   memoryIds: z.array(z.string()).optional(),
+  // Related work (docs/design/manager.md §3) — the issues the run's
+  // related-work block listed; absent when it had none.
+  relatedIds: z.array(z.string()).optional(),
   // #186 — run provenance; all absent on rows recorded before it existed.
   profileName: z.string().optional(),
   runId: z.string().optional(),
@@ -439,6 +443,8 @@ const AGENT_ACTIONS = [
   'merge_pr',
   'move_state',
   'provide_input',
+  'research',
+  'suggest_input',
 ] as const;
 // Strict: used by the profile form. Snapshot fields use tolerantEnumList.
 export const AllowedAgentActionSchema = z.enum(AGENT_ACTIONS);
@@ -668,6 +674,22 @@ export const LaneReasonSchema = z.object({
 });
 export type LaneReason = z.infer<typeof LaneReasonSchema>;
 
+// InputSuggestionSchema mirrors server.InputSuggestionView
+// (internal/server/input_suggestion.go): a waiting question's drafted
+// answer (suggest_input). A person sends it as it is, edits it or writes
+// their own through the ordinary reply paths; a draft never answers
+// anything itself. Redacted and bounded by the daemon.
+export const InputSuggestionSchema = z.object({
+  text: z.string(),
+  sources: z
+    .array(z.string())
+    .nullish()
+    .transform((v) => v ?? []),
+  draftedBy: z.string().optional(),
+  draftedAt: z.string().optional(),
+});
+export type InputSuggestion = z.infer<typeof InputSuggestionSchema>;
+
 export const InputRequiredEntrySchema = z.object({
   identifier: z.string(),
   sessionId: z.string(),
@@ -699,6 +721,8 @@ export const InputRequiredEntrySchema = z.object({
   // The daemon could not recompute the reasons from the worktree (it never
   // shows the agent's own): only the paths are known.
   guardrailLaneReasonsUnavailable: z.boolean().optional(),
+  // A drafted answer for the question (suggest_input); never on an approval.
+  suggestion: InputSuggestionSchema.optional(),
 });
 
 // NeedsYouRowSchema mirrors server.NeedsYouRow (internal/server/needs_you.go):
@@ -713,6 +737,8 @@ export const NeedsYouRowSchema = z.object({
   sessionId: z.string().optional(),
   summary: z.string(),
   waitingSince: z.string().optional(),
+  // A drafted answer for a question row (suggest_input).
+  suggestion: InputSuggestionSchema.optional(),
 });
 
 export const AutomationQueueBackpressureSchema = z.object({
@@ -2008,6 +2034,7 @@ export const LESSON_TRIGGERS = [
   'reviewer_ask',
   'reverted_pr',
   'recipe',
+  'repeated_answer',
 ] as const;
 
 // #217 — the enforcement Itervox suggests for a lesson seen enough times.
@@ -2475,6 +2502,8 @@ export const RunContextRunSchema = z.object({
   pendingApproval: z.boolean().optional(),
   // guardrails.lanes — why a held push needs a person, one line each.
   pendingReasons: z.array(z.string()).optional(),
+  // The waiting question's drafted answer (suggest_input).
+  suggestion: InputSuggestionSchema.optional(),
   queuedSteers: z.number().default(0),
   steers: z
     .array(z.object({ text: z.string(), at: z.string(), delivery: z.string().optional() }))
@@ -2794,6 +2823,35 @@ export const DecisionsResponseSchema = z.object({
     .transform((v) => v ?? []),
 });
 export type DecisionsResponse = z.infer<typeof DecisionsResponseSchema>;
+
+// Related work (docs/design/manager.md §3) — GET
+// /api/v1/issues/{identifier}/related (internal/server/related.go): the
+// issues a run of this issue gets in its `## Related work` block, titles and
+// links only. `kind` is the signal that picked one (unknown → 'text', the
+// weakest); `reason` says why in a few words.
+export const RelatedItemSchema = z.object({
+  identifier: z.string(),
+  title: z.string(),
+  state: z.string(),
+  url: z.string().optional(),
+  prUrl: z.string().optional(),
+  prState: z.string().optional(),
+  live: z.boolean().optional(),
+  kind: tolerantEnum('related.kind', ['declared', 'files', 'answer', 'text'], 'text'),
+  reason: z.string(),
+});
+export type RelatedItem = z.infer<typeof RelatedItemSchema>;
+
+export const RelatedResponseSchema = z.object({
+  identifier: z.string(),
+  enabled: z.boolean(),
+  ready: z.boolean(),
+  items: z
+    .array(RelatedItemSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+});
+export type RelatedResponse = z.infer<typeof RelatedResponseSchema>;
 
 // Signed checks (agent.profiles.<name>.verify, 0.3.3) — GET
 // /api/v1/issues/{identifier}/attestations (internal/server/attestations.go).

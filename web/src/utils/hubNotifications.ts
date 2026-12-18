@@ -9,6 +9,7 @@ import type { HubNotificationSettings } from '../types/schemas';
 export const KIND_LABELS: Record<string, string> = {
   input_required: 'Input required',
   guardrail_approval: 'Guardrail approval',
+  input_suggested: 'Drafted answer',
   run_failed: 'Run failed',
   review_verdict: 'Review verdict',
   pr_merged: 'PR merged',

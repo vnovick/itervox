@@ -112,6 +112,7 @@ export default defineConfig({
           items: [
             { slug: 'guides/cross-review' },
             { slug: 'guides/claude-vs-codex-debate' },
+            { slug: 'guides/manager' },
             { slug: 'guides/automations' },
             { slug: 'guides/automation-queue' },
             { slug: 'guides/dependency-management' },

@@ -1134,6 +1134,46 @@
       "title": "Polling",
       "type": "object"
     },
+    "related": {
+      "additionalProperties": false,
+      "description": "A short list of the issues next to each run's issue (declared links, shared files, similar text), picked without a model call. Titles and links only. Read at startup.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Give every run a short `## Related work` block: the other issues that matter to its issue (declared links, shared files, similar text), titles and links only, picked without a model call. Read at startup.",
+          "title": "Related work",
+          "type": "boolean",
+          "x-itervox-group": "Related work"
+        },
+        "max_age_days": {
+          "default": 90,
+          "description": "Leave out finished issues last active more than this many days ago, unless they are linked to the issue (blockers, parent, sub-issues). Read at startup.",
+          "minimum": 1,
+          "title": "Age limit (days)",
+          "type": "integer",
+          "x-itervox-group": "Related work"
+        },
+        "max_items": {
+          "default": 5,
+          "description": "The most issues a block lists: a ceiling, not a target. Linked issues always qualify; others only when their signal is strong enough. Read at startup.",
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Most items",
+          "type": "integer",
+          "x-itervox-group": "Related work"
+        },
+        "token_budget": {
+          "default": 400,
+          "description": "The most tokens a run's related-work block may take. Read at startup.",
+          "minimum": 1,
+          "title": "Prompt budget (tokens)",
+          "type": "integer",
+          "x-itervox-group": "Related work"
+        }
+      },
+      "title": "Related work",
+      "type": "object"
+    },
     "server": {
       "additionalProperties": false,
       "description": "The dashboard and API server.",

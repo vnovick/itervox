@@ -42,6 +42,9 @@ func (w *watcher) eventText(ev server.FeedEvent) (line, command string) {
 		if pl.Via != "" {
 			what += " via " + pl.Via
 		}
+	case "input_suggested":
+		// The drafting profile is the line's "who"; the draft is under NEEDS YOU.
+		what, colour = "has a drafted answer for its question", sgrYellow
 	case "review_verdict":
 		what = "review verdict: " + cmpStr(pl.Verdict, "?")
 		if pl.Verdict == "approve" {

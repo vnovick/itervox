@@ -193,6 +193,8 @@ func eventNotification(channel, kind string, ev Event) Notification {
 		n.Title = who + " needs input"
 	case KindGuardrailApproval:
 		n.Title = who + " needs approval"
+	case KindInputSuggested:
+		n.Title = who + " has a drafted answer"
 	case KindRunFailed:
 		n.Title = who + " run failed"
 	case KindReviewVerdict:

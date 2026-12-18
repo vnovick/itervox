@@ -293,6 +293,41 @@ type inputRequiredDisk struct {
 	// checked at all. That is the exact starvation the ordering exists to
 	// prevent, and an operator iterating on WORKFLOW.md reloads often.
 	LastReplyCheckAt string `json:"last_reply_check_at,omitempty"`
+	// Suggestion is the question's drafted answer (suggest_input). Absent
+	// in files written before drafts existed, which load without one.
+	Suggestion *inputSuggestionDisk `json:"suggestion,omitempty"`
+}
+
+// inputSuggestionDisk is an InputSuggestion on disk.
+type inputSuggestionDisk struct {
+	Text      string   `json:"text"`
+	Sources   []string `json:"sources,omitempty"`
+	DraftedBy string   `json:"drafted_by,omitempty"`
+	RunID     string   `json:"run_id,omitempty"`
+	DraftedAt string   `json:"drafted_at,omitempty"`
+}
+
+func suggestionToDisk(s *InputSuggestion) *inputSuggestionDisk {
+	if s == nil {
+		return nil
+	}
+	return &inputSuggestionDisk{Text: s.Text, Sources: cloneSlice(s.Sources), DraftedBy: s.DraftedBy,
+		RunID: s.RunID, DraftedAt: formatOptionalTime(s.DraftedAt)}
+}
+
+// suggestionFromDisk restores a drafted answer; one with no text is
+// dropped, and the bounds are applied again, so a hand-edited file cannot
+// carry an oversized draft.
+func suggestionFromDisk(d *inputSuggestionDisk) *InputSuggestion {
+	if d == nil {
+		return nil
+	}
+	s, err := normalizeSuggestion(InputSuggestion{Text: d.Text, Sources: d.Sources, DraftedBy: d.DraftedBy,
+		RunID: d.RunID, DraftedAt: parseOptionalTime(d.DraftedAt)})
+	if err != nil {
+		return nil
+	}
+	return &s
 }
 
 type pendingInputResumeDisk struct {
@@ -379,6 +414,7 @@ func (o *Orchestrator) saveInputRequiredToDisk(entries map[string]*InputRequired
 			QuestionAuthorName: v.QuestionAuthorName,
 			QueuedAt:           v.QueuedAt.Format(time.RFC3339),
 			LastReplyCheckAt:   formatOptionalTime(v.LastReplyCheckAt),
+			Suggestion:         suggestionToDisk(v.Suggestion),
 		}
 	}
 	pendingDisk := make(map[string]pendingInputResumeDisk, len(pending))
@@ -486,6 +522,7 @@ func (o *Orchestrator) loadInputRequiredFromDisk(state State) State {
 			QuestionAuthorName: v.QuestionAuthorName,
 			QueuedAt:           queuedAt,
 			LastReplyCheckAt:   parseOptionalTime(v.LastReplyCheckAt),
+			Suggestion:         suggestionFromDisk(v.Suggestion),
 		}
 	}
 	for k, v := range pending {
@@ -1298,6 +1335,7 @@ func copyInputRequiredMap(m map[string]*InputRequiredEntry) map[string]*InputReq
 		e := *v
 		e.GuardrailLanePaths = cloneSlice(v.GuardrailLanePaths)     // its reference fields
 		e.GuardrailLaneReasons = cloneSlice(v.GuardrailLaneReasons) // (LaneReason holds no reference)
+		e.Suggestion = cloneSuggestion(v.Suggestion)
 		cp[k] = &e
 	}
 	return cp

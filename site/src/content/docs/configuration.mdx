@@ -745,7 +745,7 @@ Named profiles let you configure alternative agent commands selectable per-issue
 | `model_server_name` | string | Optional, empty by default. Names the quota pool of this profile's model server, for every profile on the same server (host and port), so `agent.backend_fallback` can refer to it as `claude/<name>` whatever port the server listens on and whichever profiles use it. Lower-case letters, digits and `-`. Config loading fails without a `model_server`, when two profiles on one server set different names, and when one name would cover two servers, or a server and a hosted profile's `pool`. Without it the pool is `model-<profile>` after the first of the server's profiles by name, which changes when an earlier-sorting profile joins the server, so set it when the chain or a `profile_map` names the pool. A profile's own `pool` still wins for that profile. Read at load time; kept as is when the profile is saved from the dashboard. |
 | `read_timeout_ms`, `turn_timeout_ms`, `stall_timeout_ms` | int | Optional. This profile's own value for the agent-level timeout of the same name, on any backend its runs use; positive milliseconds up to `2592000000` (30 days; a profile cannot turn a timeout off). When unset, a profile with a `model_server` gets at least `300000` (read), `10800000` (turn) and `900000` (stall) while its run uses the profile's own backend; a larger agent-level value is kept, and an agent-level `0` (turn or stall timeout off) stays off. Other profiles, a base-URL assignment in the command (`ANTHROPIC_BASE_URL=… claude`), and a run a per-issue or recovery switch moved to another backend use the agent-level values. Read at load time; kept as is when the profile is saved from the dashboard. |
 | `enabled` | boolean | Optional. Disabled profiles stay in config but are hidden from normal selection and dispatch. |
-| `allowed_actions` | string[] | Optional daemon-backed actions the profile may invoke: `comment`, `comment_pr`, `create_issue`, `memory_search`, `merge_pr`, `move_state`, `provide_input`. `memory_search` is read-only: the agent runs `itervox action memory-search --query TEXT [--limit N]` (`limit` 1–20, default 5) and gets the best-ranked [memory](/guides/memory/#searching-memory-mid-run) entries in its profile's scope, ranked as `memory.search` ranks them for the prompt. |
+| `allowed_actions` | string[] | Optional daemon-backed actions the profile may invoke: `comment`, `comment_pr`, `create_issue`, `memory_search`, `merge_pr`, `move_state`, `provide_input`, `research`, `suggest_input`. `suggest_input` attaches a drafted answer to the issue's waiting question for a person to send (`itervox action suggest-input --text TEXT [--source ID-or-link …]`, or `--text-file`; at most 3000 characters and 8 sources of 300); it never answers or resumes anything ([The manager](/guides/manager/)). `memory_search` is read-only: the agent runs `itervox action memory-search --query TEXT [--limit N]` (`limit` 1–20, default 5) and gets the best-ranked [memory](/guides/memory/#searching-memory-mid-run) entries in its profile's scope, ranked as `memory.search` ranks them for the prompt. `research` is read-only too: the agent runs `itervox action search-work --query TEXT [--limit N]` (`limit` 1–20, default 5) to search this project's other issues, plans, handoffs, pull requests, memory and answered questions, and `itervox action read-work --id ID` to read one in full; both print untrusted data, redacted and bounded, for that agent only. See [Research other issues mid-run](/guides/agent-profiles/#research-other-issues-mid-run). |
 | `create_issue_state` | string | Required when `allowed_actions` includes `create_issue`; the tracker state/column used for follow-up issues. |
 | `create_issue_labels` | string[] | Optional, empty by default. The labels a `create_issue` call may put on the new issue (`itervox action create-issue --label …`); any other label is refused with `agent_action_denied`, and an empty list allows none. Use it to route follow-ups to another daemon whose `tracker.filter` selects the label. Kept as is when the profile is saved from the dashboard. See [Work across two repositories](/guides/automations/#9-work-across-two-repositories). |
 | `permission_mode` | string | inherits `agent.permission_mode` (`bypass`) | Approval/sandbox flags this profile's agent turns launch with. `bypass` keeps the long-standing `--dangerously-*` flags; `sandbox` uses `--permission-mode acceptEdits` (Claude), `--sandbox workspace-write --ask-for-approval never` (Codex) or `--approval-mode write` (omp; `bypass` is `--approval-mode yolo`). Both stay non-interactive — itervox is headless, so a mode that can pause for approval hangs the turn. Unset inherits `agent.permission_mode`, else `bypass`. Unknown values warn and fall back to `agent.permission_mode` (else `bypass`). Kept as is when the profile is saved from the dashboard. See [Agent Permissions](/guides/agent-permissions/). |
@@ -1436,6 +1436,30 @@ Zero or negative limits fall back to their defaults.
 
 ---
 
+## related
+
+[Related work](/guides/project-brief/#related-work-in-every-run): a short `## Related work` block in every run, listing the other issues that matter to the run's issue. Issues are picked without a model call, from data Itervox already holds: linked issues (blockers, parent and sub-issues, inferred dependencies), issues that change the same files, and issues with similar text. The block names them by identifier, title, state and link only, never their descriptions or comments. Works with every tracker. A layered section: set it in `.itervox/settings.jsonc`. Read at startup.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `false` | Give runs the block and show a **Related** section in the dashboard's issue detail. Off, runs get nothing and their prompt digests are unchanged. |
+| `max_items` | int | `5` | The most issues a block lists (up to 20). A ceiling, not a target: most runs get none to three. |
+| `token_budget` | int | `400` | The most tokens (estimated at four bytes each) the block may take. Lines that do not fit are left out, weakest last. |
+| `max_age_days` | int | `90` | Leave out finished issues last active longer ago than this, unless they are linked to the run's issue. |
+
+Zero or negative values fall back to their defaults.
+
+```jsonc
+// .itervox/settings.jsonc
+{
+  "related": { "enabled": true }
+}
+```
+
+With Linear or GitHub, related work reads the [tracker store](#tracker) (on by default), so it can list issues in every state at no tracker request. With `tracker.store.enabled: false` it covers only the issues each poll returns: the active ones.
+
+---
+
 ## hub
 
 The machine's itervox hub (#228): the first daemon started on a machine serves
@@ -1941,6 +1965,7 @@ The body of `WORKFLOW.md` (everything after the closing `---`) is a [Liquid](htt
 | `updated_at` | string | Issue last update timestamp (ISO 8601). |
 | `attempt` | int\|null | Current retry attempt number. `null` on the first attempt. |
 | `project` | object | The run's [project context](/guides/project-brief/) (`knowledge.enabled`): `project.context` is the whole delimited `## Project context` block, `project.brief` the approved brief, `project.goal_chain` the initiative → project → milestone → parent list, `project.slug` the issue's project. Empty strings when the run has none. Printing any of them turns off the automatic block. |
+| `related` | object | The run's [related work](/guides/project-brief/#related-work-in-every-run) (`related.enabled`): `{{ related }}` prints the whole `## Related work` block, `related.list` just its item lines, `related.ids` the identifiers it lists. Empty when the run has none. Printing any of them turns off the automatic block. |
 | `rules` | object | The run's [rules](#rules-layered-jsonc). `{{ rules }}` prints the `## Rules` block; `rules.must` and `rules.should` print one severity's list; `rules.ids` and `rules.hash` describe the set. Printing it turns off the automatic block. Also available in SOUL.md, INSTRUCTIONS.md and automation instructions. |
 
 ### Example template

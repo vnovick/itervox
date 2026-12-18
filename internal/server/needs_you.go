@@ -53,6 +53,8 @@ type NeedsYouRow struct {
 	// input-required entry's queued time, persisted with the entry). Empty
 	// when unknown; such rows sort last.
 	WaitingSince string `json:"waitingSince,omitempty"`
+	// Suggestion is a question's drafted answer, ready to send or edit.
+	Suggestion *InputSuggestionView `json:"suggestion,omitempty"`
 }
 
 // BuildNeedsYou derives the lane from the snapshot's input-required rows,
@@ -83,6 +85,7 @@ func BuildNeedsYou(rows []InputRequiredRow, titles map[string]string, project st
 		items = append(items, keyed{at: at, row: NeedsYouRow{
 			Kind: kind, Identifier: r.Identifier, Title: needsYouLine(titles[r.Identifier], needsYouSummaryRunes),
 			Project: project, SessionID: r.SessionID, Summary: needsYouSummary(r.Context), WaitingSince: since,
+			Suggestion: questionSuggestion(kind, r.Suggestion),
 		}})
 	}
 	sort.SliceStable(items, func(i, j int) bool {
@@ -130,4 +133,15 @@ func needsYouLine(s string, n int) string {
 		return s
 	}
 	return string([]rune(s)[:n-1]) + "…"
+}
+
+// questionSuggestion is a row's drafted answer: questions only, copied so
+// the lane never shares the snapshot row's slice.
+func questionSuggestion(kind string, s *InputSuggestionView) *InputSuggestionView {
+	if s == nil || kind != NeedsYouQuestion {
+		return nil
+	}
+	c := *s
+	c.Sources = append([]string(nil), s.Sources...)
+	return &c
 }

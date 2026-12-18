@@ -16,6 +16,7 @@ import {
   RequestTracker,
   actionsFor,
   manyText,
+  draftDetail,
   noIcons,
   notificationText,
   plainText,
@@ -61,6 +62,7 @@ const KIND_ICON: Record<NeedsYouKind, string> = {
 };
 
 const ACTION_ITEM: Record<Action, string> = {
+  'send-draft': '$(send) Send the drafted answer…',
   reply: '$(reply) Reply…',
   approve: '$(check) Approve…',
   reject: '$(close) Reject',
@@ -191,7 +193,7 @@ export class NeedsYouAlerts implements vscode.Disposable {
   }
 
   async #notify(row: NeedsYouRow, canAnswer: boolean): Promise<void> {
-    const actions = actionsFor(row.kind, canAnswer);
+    const actions = actionsFor(row.kind, canAnswer, row.suggestion !== undefined);
     const labels = actions.map((a) => ACTION_LABEL[a]);
     const text = notificationText(row);
     const picked =
@@ -236,7 +238,12 @@ export class NeedsYouAlerts implements vscode.Disposable {
     type Item = vscode.QuickPickItem & { row?: NeedsYouRow };
     const items: Item[] = summary.needsYou.map((row) => ({
       label: `${KIND_ICON[row.kind]} ${noIcons(row.identifier)}`,
-      description: [KIND_LABEL[row.kind], waitedFor(row, now), row.title && noIcons(row.title)]
+      description: [
+        KIND_LABEL[row.kind],
+        row.suggestion && 'draft ready',
+        waitedFor(row, now),
+        row.title && noIcons(row.title),
+      ]
         .filter(Boolean)
         .join(' · '),
       detail: noIcons(row.summary),
@@ -259,14 +266,18 @@ export class NeedsYouAlerts implements vscode.Disposable {
   async pickFor(row: NeedsYouRow): Promise<void> {
     const canAnswer = scopeCanAnswer(this.#deps.state().scope);
     type Item = vscode.QuickPickItem & { action: Action };
-    const items: Item[] = actionsFor(row.kind, canAnswer).map((action) => ({
-      label: ACTION_ITEM[action],
-      action,
-      detail:
-        action === 'open' && !canAnswer && row.kind !== 'other'
-          ? `Answering from the editor needs an operator token: ${OPERATOR_TOKEN_COMMAND}`
-          : undefined,
-    }));
+    const items: Item[] = actionsFor(row.kind, canAnswer, row.suggestion !== undefined).map(
+      (action) => ({
+        label: ACTION_ITEM[action],
+        action,
+        detail:
+          action === 'open' && !canAnswer && row.kind !== 'other'
+            ? `Answering from the editor needs an operator token: ${OPERATOR_TOKEN_COMMAND}`
+            : action === 'send-draft' && row.suggestion
+              ? noIcons(plainText(row.suggestion.text, 160))
+              : undefined,
+      }),
+    );
     const chosen = await vscode.window.showQuickPick(items, {
       title: `${row.identifier}: ${KIND_LABEL[row.kind]}`,
       placeHolder: plainText(row.summary, 120) || KIND_LABEL[row.kind],
@@ -280,11 +291,29 @@ export class NeedsYouAlerts implements vscode.Disposable {
       case 'open':
         await this.#openIssue(row.identifier);
         return;
+      case 'send-draft': {
+        const draft = row.suggestion;
+        if (!draft) return;
+        // The whole draft, as plain text, before it goes: a modal's detail
+        // renders no links or icons.
+        const sure = await vscode.window.showInformationMessage(
+          `Send the drafted answer to ${row.identifier}?`,
+          { modal: true, detail: draftDetail(row) },
+          'Send',
+        );
+        if (sure === 'Send') await this.#send(row, { kind: 'reply', text: draft.text });
+        return;
+      }
       case 'reply': {
+        // With a draft, the box starts from it (on one line): Enter sends
+        // it, or change it first, or clear it and write your own.
         const text = await vscode.window.showInputBox({
           title: `Reply to ${row.identifier}`,
-          prompt: plainText(row.summary, 200) || 'Its agent waits for your answer.',
+          prompt: row.suggestion
+            ? `${plainText(row.summary, 140) || 'Its agent waits for your answer.'} · starts from the drafted answer: edit it or write your own`
+            : plainText(row.summary, 200) || 'Its agent waits for your answer.',
           placeHolder: 'Your answer: the agent resumes with it',
+          value: row.suggestion ? row.suggestion.text.replace(/\s+/g, ' ').trim() : undefined,
           ignoreFocusOut: true,
           validateInput: (v) =>
             v.trim() === '' ? 'Type an answer, or press Escape to leave it.' : undefined,

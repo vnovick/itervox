@@ -54,6 +54,9 @@ var routeScopes = map[string]routeAccess{
 	"POST /api/v1/agent-actions/{identifier}/move-state":              accessAgentGrant,
 	"POST /api/v1/agent-actions/{identifier}/provide-input":           accessAgentGrant,
 	"POST /api/v1/agent-actions/{identifier}/memory-search":           accessAgentGrant, // read-only, the run's profile
+	"POST /api/v1/agent-actions/{identifier}/suggest-input":           accessAgentGrant, // a draft for a person to send; never answers
+	"POST /api/v1/agent-actions/{identifier}/search-work":             accessAgentGrant, // research: read-only, untrusted data for the asking agent only
+	"POST /api/v1/agent-actions/{identifier}/read-work":               accessAgentGrant, // research: read-only, untrusted data for the asking agent only
 	"POST /api/v1/agent-actions/{identifier}/guardrail/events":        accessAgentGrant,
 	"POST /api/v1/agent-actions/{identifier}/guardrail/approvals":     accessAgentGrant,
 	"GET /api/v1/agent-actions/{identifier}/guardrail/approvals/{id}": accessAgentGrant,
@@ -87,6 +90,7 @@ var routeScopes = map[string]routeAccess{
 	"GET /api/v1/issues/{identifier}/diff":          accessViewer, // #215: ?file= hunks need operator (handleIssueDiff)
 	"GET /api/v1/issues/{identifier}/lanes":         accessViewer, // guardrails.lanes: finding text needs operator (lanesForScope)
 	"GET /api/v1/issues/{identifier}/decisions":     accessViewer, // #218: redacted, bounded decision logs
+	"GET /api/v1/issues/{identifier}/related":       accessViewer, // related work (manager.md §3): titles and links only, redacted
 	"GET /api/v1/issues/{identifier}/attestations":  accessViewer, // signed checks: redacted at record time
 	"GET /api/v1/issues/{identifier}/evidence":      accessViewer, // evidence report: redacted per scope (evidenceForScope)
 	"GET /api/v1/issues/{identifier}/plan":          accessViewer, // planning: redacted when drafted

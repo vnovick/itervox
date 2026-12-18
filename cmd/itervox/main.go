@@ -27,6 +27,7 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/agentactions"
+	"github.com/vnovick/itervox/internal/answers"
 	"github.com/vnovick/itervox/internal/app"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/depsanalysis"
@@ -816,7 +817,8 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	}
 	resolveTrackerAssignee(ctx, cfg, tr) // #182: off the event loop, before the store reads through it
 	tr, webhooks := withTrackerStore(ctx, cfg, workflowPath, tr)
-	tr = withLocalSync(cfg, workflowPath, tr) // #118
+	listsLocally := trackerListsLocally(cfg, tr) // related work: list reads cost no tracker request
+	tr = withLocalSync(cfg, workflowPath, tr)    // #118
 	if demoSession == nil {
 		tr = withLocalTasks(cfg, tr) // #251: Itervox-only tasks next to Linear/GitHub
 	}
@@ -939,6 +941,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 		orch.SetDeferredStateMovesFile(filepath.Join(logDir, "deferred_state_moves.json"))  // #177
 		orch.SetReviewContinuationsFile(filepath.Join(logDir, "review_continuations.json")) // review and continue
 		orch.SetFeedFile(filepath.Join(logDir, "feed.jsonl"))                               // #213
+		orch.SetAnswersLog(answers.New(filepath.Join(logDir, answers.FileName)))            // answered questions
 		orch.SetDispatchPauseFile(filepath.Join(logDir, "dispatch_paused.json"))            // #213
 		agentSessionsDir = filepath.Join(logDir, "sessions")
 		orch.SetAgentLogDir(agentSessionsDir)
@@ -974,6 +977,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	// The plan gate (agent.plan_required_labels): approvals from the plan
 	// files, and drafts for the issues it holds.
 	seedPlanGate(orch, cfg.Agent.PlanRequiredLabels, planSvc.store)
+	wireRelatedWork(orch, cfg, tr, listsLocally, planSvc.store) // related work (docs/design/manager.md §3)
 	if len(cfg.Agent.PlanRequiredLabels) > 0 {
 		orch.SetPlanRequiredHook(planSvc.planRequired)
 	}
@@ -1226,6 +1230,8 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 			SettingsLayers:   adapter,                             // #158
 			DepsAnalyzer:     depsSvc,
 			Plans:            planSvc,
+			// The research agent action: read-only, off the event loop.
+			Research: newResearchAdapter(cfg, orch, tr, planSvc.store),
 			// #204: the guardrail endpoints of agent shims and hooks.
 			Guardrails: wireGuardrails(cfg, orch, sessTmux, actionTokenStore, actualAddr),
 			// gaps_11 G-3 — merge_pr policy is read-only after startup, so it
@@ -1264,6 +1270,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 			GitHubPRs:       githubPRs,                                                                    // #238: the PR-event watcher's GitHub client
 			Playbooks:       playbooksAdapter{orch: orch},                                                 // #218: playbooks, decision logs, verify-skill issue
 			Knowledge:       newKnowledgeAdapter(orch, cfg, tr),                                           // the project brief: files + refresh requests
+			Related:         relatedAdapter{work: orch.RelatedWork},                                       // related work: the index's items, off the event loop
 			Attestations:    attestationsAdapter{orch: orch},                                              // signed checks: records + verified, off the event loop
 			Evidence:        evidenceAdapter{orch: orch},                                                  // the per-issue evidence report, off the event loop
 			Tasks:           newTasksAdapter(orch, workflowPath),                                          // #251: New task and task templates
@@ -1703,7 +1710,7 @@ func runClear(args []string) {
 
 func runAction(args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "itervox action: expected subcommand: comment | create-issue | move-state | provide-input | memory-search")
+		fmt.Fprintln(os.Stderr, "itervox action: expected subcommand: comment | create-issue | move-state | provide-input | suggest-input | memory-search | search-work | read-work")
 		fatalExit(1)
 	}
 
@@ -1718,6 +1725,9 @@ func runAction(args []string) {
 	var endpoint string
 	var body any
 	printResponse := false
+	// printUntrusted prints a research answer as untrusted data from other
+	// issues, between delimiter tags (printResearchAnswer).
+	printUntrusted := false
 
 	switch args[0] {
 	case "comment":
@@ -1816,6 +1826,44 @@ func runAction(args []string) {
 		endpoint = "/api/v1/agent-actions/" + url.PathEscape(identifier) + "/memory-search"
 		body = map[string]any{"query": query, "limit": limit}
 		printResponse = true
+	case "suggest-input":
+		// A drafted answer for a person to send; it answers nothing.
+		b, err := suggestInputActionBody(args[1:], os.Stderr)
+		if errors.Is(err, flag.ErrHelp) {
+			fatalExit(0)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "itervox action suggest-input:", err)
+			fatalExit(2)
+		}
+		endpoint = "/api/v1/agent-actions/" + url.PathEscape(identifier) + "/suggest-input"
+		body = b
+	case "search-work":
+		// Read-only research across the project's records (research_action.go).
+		query, limit, err := searchWorkActionArgs(args[1:], os.Stderr)
+		if errors.Is(err, flag.ErrHelp) {
+			fatalExit(0)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "itervox action search-work:", err)
+			fatalExit(2)
+		}
+		endpoint = "/api/v1/agent-actions/" + url.PathEscape(identifier) + "/search-work"
+		body = map[string]any{"query": query, "limit": limit}
+		printUntrusted = true
+	case "read-work":
+		// Read-only: one item search-work found, in full (research_action.go).
+		id, err := readWorkActionArgs(args[1:], os.Stderr)
+		if errors.Is(err, flag.ErrHelp) {
+			fatalExit(0)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "itervox action read-work:", err)
+			fatalExit(2)
+		}
+		endpoint = "/api/v1/agent-actions/" + url.PathEscape(identifier) + "/read-work"
+		body = map[string]any{"id": id}
+		printUntrusted = true
 	case "merge-pr":
 		// P0-C: structured wrapper around the daemon's merge_pr endpoint.
 		fs := flag.NewFlagSet("action merge-pr", flag.ExitOnError)
@@ -1837,6 +1885,10 @@ func runAction(args []string) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "itervox action: %v\n", err)
 		fatalExit(1)
+	}
+	if printUntrusted {
+		printResearchAnswer(os.Stdout, args[0], resp)
+		return
 	}
 	if printResponse {
 		fmt.Println(strings.TrimSpace(string(resp)))
@@ -1881,10 +1933,14 @@ const defaultAgentActionTimeout = 10 * time.Second
 // (at most config.MaxMemoryEmbeddingsTimeoutMs) for the embeddings server
 // before it falls back to BM25, so its budget outlasts that wait by the
 // default action budget; otherwise the client would give up before the
-// fallback answer arrives.
+// fallback answer arrives. search-work and read-work may read the tracker
+// for up to researchTimeout, so theirs outlasts that the same way.
 func agentActionTimeout(subcommand string) time.Duration {
-	if subcommand == "memory-search" {
+	switch subcommand {
+	case "memory-search":
 		return time.Duration(config.MaxMemoryEmbeddingsTimeoutMs)*time.Millisecond + defaultAgentActionTimeout
+	case "search-work", "read-work":
+		return researchTimeout + defaultAgentActionTimeout
 	}
 	return defaultAgentActionTimeout
 }

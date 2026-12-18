@@ -158,6 +158,96 @@ describe('NeedsYouLane', () => {
     expect(onSelect).toHaveBeenCalledWith('ENG-3');
   });
 
+  describe('with a drafted answer (suggest_input)', () => {
+    function draftSnap(extra: Partial<StateSnapshot> = {}): StateSnapshot {
+      const withDraft = rows().map((row) =>
+        row.identifier === 'ENG-12'
+          ? {
+              ...row,
+              suggestion: {
+                text: 'Use Postgres, as on ENG-9.',
+                sources: ['issue:ENG-9', 'https://example.com/adr/12', 'memory:mem_1'],
+                draftedBy: 'manager',
+              },
+            }
+          : row,
+      );
+      return snap({ needsYou: withDraft, ...extra });
+    }
+
+    it('sends the draft as it is through provide-input', async () => {
+      const { container } = render(<NeedsYouLane onSelectIssue={vi.fn()} />, {
+        snapshot: draftSnap(),
+      });
+      const item = within(screen.getByTestId('needs-you-item-ENG-12'));
+      expect(item.getByText('Use Postgres, as on ENG-9.')).toBeInTheDocument();
+      expect(item.getByText('drafted by manager')).toBeInTheDocument();
+      expect(item.queryByRole('button', { name: 'Answer ENG-12' })).toBeNull();
+      expect(provideCalls('ENG-12')).toHaveLength(0);
+      fireEvent.click(item.getByRole('button', { name: 'Send the suggested answer to ENG-12' }));
+      await waitFor(() => {
+        expect(provideCalls('ENG-12')).toHaveLength(1);
+      });
+      expect(bodyOf(provideCalls('ENG-12')[0])).toEqual({ message: 'Use Postgres, as on ENG-9.' });
+      expect(await axeViolations(container)).toEqual([]);
+    });
+
+    it('puts the draft in the reply box to edit, and Write your own starts empty', async () => {
+      render(<NeedsYouLane onSelectIssue={vi.fn()} />, { snapshot: draftSnap() });
+      fireEvent.click(screen.getByRole('button', { name: 'Edit the suggested answer for ENG-12' }));
+      const box = screen.getByRole('textbox', { name: 'Reply to the agent on ENG-12' });
+      expect(box).toHaveValue('Use Postgres, as on ENG-9.');
+      fireEvent.change(box, { target: { value: 'Use Postgres 17.' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send reply to ENG-12' }));
+      await waitFor(() => {
+        expect(provideCalls('ENG-12')).toHaveLength(1);
+      });
+      expect(bodyOf(provideCalls('ENG-12')[0])).toEqual({ message: 'Use Postgres 17.' });
+
+      // Write your own closes and reopens the box; an untouched draft is cleared.
+      fireEvent.click(screen.getByRole('button', { name: 'Write your own answer to ENG-12' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit the suggested answer for ENG-12' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Write your own answer to ENG-12' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Write your own answer to ENG-12' }));
+      expect(screen.getByRole('textbox', { name: 'Reply to the agent on ENG-12' })).toHaveValue('');
+    });
+
+    it('opens an issue source, links a URL and shows anything else as text', () => {
+      const onSelect = vi.fn();
+      render(<NeedsYouLane onSelectIssue={onSelect} />, { snapshot: draftSnap() });
+      const sources = within(
+        screen.getByRole('list', { name: 'Sources for the suggested answer on ENG-12' }),
+      );
+      fireEvent.click(sources.getByRole('button', { name: 'ENG-9' }));
+      expect(onSelect).toHaveBeenCalledWith('ENG-9');
+      const link = sources.getByRole('link', { name: 'example.com/adr/12' });
+      expect(link).toHaveAttribute('href', 'https://example.com/adr/12');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      expect(sources.getByText('memory:mem_1').tagName).toBe('SPAN');
+    });
+
+    it('shows the draft without Send when dashboard replies are off', () => {
+      render(<NeedsYouLane onSelectIssue={vi.fn()} />, {
+        snapshot: draftSnap({ inlineInput: true }),
+      });
+      expect(screen.getByText('Use Postgres, as on ENG-9.')).toBeInTheDocument();
+      expect(screen.getByTestId('suggested-answer-inline-notice')).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Send the suggested answer to ENG-12' }),
+      ).toBeNull();
+    });
+
+    it('shows a viewer neither the draft nor its controls', () => {
+      render(<NeedsYouLane onSelectIssue={vi.fn()} />, {
+        snapshot: draftSnap({ callerScope: 'viewer' }),
+      });
+      expect(screen.queryByTestId('suggested-answer')).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: 'Send the suggested answer to ENG-12' }),
+      ).toBeNull();
+    });
+  });
+
   it('shows a viewer the lane without the answer controls', () => {
     render(<NeedsYouLane onSelectIssue={vi.fn()} />, { snapshot: snap({ callerScope: 'viewer' }) });
     expect(screen.getAllByTestId(/^needs-you-item-/)).toHaveLength(3);

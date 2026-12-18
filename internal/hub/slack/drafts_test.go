@@ -1,0 +1,184 @@
+package slack
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vnovick/itervox/internal/hub"
+)
+
+// draftNotification is the input_suggested notification of an issue (the
+// feed payload carries no run id).
+func draftNotification(project, identifier string) hub.Notification {
+	return hub.Notification{Channel: hub.ChannelSlack, Kind: hub.KindInputSuggested, Urgent: true, Project: project,
+		Identifier: identifier, Title: identifier + " has a drafted answer", Body: project,
+		URL: "/hub/p/" + project + "/?issue=" + identifier, TS: time.Now()}
+}
+
+// replyInitial is the starting text of a message's reply box; "" when the
+// box opens empty (or there is none).
+func replyInitial(m postedMsg) string {
+	for _, b := range m.Blocks {
+		if b["type"] != "input" {
+			continue
+		}
+		el, _ := b["element"].(map[string]any)
+		v, _ := el["initial_value"].(string)
+		return v
+	}
+	return ""
+}
+
+func (p *fakeProject) set(fn func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	fn()
+}
+
+// questionThenDraft posts ENG-1's question, then its drafted answer, and
+// returns both messages.
+func questionThenDraft(t *testing.T) (*rig, *fakeProject, postedMsg, postedMsg) {
+	t.Helper()
+	r := newRig(t, func(c *Config) { c.Channels = map[string]string{"alpha": "C0ALPHA"} }, "alpha")
+	alpha := r.members.project("alpha")
+	alpha.set(func() { alpha.pending["ENG-1"] = "Which database?" })
+	r.send(inputNotification("alpha", "ENG-1"))
+	question := r.lastPost()
+	alpha.set(func() {
+		alpha.drafts["ENG-1"] = map[string]any{
+			"text": "Postgres,\nas on ENG-9.", "sources": []any{"issue:ENG-9", "<!channel>"}, "draftedBy": "manager",
+		}
+	})
+	r.send(draftNotification("alpha", "ENG-1"))
+	return r, alpha, question, r.lastPost()
+}
+
+// TestSlackDraftOpensInItsOwnReplyBox (docs/design/manager.md §4.5): the
+// question goes out with an empty box; the draft follows as a reply in its
+// thread, with a box of its own that opens with the draft (on one line),
+// who drafted it and its sources as escaped text. A repeated draft
+// notification posts nothing.
+func TestSlackDraftOpensInItsOwnReplyBox(t *testing.T) {
+	r, _, question, draft := questionThenDraft(t)
+	assert.Empty(t, replyInitial(question), "the question's box stays empty for writing your own")
+	assert.Equal(t, question.TS, draft.ThreadTS, "the draft is a reply in the question's thread")
+	assert.Equal(t, "C0ALPHA", draft.Channel)
+	assert.Equal(t, "Postgres, as on ENG-9.", replyInitial(draft))
+	assert.NotEqual(t, control(t, question, actionReply), "", "the question keeps its own box")
+	blocks := fmt.Sprint(draft.Blocks)
+	assert.Contains(t, blocks, "Suggested answer")
+	assert.Contains(t, blocks, "drafted by manager")
+	assert.Contains(t, blocks, "Sources: issue:ENG-9, &lt;!channel&gt;", "sources are text: no mention reaches the channel")
+	assert.NotContains(t, blocks, "<!channel>")
+
+	posts, _, _, _ := r.slack.snapshot()
+	r.send(draftNotification("alpha", "ENG-1"))
+	again, _, _, _ := r.slack.snapshot()
+	assert.Len(t, again, len(posts), "a draft is posted once")
+}
+
+// TestSlackDraftSendIsAPersonsAnswer: Enter on the draft's box sends it as
+// a person's reply (via "slack", never fromAgent) through the same signed,
+// allow-listed, first-use path as a typed reply; both messages are then
+// marked answered, and the question's own box answers nothing more.
+func TestSlackDraftSendIsAPersonsAnswer(t *testing.T) {
+	r, alpha, question, draft := questionThenDraft(t)
+	r.click("e1", "U0OUTSIDER", actionReply, control(t, draft, actionReply), "Postgres, as on ENG-9.", draft)
+	assert.Equal(t, msgNotAllowed, r.waitResponses(1)[0], "the allow-list applies to the draft too")
+	assert.Empty(t, alpha.writes())
+
+	r.click("e2", "U0ALLOWED", actionReply, control(t, draft, actionReply), "Postgres, as on ENG-9.", draft)
+	writes := r.waitWrites(alpha, 1)
+	require.Len(t, writes, 1)
+	assert.Equal(t, "/api/v1/issues/ENG-1/provide-input", writes[0].Path)
+	var body map[string]any
+	require.NoError(t, json.Unmarshal([]byte(writes[0].Body), &body))
+	assert.Equal(t, map[string]any{"message": "Postgres, as on ENG-9.", "via": "slack"}, body)
+
+	var updates []postedMsg
+	require.Eventually(t, func() bool { _, updates, _, _ = r.slack.snapshot(); return len(updates) >= 2 },
+		5*time.Second, 10*time.Millisecond, "both messages are marked answered")
+	marked := map[string]bool{}
+	for _, u := range updates {
+		marked[u.TS] = true
+		assert.Contains(t, u.Text, "Answered by <@U0ALLOWED> in Slack")
+	}
+	assert.Equal(t, map[string]bool{question.TS: true, draft.TS: true}, marked)
+
+	r.click("e3", "U0ALLOWED", actionReply, control(t, question, actionReply), "MySQL", question)
+	assert.Equal(t, msgHandled, r.waitResponses(2)[1])
+	assert.Len(t, alpha.writes(), 1, "the question was answered once")
+}
+
+// TestSlackDraftAlreadyThereFillsTheQuestionsBox: when the draft is there
+// as the question's message is built (a retry after Slack was unreachable),
+// the question's own box opens with it and no thread reply follows.
+func TestSlackDraftAlreadyThereFillsTheQuestionsBox(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.Channels = map[string]string{"alpha": "C0ALPHA"} }, "alpha")
+	alpha := r.members.project("alpha")
+	alpha.set(func() {
+		alpha.pending["ENG-2"] = "Which port?"
+		alpha.drafts["ENG-2"] = map[string]any{"text": "8080, as in .env.example"}
+	})
+	r.send(inputNotification("alpha", "ENG-2"))
+	q := r.lastPost()
+	assert.Equal(t, "8080, as in .env.example", replyInitial(q))
+	assert.Contains(t, fmt.Sprint(q.Blocks), "Suggested answer")
+
+	posts, _, _, _ := r.slack.snapshot()
+	r.send(draftNotification("alpha", "ENG-2"))
+	again, _, _, _ := r.slack.snapshot()
+	assert.Len(t, again, len(posts), "the draft was already shown")
+}
+
+// TestSlackDraftWithoutItsQuestionPostsBoth: a draft whose question this
+// channel never posted (the hub restarted since, say) comes with the
+// question, in a message of its own.
+func TestSlackDraftWithoutItsQuestionPostsBoth(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.Channels = map[string]string{"alpha": "C0ALPHA"} }, "alpha")
+	alpha := r.members.project("alpha")
+	alpha.set(func() {
+		alpha.pending["ENG-3"] = "Ship it?"
+		alpha.drafts["ENG-3"] = map[string]any{"text": "Yes: the checks passed on ENG-2."}
+	})
+	r.send(draftNotification("alpha", "ENG-3"))
+	m := r.lastPost()
+	assert.Empty(t, m.ThreadTS)
+	assert.Contains(t, fmt.Sprint(m.Blocks), ">Ship it?")
+	assert.Equal(t, "Yes: the checks passed on ENG-2.", replyInitial(m))
+}
+
+// TestSlackDraftNeverForAnApprovalOrAnAnsweredQuestion: nothing is posted
+// for a draft on a guardrail approval, on a question already answered, or
+// when nobody may act in Slack.
+func TestSlackDraftNeverForAnApprovalOrAnAnsweredQuestion(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.Channels = map[string]string{"alpha": "C0ALPHA"} }, "alpha")
+	alpha := r.members.project("alpha")
+	alpha.set(func() {
+		alpha.pending["ENG-4"], alpha.approve["ENG-4"] = "Agent wants to run: `vercel --prod`", true
+		alpha.drafts["ENG-4"] = map[string]any{"text": "approve"}
+		alpha.drafts["ENG-5"] = map[string]any{"text": "Blue"} // no question waits
+	})
+	r.send(draftNotification("alpha", "ENG-4"))
+	r.send(draftNotification("alpha", "ENG-5"))
+	posts, _, _, _ := r.slack.snapshot()
+	assert.Empty(t, posts)
+
+	quiet := newRig(t, func(c *Config) {
+		c.Channels = map[string]string{"alpha": "C0ALPHA"}
+		c.AllowedUsers = nil
+	}, "alpha")
+	qa := quiet.members.project("alpha")
+	qa.set(func() {
+		qa.pending["ENG-6"] = "Which colour?"
+		qa.drafts["ENG-6"] = map[string]any{"text": "Blue"}
+	})
+	quiet.send(draftNotification("alpha", "ENG-6"))
+	posts, _, _, _ = quiet.slack.snapshot()
+	assert.Empty(t, posts, "no reply box anyone may use: the draft stays in the dashboard")
+}

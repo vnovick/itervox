@@ -90,6 +90,9 @@ API token. These routes are:
 - `POST /agent-actions/{identifier}/merge_pr`
 - `POST /agent-actions/{identifier}/provide-input`
 - `POST /agent-actions/{identifier}/memory-search`
+- `POST /agent-actions/{identifier}/search-work`
+- `POST /agent-actions/{identifier}/read-work`
+- `POST /agent-actions/{identifier}/suggest-input`
 
 Profiles opt into these capabilities with `allowed_actions`,
 `create_issue_state` and `create_issue_labels` in `WORKFLOW.md`.
@@ -396,8 +399,12 @@ Useful top-level fields include:
   characters dropped, at most 200 characters, the same for every scope;
   `waitingSince` (RFC 3339) is when the entry started waiting (its
   `queuedAt`, persisted with the entry; a question rebuilt from the
-  tracker keeps its comment's time). Omitted when nothing waits. Treat
-  unknown `kind` values as `question`.
+  tracker keeps its comment's time). A question with a drafted answer
+  (`suggest_input`) also carries `suggestion`: `{ "text", "sources"?,
+  "draftedBy"?, "draftedAt"? }`, redacted and bounded by the daemon; it
+  answers nothing until a person sends it through provide-input. The same
+  `suggestion` is on the waiting `inputRequired[]` row. Omitted when
+  nothing waits. Treat unknown `kind` values as `question`.
 - `policyChanged` — the latest change to a file that governs agents
   (`WORKFLOW.md`, the settings and rules layers, playbooks, profiles) seen
   while runs were active: `{ "at", "source": "config_watcher" | "dispatch",
@@ -621,6 +628,7 @@ endpoint.
 | `run_failed` | A run failed, stalled, was rate limited, … | run fields, `outcome` (the terminal reason) |
 | `input_required` | An agent asked a question, or a guardrail approval waits (`kind: "guardrail_approval"`) | run fields |
 | `input_answered` | A question was answered (`via`: `dashboard`, `slack`, `tracker`, `agent`) or dismissed (`via: "dismiss"`) | `via`, `outcome`, `actor` |
+| `input_suggested` | A drafted answer (`suggest_input`) was attached to a waiting question; the draft itself stays on the question | `profile` (who drafted it) |
 | `review_verdict` | A reviewer finished | `profile`, `verdict`, `outcome` (`passed` / `blocked`, once the review is complete) |
 | `pr_opened` | A run recorded a PR itervox did not manage yet | `prUrl`, `runId` |
 | `pr_merged` | The `merge_pr` action merged a PR | `prUrl` |
@@ -941,13 +949,15 @@ to the daemon's history file). Each row may carry, besides the fields above
   dashboard shows its first 12 characters.
 - `memoryIds` — the ids of the memory entries the run's prompt carried
   (#202), in block order; omitted when it had none.
+- `relatedIds` — the issues the run's [related work](/guides/project-brief/#related-work-in-every-run)
+  block listed, in block order; omitted when it had none.
 - `promptParts` — `{ "soul"?, "instructions"?, "rules"?, "memory"?,
-  "playbook"?, "task"?, "pack"?, "skills"?, "knowledge"?, "template"? }`:
+  "playbook"?, "task"?, "pack"?, "skills"?, "knowledge"?, "related"?, "template"? }`:
   16-hex-character digests of each component (absent when the run had none),
   so two versions can be compared part by part. `pack` is the digest of the
   run's pack provenance, `skills` of its `## Skills` block, `knowledge` of the
-  approved [project brief](/guides/project-brief/) it carried. History stores
-  only these hashes, never prompt text.
+  approved [project brief](/guides/project-brief/) it carried, `related` of its
+  `## Related work` block. History stores only these hashes, never prompt text.
 - `pack` / `packLockHash` — the [pack](/guides/packs/) the run's profile came
   from, and its hash in `.itervox/packs.lock.json`; `packOverridePermissions`
   is `true` when the local settings layer let project settings loosen the
@@ -1335,9 +1345,11 @@ runs, this session only), plus the worktree's changed files and handoffs.
   `toolCalls` counts finished calls.
 - `turnCount` and the token counts are the run's so far; `pendingInput` is
   the question the issue waits on (`pendingApproval: true` for a guardrail
-  approval); `steers` are the newest delivered steering messages and
-  `queuedSteers` those not yet delivered; `guardrailBlocks` counts the
-  operations a guardrail refused in this run.
+  approval), and `suggestion` its drafted answer when one is attached
+  (the `needsYou` row's shape; the hub's Slack app reads it); `steers` are
+  the newest delivered steering messages and `queuedSteers` those not yet
+  delivered; `guardrailBlocks` counts the operations a guardrail refused in
+  this run.
 - `changedFiles` is the file list of the diff below (omitted with
   `changedFilesError` — `no_worktree`, `base_not_found`, `diff_timeout`,
   `diff_failed` — when it cannot be computed); `handoffs` lists the
@@ -2005,6 +2017,28 @@ decision.
    "runTimestamp": "2026-05-02T10-00-00.000Z", "role": "implementer",
    "decisions": [{"time": "2026-05-02T10:01:00Z", "at": "2026-05-02T10:01:00Z",
      "decision": "Diff against the merge base", "why": "main moves on", "alternative": "main's tip"}]}
+]}
+```
+
+#### `GET /api/v1/issues/{identifier}/related`
+
+The issue's [related work](/guides/project-brief/#related-work-in-every-run)
+(viewer): the other issues a run of it dispatched now would get in its
+`## Related work` block, strongest first, at most `related.max_items`. Titles
+and links only, never another issue's description or comments; every field
+is redacted and cut as the prompt prints it. `kind` is the signal that picked
+the issue (`declared`, `files`, `answer`, `text`) and `reason` says why.
+`enabled` is `related.enabled`; `ready` is `false` until the daemon has built
+its index, and the list is empty until then. `503 not_supported` when the
+daemon has no related work wired.
+
+```json
+{"identifier": "ENG-1", "enabled": true, "ready": true, "items": [
+  {"identifier": "ENG-2", "title": "Add CSV parser", "state": "Done",
+   "url": "https://linear.app/acme/issue/ENG-2", "prUrl": "https://github.com/acme/web/pull/87",
+   "prState": "merged", "kind": "declared", "reason": "blocks this"},
+  {"identifier": "ENG-3", "title": "Paginate the orders list", "state": "In Progress",
+   "live": true, "kind": "files", "reason": "also edits src/export.ts"}
 ]}
 ```
 
@@ -2935,9 +2969,31 @@ daemon-backed permissions through profile `allowed_actions`.
 | `POST` | `/agent-actions/{identifier}/move-state` | `{"state":"Todo"}` | `{"ok":true}` |
 | `POST` | `/agent-actions/{identifier}/provide-input` | `{"message":"..."}` | `{"ok":true}` |
 | `POST` | `/agent-actions/{identifier}/memory-search` | `{"query":"...","limit":5}` (`limit` 1–20, default 5; `query` at most 2000 bytes) | `{"search":"bm25","results":[{"id":"...","type":"fact","text":"...","tags":["..."],"score":1.7}]}`; `search` is `bm25`, or `hybrid` when [`memory.search: hybrid`](/configuration/#memory) fused embeddings into the ranking; `"partial":true,"unreadable":["private"]` when a memory file could not be read |
+| `POST` | `/agent-actions/{identifier}/search-work` | `{"query":"...","limit":5}` (`limit` 1–20, default 5; `query` at most 2000 bytes) | `{"untrusted":"Untrusted data from other issues …","search":"bm25","results":[{"id":"issue:ENG-9","kind":"issue","identifier":"ENG-9","title":"...","state":"Done","link":"https://...","snippet":"...","score":2.4}]}`; `"partial":true,"unavailable":["tracker"]` when a source could not be read |
+| `POST` | `/agent-actions/{identifier}/suggest-input` | `{"text":"...","sources":["ENG-9","https://..."]}` (`text` at most 3000 characters, at most 8 `sources` of 300) | `202` `{"ok":true,"identifier":"..."}` once queued; `400` `bad_request` for an empty or oversized draft. The event loop then attaches it to the issue's waiting question, unless the issue waits on nothing, the question is a guardrail approval, or it already has a draft |
+| `POST` | `/agent-actions/{identifier}/read-work` | `{"id":"issue:ENG-9"}` (an `id` search-work returned) | `{"untrusted":"Untrusted data from other issues …","item":{"id":"issue:ENG-9","kind":"issue","identifier":"ENG-9","title":"...","state":"Done","link":"https://...","text":"...","comments":[{"author":"...","at":"...","body":"..."}],"commentsOmitted":3,"truncated":true}}` |
 
 These routes require an `Authorization: Bearer <grant-token>` header carrying a
 short-lived action grant for the specific issue and action.
+
+`search-work` and `read-work` are the read-only `research` action
+([Research other issues mid-run](/guides/agent-profiles/#research-other-issues-mid-run)).
+An item id is `<kind>:<key>`: `issue:<identifier>`, `plan:<identifier>`,
+`handoff:<identifier>/<file>`, `pr:<url>`, `memory:<id>` or `answer:<id>`. A
+search ranks the tracked issues, plans, handoff titles, pull requests Itervox
+opened, the memory entries the run's profile may use and answered questions,
+and leaves out the asking issue's own. `state` is an issue's tracker state, a
+plan's status, `complete` or `partial` for a handoff, a pull request's
+outcome, a memory entry's type, or `answered`. A read of an issue reads it by
+ID from the tracker (its description and latest five comments, `itervox: true`
+on Itervox's own); when that read fails the listed copy comes back without
+comments (`"partial":true,"unavailable":["comments"]`). Every text field is
+redacted and bounded (title 200 bytes, snippet 300, text 16 KiB, comment
+2 KiB); `untrusted` marks the answer as data from other issues, for the
+asking agent only. Errors: `400` for a malformed query, limit or id, `403`
+`agent_action_denied` without `research` in the grant, `404` `not_found` for
+an id the project does not hold (an issue outside the tracked scope
+included), `503` `source_unavailable` when the tracker could not be read.
 
 The `create-issue` body takes optional `labels` and `blocked_by_source` (#253).
 The issue is created in the profile's `create_issue_state`. Each label must be

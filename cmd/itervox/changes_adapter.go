@@ -54,7 +54,8 @@ func runContextRow(v orchestrator.RunContextView) server.RunContextRow {
 		PendingReasons:  v.PendingReasons,
 		Steers:          make([]server.RunSteerRow, 0, len(v.Steers)),
 		GuardrailBlocks: v.GuardrailBlocks, LastGuardrailKind: v.LastGuardrailKind,
-		Playbook: v.Playbook, // #218
+		Playbook:   v.Playbook, // #218
+		Suggestion: suggestionView(v.Suggestion),
 	}
 	if v.LastToolName != "" {
 		row.LastToolCall = &server.RunToolCall{Name: v.LastToolName, Target: v.LastToolTarget, At: v.LastToolAt}

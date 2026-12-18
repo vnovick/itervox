@@ -79,6 +79,7 @@ var sectionInfo = map[string][2]string{
 	"memory":       {"Memory", "Managed memory: the `## Memory` block, how entries are ranked (BM25, optional embeddings) and lesson proposals (#202, #203). Read at load time."},
 	"packs":        {"Packs", "The installed packs this project enables (itervox pack enable): profiles, playbooks and rules with a permissions envelope."},
 	"polling":      {"Polling", "How often the tracker is polled."},
+	"related":      {"Related work", "A short list of the issues next to each run's issue (declared links, shared files, similar text), picked without a model call. Titles and links only. Read at startup."},
 	"server":       {"Server", "The dashboard and API server."},
 	"tracker":      {"Tracker", "The issue tracker: connection, states, scope, store and webhooks (#239). Secrets are $VAR references only."},
 	"workspace":    {"Workspace", "Per-issue working directories."},

@@ -70,6 +70,7 @@ export function NeedsYouLane({ onSelectIssue }: { onSelectIssue: (identifier: st
               onOpen={() => {
                 onSelectIssue(id);
               }}
+              onOpenSource={onSelectIssue}
               draft={drafts[id] ?? ''}
               onDraftChange={(draft) => {
                 setDrafts((prev) => ({ ...prev, [id]: draft }));
