@@ -987,7 +987,8 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   package's process-wide lock.
 - **Lessons (#203)** are `lesson` memory entries Itervox proposes itself
   (`status: proposed`, never used until approved). Detection is event-loop
-  only: `EventProvideInput` / a tracker reply (`applyReplyChecks`) →
+  only: a person's `EventProvideInput` (never an agent's answer, `FromAgent`)
+  / a tracker reply (`applyReplyChecks`) →
   `observeInputReply`, `EventSessionMessageDelivered` → `observeSteers`, and a
   worker's `TerminalSucceeded` after a failed/stalled run → `observeRunSucceeded`.
   The loop records corrections in `State.LessonCorrections`, applies the
