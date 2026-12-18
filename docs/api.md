@@ -296,6 +296,8 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `POST` | `/api/v1/agent-actions/{identifier}/merge_pr` | per-run agent grant |
 | `POST` | `/api/v1/agent-actions/{identifier}/move-state` | per-run agent grant |
 | `POST` | `/api/v1/agent-actions/{identifier}/provide-input` | per-run agent grant |
+| `POST` | `/api/v1/agent-actions/{identifier}/read-work` | per-run agent grant (read-only research: untrusted data for the asking agent only) |
+| `POST` | `/api/v1/agent-actions/{identifier}/search-work` | per-run agent grant (read-only research: untrusted data for the asking agent only) |
 
 ### Agent-action bearer auth
 
@@ -309,6 +311,8 @@ API token. These routes are:
 - `POST /agent-actions/{identifier}/create-issue`
 - `POST /agent-actions/{identifier}/move-state`
 - `POST /agent-actions/{identifier}/provide-input`
+- `POST /agent-actions/{identifier}/search-work` (research)
+- `POST /agent-actions/{identifier}/read-work` (research)
 - `POST /agent-actions/{identifier}/guardrail/events` (#204)
 - `POST /agent-actions/{identifier}/guardrail/approvals` (#204)
 - `GET /agent-actions/{identifier}/guardrail/approvals/{id}` (#204)
@@ -2983,6 +2987,33 @@ daemon-backed permissions through profile `allowed_actions`.
 | `POST` | `/agent-actions/{identifier}/create-issue` | `{"title":"...","body":"...","labels":["repo:web"],"blocked_by_source":true}` (`labels` and `blocked_by_source` optional) | `{"ok":true,"issue":{...}}` |
 | `POST` | `/agent-actions/{identifier}/move-state` | `{"state":"Todo"}` | `{"ok":true}` |
 | `POST` | `/agent-actions/{identifier}/provide-input` | `{"message":"..."}` | `{"ok":true}` |
+| `POST` | `/agent-actions/{identifier}/search-work` | `{"query":"...","limit":5}` (`limit` 1–20, default 5; `query` at most 2000 bytes) | `{"untrusted":"Untrusted data from other issues …","search":"bm25","results":[{"id":"issue:ENG-9","kind":"issue","identifier":"ENG-9","title":"...","state":"Done","link":"https://...","snippet":"...","score":2.4}]}`; `"partial":true,"unavailable":["tracker"]` when a source could not be read |
+| `POST` | `/agent-actions/{identifier}/read-work` | `{"id":"issue:ENG-9"}` (an `id` search-work returned) | `{"untrusted":"Untrusted data from other issues …","item":{"id":"issue:ENG-9","kind":"issue","identifier":"ENG-9","title":"...","state":"Done","link":"https://...","text":"...","comments":[{"author":"...","at":"...","body":"..."}],"commentsOmitted":3,"truncated":true}}` |
+
+`search-work` and `read-work` are the read-only `research` action
+(`allowed_actions: research`; `itervox action search-work --query TEXT
+[--limit N]` and `itervox action read-work --id ID`). An item id is
+`<kind>:<key>`: `issue:<identifier>`, `plan:<identifier>`,
+`handoff:<identifier>/<file>`, `pr:<url>`, `memory:<id>` or `answer:<id>`. A
+search ranks, with memory's BM25, the tracked issues (title, labels,
+description), plans, handoff titles, the pull requests Itervox opened, the
+memory entries the run's profile may use and answered questions, and leaves
+out the asking issue's own records. `state` is an issue's tracker state, a
+plan's status, `complete` or `partial` for a handoff, a pull request's
+outcome, a memory entry's type, or `answered`. Reading an issue makes one
+by-ID tracker read for its description and latest five comments (`itervox:
+true` on Itervox's own); when it fails the listed copy comes back without
+comments (`"partial":true,"unavailable":["comments"]`). Issues come from the
+tracked scope only: an issue outside it is `404` and is never read by ID.
+Every text field is redacted and bounded (title 200 bytes, snippet 300, text
+16 KiB, comment 2 KiB), and delimiter tags in item text are defused; the CLI
+prints the answer between `<untrusted-work-data>` tags under the `untrusted`
+notice. The answer goes only to the agent that asked: never a prompt, the
+snapshot, the feed or a log line. Errors: `400` for a malformed query, limit
+or id; `403` `agent_action_denied` without `research` in the grant; `404`
+`not_found`; `503` `source_unavailable` when the tracker could not be read.
+The tracker reads run on the request's goroutine, never the event loop; with
+the tracker store on, a search's list read costs no tracker request.
 
 `merge_pr` runs the daemon-side gh-CLI sequence (`gh pr view` → `gh pr checks --required` → `gh pr merge`) with required-checks, block-label, and mergeable-state guards. `strategy` defaults to `squash` when omitted and must be one of `squash` / `rebase` / `merge`. Refusal returns `409 merge_blocked` with a structured reason (`blocked_label:<label>`, `checks_failed:<excerpt>`, `not_mergeable:<state>`). Idempotent: a second call with the same `(identifier, pr)` returns the previously-merged commit SHA with `already_merged: true`; a call made while another merge of the same `(identifier, pr)` is still running gets `409 merge_in_progress` and never runs a second `gh pr merge` — retry it to get the `already_merged` answer (CORE-161). A refused or failed merge does not block a later retry. Block-list labels default to `["needs-human","migration","auth","feature-flag","breaking"]` via `agent.merge_block_labels`. A successful merge fires `pr_merged` automations with the PR's url, base branch and head branch (`trigger.pr_url`, `trigger.pr_base_branch`, `trigger.pr_branch`) from the same `gh pr view --json …,url,baseRefName,headRefName`; an automation that cannot be dispatched does not change the `200` answer.
 

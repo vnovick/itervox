@@ -439,6 +439,7 @@ const AGENT_ACTIONS = [
   'merge_pr',
   'move_state',
   'provide_input',
+  'research',
   'suggest_input',
 ] as const;
 // Strict: used by the profile form. Snapshot fields use tolerantEnumList.
