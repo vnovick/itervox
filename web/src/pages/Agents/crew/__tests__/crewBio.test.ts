@@ -36,6 +36,11 @@ describe('soulPersona', () => {
   it('a generic heading names nothing; no SOUL gives nothing', () => {
     expect(soulPersona('# Who you are\n\nA careful planner.').name).toBeNull();
     expect(soulPersona('# SOUL\n\nText.').name).toBeNull();
+    // What `itervox init` writes: the profile's own name stays the card's.
+    expect(
+      soulPersona('# implementer SOUL\n\n## Identity\nYou are the implementer agent.'),
+    ).toEqual({ name: null, bio: 'You are the implementer agent.' });
+    expect(soulPersona('# Ada — the soul of the team\n\nText.').name).toBe('Ada');
     expect(soulPersona(undefined)).toEqual({ name: null, bio: null });
   });
 

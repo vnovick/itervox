@@ -53,7 +53,11 @@ export function toFloorInput(
     };
   };
 
-  const local = running.filter((r) => !r.workerHost);
+  // A run held for an approval is still running, and stands at the help
+  // desk with its ticket: one person per run, so it is not at a desk too.
+  const atHelpDesk = new Set(inputs.map((e) => e.identifier));
+  const seated = running.filter((r) => !atHelpDesk.has(r.identifier));
+  const local = seated.filter((r) => !r.workerHost);
   const hosts = [
     ...new Set([
       ...(snap?.sshHosts ?? []).map((h) => h.host),
@@ -88,7 +92,7 @@ export function toFloorInput(
     local: local.map((r) => agent(r.identifier)),
     remote: hosts.map((host) => ({
       host,
-      agents: running.filter((r) => r.workerHost === host).map((r) => agent(r.identifier)),
+      agents: seated.filter((r) => r.workerHost === host).map((r) => agent(r.identifier)),
     })),
     // A held approval is a ticket in the agent's hand at the help desk.
     help: inputs.map((e) =>

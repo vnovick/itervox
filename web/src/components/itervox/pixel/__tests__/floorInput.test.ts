@@ -250,6 +250,34 @@ describe('toFloorInput: people, items and mail', () => {
     ]);
   });
 
+  it('shows a run held for an approval once, at the help desk, not at a desk too', () => {
+    const input = toFloorInput(
+      [issue('A-1', 'running'), issue('A-2', 'running'), issue('R-1', 'running')],
+      snap({
+        running: [
+          { identifier: 'A-1', profile: 'default', backend: 'claude', kind: 'worker' },
+          { identifier: 'A-2', profile: 'default', backend: 'claude', kind: 'worker' },
+          {
+            identifier: 'R-1',
+            profile: 'default',
+            backend: 'claude',
+            kind: 'worker',
+            workerHost: 'ssh-a',
+          },
+        ] as CrewSnap['running'],
+        inputRequired: [
+          { identifier: 'A-1', guardrailApproval: true, context: '' },
+          { identifier: 'R-1', guardrailApproval: true, context: '' },
+        ] as CrewSnap['inputRequired'],
+      }),
+    );
+    expect(input.local.map((a) => a?.identifier)).toEqual(['A-2']);
+    expect(input.remote).toEqual([{ host: 'ssh-a', agents: [] }]);
+    expect(input.help.map((a) => a.identifier)).toEqual(['A-1', 'R-1']);
+    const keys = layoutFromInput(input).people.map((p) => p.key);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
   it('puts steering mail on working agents’ desks only', () => {
     const input = toFloorInput(
       [issue('A-1', 'running'), issue('A-2')],

@@ -32,7 +32,10 @@ export function CrewToggle() {
           bubble={false}
         />
       </span>
-      <span className="sr-only sm:not-sr-only">Crew</span>
+      {/* The word shows only where the top bar has room for it: below
+          1440 px the button is the avatar alone (its name stays "Crew"),
+          so the status pills keep their space and nothing spills over. */}
+      <span className="sr-only min-[1440px]:not-sr-only">Crew</span>
     </button>
   );
 }

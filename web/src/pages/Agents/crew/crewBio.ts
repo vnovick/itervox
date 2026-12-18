@@ -30,12 +30,14 @@ function clip(text: string, max: number): string {
   return `${(at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[,;:.\s]+$/, '')}…`;
 }
 
-const GENERIC_HEADINGS = /^(soul|identity|who you are|about|persona|profile)\b/i;
+// A heading that names a section, not someone: "# SOUL", "# Who you are",
+// and the "# <profile> SOUL" that `itervox init` writes for every profile.
+const GENERIC_HEADINGS = /^(soul|identity|who you are|about|persona|profile)\b|\bsoul$/i;
 
 /**
  * The display name and bio a profile's SOUL.md gives it. A first heading
  * like "# Ada — reviewer" names it Ada; a generic heading ("# SOUL", "# Who
- * you are") names nothing. The bio is the first paragraph that is not a
+ * you are", the scaffold's "# reviewer SOUL") names nothing. The bio is the first paragraph that is not a
  * heading, list or quote, shortened at a word.
  */
 export function soulPersona(soul: string | undefined): { name: string | null; bio: string | null } {
