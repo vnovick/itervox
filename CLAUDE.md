@@ -948,7 +948,12 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   falling back to `memory.TemplateDraft`. Tests must use fake runners
   (`gateRunner`, `blockedRunner`); never a real CLI. `memory.lessons.*` is
   load-time config, NOT in the cfgMu list. Rejections live in
-  `.itervox/lessons-rejected.json` (normalized words + fingerprint).
+  `.itervox/lessons-rejected.json` (normalized words + fingerprint, and
+  the signed words that keep a lesson's opposite apart). Lesson matching
+  (`memory.Similarity`) keeps negation (`signedWords`,
+  `lessons_negation.go`): "Do not round totals" and "Round totals" are
+  different lessons; a rejection recorded without signed words still
+  matches both (fail closed).
 - **Git policy.** `.itervox/agents/**` is committable — `itervox init` patches the
   root `.gitignore` so the files are not swept under a broad `.itervox/` ignore.
   Conversely, `.itervox/HEARTBEAT.md`, `.itervox/.env`, runtime queue files, and
