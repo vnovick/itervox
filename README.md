@@ -15,8 +15,10 @@ Itervox picks up issues from Linear, GitHub or plain Markdown, runs Claude Code,
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/ATU5n3yZNX)
 
-**[itervox.dev](https://itervox.dev)** · **[Docs](https://itervox.dev/getting-started/)** · **[What's new in v0.3.4](https://itervox.dev/guides/whats-new-v034/)**
-<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/vnovick/itervox/main/site/public/screenshots/itervox-live-dashboard-dark.png" /><img src="https://raw.githubusercontent.com/vnovick/itervox/main/site/public/screenshots/itervox-live-dashboard-light.png" width="900" alt="Itervox dashboard: live overview of running agent sessions" /></picture>
+**[itervox.dev](https://itervox.dev)** · **[How it works](https://itervox.dev/how-it-works/)** · **[Docs](https://itervox.dev/getting-started/)** · **[What's new in v0.3.4](https://itervox.dev/guides/whats-new-v034/)**
+<a href="https://itervox.dev/how-it-works/"><img src="https://raw.githubusercontent.com/vnovick/itervox/main/site/public/videos/how-it-works.gif" width="900" alt="How Itervox works, animated: one issue goes from the backlog to a merged pull request. A planner drafts a plan, an agent picks it up, reads, edits and runs the tests, asks a question at the help desk, waits for an approval, fails and retries, is reviewed by another agent, and the pull request merges." /></a>
+
+<sub>One issue, from your backlog to a merged pull request, through every state an agent can be in. <a href="https://itervox.dev/how-it-works/">Step through it</a> or <a href="https://itervox.dev/videos/how-it-works.mp4">watch the video</a>.</sub>
 
 </div>
 
@@ -27,6 +29,8 @@ Itervox is a long-running Go daemon that polls Linear, GitHub Issues or Markdown
 ## See it in action
 
 Short recordings of the real dashboard and CLI (scripted agents and generated demo data; nothing calls a model). Click one for its guide, where the full-length video plays.
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/vnovick/itervox/main/site/public/screenshots/itervox-live-dashboard-dark.png" /><img src="https://raw.githubusercontent.com/vnovick/itervox/main/site/public/screenshots/itervox-live-dashboard-light.png" width="900" alt="Itervox dashboard: live overview of running agent sessions" /></picture></p>
 
 <table>
   <tr>
