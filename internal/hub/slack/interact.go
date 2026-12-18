@@ -199,6 +199,9 @@ func (c *Channel) markDone(ctx context.Context, p interactivePayload, a action, 
 	if err := c.updateMessage(ctx, channel, p.Container.MessageTS, msg); err != nil {
 		c.log.Debug("hub: slack: could not update the answered message", "error", err)
 	}
+	if name == "reply" {
+		c.markOthersDone(ctx, a, p.Container.MessageTS, msg)
+	}
 }
 
 // slashPayload is a slash_commands envelope's payload.

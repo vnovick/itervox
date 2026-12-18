@@ -36,6 +36,15 @@ type block = map[string]any
 type message struct {
 	Text   string
 	Blocks []block
+	// ThreadTS posts the message as a reply in that thread.
+	ThreadTS string
+	// request names the waiting request the message carries a reply box
+	// for (requestKey; "" for anything else): Send remembers where it was
+	// posted. draft marks the draft's own message, drafted a message that
+	// shows a drafted answer.
+	request string
+	draft   bool
+	drafted bool
 }
 
 // runContext is the part of a member's GET /api/v1/issues/{id}/context
@@ -49,6 +58,8 @@ type runContext struct {
 		// PendingReasons say why a held push needs a person (one line
 		// each, file and line), guardrails.lanes.
 		PendingReasons []string `json:"pendingReasons"`
+		// Suggestion is the question's drafted answer (suggest_input).
+		Suggestion *draftView `json:"suggestion"`
 	} `json:"run"`
 }
 
@@ -99,14 +110,19 @@ func (c *Channel) Send(ctx context.Context, n hub.Notification) error {
 		return nil
 	}
 	for _, g := range groups {
-		msg := c.render(ctx, g.n)
-		if _, err := c.postMessage(ctx, g.channel, msg); err != nil {
+		msg, ok := c.render(ctx, g.n, g.channel)
+		if !ok {
+			continue
+		}
+		posted, err := c.postMessage(ctx, g.channel, msg)
+		if err != nil {
 			if permanent(err) {
 				c.log.Warn("hub: slack: notification dropped", "project", n.Project, "kind", n.Kind, "channel", g.channel, "error", err)
 				continue
 			}
 			return err
 		}
+		c.remember(msg.request, g.channel, posted.TS, msg.draft, msg.drafted)
 	}
 	return nil
 }
@@ -149,14 +165,18 @@ func (c *Channel) destinations(n hub.Notification) []destination {
 	return out
 }
 
-// render builds the message of n. An input request or guardrail approval
-// gets its question and, when someone may act and the request is still
-// pending, a signed reply box or Approve/Reject buttons; anything else (or
-// a request that cannot be confirmed) is a plain alert with a dashboard
-// link.
-func (c *Channel) render(ctx context.Context, n hub.Notification) message {
-	if n.Kind == hub.NotificationDigest {
-		return c.renderDigest(n)
+// render builds the message of n for channel. An input request or
+// guardrail approval gets its question and, when someone may act and the
+// request is still pending, a signed reply box or Approve/Reject buttons;
+// a drafted answer is a reply in the question's thread (renderDraft), and
+// nothing when it cannot be shown (ok false); anything else (or a request
+// that cannot be confirmed) is a plain alert with a dashboard link.
+func (c *Channel) render(ctx context.Context, n hub.Notification, channel string) (message, bool) {
+	switch n.Kind {
+	case hub.NotificationDigest:
+		return c.renderDigest(n), true
+	case hub.KindInputSuggested:
+		return c.renderDraft(ctx, n, channel)
 	}
 	msg := message{Text: n.Title}
 	head := "*" + escape(n.Title) + "*"
@@ -166,14 +186,15 @@ func (c *Channel) render(ctx context.Context, n hub.Notification) message {
 	msg.Blocks = append(msg.Blocks, section(head))
 	link := n.URL
 	if n.Kind == hub.KindInputRequired || n.Kind == hub.KindGuardrailApproval {
-		blocks, lanes := c.requestBlocks(ctx, n)
-		msg.Blocks = append(msg.Blocks, blocks...)
-		if lanes {
+		req := c.requestBlocks(ctx, n)
+		msg.Blocks = append(msg.Blocks, req.blocks...)
+		msg.request, msg.drafted = req.key, req.drafted
+		if req.lanes {
 			link = lanesLink(link)
 		}
 	}
 	msg.Blocks = append(msg.Blocks, c.linkBlock(link))
-	return msg
+	return msg, true
 }
 
 // lanesLink is an issue's dashboard link opened on its Lanes view (the
@@ -194,17 +215,30 @@ func reasonsBlock(reasons []string) block {
 	return section(truncate("*Why this needs a person*\n"+strings.Join(lines, "\n"), maxSectionText))
 }
 
+// requestView is a request's question and controls (requestBlocks).
+type requestView struct {
+	blocks []block
+	// lanes marks a held push with reasons (its link opens the Lanes view).
+	lanes bool
+	// key names the request when the message carries a reply box, and
+	// drafted marks a box that opens with the drafted answer.
+	key     string
+	drafted bool
+}
+
 // requestBlocks are the question and controls of an input request or a
 // guardrail approval; none when the member cannot confirm it is pending.
-// lanes reports a held push with reasons (its link opens the Lanes view).
-func (c *Channel) requestBlocks(ctx context.Context, n hub.Notification) (blocks []block, lanes bool) {
+// A question whose drafted answer is already there (a retry after Slack
+// was unreachable, say) gets it in its reply box.
+func (c *Channel) requestBlocks(ctx context.Context, n hub.Notification) requestView {
+	var out requestView
 	members := c.actions()
 	if members == nil {
-		return nil, false
+		return out
 	}
 	ref, ok := members.Member(n.Project)
 	if !ok {
-		return nil, false
+		return out
 	}
 	kind := kindReply
 	if n.Kind == hub.KindGuardrailApproval {
@@ -212,40 +246,41 @@ func (c *Channel) requestBlocks(ctx context.Context, n hub.Notification) (blocks
 	}
 	rc, ok := fetchContext(ctx, members, ref, n.Identifier)
 	if !ok || !rc.pending(kind, n.RunID) {
-		return nil, false
+		return out
 	}
-	blocks = []block{section(">" + strings.ReplaceAll(escape(truncate(rc.Run.PendingInput, maxSectionText)), "\n", "\n>"))}
-	if lanes = kind == kindApproval && len(rc.Run.PendingReasons) > 0; lanes {
-		blocks = append(blocks, reasonsBlock(rc.Run.PendingReasons))
+	out.blocks = []block{section(">" + strings.ReplaceAll(escape(truncate(rc.Run.PendingInput, maxSectionText)), "\n", "\n>"))}
+	if out.lanes = kind == kindApproval && len(rc.Run.PendingReasons) > 0; out.lanes {
+		out.blocks = append(out.blocks, reasonsBlock(rc.Run.PendingReasons))
 	}
 	if !c.interactive() {
-		return blocks, lanes
-	}
-	value, err := c.sign(action{
-		Kind: kind, Project: ref.Project, MemberKey: ref.Key(), Identifier: n.Identifier,
-		RunID: rc.Run.RunID, Expires: c.now().Add(c.cfg.ActionTTL),
-	})
-	if err != nil {
-		return blocks, lanes
+		return out
 	}
 	if kind == kindApproval {
-		return append(blocks, block{"type": "actions", "elements": []block{
+		value, err := c.sign(action{
+			Kind: kind, Project: ref.Project, MemberKey: ref.Key(), Identifier: n.Identifier,
+			RunID: rc.Run.RunID, Expires: c.now().Add(c.cfg.ActionTTL),
+		})
+		if err != nil {
+			return out
+		}
+		out.blocks = append(out.blocks, block{"type": "actions", "elements": []block{
 			button(actionApprove, "Approve", value, "primary"),
 			button(actionReject, "Reject", value, "danger"),
-		}}), lanes
+		}})
+		return out
 	}
-	if len(value) > maxBlockID {
-		return blocks, lanes // too long to carry: answer in the dashboard
+	label, initial := "Reply", ""
+	if d := usableDraft(rc); d != nil {
+		out.blocks = append(out.blocks, draftBlocks(d)...)
+		label, initial, out.drafted = "Send this answer (edit it first if you like)", draftInitialValue(d), true
 	}
-	return append(blocks, block{
-		"type": "input", "block_id": value, "dispatch_action": true, "optional": false,
-		"label": plain("Reply"),
-		"element": block{
-			"type": "plain_text_input", "action_id": actionReply, "max_length": 3000,
-			"dispatch_action_config": block{"trigger_actions_on": []string{"on_enter_pressed"}},
-			"placeholder":            plain("Type the answer and press Enter"),
-		},
-	}), lanes
+	box, ok := c.replyBox(ref, n.Identifier, rc.Run.RunID, label, initial)
+	if !ok {
+		return out
+	}
+	out.blocks = append(out.blocks, box)
+	out.key = requestKey(ref.Project, n.Identifier, rc.Run.RunID)
+	return out
 }
 
 // renderDigest renders a digest as one message: a line per item.

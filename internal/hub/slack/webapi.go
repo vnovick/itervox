@@ -130,6 +130,9 @@ func (c *Channel) postMessage(ctx context.Context, channel string, msg message) 
 	if len(msg.Blocks) > 0 {
 		body["blocks"] = msg.Blocks
 	}
+	if msg.ThreadTS != "" {
+		body["thread_ts"] = msg.ThreadTS
+	}
 	err := c.call(ctx, "chat.postMessage", c.cfg.BotToken, body, &out)
 	return out, err
 }
