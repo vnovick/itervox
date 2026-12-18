@@ -70,6 +70,10 @@ type daemonRecord struct {
 	// hub lists and proxies only these. False for --no-hub and
 	// hub.enabled: false, and absent (false) from older daemons.
 	HubMember bool `json:"hub_member"`
+	// WorkspaceRoot is workspace.root made absolute: the directory holding
+	// the per-issue worktrees, so an editor can tell which daemon a
+	// worktree folder belongs to. Absent ("") from older daemons.
+	WorkspaceRoot string `json:"workspace_root"`
 	// Source is how `status` found the daemon: "registry", or "process_scan"
 	// for a daemon started by a binary older than the registry. Not stored.
 	Source string `json:"source"`
@@ -108,7 +112,8 @@ func tokenSourceFor(token string, generated, supervised bool) string {
 }
 
 // newDaemonRecord builds this process's record for a bound address.
-func newDaemonRecord(workflowPath, addr, logsDir, token string, generated, supervised bool) daemonRecord {
+// workspaceRoot is the generation's workspace.root, "" when unknown.
+func newDaemonRecord(workflowPath, addr, logsDir, workspaceRoot, token string, generated, supervised bool) daemonRecord {
 	wf, err := filepath.Abs(workflowPath)
 	if err != nil {
 		wf = workflowPath
@@ -121,6 +126,11 @@ func newDaemonRecord(workflowPath, addr, logsDir, token string, generated, super
 	// elsewhere can use them.
 	if abs, err := filepath.Abs(logsDir); err == nil {
 		logsDir = abs
+	}
+	if workspaceRoot != "" {
+		if abs, err := filepath.Abs(workspaceRoot); err == nil {
+			workspaceRoot = abs
+		}
 	}
 	rec := daemonRecord{
 		SchemaVersion: daemonRecordSchemaVersion,
@@ -139,6 +149,7 @@ func newDaemonRecord(workflowPath, addr, logsDir, token string, generated, super
 		Heartbeat:     heartbeatPath(wf),
 		Executable:    exe,
 		HubMember:     hubMembership.Load(),
+		WorkspaceRoot: workspaceRoot,
 	}
 	if rec.TokenSource == tokenSourceGenerated {
 		rec.TokenFile = filepath.Join(logsDir, apiTokenFileName)

@@ -356,6 +356,7 @@ has every key:
 | `executable` | string | Path of the daemon binary |
 | `path_source` | string | `login_shell` or `inherited` (see Login-shell PATH) |
 | `hub_member` | bool | `true` when the daemon takes part in the machine's hub (#228); `false` for `--no-hub`, `hub.enabled: false`, and daemons older than v0.2.9 |
+| `workspace_root` | string | `workspace.root` made absolute: the directory holding the per-issue worktrees, so an editor can tell which daemon a worktree belongs to; `""` from older daemons |
 | `source` | string | `registry`, or `process_scan` for a daemon started by a binary older than the registry |
 
 A token is never part of the output. Unknown values are `""` (or `0`).

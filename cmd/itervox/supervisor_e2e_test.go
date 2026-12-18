@@ -100,6 +100,7 @@ var statusJSONKeys = []string{
 	"schema_version", "pid", "workflow", "project_dir", "url", "host", "port",
 	"version", "commit", "started_at", "token_required", "token_source",
 	"token_file", "logs_dir", "heartbeat", "executable", "path_source", "source",
+	"workspace_root",
 }
 
 // TestStatusAllJSONListsEveryRunningDaemon (#119) starts two real daemons
@@ -170,6 +171,8 @@ func TestStatusAllJSONListsEveryRunningDaemon(t *testing.T) {
 			t.Errorf("pid %d: token_required/token_source = %v/%q, want true/%q", tc.pid, rec.TokenRequired, rec.TokenSource, tc.tokenSource)
 		case rec.LogsDir != tc.p.LogsDir || rec.Heartbeat != heartbeatPath(tc.p.Workflow) || rec.PathSource == "":
 			t.Errorf("pid %d: logs_dir/heartbeat/path_source = %q/%q/%q", tc.pid, rec.LogsDir, rec.Heartbeat, rec.PathSource)
+		case rec.WorkspaceRoot != filepath.Join(tc.p.Dir, "workspaces"):
+			t.Errorf("pid %d: workspace_root = %q, want %q", tc.pid, rec.WorkspaceRoot, filepath.Join(tc.p.Dir, "workspaces"))
 		}
 		if started, err := time.Parse(time.RFC3339, rec.StartedAt); err != nil || time.Since(started) > 10*time.Minute {
 			t.Errorf("pid %d: started_at = %q (%v)", tc.pid, rec.StartedAt, err)
