@@ -416,6 +416,9 @@ type RunContextView struct {
 	// at most guardrails.MaxLaneReasonsShown plus "and K more"), for
 	// clients that show the question cut short (Slack).
 	PendingReasons []string
+	// Suggestion is the waiting question's drafted answer (suggest_input),
+	// for clients that offer it ready to send (Slack); nil when it has none.
+	Suggestion *InputSuggestion
 	// QueuedSteers counts operator messages not yet delivered; Steers are
 	// the newest delivered ones (already redacted and bounded, #186).
 	QueuedSteers int
@@ -459,6 +462,7 @@ func (o *Orchestrator) RunContext(identifier string) (RunContextView, bool) {
 	if in := snap.InputRequiredIssues[identifier]; in != nil {
 		v.PendingInput = sanitizeRunText(in.Context, runContextPendingMaxBytes)
 		v.PendingApproval = in.GuardrailApprovalID != ""
+		v.Suggestion = cloneSuggestion(in.Suggestion)
 		switch {
 		case in.GuardrailLaneReasonsUnavailable:
 			v.PendingReasons = []string{laneReasonsUnavailableNote}

@@ -2099,6 +2099,8 @@ func buildAgentActionContext(actions []string, scope agentactions.Scope, remoteU
 			lines = append(lines, "- `itervox action comment-pr --summary \"...\" --findings findings.json` posts a structured review comment (summary + sorted findings) on the issue's open GitHub PR when one is known, otherwise on the tracker issue.")
 		case config.AgentActionMergePR:
 			lines = append(lines, "- `itervox action merge-pr --pr <number>` finalizes a PR through the daemon's guarded merge_pr action.")
+		case config.AgentActionSuggestInput:
+			lines = append(lines, "- `itervox action suggest-input --text \"...\" [--source ID-or-link ...]` attaches a drafted answer to this issue's waiting question, with the items it relied on, for a person to send or edit (use `--text-file` for a long draft). It does not answer the question or resume the run, and a question takes one draft.")
 		case config.AgentActionMemorySearch:
 			lines = append(lines, "- `itervox action memory-search --query \"...\" [--limit N]` searches Itervox memory (facts, preferences, decisions, lessons) beyond the `## Memory` block and prints the matches as JSON (read-only).")
 		}

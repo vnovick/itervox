@@ -13,6 +13,7 @@ import (
 
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/agentactions"
+	"github.com/vnovick/itervox/internal/answers"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/depsanalysis"
 	"github.com/vnovick/itervox/internal/domain"
@@ -440,6 +441,11 @@ type Orchestrator struct {
 	// EventMemoryUsed hands the lastUsed/useCount rewrite of the memory
 	// files to one, and Run waits for them before returning.
 	memoryWg sync.WaitGroup
+	// answersWg tracks the goroutines that append to the answers log
+	// (recordAnswer); Run waits for them before returning. answersLog is
+	// where answered questions are logged (SetAnswersLog); nil logs nothing.
+	answersWg  sync.WaitGroup
+	answersLog atomic.Pointer[answers.Log]
 	// memorySemantic holds the embeddings of hybrid memory search; nil
 	// unless memory.search is hybrid with an embeddings endpoint (then no
 	// embeddings request is ever made). Set in New, never replaced; the

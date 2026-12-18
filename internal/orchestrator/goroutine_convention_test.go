@@ -50,6 +50,8 @@ func TestEventLoopGoroutinesAreWaitgroupTracked(t *testing.T) {
 		"trackerReadsWg": {},
 		// #202: joined in Run after the loop.
 		"memoryWg": {},
+		// Answers log appends (recordAnswer): joined in Run after the loop.
+		"answersWg": {},
 		// #203: joined in Run after the loop.
 		"lessonWg": {},
 	}

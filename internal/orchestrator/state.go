@@ -191,6 +191,8 @@ type OrchestratorEvent struct { //nolint:revive
 	deferReply chan bool
 	// feed is the payload of EventFeedRecorded (#213).
 	feed *FeedEvent
+	// suggestion is the payload of EventInputSuggested (a drafted answer).
+	suggestion *InputSuggestion
 	// policyFiles is the payload of EventPolicyFilesChanged.
 	policyFiles []string
 	// runContext is the payload of EventRunContext (#215).
@@ -349,6 +351,10 @@ type InputRequiredEntry struct {
 	// GuardrailLaneReasonsUnavailable: the daemon could not recompute the
 	// held push's reasons (its question says so; only paths are shown).
 	GuardrailLaneReasonsUnavailable bool
+	// Suggestion is a drafted answer for a person to send (suggest_input,
+	// docs/design/manager.md §4.4): never on a guardrail approval, at most
+	// one per question, persisted with the entry, gone with it.
+	Suggestion *InputSuggestion
 }
 
 // PendingInputResumeEntry holds a user reply that has been accepted but not

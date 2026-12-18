@@ -162,6 +162,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	o.commentWg.Wait()
 	o.prRetargetWg.Wait()
 	o.memoryWg.Wait()    // #202: memory usage writes
+	o.answersWg.Wait()   // answers log appends (recordAnswer)
 	o.lessonWg.Wait()    // #203: lesson drafting
 	o.knowledgeWg.Wait() // project brief refreshes
 	o.depsRefreshWg.Wait()
@@ -1176,7 +1177,8 @@ func (o *Orchestrator) applyReplyChecks(ctx context.Context, state State, res *t
 		delete(state.InputRequiredIssues, identifier)
 		state.PendingInputResumes[identifier] = buildPendingInputResumeEntry(entry, replyComment.Body)
 		o.emitFeed(&state, FeedInputAnswered, identifier, FeedPayload{Via: "tracker", Actor: trackerActor(replyComment)}) // #213
-		o.observeInputReply(&state, entry, replyComment.Body)                                                             // #203
+		o.recordAnswer(entry, replyComment.Body, "tracker")
+		o.observeInputReply(&state, entry, replyComment.Body) // #203
 	}
 	return state
 }
@@ -1982,6 +1984,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			actor = ""
 		}
 		o.emitFeed(&state, FeedInputAnswered, ev.Identifier, FeedPayload{Via: via, Actor: actor})
+		o.recordAnswer(entry, ev.Message, via)
 		slog.Info("orchestrator: user provided input, queued pending resume",
 			"identifier", ev.Identifier, "session_id", entry.SessionID)
 		o.observeInputReply(&state, entry, ev.Message) // #203
@@ -1998,6 +2001,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 		if o.OnStateChange != nil {
 			o.OnStateChange()
 		}
+
+	case EventInputSuggested:
+		o.handleInputSuggested(&state, ev)
 
 	case EventDismissInput:
 		entry, ok := state.InputRequiredIssues[ev.Identifier]

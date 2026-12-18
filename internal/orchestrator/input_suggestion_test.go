@@ -1,0 +1,203 @@
+package orchestrator
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vnovick/itervox/internal/answers"
+	"github.com/vnovick/itervox/internal/domain"
+	"github.com/vnovick/itervox/internal/tracker"
+)
+
+// suggestionRig is an orchestrator with ENG-1 waiting on a question.
+func suggestionRig(t *testing.T) (*Orchestrator, State) {
+	t.Helper()
+	cfg := testConfig()
+	cfg.Agent.MaxConcurrentAgents = 0
+	issue := domain.Issue{ID: "id1", Identifier: "ENG-1", Title: "Totals", State: "In Progress"}
+	o := New(cfg, tracker.NewMemoryTracker([]domain.Issue{issue}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates), &blockedRunner{}, nil)
+	state := NewState(cfg)
+	state.InputRequiredIssues["ENG-1"] = &InputRequiredEntry{
+		IssueID: "id1", Identifier: "ENG-1", SessionID: "s1", Context: "Round totals to the cent?\nSecond line\nThird\nFourth",
+		Backend: "claude", QueuedAt: time.Now(),
+	}
+	return o, state
+}
+
+func suggest(t *testing.T, o *Orchestrator, state State, identifier string, s InputSuggestion) State {
+	t.Helper()
+	require.NoError(t, o.SuggestInput(identifier, s))
+	ev := <-o.events
+	require.Equal(t, EventInputSuggested, ev.Type)
+	return o.handleEvent(t.Context(), state, ev)
+}
+
+// TestSuggestionNeverAnswersTheQuestion: a drafted answer is attached to
+// the waiting question and nothing else happens: the question still
+// waits, no resume is queued, and the issue is not paused.
+func TestSuggestionNeverAnswersTheQuestion(t *testing.T) {
+	o, state := suggestionRig(t)
+	state = suggest(t, o, state, "ENG-1", InputSuggestion{
+		Text: "Yes, round half-up to the cent, as DEMO-9 decided.", Sources: []string{"DEMO-9", " "}, DraftedBy: "manager", RunID: "run-m",
+	})
+
+	entry := state.InputRequiredIssues["ENG-1"]
+	require.NotNil(t, entry, "the question still waits for a person")
+	require.NotNil(t, entry.Suggestion)
+	assert.Equal(t, "Yes, round half-up to the cent, as DEMO-9 decided.", entry.Suggestion.Text)
+	assert.Equal(t, []string{"DEMO-9"}, entry.Suggestion.Sources, "empty sources are dropped")
+	assert.Equal(t, "manager", entry.Suggestion.DraftedBy)
+	assert.Empty(t, state.PendingInputResumes, "a draft never queues a resume")
+	assert.Empty(t, state.PausedIdentifiers)
+	assert.Empty(t, state.Running)
+}
+
+// TestSuggestedFeedEventCarriesNoText: the input_suggested feed event names
+// the drafting profile and never carries the draft.
+func TestSuggestedFeedEventCarriesNoText(t *testing.T) {
+	o, state := suggestionRig(t)
+	state = suggest(t, o, state, "ENG-1", InputSuggestion{Text: "Use the SECRET plan from DEMO-4", DraftedBy: "manager"})
+
+	require.NotEmpty(t, state.Feed)
+	ev := state.Feed[len(state.Feed)-1]
+	assert.Equal(t, FeedInputSuggested, ev.Kind)
+	assert.Equal(t, "ENG-1", ev.Identifier)
+	assert.Equal(t, "manager", ev.Payload.Profile)
+	raw, err := json.Marshal(ev)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "SECRET")
+	assert.NotContains(t, string(raw), "DEMO-4")
+}
+
+// TestSuggestionRefusals: no draft for a guardrail approval, for an issue
+// that waits on nothing, or for a question that already has one (the
+// first draft stays); an empty or oversized draft never reaches the loop.
+func TestSuggestionRefusals(t *testing.T) {
+	o, state := suggestionRig(t)
+	state = suggest(t, o, state, "ENG-1", InputSuggestion{Text: "first"})
+	state = suggest(t, o, state, "ENG-1", InputSuggestion{Text: "second"})
+	assert.Equal(t, "first", state.InputRequiredIssues["ENG-1"].Suggestion.Text, "one draft per question")
+
+	state = suggest(t, o, state, "ENG-404", InputSuggestion{Text: "nobody asked"})
+	assert.NotContains(t, state.InputRequiredIssues, "ENG-404")
+
+	state.InputRequiredIssues["ENG-2"] = &InputRequiredEntry{IssueID: "id2", Identifier: "ENG-2", GuardrailApprovalID: "appr-1", Context: "approve?"}
+	state = suggest(t, o, state, "ENG-2", InputSuggestion{Text: "approve"})
+	assert.Nil(t, state.InputRequiredIssues["ENG-2"].Suggestion, "a guardrail approval never gets a draft")
+
+	assert.ErrorIs(t, o.SuggestInput("ENG-1", InputSuggestion{Text: "  "}), ErrSuggestionInvalid)
+	assert.ErrorIs(t, o.SuggestInput("ENG-1", InputSuggestion{Text: strings.Repeat("é", MaxSuggestionRunes+1)}), ErrSuggestionInvalid)
+	assert.NoError(t, o.SuggestInput("ENG-1", InputSuggestion{Text: strings.Repeat("é", MaxSuggestionRunes)}))
+	<-o.events
+	many := make([]string, MaxSuggestionSources+1)
+	for i := range many {
+		many[i] = "DEMO-1"
+	}
+	assert.ErrorIs(t, o.SuggestInput("ENG-1", InputSuggestion{Text: "x", Sources: many}), ErrSuggestionInvalid)
+	assert.ErrorIs(t, o.SuggestInput("ENG-1", InputSuggestion{Text: "x", Sources: []string{strings.Repeat("s", MaxSuggestionSourceRunes+1)}}), ErrSuggestionInvalid)
+	select {
+	case ev := <-o.events:
+		t.Fatalf("a refused draft reached the loop: %v", ev.Type)
+	default:
+	}
+}
+
+// TestSuggestionIsRedacted: a secret in the draft or a source never
+// reaches the entry.
+func TestSuggestionIsRedacted(t *testing.T) {
+	o, state := suggestionRig(t)
+	token := "ghp_abcdefghijklmnopqrstuvwxyz0123456789AB"
+	state = suggest(t, o, state, "ENG-1", InputSuggestion{Text: "use " + token, Sources: []string{"see " + token}})
+	s := state.InputRequiredIssues["ENG-1"].Suggestion
+	require.NotNil(t, s)
+	assert.NotContains(t, s.Text, token)
+	assert.NotContains(t, s.Sources[0], token)
+}
+
+// TestSuggestionSurvivesRestart: the draft is persisted with its waiting
+// question and loaded back; a snapshot copy does not share it.
+func TestSuggestionSurvivesRestart(t *testing.T) {
+	o, state := suggestionRig(t)
+	path := filepath.Join(t.TempDir(), "input_required.json")
+	o.SetInputRequiredFile(path)
+	state = suggest(t, o, state, "ENG-1", InputSuggestion{Text: "Round half-up.", Sources: []string{"DEMO-9"}, DraftedBy: "manager", RunID: "run-m"})
+	o.storeSnap(state)
+
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"suggestion"`)
+
+	o2, _ := suggestionRig(t)
+	o2.SetInputRequiredFile(path)
+	loaded := o2.loadInputRequiredFromDisk(NewState(testConfig()))
+	got := loaded.InputRequiredIssues["ENG-1"]
+	require.NotNil(t, got)
+	require.NotNil(t, got.Suggestion)
+	assert.Equal(t, "Round half-up.", got.Suggestion.Text)
+	assert.Equal(t, []string{"DEMO-9"}, got.Suggestion.Sources)
+	assert.Equal(t, "manager", got.Suggestion.DraftedBy)
+	assert.False(t, got.Suggestion.DraftedAt.IsZero())
+
+	snap := o.Snapshot()
+	snap.InputRequiredIssues["ENG-1"].Suggestion.Sources[0] = "changed"
+	assert.Equal(t, "DEMO-9", state.InputRequiredIssues["ENG-1"].Suggestion.Sources[0], "the snapshot owns its copy")
+}
+
+// TestAnswersAreLoggedWithTheDraftOutcome: each answered question is
+// appended to the answers log with how it arrived and what the person did
+// with the draft; an opposite answer counts as their own.
+func TestAnswersAreLoggedWithTheDraftOutcome(t *testing.T) {
+	o, state := suggestionRig(t)
+	log := answers.New(filepath.Join(t.TempDir(), answers.FileName))
+	o.SetAnswersLog(log)
+	state = suggest(t, o, state, "ENG-1", InputSuggestion{Text: "Round totals to the cent.", DraftedBy: "manager"})
+
+	require.NoError(t, o.ProvideInputVia("ENG-1", "Do not round totals to the cent.", InputViaSlack))
+	state = o.handleEvent(t.Context(), state, <-o.events)
+	o.answersWg.Wait()
+
+	got, err := log.Read()
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "ENG-1", got[0].Identifier)
+	assert.Equal(t, "slack", got[0].Via)
+	assert.Equal(t, "Do not round totals to the cent.", got[0].Answer)
+	assert.Equal(t, answers.DraftOwn, got[0].Draft, "the opposite of the draft is the person's own answer")
+	assert.Equal(t, "manager", got[0].DraftedBy)
+	assert.Equal(t, "Round totals to the cent?\nSecond line\nThird", got[0].Question, "the question's first lines")
+	assert.Nil(t, state.InputRequiredIssues["ENG-1"], "the person's reply answered it")
+}
+
+// TestTrackerAnswerIsLogged: a reply written on the tracker is logged too,
+// as sent as is when it repeats the draft.
+func TestTrackerAnswerIsLogged(t *testing.T) {
+	cfg := testConfig()
+	cfg.Agent.MaxConcurrentAgents = 0
+	issues := issuesWithQuestion(1)
+	tr := tracker.NewMemoryTracker(issues, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	o := New(cfg, tr, &blockedRunner{}, nil)
+	log := answers.New(filepath.Join(t.TempDir(), answers.FileName))
+	o.SetAnswersLog(log)
+	state := NewState(cfg)
+	for k, e := range inputRequiredState(issues).InputRequiredIssues {
+		state.InputRequiredIssues[k] = e
+		e.Suggestion = &InputSuggestion{Text: "blue", DraftedBy: "manager"}
+	}
+	tr.AddHumanComment("id-a", "blue")
+
+	state = o.checkTrackerReplies(t.Context(), state)
+	o.answersWg.Wait()
+	assert.Empty(t, state.InputRequiredIssues)
+	got, err := log.Read()
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "tracker", got[0].Via)
+	assert.Equal(t, answers.DraftAsIs, got[0].Draft)
+}

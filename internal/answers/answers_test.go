@@ -1,0 +1,101 @@
+package answers
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func testLog(t *testing.T, now time.Time) *Log {
+	t.Helper()
+	l := New(filepath.Join(t.TempDir(), "logs", FileName))
+	l.now = func() time.Time { return now }
+	return l
+}
+
+// TestAppendRedactsAndBounds: an entry is stored with its secrets redacted,
+// the question cut to its first lines and the answer bounded; the file is
+// private to its owner.
+func TestAppendRedactsAndBounds(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	l := testLog(t, now)
+	token := "ghp_abcdefghijklmnopqrstuvwxyz0123456789AB"
+	require.NoError(t, appendOne(l, Entry{
+		Identifier: "ENG-1", Question: "First?\n\nSecond " + token + "\nThird\nFourth",
+		Answer: "use " + token + " " + strings.Repeat("x", MaxAnswerBytes), Via: "dashboard",
+	}))
+	got, err := l.Read()
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, now, got[0].At, "a missing time is stamped")
+	assert.NotContains(t, got[0].Question, token)
+	assert.NotContains(t, got[0].Answer, token)
+	assert.NotContains(t, got[0].Question, "Fourth", "first three lines only")
+	assert.LessOrEqual(t, len(got[0].Answer), MaxAnswerBytes)
+	info, err := os.Stat(l.Path())
+	require.NoError(t, err)
+	if info.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/' {
+		t.Errorf("answers.jsonl mode %v, want owner-only", info.Mode().Perm())
+	}
+}
+
+// TestLogIsBoundedByCountAndAge: the oldest entries go first past
+// MaxEntries, and entries older than MaxAge are dropped.
+func TestLogIsBoundedByCountAndAge(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	l := testLog(t, now)
+	require.NoError(t, appendOne(l, Entry{Identifier: "OLD-1", At: now.Add(-MaxAge - time.Hour), Answer: "old"}))
+	for i := range MaxEntries + 5 {
+		require.NoError(t, appendOne(l, Entry{Identifier: "ENG-1", At: now.Add(time.Duration(i) * time.Second), Answer: "a"}))
+	}
+	got, err := l.Read()
+	require.NoError(t, err)
+	assert.Len(t, got, MaxEntries)
+	for _, e := range got {
+		assert.NotEqual(t, "OLD-1", e.Identifier)
+	}
+	assert.Equal(t, now.Add(time.Duration(MaxEntries+4)*time.Second), got[len(got)-1].At, "the newest is kept")
+}
+
+// TestReadSkipsBadLinesAndMissingFile: a missing file is empty, and a line
+// that does not parse is skipped rather than failing the whole read.
+func TestReadSkipsBadLinesAndMissingFile(t *testing.T) {
+	now := time.Now()
+	l := testLog(t, now)
+	got, err := l.Read()
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	require.NoError(t, os.MkdirAll(filepath.Dir(l.Path()), 0o755))
+	require.NoError(t, os.WriteFile(l.Path(), []byte("not json\n{\"identifier\":\"ENG-2\",\"at\":\""+now.Format(time.RFC3339)+"\"}\n"), 0o600))
+	got, err = l.Read()
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "ENG-2", got[0].Identifier)
+
+	var nilLog *Log
+	assert.NoError(t, appendOne(nilLog, Entry{Identifier: "x"}))
+	assert.NoError(t, appendOne(New(""), Entry{Identifier: "x"}))
+}
+
+// TestDraftOutcome: the same text is as_is, a close variant edited, and a
+// different or opposite answer the person's own.
+func TestDraftOutcome(t *testing.T) {
+	draft := "Round totals half-up to the cent, as DEMO-9 decided."
+	assert.Equal(t, "", DraftOutcome("", "anything"))
+	assert.Equal(t, DraftAsIs, DraftOutcome(draft, "  "+draft+"\n"))
+	assert.Equal(t, DraftEdited, DraftOutcome(draft, "Round totals half-up to the cent, as DEMO-9 decided last week."))
+	assert.Equal(t, DraftOwn, DraftOutcome(draft, "Ask finance first."))
+	assert.Equal(t, DraftOwn, DraftOutcome("Round totals to the cent.", "Do not round totals to the cent."),
+		"the opposite of the draft is not an edit of it")
+}
+
+// appendOne is Append without the stored entry.
+func appendOne(l *Log, e Entry) error {
+	_, err := l.Append(e)
+	return err
+}

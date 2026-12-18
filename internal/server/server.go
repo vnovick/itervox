@@ -1405,6 +1405,9 @@ type InputRequiredRow struct {
 	// held push's reasons from the worktree (it never shows the hook's);
 	// only the paths are known.
 	GuardrailLaneReasonsUnavailable bool `json:"guardrailLaneReasonsUnavailable,omitempty"`
+	// Suggestion is the question's drafted answer (suggest_input), for a
+	// person to send as it is or edit; never on a guardrail approval.
+	Suggestion *InputSuggestionView `json:"suggestion,omitempty"`
 }
 
 // SSHHostInfo is one entry in the configured SSH host pool.
@@ -2004,6 +2007,7 @@ func (s *Server) routes() {
 		r.Post("/agent-actions/{identifier}/move-state", s.handleAgentMoveState)
 		r.Post("/agent-actions/{identifier}/provide-input", s.handleAgentProvideInput)
 		r.Post("/agent-actions/{identifier}/memory-search", s.handleAgentMemorySearch)
+		r.Post("/agent-actions/{identifier}/suggest-input", s.handleAgentSuggestInput)
 		// #204: guardrail shims and hooks, gated by the run's guardrail token.
 		r.Post("/agent-actions/{identifier}/guardrail/events", s.handleGuardrailEvent)
 		r.Post("/agent-actions/{identifier}/guardrail/approvals", s.handleGuardrailApprovalRequest)

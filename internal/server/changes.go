@@ -87,11 +87,13 @@ type RunContextRow struct {
 	PendingApproval bool         `json:"pendingApproval,omitempty"`
 	// PendingReasons say why a held push needs a person, one line each
 	// (guardrails.lanes; Slack shows them under the cut-short question).
-	PendingReasons    []string      `json:"pendingReasons,omitempty"`
-	QueuedSteers      int           `json:"queuedSteers"`
-	Steers            []RunSteerRow `json:"steers"`
-	GuardrailBlocks   int           `json:"guardrailBlocks"`
-	LastGuardrailKind string        `json:"lastGuardrailKind,omitempty"`
+	PendingReasons []string `json:"pendingReasons,omitempty"`
+	// Suggestion is the waiting question's drafted answer (suggest_input).
+	Suggestion        *InputSuggestionView `json:"suggestion,omitempty"`
+	QueuedSteers      int                  `json:"queuedSteers"`
+	Steers            []RunSteerRow        `json:"steers"`
+	GuardrailBlocks   int                  `json:"guardrailBlocks"`
+	LastGuardrailKind string               `json:"lastGuardrailKind,omitempty"`
 	// Playbook is the live run's task-type playbook (#218).
 	Playbook string `json:"playbook,omitempty"`
 	// Resources is the run's resource use (system visibility): the latest

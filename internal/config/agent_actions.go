@@ -15,6 +15,10 @@ const (
 	AgentActionMemorySearch = "memory_search"
 	AgentActionMoveState    = "move_state"
 	AgentActionProvideInput = "provide_input"
+	// AgentActionSuggestInput attaches a drafted answer to the issue's
+	// waiting question for a person to send (`itervox action
+	// suggest-input`). It never answers or resumes anything.
+	AgentActionSuggestInput = "suggest_input"
 )
 
 var supportedAgentActions = []string{
@@ -25,6 +29,7 @@ var supportedAgentActions = []string{
 	AgentActionMergePR,
 	AgentActionMoveState,
 	AgentActionProvideInput,
+	AgentActionSuggestInput,
 }
 
 var supportedAgentActionSet = map[string]struct{}{
@@ -35,6 +40,7 @@ var supportedAgentActionSet = map[string]struct{}{
 	AgentActionMergePR:      {},
 	AgentActionMoveState:    {},
 	AgentActionProvideInput: {},
+	AgentActionSuggestInput: {},
 }
 
 func SupportedAgentActions() []string {
