@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"maps"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vnovick/itervox/internal/agent"
@@ -22,7 +23,11 @@ import (
 //     touches it: its runContextReporter sends EventRunContext, at most once
 //     per runContextMinInterval per run (plus one flush at the end of each
 //     turn), non-blocking; a dropped update is counted and superseded by the
-//     next one.
+//     next one. An update the interval holds back is sent once the interval
+//     is up (a trailing flush on a timer), so the run's latest tool shows
+//     even when nothing follows it for a while: a long command, a held
+//     approval, or the run's first tool call, which comes within the
+//     interval of its first progress.
 //   - Everything in it is small, redacted and bounded at the source: the
 //     last assistant message is redacted, whitespace-collapsed and cut to
 //     runContextStepMaxBytes; the last tool call is its name and target
@@ -116,7 +121,8 @@ func sanitizeRunText(s string, maxBytes int) string {
 }
 
 // runContextReporter turns a worker's progress callbacks into debounced
-// EventRunContext sends. Owned by one worker goroutine; never touches State.
+// EventRunContext sends. Called from one worker goroutine, and from the
+// timer of its trailing flush; never touches State.
 type runContextReporter struct {
 	o          *Orchestrator
 	runID      string
@@ -124,6 +130,17 @@ type runContextReporter struct {
 	baseBranch string
 	interval   time.Duration
 	now        func() time.Time
+	// after runs f once d has passed and returns what cancels it
+	// (time.AfterFunc); tests replace it.
+	after func(d time.Duration, f func()) (stop func() bool)
+
+	// mu guards the fields below: observe and endTurn run on the worker's
+	// goroutine, flush on its timer's.
+	mu sync.Mutex
+	// flushStop cancels the pending trailing flush, nil when there is none;
+	// stopped is set once the worker is done, and a late flush sends nothing.
+	flushStop func() bool
+	stopped   bool
 	// lastSent is when the last update was handed to the loop; sent is
 	// that update (At zeroed) so an unchanged one is not resent.
 	lastSent time.Time
@@ -145,15 +162,19 @@ func (o *Orchestrator) newRunContextReporter(ctx context.Context, identifier, ba
 	return &runContextReporter{
 		o: o, runID: runID, identifier: identifier, baseBranch: baseBranch,
 		interval: runContextMinInterval, now: time.Now,
+		after: func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
 	}
 }
 
 // observe folds a partial turn result in and sends an update when it
-// changed and the last send is at least interval old (always when force).
+// changed and the last send is at least interval old (always when force);
+// a change the interval holds back is sent when the interval is up.
 func (r *runContextReporter) observe(partial agent.TurnResult, force bool) {
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if step := sanitizeRunText(partial.LastText, runContextStepMaxBytes); step != "" {
 		r.cur.CurrentStep = step
 	}
@@ -171,9 +192,17 @@ func (r *runContextReporter) observe(partial agent.TurnResult, force bool) {
 	// waits for, so it is never held back by the interval.
 	force = force || r.cur.Subagents != r.sent.Subagents
 	now := r.now()
-	if !force && !r.lastSent.IsZero() && now.Sub(r.lastSent) < r.interval {
+	if since := now.Sub(r.lastSent); !force && !r.lastSent.IsZero() && since < r.interval {
+		if r.flushStop == nil && !r.stopped {
+			r.flushStop = r.after(r.interval-since, r.flush)
+		}
 		return
 	}
+	r.sendLocked(now)
+}
+
+// sendLocked hands the current update to the loop without blocking. r.mu is held.
+func (r *runContextReporter) sendLocked(now time.Time) {
 	u := r.cur
 	u.At = now
 	select {
@@ -185,13 +214,43 @@ func (r *runContextReporter) observe(partial agent.TurnResult, force bool) {
 	}
 }
 
+// flush sends the update the interval held back, if it is still unsent.
+// It runs on the timer's goroutine.
+func (r *runContextReporter) flush() {
+	defer RecoverGoroutine("run-context-flush", r.identifier, nil)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.flushStop = nil
+	if r.stopped || r.cur == r.sent {
+		return
+	}
+	r.sendLocked(r.now())
+}
+
 // endTurn flushes the turn's final result and banks its tool calls.
 func (r *runContextReporter) endTurn(result agent.TurnResult) {
 	if r == nil {
 		return
 	}
 	r.observe(result, true)
+	r.mu.Lock()
 	r.doneToolCalls += result.ToolCalls
+	r.mu.Unlock()
+}
+
+// stop cancels a pending flush; nothing is sent after it. The worker calls
+// it when it returns.
+func (r *runContextReporter) stop() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stopped = true
+	if r.flushStop != nil {
+		r.flushStop()
+		r.flushStop = nil
+	}
 }
 
 // runningByRunID returns the Running entry of runID, or nil.

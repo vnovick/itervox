@@ -23,6 +23,10 @@ type runContextFixture struct {
 	state State
 	rep   *runContextReporter
 	clock time.Time
+	// pending is the trailing flush the reporter scheduled (nil when none),
+	// fired by hand; canceled counts the flushes stop() cancelled.
+	pending  func()
+	canceled int
 }
 
 func newRunContextFixture(t *testing.T) *runContextFixture {
@@ -41,7 +45,24 @@ func newRunContextFixture(t *testing.T) *runContextFixture {
 	f.rep = o.newRunContextReporter(ctx, "ENG-1", "main")
 	require.NotNil(t, f.rep)
 	f.rep.now = func() time.Time { return f.clock }
+	f.rep.after = func(_ time.Duration, fn func()) func() bool {
+		f.pending = fn
+		return func() bool {
+			f.canceled++
+			f.pending = nil
+			return true
+		}
+	}
 	return f
+}
+
+// fire runs the pending trailing flush, as its timer would.
+func (f *runContextFixture) fire(t *testing.T) {
+	t.Helper()
+	require.NotNil(t, f.pending, "a held update schedules a trailing flush")
+	fn := f.pending
+	f.pending = nil
+	fn()
 }
 
 // feed parses stream lines with parse, folds them into partial the way
@@ -258,4 +279,82 @@ func TestRunContextBoundedAndGuardrailsCounted(t *testing.T) {
 
 	_, ok = f.o.RunContext("NOPE-1")
 	assert.False(t, ok)
+}
+
+// TestRunContextSendsHeldUpdateWhenIntervalEnds: an update the interval
+// holds back is sent once the interval is up, even when nothing follows it.
+// Without that, a run's first tool call (it comes within a second of the
+// run's first progress) showed only at the next stream event: minutes later
+// for a long command, never for a command held for approval.
+func TestRunContextSendsHeldUpdateWhenIntervalEnds(t *testing.T) {
+	f := newRunContextFixture(t)
+	var partial agent.TurnResult
+	partial = f.feed(t, partial, agent.ParseLine, claudeTextLine("Applying the plan."))
+	require.Equal(t, 1, f.drain(t), "the first update goes out at once")
+
+	f.clock = f.clock.Add(100 * time.Millisecond)
+	partial = f.feed(t, partial, agent.ParseLine, claudeToolLine("Bash", map[string]any{"command": "terraform apply"}))
+	require.Equal(t, 0, f.drain(t), "inside the interval the update is held")
+
+	f.clock = f.clock.Add(900 * time.Millisecond)
+	f.fire(t)
+	require.Equal(t, 1, f.drain(t), "the held update is sent when the interval is up")
+	v, ok := f.o.RunContext("ENG-1")
+	require.True(t, ok)
+	assert.Equal(t, "Bash", v.LastToolName)
+	assert.Equal(t, "terraform apply", v.LastToolTarget)
+
+	// One flush covers every change held in the same interval, and a
+	// flush with nothing new sends nothing.
+	f.clock = f.clock.Add(100 * time.Millisecond)
+	partial = f.feed(t, partial, agent.ParseLine,
+		claudeToolLine("Read", map[string]any{"file_path": "a.go"}),
+		claudeToolLine("Edit", map[string]any{"file_path": "b.go", "old_string": "x", "new_string": "y"}),
+	)
+	f.clock = f.clock.Add(900 * time.Millisecond)
+	f.fire(t)
+	require.Equal(t, 1, f.drain(t))
+	v, _ = f.o.RunContext("ENG-1")
+	assert.Equal(t, "Edit", v.LastToolName)
+	f.rep.endTurn(partial)
+	assert.Equal(t, 0, f.drain(t), "nothing new: the end-of-turn flush has nothing to send")
+
+	// Once the worker is done, a pending flush is cancelled and sends nothing.
+	f.clock = f.clock.Add(100 * time.Millisecond)
+	_ = f.feed(t, agent.TurnResult{}, agent.ParseLine, claudeToolLine("Grep", map[string]any{"pattern": "x"}))
+	require.NotNil(t, f.pending)
+	fn := f.pending
+	f.rep.stop()
+	assert.Equal(t, 1, f.canceled, "stop cancels the pending flush")
+	fn() // a timer that fired as stop ran
+	assert.Equal(t, 0, f.drain(t), "nothing is sent after stop")
+}
+
+// TestRunContextTrailingFlushIsRaceFree runs the reporter on real timers:
+// progress on one goroutine, flushes on the timers', under -race. The last
+// tool always reaches the loop.
+func TestRunContextTrailingFlushIsRaceFree(t *testing.T) {
+	f := newRunContextFixture(t)
+	f.rep.now = time.Now
+	f.rep.after = func(d time.Duration, fn func()) func() bool { return time.AfterFunc(d, fn).Stop }
+	f.rep.interval = 3 * time.Millisecond
+	var partial agent.TurnResult
+	for i := range 40 {
+		partial = agent.ApplyEvent(partial, mustParse(t, claudeToolLine("Read", map[string]any{"file_path": fmt.Sprintf("f%d.go", i)})))
+		f.rep.observe(partial, false)
+		time.Sleep(time.Millisecond)
+	}
+	require.Eventually(t, func() bool {
+		f.drain(t)
+		v, ok := f.o.RunContext("ENG-1")
+		return ok && v.LastToolTarget == "f39.go"
+	}, 2*time.Second, 5*time.Millisecond, "the last tool call reaches the loop without a later event")
+	f.rep.stop()
+}
+
+func mustParse(t *testing.T, line string) agent.StreamEvent {
+	t.Helper()
+	ev, err := agent.ParseLine([]byte(line))
+	require.NoError(t, err)
+	return ev
 }

@@ -643,6 +643,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	runVars := runBindings(runTimestamp, runHandoffRelPath, o.prBaseBranch(cmp.Or(stackedOn, taskBase)), runEvidenceRelPath, switchNotice)
 	setRunPort(runVars, wsPort)                                                                             // #250
 	rcReport := o.newRunContextReporter(ctx, issue.Identifier, o.prBaseBranch(cmp.Or(stackedOn, taskBase))) // #215
+	defer rcReport.stop()
 	// #157: the rule set this run was dispatched with. `{{ rules }}` places
 	// it in any template; otherwise a `## Rules` block goes ahead of the
 	// profile's SOUL.md and INSTRUCTIONS.md.
