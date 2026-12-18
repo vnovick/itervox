@@ -473,6 +473,15 @@ type Orchestrator struct {
 	// tracker (the project brief): a mutex-guarded TTL cache, NOT State —
 	// the refresh goroutine and the workers fill it off the loop.
 	knowledgeCache knowledgeCache
+	// relatedWg tracks the related-work index goroutine (manager.md §3.3,
+	// related_index.go). Run joins it after the loop exits.
+	relatedWg sync.WaitGroup
+	// relatedIdx is the related-work index: built off the loop, read by
+	// startRun and the related route. Its own lock, NOT State.
+	relatedIdx relatedCache
+	// relatedSources are the index's inputs from outside the orchestrator
+	// (SetRelatedSources, before Run; never changed after).
+	relatedSources RelatedSources
 	// enforceMu serializes AcceptLessonEnforcement (HTTP goroutines, never
 	// the loop) and guards enforceCreated: the "Enforce:" issues created
 	// whose acceptance could not be recorded on the lesson yet (lesson id

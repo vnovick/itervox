@@ -90,6 +90,7 @@ var routeScopes = map[string]routeAccess{
 	"GET /api/v1/issues/{identifier}/diff":          accessViewer, // #215: ?file= hunks need operator (handleIssueDiff)
 	"GET /api/v1/issues/{identifier}/lanes":         accessViewer, // guardrails.lanes: finding text needs operator (lanesForScope)
 	"GET /api/v1/issues/{identifier}/decisions":     accessViewer, // #218: redacted, bounded decision logs
+	"GET /api/v1/issues/{identifier}/related":       accessViewer, // related work (manager.md §3): titles and links only, redacted
 	"GET /api/v1/issues/{identifier}/attestations":  accessViewer, // signed checks: redacted at record time
 	"GET /api/v1/issues/{identifier}/evidence":      accessViewer, // evidence report: redacted per scope (evidenceForScope)
 	"GET /api/v1/issues/{identifier}/plan":          accessViewer, // planning: redacted when drafted

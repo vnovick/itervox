@@ -660,6 +660,10 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// after the issue, unless a template prints `project` itself.
 	projectCtx := o.runProjectContext(ctx, issue)
 	runVars["project"] = projectBindings(issue.ProjectSlug, projectCtx)
+	// Related work (manager.md §3): the block this run was dispatched with,
+	// right after the project context, unless a template prints `related`.
+	relatedWork := runRelated(ctx)
+	runVars["related"] = relatedWork.Binding()
 	// Result of the most recent after_run hook invocation. When
 	// hooks.after_run_required is set, the final turn's hook result gates
 	// TerminalSucceeded (spec F3: a unit is not done on the agent's
@@ -744,6 +748,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		// a reply lane exists.
 		if projectCtx.Text != "" && !projectPlacedByTemplates(promptTemplate, profilesSnap[profileName], automation) {
 			renderedPrompt += "\n\n" + projectCtx.Text
+		}
+		if relatedWork.Text != "" && !relatedPlacedByTemplates(promptTemplate, profilesSnap[profileName], automation) {
+			renderedPrompt += "\n\n" + relatedWork.Text
 		}
 		renderedPrompt += "\n\n" + operatorReplyEnvelope
 

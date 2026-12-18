@@ -43,6 +43,7 @@ describe('flattenSettingsSchema (#158)', () => {
         'memory',
         'packs',
         'polling',
+        'related',
         'server',
         'tracker',
         'workspace',

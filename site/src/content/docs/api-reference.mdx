@@ -949,13 +949,15 @@ to the daemon's history file). Each row may carry, besides the fields above
   dashboard shows its first 12 characters.
 - `memoryIds` — the ids of the memory entries the run's prompt carried
   (#202), in block order; omitted when it had none.
+- `relatedIds` — the issues the run's [related work](/guides/project-brief/#related-work-in-every-run)
+  block listed, in block order; omitted when it had none.
 - `promptParts` — `{ "soul"?, "instructions"?, "rules"?, "memory"?,
-  "playbook"?, "task"?, "pack"?, "skills"?, "knowledge"?, "template"? }`:
+  "playbook"?, "task"?, "pack"?, "skills"?, "knowledge"?, "related"?, "template"? }`:
   16-hex-character digests of each component (absent when the run had none),
   so two versions can be compared part by part. `pack` is the digest of the
   run's pack provenance, `skills` of its `## Skills` block, `knowledge` of the
-  approved [project brief](/guides/project-brief/) it carried. History stores
-  only these hashes, never prompt text.
+  approved [project brief](/guides/project-brief/) it carried, `related` of its
+  `## Related work` block. History stores only these hashes, never prompt text.
 - `pack` / `packLockHash` — the [pack](/guides/packs/) the run's profile came
   from, and its hash in `.itervox/packs.lock.json`; `packOverridePermissions`
   is `true` when the local settings layer let project settings loosen the
@@ -2015,6 +2017,28 @@ decision.
    "runTimestamp": "2026-05-02T10-00-00.000Z", "role": "implementer",
    "decisions": [{"time": "2026-05-02T10:01:00Z", "at": "2026-05-02T10:01:00Z",
      "decision": "Diff against the merge base", "why": "main moves on", "alternative": "main's tip"}]}
+]}
+```
+
+#### `GET /api/v1/issues/{identifier}/related`
+
+The issue's [related work](/guides/project-brief/#related-work-in-every-run)
+(viewer): the other issues a run of it dispatched now would get in its
+`## Related work` block, strongest first, at most `related.max_items`. Titles
+and links only, never another issue's description or comments; every field
+is redacted and cut as the prompt prints it. `kind` is the signal that picked
+the issue (`declared`, `files`, `answer`, `text`) and `reason` says why.
+`enabled` is `related.enabled`; `ready` is `false` until the daemon has built
+its index, and the list is empty until then. `503 not_supported` when the
+daemon has no related work wired.
+
+```json
+{"identifier": "ENG-1", "enabled": true, "ready": true, "items": [
+  {"identifier": "ENG-2", "title": "Add CSV parser", "state": "Done",
+   "url": "https://linear.app/acme/issue/ENG-2", "prUrl": "https://github.com/acme/web/pull/87",
+   "prState": "merged", "kind": "declared", "reason": "blocks this"},
+  {"identifier": "ENG-3", "title": "Paginate the orders list", "state": "In Progress",
+   "live": true, "kind": "files", "reason": "also edits src/export.ts"}
 ]}
 ```
 

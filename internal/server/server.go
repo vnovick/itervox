@@ -134,6 +134,9 @@ type HistoryRow struct {
 	RuleIDs   []string `json:"ruleIds,omitempty"`
 	// MemoryIDs are the memory entries the run's prompt carried (#202).
 	MemoryIDs []string `json:"memoryIds,omitempty"`
+	// RelatedIDs are the issues the run's related-work block listed
+	// (docs/design/manager.md §3).
+	RelatedIDs []string `json:"relatedIds,omitempty"`
 	// RunID names the run (#125, #186); empty for runs recorded before it was kept.
 	RunID string `json:"runId,omitempty"`
 	// PromptDigest identifies the prompt version the run was dispatched with
@@ -210,7 +213,9 @@ type HistoryPromptParts struct {
 	Skills string `json:"skills,omitempty"`
 	// Knowledge is the digest of the run's approved project brief.
 	Knowledge string `json:"knowledge,omitempty"`
-	Template  string `json:"template,omitempty"`
+	// Related is the digest of the run's related-work block.
+	Related  string `json:"related,omitempty"`
+	Template string `json:"template,omitempty"`
 }
 
 // HistorySteer is one operator message delivered to a run (#178, #186).
@@ -1726,6 +1731,9 @@ type Config struct {
 	Playbooks PlaybooksClient
 	// Knowledge backs the project brief endpoints. Nil answers 503.
 	Knowledge KnowledgeClient
+	// Related backs GET /api/v1/issues/{identifier}/related (related work,
+	// docs/design/manager.md §3). Nil answers 503.
+	Related RelatedClient
 	// Attestations backs GET /api/v1/issues/{identifier}/attestations
 	// (signed checks). Nil answers 503.
 	Attestations AttestationsClient
@@ -1834,6 +1842,8 @@ type Server struct {
 	steeringPhrases []config.SteeringPhrase
 	// knowledge mirrors Config.Knowledge (the project brief).
 	knowledge KnowledgeClient
+	// related mirrors Config.Related (related work).
+	related RelatedClient
 	// attestations mirrors Config.Attestations (signed checks).
 	attestations AttestationsClient
 	// evidence mirrors Config.Evidence (the per-issue evidence report).
@@ -1904,6 +1914,7 @@ func New(cfg Config) *Server {
 		github:              cfg.GitHubPRs,
 		playbooks:           cfg.Playbooks,
 		knowledge:           cfg.Knowledge,
+		related:             cfg.Related,
 		attestations:        cfg.Attestations,
 		evidence:            cfg.Evidence,
 		steeringPhrases:     cfg.SteeringPhrases,
@@ -2096,6 +2107,7 @@ func (s *Server) routes() {
 			r.Delete("/issues/{identifier}/plan", s.handleDiscardPlan)
 			r.Post("/issues/{identifier}/pr-review", s.handlePRReview)            // #238: never merges
 			r.Get("/issues/{identifier}/decisions", s.handleIssueDecisions)       // #218
+			r.Get("/issues/{identifier}/related", s.handleIssueRelated)           // related work: titles and links only
 			r.Get("/issues/{identifier}/attestations", s.handleIssueAttestations) // signed checks
 			r.Get("/issues/{identifier}/evidence", s.handleIssueEvidence)         // what ran, what was checked, who approved
 			r.Post("/issues/{identifier}/playbook", s.handleSetIssuePlaybook)     // #218

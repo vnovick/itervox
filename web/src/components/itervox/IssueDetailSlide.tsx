@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import MarkdownPanel from './MarkdownPanel';
 import IssueDetailHeader, { IssueDetailBadges } from './IssueDetailHeader';
 import { IssueBlockerDetails } from './IssueBlockerDetails';
+import { IssueRelatedWork } from './IssueRelatedWork';
 import { IssueReviewThread } from './IssueReviewThread';
 import { IssueOutcomeLine } from './IssueOutcomeLine';
 import { IssueStatusChanges } from './IssueStatusChanges';
@@ -267,6 +268,7 @@ export default function IssueDetailSlide() {
             </div>
           )}
           <IssueBlockerDetails issue={issue} attention={issueAttention} />
+          <IssueRelatedWork identifier={issue.identifier} />
           {/* Description */}
           <div>
             <h4 className="field-label mb-1.5">Description</h4>

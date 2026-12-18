@@ -302,6 +302,7 @@ func (s *planService) runDraft(ctx context.Context, p issueplan.Plan, pl planner
 	default:
 		s.logger.Info("planner: plan drafted", "issue_identifier", p.Identifier, "revision", p.Revision,
 			"steps", len(content.Steps), "input_tokens", tokens.Input, "output_tokens", tokens.Output)
+		s.orch.NoteRelatedWorkChanged() // related work reads the plan's steps and files
 	}
 }
 
@@ -398,6 +399,7 @@ func (s *planService) DiscardPlan(identifier string) error {
 		return err
 	}
 	s.syncPlanApproval(issueplan.Plan{Identifier: identifier})
+	s.orch.NoteRelatedWorkChanged()
 	return nil
 }
 

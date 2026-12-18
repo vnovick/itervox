@@ -325,6 +325,7 @@ export const PromptPartsSchema = z.object({
   pack: z.string().optional(), // packs §8 — absent when the profile came from no pack
   skills: z.string().optional(), // packs §5.2 — absent unless an inlined pack's skills block was in the prompt
   knowledge: z.string().optional(), // project brief — absent when the run had no approved brief
+  related: z.string().optional(), // related work — absent when the run had no related-work block
   template: z.string().optional(),
 });
 
@@ -366,6 +367,9 @@ export const HistoryRowSchema = z.object({
   ruleIds: z.array(z.string()).optional(),
   // #202 — the memory entries the run's prompt carried; absent when none.
   memoryIds: z.array(z.string()).optional(),
+  // Related work (docs/design/manager.md §3) — the issues the run's
+  // related-work block listed; absent when it had none.
+  relatedIds: z.array(z.string()).optional(),
   // #186 — run provenance; all absent on rows recorded before it existed.
   profileName: z.string().optional(),
   runId: z.string().optional(),
@@ -2819,6 +2823,35 @@ export const DecisionsResponseSchema = z.object({
     .transform((v) => v ?? []),
 });
 export type DecisionsResponse = z.infer<typeof DecisionsResponseSchema>;
+
+// Related work (docs/design/manager.md §3) — GET
+// /api/v1/issues/{identifier}/related (internal/server/related.go): the
+// issues a run of this issue gets in its `## Related work` block, titles and
+// links only. `kind` is the signal that picked one (unknown → 'text', the
+// weakest); `reason` says why in a few words.
+export const RelatedItemSchema = z.object({
+  identifier: z.string(),
+  title: z.string(),
+  state: z.string(),
+  url: z.string().optional(),
+  prUrl: z.string().optional(),
+  prState: z.string().optional(),
+  live: z.boolean().optional(),
+  kind: tolerantEnum('related.kind', ['declared', 'files', 'answer', 'text'], 'text'),
+  reason: z.string(),
+});
+export type RelatedItem = z.infer<typeof RelatedItemSchema>;
+
+export const RelatedResponseSchema = z.object({
+  identifier: z.string(),
+  enabled: z.boolean(),
+  ready: z.boolean(),
+  items: z
+    .array(RelatedItemSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+});
+export type RelatedResponse = z.infer<typeof RelatedResponseSchema>;
 
 // Signed checks (agent.profiles.<name>.verify, 0.3.3) — GET
 // /api/v1/issues/{identifier}/attestations (internal/server/attestations.go).
