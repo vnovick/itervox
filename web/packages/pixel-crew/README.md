@@ -53,7 +53,21 @@ import { PixelAgent, Floor } from '@itervox/pixel-crew/react';
 />
 ```
 
-Without React, animate any canvas:
+Without React, mount the Floor in any element (`update`, `play` and
+`destroy` do what the React props do):
+
+```ts
+import { mountFloor } from '@itervox/pixel-crew';
+
+const floor = mountFloor(document.querySelector('#floor')!, input, {
+  onSelect: (id) => open(id),
+});
+floor.update(nextInput); // people walk to their new places
+floor.play([cue]); // see "Animations" below
+floor.destroy();
+```
+
+Or animate one agent on any canvas:
 
 ```ts
 import { animateAgent, crewIdentity } from '@itervox/pixel-crew';

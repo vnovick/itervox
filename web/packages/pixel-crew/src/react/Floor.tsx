@@ -18,7 +18,13 @@ import {
 } from '../floor/motion';
 import { drawBackground, drawForeground, newSceneCache } from '../floor/scene';
 import { nextZoom, type Zoom } from '../floor/zoom';
-import { PERSON_W } from '../sprite';
+import {
+  BACKLOG_MS,
+  OVERLAY_BACKGROUND,
+  devicePixelRatio,
+  orientationFor,
+  personAt,
+} from '../floor/mount';
 import { observeVisibility } from '../visible';
 
 export interface FloorProps {
@@ -42,24 +48,12 @@ export interface FloorProps {
   cues?: readonly FloorCue[];
 }
 
-const PORTRAIT_BELOW = 600;
-/** A longer gap between two frames means the floor was hidden: the backlog collapses. */
-const BACKLOG_MS = 1500;
-
 const OVERLAY = {
   position: 'absolute',
   inset: 0,
   pointerEvents: 'none',
-  background: [
-    'linear-gradient(to bottom, transparent 55%, rgba(124, 58, 237, 0.09))',
-    'repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.13) 0, rgba(0, 0, 0, 0.13) 1px, transparent 1px, transparent 3px)',
-    'radial-gradient(ellipse at center, transparent 45%, rgba(0, 0, 0, 0.62) 100%)',
-  ].join(', '),
+  background: OVERLAY_BACKGROUND,
 } as const;
-
-function devicePixelRatio(): number {
-  return typeof window === 'undefined' ? 1 : Math.max(1, window.devicePixelRatio || 1);
-}
 
 /**
  * The Floor: the office drawn from `input`, people walking when it changes.
@@ -114,12 +108,7 @@ export function Floor({
   }
   const input = useMemo(() => ({ ...given, local: kept.local }), [given, kept]);
 
-  const orient: FloorOrientation =
-    orientation === 'auto'
-      ? boxW > 0 && boxW < PORTRAIT_BELOW
-        ? 'portrait'
-        : 'landscape'
-      : orientation;
+  const orient = orientationFor(orientation, boxW);
   const base = useMemo(() => computeFloorLayout(input, 0, orient), [input, orient]);
   // Device pixels per floor pixel (floor/zoom.ts): state, adjusted while
   // rendering, so it can stay put while people come and go.
@@ -197,15 +186,8 @@ export function Floor({
     return onSceneFrame(paint);
   }, [layout, dev, focus, visible]);
 
-  const hit = (e: MouseEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * layout.w;
-    const y = ((e.clientY - rect.top) / rect.height) * layout.h;
-    return placed.current.find(
-      (pl) =>
-        pl.alpha === 1 && x >= pl.x - 2 && x <= pl.x + PERSON_W && y >= pl.y - 8 && y <= pl.y + 26,
-    )?.p;
-  };
+  const hit = (e: MouseEvent<HTMLCanvasElement>) =>
+    personAt(placed.current, layout, e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY);
 
   const cssW = (layout.w * dev) / dpr;
   const cssH = (layout.h * dev) / dpr;

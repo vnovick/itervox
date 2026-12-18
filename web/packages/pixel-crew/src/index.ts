@@ -104,3 +104,5 @@ export {
 export type { Burst, BurstKind, Effects, Particle } from './floor/effects';
 export { drawBackground, drawForeground, drawScene, newSceneCache } from './floor/scene';
 export type { SceneCache } from './floor/scene';
+export { mountFloor } from './floor/mount';
+export type { FloorView, FloorViewOptions } from './floor/mount';

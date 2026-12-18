@@ -1,0 +1,125 @@
+---
+// Crew mode: the live Floor, playing sample data (a worker hands its page
+// to the reviewer, the review is stamped, the pull request merges) once the
+// section scrolls into view. Without JavaScript, a still of the Floor; under
+// reduced motion, one still frame. Claims follow guides/crew-mode.mdx.
+
+const points = [
+  { title: 'Everyone in one room', body: 'A desk per slot, a room per worker host, a help desk for agents waiting on you, a lobby for the ones waiting their turn.' },
+  { title: 'Every animation is real', body: 'A question at the help desk, a page handed to the reviewer, a stamp, fireworks for a merge, sparks for a failed run: each is an event from the run.' },
+  { title: 'A face per profile', body: 'Each profile is the same person every time, with its name and bio from SOUL.md and its record over the last week.' },
+];
+---
+<section id="crew" class="wrap section">
+  <div class="section-head">
+    <div>
+      <h2 class="h2">Watch your crew work</h2>
+    </div>
+    <p class="lead">Turn on crew mode and every agent is a pixel person on the Floor, a night-shift office drawn from what your runs are doing.</p>
+  </div>
+
+  <div class="glass-shell crew">
+    <div class="crew-floor" data-crew-floor>
+      <img
+        class="crew-poster"
+        src="/crew/floor-poster.webp"
+        width="1110"
+        height="437"
+        alt="The Floor: agents at their desks in the local room, one in a remote room, one at the help desk and two waiting in the lobby, under a night city skyline"
+        loading="lazy"
+        decoding="async"
+      />
+    </div>
+    <div class="crew-copy">
+      <ul class="crew-points">
+        {points.map((p) => (
+          <li>
+            <strong>{p.title}</strong>
+            <span class="body">{p.body}</span>
+          </li>
+        ))}
+      </ul>
+      <a class="btn btn-glass crew-cta" href="/guides/crew-mode/">Crew mode</a>
+    </div>
+  </div>
+</section>
+
+<script>
+  // Load the Floor only when the section comes near the viewport.
+  const host = document.querySelector<HTMLElement>('[data-crew-floor]');
+  if (host && 'IntersectionObserver' in window) {
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        io.disconnect();
+        void import('./crewDemo').then(({ startCrewDemo }) => {
+          host.classList.add('live');
+          startCrewDemo(host);
+        });
+      },
+      { rootMargin: '300px 0px' },
+    );
+    io.observe(host);
+  }
+</script>
+
+<style>
+  .crew {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    padding: 12px;
+    border-radius: 36px;
+  }
+  .crew-floor {
+    position: relative;
+    min-width: 0;
+    border-radius: 25px;
+    overflow: hidden;
+    background: #05060f;
+    line-height: 0;
+  }
+  .crew-poster {
+    display: block;
+    width: 100%;
+    height: auto;
+    image-rendering: pixelated;
+  }
+  /* Once the live Floor is mounted, it replaces the still. */
+  .crew-floor.live .crew-poster {
+    display: none;
+  }
+  .crew-copy {
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    padding: 4px 18px 14px;
+  }
+  .crew-points {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px 28px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .crew-points li {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .crew-cta {
+    flex: none;
+  }
+  @media (max-width: 900px) {
+    .crew-copy {
+      flex-direction: column;
+      align-items: flex-start;
+      padding: 4px 10px 12px;
+    }
+    .crew-points {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>
