@@ -123,26 +123,63 @@ func TestStarterTemplateMinimal(t *testing.T) {
 	assert.NotContains(t, content, "reviewer_prompt:")
 }
 
-// TestStarterTemplateFull (#121): implementer, reviewer, input-responder and
-// deps analyzer; an auto-review chain; input-required and failed-run
-// automations.
+// TestStarterTemplateFull (#121): implementer, reviewer, input-responder,
+// deps analyzer and the manager; an auto-review chain; the manager's
+// input-required, failed-run and merged-PR automations (one rule per
+// trigger, so no two helpers race on the same question).
 func TestStarterTemplateFull(t *testing.T) {
 	cfg, _ := loadTemplateWorkflow(t, "linear", "codex", initOptions{Template: scaffold.Full})
-	assert.Equal(t, []string{"deps-analyzer", "implementer", "input-responder", "reviewer"}, profileNames(cfg))
+	assert.Equal(t, []string{"deps-analyzer", "implementer", "input-responder", "manager", "reviewer"}, profileNames(cfg))
 	assert.Equal(t, "deps-analyzer", cfg.Agent.DepsAnalyzerProfile)
 	assert.Equal(t, "reviewer", cfg.Agent.ReviewerProfile)
 	assert.Equal(t, []string{"reviewer"}, cfg.Agent.ReviewerProfiles)
 	assert.Equal(t, config.ReviewQuorumAnyBlock, cfg.Agent.ReviewQuorum)
 	assert.True(t, cfg.Agent.AutoReview, "the review chain runs after every successful run")
+	assertManagerSetup(t, cfg, "Backlog")
+}
 
-	responder := automationByID(t, cfg, "input-responder")
-	assert.Equal(t, config.AutomationTriggerInputRequired, responder.Trigger.Type)
-	assert.Equal(t, "input-responder", responder.Profile)
-	assert.True(t, responder.Policy.AutoResume)
-	triage := automationByID(t, cfg, "failure-triage")
-	assert.Equal(t, config.AutomationTriggerRunFailed, triage.Trigger.Type)
-	assert.Contains(t, triage.Instructions, "{{ trigger.error_message }}")
-	assert.Len(t, cfg.Automations, 2)
+// TestStarterTemplateManager (docs/design/manager.md §4.3): implementer,
+// reviewer and the manager, which drafts answers (suggest_input, never
+// provide_input), researches, files follow-ups in the backlog and cannot
+// push; its three automations fire on input_required (no auto_resume),
+// run_failed and pr_merged.
+func TestStarterTemplateManager(t *testing.T) {
+	for kind, backlog := range map[string]string{"github": "backlog", "linear": "Backlog", "local": "Backlog"} {
+		t.Run(kind, func(t *testing.T) {
+			cfg, content := loadTemplateWorkflow(t, kind, "claude", initOptions{Template: scaffold.Manager})
+			assert.Equal(t, []string{"implementer", "manager", "reviewer"}, profileNames(cfg))
+			assert.Contains(t, cfg.Tracker.BacklogStates, backlog, "follow-ups go to a state the board shows and never dispatches")
+			assert.False(t, cfg.Agent.AutoReview)
+			assertManagerSetup(t, cfg, backlog)
+			assert.Contains(t, content, "push: daemon")
+		})
+	}
+}
+
+// assertManagerSetup checks the manager profile and its three automations.
+func assertManagerSetup(t *testing.T, cfg *config.Config, backlog string) {
+	t.Helper()
+	m := cfg.Agent.Profiles["manager"]
+	assert.ElementsMatch(t, []string{"comment", "suggest_input", "create_issue", "memory_search", "research"}, m.AllowedActions)
+	assert.NotContains(t, m.AllowedActions, "provide_input", "the manager drafts; only a person answers")
+	assert.Equal(t, backlog, m.CreateIssueState)
+	assert.Equal(t, config.PushDaemon, config.ResolvePush(m.Push, cfg.Agent.Push), "the manager can never push")
+	assert.Contains(t, m.Instructions, "itervox action suggest-input")
+	assert.Contains(t, m.Instructions, "itervox action search-work")
+	assert.Contains(t, m.Soul, "You suggest; a person decides.")
+
+	draft := automationByID(t, cfg, "manager-draft-answer")
+	assert.Equal(t, config.AutomationTriggerInputRequired, draft.Trigger.Type)
+	assert.Equal(t, "manager", draft.Profile)
+	assert.False(t, draft.Policy.AutoResume, "a draft never resumes the run")
+	assert.Contains(t, draft.Instructions, "{{ trigger.input_context }}")
+	failed := automationByID(t, cfg, "manager-failure")
+	assert.Equal(t, config.AutomationTriggerRunFailed, failed.Trigger.Type)
+	assert.Contains(t, failed.Instructions, "{{ trigger.error_message }}")
+	merged := automationByID(t, cfg, "manager-follow-ups")
+	assert.Equal(t, config.AutomationTriggerPRMerged, merged.Trigger.Type)
+	assert.Contains(t, merged.Instructions, "[SILENT]")
+	assert.Len(t, cfg.Automations, 3)
 }
 
 // TestStarterTemplateRateLimitFallback (#121): an implementer on each
