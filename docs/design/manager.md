@@ -48,7 +48,7 @@ Non-goals:
 - Another issue's description or comments in a worker's prompt without
   review.
 - Answering guardrail approvals. They stay human-only.
-- Research across projects (a hub-level manager, §11).
+- Research across projects (a hub-level manager, §9).
 
 ## 2. What exists, and what each lacks
 
@@ -116,6 +116,13 @@ Deterministic signals, strongest first:
 
 Ties go to the most recently active item. Terminal issues older than
 `related.max_age_days` (default 90) are left out unless declared.
+
+**How many (proposed).** Five is a ceiling, not a target. An item makes the
+list only when its signal is strong enough: a declared link always; file
+overlap when at least one file is shared; an answered question or a text match
+only when its score is at least half the best match's, and no more than two
+text matches. Most runs should get none to three items, and an empty list
+prints no block.
 
 ### 3.3 Where it runs
 
@@ -232,9 +239,17 @@ tracker works as today. A guardrail approval gets no draft: the manager's
 automation does not fire for one, and the event loop already refuses an
 agent's provide-input for one.
 
-An `answer` mode, where the manager replies by itself, is left out of the
-first version. It can be added later, behind a setting, if the drafts are
-sent unchanged most of the time (§4.2 records that).
+Proposed: no `answer` mode, where the manager replies by itself. What it
+would save is one tap: Send is one tap on every surface, and Enter in Slack.
+The questions it would answer are the repeated ones, and §5 removes those
+earlier: a question answered the same way three times proposes a memory
+entry, and once that is approved the worker has the answer in its prompt and
+stops asking. What is left are new questions, the ones a person should see.
+If a project still shows a kind of question that memory cannot cover and whose
+drafts go out unchanged (§4.2 measures it), the only shape worth considering
+is narrow: turned on per project, the draft sends itself after a delay unless
+someone stops it, and never for an approval or for a question about product,
+security, money or data.
 
 ### 4.5 In Slack: a draft ready to send
 
@@ -395,6 +410,15 @@ in, and layer 2 drafts answers for a person to send.
   injection path from any issue to every agent.
 - **Embeddings only:** needs an endpoint; BM25 works everywhere, and hybrid is
   used when configured.
+- **A hub-level manager across a machine's projects:** the hub already sees
+  every project, but projects can belong to different teams, trackers and
+  customers, and one manager reading across them would mix what Itervox keeps
+  apart today. The hub reaches each project only through that project's own
+  API and route scopes, by design. Each project keeps its own manager. If two
+  projects need each other's context (the backend and the frontend of one
+  product, say), the shape to consider is related work only (§3): both
+  projects list each other (`related.projects`), and the block shows titles
+  and links, never research or drafts across them.
 
 ## 10. Rollout
 
@@ -410,8 +434,9 @@ in, and layer 2 drafts answers for a person to send.
 
 ## 11. Open questions
 
-- Whether to add an `answer` mode later, and the bar for it (for example,
-  drafts sent unchanged nine times out of ten over a month).
-- How many related items help before they distract; start at 5.
-- A hub-level manager across a machine's projects: the hub already sees every
-  project, but cross-project context needs its own trust rules.
+Each earlier question now has a proposed answer: the answers log stays on the
+machine (§4.2), no `answer` mode (§4.4), a relevance bar with five as the
+ceiling (§3.2), and one manager per project (§9). What is left:
+
+- The relevance bar, and when related work turns on by default.
+- The unknowns for real Slack drafts (§4.5).
