@@ -1,6 +1,7 @@
 # Related work and the manager (draft)
 
-**Status:** proposal; nothing here is built yet.
+**Status:** proposal; nothing here is built yet. Decided 2026-12-18: the
+manager suggests answers and a person sends them (§4.4).
 **Date:** 2026-12-18
 
 Today every Itervox agent works one issue with that issue's context: its
@@ -17,8 +18,8 @@ three layers, cheapest first:
 1. **Related work:** every run gets a short list of the issues that matter to
    it, chosen without a model call.
 2. **The manager:** when an agent is stuck, a manager agent researches across
-   the project's issues, plans, pull requests and past answers, and answers
-   with references (or drafts the answer for you).
+   the project's issues, plans, pull requests and past answers, and drafts an
+   answer with its sources for you to send.
 3. **Learning:** what the manager learns becomes memory or brief proposals,
    through the approval steps that already exist.
 
@@ -31,8 +32,8 @@ Goals:
 
 - Every run knows the work next to it: issues that touch the same files, the
   same feature or the same question, at no model cost.
-- An agent's question is answered with the project's context, and the answer
-  says where it came from, before it reaches a person.
+- An agent's question reaches a person with a drafted answer that uses the
+  project's context and says where it came from.
 - The same question gets the same answer everywhere.
 - What the manager learns is kept, but only through the gates that exist
   (memory lessons, brief proposals), never straight into prompts.
@@ -142,9 +143,13 @@ A new grant-scoped agent action, `research`, read-only:
   comments (a by-ID read, so it goes to the tracker), a plan, a handoff or an
   answered question.
 
+A second new action, `suggest_input {text, sources}`, attaches a drafted
+answer and the items it relied on to the issue's waiting question. It never
+answers it: only a person's send does (§4.4).
+
 Results come back as delimited, redacted, size-bounded data blocks marked as
 untrusted. Only the agent that asked sees them: they never enter another run's
-prompt. Like every agent action, `research` reaches the daemon through the
+prompt. Like every agent action, `research` and `suggest_input` reach the daemon through the
 token-gated `/api/v1/agent-actions/{id}/` routes and only for a profile whose
 `allowed_actions` lists it.
 
@@ -152,7 +157,10 @@ token-gated `/api/v1/agent-actions/{id}/` routes and only for a profile whose
 
 Every answered question is kept: the issue, the question (its first lines,
 redacted), the answer, who answered (person, Slack, the manager) and when.
-It is written by the `EventProvideInput` handler's hand-off to a goroutine,
+With suggest mode, "who answered" is always a person, and the entry also
+records whether they sent the manager's draft as it was, edited it, or wrote
+their own (a measure of how good the drafts are). It is written by the
+`EventProvideInput` handler's hand-off to a goroutine,
 like memory usage, to `.itervox/answers.jsonl` with its own lock (not
 `State`), bounded (1000 entries, 180 days). It feeds `search_work`, related
 work (§3.2) and the manager's consistency check ("this was answered on DEMO-9:
@@ -168,16 +176,19 @@ manager:
   command: claude
   soul_file: .itervox/agents/manager/SOUL.md
   instructions_file: .itervox/agents/manager/INSTRUCTIONS.md
-  allowed_actions: [comment, provide_input, create_issue, memory_search, research]
+  allowed_actions: [comment, suggest_input, create_issue, memory_search, research]
   create_issue_state: Backlog   # follow-ups wait for a person to promote them
   push: daemon                  # it can never push
 ```
 
-and three automations: `input_required` (answer or draft), `run_failed`
-(explain, and file a follow-up if the fix is separate work) and `pr_merged`
-(file the leftovers the handoffs name, at most three). Without the `research`
-action, this exact profile and these rules already pass `itervox doctor` on
-v0.3.3 and on the current branch; the template adds `research` once it exists.
+and three automations: `input_required` (draft an answer, without
+`auto_resume`, so the daemon also strips any `provide_input` from the run as
+it does today), `run_failed` (explain, and file a follow-up if the fix is
+separate work) and `pr_merged` (file the leftovers the handoffs name, at most
+three). The manager holds no `provide_input`: it cannot resume a run. Today's
+version of this setup (the input responder's `comment` and `provide_input`,
+the same three automations, `push: daemon`) passes `itervox doctor` on v0.3.3
+and on the current branch; `suggest_input` and `research` are new.
 
 ### 4.4 How a question flows
 
@@ -185,21 +196,34 @@ v0.3.3 and on the current branch; the template adds `research` once it exists.
 worker asks ──► Needs you entry ──► manager automation fires
                                         │ research: search_work / read_work
                                         ▼
-                     ┌──────────── can the project settle it? ───────────┐
-                     │ yes                                                │ no (product, security,
-                     ▼                                                    │ money, data, or unsure)
-      manager.answer_mode: suggest            manager.answer_mode: answer │
-      draft + sources on the entry;           provide_input with sources; ▼
-      a person sends or edits it              the run resumes             comment: the question,
-                                                                          what it would choose;
-                                                                          the entry stays for you
+                   ┌──────────── can the project settle it? ────────────┐
+                   │ yes                                                 │ no (product, security,
+                   ▼                                                     │ money, data, or unsure)
+      suggest_input: the draft and its                                   ▼
+      sources on the entry                                comment: the question and what
+                   │                                      it would choose; no draft
+                   ▼                                                     │
+      Needs you row: Send / Edit / Write your own   ◄────────────────────┘
+                   │ a person's provide-input
+                   ▼
+              the run resumes
 ```
 
-`suggest` is the default: the Needs you row shows the manager's draft and its
-sources, and one click sends it. `answer` lets the manager reply on its own;
-its reply is mirrored to the tracker like a person's and the feed records it
-as `via: agent`. Either way a guardrail approval is never answered: the event
-loop already refuses an agent's provide-input for one.
+The manager suggests; a person sends. The Needs you row (dashboard, `itervox
+watch`, the desktop app, the editor, the phone, Slack) shows the draft and its
+sources, and **Send** answers with it as it is; **Edit** opens it in the reply
+box. A draft is a field on the input-required entry
+(`InputRequiredEntry.Suggestion`: text, sources, drafted at), set by an event
+the `suggest_input` route sends to the loop, persisted with the entry in
+`input_required.json` and cleared when the question is answered or dismissed.
+Answering through Slack or the tracker works as today; the draft is just
+shown there too. A guardrail approval gets no draft: the manager's automation
+does not fire for one, and the event loop already refuses an agent's
+provide-input for one.
+
+An `answer` mode, where the manager replies by itself, is left out of the
+first version. It can be added later, behind a setting, if the drafts are
+sent unchanged most of the time (§4.2 records that).
 
 ## 5. Layer 3: learning through the existing gates
 
@@ -220,17 +244,19 @@ Nothing the manager learns reaches a prompt without an approval.
 
 - **Untrusted text stays contained.** Layer 1 prints titles and links only.
   Other issues' text is read only by the manager, through `research`, as
-  delimited data. What leaves the manager is a short answer with its sources,
-  visible on the tracker, and in `suggest` mode a person sends it.
+  delimited data. What leaves the manager is a short draft with its sources,
+  and only a person can send it.
 - **Approvals stay human.** Enforced today in the event loop (`FromAgent`).
-- **A narrow manager.** No push (`push: daemon`), no state moves, no dispatch,
-  no merge; its issues land in Backlog.
+- **A narrow manager.** No `provide_input` (it cannot answer or resume), no
+  push (`push: daemon`), no state moves, no dispatch, no merge; its issues
+  land in Backlog.
 - **One project.** `research` reads the tracked scope and Itervox's own
   records, nothing across projects.
 - **Pinned by tests:** `TestRelatedBlockHasNoForeignIssueText`,
   `TestNoRelatedBlockIsByteIdenticalToBefore`,
   `TestResearchResultsAreDelimitedRedactedAndBounded`,
-  `TestResearchRefusedWithoutTheAction`, and the existing
+  `TestResearchRefusedWithoutTheAction`, `TestSuggestionNeverAnswersTheQuestion`,
+  and the existing
   `TestNoProjectWideTrackerTextWithoutApprovedBrief`.
 
 ## 7. Cost
@@ -253,7 +279,7 @@ scheduler is deterministic on purpose, and approvals are human on purpose.
 What is not overkill is context. Layer 1 is the part every user benefits from,
 at no model cost; layer 2 spends a model turn only when an agent is already
 stuck and a person would otherwise be interrupted. That is the order to build
-in, and layer 2 ships in `suggest` mode first.
+in, and layer 2 drafts answers for a person to send.
 
 ## 9. Alternatives considered
 
@@ -275,14 +301,14 @@ in, and layer 2 ships in `suggest` mode first.
 1. **Layer 1** behind `related.enabled` (off by default for one release, then
    on), with a **Related** section in the dashboard's issue detail from the
    same data (`GET /api/v1/issues/{identifier}/related`, viewer scope).
-2. **Layer 2:** the answers log, the `research` action, the manager template,
-   and the Needs you draft view for `suggest` mode.
+2. **Layer 2:** the answers log, the `research` and `suggest_input` actions,
+   the manager template, and the draft on every Needs you surface.
 3. **Layer 3:** repeated-answer and brief proposals.
 
 ## 11. Open questions
 
-- `suggest` or `answer` as the default once suggest has been used for a
-  while.
+- Whether to add an `answer` mode later, and the bar for it (for example,
+  drafts sent unchanged nine times out of ten over a month).
 - Whether `.itervox/answers.jsonl` is committable, so a team shares one set of
   answers, or runtime-only (answers can contain more than issue text does).
 - How many related items help before they distract; start at 5.
