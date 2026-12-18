@@ -15,6 +15,11 @@ const (
 	AgentActionMemorySearch = "memory_search"
 	AgentActionMoveState    = "move_state"
 	AgentActionProvideInput = "provide_input"
+	// AgentActionResearch is the read-only research a running agent calls
+	// (`itervox action search-work` / `read-work`): search and read the
+	// project's other issues, plans, handoffs, pull requests, memory and
+	// answered questions, returned as untrusted data to that agent only.
+	AgentActionResearch = "research"
 )
 
 var supportedAgentActions = []string{
@@ -25,6 +30,7 @@ var supportedAgentActions = []string{
 	AgentActionMergePR,
 	AgentActionMoveState,
 	AgentActionProvideInput,
+	AgentActionResearch,
 }
 
 var supportedAgentActionSet = map[string]struct{}{
@@ -35,6 +41,7 @@ var supportedAgentActionSet = map[string]struct{}{
 	AgentActionMergePR:      {},
 	AgentActionMoveState:    {},
 	AgentActionProvideInput: {},
+	AgentActionResearch:     {},
 }
 
 func SupportedAgentActions() []string {

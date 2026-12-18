@@ -1629,6 +1629,9 @@ type Config struct {
 	// Plans backs the /api/v1/issues/{identifier}/plan routes
 	// (internal/issueplan). Nil makes them return 503.
 	Plans PlanService
+	// Research backs the research agent action's search-work and read-work
+	// routes (allowed_actions: research). Nil answers 503.
+	Research WorkResearcher
 	// MergeStrategy is the operator-configured default strategy for the
 	// merge_pr agent action (agent.merge_strategy). Used when a request omits
 	// its own strategy; empty falls back to "squash". Read-only after startup
@@ -1770,6 +1773,8 @@ type Server struct {
 	settingsLayers SettingsLayersClient
 	depsAnalyzer   DepsAnalyzer
 	plans          PlanService
+	// research mirrors Config.Research (the research agent action).
+	research WorkResearcher
 	// mergeStrategy / mergeBlockLabels mirror Config.MergeStrategy /
 	// Config.MergeBlockLabels — startup-fixed merge_pr policy. gaps_11 G-3.
 	mergeStrategy    string
@@ -1870,6 +1875,7 @@ func New(cfg Config) *Server {
 		settingsLayers: cfg.SettingsLayers,
 		depsAnalyzer:   cfg.DepsAnalyzer,
 		plans:          cfg.Plans,
+		research:       cfg.Research,
 
 		mergeStrategy:       cfg.MergeStrategy,
 		mergeBlockLabels:    cfg.MergeBlockLabels,
@@ -2004,6 +2010,8 @@ func (s *Server) routes() {
 		r.Post("/agent-actions/{identifier}/move-state", s.handleAgentMoveState)
 		r.Post("/agent-actions/{identifier}/provide-input", s.handleAgentProvideInput)
 		r.Post("/agent-actions/{identifier}/memory-search", s.handleAgentMemorySearch)
+		r.Post("/agent-actions/{identifier}/search-work", s.handleAgentSearchWork) // research (read-only)
+		r.Post("/agent-actions/{identifier}/read-work", s.handleAgentReadWork)     // research (read-only)
 		// #204: guardrail shims and hooks, gated by the run's guardrail token.
 		r.Post("/agent-actions/{identifier}/guardrail/events", s.handleGuardrailEvent)
 		r.Post("/agent-actions/{identifier}/guardrail/approvals", s.handleGuardrailApprovalRequest)
