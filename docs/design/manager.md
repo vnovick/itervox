@@ -109,10 +109,34 @@ Deterministic signals, strongest first:
    (`WorktreeDiff`) and the files in recent plans.
 3. **Answered questions:** entries in the answers log (§4.2) that match this
    issue.
-4. **Text similarity:** BM25 over the tracker store's titles and descriptions,
-   plan step titles, handoff titles and the issues behind merged PRs; fused
-   with embeddings by reciprocal rank when `memory.search: hybrid` is on
-   (memory's machinery). The descriptions are indexed, never printed.
+4. **Text similarity:** BM25 over what work changes first (plan step titles,
+   handoff titles and the titles of merged PRs), then over the tracker
+   store's issue titles and descriptions, so a match on a change outranks a
+   match on a description; fused with embeddings by reciprocal rank when
+   `memory.search: hybrid` is on (memory's machinery). The descriptions are
+   indexed, never printed.
+
+**What changes, before how it is described (proposed).** Two issues worded
+differently that edit the same code belong together ("Fix rounding on
+invoices" and "Totals off by a cent in exports" both change the money
+code); two that read alike may touch unrelated code. That is why file
+overlap ranks above text, and why text compares changes before
+descriptions. The idea comes from robot-instruction research (an
+independent reproduction of a JEPA language-grounding result,
+`vanwayplus/open_solved_jepa`): matching commands to the change they cause,
+instead of to a still picture of the scene, raised task success from 17.5%
+to 46.7%.
+
+**Shared words drown out the one that matters (proposed).** The same work
+found that "open the white box" and "close the white box" score 0.93 to 0.98
+similar in a standard text model, because the shared words outweigh the one
+that differs; subtracting the average of all the instructions brings the
+difference back. Here, embeddings are compared after subtracting the
+corpus's average vector (centering), once the corpus is large enough for the
+average to mean something (proposed: 50 items). Lesson matching keeps
+negation for the same reason
+(`memory.Similarity`, fixed in #382, where a rejected "Do not round totals"
+also blocked "Round totals"), and the answers check in §5 must too.
 
 Ties go to the most recently active item. Terminal issues older than
 `related.max_age_days` (default 90) are left out unless declared.
@@ -348,7 +372,13 @@ ready-to-send reply, for the people who turn it on:
   an agent's answer is recorded as a human correction. Layer 2 skips agent
   answers there before the manager answers anything.
 - A question answered the same way three times proposes a memory entry
-  ("Totals round half-up to the cent").
+  ("Totals round half-up to the cent"). Questions are grouped by
+  similarity, but "the same way" is judged on the answers, with negation
+  kept, as lesson matching does since #382 (`memory.Similarity`): "Round
+  to the cent" and "Do not round to the cent" are two opposite answers,
+  never one answer given twice. Plain word overlap, or raw embedding
+  similarity, would call them nearly identical, because the shared words
+  outweigh the one that differs.
 - A project-level fact the manager keeps needing proposes a brief section
   through the knowledge proposals flow.
 
