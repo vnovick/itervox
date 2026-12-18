@@ -1,0 +1,5 @@
+node_modules/
+out/
+# Copied from web/packages/pixel-crew/dist by `pnpm build`.
+media/itervox-floor.js
+*.vsix
