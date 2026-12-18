@@ -183,7 +183,7 @@ only, in the `Authorization` header; the panel's page never sees it.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `itervox.crew.statusBar` | on | The status bar item: `1 needs you · 2 to review · 3 working`, drawn as a warning while someone waits on you. |
+| `itervox.crew.statusBar` | on | The status bar item: `1 needs you · 2 to review · 3 working` (`2 to review · 3 working` while only reviews wait), drawn as a warning while someone waits on you. |
 | `itervox.crew.notifications` | on | A notification for each new question or approval, and for each issue that becomes ready for review. |
 
 With both off, nothing is read in the background, except while the side

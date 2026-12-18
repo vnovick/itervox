@@ -593,7 +593,7 @@ describe('review in the editor', () => {
   it('counts the reviews in the status bar, and stands them at the Floor’s help desk', async () => {
     const bar = fake.statusItems[0];
     await until(() => bar.text.includes('to review'), 'the status bar');
-    assert.equal(bar.text, '$(git-pull-request) 0 need you · 2 to review · 1 working');
+    assert.equal(bar.text, '$(git-pull-request) 2 to review · 1 working');
     assert.equal(bar.backgroundColor, undefined);
     assert.equal(bar.command, 'itervox.crew.review');
     await fake.commands.get('itervox.crew.show')?.();
@@ -680,10 +680,7 @@ describe('review in the editor', () => {
       1,
       'what was ready before is not announced',
     );
-    assert.equal(
-      fake.statusItems[0].text,
-      '$(git-pull-request) 0 need you · 3 to review · 0 working',
-    );
+    assert.equal(fake.statusItems[0].text, '$(git-pull-request) 3 to review · 0 working');
     await sleep(100);
     assert.equal(notesLike(/^ENG-50 is ready/).length, 1, 'once per change');
   });

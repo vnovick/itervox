@@ -148,7 +148,8 @@ export interface ToReview {
  * The status bar item for `sum`, and the issues ready for review: "3
  * working" while nothing waits; "1 needs you · 3 working" while someone
  * waits on you; "1 needs you · 2 to review · 3 working" once reviews wait
- * too (drawn as a warning only while someone waits on you).
+ * too, and "2 to review · 3 working" while only reviews wait (drawn as a
+ * warning only while someone waits on you).
  */
 export function statusBarView(
   sum: Summary,
@@ -193,8 +194,9 @@ export function statusBarView(
   if (review.length > toReview.length)
     toReview.push(`and ${String(review.length - toReview.length)} more`);
   const waiting = sum.waiting > 0;
+  const head = waiting ? `$(bell-dot) ${needs} ·` : '$(git-pull-request)';
   return {
-    text: `${waiting ? '$(bell-dot)' : '$(git-pull-request)'} ${needs} · ${String(review.length)} to review · ${working}`,
+    text: `${head} ${String(review.length)} to review · ${working}`,
     tooltip: [
       ...(waiting ? [`Itervox${project}: waiting on you`, ...lines] : []),
       `${waiting ? 'Ready' : `Itervox${project}: ready`} for your review`,
