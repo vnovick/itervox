@@ -260,6 +260,7 @@ The actions, as `allowed_actions` names them:
 - `move_state` (**Move current issue state**): transition the current issue to another tracker column.
 - `provide_input` (**Provide input to blocked run**): answer an input-required prompt and resume the blocked session.
 - `research` (**Research related work**): search and read this project's other issues, plans, handoffs, pull requests, memory and answered questions mid-run (read-only; see [Research other issues mid-run](#research-other-issues-mid-run)).
+- `suggest_input` (**Draft an answer**): attach a drafted answer, with the items it relied on, to the issue's waiting question for a person to send, edit or replace. It never answers the question or resumes the run (see [The manager](/guides/manager/)).
 
 In `WORKFLOW.md`:
 
@@ -777,7 +778,7 @@ Profiles live in `WORKFLOW.md` under `agent.profiles`, next to `agent.available_
 | `turn_timeout_ms` | inherits `agent.turn_timeout_ms` | Time for a whole run; with a `model_server`, at least `10800000` (3 h) |
 | `stall_timeout_ms` | inherits `agent.stall_timeout_ms` | Time without an event; with a `model_server`, at least `900000` (15 min) |
 | `enabled` | `true` | Set to `false` to hide from dispatch selectors and automations |
-| `allowed_actions` | `[]` | Daemon-backed actions: `comment`, `comment_pr`, `create_issue`, `memory_search`, `merge_pr`, `move_state`, `provide_input`, `research` |
+| `allowed_actions` | `[]` | Daemon-backed actions: `comment`, `comment_pr`, `create_issue`, `memory_search`, `merge_pr`, `move_state`, `provide_input`, `research`, `suggest_input` |
 | `create_issue_state` | `""` | Tracker state for new issues (required when `create_issue` is in `allowed_actions`) |
 | `create_issue_labels` | `[]` | Labels `create_issue` may put on new issues (`--label`); any other label is refused |
 | `permission_mode` | inherits `agent.permission_mode` (`bypass`) | `sandbox` launches the agent non-interactive but confined (Claude `acceptEdits`, Codex `workspace-write`, omp `--approval-mode write`); `bypass` skips approvals. See [Agent permissions](/guides/agent-permissions/) |

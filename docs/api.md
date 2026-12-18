@@ -298,6 +298,7 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `POST` | `/api/v1/agent-actions/{identifier}/provide-input` | per-run agent grant |
 | `POST` | `/api/v1/agent-actions/{identifier}/read-work` | per-run agent grant (read-only research: untrusted data for the asking agent only) |
 | `POST` | `/api/v1/agent-actions/{identifier}/search-work` | per-run agent grant (read-only research: untrusted data for the asking agent only) |
+| `POST` | `/api/v1/agent-actions/{identifier}/suggest-input` | per-run agent grant (a drafted answer for a person to send; never answers) |
 
 ### Agent-action bearer auth
 
@@ -313,6 +314,7 @@ API token. These routes are:
 - `POST /agent-actions/{identifier}/provide-input`
 - `POST /agent-actions/{identifier}/search-work` (research)
 - `POST /agent-actions/{identifier}/read-work` (research)
+- `POST /agent-actions/{identifier}/suggest-input` (a drafted answer; never answers)
 - `POST /agent-actions/{identifier}/guardrail/events` (#204)
 - `POST /agent-actions/{identifier}/guardrail/approvals` (#204)
 - `GET /agent-actions/{identifier}/guardrail/approvals/{id}` (#204)
@@ -705,8 +707,12 @@ Useful top-level fields include:
   characters dropped, at most 200 characters, the same for every scope;
   `waitingSince` (RFC 3339) is when the entry started waiting (its
   `queuedAt`, persisted with the entry; a question rebuilt from the
-  tracker keeps its comment's time). Omitted when nothing waits. Treat
-  unknown `kind` values as `question`.
+  tracker keeps its comment's time). A question with a drafted answer
+  (`suggest_input`) also carries `suggestion`: `{ "text", "sources"?,
+  "draftedBy"?, "draftedAt"? }`, redacted and bounded by the daemon; it
+  answers nothing until a person sends it through provide-input. The same
+  `suggestion` is on the waiting `inputRequired[]` row. Omitted when
+  nothing waits. Treat unknown `kind` values as `question`.
 - `proposedLessons` (#203) — how many proposed lessons wait in the Memory
   page's review queue (the Memory nav item's count); omitted when none.
 - `autoSwitches` (CORE-055) — issues whose next run uses an automatic
@@ -1661,9 +1667,11 @@ runs, this session only), plus the worktree's changed files and handoffs.
   `toolCalls` counts finished calls.
 - `turnCount` and the token counts are the run's so far; `pendingInput` is
   the question the issue waits on (`pendingApproval: true` for a guardrail
-  approval); `steers` are the newest delivered steering messages and
-  `queuedSteers` those not yet delivered; `guardrailBlocks` counts the
-  operations a guardrail refused in this run.
+  approval), and `suggestion` its drafted answer when one is attached
+  (the `needsYou` row's shape; the hub's Slack app reads it); `steers` are
+  the newest delivered steering messages and `queuedSteers` those not yet
+  delivered; `guardrailBlocks` counts the operations a guardrail refused in
+  this run.
 - `changedFiles` is the file list of the diff below (omitted with
   `changedFilesError` — `no_worktree`, `base_not_found`, `diff_timeout`,
   `diff_failed` — when it cannot be computed); `handoffs` lists the

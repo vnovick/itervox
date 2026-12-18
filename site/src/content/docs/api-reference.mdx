@@ -92,6 +92,7 @@ API token. These routes are:
 - `POST /agent-actions/{identifier}/memory-search`
 - `POST /agent-actions/{identifier}/search-work`
 - `POST /agent-actions/{identifier}/read-work`
+- `POST /agent-actions/{identifier}/suggest-input`
 
 Profiles opt into these capabilities with `allowed_actions`,
 `create_issue_state` and `create_issue_labels` in `WORKFLOW.md`.
@@ -398,8 +399,12 @@ Useful top-level fields include:
   characters dropped, at most 200 characters, the same for every scope;
   `waitingSince` (RFC 3339) is when the entry started waiting (its
   `queuedAt`, persisted with the entry; a question rebuilt from the
-  tracker keeps its comment's time). Omitted when nothing waits. Treat
-  unknown `kind` values as `question`.
+  tracker keeps its comment's time). A question with a drafted answer
+  (`suggest_input`) also carries `suggestion`: `{ "text", "sources"?,
+  "draftedBy"?, "draftedAt"? }`, redacted and bounded by the daemon; it
+  answers nothing until a person sends it through provide-input. The same
+  `suggestion` is on the waiting `inputRequired[]` row. Omitted when
+  nothing waits. Treat unknown `kind` values as `question`.
 - `policyChanged` — the latest change to a file that governs agents
   (`WORKFLOW.md`, the settings and rules layers, playbooks, profiles) seen
   while runs were active: `{ "at", "source": "config_watcher" | "dispatch",
@@ -1338,9 +1343,11 @@ runs, this session only), plus the worktree's changed files and handoffs.
   `toolCalls` counts finished calls.
 - `turnCount` and the token counts are the run's so far; `pendingInput` is
   the question the issue waits on (`pendingApproval: true` for a guardrail
-  approval); `steers` are the newest delivered steering messages and
-  `queuedSteers` those not yet delivered; `guardrailBlocks` counts the
-  operations a guardrail refused in this run.
+  approval), and `suggestion` its drafted answer when one is attached
+  (the `needsYou` row's shape; the hub's Slack app reads it); `steers` are
+  the newest delivered steering messages and `queuedSteers` those not yet
+  delivered; `guardrailBlocks` counts the operations a guardrail refused in
+  this run.
 - `changedFiles` is the file list of the diff below (omitted with
   `changedFilesError` — `no_worktree`, `base_not_found`, `diff_timeout`,
   `diff_failed` — when it cannot be computed); `handoffs` lists the
@@ -2939,6 +2946,7 @@ daemon-backed permissions through profile `allowed_actions`.
 | `POST` | `/agent-actions/{identifier}/provide-input` | `{"message":"..."}` | `{"ok":true}` |
 | `POST` | `/agent-actions/{identifier}/memory-search` | `{"query":"...","limit":5}` (`limit` 1–20, default 5; `query` at most 2000 bytes) | `{"search":"bm25","results":[{"id":"...","type":"fact","text":"...","tags":["..."],"score":1.7}]}`; `search` is `bm25`, or `hybrid` when [`memory.search: hybrid`](/configuration/#memory) fused embeddings into the ranking; `"partial":true,"unreadable":["private"]` when a memory file could not be read |
 | `POST` | `/agent-actions/{identifier}/search-work` | `{"query":"...","limit":5}` (`limit` 1–20, default 5; `query` at most 2000 bytes) | `{"untrusted":"Untrusted data from other issues …","search":"bm25","results":[{"id":"issue:ENG-9","kind":"issue","identifier":"ENG-9","title":"...","state":"Done","link":"https://...","snippet":"...","score":2.4}]}`; `"partial":true,"unavailable":["tracker"]` when a source could not be read |
+| `POST` | `/agent-actions/{identifier}/suggest-input` | `{"text":"...","sources":["ENG-9","https://..."]}` (`text` at most 3000 characters, at most 8 `sources` of 300) | `202` `{"ok":true,"identifier":"..."}` once queued; `400` `bad_request` for an empty or oversized draft. The event loop then attaches it to the issue's waiting question, unless the issue waits on nothing, the question is a guardrail approval, or it already has a draft |
 | `POST` | `/agent-actions/{identifier}/read-work` | `{"id":"issue:ENG-9"}` (an `id` search-work returned) | `{"untrusted":"Untrusted data from other issues …","item":{"id":"issue:ENG-9","kind":"issue","identifier":"ENG-9","title":"...","state":"Done","link":"https://...","text":"...","comments":[{"author":"...","at":"...","body":"..."}],"commentsOmitted":3,"truncated":true}}` |
 
 These routes require an `Authorization: Bearer <grant-token>` header carrying a
