@@ -472,9 +472,12 @@ only the event loop mutates them.
   send the debounced `EventRunContext` (at most 1/s per run plus one per
   turn, non-blocking); the loop publishes it into `lastSnap` without a full
   store/announce, so it is not in the SSE frame. Bounded to running runs
-  plus 32 finished; session-scoped. An update the 1/s interval holds back
-  is sent when the interval ends (the reporter's trailing flush, a timer
-  that only sends the event; cancelled when the worker returns). The worktree diff
+  plus 32 finished; session-scoped. An update the 1/s interval holds back,
+  or that the full event channel dropped, is sent when the interval ends
+  (the reporter's trailing flush, a timer that only sends the event;
+  cancelled when the worker returns). The stream reader reports progress
+  on the lines `agent.ReportsProgress` accepts, which include a sub-agent
+  coming back. The worktree diff
   (`Orchestrator.WorktreeDiff`) runs git on the caller's goroutine, never the
   loop.
 - `Knowledge` (the project brief) is event-loop state: the project slugs

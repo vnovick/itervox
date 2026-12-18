@@ -1,10 +1,16 @@
 package orchestrator
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/workspace"
 )
 
 // TestIssuePRURLPicksTheLatestManagedPR (#238): an issue's PR is the
@@ -23,4 +29,27 @@ func TestIssuePRURLPicksTheLatestManagedPR(t *testing.T) {
 	assert.Empty(t, o.IssuePRURL("ENG-9"))
 	assert.Empty(t, o.IssuePRURL(""))
 	assert.Empty(t, o.WorktreePath("ENG-1"), "no workspace manager: no path")
+}
+
+// TestWorktreePathIsAbsoluteForARelativeRoot: with a relative
+// workspace.root the worktree path the daemon hands clients is absolute,
+// resolved against the daemon's working directory like the registry's
+// workspace_root. Before, it was served relative, and the editor refused
+// to open it.
+func TestWorktreePathIsAbsoluteForARelativeRoot(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	cfg := &config.Config{}
+	cfg.Workspace.Root = "workspaces"
+	o := &Orchestrator{workspace: workspace.NewManager(cfg)}
+	rel := workspace.WorkspacePath(cfg.Workspace.Root, "ENG-1")
+	require.False(t, filepath.IsAbs(rel))
+	require.NoError(t, os.MkdirAll(rel, 0o755))
+
+	got := o.WorktreePath("ENG-1")
+	assert.True(t, filepath.IsAbs(got), got)
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(wd, rel), got)
+	assert.Empty(t, o.WorktreePath("ENG-2"), "no workspace on disk: no path")
 }

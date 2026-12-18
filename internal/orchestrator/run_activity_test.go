@@ -14,7 +14,9 @@ import (
 
 // TestRunActivitiesListsEveryRunningRunSorted: one row per running run, by
 // identifier, with names, counts and times only; a finished run's kept
-// context is not listed.
+// context is not listed, nor shown for a later run of the same issue (an
+// issue dispatched again keeps its previous run's context until the new
+// run reports).
 func TestRunActivitiesListsEveryRunningRunSorted(t *testing.T) {
 	at := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
 	o := &Orchestrator{}
@@ -27,6 +29,8 @@ func TestRunActivitiesListsEveryRunningRunSorted(t *testing.T) {
 		"r1": {RunID: "r1", Identifier: "ENG-1", LastToolName: "Bash", LastToolTarget: "go test ./...",
 			LastToolAt: at, UpdatedAt: at.Add(time.Second), CurrentStep: "a step", Subagents: 2},
 		"r9": {RunID: "r9", Identifier: "ENG-9", LastToolName: "Edit", FinishedAt: at},
+		"r0": {RunID: "r0", Identifier: "ENG-2", LastToolName: "Write", LastToolAt: at,
+			UpdatedAt: at, Subagents: 1, FinishedAt: at.Add(time.Minute)},
 	}
 	assert.Equal(t, []RunActivity{
 		{Identifier: "ENG-1", RunID: "r1", Kind: "worker", LastTool: "Bash", LastToolAt: at, UpdatedAt: at.Add(time.Second), Subagents: 2},

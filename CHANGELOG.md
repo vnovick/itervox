@@ -25,7 +25,9 @@ Each release has its own section, newest first. Changes merged since the last ta
 
 ### Fixed
 
-- **The run's latest tool call reaches the "Now" panel and crew mode at once.** The run context sends at most one update a second, and an update that came sooner used to be dropped until the agent's next event. That was always the run's first tool call; often a long command, which showed the tool before it; and a command held for approval, which showed nothing for the whole wait. The update held back is now sent when the second is up.
+- **The run's latest tool call reaches the "Now" panel and crew mode at once.** The run context sends at most one update a second, and an update that came sooner used to be dropped until the agent's next event. That was always the run's first tool call; often a long command, which showed the tool before it; and a command held for approval, which showed nothing for the whole wait. The update held back is now sent when the second is up, and so is one a busy event queue dropped. A sub-agent coming back shows at once too: before, it stayed "delegating" until the agent's next message.
+- **omp, OpenCode, Cursor and custom runs show their log lines.** The dashboard's issue log read only Claude's and Codex's lines: another backend's assistant text showed as a bare `omp: text`, its tool calls as plain info lines, and its sub-agents were never counted. Every backend's lines are now read alike.
+- **A finished run's session log shows sub-agent calls as sub-agents**, as the live log does, not as plain actions.
 
 ## [0.3.4] — Unreleased
 

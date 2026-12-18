@@ -22,8 +22,9 @@ import (
 //   - State.RunContexts is event-loop state keyed by run ID. A worker never
 //     touches it: its runContextReporter sends EventRunContext, at most once
 //     per runContextMinInterval per run (plus one flush at the end of each
-//     turn), non-blocking; a dropped update is counted and superseded by the
-//     next one. An update the interval holds back is sent once the interval
+//     turn), non-blocking; a dropped update is counted and sent again by the
+//     trailing flush an interval later, unless a newer one supersedes it
+//     first. An update the interval holds back is sent once the interval
 //     is up (a trailing flush on a timer), so the run's latest tool shows
 //     even when nothing follows it for a while: a long command, a held
 //     approval, or the run's first tool call, which comes within the
@@ -201,7 +202,10 @@ func (r *runContextReporter) observe(partial agent.TurnResult, force bool) {
 	r.sendLocked(now)
 }
 
-// sendLocked hands the current update to the loop without blocking. r.mu is held.
+// sendLocked hands the current update to the loop without blocking. r.mu is
+// held. An update the full channel drops is sent again by the trailing flush
+// an interval later: nothing else may follow it (a long command, a held
+// approval, the end of the turn).
 func (r *runContextReporter) sendLocked(now time.Time) {
 	u := r.cur
 	u.At = now
@@ -209,8 +213,11 @@ func (r *runContextReporter) sendLocked(now time.Time) {
 	case r.o.events <- OrchestratorEvent{Type: EventRunContext, RunID: r.runID, Identifier: r.identifier, runContext: &u}:
 		r.lastSent, r.sent = now, r.cur
 	default:
-		metrics.EventDropped() // CORE-045; the next update supersedes it
-		slog.Debug("orchestrator: run context update dropped (channel full)", "issue_identifier", r.identifier)
+		metrics.EventDropped() // CORE-045
+		slog.Debug("orchestrator: run context update dropped (channel full); retried after the interval", "issue_identifier", r.identifier)
+		if r.flushStop == nil && !r.stopped {
+			r.flushStop = r.after(r.interval, r.flush)
+		}
 	}
 }
 

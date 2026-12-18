@@ -1,6 +1,7 @@
 package agent_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -100,11 +101,13 @@ func TestParseLineReadsToolUseIDsAndResultIDs(t *testing.T) {
 	require.Len(t, ev.ToolCalls, 1)
 	assert.Equal(t, "tu_1", ev.ToolCalls[0].ID)
 
-	ev, err = agent.ParseLine([]byte(`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_1","content":"secret output"},{"type":"text","text":"note"}]}}`))
+	ev, err = agent.ParseLine([]byte(`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_1","content":"secret output"},{"type":"text","text":"a user note"}]}}`))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"tu_1"}, ev.ToolResults)
-	assert.Empty(t, ev.Message)
-	assert.Empty(t, ev.TextBlocks)
+	whole, err := json.Marshal(ev)
+	require.NoError(t, err)
+	assert.NotContains(t, string(whole), "secret output", "no field of the event holds a result's content")
+	assert.NotContains(t, string(whole), "a user note")
 
 	ev, err = agent.ParseLine([]byte(`{"type":"user","message":{"role":"user","content":"a plain prompt"}}`))
 	require.NoError(t, err)
@@ -138,6 +141,15 @@ func TestApplyEventTracksOpenSubagents(t *testing.T) {
 	assert.Equal(t, []string{"tu_3"}, r.OpenSubagents)
 	r = agent.ApplyEvent(r, agent.StreamEvent{Type: "user", ToolResults: []string{"tu_3"}})
 	assert.Empty(t, r.OpenSubagents)
+
+	// Two results derived from one whose list has room to spare each keep
+	// their own list: adding to one never writes into the other's.
+	base := agent.TurnResult{OpenSubagents: append(make([]string, 0, 4), "tu_a", "tu_b", "tu_c")}
+	withD := agent.ApplyEvent(base, call("Task", "tu_d"))
+	withE := agent.ApplyEvent(base, call("Task", "tu_e"))
+	assert.Equal(t, []string{"tu_a", "tu_b", "tu_c", "tu_d"}, withD.OpenSubagents)
+	assert.Equal(t, []string{"tu_a", "tu_b", "tu_c", "tu_e"}, withE.OpenSubagents)
+	assert.Equal(t, []string{"tu_a", "tu_b", "tu_c"}, base.OpenSubagents)
 }
 
 func TestIsSubagentTool(t *testing.T) {

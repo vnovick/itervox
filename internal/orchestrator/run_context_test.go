@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,8 +25,10 @@ type runContextFixture struct {
 	rep   *runContextReporter
 	clock time.Time
 	// pending is the trailing flush the reporter scheduled (nil when none),
-	// fired by hand; canceled counts the flushes stop() cancelled.
+	// fired by hand, and delay the wait it asked for; canceled counts the
+	// flushes stop() cancelled.
 	pending  func()
+	delay    time.Duration
 	canceled int
 }
 
@@ -45,8 +48,8 @@ func newRunContextFixture(t *testing.T) *runContextFixture {
 	f.rep = o.newRunContextReporter(ctx, "ENG-1", "main")
 	require.NotNil(t, f.rep)
 	f.rep.now = func() time.Time { return f.clock }
-	f.rep.after = func(_ time.Duration, fn func()) func() bool {
-		f.pending = fn
+	f.rep.after = func(d time.Duration, fn func()) func() bool {
+		f.pending, f.delay = fn, d
 		return func() bool {
 			f.canceled++
 			f.pending = nil
@@ -66,7 +69,8 @@ func (f *runContextFixture) fire(t *testing.T) {
 }
 
 // feed parses stream lines with parse, folds them into partial the way
-// readLines does, and reports progress after each one.
+// readLines does, and reports progress on the lines readLines reports
+// (agent.ReportsProgress).
 func (f *runContextFixture) feed(t *testing.T, partial agent.TurnResult, parse func([]byte) (agent.StreamEvent, error), lines ...string) agent.TurnResult {
 	t.Helper()
 	for _, l := range lines {
@@ -74,10 +78,28 @@ func (f *runContextFixture) feed(t *testing.T, partial agent.TurnResult, parse f
 		if err != nil {
 			continue // readLines skips unparsable / irrelevant lines too
 		}
+		open := len(partial.OpenSubagents)
 		partial = agent.ApplyEvent(partial, ev)
-		f.rep.observe(partial, false)
+		if agent.ReportsProgress(ev, open, partial) {
+			f.rep.observe(partial, false)
+		}
 	}
 	return partial
+}
+
+// fillEvents fills the event channel with filler events, so the next send
+// is dropped; emptyEvents takes them off again.
+func (f *runContextFixture) fillEvents() {
+	for len(f.o.events) < cap(f.o.events) {
+		f.o.events <- OrchestratorEvent{Type: "filler"}
+	}
+}
+
+func (f *runContextFixture) emptyEvents(t *testing.T) {
+	t.Helper()
+	for len(f.o.events) > 0 {
+		require.Equal(t, EventType("filler"), (<-f.o.events).Type)
+	}
 }
 
 // drain hands every queued event to the loop handler and reports how many
@@ -295,6 +317,7 @@ func TestRunContextSendsHeldUpdateWhenIntervalEnds(t *testing.T) {
 	f.clock = f.clock.Add(100 * time.Millisecond)
 	partial = f.feed(t, partial, agent.ParseLine, claudeToolLine("Bash", map[string]any{"command": "terraform apply"}))
 	require.Equal(t, 0, f.drain(t), "inside the interval the update is held")
+	assert.Equal(t, 900*time.Millisecond, f.delay, "the flush comes due when the interval is up")
 
 	f.clock = f.clock.Add(900 * time.Millisecond)
 	f.fire(t)
@@ -330,41 +353,140 @@ func TestRunContextSendsHeldUpdateWhenIntervalEnds(t *testing.T) {
 	f.clock = f.clock.Add(700 * time.Millisecond)
 	f.fire(t) // the timer set before the turn ended
 	assert.Equal(t, 0, f.drain(t), "0.7 s after the last send: still held")
+	assert.Equal(t, 300*time.Millisecond, f.delay, "it waits out the rest of the interval")
 	f.clock = f.clock.Add(300 * time.Millisecond)
 	f.fire(t)
 	assert.Equal(t, 1, f.drain(t), "sent once the interval is up")
 
-	// Once the worker is done, a pending flush is cancelled and sends nothing.
+	// A flush that comes due after the turn's end already sent its change
+	// has nothing new: it sends nothing and sets no new timer.
+	f.clock = f.clock.Add(100 * time.Millisecond)
+	partial = f.feed(t, agent.TurnResult{}, agent.ParseLine, claudeToolLine("Grep", map[string]any{"pattern": "y"}))
+	require.NotNil(t, f.pending)
+	fn := f.pending
+	f.rep.endTurn(partial)
+	require.Equal(t, 1, f.drain(t), "the end of the turn sends the held change at once")
+	f.clock = f.clock.Add(time.Second)
+	f.pending = nil
+	fn()
+	assert.Equal(t, 0, f.drain(t), "nothing new: the flush sends nothing")
+	assert.Nil(t, f.pending, "and sets no new timer")
+
+	// Once the worker is done, a pending flush is cancelled and sends
+	// nothing, even when it fires after the interval was up.
+	_ = f.feed(t, agent.TurnResult{}, agent.ParseLine, claudeToolLine("Grep", map[string]any{"pattern": "w"}))
+	require.Equal(t, 1, f.drain(t), "an interval after the last send: sent at once")
 	f.clock = f.clock.Add(100 * time.Millisecond)
 	_ = f.feed(t, agent.TurnResult{}, agent.ParseLine, claudeToolLine("Grep", map[string]any{"pattern": "x"}))
 	require.NotNil(t, f.pending)
-	fn := f.pending
+	fn = f.pending
 	f.rep.stop()
 	assert.Equal(t, 1, f.canceled, "stop cancels the pending flush")
+	f.clock = f.clock.Add(time.Second)
 	fn() // a timer that fired as stop ran
 	assert.Equal(t, 0, f.drain(t), "nothing is sent after stop")
+	assert.Nil(t, f.pending, "and no new timer is set")
 }
 
-// TestRunContextTrailingFlushIsRaceFree runs the reporter on real timers:
-// progress on one goroutine, flushes on the timers', under -race. The last
-// tool always reaches the loop.
+// TestRunContextRetriesADroppedUpdate: an update the full event channel
+// drops is sent again an interval later, even when nothing follows it.
+// Before, a trailing flush whose send was dropped set no new timer, so the
+// run's latest tool (a long command, a held approval) never showed.
+func TestRunContextRetriesADroppedUpdate(t *testing.T) {
+	f := newRunContextFixture(t)
+	var partial agent.TurnResult
+	partial = f.feed(t, partial, agent.ParseLine, claudeTextLine("Applying the plan."))
+	require.Equal(t, 1, f.drain(t))
+
+	f.clock = f.clock.Add(100 * time.Millisecond)
+	partial = f.feed(t, partial, agent.ParseLine, claudeToolLine("Bash", map[string]any{"command": "terraform apply"}))
+	f.fillEvents()
+	f.clock = f.clock.Add(900 * time.Millisecond)
+	f.fire(t) // the channel is full: dropped
+	require.NotNil(t, f.pending, "a dropped update is retried")
+	assert.Equal(t, time.Second, f.delay, "an interval later")
+	f.emptyEvents(t)
+	f.clock = f.clock.Add(time.Second)
+	f.fire(t)
+	require.Equal(t, 1, f.drain(t))
+	v, ok := f.o.RunContext("ENG-1")
+	require.True(t, ok)
+	assert.Equal(t, "Bash", v.LastToolName)
+	assert.Nil(t, f.pending, "sent: nothing more to retry")
+
+	// The end of a turn is forced past the interval; dropped, it is retried
+	// the same way.
+	f.clock = f.clock.Add(100 * time.Millisecond)
+	f.fillEvents()
+	f.rep.endTurn(agent.ApplyEvent(partial, mustParse(t, claudeToolLine("Read", map[string]any{"file_path": "plan.md"}))))
+	require.NotNil(t, f.pending, "a dropped end-of-turn update is retried")
+	f.emptyEvents(t)
+	f.clock = f.clock.Add(time.Second)
+	f.fire(t)
+	require.Equal(t, 1, f.drain(t))
+	v, _ = f.o.RunContext("ENG-1")
+	assert.Equal(t, "Read", v.LastToolName)
+}
+
+// TestRunContextStopRacesATimerFlush: stop (the worker's goroutine) and a
+// trailing flush whose timer fired as stop ran (the timer's goroutine) may
+// overlap; under -race they share the reporter's state only under its lock,
+// and once both are done nothing was sent and no timer is left.
+func TestRunContextStopRacesATimerFlush(t *testing.T) {
+	for range 20 {
+		f := newRunContextFixture(t)
+		_ = f.feed(t, agent.TurnResult{}, agent.ParseLine, claudeTextLine("Applying the plan."))
+		require.Equal(t, 1, f.drain(t))
+		f.clock = f.clock.Add(100 * time.Millisecond)
+		_ = f.feed(t, agent.TurnResult{}, agent.ParseLine, claudeToolLine("Bash", map[string]any{"command": "make"}))
+		require.NotNil(t, f.pending)
+		fn := f.pending
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); <-start; f.rep.stop() }()
+		go func() { defer wg.Done(); <-start; fn() }()
+		close(start)
+		wg.Wait()
+		assert.Equal(t, 0, f.drain(t), "inside the interval nothing is sent, whichever ran first")
+		assert.Nil(t, f.pending, "stop leaves no timer")
+	}
+}
+
+// TestRunContextTrailingFlushIsRaceFree runs the worker's own reporter (the
+// production clock and timers): progress on one goroutine, flushes on the
+// timers', under -race. The last tool always reaches the loop.
 func TestRunContextTrailingFlushIsRaceFree(t *testing.T) {
 	f := newRunContextFixture(t)
-	f.rep.now = time.Now
-	f.rep.after = func(d time.Duration, fn func()) func() bool { return time.AfterFunc(d, fn).Stop }
-	f.rep.interval = 3 * time.Millisecond
+	ctx := context.WithValue(context.Background(), runHandleKey{}, &runHandle{id: "run-1"})
+	rep := f.o.newRunContextReporter(ctx, "ENG-1", "main")
+	rep.interval = 3 * time.Millisecond
+	defer rep.stop()
 	var partial agent.TurnResult
-	for i := range 40 {
+	read := func(i int) {
 		partial = agent.ApplyEvent(partial, mustParse(t, claudeToolLine("Read", map[string]any{"file_path": fmt.Sprintf("f%d.go", i)})))
-		f.rep.observe(partial, false)
+		rep.observe(partial, false)
+	}
+	for i := range 40 {
+		read(i)
 		time.Sleep(time.Millisecond)
 	}
-	require.Eventually(t, func() bool {
+	// Two back to back: the second always falls inside the interval, so
+	// only the trailing flush's timer can deliver it.
+	read(40)
+	read(41)
+	// Poll on the test goroutine: drain runs the loop's handler and asserts.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
 		f.drain(t)
-		v, ok := f.o.RunContext("ENG-1")
-		return ok && v.LastToolTarget == "f39.go"
-	}, 2*time.Second, 5*time.Millisecond, "the last tool call reaches the loop without a later event")
-	f.rep.stop()
+		if v, ok := f.o.RunContext("ENG-1"); ok && v.LastToolTarget == "f41.go" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the last tool call never reached the loop without a later event")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func mustParse(t *testing.T, line string) agent.StreamEvent {

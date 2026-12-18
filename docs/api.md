@@ -1851,8 +1851,10 @@ scope and redaction rules as the worktree diff.
   falls back to the worktree with `prError` (`github_failed`,
   `pr_not_found`); an explicit `?source=pr` answers `502 github_failed`,
   `404 pr_not_found` or `504 github_timeout` instead.
-- `worktreePath` is the worktree's directory on the daemon's host, for the
-  dashboard's open-in-editor links.
+- `worktreePath` is the worktree's absolute directory on the daemon's host
+  (a relative `workspace.root` is resolved against the daemon's working
+  directory, as the registry's `workspace_root` is), for the dashboard's
+  open-in-editor links and the editor's **Open worktree**.
 
 #### `POST /issues/{identifier}/review-comments`
 

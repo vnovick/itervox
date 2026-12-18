@@ -1222,11 +1222,13 @@ func readLines(ctx context.Context, log Logger, onProgress func(TurnResult), r i
 			case EventError:
 				log.Warn(logPrefix+": error event", "text", ev.Message)
 			}
+			open := len(result.OpenSubagents)
 			result = ApplyEvent(result, ev)
-			// Only broadcast progress for meaningful state changes.
-			// InProgress events (item.started) just log action_started and don't
-			// advance the turn result; broadcasting them causes spurious dashboard churn.
-			if onProgress != nil && (ev.Type == "assistant" || ev.Type == "system") && !ev.InProgress {
+			// Only broadcast progress for meaningful state changes
+			// (ReportsProgress). InProgress events (item.started) just log
+			// action_started and don't advance the turn result; broadcasting
+			// them causes spurious dashboard churn.
+			if onProgress != nil && ReportsProgress(ev, open, result) {
 				onProgress(result)
 			}
 		}

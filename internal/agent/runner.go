@@ -71,8 +71,9 @@ type Logger interface {
 // workerHost: if non-empty, the command is executed on that SSH host.
 // logDir: if non-empty, the CLAUDE_CODE_LOG_DIR env var is set to this path so
 // the agent writes full session logs (including sub-agents) to disk.
-// onProgress, if non-nil, is called after each assistant event with the partial
-// TurnResult so callers can stream live token/message updates to the dashboard.
+// onProgress, if non-nil, is called after each event ReportsProgress accepts
+// with the partial TurnResult so callers can stream live token/message
+// updates to the dashboard.
 type Runner interface {
 	RunTurn(ctx context.Context, log Logger, onProgress func(TurnResult), sessionID *string, prompt, workspacePath, command, workerHost, logDir string, readTimeoutMs, turnTimeoutMs int, permissionMode PermissionMode) (TurnResult, error)
 }
@@ -111,6 +112,19 @@ func FinalizeResult(r TurnResult) TurnResult {
 		r.InputRequired = true
 	}
 	return r
+}
+
+// ReportsProgress reports whether the stream reader hands the partial result
+// to onProgress once ev is folded into after: a completed assistant event, a
+// system event, and any line that changed how many sub-agents are open — a
+// sub-agent comes back on a Claude "user" line, and the run context sends
+// that at once. Other lines (tool results, an item starting) would only
+// churn the dashboard. openBefore is len(OpenSubagents) before ev.
+func ReportsProgress(ev StreamEvent, openBefore int, after TurnResult) bool {
+	if len(after.OpenSubagents) != openBefore {
+		return true
+	}
+	return (ev.Type == EventAssistant || ev.Type == EventSystem) && !ev.InProgress
 }
 
 // ApplyEvent merges a StreamEvent into the accumulated TurnResult.

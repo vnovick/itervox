@@ -1,6 +1,10 @@
 package logbuffer
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/vnovick/itervox/internal/domain"
+)
 
 // ResidentIdentifiers returns the identifiers whose in-memory window
 // currently holds at least one line. Unlike Identifiers it never touches the
@@ -21,19 +25,31 @@ func (b *Buffer) ResidentIdentifiers() []string {
 	return ids
 }
 
-// Subagent marker messages logged by the agent runners when the agent spawns
-// a subagent (internal/agent: `log.Info(logPrefix+": subagent", ...)`, which
-// slog renders as msg="claude: subagent" / msg="codex: subagent").
-const (
-	claudeSubagentMarker = `"claude: subagent"`
-	codexSubagentMarker  = `"codex: subagent"`
-)
+// subagentMarkers are the buffered forms of the line every agent runner logs
+// when the agent spawns a subagent (internal/agent:
+// `log.Info(logPrefix+": subagent", ...)`, buffered as msg "claude: subagent",
+// "omp: subagent", …; domain.AgentLogMessages), each a whole JSON string.
+var subagentMarkers = func() []string {
+	msgs := domain.AgentLogMessages("subagent")
+	for i, m := range msgs {
+		msgs[i] = `"` + m + `"`
+	}
+	return msgs
+}()
 
 // IsSubagentMarker reports whether a buffered log line records a subagent
-// spawn. Same predicate the dashboard snapshot used to apply to every
-// retained line on every snapshot.
+// spawn, from any runner. Same predicate the dashboard snapshot used to
+// apply to every retained line on every snapshot.
 func IsSubagentMarker(line string) bool {
-	return strings.Contains(line, claudeSubagentMarker) || strings.Contains(line, codexSubagentMarker)
+	if !strings.Contains(line, `: subagent"`) {
+		return false // the common case, in one scan
+	}
+	for _, m := range subagentMarkers {
+		if strings.Contains(line, m) {
+			return true
+		}
+	}
+	return false
 }
 
 // SubagentCount returns the number of subagent marker lines in identifier's
