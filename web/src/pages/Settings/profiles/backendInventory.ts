@@ -8,7 +8,9 @@
 //     (a plugin's skills follow the plugin's provider);
 //   - subagents: Claude only (Codex has no subagents; omp task agents,
 //     Provider "omp", are not Claude subagents);
-//   - prompts (~/.codex/prompts, run as /prompts:<name>): Codex only.
+//   - prompts (~/.codex/prompts, run as /prompts:<name>): Codex only;
+//   - OpenCode, Cursor and custom profiles get what a Claude profile gets
+//     (OpenCode and Cursor CLI read .claude/skills).
 
 import type { SkillsInventory } from '../../../types/schemas';
 import {
@@ -29,7 +31,9 @@ export interface BackendItem {
 
 /** Whether an item with this provider can be used by backend. */
 export function providerFits(provider: string | undefined, backend: SupportedBackend): boolean {
-  return !provider || provider === 'shared' || provider === backend;
+  const reads =
+    backend === 'opencode' || backend === 'cursor' || backend === 'custom' ? 'claude' : backend;
+  return !provider || provider === 'shared' || provider === reads;
 }
 
 function firstLine(s?: string): string | undefined {

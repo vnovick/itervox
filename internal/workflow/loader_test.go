@@ -436,34 +436,42 @@ func TestPatchWritersDoNotLoseAnUpdateUnderInterleavedReadModifyWrite(t *testing
 // incidental (it does fail with a no-op lockForPath today, but nothing
 // guarantees it). Per-writer, one-write-per-key lost-update coverage is
 // TestPatchWritersDoNotLoseAnUpdateUnderInterleavedReadModifyWrite.
+//
+// The rounds run in batches of 10, each batch waited for before the next:
+// the three kinds of edit still overlap within a batch, and no writer queues
+// behind more than 29 others. 300 writers started at once could keep the
+// last one waiting past the lock's 10s bound (seen once on a slow Windows
+// runner).
 func TestPatchDependenciesStringFieldConcurrent(t *testing.T) {
 	f := writeTmp(t, "---\nagent:\n  max_concurrent_agents: 1\n  verbose: false\n---\n\nBody.\n")
 
-	const rounds = 100
-	var wg sync.WaitGroup
+	const rounds, batch = 100, 10
 	errCh := make(chan error, rounds*3)
-	for i := 0; i < rounds; i++ {
-		wg.Add(3)
-		go func(n int) {
-			defer wg.Done()
-			if err := workflow.PatchIntField(f, "max_concurrent_agents", n); err != nil {
-				errCh <- err
-			}
-		}(i + 1)
-		go func() {
-			defer wg.Done()
-			if err := workflow.PatchAgentBoolField(f, "verbose", true); err != nil {
-				errCh <- err
-			}
-		}()
-		go func() {
-			defer wg.Done()
-			if err := workflow.PatchDependenciesStringField(f, "analysis_mode", "manual"); err != nil {
-				errCh <- err
-			}
-		}()
+	for start := 0; start < rounds; start += batch {
+		var wg sync.WaitGroup
+		for i := start; i < start+batch; i++ {
+			wg.Add(3)
+			go func(n int) {
+				defer wg.Done()
+				if err := workflow.PatchIntField(f, "max_concurrent_agents", n); err != nil {
+					errCh <- err
+				}
+			}(i + 1)
+			go func() {
+				defer wg.Done()
+				if err := workflow.PatchAgentBoolField(f, "verbose", true); err != nil {
+					errCh <- err
+				}
+			}()
+			go func() {
+				defer wg.Done()
+				if err := workflow.PatchDependenciesStringField(f, "analysis_mode", "manual"); err != nil {
+					errCh <- err
+				}
+			}()
+		}
+		wg.Wait()
 	}
-	wg.Wait()
 	close(errCh)
 	for err := range errCh {
 		require.NoError(t, err)
