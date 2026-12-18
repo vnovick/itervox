@@ -1,7 +1,13 @@
 # Related work and the manager (draft)
 
-**Status:** proposal; nothing here is built yet. Decided 2026-12-18: the
-manager suggests answers and a person sends them (§4.4).
+**Status:** built on the branch stacked on this design: related work (§3,
+text matching by BM25 only; the embeddings fusion and the duplicate signal
+are not built), research, drafted answers on every surface including Slack's
+thread reply, the answers log, the manager template, and repeated answers
+proposing memory (§5). Not built yet: a project fact the manager keeps
+needing proposing a brief section (§5), and the opt-in real Slack drafts
+(§4.5). Decided 2026-12-18: the manager suggests answers and a person sends
+them (§4.4).
 **Date:** 2026-12-18
 
 Today every Itervox agent works one issue with that issue's context: its

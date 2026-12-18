@@ -29,8 +29,10 @@ itervox init --template manager
 ```
 
 This writes `implementer`, `reviewer` and `manager` profiles, the manager's
-`SOUL.md` and `INSTRUCTIONS.md` under `.itervox/agents/manager/`, and three
-automations. `--template full` includes the manager too.
+`SOUL.md` and `INSTRUCTIONS.md` under `.itervox/agents/manager/`, three
+automations, and turns on [related work](#related-work-in-every-run)
+(`related.enabled: true` in `.itervox/settings.jsonc`). `--template full`
+includes the manager too.
 
 For an existing project, add the profile to `WORKFLOW.md`:
 
@@ -84,6 +86,16 @@ automations:
 ```
 
 `push: daemon` needs `guardrails.enabled: true`, the default.
+
+## Related work in every run
+
+With `related.enabled: true`, every run, the manager's included, starts with
+a short **Related work** block: the other issues that block this one, touch
+the same files, had a question answered that bears on this one, or did the
+same kind of work,
+as titles and links only. It needs no model call. The issue panel shows the
+same list under **Related**. See
+[Related work in every run](/guides/project-brief/#related-work-in-every-run).
 
 ## How a question flows
 

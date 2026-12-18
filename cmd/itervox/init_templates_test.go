@@ -114,6 +114,7 @@ func cmpOr(s, fallback string) string {
 // no deps analyzer and no automations.
 func TestStarterTemplateMinimal(t *testing.T) {
 	cfg, content := loadTemplateWorkflow(t, "github", "claude", initOptions{Template: scaffold.Minimal})
+	assert.False(t, cfg.Related.Enabled, "related work stays off outside the manager's templates")
 	assert.Equal(t, []string{"implementer"}, profileNames(cfg))
 	assert.Empty(t, cfg.Automations)
 	assert.Empty(t, cfg.Agent.ReviewerProfile)
@@ -163,6 +164,7 @@ func assertManagerSetup(t *testing.T, cfg *config.Config, backlog string) {
 	assert.ElementsMatch(t, []string{"comment", "suggest_input", "create_issue", "memory_search", "research"}, m.AllowedActions)
 	assert.NotContains(t, m.AllowedActions, "provide_input", "the manager drafts; only a person answers")
 	assert.Equal(t, backlog, m.CreateIssueState)
+	assert.True(t, cfg.Related.Enabled, "the manager's templates turn related work on")
 	assert.Equal(t, config.PushDaemon, config.ResolvePush(m.Push, cfg.Agent.Push), "the manager can never push")
 	assert.Contains(t, m.Instructions, "itervox action suggest-input")
 	assert.Contains(t, m.Instructions, "itervox action search-work")
