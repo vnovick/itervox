@@ -70,6 +70,78 @@ describe('<itervox-floor>', () => {
     expect(credit?.textContent).toBe('itervox.dev');
   });
 
+  describe('styles', () => {
+    const proto = ShadowRoot.prototype as { adoptedStyleSheets?: unknown };
+    const native = Object.getOwnPropertyDescriptor(ShadowRoot.prototype, 'adoptedStyleSheets');
+    let adopted: unknown[] = [];
+
+    /** Constructable stylesheets, as in a browser (jsdom has no adoptedStyleSheets). */
+    const withConstructedSheets = (Sheet: unknown) => {
+      vi.stubGlobal('CSSStyleSheet', Sheet);
+      Object.defineProperty(ShadowRoot.prototype, 'adoptedStyleSheets', {
+        configurable: true,
+        get: () => adopted,
+        set: (v: unknown[]) => {
+          adopted = v;
+        },
+      });
+    };
+
+    afterEach(() => {
+      adopted = [];
+      if (native) Object.defineProperty(ShadowRoot.prototype, 'adoptedStyleSheets', native);
+      else delete proto.adoptedStyleSheets;
+    });
+
+    const mount = () => {
+      const t = tag();
+      defineFloorElement(t);
+      const el = document.createElement(t);
+      document.body.append(el);
+      return el;
+    };
+
+    it('adopts a constructed sheet and adds no <style>, so a CSP without unsafe-inline allows it', () => {
+      class Sheet {
+        text = '';
+        replaceSync(text: string) {
+          this.text = text;
+        }
+      }
+      withConstructedSheets(Sheet);
+      const el = mount();
+      expect(el.shadowRoot?.querySelector('style')).toBeNull();
+      expect(adopted).toHaveLength(1);
+      expect((adopted[0] as Sheet).text).toContain(':host { display: block;');
+    });
+
+    it('falls back to a <style> element where a sheet cannot be constructed', () => {
+      class Unconstructible {
+        constructor() {
+          throw new TypeError('Illegal constructor');
+        }
+        replaceSync(): void {
+          // Never reached: the constructor throws.
+        }
+      }
+      withConstructedSheets(Unconstructible);
+      const el = mount();
+      expect(adopted).toHaveLength(0);
+      expect(el.shadowRoot?.querySelector('style')?.textContent).toContain(
+        ':host { display: block;',
+      );
+    });
+
+    it('falls back to a <style> element without constructable stylesheets', () => {
+      vi.stubGlobal('CSSStyleSheet', undefined);
+      const el = mount();
+      const style = el.shadowRoot?.querySelector('style');
+      expect(style?.textContent).toContain(':host { display: block;');
+      // First, ahead of the floor and the credit link.
+      expect(el.shadowRoot?.firstElementChild).toBe(style);
+    });
+  });
+
   it('follows its input property and plays cues', () => {
     const t = tag();
     defineFloorElement(t);

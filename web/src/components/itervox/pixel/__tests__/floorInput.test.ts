@@ -158,7 +158,7 @@ describe('floor motion', () => {
       snap({ retrying: [{ identifier: 'A-1' }] as CrewSnap['retrying'] }),
     );
     retarget(m, L);
-    let prev = start.people[0];
+    let prev: { x: number; y: number } = start.people[0];
     let crossings = 0;
     for (let i = 0; i < 2000 && moving(m); i++) {
       const [pl] = step(m, 10);
@@ -210,8 +210,8 @@ describe('toFloorInput: people, items and mail', () => {
   it('makes a worker and its reviewer two people, keyed by run kind', () => {
     const s = (kind: string) =>
       snap({ running: [{ identifier: 'A-1', kind, backend: 'claude' }] as CrewSnap['running'] });
-    expect(toFloorInput([issue('A-1', 'running')], s('worker')).local[0].key).toBe('A-1:worker');
-    expect(toFloorInput([issue('A-1', 'running')], s('reviewer')).local[0].key).toBe(
+    expect(toFloorInput([issue('A-1', 'running')], s('worker')).local[0]?.key).toBe('A-1:worker');
+    expect(toFloorInput([issue('A-1', 'running')], s('reviewer')).local[0]?.key).toBe(
       'A-1:reviewer',
     );
     const waiting = toFloorInput([issue('A-2')], snap({ paused: ['A-2'] }));
@@ -263,7 +263,7 @@ describe('toFloorInput: people, items and mail', () => {
         ['A-2', 'dropped'],
       ]),
     );
-    expect(input.local[0].mail).toBe('queued');
+    expect(input.local[0]?.mail).toBe('queued');
     expect(input.lobby[0].mail).toBeUndefined();
   });
 });

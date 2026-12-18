@@ -95,6 +95,10 @@ To package:
 npx @vscode/vsce package --no-dependencies
 ```
 
+CI does all of this (`.github/workflows/vscode-extension.yml`) for changes to
+the extension or to `web/packages/pixel-crew`, and keeps the `.vsix` as the
+run's artifact.
+
 ## Publishing
 
 The `publisher` in `package.json` is `itervox`. Publishing to the VS Code
@@ -111,7 +115,7 @@ project's owner on each; nothing in this repository publishes.
   and feed events as cues; ports of the dashboard's
   (`web/src/components/itervox/pixel/floorInput.ts`, `choreographer.ts`).
 - `src/webview.ts` and `media/`: the page. It loads only the extension's own
-  files (`default-src 'none'`, scripts only with the page's nonce) and talks
-  to the extension host by messages.
+  files (`default-src 'none'`, scripts only with the page's nonce, no inline
+  styles) and talks to the extension host by messages.
 - `contract/`: the build fails when what the extension sends stops fitting
   `<itervox-floor>`'s types.

@@ -30,6 +30,29 @@ const STYLE = `
 .credit:hover, .credit:focus-visible { color: #fff; }
 `;
 
+/**
+ * Styles the shadow root. A constructed stylesheet is not an inline style, so
+ * a page whose Content-Security-Policy allows no inline styles (a style-src
+ * without 'unsafe-inline', as in an editor's webview) still styles the
+ * element; a <style> element is the fallback where there are no
+ * constructable stylesheets.
+ */
+function styleShadow(root: ShadowRoot): void {
+  if ('adoptedStyleSheets' in root && typeof CSSStyleSheet === 'function') {
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(STYLE);
+      root.adoptedStyleSheets = [sheet];
+      return;
+    } catch {
+      // A CSSStyleSheet that cannot be constructed: the <style> element.
+    }
+  }
+  const style = document.createElement('style');
+  style.textContent = STYLE;
+  root.prepend(style);
+}
+
 /** The element's own API, beyond HTMLElement's. */
 export interface FloorElement extends HTMLElement {
   /** Who is where: people walk to their new places when it changes. */
@@ -100,8 +123,6 @@ export function defineFloorElement(tag = FLOOR_ELEMENT_TAG): CustomElementConstr
       }
       if (!this.#host) {
         const root = this.attachShadow({ mode: 'open' });
-        const style = document.createElement('style');
-        style.textContent = STYLE;
         const host = document.createElement('div');
         host.className = 'floor';
         const credit = document.createElement('a');
@@ -111,7 +132,8 @@ export function defineFloorElement(tag = FLOOR_ELEMENT_TAG): CustomElementConstr
         credit.rel = 'noopener';
         credit.textContent = 'itervox.dev';
         credit.title = 'Made with Itervox';
-        root.append(style, host, credit);
+        root.append(host, credit);
+        styleShadow(root);
         this.#host = host;
         const fromAttr = parseFloorInput(this.getAttribute('input'));
         if (fromAttr) this.#input = fromAttr;

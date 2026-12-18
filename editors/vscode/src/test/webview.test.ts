@@ -14,11 +14,12 @@ const assets = {
 describe('renderHtml', () => {
   const html = renderHtml(assets);
 
-  it('allows nothing by default and scripts only with the nonce', () => {
+  it('allows nothing by default, scripts only with the nonce and no inline styles', () => {
     assert.equal(
       pageCsp(assets),
-      "default-src 'none'; script-src 'nonce-bm9uY2Utbm9uY2Utbm9uY2U='; style-src https://file+.vscode-resource.vscode-cdn.net 'unsafe-inline'",
+      "default-src 'none'; script-src 'nonce-bm9uY2Utbm9uY2Utbm9uY2U='; style-src https://file+.vscode-resource.vscode-cdn.net",
     );
+    assert.ok(!pageCsp(assets).includes('unsafe'));
     assert.ok(
       html.includes(`<meta http-equiv="Content-Security-Policy" content="${pageCsp(assets)}">`),
     );

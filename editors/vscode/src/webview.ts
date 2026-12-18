@@ -1,8 +1,8 @@
 // The panel's page. Everything it loads comes from the extension's media/
 // folder; it fetches nothing (default-src 'none'): the host hands it the
 // Floor's input, cues and status as messages. Scripts run only with the
-// page's nonce. Styles also allow 'unsafe-inline' because <itervox-floor>
-// styles its shadow root with a <style> element, which has no nonce.
+// page's nonce, and no inline style is allowed: <itervox-floor> styles its
+// shadow root with a constructed stylesheet, which the CSP does not govern.
 
 import { randomBytes } from 'node:crypto';
 
@@ -29,7 +29,7 @@ export function pageCsp(a: Pick<PageAssets, 'cspSource' | 'nonce'>): string {
   return [
     "default-src 'none'",
     `script-src 'nonce-${a.nonce}'`,
-    `style-src ${a.cspSource} 'unsafe-inline'`,
+    `style-src ${a.cspSource}`,
   ].join('; ');
 }
 

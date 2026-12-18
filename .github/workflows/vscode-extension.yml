@@ -1,0 +1,83 @@
+name: VS Code extension
+
+# editors/vscode, Itervox Crew for VS Code and Cursor: built with the
+# <itervox-floor> bundle it loads (web/packages/pixel-crew), unit tested,
+# its panel page checked in Chromium under its own Content-Security-Policy,
+# and packaged as a .vsix, kept as the run's artifact. Nothing here
+# publishes it.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'editors/vscode/**'
+      - 'web/packages/pixel-crew/**'
+      - '.github/workflows/vscode-extension.yml'
+  pull_request:
+    branches: [main, "v[0-9]*"]
+    paths:
+      - 'editors/vscode/**'
+      - 'web/packages/pixel-crew/**'
+      - '.github/workflows/vscode-extension.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  extension:
+    name: Build · Test · Package
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v5
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: |
+            web/pnpm-lock.yaml
+            editors/vscode/pnpm-lock.yaml
+
+      - name: Build the Floor element
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:pixel-crew
+
+      - name: Install the extension's dependencies
+        working-directory: editors/vscode
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and unit tests
+        working-directory: editors/vscode
+        run: pnpm test
+
+      - name: Install Chromium
+        working-directory: web
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: The panel's page in Chromium
+        working-directory: editors/vscode
+        run: pnpm check:webview
+
+      - name: Package the .vsix
+        working-directory: editors/vscode
+        run: npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out itervox-crew.vsix
+
+      - name: Keep the .vsix
+        uses: actions/upload-artifact@v4
+        with:
+          name: itervox-crew-vsix
+          path: editors/vscode/itervox-crew.vsix
+          if-no-files-found: error

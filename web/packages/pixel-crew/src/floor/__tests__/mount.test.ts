@@ -118,7 +118,7 @@ describe('orientationFor', () => {
 describe('personAt', () => {
   const layout = { w: 100, h: 50 } as FloorLayout;
   const at = (identifier: string, x: number, y: number, alpha = 1): Placed => ({
-    p: { ...agent(identifier), x, y, seated: false },
+    p: { ...agent(identifier), title: identifier, x, y, seated: false },
     x,
     y,
     walking: false,

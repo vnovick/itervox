@@ -112,9 +112,12 @@ One file, no framework: load it, then give the element its input.
 
 The element fits its width (portrait under 600 px unless
 `orientation="landscape"` or `"portrait"`), draws only while on screen and
-carries a small link to itervox.dev. In a bundled app, import
-`defineFloorElement` from `@itervox/pixel-crew/element` and call it once
-(it takes another tag name if you need one).
+carries a small link to itervox.dev. It styles itself with a constructed
+stylesheet, not a `<style>` element, so it works on a page whose
+Content-Security-Policy allows no inline styles (a browser without
+constructable stylesheets gets a `<style>` element instead). In a bundled
+app, import `defineFloorElement` from `@itervox/pixel-crew/element` and call
+it once (it takes another tag name if you need one).
 
 ## Animations: cues and effects
 
