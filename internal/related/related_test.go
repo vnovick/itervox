@@ -312,7 +312,7 @@ func TestBuildKeepsTheNewestCopyAndDropsUnknowns(t *testing.T) {
 	})
 	assert.Equal(t, 1, x.Len())
 	assert.Equal(t, "new", x.entries[0].Title)
-	assert.Equal(t, []string{"b.go"}, x.entries[0].planFiles)
+	assert.Equal(t, []string{"b.go"}, x.entries[0].planFiles.paths)
 	assert.Equal(t, t0, x.BuiltAt())
 	var nilIndex *Index
 	assert.Zero(t, nilIndex.Len())
@@ -335,4 +335,39 @@ func TestCleanIsWhatTheLinePrints(t *testing.T) {
 	assert.Empty(t, c.PR.URL)
 	assert.Equal(t, "data:text/html,x", it.PR.URL, "the original is not changed")
 	assert.Equal(t, "- X-1 · "+c.Title+" · In Review · blocks this", it.Line(), "no PR link left to print")
+}
+
+// BenchmarkSelectLargeCorpus measures one dispatch's selection (it runs on
+// the orchestrator's event loop) over a few thousand issues with long
+// descriptions, plans and diffs.
+func BenchmarkSelectLargeCorpus(b *testing.B) {
+	words := strings.Fields("export orders csv parser invoice rounding refund pagination login avatar billing " +
+		"search onboarding email webhook retry backoff cache index query schema migration report chart filter " +
+		"upload download session token audit tenant quota alert metric trace span queue worker cron")
+	var issues []Issue
+	var plans []Plan
+	diffs := map[string][]string{}
+	for i := range 3000 {
+		var desc strings.Builder
+		for j := range 400 {
+			desc.WriteString(words[(i*7+j*13)%len(words)] + " ")
+		}
+		id := "ENG-" + strings.Repeat("x", i%5) + string(rune('A'+i%26)) + strings.Repeat("y", i/26)
+		issues = append(issues, Issue{Identifier: id, Title: words[i%len(words)] + " " + words[(i+3)%len(words)],
+			Description: desc.String(), State: "Todo", UpdatedAt: t0})
+		if i%10 == 0 {
+			plans = append(plans, Plan{Identifier: id, StepTitles: []string{"Change the " + words[i%len(words)]},
+				Files: []string{"src/" + words[i%len(words)] + ".ts", "src/shared/" + words[(i+1)%len(words)] + ".ts"}, UpdatedAt: t0})
+		}
+		if i%50 == 0 {
+			diffs[id] = []string{"src/" + words[(i+2)%len(words)] + ".ts"}
+		}
+	}
+	x := Build(Corpus{Issues: issues, Plans: plans, Diffs: diffs, Now: t0})
+	q := Query{Identifier: issues[0].Identifier, Title: issues[0].Title, Description: issues[0].Description,
+		Live: map[string]bool{issues[50].Identifier: true}}
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = x.Select(q, 5)
+	}
 }

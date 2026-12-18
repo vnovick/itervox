@@ -125,8 +125,9 @@ type Index struct {
 	builtAt time.Time
 	entries []entry
 	byID    map[string]int
-	// df counts the issues whose change or description text holds a stem.
-	df map[string]int
+	// postings lists, per stem, the issues whose change or description text
+	// holds it (its length is the stem's document frequency).
+	postings map[string][]int
 	// avgChange / avgDesc are the mean term counts of the change texts
 	// (over the issues that have one) and of the descriptions.
 	avgChange, avgDesc float64
@@ -145,11 +146,11 @@ type entry struct {
 	stale        bool
 	change, desc termDoc
 	// planFiles / planTitles / planRecent describe the issue's plan.
-	planFiles  []string
+	planFiles  fileSet
 	planTitles []string
 	planRecent bool
 	// diff is the files the issue's worktree changes.
-	diff []string
+	diff fileSet
 	pr   *PR
 }
 
@@ -189,7 +190,7 @@ func Build(c Corpus) *Index {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	x := &Index{builtAt: now, byID: map[string]int{}, df: map[string]int{}, reverse: map[string][]Link{}}
+	x := &Index{builtAt: now, byID: map[string]int{}, postings: map[string][]int{}, reverse: map[string][]Link{}}
 	plans := map[string]Plan{}
 	for _, p := range c.Plans {
 		if prev, ok := plans[p.Identifier]; !ok || p.UpdatedAt.After(prev.UpdatedAt) {
@@ -217,13 +218,13 @@ func Build(c Corpus) *Index {
 		x.entries = append(x.entries, newEntry(is, plans, prs, c, now))
 	}
 	var changeTotal, changeDocs, descTotal float64
-	for _, e := range x.entries {
+	for i, e := range x.entries {
 		for stem := range e.change.tf {
-			x.df[stem]++
+			x.postings[stem] = append(x.postings[stem], i)
 		}
 		for stem := range e.desc.tf {
 			if _, both := e.change.tf[stem]; !both {
-				x.df[stem]++
+				x.postings[stem] = append(x.postings[stem], i)
 			}
 		}
 		if e.change.n > 0 {
@@ -253,7 +254,7 @@ func newEntry(is Issue, plans map[string]Plan, prs map[string]PR, c Corpus, now 
 	e := entry{Issue: is, activity: is.UpdatedAt}
 	var changes []string
 	if p, ok := plans[is.Identifier]; ok {
-		e.planFiles = cleanFiles(p.Files)
+		e.planFiles = newFileSet(p.Files)
 		e.planTitles = boundList(p.StepTitles, maxChangeTitles)
 		changes = append(changes, e.planTitles...)
 		e.planRecent = c.MaxAge <= 0 || now.Sub(p.UpdatedAt) <= c.MaxAge
@@ -267,7 +268,7 @@ func newEntry(is Issue, plans map[string]Plan, prs map[string]PR, c Corpus, now 
 			changes = append(changes, is.Title)
 		}
 	}
-	e.diff = cleanFiles(c.Diffs[is.Identifier])
+	e.diff = newFileSet(c.Diffs[is.Identifier])
 	e.stale = is.Terminal && c.MaxAge > 0 && now.Sub(e.activity) > c.MaxAge
 	e.change = newTermDoc(strings.Join(changes, "\n"))
 	e.desc = newTermDoc(is.Title + "\n" + cutBytes(is.Description, maxDescriptionBytes))
@@ -294,6 +295,40 @@ func boundList(in []string, max int) []string {
 		}
 	}
 	return out
+}
+
+// fileSet is a set of repository paths: files, and directories (a
+// trailing slash) that stand for every file under them.
+type fileSet struct {
+	// paths are sorted and distinct, so the files under a directory follow
+	// it.
+	paths []string
+	// dirs are the directories in paths.
+	dirs []string
+}
+
+// newFileSet cleans files into a set (cleanFiles).
+func newFileSet(files []string) fileSet {
+	s := fileSet{paths: cleanFiles(files)}
+	for _, p := range s.paths {
+		if strings.HasSuffix(p, "/") {
+			s.dirs = append(s.dirs, p)
+		}
+	}
+	return s
+}
+
+// has reports whether the set holds f: the same path, a directory of the
+// set that holds f, or, for a directory f, any path under it.
+func (s fileSet) has(f string) bool {
+	i, found := slices.BinarySearch(s.paths, f)
+	if found {
+		return true
+	}
+	if strings.HasSuffix(f, "/") {
+		return i < len(s.paths) && strings.HasPrefix(s.paths[i], f)
+	}
+	return slices.ContainsFunc(s.dirs, func(d string) bool { return strings.HasPrefix(f, d) })
 }
 
 // cleanFiles returns the repository-relative paths in files, cleaned,

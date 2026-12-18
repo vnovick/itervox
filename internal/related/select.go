@@ -180,14 +180,14 @@ func (x *Index) declared(q Query) []candidate {
 }
 
 // ownFiles is what q's issue changes: its plan's files and its own diff (a
-// retry or a continuation of earlier work).
+// retry or a continuation of earlier work), sorted and distinct.
 func (x *Index) ownFiles(q Query) []string {
 	i, ok := x.byID[q.Identifier]
 	if !ok {
 		return nil
 	}
 	e := x.entries[i]
-	files := slices.Concat(e.planFiles, e.diff)
+	files := slices.Concat(e.planFiles.paths, e.diff.paths)
 	slices.Sort(files)
 	return slices.Compact(files)
 }
@@ -239,28 +239,17 @@ func (x *Index) fileOverlap(q Query, seen map[string]bool) []candidate {
 
 // sharedFiles is the files of own that theirs changes too: the same path,
 // or a path under a directory either side names ("src/export/").
-func sharedFiles(own, theirs []string) []string {
+func sharedFiles(own []string, theirs fileSet) []string {
+	if len(theirs.paths) == 0 {
+		return nil
+	}
 	var out []string
 	for _, f := range own {
-		if slices.ContainsFunc(theirs, func(t string) bool { return sameFile(f, t) }) {
+		if theirs.has(f) {
 			out = append(out, f)
 		}
 	}
 	return out
-}
-
-// sameFile reports whether a and b name the same file, or one is a
-// directory (trailing slash) holding the other.
-func sameFile(a, b string) bool {
-	switch {
-	case a == b:
-		return true
-	case strings.HasSuffix(a, "/"):
-		return strings.HasPrefix(b, a)
-	case strings.HasSuffix(b, "/"):
-		return strings.HasPrefix(a, b)
-	}
-	return false
 }
 
 // namedFiles names up to maxReasonFiles files and counts the rest.
