@@ -74,6 +74,12 @@ export const AGENT_ACTION_OPTIONS = [
     label: 'Provide input to blocked run',
     description: 'Answer an input-required prompt and resume the blocked run through the daemon.',
   },
+  {
+    id: 'research',
+    label: 'Research related work',
+    description:
+      'Search and read this project’s other issues, plans, handoffs, pull requests, memory and answered questions mid-run (read-only). Results go only to this agent, as untrusted data.',
+  },
 ] satisfies AllowedAgentActionOption[];
 
 function supportedActionIds(supportedActions?: readonly string[] | null): AllowedAgentAction[] {
