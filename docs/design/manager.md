@@ -160,11 +160,22 @@ redacted), the answer, who answered (person, Slack, the manager) and when.
 With suggest mode, "who answered" is always a person, and the entry also
 records whether they sent the manager's draft as it was, edited it, or wrote
 their own (a measure of how good the drafts are). It is written by the
-`EventProvideInput` handler's hand-off to a goroutine,
-like memory usage, to `.itervox/answers.jsonl` with its own lock (not
-`State`), bounded (1000 entries, 180 days). It feeds `search_work`, related
-work (§3.2) and the manager's consistency check ("this was answered on DEMO-9:
-…").
+`EventProvideInput` handler's hand-off to a goroutine, like memory usage, to
+`answers.jsonl` with its own lock (not `State`), bounded (1000 entries, 180
+days). It feeds `search_work`, related work (§3.2) and the manager's
+consistency check ("this was answered on DEMO-9: …").
+
+Proposed: the log stays on the machine. It is kept with the daemon's other
+records (`feed.jsonl`, `input_required.json`) in the project's log directory,
+`~/.itervox/logs/` by default, outside the repository, so it cannot reach git.
+Answers can hold more than issue text does (a customer's name, a decision not
+yet announced), so a team shares them through the existing approval step
+instead (§5): a question answered the same way three times proposes a memory
+entry, and an approved entry lands in the committable `.itervox/memory.json`.
+
+The log is also why the tracker store needs no comment index: the questions
+Itervox asks and their answers are here, and any other comment is read by ID
+through `read_work` when the manager needs it.
 
 ### 4.3 The manager profile and its rules
 
@@ -401,10 +412,6 @@ in, and layer 2 drafts answers for a person to send.
 
 - Whether to add an `answer` mode later, and the bar for it (for example,
   drafts sent unchanged nine times out of ten over a month).
-- Whether `.itervox/answers.jsonl` is committable, so a team shares one set of
-  answers, or runtime-only (answers can contain more than issue text does).
 - How many related items help before they distract; start at 5.
-- Comments are not in the store's list reads; whether to index managed
-  question/answer comments only, or fetch more by ID.
 - A hub-level manager across a machine's projects: the hub already sees every
   project, but cross-project context needs its own trust rules.
