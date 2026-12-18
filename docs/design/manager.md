@@ -216,14 +216,62 @@ box. A draft is a field on the input-required entry
 (`InputRequiredEntry.Suggestion`: text, sources, drafted at), set by an event
 the `suggest_input` route sends to the loop, persisted with the entry in
 `input_required.json` and cleared when the question is answered or dismissed.
-Answering through Slack or the tracker works as today; the draft is just
-shown there too. A guardrail approval gets no draft: the manager's automation
-does not fire for one, and the event loop already refuses an agent's
-provide-input for one.
+In Slack the draft arrives as a reply that is ready to send (§4.5); the
+tracker works as today. A guardrail approval gets no draft: the manager's
+automation does not fire for one, and the event loop already refuses an
+agent's provide-input for one.
 
 An `answer` mode, where the manager replies by itself, is left out of the
 first version. It can be added later, behind a setting, if the drafts are
 sent unchanged most of the time (§4.2 records that).
+
+### 4.5 In Slack: a draft ready to send
+
+Today a question reaches Slack at once: the question and a reply box, and
+Enter sends what is in the box (`internal/hub/slack`, `requestBlocks`). The
+box carries a value the hub signed. A reply counts only from an allow-listed
+Slack user, while the question is still pending, on first use, and it reaches
+the project as a person's provide-input (`via: "slack"`, never `fromAgent`).
+The draft takes the same path:
+
+- **Where the hub reads it.** The member's run context
+  (`GET /api/v1/issues/{identifier}/context`), which already carries the
+  question, gains `run.suggestion`: the text and the sources. The hub's proxy
+  needs nothing new.
+- **When it arrives.** The question still goes out at once, and the draft
+  usually follows a minute or two later. Setting it adds an `input_suggested`
+  event to the feed (ids only, never the text), which the hub routes like any
+  other notification kind.
+- **How it looks.** The Slack app posts the draft in the question's thread:
+  "Suggested answer", a reply box that opens with the draft in it (Block Kit's
+  `initial_value`), and the sources as links under it. Enter sends it as it
+  is; change the text first to send your edit. The question's own box stays
+  empty for writing your own. If the draft is already there when the
+  question's message is built (a retry after Slack was unreachable, say), the
+  question's own box opens with it and no thread reply is posted.
+- **Never under someone's cursor.** Itervox does not rebuild a reply box a
+  person may be typing in: Slack does not promise what happens to typed text
+  when a message is rebuilt, and a new `initial_value` may be ignored. A new
+  message always opens with the draft, so the draft gets its own.
+- **One answer.** Either box sends a person's answer through the same checks,
+  and the project takes only the first; the other box then gets "already
+  handled". Both messages change to "Answered by @person in Slack": the app
+  keeps each question's message IDs in memory until its signed value expires
+  (7 days). The hub tells the project which box was used, and the project
+  compares the text with the draft for the answers log (§4.2): the same text
+  is "sent as is", a changed one "edited", the question's own box "their own".
+- **Limits.** Slack's box holds 3,000 characters, so `suggest_input` refuses a
+  longer draft (an answer to an agent's question should be short anywhere).
+  The draft is plain text in the box and escaped where it is shown, so it
+  cannot mention a channel or a person. One draft per question: a second
+  `suggest_input` is refused. A guardrail approval gets no draft, so its
+  message keeps only Approve and Reject.
+- **Nothing new to set up.** Replying in a thread needs only `chat:write`,
+  which the app's manifest already asks for.
+
+The tracker is unchanged, and a draft cannot be mistaken for an answer there:
+anything the manager comments carries Itervox's managed marker, which reply
+detection skips (`findReplyAfterQuestion`).
 
 ## 5. Layer 3: learning through the existing gates
 
@@ -256,7 +304,8 @@ Nothing the manager learns reaches a prompt without an approval.
   `TestNoRelatedBlockIsByteIdenticalToBefore`,
   `TestResearchResultsAreDelimitedRedactedAndBounded`,
   `TestResearchRefusedWithoutTheAction`, `TestSuggestionNeverAnswersTheQuestion`,
-  and the existing
+  `TestSuggestedFeedEventCarriesNoText`, `TestSlackDraftOpensInItsOwnReplyBox`,
+  `TestSlackDraftSendIsAPersonsAnswer`, and the existing
   `TestNoProjectWideTrackerTextWithoutApprovedBrief`.
 
 ## 7. Cost
@@ -302,7 +351,8 @@ in, and layer 2 drafts answers for a person to send.
    on), with a **Related** section in the dashboard's issue detail from the
    same data (`GET /api/v1/issues/{identifier}/related`, viewer scope).
 2. **Layer 2:** the answers log, the `research` and `suggest_input` actions,
-   the manager template, and the draft on every Needs you surface.
+   the manager template, and the draft on every Needs you surface, Slack's
+   thread reply included (§4.5).
 3. **Layer 3:** repeated-answer and brief proposals.
 
 ## 11. Open questions
