@@ -36,6 +36,11 @@ export function devicePixelRatio(): number {
   return typeof window === 'undefined' ? 1 : Math.max(1, window.devicePixelRatio || 1);
 }
 
+/** The canvas's default accessible name: how many agents are on the floor. */
+export function floorLabel(agents: number): string {
+  return `The floor: ${String(agents)} ${agents === 1 ? 'agent' : 'agents'}.`;
+}
+
 /** The orientation `wanted` resolves to in a box `boxW` CSS pixels wide. */
 export function orientationFor(
   wanted: 'auto' | FloorOrientation | undefined,
@@ -185,10 +190,7 @@ export function mountFloor(
       el.style.width = cssW;
       el.style.height = cssH;
     }
-    fg.setAttribute(
-      'aria-label',
-      opts.label ?? `The floor: ${String(layout.people.length)} agents.`,
-    );
+    fg.setAttribute('aria-label', opts.label ?? floorLabel(layout.people.length));
     fg.dataset.orientation = layout.orientation;
     retarget(motion, layout);
     run();

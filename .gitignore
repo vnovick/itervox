@@ -9,6 +9,7 @@
 # Node / Web
 web/node_modules/
 web/dist/
+web/packages/*/dist/
 web/coverage/
 web/test-results/
 web/playwright-report/

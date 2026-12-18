@@ -27,7 +27,8 @@
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"packages/*/src/**/*.{ts,tsx}\" \"packages/ui/**/*.css\"",
     "lint:outline": "node scripts/outlineGuard.mjs src",
     "bundle:budget": "node scripts/checkBundleBudget.mjs",
-    "bench:floor": "node scripts/floorBench.mjs"
+    "bench:floor": "node scripts/floorBench.mjs",
+    "build:pixel-crew": "node packages/pixel-crew/scripts/build.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.3",

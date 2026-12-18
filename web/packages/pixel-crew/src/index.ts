@@ -2,14 +2,17 @@
 // faces from a profile name, a visor per backend, a pose and bubble per
 // state, and the Floor (an office with rooms, doors, a hallway and an
 // elevator) where they walk as work moves. No runtime dependencies; the
-// React bindings live in '@itervox/pixel-crew/react'.
+// React bindings live in '@itervox/pixel-crew/react' and the
+// <itervox-floor> element in '@itervox/pixel-crew/element'.
+//
+// The public API, and only it, is exported here (and documented in the
+// README): sprites, the atlas, the clock, the Floor, cues and effects.
 
 export {
   CREW_STATES,
   FRAME_PERIOD,
   HELPER_H,
   HELPER_W,
-  HOLO,
   PERSON_W,
   SPRITE_H,
   SPRITE_W,
@@ -20,11 +23,8 @@ export {
   bubbleFor,
   crewIdentity,
   crewSprite,
-  hashName,
   helperSprite,
-  identityKey,
   paintGrid,
-  shade,
   visorFor,
 } from './sprite';
 export type {
@@ -47,9 +47,8 @@ export {
   reducedMotion,
   spriteFrame,
 } from './clock';
-export { animateAgent, animatedCount } from './animator';
+export { animateAgent } from './animator';
 export type { AgentHandle } from './animator';
-export { observeVisibility } from './visible';
 export { DOOR_W, WINDOW_H, computeFloorLayout, keepDesks } from './floor/layout';
 export type {
   FloorAgent,
@@ -77,7 +76,6 @@ export {
   playCue,
   retarget,
   roomAt,
-  route,
   step,
 } from './floor/motion';
 export type {
@@ -89,7 +87,6 @@ export type {
   Placed,
   Say,
   StepOptions,
-  Waypoint,
 } from './floor/motion';
 export {
   BURST_MS,

@@ -22,6 +22,7 @@ import {
   BACKLOG_MS,
   OVERLAY_BACKGROUND,
   devicePixelRatio,
+  floorLabel,
   orientationFor,
   personAt,
 } from '../floor/mount';
@@ -221,7 +222,7 @@ export function Floor({
             cursor: onSelect ? 'pointer' : 'default',
           }}
           role="img"
-          aria-label={label ?? `The floor: ${String(layout.people.length)} agents.`}
+          aria-label={label ?? floorLabel(layout.people.length)}
           data-orientation={layout.orientation}
           onClick={(e) => {
             const p = hit(e);
