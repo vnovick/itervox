@@ -300,7 +300,7 @@ func historyPromptParts(p orchestrator.PromptParts) *server.HistoryPromptParts {
 	if p == (orchestrator.PromptParts{}) {
 		return nil
 	}
-	return &server.HistoryPromptParts{Soul: p.Soul, Instructions: p.Instructions, Rules: p.Rules, Memory: p.Memory, Playbook: p.Playbook, Task: p.Task, Knowledge: p.Knowledge, Pack: p.Pack, Skills: p.Skills, Template: p.Template}
+	return &server.HistoryPromptParts{Soul: p.Soul, Instructions: p.Instructions, Rules: p.Rules, Memory: p.Memory, Playbook: p.Playbook, Task: p.Task, Knowledge: p.Knowledge, Related: p.Related, Pack: p.Pack, Skills: p.Skills, Template: p.Template}
 }
 
 // historySteers maps a run's delivered operator messages (#186).
@@ -345,7 +345,8 @@ func historyRows(completedRuns []orchestrator.CompletedRun, prs []orchestrator.P
 			CommentCount: r.CommentCount,
 			RulesHash:    r.RulesHash,
 			RuleIDs:      r.RuleIDs,
-			MemoryIDs:    r.MemoryIDs, // #202
+			MemoryIDs:    r.MemoryIDs,  // #202
+			RelatedIDs:   r.RelatedIDs, // related work (manager.md §3)
 			ProfileName:  r.ProfileName,
 			// #186: prompt version, run ID and steering history.
 			RunID:        r.RunID,

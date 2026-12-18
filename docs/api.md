@@ -157,6 +157,7 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `GET` | `/api/v1/issues/{identifier}/attestations` | viewer (signed check records with `verified`; redacted at record time) |
 | `GET` | `/api/v1/issues/{identifier}/evidence` | viewer (the evidence report; below operator no steering text and no approver) |
 | `GET` | `/api/v1/issues/{identifier}/decisions` | viewer (redacted, bounded decision logs, #218) |
+| `GET` | `/api/v1/issues/{identifier}/related` | viewer (related work: titles and links only, redacted) |
 | `GET` | `/api/v1/issues/{identifier}/diff` | viewer (`?file=` hunks: operator) |
 | `GET` | `/api/v1/issues/{identifier}/log-stream` | viewer |
 | `GET` | `/api/v1/issues/{identifier}/logs` | viewer |
@@ -1271,10 +1272,13 @@ to the daemon's history file). Each row may carry, besides the fields above
   dashboard shows its first 12 characters.
 - `memoryIds` — the ids of the memory entries the run's prompt carried
   (#202), in block order; omitted when it had none.
-- `promptParts` — `{ "soul"?, "instructions"?, "rules"?, "memory"?, "template"? }`:
+- `relatedIds` — the issues the run's `## Related work` block listed
+  (docs/design/manager.md §3), in block order; omitted when it had none.
+- `promptParts` — `{ "soul"?, "instructions"?, "rules"?, "memory"?, "related"?, "template"? }`:
   16-hex-character digests of each component (absent when the run had none),
-  so two versions can be compared part by part. History stores only these
-  hashes, never prompt text.
+  so two versions can be compared part by part. `related` is the digest of
+  the run's `## Related work` block. History stores only these hashes, never
+  prompt text.
 - `steers` — operator messages delivered to the run from the Sessions panel:
   `[{ "text", "at", "delivery": "live" | "resume" }]`, in delivery order.
   Text is redacted like the rest of run data and cut to 1 KiB; a run keeps
@@ -2194,6 +2198,30 @@ decision.
    "runTimestamp": "2026-05-02T10-00-00.000Z", "role": "implementer",
    "decisions": [{"time": "2026-05-02T10:01:00Z", "at": "2026-05-02T10:01:00Z",
      "decision": "Diff against the merge base", "why": "main moves on", "alternative": "main's tip"}]}
+]}
+```
+
+#### `GET /api/v1/issues/{identifier}/related`
+
+The issue's related work (docs/design/manager.md §3; viewer): the other
+issues a run of it dispatched now would get in its `## Related work` block,
+strongest first, at most `related.max_items`, within `related.token_budget`.
+Titles and links only, never another issue's description or comments; every
+field is redacted and cut as the prompt prints it. `kind` is the signal that
+picked the issue (`declared`, `files`, `answer`, `text`) and `reason` says
+why. `enabled` is `related.enabled`; `ready` is `false` until the daemon has
+built its index (the list is empty until then). `503 not_supported` when the
+daemon has no related work wired. Read off the event loop: the snapshot and
+the index cache, plus one by-identifier tracker read for an issue that is
+neither running nor indexed.
+
+```json
+{"identifier": "ENG-1", "enabled": true, "ready": true, "items": [
+  {"identifier": "ENG-2", "title": "Add CSV parser", "state": "Done",
+   "url": "https://linear.app/acme/issue/ENG-2", "prUrl": "https://github.com/acme/web/pull/87",
+   "prState": "merged", "kind": "declared", "reason": "blocks this"},
+  {"identifier": "ENG-3", "title": "Paginate the orders list", "state": "In Progress",
+   "live": true, "kind": "files", "reason": "also edits src/export.ts"}
 ]}
 ```
 

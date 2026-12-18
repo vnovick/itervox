@@ -29,43 +29,62 @@ const (
 // liveNote follows the state of an issue an agent is running for.
 const liveNote = "an agent is running"
 
+// Clean returns the item as the block prints it: each field redacted, on
+// one line and bounded; a link that is not an http(s) URL dropped. Line
+// and the dashboard's related route both show this form.
+func (it Item) Clean() Item {
+	c := it
+	c.Identifier = field(it.Identifier, maxIdentifierBytes)
+	c.Title = field(it.Title, maxTitleBytes)
+	c.State = field(it.State, maxStateBytes)
+	c.URL = link(it.URL)
+	c.Reason = field(it.Reason, maxReasonBytes)
+	if it.PR != nil {
+		pr := *it.PR
+		pr.URL, pr.State = link(pr.URL), field(pr.State, maxStateBytes)
+		c.PR = &pr
+	}
+	return c
+}
+
 // Line is the item's line in the block: identifier · title · state (and
 // whether an agent is running) · the PR outcome, else the link · why it was
 // picked. Titles and links only; every field is redacted and bounded.
 func (it Item) Line() string {
-	parts := []string{field(it.Identifier, maxIdentifierBytes)}
-	if t := field(it.Title, maxTitleBytes); t != "" {
-		parts = append(parts, t)
+	c := it.Clean()
+	parts := []string{c.Identifier}
+	if c.Title != "" {
+		parts = append(parts, c.Title)
 	}
-	state := field(it.State, maxStateBytes)
-	if it.Live {
+	state := c.State
+	if c.Live {
 		state = strings.TrimPrefix(state+", "+liveNote, ", ")
 	}
 	if state != "" {
 		parts = append(parts, state)
 	}
-	if pr := it.prText(); pr != "" {
+	if pr := c.prText(); pr != "" {
 		parts = append(parts, pr)
-	} else if u := link(it.URL); u != "" {
-		parts = append(parts, u)
+	} else if c.URL != "" {
+		parts = append(parts, c.URL)
 	}
-	if r := field(it.Reason, maxReasonBytes); r != "" {
-		parts = append(parts, r)
+	if c.Reason != "" {
+		parts = append(parts, c.Reason)
 	}
 	return "- " + strings.Join(parts, " · ")
 }
 
-// prText is the item's PR outcome: "PR #87 (merged)", "" without a PR.
+// prText is a cleaned item's PR outcome: "PR #87 (merged)", "" without a
+// PR.
 func (it Item) prText() string {
 	if it.PR == nil {
 		return ""
 	}
-	state := field(it.PR.State, maxStateBytes)
 	if it.PR.Number > 0 {
-		return strings.TrimSuffix(fmt.Sprintf("PR #%d (%s)", it.PR.Number, state), " ()")
+		return strings.TrimSuffix(fmt.Sprintf("PR #%d (%s)", it.PR.Number, it.PR.State), " ()")
 	}
-	if u := link(it.PR.URL); u != "" {
-		return strings.TrimSpace("PR " + u + " " + parenthesized(state))
+	if it.PR.URL != "" {
+		return strings.TrimSpace("PR " + it.PR.URL + " " + parenthesized(it.PR.State))
 	}
 	return ""
 }
@@ -151,14 +170,15 @@ type Binding struct {
 // String is what `{{ related }}` prints.
 func (b Binding) String() string { return b.Block }
 
-// Binding returns the block's Liquid binding (empty strings and no ids for
-// an empty block).
+// Binding returns the block's Liquid binding: empty strings and an empty
+// (never nil) id list for an empty block, so every field is always bound.
 func (b Block) Binding() Binding {
 	lines := make([]string, len(b.Items))
 	for i, it := range b.Items {
 		lines[i] = it.Line()
 	}
-	return Binding{Block: b.Text, List: strings.Join(lines, "\n"), IDs: slices.Clone(b.IDs())}
+	ids := append([]string{}, b.IDs()...)
+	return Binding{Block: b.Text, List: strings.Join(lines, "\n"), IDs: ids}
 }
 
 // placesRelatedRe matches a Liquid output tag that prints the related object

@@ -816,7 +816,8 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	}
 	resolveTrackerAssignee(ctx, cfg, tr) // #182: off the event loop, before the store reads through it
 	tr, webhooks := withTrackerStore(ctx, cfg, workflowPath, tr)
-	tr = withLocalSync(cfg, workflowPath, tr) // #118
+	listsLocally := trackerListsLocally(cfg, tr) // related work: list reads cost no tracker request
+	tr = withLocalSync(cfg, workflowPath, tr)    // #118
 	if demoSession == nil {
 		tr = withLocalTasks(cfg, tr) // #251: Itervox-only tasks next to Linear/GitHub
 	}
@@ -974,6 +975,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	// The plan gate (agent.plan_required_labels): approvals from the plan
 	// files, and drafts for the issues it holds.
 	seedPlanGate(orch, cfg.Agent.PlanRequiredLabels, planSvc.store)
+	wireRelatedWork(orch, cfg, tr, listsLocally, planSvc.store) // related work (docs/design/manager.md §3)
 	if len(cfg.Agent.PlanRequiredLabels) > 0 {
 		orch.SetPlanRequiredHook(planSvc.planRequired)
 	}
@@ -1264,6 +1266,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 			GitHubPRs:       githubPRs,                                                                    // #238: the PR-event watcher's GitHub client
 			Playbooks:       playbooksAdapter{orch: orch},                                                 // #218: playbooks, decision logs, verify-skill issue
 			Knowledge:       newKnowledgeAdapter(orch, cfg, tr),                                           // the project brief: files + refresh requests
+			Related:         relatedAdapter{work: orch.RelatedWork},                                       // related work: the index's items, off the event loop
 			Attestations:    attestationsAdapter{orch: orch},                                              // signed checks: records + verified, off the event loop
 			Evidence:        evidenceAdapter{orch: orch},                                                  // the per-issue evidence report, off the event loop
 			Tasks:           newTasksAdapter(orch, workflowPath),                                          // #251: New task and task templates

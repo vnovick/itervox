@@ -275,15 +275,9 @@ func TestBlockFormatBudgetAndEmpty(t *testing.T) {
 	assert.Equal(t, b.IDs(), bind.IDs)
 	assert.True(t, strings.HasPrefix(bind.List, "- DEMO-12 · "))
 	assert.NotContains(t, bind.List, Heading)
-	assert.Equal(t, Binding{}, Block{}.Binding().withNilIDs())
-}
-
-// withNilIDs normalizes an empty binding's ids for comparison.
-func (b Binding) withNilIDs() Binding {
-	if len(b.IDs) == 0 {
-		b.IDs = nil
-	}
-	return b
+	empty := Block{}.Binding()
+	assert.Equal(t, Binding{IDs: []string{}}, empty)
+	assert.NotNil(t, empty.IDs, "always bound: a template may print related.ids")
 }
 
 // TestItemLineDropsUnsafeLinks: only http(s) links print; a long title is
@@ -323,4 +317,22 @@ func TestBuildKeepsTheNewestCopyAndDropsUnknowns(t *testing.T) {
 	var nilIndex *Index
 	assert.Zero(t, nilIndex.Len())
 	assert.True(t, nilIndex.BuiltAt().IsZero())
+}
+
+// TestCleanIsWhatTheLinePrints: Clean redacts, flattens and bounds every
+// field and drops a link that is not http(s), the PR's too; the original
+// item is left unchanged.
+func TestCleanIsWhatTheLinePrints(t *testing.T) {
+	secret := "lin_api_" + strings.Repeat("e", 32)
+	it := Item{Identifier: "X-1", Title: "a\n\tb " + secret, State: "In\nReview", URL: "ftp://x",
+		PR: &PR{URL: "data:text/html,x", State: "merged", Number: 0}, Reason: "blocks this"}
+	c := it.Clean()
+	assert.NotContains(t, c.Title, secret)
+	assert.True(t, strings.HasPrefix(c.Title, "a b "), c.Title)
+	assert.Equal(t, "In Review", c.State)
+	assert.Empty(t, c.URL)
+	require.NotNil(t, c.PR)
+	assert.Empty(t, c.PR.URL)
+	assert.Equal(t, "data:text/html,x", it.PR.URL, "the original is not changed")
+	assert.Equal(t, "- X-1 · "+c.Title+" · In Review · blocks this", it.Line(), "no PR link left to print")
 }
