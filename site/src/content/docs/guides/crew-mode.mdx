@@ -109,24 +109,37 @@ hallway runs down the right side.
 
 ## In your editor
 
-The **Itervox Crew** extension for VS Code and Cursor shows the Floor of the
-folder you have open, in a panel beside your code. It lives in the
-repository, in `editors/vscode`; it is not on a marketplace yet, so build a
-`.vsix` there and install it (its `README.md` has the steps).
+The **Itervox Crew** extension for VS Code and Cursor brings the crew into
+the editor. It lives in the repository, in `editors/vscode`; it is not on a
+marketplace yet, so build a `.vsix` there and install it (its `README.md` has
+the steps).
 
-Start `itervox` in the project, open the project folder and run **Itervox:
-Show the crew**. The extension finds the daemon through
-`.itervox/dashboard_url`, asks it who is where every 2 seconds while the
-panel is visible, and plays the same animations for a failed run, a review
-verdict, a merged pull request, a question, a held approval and the baton.
-Its bubbles are icons only, never a question's words. Click a person to open
-the issue on the dashboard in your browser.
+Start `itervox` in the project and open the project folder. The status bar
+shows how many agents are working and how many wait on you. When an agent
+asks a question or waits for an approval, a notification says so:
 
-A viewer token is enough. Create one in the project folder, then run
-**Itervox: Set access token** and paste it:
+- **Reply…** answers a question; the agent resumes with your answer.
+- **Approve…** asks again in a dialog that shows the command, then lets the
+  held command run once (or a held pipeline push through). **Reject**
+  refuses it.
+- **Open** shows the issue on the dashboard.
+
+An answer is sent only if the issue still waits on the same request, and
+typed text never goes to an approval. **Itervox: Show who needs you** lists
+everything that waits on you.
+
+**Itervox: Show the crew** opens the Floor beside your code. It plays the
+same animations for a failed run, a review verdict, a merged pull request, a
+question, a held approval and the baton, with icons only in its bubbles.
+Click a person to open their issue on the dashboard, or someone at the help
+desk to answer them.
+
+A viewer token is enough to watch; replying, approving and rejecting need an
+operator token. Create one in the project folder, then run **Itervox: Set
+access token** and paste it:
 
 ```bash
-itervox token create --name vscode --scope viewer
+itervox token create --name vscode --scope operator
 ```
 
 ## Light on your machine

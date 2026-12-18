@@ -26,11 +26,9 @@ const attr = (s: string): string =>
 
 /** The Content-Security-Policy of the page. */
 export function pageCsp(a: Pick<PageAssets, 'cspSource' | 'nonce'>): string {
-  return [
-    "default-src 'none'",
-    `script-src 'nonce-${a.nonce}'`,
-    `style-src ${a.cspSource}`,
-  ].join('; ');
+  return ["default-src 'none'", `script-src 'nonce-${a.nonce}'`, `style-src ${a.cspSource}`].join(
+    '; ',
+  );
 }
 
 export function renderHtml(a: PageAssets): string {

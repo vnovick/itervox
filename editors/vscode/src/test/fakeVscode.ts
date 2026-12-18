@@ -1,7 +1,8 @@
 // A stand-in for the `vscode` module, with only what src/extension.ts uses,
 // so the extension's wiring runs under Node's test runner: commands, the
 // webview panel and its messages, secret storage, the workspace's files and
-// opening links.
+// settings, opening links, the status bar, and notifications and quick
+// picks whose buttons a test answers (`respond`, `pick`).
 
 type Listener<T> = (e: T) => unknown;
 
@@ -77,6 +78,45 @@ export class FakePanel {
   }
 }
 
+export class FakeStatusBarItem {
+  text = '';
+  tooltip: string | undefined;
+  command: string | undefined;
+  backgroundColor: { id: string } | undefined;
+  name: string | undefined;
+  visible = false;
+  disposed = false;
+  constructor(
+    readonly id: string,
+    readonly alignment: number,
+    readonly priority: number,
+  ) {}
+  show(): void {
+    this.visible = true;
+  }
+  hide(): void {
+    this.visible = false;
+  }
+  dispose(): void {
+    this.disposed = true;
+    this.visible = false;
+  }
+}
+
+/** A notification the extension showed: its level, text, buttons and options (a modal's detail). */
+export interface Note {
+  level: 'info' | 'warning' | 'error';
+  text: string;
+  items: string[];
+  options?: { modal?: boolean; detail?: string };
+}
+
+/** A quick pick the extension showed. */
+export interface Pick {
+  items: { label: string; description?: string; detail?: string }[];
+  options: { title?: string; placeHolder?: string };
+}
+
 export function fakeVscode(opts: {
   folders: { uri: string; name: string }[];
   files: Map<string, string>;
@@ -89,6 +129,28 @@ export function fakeVscode(opts: {
   const inputPrompts: unknown[] = [];
   const secrets = new Map<string, string>();
   const secretChange = new Emitter<{ key: string }>();
+  const notes: Note[] = [];
+  const picks: Pick[] = [];
+  const statusItems: FakeStatusBarItem[] = [];
+  const settings = new Map<string, unknown>();
+  const configChange = new Emitter<{ affectsConfiguration(section: string): boolean }>();
+  /** Which button a notification gets (undefined: dismissed). */
+  const answers = {
+    respond: (_note: Note): string | undefined => undefined,
+    pick: (_pick: Pick): unknown => undefined,
+  };
+  const notify =
+    (level: Note['level']) =>
+    async (text: string, ...rest: unknown[]): Promise<string | undefined> => {
+      const options =
+        typeof rest[0] === 'object' && rest[0] !== null
+          ? (rest.shift() as Note['options'])
+          : undefined;
+      const note: Note = { level, text, items: rest as string[], options };
+      notes.push(note);
+      messages.push(text);
+      return answers.respond(note);
+    };
 
   const api = {
     Uri: FakeUri,
@@ -106,8 +168,27 @@ export function fakeVscode(opts: {
           return new TextEncoder().encode(text);
         },
       },
+      getConfiguration: (section: string) => ({
+        get: <T>(key: string, fallback: T): T =>
+          (settings.has(`${section}.${key}`) ? settings.get(`${section}.${key}`) : fallback) as T,
+      }),
+      onDidChangeConfiguration: configChange.event,
+    },
+    StatusBarAlignment: { Left: 1, Right: 2 },
+    ThemeColor: class {
+      constructor(readonly id: string) {}
     },
     window: {
+      createStatusBarItem: (id: string, alignment: number, priority: number) => {
+        const item = new FakeStatusBarItem(id, alignment, priority);
+        statusItems.push(item);
+        return item;
+      },
+      showQuickPick: async (items: Pick['items'], options: Pick['options']) => {
+        const p: Pick = { items, options };
+        picks.push(p);
+        return answers.pick(p);
+      },
       createWebviewPanel: (
         viewType: string,
         title: string,
@@ -123,12 +204,9 @@ export function fakeVscode(opts: {
         inputPrompts.push(options);
         return inputs.shift();
       },
-      showInformationMessage: async (text: string) => {
-        messages.push(text);
-      },
-      showWarningMessage: async (text: string) => {
-        messages.push(text);
-      },
+      showInformationMessage: notify('info'),
+      showWarningMessage: notify('warning'),
+      showErrorMessage: notify('error'),
     },
     commands: {
       registerCommand: (id: string, fn: (...args: unknown[]) => unknown) => {
@@ -162,5 +240,26 @@ export function fakeVscode(opts: {
     },
   };
 
-  return { api, context, commands, panels, opened, messages, inputs, inputPrompts, secrets };
+  /** Changes a setting, as the Settings editor does. */
+  const setSetting = (key: string, value: unknown): void => {
+    settings.set(key, value);
+    configChange.fire({ affectsConfiguration: (section) => key.startsWith(section) });
+  };
+
+  return {
+    api,
+    context,
+    commands,
+    panels,
+    opened,
+    messages,
+    inputs,
+    inputPrompts,
+    secrets,
+    notes,
+    picks,
+    statusItems,
+    answers,
+    setSetting,
+  };
 }

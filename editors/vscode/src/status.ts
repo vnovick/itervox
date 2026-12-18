@@ -17,8 +17,10 @@ export interface Status {
 
 /** The CLI command that makes a token that can watch the crew (read only). */
 export const VIEWER_TOKEN_COMMAND = 'itervox token create --name vscode --scope viewer';
+/** The CLI command that makes a token that can also answer agents (reply, approve, reject). */
+export const OPERATOR_TOKEN_COMMAND = 'itervox token create --name vscode --scope operator';
 
-const TOKEN_HINT = `Create a viewer token with \`${VIEWER_TOKEN_COMMAND}\` in the project folder, then run Itervox: Set access token.`;
+const TOKEN_HINT = `Create a viewer token with \`${VIEWER_TOKEN_COMMAND}\` in the project folder (\`--scope operator\` to answer agents from the editor), then run Itervox: Set access token.`;
 
 const FROM: Record<TokenSource, string> = {
   stored: 'the token stored with Itervox: Set access token',
@@ -107,6 +109,16 @@ export function statusNotASnapshot(base: string): Status {
   return {
     level: 'error',
     text: `${base} did not answer with an Itervox state snapshot.`,
+    hint: 'Check that `.itervox/dashboard_url` names this project’s daemon.',
+    base,
+  };
+}
+
+/** The daemon answered GET /api/v1/summary with something that is not a summary. */
+export function statusNotASummary(base: string): Status {
+  return {
+    level: 'error',
+    text: `${base} did not answer with an Itervox summary.`,
     hint: 'Check that `.itervox/dashboard_url` names this project’s daemon.',
     base,
   };

@@ -150,7 +150,7 @@ describe('CrewPoller', () => {
       status: {
         level: 'error',
         text: 'The daemon refused the request (403): this route needs viewer.',
-        hint: 'Create a viewer token with `itervox token create --name vscode --scope viewer` in the project folder, then run Itervox: Set access token.',
+        hint: 'Create a viewer token with `itervox token create --name vscode --scope viewer` in the project folder (`--scope operator` to answer agents from the editor), then run Itervox: Set access token.',
         action: 'setToken',
         base: BASE,
       },

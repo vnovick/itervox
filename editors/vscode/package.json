@@ -1,7 +1,7 @@
 {
   "name": "itervox-crew",
   "displayName": "Itervox Crew",
-  "description": "The Itervox crew Floor for the open workspace: your agents as pixel people, live in an editor panel.",
+  "description": "Your Itervox agents in the editor: who is working, the ones waiting on you in the status bar and in notifications (answer them right there), and the crew Floor in a panel.",
   "version": "0.1.0",
   "publisher": "itervox",
   "license": "Apache-2.0",
@@ -26,14 +26,17 @@
     "pixel-art"
   ],
   "main": "./out/extension.js",
-  "activationEvents": [],
+  "activationEvents": [
+    "workspaceContains:.itervox/dashboard_url",
+    "workspaceContains:WORKFLOW.md"
+  ],
   "extensionKind": [
     "workspace"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "The panel reads .itervox/dashboard_url and .itervox/.env from the workspace and sends the access token to the address it finds there."
+      "description": "The extension reads .itervox/dashboard_url and .itervox/.env from the workspace and sends the access token to the address it finds there."
     },
     "virtualWorkspaces": false
   },
@@ -45,16 +48,37 @@
         "category": "Itervox"
       },
       {
+        "command": "itervox.crew.needsYou",
+        "title": "Show who needs you",
+        "category": "Itervox"
+      },
+      {
         "command": "itervox.crew.setToken",
         "title": "Set access token",
         "category": "Itervox"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "Itervox Crew",
+      "properties": {
+        "itervox.crew.statusBar": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show in the status bar how many agents are working and how many wait on you."
+        },
+        "itervox.crew.notifications": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show a notification when an agent asks a question or waits for an approval, with **Reply**, **Approve** and **Reject** (they need an operator token)."
+        }
+      }
+    }
   },
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node scripts/build.mjs && node scripts/test.mjs",
     "check:webview": "node scripts/check-webview.mjs",
+    "check:daemon": "node scripts/check-daemon.mjs",
     "vscode:prepublish": "node scripts/build.mjs"
   },
   "devDependencies": {

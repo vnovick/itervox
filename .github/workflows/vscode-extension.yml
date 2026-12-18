@@ -3,8 +3,10 @@ name: VS Code extension
 # editors/vscode, Itervox Crew for VS Code and Cursor: built with the
 # <itervox-floor> bundle it loads (web/packages/pixel-crew), unit tested,
 # its panel page checked in Chromium under its own Content-Security-Policy,
-# and packaged as a .vsix, kept as the run's artifact. Nothing here
-# publishes it.
+# and packaged as a .vsix, kept as the run's artifact. The daemon job runs
+# its answers (reply, approve, reject) against a real itervox with a
+# stand-in agent, so it also runs when the daemon files it reads change.
+# Nothing here publishes it.
 
 on:
   push:
@@ -12,12 +14,18 @@ on:
     paths:
       - 'editors/vscode/**'
       - 'web/packages/pixel-crew/**'
+      - 'internal/server/summary.go'
+      - 'internal/server/needs_you.go'
+      - 'internal/server/route_scopes.go'
       - '.github/workflows/vscode-extension.yml'
   pull_request:
     branches: [main, "v[0-9]*"]
     paths:
       - 'editors/vscode/**'
       - 'web/packages/pixel-crew/**'
+      - 'internal/server/summary.go'
+      - 'internal/server/needs_you.go'
+      - 'internal/server/route_scopes.go'
       - '.github/workflows/vscode-extension.yml'
   workflow_dispatch:
 
@@ -81,3 +89,49 @@ jobs:
           name: itervox-crew-vsix
           path: editors/vscode/itervox-crew.vsix
           if-no-files-found: error
+
+  daemon:
+    name: Answers against the daemon
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v5
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: |
+            web/pnpm-lock.yaml
+            editors/vscode/pnpm-lock.yaml
+
+      - name: Build itervox (the dashboard it embeds, then the binary)
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web run build
+          go build -o itervox ./cmd/itervox
+
+      - name: Build the extension
+        run: |
+          pnpm --dir web run build:pixel-crew
+          pnpm --dir editors/vscode install --frozen-lockfile
+          pnpm --dir editors/vscode run build
+
+      - name: Reply, approve and reject against the daemon
+        working-directory: editors/vscode
+        run: pnpm check:daemon

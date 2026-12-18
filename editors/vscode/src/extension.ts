@@ -1,14 +1,19 @@
-// Itervox Crew: the crew Floor for the open workspace in an editor panel.
+// Itervox Crew: the crew Floor for the open workspace in an editor panel,
+// and the agents that wait on you in the status bar and in notifications.
 // "Itervox: Show the crew" opens the panel beside the editor; the extension
 // host reads the daemon (poller.ts) while the panel is visible and hands the
-// page what to draw. "Itervox: Set access token" keeps a token per folder in
-// the editor's secret storage.
+// page what to draw. In the background it reads the daemon's summary
+// (watcher.ts) for the status bar and the alerts (alerts.ts), which answer
+// a question or an approval from the editor. "Itervox: Set access token"
+// keeps a token per folder in the editor's secret storage.
 
 import * as vscode from 'vscode';
+import { NeedsYouAlerts } from './alerts';
 import { discover, type DiscoveryIO, type Folder, type Found } from './discovery';
 import { issueLink, readPageMessage, type HostMessage } from './messages';
 import { CrewPoller } from './poller';
-import { VIEWER_TOKEN_COMMAND } from './status';
+import { OPERATOR_TOKEN_COMMAND, VIEWER_TOKEN_COMMAND } from './status';
+import { SummaryWatcher } from './watcher';
 import { newNonce, renderHtml } from './webview';
 
 const VIEW_TYPE = 'itervox.crew';
@@ -91,13 +96,21 @@ class CrewPanel {
   readonly #extensionUri: vscode.Uri;
   readonly #tokens: Tokens;
   readonly #log: vscode.LogOutputChannel;
+  /** A person was clicked: their identifier, and the daemon's address. */
+  readonly #select: (identifier: string, base: string) => void;
   #panel: vscode.WebviewPanel | undefined;
   #poller: CrewPoller | undefined;
 
-  constructor(extensionUri: vscode.Uri, tokens: Tokens, log: vscode.LogOutputChannel) {
+  constructor(
+    extensionUri: vscode.Uri,
+    tokens: Tokens,
+    log: vscode.LogOutputChannel,
+    select: (identifier: string, base: string) => void,
+  ) {
     this.#extensionUri = extensionUri;
     this.#tokens = tokens;
     this.#log = log;
+    this.#select = select;
   }
 
   show(): void {
@@ -141,8 +154,9 @@ class CrewPanel {
           if (poller.floor) post({ type: 'floor', input: poller.floor });
           return;
         case 'select':
-          // The issue on the dashboard, in the browser.
-          if (poller.base) void openInBrowser(issueLink(poller.base, msg.identifier));
+          // Someone waiting on you: the answers. Anyone else: the issue on
+          // the dashboard, in the browser.
+          if (poller.base) this.#select(msg.identifier, poller.base);
           return;
         case 'openDashboard':
           if (poller.base) void openInBrowser(`${poller.base}/`);
@@ -175,7 +189,7 @@ class CrewPanel {
   }
 }
 
-async function setToken(tokens: Tokens, crew: CrewPanel): Promise<void> {
+async function setToken(tokens: Tokens, crew: CrewPanel, watcher: SummaryWatcher): Promise<void> {
   const found: Found = await discover(discoveryIO(tokens));
   const folder =
     found.kind === 'found' || found.kind === 'bad-url' ? found.folder : workspaceFolders()[0];
@@ -187,7 +201,7 @@ async function setToken(tokens: Tokens, crew: CrewPanel): Promise<void> {
   }
   const value = await vscode.window.showInputBox({
     title: `Itervox access token for ${folder.name}`,
-    prompt: `A viewer token is enough: ${VIEWER_TOKEN_COMMAND}. Leave empty to remove the stored token.`,
+    prompt: `A viewer token can watch: ${VIEWER_TOKEN_COMMAND}. To reply and approve from the editor: ${OPERATOR_TOKEN_COMMAND}. Leave empty to remove the stored token.`,
     password: true,
     ignoreFocusOut: true,
   });
@@ -200,19 +214,59 @@ async function setToken(tokens: Tokens, crew: CrewPanel): Promise<void> {
       : `Itervox: token stored for ${folder.name}.`,
   );
   crew.refresh();
+  watcher.refresh();
 }
 
-export function activate(ctx: vscode.ExtensionContext): void {
+/** How often the background reads run (ms); for the tests; VS Code passes only the context. */
+export interface ActivateOptions {
+  watchMs?: number;
+  idleMs?: number;
+}
+
+export function activate(ctx: vscode.ExtensionContext, opts: ActivateOptions = {}): void {
   const log = vscode.window.createOutputChannel('Itervox Crew', { log: true });
   const tokens = new Tokens(ctx.secrets);
-  const crew = new CrewPanel(ctx.extensionUri, tokens, log);
+  const watcher = new SummaryWatcher({
+    discover: () => discover(discoveryIO(tokens)),
+    onChange: (state) => alerts.update(state),
+    log: (line) => log.info(line),
+    intervalMs: opts.watchMs,
+    idleMs: opts.idleMs,
+  });
+  const alerts = new NeedsYouAlerts({
+    state: () => watcher.state,
+    open: openInBrowser,
+    refresh: () => watcher.refresh(),
+  });
+  const crew = new CrewPanel(ctx.extensionUri, tokens, log, (identifier, base) => {
+    const row = watcher.state.summary?.needsYou.find((r) => r.identifier === identifier);
+    if (row) void alerts.pickFor(row);
+    else void openInBrowser(issueLink(base, identifier));
+  });
+  // The status bar and the notifications each have a setting; with both
+  // off, nothing is read in the background.
+  const applySettings = () => {
+    const c = vscode.workspace.getConfiguration('itervox.crew');
+    const statusBar = c.get<boolean>('statusBar', true);
+    const notifications = c.get<boolean>('notifications', true);
+    alerts.configure(statusBar, notifications);
+    if (statusBar || notifications) watcher.start();
+    else watcher.stop();
+  };
   ctx.subscriptions.push(
     log,
     tokens,
+    alerts,
+    { dispose: () => watcher.stop() },
     { dispose: () => crew.dispose() },
     vscode.commands.registerCommand('itervox.crew.show', () => crew.show()),
-    vscode.commands.registerCommand('itervox.crew.setToken', () => setToken(tokens, crew)),
+    vscode.commands.registerCommand('itervox.crew.setToken', () => setToken(tokens, crew, watcher)),
+    vscode.commands.registerCommand('itervox.crew.needsYou', () => alerts.pick()),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('itervox.crew')) applySettings();
+    }),
   );
+  applySettings();
 }
 
 export function deactivate(): void {
