@@ -29,9 +29,14 @@ Pixel people for agent dashboards, and the office they work in.
   input says.
 
 No image files and no runtime dependencies: everything is drawn in code on
-canvas. React bindings are optional (`@itervox/pixel-crew/react`).
+canvas. React bindings are optional (`@itervox/pixel-crew/react`), and
+`<itervox-floor>` puts the Floor on any page.
 
 ## Use it
+
+```bash
+npm install @itervox/pixel-crew
+```
 
 ```tsx
 import { PixelAgent, Floor } from '@itervox/pixel-crew/react';
@@ -84,6 +89,32 @@ const handle = animateAgent(canvas, {
 `retarget`, `step`, `playCue`, `collapse`) and `drawBackground` /
 `drawForeground` / `drawScene` are exported for hosts that run their own
 canvas loop.
+
+### On any page: `<itervox-floor>`
+
+One file, no framework: load it, then give the element its input.
+
+```html
+<script type="module" src="https://unpkg.com/@itervox/pixel-crew/dist/itervox-floor.js"></script>
+
+<itervox-floor
+  label="Our agents right now"
+  input='{"slots":3,"local":[{"identifier":"ENG-42","profile":"default","backend":"claude","state":"editing"}],"remote":[],"help":[],"lobby":[]}'
+></itervox-floor>
+
+<script type="module">
+  const floor = document.querySelector('itervox-floor');
+  floor.input = nextInput; // people walk to their new places
+  floor.play([cue]); // see "Animations" below
+  floor.addEventListener('floor-select', (e) => open(e.detail.identifier));
+</script>
+```
+
+The element fits its width (portrait under 600 px unless
+`orientation="landscape"` or `"portrait"`), draws only while on screen and
+carries a small link to itervox.dev. In a bundled app, import
+`defineFloorElement` from `@itervox/pixel-crew/element` and call it once
+(it takes another tag name if you need one).
 
 ## Animations: cues and effects
 
@@ -148,6 +179,26 @@ item's worker and its reviewer can be two people. The rules:
   closed-form function of the time and a seed: the same time and seed draw
   the same pixels, and nothing ticks forward while hidden.
 
+## API
+
+Everything below is exported; anything not listed is internal and may
+change in any release.
+
+**`@itervox/pixel-crew`**
+
+| Group | Exports |
+| --- | --- |
+| Sprites | `crewIdentity(profile, backend, seed?)`, `crewSprite(identity, state, frame, withBubble, style?, icon?)` (a `Grid` of colours), `helperSprite`, `paintGrid(ctx, grid, width, scale, x?, y?)`, `bubbleFor(state, frame)`, `visorFor(backend)`, `CREW_STATES`, `WORKING_STATES`, `VISOR`, `VISOR_DEFAULT`, `NIGHT`, `SPRITE_W`, `SPRITE_H`, `PERSON_W`, `HELPER_W`, `HELPER_H`, `FRAME_PERIOD`; types `CrewState`, `CrewIdentity`, `IconKey`, `BubbleStyle`, `Pose`, `StateLook`, `Visor`, `Grid` |
+| Atlas | `spriteAtlas`, `SpriteAtlas`, `drawSprite(ctx, spec, frame, x, y, scale)`, `drawHelper(ctx, identity, frame, x, y, scale)`, `animateAgent(canvas, spec)`; types `SpriteSpec`, `Surface`, `AgentHandle` |
+| Clock | `onSpriteFrame(cb)`, `onSceneFrame(cb)`, `spriteFrame()`, `reducedMotion()`, `SPRITE_MS`, `SCENE_MS` |
+| Floor | `mountFloor(host, input, options?)`, `computeFloorLayout(input, minWidth?, orientation?)`, `keepDesks(previous, local, slots)`, `roomAt(layout, point)`, `newMotion()`, `retarget(motion, layout)`, `step(motion, dt, options?)`, `moving(motion)`, `personKey(agent)`, `drawBackground`, `drawForeground`, `drawScene`, `newSceneCache()`, `DOOR_W`, `WINDOW_H`; types `FloorInput`, `FloorAgent`, `FloorLayout`, `FloorPerson`, `FloorRoom`, `FloorDesk`, `FloorDoor`, `RoomKind`, `FloorOrientation`, `FloorMotion`, `Placed`, `StepOptions`, `SceneCache`, `FloorView`, `FloorViewOptions` |
+| Cues | `playCue(motion, cue, effects?, now?)`, `collapse(motion, effects?)`, `CUE_MAX_MS`, `CUE_QUEUE_MAX`, `SAY_MS`, `SAY_TEXT_MAX`, `FOLLOW_GAP`, `HELD_MS`, `HELD_AFTER_MS`; types `FloorCue`, `CueStep`, `CueTarget`, `CarryItem`, `Say` |
+| Effects | `newEffects()`, `addBurst(effects, burst)`, `clearEffects(effects)`, `burstParticles(burst, t)`, `drawEffects(makePainter(ctx, scale), effects, t)`, `BURST_MS`, `MAX_BURSTS`, `MAX_PARTICLES`; types `Burst`, `BurstKind`, `Effects`, `Particle`, `Painter` |
+
+**`@itervox/pixel-crew/react`**: `PixelAgent`, `Floor` (`input`, `cues`, `onSelect`, `onHover`, `focus`, `orientation`, `label`, `className`), `useCrewFrame`; types `PixelAgentProps`, `FloorProps`.
+
+**`@itervox/pixel-crew/element`**: `defineFloorElement(tag?)`, `parseFloorInput(json)`, `FLOOR_ELEMENT_TAG`, `FLOOR_CREDIT_HREF`; type `FloorElement`. **`@itervox/pixel-crew/itervox-floor.js`** registers the element on load.
+
 ## Fast by design
 
 | Technique | Where |
@@ -175,15 +226,17 @@ on average, 0.9–1.0 ms at the 95th percentile.
 
 ## In this repository
 
-The dashboard uses the package from source (a path alias in
-`web/vite.config.ts`, `web/vitest.config.ts` and `web/tsconfig.app.json`);
-its tests run with the dashboard's (`pnpm test`). It knows nothing about
+The dashboard and itervox.dev use the package from source (path aliases
+in `web/vite.config.ts`, `web/vitest.config.ts`, `web/tsconfig.app.json`
+and `site/astro.config.mjs`); its tests run with the dashboard's
+(`pnpm test`). `pnpm build:pixel-crew` (in `web/`) builds `dist/` for npm:
+ES modules and type definitions, and the single-file element. Releases go
+out from CI on a `pixel-crew-v<version>` tag, with npm provenance
+(`.github/workflows/pixel-crew-release.yml`). It knows nothing about
 itervox's API: the dashboard maps its snapshot to `FloorInput` in
 `web/src/components/itervox/pixel/floorInput.ts`, each run's activity
 (`GET /api/v1/run-activity`) to a state in `crewActivity.ts`, and the event
-feed (`GET /api/v1/feed`) to cues in `choreographer.ts`. To publish it on
-npm, add a build step (e.g. `tsc` to `dist/`) and point `exports` at the
-output.
+feed (`GET /api/v1/feed`) to cues in `choreographer.ts`.
 
 `pnpm bench:floor` (in `web/`) times Floor frames in headless Chromium with
 cues and bursts playing: `AGENTS`, `FRAMES`, `SCALE` and `MAX_MS` set the

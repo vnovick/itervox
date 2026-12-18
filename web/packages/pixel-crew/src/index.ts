@@ -99,6 +99,8 @@ export {
   newEffects,
 } from './floor/effects';
 export type { Burst, BurstKind, Effects, Particle } from './floor/effects';
+export { makePainter } from './floor/paint';
+export type { Painter } from './floor/paint';
 export { drawBackground, drawForeground, drawScene, newSceneCache } from './floor/scene';
 export type { SceneCache } from './floor/scene';
 export { mountFloor } from './floor/mount';
