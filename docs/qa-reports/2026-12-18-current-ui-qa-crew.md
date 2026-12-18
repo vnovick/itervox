@@ -18,7 +18,7 @@
 
 | Part | Before the fixes | After |
 |---|---|---|
-| `make verify` | Stops at `lint-go`: this machine's golangci-lint is built with Go 1.25 and refuses Go 1.26 code | CI's v2.12.2 (`go run`) reports 0 issues. With `make -k`, every other step passes except `test`: the 8 tests that fail on #373's base here too (root ignores read-only files; one locale test) |
+| `make verify` | Stops at `lint-go`: this machine's golangci-lint is built with Go 1.25 and refuses Go 1.26 code | CI's v2.12.2 (`go run`) reports 0 issues. With `make -k`, every other step passes except `test`: the 8 tests that fail on #373's base here too (root ignores read-only files; one locale test). A second full run also hit a data race in a test this PR does not touch (P2 #13) |
 | `make qa-current-ui` | 305 passed, 11 failed, 2 skipped; 3 of the failures came from this PR | 308 passed, 8 failed, 2 skipped. The 8 fail the same way on `7e825755`, the commit before this PR |
 | `make qa-daemon` | The 10 real-daemon specs pass; 19 guide-video specs ran under the wrong config and failed | 10 of 10; the guide-video specs are no longer picked up |
 
@@ -93,6 +93,14 @@ None. The editor run found no crash, no data loss (a checkout over uncommitted c
 **From before this PR** (fails the same way on `7e825755`):
 
 12. **CORE-079: Back does not close the issue slide** (`ui-current-attention-url.spec.ts:38`). The dialog stays after `page.goBack()`. Not looked into further.
+
+**Not from this PR, seen once:**
+
+13. **`TestTmuxSendAuditLogNeverContainsText` has a data race** (`cmd/itervox/sessions_tmux_test.go:372–384`).
+    - Seen in 1 of the 2 full `go test -race` runs of this pass; not in 40 runs of the test alone.
+    - Cause: the test points the process-wide slog default at a plain `bytes.Buffer` while the orchestrator its rig started still logs through that default (`applyTrackerPoll`'s debug line), then reads `buf.String()` without a lock.
+    - This PR does not change the test or that code: `git diff 7e825755..HEAD` is empty for `sessions_tmux_test.go` and `event_loop.go`.
+    - Fix (one line): `var buf syncBuf`, the locked buffer `stderr_secrets_sinks_test.go` already defines in the same package.
 
 ### P3 — nice-to-have
 
