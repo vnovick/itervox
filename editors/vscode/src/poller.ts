@@ -107,7 +107,9 @@ export class CrewPoller {
       return;
     }
     if (res.status < 200 || res.status > 299) {
-      this.#setStatus(statusForHttp(base, res.status, apiError(res.body), tokenFrom));
+      this.#setStatus(
+        statusForHttp(base, res.status, apiError(res.body), tokenFrom, found.unreadable),
+      );
       return;
     }
     const snap = readSnapshot(parseJSON(res.body));

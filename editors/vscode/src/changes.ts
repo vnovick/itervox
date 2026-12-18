@@ -7,14 +7,16 @@
 // default branch, else main or master; it is fetched too, so the comparison
 // never shows what landed on the base since. Nothing here imports vscode.
 
-import { parseJSON, type DaemonClient } from './client';
+import { errorCode, parseJSON, type DaemonClient } from './client';
 import {
+  COMMIT_ID,
   GitError,
   changedFiles,
   checkBranchName,
   checkoutTracking,
   commitOf,
   fetchBranch,
+  knownRemoteHead,
   mergeBase,
   pickRemote,
   remoteDefaultBranch,
@@ -44,6 +46,13 @@ export interface Changes {
   mergeBase: string;
   head: string;
   files: ChangedFile[];
+  /**
+   * The worktree's folder when this is the issue's worktree read in place
+   * (worktree.ts): the head side is then its working tree, not `head`.
+   */
+  worktree?: string;
+  /** Untracked files in the worktree past the listed ones (worktree.ts UNTRACKED_MAX_FILES). */
+  notListed?: number;
 }
 
 export type LoadFailure =
@@ -86,20 +95,83 @@ export async function openCheckout(
   }
 }
 
+/** What the daemon's diff of an issue tells the editor, when it answered. */
+export interface DaemonDiff {
+  ok: true;
+  /** The base branch it diffs against, without "origin/". */
+  base?: string;
+  /**
+   * The issue's worktree on the daemon's host, as the daemon wrote it
+   * (check it before use: worktree.ts); undefined: it has none (any more).
+   */
+  worktreePath?: string;
+  /** The pull request's head commit, when the diff is the pull request's (as GitHub has it now). */
+  headSha?: string;
+}
+
+/** The daemon did not say: no answer, or an error (a timeout, no base branch, no token). */
+export interface DaemonDiffFailed {
+  ok: false;
+  /** The HTTP status; undefined when there was no answer. */
+  status?: number;
+  /** The error's code, when the daemon gave one ("diff_timeout"). */
+  code?: string;
+}
+
+/**
+ * GET /api/v1/issues/{identifier}/diff: the base branch the daemon diffs
+ * the issue against (its `base`, without "origin/"), its worktree's folder
+ * (`worktreePath`) and the pull request's head (`headSha`), each undefined
+ * when it does not say (no worktree any more, no pull request, an older
+ * daemon); 404 no_worktree says the issue has none. Anything else is a
+ * failure, which says nothing about the worktree: the caller keeps what it
+ * knew. `source` asks for the worktree's own diff rather than the pull
+ * request's.
+ */
+export async function daemonDiff(
+  client: DaemonClient,
+  identifier: string,
+  source?: 'worktree',
+): Promise<DaemonDiff | DaemonDiffFailed> {
+  const q = source ? `?source=${source}` : '';
+  const res = await client.get(`/api/v1/issues/${encodeURIComponent(identifier)}/diff${q}`);
+  if (!res) return { ok: false };
+  if (res.status === 404 && errorCode(res.body) === 'no_worktree') return { ok: true };
+  if (res.status !== 200) {
+    const code = errorCode(res.body);
+    return { ok: false, status: res.status, ...(code ? { code: plainText(code, 40) } : {}) };
+  }
+  const o = parseJSON(res.body) as {
+    base?: unknown;
+    worktreePath?: unknown;
+    headSha?: unknown;
+  } | null;
+  const out: DaemonDiff = { ok: true };
+  if (typeof o?.base === 'string' && o.base.trim() !== '')
+    out.base = o.base.trim().replace(/^origin\//, '');
+  if (typeof o?.worktreePath === 'string' && o.worktreePath !== '')
+    out.worktreePath = o.worktreePath;
+  if (typeof o?.headSha === 'string' && COMMIT_ID.test(o.headSha)) out.headSha = o.headSha;
+  return out;
+}
+
+/** What a failed diff says, after "it " (plain text): "did not answer", "answered 504 (diff_timeout)". */
+export function diffFailedText(f: DaemonDiffFailed): string {
+  if (f.status === undefined) return 'did not answer';
+  return `answered ${String(f.status)}${f.code ? ` (${f.code})` : ''}`;
+}
+
 /**
  * The base branch the daemon diffs `identifier` against (its diff's
  * `base`, without "origin/"), or undefined when it does not say (no
- * worktree any more, no pull request, an older daemon).
+ * worktree any more, no pull request, an older daemon, no answer).
  */
 export async function daemonBase(
   client: DaemonClient,
   identifier: string,
 ): Promise<string | undefined> {
-  const res = await client.get(`/api/v1/issues/${encodeURIComponent(identifier)}/diff`);
-  if (res?.status !== 200) return undefined;
-  const base = (parseJSON(res.body) as { base?: unknown } | null)?.base;
-  if (typeof base !== 'string' || base.trim() === '') return undefined;
-  return base.trim().replace(/^origin\//, '');
+  const d = await daemonDiff(client, identifier);
+  return d.ok ? d.base : undefined;
 }
 
 /** The base branches to try, best first, each a name git takes. */
@@ -109,6 +181,26 @@ export async function baseCandidates(
   hint?: string,
 ): Promise<string[]> {
   const names = [hint, await remoteDefaultBranch(co.git, co.remote), 'main', 'master'];
+  const out: string[] = [];
+  for (const n of names) {
+    if (!n || n === branch || out.includes(n)) continue;
+    if (await checkBranchName(co.git, n)) out.push(n);
+  }
+  return out;
+}
+
+/**
+ * The base branches to try in a worktree, best first, without asking the
+ * remote anything: the hint, the remote's default branch as the checkout
+ * last saw it, main, master.
+ */
+export async function baseCandidatesLocal(
+  co: Checkout,
+  branch: string,
+  hint?: string,
+): Promise<string[]> {
+  const known = co.remote ? await knownRemoteHead(co.git, co.remote) : null;
+  const names = [hint, known, 'main', 'master'];
   const out: string[] = [];
   for (const n of names) {
     if (!n || n === branch || out.includes(n)) continue;
@@ -205,11 +297,12 @@ export function failureShort(f: LoadFailure): string {
 }
 
 /** What a load failure says, after "<ID>: " (plain text: it can hold the daemon's branch name). */
-export function failureText(f: LoadFailure): string {
-  return plainText(failureWords(f), 300);
+export function failureText(f: LoadFailure, worktree = false): string {
+  return plainText(failureWords(f, worktree), 300);
 }
 
-function failureWords(f: LoadFailure): string {
+/** `worktree`: the issue's worktree is on this machine (Open worktree reviews it there). */
+function failureWords(f: LoadFailure, worktree: boolean): string {
   switch (f.why) {
     case 'no-repo':
       return 'the project folder is not in a git checkout.';
@@ -218,7 +311,9 @@ function failureWords(f: LoadFailure): string {
     case 'bad-branch':
       return `its branch name "${f.branch}" is not one git takes, so it was not used.`;
     case 'not-pushed':
-      return `its branch ${f.branch} is not on ${f.remote} yet. Review it in the app's or the dashboard's review window.`;
+      return worktree
+        ? `its branch is not on ${f.remote} yet: open its worktree to review it where its agent worked.`
+        : `its branch ${f.branch} is not on ${f.remote} yet. Review it in the app's or the dashboard's review window.`;
     case 'fetch-failed':
       return `fetching ${f.branch} from ${f.remote} failed${f.detail ? `: ${f.detail}` : '.'}`;
     case 'no-base':

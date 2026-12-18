@@ -6,6 +6,10 @@
 // documents they make, the URI handler, and notifications and quick picks
 // whose buttons a test answers (`respond`, `pick`, `quickPick`).
 
+import { readFileSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
 type Listener<T> = (e: T) => unknown;
 
 class Emitter<T> {
@@ -44,6 +48,10 @@ export class FakeUri {
   static joinPath(base: FakeUri, ...parts: string[]): FakeUri {
     return new FakeUri(`${base.value.replace(/\/+$/, '')}/${parts.join('/')}`);
   }
+  /** A file: URI for a path on disk, as VS Code makes it. */
+  static file(path: string): FakeUri {
+    return new FakeUri(pathToFileURL(path).href);
+  }
   get scheme(): string {
     return this.#parts?.scheme ?? this.value.slice(0, this.value.indexOf(':'));
   }
@@ -55,6 +63,9 @@ export class FakeUri {
   }
   get fsPath(): string {
     return this.path;
+  }
+  get authority(): string {
+    return this.scheme === 'file' || this.#parts ? '' : new URL(this.value).host;
   }
   toString(skipEncoding?: boolean): string {
     if (!skipEncoding) return this.value;
@@ -90,6 +101,7 @@ export class ThemeIcon {
 export class TreeItem {
   description?: string;
   tooltip?: string;
+  accessibilityInformation?: { label: string };
   iconPath?: ThemeIcon;
   command?: { command: string; title: string; arguments?: unknown[] };
   contextValue?: string;
@@ -134,6 +146,8 @@ export class FakeTreeView<T = unknown> {
 /** A document a content provider made (or the test opened). */
 export class FakeDocument {
   readonly lines: string[];
+  /** Edited in the editor and not saved. */
+  isDirty = false;
   constructor(
     readonly uri: FakeUri,
     readonly text: string,
@@ -346,9 +360,55 @@ export interface Pick {
   options: { title?: string; placeHolder?: string };
 }
 
+/**
+ * The editor's global storage as several windows share it: a write is seen
+ * at once by the window that made it, and reaches every other window
+ * `delayMs` later (VS Code relays it through its main process, on a
+ * throttle). A window that joins starts with what has reached every window.
+ */
+export class GlobalBus {
+  readonly #windows = new Set<Map<string, unknown>>();
+  readonly #delivered = new Map<string, unknown>();
+  readonly #timers = new Set<ReturnType<typeof setTimeout>>();
+  constructor(readonly delayMs: number) {}
+  /** A new window's view of the storage. */
+  join(): Map<string, unknown> {
+    const view = new Map(this.#delivered);
+    this.#windows.add(view);
+    return view;
+  }
+  /** Window `from` writes `key` (undefined removes it). */
+  write(from: Map<string, unknown>, key: string, value: unknown): void {
+    const stored = value === undefined ? undefined : (JSON.parse(JSON.stringify(value)) as unknown);
+    const apply = (m: Map<string, unknown>) =>
+      stored === undefined ? m.delete(key) : m.set(key, stored);
+    apply(from);
+    const t = setTimeout(() => {
+      this.#timers.delete(t);
+      apply(this.#delivered);
+      for (const w of this.#windows) if (w !== from) apply(w);
+    }, this.delayMs);
+    this.#timers.add(t);
+  }
+  /** What has reached every window. */
+  get delivered(): ReadonlyMap<string, unknown> {
+    return this.#delivered;
+  }
+  /** Drops what is still on its way (a test's end). */
+  close(): void {
+    for (const t of this.#timers) clearTimeout(t);
+    this.#timers.clear();
+  }
+}
+
 export function fakeVscode(opts: {
   folders: { uri: string; name: string }[];
   files: Map<string, string>;
+  /** The editor's global storage and secret storage, shared by every window (a test's second window passes the first's). */
+  globalState?: Map<string, unknown>;
+  /** Global storage shared through a bus instead, each write reaching the other windows later. */
+  globalBus?: GlobalBus;
+  secrets?: Map<string, string>;
 }) {
   const commands = new Map<string, (...args: unknown[]) => unknown>();
   /** Every executeCommand call, registered or not (vscode.diff, view focus). */
@@ -358,7 +418,12 @@ export function fakeVscode(opts: {
   const messages: string[] = [];
   const inputs: (string | undefined)[] = [];
   const inputPrompts: unknown[] = [];
-  const secrets = new Map<string, string>();
+  const secrets = opts.secrets ?? new Map<string, string>();
+  const globalState = opts.globalBus?.join() ?? opts.globalState ?? new Map<string, unknown>();
+  /** Every line written to the output channel. */
+  const logged: string[] = [];
+  const docSaved = new Emitter<FakeDocument>();
+  const windowState = new Emitter<{ focused: boolean }>();
   const secretChange = new Emitter<{ key: string }>();
   const notes: Note[] = [];
   const picks: Pick[] = [];
@@ -404,9 +469,13 @@ export function fakeVscode(opts: {
   const openTextDocument = async (uri: FakeUri): Promise<FakeDocument> => {
     const known = documents.find((d) => d.uri.toString() === uri.toString());
     if (known) return known;
-    const provider = contentProviders.get(uri.scheme);
-    if (!provider) throw new Error(`no content provider for ${uri.scheme}`);
-    const text = await provider.provideTextDocumentContent(uri, {});
+    let text: unknown;
+    if (uri.scheme === 'file') text = readFileSync(uri.fsPath, 'utf8');
+    else {
+      const provider = contentProviders.get(uri.scheme);
+      if (!provider) throw new Error(`no content provider for ${uri.scheme}`);
+      text = await provider.provideTextDocumentContent(uri, {});
+    }
     const doc = new FakeDocument(uri, String(text));
     documents.push(doc);
     docOpened.fire(doc);
@@ -456,6 +525,7 @@ export function fakeVscode(opts: {
         return [...documents];
       },
       onDidOpenTextDocument: docOpened.event,
+      onDidSaveTextDocument: docSaved.event,
     },
     comments: {
       createCommentController: (id: string, label: string) => {
@@ -469,6 +539,7 @@ export function fakeVscode(opts: {
       constructor(readonly id: string) {}
     },
     window: {
+      onDidChangeWindowState: windowState.event,
       createStatusBarItem: (id: string, alignment: number, priority: number) => {
         const item = new FakeStatusBarItem(id, alignment, priority);
         statusItems.push(item);
@@ -519,7 +590,10 @@ export function fakeVscode(opts: {
         _options: unknown,
         task: (progress: { report(v: unknown): void }, token: unknown) => Promise<R>,
       ): Promise<R> => task({ report: () => undefined }, { isCancellationRequested: false }),
-      createOutputChannel: () => ({ info: () => undefined, dispose: () => undefined }),
+      createOutputChannel: () => ({
+        info: (line: string) => void logged.push(line),
+        dispose: () => undefined,
+      }),
       showInputBox: async (options: unknown) => {
         inputPrompts.push(options);
         return inputs.shift();
@@ -571,6 +645,17 @@ export function fakeVscode(opts: {
       },
       keys: () => [...workspaceState.keys()],
     },
+    globalState: {
+      get: <T>(key: string, fallback?: T): T | undefined =>
+        (globalState.has(key) ? globalState.get(key) : fallback) as T | undefined,
+      update: async (key: string, value: unknown) => {
+        if (opts.globalBus) opts.globalBus.write(globalState, key, value);
+        else if (value === undefined) globalState.delete(key);
+        else globalState.set(key, JSON.parse(JSON.stringify(value)) as unknown);
+      },
+      keys: () => [...globalState.keys()],
+      setKeysForSync: () => undefined,
+    },
   };
 
   /** Changes a setting, as the Settings editor does. */
@@ -579,10 +664,19 @@ export function fakeVscode(opts: {
     configChange.fire({ affectsConfiguration: (section) => key.startsWith(section) });
   };
 
+  /** The editor saves a document. */
+  const save = (doc: FakeDocument): void => docSaved.fire(doc);
+  /** The window gets (or loses) the focus. */
+  const focus = (focused = true): void => windowState.fire({ focused });
+
   return {
     api,
     context,
     commands,
+    logged,
+    globalState,
+    save,
+    focus,
     executed,
     panels,
     opened,
@@ -605,4 +699,27 @@ export function fakeVscode(opts: {
     answers,
     setSetting,
   };
+}
+
+/**
+ * Loads the extension (out/extension.js) with `vscode` answered by `api`,
+ * afresh: the extension's modules are dropped from require's cache first,
+ * so a second stand-in (another window) gets modules of its own.
+ */
+export function loadExtension(api: unknown): typeof import('../extension') {
+  const Module = require('node:module') as {
+    _load: (request: string, parent: unknown, isMain: boolean) => unknown;
+  };
+  const out = resolve(__dirname, '..');
+  for (const key of Object.keys(require.cache)) {
+    if (key.startsWith(out) && !key.includes(`${sep}test${sep}`)) delete require.cache[key];
+  }
+  const load = Module._load;
+  Module._load = (request, parent, isMain) =>
+    request === 'vscode' ? api : load(request, parent, isMain);
+  try {
+    return require('../extension') as typeof import('../extension');
+  } finally {
+    Module._load = load;
+  }
 }

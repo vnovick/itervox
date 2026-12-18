@@ -118,7 +118,13 @@ export class SummaryWatcher {
       this.#set({
         found,
         problem: res
-          ? statusForHttp(found.base, res.status, apiError(res.body), found.tokenFrom)
+          ? statusForHttp(
+              found.base,
+              res.status,
+              apiError(res.body),
+              found.tokenFrom,
+              found.unreadable,
+            )
           : statusUnreachable(found.base),
       });
       return every;

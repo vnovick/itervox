@@ -20,6 +20,9 @@ on:
       - 'internal/server/route_scopes.go'
       - 'internal/server/review_continue.go'
       - 'internal/server/change_review.go'
+      - 'internal/server/changes.go'
+      - 'internal/hub/api.go'
+      - 'cmd/itervox/daemon_registry.go'
       - '.github/workflows/vscode-extension.yml'
   pull_request:
     branches: [main, "v[0-9]*"]
@@ -31,6 +34,9 @@ on:
       - 'internal/server/route_scopes.go'
       - 'internal/server/review_continue.go'
       - 'internal/server/change_review.go'
+      - 'internal/server/changes.go'
+      - 'internal/hub/api.go'
+      - 'cmd/itervox/daemon_registry.go'
       - '.github/workflows/vscode-extension.yml'
   workflow_dispatch:
 
@@ -144,3 +150,7 @@ jobs:
       - name: Reply, approve, reject and review against the daemon
         working-directory: editors/vscode
         run: pnpm check:daemon
+
+      - name: Projects, the hub and worktrees against real daemons
+        working-directory: editors/vscode
+        run: pnpm check:projects

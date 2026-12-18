@@ -18,7 +18,10 @@
 //     editor sends is refused with a viewer token and taken with an
 //     operator token
 //
-// No real agent CLI, tracker or model is used. Needs `pnpm build` first.
+// No real agent CLI, tracker or model is used. The daemon runs with HOME
+// set to the temporary folder (its registry record and logs stay there),
+// without the hub, and its outbound HTTP(S) goes to a closed local port.
+// Needs `pnpm build` first.
 //
 // Usage: node scripts/check-daemon.mjs
 
@@ -164,16 +167,30 @@ Work on {{ issue.identifier }}: {{ issue.title }}.
 );
 
 const daemonLog = [];
-const proc = spawn(bin, ['-workflow', join(root, 'WORKFLOW.md')], {
-  cwd: root,
-  env: {
-    ...process.env,
-    PATH: `${join(root, 'bin')}:${process.env.PATH ?? ''}`,
-    ITERVOX_API_TOKEN: admin,
-    ITERVOX_USER_SETTINGS: 'off',
+mkdirSync(join(root, 'home'));
+// A short drain: on SIGTERM the daemon cancels its stand-in agents (their
+// process groups) after 2 s instead of 30, so none outlives the check.
+const proc = spawn(
+  bin,
+  ['--no-hub', '--shutdown-grace', '2s', '-workflow', join(root, 'WORKFLOW.md')],
+  {
+    cwd: root,
+    env: {
+      ...process.env,
+      HOME: join(root, 'home'),
+      PATH: `${join(root, 'bin')}:${process.env.PATH ?? ''}`,
+      ITERVOX_API_TOKEN: admin,
+      ITERVOX_USER_SETTINGS: 'off',
+      HTTPS_PROXY: 'http://127.0.0.1:9',
+      HTTP_PROXY: 'http://127.0.0.1:9',
+      https_proxy: 'http://127.0.0.1:9',
+      http_proxy: 'http://127.0.0.1:9',
+      NO_PROXY: '127.0.0.1,localhost,::1',
+      no_proxy: '127.0.0.1,localhost,::1',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
   },
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
+);
 proc.stdout.on('data', (c) => daemonLog.push(String(c)));
 proc.stderr.on('data', (c) => daemonLog.push(String(c)));
 
@@ -384,7 +401,7 @@ try {
     const t = setTimeout(() => {
       proc.kill('SIGKILL');
       r();
-    }, 5000);
+    }, 15000);
     proc.on('exit', () => {
       clearTimeout(t);
       r();

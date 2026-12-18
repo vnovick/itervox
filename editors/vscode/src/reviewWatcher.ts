@@ -191,7 +191,13 @@ export class ReviewWatcher {
       this.#set({
         ...keep,
         problem: res
-          ? statusForHttp(found.base, res.status, apiError(res.body), found.tokenFrom)
+          ? statusForHttp(
+              found.base,
+              res.status,
+              apiError(res.body),
+              found.tokenFrom,
+              found.unreadable,
+            )
           : statusUnreachable(found.base),
       });
       return;
@@ -221,7 +227,13 @@ export class ReviewWatcher {
         this.#key = key;
       } else if (!list) problem = statusUnreachable(found.base);
       else if (list.status === 401 || list.status === 403)
-        problem = statusForHttp(found.base, list.status, apiError(list.body), found.tokenFrom);
+        problem = statusForHttp(
+          found.base,
+          list.status,
+          apiError(list.body),
+          found.tokenFrom,
+          found.unreadable,
+        );
       else problem = issuesProblem(list.status, list.status === 200 ? '' : list.body);
     }
     const issues = this.#issues;

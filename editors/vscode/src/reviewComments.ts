@@ -4,19 +4,22 @@
 // comment as a draft comment of the issue (review.ts), with the commented
 // lines quoted as diff lines. A diff that opens shows the issue's draft
 // comments on it again; a comment written on an earlier push says which.
+// In a window on an issue's worktree, the head side is the file itself,
+// and its changed lines take comments in any editor; such a comment
+// records whether the file then had lines not committed (review.ts
+// agentOnlyReason: only the commit's lines may go on the pull request).
 
 import * as vscode from 'vscode';
 import type { Hunks } from './git';
 import {
-  REVIEW_SCHEME,
   commentProblem,
   commentableLines,
   quoteLines,
-  readDocQuery,
   sideOf,
   type DraftComment,
   type Drafts,
   type ReviewDoc,
+  type WorktreeFileState,
 } from './review';
 
 /** The comment controller's id (the `commentController` in menus' when clauses). */
@@ -43,8 +46,16 @@ export class DraftNote implements vscode.Comment {
 
 export interface ReviewCommentsDeps {
   drafts: Drafts;
+  /**
+   * The review document a URI is: a diff side (scheme itervox-review), or,
+   * in a window on an issue's worktree, one of its changed files on disk;
+   * null for anything else.
+   */
+  doc(uri: vscode.Uri): ReviewDoc | null;
   /** The hunks of a document's file, or null when git cannot say. */
   hunks(doc: ReviewDoc): Promise<Hunks | null>;
+  /** How a worktree file stands against the document's head commit (undefined: git cannot say). */
+  worktreeState?(doc: ReviewDoc): Promise<WorktreeFileState | undefined>;
   /** The issue's title and branch, kept with its draft. */
   meta(identifier: string): { title?: string; branch?: string };
   /** The issue's draft changed. */
@@ -84,8 +95,7 @@ export class ReviewComments implements vscode.Disposable {
   }
 
   async #ranges(document: vscode.TextDocument): Promise<vscode.Range[]> {
-    if (document.uri.scheme !== REVIEW_SCHEME) return [];
-    const doc = readDocQuery(document.uri.query);
+    const doc = this.#deps.doc(document.uri);
     const hunks = doc ? await this.#deps.hunks(doc) : null;
     if (!doc || !hunks) return [];
     const last = Math.max(0, document.lineCount - 1);
@@ -109,8 +119,7 @@ export class ReviewComments implements vscode.Disposable {
 
   /** Shows the issue's draft comments that belong on `document` (once per document). */
   showDrafts(document: vscode.TextDocument): void {
-    if (document.uri.scheme !== REVIEW_SCHEME) return;
-    const doc = readDocQuery(document.uri.query);
+    const doc = this.#deps.doc(document.uri);
     const draft = doc ? this.#deps.drafts.get(doc.identifier) : undefined;
     if (!doc || !draft) return;
     const uri = document.uri.toString();
@@ -143,7 +152,7 @@ export class ReviewComments implements vscode.Disposable {
     // A command anything can run: only a comment widget's reply is taken.
     const thread = (reply as Partial<vscode.CommentReply> | undefined)?.thread;
     if (!thread?.uri || !thread.range || typeof reply.text !== 'string') return;
-    const doc = thread.uri.scheme === REVIEW_SCHEME ? readDocQuery(thread.uri.query) : null;
+    const doc = this.#deps.doc(thread.uri);
     if (!doc) {
       void vscode.window.showWarningMessage('Itervox: comments go on a review’s diff only.');
       return;
@@ -156,7 +165,17 @@ export class ReviewComments implements vscode.Disposable {
     const start = thread.range.start.line + 1;
     const end = Math.max(start, thread.range.end.line + 1);
     const side = sideOf(doc);
-    const [text, hunks] = await Promise.all([this.#text(thread.uri), this.#deps.hunks(doc)]);
+    // The file itself, in a worktree: are these the commit's lines? Not with
+    // edits not saved yet (the lines are the editor's), and unknown counts as no.
+    const onDisk = doc.worktree === true && side === 'RIGHT';
+    const unsaved = vscode.workspace.textDocuments.some(
+      (d) => d.uri.toString() === thread.uri.toString() && d.isDirty,
+    );
+    const [text, hunks, state] = await Promise.all([
+      this.#text(thread.uri),
+      this.#deps.hunks(doc),
+      onDisk && !unsaved ? this.#deps.worktreeState?.(doc).catch(() => undefined) : undefined,
+    ]);
     const quote = text !== null && hunks ? quoteLines(text, start, end, side, hunks) : '';
     const c = await this.#deps.drafts.add(doc.identifier, this.#deps.meta(doc.identifier), {
       path: doc.path,
@@ -166,6 +185,7 @@ export class ReviewComments implements vscode.Disposable {
       body: reply.text.trim(),
       quote,
       head: doc.head,
+      ...(onDisk ? { worktree: state ?? 'changed' } : {}),
     });
     this.#track(thread, { identifier: doc.identifier, uri: thread.uri.toString(), start, end });
     thread.comments = [...thread.comments, this.#note(c, doc)];

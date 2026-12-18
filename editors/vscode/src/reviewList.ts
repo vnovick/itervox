@@ -3,11 +3,16 @@
 // review of by hand (a link, the Floor) or have a draft for, whatever state
 // they are in now. An issue's changes are loaded from your checkout
 // (changes.ts) when they are first wanted, and again once it had another
-// run. Nothing here imports vscode.
+// run; in a window on an issue's worktree, that issue's are read in the
+// worktree itself (worktree.ts). Each load also notes the worktree the
+// daemon names for the issue (Open worktree); a diff the daemon did not
+// answer changes nothing known. In a worktree window whose issue the daemon
+// has not said yet, nothing is read from the project folder in its place.
+// Nothing here imports vscode.
 
 import type { DaemonClient } from './client';
 import {
-  daemonBase,
+  daemonDiff,
   loadChanges,
   openCheckout,
   type Changes,
@@ -17,6 +22,7 @@ import {
 } from './changes';
 import type { Found } from './discovery';
 import type { Git } from './git';
+import { openWorktreeCheckout, worktreeChanges, type WorktreeIdentity } from './worktree';
 import {
   branchFor,
   lastFinished,
@@ -34,6 +40,10 @@ export type FoundDaemon = Extract<Found, { kind: 'found' }>;
 
 /** How many issues' changes are fetched at once. */
 export const LOADS_AT_ONCE = 2;
+
+/** A worktree window whose issue the daemon did not say (it did not answer): the loads wait. */
+export const UNKNOWN_WORKTREE =
+  'the daemon did not say which issue this worktree is (it did not answer). Refresh to ask again.';
 
 /** One issue in the list. */
 export interface ReviewEntry {
@@ -68,6 +78,11 @@ export interface ReviewListDeps {
   client(found: FoundDaemon): DaemonClient;
   /** An issue's load started or finished. */
   onLoad(identifier: string): void;
+  /**
+   * The issue whose worktree this window is on, and that worktree's folder;
+   * rejects when this window is a worktree whose issue the daemon did not say.
+   */
+  worktreeOf?(found: FoundDaemon): Promise<WorktreeIdentity | undefined>;
 }
 
 interface Slot {
@@ -85,7 +100,10 @@ export class ReviewList {
   /** Issues opened by hand: their rows as read then. */
   readonly #opened = new Map<string, IssueRow>();
   readonly #loads = new Map<string, Slot>();
+  /** The worktree the daemon named for each issue at its last load. */
+  readonly #worktrees = new Map<string, string>();
   #checkout: { dir: string; co: Promise<Loaded<Checkout>> } | undefined;
+  #worktreeCo: { dir: string; co: Promise<Loaded<Checkout>> } | undefined;
   /** Loads fetch from the remote: at most LOADS_AT_ONCE run at a time. */
   #busy = 0;
   readonly #waiting: (() => void)[] = [];
@@ -176,6 +194,18 @@ export class ReviewList {
   invalidate(): void {
     this.#loads.clear();
     this.#checkout = undefined;
+    this.#worktreeCo = undefined;
+  }
+
+  /** The worktree the daemon named for the issue at its last load (unchecked: worktree.ts checks it). */
+  worktreePath(identifier: string): string | undefined {
+    return this.#worktrees.get(identifier);
+  }
+
+  /** Notes the worktree the daemon named for an issue (none: undefined). */
+  noteWorktree(identifier: string, path: string | undefined): void {
+    if (path) this.#worktrees.set(identifier, path);
+    else this.#worktrees.delete(identifier);
   }
 
   /** The issue's changes: loaded once per run of it, again when `force`. */
@@ -206,17 +236,55 @@ export class ReviewList {
     return done;
   }
 
+  /** This window's worktree identity; null when the daemon did not say (the loads wait). */
+  async #here(found: FoundDaemon): Promise<WorktreeIdentity | undefined | null> {
+    try {
+      return await this.#deps.worktreeOf?.(found);
+    } catch {
+      return null;
+    }
+  }
+
   async #load(e: ReviewEntry): Promise<LoadState> {
     const found = await this.#found();
     if (!found)
       return { kind: 'failed', failure: { why: 'git', detail: 'no Itervox daemon found.' } };
+    const here = await this.#here(found);
+    if (here === null) return { kind: 'failed', failure: { why: 'git', detail: UNKNOWN_WORKTREE } };
+    const diff = await daemonDiff(this.#deps.client(found), e.identifier);
+    // A diff the daemon did not answer says nothing about the worktree: what was known stays.
+    if (diff.ok) this.noteWorktree(e.identifier, diff.worktreePath);
+    const base = diff.ok ? diff.base : undefined;
+    if (here?.identifier === e.identifier) {
+      const co = await this.#openWorktree(here.dir);
+      if (!co.ok) return { kind: 'failed', failure: co.failure };
+      const res = await worktreeChanges(co.value, e.identifier, base);
+      return res.ok
+        ? { kind: 'loaded', changes: res.value }
+        : { kind: 'failed', failure: res.failure };
+    }
     const co = await this.checkout();
     if (!co.ok) return { kind: 'failed', failure: co.failure };
-    const hint = await daemonBase(this.#deps.client(found), e.identifier);
-    const res = await loadChanges(co.value, e.identifier, e.branch, hint);
+    const res = await loadChanges(co.value, e.identifier, e.branch, base);
     return res.ok
       ? { kind: 'loaded', changes: res.value }
       : { kind: 'failed', failure: res.failure };
+  }
+
+  async #openWorktree(dir: string): Promise<Loaded<Checkout>> {
+    if (this.#worktreeCo?.dir !== dir)
+      this.#worktreeCo = { dir, co: openWorktreeCheckout(this.#deps.gitAt, dir) };
+    const co = await this.#worktreeCo.co;
+    if (!co.ok && this.#worktreeCo?.dir === dir) this.#worktreeCo = undefined;
+    return co;
+  }
+
+  /** The checkout an issue's review is read from: its worktree, in a window on it; else yours. */
+  async checkoutFor(identifier: string): Promise<Loaded<Checkout>> {
+    const found = await this.#found();
+    const here = found ? await this.#here(found) : undefined;
+    if (here === null) return { ok: false, failure: { why: 'git', detail: UNKNOWN_WORKTREE } };
+    return here?.identifier === identifier ? this.#openWorktree(here.dir) : this.checkout();
   }
 
   async #found(): Promise<FoundDaemon | undefined> {

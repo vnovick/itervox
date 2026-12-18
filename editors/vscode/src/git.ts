@@ -228,15 +228,21 @@ export async function commitOf(git: Git, ref: string): Promise<string | null> {
   return r.code === 0 && COMMIT_ID.test(sha) ? sha : null;
 }
 
+/** The remote's default branch as this checkout last saw it (refs/remotes/<remote>/HEAD), or null; asks nothing of the remote. */
+export async function knownRemoteHead(git: Git, remote: string): Promise<string | null> {
+  const prefix = `refs/remotes/${remote}/`;
+  const sym = await git(['symbolic-ref', '--quiet', `${prefix}HEAD`]);
+  return sym.code === 0 && out(sym).startsWith(prefix) ? out(sym).slice(prefix.length) : null;
+}
+
 /**
  * The remote's default branch: its HEAD as this checkout last saw it
  * (refs/remotes/<remote>/HEAD), else as the remote says now; null when
  * neither knows.
  */
 export async function remoteDefaultBranch(git: Git, remote: string): Promise<string | null> {
-  const prefix = `refs/remotes/${remote}/`;
-  const sym = await git(['symbolic-ref', '--quiet', `${prefix}HEAD`]);
-  if (sym.code === 0 && out(sym).startsWith(prefix)) return out(sym).slice(prefix.length);
+  const known = await knownRemoteHead(git, remote);
+  if (known !== null) return known;
   const ls = await git(['ls-remote', '--symref', remote, 'HEAD'], { timeoutMs: FETCH_MS });
   if (ls.code !== 0) return null;
   const m = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(ls.stdout.toString('utf8'));
@@ -332,6 +338,10 @@ export interface ChangedFile extends NameStatus {
   additions: number;
   deletions: number;
   binary: boolean;
+  /** A new file git does not track yet (in a worktree's review). */
+  untracked?: boolean;
+  /** An untracked path that is not a regular file (a link, a FIFO): never read or opened. */
+  special?: boolean;
 }
 
 /** The name-status list with each file's line counts. */
@@ -462,6 +472,25 @@ export async function isClean(git: Git): Promise<boolean> {
   const r = await git(['status', '--porcelain', '-z', '--untracked-files=no']);
   if (r.code !== 0) throw new Error(`git status: ${gitSaid(r)}`);
   return r.stdout.length === 0;
+}
+
+/**
+ * How the working tree's `path` stands against commit `rev`: "clean" (the
+ * commit's file, unchanged), "changed" (edited since, or not in the
+ * commit), "untracked" (git does not track it).
+ */
+export async function workingFileState(
+  git: Git,
+  rev: string,
+  path: string,
+): Promise<'clean' | 'changed' | 'untracked'> {
+  if (!COMMIT_ID.test(rev)) throw new Error('git: not a commit id');
+  const tracked = await git(['--literal-pathspecs', 'ls-files', '--error-unmatch', '--', path]);
+  if (tracked.code !== 0) return 'untracked';
+  const inRev = await git(['cat-file', '-e', `${rev}:${path}`]);
+  if (inRev.code !== 0) return 'changed';
+  const d = await git(['--literal-pathspecs', 'diff', '--no-ext-diff', '--quiet', rev, '--', path]);
+  return d.code === 0 ? 'clean' : 'changed';
 }
 
 /** The checked-out branch, or null when HEAD is detached. */

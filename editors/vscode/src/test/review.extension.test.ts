@@ -261,6 +261,9 @@ describe('review in the editor', () => {
       watchMs: 50,
       idleMs: 50,
       review: { intervalMs: 600_000, pokeMs: 10 },
+      // No daemon registry here: the daemon is found by its dashboard_url.
+      registryDir: join(root, 'no-registry'),
+      home: root,
     });
   });
 

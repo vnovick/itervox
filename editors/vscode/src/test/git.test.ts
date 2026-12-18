@@ -32,6 +32,7 @@ import {
   remoteDefaultBranch,
   remotes,
   repoRoot,
+  workingFileState,
 } from '../git';
 
 describe('git output', () => {
@@ -220,6 +221,33 @@ describe('git commands', () => {
   });
 
   after(() => rmSync(root, { recursive: true, force: true }));
+
+  it('tells a working file that is the commit’s from one edited since, and from a new one', async () => {
+    const git = gitIn(agent);
+    const head = sh(agent, 'rev-parse', 'HEAD');
+    assert.equal(await workingFileState(git, head, 'keep.txt'), 'clean');
+    assert.equal(await workingFileState(git, head, '-dash.txt'), 'clean');
+    writeFileSync(join(agent, 'keep.txt'), 'a\nB\nc\nd\ne\nf\ng\n');
+    assert.equal(await workingFileState(git, head, 'keep.txt'), 'changed');
+    writeFileSync(join(agent, 'fresh.txt'), 'new\n');
+    assert.equal(await workingFileState(git, head, 'fresh.txt'), 'untracked');
+    sh(agent, 'add', 'fresh.txt');
+    assert.equal(
+      await workingFileState(git, head, 'fresh.txt'),
+      'changed',
+      'staged, not committed',
+    );
+    const base = sh(agent, 'rev-parse', 'origin/main');
+    assert.equal(
+      await workingFileState(git, base, 'added [1].txt'),
+      'changed',
+      'not in that commit',
+    );
+    sh(agent, 'rm', '--quiet', '--cached', 'fresh.txt');
+    sh(agent, 'checkout', '--quiet', '--', 'keep.txt');
+    rmSync(join(agent, 'fresh.txt'));
+    await assert.rejects(workingFileState(git, 'HEAD', 'keep.txt'), /not a commit id/);
+  });
 
   it('checks a branch name with check-ref-format, and wants it back unchanged', async () => {
     const git = gitIn(mine);

@@ -38,7 +38,18 @@ export interface DraftComment {
   quote: string;
   /** The head commit the comment was written on. */
   head: string;
+  /**
+   * Written on the issue's worktree, on the file itself (the RIGHT side):
+   * how that file stood against `head` then. Only a "clean" one's lines are
+   * the commit's lines; the others are lines of the working tree.
+   */
+  worktree?: WorktreeFileState;
 }
+
+/** How a worktree's file stands against a commit (git.ts workingFileState). */
+export type WorktreeFileState = 'clean' | 'changed' | 'untracked';
+
+const WORKTREE_STATES: ReadonlySet<string> = new Set(['clean', 'changed', 'untracked']);
 
 /** An issue's draft review. */
 export interface ReviewDraft {
@@ -92,6 +103,9 @@ function readComment(v: unknown): DraftComment | null {
     body: c.body,
     quote: typeof c.quote === 'string' ? c.quote : '',
     head: typeof c.head === 'string' ? c.head : '',
+    ...(typeof c.worktree === 'string' && WORKTREE_STATES.has(c.worktree)
+      ? { worktree: c.worktree as WorktreeFileState }
+      : {}),
   };
 }
 
@@ -177,6 +191,22 @@ export class Drafts {
     delete all[identifier];
     await this.#storage.update(DRAFTS_KEY, all);
   }
+}
+
+/**
+ * Why a comment may not go on the pull request (the agent gets it all the
+ * same), or null when it may. The daemon posts a review at the pull
+ * request's head (`prHead`): a comment written on a worktree's file goes
+ * there only when that file was the commit's as it was written (no
+ * uncommitted lines) and that commit is the pull request's head; a new file
+ * git does not track never does (GitHub refuses the whole review).
+ */
+export function agentOnlyReason(c: DraftComment, prHead: string | undefined): string | null {
+  if (c.worktree === undefined) return null;
+  if (c.worktree === 'untracked') return 'a new file, not committed';
+  if (c.worktree === 'changed') return 'lines not committed';
+  if (!prHead) return 'the pull request’s head is not known';
+  return c.head === prHead ? null : 'not the pull request’s head';
 }
 
 /** Why a comment cannot go in a draft, or null when it can. */
@@ -381,6 +411,8 @@ export interface ReviewDoc {
   /** A renamed file's path at the base. */
   oldPath?: string;
   status: ChangeStatus;
+  /** The head side is the issue's worktree on disk (worktree.ts), not commit `head`. */
+  worktree?: boolean;
 }
 
 /** The URI query that names `d`. */
@@ -394,6 +426,7 @@ export function docQuery(d: ReviewDoc): string {
     path: d.path,
   });
   if (d.oldPath) q.set('old', d.oldPath);
+  if (d.worktree) q.set('wt', '1');
   return q.toString();
 }
 
@@ -418,6 +451,7 @@ export function readDocQuery(query: string): ReviewDoc | null {
     path,
     ...(oldPath ? { oldPath } : {}),
     status: status as ChangeStatus,
+    ...(q.get('wt') === '1' ? { worktree: true } : {}),
   };
 }
 
@@ -427,6 +461,7 @@ export function docsFor(
   mergeBase: string,
   head: string,
   f: ChangedFile,
+  worktree = false,
 ): { base: ReviewDoc; head: ReviewDoc } {
   const common = {
     identifier,
@@ -435,6 +470,7 @@ export function docsFor(
     path: f.path,
     ...(f.oldPath ? { oldPath: f.oldPath } : {}),
     status: f.status,
+    ...(worktree ? { worktree: true } : {}),
   };
   return { base: { ...common, side: 'base' }, head: { ...common, side: 'head' } };
 }

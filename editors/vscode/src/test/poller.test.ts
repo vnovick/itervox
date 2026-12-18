@@ -83,7 +83,7 @@ describe('CrewPoller', () => {
     const m = posted[0];
     assert.ok(m.type === 'status');
     assert.equal(m.status.level, 'warn');
-    assert.match(m.status.text, /No running Itervox daemon found in demo/);
+    assert.match(m.status.text, /No running Itervox daemon found for demo/);
     assert.match(m.status.hint ?? '', /Start `itervox`/);
     assert.equal(p.base, undefined);
   });

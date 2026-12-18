@@ -5,6 +5,7 @@ import { parseHunks, type ChangedFile } from '../git';
 import {
   DRAFTS_KEY,
   Drafts,
+  agentOnlyReason,
   commentPlace,
   commentProblem,
   commentableLines,
@@ -105,6 +106,50 @@ describe('drafts', () => {
     assert.equal(commentProblem('  ', 0), 'Type a comment first.');
     assert.match(commentProblem('x'.repeat(8 * 1024 + 1), 0) ?? '', /at most 8 KiB/);
     assert.match(commentProblem('ok', 50) ?? '', /at most 50 comments/);
+  });
+});
+
+describe('agentOnlyReason', () => {
+  const HEAD = 'b'.repeat(40);
+  const c = (over: Partial<DraftComment>): DraftComment => ({
+    id: 'x',
+    path: 'a.ts',
+    side: 'RIGHT',
+    line: 1,
+    body: 'b',
+    quote: '',
+    head: HEAD,
+    ...over,
+  });
+
+  it('lets on the pull request only the lines of its head commit', () => {
+    assert.equal(agentOnlyReason(c({}), undefined), null, 'a comment on the diff from git');
+    assert.equal(agentOnlyReason(c({ worktree: 'clean' }), HEAD), null);
+    assert.equal(
+      agentOnlyReason(c({ worktree: 'clean' }), 'f'.repeat(40)),
+      'not the pull request’s head',
+    );
+    assert.equal(
+      agentOnlyReason(c({ worktree: 'clean' }), undefined),
+      'the pull request’s head is not known',
+    );
+    assert.equal(agentOnlyReason(c({ worktree: 'changed' }), HEAD), 'lines not committed');
+    assert.equal(agentOnlyReason(c({ worktree: 'untracked' }), HEAD), 'a new file, not committed');
+  });
+
+  it('keeps how a worktree file stood with its draft comment', () => {
+    const drafts = readDrafts({
+      'ENG-1': {
+        comments: [
+          { ...c({}), worktree: 'untracked' },
+          { ...c({ id: 'y' }), worktree: 'sideways' },
+        ],
+      },
+    });
+    assert.deepEqual(
+      drafts['ENG-1'].comments.map((x) => x.worktree),
+      ['untracked', undefined],
+    );
   });
 });
 

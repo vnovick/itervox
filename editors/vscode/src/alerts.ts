@@ -39,6 +39,10 @@ export interface AlertsDeps {
   refresh(): void;
   /** The issues ready for your review (the status bar counts them). */
   reviews?(): readonly ToReview[];
+  /** What the tooltip says about the connection (connectionText): the project and where the token came from. */
+  connection?(): string | undefined;
+  /** Not an itervox project and never connected: no item while no daemon is found. */
+  quiet?(): boolean;
   fetch?: typeof fetch;
   now?: () => number;
 }
@@ -85,6 +89,8 @@ export class NeedsYouAlerts implements vscode.Disposable {
   readonly #tracker = new RequestTracker();
   #statusBar = true;
   #notifications = true;
+  /** A daemon was found in this window once: say so when it stops, rather than vanish. */
+  #seen = false;
 
   constructor(deps: AlertsDeps) {
     this.#deps = deps;
@@ -132,14 +138,17 @@ export class NeedsYouAlerts implements vscode.Disposable {
 
   #render(state: WatchState): void {
     const item = this.#item;
+    if (state.found.kind === 'found') this.#seen = true;
     if (!this.#statusBar) {
       item.hide();
       return;
     }
+    const conn = state.found.kind === 'found' ? this.#deps.connection?.() : undefined;
+    const withConn = (tip: string) => (conn ? `${tip}\n\n${conn}` : tip);
     if (state.summary) {
       const view = statusBarView(state.summary, this.#now(), this.#deps.reviews?.() ?? []);
       item.text = view.text;
-      item.tooltip = view.tooltip;
+      item.tooltip = withConn(view.tooltip);
       item.backgroundColor = view.attention
         ? new vscode.ThemeColor('statusBarItem.warningBackground')
         : undefined;
@@ -151,10 +160,20 @@ export class NeedsYouAlerts implements vscode.Disposable {
       // A daemon this window cannot read: said quietly, in the tooltip.
       const p = state.problem;
       item.text = '$(warning) Itervox';
-      item.tooltip = `${p.text} ${p.hint ?? ''}`.replace(/`/g, '').trim();
+      item.tooltip = withConn(`${p.text} ${p.hint ?? ''}`.replace(/`/g, '').trim());
       item.backgroundColor = undefined;
-      item.command = p.action === 'setToken' ? 'itervox.crew.setToken' : 'itervox.crew.show';
+      item.command =
+        p.action === 'setToken'
+          ? 'itervox.crew.setToken'
+          : p.action === 'connectHub'
+            ? 'itervox.crew.hub.connect'
+            : 'itervox.crew.show';
       item.show();
+      return;
+    }
+    if (state.found.kind === 'no-daemon' && !this.#seen && this.#deps.quiet?.()) {
+      // A window on something that is not an itervox project: nothing to say.
+      item.hide();
       return;
     }
     if (state.found.kind === 'no-daemon' || state.found.kind === 'bad-url') {

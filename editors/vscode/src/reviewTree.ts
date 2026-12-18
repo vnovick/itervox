@@ -13,13 +13,14 @@ import { commentsText, linesText, type Drafts } from './review';
 import type { LoadState, ReviewEntry, ReviewList } from './reviewList';
 import type { ReviewState } from './reviewWatcher';
 import type { NeedsYouKind, NeedsYouRow } from './summary';
-import { problemMessage } from './status';
+import { problemMessage, welcomeFor } from './status';
 import type { WatchState } from './watcher';
+import { notListedText } from './worktree';
 
 export type ReviewNode =
   | { kind: 'issue'; identifier: string }
   | { kind: 'file'; identifier: string; path: string }
-  | { kind: 'note'; identifier: string; text: string; icon: string };
+  | { kind: 'note'; identifier: string; text: string; icon: string; command?: string };
 
 const STATUS: Record<ChangedFile['status'], { word: string; icon: string; color: string }> = {
   A: { word: 'Added', icon: 'diff-added', color: 'gitDecoration.addedResourceForeground' },
@@ -30,7 +31,13 @@ const STATUS: Record<ChangedFile['status'], { word: string; icon: string; color:
 
 /** A file's line in the tree: "M +12 −3" (a rename says where from). */
 export function fileDescription(f: ChangedFile, comments: number): string {
-  const parts = [f.binary ? `${f.status} binary` : `${f.status} ${linesText([f])}`];
+  const parts = [
+    f.special
+      ? `${f.status} not a regular file`
+      : f.binary
+        ? `${f.status} binary`
+        : `${f.status} ${linesText([f])}`,
+  ];
   if (f.oldPath) parts.push(`from ${f.oldPath}`);
   if (comments > 0) parts.push(commentsText(comments));
   return parts.join(' · ');
@@ -67,6 +74,8 @@ export interface ReadyTreeDeps {
   list: ReviewList;
   drafts: Drafts;
   state(): ReviewState;
+  /** The issue whose worktree this window is on. */
+  here?(): string | undefined;
 }
 
 export class ReadyTree implements vscode.TreeDataProvider<ReviewNode>, vscode.Disposable {
@@ -100,10 +109,17 @@ export class ReadyTree implements vscode.TreeDataProvider<ReviewNode>, vscode.Di
     this.#changed.fire(identifier ? this.issueNode(identifier) : undefined);
   }
 
-  /** What the view says above the list, or undefined when the list says it all. */
+  /**
+   * What the view says above the list, or undefined when the list says it
+   * all, or when the list is empty and the view's welcome text offers the
+   * fix (a token, the hub, starting a daemon) with its buttons.
+   */
   message(): string | undefined {
     const st = this.#deps.state();
-    if (st.problem) return problemMessage(st.problem);
+    if (st.problem)
+      return welcomeFor(st) && this.#deps.list.entries().length === 0
+        ? undefined
+        : problemMessage(st.problem);
     if (st.found.kind === 'found' && st.issues && this.#deps.list.entries().length === 0)
       return 'No issue is ready for review.';
     return undefined;
@@ -125,13 +141,35 @@ export class ReadyTree implements vscode.TreeDataProvider<ReviewNode>, vscode.Di
     }
     if (st.kind === 'loading')
       return [{ kind: 'note', identifier: id, text: 'Fetching the branch…', icon: 'loading~spin' }];
-    if (st.kind === 'failed')
-      return [{ kind: 'note', identifier: id, text: failureText(st.failure), icon: 'warning' }];
+    if (st.kind === 'failed') {
+      // A branch not pushed yet, with its worktree here: the note opens the worktree.
+      const wt =
+        st.failure.why === 'not-pushed' &&
+        Boolean(list.worktreePath(id)) &&
+        this.#deps.here?.() !== id;
+      return [
+        {
+          kind: 'note',
+          identifier: id,
+          text: failureText(st.failure, wt),
+          icon: wt ? 'folder-opened' : 'warning',
+          ...(wt ? { command: 'itervox.crew.review.openWorktree' } : {}),
+        },
+      ];
+    }
     if (st.changes.files.length === 0) {
       const text = `No changes on ${st.changes.branch} against ${st.changes.base}.`;
       return [{ kind: 'note', identifier: id, text: plainText(text, 200), icon: 'info' }];
     }
-    return st.changes.files.map((f) => ({ kind: 'file', identifier: id, path: f.path }));
+    const files: ReviewNode[] = st.changes.files.map((f) => ({
+      kind: 'file',
+      identifier: id,
+      path: f.path,
+    }));
+    const more = st.changes.notListed ?? 0;
+    return more > 0
+      ? [...files, { kind: 'note', identifier: id, text: notListedText(more), icon: 'info' }]
+      : files;
   }
 
   getParent(node: ReviewNode): ReviewNode | undefined {
@@ -154,6 +192,12 @@ export class ReadyTree implements vscode.TreeDataProvider<ReviewNode>, vscode.Di
         item.iconPath = new vscode.ThemeIcon(node.icon);
         item.tooltip = node.text;
         item.contextValue = 'reviewNote';
+        if (node.command)
+          item.command = {
+            command: node.command,
+            title: 'Open worktree',
+            arguments: [{ identifier: node.identifier }],
+          };
         return item;
       }
     }
@@ -179,12 +223,26 @@ export class ReadyTree implements vscode.TreeDataProvider<ReviewNode>, vscode.Di
     if (st?.kind === 'loaded') {
       const c = st.changes;
       lines.push(`Compared with ${c.remote}/${c.base} at ${c.mergeBase.slice(0, 7)}`);
-    } else if (st?.kind === 'failed') lines.push(failureText(st.failure));
+    } else if (st?.kind === 'failed')
+      lines.push(failureText(st.failure, Boolean(this.#deps.list.worktreePath(identifier))));
     if (e?.pr) lines.push(`Pull request: ${plainText(e.pr.url, 200)}`);
     if (comments > 0) lines.push(`${commentsText(comments)} in your draft review`);
+    const here = this.#deps.here?.() === identifier;
+    const worktree = this.#deps.list.worktreePath(identifier);
+    if (here)
+      lines.push('This window is its worktree: the right side of each diff is the file itself.');
+    else if (worktree) lines.push(`Worktree: ${plainText(worktree, 200)}`);
     item.tooltip = lines.join('\n');
-    item.iconPath = new vscode.ThemeIcon(e?.pr ? 'git-pull-request' : 'git-branch');
-    item.contextValue = ['review', e?.pr ? 'pr' : '', comments > 0 ? 'draft' : '']
+    item.iconPath = new vscode.ThemeIcon(
+      here ? 'folder-active' : e?.pr ? 'git-pull-request' : 'git-branch',
+    );
+    // "reviewHere": no Check out branch or Open worktree in the worktree itself.
+    item.contextValue = [
+      here ? 'reviewHere' : 'review',
+      e?.pr ? 'pr' : '',
+      comments > 0 ? 'draft' : '',
+      worktree && !here ? 'worktree' : '',
+    ]
       .filter(Boolean)
       .join(' ');
     return item;
@@ -240,10 +298,10 @@ export class WaitingTree implements vscode.TreeDataProvider<WaitingNode>, vscode
     this.#changed.fire(undefined);
   }
 
-  /** What the view says above the list, or undefined when the list says it all. */
+  /** What the view says above the list (the welcome text offers a token, the hub or a daemon), or undefined. */
   message(): string | undefined {
     const st = this.#state();
-    if (!st.summary) return st.problem ? problemMessage(st.problem) : undefined;
+    if (!st.summary) return st.problem && !welcomeFor(st) ? problemMessage(st.problem) : undefined;
     if (st.summary.waiting === 0) return 'Nobody waits on you right now.';
     return undefined;
   }

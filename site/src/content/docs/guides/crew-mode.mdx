@@ -114,9 +114,12 @@ the editor. It lives in the repository, in `editors/vscode`; it is not on a
 marketplace yet, so build a `.vsix` there and install it (its `README.md` has
 the steps).
 
-Start `itervox` in the project and open the project folder. The status bar
-shows how many agents are working and how many wait on you. When an agent
-asks a question or waits for an approval, a notification says so:
+Start `itervox` in the project and open the project folder. The extension
+finds the daemons running on your machine (each lists itself in
+`~/.itervox/daemons/`) and connects to the folder's own, with the token that
+daemon generated for itself: there is nothing to paste. The status bar shows
+how many agents are working and how many wait on you. When an agent asks a
+question or waits for an approval, a notification says so:
 
 - **Reply…** answers a question; the agent resumes with your answer.
 - **Approve…** asks again in a dialog that shows the command, then lets the
@@ -134,6 +137,15 @@ run, a review verdict, a merged pull request, a question, a held approval and
 the baton, with icons only in its bubbles. Click a person to open their issue
 on the dashboard, or someone at the help desk to answer them.
 
+The **Projects** view, at the top of the **Itervox** side bar, lists every
+project running on the machine, as the hub's project switcher does: how its
+agents are (`2 running · 1 needs you`) and which one this window is on.
+**Open project** opens one in a new window, already connected. While a hub
+serves on the machine, **Connect to the hub** makes the editor a hub token of
+its own; it shows the command first and runs nothing without your yes. Then
+the list comes from the hub, and a project whose token the editor cannot
+read, such as one the Itervox app started, is reached through the hub.
+
 Finished work waits for your review in the editor too. The **Itervox** side
 bar lists the issues ready for review: no agent is on them, and they are in
 the tracker's completion state or their newest run left an open pull
@@ -142,13 +154,21 @@ it side by side; the diffs come from git in your own checkout, so the branch
 must be pushed. Comment on the changed lines, then **Send review to agent**:
 the issue's agent continues with your comments, exactly as when you send them
 from the dashboard. **Check out branch** switches your checkout to the
-branch, and never while you have uncommitted changes. Whoever has work for
-your review stands at the Floor's help desk holding a page; click them to
-start.
+branch, and never while you have uncommitted changes. **Open worktree** opens
+the folder the issue's agent worked in, when it is on this machine, in a
+window of its own that comes up connected and on the issue's review; there
+the right side of each diff is the file itself, so you can fix a line before
+you send the review. It asks first while an agent still works on the issue,
+and itervox may remove the worktree once the issue is done
+(`workspace.auto_clear`). Whoever has work for your review stands at the
+Floor's help desk holding a page; click them to start.
 
-A viewer token is enough to watch and to read the diffs; replying, approving,
-rejecting and sending a review need an operator token. Create one in the
-project folder, then run **Itervox: Set access token** and paste it:
+The token a daemon generated for itself can do all of this. When the
+extension cannot read the daemon's token (one you started it with and the
+editor does not see, or one the Itervox app keeps), connect to the hub, or
+create a token in the project folder, run **Itervox: Set access token** and
+paste it. A viewer token is enough to watch and to read the diffs; replying,
+approving, rejecting and sending a review need an operator token:
 
 ```bash
 itervox token create --name vscode --scope operator

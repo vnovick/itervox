@@ -154,11 +154,15 @@ describe('extension', () => {
       watchMs: 50,
       idleMs: 50,
       review: { intervalMs: 600_000, pokeMs: 10 },
+      // No daemon registry here: the daemon is found by its dashboard_url.
+      registryDir: '/nonexistent/itervox-crew-test/daemons',
+      home: '/nonexistent/itervox-crew-test',
     });
   });
 
+  let deactivated = false;
   after(async () => {
-    for (const d of fake.context.subscriptions) d.dispose();
+    if (!deactivated) for (const d of fake.context.subscriptions) d.dispose();
     await new Promise((r) => server.close(r));
     if (envToken !== undefined) process.env.ITERVOX_API_TOKEN = envToken;
   });
@@ -166,8 +170,13 @@ describe('extension', () => {
   it('registers its commands', () => {
     assert.deepEqual([...fake.commands.keys()].sort(), [
       'itervox.crew.answer',
+      'itervox.crew.hub.connect',
+      'itervox.crew.hub.disconnect',
       'itervox.crew.needsYou',
       'itervox.crew.openDashboard',
+      'itervox.crew.projects.open',
+      'itervox.crew.projects.openDashboard',
+      'itervox.crew.projects.refresh',
       'itervox.crew.review',
       'itervox.crew.review.checkout',
       'itervox.crew.review.comment',
@@ -175,6 +184,7 @@ describe('extension', () => {
       'itervox.crew.review.discard',
       'itervox.crew.review.openFile',
       'itervox.crew.review.openPR',
+      'itervox.crew.review.openWorktree',
       'itervox.crew.review.refresh',
       'itervox.crew.review.send',
       'itervox.crew.setToken',
@@ -193,10 +203,12 @@ describe('extension', () => {
     const views = Object.values(pkg.contributes.views).flatMap((v) => v.map((x) => x.id));
     assert.deepEqual(views.sort(), [
       'itervox.crew.floor',
+      'itervox.crew.projects',
       'itervox.crew.ready',
       'itervox.crew.waiting',
     ]);
     assert.deepEqual([...fake.treeViews.keys()].sort(), [
+      'itervox.crew.projects',
       'itervox.crew.ready',
       'itervox.crew.waiting',
     ]);
@@ -210,6 +222,37 @@ describe('extension', () => {
     assert.equal(item.command, 'itervox.crew.setToken');
     assert.match(item.tooltip ?? '', /^The daemon needs an access token\. Create a viewer token/);
     assert.equal(fake.notes.length, 0, 'no notification before the daemon can be read');
+    // The empty views say it with a Set access token button (their welcome), not a bare message.
+    await until(
+      () =>
+        fake.executed.some(
+          (c) => c[0] === 'setContext' && c[1] === 'itervox.fix' && c[2] === 'setToken',
+        ),
+      'the welcome',
+    );
+    assert.equal(fake.treeViews.get('itervox.crew.waiting')?.message, undefined);
+    assert.equal(fake.treeViews.get('itervox.crew.ready')?.message, undefined);
+    const pkg = require('../../package.json') as {
+      contributes: { viewsWelcome: { view: string; contents: string; when: string }[] };
+    };
+    for (const view of ['itervox.crew.ready', 'itervox.crew.waiting']) {
+      const w = (fix: string) =>
+        pkg.contributes.viewsWelcome.find(
+          (x) => x.view === view && x.when === `itervox.fix == ${fix}`,
+        );
+      assert.match(
+        w('setToken')?.contents ?? '',
+        /\[Set access token\]\(command:itervox\.crew\.setToken\)/,
+      );
+      assert.match(
+        w('connectHub')?.contents ?? '',
+        /\[Connect to the hub\]\(command:itervox\.crew\.hub\.connect\)/,
+      );
+      assert.match(
+        w('noDaemon')?.contents ?? '',
+        /\[Show the projects\]\(command:itervox\.crew\.projects\.focus\)/,
+      );
+    }
   });
 
   it('stores the token for the folder that has the daemon', async () => {
@@ -500,7 +543,14 @@ describe('extension', () => {
     files.delete(url); // the daemon removes it when it stops
     await until(() => item.text === '$(circle-slash) Itervox', 'the not-running item');
     assert.equal(item.visible, true);
-    assert.match(String(item.tooltip), /No running Itervox daemon found in .*Start itervox/);
+    await until(
+      () =>
+        fake.executed.some(
+          (c) => c[0] === 'setContext' && c[1] === 'itervox.fix' && c[2] === 'noDaemon',
+        ),
+      'the welcome on how to start one',
+    );
+    assert.match(String(item.tooltip), /No running Itervox daemon found for .*Start itervox/);
     assert.equal(item.command, 'itervox.crew.show');
     if (saved !== undefined) files.set(url, saved);
     await until(() => item.text !== '$(circle-slash) Itervox', 'back once the daemon runs');
@@ -517,5 +567,20 @@ describe('extension', () => {
     fake.setSetting('itervox.crew.statusBar', true);
     await until(() => count('/api/v1/summary') > reads, 'reading again');
     await until(() => item.visible, 'the item back');
+  });
+
+  it('reads nothing once deactivated, though its panel closes after its reads were stopped', async () => {
+    await fake.commands.get('itervox.crew.show')?.();
+    const panel = fake.panels.at(-1);
+    assert.ok(panel?.visible);
+    const before = count('/api/v1/state');
+    await until(() => count('/api/v1/state') > before, 'the panel reading');
+    // VS Code disposes the subscriptions in order: the reads stop, then the panel closes.
+    for (const d of fake.context.subscriptions) d.dispose();
+    deactivated = true;
+    await sleep(150); // what was already on its way arrives
+    const reads = requests.length;
+    await sleep(500);
+    assert.equal(requests.length, reads, 'nothing is read after deactivation');
   });
 });

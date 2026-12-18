@@ -145,7 +145,7 @@ describe('SummaryWatcher', () => {
     const { w, changes } = watcher(d, () => ({ kind: 'no-daemon', folders: ['demo'] }));
     assert.equal(await w.poll(), IDLE_MS);
     assert.equal(d.calls.length, 0);
-    assert.equal(changes[0].problem?.text, 'No running Itervox daemon found in demo.');
+    assert.equal(changes[0].problem?.text, 'No running Itervox daemon found for demo.');
     await w.poll();
     assert.equal(changes.length, 1, 'the same state is not reported twice');
   });
