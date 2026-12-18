@@ -97,6 +97,11 @@ type prompt struct {
 	// Reasons say why a held push needs a person, one line each with file
 	// and line (guardrails.lanes; the text view prints the first few).
 	Reasons []string `json:"reasons,omitempty"`
+	// Draft is a question's drafted answer (suggest_input), shown and never
+	// sent: watch reads only. The text view prints its first lines; Command
+	// stays the plain reply, never one with the draft in it (the text is an
+	// agent's, and pasting it into a shell line could run it).
+	Draft *promptDraft `json:"draft,omitempty"`
 	// pipeline marks a held pipeline change (an approval of a push that
 	// changes guardrails.lanes.human files).
 	pipeline bool
@@ -104,6 +109,40 @@ type prompt struct {
 
 // watchReasonsShown is how many reasons the text view prints per prompt.
 const watchReasonsShown = 3
+
+// promptDraft is a drafted answer as watch prints it: each line clipped and
+// stripped of terminal escapes.
+type promptDraft struct {
+	Text      string   `json:"text"`
+	Sources   []string `json:"sources,omitempty"`
+	DraftedBy string   `json:"draftedBy,omitempty"`
+}
+
+// watchDraftLinesShown is how many lines of a draft the text view prints.
+const watchDraftLinesShown = 3
+
+// draftOf is the drafted answer on a question row, ready for a terminal.
+func draftOf(s *server.InputSuggestionView) *promptDraft {
+	if s == nil || strings.TrimSpace(s.Text) == "" {
+		return nil
+	}
+	d := &promptDraft{Text: clip(redactMultiline(s.Text), 1000), DraftedBy: clip(redactLine(s.DraftedBy), 60)}
+	for _, src := range s.Sources {
+		if src = clip(redactLine(src), 80); src != "" {
+			d.Sources = append(d.Sources, src)
+		}
+	}
+	return d
+}
+
+// redactMultiline is redactLine for each line of a multi-line text.
+func redactMultiline(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	for i, l := range lines {
+		lines[i] = redactLine(l)
+	}
+	return strings.Join(lines, "\n")
+}
 
 // prompts lists the requests waiting for a human: the daemon's "Needs you"
 // lane (server.BuildNeedsYou — its order, kind, one-line summary and
@@ -135,7 +174,7 @@ func (w *watcher) prompts(st *watchState) []prompt {
 		summary := clip(redactLine(n.Summary), 120)
 		if n.Kind == server.NeedsYouQuestion {
 			out = append(out, prompt{Identifier: n.Identifier, Kind: "input", Context: summary,
-				Command: w.replyCommand(n.Identifier), WaitingSince: since})
+				Command: w.replyCommand(n.Identifier), WaitingSince: since, Draft: draftOf(n.Suggestion)})
 			continue
 		}
 		pr := prompt{Identifier: n.Identifier, Kind: "approval", Context: summary,
@@ -178,10 +217,38 @@ func (w *watcher) renderPrompts(b *strings.Builder, ps []prompt, now time.Time, 
 			}
 			fmt.Fprintf(b, "      %s %s\n", w.p.c(sgrDim, "why:"), r)
 		}
+		w.renderDraft(b, pr.Draft)
 		fmt.Fprintf(b, "      %s %s\n", w.p.c(sgrYellow, "→"), w.p.c(sgrBold, pr.Command))
 		if pr.Reject != "" {
 			fmt.Fprintf(b, "      %s\n", w.p.c(sgrDim, "to refuse it: "+pr.Reject))
 		}
+	}
+}
+
+// renderDraft prints a question's drafted answer under it: the first lines
+// and the sources. Sending it stays a person's reply (the dashboard's Send,
+// or the reply command with the text).
+func (w *watcher) renderDraft(b *strings.Builder, d *promptDraft) {
+	if d == nil {
+		return
+	}
+	head := "draft:"
+	if d.DraftedBy != "" {
+		head = "draft by " + d.DraftedBy + ":"
+	}
+	for i, line := range strings.Split(d.Text, "\n") {
+		if i == watchDraftLinesShown {
+			fmt.Fprintf(b, "      %s\n", w.p.c(sgrDim, "… the rest in the dashboard's Needs you lane"))
+			break
+		}
+		if i == 0 {
+			fmt.Fprintf(b, "      %s %s\n", w.p.c(sgrDim, head), clip(line, 160))
+			continue
+		}
+		fmt.Fprintf(b, "      %s %s\n", strings.Repeat(" ", len(head)), clip(line, 160))
+	}
+	if len(d.Sources) > 0 {
+		fmt.Fprintf(b, "      %s %s\n", w.p.c(sgrDim, "from:"), strings.Join(d.Sources, ", "))
 	}
 }
 

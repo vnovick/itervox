@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   RequestTracker,
   actionsFor,
+  draftDetail,
   noIcons,
   notificationText,
   plainText,
@@ -230,5 +231,62 @@ describe('status bar', () => {
     assert.equal(w(26 * 3600_000), '1d 2h');
     assert.equal(waitedFor(row({ waitingSince: undefined }), SAMPLE_NOW), undefined);
     assert.equal(waitedFor(row({ waitingSince: 'yesterday' }), SAMPLE_NOW), undefined);
+  });
+});
+
+describe('a drafted answer (suggest_input)', () => {
+  const draft = {
+    text: 'Keep the ISO format, as on DEMO-2.\nThe other one is only for display.',
+    sources: ['issue:DEMO-2', 'https://example.com/adr/7'],
+    draftedBy: 'manager',
+  };
+
+  it('is read on questions only, within the daemon bounds', () => {
+    const rows = readNeedsYou([
+      { kind: 'question', identifier: 'DEMO-4', summary: 'Which format?', suggestion: draft },
+      { kind: 'approval', identifier: 'DEMO-7', summary: 'Deploy?', suggestion: draft },
+      {
+        kind: 'question',
+        identifier: 'DEMO-8',
+        summary: 'Too long?',
+        suggestion: { text: 'x'.repeat(3001) },
+      },
+      {
+        kind: 'question',
+        identifier: 'DEMO-9',
+        summary: 'Odd sources?',
+        suggestion: {
+          text: 'Yes.',
+          sources: ['DEMO-1', 7, '', 'y'.repeat(301), ...Array(10).fill('DEMO-2')],
+        },
+      },
+    ]);
+    assert.deepEqual(rows[0]?.suggestion, draft);
+    assert.equal(rows[1]?.suggestion, undefined, 'an approval never takes a draft');
+    assert.equal(rows[2]?.suggestion, undefined, 'a draft past the bounds is dropped');
+    assert.deepEqual(rows[3]?.suggestion?.sources, ['DEMO-1', ...Array(7).fill('DEMO-2')]);
+  });
+
+  it('adds Send draft for a question, never for an approval or a viewer', () => {
+    assert.deepEqual(actionsFor('question', true, true), ['send-draft', 'reply', 'open']);
+    assert.deepEqual(actionsFor('question', true, false), ['reply', 'open']);
+    assert.deepEqual(actionsFor('approval', true, true), ['approve', 'reject', 'open']);
+    assert.deepEqual(actionsFor('question', false, true), ['open']);
+  });
+
+  it('says a draft is ready, and keeps the request the same when it arrives', () => {
+    const plain = row();
+    const drafted = row({ suggestion: draft });
+    assert.match(notificationText(drafted), /A drafted answer is ready\.$/);
+    assert.equal(requestKey(drafted), requestKey(plain), 'a draft arriving is not a new request');
+  });
+
+  it('shows the whole draft as plain text before it goes', () => {
+    const text = draftDetail(
+      row({ suggestion: { ...draft, text: 'See [the ADR](command:workbench.action.quit).' } }),
+    );
+    assert.match(text, /See \[the ADR\] \(command:/, 'no link the editor would run');
+    assert.match(text, /Drafted by manager, from: issue:DEMO-2, https:\/\/example\.com\/adr\/7$/);
+    assert.equal(draftDetail(row()), '');
   });
 });
