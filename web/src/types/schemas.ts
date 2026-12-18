@@ -548,6 +548,11 @@ export const AutomationFilterSchema = z.object({
   // rejects it on other types. Skip stale entries (queued > N minutes ago)
   // and drive the dashboard's stale badge.
   maxAgeMinutes: z.number().optional(),
+  // tracker_comment_added only (filter.body_contains / body_regex): the
+  // comment body must contain one of bodyContains (case-insensitive) and match
+  // bodyRegex. The server validator rejects both on other triggers.
+  bodyContains: z.array(z.string()).optional(),
+  bodyRegex: z.string().optional(),
   // #173 PR-event filters; the server validator rejects each on other triggers.
   checkNames: z.array(z.string()).optional(),
   conclusions: z.array(z.string()).optional(),
