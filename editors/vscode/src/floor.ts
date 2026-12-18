@@ -6,7 +6,14 @@
 // package's types.
 
 /** The states this extension shows (a subset of the package's CrewState). */
-export type CrewState = 'running' | 'reviewing' | 'input' | 'approval' | 'retrying' | 'paused';
+export type CrewState =
+  | 'running'
+  | 'reviewing'
+  | 'input'
+  | 'approval'
+  | 'done'
+  | 'retrying'
+  | 'paused';
 
 /** One person on the Floor. */
 export interface FloorAgent {
@@ -17,8 +24,11 @@ export interface FloorAgent {
   profile: string;
   backend: string;
   state: CrewState;
-  /** A striped page while it waits to retry, a ticket while an approval is held. */
-  carry?: 'partial' | 'ticket';
+  /**
+   * A striped page while it waits to retry, a ticket while an approval is
+   * held, the page of finished work while it waits for your review.
+   */
+  carry?: 'partial' | 'ticket' | 'page';
 }
 
 /** Who is where. */

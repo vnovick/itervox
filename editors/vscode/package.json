@@ -1,7 +1,7 @@
 {
   "name": "itervox-crew",
   "displayName": "Itervox Crew",
-  "description": "Your Itervox agents in the editor: who is working, the ones waiting on you in the status bar and in notifications (answer them right there), and the crew Floor in a panel.",
+  "description": "Your Itervox agents in the editor: who is working, the ones waiting on you in the status bar and in notifications (answer them right there), the work that waits for your review as diffs with line comments you send to the agent, and the crew Floor in a panel.",
   "version": "0.1.0",
   "publisher": "itervox",
   "license": "Apache-2.0",
@@ -23,12 +23,15 @@
   "keywords": [
     "itervox",
     "agents",
+    "code review",
     "pixel-art"
   ],
   "main": "./out/extension.js",
   "activationEvents": [
     "workspaceContains:.itervox/dashboard_url",
-    "workspaceContains:WORKFLOW.md"
+    "workspaceContains:WORKFLOW.md",
+    "onUri",
+    "onFileSystem:itervox-review"
   ],
   "extensionKind": [
     "workspace"
@@ -36,11 +39,46 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "The extension reads .itervox/dashboard_url and .itervox/.env from the workspace and sends the access token to the address it finds there."
+      "description": "The extension reads .itervox/dashboard_url and .itervox/.env from the workspace, sends the access token to the address it finds there, and runs git in the workspace."
     },
     "virtualWorkspaces": false
   },
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "itervox",
+          "title": "Itervox",
+          "icon": "media/itervox.svg"
+        }
+      ],
+      "panel": [
+        {
+          "id": "itervox-crew",
+          "title": "Crew",
+          "icon": "media/itervox.svg"
+        }
+      ]
+    },
+    "views": {
+      "itervox": [
+        {
+          "id": "itervox.crew.ready",
+          "name": "Ready for review"
+        },
+        {
+          "id": "itervox.crew.waiting",
+          "name": "Waiting on you"
+        }
+      ],
+      "itervox-crew": [
+        {
+          "type": "webview",
+          "id": "itervox.crew.floor",
+          "name": "Floor"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "itervox.crew.show",
@@ -56,20 +94,171 @@
         "command": "itervox.crew.setToken",
         "title": "Set access token",
         "category": "Itervox"
+      },
+      {
+        "command": "itervox.crew.review",
+        "title": "Review an issue",
+        "category": "Itervox"
+      },
+      {
+        "command": "itervox.crew.review.refresh",
+        "title": "Refresh the review list",
+        "category": "Itervox",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "itervox.crew.review.send",
+        "title": "Send review to agent",
+        "category": "Itervox",
+        "icon": "$(send)"
+      },
+      {
+        "command": "itervox.crew.review.checkout",
+        "title": "Check out branch",
+        "category": "Itervox",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "itervox.crew.review.discard",
+        "title": "Discard review",
+        "category": "Itervox",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "itervox.crew.review.openPR",
+        "title": "Open pull request",
+        "category": "Itervox",
+        "icon": "$(git-pull-request)"
+      },
+      {
+        "command": "itervox.crew.review.openFile",
+        "title": "Open the diff",
+        "category": "Itervox"
+      },
+      {
+        "command": "itervox.crew.review.comment",
+        "title": "Add to review",
+        "category": "Itervox"
+      },
+      {
+        "command": "itervox.crew.review.deleteComment",
+        "title": "Delete comment",
+        "category": "Itervox",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "itervox.crew.answer",
+        "title": "Answer",
+        "category": "Itervox"
+      },
+      {
+        "command": "itervox.crew.openDashboard",
+        "title": "Open dashboard",
+        "category": "Itervox"
       }
     ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "itervox.crew.review.openFile",
+          "when": "false"
+        },
+        {
+          "command": "itervox.crew.review.comment",
+          "when": "false"
+        },
+        {
+          "command": "itervox.crew.review.deleteComment",
+          "when": "false"
+        },
+        {
+          "command": "itervox.crew.answer",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "itervox.crew.review.refresh",
+          "when": "view == itervox.crew.ready",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "itervox.crew.review.send",
+          "when": "view == itervox.crew.ready && viewItem =~ /\\bdraft\\b/",
+          "group": "inline@1"
+        },
+        {
+          "command": "itervox.crew.review.openPR",
+          "when": "view == itervox.crew.ready && viewItem =~ /\\bpr\\b/",
+          "group": "inline@2"
+        },
+        {
+          "command": "itervox.crew.review.checkout",
+          "when": "view == itervox.crew.ready && viewItem =~ /^review\\b/",
+          "group": "inline@3"
+        },
+        {
+          "command": "itervox.crew.review.discard",
+          "when": "view == itervox.crew.ready && viewItem =~ /\\bdraft\\b/",
+          "group": "inline@4"
+        },
+        {
+          "command": "itervox.crew.review.send",
+          "when": "view == itervox.crew.ready && viewItem =~ /\\bdraft\\b/",
+          "group": "1_review@1"
+        },
+        {
+          "command": "itervox.crew.review.openPR",
+          "when": "view == itervox.crew.ready && viewItem =~ /\\bpr\\b/",
+          "group": "1_review@2"
+        },
+        {
+          "command": "itervox.crew.review.checkout",
+          "when": "view == itervox.crew.ready && viewItem =~ /^review\\b/",
+          "group": "1_review@3"
+        },
+        {
+          "command": "itervox.crew.review.discard",
+          "when": "view == itervox.crew.ready && viewItem =~ /\\bdraft\\b/",
+          "group": "1_review@4"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "itervox.crew.review.send",
+          "when": "resourceScheme == itervox-review",
+          "group": "navigation"
+        }
+      ],
+      "comments/commentThread/context": [
+        {
+          "command": "itervox.crew.review.comment",
+          "when": "commentController == itervox.review",
+          "group": "inline"
+        }
+      ],
+      "comments/comment/title": [
+        {
+          "command": "itervox.crew.review.deleteComment",
+          "when": "commentController == itervox.review && comment == draft",
+          "group": "inline"
+        }
+      ]
+    },
     "configuration": {
       "title": "Itervox Crew",
       "properties": {
         "itervox.crew.statusBar": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Show in the status bar how many agents are working and how many wait on you."
+          "markdownDescription": "Show in the status bar how many agents are working, how many wait on you and how many issues wait for your review."
         },
         "itervox.crew.notifications": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Show a notification when an agent asks a question or waits for an approval, with **Reply**, **Approve** and **Reject** (they need an operator token)."
+          "markdownDescription": "Show a notification when an agent asks a question or waits for an approval, with **Reply**, **Approve** and **Reject** (they need an operator token), and when an issue becomes ready for your review."
         }
       }
     }
@@ -79,6 +268,7 @@
     "test": "node scripts/build.mjs && node scripts/test.mjs",
     "check:webview": "node scripts/check-webview.mjs",
     "check:daemon": "node scripts/check-daemon.mjs",
+    "check:review": "node scripts/check-review.mjs",
     "vscode:prepublish": "node scripts/build.mjs"
   },
   "devDependencies": {

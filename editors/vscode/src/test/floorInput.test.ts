@@ -38,7 +38,52 @@ describe('toFloorInput', () => {
     ]);
     assert.deepEqual(who(input.help), ['DEMO-4:worker input']);
     assert.deepEqual(who(input.lobby), ['DEMO-5:worker retrying', 'DEMO-6:worker paused']);
-    assert.deepEqual(headcount(input), { working: 3, help: 1, lobby: 2 });
+    assert.deepEqual(headcount(input), { working: 3, help: 1, review: 0, lobby: 2 });
+  });
+
+  it('stands the issues ready for review at the help desk, done, holding their page', () => {
+    const s = readSnapshot({
+      ...sampleState(),
+      history: [
+        {
+          identifier: 'DEMO-7',
+          finishedAt: '2026-12-18T11:00:00Z',
+          kind: 'worker',
+          profileName: 'builder',
+          backend: 'codex',
+          title: 'Export to CSV',
+        },
+      ],
+    });
+    assert.ok(s);
+    const input = toFloorInput(s, [
+      { identifier: 'DEMO-7', title: 'Add CSV export' },
+      { identifier: 'DEMO-8', title: 'Fix the footer' },
+      // A stale ready list never moves a running or retrying agent.
+      { identifier: 'DEMO-1', title: 'Add a dark theme' },
+      { identifier: 'DEMO-5', title: 'Retried' },
+      // A paused issue that is ready stands at the help desk, not in the lobby.
+      { identifier: 'DEMO-6', title: 'Paused' },
+    ]);
+    assert.deepEqual(who(input.help), [
+      'DEMO-4:worker input',
+      'DEMO-7:worker done',
+      'DEMO-8:worker done',
+      'DEMO-6:worker done',
+    ]);
+    const done = input.help.filter((a) => a.state === 'done');
+    assert.deepEqual(
+      done.map((a) => [a.title, a.carry, a.profile, a.backend]),
+      [
+        // Its last run's face and title; the tracker's title when no run knows one.
+        ['Export to CSV', 'page', 'builder', 'codex'],
+        ['Fix the footer', 'page', 'default', 'claude'],
+        ['Paused', 'page', 'default', 'claude'],
+      ],
+    );
+    assert.deepEqual(who(input.local), ['DEMO-1:worker running', 'DEMO-2:reviewer reviewing']);
+    assert.deepEqual(who(input.lobby), ['DEMO-5:worker retrying']);
+    assert.deepEqual(headcount(input), { working: 3, help: 1, review: 3, lobby: 1 });
   });
 
   it('keys a person by issue and run kind, so a worker and its reviewer are two people', () => {

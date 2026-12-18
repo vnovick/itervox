@@ -3,9 +3,10 @@ name: VS Code extension
 # editors/vscode, Itervox Crew for VS Code and Cursor: built with the
 # <itervox-floor> bundle it loads (web/packages/pixel-crew), unit tested,
 # its panel page checked in Chromium under its own Content-Security-Policy,
-# and packaged as a .vsix, kept as the run's artifact. The daemon job runs
-# its answers (reply, approve, reject) against a real itervox with a
-# stand-in agent, so it also runs when the daemon files it reads change.
+# review checked against real git and a fake daemon, and packaged as a
+# .vsix, kept as the run's artifact. The daemon job runs its answers (reply,
+# approve, reject) and a review against a real itervox with a stand-in
+# agent, so it also runs when the daemon files it reads change.
 # Nothing here publishes it.
 
 on:
@@ -17,6 +18,8 @@ on:
       - 'internal/server/summary.go'
       - 'internal/server/needs_you.go'
       - 'internal/server/route_scopes.go'
+      - 'internal/server/review_continue.go'
+      - 'internal/server/change_review.go'
       - '.github/workflows/vscode-extension.yml'
   pull_request:
     branches: [main, "v[0-9]*"]
@@ -26,6 +29,8 @@ on:
       - 'internal/server/summary.go'
       - 'internal/server/needs_you.go'
       - 'internal/server/route_scopes.go'
+      - 'internal/server/review_continue.go'
+      - 'internal/server/change_review.go'
       - '.github/workflows/vscode-extension.yml'
   workflow_dispatch:
 
@@ -78,6 +83,10 @@ jobs:
       - name: The panel's page in Chromium
         working-directory: editors/vscode
         run: pnpm check:webview
+
+      - name: Review against real git
+        working-directory: editors/vscode
+        run: pnpm check:review
 
       - name: Package the .vsix
         working-directory: editors/vscode
@@ -132,6 +141,6 @@ jobs:
           pnpm --dir editors/vscode install --frozen-lockfile
           pnpm --dir editors/vscode run build
 
-      - name: Reply, approve and reject against the daemon
+      - name: Reply, approve, reject and review against the daemon
         working-directory: editors/vscode
         run: pnpm check:daemon

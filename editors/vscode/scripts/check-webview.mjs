@@ -11,6 +11,8 @@
 //   - the panel's colours follow VS Code's theme variables
 //   - clicking a person posts { type: 'select', identifier }
 //   - cues play (sparks on DEMO-1, fireworks over the city)
+//   - work ready for review stands at the help desk holding its page, is
+//     counted, and a click on it posts its identifier
 //   - an error status shows its text and the "Set access token" button
 //   - the page asked for nothing outside its own files, the CSP refused
 //     nothing and nothing logged an error
@@ -93,8 +95,8 @@ const html = renderHtml({
 });
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css' };
 
-/** A page showing the panel at `viewport`, with what it posts, logs and asks for. */
-async function openPanel(browser, viewport) {
+/** A page showing the panel at `viewport` (first Floor: `floorInput`), with what it posts, logs and asks for. */
+async function openPanel(browser, viewport, floorInput = input) {
   const page = await browser.newPage({ viewport });
   const seen = { errors: [], outside: [] };
   page.on('console', (m) => {
@@ -137,7 +139,7 @@ async function openPanel(browser, viewport) {
       window.postMessage({ type: 'status', status }, '*');
       window.postMessage({ type: 'floor', input: floorInput }, '*');
     },
-    [statusConnected(BASE, input), input],
+    [statusConnected(BASE, floorInput), floorInput],
   );
   await page.waitForFunction(
     () =>
@@ -315,9 +317,41 @@ try {
   checkDrawn(dn, 420);
   check(dn.orientation === 'portrait', `420 px panel is ${dn.orientation}`);
 
+  // Work that waits for your review stands at the help desk, done, holding
+  // its page; a click on it posts its identifier like anyone else's.
+  const withReady = toFloorInput(snap, [
+    { identifier: 'DEMO-7', title: 'Add CSV export' },
+    { identifier: 'DEMO-8', title: 'Fix the footer' },
+  ]);
+  const reviews = await openPanel(browser, { width: 1100, height: 800 }, withReady);
+  const dr = await inspect(reviews.page);
+  const held = withReady.help.filter((a) => a.state === 'done' && a.carry === 'page');
+  check(
+    held.length === 2 && dr.fg.inked > 0 && dr.label === `The floor: ${String(people + 2)} agents.`,
+    `two people hold their page at the help desk: canvas label "${dr.label}"`,
+  );
+  check(dr.where.includes('· 1 waiting on you · 2 to review ·'), `header "${dr.where}"`);
+  const LR = computeFloorLayout(withReady, 0, dr.orientation);
+  const pr = LR.people.find((x) => x.identifier === 'DEMO-7');
+  const sr = dr.rect.height / LR.h;
+  await reviews.page.mouse.click(dr.rect.left + (pr.x + 7) * sr, dr.rect.top + (pr.y + 9) * sr);
+  await reviews.page
+    .waitForFunction(() => window.__posted.some((m) => m.type === 'select'), null, {
+      timeout: 3000,
+    })
+    .catch(() => undefined);
+  const picked = await reviews.page.evaluate(
+    () => window.__posted.find((m) => m.type === 'select') ?? null,
+  );
+  check(
+    picked?.identifier === 'DEMO-7',
+    `clicking DEMO-7 at the help desk posted ${JSON.stringify(picked)}`,
+  );
+
   for (const [name, { page: pg, seen }] of [
     ['wide', wide],
     ['narrow', narrow],
+    ['review', reviews],
   ]) {
     const violations = await pg.evaluate(() => window.__violations);
     check(

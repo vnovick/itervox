@@ -1,8 +1,10 @@
 // A stand-in for the `vscode` module, with only what src/extension.ts uses,
 // so the extension's wiring runs under Node's test runner: commands, the
-// webview panel and its messages, secret storage, the workspace's files and
-// settings, opening links, the status bar, and notifications and quick
-// picks whose buttons a test answers (`respond`, `pick`).
+// webview panel and view and their messages, secret and workspace storage,
+// the workspace's files and settings, opening links, the status bar, tree
+// views, the comments API, text document content providers and the
+// documents they make, the URI handler, and notifications and quick picks
+// whose buttons a test answers (`respond`, `pick`, `quickPick`).
 
 type Listener<T> = (e: T) => unknown;
 
@@ -15,22 +17,215 @@ class Emitter<T> {
   fire(e: T): void {
     for (const fn of this.#listeners) fn(e);
   }
+  dispose(): void {
+    this.#listeners.clear();
+  }
 }
 
-/** A Uri over a URL string. toString(true) decodes like VS Code's: # and ? in the query stay encoded. */
+/**
+ * A Uri over a URL string, or over its parts (Uri.from). toString(true)
+ * decodes like VS Code's: # and ? in the query stay encoded.
+ */
 export class FakeUri {
-  constructor(readonly value: string) {}
+  readonly #parts: { scheme: string; path: string; query: string } | undefined;
+  constructor(
+    readonly value: string,
+    parts?: { scheme: string; path: string; query: string },
+  ) {
+    this.#parts = parts;
+  }
   static parse(value: string): FakeUri {
     return new FakeUri(value);
   }
+  static from(c: { scheme: string; path?: string; query?: string }): FakeUri {
+    const parts = { scheme: c.scheme, path: c.path ?? '', query: c.query ?? '' };
+    return new FakeUri(`${c.scheme}:${parts.path}${parts.query ? `?${parts.query}` : ''}`, parts);
+  }
   static joinPath(base: FakeUri, ...parts: string[]): FakeUri {
     return new FakeUri(`${base.value.replace(/\/+$/, '')}/${parts.join('/')}`);
+  }
+  get scheme(): string {
+    return this.#parts?.scheme ?? this.value.slice(0, this.value.indexOf(':'));
+  }
+  get path(): string {
+    return this.#parts?.path ?? decodeURIComponent(new URL(this.value).pathname);
+  }
+  get query(): string {
+    return this.#parts?.query ?? decodeURIComponent(new URL(this.value).search.slice(1));
+  }
+  get fsPath(): string {
+    return this.path;
   }
   toString(skipEncoding?: boolean): string {
     if (!skipEncoding) return this.value;
     const u = new URL(this.value);
     const query = decodeURIComponent(u.search.slice(1)).replace(/[#?]/g, encodeURIComponent);
     return `${u.protocol}//${u.host}${decodeURIComponent(u.pathname)}${u.search ? `?${query}` : ''}`;
+  }
+}
+
+export class Position {
+  constructor(
+    readonly line: number,
+    readonly character: number,
+  ) {}
+}
+
+export class Range {
+  readonly start: Position;
+  readonly end: Position;
+  constructor(startLine: number, startCharacter: number, endLine: number, endCharacter: number) {
+    this.start = new Position(startLine, startCharacter);
+    this.end = new Position(endLine, endCharacter);
+  }
+}
+
+export class ThemeIcon {
+  constructor(
+    readonly id: string,
+    readonly color?: { id: string },
+  ) {}
+}
+
+export class TreeItem {
+  description?: string;
+  tooltip?: string;
+  iconPath?: ThemeIcon;
+  command?: { command: string; title: string; arguments?: unknown[] };
+  contextValue?: string;
+  id?: string;
+  constructor(
+    readonly label: string,
+    readonly collapsibleState: number,
+  ) {}
+}
+
+export interface FakeTreeDataProvider<T> {
+  getChildren(node?: T): T[] | Promise<T[]>;
+  getTreeItem(node: T): TreeItem;
+  getParent?(node: T): T | undefined;
+  onDidChangeTreeData?: (fn: (e: unknown) => unknown) => { dispose(): unknown };
+}
+
+export class FakeTreeView<T = unknown> {
+  message: string | undefined;
+  badge: { value: number; tooltip: string } | undefined;
+  visible = false;
+  readonly reveals: { node: T; options: unknown }[] = [];
+  readonly #visibility = new Emitter<{ visible: boolean }>();
+  readonly onDidChangeVisibility = this.#visibility.event;
+  constructor(
+    readonly id: string,
+    readonly options: { treeDataProvider: FakeTreeDataProvider<T> },
+  ) {}
+  get provider(): FakeTreeDataProvider<T> {
+    return this.options.treeDataProvider;
+  }
+  setVisible(visible: boolean): void {
+    this.visible = visible;
+    this.#visibility.fire({ visible });
+  }
+  async reveal(node: T, options: unknown): Promise<void> {
+    this.reveals.push({ node, options });
+  }
+  dispose(): void {}
+}
+
+/** A document a content provider made (or the test opened). */
+export class FakeDocument {
+  readonly lines: string[];
+  constructor(
+    readonly uri: FakeUri,
+    readonly text: string,
+  ) {
+    this.lines = text.split(/\r?\n/);
+  }
+  get lineCount(): number {
+    return this.lines.length;
+  }
+  getText(): string {
+    return this.text;
+  }
+  lineAt(i: number): { text: string } {
+    return { text: this.lines[i] ?? '' };
+  }
+}
+
+export class FakeThread {
+  label: string | undefined;
+  contextValue: string | undefined;
+  canReply = true;
+  collapsibleState = 0;
+  disposed = false;
+  constructor(
+    readonly uri: FakeUri,
+    readonly range: Range,
+    public comments: { body: string; label?: string; contextValue?: string }[],
+  ) {}
+  dispose(): void {
+    this.disposed = true;
+  }
+}
+
+export class FakeCommentController {
+  commentingRangeProvider:
+    | { provideCommentingRanges(doc: FakeDocument, token: unknown): unknown }
+    | undefined;
+  options: unknown;
+  readonly threads: FakeThread[] = [];
+  disposed = false;
+  constructor(
+    readonly id: string,
+    readonly label: string,
+  ) {}
+  createCommentThread(uri: FakeUri, range: Range, comments: FakeThread['comments']): FakeThread {
+    const t = new FakeThread(uri, range, comments);
+    this.threads.push(t);
+    return t;
+  }
+  dispose(): void {
+    this.disposed = true;
+  }
+}
+
+/** A quick pick made with createQuickPick: a test picks items, types a value and accepts. */
+export class FakeQuickPick<T = { label: string; kind?: number }> {
+  title: string | undefined;
+  placeholder: string | undefined;
+  value = '';
+  items: T[] = [];
+  selectedItems: T[] = [];
+  activeItems: T[] = [];
+  canSelectMany = false;
+  busy = false;
+  ignoreFocusOut = false;
+  matchOnDescription = false;
+  matchOnDetail = false;
+  visible = false;
+  disposed = false;
+  readonly #accept = new Emitter<void>();
+  readonly #hide = new Emitter<void>();
+  readonly onDidAccept = this.#accept.event;
+  readonly onDidHide = this.#hide.event;
+  readonly onDidChangeSelection = new Emitter<T[]>().event;
+  readonly onDidChangeValue = new Emitter<string>().event;
+  constructor(readonly shown: (qp: FakeQuickPick<T>) => void) {}
+  show(): void {
+    this.visible = true;
+    this.shown(this);
+  }
+  hide(): void {
+    if (!this.visible) return;
+    this.visible = false;
+    this.#hide.fire();
+  }
+  dispose(): void {
+    this.disposed = true;
+    this.hide();
+  }
+  /** The person presses Enter. */
+  accept(): void {
+    this.#accept.fire();
   }
 }
 
@@ -44,6 +239,7 @@ export class FakePanel {
   readonly webview = {
     html: '',
     cspSource: 'https://webview.test',
+    options: {} as unknown,
     asWebviewUri: (uri: FakeUri) =>
       new FakeUri(`https://webview.test${new URL(uri.value).pathname}`),
     postMessage: async (msg: unknown) => {
@@ -72,6 +268,39 @@ export class FakePanel {
   }
   reveal(): void {
     this.revealed++;
+  }
+  dispose(): void {
+    this.#dispose.fire();
+  }
+}
+
+/** A webview view (the bottom panel's): the same page, shown and hidden by the editor. */
+export class FakeWebviewView {
+  readonly posted: unknown[] = [];
+  readonly #message = new Emitter<unknown>();
+  readonly #visibility = new Emitter<void>();
+  readonly #dispose = new Emitter<void>();
+  readonly webview = {
+    html: '',
+    cspSource: 'https://webview.test',
+    options: {} as { enableScripts?: boolean; localResourceRoots?: FakeUri[] },
+    asWebviewUri: (uri: FakeUri) =>
+      new FakeUri(`https://webview.test${new URL(uri.value).pathname}`),
+    postMessage: async (msg: unknown) => {
+      this.posted.push(msg);
+      return true;
+    },
+    onDidReceiveMessage: this.#message.event,
+  };
+  readonly onDidChangeVisibility = this.#visibility.event;
+  readonly onDidDispose = this.#dispose.event;
+  constructor(public visible = true) {}
+  receive(msg: unknown): void {
+    this.#message.fire(msg);
+  }
+  setVisible(visible: boolean): void {
+    this.visible = visible;
+    this.#visibility.fire();
   }
   dispose(): void {
     this.#dispose.fire();
@@ -122,6 +351,8 @@ export function fakeVscode(opts: {
   files: Map<string, string>;
 }) {
   const commands = new Map<string, (...args: unknown[]) => unknown>();
+  /** Every executeCommand call, registered or not (vscode.diff, view focus). */
+  const executed: unknown[][] = [];
   const panels: FakePanel[] = [];
   const opened: (FakeUri | string)[] = [];
   const messages: string[] = [];
@@ -131,13 +362,30 @@ export function fakeVscode(opts: {
   const secretChange = new Emitter<{ key: string }>();
   const notes: Note[] = [];
   const picks: Pick[] = [];
+  const quickPicks: FakeQuickPick[] = [];
   const statusItems: FakeStatusBarItem[] = [];
+  const treeViews = new Map<string, FakeTreeView>();
+  const controllers: FakeCommentController[] = [];
+  const contentProviders = new Map<
+    string,
+    { provideTextDocumentContent(uri: FakeUri, token: unknown): unknown }
+  >();
+  const viewProviders = new Map<
+    string,
+    { resolveWebviewView(view: FakeWebviewView, ctx: unknown, token: unknown): unknown }
+  >();
+  const uriHandlers: { handleUri(uri: FakeUri): unknown }[] = [];
+  const documents: FakeDocument[] = [];
+  const docOpened = new Emitter<FakeDocument>();
   const settings = new Map<string, unknown>();
   const configChange = new Emitter<{ affectsConfiguration(section: string): boolean }>();
+  const workspaceState = new Map<string, unknown>();
   /** Which button a notification gets (undefined: dismissed). */
   const answers = {
     respond: (_note: Note): string | undefined => undefined,
     pick: (_pick: Pick): unknown => undefined,
+    /** Called when a createQuickPick pick is shown. */
+    quickPick: (_qp: FakeQuickPick): void => undefined,
   };
   const notify =
     (level: Note['level']) =>
@@ -152,9 +400,32 @@ export function fakeVscode(opts: {
       return answers.respond(note);
     };
 
+  /** The document `uri` is (made by its content provider the first time). */
+  const openTextDocument = async (uri: FakeUri): Promise<FakeDocument> => {
+    const known = documents.find((d) => d.uri.toString() === uri.toString());
+    if (known) return known;
+    const provider = contentProviders.get(uri.scheme);
+    if (!provider) throw new Error(`no content provider for ${uri.scheme}`);
+    const text = await provider.provideTextDocumentContent(uri, {});
+    const doc = new FakeDocument(uri, String(text));
+    documents.push(doc);
+    docOpened.fire(doc);
+    return doc;
+  };
+
   const api = {
     Uri: FakeUri,
+    Range,
+    Position,
+    ThemeIcon,
+    TreeItem,
+    EventEmitter: Emitter,
     ViewColumn: { Beside: -2 },
+    TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
+    CommentMode: { Editing: 0, Preview: 1 },
+    CommentThreadCollapsibleState: { Collapsed: 0, Expanded: 1 },
+    QuickPickItemKind: { Separator: -1, Default: 0 },
+    ProgressLocation: { SourceControl: 1, Window: 10, Notification: 15 },
     workspace: {
       workspaceFolders: opts.folders.map((f, index) => ({
         uri: new FakeUri(f.uri),
@@ -173,6 +444,25 @@ export function fakeVscode(opts: {
           (settings.has(`${section}.${key}`) ? settings.get(`${section}.${key}`) : fallback) as T,
       }),
       onDidChangeConfiguration: configChange.event,
+      registerTextDocumentContentProvider: (
+        scheme: string,
+        provider: { provideTextDocumentContent(uri: FakeUri, token: unknown): unknown },
+      ) => {
+        contentProviders.set(scheme, provider);
+        return { dispose: () => contentProviders.delete(scheme) };
+      },
+      openTextDocument,
+      get textDocuments() {
+        return [...documents];
+      },
+      onDidOpenTextDocument: docOpened.event,
+    },
+    comments: {
+      createCommentController: (id: string, label: string) => {
+        const c = new FakeCommentController(id, label);
+        controllers.push(c);
+        return c;
+      },
     },
     StatusBarAlignment: { Left: 1, Right: 2 },
     ThemeColor: class {
@@ -189,6 +479,11 @@ export function fakeVscode(opts: {
         picks.push(p);
         return answers.pick(p);
       },
+      createQuickPick: () => {
+        const qp = new FakeQuickPick((shown) => queueMicrotask(() => answers.quickPick(shown)));
+        quickPicks.push(qp);
+        return qp;
+      },
       createWebviewPanel: (
         viewType: string,
         title: string,
@@ -199,6 +494,31 @@ export function fakeVscode(opts: {
         panels.push(panel);
         return panel;
       },
+      registerWebviewViewProvider: (
+        id: string,
+        provider: {
+          resolveWebviewView(view: FakeWebviewView, ctx: unknown, token: unknown): unknown;
+        },
+      ) => {
+        viewProviders.set(id, provider);
+        return { dispose: () => viewProviders.delete(id) };
+      },
+      createTreeView: (
+        id: string,
+        options: { treeDataProvider: FakeTreeDataProvider<unknown> },
+      ) => {
+        const view = new FakeTreeView(id, options);
+        treeViews.set(id, view);
+        return view;
+      },
+      registerUriHandler: (handler: { handleUri(uri: FakeUri): unknown }) => {
+        uriHandlers.push(handler);
+        return { dispose: () => uriHandlers.splice(uriHandlers.indexOf(handler), 1) };
+      },
+      withProgress: async <R>(
+        _options: unknown,
+        task: (progress: { report(v: unknown): void }, token: unknown) => Promise<R>,
+      ): Promise<R> => task({ report: () => undefined }, { isCancellationRequested: false }),
       createOutputChannel: () => ({ info: () => undefined, dispose: () => undefined }),
       showInputBox: async (options: unknown) => {
         inputPrompts.push(options);
@@ -213,7 +533,10 @@ export function fakeVscode(opts: {
         commands.set(id, fn);
         return { dispose: () => commands.delete(id) };
       },
-      executeCommand: async (id: string, ...args: unknown[]) => commands.get(id)?.(...args),
+      executeCommand: async (id: string, ...args: unknown[]) => {
+        executed.push([id, ...args]);
+        return commands.get(id)?.(...args);
+      },
     },
     env: {
       openExternal: async (target: FakeUri | string) => {
@@ -238,6 +561,16 @@ export function fakeVscode(opts: {
       },
       onDidChange: secretChange.event,
     },
+    workspaceState: {
+      get: <T>(key: string, fallback?: T): T | undefined =>
+        (workspaceState.has(key) ? workspaceState.get(key) : fallback) as T | undefined,
+      update: async (key: string, value: unknown) => {
+        if (value === undefined) workspaceState.delete(key);
+        // Stored as JSON, as VS Code keeps it.
+        else workspaceState.set(key, JSON.parse(JSON.stringify(value)) as unknown);
+      },
+      keys: () => [...workspaceState.keys()],
+    },
   };
 
   /** Changes a setting, as the Settings editor does. */
@@ -250,6 +583,7 @@ export function fakeVscode(opts: {
     api,
     context,
     commands,
+    executed,
     panels,
     opened,
     messages,
@@ -258,7 +592,16 @@ export function fakeVscode(opts: {
     secrets,
     notes,
     picks,
+    quickPicks,
     statusItems,
+    treeViews,
+    controllers,
+    contentProviders,
+    viewProviders,
+    uriHandlers,
+    documents,
+    openTextDocument,
+    workspaceState,
     answers,
     setSetting,
   };

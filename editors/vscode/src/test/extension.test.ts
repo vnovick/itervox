@@ -148,7 +148,13 @@ describe('extension', () => {
     } finally {
       Module._load = load;
     }
-    ext.activate(fake.context as never, { watchMs: 50, idleMs: 50 });
+    // The review list reads the state when the summary changes (pokeMs after
+    // it), and otherwise not within these tests.
+    ext.activate(fake.context as never, {
+      watchMs: 50,
+      idleMs: 50,
+      review: { intervalMs: 600_000, pokeMs: 10 },
+    });
   });
 
   after(async () => {
@@ -157,12 +163,44 @@ describe('extension', () => {
     if (envToken !== undefined) process.env.ITERVOX_API_TOKEN = envToken;
   });
 
-  it('registers its three commands', () => {
+  it('registers its commands', () => {
     assert.deepEqual([...fake.commands.keys()].sort(), [
+      'itervox.crew.answer',
       'itervox.crew.needsYou',
+      'itervox.crew.openDashboard',
+      'itervox.crew.review',
+      'itervox.crew.review.checkout',
+      'itervox.crew.review.comment',
+      'itervox.crew.review.deleteComment',
+      'itervox.crew.review.discard',
+      'itervox.crew.review.openFile',
+      'itervox.crew.review.openPR',
+      'itervox.crew.review.refresh',
+      'itervox.crew.review.send',
       'itervox.crew.setToken',
       'itervox.crew.show',
     ]);
+  });
+
+  it('contributes every command it registers, and the views it fills', () => {
+    const pkg = require('../../package.json') as {
+      contributes: { commands: { command: string }[]; views: Record<string, { id: string }[]> };
+    };
+    assert.deepEqual(
+      pkg.contributes.commands.map((c) => c.command).sort(),
+      [...fake.commands.keys()].sort(),
+    );
+    const views = Object.values(pkg.contributes.views).flatMap((v) => v.map((x) => x.id));
+    assert.deepEqual(views.sort(), [
+      'itervox.crew.floor',
+      'itervox.crew.ready',
+      'itervox.crew.waiting',
+    ]);
+    assert.deepEqual([...fake.treeViews.keys()].sort(), [
+      'itervox.crew.ready',
+      'itervox.crew.waiting',
+    ]);
+    assert.deepEqual([...fake.viewProviders.keys()], ['itervox.crew.floor']);
   });
 
   it('says in the status bar that the daemon needs a token', async () => {
@@ -207,11 +245,18 @@ describe('extension', () => {
       items: ['Reply…', 'Open'],
       options: undefined,
     });
+    await sleep(100);
+    const states = count('/api/v1/state');
+    const summaries = count('/api/v1/summary');
     await sleep(300);
     assert.equal(notesAbout('DEMO-4').length, 1, 'one notification per request');
-    assert.ok(count('/api/v1/summary') >= 3, 'the summary is read in the background');
+    assert.ok(count('/api/v1/summary') >= summaries + 3, 'the summary is read in the background');
     assert.equal(count('/api/v1/whoami'), 1, 'the scope is read once per token');
-    assert.equal(count('/api/v1/state'), 0, 'the background never reads the whole state');
+    assert.equal(
+      count('/api/v1/state'),
+      states,
+      'while the summary does not change, the background does not read the whole state',
+    );
   });
 
   it('opens the panel beside the editor, and the page gets the Floor', async () => {
@@ -410,6 +455,7 @@ describe('extension', () => {
   it('polls the state only while the panel is visible', async () => {
     const panel = fake.panels[0];
     panel.setVisible(false);
+    await sleep(200); // a read the review list started on the last summary change ends
     const hidden = count('/api/v1/state');
     await sleep(2300);
     assert.equal(count('/api/v1/state'), hidden, 'no state read while hidden');
@@ -438,6 +484,7 @@ describe('extension', () => {
   it('stops polling when the panel is closed', async () => {
     const panel = fake.panels[0];
     panel.dispose();
+    await sleep(200); // a read the review list started on the last summary change ends
     const closed = count('/api/v1/state');
     await sleep(2300);
     assert.equal(count('/api/v1/state'), closed);

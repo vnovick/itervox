@@ -13,6 +13,10 @@
 //   - an operator's reply, approval and rejection are taken and leave the lane
 //   - the guardrail shim ran the approved command (a stub `terraform`) and
 //     not the rejected one
+//   - the answered issues, finished, are ready for review (the readiness
+//     rule over the daemon's own issue list and state), and the review the
+//     editor sends is refused with a viewer token and taken with an
+//     operator token
 //
 // No real agent CLI, tracker or model is used. Needs `pnpm build` first.
 //
@@ -54,7 +58,13 @@ if (!existsSync(bin)) {
   );
   process.exit(1);
 }
-for (const file of ['out/watcher.js', 'out/answer.js', 'out/client.js']) {
+for (const file of [
+  'out/watcher.js',
+  'out/answer.js',
+  'out/client.js',
+  'out/reviewWatcher.js',
+  'out/review.js',
+]) {
   if (!existsSync(join(ext, file))) {
     console.error(`daemon check: ${file} is missing; run \`pnpm build\` first`);
     process.exit(1);
@@ -64,6 +74,8 @@ const { SummaryWatcher } = require('../out/watcher.js');
 const { answer } = require('../out/answer.js');
 const { daemonClient, parseJSON } = require('../out/client.js');
 const { requestKey } = require('../out/needsYou.js');
+const { ReviewWatcher } = require('../out/reviewWatcher.js');
+const { reviewRequest, sendReview } = require('../out/review.js');
 
 /** The stand-in `claude`: stream-json lines, as itervox reads them. */
 const FAKE_CLAUDE = `#!/usr/bin/env node
@@ -308,6 +320,59 @@ try {
   check(
     again.ok === false && (again.why === 'gone' || again.why === 'changed'),
     `answering ${question.identifier} again sends nothing: ${JSON.stringify(again)}`,
+  );
+
+  // Review in the editor, against the same daemon: the issues whose agents
+  // finished are in the completion state (Done), so ready for review; the
+  // review the editor sends is refused with a viewer token and taken with
+  // an operator token.
+  const reviewWatch = new ReviewWatcher({
+    discover: async () => found(operator),
+    onChange: () => undefined,
+  });
+  const answeredIds = [question.identifier, approval.identifier, toReject.identifier];
+  let ready = [];
+  for (let i = 0; i < 60; i++) {
+    await reviewWatch.poll(true);
+    ready = reviewWatch.state.ready;
+    if (answeredIds.every((id) => ready.some((r) => r.identifier === id))) break;
+    await sleep(500);
+  }
+  check(
+    answeredIds.every((id) => ready.some((r) => r.identifier === id)) &&
+      ready.every(
+        (r) =>
+          r.why === 'completion-state' &&
+          r.state === 'Done' &&
+          /^itervox\/demo-\d+$/.test(r.branch),
+      ),
+    `ready for review (in Done, no agent on them): ${ready.map((r) => `${r.identifier} ${r.branch}`).join(', ')}`,
+  );
+  const target = approval.identifier;
+  const req = reviewRequest(
+    [
+      {
+        id: 'c1',
+        path: 'export.ts',
+        side: 'RIGHT',
+        line: 3,
+        body: 'Why upper case?',
+        quote: '+LINE 3',
+        head: '',
+      },
+    ],
+    'Otherwise fine.',
+    { moveToActive: true, alsoPostOnPR: false },
+  );
+  const asViewerReview = await sendReview(daemonClient(base, viewer), target, req);
+  check(
+    asViewerReview.ok === false && asViewerReview.why === 'scope',
+    `a viewer token's review is refused: ${JSON.stringify(asViewerReview)}`,
+  );
+  const asOperatorReview = await sendReview(daemonClient(base, operator), target, req);
+  check(
+    asOperatorReview.ok === true && asOperatorReview.delivery === 'queued',
+    `the operator's review of ${target} is taken (202): ${JSON.stringify(asOperatorReview)}`,
   );
 } catch (err) {
   failed = true;

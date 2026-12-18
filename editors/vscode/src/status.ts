@@ -127,9 +127,10 @@ export function statusNotASummary(base: string): Status {
 /** Connected: who is where. */
 export function statusConnected(base: string, input: FloorInput): Status {
   const n = headcount(input);
+  const review = n.review > 0 ? ` · ${String(n.review)} to review` : '';
   return {
     level: 'ok',
-    text: `${base} · ${String(n.working)} working · ${String(n.help)} waiting on you · ${String(n.lobby)} in the lobby`,
+    text: `${base} · ${String(n.working)} working · ${String(n.help)} waiting on you${review} · ${String(n.lobby)} in the lobby`,
     base,
   };
 }

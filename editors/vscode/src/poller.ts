@@ -7,9 +7,9 @@ import { newChoreographer, type Choreographer } from './cues';
 import type { Found } from './discovery';
 import { FEED_LIMIT, FeedReader, readFeedPage, type FeedPage } from './feed';
 import type { FloorInput } from './floor';
-import { toFloorInput } from './floorInput';
+import { toFloorInput, type ReadyPerson } from './floorInput';
 import type { HostMessage } from './messages';
-import { readSnapshot } from './snapshot';
+import { readSnapshot, type Snapshot } from './snapshot';
 import {
   LOOKING,
   apiError,
@@ -37,6 +37,8 @@ export interface PollerDeps {
   intervalMs?: number;
   /** A line for the output channel (never a token). */
   log?: (line: string) => void;
+  /** The issues ready for your review: at the help desk, holding their page. */
+  ready?: () => readonly ReadyPerson[];
 }
 
 export class CrewPoller {
@@ -49,6 +51,8 @@ export class CrewPoller {
   #gen = 0;
   #running = false;
   #floorJson = '';
+  /** The last snapshot read, and from which daemon: redraw() draws it again. */
+  #last: { base: string; snap: Snapshot } | undefined;
   /** What the page shows: sent again when it reloads (hidden, then shown). */
   floor: FloorInput | undefined;
   status: Status = LOOKING;
@@ -111,7 +115,18 @@ export class CrewPoller {
       this.#setStatus(statusNotASnapshot(base));
       return;
     }
-    const input = toFloorInput(snap);
+    this.#last = { base, snap };
+    this.#draw(base, snap);
+
+    const events = await this.#feed.read(snap.feedSeq, (since) => this.#page(base, token, since));
+    if (!live() || events.length === 0) return;
+    const cues = this.#choreo.fromFeed(events, snap, this.#now());
+    if (cues.length > 0) this.#deps.post({ type: 'cues', cues });
+  }
+
+  /** Hands the page the Floor for `snap` (and the ready list as it is now), if it changed. */
+  #draw(base: string, snap: Snapshot): void {
+    const input = toFloorInput(snap, this.#deps.ready?.() ?? []);
     const json = JSON.stringify(input);
     if (json !== this.#floorJson) {
       this.#floorJson = json;
@@ -119,11 +134,12 @@ export class CrewPoller {
       this.#deps.post({ type: 'floor', input });
     }
     this.#setStatus(statusConnected(base, input));
+  }
 
-    const events = await this.#feed.read(snap.feedSeq, (since) => this.#page(base, token, since));
-    if (!live() || events.length === 0) return;
-    const cues = this.#choreo.fromFeed(events, snap, this.#now());
-    if (cues.length > 0) this.#deps.post({ type: 'cues', cues });
+  /** Draws the last snapshot again, now: the ready list changed. */
+  redraw(): void {
+    if (this.#running && this.#last && this.base === this.#last.base)
+      this.#draw(this.#last.base, this.#last.snap);
   }
 
   #now(): number {
@@ -142,6 +158,8 @@ export class CrewPoller {
   }
 
   #setStatus(status: Status): void {
+    // A read that failed: redraw() must not bring back the last good one.
+    if (status.level !== 'ok') this.#last = undefined;
     const changed = JSON.stringify(status) !== JSON.stringify(this.status);
     this.status = status;
     if (!changed) return;

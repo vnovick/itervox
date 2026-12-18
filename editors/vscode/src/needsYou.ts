@@ -134,17 +134,35 @@ export interface StatusBarView {
   tooltip: string;
   /** Someone waits on you: the item is drawn as a warning. */
   attention: boolean;
+  /** What a click does: answer who waits, review, or show the crew. */
+  click: 'needsYou' | 'review' | 'show';
 }
 
-/** The status bar item for `sum`. */
-export function statusBarView(sum: Summary, now: number): StatusBarView {
+/** An issue ready for your review, as the status bar lists it. */
+export interface ToReview {
+  identifier: string;
+  title: string;
+}
+
+/**
+ * The status bar item for `sum`, and the issues ready for review: "3
+ * working" while nothing waits; "1 needs you · 3 working" while someone
+ * waits on you; "1 needs you · 2 to review · 3 working" once reviews wait
+ * too (drawn as a warning only while someone waits on you).
+ */
+export function statusBarView(
+  sum: Summary,
+  now: number,
+  review: readonly ToReview[] = [],
+): StatusBarView {
   const project = sum.projectName ? ` · ${sum.projectName}` : '';
   const working = `${String(sum.running)} working`;
-  if (sum.waiting === 0) {
+  if (sum.waiting === 0 && review.length === 0) {
     return {
       text: `$(hubot) ${working}`,
       tooltip: `Itervox${project}: ${working}, nobody waits on you. Click to show the crew.`,
       attention: false,
+      click: 'show',
     };
   }
   const lines = sum.needsYou.slice(0, 5).map((r) => {
@@ -159,9 +177,31 @@ export function statusBarView(sum: Summary, now: number): StatusBarView {
         ? `and ${String(more)} more`
         : `${String(more)} waiting; this daemon does not list them`,
     );
+  const needs = `${String(sum.waiting)} ${sum.waiting === 1 ? 'needs' : 'need'} you`;
+  if (review.length === 0) {
+    return {
+      text: `$(bell-dot) ${needs} · ${working}`,
+      tooltip: [`Itervox${project}: waiting on you`, ...lines, 'Click to answer.'].join('\n'),
+      attention: true,
+      click: 'needsYou',
+    };
+  }
+  const toReview = review.slice(0, 5).map((r) => {
+    const title = plainText(r.title, 80);
+    return title ? `${r.identifier} · ${title}` : r.identifier;
+  });
+  if (review.length > toReview.length)
+    toReview.push(`and ${String(review.length - toReview.length)} more`);
+  const waiting = sum.waiting > 0;
   return {
-    text: `$(bell-dot) ${String(sum.waiting)} ${sum.waiting === 1 ? 'needs' : 'need'} you · ${working}`,
-    tooltip: [`Itervox${project}: waiting on you`, ...lines, 'Click to answer.'].join('\n'),
-    attention: true,
+    text: `${waiting ? '$(bell-dot)' : '$(git-pull-request)'} ${needs} · ${String(review.length)} to review · ${working}`,
+    tooltip: [
+      ...(waiting ? [`Itervox${project}: waiting on you`, ...lines] : []),
+      `${waiting ? 'Ready' : `Itervox${project}: ready`} for your review`,
+      ...toReview,
+      waiting ? 'Click to answer.' : 'Click to review.',
+    ].join('\n'),
+    attention: waiting,
+    click: waiting ? 'needsYou' : 'review',
   };
 }

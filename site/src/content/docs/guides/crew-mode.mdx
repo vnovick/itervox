@@ -128,15 +128,27 @@ An answer is sent only if the issue still waits on the same request, and
 typed text never goes to an approval. **Itervox: Show who needs you** lists
 everything that waits on you.
 
-**Itervox: Show the crew** opens the Floor beside your code. It plays the
-same animations for a failed run, a review verdict, a merged pull request, a
-question, a held approval and the baton, with icons only in its bubbles.
-Click a person to open their issue on the dashboard, or someone at the help
-desk to answer them.
+**Itervox: Show the crew** opens the Floor beside your code, and the **Crew**
+view shows it in the bottom panel. It plays the same animations for a failed
+run, a review verdict, a merged pull request, a question, a held approval and
+the baton, with icons only in its bubbles. Click a person to open their issue
+on the dashboard, or someone at the help desk to answer them.
 
-A viewer token is enough to watch; replying, approving and rejecting need an
-operator token. Create one in the project folder, then run **Itervox: Set
-access token** and paste it:
+Finished work waits for your review in the editor too. The **Itervox** side
+bar lists the issues ready for review: no agent is on them, and they are in
+the tracker's completion state or their newest run left an open pull
+request. Expand one for the files its branch changes and click a file to see
+it side by side; the diffs come from git in your own checkout, so the branch
+must be pushed. Comment on the changed lines, then **Send review to agent**:
+the issue's agent continues with your comments, exactly as when you send them
+from the dashboard. **Check out branch** switches your checkout to the
+branch, and never while you have uncommitted changes. Whoever has work for
+your review stands at the Floor's help desk holding a page; click them to
+start.
+
+A viewer token is enough to watch and to read the diffs; replying, approving,
+rejecting and sending a review need an operator token. Create one in the
+project folder, then run **Itervox: Set access token** and paste it:
 
 ```bash
 itervox token create --name vscode --scope operator

@@ -1,20 +1,26 @@
-// Itervox Crew: the crew Floor for the open workspace in an editor panel,
-// and the agents that wait on you in the status bar and in notifications.
-// "Itervox: Show the crew" opens the panel beside the editor; the extension
-// host reads the daemon (poller.ts) while the panel is visible and hands the
-// page what to draw. In the background it reads the daemon's summary
-// (watcher.ts) for the status bar and the alerts (alerts.ts), which answer
-// a question or an approval from the editor. "Itervox: Set access token"
-// keeps a token per folder in the editor's secret storage.
+// Itervox Crew: the crew Floor for the open workspace in an editor panel and
+// in the bottom panel, the agents that wait on you in the status bar and in
+// notifications, and review in the editor. "Itervox: Show the crew" opens
+// the panel beside the editor; the extension host reads the daemon
+// (poller.ts) while a Floor is visible and hands the page what to draw. In
+// the background it reads the daemon's summary (watcher.ts) for the status
+// bar and the alerts (alerts.ts), which answer a question or an approval
+// from the editor, and the issues ready for review (reviews.ts), whose
+// changes open as diffs from your own checkout. The Itervox side bar lists
+// both. "Itervox: Set access token" keeps a token per folder in the
+// editor's secret storage.
 
 import * as vscode from 'vscode';
 import { NeedsYouAlerts } from './alerts';
 import { discover, type DiscoveryIO, type Folder, type Found } from './discovery';
-import { issueLink, readPageMessage, type HostMessage } from './messages';
-import { CrewPoller } from './poller';
+import { FloorView, floorOptions, floorPage, type FloorPageDeps } from './floorView';
+import type { Git } from './git';
+import { issueLink } from './messages';
+import type { CrewPoller } from './poller';
+import { Reviews } from './reviews';
+import { WaitingTree } from './reviewTree';
 import { OPERATOR_TOKEN_COMMAND, VIEWER_TOKEN_COMMAND } from './status';
 import { SummaryWatcher } from './watcher';
-import { newNonce, renderHtml } from './webview';
 
 const VIEW_TYPE = 'itervox.crew';
 
@@ -92,25 +98,20 @@ function discoveryIO(tokens: Tokens): DiscoveryIO {
   };
 }
 
+/** The Floor in an editor panel ("Itervox: Show the crew"). */
 class CrewPanel {
-  readonly #extensionUri: vscode.Uri;
-  readonly #tokens: Tokens;
-  readonly #log: vscode.LogOutputChannel;
-  /** A person was clicked: their identifier, and the daemon's address. */
-  readonly #select: (identifier: string, base: string) => void;
+  readonly #deps: FloorPageDeps;
+  readonly #onVisibility: () => void;
   #panel: vscode.WebviewPanel | undefined;
   #poller: CrewPoller | undefined;
 
-  constructor(
-    extensionUri: vscode.Uri,
-    tokens: Tokens,
-    log: vscode.LogOutputChannel,
-    select: (identifier: string, base: string) => void,
-  ) {
-    this.#extensionUri = extensionUri;
-    this.#tokens = tokens;
-    this.#log = log;
-    this.#select = select;
+  constructor(deps: FloorPageDeps, onVisibility: () => void) {
+    this.#deps = deps;
+    this.#onVisibility = onVisibility;
+  }
+
+  get visible(): boolean {
+    return this.#panel?.visible ?? false;
   }
 
   show(): void {
@@ -118,65 +119,30 @@ class CrewPanel {
       this.#panel.reveal(undefined, true);
       return;
     }
-    const media = vscode.Uri.joinPath(this.#extensionUri, 'media');
     const panel = vscode.window.createWebviewPanel(
       VIEW_TYPE,
       'Itervox Crew',
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
-      { enableScripts: true, localResourceRoots: [media] },
+      floorOptions(this.#deps.extensionUri),
     );
-    const web = panel.webview;
-    const asset = (name: string) => web.asWebviewUri(vscode.Uri.joinPath(media, name)).toString();
-    web.html = renderHtml({
-      cspSource: web.cspSource,
-      nonce: newNonce(),
-      floorScript: asset('itervox-floor.js'),
-      mainScript: asset('main.js'),
-      styles: asset('main.css'),
-    });
-
-    const post = (msg: HostMessage) => void web.postMessage(msg);
-    const poller = new CrewPoller({
-      discover: () => discover(discoveryIO(this.#tokens)),
-      post,
-      log: (line) => this.#log.info(line),
-    });
+    const { poller, listener } = floorPage(panel.webview, this.#deps);
     this.#panel = panel;
     this.#poller = poller;
-
-    web.onDidReceiveMessage((raw: unknown) => {
-      const msg = readPageMessage(raw);
-      if (!msg) return;
-      switch (msg.type) {
-        case 'ready':
-          // A new page (first open, or shown again): what it should show now.
-          post({ type: 'status', status: poller.status });
-          if (poller.floor) post({ type: 'floor', input: poller.floor });
-          return;
-        case 'select':
-          // Someone waiting on you: the answers. Anyone else: the issue on
-          // the dashboard, in the browser.
-          if (poller.base) this.#select(msg.identifier, poller.base);
-          return;
-        case 'openDashboard':
-          if (poller.base) void openInBrowser(`${poller.base}/`);
-          return;
-        case 'setToken':
-          void vscode.commands.executeCommand('itervox.crew.setToken');
-          return;
-      }
-    });
     // Read the daemon only while the panel can be seen.
     panel.onDidChangeViewState((e) => {
       if (e.webviewPanel.visible) poller.start();
       else poller.stop();
+      this.#onVisibility();
     });
     panel.onDidDispose(() => {
       poller.stop();
+      listener.dispose();
       this.#panel = undefined;
       this.#poller = undefined;
+      this.#onVisibility();
     });
     poller.start();
+    this.#onVisibility();
   }
 
   /** Reads the daemon again now (a token was stored or removed). */
@@ -184,12 +150,17 @@ class CrewPanel {
     this.#poller?.refresh();
   }
 
+  /** Draws the Floor again: the issues ready for review changed. */
+  redraw(): void {
+    this.#poller?.redraw();
+  }
+
   dispose(): void {
     this.#panel?.dispose();
   }
 }
 
-async function setToken(tokens: Tokens, crew: CrewPanel, watcher: SummaryWatcher): Promise<void> {
+async function setToken(tokens: Tokens, refresh: () => void): Promise<void> {
   const found: Found = await discover(discoveryIO(tokens));
   const folder =
     found.kind === 'found' || found.kind === 'bad-url' ? found.folder : workspaceFolders()[0];
@@ -201,7 +172,7 @@ async function setToken(tokens: Tokens, crew: CrewPanel, watcher: SummaryWatcher
   }
   const value = await vscode.window.showInputBox({
     title: `Itervox access token for ${folder.name}`,
-    prompt: `A viewer token can watch: ${VIEWER_TOKEN_COMMAND}. To reply and approve from the editor: ${OPERATOR_TOKEN_COMMAND}. Leave empty to remove the stored token.`,
+    prompt: `A viewer token can watch: ${VIEWER_TOKEN_COMMAND}. To reply, approve and send reviews from the editor: ${OPERATOR_TOKEN_COMMAND}. Leave empty to remove the stored token.`,
     password: true,
     ignoreFocusOut: true,
   });
@@ -213,62 +184,144 @@ async function setToken(tokens: Tokens, crew: CrewPanel, watcher: SummaryWatcher
       ? `Itervox: removed the token stored for ${folder.name}.`
       : `Itervox: token stored for ${folder.name}.`,
   );
-  crew.refresh();
-  watcher.refresh();
+  refresh();
 }
 
-/** How often the background reads run (ms); for the tests; VS Code passes only the context. */
+/** How often the background reads run (ms), and git and fetch for the tests; VS Code passes only the context. */
 export interface ActivateOptions {
   watchMs?: number;
   idleMs?: number;
+  review?: { intervalMs?: number; issuesMaxAgeMs?: number; pokeMs?: number };
+  gitAt?: (dir: string) => Git;
 }
 
 export function activate(ctx: vscode.ExtensionContext, opts: ActivateOptions = {}): void {
   const log = vscode.window.createOutputChannel('Itervox Crew', { log: true });
   const tokens = new Tokens(ctx.secrets);
+  const discoverNow = () => discover(discoveryIO(tokens));
   const watcher = new SummaryWatcher({
-    discover: () => discover(discoveryIO(tokens)),
-    onChange: (state) => alerts.update(state),
+    discover: discoverNow,
+    onChange: (state) => {
+      alerts.update(state);
+      drawWaiting();
+      reviews.watcher.poke();
+    },
     log: (line) => log.info(line),
     intervalMs: opts.watchMs,
     idleMs: opts.idleMs,
+  });
+  const reviews = new Reviews({
+    storage: ctx.workspaceState,
+    discover: discoverNow,
+    scope: () => watcher.state.scope,
+    open: openInBrowser,
+    log: (line) => log.info(line),
+    onReadyChange: () => {
+      alerts.render();
+      crew.redraw();
+      floorView.redraw();
+    },
+    refreshSummary: () => watcher.refresh(),
+    onVisibility: () => applySettings(),
+    gitAt: opts.gitAt,
+    watch: opts.review,
   });
   const alerts = new NeedsYouAlerts({
     state: () => watcher.state,
     open: openInBrowser,
     refresh: () => watcher.refresh(),
+    reviews: () => reviews.ready(),
   });
-  const crew = new CrewPanel(ctx.extensionUri, tokens, log, (identifier, base) => {
+  // A click on someone on the Floor: the answers for whoever waits on you,
+  // what to do with work that waits for your review, and anyone else's
+  // issue on the dashboard.
+  const select = (identifier: string, base: string) => {
     const row = watcher.state.summary?.needsYou.find((r) => r.identifier === identifier);
     if (row) void alerts.pickFor(row);
+    else if (reviews.isReady(identifier)) void reviews.floorMenu(identifier);
     else void openInBrowser(issueLink(base, identifier));
+  };
+  const page: FloorPageDeps = {
+    extensionUri: ctx.extensionUri,
+    poller: { discover: discoverNow, log: (line) => log.info(line), ready: () => reviews.ready() },
+    select,
+    openDashboard: (base) => void openInBrowser(`${base}/`),
+    setToken: () => void vscode.commands.executeCommand('itervox.crew.setToken'),
+  };
+  const crew = new CrewPanel(page, () => applySettings());
+  const floorView = new FloorView({ ...page, onVisibility: () => applySettings() });
+  const waiting = new WaitingTree(() => watcher.state);
+  const waitingView = vscode.window.createTreeView('itervox.crew.waiting', {
+    treeDataProvider: waiting,
   });
-  // The status bar and the notifications each have a setting; with both
-  // off, nothing is read in the background.
+  const drawWaiting = () => {
+    waiting.refresh();
+    waitingView.message = waiting.message();
+    const n = watcher.state.summary?.waiting ?? 0;
+    waitingView.badge =
+      n > 0
+        ? { value: n, tooltip: `${String(n)} ${n === 1 ? 'waits' : 'wait'} on you` }
+        : undefined;
+  };
+  // Each part has its reads: the summary for the status bar, the
+  // notifications and the Waiting on you view; the review list for those
+  // and the Ready for review view and the Floor. With the settings off and
+  // the views hidden, nothing is read in the background.
   const applySettings = () => {
     const c = vscode.workspace.getConfiguration('itervox.crew');
     const statusBar = c.get<boolean>('statusBar', true);
     const notifications = c.get<boolean>('notifications', true);
     alerts.configure(statusBar, notifications);
-    if (statusBar || notifications) watcher.start();
+    reviews.configure(notifications);
+    const floor = crew.visible || floorView.visible;
+    if (statusBar || notifications || waitingView.visible) watcher.start();
     else watcher.stop();
+    if (statusBar || notifications || reviews.visible || floor) reviews.watcher.start();
+    else reviews.watcher.stop();
   };
   ctx.subscriptions.push(
     log,
     tokens,
     alerts,
+    reviews,
+    waiting,
+    waitingView,
+    floorView,
     { dispose: () => watcher.stop() },
     { dispose: () => crew.dispose() },
+    vscode.window.registerWebviewViewProvider('itervox.crew.floor', floorView),
+    waitingView.onDidChangeVisibility(() => applySettings()),
     vscode.commands.registerCommand('itervox.crew.show', () => crew.show()),
-    vscode.commands.registerCommand('itervox.crew.setToken', () => setToken(tokens, crew, watcher)),
+    vscode.commands.registerCommand('itervox.crew.setToken', () =>
+      setToken(tokens, () => {
+        crew.refresh();
+        floorView.refresh();
+        watcher.refresh();
+        reviews.watcher.refresh();
+      }),
+    ),
     vscode.commands.registerCommand('itervox.crew.needsYou', () => alerts.pick()),
+    // A row of the Waiting on you view: the answers, for the request as the
+    // daemon lists it now.
+    vscode.commands.registerCommand('itervox.crew.answer', (arg: unknown) => {
+      const id = (arg as { identifier?: unknown } | undefined)?.identifier;
+      const row = watcher.state.summary?.needsYou.find((r) => r.identifier === id);
+      if (row) return alerts.pickFor(row);
+      void vscode.window.showInformationMessage('Itervox: that request no longer waits on you.');
+      return undefined;
+    }),
+    vscode.commands.registerCommand('itervox.crew.openDashboard', () => {
+      const found = watcher.state.found;
+      return found.kind === 'found' ? openInBrowser(`${found.base}/`) : undefined;
+    }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('itervox.crew')) applySettings();
     }),
   );
+  drawWaiting();
   applySettings();
 }
 
 export function deactivate(): void {
-  // The panel and its poller are disposed with the extension's subscriptions.
+  // The panels, the views and their pollers are disposed with the extension's subscriptions.
 }

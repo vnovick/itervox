@@ -39,6 +39,11 @@ export function readPageMessage(raw: unknown): PageMessage | null {
 // dashboard accepts them in ?issue= (web/src/hooks/useUrlState.ts).
 const ISSUE_ID = /^[A-Za-z0-9#][A-Za-z0-9_.\-#/:]{0,127}$/;
 
+/** Whether `s` is an issue identifier the dashboard would accept (and this extension acts on). */
+export function isIssueId(s: string): boolean {
+  return ISSUE_ID.test(s);
+}
+
 /**
  * The dashboard's page for an issue: `<base>/?issue=<identifier>` opens it
  * in the issue panel. The dashboard itself for an identifier it would not

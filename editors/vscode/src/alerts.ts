@@ -23,6 +23,8 @@ import {
   statusBarView,
   waitedFor,
   type Action,
+  type StatusBarView,
+  type ToReview,
 } from './needsYou';
 import { OPERATOR_TOKEN_COMMAND } from './status';
 import type { NeedsYouKind, NeedsYouRow } from './summary';
@@ -35,9 +37,17 @@ export interface AlertsDeps {
   open(url: string): Promise<void>;
   /** Reads the daemon again now (after an answer). */
   refresh(): void;
+  /** The issues ready for your review (the status bar counts them). */
+  reviews?(): readonly ToReview[];
   fetch?: typeof fetch;
   now?: () => number;
 }
+
+const CLICK: Record<StatusBarView['click'], string> = {
+  needsYou: 'itervox.crew.needsYou',
+  review: 'itervox.crew.review',
+  show: 'itervox.crew.show',
+};
 
 const KIND_ICON: Record<NeedsYouKind, string> = {
   question: '$(comment-discussion)',
@@ -115,6 +125,11 @@ export class NeedsYouAlerts implements vscode.Disposable {
     return this.#deps.now?.() ?? Date.now();
   }
 
+  /** Draws the status bar again (the issues ready for review changed). */
+  render(): void {
+    this.#render(this.#deps.state());
+  }
+
   #render(state: WatchState): void {
     const item = this.#item;
     if (!this.#statusBar) {
@@ -122,13 +137,13 @@ export class NeedsYouAlerts implements vscode.Disposable {
       return;
     }
     if (state.summary) {
-      const view = statusBarView(state.summary, this.#now());
+      const view = statusBarView(state.summary, this.#now(), this.#deps.reviews?.() ?? []);
       item.text = view.text;
       item.tooltip = view.tooltip;
       item.backgroundColor = view.attention
         ? new vscode.ThemeColor('statusBarItem.warningBackground')
         : undefined;
-      item.command = view.attention ? 'itervox.crew.needsYou' : 'itervox.crew.show';
+      item.command = CLICK[view.click];
       item.show();
       return;
     }

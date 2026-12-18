@@ -4,6 +4,8 @@
 // only GET /api/v1/state: without the issue list there are no queued or
 // plan-held issues in the lobby, and without the run activity a working
 // agent shows as working (not reading, editing, ...) with no sub-agents.
+// Unlike the dashboard, the issues ready for your review (the review list,
+// readiness.ts) stand at the help desk too, holding their page.
 
 import type { CrewState, FloorAgent, FloorInput } from './floor';
 import type { PastRun, RunRow, Snapshot } from './snapshot';
@@ -30,7 +32,13 @@ function latestRuns(history: readonly PastRun[]): Map<string, PastRun> {
   return out;
 }
 
-export function toFloorInput(snap: Snapshot): FloorInput {
+/** An issue ready for your review: it stands at the help desk holding its page. */
+export interface ReadyPerson {
+  identifier: string;
+  title: string;
+}
+
+export function toFloorInput(snap: Snapshot, ready: readonly ReadyPerson[] = []): FloorInput {
   const fallbackBackend = snap.defaultBackend ?? 'claude';
   const last = latestRuns(snap.history);
   const runs = new Map(snap.running.map((r) => [r.identifier, r]));
@@ -82,6 +90,16 @@ export function toFloorInput(snap: Snapshot): FloorInput {
         : waiting(e.identifier, 'input', e),
     );
   }
+  // Beside them, whoever finished work that waits for your review, holding
+  // its page (the review in the editor: reviews.ts). The ready list is read
+  // apart from this snapshot: a run or a retry in the snapshot wins.
+  const retrying = new Set(snap.retrying.map((r) => r.identifier));
+  for (const r of ready) {
+    if (runs.has(r.identifier) || retrying.has(r.identifier) || !place(r.identifier)) continue;
+    const agent = waiting(r.identifier, 'done');
+    const title = agent.title === r.identifier && r.title ? r.title : agent.title;
+    help.push({ ...agent, title, carry: 'page' });
+  }
 
   const working = snap.running.filter((r) => place(r.identifier));
   // A room per configured host and per host a run is on (a run waiting at
@@ -117,11 +135,21 @@ export function toFloorInput(snap: Snapshot): FloorInput {
   };
 }
 
-/** How many people `input` puts at desks, at the help desk and in the lobby. */
-export function headcount(input: FloorInput): { working: number; help: number; lobby: number } {
+/**
+ * How many people `input` puts at desks, at the help desk waiting on you
+ * (help), at the help desk with work to review (review) and in the lobby.
+ */
+export function headcount(input: FloorInput): {
+  working: number;
+  help: number;
+  review: number;
+  lobby: number;
+} {
+  const review = input.help.filter((a) => a.state === 'done').length;
   return {
     working: input.local.length + input.remote.reduce((n, room) => n + room.agents.length, 0),
-    help: input.help.length,
+    help: input.help.length - review,
+    review,
     lobby: input.lobby.length,
   };
 }
