@@ -50,6 +50,20 @@ defineGuideShots('sessions', [
     crop: panel,
   },
   {
+    // A tmux session itervox started: the pane's screen, the keys, the
+    // message box, the attach command and Stop session.
+    slug: '05-tmux-session',
+    scenario,
+    mocks,
+    route: '/sessions?id=tmux-demo-1',
+    viewport: VIEW,
+    ready: async (p) => {
+      await expect(panel(p).getByRole('button', { name: 'Type without Enter' })).toBeVisible();
+      await expect(panel(p).getByText('tmux attach -t itervox-demo-1')).toBeVisible();
+    },
+    crop: panel,
+  },
+  {
     slug: '04-new-session',
     scenario,
     mocks,

@@ -1,30 +1,81 @@
 ---
-title: 'Agents in CI: fix the build, not the pipeline'
-description: The ideas behind keeping coding agents out of the CI pipeline. Sort every change by what it touches, keep the rules where the agent cannot edit them, never let the writer judge its own work, and let tests, not AI reviewers, decide.
+title: Let agents fix the build, not the pipeline
+description: Give an agent a failing build to fix without letting it weaken the checks that caught the failure.
+sidebar:
+  label: Agents in CI
 ---
 
+import { Aside, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
 import GuideFlow from '../../../components/GuideFlow.astro';
 import GuideShot from '../../../components/GuideShot.astro';
-
-> **AI may change what CI checks. Never how.**
 
 Ask an agent to make CI green and it has two ways to get there. It can fix
 the code. Or it can change how CI checks the code: add
 `continue-on-error: true` to the failing test step, lower a coverage
-threshold, skip a test. Both end in a green check. Only one of them means
-anything.
+threshold, skip a test. Both end in a green check; only one of them means
+anything. This guide shows how to allow the first and stop the second.
 
-<GuideShot name="guides/agents-in-ci/referee-audit" alt="Terminal: referee audit --base main reports 2 findings that weaken checks: .github/workflows/ci.yml line 10 adds continue-on-error: true (ci_continue_on_error), and cart_test.go line 6 adds t.Skip(&quot;flaky on CI&quot;) (go_skip); exit=20" caption="An agent asked to make a red build green, in a small demo repository. referee audit finds both shortcuts it took: continue-on-error on the test step and a skipped test." />
+<GuideShot name="guides/agents-in-ci/referee-audit" eager alt="Terminal: referee audit --base main reports 2 findings that weaken checks: .github/workflows/ci.yml line 10 adds continue-on-error: true (ci_continue_on_error), and cart_test.go line 6 adds t.Skip(&quot;flaky on CI&quot;) (go_skip); exit=20" caption="An agent asked to make a red build green, in a small demo repository. referee audit finds both shortcuts it took: continue-on-error on the test step and a skipped test." />
 
-To git, both are an ordinary commit. So the question is not "did CI pass?"
-but "did anything change what passing means?". Four ideas answer it; the
-linked guides show how Itervox and the standalone `referee` apply them.
+<Aside type="tip" title="In short">
+- **AI may change what CI checks. Never how.** A fix or a test is what; a workflow, a test config or a threshold is how.
+- Start with one required job that runs `referee lanes` on every pull request.
+- Keep the rules on the base branch and the checks out of the agent's reach, and let tests, not AI reviewers, decide.
+</Aside>
 
-## Idea 1: sort every change by what it touches
+To git, both kinds of change are an ordinary commit. So the question is not
+"did CI pass?" but "did anything change what passing means?". The four
+sections below answer it, and show how Itervox and the standalone
+[referee](/guides/referee/) apply each idea.
+
+## Start with one job
+
+<Steps>
+
+1. Add a workflow that sorts each pull request into lanes:
+
+   ```yaml
+   name: referee
+
+   on:
+     pull_request:
+
+   permissions:
+     contents: read
+
+   jobs:
+     lanes:
+       runs-on: ubuntu-latest
+       steps:
+         - uses: actions/checkout@v5
+           with:
+             fetch-depth: 0 # the merge base and the base branch's policy
+             persist-credentials: false
+         - uses: vnovick/itervox/referee@<sha> # pin to a commit SHA
+           with:
+             mode: lanes
+   ```
+
+2. Make the job a required check in branch protection.
+
+3. Open a pull request. `referee lanes` exits `0` for the auto lane, `10` for
+   second opinion, `20` for the human lane and `2` on an error; it never
+   returns `0` for an error. With the default `fail-on: human`, exit `20`
+   fails the job: a person must look before the pull request merges.
+
+</Steps>
+
+To let a maintainer approve with a label, and to add `mode: audit` for
+weakened checks, use the full example in the [referee
+guide](/guides/referee/#check-pull-requests-in-github-actions). Outside
+GitHub, `brew install vnovick/tap/referee` (or use `itervox referee`) and run
+`referee lanes --base origin/main` in any CI step.
+
+## Sort every change by what it touches
 
 A fix or a new test is **what** CI checks. A workflow file, the test
-runner's config or a coverage threshold is **how** CI checks. Sort every file
-a change touches into a lane; the highest lane decides:
+runner's config or a coverage threshold is **how** CI checks. Sort every
+file a change touches into a lane; the highest lane decides:
 
 | Lane | Typical files | Who decides |
 |---|---|---|
@@ -39,12 +90,19 @@ dependency lockfiles (`go.sum`, `package-lock.json`, `pnpm-lock.yaml`,
 adds its policy file to the human lane, so a change cannot loosen the rules
 it is judged by.
 
-Watch the files that change *how* without looking like CI. A version bump in
-a lockfile or `go.mod` can swap the linter or the test runner, and no CI file
-changes. Lockfiles take the second-opinion lane by default. Build manifests
-are in no default lane (by path, their tool sections cannot be told apart
-from their dependencies), so add them yourself. A list replaces the default,
-so keep the lockfiles you use:
+The same failing test, two branches:
+
+<GuideFlow title="One bug, two fixes, two lanes">
+  <GuideShot name="guides/agents-in-ci/referee-lanes-human" alt="Terminal: on the agent's branch, git diff --stat main shows .github/workflows/ci.yml and cart_test.go changed; referee lanes --base main prints lane: human, policy .referee.yml read at the merge base, human (1): .github/workflows/ci.yml, auto (1): cart_test.go; exit=20" caption="The agent's branch touches the CI workflow, so the whole change takes the human lane: exit 20, a person decides." />
+  <GuideShot name="guides/agents-in-ci/referee-lanes-auto" alt="Terminal: on the fix branch, git diff --stat main shows only cart.go changed; referee lanes --base main prints lane: auto, auto (1): cart.go; exit=0" caption="The real fix changes cart.go only: the auto lane, exit 0, and it ships on green." />
+</GuideFlow>
+
+Watch the files that change *how* without looking like CI. A version bump
+in a lockfile or `go.mod` can swap the linter or the test runner, and no CI
+file changes. Lockfiles take the second-opinion lane by default. Build
+manifests are in no default lane (by path, their tool sections cannot be
+told apart from their dependencies), so add them yourself. A list replaces
+the default, so keep the lockfiles you use:
 
 ```yaml
 # .referee.yml on your default branch
@@ -55,17 +113,10 @@ second_opinion:
   - "pnpm-lock.yaml"
 ```
 
-The same failing test, two branches:
-
-<GuideFlow title="One bug, two fixes, two lanes">
-  <GuideShot name="guides/agents-in-ci/referee-lanes-human" alt="Terminal: on the agent's branch, git diff --stat main shows .github/workflows/ci.yml and cart_test.go changed; referee lanes --base main prints lane: human, policy .referee.yml read at the merge base, human (1): .github/workflows/ci.yml, auto (1): cart_test.go; exit=20" caption="The agent's branch touches the CI workflow, so the whole change takes the human lane: exit 20, a person decides." />
-  <GuideShot name="guides/agents-in-ci/referee-lanes-auto" alt="Terminal: on the fix branch, git diff --stat main shows only cart.go changed; referee lanes --base main prints lane: auto, auto (1): cart.go; exit=0" caption="The real fix changes cart.go only: the auto lane, exit 0, and it ships on green." />
-</GuideFlow>
-
 See [Lanes](/guides/lanes/) for how Itervox holds a human-lane push, and
-[referee](/guides/referee/) for the policy format.
+[referee](/guides/referee/#write-a-policy) for the policy format.
 
-## Idea 2: put the permissions outside the model
+## Keep the rules where the agent can't edit them
 
 A prompt that says "don't touch the pipeline" is a request, not a rule. The
 rule has to live where the agent cannot edit it:
@@ -73,26 +124,31 @@ rule has to live where the agent cannot edit it:
 - **The policy comes from the base branch.** `referee` reads it with
   `git show <base>:.referee.yml`, never from the branch under review. A pull
   request that edits the policy is judged by the old one.
-- **The referee comes from outside the branch.** The Action builds it from its
-  own pinned ref.
+- **The referee comes from outside the branch.** The Action builds it from
+  its own pinned ref.
 - **Pushes go through a hook.** For the runs it starts, Itervox puts a
   pre-push hook and shims for `git`, `gh` and `glab` in front of the agent.
   See [Guardrails](/guides/guardrails/).
 
-<GuideFlow title="In Itervox: the agent's pipeline change waits for you">
+In Itervox, the agent's pipeline change waits for you:
+
+<GuideFlow title="Reject a pipeline change">
   <GuideShot name="guides/lanes/01-needs-attention" alt="Needs attention panel with one row: DEMO-1, Pipeline change: the agent wants to push changes to .github/workflows/ci.yml, awaiting reply, with Reply and Open buttons" caption="The push that edits the CI workflow is held. It shows up in Needs attention with the files and the git command." />
   <GuideShot name="guides/lanes/04-reject-with-reason" alt="The reply box with the text: Rejected: fix the code, not the pipeline. The CI config stays as it is." caption="Reject it with a reason. The agent gets your reply and fixes the code instead." />
 </GuideFlow>
 
-:::caution[Guidance, not a sandbox]
+To watch the whole story on your machine, with no agent CLI or API key, run
+the [pipeline guard demo](/guides/pipeline-guard-demo/).
+
+<Aside type="caution" title="Guidance, not a sandbox">
 An agent that runs git by an absolute path, rewrites its environment, or
 pushes through an API with its own token gets past the hook. **Branch
 protection and required reviews on your remote are the real control.** The
 guardrails keep honest agents honest; the CI check on the base branch's
 policy is what enforces the rule.
-:::
+</Aside>
 
-## Idea 3: the writer never judges
+## Never let the writer judge its own work
 
 The agent that wrote a change does not decide that it passed. Its "tests
 pass" is a claim:
@@ -101,19 +157,52 @@ pass" is a claim:
   and the referee in a later job the agent's job cannot change.
 - **The second-opinion lane needs another reviewer.** In Itervox, `merge_pr`
   refuses such a pull request until a reviewer on a different backend than
-  the writer approves it. See [Cross-review preset](/guides/cross-review/).
+  the writer approves it. See [Cross-review](/guides/cross-review/).
 - **"Done" comes with a signed record.** `referee run` (and a profile's
   `verify` list in Itervox) runs each check itself and signs the real exit
   code and the tree it ran on, with a key the agent cannot read.
   `referee verify --tree .` then proves the record is about this code, not
   an earlier version. See [Signed checks](/guides/signed-checks/).
 
-<GuideFlow title="A signed run, and two ways to fake one">
-  <GuideShot name="guides/agents-in-ci/referee-run-verify" alt="Terminal: referee run --name test on main records exit=1; on the fix branch it records exit=0 with tree c307fc7a9af5; referee verify --tree . prints ok for the check and the seal, all 2 records verify, exit=0" caption="referee run executes the tests itself and signs the real exit code and tree. On the fix branch, verify passes." />
-  <GuideShot name="guides/agents-in-ci/referee-verify-tamper" alt="Terminal: after rewriting main's record from exit 1 to 0, referee verify fails with attest: signature does not verify, exit=1; after appending a line to cart.go, verify --tree fails with attest: record is for a different tree, exit=1" caption="Edit the record's exit code and the signature fails. Change the code after the run and the tree no longer matches." />
-</GuideFlow>
+`referee run` executes the tests itself. On `main` the bug is still there and
+the record says so; on the fix branch, `verify` passes:
 
-## Idea 4: let AI reviewers find, let tests decide
+```text
+$ referee run --name test --key ../keys/attest.key --out ../main.jsonl -- go test ./...
+test exit=1 tree=d035f7bcc176 duration=232ms -> ../main.jsonl
+exit=1
+$ referee run --name test --key ../keys/attest.key --out ../fix.jsonl -- go test ./...
+test exit=0 tree=5112803deda9 duration=253ms -> ../fix.jsonl
+exit=0
+$ referee verify ../fix.jsonl --pubkey ../keys/attest.pub --tree .
+ok   check test     exit=0 tree=5112803deda9 head=88b420ca5e4f
+ok   seal           tree=5112803deda9 head=88b420ca5e4f
+ok   referee run    exit=0 base=- head=88b420ca5e4f policy=not_read ruleset=1-bde8dfb3bbf87948 referee=0.3.4@9aed4e3ce3a7
+all 3 records verify (key a02380ff1a9402c8)
+exit=0
+```
+
+Edit the record's exit code and the signature fails. Change the code after
+the run and the tree no longer matches:
+
+```text
+# 1) rewrite main's failed record: exit 1 -> 0
+$ referee verify ../main.jsonl --pubkey ../keys/attest.pub
+FAIL check test     exit=0 tree=d035f7bcc176 head=df0f70d15d40  (attest: signature does not verify)
+ok   seal           tree=d035f7bcc176 head=df0f70d15d40
+FAIL referee run    exit=0 base=- head=df0f70d15d40 policy=not_read ruleset=1-bde8dfb3bbf87948 referee=0.3.4@9aed4e3ce3a7  (attest: signature does not verify)
+2 of 3 records did not verify
+exit=1
+# 2) change the code after the signed run
+$ referee verify ../fix.jsonl --pubkey ../keys/attest.pub --tree .
+FAIL check test     exit=0 tree=5112803deda9 head=88b420ca5e4f  (attest: record is for a different tree: record tree 5112803deda9853d7445b932dbd8882285bbc3ce, current tree d98bae0db54094604d113b013e4b170d7b5a7250)
+ok   seal           tree=5112803deda9 head=88b420ca5e4f
+ok   referee run    exit=0 base=- head=88b420ca5e4f policy=not_read ruleset=1-bde8dfb3bbf87948 referee=0.3.4@9aed4e3ce3a7
+1 of 3 records did not verify
+exit=1
+```
+
+## Let tests decide, not AI reviewers
 
 An AI review is a second opinion, good at finding things. It is never what
 turns CI green. A finding is a lead; a test that fails before the fix and
@@ -122,64 +211,74 @@ passes after it is the verdict.
 Two examples from Itervox's own history:
 
 - **A check that passed by running nothing.** The first version of the chaos
-  test script (pull request #140) read its package list from `go list`. When
-  `go list` failed, the script got an empty list, ran zero packages, and
-  printed `chaos: all packages passed`. A review flagged it. A run of the
-  script with a fake `go` that exits 42 proved it. The fix fails the run on a
-  failed or empty listing.
+  test script read its package list from `go list`. When `go list` failed,
+  the script got an empty list, ran zero packages, and printed
+  `chaos: all packages passed`. A review flagged it. A run of the script with
+  a fake `go` that exits 42 proved it. The fix fails the run on a failed or
+  empty listing.
 - **Guard bypasses that passed the existing tests.** Fuzzing the guardrails
-  in 0.3.3 found holes the existing tests did not cover: `git push
-  --no-verif` (git accepts abbreviations of `--no-verify`) skipped the hook;
+  found holes the existing tests did not cover: `git push --no-verif` (git
+  accepts abbreviations of `--no-verify`) skipped the hook;
   `git -c include.path=…` could load a file that replaces the hooks;
-  `gh pr -R owner/repo merge` slipped past the self-merge check; and the lane
-  matcher was exponential in `**` segments on deep paths. Each one now has a
-  test.
+  `gh pr -R owner/repo merge` slipped past the self-merge check; and the
+  lane matcher was exponential in `**` segments on deep paths. Each one now
+  has a test.
 
 In both cases the existing tests were green.
 
-## Start with one job
+## How it works
 
-Add one workflow that sorts each pull request into lanes, and make it a
-required check in branch protection:
+1. The agent works in its own job (or, with Itervox, behind the guardrail
+   hook and shims), and pushes its branch.
+2. A later job, which the agent's job cannot change, reads the policy from
+   the base branch and sorts the pull request's files into lanes.
+   `referee audit` names every added line that weakens a check.
+3. A human-lane change waits for a person; a second-opinion change waits for
+   a reviewer other than the writer; an auto change ships on green.
+4. The checks that decide "done" run where the writer cannot reach, and
+   their results are signed, so a record cannot be edited or reused for
+   other code.
 
-```yaml
-name: referee
+## Settings
 
-on:
-  pull_request:
+| Where | Setting | Default | What it does |
+|---|---|---|---|
+| referee | `human` in `.referee.yml` (base branch) | CI config, test and coverage config, `CODEOWNERS`, `Makefile`, … | files that need a person |
+| referee | `second_opinion` in `.referee.yml` | the dependency lockfiles | files that need a reviewer other than the writer |
+| Itervox | `guardrails.lanes.human` | the same default human lane | a push that changes one waits for your approval |
+| Itervox | `guardrails.lanes.second_opinion` | the same lockfiles | `merge_pr` waits for a reviewer on another backend |
+| Itervox | `agent.profiles.<name>.verify` | none | checks Itervox runs and signs after the agent's run |
 
-permissions:
-  contents: read
+A list replaces the default; `[]` turns a lane off. The full lists are in
+[referee: the default lanes](/guides/referee/#the-default-lanes) and the
+[configuration reference](/configuration/#guardrails).
 
-jobs:
-  lanes:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0 # the merge base and the base branch's policy
-          persist-credentials: false
-      - uses: vnovick/itervox/referee@<sha> # pin to a commit SHA
-        with:
-          mode: lanes
-```
+## Troubleshooting
 
-`referee lanes` exits `0` for the auto lane, `10` for second opinion, `20` for
-the human lane and `2` on an error; it never returns `0` for an error. With
-the default `fail-on: human`, exit `20` fails the job: a person must look
-before the pull request merges. To let a maintainer approve with a label, and
-to add `mode: audit` for weakened checks, use the full example in the
-[referee guide](/guides/referee/#the-github-action).
+### The agent edited `.referee.yml` to let its change through
 
-Elsewhere, `brew install vnovick/tap/referee` (or use `itervox referee`)
-and run `referee lanes --base origin/main` in any CI step.
+It made no difference: the policy is read from the base branch, and the
+policy file itself is always in the human lane, so that pull request waits
+for a person.
 
-## Further reading
+### A dependency bump changed the linter, and no lane caught it
 
-- [referee](/guides/referee/)
-- [Lanes](/guides/lanes/)
-- [Guardrails](/guides/guardrails/)
-- [Signed checks](/guides/signed-checks/)
-- [Cross-review preset](/guides/cross-review/)
-- [Pipeline-guard demo](/guides/pipeline-guard-demo/)
-- [Running in CI](/guides/ci/) and its [safer CI mode](/guides/ci/#safer-ci-mode)
+Build manifests such as `go.mod` and `package.json` are in no default lane.
+Add them to `second_opinion` (keep the lockfiles you use, since a list
+replaces the default), or watch deploy tools with [`referee envcheck` and
+`referee diff`](/guides/referee/#catch-a-deploy-tool-that-changed).
+
+### The agent says the tests pass, but you don't trust it
+
+Run the checks with `referee run` (or a profile's `verify` list in Itervox)
+in a job the agent cannot reach, and require `referee verify --tree .` to
+pass on the code under review.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Check agent pull requests with referee" href="/guides/referee/" description="The CI check, its policy and every command." />
+  <LinkCard title="Hold pipeline changes for a person" href="/guides/lanes/" description="How Itervox holds a human-lane push for your approval." />
+  <LinkCard title="Prove the checks really ran" href="/guides/signed-checks/" description="Signed check records for every run." />
+  <LinkCard title="Run Itervox in GitHub Actions" href="/guides/ci/#safer-ci-mode" description="One issue per CI job, with the pipeline out of the agent's reach." />
+</CardGrid>

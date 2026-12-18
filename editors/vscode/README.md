@@ -10,6 +10,8 @@ send the review to the agent. The **Projects** view lists every project on
 the machine, like the hub, and opens any of them in a window of its own.
 **Itervox: Show the crew** opens the crew Floor, the Floor of the dashboard's
 [crew mode](https://itervox.dev/guides/crew-mode/), in a panel beside the code.
+The guide [Use Itervox in VS Code and Cursor](https://itervox.dev/guides/editor/)
+walks through all of it with screenshots.
 
 ## Connects on its own
 

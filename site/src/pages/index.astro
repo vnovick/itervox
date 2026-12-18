@@ -9,20 +9,20 @@ import '../styles/landing.css';
 import Nav from '../components/landing/Nav.astro';
 import Hero from '../components/landing/Hero.astro';
 import HowItWorks from '../components/landing/HowItWorks.astro';
-import Features from '../components/landing/Features.astro';
-import Showcase from '../components/landing/Showcase.astro';
 import Crew from '../components/landing/Crew.astro';
-import InControl from '../components/landing/InControl.astro';
 import Backends from '../components/landing/Backends.astro';
 import Desktop from '../components/landing/Desktop.astro';
 import Start from '../components/landing/Start.astro';
 import Footer from '../components/landing/Footer.astro';
 import Planner from '../components/landing/Planner.astro';
 import Tour from '../components/landing/Tour.astro';
+import KeyFeatures from '../components/landing/KeyFeatures.astro';
+import Share from '../components/landing/Share.astro';
 
-const title = "Itervox — Your codebase's journey, narrated by agents";
+const title = 'Itervox: hand your backlog to a crew of coding agents';
 const description =
-  'Orchestrate AI agents across issues, profiles, and machines. Full visibility from dispatch to PR.';
+  'Open source. Agents such as Claude Code, Codex and Cursor pick up your issues and open pull requests; you watch them work, answer their questions and review the result.';
+const image = 'https://itervox.dev/og-image.png';
 ---
 
 <html lang="en" data-theme="dark">
@@ -37,13 +37,14 @@ const description =
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://itervox.dev" />
-    <meta property="og:image" content="https://itervox.dev/og-image.svg" />
+    <meta property="og:image" content={image} />
+    <meta property="og:image:alt" content="Itervox: a crew of pixel agents at their desks in a night-shift office" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
-    <meta name="twitter:image" content="https://itervox.dev/og-image.svg" />
+    <meta name="twitter:image" content={image} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/logo/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -75,13 +76,12 @@ const description =
       <Tour />
       <HowItWorks />
       <Planner />
-      <Features />
-      <Showcase />
+      <KeyFeatures />
       <Crew />
-      <InControl />
       <Backends />
       <Desktop />
       <Start />
+      <Share />
     </main>
     <Footer />
   </body>

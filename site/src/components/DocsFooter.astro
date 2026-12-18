@@ -1,0 +1,86 @@
+---
+// Starlight's footer, with a share row on the getting-started page and every
+// guide: plain links (no third-party scripts, no tracking) and copy-link.
+import Default from '@astrojs/starlight/components/Footer.astro';
+
+const route = Astro.locals.starlightRoute;
+const id = route.entry.id;
+const show = id === 'getting-started' || id.startsWith('guides/');
+const url = new URL(Astro.url.pathname, Astro.site ?? 'https://itervox.dev').href;
+const title = route.entry.data.title;
+const enc = encodeURIComponent;
+const links = [
+  { label: 'X', href: `https://x.com/intent/post?text=${enc(`${title} (Itervox docs)`)}&url=${enc(url)}` },
+  { label: 'LinkedIn', href: `https://www.linkedin.com/sharing/share-offsite/?url=${enc(url)}` },
+  { label: 'Hacker News', href: `https://news.ycombinator.com/submitlink?u=${enc(url)}&t=${enc(title)}` },
+];
+---
+{
+  show && (
+    <div class="share-guide">
+      <span class="share-guide-label">Share this guide</span>
+      {links.map((l) => (
+        <a href={l.href} target="_blank" rel="noopener noreferrer">
+          {l.label}
+        </a>
+      ))}
+      <button type="button" data-copy-guide={url}>
+        <span data-copy-label>Copy link</span>
+      </button>
+    </div>
+  )
+}
+<Default />
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-copy-guide]')) {
+    button.addEventListener('click', async () => {
+      const label = button.querySelector('[data-copy-label]');
+      try {
+        await navigator.clipboard.writeText(button.dataset.copyGuide ?? '');
+        if (label) label.textContent = 'Link copied';
+      } catch {
+        if (label) label.textContent = 'Select the address bar';
+      }
+      setTimeout(() => label && (label.textContent = 'Copy link'), 1800);
+    });
+  }
+</script>
+
+<style>
+  .share-guide {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin-top: 3rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--sl-color-hairline);
+    font-size: var(--sl-text-sm);
+  }
+  .share-guide-label {
+    color: var(--sl-color-gray-3);
+    margin-inline-end: 0.25rem;
+  }
+  .share-guide a,
+  .share-guide button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2rem;
+    padding: 0.2rem 0.75rem;
+    border: 1px solid var(--sl-color-hairline);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--sl-color-text);
+    font: inherit;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .share-guide a:hover,
+  .share-guide button:hover,
+  .share-guide a:focus-visible,
+  .share-guide button:focus-visible {
+    border-color: var(--sl-color-accent);
+    color: var(--sl-color-accent-high);
+  }
+</style>

@@ -11,8 +11,32 @@ const crewOn = async (p: Page) => {
 };
 const issues = (p: Page) => p.getByRole('region', { name: 'Issues' });
 const ready = (p: Page) => expect(issues(p)).toBeVisible();
+// The List rows say how long ago each run was last active: from now, not
+// from the fixtures' fixed clock.
+const freshScenario = {
+  ...dashboardScenario,
+  snapshot: {
+    ...dashboardScenario.snapshot,
+    running: dashboardScenario.snapshot.running.map((r) => ({
+      ...r,
+      lastEventAt: new Date(Date.now() - 15_000).toISOString(),
+    })),
+  },
+};
 
 defineGuideShots('crew-mode', [
+  {
+    // The top bar with Crew on: the button that turns crew mode on and off.
+    slug: '00-crew-button',
+    scenario: dashboardScenario,
+    live: true,
+    mocks: dashboardMocks,
+    ready: async (p) => {
+      await ready(p);
+      await crewOn(p);
+    },
+    crop: (p) => p.locator('header').first(),
+  },
   { slug: '01-dashboard-off', scenario: dashboardScenario, mocks: dashboardMocks, ready },
   {
     slug: '02-dashboard-crew',
@@ -110,7 +134,7 @@ defineGuideShots('crew-mode', [
   },
   {
     slug: '06-running-crew',
-    scenario: dashboardScenario,
+    scenario: freshScenario,
     live: true,
     mocks: dashboardMocks,
     ready: async (p) => {

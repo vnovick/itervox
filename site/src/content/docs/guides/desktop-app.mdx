@@ -1,27 +1,46 @@
 ---
-title: Desktop app (macOS, Linux, Windows)
-description: The Itervox desktop app — in the macOS menu bar or the Linux and Windows system tray — lists every project's daemon, starts, stops and restarts them, notifies you when an agent needs input or a run fails, opens each dashboard without a terminal, and reaches daemons on a VM or another machine through IAP or SSH tunnels the app keeps up.
+title: Run every project from the desktop app
+description: Start and stop projects from the menu bar or tray, get notified, and open each dashboard; no terminal needed.
 sidebar:
-  order: 3
+  label: Desktop app
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
 import Downloads from '../../../components/Downloads.astro';
 import GuideVideo from '../../../components/GuideVideo.astro';
 
-<Downloads />
+The Itervox desktop app lives in the menu bar on a Mac and in the system tray
+on Linux and Windows. It lists every project on your computer, starts and
+stops their daemons, notifies you when an agent needs you or a run fails, and
+opens each project's dashboard in a window. It needs no terminal: the daemon
+ships inside the app. It also reaches daemons on a cloud VM or another
+machine.
 
-The Itervox desktop app lives in the menu bar on a Mac and in the system tray on Linux and Windows. It lists every project with a running daemon on your computer, starts, stops and restarts daemons, raises a notification when an agent needs your input or a run fails, and opens a project's dashboard in a window. It needs no terminal: the daemon ships inside the app.
+<GuideShot
+  name="itervox-desktop-app"
+  eager
+  alt="The desktop app window: the Now panel of a running issue on the left and its Changes, with a diff and a review box, on the right"
+  caption="The desktop app shows the same dashboard in its own window."
+/>
 
-This guide describes the Mac app; the tray menu, the dashboard windows, the Sessions window and remote daemons work the same on [Linux](#linux) and [Windows](#windows), and those sections list what differs (install, the command-line tool, Start at Login, updates). [Platform differences](#platform-differences) lists every macOS-only integration with its Linux and Windows counterpart. This page used to be the *Mac app* guide; its old address still leads here.
+<Aside type="tip" title="In short">
+- **Install** it for macOS, Linux or Windows ([below](#install)). On a Mac, look for the **I//** mark in the menu bar.
+- **Use** it: **Add Project…**, **Start**, then **Open Dashboard**. **Needs you (N)** lists every agent waiting on you, across projects.
+- **Remember:** quitting the app never stops a daemon or an agent.
+</Aside>
 
-It also reaches daemons on other machines — a cloud VM, a build box — through GCP IAP or SSH tunnels it runs and keeps up for you ([Remote daemons](#remote-daemons)).
-
-It is a thin [Tauri](https://tauri.app/) shell: the app bundle contains the same `itervox` binary you run from a terminal, and each dashboard window shows the dashboard that project's daemon serves. Nothing about a project's configuration lives in the app.
-
-<GuideShot name="itervox-desktop-app" alt="The desktop app window: the Now panel of a running issue on the left and its Changes, with a diff and a review box, on the right" caption="The desktop app shows the same dashboard in its own window." />
+This guide describes the Mac app. The tray menu, the dashboard windows, the
+Sessions window and remote daemons work the same on [Linux](#linux) and
+[Windows](#windows); those sections list what differs (install, the
+command-line tool, Start at Login, updates).
+[Platform differences](#platform-differences) lists every macOS-only
+integration with its Linux and Windows counterpart. This page used to be the
+*Mac app* guide; its old address still leads here.
 
 ## Install
+
+<Downloads />
 
 First pick what you need:
 
@@ -30,152 +49,253 @@ First pick what you need:
 | Itervox on a server, over SSH, or only in a terminal | `brew install vnovick/tap/itervox` (or a [release binary](/getting-started/)) | The `itervox` command and daemon |
 | The Mac app | A release disk image, Homebrew once a signed release has published the cask, or a build from source (below) | `Itervox.app`, with its own `itervox` daemon inside |
 
-The app does not need the command-line formula: it runs the daemon bundled in it. For the `itervox` command as well, use the app's **Install Command-Line Tool…** menu item, which links that bundled daemon onto your PATH and follows the app's updates. If you also install the formula, you have two `itervox` binaries and the one earlier on your PATH wins; keep only one.
+The app does not need the command-line formula: it runs the daemon bundled
+in it. For the `itervox` command as well, use the app's **Install
+Command-Line Tool…** menu item, which links that bundled daemon onto your
+PATH and follows the app's updates. If you also install the formula, you have
+two `itervox` binaries and the one earlier on your PATH wins; keep only one.
 
-None of the ways below needs an Apple ID or an Apple developer account.
+<Tabs syncKey="os">
+<TabItem label="macOS">
+
+None of these ways needs an Apple ID or an Apple developer account.
+
+<Steps>
+
+1. Get the app one of three ways:
+   - **Disk image.** Download the `.dmg` from the release on the
+     [releases page](https://github.com/vnovick/itervox/releases), open it
+     and drag **Itervox** to **Applications**. It is a universal app, for
+     Apple silicon and Intel Macs, macOS 11 or later. An `-unsigned` disk
+     image needs one extra step on first open:
+     [Opening an unsigned build](#opening-an-unsigned-build).
+   - **Homebrew.** `brew install --cask vnovick/tap/itervox-app`, but only
+     once a signed release has published the cask (see
+     [Signed or unsigned](#signed-or-unsigned)). Until then the command
+     fails; use the disk image.
+   - **From source.** `make desktop` in a checkout of the repository
+     ([Build it from source](#build-it-from-source)). A build made on your
+     own Mac is not quarantined, so Gatekeeper opens it without signing or
+     notarization.
+
+2. Open the app from **Applications**. An app opened from the disk image or
+   the Downloads folder runs from a read-only copy and cannot update itself
+   or install the command-line tool.
+
+3. Look for the **I//** mark in the menu bar. The app has no Dock icon.
+
+</Steps>
+
+</TabItem>
+<TabItem label="Linux">
+
+Download the AppImage or the `.deb` (x86_64 or arm64) and run it. See
+[Install on Linux](#install-on-linux) for the packages it needs and the tray
+on GNOME.
+
+</TabItem>
+<TabItem label="Windows">
+
+Install `Itervox_<version>_x64_en-US.msi` (per machine) or
+`Itervox_<version>_x64-setup.exe` (per user, no administrator rights).
+Local projects need WSL or a remote daemon for now; see [Windows](#windows).
+
+</TabItem>
+</Tabs>
+
+The release workflow writes the Homebrew cask (`Casks/itervox-app.rb` in the
+tap) only for a notarized, non-pre-release build, after its disk image is on
+the release; an unsigned release leaves the tap untouched. The cask is named `itervox-app` so that `vnovick/tap/itervox`
+stays the command-line formula. It is marked `auto_updates`, so a plain
+`brew upgrade` leaves it alone and
+`brew upgrade --cask --greedy vnovick/tap/itervox-app` upgrades it through
+Homebrew.
+
+### First launch
+
+The first time the app starts, with no projects added and no remote
+connections, it opens a **Welcome to Itervox** window as well as its
+menu-bar icon.
+
+<Steps>
+
+1. Read where the app lives: the menu bar on a Mac.
+
+2. Click **Add Project…** and choose a project's `WORKFLOW.md`. Run
+   `itervox init` in the project first if it has none.
+
+3. Click **Start** for a stopped project, or **Open** for a running one.
+   **Open** shows the project's dashboard and closes the welcome window.
+
+</Steps>
+
+Once you have added a project (or a remote), later launches open only the
+menu-bar icon. The welcome window is an app-local page like the
+[project tabs](#project-tabs): it has no access to the network or to the
+app, no token ever reaches it, and its buttons only ask the app to run its
+own **Add Project…**, **Start** or **Open Dashboard** for a project it
+listed. The Dock icon shows while it is open, as for any app window.
+
+**Can't see the icon?** On a MacBook with a notch, a full menu bar can put
+the icon behind the notch, so the app looks as if it never started. Hide some
+other menu-bar items to make room. Opening Itervox again while it runs (from
+Finder, Spotlight or the Applications folder) always shows a window: the
+window you had minimized, else the dashboard of the first project in
+[tab order](#project-tabs) with a running daemon, else the welcome window
+with your projects and their **Start** buttons.
 
 ### Signed or unsigned
 
-The release workflow (`.github/workflows/desktop-release.yml`) signs the Mac app with a Developer ID and notarizes it only when the maintainer's Apple signing secrets are configured. A signed build is always notarized as well: the workflow refuses to ship a signed build it cannot notarize. Without those secrets it builds the same app unsigned, with a warning, and names the files `-unsigned`. The file name tells you which you have:
+The release workflow (`.github/workflows/desktop-release.yml`) signs the Mac
+app with a Developer ID and notarizes it only when the maintainer's Apple
+signing secrets are configured. A signed build is always notarized as well:
+the workflow refuses to ship a signed build it cannot notarize. Without those
+secrets it builds the same app unsigned, with a warning, and names the files
+`-unsigned`. The file name tells you which you have:
 
 | Release file | Signed | On first open |
 |---|---|---|
 | `Itervox_<version>_universal.dmg` | Developer ID, notarized and stapled | Opens without a Gatekeeper warning |
 | `Itervox_<version>_universal-unsigned.dmg` | Ad hoc only (no developer identity) | Gatekeeper blocks it; see [Opening an unsigned build](#opening-an-unsigned-build) |
 
-An unsigned build is still signed *ad hoc*, with no developer identity, so its bundle is sealed: macOS treats a downloaded copy as coming from an unidentified developer and offers **Open Anyway**, rather than reporting it as damaged.
+An unsigned build is still signed *ad hoc*, with no developer identity, so
+its bundle is sealed: macOS treats a downloaded copy as coming from an
+unidentified developer and offers **Open Anyway**, rather than reporting it
+as damaged.
 
-The standalone command-line zip on the release follows the same rule: `itervox_<version>_darwin_universal.zip` is signed and notarized, `itervox_<version>_darwin_universal-unsigned.zip` is not.
+The standalone command-line zip on the release follows the same rule:
+`itervox_<version>_darwin_universal.zip` is signed and notarized,
+`itervox_<version>_darwin_universal-unsigned.zip` is not.
 
-An unsigned release publishes no updater manifest and no Homebrew cask, so an app installed from it [does not update itself](#updates).
-
-### Three ways to install
-
-- **Disk image.** Download the `.dmg` from the release on the [releases page](https://github.com/vnovick/itervox/releases), open it and drag **Itervox** to **Applications**. It is a universal app, for Apple silicon and Intel Macs, macOS 11 or later. An `-unsigned` disk image needs one extra step on first open: [Opening an unsigned build](#opening-an-unsigned-build).
-- **Homebrew.** `brew install --cask vnovick/tap/itervox-app` works only once a signed release has published the cask. The release workflow writes `Casks/itervox-app.rb` in the tap only for a notarized, non-pre-release build, after its disk image is on the release; an unsigned release leaves the tap untouched. Until a signed release has done that, the cask does not exist and the command fails; use the disk image. The cask is named `itervox-app` so that `vnovick/tap/itervox` stays the command-line formula. It is marked `auto_updates`, so a plain `brew upgrade` leaves it alone and `brew upgrade --cask --greedy vnovick/tap/itervox-app` upgrades it through Homebrew.
-- **From source.** `make desktop` in a checkout of the repository ([Build it from source](#build-it-from-source)). A build made on your own Mac is not quarantined, so Gatekeeper opens it without signing or notarization.
-
-Open the app from **Applications**: an app opened from the disk image or the Downloads folder runs from a read-only copy and cannot update itself or install the command-line tool.
-
-The app has no Dock icon: look for the **I//** mark in the menu bar.
-
-### First launch
-
-The first time the app starts, with no projects added and no remote connections, it opens a **Welcome to Itervox** window as well as its menu-bar icon. The window says where the app lives, has an **Add Project…** button (choose a project's `WORKFLOW.md`; run `itervox init` in the project first if it has none), and lists the projects the app knows with **Start** for a stopped project and **Open** for a running one. **Open** shows the project's dashboard and closes the welcome window. Once you have added a project (or a remote), later launches open only the menu-bar icon, as before.
-
-**Can't see the icon?** On a MacBook with a notch, a full menu bar can put the icon behind the notch, so the app looks as if it never started. Hide some other menu-bar items to make room. Opening Itervox again while it runs (from Finder, Spotlight or the Applications folder) always shows a window: the window you had minimized, else the dashboard of the first project in [tab order](#project-tabs) with a running daemon, else the welcome window with your projects and their **Start** buttons.
-
-The welcome window is an app-local page like the [project tabs](#project-tabs): it has no access to the network or to the app, no token ever reaches it, and its buttons only ask the app to run its own **Add Project…**, **Start** or **Open Dashboard** for a project it listed. The Dock icon shows while it is open, as for any app window.
+An unsigned release publishes no updater manifest and no Homebrew cask, so an
+app installed from it [does not update itself](#updates).
 
 ### Opening an unsigned build
 
-macOS blocks an unsigned app that carries the quarantine flag a download gets: an `-unsigned` release file, or a build from source copied from another Mac. On macOS 15 and later, right-click → **Open** no longer offers a way past this. Use one of these instead:
+macOS blocks an unsigned app that carries the quarantine flag a download
+gets: an `-unsigned` release file, or a build from source copied from
+another Mac. On macOS 15 and later, right-click → **Open** no longer offers a
+way past this. Use one of these instead:
 
-1. **Open Anyway** (recommended). Open **Itervox** once from **Applications** and dismiss the warning. Then open **System Settings → Privacy & Security**, scroll to **Security**, and choose **Open Anyway** next to the message about Itervox. Confirm with your password or Touch ID, then choose **Open**. After that, it opens normally.
-2. **Remove the quarantine flag** in a terminal:
+<Steps>
+
+1. **Open Anyway** (recommended). Open **Itervox** once from
+   **Applications** and dismiss the warning. Then open **System Settings →
+   Privacy & Security**, scroll to **Security**, and choose **Open Anyway**
+   next to the message about Itervox. Confirm with your password or Touch
+   ID, then choose **Open**. After that, it opens normally.
+
+2. Or **remove the quarantine flag** in a terminal:
 
    ```bash
    xattr -dr com.apple.quarantine /Applications/Itervox.app
    ```
 
-:::caution
-Both steps tell macOS to run the app without checking who built it. Do this only for a file you downloaded from the project's [releases page](https://github.com/vnovick/itervox/releases) or built yourself. `xattr` acts at once and asks nothing, so name the exact app path.
-:::
+</Steps>
 
-## Updates
+<Aside type="caution">
+Both steps tell macOS to run the app without checking who built it. Do this
+only for a file you downloaded from the project's
+[releases page](https://github.com/vnovick/itervox/releases) or built
+yourself. `xattr` acts at once and asks nothing, so name the exact app path.
+</Aside>
 
-The app updates itself only when **both** of these hold:
+## Add and run a project
 
-- it is a **signed** release, and
-- that release published an **updater manifest** (`latest.json`, with an update archive signed by the release's updater key), and the app was built with the matching public key in `plugins.updater.pubkey` of `desktop/src-tauri/tauri.conf.json`.
+<Steps>
 
-The workflow publishes the manifest only for a signed build with an updater key. The app carries the project's updater public key (since 0.3.3), so it checks for updates, but an unsigned release publishes no manifest: until a signed release is published there is nothing to install, and the menu reports the last check as failed. Until then, download new versions by hand: quit the app, install the new disk image over the old one in **Applications** (or run `brew upgrade --cask --greedy vnovick/tap/itervox-app` once the cask exists), and **Restart** each project to move its daemon to the new version. Running daemons keep running through the reinstall on the version they were started with.
+1. Choose **Add Project…** in the menu and pick the project's
+   `WORKFLOW.md`.
 
-When a release does carry both, the app checks for a new release 10 seconds after it starts and every 6 hours; **Check for Updates…** in the menu checks at once. When one is available the menu shows **Update available — Install and Restart** with the new version; choosing it downloads the update, checks its signature, replaces the app and relaunches it.
+2. Open the project's submenu and choose **Start**. The menu shows
+   *starting…* until the next refresh confirms it.
 
-- The daemon bundled in the app is updated with it.
-- Daemons that are running keep running through the update — no agent is interrupted — on the version they were started with. **Restart** a project to move its daemon to the new version.
-- Pre-releases are never offered.
-- Installed with Homebrew, the app updates itself the same way; Homebrew picks up the new version at your next `brew upgrade --greedy`.
+3. Choose **Open Dashboard** to see the project's dashboard in a window.
 
-## Command-line tool
+</Steps>
 
-**Install Command-Line Tool…** in the menu makes the bundled daemon available as `itervox` in a terminal: it creates a symlink `/usr/local/bin/itervox` (or `~/.local/bin/itervox` when `/usr/local/bin` is not writable) that points into the app. That symlink is the command-line tool the app manages, and because it points into the app, it is updated whenever the app is. The menu then shows where it is installed. An `itervox` the app did not create — from Homebrew, or a binary you copied — is left alone; the app installs into the other location, or tells you both are taken. If you move the app, choose **Repair Command-Line Tool…**.
+Each project's submenu has **Start**, **Stop** and **Restart**; the menu
+shows *starting…* or *stopping…* until the next refresh confirms the change.
 
-A standalone universal `itervox` is also on each release for machines without the app; it does not update itself. Like the app, it is signed and notarized (`itervox_<version>_darwin_universal.zip`) only on a release built with the signing secrets, and named `-unsigned` otherwise ([Install](#install)).
+- **Start** runs the bundled daemon with `--workflow <path>` in the project
+  directory, headless, with a freshly generated supervisor token
+  (`ITERVOX_SUPERVISOR_TOKEN`, see
+  [Running under a supervisor](/cli/#running-under-a-supervisor)). The token
+  is stored in your login Keychain (service
+  `dev.itervox.desktop.supervisor-token`, account = the `WORKFLOW.md` path)
+  and never put on a command line or in a file. If the daemon exits during
+  startup (an invalid `WORKFLOW.md`, a port in use), the project shows the
+  last line it printed; **Show Daemon Output** opens the full output.
+- **Stop** sends `SIGTERM` to the daemon's registered pid. The daemon drains
+  in-flight agent turns for up to `--shutdown-grace` (30 s by default) before
+  it exits. If it is still draining after 45 s the project says so; choose
+  **Stop** again to stop at once.
+- **Restart** is Stop, then Start.
 
-## Build it from source
+Daemons started by the app are detached: they keep running when you quit the
+app (**Quit Itervox** never stops an agent), and the app finds them again,
+and still holds their tokens, when it starts. A project you start or stop
+from the app stays in the list while stopped.
 
-You need, once:
+Two projects whose `WORKFLOW.md` names the same `server.port` cannot run at
+once; leave `server.port` unset (`0`) to let each daemon pick a free port.
 
-- Xcode Command Line Tools: `xcode-select --install`
-- Rust: [rustup](https://rustup.rs/)
-- Go (the version in `go.mod`) and Node.js 20 with pnpm 10 — the same tools as for [building the daemon](/getting-started/)
-
-Then, in a checkout of the repository:
-
-```bash
-make desktop
-open desktop/src-tauri/target/release/bundle/macos/Itervox.app
-```
-
-`make desktop` builds the dashboard, the daemon for both Mac architectures (placed as the app's sidecar), installs the Tauri CLI on first use, and bundles `Itervox.app` and a `.dmg` for your Mac's architecture under `desktop/src-tauri/target/release/bundle/`. Copy the app to `/Applications` if you like. A build from source is unsigned, and needs no Apple ID: macOS only checks signatures of apps that carry the quarantine flag a download gets, and an app you built on your own Mac has none, so it opens like any other. (Copied to another Mac it is quarantined there; see [Troubleshooting](#troubleshooting).) It checks for updates like a release when `desktop/src-tauri/tauri.conf.json` carries the release update key (`plugins.updater.pubkey`), and offers the newer signed release; without the key its menu shows **Updates off** and it never checks. How releases are signed, notarized and published: [docs/release-mac.md](https://github.com/vnovick/itervox/blob/main/docs/release-mac.md).
-
-## Projects
+### What the menu lists
 
 The menu lists, sorted by name:
 
+- every daemon `itervox status --all --json` reports: started by the app,
+  from a terminal, or by launchd;
+- every project you added with **Add Project…** (choose its `WORKFLOW.md`),
+  also while its daemon is stopped.
+
+Each project shows its state and running agents, for example
+`running · 2 agents · 1.2 GB · 1 needs input` (the memory its live agent runs
+hold, from [system visibility](/guides/system-visibility/)). A project whose
+workspace disk is below `workspace.disk_warn_free_gb` adds a line under the
+menu's header, for example `⚠ web-app: low disk — 3.2 GB free`. The number
+next to the menu-bar icon counts the issues waiting for your input across
+projects.
+
+When a profile points its agent at a model server on your computer
+(`model_server: http://127.0.0.1:<port>`, or
+`ANTHROPIC_BASE_URL=http://127.0.0.1:<port> claude`), the menu adds a
+**Model servers** section with each server's state and the GPU, the end of
+the project tabs shows them (hover for each server), and the app notifies you
+when a server stops answering and when it is back. See
+[Local models](/guides/local-models/#in-the-desktop-app).
+
 <GuideVideo name="desktop/desktop-model-servers" title="Model servers and GPU" caption="A profile with model_server adds Model servers to the tab strip and the menu: each server's state, the projects using it, and the GPU." />
 
-- every daemon `itervox status --all --json` reports — started by the app, from a terminal, or by launchd;
-- every project you added with **Add Project…** (choose its `WORKFLOW.md`), also while its daemon is stopped.
+## Needs you
 
-Each project shows its state and running agents, for example `running · 2 agents · 1.2 GB · 1 needs input` (the memory its live agent runs hold, from [system visibility](/guides/system-visibility/)). A project whose workspace disk is below `workspace.disk_warn_free_gb` adds a line under the menu's header, for example `⚠ web-app: low disk — 3.2 GB free`. The list refreshes every 3 seconds while any daemon has an agent running or retrying, a question waiting, or a start or stop in progress, and every 15 seconds when everything is idle; pointing at or clicking the menu-bar icon, and focusing an app window, refresh it at once. The number next to the menu-bar icon counts the issues waiting for your input across projects.
+While anything waits on a person, the menu has **Needs you (N)** right under
+its header: every issue blocked on a person across all the projects the app
+knows (local daemons, projects read through the machine's
+[hub](/guides/hub/) and remote daemons), oldest first.
 
-To do as little as possible while idle, the app reads the daemon registry (`~/.itervox/daemons/`) itself instead of running `itervox status --all --json` on every refresh. It still runs that command at start, when you open the menu (at most every 30 seconds) or choose **Refresh Now**, and whenever the registry holds a format it does not know, so daemons started by an itervox older than the registry still show. Each daemon is read over one kept-alive connection: a small `GET /api/v1/summary` with the last `ETag`, and the full state only when the daemon answers that something changed ([`GET /summary`](/api-reference/#get-summary)).
+<Steps>
 
-When a profile points its agent at a model server on your computer (`model_server: http://127.0.0.1:<port>`, or `ANTHROPIC_BASE_URL=http://127.0.0.1:<port> claude`), the menu adds a **Model servers** section with each server's state and the GPU, the end of the project tabs shows them (hover for each server), and the app notifies you when a server stops answering and when it is back. See [Local models](/guides/local-models/#in-the-desktop-app).
+1. Open the menu and point at **Needs you (N)**.
 
-### With a hub (v0.2.9)
+2. Choose an item. Each shows how long it has waited, the issue, the kind
+   (question, approval or pipeline change) and the question or approval
+   line, with the project's name, for example
+   `2h 14m · DEMO-12 · question: Which database? — web-app`.
 
-When an [itervox hub](/guides/hub/) runs on your Mac (it publishes its address in `~/.itervox/daemons/hub.lock`), the app uses it instead of reading each project on its own:
+3. The project's dashboard opens at the issue
+   (`<dashboard>/?issue=<identifier>`). Answer or approve it there; the app
+   itself never answers.
 
-- **One connection.** The app holds one `GET /hub/api/v1/events` stream to the hub for every local project, with a viewer hub token it creates for itself on first use (`itervox-desktop`, kept in the Keychain). The same stream carries the member count, the merged feed's head and the hub's [desktop notifications](#notifications).
-- **One read for every member.** Each refresh reads `GET /hub/api/v1/projects` once — every member's summary is in it — and the app stops polling the hub's members itself. When the hub reports a change in its member set or a member's summary, the stream wakes the refresh at once; projects the hub covers no longer count toward the 3-second busy interval, so with only hub members the app refreshes on those events and every 15 seconds. The hub reads its members' summaries every 10 seconds, so a project's counts in the menu can lag that much; the notifications themselves arrive at once.
-- **Everyone else as before.** A daemon started with `--no-hub` (or `hub.enabled: false`), a daemon from an itervox older than the hub, and a member the hub cannot read right now are polled exactly as above.
-- **Fallback.** If the hub stops — its stream ends or its projects list does not answer — the app polls every daemon again at once and raises its own alerts, until the next daemon takes over the hub (about a second later) and the app reconnects. A notification asked during the switch can show twice: once from the hub, once from the app's own alerts.
+</Steps>
 
-The menu shows the hub under its header: `Hub · 3 projects` while the app is connected, `Hub: connecting…`, `Hub unreachable — polling each project`, or `Hub: not running — each project polled`. Below it:
+<GuideVideo name="desktop/desktop-needs-you" title="Needs you in the desktop app" caption="The menu's Needs you lists every waiting question and approval across projects; choosing one opens that issue in its project's dashboard." />
 
-- **Open Hub Dashboard** opens the hub's page (`/hub/`) in a window: every project on this Mac, each opening its own dashboard through the hub.
-- **Phone…** opens the hub's **Phones** view with the [pairing QR code](/guides/phone/): scan it with your phone to pair it.
-- **Notification Settings…** opens the hub's [notification settings](/guides/hub/#notifications) — the per-project routes, snoozes and digests that decide which native notifications this app shows.
-
-The Phones and Notifications views are admin views of the hub, so the hub window opens with a second hub token the app creates the first time you choose one of these items (`itervox token create --hub --name itervox-desktop-admin --scope admin`, kept in the Keychain as `itervox-hub-admin`; revoke it with `itervox token revoke <id> --hub` and the app makes a new one when you next open the window). The long-lived events stream keeps the viewer token. All three items are disabled while the app is not connected to a hub.
-
-For a daemon the app started, the app reads the state with that daemon's token. For a daemon started from a terminal, it uses the auto-generated token in the daemon's `token_file` when there is one (same user, mode `0600`). A daemon with a pinned `ITERVOX_API_TOKEN` shows **token required**: the app cannot read its state, and its dashboard asks for the token.
-
-## Start, stop, restart
-
-Each project's submenu has **Start**, **Stop** and **Restart**; the menu shows *starting…* or *stopping…* until the next refresh confirms the change.
-
-- **Start** runs the bundled daemon with `--workflow <path>` in the project directory, headless, with a freshly generated supervisor token (`ITERVOX_SUPERVISOR_TOKEN`, see [Running under a supervisor](/cli/#running-under-a-supervisor)). The token is stored in your login Keychain (service `dev.itervox.desktop.supervisor-token`, account = the `WORKFLOW.md` path) and never put on a command line or in a file. If the daemon exits during startup — an invalid `WORKFLOW.md`, a port in use — the project shows the last line it printed; **Show Daemon Output** opens the full output.
-- **Stop** sends `SIGTERM` to the daemon's registered pid. The daemon drains in-flight agent turns for up to `--shutdown-grace` (30 s by default) before it exits. If it is still draining after 45 s the project says so; choose **Stop** again to stop at once.
-- **Restart** is Stop, then Start.
-
-Daemons started by the app are detached: they keep running when you quit the app (**Quit Itervox** never stops an agent), and the app finds them again, and still holds their tokens, when it starts. A project you start or stop from the app stays in the list while stopped.
-
-Two projects whose `WORKFLOW.md` names the same `server.port` cannot run at once; leave `server.port` unset (`0`) to let each daemon pick a free port.
-
-## Pause all agents
-
-**Pause all agents** pauses dispatch on every running local daemon whose
-state the app can read (#213): running agents continue, and nothing new
-starts — no dispatch, retries, reviewers, automations or input resumes —
-until you resume. Each paused project's line shows *dispatch paused*; once
-every daemon is paused the item reads **Resume all agents**. The pause
-survives a daemon restart. See
-[Pause dispatch & event feed](/guides/pause-and-feed/).
+The menu is rebuilt on every refresh, so the waits move with it. A hub member
+older than this release sends counts only: the title counts its requests and
+the submenu ends with "…and N more". New items notify as described under
+[Notifications](#notifications); the menu adds no notifications of its own.
+See [Answer agents that are waiting on you](/guides/needs-you/).
 
 ## Notifications
 
@@ -184,49 +304,152 @@ The app raises a notification when, in a project whose state it can read:
 - an issue starts **waiting for input** (an agent asked a question), or
 - an agent **run fails** (or stalls).
 
-Clicking the notification opens that issue in the project's dashboard (`<dashboard>/?issue=<identifier>`). The last few events are also listed under **Recent** in the menu. Only events that happen after the app started notify, each once, so relaunching the app or restarting a daemon does not replay old questions.
+Clicking the notification opens that issue in the project's dashboard
+(`<dashboard>/?issue=<identifier>`). The last few events are also listed
+under **Recent** in the menu. Only events that happen after the app started
+notify, each once, so relaunching the app or restarting a daemon does not
+replay old questions.
 
-The first notification may ask for permission; you can change it later in **System Settings → Notifications → Itervox**.
+The first notification may ask for permission; you can change it later in
+**System Settings → Notifications → Itervox**.
 
-**With a hub (v0.2.9).** When an [itervox hub](/guides/hub/#notifications) runs on your Mac, the app takes its notifications from the hub instead: one connection to the hub's event stream for every local project, following the hub's notification settings (per project and kind, snooze, digests of low-priority events). The app creates a viewer hub token for this on first use (`itervox-desktop`, kept in the Keychain; revoke it with `itervox token revoke <id> --hub` and the app makes a new one). Clicking a hub notification opens the hub dashboard at that issue. While the hub's stream is up, the per-project alerts above are not raised for local projects; remote daemons notify as before. If the hub stops, the app goes back to its own alerts.
+**With a hub.** When an [itervox hub](/guides/hub/#notifications) runs on
+your Mac, the app takes its notifications from the hub instead: one
+connection to the hub's event stream for every local project, following the
+hub's notification settings (per project and kind, snooze, digests of
+low-priority events). The app creates a viewer hub token for this on first
+use (`itervox-desktop`, kept in the Keychain; revoke it with
+`itervox token revoke <id> --hub` and the app makes a new one). Clicking a
+hub notification opens the hub dashboard at that issue. While the hub's
+stream is up, the per-project alerts above are not raised for local
+projects; remote daemons notify as before. If the hub stops, the app goes
+back to its own alerts.
 
-## Needs you
+## Pause all agents
 
-While anything waits on a person, the menu has **Needs you (N)** right under its header: every issue blocked on a person across all the projects the app knows — local daemons, projects read through the machine's [hub](/guides/hub/) and remote daemons — oldest first. Each item shows how long it has waited, the issue, the kind (question, approval or pipeline change) and the question or approval line, with the project's name, for example `2h 14m · ENG-12 · question: Which database? — web-app`. Choosing one opens that project's dashboard at the issue (`<dashboard>/?issue=<identifier>`), where you answer or approve it; the app itself never answers. The menu is rebuilt on every refresh, so the waits move with it. A hub member older than this release sends counts only: the title counts its requests and the submenu ends with "…and N more". New items notify as described under [Notifications](#notifications); the menu adds no notifications of its own. See [Needs you](/guides/needs-you/).
+<Steps>
 
-<GuideVideo name="desktop/desktop-needs-you" title="Needs you in the desktop app" caption="The menu's Needs you lists every waiting question and approval across projects; choosing one opens that issue in its project's dashboard." />
+1. Choose **Pause all agents** in the menu. It pauses dispatch on every
+   running local daemon whose state the app can read.
+
+2. Each paused project's line shows *dispatch paused*. Once every daemon is
+   paused, the item reads **Resume all agents**.
+
+</Steps>
+
+Running agents continue, and nothing new starts (no dispatch, retries,
+reviewers, automations or input resumes) until you resume. The pause
+survives a daemon restart. See
+[Pause everything and catch up](/guides/pause-and-feed/).
 
 ## Dashboard windows
 
-**Open Dashboard** opens the project's dashboard in a window (the Dock icon shows while a window is open), or brings forward the window already showing it. The app hands the window the daemon's token through a script that runs before the dashboard loads and only on the daemon's own address, which writes it where the dashboard keeps its token for the session. The token is never part of a URL, so it does not appear in the window's history, the daemon's request log, or a link you copy. The dashboard's `?token=` link form still works in a browser; the app does not need it.
+**Open Dashboard** opens the project's dashboard in a window (the Dock icon
+shows while a window is open), or brings forward the window already showing
+it. The app hands the window the daemon's token through a script that runs
+before the dashboard loads and only on the daemon's own address, which writes
+it where the dashboard keeps its token for the session. The token is never
+part of a URL, so it does not appear in the window's history, the daemon's
+request log, or a link you copy. The dashboard's `?token=` link form still
+works in a browser; the app does not need it.
 
-**Open in Browser**, next to **Open Dashboard** in each project's submenu (the macOS menu bar and the Linux and Windows tray menus), opens the same dashboard in your default browser, logged in, the way [`itervox open`](/cli/#itervox-open--open-the-dashboard-logged-in) does: the app finds the daemon's address and token exactly as for **Open Dashboard** (the token of a daemon the app started, or the auto-generated token from the daemon's token file) and opens `<dashboard>/?token=<token>`. The dashboard stores the token for that browser tab and removes it from the address bar. It is enabled when **Open Dashboard** is (the daemon is running and no start, stop or restart is in progress). The app hands only an `http(s)` address to the system's opener (`open` on macOS, `xdg-open` on Linux, `explorer.exe` on Windows) and never logs or shows that address. As with `itervox open`, your browser may keep that first address, token included, in its history; the token of a daemon the app started, or an auto-generated one, stops working when that daemon restarts. Use **Open Dashboard** to keep the token out of any URL. Remote daemons have the item too (see [In the menu](#in-the-menu)), except projects reached through a remote machine's hub.
+Each project's submenu also has:
 
-**Repo Analysis** opens the same window at the dashboard's [Repo Analysis](/guides/repo-analysis/) page (`<dashboard>/repo`), with the token handed over the same way.
+- **Open in Browser**, next to **Open Dashboard** (the macOS menu bar and
+  the Linux and Windows tray menus): the same dashboard in your default
+  browser, logged in, the way
+  [`itervox open`](/cli/#itervox-open--open-the-dashboard-logged-in) does.
+  The app finds the daemon's address and token exactly as for **Open
+  Dashboard** (the token of a daemon the app started, or the auto-generated
+  token from the daemon's token file) and opens
+  `<dashboard>/?token=<token>`. The dashboard stores the token for that
+  browser tab and removes it from the address bar. It is enabled when **Open
+  Dashboard** is (the daemon is running and no start, stop or restart is in
+  progress). The app hands only an `http(s)` address to the system's opener
+  (`open` on macOS, `xdg-open` on Linux, `explorer.exe` on Windows) and never
+  logs or shows that address. Remote daemons have the item too (see
+  [In the menu](#in-the-menu)), except projects reached through a remote
+  machine's hub.
+- **Repo Analysis**: the same window at the dashboard's
+  [Repo Analysis](/guides/repo-analysis/) page (`<dashboard>/repo`), with
+  the token handed over the same way.
+- **Memory**: the dashboard's [Memory](/guides/memory/) page
+  (`<dashboard>/memory`), the same way.
+- **New Task…**: the dashboard's [New task](/guides/new-task/) form
+  (`/?newTask=1`). A window already showing the project comes forward and its
+  dashboard opens the form in place, the way the **Go** menu navigates,
+  without reloading the page; a dashboard from an older daemon without the
+  in-app navigation loads `<dashboard>/?newTask=1` instead. Without such a
+  window, a new one opens at `<dashboard>/?newTask=1`, with the token handed
+  over the same way.
+- **Sessions…**: the [Sessions window](#sessions-window). The window lists
+  every daemon's sessions and has no per-project filter, so it opens as the
+  top-level **Sessions…** does; that project's sessions are under its name.
 
-**Memory** opens it at the dashboard's [Memory](/guides/memory/) page (`<dashboard>/memory`) the same way.
+<Aside type="caution">
+As with `itervox open`, your browser may keep the **Open in Browser**
+address, token included, in its history. The token of a daemon the app
+started, or an auto-generated one, stops working when that daemon restarts.
+Use **Open Dashboard** to keep the token out of any URL.
+</Aside>
 
-**New Task…** opens the dashboard's [New task](/guides/new-task/) form (`/?newTask=1`). A window already showing the project comes forward and its dashboard opens the form in place, the way the **Go** menu navigates, without reloading the page; a dashboard from an older daemon without the in-app navigation loads `<dashboard>/?newTask=1` instead. Without such a window, a new one opens at `<dashboard>/?newTask=1`, with the token handed over the same way.
-
-**Sessions…** in a project's submenu opens the [Sessions window](#sessions-window). The window lists every daemon's sessions and has no per-project filter, so it opens as the top-level **Sessions…** does; that project's sessions are under its name.
-
-**Quit Itervox (daemons keep running)** is the menu's last item, with <kbd>⌘Q</kbd> on macOS and <kbd>Ctrl</kbd>+<kbd>Q</kbd> on Linux and Windows while the menu is open (on Linux, where the panel shows menu shortcuts; see [Platform differences](#platform-differences)). It quits the app only: the daemons it started keep running.
+**Quit Itervox (daemons keep running)** is the menu's last item, with
+<kbd>⌘Q</kbd> on macOS and <kbd>Ctrl</kbd>+<kbd>Q</kbd> on Linux and Windows
+while the menu is open (on Linux, where the panel shows menu shortcuts; see
+[Platform differences](#platform-differences)). It quits the app only: the
+daemons it started keep running.
 
 ### Project tabs
 
-Every dashboard window shows its projects as tabs across the top, under the title bar, with the dashboard under them at the full width: every project the app knows, so you can switch projects without the menu bar.
+Every dashboard window shows its projects as tabs across the top, under the
+title bar, with the dashboard under them at the full width: every project the
+app knows, so you can switch projects without the menu bar.
 
 <GuideVideo name="desktop/desktop-project-tabs" title="Projects as tabs" caption="Each project is a tab with its health, running agents and waiting requests. A tab opens that project's embedded dashboard, right-click gives the tab menu, and + adds a project." />
 
-- **Order.** Pinned projects first, then the members of this Mac's [hub](/guides/hub/), the daemons outside the hub (and added projects that are stopped), and one group per remote. A thin line separates the groups; the **⌄** list names them.
-- **Each tab** shows a health dot (green running, grey stopped, red unreachable, amber token required, blue starting or stopping), the project's name, the number of running agents, and a badge counting the questions and guardrail approvals waiting for you. The project the window shows has the raised tab. Hover a tab for its full status line and shortcut.
-- **No extra polling.** The tabs show what the menu-bar refresh already read — from the hub's one projects request while a hub serves, per daemon otherwise, and through the tunnels for remotes — and update after each refresh.
-- **Switching.** Click a tab to show that project's dashboard in the same window, with its token handed over exactly as when the window opened (never in a URL). <kbd>⌘</kbd>-click (<kbd>Ctrl</kbd>-click on Linux and Windows) or a middle-click opens it in a new window. A stopped project, or a remote whose tunnel is down, has no dashboard to show.
-- **Tab menu.** Right-click a tab (or press the menu key or <kbd>Shift</kbd>+<kbd>F10</kbd>) for **Open in New Window**, **Pin Tab** / **Unpin Tab**, **Move Left**, **Move Right** and **Hide Project Names**. **Open Dashboard** in the menu bar and a notification open a project in the window already showing it, else in a new one.
-- **Arranging.** Drag tabs to reorder them within their group, or pin the ones you use most. The order, the pins and the compact setting are saved with the project list (`projects.json`) and survive a restart.
-- **Adding.** **+** after the last tab is **Add Project…**.
-- **Many projects.** The tabs never wrap: they scroll sideways (a mouse wheel scrolls them too), and a **⌄** button at the right lists every project, the one shown checked; choosing one shows it in this window.
-- **Compact tabs.** **Hide Project Names** (<kbd>⌥⌘S</kbd>) shrinks every tab to its dot, initials and badge, so many more fit; the names stay in the tooltips and for screen readers.
+<Steps>
+
+1. Click a tab to show that project's dashboard in the same window, with its
+   token handed over exactly as when the window opened (never in a URL).
+   <kbd>⌘</kbd>-click (<kbd>Ctrl</kbd>-click on Linux and Windows) or a
+   middle-click opens it in a new window.
+
+2. Right-click a tab (or press the menu key or <kbd>Shift</kbd>+<kbd>F10</kbd>)
+   for **Open in New Window**, **Pin Tab** / **Unpin Tab**, **Move Left**,
+   **Move Right** and **Hide Project Names**.
+
+3. Click **+** after the last tab to **Add Project…**.
+
+</Steps>
+
+- **Order.** Pinned projects first, then the members of this Mac's
+  [hub](/guides/hub/), the daemons outside the hub (and added projects that
+  are stopped), and one group per remote. A thin line separates the groups;
+  the **⌄** list names them.
+- **Each tab** shows a health dot (green running, grey stopped, red
+  unreachable, amber token required, blue starting or stopping), the
+  project's name, the number of running agents, and a badge counting the
+  questions and guardrail approvals waiting for you. The project the window
+  shows has the raised tab. Hover a tab for its full status line and
+  shortcut.
+- **No extra polling.** The tabs show what the menu-bar refresh already read
+  (from the hub's one projects request while a hub serves, per daemon
+  otherwise, and through the tunnels for remotes) and update after each
+  refresh.
+- **No dashboard to show.** A stopped project, or a remote whose tunnel is
+  down, has no dashboard to show.
+- **Opening from the menu.** **Open Dashboard** in the menu bar and a
+  notification open a project in the window already showing it, else in a
+  new one.
+- **Arranging.** Drag tabs to reorder them within their group, or pin the
+  ones you use most. The order, the pins and the compact setting are saved
+  with the project list (`projects.json`) and survive a restart.
+- **Many projects.** The tabs never wrap: they scroll sideways (a mouse wheel
+  scrolls them too), and a **⌄** button at the right lists every project, the
+  one shown checked; choosing one shows it in this window.
+- **Compact tabs.** **Hide Project Names** (<kbd>⌥⌘S</kbd>) shrinks every
+  tab to its dot, initials and badge, so many more fit; the names stay in the
+  tooltips and for screen readers.
 
 | Shortcut | Does |
 |---|---|
@@ -235,52 +458,198 @@ Every dashboard window shows its projects as tabs across the top, under the titl
 | <kbd>⌥⌘S</kbd> | Show or hide project names (compact tabs) |
 | <kbd>⇧⌘N</kbd> | **New Task…**: open the [New task](/guides/new-task/) form of the project in front |
 
-The shortcuts are in the **Projects** menu of the menu bar while a window is open, and act on the window in front. On Linux and Windows each dashboard window has its own **Projects** menu with the same items, and the shortcuts use <kbd>Ctrl</kbd> for <kbd>⌘</kbd>: <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>Ctrl</kbd>+<kbd>9</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>]</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>[</kbd>, and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd>.
+The shortcuts are in the **Projects** menu of the menu bar while a window is
+open, and act on the window in front. On Linux and Windows each dashboard
+window has its own **Projects** menu with the same items, and the shortcuts
+use <kbd>Ctrl</kbd> for <kbd>⌘</kbd>: <kbd>Ctrl</kbd>+<kbd>1</kbd> …
+<kbd>Ctrl</kbd>+<kbd>9</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>]</kbd> /
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>[</kbd>, and
+<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd>.
 
-The tabs are keyboard and screen-reader accessible: <kbd>Tab</kbd> reaches them, <kbd>←</kbd>/<kbd>→</kbd> (and <kbd>Home</kbd>/<kbd>End</kbd>) move between projects, <kbd>Return</kbd> switches, <kbd>Option</kbd>+<kbd>←</kbd>/<kbd>→</kbd> moves a tab, and every dot, count and badge has a spoken label (for example "alpha, running, 2 agents running, 1 waiting for you"). The project shown is announced as selected.
+The tabs are keyboard and screen-reader accessible: <kbd>Tab</kbd> reaches
+them, <kbd>←</kbd>/<kbd>→</kbd> (and <kbd>Home</kbd>/<kbd>End</kbd>) move
+between projects, <kbd>Return</kbd> switches, <kbd>Option</kbd>+<kbd>←</kbd>/<kbd>→</kbd>
+moves a tab, and every dot, count and badge has a spoken label (for example
+"alpha, running, 2 agents running, 1 waiting for you"). The project shown is
+announced as selected.
 
-The strip is opaque, in the light and dark colours of the system appearance: nothing shows through it. It is a page of the app itself, shown above the dashboard in the same window but kept apart from it: it has no access to the network or to the app's internals, it never sees a token, and the dashboard gets no new permissions from it. The tab menu and the **⌄** list are the system's own menus, drawn by the app.
+The strip is opaque, in the light and dark colours of the system appearance:
+nothing shows through it. It is a page of the app itself, shown above the
+dashboard in the same window but kept apart from it: it has no access to the
+network or to the app's internals, it never sees a token, and the dashboard
+gets no new permissions from it. The tab menu and the **⌄** list are the
+system's own menus, drawn by the app.
 
 ### Embedded dashboard
 
-In an app window the dashboard keeps the sidebar and phone drawer it has in a browser, with one more entry, **Issue view**. It opens on the [issue view](/guides/now-and-changes/#issue-view): what the issue that needs you most is doing now, and its changes. The top bar reads `project · ISSUE` and has the status pills, **Commands** (<kbd>⌘K</kbd>) and **+ New task**. It stays on one row: pills that do not fit fold into one **+N** pill (hover it for what it holds). **Dashboard** in the sidebar goes to the full board and stays there; a notification's issue link still opens on the board with the issue's detail panel.
+In an app window the dashboard keeps the sidebar and phone drawer it has in a
+browser, with one more entry, **Issue view**. It opens on the
+[issue view](/guides/now-and-changes/#issue-view): what the issue that needs
+you most is doing now, and its changes. The top bar reads `project · ISSUE`
+and has the status pills, **Commands** (<kbd>⌘K</kbd>) and **+ New task**. It
+stays on one row: pills that do not fit fold into one **+N** pill (hover it
+for what it holds). **Dashboard** in the sidebar goes to the full board and
+stays there; a notification's issue link still opens on the board with the
+issue's detail panel.
 
-The window's initialization script, the one that hands over the token, also marks the page as the app's (only on the daemon's own address). The same dashboard in a browser has no **Issue view** entry and lands on the board.
+The window's initialization script, the one that hands over the token, also
+marks the page as the app's (only on the daemon's own address). The same
+dashboard in a browser has no **Issue view** entry and lands on the board.
 
 ### Go menu
 
-The **Go** menu (in the menu bar while a window is open; in each window's menu bar on Linux and Windows) opens a page of the dashboard in the window in front, in place: **Board**, **Issue View**, **Sessions**, **Timeline**, **Logs**, **Agents**, **Automations**, **Rules**, **Repo Analysis**, **Memory**, **Settings**, and **New Task…** (the board with the [New task](/guides/new-task/) form open). The app asks the page to navigate; the page accepts only paths of the dashboard itself. A dashboard served by an older daemon ignores the menu.
+The **Go** menu (in the menu bar while a window is open; in each window's
+menu bar on Linux and Windows) opens a page of the dashboard in the window in
+front, in place: **Board**, **Issue View**, **Sessions**, **Timeline**,
+**Logs**, **Agents**, **Automations**, **Rules**, **Repo Analysis**,
+**Memory**, **Settings**, and **New Task…** (the board with the
+[New task](/guides/new-task/) form open). The app asks the page to navigate;
+the page accepts only paths of the dashboard itself. A dashboard served by an
+older daemon ignores the menu.
 
 ## Sessions window
 
-**Sessions…** in the menu opens one window listing every running agent session of every daemon the app can read — local projects and remote daemons through their tunnels — grouped by daemon. A session waiting for input is badged **needs input** and listed first, and the daemon groups with a waiting session come first; the menu item shows how many are waiting, for example **Sessions… (2 waiting)**. Each daemon reports the sessions on its own host: the app reads its `GET /api/v1/sessions` with the same token it uses for the daemon's state, every few seconds while the window is open. A daemon the app cannot read shows why (for example **token required**); a daemon from a release without the Sessions API says so.
+**Sessions…** in the menu opens one window listing every running agent
+session of every daemon the app can read (local projects, and remote daemons
+through their tunnels), grouped by daemon.
 
-Use the arrow keys (or **Home**/**End**) to move between sessions and **Return** to open one. A session opens in its daemon's dashboard window at the Sessions page (`<dashboard>/sessions?id=<session>`), with the token handed over as for **Open Dashboard**: its live transcript, and a composer to reply to a question or message the running agent (see [Sessions panel](/guides/sessions/)). The dashboard refuses to be embedded in another page, so the session opens in the dashboard window rather than inside the Sessions window.
+<Steps>
 
-Claude Code and Codex sessions you started by hand on a daemon's host — in a terminal in that project's directory, within the last day — are listed too, after the daemon's own sessions, with a dashed outline and **started outside itervox** (the summary line counts them). The daemon finds and reads them itself (see [Sessions started by hand](/guides/sessions/#sessions-started-by-hand)); for a remote daemon these are the sessions on the remote machine. One whose CLI may still be running says **running**, and hovering it shows why; otherwise it says **exited**. Opening one shows its transcript, read-only, in the daemon's dashboard.
+1. Choose **Sessions…** in the menu. The item shows how many sessions are
+   waiting, for example **Sessions… (2 waiting)**.
 
-A session running in a tmux pane carries a **tmux** badge (hover it for the pane), highlighted when the dashboard can control it — a session the daemon started with **New session**, or one you run in tmux with [`sessions.tmux_control`](/configuration/#sessions) on (see [Sessions in tmux](/guides/sessions/#sessions-in-tmux)). Under a daemon that has tmux, **New session…** opens its dashboard at the New session form. Under a daemon whose host has no tmux, the window says **tmux not found — install it to control sessions from here**, with the install command, instead.
+2. Move between sessions with the arrow keys (or **Home**/**End**). A session
+   waiting for input is badged **needs input** and listed first, and the
+   daemon groups with a waiting session come first.
+
+3. Press **Return** to open one. It opens in its daemon's dashboard window at
+   the Sessions page (`<dashboard>/sessions?id=<session>`), with the token
+   handed over as for **Open Dashboard**: its live transcript, and a
+   composer to reply to a question or message the running agent (see
+   [Talk to running agents](/guides/sessions/)).
+
+</Steps>
+
+Each daemon reports the sessions on its own host: the app reads its
+`GET /api/v1/sessions` with the same token it uses for the daemon's state,
+every few seconds while the window is open. A daemon the app cannot read
+shows why (for example **token required**); a daemon from a release without
+the Sessions API says so. The dashboard refuses to be embedded in another
+page, so the session opens in the dashboard window rather than inside the
+Sessions window.
+
+Claude Code and Codex sessions you started by hand on a daemon's host (in a
+terminal in that project's directory, within the last day) are listed too,
+after the daemon's own sessions, with a dashed outline and **started outside
+itervox** (the summary line counts them). The daemon finds and reads them
+itself (see
+[Sessions started by hand](/guides/sessions/#sessions-started-by-hand)); for
+a remote daemon these are the sessions on the remote machine. One whose CLI
+may still be running says **running**, and hovering it shows why; otherwise
+it says **exited**. Opening one shows its transcript, read-only, in the
+daemon's dashboard.
+
+A session running in a tmux pane carries a **tmux** badge (hover it for the
+pane), highlighted when the dashboard can control it: a session the daemon
+started with **New session**, or one you run in tmux with
+[`sessions.tmux_control`](/configuration/#sessions) on (see
+[Sessions in tmux](/guides/sessions/#sessions-in-tmux)). Under a daemon that
+has tmux, **New session…** opens its dashboard at the New session form. Under
+a daemon whose host has no tmux, the window says **tmux not found — install
+it to control sessions from here**, with the install command, instead.
 
 ### Open in Terminal
 
-A tmux session the app may attach to — one the daemon started with **New session**, or one you started by hand in tmux while [`sessions.tmux_control`](/configuration/#sessions) is on — has **Open in Terminal** beside it. It opens the system terminal attached to that tmux session: Terminal on the Mac, `$TERMINAL` (a single program, run as `<terminal> -e <command>`) or else `x-terminal-emulator` on Linux, and Windows Terminal (`wt`) on Windows. For a local daemon the terminal runs `tmux attach -t itervox-<id>`; for a remote daemon reached over SSH it runs `ssh -t <destination> tmux attach -t itervox-<id>` with the connection's own destination (so your `~/.ssh/config` applies, and ssh may ask for a passphrase in the terminal); for a VM reached by SSH through IAP, `gcloud compute ssh <vm> --tunnel-through-iap --command="tmux attach -t itervox-<id>" -- -t`. The app only attaches: the daemon still owns the session, the dashboard keeps showing it, and closing the terminal detaches without ending it.
+A tmux session the app may attach to (one the daemon started with **New
+session**, or one you started by hand in tmux while
+[`sessions.tmux_control`](/configuration/#sessions) is on) has **Open in
+Terminal** beside it.
 
-The action is absent for a session the app may not attach to: a dispatched run (it has no tmux session), a hand-started session without `sessions.tmux_control`, and a session whose tmux name is not a plain one (letters, digits, `-`, `_`). A daemon reached through a plain IAP port tunnel has no SSH to attach over, and a local daemon on Windows has no tmux; the window says so under the daemon instead. On Windows, run itervox in WSL and add it as an SSH remote. The command is passed to the terminal as separate arguments, built only from the checked session name and host; on the Mac the app writes a one-time `.command` file (readable only by you, deleted when it runs) because Terminal opens files, not argument lists.
+<Steps>
+
+1. In the Sessions window, find the tmux session.
+
+2. Click **Open in Terminal**. The system terminal opens, attached to that
+   tmux session.
+
+3. Close the terminal when you are done. It only detaches: the session keeps
+   running.
+
+</Steps>
+
+The terminal is Terminal on the Mac, `$TERMINAL` (a single program, run as
+`<terminal> -e <command>`) or else `x-terminal-emulator` on Linux, and
+Windows Terminal (`wt`) on Windows.
+
+- For a local daemon the terminal runs `tmux attach -t itervox-<id>`.
+- For a remote daemon reached over SSH it runs
+  `ssh -t <destination> tmux attach -t itervox-<id>` with the connection's
+  own destination (so your `~/.ssh/config` applies, and ssh may ask for a
+  passphrase in the terminal).
+- For a VM reached by SSH through IAP,
+  `gcloud compute ssh <vm> --tunnel-through-iap --command="tmux attach -t itervox-<id>" -- -t`.
+
+The app only attaches: the daemon still owns the session, the dashboard keeps
+showing it, and closing the terminal detaches without ending it.
+
+The action is absent for a session the app may not attach to: a dispatched
+run (it has no tmux session), a hand-started session without
+`sessions.tmux_control`, and a session whose tmux name is not a plain one
+(letters, digits, `-`, `_`). A daemon reached through a plain IAP port tunnel
+has no SSH to attach over, and a local daemon on Windows has no tmux; the
+window says so under the daemon instead. On Windows, run itervox in WSL and
+add it as an SSH remote. The command is passed to the terminal as separate
+arguments, built only from the checked session name and host; on the Mac the
+app writes a one-time `.command` file (readable only by you, deleted when it
+runs) because Terminal opens files, not argument lists.
 
 #### Choosing the terminal
 
-The app does not look for installed terminals and has no list of them: without a setting it uses the system terminal as described above, and with one it runs exactly what you set. Set it in the Sessions window under **Terminal command** — a JSON list of arguments, never a shell line — and choose **Save**; **Reset to default** goes back to the system terminal. It is saved as `terminal_command` in the app's `projects.json` (see [Files](#files)), which you can also edit by hand while the app is closed.
+The app does not look for installed terminals and has no list of them:
+without a setting it uses the system terminal as described above, and with
+one it runs exactly what you set.
+
+<Steps>
+
+1. In the Sessions window, find **Terminal command**.
+
+2. Enter a JSON list of arguments (never a shell line), for example
+   `["open", "-a", "iTerm", "{script}"]`.
+
+3. Choose **Save**. **Reset to default** goes back to the system terminal.
+
+</Steps>
 
 <GuideVideo name="desktop/desktop-open-in-terminal" title="Open in Terminal with a chosen terminal" caption={'Set terminal_command to ["open", "-a", "iTerm", "{script}"] and Open in iTerm attaches iTerm to the tmux session.'} />
 
-The first element is the program: an absolute path, or a name looked up on the same `PATH` the app uses for `ssh` and `gcloud` (your login shell's). One other element must be a placeholder, on its own:
+It is saved as `terminal_command` in the app's `projects.json` (see
+[Files](#files)), which you can also edit by hand while the app is closed.
 
-- `{command}` becomes the attach command as separate arguments: `tmux attach -t itervox-<id>`, or the `ssh -t …` or `gcloud compute ssh …` form for a remote daemon.
-- `{script}` becomes the path of a one-time script that runs the attach command and deletes itself (the same `.command` file Terminal opens on the Mac; a `.sh` file on Linux), for apps that only open files. It is not available on Windows.
+The first element is the program: an absolute path, or a name looked up on
+the same `PATH` the app uses for `ssh` and `gcloud` (your login shell's).
+One other element must be a placeholder, on its own:
 
-Exactly one of the two must appear, as a whole element (`"exec {command}"` is refused). The first element may not start with `-`, and no element may be empty or hold a control character (on Windows, nor a `;`, which Windows Terminal reads as a command separator). A value that breaks a rule is refused when you save it; one that does not validate when the app reads `projects.json` is never run — the Sessions window shows why, and **Open in Terminal** uses the system terminal until you fix it. The button reads **Open in** followed by a name: the program's file name without its extension (**Open in ghostty**), or the app's name for the Mac's `open -a <App>` (**Open in iTerm**).
+- `{command}` becomes the attach command as separate arguments:
+  `tmux attach -t itervox-<id>`, or the `ssh -t …` or `gcloud compute ssh …`
+  form for a remote daemon.
+- `{script}` becomes the path of a one-time script that runs the attach
+  command and deletes itself (the same `.command` file Terminal opens on the
+  Mac; a `.sh` file on Linux), for apps that only open files. It is not
+  available on Windows.
 
-Examples — written from each terminal's documented command line, so check them against your version:
+Exactly one of the two must appear, as a whole element (`"exec {command}"`
+is refused). The first element may not start with `-`, and no element may be
+empty or hold a control character (on Windows, nor a `;`, which Windows
+Terminal reads as a command separator). A value that breaks a rule is
+refused when you save it; one that does not validate when the app reads
+`projects.json` is never run: the Sessions window shows why, and **Open in
+Terminal** uses the system terminal until you fix it. The button reads
+**Open in** followed by a name: the program's file name without its
+extension (**Open in ghostty**), or the app's name for the Mac's
+`open -a <App>` (**Open in iTerm**).
+
+Examples, written from each terminal's documented command line, so check
+them against your version:
 
 | Terminal | `terminal_command` |
 |---|---|
@@ -295,59 +664,388 @@ Examples — written from each terminal's documented command line, so check them
 | Konsole | `["konsole", "-e", "{command}"]` |
 | Windows Terminal | `["wt.exe", "new-tab", "{command}"]` |
 
-On Windows only Windows Terminal is listed: other shells inside it (for example PowerShell's `-Command`, which reads the rest as a script line rather than as arguments) are not covered here.
+On Windows only Windows Terminal is listed: other shells inside it (for
+example PowerShell's `-Command`, which reads the rest as a script line rather
+than as arguments) are not covered here.
 
 ### Live terminal
 
-A session the daemon offers a [live terminal](/guides/sessions/#live-terminal) for — a tmux session it may control, on a daemon whose host runs the live terminal (Linux or macOS) — has **Live terminal** beside it. It opens the session in its own app window, titled with the session and the project (and the remote connection), showing the same live terminal as the dashboard's Sessions page and nothing else. The window follows the session, not the daemon: choosing **Live terminal** again for the same session brings its window to the front rather than opening a second one, and each session gets its own window. If the daemon's address or token changed since the window opened — the local daemon restarted with a new token or port, or a remote daemon's tunnel came back on another local port — the old window can no longer connect, so the app closes it and opens a fresh one instead.
+A session the daemon offers a [live terminal](/guides/sessions/#live-terminal)
+for (a tmux session it may control, on a daemon whose host runs the live
+terminal: Linux or macOS) has **Live terminal** beside it.
+
+<Steps>
+
+1. In the Sessions window, click **Live terminal** beside the session.
+
+2. Watch the session in its own app window, titled with the session and the
+   project (and the remote connection). The window shows the mode the daemon
+   granted (**read-only** or **typing goes to the session**) and the
+   connection state.
+
+3. Close the window to detach: tmux keeps the session running and the
+   dashboard keeps showing it.
+
+</Steps>
 
 <GuideVideo name="desktop/desktop-live-terminal" title="Live terminal in its own window" caption="From the Sessions window, Live terminal opens a tmux session in its own app window; with sessions.terminal_write on, typing goes to the session." />
 
-The window is the daemon's own terminal page (`<dashboard>/sessions/terminal?id=<session>`), loaded from the daemon's address — for a remote daemon, the local end of its SSH or IAP tunnel, the same address **Open Dashboard** uses. The token the app already holds for that daemon is handed to the window as for **Open Dashboard**, through a script that runs only on the daemon's address and writes it to that window's session storage; it is never part of the window's address, so it is not in the page history, the daemon's request log or anything the window could be reopened from, and it is gone when the window closes. The page asks the daemon for a single-use terminal ticket and opens the terminal's socket from the daemon's own address, so the daemon's origin check passes for local and tunnelled daemons alike; the window does not follow links to other sites.
+The window shows the same live terminal as the dashboard's Sessions page and
+nothing else. It follows the session, not the daemon: choosing **Live
+terminal** again for the same session brings its window to the front rather
+than opening a second one, and each session gets its own window. If the
+daemon's address or token changed since the window opened (the local daemon
+restarted with a new token or port, or a remote daemon's tunnel came back on
+another local port), the old window can no longer connect, so the app closes
+it and opens a fresh one instead.
 
-The daemon decides what you may do: a read-only attach for an operator token, and typing only for an admin token on a daemon with `sessions.terminal_write: true`. The window shows the mode the daemon granted (**read-only** or **typing goes to the session**), the connection state, and — when the daemon closes the terminal — the close code and reason, with **Reconnect**. The terminal's size follows the window. Closing the window detaches: tmux keeps the session running and the dashboard keeps showing it.
+The window is the daemon's own terminal page
+(`<dashboard>/sessions/terminal?id=<session>`), loaded from the daemon's
+address: for a remote daemon, the local end of its SSH or IAP tunnel, the
+same address **Open Dashboard** uses. The token the app already holds for
+that daemon is handed to the window as for **Open Dashboard**, through a
+script that runs only on the daemon's address and writes it to that window's
+session storage. It is never part of the window's address, so it is not in
+the page history, the daemon's request log or anything the window could be
+reopened from, and it is gone when the window closes. The page asks the
+daemon for a single-use terminal ticket and opens the terminal's socket from
+the daemon's own address, so the daemon's origin check passes for local and
+tunnelled daemons alike; the window does not follow links to other sites.
 
-Unlike **Open in Terminal**, **Live terminal** needs no SSH or system terminal on your machine: it works for a daemon reached through a plain IAP port tunnel and from the app on Windows (for a remote daemon). It is absent for a dispatched run, for a hand-started session without `sessions.tmux_control`, and for a daemon whose host has no tmux or no live terminal (Windows, older releases).
+The daemon decides what you may do: a read-only attach for an operator token,
+and typing only for an admin token on a daemon with
+`sessions.terminal_write: true`. When the daemon closes the terminal, the
+window shows the close code and reason, with **Reconnect**. The terminal's
+size follows the window.
 
-**Through a host's hub.** For a project the app reads through its host's [hub](/guides/hub/#the-live-terminal) (one tunnel to the hub for every member), the action is **Live terminal (read-only)**, and the window says under the daemon that the live terminal is read-only there. Its window opens the hub's page for that project, `<hub>/hub/p/<project>/sessions/terminal?id=<session>`, on the local end of the hub's tunnel, with the hub token the app holds for that connection — handed over the same way, through a script that runs only on the hub's address, never in the window's address — and the window does not leave the hub's address. The terminal is the hub's read-only pass-through: the page asks the hub for a read ticket, the hub brokers it with the project, and nothing you type leaves the hub, whatever the token's scope or `sessions.terminal_write` say. To type into the session, use its own dashboard on the daemon's own tunnel, or **Open in Terminal**. The window is titled with the session, the project and `(<connection> hub)` and **Live terminal (read-only)**; each (hub, project, session) has its own window, separate from the same session opened on the daemon's own tunnel. The action is offered only where the hub offers it: the hub marks every answer it proxies for a token that may open the terminal through it (`X-Itervox-Hub-Terminal: read`), so a hub older than the pass-through gets no action and a note saying to update itervox on the host. If the project's route changed since the Sessions window showed it (the hub stopped and the app went back to the daemon's own tunnel, or the other way round), the app asks you to choose the action again.
+Unlike **Open in Terminal**, **Live terminal** needs no SSH or system
+terminal on your machine: it works for a daemon reached through a plain IAP
+port tunnel and from the app on Windows (for a remote daemon). It is absent
+for a dispatched run, for a hand-started session without
+`sessions.tmux_control`, and for a daemon whose host has no tmux or no live
+terminal (Windows, older releases).
 
-The window only reads. It never types into a terminal or drives another app (**Open in Terminal** starts a new terminal window that you type into; **Live terminal** shows the daemon's live terminal, where only the daemon writes, under its own rules): messages and keys go through the daemon, which writes only to agent processes it started itself and — through tmux only — to sessions in tmux panes as described in [Sessions in tmux](/guides/sessions/#sessions-in-tmux).
+**Through a host's hub.** For a project the app reads through its host's
+[hub](/guides/hub/#the-live-terminal) (one tunnel to the hub for every
+member), the action is **Live terminal (read-only)**, and the window says
+under the daemon that the live terminal is read-only there. Its window opens
+the hub's page for that project,
+`<hub>/hub/p/<project>/sessions/terminal?id=<session>`, on the local end of
+the hub's tunnel, with the hub token the app holds for that connection,
+handed over the same way (through a script that runs only on the hub's
+address, never in the window's address), and the window does not leave the
+hub's address. The terminal is the hub's read-only pass-through: the page
+asks the hub for a read ticket, the hub brokers it with the project, and
+nothing you type leaves the hub, whatever the token's scope or
+`sessions.terminal_write` say. To type into the session, use its own
+dashboard on the daemon's own tunnel, or **Open in Terminal**. The window is
+titled with the session, the project and `(<connection> hub)` and **Live
+terminal (read-only)**; each (hub, project, session) has its own window,
+separate from the same session opened on the daemon's own tunnel. The action
+is offered only where the hub offers it: the hub marks every answer it
+proxies for a token that may open the terminal through it
+(`X-Itervox-Hub-Terminal: read`), so a hub older than the pass-through gets
+no action and a note saying to update itervox on the host. If the project's
+route changed since the Sessions window showed it (the hub stopped and the
+app went back to the daemon's own tunnel, or the other way round), the app
+asks you to choose the action again.
 
-### System material
-
-On a Mac and on Windows 11 the Sessions window sits on the system's own material instead of the drawn translucent panels: the window is transparent there, the system draws the material behind the page, and the page lets it show through, with its panels lightly tinted. Only that page does this; the dashboard windows, their project tabs included, are opaque.
-
-| System | Material |
-|---|---|
-| macOS 26 and later | Liquid Glass (`NSGlassEffectView`) |
-| macOS 11 to 15 | Vibrancy (`NSVisualEffectView`): the *HUD window* material |
-| Windows 11 | Mica |
-| Windows 10, Linux | None: the drawn panels, as before |
-
-With **Reduce transparency** or **Increase contrast** on (System Settings → Accessibility → Display on a Mac), or with **Transparency effects** off or a contrast theme on Windows, the app uses no material and the pages draw opaque panels. The app reads these settings when it opens a window, so close and reopen the window after changing one; the page also follows them itself where the webview reports them. If the system refuses the material, the page falls back to its drawn look.
-
-Transparent windows on macOS use Tauri's `macOSPrivateApi` option (`macos-private-api`), which relies on a private AppKit setting. Apple does not accept apps that use private APIs in the Mac App Store; the app is distributed outside it (the signed DMG and Homebrew), where this does not apply. Liquid Glass needs an app built with the macOS 26 SDK (Xcode 26); built with an older SDK, the app uses vibrancy on macOS 26 too.
+The window only reads. It never types into a terminal or drives another app
+(**Open in Terminal** starts a new terminal window that you type into;
+**Live terminal** shows the daemon's live terminal, where only the daemon
+writes, under its own rules): messages and keys go through the daemon, which
+writes only to agent processes it started itself and, through tmux only, to
+sessions in tmux panes as described in
+[Sessions in tmux](/guides/sessions/#sessions-in-tmux).
 
 ## Remote daemons
 
-A daemon on a cloud VM or another machine shows in the menu like a local one, under **Remotes**. The app runs one tunnel per remote daemon, health-checks it, and restarts it when it drops — also after your Mac sleeps or changes network — so you never run a tunnel command or keep a browser tab around. Agent credentials (the Claude or Codex login, tracker keys) stay on the remote machine: the app only holds each daemon's dashboard token.
+A daemon on a cloud VM or another machine shows in the menu like a local one,
+under **Remotes**. The app runs one tunnel per remote daemon, health-checks
+it, and restarts it when it drops (also after your Mac sleeps or changes
+network), so you never run a tunnel command or keep a browser tab around.
+Agent credentials (the Claude or Codex login, tracker keys) stay on the
+remote machine: the app only holds each daemon's dashboard token.
 
 ### Add a remote
 
-Choose **Add Remote…** and answer the prompts:
+<Steps>
 
-1. **How this Mac reaches the host**
-   - **SSH** — a destination such as `me@build-box` or an alias from `~/.ssh/config`. Your key or `ssh-agent` must log in without a password prompt (the app has no terminal to type one in); connect once from a terminal first so the host key is known.
-   - **GCP IAP — SSH through IAP** — the VM name, and optionally its zone and project (empty uses `gcloud`'s defaults). This is how the [deployment kit](/guides/deployment/) exposes a VM: no public IP, and only the IAP SSH firewall rule. It reaches a daemon bound to the VM's loopback.
-   - **GCP IAP — direct port tunnel** — `gcloud compute start-iap-tunnel` to the daemon's port. Use it only when the daemon listens on the VM's network interface and a firewall rule lets IAP reach that port.
-2. **A name** for the remote, shown in the menu.
-3. **The command that runs itervox on the host** — `itervox` by default. Use a full path when it is not on the remote PATH for non-interactive SSH, or for example `sudo -u itervox itervox` when the daemon runs as another user.
+1. Choose **Add Remote…** and pick how this Mac reaches the host:
+   - **SSH**: a destination such as `me@build-box` or an alias from
+     `~/.ssh/config`. Your key or `ssh-agent` must log in without a password
+     prompt (the app has no terminal to type one in); connect once from a
+     terminal first so the host key is known.
+   - **GCP IAP — SSH through IAP**: the VM name, and optionally its zone and
+     project (empty uses `gcloud`'s defaults). This is how the
+     [deployment kit](/guides/deployment/) exposes a VM: no public IP, and
+     only the IAP SSH firewall rule. It reaches a daemon bound to the VM's
+     loopback.
+   - **GCP IAP — direct port tunnel**: `gcloud compute start-iap-tunnel` to
+     the daemon's port. Use it only when the daemon listens on the VM's
+     network interface and a firewall rule lets IAP reach that port.
 
-The app then runs `itervox status --all --json` **on the host, over the same transport** (`ssh <destination> …`, or `gcloud compute ssh <vm> --tunnel-through-iap --command …`) and lists every daemon running there. Choose the ones to add (all are selected); each becomes its own tunneled connection.
+2. Give the remote **a name**, shown in the menu.
 
-For each daemon whose API needs a token, the app reads the daemon's auto-generated token file (`token_file` in `status --json`) over the same transport. A daemon with a pinned `ITERVOX_API_TOKEN` has no such file: the app asks you to type the token. Either way the token is stored in your login Keychain under service `dev.itervox.desktop.remote-token`, with the remote and the daemon's `WORKFLOW.md` path on the host as the account — never the local port — so two remotes, or a remote and a local project with the same path, never share a token.
+3. Enter **the command that runs itervox on the host**: `itervox` by default.
+   Use a full path when it is not on the remote PATH for non-interactive SSH,
+   or for example `sudo -u itervox itervox` when the daemon runs as another
+   user.
 
-`ssh` and `gcloud` are found on the `PATH` your login shell sets up, the same way the daemon finds agent CLIs, so an app started from Finder finds a Homebrew or Cloud SDK `gcloud` too.
+4. Choose the daemons to add (all are selected). The app lists every daemon
+   running on the host; each becomes its own tunneled connection.
+
+</Steps>
+
+To list them, the app runs `itervox status --all --json` **on the host, over
+the same transport** (`ssh <destination> …`, or
+`gcloud compute ssh <vm> --tunnel-through-iap --command …`).
+
+For each daemon whose API needs a token, the app reads the daemon's
+auto-generated token file (`token_file` in `status --json`) over the same
+transport. A daemon with a pinned `ITERVOX_API_TOKEN` has no such file: the
+app asks you to type the token. Either way the token is stored in your login
+Keychain under service `dev.itervox.desktop.remote-token`, with the remote
+and the daemon's `WORKFLOW.md` path on the host as the account (never the
+local port), so two remotes, or a remote and a local project with the same
+path, never share a token.
+
+`ssh` and `gcloud` are found on the `PATH` your login shell sets up, the same
+way the daemon finds agent CLIs, so an app started from Finder finds a
+Homebrew or Cloud SDK `gcloud` too.
+
+### In the menu
+
+Each remote shows its state, for example
+`Prod VM — 2/2 connected · 1 needs input` or `reconnecting… (1/2 connected)`,
+and lists its daemons with their agents and local port. For each daemon:
+
+- **Open Dashboard** opens its dashboard through the tunnel
+  (`http://127.0.0.1:<local>/`) in a window, with the token handed over
+  exactly as for a local daemon.
+- **Open in Browser** opens the same dashboard through the same tunnel in
+  your default browser, logged in with the same token as
+  `<tunnel>/?token=<token>`, as for a [local project](#dashboard-windows). It
+  is enabled while the daemon's own tunnel is up, and disabled for a project
+  reached through the host's hub (see
+  [below](#a-remote-machine-with-a-hub)). The token is the one the app holds
+  for that daemon (read from its token file, or the one you entered), so if
+  you entered a long-lived token, your browser's history may keep it.
+- **Repo Analysis** opens that dashboard's
+  [Repo Analysis](/guides/repo-analysis/) page (`/repo`) through the tunnel,
+  the same way.
+- **Memory** opens that dashboard's [Memory](/guides/memory/) page
+  (`/memory`) through the tunnel, the same way.
+- **New Task…** opens that dashboard's [New task](/guides/new-task/) form
+  (`/?newTask=1`) through the tunnel, the same way (in place when a window
+  already shows it).
+- **Sessions…** opens the Sessions window, which lists remote daemons'
+  sessions too.
+- **Enter Token… / Update Token…** reads the token file again, or asks for
+  the token. Use it after the remote daemon restarted with a new
+  auto-generated token (it then shows **token required**).
+
+and for the remote:
+
+- **Reconnect** restarts its tunnels now.
+- **Refresh Daemon List** runs `itervox status --all --json` on the host
+  again: new daemons are added, gone ones removed.
+- **Remove Remote** stops its tunnels and deletes its tokens from the
+  Keychain.
+
+Notifications work for remote daemons too: a question or a failed run on a
+connected remote daemon raises one, and clicking it opens the issue through
+the tunnel. Remote daemons cannot be started or stopped from the app; that
+stays with the host's service manager. Quitting the app closes its tunnels
+(the remote daemons keep running).
+
+### A remote machine with a hub
+
+When the daemons on the host form a [hub](/guides/hub/) of their own, one
+tunnel covers all of that machine's projects. **Add Remote…** and **Refresh
+Daemon List** also run `itervox hub --json` on the host; when a hub serves
+there and some of the chosen daemons are its members, the app creates a hub
+token on the host over the same transport
+(`itervox token create --hub --name itervox-desktop --scope operator`,
+stored in the Keychain under the remote's `…/hub` account) and runs **one
+tunnel to the hub** instead of one per member.
+
+- Every member is then read through the hub's proxy
+  (`/hub/p/<project>/api/v1/...`), and **Open Dashboard**, **Repo
+  Analysis**, **Memory** and notification links open the member's dashboard
+  on the hub (`http://127.0.0.1:<local>/hub/p/<project>/`) with the hub
+  token.
+- The hub token is an operator token, so you can answer questions and act on
+  issues there; project administration (settings, tokens) is not reachable
+  through a hub: open that daemon from the host.
+- **Open in Browser** is disabled for a member while it is reached through
+  the hub: the hub token is the app's own credential (operator scope, valid
+  for every member, kept until you remove the remote), and a browser would
+  keep it in its history, so the app does not hand it to one. Use **Open
+  Dashboard** for such a member; while the hub is down and the member has its
+  own tunnel again, **Open in Browser** works with that member's own token.
+- The remote's submenu shows `hub · 3 projects through one tunnel`, and each
+  member's line says `via hub`. The hub's tunnel is health-checked on
+  `GET /hub/api/v1/health`.
+
+Daemons that are not members (`--no-hub`, older releases, or a daemon running
+with `server.allow_unauthenticated`, which a hub never proxies) keep their
+own tunnels. Each member's own token is still read and stored when the remote
+is added: if the hub's tunnel stops answering (the hub stopped and none took
+over on its port), every member gets its own tunnel again, until the hub
+answers. An older itervox on the host, or a host where the hub token cannot
+be created, keeps a tunnel per daemon.
+
+## Updates
+
+The app updates itself only when **both** of these hold:
+
+- it is a **signed** release, and
+- that release published an **updater manifest** (`latest.json`, with an
+  update archive signed by the release's updater key), and the app was built
+  with the matching public key in `plugins.updater.pubkey` of
+  `desktop/src-tauri/tauri.conf.json`.
+
+When a release does carry both, the app checks for a new release 10 seconds
+after it starts and every 6 hours.
+
+<Steps>
+
+1. Choose **Check for Updates…** in the menu to check at once.
+
+2. When one is available, the menu shows **Update available — Install and
+   Restart** with the new version. Choose it: the app downloads the update,
+   checks its signature, replaces the app and relaunches it.
+
+3. **Restart** each project to move its daemon to the new version.
+
+</Steps>
+
+- The daemon bundled in the app is updated with it.
+- Daemons that are running keep running through the update (no agent is
+  interrupted) on the version they were started with.
+- Pre-releases are never offered.
+- Installed with Homebrew, the app updates itself the same way; Homebrew
+  picks up the new version at your next `brew upgrade --greedy`.
+
+The workflow publishes the manifest only for a signed build with an updater
+key. The app carries the project's updater public key, so it checks for
+updates, but an unsigned release publishes no manifest: until a signed
+release is published there is nothing to install, and the menu reports the
+last check as failed. Until then, download new versions by hand: quit the
+app, install the new disk image over the old one in **Applications** (or run
+`brew upgrade --cask --greedy vnovick/tap/itervox-app` once the cask exists),
+and **Restart** each project to move its daemon to the new version. Running
+daemons keep running through the reinstall on the version they were started
+with.
+
+## Command-line tool
+
+**Install Command-Line Tool…** in the menu makes the bundled daemon available
+as `itervox` in a terminal: it creates a symlink `/usr/local/bin/itervox` (or
+`~/.local/bin/itervox` when `/usr/local/bin` is not writable) that points
+into the app. That symlink is the command-line tool the app manages, and
+because it points into the app, it is updated whenever the app is. The menu
+then shows where it is installed. An `itervox` the app did not create (from
+Homebrew, or a binary you copied) is left alone; the app installs into the
+other location, or tells you both are taken. If you move the app, choose
+**Repair Command-Line Tool…**.
+
+A standalone universal `itervox` is also on each release for machines without
+the app; it does not update itself. Like the app, it is signed and notarized
+(`itervox_<version>_darwin_universal.zip`) only on a release built with the
+signing secrets, and named `-unsigned` otherwise ([Install](#install)).
+
+## How it works
+
+- **A thin shell.** The app is a [Tauri](https://tauri.app/) shell: the app
+  bundle contains the same `itervox` binary you run from a terminal, and each
+  dashboard window shows the dashboard that project's daemon serves. Nothing
+  about a project's configuration lives in the app.
+- **No terminal needed.** A Mac app started from Finder or at login gets
+  launchd's minimal `PATH`, which does not include `claude` or `codex`
+  installed through Homebrew, nvm, asdf or volta. The daemon resolves `PATH`
+  from your login shell when it was not started from a terminal
+  ([Login-shell PATH](/cli/#login-shell-path)); `itervox status --json`
+  reports `"path_source": "login_shell"` for such a daemon. The app itself
+  does not use `PATH`: it runs the daemon bundled next to its own executable
+  (`Itervox.app/Contents/MacOS/itervox`).
+- **Tokens.** For a daemon the app started, the app reads the state with
+  that daemon's token. For a daemon started from a terminal, it uses the
+  auto-generated token in the daemon's `token_file` when there is one (same
+  user, mode `0600`). A daemon with a pinned `ITERVOX_API_TOKEN` shows
+  **token required**: the app cannot read its state, and its dashboard asks
+  for the token.
+
+### How the menu stays current
+
+The list refreshes every 3 seconds while any daemon has an agent running or
+retrying, a question waiting, or a start or stop in progress, and every 15
+seconds when everything is idle. Pointing at or clicking the menu-bar icon,
+and focusing an app window, refresh it at once.
+
+To do as little as possible while idle, the app reads the daemon registry
+(`~/.itervox/daemons/`) itself instead of running `itervox status --all
+--json` on every refresh. It still runs that command at start, when you open
+the menu (at most every 30 seconds) or choose **Refresh Now**, and whenever
+the registry holds a format it does not know, so daemons started by an
+itervox older than the registry still show. Each daemon is read over one
+kept-alive connection: a small `GET /api/v1/summary` with the last `ETag`,
+and the full state only when the daemon answers that something changed
+([`GET /summary`](/api-reference/#get-summary)).
+
+<a id="with-a-hub-v029"></a>
+
+### With a hub
+
+When an [itervox hub](/guides/hub/) runs on your Mac (it publishes its
+address in `~/.itervox/daemons/hub.lock`), the app uses it instead of reading
+each project on its own:
+
+- **One connection.** The app holds one `GET /hub/api/v1/events` stream to
+  the hub for every local project, with a viewer hub token it creates for
+  itself on first use (`itervox-desktop`, kept in the Keychain). The same
+  stream carries the member count, the merged feed's head and the hub's
+  [desktop notifications](#notifications).
+- **One read for every member.** Each refresh reads
+  `GET /hub/api/v1/projects` once (every member's summary is in it), and the
+  app stops polling the hub's members itself. When the hub reports a change
+  in its member set or a member's summary, the stream wakes the refresh at
+  once; projects the hub covers no longer count toward the 3-second busy
+  interval, so with only hub members the app refreshes on those events and
+  every 15 seconds. The hub reads its members' summaries every 10 seconds, so
+  a project's counts in the menu can lag that much; the notifications
+  themselves arrive at once.
+- **Everyone else as before.** A daemon started with `--no-hub` (or
+  `hub.enabled: false`), a daemon from an itervox older than the hub, and a
+  member the hub cannot read right now are polled exactly as above.
+- **Fallback.** If the hub stops (its stream ends or its projects list does
+  not answer), the app polls every daemon again at once and raises its own
+  alerts, until the next daemon takes over the hub (about a second later)
+  and the app reconnects. A notification asked during the switch can show
+  twice: once from the hub, once from the app's own alerts.
+
+The menu shows the hub under its header: `Hub · 3 projects` while the app is
+connected, `Hub: connecting…`, `Hub unreachable — polling each project`, or
+`Hub: not running — each project polled`. Below it:
+
+- **Open Hub Dashboard** opens the hub's page (`/hub/`) in a window: every
+  project on this Mac, each opening its own dashboard through the hub.
+- **Phone…** opens the hub's **Phones** view with the
+  [pairing QR code](/guides/phone/): scan it with your phone to pair it.
+- **Notification Settings…** opens the hub's
+  [notification settings](/guides/hub/#notifications): the per-project
+  routes, snoozes and digests that decide which native notifications this app
+  shows.
+
+The Phones and Notifications views are admin views of the hub, so the hub
+window opens with a second hub token the app creates the first time you
+choose one of these items
+(`itervox token create --hub --name itervox-desktop-admin --scope admin`,
+kept in the Keychain as `itervox-hub-admin`; revoke it with
+`itervox token revoke <id> --hub` and the app makes a new one when you next
+open the window). The long-lived events stream keeps the viewer token. All
+three items are disabled while the app is not connected to a hub.
 
 ### Tunnels
 
@@ -357,47 +1055,94 @@ For each daemon whose API needs a token, the app reads the daemon's auto-generat
 | IAP (SSH) | `gcloud compute ssh <vm> --tunnel-through-iap --zone=… --project=… -- -N -L 127.0.0.1:<local>:127.0.0.1:<port>` (same SSH options) |
 | IAP (port) | `gcloud compute start-iap-tunnel <vm> <port> --local-host-port=localhost:<local> --zone=… --project=…` |
 
-`<port>` is the daemon's port on the host (from `status --json`; 8090 for a daemon from an older release found without one). `<local>` is a free local port picked for that daemon alone: two daemons never share one, also while one of them is reconnecting. The app keeps a daemon on the same local port across reconnects and app restarts when it can, so an open dashboard window keeps working.
+`<port>` is the daemon's port on the host (from `status --json`; 8090 for a
+daemon from an older release found without one). `<local>` is a free local
+port picked for that daemon alone: two daemons never share one, also while
+one of them is reconnecting. The app keeps a daemon on the same local port
+across reconnects and app restarts when it can, so an open dashboard window
+keeps working.
 
-Every two seconds the app checks each tunnel: the process is alive, its local port accepts a connection, and the daemon answers `GET /api/v1/health` through it. A tunnel whose process exits is restarted after 1 s, then 2, 4, … up to 30 s between attempts. A running tunnel that fails three health checks in a row (after a 20-second start-up allowance, since an IAP handshake takes a few seconds) is restarted the same way.
+Every two seconds the app checks each tunnel: the process is alive, its local
+port accepts a connection, and the daemon answers `GET /api/v1/health`
+through it. A tunnel whose process exits is restarted after 1 s, then 2, 4, …
+up to 30 s between attempts. A running tunnel that fails three health checks
+in a row (after a 20-second start-up allowance, since an IAP handshake takes
+a few seconds) is restarted the same way.
 
-When your Mac wakes from sleep or its network changes (Wi-Fi joined or left, a VPN up or down), every tunnel is checked at once, a tunnel that no longer answers is restarted at once, and a tunnel waiting between attempts retries at once. The app notices a wake from the jump between the wall clock and the clock that stops during sleep, and a network change from the change in your network interfaces' addresses, both checked every two seconds.
+When your Mac wakes from sleep or its network changes (Wi-Fi joined or left,
+a VPN up or down), every tunnel is checked at once, a tunnel that no longer
+answers is restarted at once, and a tunnel waiting between attempts retries
+at once. The app notices a wake from the jump between the wall clock and the
+clock that stops during sleep, and a network change from the change in your
+network interfaces' addresses, both checked every two seconds.
 
-### In the menu
+### System material
 
-Each remote shows its state, for example `Prod VM — 2/2 connected · 1 needs input` or `reconnecting… (1/2 connected)`, and lists its daemons with their agents and local port. For each daemon:
+On a Mac and on Windows 11 the Sessions window sits on the system's own
+material instead of the drawn translucent panels: the window is transparent
+there, the system draws the material behind the page, and the page lets it
+show through, with its panels lightly tinted. Only that page does this; the
+dashboard windows, their project tabs included, are opaque.
 
-- **Open Dashboard** opens its dashboard through the tunnel (`http://127.0.0.1:<local>/`) in a window, with the token handed over exactly as for a local daemon.
-- **Open in Browser** opens the same dashboard through the same tunnel in your default browser, logged in with the same token as `<tunnel>/?token=<token>`, as for a [local project](#dashboard-windows). It is enabled while the daemon's own tunnel is up, and disabled for a project reached through the host's hub (see [below](#a-remote-machine-with-a-hub)). The token is the one the app holds for that daemon (read from its token file, or the one you entered), so if you entered a long-lived token, your browser's history may keep it.
-- **Repo Analysis** opens that dashboard's [Repo Analysis](/guides/repo-analysis/) page (`/repo`) through the tunnel, the same way.
-- **Memory** opens that dashboard's [Memory](/guides/memory/) page (`/memory`) through the tunnel, the same way.
-- **New Task…** opens that dashboard's [New task](/guides/new-task/) form (`/?newTask=1`) through the tunnel, the same way (in place when a window already shows it).
-- **Sessions…** opens the Sessions window, which lists remote daemons' sessions too.
-- **Enter Token… / Update Token…** reads the token file again, or asks for the token. Use it after the remote daemon restarted with a new auto-generated token (it then shows **token required**).
+| System | Material |
+|---|---|
+| macOS 26 and later | Liquid Glass (`NSGlassEffectView`) |
+| macOS 11 to 15 | Vibrancy (`NSVisualEffectView`): the *HUD window* material |
+| Windows 11 | Mica |
+| Windows 10, Linux | None: the drawn panels, as before |
 
-and for the remote:
+With **Reduce transparency** or **Increase contrast** on (System Settings →
+Accessibility → Display on a Mac), or with **Transparency effects** off or a
+contrast theme on Windows, the app uses no material and the pages draw opaque
+panels. The app reads these settings when it opens a window, so close and
+reopen the window after changing one; the page also follows them itself where
+the webview reports them. If the system refuses the material, the page falls
+back to its drawn look.
 
-- **Reconnect** restarts its tunnels now.
-- **Refresh Daemon List** runs `itervox status --all --json` on the host again: new daemons are added, gone ones removed.
-- **Remove Remote** stops its tunnels and deletes its tokens from the Keychain.
+Transparent windows on macOS use Tauri's `macOSPrivateApi` option
+(`macos-private-api`), which relies on a private AppKit setting. Apple does
+not accept apps that use private APIs in the Mac App Store; the app is
+distributed outside it (the signed DMG and Homebrew), where this does not
+apply. Liquid Glass needs an app built with the macOS 26 SDK (Xcode 26);
+built with an older SDK, the app uses vibrancy on macOS 26 too.
 
-### A remote machine with a hub
+## Build it from source
 
-When the daemons on the host form a [hub](/guides/hub/) of their own, one tunnel covers all of that machine's projects. **Add Remote…** and **Refresh Daemon List** also run `itervox hub --json` on the host; when a hub serves there and some of the chosen daemons are its members, the app creates a hub token on the host over the same transport (`itervox token create --hub --name itervox-desktop --scope operator`, stored in the Keychain under the remote's `…/hub` account) and runs **one tunnel to the hub** instead of one per member. Every member is then read through the hub's proxy (`/hub/p/<project>/api/v1/...`), and **Open Dashboard**, **Repo Analysis**, **Memory** and notification links open the member's dashboard on the hub (`http://127.0.0.1:<local>/hub/p/<project>/`) with the hub token. The hub token is an operator token, so you can answer questions and act on issues there; project administration (settings, tokens) is not reachable through a hub — open that daemon from the host. **Open in Browser** is disabled for a member while it is reached through the hub: the hub token is the app's own credential (operator scope, valid for every member, kept until you remove the remote), and a browser would keep it in its history, so the app does not hand it to one. Use **Open Dashboard** for such a member; while the hub is down and the member has its own tunnel again, **Open in Browser** works with that member's own token. The remote's submenu shows `hub · 3 projects through one tunnel`, and each member's line says `via hub`. The hub's tunnel is health-checked on `GET /hub/api/v1/health`.
+You need, once:
 
-Daemons that are not members (`--no-hub`, older releases, or a daemon running with `server.allow_unauthenticated`, which a hub never proxies) keep their own tunnels. Each member's own token is still read and stored when the remote is added: if the hub's tunnel stops answering (the hub stopped and none took over on its port), every member gets its own tunnel again, until the hub answers. An older itervox on the host, or a host where the hub token cannot be created, keeps a tunnel per daemon.
+- Xcode Command Line Tools: `xcode-select --install`
+- Rust: [rustup](https://rustup.rs/)
+- Go (the version in `go.mod`) and Node.js 20 with pnpm 10, the same tools
+  as for [building the daemon](/getting-started/)
 
-Notifications work for remote daemons too: a question or a failed run on a connected remote daemon raises one, and clicking it opens the issue through the tunnel. Remote daemons cannot be started or stopped from the app; that stays with the host's service manager. Quitting the app closes its tunnels (the remote daemons keep running).
+Then, in a checkout of the repository:
 
-## No terminal needed
+```bash
+make desktop
+open desktop/src-tauri/target/release/bundle/macos/Itervox.app
+```
 
-A Mac app started from Finder or at login gets launchd's minimal `PATH`, which does not include `claude` or `codex` installed through Homebrew, nvm, asdf or volta. The daemon resolves `PATH` from your login shell when it was not started from a terminal ([Login-shell PATH](/cli/#login-shell-path)); `itervox status --json` reports `"path_source": "login_shell"` for such a daemon. The app itself does not use `PATH`: it runs the daemon bundled next to its own executable (`Itervox.app/Contents/MacOS/itervox`).
+`make desktop` builds the dashboard, the daemon for both Mac architectures
+(placed as the app's sidecar), installs the Tauri CLI on first use, and
+bundles `Itervox.app` and a `.dmg` for your Mac's architecture under
+`desktop/src-tauri/target/release/bundle/`. Copy the app to `/Applications`
+if you like.
+
+A build from source is unsigned, and needs no Apple ID: macOS only checks
+signatures of apps that carry the quarantine flag a download gets, and an app
+you built on your own Mac has none, so it opens like any other. (Copied to
+another Mac it is quarantined there; see [Troubleshooting](#troubleshooting).)
+It checks for updates like a release when `desktop/src-tauri/tauri.conf.json`
+carries the release update key (`plugins.updater.pubkey`), and offers the
+newer signed release; without the key its menu shows **Updates off** and it
+never checks. How releases are signed, notarized and published:
+[docs/release-mac.md](https://github.com/vnovick/itervox/blob/main/docs/release-mac.md).
 
 ## Files
 
 | Path | What |
 |---|---|
-| `~/Library/Application Support/dev.itervox.desktop/projects.json` | The projects you added, and the project tabs' order, pins and compact setting, and the [terminal command](#choosing-the-terminal) |
+| `~/Library/Application Support/dev.itervox.desktop/projects.json` | The projects you added, the project tabs' order, pins and compact setting, and the [terminal command](#choosing-the-terminal) |
 | `~/Library/Logs/dev.itervox.desktop/daemons/` | Output of daemons the app started (the daemons' own logs stay under `~/.itervox/logs/`) |
 | Login Keychain, `dev.itervox.desktop.supervisor-token` | One supervisor token per project |
 | `~/Library/Application Support/dev.itervox.desktop/remotes.json` | The remotes you added: transport, host, their daemons and the local port each last used (no tokens) |
@@ -405,41 +1150,63 @@ A Mac app started from Finder or at login gets launchd's minimal `PATH`, which d
 | Login Keychain, `dev.itervox.desktop.remote-token` | One token per remote daemon (account: `remote/<remote>/<WORKFLOW.md path on the host>`) |
 | `/usr/local/bin/itervox` or `~/.local/bin/itervox` | The command-line tool, when installed from the menu: a symlink into the app |
 
-## Troubleshooting
-
-- **The app seems not to start.** Its only sign of life after the first launch is the menu-bar icon, which a full menu bar can hide behind a MacBook's notch. Open Itervox again from Finder or Spotlight to get a window ([First launch](#first-launch)), and hide other menu-bar items to make room for the icon.
-- **See what the app sees.** Quit it and run `ITERVOX_DESKTOP_DEBUG=1 /Applications/Itervox.app/Contents/MacOS/itervox-desktop` in a terminal: every refresh prints each project's state and every notification.
-- **Keychain prompt after a rebuild.** A build from source gets a new code signature on every build, so macOS may ask once whether the new build may read the tokens it stored. Choose **Always Allow**. Signed releases keep their identity across updates.
-- **"Itervox" cannot be opened**, or macOS says it cannot check it for malicious software. The app is unsigned: an `-unsigned` release file, a CI build, or a build from source copied from another Mac. Right-click → **Open** no longer works on macOS 15 and later; use **System Settings → Privacy & Security → Open Anyway**, or remove the quarantine flag with `xattr -dr com.apple.quarantine /Applications/Itervox.app`, as described (with its caution) in [Opening an unsigned build](#opening-an-unsigned-build). To check whether a copy is a signed release, run `spctl --assess --type execute -vv /Applications/Itervox.app`: a signed, notarized build prints `source=Notarized Developer ID`.
-- **The menu says "Last update check failed" on an unsigned release.** The app checks for an update manifest that only a signed release publishes, so the check finds none. Nothing is wrong with the app; install new versions by hand until a signed release is out ([Updates](#updates)).
-- **The menu says "Updates off: this build has no update key".** The app was built from a `tauri.conf.json` with no updater public key (a fork, or a build before 0.3.3), so it never checks for updates. Install new versions by hand ([Updates](#updates)).
-- **macOS says "Itervox" is damaged and can't be opened.** A build from before 0.3.3 that was not signed at all reads as damaged once downloaded. Remove the quarantine flag with `xattr` as in [Opening an unsigned build](#opening-an-unsigned-build), or install a newer release.
-- **Update failed.** The menu shows the reason and offers **Install and Restart** again. An app outside `/Applications` that you cannot write to (another user's, or a read-only volume) cannot replace itself; move it to `/Applications`. **Last update check failed** usually means the Mac is offline; the next check runs on schedule.
-- **A project says token required.** Its daemon was started outside the app with a pinned `ITERVOX_API_TOKEN`. Stop it and start it from the app.
-- **A remote keeps reconnecting.** The daemon's line in the remote's submenu shows the last error from `ssh` or `gcloud`; the full output is in `~/Library/Logs/dev.itervox.desktop/tunnels/`. Run the transport's command from the table above in a terminal to see the prompt or error it hits — typically an unknown host key, a key that needs a passphrase not in `ssh-agent`, or `gcloud auth login` having expired.
-- **Add Remote finds no daemons.** The listing runs `itervox status --all --json` as the SSH user. A daemon running as another user is only found by process scan; set the remote's itervox command to `sudo -u <user> itervox`.
-
 ## Linux
 
 The Linux app is the same app in the system tray, for x86_64 and arm64.
 
 ### Install on Linux
 
-Download from the [latest release](https://github.com/vnovick/itervox/releases/latest):
+Download from the
+[latest release](https://github.com/vnovick/itervox/releases/latest):
 
-- **AppImage** — `Itervox_<version>_amd64.AppImage` (or `_aarch64`). Make it executable (`chmod +x`) and run it; it needs no install. The daemon is inside it.
-- **Debian / Ubuntu** — `Itervox_<version>_amd64.deb` (or `_arm64`): `sudo apt install ./Itervox_<version>_amd64.deb`. It installs the app as `itervox-desktop` and its daemon as `/usr/bin/itervox`, which is then also your `itervox` command.
+- **AppImage**: `Itervox_<version>_amd64.AppImage` (or `_aarch64`). Make it
+  executable (`chmod +x`) and run it; it needs no install. The daemon is
+  inside it.
+- **Debian / Ubuntu**: `Itervox_<version>_amd64.deb` (or `_arm64`):
+  `sudo apt install ./Itervox_<version>_amd64.deb`. It installs the app as
+  `itervox-desktop` and its daemon as `/usr/bin/itervox`, which is then also
+  your `itervox` command.
 
-The app needs WebKitGTK 4.1 and an AppIndicator library (`libayatana-appindicator3-1`), which the `.deb` depends on and current desktop distributions ship. The tray icon shows on KDE Plasma, Xfce, Cinnamon and most other desktops as it is; **GNOME** shows tray icons only with the *AppIndicator and KStatusNotifierItem Support* extension (preinstalled on Ubuntu). There is no click-to-refresh on Linux — an AppIndicator does not report the pointer — so the tray refreshes on its 3- and 15-second schedule and when a window is focused. The number of issues waiting for input shows as a label next to the icon where the panel supports one.
+The app needs WebKitGTK 4.1 and an AppIndicator library
+(`libayatana-appindicator3-1`), which the `.deb` depends on and current
+desktop distributions ship. The tray icon shows on KDE Plasma, Xfce, Cinnamon
+and most other desktops as it is; **GNOME** shows tray icons only with the
+*AppIndicator and KStatusNotifierItem Support* extension (preinstalled on
+Ubuntu). There is no click-to-refresh on Linux (an AppIndicator does not
+report the pointer), so the tray refreshes on its 3- and 15-second schedule
+and when a window is focused. The number of issues waiting for input shows as
+a label next to the icon where the panel supports one.
 
 ### On Linux
 
-- **Command-line tool.** **Install Command-Line Tool…** links `~/.local/bin/itervox` to the app's daemon, never `/usr/local/bin` (no root needed), and says so when `~/.local/bin` is not on your `PATH`. From the `.deb` the link points at `/usr/bin/itervox`. An AppImage mounts itself at a new temporary path every time it starts, so the app copies its daemon to `~/.local/share/itervox/bin/itervox` and links that; when a newer AppImage starts, it refreshes the copy, so the command follows the app.
-- **Start at Login.** The tray's **Start Itervox at Login** writes an XDG autostart entry, `~/.config/autostart/itervox-desktop.desktop` (or under `$XDG_CONFIG_HOME`), that every freedesktop session runs at login; for an AppImage it runs the AppImage file. Choose it again to remove the entry.
-- **Updates.** The app checks the latest release 10 seconds after it starts and every 6 hours, and when one is newer the tray shows **Update available — Open the Release Page…**, which opens the release in your browser. It does not update itself: download the new AppImage or `.deb`. Running daemons keep running on the version they were started with until you restart them.
-- **Questions.** **Add Remote…** asks its questions with `zenity` (GNOME and most desktops) or `kdialog` (KDE, preferred in a KDE session). Install one of them if the app says neither was found; the `.deb` recommends `zenity`.
-- **Tokens.** Supervisor and remote tokens go to the Secret Service (GNOME Keyring, KWallet) under the same service names as on the Mac. In a session without one, they stay in memory until the app quits: daemons it started keep running, and after a restart a daemon started by the app reads as **token required** until you restart it from the app.
-- **Shell PATH.** `ssh` and `gcloud` are found on the inherited `PATH`, then on the `PATH` your login shell (bash, zsh or fish) sets up, then in `/snap/bin`, `/usr/local/bin` and `~/google-cloud-sdk/bin`.
+- **Command-line tool.** **Install Command-Line Tool…** links
+  `~/.local/bin/itervox` to the app's daemon, never `/usr/local/bin` (no root
+  needed), and says so when `~/.local/bin` is not on your `PATH`. From the
+  `.deb` the link points at `/usr/bin/itervox`. An AppImage mounts itself at a
+  new temporary path every time it starts, so the app copies its daemon to
+  `~/.local/share/itervox/bin/itervox` and links that; when a newer AppImage
+  starts, it refreshes the copy, so the command follows the app.
+- **Start at Login.** The tray's **Start Itervox at Login** writes an XDG
+  autostart entry, `~/.config/autostart/itervox-desktop.desktop` (or under
+  `$XDG_CONFIG_HOME`), that every freedesktop session runs at login; for an
+  AppImage it runs the AppImage file. Choose it again to remove the entry.
+- **Updates.** The app checks the latest release 10 seconds after it starts
+  and every 6 hours, and when one is newer the tray shows **Update available
+  — Open the Release Page…**, which opens the release in your browser. It
+  does not update itself: download the new AppImage or `.deb`. Running
+  daemons keep running on the version they were started with until you
+  restart them.
+- **Questions.** **Add Remote…** asks its questions with `zenity` (GNOME and
+  most desktops) or `kdialog` (KDE, preferred in a KDE session). Install one
+  of them if the app says neither was found; the `.deb` recommends `zenity`.
+- **Tokens.** Supervisor and remote tokens go to the Secret Service (GNOME
+  Keyring, KWallet) under the same service names as on the Mac. In a session
+  without one, they stay in memory until the app quits: daemons it started
+  keep running, and after a restart a daemon started by the app reads as
+  **token required** until you restart it from the app.
+- **Shell PATH.** `ssh` and `gcloud` are found on the inherited `PATH`, then
+  on the `PATH` your login shell (bash, zsh or fish) sets up, then in
+  `/snap/bin`, `/usr/local/bin` and `~/google-cloud-sdk/bin`.
 
 | Path (Linux) | What |
 |---|---|
@@ -450,29 +1217,65 @@ The app needs WebKitGTK 4.1 and an AppIndicator library (`libayatana-appindicato
 
 ### Build it on Linux
 
-Install Rust, Go, Node.js 20 with pnpm 10, and the WebKitGTK, GTK and AppIndicator development packages (Debian and Ubuntu: `sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf`), then `make desktop`. It builds the dashboard, the daemon for your architecture as the app's sidecar, and `desktop/src-tauri/target/release/bundle/appimage/*.AppImage` and `bundle/deb/*.deb`.
+Install Rust, Go, Node.js 20 with pnpm 10, and the WebKitGTK, GTK and
+AppIndicator development packages (Debian and Ubuntu:
+`sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf`),
+then `make desktop`. It builds the dashboard, the daemon for your
+architecture as the app's sidecar, and
+`desktop/src-tauri/target/release/bundle/appimage/*.AppImage` and
+`bundle/deb/*.deb`.
 
 ## Windows
 
-The Windows app is the same app in the notification area, for x86_64, installed with `Itervox_<version>_x64_en-US.msi` (per machine) or `Itervox_<version>_x64-setup.exe` (NSIS, per user, no administrator rights) from the [latest release](https://github.com/vnovick/itervox/releases/latest). The installers are not code-signed yet, so Windows SmartScreen asks before the first run: choose **More info → Run anyway**.
+The Windows app is the same app in the notification area, for x86_64,
+installed with `Itervox_<version>_x64_en-US.msi` (per machine) or
+`Itervox_<version>_x64-setup.exe` (NSIS, per user, no administrator rights)
+from the [latest release](https://github.com/vnovick/itervox/releases/latest).
+The installers are not code-signed yet, so Windows SmartScreen asks before
+the first run: choose **More info → Run anyway**.
 
 ### Windows: local projects
 
-Itervox's daemon does not run natively on Windows yet, so this app has no local daemon of its own. The tray says **Local projects need WSL or a remote daemon — Read the Guide…**, and **Start** or **Add Project…** explain the same. What works:
+The Windows app does not bundle `itervox.exe` yet, so it has no local daemon
+of its own. The tray says **Local projects need WSL or a remote
+daemon — Read the Guide…**, and **Start** or **Add Project…** explain the
+same. The command-line daemon itself runs natively on Windows: start it in a
+terminal and open its dashboard in your browser, as the
+[Windows guide](/guides/windows/) shows. In the app, what works:
 
-- **Remote daemons and hubs.** **Add Remote…** connects to daemons on another machine or a VM over SSH or IAP exactly as on the Mac ([Remote daemons](#remote-daemons)), including a remote [hub](#a-remote-machine-with-a-hub). Windows ships OpenSSH (`ssh.exe`); for IAP install the Google Cloud CLI.
-- **WSL.** Run itervox inside WSL (the Linux build, for example the `.deb` or the release binary) and add that WSL distribution as an SSH remote — enable the OpenSSH server in it and use `you@localhost` (with the port you gave it) as the destination. Its dashboards then open in the app's windows through the tunnel.
+- **Remote daemons and hubs.** **Add Remote…** connects to daemons on another
+  machine or a VM over SSH or IAP exactly as on the Mac
+  ([Remote daemons](#remote-daemons)), including a remote
+  [hub](#a-remote-machine-with-a-hub). Windows ships OpenSSH (`ssh.exe`); for
+  IAP install the Google Cloud CLI.
+- **WSL.** Run itervox inside WSL (the Linux build, for example the `.deb` or
+  the release binary) and add that WSL distribution as an SSH remote: enable
+  the OpenSSH server in it and use `you@localhost` (with the port you gave it)
+  as the destination. Its dashboards then open in the app's windows through
+  the tunnel.
 
-When a release bundles a native `itervox.exe`, the installers carry it as the app's daemon and local projects work as on the Mac and Linux, with nothing to change in the app.
+When a release bundles a native `itervox.exe`, the installers carry it as the
+app's daemon and local projects work as on the Mac and Linux, with nothing to
+change in the app.
 
 ### On Windows
 
-- **Command-line tool.** **Add Command-Line Tool to PATH…** adds the app's install directory, where `itervox.exe` sits, to your user `PATH` (`HKEY_CURRENT_USER\Environment`), and tells running programs, so a new terminal finds `itervox`. It appears once the app bundles `itervox.exe`.
-- **Start at Login.** **Start Itervox at Login** sets the value `Itervox` under the registry Run key `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`; choose it again to remove it. **Settings → Apps → Startup** shows it too.
-- **Updates.** As on Linux: **Update available — Open the Release Page…** opens the release in your browser; the app does not update itself.
-- **Questions.** **Add Remote…** asks with small Windows dialogs (PowerShell and Windows Forms, built into Windows).
-- **Tokens.** Remote tokens go to the Windows Credential Manager under the same service names as on the Mac.
-- **Notification area.** Windows shows no text beside a tray icon, so the waiting count is in the icon's tooltip.
+- **Command-line tool.** **Add Command-Line Tool to PATH…** adds the app's
+  install directory, where `itervox.exe` sits, to your user `PATH`
+  (`HKEY_CURRENT_USER\Environment`), and tells running programs, so a new
+  terminal finds `itervox`. It appears once the app bundles `itervox.exe`.
+- **Start at Login.** **Start Itervox at Login** sets the value `Itervox`
+  under the registry Run key
+  `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`; choose it
+  again to remove it. **Settings → Apps → Startup** shows it too.
+- **Updates.** As on Linux: **Update available — Open the Release Page…**
+  opens the release in your browser; the app does not update itself.
+- **Questions.** **Add Remote…** asks with small Windows dialogs (PowerShell
+  and Windows Forms, built into Windows).
+- **Tokens.** Remote tokens go to the Windows Credential Manager under the
+  same service names as on the Mac.
+- **Notification area.** Windows shows no text beside a tray icon, so the
+  waiting count is in the icon's tooltip.
 
 | Path (Windows) | What |
 |---|---|
@@ -506,10 +1309,138 @@ Each macOS-only part of the app, and what Linux and Windows do instead:
 
 ## Development
 
-The app's logic — parsing `status --json`, merging the project list, diffing refreshes, detecting notification events, building start and stop commands, the token store and the project-list file, the remote connections, tunnels, health checks and wake/network detection, reading and grouping every daemon's sessions for the Sessions window (`sessions.rs`), the project tabs of the dashboard windows (`rail.rs`, its page `desktop/dist/tabs.html`), which system material goes behind the Sessions window (`material.rs`, applied by `app_material.rs`), update version checks, the update manifest, schedule and menu state, and the command-line tool link — is plain Rust in `desktop/src-tauri/src/` with unit tests that run on macOS, Linux and Windows; `app.rs` (with `app_dash.rs` for the dashboard windows) is the Tauri glue. What differs per platform is in `platform.rs` and `autostart.rs`, keyed by the target OS so the tests check every platform's choice from any one. CI runs the tests and builds unsigned bundles on macOS, Linux (x86_64 and arm64) and Windows.
+The app's logic is plain Rust in `desktop/src-tauri/src/` with unit tests
+that run on macOS, Linux and Windows: parsing `status --json`, merging the
+project list, diffing refreshes, detecting notification events, building
+start and stop commands, the token store and the project-list file, the
+remote connections, tunnels, health checks and wake/network detection,
+reading and grouping every daemon's sessions for the Sessions window
+(`sessions.rs`), the project tabs of the dashboard windows (`rail.rs`, its
+page `desktop/dist/tabs.html`), which system material goes behind the
+Sessions window (`material.rs`, applied by `app_material.rs`), update version
+checks, the update manifest, schedule and menu state, and the command-line
+tool link. `app.rs` (with `app_dash.rs` for the dashboard windows) is the
+Tauri glue. What differs per platform is in `platform.rs` and `autostart.rs`,
+keyed by the target OS so the tests check every platform's choice from any
+one. CI runs the tests and builds unsigned bundles on macOS, Linux (x86_64
+and arm64) and Windows.
 
 ```bash
 make desktop-test   # fmt, clippy -D warnings, unit tests, end-to-end tests against a real daemon, and dry runs of the release scripts, the Homebrew cask's included (needs jq)
 ```
 
-The end-to-end tests start a real daemon the way the app does, list it, read its state with the supervisor token, restart and stop it, make a stand-in agent ask a question and check the notification link and that the Sessions window lists the waiting session (keyed by the agent CLI's session ID) and opens its `/sessions?id=` page, and start a daemon with launchd's environment to check the login-shell `PATH`. The remote tests (`tests/remote_e2e.rs`) put a stand-in `ssh` and `gcloud` on `PATH` that relay to this machine: they add an SSH and an IAP remote against real daemons, list their daemons, read their tokens and open their dashboards through the tunnels, kill tunnel processes and check they come back, simulate a wake and a network change, and check two remotes never share a port or a token. To run the app against a daemon binary of your choice, set `ITERVOX_DESKTOP_DAEMON` to its absolute path.
+The end-to-end tests start a real daemon the way the app does, list it, read
+its state with the supervisor token, restart and stop it, make a stand-in
+agent ask a question and check the notification link and that the Sessions
+window lists the waiting session (keyed by the agent CLI's session ID) and
+opens its `/sessions?id=` page, and start a daemon with launchd's environment
+to check the login-shell `PATH`. The remote tests (`tests/remote_e2e.rs`) put
+a stand-in `ssh` and `gcloud` on `PATH` that relay to this machine: they add
+an SSH and an IAP remote against real daemons, list their daemons, read their
+tokens and open their dashboards through the tunnels, kill tunnel processes
+and check they come back, simulate a wake and a network change, and check two
+remotes never share a port or a token. To run the app against a daemon
+binary of your choice, set `ITERVOX_DESKTOP_DAEMON` to its absolute path.
+
+## Settings
+
+The app keeps its own settings in `projects.json` ([Files](#files)); the
+rest belongs to each project.
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Terminal command** (`terminal_command` in `projects.json`) | the system terminal | The program **Open in Terminal** runs ([Choosing the terminal](#choosing-the-terminal)). |
+| **Start Itervox at Login** (Linux and Windows tray; on a Mac, System Settings → Login Items) | off | Starts the app when you log in. |
+| `server.port` (per project) | `0` (a free port) | Two projects with the same port cannot run at once. |
+| `--shutdown-grace` (daemon flag) | `30s` | How long **Stop** lets in-flight agent turns drain. |
+| `workspace.disk_warn_free_gb` (per project) | `5` | Below this, the menu shows a low-disk line for the project. |
+
+## Troubleshooting
+
+### The app seems not to start
+
+Its only sign of life after the first launch is the menu-bar icon, which a
+full menu bar can hide behind a MacBook's notch. Open Itervox again from
+Finder or Spotlight to get a window ([First launch](#first-launch)), and hide
+other menu-bar items to make room for the icon.
+
+### I want to see what the app sees
+
+Quit it and run
+`ITERVOX_DESKTOP_DEBUG=1 /Applications/Itervox.app/Contents/MacOS/itervox-desktop`
+in a terminal: every refresh prints each project's state and every
+notification.
+
+### A Keychain prompt appears after a rebuild
+
+A build from source gets a new code signature on every build, so macOS may
+ask once whether the new build may read the tokens it stored. Choose **Always
+Allow**. Signed releases keep their identity across updates.
+
+### "Itervox" cannot be opened
+
+Or macOS says it cannot check it for malicious software. The app is unsigned:
+an `-unsigned` release file, a CI build, or a build from source copied from
+another Mac. Right-click → **Open** no longer works on macOS 15 and later;
+use **System Settings → Privacy & Security → Open Anyway**, or remove the
+quarantine flag with `xattr -dr com.apple.quarantine /Applications/Itervox.app`,
+as described (with its caution) in
+[Opening an unsigned build](#opening-an-unsigned-build). To check whether a
+copy is a signed release, run
+`spctl --assess --type execute -vv /Applications/Itervox.app`: a signed,
+notarized build prints `source=Notarized Developer ID`.
+
+### The menu says "Last update check failed" on an unsigned release
+
+The app checks for an update manifest that only a signed release publishes,
+so the check finds none. Nothing is wrong with the app; install new versions
+by hand until a signed release is out ([Updates](#updates)).
+
+### The menu says "Updates off: this build has no update key"
+
+The app was built from a `tauri.conf.json` with no updater public key (a
+fork, or a build before 0.3.3), so it never checks for updates. Install new
+versions by hand ([Updates](#updates)).
+
+### macOS says "Itervox" is damaged and can't be opened
+
+A build from before 0.3.3 that was not signed at all reads as damaged once
+downloaded. Remove the quarantine flag with `xattr` as in
+[Opening an unsigned build](#opening-an-unsigned-build), or install a newer
+release.
+
+### The update failed
+
+The menu shows the reason and offers **Install and Restart** again. An app
+outside `/Applications` that you cannot write to (another user's, or a
+read-only volume) cannot replace itself; move it to `/Applications`. **Last
+update check failed** usually means the Mac is offline; the next check runs
+on schedule.
+
+### A project says token required
+
+Its daemon was started outside the app with a pinned `ITERVOX_API_TOKEN`.
+Stop it and start it from the app.
+
+### A remote keeps reconnecting
+
+The daemon's line in the remote's submenu shows the last error from `ssh` or
+`gcloud`; the full output is in `~/Library/Logs/dev.itervox.desktop/tunnels/`.
+Run the transport's command from the [Tunnels](#tunnels) table in a terminal
+to see the prompt or error it hits: typically an unknown host key, a key that
+needs a passphrase not in `ssh-agent`, or `gcloud auth login` having expired.
+
+### Add Remote finds no daemons
+
+The listing runs `itervox status --all --json` as the SSH user. A daemon
+running as another user is only found by process scan; set the remote's
+itervox command to `sudo -u <user> itervox`.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="See every project in one place" description="The hub the app reads, and its notifications." href="/guides/hub/" />
+  <LinkCard title="Talk to running agents" description="The Sessions page each session opens on." href="/guides/sessions/" />
+  <LinkCard title="Use Itervox in VS Code and Cursor" description="Your agents and their reviews in the editor." href="/guides/editor/" />
+  <LinkCard title="Run Itervox on a cloud VM" description="A remote daemon the app can reach through IAP." href="/guides/deployment/" />
+</CardGrid>

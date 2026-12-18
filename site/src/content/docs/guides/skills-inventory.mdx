@@ -1,26 +1,110 @@
 ---
-title: Skills Inventory & Capability Analytics
-description: How Itervox scans your project's skills, plugins, MCP servers, hooks, and instructions, and how runtime analytics use recent session logs.
+title: See what your agents can do
+description: Every skill, command and tool your agents have, and how often each is used.
 sidebar:
-  order: 8
+  label: Skills inventory
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
 
-Itervox v0.2.0 introduces a skills inventory dashboard that scans every layer your agents see — Claude skills, Codex skills, shared skills, Oh My Pi (omp) files, plugins, MCP servers, hooks, and instruction files — then surfaces severity-graded recommendations for trimming, deduplicating, and right-sizing your fleet.
+The *skills inventory* scans every layer your agents see: Claude and Codex skills, subagents, plugins, MCP servers, hooks, instruction files, and Oh My Pi's own files. It flags duplicates, unused profiles and heavy contexts, and shows which skills recent runs actually loaded, so you can trim what costs tokens but does nothing.
 
-The system has two complementary halves:
+<GuideShot
+  name="guides/skills-inventory/01-capabilities"
+  eager
+  alt={'Repo Analysis, Capabilities: the inventory scan status with Re-scan, three recommendations (Duplicate MCP server, Duplicate skill: deploy, Unused profile: coder-cursor with a Disable profile button), the capability tiles, the cost split by provider and the context budget'}
+  caption="Repo Analysis → Capabilities: the scan status, the analyzer's recommendations, the capability tiles and the context budget."
+/>
 
-- **Phase 1 — Static analyzer.** Scans the file system on demand. Catches duplicates, unused profiles, bloated profiles, large contexts, instruction shadowing, and orphaned MCP registrations.
-- **Phase 2 — Runtime analytics.** Reads JSONL session logs the daemon already writes for every dispatch. Catches what's *actually* used at runtime versus what's merely configured.
+<Aside type="tip" title="In short">
+- **You need** nothing to set up: the daemon scans the files on demand.
+- **Find it** on the dashboard under **Repo Analysis → Capabilities** (`/repo#capabilities`) and **Repo Analysis → Runtime usage and cost** (`/repo#usage`).
+- **Remember:** runtime recommendations come from recent runs. A fresh install shows the file scan only.
+</Aside>
 
-In the dashboard the inventory lives at **Repo Analysis → Capabilities** (`/repo#capabilities`, see the [Repo Analysis guide](/guides/repo-analysis/)); it moved there from Settings in v0.2.7. The runtime analytics are under **Repo Analysis → Runtime usage and cost** (`/repo#usage`).
+It has two halves:
 
-The two halves combine into a single dashboard surface. Understanding the difference matters because Phase 2 recommendations require real recent-session evidence.
+- **The static analyzer** scans the file system on demand. It catches duplicates, unused profiles, bloated profiles, large contexts, instruction shadowing and orphaned MCP registrations.
+- **Runtime analytics** read the session logs the daemon already writes for every dispatch. They catch what is *actually* used at runtime, versus what is merely configured.
 
----
+## Check what your agents load
 
-## What gets scanned
+<Steps>
+
+1. Open **Repo Analysis** in the sidebar and go to **Capabilities**.
+
+2. Look at the badge next to **Re-scan**. **Tracked files current** means nothing it watches changed since the last scan. **Stale** means a tracked file changed, disappeared or appeared: click **Re-scan**.
+
+3. Read the capability tiles: **Skills**, **Subagents**, **Plugins**, **MCP Servers**, **Hooks**, **Instructions**, **Commands** and **Extensions**, each with its estimated token cost.
+
+4. Read **Context budget** to see what every run carries before it starts: skills, subagents, plugins, MCP servers, hooks and instructions.
+
+</Steps>
+
+The **Commands** tile lists every slash command the inventory carries, per provider: omp commands (`/<name>`), Codex and omp prompt templates (`/prompts:<name>`), and commands Claude plugins declare. **Extensions** lists omp extension modules and custom tools; omp plugins show their version under **Plugins**. Commands and extensions are not part of the context budget.
+
+## Act on a recommendation
+
+<Steps>
+
+1. Under **Recommendations**, click a recommendation to expand its guidance.
+
+2. If it has a fix button, click it. Today only **Disable profile** (for an unused profile) works this way.
+
+3. For every other recommendation, open the file it names and make the edit yourself, then click **Re-scan**.
+
+</Steps>
+
+**Disable profile** is non-destructive: it sets the profile's `enabled: false` in `WORKFLOW.md` and queues a re-scan. See [One-click fixes](#one-click-fixes) for why the other recommendations are advisory.
+
+## See what runs actually used
+
+<Steps>
+
+1. Open **Repo Analysis** and go to **Runtime usage and cost**.
+
+2. Read the summary: how many skills recent sessions loaded, how many hooks fired, and how many recommendations there are.
+
+3. Expand a recommendation, such as a skill that costs a lot but rarely loads, or a hook that fires on every call.
+
+4. Read **Tokens per profile** to compare what each profile carries.
+
+</Steps>
+
+<GuideShot
+  name="guides/skills-inventory/02-runtime-usage"
+  alt={'Repo Analysis, Runtime usage and cost: 3 of 4 skills runtime-verified, 2 hooks with activity, recommendations HIGH_COST_LOW_USAGE, HOOK_STORM and CONFIGURED_NOT_LOADED, and the Tokens per profile table'}
+  caption="Runtime usage and cost: what recent sessions loaded, the runtime recommendations and the tokens per profile."
+/>
+
+<Aside type="note">
+Runtime recommendations need representative runs. Leave the daemon running, let it handle real work across your profiles, then act on the warnings.
+</Aside>
+
+## When to use the inventory
+
+The inventory answers four questions:
+
+1. **"Why is my agent slow?"** Check the per-profile token estimate. `BLOATED_PROFILE` and `LARGE_CONTEXT` warnings often go with slow first-token latency.
+2. **"Did I configure that profile correctly?"** `UNUSED_PROFILE` (static) catches profiles defined but never selected. `LOADED_NOT_CONFIGURED` (runtime) catches the inverse: skills the model uses but that are not in your config.
+3. **"Which skills are pulling their weight?"** `HIGH_COST_LOW_USAGE` highlights skills that pay their token cost but rarely fire. `CONFIGURED_NOT_LOADED` is the strongest signal for trimming.
+4. **"Are my hooks healthy?"** `HOOK_STORM` flags hooks that fire 50 or more times in 25 sessions, which almost always means a misconfiguration or an accidental loop.
+
+The [profile editor](/guides/agent-profiles/#autocomplete-in-the-prompt-editor) suggests skills and subagents from this inventory, and checks a profile's references against it.
+
+## How it works
+
+1. **The scan** reads each source below, only reading files: it never runs a tool, an extension or omp, and never reads MCP `env` and `headers` values.
+2. **The analyzer** runs its rules against the inventory the moment a scan completes.
+3. **Runtime analytics** walk the most recent 25 sessions and count what each one loaded.
+4. **The dashboard** shows both, with recommendations graded `info` or `warn`.
+
+Each source is projected into a common inventory snapshot, so cross-cutting checks (for example "this skill exists in both project and user scopes") work the same way for every source.
+
+Scanner failures are best-effort. If one source fails but another succeeds, Itervox returns the partial inventory with warning fields, and **Repo Analysis → Capabilities** keeps showing the data it did collect.
+
+### What gets scanned
 
 | Source | Path | Provider |
 |---|---|---|
@@ -45,19 +129,20 @@ The two halves combine into a single dashboard surface. Understanding the differ
 | omp hooks | `hooks/pre/*` and `hooks/post/*` in `<project>/.omp/` and the omp agent dir | omp |
 | omp instructions | `AGENTS.md`, `RULES.md`, `SYSTEM.md`, `SYSTEM_TEMPLATE.md` in the nearest non-empty `.omp/` at or above the project and in the omp agent dir | omp |
 
-The omp agent dir is the one [Oh My Pi](https://github.com/can1357/oh-my-pi) uses: `~/.omp/agent/`, or `~/.omp/profiles/<name>/agent/` when the daemon's environment sets `OMP_PROFILE` (or `PI_PROFILE`), or the path in `PI_CODING_AGENT_DIR` (a relative one against the project directory). `PI_CONFIG_DIR` replaces `.omp` in these paths. The scan only reads files; it never runs omp, and MCP `env` and `headers` values are never read. A profile that runs on omp resolves omp skills and agents plus the repository's `.claude/skills/` and `~/.agents/skills/`, which omp also loads.
+The omp agent dir is the one [Oh My Pi](https://github.com/can1357/oh-my-pi) uses: `~/.omp/agent/`, or `~/.omp/profiles/<name>/agent/` when the daemon's environment sets `OMP_PROFILE` (or `PI_PROFILE`), or the path in `PI_CODING_AGENT_DIR` (a relative one against the project directory). `PI_CONFIG_DIR` replaces `.omp` in these paths. A profile that runs on omp resolves omp skills and agents plus the repository's `.claude/skills/` and `~/.agents/skills/`, which omp also loads.
 
-A project in a monorepo subfolder sees the repository's `.omp/` the way omp does: skills from `.omp/skills/` in every parent up to the repository root (or up to, never including, the home directory when there is no repository); `AGENTS.md`, `RULES.md`, `SYSTEM.md` and `SYSTEM_TEMPLATE.md` from the nearest non-empty `.omp/` only; task agents from the nearest `.omp/agents/`. Commands, prompts, rules, tools, extensions, hooks and MCP files come from the project directory's own `.omp/` only.
+A project in a monorepo subfolder sees the repository's `.omp/` the way omp does:
+
+- skills from `.omp/skills/` in every parent up to the repository root (or up to, never including, the home directory when there is no repository);
+- `AGENTS.md`, `RULES.md`, `SYSTEM.md` and `SYSTEM_TEMPLATE.md` from the nearest non-empty `.omp/` only;
+- task agents from the nearest `.omp/agents/`;
+- commands, prompts, rules, tools, extensions, hooks and MCP files from the project directory's own `.omp/` only.
 
 Custom tools and extensions are listed by name and path; the scanner never imports or runs them. omp loads a repository's `.omp/extensions/` and `.omp/hooks/` without asking whether the directory is trusted, so project-level extensions are marked "loads without a trust step" and the analyzer reports `OMP_PROJECT_CODE`.
 
-Each source is projected into a common inventory snapshot so cross-cutting checks (e.g. "this skill exists in both project and user scopes") work uniformly. The normalized capability graph shape is reserved for a later release; v0.2.0 exposes direct inventory and recommendation data.
+### Static analyzer rules
 
----
-
-## Static analyzer rules (Phase 1)
-
-Eleven production rules ship today in `internal/skills/analyze.go`. They run synchronously against the inventory the moment a scan completes.
+Eleven rules run against the inventory the moment a scan completes:
 
 | Rule | Severity | What it flags |
 |---|---|---|
@@ -68,26 +153,24 @@ Eleven production rules ship today in `internal/skills/analyze.go`. They run syn
 | `LARGE_CONTEXT` | warn | Estimated profile context cost exceeds the default 50K-token threshold |
 | `INSTRUCTION_SHADOWING` | info | Same instruction filename for the same provider in multiple scopes |
 | `ORPHAN_MCP` | info | Configured MCP server name never referenced in any skill name, description, or body |
-| `MISSING_SKILL_REF` | warn | A profile's `SOUL.md` / `INSTRUCTIONS.md` names a skill that is not found for that profile's backend (see [Agent Profiles → Skills and subagents in prompts](/guides/agent-profiles/#skills-and-subagents-in-prompts)) |
+| `MISSING_SKILL_REF` | warn | A profile's `SOUL.md` / `INSTRUCTIONS.md` names a skill that is not found for that profile's backend (see [Agent profiles → Skills and subagents in prompts](/guides/agent-profiles/#skills-and-subagents-in-prompts)) |
 | `MISSING_SUBAGENT_REF` | warn | A profile prompt names a subagent that is not found, or any subagent from a Codex profile |
 | `USER_SCOPE_REF_ON_SSH` | info | A referenced skill or subagent exists only in user scope or a user-installed plugin while SSH hosts are configured, so remote hosts may not have it |
 | `OMP_PROJECT_CODE` | info | The repository's `.omp/` holds extension or hook modules, which omp runs without a trust step |
 
-`STALE_SCHEDULE` remains in code as a reserved analyzer for future schedule inventory sources, but v0.2.0 does not populate schedules from the validated `WORKFLOW.md` automations config.
+`STALE_SCHEDULE` remains in code as a reserved analyzer for future schedule inventory sources, but the scan does not fill schedules from the `WORKFLOW.md` automations config.
 
-Seven additional rules from the original design draft (cross-runtime Jaccard similarity, Levenshtein hook similarity, model mismatch, teams-mode capability overlap, missing-action, instruction-shadowing-via-similarity, missing-skill-ref) are deferred to a follow-up release — each needs more validation against real operator inventories before shipping a non-advisory recommendation.
+The other rules from the original design draft (cross-runtime duplicate skills, hook conflicts, redundant hooks, model mismatch, capability overlap, missing actions) come later. Each needs more validation against real inventories before it can make a non-advisory recommendation.
 
----
+### Runtime analytics
 
-## Runtime analytics (Phase 2)
+The daemon writes a JSONL session log for every Claude Code dispatch in its logs directory (under `~/.itervox/logs/`, one per project, or `--logs-dir`). Codex writes equivalent evidence to `~/.codex/history.jsonl` and `~/.codex/sessions/**`. The runtime analyzer walks the most recent 25 sessions across both sources and adds up:
 
-Every Claude Code dispatch writes a JSONL session log under `~/.itervox/logs/<issue>/<session>.jsonl`. Codex writes equivalent evidence to `~/.codex/history.jsonl` and `~/.codex/sessions/**`. The runtime analyzer walks the most recent 25 sessions across both sources and aggregates:
+- **Skill stats**: `RuntimeLoads` count and `LastSeenAt` per configured skill.
+- **Hook stats**: execution count per `(event, command)` tuple.
+- **Profile costs**: per-profile token breakdown (instructions / skills / hooks / MCP / workflow).
 
-- **Skill stats** — `RuntimeLoads` count + `LastSeenAt` per configured skill.
-- **Hook stats** — execution count per `(event, command)` tuple.
-- **Profile costs** — per-profile token breakdown (instructions / skills / hooks / MCP / workflow).
-
-These feed five evidence-based recommendations:
+These feed the evidence-based recommendations:
 
 | Recommendation | Severity | Trigger |
 |---|---|---|
@@ -97,90 +180,88 @@ These feed five evidence-based recommendations:
 | `LOADED_NOT_CONFIGURED` | info | Skill the model used implicitly but isn't in the static inventory |
 | (analytics surface) | — | Per-profile cost projections used by the dashboard's per-provider bar chart |
 
-<GuideShot name="guides/skills-inventory/02-runtime-usage" alt={'Repo Analysis, Runtime usage and cost: 3 of 4 skills runtime-verified, 2 hooks with activity, recommendations HIGH_COST_LOW_USAGE, HOOK_STORM and CONFIGURED_NOT_LOADED, and the Tokens per profile table'} caption={'Runtime usage and cost: what recent sessions loaded, the runtime recommendations and the tokens per profile.'} />
+Runtime analytics are **evidence-based**, not prescriptive: every runtime recommendation comes from real session history, not from your config. Plan around three consequences:
 
-### Recommendations need representative runtime evidence
+1. **A fresh install gives static-analyzer output only.** With no sessions in the logs directory or in Codex history, the analytics response has `HasRuntimeEvidence: false`, and runtime recommendations are empty. Signals like `HIGH_COST_LOW_USAGE` need real runs to fire.
+2. **The lookback window is 25 sessions.** Older sessions age out of the analysis. As the daemon runs more issues, the window slides forward and stale evidence is dropped, so a skill that was heavy six months ago but trimmed last week falls off the warn list once enough new sessions accumulate.
+3. **The signal sharpens as variety grows.** Evidence from several profiles and kinds of issue catches `LOADED_NOT_CONFIGURED` and `CONFIGURED_NOT_LOADED`. Run a representative cross-section of profiles before treating the list as final.
 
-Runtime analytics are **evidence-based**, not prescriptive. Every Phase-2 recommendation is derived from real session history, not from your config. This has three consequences operators should plan around:
-
-1. **A fresh install gives static-analyzer output only.** With zero sessions in `~/.itervox/logs/` or Codex history, the analytics response has `HasRuntimeEvidence: false` and runtime recommendations are empty. Phase-2 signals like `HIGH_COST_LOW_USAGE` need real runs to fire.
-2. **The lookback window is 25 sessions by default.** Sessions older than that age out of the analysis. As your daemon runs more issues, the window slides forward and stale evidence is discarded — so a skill that was heavy six months ago but trimmed last week will correctly fall off the warn list once enough new sessions accumulate.
-3. **The signal sharpens as variety grows.** Multi-profile, multi-issue-type evidence catches `LOADED_NOT_CONFIGURED` (a capability observed in runtime logs but absent from static inventory) and `CONFIGURED_NOT_LOADED` (a static inventory skill not observed in runtime evidence). Run a representative cross-section of profiles before treating the recommendation list as final.
-
-**Operationally:** leave the daemon running, accumulate evidence, then come back and act on the warnings once the recent-session lookback represents real work. v0.2.0 does not include a long-term learning store beyond the recent log lookback.
-
----
-
-## Dashboard surface
-
-The **Repo Analysis → Capabilities** section (`/repo#capabilities`) and **Repo Analysis → Runtime usage and cost** (`/repo#usage`) hydrate from the skills endpoints:
-
-- `GET /api/v1/skills/inventory` — cached static inventory (returns `503` before the first scan).
-- `GET /api/v1/skills/issues` — static analyzer output.
-- `GET /api/v1/skills/analytics` — runtime evidence + per-profile cost projection.
-- `GET /api/v1/skills/analytics/recommendations` — runtime-side recommendation list.
-
-The capability tiles are Skills, Subagents, Plugins, MCP Servers, Hooks, Instructions, **Commands** and **Extensions**. Commands lists every slash command the inventory carries, per provider: omp commands (`/<name>`), Codex and omp prompt templates (`/prompts:<name>`), and commands Claude plugins declare. Extensions lists omp extension modules and custom tools; omp plugins show their version under Plugins. Commands and extensions are not part of the context budget.
-
-<GuideShot name="guides/skills-inventory/01-capabilities" alt={'Repo Analysis, Capabilities: the inventory scan status with Re-scan, three recommendations (Duplicate MCP server, Duplicate skill: deploy, Unused profile: coder-cursor with a Disable profile button), the capability tiles, the cost split by provider and the context budget'} caption={'Repo Analysis → Capabilities: the scan status, the analyzer’s recommendations with Fix, the capability tiles and the context budget.'} />
-
-The card also exposes:
-
-- **Re-scan** button — forces a fresh file-system walk. Wired to `POST /api/v1/skills/scan`.
-- **Per-issue Fix button** — appears when a recommendation attaches a `Fix` descriptor. Calls `POST /api/v1/skills/fix`.
-
-All routes use the standard bearer-token auth (`Authorization: Bearer <ITERVOX_API_TOKEN>`).
-
-Scanner failures are best-effort. If one source fails but another succeeds, Itervox returns the partial inventory with warning fields and Repo Analysis → Capabilities keeps showing the successfully collected data.
+There is no long-term learning store beyond the recent log lookback.
 
 ### Scan freshness
 
-Repo Analysis → Capabilities shows the last scan timestamp plus a status badge next to **Re-scan**. `Tracked files current` means the core config files and discovered inventory files watched during the previous scan have not changed. `Stale` means at least one tracked capability file changed or disappeared since the last scan, or a watched file that was missing then has appeared (a file missing then and now does not count); click **Re-scan** to refresh the inventory and recommendations.
+**Repo Analysis → Capabilities** shows the last scan time and a status badge next to **Re-scan**:
 
-Automatic stale detection covers only the files the scanner tracks from known roots. Subagents are the exception: every `.claude/agents` directory (and each subfolder in it) is watched, so adding an agent file marks the inventory stale. The omp directories (`.omp/` in the project and in each parent the walks look at, and the omp agent dir, with their `skills/`, `agents/`, `commands/`, `prompts/`, `rules/`, `tools/`, `extensions/` and hook directories, plus the plugin registries) are watched the same way. Newly-created skill files in previously-untracked directories can still require a manual **Re-scan**. Full directory-mtime tracking and periodic background rescans are deferred to avoid a noisy watcher in the launch release.
+- **Tracked files current**: the core config files and the inventory files watched during the previous scan have not changed.
+- **Stale**: at least one tracked capability file changed or disappeared since the last scan, or a watched file that was missing then has appeared (a file missing then and now does not count). Click **Re-scan** to refresh the inventory and recommendations.
 
----
+Automatic stale detection covers only the files the scanner tracks from known roots. Subagents are the exception: every `.claude/agents` directory (and each subfolder in it) is watched, so adding an agent file marks the inventory stale. The omp directories (`.omp/` in the project and in each parent the walks look at, and the omp agent dir, with their `skills/`, `agents/`, `commands/`, `prompts/`, `rules/`, `tools/`, `extensions/` and hook directories, plus the plugin registries) are watched the same way. A new skill file in a directory the scanner did not track can still need a manual **Re-scan**. There is no full directory-mtime tracking or periodic background rescan, to avoid a noisy watcher.
 
-## One-click fixes
+### One-click fixes
 
-The dashboard's Recommendations panel renders a "Fix" button per issue when the analyzer attaches a `Fix` descriptor. The infrastructure is wired end-to-end (Zod schema, mutation hook, REST endpoint, server handler, dispatch in `cmd/itervox/skills_adapter.go::ApplyFix`), but **as of v0.2.0 only one rule populates a Fix descriptor that actually works** — every other recommendation is advisory.
+The Recommendations panel shows a fix button when the analyzer attaches a `Fix` descriptor. Only one rule has a fix that works; every other recommendation is advisory.
 
 | Rule | Fix label | Status |
 |---|---|---|
-| `UNUSED_PROFILE` | **Disable profile** | ✅ **Working.** Non-destructive — calls `UpsertProfile` with `Enabled: false` in `WORKFLOW.md` and queues a re-scan. Covered by backend and UI mutation tests. |
-| `DUPLICATE_MCP` | — | Advisory only. The analyzer does not emit a Fix descriptor because the backend intentionally rejects `remove-mcp` until four safety guards exist (flock + backup + structured-edit + per-call confirm). Editing a user's `~/.claude/settings.json` from a long-running daemon is high-risk; deferred per planning's `deferred_290426.md::T-95`. |
-| `DUPLICATE_SKILL`, `BLOATED_PROFILE`, `LARGE_CONTEXT`, `INSTRUCTION_SHADOWING`, `ORPHAN_MCP` | — | Advisory only — no Fix descriptor populated. The recommendation explains the issue and points at the file; the edit is yours. |
-| All Phase-2 (runtime) recommendations | — | Advisory only — `HIGH_COST_LOW_USAGE`, `HOOK_STORM`, `CONFIGURED_NOT_LOADED`, `LOADED_NOT_CONFIGURED` ship without Fix descriptors. The analytics section in `SkillsCard` passes a no-op `onApplyFix` stub regardless. |
+| `UNUSED_PROFILE` | **Disable profile** | **Working.** Non-destructive: it calls `UpsertProfile` with `Enabled: false` in `WORKFLOW.md` and queues a re-scan. Covered by backend and UI mutation tests. |
+| `DUPLICATE_MCP` | — | Advisory only. The analyzer emits no `Fix`, because the backend rejects `remove-mcp` until four safety guards exist (flock, backup, structured edit, per-call confirm). Editing your `~/.claude/settings.json` from a long-running daemon is high-risk. |
+| `DUPLICATE_SKILL`, `BLOATED_PROFILE`, `LARGE_CONTEXT`, `INSTRUCTION_SHADOWING`, `ORPHAN_MCP` | — | Advisory only. The recommendation explains the issue and points at the file; the edit is yours. |
+| All runtime recommendations | — | Advisory only: `HIGH_COST_LOW_USAGE`, `HOOK_STORM`, `CONFIGURED_NOT_LOADED` and `LOADED_NOT_CONFIGURED` have no `Fix`. |
 
-Destructive fixes still trigger `window.confirm` before the API call when a future backend rule marks a Fix as destructive.
+A fix that a future rule marks destructive asks for confirmation before the API call.
 
-**Why this skew is intentional in v0.2.0:** the file edits the remaining rules would need (rewriting `~/.claude/settings.json`, deleting skill directories, mass-disabling profiles) all involve user-owned files where automated mutation is risky without significant safety scaffolding. The v0.2.0 cut ships the single safest fix — toggling a profile's `enabled` flag in our own `WORKFLOW.md` — and surfaces every other recommendation as guidance. Future releases will add fixes once their safety guards land.
+The other rules' edits (rewriting `~/.claude/settings.json`, deleting skill directories, disabling many profiles at once) all touch files you own, where automated changes are risky without significant safety scaffolding. So the one fix that ships is the safest: toggling a profile's `enabled` flag in Itervox's own `WORKFLOW.md`. Other fixes come once their safety guards land.
 
----
+### API
 
-## When to use the inventory
+**Repo Analysis** reads these routes (bearer-token auth, `Authorization: Bearer <ITERVOX_API_TOKEN>`):
 
-The skills inventory dashboard answers four operator questions:
+- `GET /api/v1/skills/inventory`: the cached static inventory (`503` before the first scan).
+- `GET /api/v1/skills/issues`: the static analyzer's output.
+- `GET /api/v1/skills/analytics`: runtime evidence and the per-profile cost projection.
+- `GET /api/v1/skills/analytics/recommendations`: the runtime recommendations.
+- `POST /api/v1/skills/scan` (**Re-scan**, operator scope) and `POST /api/v1/skills/fix` (the fix button, admin scope).
 
-1. **"Why is my agent slow?"** — Check the per-profile token estimate. `BLOATED_PROFILE` and `LARGE_CONTEXT` warnings often correlate with slow first-token latency.
-2. **"Did I configure that profile correctly?"** — `UNUSED_PROFILE` (Phase 1) catches profiles defined but never selected. `LOADED_NOT_CONFIGURED` (Phase 2) catches the inverse: skills the model uses but aren't in YAML.
-3. **"Which skills are pulling their weight?"** — `HIGH_COST_LOW_USAGE` highlights skills that pay their token cost but rarely fire. `CONFIGURED_NOT_LOADED` is the strongest signal for trimming.
-4. **"Are my hooks healthy?"** — `HOOK_STORM` flags hooks that fire 50+ times in 25 sessions, almost always indicating a misconfiguration or accidental loop.
+See the [API reference](/api-reference/) for the shapes.
 
----
+## Settings
 
-## Trade-offs and limitations
+The inventory has no settings of its own. These change what it reads:
 
-- **Token estimates are approximate.** The estimator counts characters and divides by 4. Actual tokenization differs per model. Estimates are stable across runs (same source = same number) but treat the absolute values as ballpark.
-- **Phase 2 needs sessions.** Brand-new installs get Phase-1 output only. Plan to revisit after the daemon has handled real work.
-- **The `DUPLICATE_MCP` fix is manual today.** Editing user-owned JSON files from a long-running daemon is not yet safe enough to automate; the recommendation surfaces without a Fix button, and the edit is yours to apply.
-- **Codex evidence is best-effort.** Codex JSONL is less structured than Claude Code's; some hook events and tool calls may be missing from the runtime view.
+| Setting | Default | What it does |
+|---|---|---|
+| `agent.profiles` | `{}` | The profiles whose prompts are checked and whose costs are estimated |
+| `agent.ssh_hosts` | `[]` | With hosts set, references found only outside the repository get `USER_SCOPE_REF_ON_SSH` |
+| `OMP_PROFILE` / `PI_PROFILE`, `PI_CODING_AGENT_DIR`, `PI_CONFIG_DIR` | unset | Environment variables that move the omp agent dir the scan reads |
+| `--logs-dir` | per project, under `~/.itervox/logs/` | Where the daemon writes the session logs runtime analytics read |
 
----
+## Troubleshooting
 
-## Cross-references
+### The inventory is empty or the page says the first scan has not run
 
-- **HTTP API** — see [API Reference § Skills](/api-reference/) for endpoint shapes.
-- **Configuration** — `agent.profiles` in [Configuration reference](/configuration/) determines what gets scanned per profile.
-- **Architecture deep-dive** — `docs/skills-inventory.md` in the repo has the full implementation walkthrough.
-- **What's New** — see [What's New in v0.2.0](/guides/whats-new-v020/) for the dashboard tour and screenshots.
+`GET /api/v1/skills/inventory` returns `503` before the daemon's first scan. Click **Re-scan** (or **Run first scan**).
+
+### A skill I just added does not show up
+
+If its directory was not tracked, the badge may still say **Tracked files current**. Click **Re-scan**.
+
+### Runtime recommendations are empty
+
+There is no runtime evidence yet: the last 25 sessions in the logs directory and Codex history are empty. Let the daemon handle real work, then look again.
+
+### The token numbers look off
+
+Token estimates are approximate. The estimator counts characters and divides by 4, and actual tokenization differs per model. The numbers are stable across runs (same source, same number), so use them to compare, not as absolute values.
+
+### Codex hook or tool activity is missing
+
+Codex evidence is best-effort. Codex JSONL is less structured than Claude Code's, so some hook events and tool calls may be missing from the runtime view.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Agent profiles" description="Reference skills and subagents in a profile's prompt." href="/guides/agent-profiles/" />
+  <LinkCard title="Repo analysis" description="The rest of the Repo Analysis page." href="/guides/repo-analysis/" />
+  <LinkCard title="Packs" description="Install skills and MCP servers as one checked pack." href="/guides/packs/" />
+  <LinkCard title="Configuration" description="agent.profiles and every other setting." href="/configuration/" />
+</CardGrid>

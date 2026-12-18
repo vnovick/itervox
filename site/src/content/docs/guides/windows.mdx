@@ -1,33 +1,64 @@
 ---
-title: Running on Windows
-description: Install the native Windows itervox daemon from the release zip, put it on PATH, give it Git Bash for hooks, and know which features are Linux and macOS only.
+title: Run Itervox on Windows
+description: What works on Windows, how to install it, and the few differences from macOS and Linux.
+sidebar:
+  label: Windows
 ---
 
-The `itervox` daemon runs natively on Windows 10 and 11 (x64 and Arm64, #259).
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+
+The `itervox` daemon runs natively on Windows 10 and 11, on x64 and Arm64.
 Claude Code and Codex both run on Windows, and Claude Code there uses Git
 Bash, which also gives Itervox's hooks the `bash` they are written for.
 
+<Aside type="tip" title="In short">
+- **Install** `itervox.exe` from the release zip and put its folder on your PATH. Homebrew is for macOS and Linux only.
+- **Install Git for Windows** too: Itervox needs `git` for worktrees and Git Bash's `bash.exe` for hooks.
+- **Different on Windows:** no tmux control, and `itervox stop` ends the daemon at once (press `Ctrl+C` in its console to drain first).
+</Aside>
+
 ## Install
 
-1. Download `itervox_windows_amd64.zip` (or `itervox_windows_arm64.zip` on an
-   Arm PC) from the [latest release](https://github.com/vnovick/itervox/releases/latest).
-   Homebrew is for macOS and Linux only.
+<Steps>
+
+1. Download `itervox_windows_amd64.zip` (or `itervox_windows_arm64.zip` on
+   an Arm PC) from the [latest release](https://github.com/vnovick/itervox/releases/latest).
+
 2. Unzip it and move `itervox.exe` to a folder of its own, for example
    `%LOCALAPPDATA%\Programs\itervox`.
-3. Put that folder on your PATH: **Settings → System → About → Advanced
-   system settings → Environment Variables**, select `Path` under *User
-   variables*, **Edit → New**, paste the folder, then open a new terminal.
-   From PowerShell instead:
+
+3. Put that folder on your PATH:
+
+   <Tabs syncKey="win-path">
+   <TabItem label="Settings">
+
+   **Settings → System → About → Advanced system settings → Environment
+   Variables**, select `Path` under *User variables*, **Edit → New**, paste
+   the folder, then open a new terminal.
+
+   </TabItem>
+   <TabItem label="PowerShell">
 
    ```powershell
    $dir = "$env:LOCALAPPDATA\Programs\itervox"
    [Environment]::SetEnvironmentVariable("Path", "$([Environment]::GetEnvironmentVariable('Path','User'));$dir", "User")
    ```
 
-4. Install [Git for Windows](https://git-scm.com/download/win). Itervox needs
-   `git` for worktrees, and Git Bash's `bash.exe` for hooks.
-5. Check it: `itervox --version`, then `itervox demo`, which runs a board with
-   a fake agent and needs no account, key or agent CLI.
+   Then open a new terminal.
+
+   </TabItem>
+   </Tabs>
+
+4. Install [Git for Windows](https://git-scm.com/download/win). Itervox
+   needs `git` for worktrees, and Git Bash's `bash.exe` for hooks.
+
+5. Check it: `itervox --version`, then `itervox demo`, which runs a board
+   with a fake agent and needs no account, key or agent CLI.
+
+</Steps>
+
+From here, [Get started](/getting-started/#five-minutes-to-a-first-run)
+works the same as on macOS and Linux.
 
 ## Which shell runs what
 
@@ -74,8 +105,45 @@ MSYS path such as `/usr/bin/bash`, which Windows cannot start.
   — the daemon keeps the PATH it was started with.
 - **Changing a file's owner** in `itervox secret` when run as root — Windows
   has no Unix owners.
+- **File activity in a run's activity audit** — commands and connections
+  are recorded, files are not (the same as on macOS).
 
-## Desktop app
+## The desktop app on Windows
 
-The Windows desktop app is tracked separately; this page covers the
-command-line daemon it runs.
+The [desktop app](/guides/desktop-app/#windows) installs on Windows too (MSI
+or setup `.exe`). It does not carry `itervox.exe` yet, so for now its local
+projects need WSL or a remote daemon. This page covers the command-line
+daemon.
+
+## Troubleshooting
+
+### Every hook fails with "no bash to run hooks with"
+
+Install Git for Windows, or set `ITERVOX_SHELL` to the full path of a
+`bash.exe`. The WSL launcher (`C:\Windows\System32\bash.exe`) is skipped on
+purpose: its bash cannot see your Windows tools.
+
+### `itervox stop` killed my running agents
+
+On Windows it cannot drain: there is no `SIGTERM` to send. To let running
+agents finish their turn first, press `Ctrl+C` in the daemon's own console
+instead.
+
+### The daemon refuses to load my workflow
+
+If the message names `sessions.tmux_control`, remove that setting: tmux does
+not run on Windows. Run the daemon on Linux or macOS if you need it.
+
+### `itervox` is not found in a new terminal
+
+Check that the folder holding `itervox.exe` is on your *User* `Path`, and
+open a new terminal after changing it.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Get started" href="/getting-started/" description="The demo, quickstart and your first run." />
+  <LinkCard title="Run every project from the desktop app" href="/guides/desktop-app/" description="The tray app on Windows, with remote daemons and WSL." />
+  <LinkCard title="Talk to running agents" href="/guides/sessions/" description="The Sessions panel, and what tmux control adds on Linux and macOS." />
+  <LinkCard title="Guardrails" href="/guides/guardrails/" description="The git and gh shims, with .cmd wrappers on Windows." />
+</CardGrid>

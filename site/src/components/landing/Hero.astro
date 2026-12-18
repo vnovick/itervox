@@ -1,23 +1,34 @@
 ---
+// The hero: the promise, the no-accounts demo command, and the picture:
+// the live crew Floor (sample data, from crewDemo.ts) with a switch to the
+// plain dashboard. Without JavaScript, a still of the Floor; under reduced
+// motion, one still frame. Claims follow getting-started and crew-mode.
 import Shot from './Shot.astro';
 
-const install = 'brew install vnovick/tap/itervox';
+const install = 'brew install vnovick/tap/itervox && itervox demo';
 const worksWith = ['Linear', 'GitHub Issues', 'Markdown issues in your repo'];
 const agents = ['Claude Code', 'Codex', 'OpenCode', 'Cursor CLI', 'Oh My Pi'];
+const legend = [
+  { place: 'Desks', what: 'agents at work, one per slot' },
+  { place: 'Help desk', what: 'agents waiting on you' },
+  { place: 'Lobby', what: 'work queued or retrying' },
+];
 ---
 <section id="top" class="wrap hero">
-  <img class="app-icon" src="/logo/visor-hex-app-icon.svg" alt="" width="128" height="128" />
-  <a class="glass-chip hero-chip" href="https://github.com/vnovick/itervox/releases/latest">
+  <a class="glass-chip hero-chip" href="https://github.com/vnovick/itervox">
     <span class="pill pill-accent">Open source</span>
-    <span>Apache 2.0 · one static Go binary<span class="hide-sm"> · no runtime</span></span>
+    <span>Apache 2.0 · one Go binary<span class="hide-sm"> · runs on your machine</span></span>
   </a>
-  <h1 class="display">Your codebase's journey, narrated by agents</h1>
-  <p class="lead hero-lead">Orchestrate AI agents across issues, profiles, and machines. Full visibility from dispatch to PR.</p>
+  <h1 class="display">Hand your backlog to a crew of coding agents</h1>
+  <p class="lead hero-lead">Itervox picks up issues from Linear, GitHub or plain Markdown, runs Claude Code, Codex, Cursor and more side by side, and brings back pull requests. You watch them work, answer their questions and approve what matters.</p>
   <div class="hero-ctas">
     <a class="btn btn-primary" href="/getting-started/">Get started
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
     </a>
-    <a class="btn btn-glass" href="https://github.com/vnovick/itervox">Star on GitHub</a>
+    <a class="btn btn-glass" href="https://github.com/vnovick/itervox">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 2.5 2.9 5.9 6.6 1-4.8 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.5 9.4l6.6-1z"></path></svg>
+      Star on GitHub
+    </a>
   </div>
   <div class="glass-shell install">
     <span class="mono install-prompt" aria-hidden="true">$</span>
@@ -27,19 +38,42 @@ const agents = ['Claude Code', 'Codex', 'OpenCode', 'Cursor CLI', 'Oh My Pi'];
       <span data-copy-label>Copy</span>
     </button>
   </div>
-  <p class="body hero-alt">or <a href="#desktop">the desktop app for macOS, Windows and Linux →</a></p>
+  <p class="body hero-alt">The demo needs no tracker account, no API keys and no agent CLI. Or <a href="#desktop">get the desktop app for macOS, Windows and Linux →</a></p>
 </section>
 
-<div class="wrap">
-  <div class="glass-shell phone-frame show-sm">
-    <Shot name="phone-dashboard" alt="The Itervox dashboard on a phone: status bar, what needs you, status chips" sizes="300px" />
+<div class="wrap stage">
+  <div class="segmented stage-switch" role="tablist" aria-label="Show the fleet as">
+    <button type="button" role="tab" id="stage-tab-crew" aria-controls="stage-crew" aria-selected="true" data-stage="crew">Crew mode</button>
+    <button type="button" role="tab" id="stage-tab-dashboard" aria-controls="stage-dashboard" aria-selected="false" data-stage="dashboard">Dashboard</button>
   </div>
-  <div class="glass-shell window hide-sm">
-    <div class="window-bar" aria-hidden="true">
-      <span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span>
-      <span>localhost:8090 — acme/backend</span>
+  <div class="glass-shell stage-crew" id="stage-crew" role="tabpanel" aria-labelledby="stage-tab-crew">
+    <div class="crew-floor" data-hero-floor>
+      <img
+        class="crew-poster"
+        src="/crew/floor-poster.webp"
+        width="1110"
+        height="437"
+        alt="The Floor: agents at their desks in the local room, one in a remote room, one at the help desk and two waiting in the lobby, under a night city skyline"
+        fetchpriority="high"
+        decoding="async"
+      />
     </div>
-    <Shot name="live-dashboard" eager alt="The Itervox dashboard: what needs you, live status chips, capacity and the fleet overview" />
+    <ul class="legend">
+      {legend.map((l) => <li><strong>{l.place}</strong> <span>{l.what}</span></li>)}
+      <li class="legend-link"><a href="/guides/crew-mode/">How crew mode works →</a></li>
+    </ul>
+  </div>
+  <div class="stage-dashboard" id="stage-dashboard" role="tabpanel" aria-labelledby="stage-tab-dashboard" hidden>
+    <div class="glass-shell phone-frame show-sm">
+      <Shot name="phone-dashboard" alt="The Itervox dashboard on a phone: status bar, what needs you, status chips" sizes="300px" />
+    </div>
+    <div class="glass-shell window hide-sm">
+      <div class="window-bar" aria-hidden="true">
+        <span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span>
+        <span>localhost:8090 — acme/backend</span>
+      </div>
+      <Shot name="live-dashboard" alt="The Itervox dashboard: what needs you, live status chips, capacity and the fleet overview" />
+    </div>
   </div>
 </div>
 
@@ -63,6 +97,42 @@ const agents = ['Claude Code', 'Codex', 'OpenCode', 'Cursor CLI', 'Oh My Pi'];
       setTimeout(() => label && (label.textContent = 'Copy'), 1500);
     });
   }
+
+  // The switch between the crew Floor and the dashboard screenshot.
+  const tabs = [...document.querySelectorAll<HTMLButtonElement>('.stage-switch [data-stage]')];
+  const select = (tab: HTMLButtonElement) => {
+    for (const t of tabs) {
+      const on = t === tab;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      const panel = document.getElementById(t.getAttribute('aria-controls') ?? '');
+      if (panel) panel.hidden = !on;
+    }
+  };
+  for (const [i, tab] of tabs.entries()) {
+    tab.tabIndex = i === 0 ? 0 : -1;
+    tab.addEventListener('click', () => select(tab));
+    tab.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+      select(next);
+      next.focus();
+    });
+  }
+
+  // The live Floor: it is the first thing on the page, so it starts once the
+  // browser is idle rather than on scroll.
+  const host = document.querySelector<HTMLElement>('[data-hero-floor]');
+  if (host) {
+    const start = () =>
+      void import('./crewDemo').then(({ startCrewDemo }) => {
+        host.classList.add('live');
+        startCrewDemo(host);
+      });
+    if ('requestIdleCallback' in window) window.requestIdleCallback(start, { timeout: 1500 });
+    else setTimeout(start, 300);
+  }
 </script>
 
 <style>
@@ -75,13 +145,9 @@ const agents = ['Claude Code', 'Codex', 'OpenCode', 'Cursor CLI', 'Oh My Pi'];
     text-align: center;
     gap: 26px;
   }
-  .app-icon {
-    width: 128px;
-    height: 128px;
-    margin-bottom: -6px;
-  }
   .hero .display {
     max-width: 980px;
+    text-wrap: balance;
   }
   .hero-lead {
     max-width: 640px;
@@ -160,6 +226,82 @@ const agents = ['Claude Code', 'Codex', 'OpenCode', 'Cursor CLI', 'Oh My Pi'];
     margin: 0 6px;
     background: var(--hairline);
   }
+  .stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+  /* Buttons in the shared segmented control: no browser chrome, so the
+     control's own selected state (surfaces.css) is all that shows. */
+  .stage-switch button {
+    appearance: none;
+    border: 0;
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .stage-switch button:not([aria-selected='true']) {
+    background: none;
+  }
+  .stage-crew,
+  .stage-dashboard {
+    width: 100%;
+  }
+  .stage-crew {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 12px;
+    border-radius: 36px;
+  }
+  .stage-crew[hidden],
+  .stage-dashboard[hidden] {
+    display: none;
+  }
+  .crew-floor {
+    position: relative;
+    min-width: 0;
+    border-radius: 25px;
+    overflow: hidden;
+    background: #05060f;
+    line-height: 0;
+  }
+  .crew-poster {
+    display: block;
+    width: 100%;
+    height: auto;
+    image-rendering: pixelated;
+  }
+  .crew-floor.live .crew-poster {
+    display: none;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 26px;
+    margin: 0;
+    padding: 2px 14px 8px;
+    list-style: none;
+    font-size: 14px;
+    color: var(--text-secondary);
+  }
+  .legend strong {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .legend-link {
+    margin-left: auto;
+  }
+  .legend-link a {
+    color: var(--accent-text);
+    text-decoration: none;
+    font-weight: 600;
+  }
+  .legend-link a:hover {
+    text-decoration: underline;
+  }
   .show-sm {
     display: none;
   }
@@ -182,15 +324,33 @@ const agents = ['Claude Code', 'Codex', 'OpenCode', 'Cursor CLI', 'Oh My Pi'];
       text-align: left;
       gap: 20px;
     }
-    .app-icon {
-      display: none;
-    }
     .hero-chip {
       align-self: flex-start;
       font-size: 13px;
     }
     .hero-ctas {
       flex-direction: column;
+    }
+    .stage {
+      align-items: stretch;
+    }
+    .stage-switch {
+      align-self: flex-start;
+    }
+    .stage-crew {
+      padding: 8px;
+      border-radius: 26px;
+    }
+    .crew-floor {
+      border-radius: 19px;
+    }
+    .legend {
+      padding: 2px 8px 6px;
+      gap: 6px 18px;
+    }
+    .legend-link {
+      margin-left: 0;
+      width: 100%;
     }
     .install {
       flex-wrap: wrap;

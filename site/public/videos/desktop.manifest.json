@@ -61,7 +61,7 @@
     "title": "Model servers and GPU",
     "caption": "A profile with model_server adds Model servers to the tab strip and the menu: each server's state, the projects using it, and the GPU.",
     "targetGuide": "site/src/content/docs/guides/desktop-app.mdx",
-    "targetSection": "Projects",
+    "targetSection": "What the menu lists",
     "readme": false,
     "durationSec": 16.4
   }

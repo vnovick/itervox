@@ -102,7 +102,7 @@ defineGuideVideo('crew-mode', {
   caption:
     'Each animation on the Floor is something that happened: a reply, a question, a handoff to the reviewer, a merge, a failed run.',
   targetGuide: 'site/src/content/docs/guides/crew-mode.mdx',
-  targetSection: 'The Floor',
+  targetSection: 'Read the Floor',
   readme: false,
   scenario: { ...dashboardScenario, snapshot: base },
   mocks: (api) => {

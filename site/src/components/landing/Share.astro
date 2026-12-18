@@ -1,0 +1,113 @@
+---
+// Share and star: plain links (no third-party scripts, no tracking) with the
+// text prefilled, and a copy-link button.
+const url = 'https://itervox.dev';
+const text =
+  'Itervox: hand your backlog to a crew of coding agents (Claude Code, Codex, Cursor and more), watch them work, review their pull requests. Open source.';
+const title = 'Itervox: a crew of coding agents for your backlog';
+const badge = '[![Built with Itervox](https://itervox.dev/badge.svg)](https://itervox.dev)';
+const enc = encodeURIComponent;
+const links = [
+  { label: 'Post on X', href: `https://x.com/intent/post?text=${enc(text)}&url=${enc(url)}` },
+  { label: 'Share on LinkedIn', href: `https://www.linkedin.com/sharing/share-offsite/?url=${enc(url)}` },
+  { label: 'Submit to Hacker News', href: `https://news.ycombinator.com/submitlink?u=${enc(url)}&t=${enc(title)}` },
+  { label: 'Post on Reddit', href: `https://www.reddit.com/submit?url=${enc(url)}&title=${enc(title)}` },
+];
+---
+<section class="wrap section share" aria-labelledby="share-title">
+  <div class="glass-shell share-card">
+    <div class="share-copy">
+      <h2 id="share-title" class="h2">Know someone juggling agent tabs?</h2>
+      <p class="lead">Itervox is open source and runs on your own machine. A star or a share helps more people find it.</p>
+    </div>
+    <div class="share-actions">
+      <a class="btn btn-primary" href="https://github.com/vnovick/itervox">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 2.5 2.9 5.9 6.6 1-4.8 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.5 9.4l6.6-1z"></path></svg>
+        Star on GitHub
+      </a>
+      {links.map((l) => (
+        <a class="btn btn-glass" href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a>
+      ))}
+      <button class="btn btn-glass" type="button" data-copy={url}><span data-copy-label>Copy link</span></button>
+    </div>
+    <div class="badge-row">
+      <img src="/badge.svg" width="124" height="20" alt="Built with Itervox" />
+      <span class="body">Using Itervox? Put the badge in your README.</span>
+      <code class="badge-code">{badge}</code>
+      <button class="btn btn-glass badge-copy" type="button" data-copy={badge}><span data-copy-label>Copy</span></button>
+    </div>
+  </div>
+</section>
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>('.share [data-copy]')) {
+    button.addEventListener('click', async () => {
+      const label = button.querySelector('[data-copy-label]');
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy ?? '');
+        if (label) label.textContent = 'Copied';
+      } catch {
+        if (label) label.textContent = 'Select and copy';
+      }
+      const was = button.classList.contains('badge-copy') ? 'Copy' : 'Copy link';
+      setTimeout(() => label && (label.textContent = was), 1800);
+    });
+  }
+</script>
+
+<style>
+  .share-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 22px;
+    padding: clamp(28px, 5vw, 56px) clamp(18px, 4vw, 48px);
+    border-radius: 36px;
+    text-align: center;
+  }
+  .share-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-width: 640px;
+  }
+  .share-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+  }
+  .badge-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px 14px;
+    padding-top: 18px;
+    border-top: 1px solid var(--hairline);
+    width: 100%;
+  }
+  .badge-code {
+    font-size: 13px;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+    max-width: 100%;
+  }
+  .badge-copy {
+    min-height: 36px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+  @media (max-width: 640px) {
+    .badge-row {
+      justify-content: flex-start;
+    }
+    .share-card {
+      align-items: stretch;
+      text-align: left;
+    }
+    .share-actions {
+      justify-content: flex-start;
+    }
+  }
+</style>

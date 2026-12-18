@@ -39,7 +39,7 @@ defineGuideShots('agent-handoff', [
         currentStep: 'Checking the change against the research brief.',
         lastToolCall: {
           name: 'Read',
-          target: '.itervox/handoff/2026-11-14T09-58-12Z_implementer.md',
+          target: '.itervox/handoff/2026-11-14T09-58-12.406Z_implementer.md',
           at: '2026-11-14T10:00:00Z',
         },
         toolCalls: 7,
@@ -54,16 +54,16 @@ defineGuideShots('agent-handoff', [
         handoffs: [
           {
             title: 'Research: where the tax total is rounded',
-            path: '.itervox/handoff/2026-11-14T09-30-45Z_researcher.md',
+            path: '.itervox/handoff/2026-11-14T09-30-45.120Z_researcher.md',
           },
           {
             title: 'Implementation: per-line rounding (first try)',
-            path: '.itervox/handoff/2026-11-14T09-41-02Z_implementer.partial.md',
+            path: '.itervox/handoff/2026-11-14T09-41-02.884Z_implementer.partial.md',
             partial: true,
           },
           {
             title: 'Implementation: per-line rounding with tests',
-            path: '.itervox/handoff/2026-11-14T09-58-12Z_implementer.md',
+            path: '.itervox/handoff/2026-11-14T09-58-12.406Z_implementer.md',
           },
         ],
       },

@@ -1,124 +1,125 @@
 ---
-// Crew mode: the live Floor, playing sample data (a worker hands its page
-// to the reviewer, the review is stamped, the pull request merges) once the
-// section scrolls into view. Without JavaScript, a still of the Floor; under
-// reduced motion, one still frame. Claims follow guides/crew-mode.mdx.
+// Crew mode beyond the hero's live Floor: the same crew on the Agents page,
+// at the help desk, on a phone and in the editor, and the open-source
+// package that draws it. Claims follow guides/crew-mode.mdx and
+// guides/editor.mdx. Captures are the docs' (public/screenshots/guides/).
+import { publicImageSize } from '../../lib/imageSize';
 
-const points = [
-  { title: 'Everyone in one room', body: 'A desk per slot, a room per worker host, a help desk for agents waiting on you, a lobby for the ones waiting their turn.' },
-  { title: 'Every animation is real', body: 'A question at the help desk, a page handed to the reviewer, a stamp, fireworks for a merge, sparks for a failed run: each is an event from the run.' },
-  { title: 'A face per profile', body: 'Each profile is the same person every time, with its name and bio from SOUL.md and its record over the last week.' },
+const places = [
+  {
+    name: 'guides/crew-mode/08-agents-crew',
+    title: 'A face for every profile',
+    body: 'Each profile is the same person every time, named and described from its SOUL.md, with its last seven days.',
+    alt: 'The Agents page in crew mode: a card per profile with a pixel face, its bio, what it is doing now and its last seven days',
+  },
+  {
+    name: 'guides/crew-cues/c01-question',
+    title: 'Every animation is real',
+    body: 'A question walks to the help desk, a finished worker hands its page to the reviewer, a merge sets off fireworks.',
+    alt: 'An agent at the help desk holding up a question, with its first words in a bubble',
+  },
+  {
+    name: 'guides/crew-mobile/m02-floor',
+    title: 'On your phone',
+    body: 'The Floor turns portrait on a small screen, so you can check on the crew from anywhere.',
+    alt: 'The Floor on a phone, with the rooms stacked',
+    tall: true,
+  },
+  {
+    name: 'guides/editor/20-crew-bottom-panel',
+    single: 'dark' as const,
+    title: 'Beside your code',
+    body: 'In VS Code and Cursor the crew lives in a panel, and a click on someone at the help desk answers them.',
+    alt: 'VS Code with the Crew view in the bottom panel showing the Floor',
+  },
 ];
+
+function pictures(name: string, single?: 'dark') {
+  const themes = single ? [single] : (['dark', 'light'] as const);
+  return themes.map((t) => {
+    const src = `/screenshots/${name}-${t}.webp`;
+    const [width, height] = publicImageSize(src);
+    return { cls: single ? '' : `only-${t}`, src, width, height };
+  });
+}
 ---
 <section id="crew" class="wrap section">
   <div class="section-head">
     <div>
-      <h2 class="h2">Watch your crew work</h2>
+      <h2 class="h2">Your crew goes where you go</h2>
     </div>
-    <p class="lead">Turn on crew mode and every agent is a pixel person on the Floor, a night-shift office drawn from what your runs are doing.</p>
+    <p class="lead">Crew mode is one switch in the dashboard's top bar, kept per viewer. Nothing about how agents run changes: the crew only draws what Itervox already knows.</p>
   </div>
-
-  <div class="glass-shell crew">
-    <div class="crew-floor" data-crew-floor>
-      <img
-        class="crew-poster"
-        src="/crew/floor-poster.webp"
-        width="1110"
-        height="437"
-        alt="The Floor: agents at their desks in the local room, one in a remote room, one at the help desk and two waiting in the lobby, under a night city skyline"
-        loading="lazy"
-        decoding="async"
-      />
+  <div class="places">
+    {places.map((p) => (
+      <figure class={`glass-shell figure place${p.tall ? ' place-tall' : ''}`}>
+        <div class="shotbox place-shot">
+          {pictures(p.name, p.single).map((i) => (
+            <img class={`shot ${i.cls}`} src={i.src} alt={p.alt} width={i.width} height={i.height} loading="lazy" decoding="async" />
+          ))}
+        </div>
+        <figcaption>
+          <strong class="h3">{p.title}</strong>
+          <span class="body">{p.body}</span>
+        </figcaption>
+      </figure>
+    ))}
+  </div>
+  <div class="glass-card crew-oss">
+    <div>
+      <strong class="h3">Draw your own crew</strong>
+      <span class="body">The Floor is open source too: <code>@itervox/pixel-crew</code> draws it with no runtime dependencies, as a web component or with React bindings.</span>
     </div>
-    <div class="crew-copy">
-      <ul class="crew-points">
-        {points.map((p) => (
-          <li>
-            <strong>{p.title}</strong>
-            <span class="body">{p.body}</span>
-          </li>
-        ))}
-      </ul>
-      <a class="btn btn-glass crew-cta" href="/guides/crew-mode/">Crew mode</a>
+    <div class="crew-oss-links">
+      <a class="btn btn-glass" href="https://github.com/vnovick/itervox/tree/main/web/packages/pixel-crew">The package</a>
+      <a class="btn btn-glass" href="/guides/crew-mode/">Crew mode guide</a>
     </div>
   </div>
 </section>
 
-<script>
-  // Load the Floor only when the section comes near the viewport.
-  const host = document.querySelector<HTMLElement>('[data-crew-floor]');
-  if (host && 'IntersectionObserver' in window) {
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((e) => e.isIntersecting)) return;
-        io.disconnect();
-        void import('./crewDemo').then(({ startCrewDemo }) => {
-          host.classList.add('live');
-          startCrewDemo(host);
-        });
-      },
-      { rootMargin: '300px 0px' },
-    );
-    io.observe(host);
-  }
-</script>
-
 <style>
-  .crew {
-    display: flex;
-    flex-direction: column;
-    gap: 22px;
-    padding: 12px;
-    border-radius: 36px;
+  .places {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 18px;
   }
-  .crew-floor {
-    position: relative;
-    min-width: 0;
-    border-radius: 25px;
-    overflow: hidden;
+  .place-shot {
+    aspect-ratio: 4 / 3;
     background: #05060f;
-    line-height: 0;
   }
-  .crew-poster {
-    display: block;
-    width: 100%;
-    height: auto;
-    image-rendering: pixelated;
+  .place-tall .place-shot :global(.shot) {
+    object-position: top center;
   }
-  /* Once the live Floor is mounted, it replaces the still. */
-  .crew-floor.live .crew-poster {
-    display: none;
-  }
-  .crew-copy {
+  .crew-oss {
+    margin-top: 18px;
     display: flex;
     align-items: center;
-    gap: 28px;
-    padding: 4px 18px 14px;
-  }
-  .crew-points {
-    flex: 1;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    justify-content: space-between;
     gap: 18px 28px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
+    padding: 20px 24px;
+    flex-wrap: wrap;
   }
-  .crew-points li {
+  .crew-oss > div:first-child {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
+    max-width: 680px;
   }
-  .crew-cta {
-    flex: none;
+  .crew-oss code {
+    font-size: 0.92em;
   }
-  @media (max-width: 900px) {
-    .crew-copy {
-      flex-direction: column;
-      align-items: flex-start;
-      padding: 4px 10px 12px;
+  .crew-oss-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  @media (max-width: 1000px) {
+    .places {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .crew-points {
+  }
+  @media (max-width: 560px) {
+    .places {
       grid-template-columns: minmax(0, 1fr);
     }
   }

@@ -1,19 +1,26 @@
 ---
-title: MCP server for Claude Code, Claude Desktop and Codex
-description: Ask your editor's agent what is blocked, dispatch an issue or recall what the team knows, through `itervox mcp`.
+title: Use Itervox from Claude Code and Codex
+description: Let your own assistant read the board, dispatch issues and answer agents through Itervox's MCP server.
+sidebar:
+  label: MCP server
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideVideo from '../../../components/GuideVideo.astro';
 
-`itervox mcp` (v0.2.8, #216) is a local [Model Context Protocol](https://modelcontextprotocol.io)
-server. It runs on your machine, talks to the running Itervox daemon of the
-project over its API, and gives an MCP client — Claude Code, Claude Desktop,
-Codex or any other — tools to read the board and memory and, if you allow it,
-to run the fleet. Ask your editor's agent *"what is blocked?"*,
-*"dispatch ENG-12"* or *"what do we know about the staging DB?"*.
+`itervox mcp` is a local [Model Context Protocol](https://modelcontextprotocol.io)
+server. It gives an MCP client — Claude Code, Claude Desktop, Codex or any
+other — tools to read the board and memory and, if you allow it, to run the
+fleet. Ask your editor's agent *"what is blocked?"*, *"dispatch ENG-12"* or
+*"what do we know about the staging DB?"*.
 
-It speaks MCP over stdio only. A remote (HTTP) MCP endpoint is not part of
-`itervox mcp`.
+<GuideVideo name="cli/mcp" title="itervox mcp in Claude Code" caption="In a project whose daemon runs: claude mcp add registers itervox mcp, and claude mcp list connects to it." />
+
+<Aside type="tip" title="In short">
+- **You need** a running daemon for the project and `itervox` on the `PATH` your MCP client uses.
+- **Add it** in Claude Code with `claude mcp add itervox -- itervox mcp`.
+- **Read-only by default:** the write tools appear only with `--token-scope operator`, and guardrail approvals always stay with you.
+</Aside>
 
 ## Before you start
 
@@ -24,55 +31,65 @@ It speaks MCP over stdio only. A remote (HTTP) MCP endpoint is not part of
 
 ## Set it up
 
-### Claude Code
+<Tabs syncKey="mcp-client">
+<TabItem label="Claude Code">
 
-In the project directory:
+<Steps>
 
-```bash
-claude mcp add itervox -- itervox mcp
-```
+1. In the project directory, run:
 
-<GuideVideo name="cli/mcp" title="itervox mcp in Claude Code" caption="In a project whose daemon runs: claude mcp add registers itervox mcp, and claude mcp list connects to it." />
+   ```bash
+   claude mcp add itervox -- itervox mcp
+   ```
 
-Claude Code starts the server in the project directory, so it finds that
-project's daemon. To share the setup with your team, add it to the
-project's `.mcp.json` instead:
+   Claude Code starts the server in the project directory, so it finds that
+   project's daemon.
+
+2. Check it with `claude mcp list`.
+
+</Steps>
+
+To share the setup with your team, add it to the project's `.mcp.json`
+instead:
 
 ```bash
 claude mcp add --scope project itervox -- itervox mcp
 ```
 
 The [Itervox Claude Code plugin](/guides/claude-code-plugin/) bundles this
-server (viewer scope by default) together with skills for setup, doctor, CI and
-day-to-day operation.
+server (viewer scope by default) together with skills for setup, doctor, CI
+and day-to-day operation.
 
-To let the agent dispatch, pause, reply and steer (see [Scopes](#scopes)):
+</TabItem>
+<TabItem label="Claude Desktop">
 
-```bash
-claude mcp add itervox -- itervox mcp --token-scope operator
-```
+<Steps>
 
-### Claude Desktop
+1. Open **Settings → Developer → Edit Config** (on macOS
+   `~/Library/Application Support/Claude/claude_desktop_config.json`).
 
-Edit `claude_desktop_config.json` (**Settings → Developer → Edit Config**;
-on macOS `~/Library/Application Support/Claude/claude_desktop_config.json`)
-and restart Claude Desktop. Desktop does not start servers in your project,
-so name it with `--project`:
+2. Add the server. Desktop does not start servers in your project, so name
+   it with `--project`:
 
-```json
-{
-  "mcpServers": {
-    "itervox": {
-      "command": "/usr/local/bin/itervox",
-      "args": ["mcp", "--project", "/Users/you/code/my-repo"]
-    }
-  }
-}
-```
+   ```json
+   {
+     "mcpServers": {
+       "itervox": {
+         "command": "/usr/local/bin/itervox",
+         "args": ["mcp", "--project", "/Users/you/code/my-repo"]
+       }
+     }
+   }
+   ```
+
+3. Restart Claude Desktop.
+
+</Steps>
 
 Add one entry per project (`itervox-api`, `itervox-web`, …) to use several.
 
-### Codex
+</TabItem>
+<TabItem label="Codex">
 
 Add the server to `~/.codex/config.toml`:
 
@@ -82,7 +99,34 @@ command = "itervox"
 args = ["mcp", "--project", "/Users/you/code/my-repo"]
 ```
 
-For operator tools add `"--token-scope", "operator"` to `args`.
+For the write tools, add `"--token-scope", "operator"` to `args`.
+
+</TabItem>
+</Tabs>
+
+## Let the agent act
+
+By default the server lists only the read tools. To let the agent dispatch,
+pause, reply and steer, give it an operator token:
+
+<Steps>
+
+1. Add the server with the operator scope (if you added it before, remove
+   that entry first with `claude mcp remove itervox`):
+
+   ```bash
+   claude mcp add itervox -- itervox mcp --token-scope operator
+   ```
+
+2. Reconnect the server in Claude Code (`/mcp`). The operator token
+   replaces and revokes the viewer one.
+
+</Steps>
+
+<Aside type="note">
+Guardrail approvals stay human-only in every scope: `reply_input` refuses
+them. Approve on the dashboard or with `itervox approve`.
+</Aside>
 
 ## Tools
 
@@ -96,7 +140,7 @@ only what the dashboard summarises.
 |---|---|
 | `board_summary` | Running agents (turns, tokens, start), retries, paused issues, issues waiting for input, capacity, the dispatch pause, the number of recent failures and blocked issues, and the feed cursor. |
 | `list_issues` | Issues the daemon sees, filtered by tracker `state`, Itervox `orchestratorState` (`idle`, `running`, `retrying`, `paused`, `input_required`, `pending_input_resume`), `label` or `query` text; `limit` (default 50). |
-| `get_issue` | One issue (description cut to 4 KB) with its run context: current step, last tool call, turns and tokens, the pending question or guardrail approval, changed files and handoffs ([Now & Changes](/guides/now-and-changes/)). |
+| `get_issue` | One issue (description cut to 4 KB) with its run context: current step, last tool call, turns and tokens, the pending question or guardrail approval, changed files and handoffs ([Watch a run live](/guides/now-and-changes/)). |
 | `explain_blockers` | Tracker blockers from the dependency audit, inferred dependencies (confidence, whether they gate dispatch, stale, overridden), cycles and stale blockers; for one issue with `identifier`. |
 | `recent_failures` | The daemon's recent classified failures, newest first. |
 | `feed_since` | Events after a cursor from the [event feed](/guides/pause-and-feed/); pass the returned `nextSeq` as `since` next time. |
@@ -135,13 +179,45 @@ diagnostics go to stderr.
 A daemon running with `server.allow_unauthenticated: true` takes no token;
 `--token-scope` still decides which tools are offered.
 
+## How it works
+
+The server runs on your machine and talks to the project's running daemon
+over its API, with its own token. It speaks MCP over stdio only: a remote
+(HTTP) MCP endpoint is not part of `itervox mcp`.
+
+## Settings
+
+| Flag | Default | What it does |
+|---|---|---|
+| `--project DIR` | the `--workflow` directory | The project whose daemon to use. |
+| `--workflow PATH` | `WORKFLOW.md` | Selects the project by its workflow file. |
+| `--url URL` | discovered | The daemon's address, e.g. `http://127.0.0.1:8090`. |
+| `--token-scope` | `viewer` | `viewer` or `operator`: the stored token's scope, and the most the tools may do. |
+| `--token TOKEN` | `$ITERVOX_TOKEN`, else the stored `mcp` token | Use a token you created. |
+
 ## Troubleshooting
 
-- **"no running itervox daemon for …"**: start `itervox` in that project,
-  or pass `--project` (or `--url http://127.0.0.1:8090`).
-- **"the daemon refused the token (401)"**: the `mcp` token was revoked or
-  rotated; restart the MCP server (in Claude Code: `/mcp` → reconnect).
-- **A write tool says it needs an operator token**: re-add the server with
-  `--token-scope operator`.
+### "no running itervox daemon for …"
+
+Start `itervox` in that project, or pass `--project` (or
+`--url http://127.0.0.1:8090`).
+
+### "the daemon refused the token (401)"
+
+The `mcp` token was revoked or rotated; restart the MCP server (in Claude
+Code: `/mcp` → reconnect).
+
+### A write tool says it needs an operator token
+
+Re-add the server with `--token-scope operator`.
 
 See also the [CLI reference](/cli/#itervox-mcp--a-local-mcp-server-for-the-board-and-memory).
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Add Itervox to Claude Code" href="/guides/claude-code-plugin/" description="The plugin bundles this server with skills for each task." />
+  <LinkCard title="Control access with tokens" href="/guides/security/" description="Viewer, operator and admin tokens, and how to revoke them." />
+  <LinkCard title="Work from the terminal" href="/guides/terminal/" description="itervox watch and the quick actions." />
+  <LinkCard title="Give agents memory" href="/guides/memory/" description="What recall searches and where remember's proposals wait." />
+</CardGrid>

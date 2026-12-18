@@ -4,9 +4,9 @@
 
 # itervox
 
-### Your codebase's journey, narrated by agents
+### Hand your backlog to a crew of coding agents
 
-Orchestrate AI agents across issues, profiles, and machines. Full visibility from dispatch to PR.
+Itervox picks up issues from Linear, GitHub or plain Markdown, runs Claude Code, Codex, Cursor and more side by side, and brings back pull requests. You watch them work, answer their questions and approve what matters.
 
 [![Go CI](https://github.com/vnovick/itervox/actions/workflows/ci-go.yml/badge.svg)](https://github.com/vnovick/itervox/actions/workflows/ci-go.yml)
 [![Web CI](https://github.com/vnovick/itervox/actions/workflows/ci-web.yml/badge.svg)](https://github.com/vnovick/itervox/actions/workflows/ci-web.yml)

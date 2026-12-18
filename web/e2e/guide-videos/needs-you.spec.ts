@@ -77,7 +77,7 @@ defineGuideVideo('needs-you', {
   caption:
     'The Needs you lane lists every agent waiting on a person; answer a question and approve a held command from the dashboard.',
   targetGuide: 'site/src/content/docs/guides/needs-you.mdx',
-  targetSection: 'On the dashboard',
+  targetSection: 'Approve or reject a held command or push',
   scenario: live.scenario,
   route: '/',
   mocks: (api) => {

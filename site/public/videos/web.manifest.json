@@ -8,7 +8,7 @@
     "title": "Create an agent profile",
     "caption": "Add a profile on the Agents page: backend, model, the daemon actions it may use, and its SOUL.md and INSTRUCTIONS.md.",
     "targetGuide": "site/src/content/docs/guides/agent-profiles.mdx",
-    "targetSection": "Dashboard",
+    "targetSection": "Create a profile",
     "readme": false,
     "durationSec": 36.2
   },
@@ -21,7 +21,7 @@
     "title": "Watch the automation queue drain",
     "caption": "Triggered automations wait for a free worker or a finished blocker; as runs end, the queue drains into Running, and the blocked entry starts once its blocker is done.",
     "targetGuide": "site/src/content/docs/guides/automation-queue.mdx",
-    "targetSection": "Dashboard queue panels",
+    "targetSection": "Find out why an automation waits",
     "readme": false,
     "durationSec": 20.3
   },
@@ -35,7 +35,7 @@
     "title": "Create an automation",
     "caption": "Add a cron automation that runs the qa profile on issues in Ready for QA, save it, and watch it fire.",
     "targetGuide": "site/src/content/docs/guides/automations.mdx",
-    "targetSection": "Dashboard",
+    "targetSection": "Add an automation",
     "readme": true,
     "durationSec": 46.8
   },
@@ -48,7 +48,7 @@
     "title": "Search and run from the command palette",
     "caption": "Open the palette, find an issue with a fuzzy query, then pause dispatch from the keyboard.",
     "targetGuide": "site/src/content/docs/guides/command-palette.mdx",
-    "targetSection": "Command palette",
+    "targetSection": "Search and open anything",
     "readme": false,
     "durationSec": 25.4
   },
@@ -61,7 +61,7 @@
     "title": "The crew Floor",
     "caption": "Each animation on the Floor is something that happened: a reply, a question, a handoff to the reviewer, a merge, a failed run.",
     "targetGuide": "site/src/content/docs/guides/crew-mode.mdx",
-    "targetSection": "The Floor",
+    "targetSection": "Read the Floor",
     "readme": false,
     "durationSec": 42
   },
@@ -74,7 +74,7 @@
     "title": "A blocked issue unblocks",
     "caption": "DEMO-33 is not dispatched while its blocker DEMO-32 is in review; when DEMO-32 is observed as done, the audit marks DEMO-33 unblocked and the next tick starts it.",
     "targetGuide": "site/src/content/docs/guides/dependency-management.mdx",
-    "targetSection": "Eligibility",
+    "targetSection": "Watch an issue wait, then start",
     "readme": false,
     "durationSec": 32.7
   },
@@ -87,7 +87,7 @@
     "title": "The evidence report of an issue",
     "caption": "Open an issue\u2019s Evidence tab: what ran, what was checked, who approved, and the pull request, in one report.",
     "targetGuide": "site/src/content/docs/guides/evidence.mdx",
-    "targetSection": "Where to see it",
+    "targetSection": "Open the report",
     "readme": false,
     "durationSec": 27.8
   },
@@ -114,7 +114,7 @@
     "title": "Create a local issue",
     "caption": "With the local tracker, New task writes an issue file in .itervox/issues/: it shows on the board at once, and a comment posted from the dashboard is written to the file.",
     "targetGuide": "site/src/content/docs/guides/local-issues.mdx",
-    "targetSection": "Working with the files",
+    "targetSection": "Work with the files",
     "readme": false,
     "durationSec": 36.7
   },
@@ -140,7 +140,7 @@
     "title": "Search memory",
     "caption": "Search the facts, decisions and lessons your agents get in their prompts, and see where one came from and which runs used it.",
     "targetGuide": "site/src/content/docs/guides/memory.mdx",
-    "targetSection": "The Memory page",
+    "targetSection": "Find and edit an entry",
     "readme": false,
     "durationSec": 20.6
   },
@@ -153,7 +153,7 @@
     "title": "Needs you: answer and approve",
     "caption": "The Needs you lane lists every agent waiting on a person; answer a question and approve a held command from the dashboard.",
     "targetGuide": "site/src/content/docs/guides/needs-you.mdx",
-    "targetSection": "On the dashboard",
+    "targetSection": "Approve or reject a held command or push",
     "readme": false,
     "durationSec": 25
   },
@@ -167,7 +167,7 @@
     "title": "Create a task and watch it run",
     "caption": "Create a task from the dashboard, start it, and follow the agent in the Now panel and the Changes tab.",
     "targetGuide": "site/src/content/docs/guides/new-task.mdx",
-    "targetSection": "Where to start one",
+    "targetSection": "Start a task",
     "readme": true,
     "durationSec": 42.8
   },
@@ -193,7 +193,7 @@
     "title": "The hub on your phone",
     "caption": "Needs you across every project, answering a question, approving a held push, then Projects and This phone.",
     "targetGuide": "site/src/content/docs/guides/phone.mdx",
-    "targetSection": "What the phone shows",
+    "targetSection": "Answer, approve and steer from the phone",
     "readme": false,
     "durationSec": 36.4
   },
@@ -207,7 +207,7 @@
     "title": "Draft and approve a plan",
     "caption": "Have a planner draft the issue\u2019s plan (steps, a flow diagram, open questions, Done means), answer its questions, and approve it to start the worker.",
     "targetGuide": "site/src/content/docs/guides/plan-and-review.mdx",
-    "targetSection": "Plan",
+    "targetSection": "Draft and approve a plan",
     "readme": true,
     "durationSec": 42
   },
@@ -248,7 +248,7 @@
     "title": "Run a playbook on an issue",
     "caption": "The bug-fix playbook is chosen from the issue\u2019s title, pinned in the issue detail, and the run that starts with it logs its decisions and takes a steering chip.",
     "targetGuide": "site/src/content/docs/guides/playbooks.mdx",
-    "targetSection": "How a playbook is chosen",
+    "targetSection": "Pick a playbook for an issue",
     "readme": false,
     "durationSec": 21.4
   }

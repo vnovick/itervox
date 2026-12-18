@@ -1,71 +1,95 @@
 ---
-title: Local models (colibri)
-description: Point an Itervox profile's agent at a model server on your own machine, such as colibri, so runs cost nothing per token and code never leaves the machine — and use it as the fallback when a vendor's usage limit is hit.
+title: Run agents on local models
+description: Point a profile at a model server on your own machine, and use it as the fallback when a vendor's usage limit is hit.
 sidebar:
-  order: 13
+  label: Local models
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
 import GuideVideo from '../../../components/GuideVideo.astro';
 
-Itervox runs agent CLIs, and most of them can talk to a model server other
-than their vendor's. Point one at a server on your own machine and that
-profile's runs cost nothing per token, and your code and prompts never leave
-the machine.
+Most agent CLIs can talk to a model server other than their vendor's. Point a [profile](/guides/agent-profiles/) at a server on your own machine, and its runs cost nothing per token while your code and prompts never leave the machine. It can also take over when a vendor's usage limit is hit.
 
-This guide uses [colibri](https://github.com/JustVugg/colibri), an
-open-source engine for very large open models. It serves an
-OpenAI-compatible API and an Anthropic-compatible `/v1/messages`. The steps
-are the same for any server with those APIs.
+<GuideShot
+  name="guides/local-models/01-model-server-field"
+  eager
+  alt={'The Model server field set to http://127.0.0.1:8080, with the help text: Itervox sets ANTHROPIC_BASE_URL when it runs the agent; its runs get their own quota pool and longer timeouts'}
+  caption="The Model server field on a Claude profile names the variable Itervox sets for its runs."
+/>
 
-:::caution[Speed decides what a local model is good for]
-An implementer run can use hundreds of thousands of tokens. On ordinary
-hardware a large local model decodes at a few tokens per second, or much
-less, so start with small jobs: dependency analysis, triage, summaries,
-reviews of small diffs. Measure before you move your main coding profile.
-Itervox has not tested how well any particular open model handles Claude
-Code's or OpenCode's tool calls.
-:::
+<Aside type="tip" title="In short">
+- **You need** a model server on this machine with an Anthropic-compatible `/v1/messages` (for Claude Code) or an OpenAI-compatible API (for Codex).
+- **Find it** in the profile editor's **Model server** field, as `model_server` in `WORKFLOW.md`, or let `itervox quickstart` add a `local` profile.
+- **Remember:** local models are slow. Start with small jobs and measure before you move your main coding profile.
+</Aside>
+
+This guide uses [colibri](https://github.com/JustVugg/colibri), an open-source engine for very large open models. It serves an OpenAI-compatible API and an Anthropic-compatible `/v1/messages`. The steps are the same for any server with those APIs.
+
+<Aside type="caution" title="Speed decides what a local model is good for">
+An implementer run can use hundreds of thousands of tokens. On ordinary hardware a large local model decodes at a few tokens per second, or much less. Start with small jobs: dependency analysis, triage, summaries, reviews of small diffs. Measure before you move your main coding profile. Itervox has not tested how well any particular open model handles Claude Code's or OpenCode's tool calls.
+</Aside>
 
 ## 1. Start the server
 
-Follow colibri's own setup. It checks your hardware and recommends a model.
-Then start its API server:
+Follow colibri's own setup. It checks your hardware and recommends a model. Then start its API server:
 
 ```sh
 coli serve        # OpenAI-compatible /v1 and Anthropic-compatible /v1/messages
 ```
 
-Note the address and port it prints: Itervox never assumes a port, and every
-example below writes it as `<port>`.
+Note the address and port it prints. Itervox never assumes a port, and every example below writes it as `<port>`.
 
 ## 2. Point a profile at it
 
-The quickest way is `itervox quickstart`. Once its checks pass, it looks for
-model servers on this machine: it asks each port that a common local server
-listens on unless told otherwise (`11434` Ollama, `1234` LM Studio, `8080`
-llama.cpp's `llama-server`, `8000` vLLM) for its model list, on `127.0.0.1`
-and then `[::1]` only, without following redirects, and lists the ones that
-answer with what they look like and the first models they serve:
+<Tabs syncKey="local-model-where">
+<TabItem label="Quickstart">
 
-```text
-Model servers answering on this machine:
-  1) http://127.0.0.1:<port> — Ollama (models: <model>)
-Add a `local` profile on one? Enter its number, or another port, host:port or URL (empty skips):
-```
+<Steps>
 
-Pick a number, or type the port (on `127.0.0.1`), `host:port` or a URL of a
-server it did not find; an empty answer skips the step. When nothing answers,
-it asks whether to use a model server and then for its port, with no default.
-It probes what you typed and writes a `local` profile. For a Codex profile, a
-number or port gets `/v1` appended.
+1. Run `itervox quickstart`. Once its checks pass, it looks for model servers on this machine.
 
-`itervox quickstart --model-server http://127.0.0.1:<port>` does the same
-without asking or looking (for scripts and CI); the URL must include its
-port. `--no-local-model` skips the step, and `--yes` alone never adds the
-profile.
+2. It lists the servers that answer, with what they look like and the first models they serve:
 
-By hand, give the profile a `model_server`:
+   ```text
+   Model servers answering on this machine:
+     1) http://127.0.0.1:<port> — Ollama (models: <model>)
+   Add a `local` profile on one? Enter its number, or another port, host:port or URL (empty skips):
+   ```
+
+3. Pick a number, or type the port (on `127.0.0.1`), `host:port` or a URL of a server it did not find. An empty answer skips the step.
+
+4. Quickstart probes what you typed and writes a `local` profile.
+
+</Steps>
+
+It asks each port a common local server listens on, unless told otherwise (`11434` Ollama, `1234` LM Studio, `8080` llama.cpp's `llama-server`, `8000` vLLM), for its model list. It asks on `127.0.0.1` and then `[::1]` only, without following redirects. When nothing answers, it asks whether to use a model server and then for its port, with no default. For a Codex profile, a number or port gets `/v1` appended.
+
+`itervox quickstart --model-server http://127.0.0.1:<port>` does the same without asking or looking (for scripts and CI); the URL must include its port. `--no-local-model` skips the step, and `--yes` alone never adds the profile.
+
+</TabItem>
+<TabItem label="Dashboard">
+
+<Steps>
+
+1. Open **Agents** and click **Edit** on a Claude or Codex profile (or **Add Agent Profile**).
+
+2. Give it a model your server serves: pick **Custom model ID…** in **Model**, or put `--model <name>` in **Advanced runner command**.
+
+3. Type the server's URL in **Model server**, with its port: `http://127.0.0.1:<port>` for Claude, `http://127.0.0.1:<port>/v1` for Codex.
+
+4. Click **Save Changes** (or **Create Profile**).
+
+</Steps>
+
+<GuideVideo name="local-models/profile-on-a-local-model-server" title={'A profile on a local model server'} caption={'Create a Codex profile, give it a model the server serves with --model, and point it at the model server on this machine (Codex wants the /v1 path).'} />
+
+The field edits the profile's `model_server` key (`modelServer` on `PUT /api/v1/settings/profiles/{name}`: left out keeps it, `""` clears it).
+
+</TabItem>
+<TabItem label="WORKFLOW.md">
+
+Give the profile a `model_server`:
 
 ```yaml
 agent:
@@ -77,59 +101,42 @@ agent:
       instructions_file: .itervox/agents/deps-analyzer/INSTRUCTIONS.md
 ```
 
-Itervox sets the variable the profile's backend reads when it runs the agent,
-after your login shell's profile, so a value exported there does not replace
-it. It is exported as a statement of its own ahead of the command
-(`export ANTHROPIC_BASE_URL='…' || exit 1; <command>`), so a command that is not a
-single program, such as `source ~/.nvm/nvm.sh && claude`, `cd sub && claude`
-or `exec claude`, gets it too, on this machine and on an SSH worker. If the
-variable cannot be set (a read-only variable, or a login shell without
-POSIX `export`), the turn fails instead of reaching the hosted API. Nothing
-else changes: the profile is still the `claude` backend, with the
-same flags, resume and parsing. The **Model server** field on the Agents page
-edits the same key (`modelServer` on `PUT /api/v1/settings/profiles/{name}`:
-left out keeps it, `""` clears it).
+</TabItem>
+</Tabs>
 
-<GuideShot name="guides/local-models/01-model-server-field" alt={'The Model server field set to http://127.0.0.1:8080, with the help text: Itervox sets ANTHROPIC_BASE_URL when it runs the agent; its runs get their own quota pool and longer timeouts'} caption={'The Model server field on a Claude profile names the variable Itervox sets for it.'} />
+What each CLI gets:
 
-<GuideVideo name="local-models/profile-on-a-local-model-server" title={'A profile on a local model server'} caption={'Create a Codex profile, give it a model the server serves with --model, and point it at the model server on this machine (Codex wants the /v1 path).'} />
+- **Claude Code** gets `ANTHROPIC_BASE_URL`; give the URL without `/v1`. If the server wants a key, put `ANTHROPIC_AUTH_TOKEN` in `.itervox/.env`, not in the command.
+- **Codex** gets `OPENAI_BASE_URL`, which its built-in provider reads; give the URL with `/v1`. The server must serve the API Codex speaks. Custom providers in `~/.codex/config.toml` are not touched.
+- **OpenCode**, **Cursor** and **omp** read their server from their own config, and a custom command has none, so `model_server` is refused for them: it works with Claude and Codex profiles only. OpenCode talks to any OpenAI-compatible provider you define in `opencode.json` (base URL `http://127.0.0.1:<port>/v1`); choose it with `--model <provider>/<model>`. See [Agent backends](/guides/backends/#opencode).
 
-- **Claude Code** gets `ANTHROPIC_BASE_URL`; give the URL without `/v1`. If
-  the server wants a key, put `ANTHROPIC_AUTH_TOKEN` in `.itervox/.env`, not
-  in the command.
-- **Codex** gets `OPENAI_BASE_URL`, which its built-in provider reads; give
-  the URL with `/v1`. The server must serve the API Codex speaks. Custom
-  providers in `~/.codex/config.toml` are not touched.
-- **OpenCode** and **Cursor** read their server from their own config, so
-  `model_server` is refused for them. OpenCode talks to any OpenAI-compatible
-  provider you define in `opencode.json` (base URL
-  `http://127.0.0.1:<port>/v1`); choose it with `--model <provider>/<model>`.
-  See [Agent backends](/guides/backends/#opencode).
+<GuideShot
+  name="guides/local-models/02-opencode-own-config"
+  alt={'The Model server field on an OpenCode profile, empty, with the note: OpenCode reads its model server from its own config, not from this field'}
+  caption="On an OpenCode or Cursor profile the field says the CLI reads its server from its own config."
+/>
 
-<GuideShot name="guides/local-models/02-opencode-own-config" alt={'The Model server field on an OpenCode profile, empty, with the note: OpenCode reads its model server from its own config, not from this field'} caption={'On an OpenCode or Cursor profile the field says the CLI reads its server from its own config.'} />
+### How the URL reaches the agent
 
-The URL can be a variable, `model_server: $LOCAL_MODEL_URL`, read from the
-environment or `.itervox/.env` when the config loads; an unset variable stops
-the load. So do a malformed URL, a URL without an explicit port
-(`http://host:<port>`; a scheme's default port is not assumed, so a server on
-443 is written `https://host:443`), a port outside 1–65535 and a command that
-assigns the same variable to another URL. The older form,
-`ANTHROPIC_BASE_URL=http://127.0.0.1:<port> claude` in the command, keeps
-working, and doctor checks both.
+Itervox sets the variable the profile's backend reads when it runs the agent, after your login shell's profile, so a value exported there does not replace it. It is exported as a statement of its own ahead of the command (`export ANTHROPIC_BASE_URL='…' || exit 1; <command>`). So a command that is not a single program, such as `source ~/.nvm/nvm.sh && claude`, `cd sub && claude` or `exec claude`, gets it too, on this machine and on an SSH worker. If the variable cannot be set (a read-only variable, or a login shell without POSIX `export`), the turn fails instead of reaching the hosted API. Nothing else changes: the profile is still the `claude` backend, with the same flags, resume and parsing.
 
-A run that a per-issue or `rate_limited` switch moves to another backend does
-not get the variable: the URL serves the profile's own backend.
+The URL can be a variable, `model_server: $LOCAL_MODEL_URL`, read from the environment or `.itervox/.env` when the config loads. These stop the config load:
 
-To keep a local profile on this machine, don't combine it with
-`agent.ssh_hosts`. A run on a worker host would look for the server on that
-host.
+- an unset variable;
+- a malformed URL;
+- a URL without an explicit port (`http://host:<port>`; a scheme's default port is not assumed, so a server on 443 is written `https://host:443`);
+- a port outside 1–65535;
+- a command that assigns the same variable to another URL.
+
+The older form, `ANTHROPIC_BASE_URL=http://127.0.0.1:<port> claude` in the command, keeps working, and doctor checks both.
+
+A run that a per-issue or `rate_limited` switch moves to another backend does not get the variable: the URL serves the profile's own backend.
+
+To keep a local profile on this machine, don't combine it with `agent.ssh_hosts`. A run on a worker host would look for the server on that host.
 
 ## 3. Give slow runs time
 
-A local model reads a long prompt before it prints anything and then writes
-a few tokens a second, so the hosted-API timeouts would kill a healthy run. A
-profile with a `model_server` gets longer ones unless it sets its own, while
-its run uses the profile's own backend:
+A local model reads a long prompt before it prints anything, then writes a few tokens a second, so the hosted-API timeouts would kill a healthy run. A profile with a `model_server` gets longer ones unless it sets its own, while its run uses the profile's own backend:
 
 | Timeout | Agent-level default | Model-server profile gets at least |
 |---|---|---|
@@ -137,14 +144,10 @@ its run uses the profile's own backend:
 | `stall_timeout_ms` | `300000` (5 min) | `900000` (15 min) without an event |
 | `turn_timeout_ms` | `3600000` (1 h) | `10800000` (3 h) for the whole run |
 
-A larger agent-level value is kept, and a turn or stall timeout you turned off
-at the agent level (`0`) stays off. A run that a per-issue or `rate_limited`
-switch moves to another backend gets the agent-level values, like a profile
-that writes the base URL into its command (`ANTHROPIC_BASE_URL=… claude`):
-set the timeouts on such a profile yourself. To choose your own, set them on
-the profile; they apply on any backend. A profile can lengthen or shorten a
-timeout but not turn one off, and no timeout, per profile or agent-level, can
-exceed `2592000000` (30 days):
+- A larger agent-level value is kept, and a turn or stall timeout you turned off at the agent level (`0`) stays off.
+- A run that a per-issue or `rate_limited` switch moves to another backend gets the agent-level values, like a profile that writes the base URL into its command (`ANTHROPIC_BASE_URL=… claude`). Set the timeouts on such a profile yourself.
+- To choose your own, set them on the profile; they apply on any backend. A profile can lengthen or shorten a timeout but not turn one off.
+- No timeout, per profile or agent-level, can exceed `2592000000` (30 days).
 
 ```yaml
     deps-analyzer-local:
@@ -156,51 +159,38 @@ exceed `2592000000` (30 days):
 
 ## 4. Check it
 
-`itervox doctor` probes every model server a profile points at, through
-`model_server` or an assignment in its command. It lists which profiles use
-each one, and warns when one does not answer:
+<Steps>
 
-```text
-Model servers
-  ANTHROPIC_BASE_URL=http://127.0.0.1:<port> (model_server), used by deps-analyzer-local: not answering
-WARNING: deps-analyzer-local point their agent at http://127.0.0.1:<port>, which did not answer (…); their runs will fail until it does — start the model server (for colibri: `coli serve`) or fix their model_server
-```
+1. Start the model server.
 
-The warning does not change doctor's exit code, because the server may just
-not be started yet. Doctor also warns about a plain `http://` server that is
-not on this machine's loopback: prompts, code and any key the agent sends
-cross the network in clear text, so use `https://` or an SSH tunnel to a
-loopback port. A `model_server` variable is resolved at load and
-checked; a variable in a command (`ANTHROPIC_BASE_URL=$LOCAL_MODEL_URL
-claude`) is listed but not checked, since the agent's shell expands it.
-Doctor does not read a CLI's own config file.
+2. Run `itervox doctor`. It probes every model server a profile points at, through `model_server` or an assignment in its command, and lists which profiles use each one.
+
+3. Read the **Model servers** section. A server that does not answer gets a warning:
+
+   ```text
+   Model servers
+     ANTHROPIC_BASE_URL=http://127.0.0.1:<port> (model_server), used by deps-analyzer-local: not answering
+   WARNING: deps-analyzer-local point their agent at http://127.0.0.1:<port>, which did not answer (…); their runs will fail until it does — start the model server (for colibri: `coli serve`) or fix their model_server
+   ```
+
+</Steps>
+
+- The warning does not change doctor's exit code, because the server may just not be started yet.
+- Doctor also warns about a plain `http://` server that is not on this machine's loopback: prompts, code and any key the agent sends cross the network in clear text. Use `https://` or an SSH tunnel to a loopback port.
+- A `model_server` variable is resolved at load and checked. A variable in a command (`ANTHROPIC_BASE_URL=$LOCAL_MODEL_URL claude`) is listed but not checked, since the agent's shell expands it.
+- Doctor does not read a CLI's own config file.
 
 ## 5. Fall back to it when a vendor's limit is hit
 
-Itervox pauses dispatch to a backend whose usage limit was hit, and can
-reroute work through
-[`agent.backend_fallback`](/configuration/#backend-health-and-fallback-agentbackend_fallback).
-A profile with a `model_server` already has its own quota pool, so a limit on
-Anthropic doesn't hold it. Profiles on the same server share one pool: the
-server is its host and port (the path does not count, and `127.0.0.1`,
-`localhost` and `::1` are one machine), so a Claude profile on
-`http://127.0.0.1:<port>` and a Codex profile on `http://localhost:<port>/v1`
-share it. The pool's name has no host or port in it:
+Itervox pauses dispatch to a backend whose usage limit was hit, and can reroute work through [`agent.backend_fallback`](/configuration/#backend-health-and-fallback-agentbackend_fallback). A profile with a `model_server` already has its own quota pool, so a limit on Anthropic doesn't hold it.
 
-- `model_server_name: <name>` on any of the server's profiles names it
-  (lower-case letters, digits and `-`). Two profiles on one server with
-  different names, or one name on two servers, stop the config load.
-- Without one, it is `model-<profile>`, after the first of the server's
-  profiles by name (`coder-local` gives `model-coder-local`). Adding or
-  renaming a profile that sorts earlier on the same server renames the pool,
-  so set `model_server_name` when the chain or a `profile_map` refers to it.
-- `pool:` on a profile still wins, for that profile. A pool is one quota, so
-  the config load stops when one pool name, explicit or derived, would cover
-  profiles on two different servers, or a server and hosted profiles (say a
-  hosted profile's `pool: local` and a server named `local`).
+Profiles on the same server share one pool. The server is its host and port: the path does not count, and `127.0.0.1`, `localhost` and `::1` are one machine. So a Claude profile on `http://127.0.0.1:<port>` and a Codex profile on `http://localhost:<port>/v1` share it. The pool's name has no host or port in it:
 
-The derived pool is computed each time the config loads and is not written
-to `WORKFLOW.md`. Add it as a step in the chain:
+- `model_server_name: <name>` on any of the server's profiles names it (lower-case letters, digits and `-`). Two profiles on one server with different names, or one name on two servers, stop the config load.
+- Without one, it is `model-<profile>`, after the first of the server's profiles by name (`coder-local` gives `model-coder-local`). Adding or renaming a profile that sorts earlier on the same server renames the pool, so set `model_server_name` when the chain or a `profile_map` refers to it.
+- `pool:` on a profile still wins, for that profile. A pool is one quota, so the config load stops when one pool name, explicit or derived, would cover profiles on two different servers, or a server and hosted profiles (say a hosted profile's `pool: local` and a server named `local`).
+
+The derived pool is computed each time the config loads and is not written to `WORKFLOW.md`. Add it as a step in the chain:
 
 ```yaml
 agent:
@@ -217,19 +207,15 @@ agent:
       coder: { "claude/workstation": coder-local }
 ```
 
-A profile that puts the URL in its command gets no pool of its own; give it
-`pool: local` (and use `claude/local` in the chain).
+Here `backend_fallback` sits next to the profiles for one-file reading. It belongs in `.itervox/settings.jsonc`, as [Backend fallback](/guides/backend-health/#fall-back-to-another-backend) shows; in the `WORKFLOW.md` front matter it still applies but is deprecated.
 
-When `claude` is limited and nothing else in the chain is healthy, `coder`
-issues run on `coder-local`. They switch back once the limit resets, using
-the usual `switch_back` policy.
+A profile that puts the URL in its command gets no pool of its own; give it `pool: local` (and use `claude/local` in the chain).
+
+When `claude` is limited and nothing else in the chain is healthy, `coder` issues run on `coder-local`. They switch back once the limit resets, using the usual `switch_back` policy. See [Backend fallback](/guides/backend-health/).
 
 ## In the desktop app
 
-The [desktop app](/guides/desktop-app/) watches these servers for you. It
-reads each running daemon's list of model servers
-([`GET /api/v1/model-servers`](/api-reference/#model-servers)) and merges
-them across projects. The tray menu gets a **Model servers** section:
+The [desktop app](/guides/desktop-app/) watches these servers for you. It reads each running daemon's list of model servers ([`GET /api/v1/model-servers`](/api-reference/#model-servers)) and merges them across projects. The tray menu gets a **Model servers** section:
 
 ```text
 Model servers
@@ -237,27 +223,68 @@ workstation 127.0.0.1:<port> — answering · used by 2 projects
 GPU: NVIDIA GeForce RTX 4090 · 37% · 10.2/24.0 GB
 ```
 
-A server is named after its profiles' pool (`model_server_name`, the derived
-`model-<profile>`, or `pool:`), or "model server" when they have none. The end of the project tabs shows the same list (hover it). The app
-probes each server at most every 30 seconds, with a 3-second timeout, and
-any HTTP answer counts, as in doctor. It notifies you when a server that was
-answering misses two probes in a row, and again when it answers.
+- A server is named after its profiles' pool (`model_server_name`, the derived `model-<profile>`, or `pool:`), or "model server" when they have none. The end of the project tabs shows the same list (hover it).
+- The app probes each server at most every 30 seconds, with a 3-second timeout, and any HTTP answer counts, as in doctor.
+- It notifies you when a server that was answering misses two probes in a row, and again when it answers.
 
-The app only probes `127.0.0.1`, `localhost` and `::1`. It shows these
-servers as not checked, with the reason:
+The app only probes `127.0.0.1`, `localhost` and `::1`. It shows these servers as not checked, with the reason:
 
 - a URL from a variable;
 - any other host;
 - a project with `agent.ssh_hosts`, whose runs go to the worker hosts.
 
-The GPU line comes from `nvidia-smi` when it is on your PATH. On Apple
-silicon the app shows the integrated GPU, without its load. Otherwise it
-shows "not reported". CPU, memory and disk are on the dashboard's
-[machine status](/guides/system-visibility/#machine-status).
+The GPU line comes from `nvidia-smi` when it is on your PATH. On Apple silicon the app shows the integrated GPU, without its load. Otherwise it shows "not reported". CPU, memory and disk are on the dashboard's [machine status](/guides/system-visibility/#machine-status).
 
-## Safety
+## How it works
 
-A local model does not make a run safer. The agent CLI runs with the same
-permissions whichever model it talks to. A run with `isolation: process`
-keeps network access, so it can still reach the server on `127.0.0.1`. See
-[Safety](/guides/safety/).
+1. **You set a URL** on a Claude or Codex profile.
+2. **At load**, Itervox checks the URL and gives the profile its server's quota pool and longer timeouts.
+3. **At each run** on the profile's own backend, it exports `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL` ahead of the command, so the CLI talks to your server.
+4. **When a hosted backend is limited**, the profile keeps running, because its pool is the server's, not the vendor's.
+
+A local model does not make a run safer. The agent CLI runs with the same permissions whichever model it talks to. A run with `isolation: process` keeps network access, so it can still reach the server on `127.0.0.1`. See [Safety](/guides/safety/).
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `agent.profiles.<name>.model_server` | `""` | The server's base URL (`http://127.0.0.1:<port>`, port required) or a whole `$VAR`; Claude and Codex profiles only |
+| `agent.profiles.<name>.model_server_name` | `""` | Names the server's quota pool; default `model-<profile>` after the first of its profiles |
+| `agent.profiles.<name>.pool` | `""` | The profile's own quota pool; wins over the server's |
+| `agent.profiles.<name>.read_timeout_ms` | at least `300000` with a server | Time to the first output of a turn |
+| `agent.profiles.<name>.stall_timeout_ms` | at least `900000` with a server | Time without an event |
+| `agent.profiles.<name>.turn_timeout_ms` | at least `10800000` with a server | Time for the whole run |
+| `agent.backend_fallback` | none | Where work goes while a backend is limited; see [Backend fallback](/guides/backend-health/) |
+
+Every field is in [Agent profiles](/configuration/#agent-profiles) in the configuration reference.
+
+## Troubleshooting
+
+### Doctor says the server is not answering
+
+Start it (for colibri: `coli serve`), or fix the profile's `model_server`. The warning does not change doctor's exit code.
+
+### The config does not load after I set `model_server`
+
+Read the error. The URL needs `http://` or `https://`, a host and an explicit port; a variable must be the whole value and be set; the profile must run Claude or Codex; and the command must not assign the same variable to another URL.
+
+### Runs on the local model time out
+
+Set `read_timeout_ms`, `stall_timeout_ms` or `turn_timeout_ms` on the profile. A run switched to another backend, or a profile that puts the URL in its command, gets the agent-level values.
+
+### A run reached the hosted API instead of my server
+
+A run that a per-issue or `rate_limited` switch moved to another backend does not get the variable. Pin the issue back to the profile's backend.
+
+### The desktop app shows the server as "not checked"
+
+The app probes only `127.0.0.1`, `localhost` and `::1`. A URL from a variable, another host, or a project with `agent.ssh_hosts` is listed but not probed.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Agent profiles" description="Where the Model server field lives." href="/guides/agent-profiles/" />
+  <LinkCard title="Backend fallback" description="Move work to your local model when a vendor's limit is hit." href="/guides/backend-health/" />
+  <LinkCard title="Desktop app" description="Watch your model servers from the tray." href="/guides/desktop-app/" />
+  <LinkCard title="Agent backends" description="How OpenCode reads its own provider config." href="/guides/backends/" />
+</CardGrid>

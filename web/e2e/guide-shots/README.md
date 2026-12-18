@@ -64,6 +64,15 @@ cropped to the shot's region. Commit them with the guide.
 
 5. **Check** — `cd site && pnpm build`.
 
+A shot can also be a diagram instead of a dashboard view: `safety.spec.ts`
+draws the safety layers into the page with the dashboard's own tokens
+(`fixtures/safety.ts`, `drawLayers`) and crops to it, so the diagram follows
+the theme like every other shot.
+
+The editor guide's shots (`guides/editor/`) come from a real VS Code build,
+not from these specs; they exist in the dark theme only and the guide shows
+them with `themes="dark"`.
+
 No registry: each guide has its own spec, fixture and output directory.
 `shoot.ts` and `fixtures/common.ts` are shared; change them only for
 something every guide needs.

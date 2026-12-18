@@ -1,35 +1,76 @@
 ---
-title: Crew mode — your agents as a pixel crew
-description: Turn on crew mode to see each agent as a pixel person and the running sessions as the Floor, a night-shift office where every animation is something that happened in a run.
+title: See your agents as a pixel crew
+description: Turn the dashboard into an office where every agent is a pixel person, and read the whole fleet at a glance.
+sidebar:
+  label: Crew mode
+  badge: { text: New, variant: tip }
 ---
 
+import { Aside, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
 import GuideVideo from '../../../components/GuideVideo.astro';
 
-Crew mode is another way to look at the same fleet. Every agent Itervox
-runs becomes a pixel person, and the running sessions become **the
-Floor**: an office with a desk per slot, a room per SSH worker host, a
-help desk where agents wait for you, and a lobby for the ones waiting
-their turn. Nothing about how Itervox runs changes: crew mode only draws
-what the dashboard already knows.
+Crew mode is another way to look at the same fleet. Every agent Itervox runs
+becomes a pixel person, and the running sessions become **the Floor**: an
+office with a desk per slot, a room per SSH worker host, a help desk where
+agents wait for you, and a lobby for the ones waiting their turn. Nothing
+about how Itervox runs changes: crew mode only draws what the dashboard
+already knows.
 
-## Turn it on
+<GuideShot
+  name="guides/crew-mode/05-floor"
+  eager
+  alt="The Running Sessions panel in crew mode: the Floor, with a local room of desks, a remote room for ssh-a.example.com, a help desk, a lobby with an elevator, and the city outside the windows"
+  caption="The Floor: who is working where, who needs you, and who is waiting."
+/>
 
-Click **Crew** in the top bar. The choice is yours alone: it is kept in
-this browser, not by the daemon, and other people keep theirs.
+<Aside type="tip" title="In short">
+- **Turn it on:** click **Crew** in the top bar. The choice is kept in your browser only.
+- **Read it:** desks are runs, the help desk is who waits on you, the lobby is who waits their turn.
+- **Trust it:** every animation stands for something that happened in a run, and the dashboard's state always wins.
+</Aside>
 
-With crew mode on, the **Running Sessions** panel shows the Floor; the
-**List** switch beside it brings the rows back, each with its agent's
-face. The board stays below, its cards wearing the same faces.
+## Turn crew mode on
 
-<GuideShot name="guides/crew-mode/05-floor" alt="The Running Sessions panel in crew mode: the Floor, with a local room of desks, a remote room for ssh-a.example.com, a help desk, a lobby with an elevator, and the city outside the windows" caption="The Floor: who is working where, who needs you, and who is waiting." />
+<Steps>
 
-Both panels fold. Folded, the Floor keeps a strip of small agents, so the
-board fits on a laptop screen; the board folds to a count per column.
+1. Click **Crew** in the top bar. The button stays highlighted while crew
+   mode is on.
 
-<GuideShot name="guides/crew-mode/05c-floor-folded" alt="The Floor folded into a strip of small pixel agents above the issue board" caption="The Floor folded to a strip, with the board below it." />
+   <GuideShot
+     name="guides/crew-mode/00-crew-button"
+     alt="The dashboard's top bar: Live, the project name, the status pills, the capacity bar, Commands, the Crew button highlighted with a pixel person, and + New task"
+     caption="Crew in the top bar turns crew mode on and off, for this browser only."
+   />
 
-## The Floor
+2. Look at the **Running Sessions** panel: it now shows the Floor. The board
+   stays below, its cards wearing the same faces.
+
+3. To see the rows again, click **List** at the top right of the panel. Each
+   row keeps its agent's face. **Floor** brings the office back.
+
+   <GuideShot
+     name="guides/crew-mode/06-running-crew"
+     alt="Running Sessions on List, with Floor beside it: DEMO-RUN-1 and DEMO-RUN-2 with their pixel faces, state, turn, Pause and Discard, and DEMO-PAUSED-1 under Paused with Resume and Discard"
+     caption="List shows the same runs as rows, each with its agent's face."
+   />
+
+4. Fold a panel with its **▾** button to save room. Folded, the Floor keeps
+   a strip of small agents, so the board fits on a laptop screen; the board
+   folds to a count per column.
+
+   <GuideShot
+     name="guides/crew-mode/05c-floor-folded"
+     alt="The Floor folded into a strip of small pixel agents above the issue board"
+     caption="The Floor folded to a strip, with the board below it."
+   />
+
+</Steps>
+
+The choice is yours alone: it is kept in this browser, not by the daemon,
+and other people keep theirs.
+
+## Read the Floor
 
 <GuideVideo name="crew-mode/crew-floor" title="The crew Floor" caption="Each animation on the Floor is something that happened: a reply, a question, a handoff to the reviewer, a merge, a failed run." />
 
@@ -41,10 +82,10 @@ board fits on a laptop screen; the board folds to a count per column.
 | **Lobby** | Issues waiting their turn: queued, retrying, paused, or held for a plan. |
 | **Elevator** | Where new runs arrive and finished ones leave. |
 
-People walk between rooms through the doors and the hallway when their
-run changes. Each person keeps their desk while someone else comes and
-goes. A worker and the reviewer that checks its work are two people.
-Sub-agents show as small holograms at their agent's desk (up to three).
+People walk between rooms through the doors and the hallway when their run
+changes. Each person keeps their desk while someone else comes and goes. A
+worker and the reviewer that checks its work are two people. Sub-agents show
+as small holograms at their agent's desk (up to three).
 
 The bubble over each person is what the run is doing: working, thinking,
 reading, editing, running a command, delegating, reviewing, planning, or
@@ -53,8 +94,8 @@ waiting, retrying, paused, failed and done.
 ## What the animations mean
 
 Every animation stands for one event in the
-[event feed](/guides/pause-and-feed/). Agents never talk to each other:
-they meet only when one run hands work to the next.
+[event feed](/guides/pause-and-feed/). Agents never talk to each other: they
+meet only when one run hands work to the next.
 
 | What happened | On the Floor |
 |---|---|
@@ -82,23 +123,23 @@ Some rules keep the Floor honest:
 - **Reduced motion** (your system setting) turns the animations off: the
   Floor is a still picture with everyone in place.
 - **Who sees words.** A bubble's text is at most 40 characters, taken from
-  what your token can already read. Operator and admin tokens see the
-  first words of a question; viewer tokens see the icon only.
+  what your token can already read. Operator and admin tokens see the first
+  words of a question; viewer tokens see the icon only.
 
-## The crew on the Agents page
+## Meet the crew on the Agents page
 
 With crew mode on, the **Agents** page opens with the crew: a card per
-profile with its pixel person, its name and bio, what it is doing now,
-and its record over the last seven days (runs, how many succeeded, pull
-requests merged and reverted, the typical run time). The name and bio
-come from the profile's `SOUL.md`: a first heading such as
-`# Ada — reviewer` names it Ada, and the first paragraph is the bio.
-Issues with no profile are the temps: each gets its own face.
+profile with its pixel person, its name and bio, what it is doing now, and
+its record over the last seven days (runs, how many succeeded, pull requests
+merged and reverted, the typical run time).
 
 <GuideShot name="guides/crew-mode/08-agents-crew" alt="The Agents page in crew mode: a card per profile with a pixel person, a name, a short bio, what it is doing now and its record over the last seven days" caption="The crew: a card per profile, with its record over the last seven days." />
 
-The same seven-day record shows on every profile row of the Agents page,
-with crew mode on or off.
+- **Names and bios** come from the profile's `SOUL.md`: a first heading such
+  as `# Ada — reviewer` names it Ada, and the first paragraph is the bio.
+- **The temps** are issues with no profile: each gets its own face.
+- **The record** shows on every profile row of the Agents page too, with
+  crew mode on or off.
 
 ## On a phone
 
@@ -109,76 +150,62 @@ hallway runs down the right side.
 
 ## In your editor
 
-The **Itervox Crew** extension for VS Code and Cursor brings the crew into
-the editor. It lives in the repository, in `editors/vscode`; it is not on a
-marketplace yet, so build a `.vsix` there and install it (its `README.md` has
-the steps).
+The **Itervox Crew** extension brings the Floor into VS Code and Cursor:
+**Itervox: Show the crew** opens it beside your code, and the **Crew** view
+shows it in the bottom panel. Its bubbles are icons only. Click a person to
+open their issue on the dashboard, someone at the help desk to answer them,
+or someone holding a page to review their work. The extension also answers
+agents and reviews their changes in the editor; see
+[Use Itervox in VS Code and Cursor](/guides/editor/).
 
-Start `itervox` in the project and open the project folder. The extension
-finds the daemons running on your machine (each lists itself in
-`~/.itervox/daemons/`) and connects to the folder's own, with the token that
-daemon generated for itself: there is nothing to paste. The status bar shows
-how many agents are working and how many wait on you. When an agent asks a
-question or waits for an approval, a notification says so:
+<GuideShot
+  name="guides/editor/10-crew-panel"
+  themes="dark"
+  alt="VS Code with the Itervox side bar listing issues ready for review and who waits on you, an open file, and the Itervox Crew panel beside it showing the Floor with four agents at the help desk"
+  caption="The Floor in a panel beside your code."
+/>
 
-- **Reply…** answers a question; the agent resumes with your answer.
-- **Approve…** asks again in a dialog that shows the command, then lets the
-  held command run once (or a held pipeline push through). **Reject**
-  refuses it.
-- **Open** shows the issue on the dashboard.
+## How it works
 
-An answer is sent only if the issue still waits on the same request, and
-typed text never goes to an approval. **Itervox: Show who needs you** lists
-everything that waits on you.
+The Floor draws on two canvases through one shared clock, at most 30 frames
+a second, and stops while it is off screen or the tab is hidden. A frame
+with ten agents takes well under a millisecond (`pnpm bench:floor` in `web/`
+measures it in a real browser). The pixel people, the Floor and its
+animations live in their own package, `web/packages/pixel-crew`, with no
+dependency on the dashboard.
 
-**Itervox: Show the crew** opens the Floor beside your code, and the **Crew**
-view shows it in the bottom panel. It plays the same animations for a failed
-run, a review verdict, a merged pull request, a question, a held approval and
-the baton, with icons only in its bubbles. Click a person to open their issue
-on the dashboard, or someone at the help desk to answer them.
+## Settings
 
-The **Projects** view, at the top of the **Itervox** side bar, lists every
-project running on the machine, as the hub's project switcher does: how its
-agents are (`2 running · 1 needs you`) and which one this window is on.
-**Open project** opens one in a new window, already connected. While a hub
-serves on the machine, **Connect to the hub** makes the editor a hub token of
-its own; it shows the command first and runs nothing without your yes. Then
-the list comes from the hub, and a project whose token the editor cannot
-read, such as one the Itervox app started, is reached through the hub.
+| Setting | Default | What it does |
+|---|---|---|
+| **Crew** (top bar, per browser) | off | Turns crew mode on for you alone. |
+| `agent.max_concurrent_agents` | `10` | How many desks the Local room has. |
+| A profile's `SOUL.md` | none | Its first heading names the agent; its first paragraph is the bio. |
 
-Finished work waits for your review in the editor too. The **Itervox** side
-bar lists the issues ready for review: no agent is on them, and they are in
-the tracker's completion state or their newest run left an open pull
-request. Expand one for the files its branch changes and click a file to see
-it side by side; the diffs come from git in your own checkout, so the branch
-must be pushed. Comment on the changed lines, then **Send review to agent**:
-the issue's agent continues with your comments, exactly as when you send them
-from the dashboard. **Check out branch** switches your checkout to the
-branch, and never while you have uncommitted changes. **Open worktree** opens
-the folder the issue's agent worked in, when it is on this machine, in a
-window of its own that comes up connected and on the issue's review; there
-the right side of each diff is the file itself, so you can fix a line before
-you send the review. It asks first while an agent still works on the issue,
-and itervox may remove the worktree once the issue is done
-(`workspace.auto_clear`). Whoever has work for your review stands at the
-Floor's help desk holding a page; click them to start.
+See the [configuration reference](/configuration/) for the rest.
 
-The token a daemon generated for itself can do all of this. When the
-extension cannot read the daemon's token (one you started it with and the
-editor does not see, or one the Itervox app keeps), connect to the hub, or
-create a token in the project folder, run **Itervox: Set access token** and
-paste it. A viewer token is enough to watch and to read the diffs; replying,
-approving, rejecting and sending a review need an operator token:
+## Troubleshooting
 
-```bash
-itervox token create --name vscode --scope operator
-```
+### Nothing moves on the Floor
 
-## Light on your machine
+Your system asks for reduced motion, so the Floor is a still picture. Events
+older than ten seconds, or that happened while the Floor was hidden, also
+play nothing.
 
-The Floor draws on two canvases through one shared clock, at most 30
-frames a second, and stops while it is off screen or the tab is hidden. A
-frame with ten agents takes well under a millisecond (`pnpm bench:floor`
-in `web/` measures it in a real browser). The pixel people, the Floor and
-its animations live in their own package, `web/packages/pixel-crew`, with
-no dependency on the dashboard.
+### A bubble shows an icon but no words
+
+Your token is a viewer token. The first words of a question need an operator
+or admin token.
+
+### Crew mode is off on my other computer
+
+The choice is kept per browser, not by the daemon. Click **Crew** there too.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Answer agents that are waiting on you" description="Everyone at the help desk, as a list." href="/guides/needs-you/" />
+  <LinkCard title="Use Itervox in VS Code and Cursor" description="The Floor beside your code, and review in the editor." href="/guides/editor/" />
+  <LinkCard title="Pause everything and catch up" description="The event feed the animations come from." href="/guides/pause-and-feed/" />
+  <LinkCard title="Give agents roles with profiles" description="The profiles behind each pixel person." href="/guides/agent-profiles/" />
+</CardGrid>

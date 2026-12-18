@@ -394,12 +394,12 @@ When multiple profiles run on the same issue — for example a research profile 
 **Filenames are deterministic from `run.timestamp` and the profile name:**
 
 ```text
-.itervox/handoff/2026-05-26T14-30-45Z_researcher.md
-.itervox/handoff/2026-05-26T14-42-12Z_implementer.md
-.itervox/handoff/2026-05-26T14-58-30Z_reviewer.md
+.itervox/handoff/2026-05-26T14-30-45.120Z_researcher.md
+.itervox/handoff/2026-05-26T14-42-12.406Z_implementer.md
+.itervox/handoff/2026-05-26T14-58-30.731Z_reviewer.md
 ```
 
-Profile names with spaces are slugified (`"story writer"` → `story-writer`). An empty profile name falls back to `agent`.
+The timestamp is UTC with milliseconds, so two attempts started in the same second get different files. Profile names with spaces are slugified (`"story writer"` → `story-writer`). An empty profile name falls back to `agent`.
 
 See the [Agent Handoff guide](/guides/agent-handoff/) for a worked example chaining three profiles end-to-end.
 

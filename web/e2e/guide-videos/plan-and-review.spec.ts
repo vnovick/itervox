@@ -50,7 +50,7 @@ defineGuideVideo('plan-and-review', {
   caption:
     'Have a planner draft the issue’s plan (steps, a flow diagram, open questions, Done means), answer its questions, and approve it to start the worker.',
   targetGuide: GUIDE,
-  targetSection: 'Plan',
+  targetSection: 'Draft and approve a plan',
   readme: true,
   scenario: draftLive.scenario,
   route: '/',
