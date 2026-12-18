@@ -1,0 +1,65 @@
+{
+  "name": "itervox-crew",
+  "displayName": "Itervox Crew",
+  "description": "The Itervox crew Floor for the open workspace: your agents as pixel people, live in an editor panel.",
+  "version": "0.1.0",
+  "publisher": "itervox",
+  "license": "Apache-2.0",
+  "homepage": "https://itervox.dev/guides/crew-mode/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vnovick/itervox.git",
+    "directory": "editors/vscode"
+  },
+  "bugs": "https://github.com/vnovick/itervox/issues",
+  "packageManager": "pnpm@10.9.0",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "itervox",
+    "agents",
+    "pixel-art"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [],
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "The panel reads .itervox/dashboard_url and .itervox/.env from the workspace and sends the access token to the address it finds there."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "itervox.crew.show",
+        "title": "Show the crew",
+        "category": "Itervox"
+      },
+      {
+        "command": "itervox.crew.setToken",
+        "title": "Set access token",
+        "category": "Itervox"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/build.mjs && node scripts/test.mjs",
+    "check:webview": "node scripts/check-webview.mjs",
+    "vscode:prepublish": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "@types/vscode": "~1.90.0",
+    "typescript": "^5.9.3"
+  }
+}
