@@ -493,6 +493,19 @@ describe('extension', () => {
     fake.panels[1].dispose();
   });
 
+  it('says the daemon is not running, rather than vanishing, when it stops', async () => {
+    const item = fake.statusItems[0];
+    const url = `${FOLDER}/.itervox/dashboard_url`;
+    const saved = files.get(url);
+    files.delete(url); // the daemon removes it when it stops
+    await until(() => item.text === '$(circle-slash) Itervox', 'the not-running item');
+    assert.equal(item.visible, true);
+    assert.match(String(item.tooltip), /No running Itervox daemon found in .*Start itervox/);
+    assert.equal(item.command, 'itervox.crew.show');
+    if (saved !== undefined) files.set(url, saved);
+    await until(() => item.text !== '$(circle-slash) Itervox', 'back once the daemon runs');
+  });
+
   it('turns the status bar and the notifications off with their settings', async () => {
     const item = fake.statusItems[0];
     fake.setSetting('itervox.crew.statusBar', false);

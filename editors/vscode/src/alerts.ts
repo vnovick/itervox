@@ -26,7 +26,7 @@ import {
   type StatusBarView,
   type ToReview,
 } from './needsYou';
-import { OPERATOR_TOKEN_COMMAND } from './status';
+import { OPERATOR_TOKEN_COMMAND, statusForDiscovery } from './status';
 import type { NeedsYouKind, NeedsYouRow } from './summary';
 import type { WatchState } from './watcher';
 
@@ -157,7 +157,18 @@ export class NeedsYouAlerts implements vscode.Disposable {
       item.show();
       return;
     }
-    item.hide(); // no daemon in this workspace
+    if (state.found.kind === 'no-daemon' || state.found.kind === 'bad-url') {
+      // The project's daemon is not running (it removes dashboard_url when
+      // it stops): said quietly, rather than the item vanishing.
+      const p = statusForDiscovery(state.found);
+      item.text = '$(circle-slash) Itervox';
+      item.tooltip = `${p.text} ${p.hint ?? ''}`.replace(/`/g, '').trim();
+      item.backgroundColor = undefined;
+      item.command = 'itervox.crew.show';
+      item.show();
+      return;
+    }
+    item.hide(); // no folder open
   }
 
   async #notify(row: NeedsYouRow, canAnswer: boolean): Promise<void> {

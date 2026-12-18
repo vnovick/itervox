@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import type { Found } from '../discovery';
 import { ReviewWatcher, activityKey, type ReviewState } from '../reviewWatcher';
 import { readReviewSnapshot } from '../readiness';
+import { problemMessage } from '../status';
 
 const BASE = 'http://127.0.0.1:8090';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -143,6 +144,70 @@ describe('ReviewWatcher', () => {
     assert.equal(d.count('/api/v1/issues'), 5);
   });
 
+  it('catches a tracker move that lags the end of a run', async () => {
+    let now = 0;
+    const d = daemon();
+    d.state.running = [{ identifier: 'ENG-7', kind: 'worker' }];
+    const { w } = watcher(d, { now: () => now });
+    await w.poll();
+    // The run ends; the daemon moves ENG-7 to review a few seconds later.
+    now = 1_000;
+    d.state.running = [];
+    d.state.history = [
+      { identifier: 'ENG-7', finishedAt: '2026-12-18T12:00:00Z', status: 'succeeded' },
+    ];
+    await w.poll();
+    assert.deepEqual(
+      w.state.ready.map((r) => r.identifier),
+      ['ENG-42'],
+      'the list still has ENG-7 in Todo',
+    );
+    now = 11_000;
+    d.issues = [
+      d.issues[0],
+      { identifier: 'ENG-7', title: 'Fix it', state: 'In Review', orchestratorState: 'idle' },
+    ];
+    await w.poll();
+    assert.deepEqual(
+      w.state.ready.map((r) => r.identifier).sort(),
+      ['ENG-42', 'ENG-7'],
+      'read again while the move settles: ENG-7 is ready seconds later, not at the five-minute read',
+    );
+    // Once it has settled, an unchanged state reads the list no more.
+    const reads = d.count('/api/v1/issues');
+    now = 40_000;
+    await w.poll();
+    assert.equal(d.count('/api/v1/issues'), reads);
+  });
+
+  it('reads the state every few seconds while a change settles, then every minute', async () => {
+    const d = daemon();
+    d.state.running = [{ identifier: 'ENG-7', kind: 'worker' }];
+    const { w } = watcher(d);
+    const w2 = new ReviewWatcher({
+      discover: async () => found,
+      onChange: () => undefined,
+      fetch: d.fetchFn,
+      pokeMs: 5,
+      intervalMs: 60_000,
+      settleMs: 150,
+      settleStepMs: 15,
+    });
+    void w;
+    w2.start();
+    for (let i = 0; i < 50 && d.count('/api/v1/state') < 1; i++) await sleep(5);
+    d.state.running = [];
+    w2.poke();
+    await sleep(120);
+    const during = d.count('/api/v1/state');
+    assert.ok(during >= 4, `reads every step while settling (got ${String(during)})`);
+    await sleep(150);
+    const after = d.count('/api/v1/state');
+    await sleep(80);
+    assert.equal(d.count('/api/v1/state'), after, 'back to the minute interval once settled');
+    w2.stop();
+  });
+
   it('keeps the last list, and says why, while the daemon cannot be read', async () => {
     const d = daemon();
     const { w } = watcher(d);
@@ -190,5 +255,18 @@ describe('ReviewWatcher', () => {
     assert.ok(a && b && c);
     assert.equal(activityKey(a), activityKey(b));
     assert.notEqual(activityKey(a), activityKey(c));
+  });
+});
+
+describe('problemMessage', () => {
+  it('says in the view what is wrong and what to do, without markup', () => {
+    assert.equal(
+      problemMessage({
+        level: 'warn',
+        text: 'The daemon needs an access token.',
+        hint: 'Create one with `itervox token create --name vscode`, then run Itervox: Set access token.',
+      }),
+      'The daemon needs an access token. Create one with itervox token create --name vscode, then run Itervox: Set access token.',
+    );
   });
 });

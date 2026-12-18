@@ -32,6 +32,11 @@ const FROM: Record<TokenSource, string> = {
 export const LOOKING: Status = { level: 'info', text: 'Looking for the Itervox daemon…' };
 
 /** Why there is no daemon to talk to (discovery found none). */
+/** A problem as a view's message: what is wrong and what to do, as plain text. */
+export function problemMessage(p: Status): string {
+  return `${p.text} ${p.hint ?? ''}`.replace(/`/g, '').replace(/\s+/g, ' ').trim().slice(0, 400);
+}
+
 export function statusForDiscovery(found: Exclude<Found, { kind: 'found' }>): Status {
   switch (found.kind) {
     case 'no-folder':
@@ -44,7 +49,7 @@ export function statusForDiscovery(found: Exclude<Found, { kind: 'found' }>): St
       return {
         level: 'warn',
         text: `No running Itervox daemon found in ${found.folders.join(', ')}.`,
-        hint: 'Start `itervox` in the folder that holds WORKFLOW.md. It writes `.itervox/dashboard_url`, which this panel reads.',
+        hint: 'Start `itervox` in the folder that holds WORKFLOW.md. It writes `.itervox/dashboard_url`, which Itervox Crew reads.',
       };
     case 'bad-url':
       return {

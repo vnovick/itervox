@@ -30,6 +30,15 @@ export const REVIEW_MS = 60_000;
 export const ISSUES_MAX_AGE_MS = 5 * 60_000;
 /** How soon after a poke the state is read (ms). */
 export const POKE_MS = 500;
+/**
+ * After runs start or stop, how long the issue list is read again on every
+ * state read (ms): the daemon moves an issue in the tracker a few seconds
+ * after its run ends (its tracker writes are batched), so the first list
+ * can still show it where it was.
+ */
+export const SETTLE_MS = 30_000;
+/** How often the state is read during that time (ms). */
+export const SETTLE_STEP_MS = 5_000;
 
 export interface ReviewState {
   /** The daemon and token found (holds the token: never log it). */
@@ -51,6 +60,8 @@ export interface ReviewWatcherDeps {
   intervalMs?: number;
   issuesMaxAgeMs?: number;
   pokeMs?: number;
+  settleMs?: number;
+  settleStepMs?: number;
   now?: () => number;
   /** A line for the output channel (never a token). */
   log?: (line: string) => void;
@@ -99,6 +110,8 @@ export class ReviewWatcher {
   #issues: IssueRow[] | undefined;
   #issuesAt = 0;
   #key = '';
+  /** Until when the issue list is read on every state read (after a change). */
+  #settleUntil = 0;
   #fingerprint = '';
   state: ReviewState = { found: { kind: 'no-folder' }, ready: [] };
 
@@ -192,8 +205,13 @@ export class ReviewWatcher {
     const now = this.#deps.now?.() ?? Date.now();
     const old =
       !this.#issues || now - this.#issuesAt > (this.#deps.issuesMaxAgeMs ?? ISSUES_MAX_AGE_MS);
+    const changed = key !== this.#key;
+    // A change after the first read: keep reading the list for a while, so
+    // a tracker move that lags the run (the daemon batches its writes) is
+    // seen in seconds, not at the next five-minute read.
+    if (changed && this.#key !== '') this.#settleUntil = now + (this.#deps.settleMs ?? SETTLE_MS);
     let problem: Status | undefined;
-    if (force || old || key !== this.#key) {
+    if (force || old || changed || now < this.#settleUntil) {
       const list = await client.get('/api/v1/issues');
       if (!live()) return;
       const rows = list?.status === 200 ? readIssues(parseJSON(list.body)) : null;
@@ -222,6 +240,7 @@ export class ReviewWatcher {
     this.#issues = undefined;
     this.#issuesAt = 0;
     this.#key = '';
+    this.#settleUntil = 0;
     this.#who = '';
   }
 
@@ -258,8 +277,13 @@ export class ReviewWatcher {
         if (!this.#running || gen !== this.#gen) return;
         const again = this.#again;
         this.#again = false;
+        const settling = (this.#deps.now?.() ?? Date.now()) < this.#settleUntil;
         this.#schedule(
-          again ? (this.#deps.pokeMs ?? POKE_MS) : (this.#deps.intervalMs ?? REVIEW_MS),
+          again
+            ? (this.#deps.pokeMs ?? POKE_MS)
+            : settling
+              ? (this.#deps.settleStepMs ?? SETTLE_STEP_MS)
+              : (this.#deps.intervalMs ?? REVIEW_MS),
         );
       });
     }, ms);

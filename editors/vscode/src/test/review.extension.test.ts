@@ -698,10 +698,18 @@ describe('review in the editor', () => {
     const view = fake.treeViews.get('itervox.crew.waiting') as FakeTreeView<{ kind: string }>;
     await until(() => view.badge?.value === 1, 'the badge');
     const rows = (await view.provider.getChildren()) as { kind: string }[];
-    const row = view.provider.getTreeItem(rows[0]) as unknown as Item & { tooltip?: string };
+    const row = view.provider.getTreeItem(rows[0]) as unknown as Item & {
+      tooltip?: string;
+      accessibilityInformation?: { label: string };
+    };
     assert.equal(row.label, 'DEMO-4 Pick a format');
     assert.equal(row.description, 'Question · 1m');
     assert.equal(row.tooltip, 'JSON or YAML?');
+    assert.equal(
+      row.accessibilityInformation?.label,
+      'DEMO-4 Pick a format, Question, JSON or YAML?',
+      'a screen reader hears who, what kind and the question, not the tooltip alone',
+    );
     assert.equal(row.command?.command, 'itervox.crew.answer');
     await until(() => fake.statusItems[0].text.startsWith('$(bell-dot)'), 'the status bar');
     assert.equal(fake.statusItems[0].text, '$(bell-dot) 1 needs you · 3 to review · 0 working');

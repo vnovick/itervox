@@ -13,6 +13,7 @@ import { commentsText, linesText, type Drafts } from './review';
 import type { LoadState, ReviewEntry, ReviewList } from './reviewList';
 import type { ReviewState } from './reviewWatcher';
 import type { NeedsYouKind, NeedsYouRow } from './summary';
+import { problemMessage } from './status';
 import type { WatchState } from './watcher';
 
 export type ReviewNode =
@@ -102,7 +103,7 @@ export class ReadyTree implements vscode.TreeDataProvider<ReviewNode>, vscode.Di
   /** What the view says above the list, or undefined when the list says it all. */
   message(): string | undefined {
     const st = this.#deps.state();
-    if (st.problem) return plainText(st.problem.text, 300);
+    if (st.problem) return problemMessage(st.problem);
     if (st.found.kind === 'found' && st.issues && this.#deps.list.entries().length === 0)
       return 'No issue is ready for review.';
     return undefined;
@@ -242,7 +243,7 @@ export class WaitingTree implements vscode.TreeDataProvider<WaitingNode>, vscode
   /** What the view says above the list, or undefined when the list says it all. */
   message(): string | undefined {
     const st = this.#state();
-    if (!st.summary) return st.problem ? plainText(st.problem.text, 300) : undefined;
+    if (!st.summary) return st.problem ? problemMessage(st.problem) : undefined;
     if (st.summary.waiting === 0) return 'Nobody waits on you right now.';
     return undefined;
   }
@@ -277,6 +278,16 @@ export class WaitingTree implements vscode.TreeDataProvider<WaitingNode>, vscode
       .filter(Boolean)
       .join(' · ');
     item.tooltip = plainText(row.summary, 300) || KIND_LABEL[row.kind];
+    // Read out whole: the tooltip alone would be the row's name for a screen reader.
+    item.accessibilityInformation = {
+      label: [
+        `${row.identifier}${title ? ` ${title}` : ''}`,
+        KIND_LABEL[row.kind],
+        plainText(row.summary, 200),
+      ]
+        .filter(Boolean)
+        .join(', '),
+    };
     item.iconPath = new vscode.ThemeIcon(KIND_ICON[row.kind]);
     item.contextValue = `waiting ${row.kind}`;
     item.command = { command: 'itervox.crew.answer', title: 'Answer', arguments: [row] };
