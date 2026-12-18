@@ -64,6 +64,9 @@ export const PROFILE_VARIABLES: readonly Completion[] = [
   v('project.brief', "The project's approved brief (empty without one)"),
   v('project.goal_chain', 'Initiative → project → milestone → parent issues'),
   v('project.slug', "The issue's project slug"),
+  v('related', 'Related work block: other issues that matter here (related.enabled)'),
+  v('related.list', 'Related work: the item lines only'),
+  v('related.ids', 'Related work: the identifiers listed'),
 ];
 
 /** Extra variables for automation instructions. */
