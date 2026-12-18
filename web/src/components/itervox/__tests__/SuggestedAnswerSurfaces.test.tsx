@@ -26,7 +26,9 @@ function urlOf(input: RequestInfo | URL): string {
 function provideBodies(identifier: string): unknown[] {
   return mockFetch.mock.calls
     .filter(([u]) => urlOf(u) === `/api/v1/issues/${identifier}/provide-input`)
-    .map(([, init]) => (typeof init?.body === 'string' ? JSON.parse(init.body) : undefined));
+    .map(([, init]): unknown =>
+      typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined,
+    );
 }
 
 function snapWithDraft(extra: Partial<StateSnapshot> = {}): StateSnapshot {
