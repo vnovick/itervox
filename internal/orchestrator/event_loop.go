@@ -1980,7 +1980,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 		o.emitFeed(&state, FeedInputAnswered, ev.Identifier, FeedPayload{Via: via, Actor: actor})
 		slog.Info("orchestrator: user provided input, queued pending resume",
 			"identifier", ev.Identifier, "session_id", entry.SessionID)
-		o.observeInputReply(&state, entry, ev.Message) // #203
+		if !ev.FromAgent { // #203: an agent's answer is not a human correction
+			o.observeInputReply(&state, entry, ev.Message)
+		}
 		// Post the user's reply so the conversation is visible in the
 		// tracker. Enqueued after the question (see postInputRequiredComment).
 		// A failed reply enqueue only loses the tracker mirror: the resume
