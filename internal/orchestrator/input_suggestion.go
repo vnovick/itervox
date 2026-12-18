@@ -152,6 +152,12 @@ func (o *Orchestrator) SetAnswersLog(l *answers.Log) {
 	o.answersLog.Store(l)
 }
 
+// AnswersLog is the answers log SetAnswersLog set (nil when none); the
+// research action reads it. Safe from any goroutine.
+func (o *Orchestrator) AnswersLog() *answers.Log {
+	return o.answersLog.Load()
+}
+
 // recordAnswer hands an answered question to the answers log, off the
 // loop: the question's first lines, the answer, how it arrived, and what
 // the person did with a drafted answer. Event loop only.

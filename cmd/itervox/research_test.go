@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vnovick/itervox/internal/agentactions"
+	"github.com/vnovick/itervox/internal/answers"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/issueplan"
@@ -676,11 +677,14 @@ func TestResearchReportsWhatItCouldNotRead(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, f.post(t, "read-work", "ENG-1", token, map[string]any{"id": "answer:a1"}).Code)
 }
 
-// TestResearchFindsNoAnswersUntilTheLogExists: the daemon's answers source
-// is noAnswers until the answers log plugs in: a search finds none and
-// reading an answer is not found.
+// TestResearchFindsNoAnswersUntilTheLogExists: without an answers log (no
+// log directory) the daemon's answers source has none: a search finds none
+// and reading an answer is not found.
 func TestResearchFindsNoAnswersUntilTheLogExists(t *testing.T) {
-	got, err := noAnswers{}.Answers(t.Context())
+	got, err := logAnswers{}.Answers(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	got, err = logAnswers{log: func() *answers.Log { return nil }}.Answers(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, got)
 	f := newResearchCorpusFixture(t)

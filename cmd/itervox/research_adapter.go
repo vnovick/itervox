@@ -109,7 +109,7 @@ func newResearchAdapter(cfg *config.Config, orch *orchestrator.Orchestrator, tr 
 		worktree: orch.WorktreePath,
 		prs:      orch.PROutcomes,
 		history:  orch.RunHistory,
-		answers:  noAnswers{},
+		answers:  logAnswers{log: orch.AnswersLog},
 	}
 }
 
@@ -126,26 +126,16 @@ type researchAnswer struct {
 	AnsweredAt time.Time
 }
 
-// answersSource is where research reads answered questions.
-//
-// The answers log does not exist yet, so research uses noAnswers and finds
-// none. It plugs in here: set researchAdapter.answers in newResearchAdapter
-// to an answersSource over the log's entries (newest first, bounded as the
-// log is). search-work then ranks them with the other kinds (the question's
-// words count double) and leaves out the asking issue's own, and read-work
-// serves "answer:<ID>".
+// answersSource is where research reads answered questions: the daemon's
+// is logAnswers, over the answers log (research_answers.go). search-work
+// ranks them with the other kinds (the question's words count double) and
+// leaves out the asking issue's own, and read-work serves "answer:<ID>".
 type answersSource interface {
 	// Answers returns the answered questions the project keeps. An error
 	// makes a search partial ("answers" unavailable) and a read of an
 	// answer fail as unavailable.
 	Answers(ctx context.Context) ([]researchAnswer, error)
 }
-
-// noAnswers is the answers source until the answers log exists.
-type noAnswers struct{}
-
-// Answers implements answersSource: none yet.
-func (noAnswers) Answers(context.Context) ([]researchAnswer, error) { return nil, nil }
 
 // researchItem is one record a search ranks: its result fields, the fields
 // that are ranked (raw, never returned), the text a snippet is cut from
