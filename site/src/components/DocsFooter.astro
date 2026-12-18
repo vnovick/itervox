@@ -1,13 +1,20 @@
 ---
 // Starlight's footer, with a share row on the getting-started page and every
-// guide: plain links (no third-party scripts, no tracking) and copy-link.
+// guide: plain links (no third-party scripts, no tracking) and copy-link,
+// next to a pixel person from crew mode. Each guide gets its own face (the
+// face comes from a name, here the guide's id) and a visor colour.
 import Default from '@astrojs/starlight/components/Footer.astro';
+import PixelPerson from './PixelPerson.astro';
 
 const route = Astro.locals.starlightRoute;
 const id = route.entry.id;
 const show = id === 'getting-started' || id.startsWith('guides/');
 const url = new URL(Astro.url.pathname, Astro.site ?? 'https://itervox.dev').href;
 const title = route.entry.data.title;
+const backends = ['claude', 'codex', 'cursor', 'opencode', 'omp'];
+let hash = 0;
+for (const ch of id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+const backend = backends[hash % backends.length];
 const enc = encodeURIComponent;
 const links = [
   { label: 'X', href: `https://x.com/intent/post?text=${enc(`${title} (Itervox docs)`)}&url=${enc(url)}` },
@@ -17,7 +24,8 @@ const links = [
 ---
 {
   show && (
-    <div class="share-guide">
+    <div class="share-guide" data-pixel-item>
+      <PixelPerson profile={id} backend={backend} state="done" script="done:2400,input:2000" scale={2} class="share-guide-person" />
       <span class="share-guide-label">Share this guide</span>
       {links.map((l) => (
         <a href={l.href} target="_blank" rel="noopener noreferrer">

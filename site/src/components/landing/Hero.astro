@@ -4,10 +4,22 @@
 // plain dashboard. Without JavaScript, a still of the Floor; under reduced
 // motion, one still frame. Claims follow getting-started and crew-mode.
 import Shot from './Shot.astro';
+import PixelPerson from '../PixelPerson.astro';
+import { CREW_STATES, type CrewState } from '@itervox/pixel-crew';
 
 const install = 'brew install vnovick/tap/itervox && itervox demo';
 const worksWith = ['Linear', 'GitHub Issues', 'Markdown issues in your repo'];
 const agents = ['Claude Code', 'Codex', 'OpenCode', 'Cursor CLI', 'Oh My Pi'];
+// The crew in the first screen: one pixel person per agent CLI, each going
+// through the states its run would (the dashboard's crew mode sprites).
+const crew: { name: string; profile: string; backend: string; script: string; offset: number }[] = [
+  { name: 'Claude Code', profile: 'implementer', backend: 'claude', script: 'editing:5200,input:3400,editing:4200,done:2400', offset: 0 },
+  { name: 'Codex', profile: 'reviewer', backend: 'codex', script: 'reviewing:6000,done:2400,thinking:3600', offset: 1400 },
+  { name: 'Cursor', profile: 'frontend', backend: 'cursor', script: 'searching:4200,editing:5400,approval:3200', offset: 2600 },
+  { name: 'OpenCode', profile: 'qa', backend: 'opencode', script: 'command:5600,running:3600,done:2400', offset: 800 },
+  { name: 'Oh My Pi', profile: 'planner', backend: 'omp', script: 'planning:5000,delegating:4400,done:2400', offset: 2000 },
+];
+const firstState = (script: string) => script.split(':')[0] as CrewState;
 const legend = [
   { place: 'Desks', what: 'agents at work, one per slot' },
   { place: 'Help desk', what: 'agents waiting on you' },
@@ -19,6 +31,15 @@ const legend = [
     <span class="pill pill-accent">Open source</span>
     <span>Apache 2.0 · one Go binary<span class="hide-sm"> · runs on your machine</span></span>
   </a>
+  <ul class="crew-lineup" aria-hidden="true">
+    {crew.map((m) => (
+      <li class="crew-member" data-pixel-item>
+        <PixelPerson profile={m.profile} backend={m.backend} state={firstState(m.script)} script={m.script} offset={m.offset} scale={4} />
+        <span class="crew-name">{m.name}</span>
+        <span class="crew-state" data-state-label>{CREW_STATES[firstState(m.script)].label}</span>
+      </li>
+    ))}
+  </ul>
   <h1 class="display">Hand your backlog to a crew of coding agents</h1>
   <p class="lead hero-lead">Itervox picks up issues from Linear, GitHub or plain Markdown, runs Claude Code, Codex, Cursor and more side by side, and brings back pull requests. You watch them work, answer their questions and approve what matters.</p>
   <div class="hero-ctas">
@@ -137,7 +158,7 @@ const legend = [
 
 <style>
   .hero {
-    padding-top: 96px;
+    padding-top: 64px;
     padding-bottom: 48px;
     display: flex;
     flex-direction: column;
@@ -146,8 +167,60 @@ const legend = [
     gap: 26px;
   }
   .hero .display {
-    max-width: 980px;
+    max-width: 1200px;
     text-wrap: balance;
+  }
+  /* The crew lineup: pixel people standing on one line, each with its CLI
+     and what it is doing. */
+  .crew-lineup {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 22px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    --pixel-scale: 4;
+  }
+  .crew-member {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    min-width: 104px;
+    cursor: default;
+  }
+  .crew-member :global(.pixel-person) {
+    /* The sprite's bubble sits to the right of the person: shift it so the
+       person, not the bubble, is over the name. */
+    margin-left: calc(12px * var(--pixel-scale));
+    transition: transform 160ms ease;
+  }
+  .crew-member:hover :global(.pixel-person) {
+    transform: translateY(-2px);
+  }
+  .crew-name {
+    margin-top: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .crew-state {
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  @media (max-width: 720px) {
+    .crew-lineup {
+      gap: 8px;
+      --pixel-scale: 3;
+    }
+    .crew-member {
+      min-width: 0;
+    }
+    .crew-member:nth-child(n + 4) {
+      display: none;
+    }
   }
   .hero-lead {
     max-width: 640px;

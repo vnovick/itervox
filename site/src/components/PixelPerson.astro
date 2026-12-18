@@ -1,0 +1,59 @@
+---
+// One pixel person from @itervox/pixel-crew (the dashboard's crew mode
+// sprites): the profile's face, the backend's visor, the state's pose and
+// bubble. Drawn by src/lib/pixelPeople.ts; decorative unless `label` is
+// given. `scale` is CSS pixels per sprite pixel; a parent can change it per
+// breakpoint by setting --pixel-scale on an ancestor.
+import { CREW_STATES, PERSON_W, SPRITE_H, SPRITE_W, type CrewState } from '@itervox/pixel-crew';
+
+interface Props {
+  profile: string;
+  backend: string;
+  /** The first state (and the only one under reduced motion). */
+  state: CrewState;
+  /** States to cycle through: "editing:5200,input:3200,done:2400". */
+  script?: string;
+  /** Start the cycle this many ms late, so people do not change in step. */
+  offset?: number;
+  bubble?: boolean;
+  scale?: number;
+  label?: string;
+  class?: string;
+}
+
+const { profile, backend, state, script, offset = 0, bubble = true, scale = 3, label, class: cls = '' } = Astro.props;
+if (!(state in CREW_STATES)) throw new Error(`PixelPerson: unknown state ${state}`);
+const w = bubble ? SPRITE_W : PERSON_W;
+---
+<canvas
+  class:list={['pixel-person', cls]}
+  data-pixel-person
+  data-profile={profile}
+  data-backend={backend}
+  data-state={state}
+  data-script={script}
+  data-offset={offset || undefined}
+  data-bubble={bubble ? undefined : 'false'}
+  width={w * scale}
+  height={SPRITE_H * scale}
+  style={`--pixel-scale-default:${scale};--sprite-w:${w};--sprite-h:${SPRITE_H}`}
+  role={label ? 'img' : undefined}
+  aria-label={label}
+  aria-hidden={label ? undefined : 'true'}
+></canvas>
+
+<script>
+  import { mountPixelPeople } from '../lib/pixelPeople';
+  mountPixelPeople();
+</script>
+
+<style>
+  .pixel-person {
+    display: block;
+    flex: none;
+    width: calc(var(--sprite-w) * var(--pixel-scale, var(--pixel-scale-default)) * 1px);
+    height: calc(var(--sprite-h) * var(--pixel-scale, var(--pixel-scale-default)) * 1px);
+    image-rendering: crisp-edges;
+    image-rendering: pixelated;
+  }
+</style>

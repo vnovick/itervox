@@ -1,11 +1,18 @@
 ---
 // Share and star: plain links (no third-party scripts, no tracking) with the
-// text prefilled, and a copy-link button.
+// text prefilled, and a copy-link button. Three pixel people cheer above it
+// (hover one and it hops).
+import PixelPerson from '../PixelPerson.astro';
 const url = 'https://itervox.dev';
 const text =
   'Itervox: hand your backlog to a crew of coding agents (Claude Code, Codex, Cursor and more), watch them work, review their pull requests. Open source.';
 const title = 'Itervox: a crew of coding agents for your backlog';
 const badge = '[![Built with Itervox](https://itervox.dev/badge.svg)](https://itervox.dev)';
+const cheer = [
+  { profile: 'implementer', backend: 'claude', script: 'done:2400,input:1800', offset: 0 },
+  { profile: 'reviewer', backend: 'codex', script: 'input:1800,done:2400', offset: 600 },
+  { profile: 'planner', backend: 'omp', script: 'done:2400,input:1800', offset: 1200 },
+];
 const enc = encodeURIComponent;
 const links = [
   { label: 'Post on X', href: `https://x.com/intent/post?text=${enc(text)}&url=${enc(url)}` },
@@ -16,6 +23,13 @@ const links = [
 ---
 <section class="wrap section share" aria-labelledby="share-title">
   <div class="glass-shell share-card">
+    <ul class="cheer" aria-hidden="true">
+      {cheer.map((p) => (
+        <li data-pixel-item>
+          <PixelPerson profile={p.profile} backend={p.backend} state={p.script.split(':')[0] as 'done' | 'input'} script={p.script} offset={p.offset} scale={3} />
+        </li>
+      ))}
+    </ul>
     <div class="share-copy">
       <h2 id="share-title" class="h2">Know someone juggling agent tabs?</h2>
       <p class="lead">Itervox is open source and runs on your own machine. A star or a share helps more people find it.</p>
@@ -64,6 +78,14 @@ const links = [
     padding: clamp(28px, 5vw, 56px) clamp(18px, 4vw, 48px);
     border-radius: 36px;
     text-align: center;
+  }
+  .cheer {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+    margin: 0 0 -6px;
+    padding: 0;
+    list-style: none;
   }
   .share-copy {
     display: flex;

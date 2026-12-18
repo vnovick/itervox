@@ -5,13 +5,17 @@
 // or one theme only, as an editor in its own colour theme is).
 import { SHOTS, type ShotName } from '../../data/screenshots';
 import { publicImageSize } from '../../lib/imageSize';
+import PixelPerson from '../PixelPerson.astro';
+import type { CrewState } from '@itervox/pixel-crew';
 
 type Img = { shot: ShotName } | { guide: string; ext?: 'webp' | 'png'; single?: 'dark' };
-type Tile = { title: string; body: string; href: string; img: Img; alt: string; big?: boolean; fit?: 'contain' };
+type Person = { profile: string; backend: string; state: CrewState; script?: string };
+type Tile = { title: string; person: Person; body: string; href: string; img: Img; alt: string; big?: boolean; fit?: 'contain' };
 
 const tiles: Tile[] = [
   {
     title: 'Watch every run live',
+    person: { profile: 'implementer', backend: 'claude', state: 'editing', script: 'editing:4800,command:3600,thinking:3000' },
     body: 'See the step an agent is on and every file it has changed, while it works. Send it a message without stopping it.',
     href: '/guides/now-and-changes/',
     img: { shot: 'steer-the-run' },
@@ -20,6 +24,7 @@ const tiles: Tile[] = [
   },
   {
     title: 'Review it like a teammate',
+    person: { profile: 'reviewer', backend: 'codex', state: 'reviewing', script: 'reviewing:5200,done:2400' },
     body: 'Comment on the diff and send the whole review back. The agent picks it up and pushes again.',
     href: '/guides/change-review/',
     img: { shot: 'review-continue' },
@@ -28,6 +33,7 @@ const tiles: Tile[] = [
   },
   {
     title: 'Right in VS Code and Cursor',
+    person: { profile: 'frontend', backend: 'cursor', state: 'editing', script: 'editing:4400,searching:3600' },
     body: 'Answer agents, review their changes in your editor or in their worktree, and keep the crew beside your code.',
     href: '/guides/editor/',
     img: { guide: 'guides/editor/10-crew-panel', single: 'dark' },
@@ -35,6 +41,7 @@ const tiles: Tile[] = [
   },
   {
     title: 'Answer from anywhere',
+    person: { profile: 'implementer', backend: 'claude', state: 'input' },
     body: 'A question or an approval reaches your phone, Slack, the desktop app or your editor. Answer it where you are.',
     href: '/guides/needs-you/',
     img: { guide: 'guides/phone/03-answer-a-question' },
@@ -42,6 +49,7 @@ const tiles: Tile[] = [
   },
   {
     title: 'Guardrails, not blind trust',
+    person: { profile: 'devops', backend: 'claude', state: 'approval' },
     body: 'Agents push only to their own branch, never merge their own work, and ask before running the commands you list.',
     href: '/guides/guardrails/',
     img: { guide: 'guides/guardrails/01-approval-in-inbox' },
@@ -49,6 +57,7 @@ const tiles: Tile[] = [
   },
   {
     title: 'Every project in one place',
+    person: { profile: 'lead', backend: 'claude', state: 'delegating' },
     body: 'The hub lists every project on your machine and what each one needs, behind one sign-in.',
     href: '/guides/hub/',
     img: { guide: 'guides/hub/01-projects' },
@@ -57,6 +66,7 @@ const tiles: Tile[] = [
   },
   {
     title: 'Automate the routine',
+    person: { profile: 'qa', backend: 'opencode', state: 'running', script: 'running:4200,retrying:2800,done:2200' },
     body: 'Run helper agents on a schedule, or when something happens: a failing check, a new label, an answered question.',
     href: '/guides/automations/',
     img: { shot: 'automations' },
@@ -64,6 +74,7 @@ const tiles: Tile[] = [
   },
   {
     title: 'Know what each run costs',
+    person: { profile: 'planner', backend: 'omp', state: 'searching', script: 'searching:4600,thinking:3200' },
     body: 'Tokens, CPU, memory and disk for every run, and an audit of the commands and files each agent touched.',
     href: '/guides/system-visibility/',
     img: { shot: 'system-visibility' },
@@ -93,16 +104,19 @@ function pictures(img: Img) {
     <p class="lead">Agents do the work. You see every step, answer from wherever you are, and decide what ships.</p>
   </div>
   <div class="bento">
-    {tiles.map((t) => (
+    {tiles.map((t, i) => (
       <figure class={`glass-shell figure tile${t.big ? ' tile-big' : ''}`}>
         <div class="shotbox">
           {pictures(t.img).map((p) => (
             <img class={`shot ${p.cls}${t.fit === 'contain' ? ' fit-contain' : ''}`} src={p.src} alt={t.alt} width={p.width} height={p.height} loading="lazy" decoding="async" />
           ))}
         </div>
-        <figcaption>
-          <strong class="h3"><a href={t.href}>{t.title}</a></strong>
-          <span class="body">{t.body}</span>
+        <figcaption class="tile-caption" data-pixel-item>
+          <PixelPerson {...t.person} offset={(i % 4) * 700} scale={2} class="tile-person" />
+          <span class="tile-text">
+            <strong class="h3"><a href={t.href}>{t.title}</a></strong>
+            <span class="body">{t.body}</span>
+          </span>
         </figcaption>
       </figure>
     ))}
@@ -110,6 +124,23 @@ function pictures(img: Img) {
 </section>
 
 <style>
+  /* Each tile's caption has its pixel person: the agent doing that thing. */
+  /* .tile raises it over landing.css's `.figure figcaption` (column): this
+     component's scoping adds no specificity. */
+  .tile .tile-caption {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 14px;
+  }
+  .tile-caption :global(.tile-person) {
+    margin-top: 2px;
+  }
+  .tile-text {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
   .bento {
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
