@@ -59,6 +59,25 @@ func TestCheckPromptRefsPerBackend(t *testing.T) {
 	assert.Equal(t, []string{"code-reviewer=missing", "verify-before-done=missing", "codex-only=ok"}, status("codex"))
 }
 
+// TestCheckPromptRefsOpenCodeCursorCustomResolveLikeClaude: OpenCode, Cursor
+// and custom profiles are checked like Claude profiles (agent-profiles
+// guide): OpenCode and Cursor CLI read the repository's .claude/skills, and
+// the inventory has no skill directories of their own. A .claude/skills
+// skill, a Claude plugin skill and a Claude subagent resolve; a Codex-only
+// skill does not.
+func TestCheckPromptRefsOpenCodeCursorCustomResolveLikeClaude(t *testing.T) {
+	text := "Ask @agent-code-reviewer. Use the `verify-before-done`, `demo-plugin:skill-a` and `codex-only` skills."
+	for _, backend := range []string{config.BackendOpenCode, config.BackendCursor, config.BackendCustom} {
+		var got []string
+		for _, f := range CheckPromptRefs(refInventory(), "p", backend, text, nil) {
+			got = append(got, f.Name+"="+f.Status)
+		}
+		assert.Equal(t, []string{
+			"code-reviewer=ok", "verify-before-done=ok", "demo-plugin:skill-a=ok", "codex-only=missing",
+		}, got, backend)
+	}
+}
+
 // TestCheckPromptRefsOutsideRepoOnSSH: a user-scope reference is flagged
 // with doctor's USER_SCOPE_REF_ON_SSH info when SSH hosts are configured.
 func TestCheckPromptRefsOutsideRepoOnSSH(t *testing.T) {
