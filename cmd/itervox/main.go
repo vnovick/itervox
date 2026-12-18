@@ -1226,6 +1226,8 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 			SettingsLayers:   adapter,                             // #158
 			DepsAnalyzer:     depsSvc,
 			Plans:            planSvc,
+			// The research agent action: read-only, off the event loop.
+			Research: newResearchAdapter(cfg, orch, tr, planSvc.store),
 			// #204: the guardrail endpoints of agent shims and hooks.
 			Guardrails: wireGuardrails(cfg, orch, sessTmux, actionTokenStore, actualAddr),
 			// gaps_11 G-3 — merge_pr policy is read-only after startup, so it
@@ -1703,7 +1705,7 @@ func runClear(args []string) {
 
 func runAction(args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "itervox action: expected subcommand: comment | create-issue | move-state | provide-input | memory-search")
+		fmt.Fprintln(os.Stderr, "itervox action: expected subcommand: comment | create-issue | move-state | provide-input | memory-search | search-work | read-work")
 		fatalExit(1)
 	}
 
@@ -1718,6 +1720,9 @@ func runAction(args []string) {
 	var endpoint string
 	var body any
 	printResponse := false
+	// printUntrusted prints a research answer as untrusted data from other
+	// issues, between delimiter tags (printResearchAnswer).
+	printUntrusted := false
 
 	switch args[0] {
 	case "comment":
@@ -1816,6 +1821,32 @@ func runAction(args []string) {
 		endpoint = "/api/v1/agent-actions/" + url.PathEscape(identifier) + "/memory-search"
 		body = map[string]any{"query": query, "limit": limit}
 		printResponse = true
+	case "search-work":
+		// Read-only research across the project's records (research_action.go).
+		query, limit, err := searchWorkActionArgs(args[1:], os.Stderr)
+		if errors.Is(err, flag.ErrHelp) {
+			fatalExit(0)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "itervox action search-work:", err)
+			fatalExit(2)
+		}
+		endpoint = "/api/v1/agent-actions/" + url.PathEscape(identifier) + "/search-work"
+		body = map[string]any{"query": query, "limit": limit}
+		printUntrusted = true
+	case "read-work":
+		// Read-only: one item search-work found, in full (research_action.go).
+		id, err := readWorkActionArgs(args[1:], os.Stderr)
+		if errors.Is(err, flag.ErrHelp) {
+			fatalExit(0)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "itervox action read-work:", err)
+			fatalExit(2)
+		}
+		endpoint = "/api/v1/agent-actions/" + url.PathEscape(identifier) + "/read-work"
+		body = map[string]any{"id": id}
+		printUntrusted = true
 	case "merge-pr":
 		// P0-C: structured wrapper around the daemon's merge_pr endpoint.
 		fs := flag.NewFlagSet("action merge-pr", flag.ExitOnError)
@@ -1837,6 +1868,10 @@ func runAction(args []string) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "itervox action: %v\n", err)
 		fatalExit(1)
+	}
+	if printUntrusted {
+		printResearchAnswer(os.Stdout, args[0], resp)
+		return
 	}
 	if printResponse {
 		fmt.Println(strings.TrimSpace(string(resp)))
@@ -1881,10 +1916,14 @@ const defaultAgentActionTimeout = 10 * time.Second
 // (at most config.MaxMemoryEmbeddingsTimeoutMs) for the embeddings server
 // before it falls back to BM25, so its budget outlasts that wait by the
 // default action budget; otherwise the client would give up before the
-// fallback answer arrives.
+// fallback answer arrives. search-work and read-work may read the tracker
+// for up to researchTimeout, so theirs outlasts that the same way.
 func agentActionTimeout(subcommand string) time.Duration {
-	if subcommand == "memory-search" {
+	switch subcommand {
+	case "memory-search":
 		return time.Duration(config.MaxMemoryEmbeddingsTimeoutMs)*time.Millisecond + defaultAgentActionTimeout
+	case "search-work", "read-work":
+		return researchTimeout + defaultAgentActionTimeout
 	}
 	return defaultAgentActionTimeout
 }
