@@ -5,6 +5,8 @@ import type { useDismissInput, useProvideInput } from '../../queries/issues';
 import type { TrackerIssue } from '../../types/schemas';
 import { RequireScope } from './RequireScope';
 import { PipelineChangeNotice } from './PipelineChangeNotice';
+import { SuggestedAnswer } from './SuggestedAnswer';
+import { useInputSuggestion } from '../../hooks/useInputSuggestion';
 
 interface InputRequiredPanelProps {
   issue: Pick<TrackerIssue, 'identifier' | 'orchestratorState' | 'error'>;
@@ -24,6 +26,7 @@ export function InputRequiredPanel({
   dismissInputMutation,
 }: InputRequiredPanelProps) {
   const [replyText, setReplyText] = useState('');
+  const suggestion = useInputSuggestion(issue.identifier);
 
   if (issue.orchestratorState === 'pending_input_resume') {
     return (
@@ -54,6 +57,23 @@ export function InputRequiredPanel({
         scope="operator"
         fallback={<p className="text-theme-muted text-xs">Replying needs an operator token.</p>}
       >
+        {suggestion && (
+          <SuggestedAnswer
+            identifier={issue.identifier}
+            suggestion={suggestion}
+            inlineInput={inlineInput}
+            sending={provideInputMutation.isPending}
+            onSend={() => {
+              provideInputMutation.mutate({
+                identifier: issue.identifier,
+                message: suggestion.text,
+              });
+            }}
+            onEdit={() => {
+              if (replyText.trim() === '') setReplyText(suggestion.text);
+            }}
+          />
+        )}
         <InputReplyBox
           identifier={issue.identifier}
           inlineInput={inlineInput}
