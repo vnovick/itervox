@@ -273,6 +273,46 @@ The tracker is unchanged, and a draft cannot be mistaken for an answer there:
 anything the manager comments carries Itervox's managed marker, which reply
 detection skips (`findReplyAfterQuestion`).
 
+#### Later, opt-in: a real draft in your own message box
+
+Slack can also hold the draft as a real draft: in the person's own message box
+in the question's thread, saved to their Drafts & Sent and not sent. Only they
+see it until they press Send, they edit it in Slack's own composer, and the
+answer is an ordinary message from them in the thread. This comes after the
+ready-to-send reply, for the people who turn it on:
+
+- **How Slack offers it.** Only through Slack's MCP server, which lists
+  drafting messages as a feature (third-party listings name the tool
+  `slack_send_message_draft`). Slack documents no Web API method for drafts. A
+  draft belongs to a person, so the hub calls that one tool with the person's
+  own user token.
+- **Sign-in.** Each person who wants drafts signs in once with their own Slack
+  account in the browser, as desktop MCP clients do (`itervox hub slack
+  connect`, and `disconnect` to stop). Only people in
+  `hub.slack.allowed_users` can. The hub keeps the token with the other Slack
+  tokens in `~/.itervox/hub/.env`, never in settings or logs. The app turns
+  on Slack's MCP server feature, which workspace admins can block.
+- **Where it goes.** With `hub.slack.drafts: personal` (the default stays
+  `thread`), every allowed person who has signed in gets the draft in their
+  own box, and the bot posts no public draft. Anyone else answers in the
+  question's box as today; the dashboard still shows the draft.
+- **Taking the answer.** The first message from an allowed person in the
+  question's thread, while the question is still pending, is the answer. The
+  hub sends it as that person's provide-input (`via: "slack"`), like the reply
+  box. It ignores everything else (the bot's own messages, other threads,
+  later edits) and logs no text. Here the thread and the sender bind the
+  answer, where the reply box uses a signed value. Reading those threads needs
+  message events and the history permission for the kinds of channel the app
+  posts to, both new to the app.
+- **Falling back.** If nobody could get the draft (nobody signed in, tokens
+  revoked, the workspace blocks Slack's MCP server, or a draft already sits in
+  that thread, which third parties report Slack will not overwrite), the hub
+  posts the ready-to-send reply instead.
+- **Unknowns to settle first.** Which Slack permission the draft tool needs
+  (Slack's docs do not say); whether a draft can be taken out of someone's box
+  once another person has answered; and whether workspaces that granted
+  today's three bot permissions will accept reading thread messages.
+
 ## 5. Layer 3: learning through the existing gates
 
 - A person who corrects or rewrites a manager answer produces a correction the
@@ -354,6 +394,8 @@ in, and layer 2 drafts answers for a person to send.
    the manager template, and the draft on every Needs you surface, Slack's
    thread reply included (§4.5).
 3. **Layer 3:** repeated-answer and brief proposals.
+4. **Later, opt-in:** real Slack drafts in people's own message boxes (§4.5),
+   once the unknowns listed there are settled.
 
 ## 11. Open questions
 
