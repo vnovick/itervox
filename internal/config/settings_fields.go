@@ -394,6 +394,20 @@ var SettingFields = []SettingField{
 		Label:       "Memory token budget",
 		Description: "Most tokens a run's memory block may take. Pinned entries are always included. Read at load time."},
 
+	// ── related (docs/design/manager.md §3) ─────────────────────────────────
+	{Key: "related.enabled", Type: TypeBoolean, Group: "Related work", Default: false,
+		Label:       "Related work",
+		Description: "Give every run a short `## Related work` block: the other issues that matter to its issue (declared links, shared files, similar text), titles and links only, picked without a model call. Read at startup."},
+	{Key: "related.max_age_days", Type: TypeInteger, Group: "Related work", Default: DefaultRelatedMaxAgeDays, Minimum: ptr(1),
+		Label:       "Age limit (days)",
+		Description: "Leave out finished issues last active more than this many days ago, unless they are linked to the issue (blockers, parent, sub-issues). Read at startup."},
+	{Key: "related.max_items", Type: TypeInteger, Group: "Related work", Default: DefaultRelatedMaxItems, Minimum: ptr(1), Maximum: ptr(MaxRelatedMaxItems),
+		Label:       "Most items",
+		Description: "The most issues a block lists: a ceiling, not a target. Linked issues always qualify; others only when their signal is strong enough. Read at startup."},
+	{Key: "related.token_budget", Type: TypeInteger, Group: "Related work", Default: DefaultRelatedTokenBudget, Minimum: ptr(1),
+		Label:       "Prompt budget (tokens)",
+		Description: "The most tokens a run's related-work block may take. Read at startup."},
+
 	// ── server ─────────────────────────────────────────────────────────────
 	{Key: "server.allow_unauthenticated", Type: TypeBoolean, Group: "Server", Default: false,
 		Label:       "Allow unauthenticated access",

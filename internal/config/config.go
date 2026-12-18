@@ -997,7 +997,10 @@ type Config struct {
 	Hub HubConfig
 	// Knowledge is the `knowledge` section (the project brief). Read-only
 	// after startup.
-	Knowledge    KnowledgeConfig
+	Knowledge KnowledgeConfig
+	// Related is the `related` section (docs/design/manager.md §3): the
+	// related-work block of every run. Read-only after startup.
+	Related      RelatedConfig
 	Dependencies DependenciesConfig
 	// Sessions configures the Sessions panel's discovery of agent sessions
 	// started by hand (#178). Read-only after startup.
@@ -1400,6 +1403,9 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 
 	// Knowledge (the project brief)
 	cfg.Knowledge = parseKnowledgeConfig(nestedMap(raw, "knowledge"))
+
+	// Related work (docs/design/manager.md §3)
+	cfg.Related = parseRelatedConfig(nestedMap(raw, "related"))
 
 	// Sessions (#178)
 	cfg.Sessions = parseSessionsConfig(nestedMap(raw, "sessions"))
