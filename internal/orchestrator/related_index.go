@@ -68,9 +68,9 @@ type RelatedSources struct {
 	// Plans lists the issues' plans (.itervox/plans/).
 	Plans func() []related.Plan
 	// Answers finds answered questions that match an issue (the answers
-	// log, manager.md §4.2). None is wired yet. Unlike the other sources it
-	// is called at dispatch, on the event loop, so it must answer from
-	// memory (see related.AnswerSource).
+	// log, manager.md §4.2; cmd/itervox wires relatedAnswers). Unlike the
+	// other sources it is called at dispatch, on the event loop, so it must
+	// answer from memory (see related.AnswerSource).
 	Answers related.AnswerSource
 }
 

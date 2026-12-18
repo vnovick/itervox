@@ -99,3 +99,25 @@ func appendOne(l *Log, e Entry) error {
 	_, err := l.Append(e)
 	return err
 }
+
+// TestRecentIsTheLogInMemory: Recent is empty until the log is first read
+// or written, then follows every append without reading the file again;
+// a nil log has none.
+func TestRecentIsTheLogInMemory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	require.NoError(t, appendOne(New(path), Entry{Identifier: "ENG-1", Answer: "a"}))
+
+	l := New(path)
+	assert.Empty(t, l.Recent(), "not read yet")
+	_, err := l.Read()
+	require.NoError(t, err)
+	require.Len(t, l.Recent(), 1)
+	require.NoError(t, appendOne(l, Entry{Identifier: "ENG-2", Answer: "b"}))
+	got := l.Recent()
+	require.Len(t, got, 2)
+	assert.Equal(t, "ENG-2", got[1].Identifier)
+
+	require.NoError(t, os.Remove(path))
+	assert.Len(t, l.Recent(), 2, "from memory: the file is not read again")
+	assert.Nil(t, (*Log)(nil).Recent())
+}

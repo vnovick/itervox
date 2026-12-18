@@ -64,8 +64,9 @@ type Answer struct {
 }
 
 // AnswerSource finds the answered questions that match an issue. The
-// answers log (manager.md §4.2) implements it; until then no source is set
-// and no item is picked for an answer. Answered is called on the
+// daemon's reads the answers log's in-memory copy (manager.md §4.2,
+// cmd/itervox relatedAnswers); without one no item is picked for an
+// answer. Answered is called on the
 // orchestrator's event loop (a dispatch) and on HTTP goroutines, so it must
 // answer from memory and never block; its scores are compared with each
 // other only (the half-of-best bar).

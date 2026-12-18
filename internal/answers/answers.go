@@ -18,8 +18,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -96,6 +98,10 @@ type Log struct {
 	loaded bool
 	count  int
 	oldest time.Time
+	// recent is the entries as last read or written, oldest first: what
+	// Recent returns without touching the file. Replaced, never changed in
+	// place.
+	recent atomic.Pointer[[]Entry]
 }
 
 // New returns the log at path (FileName in the project's log directory).
@@ -141,7 +147,28 @@ func (l *Log) Append(e Entry) (Entry, error) {
 	if l.oldest.IsZero() || e.At.Before(l.oldest) {
 		l.oldest = e.At
 	}
+	var next []Entry
+	if cur := l.recent.Load(); cur != nil {
+		next = append(next, (*cur)[max(0, len(*cur)-MaxEntries+1):]...)
+	}
+	next = append(next, e)
+	l.recent.Store(&next)
 	return e, nil
+}
+
+// Recent returns the entries as the log last read or wrote them, oldest
+// first, from memory: it never touches the file or waits on a write, so it
+// is safe on the orchestrator's event loop. It is empty until the log was
+// first read (Read, or the first Append). The slice is shared: callers
+// must not change it.
+func (l *Log) Recent() []Entry {
+	if l == nil {
+		return nil
+	}
+	if cur := l.recent.Load(); cur != nil {
+		return *cur
+	}
+	return nil
 }
 
 // compactLocked reads the file, drops what is past the bounds (leaving room
@@ -167,6 +194,7 @@ func (l *Log) compactLocked(now time.Time) error {
 			l.oldest = e.At
 		}
 	}
+	l.recent.Store(&kept)
 	return nil
 }
 
@@ -182,7 +210,10 @@ func (l *Log) Read() ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return prune(entries, l.now()), nil
+	kept := prune(entries, l.now())
+	snap := slices.Clone(kept)
+	l.recent.Store(&snap)
+	return kept, nil
 }
 
 func (l *Log) readLocked() ([]Entry, error) {

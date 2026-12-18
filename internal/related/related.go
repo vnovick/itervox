@@ -9,7 +9,7 @@
 // sub-issues, inferred dependency edges above their confidence threshold),
 // file overlap (the files this issue's plan names, or its own diff on a
 // retry, against the diffs of other live runs and the files in recent
-// plans), answered questions (an AnswerSource; none is wired yet) and text
+// plans), answered questions (an AnswerSource over the answers log) and text
 // similarity (BM25 over what work changes first, then over issue titles and
 // descriptions).
 //

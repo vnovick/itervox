@@ -37,7 +37,16 @@ func wireRelatedWork(orch *orchestrator.Orchestrator, cfg *config.Config, tr tra
 	if !cfg.Related.Enabled {
 		return
 	}
-	orch.SetRelatedSources(relatedSources(cfg, tr, listsLocally, store, orch.TrackerStatesCfg))
+	src := relatedSources(cfg, tr, listsLocally, store, orch.TrackerStatesCfg)
+	// The answers log (manager.md §4.2): read once here so its in-memory
+	// copy, the only thing Answered reads, holds the answers kept so far.
+	if l := orch.AnswersLog(); l != nil {
+		if _, err := l.Read(); err != nil {
+			slog.Warn("related work: the answers log could not be read", "error", logging.RedactString(err.Error()))
+		}
+		src.Answers = relatedAnswers{log: orch.AnswersLog}
+	}
+	orch.SetRelatedSources(src)
 }
 
 // relatedSources are the index's outside inputs: every tracked issue
