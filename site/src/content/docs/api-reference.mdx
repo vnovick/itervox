@@ -129,12 +129,15 @@ Auth-exempt liveness probe.
 **Response** `200`
 
 ```json
-{ "status": "ok" }
+{ "status": "ok", "pid": 4242, "startedAt": "2026-12-18T09:00:00Z" }
 ```
 
 A static answer: it proves the HTTP server is up, not that the orchestrator
 is working. Use it for liveness (restart-on-failure); use `/ready` for
-readiness and alerting.
+readiness and alerting. A daemon also answers its `pid` and `startedAt`, the
+same values as its host registry record, so a client can tell this daemon
+from another process now answering at a stale record's address before it
+sends a token; neither is secret.
 
 ### `GET /api/v1/ready`
 
@@ -657,7 +660,7 @@ daemons' envelope, `{"error":{"code","message"}}`.
 
 | Route | Scope | |
 |---|---|---|
-| `GET /hub/api/v1/health` | none | `{"status":"ok","hub":true}` |
+| `GET /hub/api/v1/health` | none | `{"status":"ok","hub":true,"pid":…,"startedAt":"…"}`: `pid` and `startedAt` repeat `hub.lock`'s, to check before sending a hub token |
 | `GET /hub/api/v1/whoami` | viewer | `{"principal":{"scope","tokenId","name"},"hub":true}` |
 | `GET /hub/api/v1/projects` | viewer | the members |
 | `GET /hub/api/v1/feed?since=&limit=` | viewer | the merged event feed |
@@ -876,7 +879,7 @@ address as JSON (never a token):
 
 The file is never deleted; a hub that stops empties it. A reader must check
 that the lock is held (a shared non-blocking `flock` that fails), or ask the
-`url`'s `/hub/api/v1/health`, before trusting the content. `itervox hub
+`url`'s `/hub/api/v1/health` and compare its `pid` and `startedAt` with the lock's, before trusting the content. `itervox hub
 --json` prints `{"hub": <this object or null>, "members": [...]}`.
 
 ---
@@ -1759,7 +1762,7 @@ agent**). Operator scope; advertised as the `review_continue` capability.
     its state. An issue in another terminal state is refused
     (`409 issue_closed`).
   - The run works on the issue's own branch (an open PR's branch, else the
-    issue's branch). When `workspace.auto_clear_workspace` removed the
+    issue's branch). When `workspace.auto_clear` removed the
     worktree and its local branch after the last run, the worktree is
     recreated from `origin/<branch>` (in a `workspace.clone_url` bare clone
     and in the operator's own clone), not from the base branch.

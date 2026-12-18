@@ -177,6 +177,12 @@ func TestStatusAllJSONListsEveryRunningDaemon(t *testing.T) {
 		if started, err := time.Parse(time.RFC3339, rec.StartedAt); err != nil || time.Since(started) > 10*time.Minute {
 			t.Errorf("pid %d: started_at = %q (%v)", tc.pid, rec.StartedAt, err)
 		}
+		// The public health answer names the same process as the record (pid
+		// and start time): an editor compares them before it sends a token to
+		// the record's address.
+		if pid, started := daemonHealthIdentity(t, rec.URL); pid != tc.pid || started != rec.StartedAt {
+			t.Errorf("pid %d: /api/v1/health says pid %d, startedAt %q; the record says %d, %q", tc.pid, pid, started, tc.pid, rec.StartedAt)
+		}
 	}
 	if rec, _ := findRecord(recs, pidA); rec.TokenFile != filepath.Join(a.LogsDir, apiTokenFileName) {
 		t.Errorf("generated token: token_file = %q", rec.TokenFile)
@@ -432,4 +438,23 @@ func TestLoginShellPATHFindsBinaryOnlyOnLoginShellPATH(t *testing.T) {
 		}
 		p.stopDaemonByPIDFile(t)
 	})
+}
+
+// daemonHealthIdentity is the pid and start time a daemon's public
+// GET /api/v1/health answers.
+func daemonHealthIdentity(t *testing.T, base string) (int, string) {
+	t.Helper()
+	resp, err := http.Get(strings.TrimSuffix(base, "/") + "/api/v1/health")
+	if err != nil {
+		t.Fatalf("health: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var body struct {
+		PID       int    `json:"pid"`
+		StartedAt string `json:"startedAt"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("health body: %v", err)
+	}
+	return body.PID, body.StartedAt
 }

@@ -103,7 +103,7 @@ new side, which is how GitHub anchors review comments.
 
 <GuideShot name="guides/change-review/02-send-to-agent" alt="Your review with one comment on greeting.go lines 10 to 12 and an overall note; Move to In Progress and Also post on the PR are ticked next to Send to agent; below, Review the PR with Comment, Request changes and Approve" caption="No run is live: Send to agent starts a new run on the branch, and Review the PR posts the same draft to GitHub." />
 
-The run works on the issue's branch even when `workspace.auto_clear_workspace`
+The run works on the issue's branch even when `workspace.auto_clear`
 removed the worktree after the last run: the worktree is recreated from the
 branch on `origin`, where the earlier run pushed it.
 

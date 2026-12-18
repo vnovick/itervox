@@ -1217,7 +1217,8 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 			ProjectManager:   pm,
 			ScopeManager:     newScopeManager(tr, workflowPath, settingsGen), // #182
 			APIToken:         os.Getenv("ITERVOX_API_TOKEN"),
-			Tokens:           openTokenStore(ctx, workflowPath), // #214: viewer/operator/admin tokens
+			StartedAt:        processStartedAt.Format(time.RFC3339), // as the registry record says
+			Tokens:           openTokenStore(ctx, workflowPath),     // #214: viewer/operator/admin tokens
 			ActionTokenStore: actionTokenStore,
 			SkillsClient:     adapter,
 			Rules:            &rulesAdapter{cfg: cfg, orch: orch}, // #157
