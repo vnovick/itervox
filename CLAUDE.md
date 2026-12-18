@@ -140,8 +140,13 @@ route table (viewer/operator routes only — fail closed). Every Slack action
 needs an allow-listed Slack user (`hub.slack.allowed_users`, empty = nobody),
 a value the hub signed (HMAC binding project, member, issue, run, kind), a
 still-pending request and a first use; a reply is provide-input with
-`via: "slack"`, never `fromAgent`. Slack tokens live in `~/.itervox/hub/.env`,
-never in settings or logs.
+`via: "slack"`, never `fromAgent`. A drafted answer (`input_suggested`, a
+notification kind routed to Slack by default) is posted in its question's
+thread with a box that opens with the draft (`internal/hub/slack/drafts.go`);
+the box is signed like any reply box, and the channel's per-request message
+refs (bounded, expiring with the action TTL) are hub-side state used only to
+thread the draft and mark both messages answered. Slack tokens live in
+`~/.itervox/hub/.env`, never in settings or logs.
 
 ### `orchestrator.State` is a value type
 
@@ -286,6 +291,25 @@ only the event loop mutates them.
   does not rehydrate an input-required entry from that same comment again; a
   new question still blocks. Event-loop state, persisted as `dismissed` in
   `input_required.json`, pruned when the issue turns terminal, bounded (500).
+- `InputRequiredEntry.Suggestion` is a waiting question's drafted answer
+  (`suggest_input`, docs/design/manager.md §4.4): event-loop state, set only
+  by `EventInputSuggested`, which `SuggestInput` sends without blocking from
+  the agent-grant route (`POST /api/v1/agent-actions/{identifier}/suggest-input`,
+  action `suggest_input`); persisted with the entry in `input_required.json`
+  and gone when the question is answered or dismissed. The loop refuses a
+  draft for an issue that waits on nothing, for a guardrail approval, and a
+  second draft. A draft never answers: every surface sends it as a person's
+  ordinary provide-input. Its feed event (`input_suggested`) carries the
+  drafting profile only, never the text.
+- The **answers log** (`internal/answers`, `answers.jsonl` in the daemon's
+  log directory, bounded 1000 entries / 180 days, redacted, its own lock) is
+  NOT `State`: the `EventProvideInput` handler and the tracker-reply path
+  hand each answer to `recordAnswer`, which writes it on a `goSafe`
+  goroutine joined by `answersWg`. On that goroutine a person's answer that
+  repeats the answer given to the same question on `answers.RepeatIssues`
+  issues (negation kept, `answers.FindRepeat`) proposes a `repeated_answer`
+  lesson through `memory.Store.ProposeLesson` (rejections and duplicates
+  as for any lesson) and tells the loop only through `RecordFeedEvent`.
 - `PendingRestacks` holds dependents whose blockers landed while they were
   running: the restack is never run under an agent, so it is deferred to the
   first dependency audit that finds the issue idle (dropped if it is blocked
@@ -1098,6 +1122,10 @@ memory (managed memory files, BM25/hybrid selection and the `## Memory`
         block — imports atomicfs, config, logging, metrics; imported by
         orchestrator, server and cmd/itervox)
 
+answers (the answers log and repeated-answer detection — imports
+         atomicfs, logging, memory; imported by orchestrator and
+         cmd/itervox)
+
 knowledge (the project brief: sources, cited brief compile, staleness,
            proposals, approve/reject, the `## Project context` block —
            imports domain, atomicfs, logging; files only, never a
@@ -1140,7 +1168,7 @@ guardrails (agent shims, pre-push hook, approval broker, `itervox hook`
             procgroup; never orchestrator or server)
 
 orchestrator (single-goroutine state machine — imports agent, agentactions,
-              atomicfs, attest, config, depsanalysis, domain, egress, extsessions, guardrails,
+              answers, atomicfs, attest, config, depsanalysis, domain, egress, extsessions, guardrails,
               knowledge, logbuffer, logging, memory, metrics, outbox, playbook, prdetector,
               procgroup, prompt, rules, sysmon, tracker, workspace)
 

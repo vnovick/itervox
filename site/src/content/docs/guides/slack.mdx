@@ -68,13 +68,15 @@ as every channel decide what is sent; Slack never routes on its own.
 | Notification | Message |
 |---|---|
 | Input required | The agent's question and a reply box. Type the answer and press Enter. |
+| Drafted answer (`input_suggested`, on for Slack by default) | A reply in the question's thread: **Suggested answer**, its sources, and a reply box that opens with the draft. Press Enter to send it as it is, or change it first. See [The manager](/guides/manager/#slack). |
 | Guardrail approval | The command the agent wants to run, with **Approve** and **Reject**. |
 | Pipeline change (a push held by [`guardrails.lanes.human`](/guides/lanes/)) | The request, a **Why this needs a person** list (file, line and rule for each reason), and **Approve** and **Reject**. Its dashboard link opens the issue's Lanes view. |
 | Run failed, review verdict, PR merged, ... | A one-line summary with an **Open in dashboard** link. |
 | Digest | One message listing every batched update. |
 
 After an answer, the message is updated to say who answered ("Approved by
-@you in Slack") and the controls are removed.
+@you in Slack") and the controls are removed; a question answered from its
+draft's thread reply marks both messages answered.
 
 To steer a running agent, use the slash command:
 
