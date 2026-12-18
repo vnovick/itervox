@@ -144,13 +144,16 @@ func (o *Orchestrator) nudgeRelated() {
 // answered): it is rebuilt soon. Non-blocking; safe from any goroutine.
 func (o *Orchestrator) NoteRelatedWorkChanged() { o.nudgeRelated() }
 
-// noteRelatedPoll hands a successful poll's issues to the index and asks
-// for a build. The poll goroutine calls it, never the loop.
+// noteRelatedPoll asks for a build after a successful poll, handing the
+// poll's issues to the index when no issue listing is wired (with one, the
+// listing holds them already). The poll goroutine calls it, never the loop.
 func (o *Orchestrator) noteRelatedPoll(res *trackerPollResult) {
 	if !o.relatedOn() || res == nil || !res.FetchRan || res.FetchErr != nil {
 		return
 	}
-	o.relatedIdx.setPolled(res.Issues)
+	if o.relatedSources.Issues == nil {
+		o.relatedIdx.setPolled(res.Issues)
+	}
 	o.nudgeRelated()
 }
 

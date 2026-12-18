@@ -514,3 +514,30 @@ func TestStalledRunKeepsRelatedIDs(t *testing.T) {
 	assert.Equal(t, entry.RelatedIDs, got.RelatedIDs)
 	assert.Equal(t, entry.PromptParts.Related, got.PromptParts.Related)
 }
+
+// TestRelatedPollFeedsTheIndexWithoutAListing: with no issue listing wired
+// (a remote tracker without the store), a successful poll's issues are the
+// index's corpus; a failed poll changes nothing; with a listing, polls only
+// ask for a build.
+func TestRelatedPollFeedsTheIndexWithoutAListing(t *testing.T) {
+	f := newRelatedFixture(t, false)
+	f.o.SetRelatedSources(RelatedSources{})
+	f.o.noteRelatedPoll(&trackerPollResult{FetchRan: true, FetchErr: context.DeadlineExceeded, Issues: relatedIssues()})
+	assert.Empty(t, f.o.relatedIdx.polledIssues(), "a failed poll is not kept")
+	f.o.noteRelatedPoll(&trackerPollResult{FetchRan: true, Issues: relatedIssues()[:3]})
+	require.Len(t, f.o.relatedIdx.polledIssues(), 3)
+	select {
+	case <-f.o.relatedIdx.nudgeCh():
+	default:
+		t.Fatal("a successful poll asks for a build")
+	}
+	f.build(t)
+	assert.Equal(t, 3, f.o.relatedIdx.index().Len())
+	entry := &RunEntry{Issue: f.issue, ProfileName: "implementer", Backend: "claude", StartedAt: time.Now()}
+	_ = f.o.startRun(t.Context(), &f.state, entry)
+	assert.Equal(t, []string{"ENG-2", "ENG-3"}, entry.RelatedIDs)
+
+	g := newRelatedFixture(t, false) // a listing is wired
+	g.o.noteRelatedPoll(&trackerPollResult{FetchRan: true, Issues: relatedIssues()})
+	assert.Empty(t, g.o.relatedIdx.polledIssues(), "the listing holds them already")
+}
