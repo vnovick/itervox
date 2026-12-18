@@ -1,0 +1,292 @@
+# Related work and the manager (draft)
+
+**Status:** proposal; nothing here is built yet.
+**Date:** 2026-12-18
+
+Today every Itervox agent works one issue with that issue's context: its
+description and comments, the project brief, memory, the playbook, the plan
+and earlier handoffs on the same issue. Nothing looks sideways. A worker does
+not know that DEMO-12 added a CSV parser last week, that DEMO-15 is editing the
+same file right now, or that the question it is about to ask was answered on
+DEMO-9. The input responder that can answer a question sees only the asking
+issue.
+
+This proposal gives agents the context a person on the team would have, in
+three layers, cheapest first:
+
+1. **Related work:** every run gets a short list of the issues that matter to
+   it, chosen without a model call.
+2. **The manager:** when an agent is stuck, a manager agent researches across
+   the project's issues, plans, pull requests and past answers, and answers
+   with references (or drafts the answer for you).
+3. **Learning:** what the manager learns becomes memory or brief proposals,
+   through the approval steps that already exist.
+
+It deliberately stops short of an AI that schedules, orders or approves work
+(see §8).
+
+## 1. Goals and non-goals
+
+Goals:
+
+- Every run knows the work next to it: issues that touch the same files, the
+  same feature or the same question, at no model cost.
+- An agent's question is answered with the project's context, and the answer
+  says where it came from, before it reaches a person.
+- The same question gets the same answer everywhere.
+- What the manager learns is kept, but only through the gates that exist
+  (memory lessons, brief proposals), never straight into prompts.
+- Works with every tracker (Linear, GitHub, local), from data Itervox already
+  holds.
+
+Non-goals:
+
+- An AI in the scheduler. What runs next, in what order and with what
+  capacity stays deterministic code.
+- Agents talking to each other, or to a manager, live.
+- Another issue's description or comments in a worker's prompt without
+  review.
+- Answering guardrail approvals. They stay human-only.
+- Research across projects (a hub-level manager, §11).
+
+## 2. What exists, and what each lacks
+
+| Piece | What it gives | What it lacks for this |
+|---|---|---|
+| Project brief (`internal/knowledge`) | An approved project summary and the issue's goal chain in every prompt | Static, project-level; project-wide reads exist for Linear only (`tracker.ProjectContextReader`) |
+| Memory (`internal/memory`) | Curated decisions and lessons, BM25 or hybrid search, `memory_search` for agents | Holds what someone wrote down, not the issues themselves |
+| Dependency analyzer | An agent reads open issues together and infers blockers | Used for ordering only |
+| Planner (`internal/issueplan`) | A plan per issue: steps, the files each touches, checks | Per issue; `PlannerContextFor` gives it brief, memory and playbook, not other issues |
+| Tracker store (`internal/tracker/store`) | A local copy of every tracked issue: title, description, state, labels | No comments in list reads (by-ID reads fetch them fresh) |
+| Itervox's records | Run history, PR outcomes (URL, issue, state), plans, handoffs, the event feed | Not searchable as one corpus |
+| Input responder automation | A helper that answers a waiting agent and resumes it | One turn, sees only the asking issue |
+| MCP server (`itervox mcp`) | Board, issues, blockers, failures, replies and steering for a person's Claude session | For a person at the keyboard, not for agents |
+
+The project brief's rule matters here: project-wide tracker text reaches a
+prompt only through the approved brief, and the goal chain names other items
+by title and URL only (`TestNoProjectWideTrackerTextWithoutApprovedBrief`).
+This design keeps that rule.
+
+## 3. Layer 1: related work in every run
+
+### 3.1 What a run gets
+
+A `## Related work` block after the project context:
+
+```
+## Related work
+Other issues in this project that may matter to this one: titles and links
+only. Open one if you need it; ask before changing what another issue owns.
+
+- DEMO-12 · Add CSV parser · Done · PR #87 (merged) · shares: export, csv
+- DEMO-15 · Paginate the orders list · In progress, an agent is running · also edits src/export.ts
+- DEMO-9 · Discount rounding · Done · answered here: "Round totals to the cent?"
+```
+
+Rules:
+
+- At most `related.max_items` (default 5) items, within
+  `related.token_budget`.
+- Each item is an identifier, title, state, link and the reason it was picked.
+  No description or comment text from another issue (the goal-chain rule).
+- Redacted like every other block; omitted when empty.
+- A prompt template that prints `{{ related }}` (or a field of it) suppresses
+  the automatic block, as `{{ rules }}` and memory do.
+- A prompt-digest component (`PromptParts.Related`) only when present, so
+  every existing digest is unchanged. The run records the picked identifiers
+  (`RunEntry.RelatedIDs` → `CompletedRun`).
+
+### 3.2 How items are picked
+
+Deterministic signals, strongest first:
+
+1. **Declared links:** tracker blockers, parent and sub-issues and duplicates
+   (`DependencyAudit`, the goal chain), and inferred edges above their
+   confidence threshold.
+2. **File overlap:** files named in this issue's plan steps, or this run's own
+   diff on a retry or continuation, against the diffs of the other live runs
+   (`WorktreeDiff`) and the files in recent plans.
+3. **Answered questions:** entries in the answers log (§4.2) that match this
+   issue.
+4. **Text similarity:** BM25 over the tracker store's titles and descriptions,
+   plan step titles, handoff titles and the issues behind merged PRs; fused
+   with embeddings by reciprocal rank when `memory.search: hybrid` is on
+   (memory's machinery). The descriptions are indexed, never printed.
+
+Ties go to the most recently active item. Terminal issues older than
+`related.max_age_days` (default 90) are left out unless declared.
+
+### 3.3 Where it runs
+
+The index is built off the event loop, on the tracker store's sync and when
+plans, handoffs or answers change, into a cache with its own lock (not
+`State`). `startRun` only reads the cache, like memory's selection reads its
+vector cache. An index that is not ready yet gives no block, never a wait.
+`related.*` is load-time config, not in the `cfgMu` allowlist.
+
+### 3.4 Cost
+
+No model calls. Memory: one inverted index over the tracked issues (titles and
+descriptions are already in the store file).
+
+## 4. Layer 2: the manager answers with research
+
+### 4.1 A research action for agents
+
+A new grant-scoped agent action, `research`, read-only:
+
+- `search_work {query, limit}`: matches across tracked issues, plans, handoff
+  titles, PR outcomes, memory and the answers log, each as identifier, kind,
+  title, state, link and a short redacted snippet.
+- `read_work {id}`: one item in full: an issue's description and its last
+  comments (a by-ID read, so it goes to the tracker), a plan, a handoff or an
+  answered question.
+
+Results come back as delimited, redacted, size-bounded data blocks marked as
+untrusted. Only the agent that asked sees them: they never enter another run's
+prompt. Like every agent action, `research` reaches the daemon through the
+token-gated `/api/v1/agent-actions/{id}/` routes and only for a profile whose
+`allowed_actions` lists it.
+
+### 4.2 The answers log
+
+Every answered question is kept: the issue, the question (its first lines,
+redacted), the answer, who answered (person, Slack, the manager) and when.
+It is written by the `EventProvideInput` handler's hand-off to a goroutine,
+like memory usage, to `.itervox/answers.jsonl` with its own lock (not
+`State`), bounded (1000 entries, 180 days). It feeds `search_work`, related
+work (§3.2) and the manager's consistency check ("this was answered on DEMO-9:
+…").
+
+### 4.3 The manager profile and its rules
+
+`itervox init --template manager` (and `full`) writes:
+
+```yaml
+# WORKFLOW.md, agent.profiles
+manager:
+  command: claude
+  soul_file: .itervox/agents/manager/SOUL.md
+  instructions_file: .itervox/agents/manager/INSTRUCTIONS.md
+  allowed_actions: [comment, provide_input, create_issue, memory_search, research]
+  create_issue_state: Backlog   # follow-ups wait for a person to promote them
+  push: daemon                  # it can never push
+```
+
+and three automations: `input_required` (answer or draft), `run_failed`
+(explain, and file a follow-up if the fix is separate work) and `pr_merged`
+(file the leftovers the handoffs name, at most three). Without the `research`
+action, this exact profile and these rules already pass `itervox doctor` on
+v0.3.3 and on the current branch; the template adds `research` once it exists.
+
+### 4.4 How a question flows
+
+```
+worker asks ──► Needs you entry ──► manager automation fires
+                                        │ research: search_work / read_work
+                                        ▼
+                     ┌──────────── can the project settle it? ───────────┐
+                     │ yes                                                │ no (product, security,
+                     ▼                                                    │ money, data, or unsure)
+      manager.answer_mode: suggest            manager.answer_mode: answer │
+      draft + sources on the entry;           provide_input with sources; ▼
+      a person sends or edits it              the run resumes             comment: the question,
+                                                                          what it would choose;
+                                                                          the entry stays for you
+```
+
+`suggest` is the default: the Needs you row shows the manager's draft and its
+sources, and one click sends it. `answer` lets the manager reply on its own;
+its reply is mirrored to the tracker like a person's and the feed records it
+as `via: agent`. Either way a guardrail approval is never answered: the event
+loop already refuses an agent's provide-input for one.
+
+## 5. Layer 3: learning through the existing gates
+
+- A person who corrects or rewrites a manager answer produces a correction the
+  lesson detector already watches (#203); its lesson is proposed for approval.
+- The detector must count only people. Today `observeInputReply` sees every
+  provide-input, an agent's (`FromAgent`, the input responder's) included, so
+  an agent's answer is recorded as a human correction. Layer 2 skips agent
+  answers there before the manager answers anything.
+- A question answered the same way three times proposes a memory entry
+  ("Totals round half-up to the cent").
+- A project-level fact the manager keeps needing proposes a brief section
+  through the knowledge proposals flow.
+
+Nothing the manager learns reaches a prompt without an approval.
+
+## 6. Safety
+
+- **Untrusted text stays contained.** Layer 1 prints titles and links only.
+  Other issues' text is read only by the manager, through `research`, as
+  delimited data. What leaves the manager is a short answer with its sources,
+  visible on the tracker, and in `suggest` mode a person sends it.
+- **Approvals stay human.** Enforced today in the event loop (`FromAgent`).
+- **A narrow manager.** No push (`push: daemon`), no state moves, no dispatch,
+  no merge; its issues land in Backlog.
+- **One project.** `research` reads the tracked scope and Itervox's own
+  records, nothing across projects.
+- **Pinned by tests:** `TestRelatedBlockHasNoForeignIssueText`,
+  `TestNoRelatedBlockIsByteIdenticalToBefore`,
+  `TestResearchResultsAreDelimitedRedactedAndBounded`,
+  `TestResearchRefusedWithoutTheAction`, and the existing
+  `TestNoProjectWideTrackerTextWithoutApprovedBrief`.
+
+## 7. Cost
+
+- Layer 1: no model calls.
+- Layer 2: one manager turn per question, failed run or merged PR, bounded by
+  the automation queue and its cooldowns; `research` reads by ID cost tracker
+  requests (one per `read_work` of an issue). The manager can run on a smaller
+  or local model (`model_server`) since it reads more than it writes.
+- Layer 3: no extra runs.
+
+## 8. Is a manager overkill?
+
+The version that would be is an AI in every decision: choosing what runs next,
+reordering the queue, approving pushes, with workers waiting on it live. It
+would add a model call and a delay to every event, repeat one bad judgment
+across the board, and let any issue's text steer every agent. Itervox's
+scheduler is deterministic on purpose, and approvals are human on purpose.
+
+What is not overkill is context. Layer 1 is the part every user benefits from,
+at no model cost; layer 2 spends a model turn only when an agent is already
+stuck and a person would otherwise be interrupted. That is the order to build
+in, and layer 2 ships in `suggest` mode first.
+
+## 9. Alternatives considered
+
+- **The manager crawls Linear or GitHub itself** (a pack can attach a tracker
+  MCP server today): duplicates the tracker store, puts credentials in the
+  agent and widens what it can be tricked into reading. Kept for research
+  outside the project only.
+- **One long-lived manager session** receiving every event as a steering
+  message: continuity across events, but a running model per project, one
+  point of failure and unbounded context. Revisit if layer 2's one-turn
+  manager misses context it needs.
+- **Full related issues in every prompt:** tokens on every run and a prompt
+  injection path from any issue to every agent.
+- **Embeddings only:** needs an endpoint; BM25 works everywhere, and hybrid is
+  used when configured.
+
+## 10. Rollout
+
+1. **Layer 1** behind `related.enabled` (off by default for one release, then
+   on), with a **Related** section in the dashboard's issue detail from the
+   same data (`GET /api/v1/issues/{identifier}/related`, viewer scope).
+2. **Layer 2:** the answers log, the `research` action, the manager template,
+   and the Needs you draft view for `suggest` mode.
+3. **Layer 3:** repeated-answer and brief proposals.
+
+## 11. Open questions
+
+- `suggest` or `answer` as the default once suggest has been used for a
+  while.
+- Whether `.itervox/answers.jsonl` is committable, so a team shares one set of
+  answers, or runtime-only (answers can contain more than issue text does).
+- How many related items help before they distract; start at 5.
+- Comments are not in the store's list reads; whether to index managed
+  question/answer comments only, or fetch more by ID.
+- A hub-level manager across a machine's projects: the hub already sees every
+  project, but cross-project context needs its own trust rules.
