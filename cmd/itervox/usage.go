@@ -161,9 +161,14 @@ Commands:
           token (itervox token create --hub). --no-hub opts a daemon out.
              slack setup   print the Slack app manifest, store the app and
                            bot tokens (echo off) and pick a channel per
-                           project (--json: JSON manifest; --manifest-only)
-             slack status  tokens set or missing, hub.slack settings and
-                           each project's channel (--json)
+                           project (--json: JSON manifest; --manifest-only;
+                           --drafts personal: the personal-drafts manifest)
+             slack status  tokens set or missing, hub.slack settings, each
+                           project's channel and who signed in (--json)
+             slack connect sign in with your own Slack account, for
+                           drafted answers in your own message box
+                           (--redirect-url, --scopes, --no-browser)
+             slack disconnect  remove and revoke a sign-in (--user U...)
 
   mcp     Serve the board and memory of this project's running daemon to
           an MCP client over stdio (claude mcp add itervox -- itervox mcp).
