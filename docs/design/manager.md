@@ -4,9 +4,11 @@
 with embeddings fused into text matching under hybrid search and Linear's
 duplicates as declared links; GitHub and local issues have no duplicates to
 read), research, drafted answers on every surface including Slack's thread
-reply, the answers log, the manager template, and repeated answers proposing
-memory (§5). Not built yet: a project fact the manager keeps needing
-proposing a brief section (§5), and the opt-in real Slack drafts (§4.5).
+reply, the answers log, the manager template, repeated answers proposing
+memory (§5), and the opt-in real Slack drafts (§4.5,
+`hub.slack.drafts: personal`; built against Slack's MCP server as it is
+reported and tested with fakes only, so see its unknowns). Not built yet: a
+project fact the manager keeps needing proposing a brief section (§5).
 Decided 2026-12-18: the manager suggests answers and a person sends them
 (§4.4).
 **Date:** 2026-12-18
@@ -389,10 +391,31 @@ ready-to-send reply, for the people who turn it on:
   revoked, the workspace blocks Slack's MCP server, or a draft already sits in
   that thread, which third parties report Slack will not overwrite), the hub
   posts the ready-to-send reply instead.
-- **Unknowns to settle first.** Which Slack permission the draft tool needs
-  (Slack's docs do not say); whether a draft can be taken out of someone's box
-  once another person has answered; and whether workspaces that granted
-  today's three bot permissions will accept reading thread messages.
+- **What is known.** Slack's docs site could not be reached from the build
+  machine, so this comes from search results quoting it and from other MCP
+  clients' setup notes. Slack's MCP server takes the app's own client ID and
+  secret (confidential OAuth, no dynamic registration); its user-token
+  endpoints are `https://slack.com/oauth/v2_user/authorize` and
+  `oauth.v2.user.access`, which takes PKCE's `code_verifier`. An app turns
+  the server on under Agents & AI Apps, or with the manifest key
+  `settings.is_mcp_enabled`. Third-party catalogs list
+  `slack_send_message_draft`, which saves a draft to Drafts & Sent without
+  sending it, and community notes say it does not overwrite a draft that is
+  already there (error `draft_already_exists`; `attached_draft_exists` was
+  not found in any source, and both are handled).
+- **Still unknown.** The draft tool's scope: Slack's table lists `chat:write`
+  for sending and scheduling, with no row for drafts, so `connect` asks for
+  `chat:write` and `--scopes` changes it. The tool's argument names (read
+  from `tools/list` at run time). Whether Slack accepts an `http://localhost`
+  redirect URL (its docs say `https`; MCP clients are reported to use
+  localhost), so the redirect URL is configurable and the browser's address
+  can be pasted back. Whether a draft can be taken out of someone's box once
+  another person has answered: no tool for it was reported, so the drafts
+  stay. Whether workspaces that granted today's three bot permissions will
+  accept reading thread messages.
+- **How the build copes.** Each of these is read or checked at run time and
+  falls back to the ready-to-send reply; `connect` checks the tool with the
+  person's own token and says what is missing.
 
 ## 5. Layer 3: learning through the existing gates
 
@@ -432,7 +455,11 @@ Nothing the manager learns reaches a prompt without an approval.
   `TestResearchResultsAreDelimitedRedactedAndBounded`,
   `TestResearchRefusedWithoutTheAction`, `TestSuggestionNeverAnswersTheQuestion`,
   `TestSuggestedFeedEventCarriesNoText`, `TestSlackDraftOpensInItsOwnReplyBox`,
-  `TestSlackDraftSendIsAPersonsAnswer`, and the existing
+  `TestSlackDraftSendIsAPersonsAnswer`, for the opt-in Slack drafts
+  `TestSlackThreadMessageAnswersOnce`,
+  `TestSlackThreadMessageNeverAnswersAnApprovalOrAnAnsweredQuestion`,
+  `TestSlackPersonalDraftFallsBackToTheReadyToSendReply` and
+  `TestHubSlackConnectRefusesPeopleOutsideTheAllowList`, and the existing
   `TestNoProjectWideTrackerTextWithoutApprovedBrief`.
 
 ## 7. Cost

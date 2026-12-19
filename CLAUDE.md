@@ -145,8 +145,24 @@ notification kind routed to Slack by default) is posted in its question's
 thread with a box that opens with the draft (`internal/hub/slack/drafts.go`);
 the box is signed like any reply box, and the channel's per-request message
 refs (bounded, expiring with the action TTL) are hub-side state used only to
-thread the draft and mark both messages answered. Slack tokens live in
-`~/.itervox/hub/.env`, never in settings or logs.
+thread the draft and mark both messages answered. With `hub.slack.drafts:
+personal` (load-time, not in the cfgMu allowlist) the draft goes instead to
+each signed-in allowed person's own message box, through Slack's MCP server
+with that person's user token (`personal.go`, `mcp.go`: the tool is found
+with `tools/list`, bounded timeouts, and any failure posts the ready-to-send
+reply), and the first message an allowed person writes in a pending,
+non-approval question's thread is the answer (`thread.go`): bound by the
+request refs (posted channel, question ts and the question's digest) instead
+of a signed value, claimed once per question message, and sent as
+provide-input with `via: "slack"`. Message events are filtered on the Socket
+Mode reader before any goroutine is taken, and their text is never logged.
+Slack tokens live in `~/.itervox/hub/.env`, never in settings or logs: the
+app and bot tokens, and for personal drafts the app's client ID and secret
+and each person's user token, `ITERVOX_SLACK_USER_TOKEN_<user ID>`, written
+by `itervox hub slack connect` (`cmd/itervox/hub_slack_connect.go`: OAuth
+with PKCE and the app's credentials, endpoints from the MCP server's metadata
+and on slack.com only, allow-listed users only; `disconnect` removes and
+revokes) and re-read by the hub for each draft.
 
 ### `orchestrator.State` is a value type
 
@@ -655,7 +671,8 @@ self-merge (PATH shims for `git`, `gh`, `glab`), and a human approval for
   pre-approves one command for one run, spent by an exclusive marker in the
   run's guardrails dir (`spendPreApproval`). Every answer path — dashboard /
   Mac provide-input and dismiss, tracker reply (`applyReplyChecks`), Slack
-  (`hub.MemberActions`), the hub proxy, `itervox run --approve` — decides
+  (`hub.MemberActions`: buttons, reply boxes and, with personal drafts,
+  thread messages), the hub proxy, `itervox run --approve` — decides
   that one request and never saves a setting or writes WORKFLOW.md, the
   settings or rules layers, playbooks, profiles or the referee policy: those
   writes are admin routes, which the hub refuses. Pinned by

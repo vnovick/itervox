@@ -41,10 +41,11 @@ type message struct {
 	// request names the waiting request the message carries a reply box
 	// for (requestKey; "" for anything else): Send remembers where it was
 	// posted. draft marks the draft's own message, drafted a message that
-	// shows a drafted answer.
+	// shows a drafted answer, and digest is the question's (questionDigest).
 	request string
 	draft   bool
 	drafted bool
+	digest  string
 }
 
 // runContext is the part of a member's GET /api/v1/issues/{id}/context
@@ -110,20 +111,36 @@ func (c *Channel) Send(ctx context.Context, n hub.Notification) error {
 		return nil
 	}
 	for _, g := range groups {
+		if g.n.Kind == hub.KindInputSuggested && c.personal() {
+			if err := c.sendPersonalDraft(ctx, g.n, g.channel); err != nil {
+				return err
+			}
+			continue
+		}
 		msg, ok := c.render(ctx, g.n, g.channel)
 		if !ok {
 			continue
 		}
-		posted, err := c.postMessage(ctx, g.channel, msg)
-		if err != nil {
-			if permanent(err) {
-				c.log.Warn("hub: slack: notification dropped", "project", n.Project, "kind", n.Kind, "channel", g.channel, "error", err)
-				continue
-			}
+		if err := c.post(ctx, g.n, g.channel, msg); err != nil {
 			return err
 		}
-		c.remember(msg.request, g.channel, posted.TS, msg.draft, msg.drafted)
 	}
+	return nil
+}
+
+// post sends msg to channel and remembers a request's message. A Web API
+// error a retry cannot fix is logged and the message dropped (nil); any
+// other error is returned for the hub to retry.
+func (c *Channel) post(ctx context.Context, n hub.Notification, channel string, msg message) error {
+	posted, err := c.postMessage(ctx, channel, msg)
+	if err != nil {
+		if permanent(err) {
+			c.log.Warn("hub: slack: notification dropped", "project", n.Project, "kind", n.Kind, "channel", channel, "error", err)
+			return nil
+		}
+		return err
+	}
+	c.remember(channel, msg, posted)
 	return nil
 }
 
@@ -188,7 +205,7 @@ func (c *Channel) render(ctx context.Context, n hub.Notification, channel string
 	if n.Kind == hub.KindInputRequired || n.Kind == hub.KindGuardrailApproval {
 		req := c.requestBlocks(ctx, n)
 		msg.Blocks = append(msg.Blocks, req.blocks...)
-		msg.request, msg.drafted = req.key, req.drafted
+		msg.request, msg.drafted, msg.digest = req.key, req.drafted, req.digest
 		if req.lanes {
 			link = lanesLink(link)
 		}
@@ -220,16 +237,19 @@ type requestView struct {
 	blocks []block
 	// lanes marks a held push with reasons (its link opens the Lanes view).
 	lanes bool
-	// key names the request when the message carries a reply box, and
-	// drafted marks a box that opens with the drafted answer.
+	// key names the request when the message carries a reply box,
+	// drafted marks a box that opens with the drafted answer, and digest
+	// is the question's (questionDigest).
 	key     string
 	drafted bool
+	digest  string
 }
 
 // requestBlocks are the question and controls of an input request or a
 // guardrail approval; none when the member cannot confirm it is pending.
 // A question whose drafted answer is already there (a retry after Slack
-// was unreachable, say) gets it in its reply box.
+// was unreachable, say) gets it in its reply box, except with drafts:
+// personal, where the draft goes to people's own boxes (personal.go).
 func (c *Channel) requestBlocks(ctx context.Context, n hub.Notification) requestView {
 	var out requestView
 	members := c.actions()
@@ -270,7 +290,7 @@ func (c *Channel) requestBlocks(ctx context.Context, n hub.Notification) request
 		return out
 	}
 	label, initial := "Reply", ""
-	if d := usableDraft(rc); d != nil {
+	if d := usableDraft(rc); d != nil && !c.personal() {
 		out.blocks = append(out.blocks, draftBlocks(d)...)
 		label, initial, out.drafted = "Send this answer (edit it first if you like)", draftInitialValue(d), true
 	}
@@ -279,7 +299,8 @@ func (c *Channel) requestBlocks(ctx context.Context, n hub.Notification) request
 		return out
 	}
 	out.blocks = append(out.blocks, box)
-	out.key = requestKey(ref.Project, n.Identifier, rc.Run.RunID)
+	out.key = requestKey(ref.Project, ref.Key(), n.Identifier, rc.Run.RunID)
+	out.digest = questionDigest(rc.Run.PendingInput)
 	return out
 }
 

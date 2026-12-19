@@ -2,6 +2,8 @@ package slack
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"time"
 
@@ -34,25 +36,37 @@ const (
 
 // requestRef is where one waiting request's messages are: the question's
 // and, once posted, the draft's thread reply. drafted records that a draft
-// was shown (in the thread, or already in the question's own box), so it
-// is posted once.
+// was shown (in the thread, in the question's own box, or in people's own
+// boxes), so it is shown once. The ref also binds the question's thread to
+// the request for a thread answer (thread.go): channelID is the channel
+// Slack posted in (a DM's D… when the destination is a user ID) and digest
+// the question it was posted for.
 type requestRef struct {
-	channel  string
-	question string
-	draft    string
-	drafted  bool
-	expires  time.Time
+	channel   string
+	channelID string
+	question  string
+	digest    string
+	draft     string
+	drafted   bool
+	expires   time.Time
 }
 
-// requestKey names a waiting request: its project, issue and run.
-func requestKey(project, identifier, runID string) string {
-	return project + "\x00" + identifier + "\x00" + runID
+// requestKey names a waiting request: its project, member, issue and run.
+func requestKey(project, memberKey, identifier, runID string) string {
+	return project + "\x00" + memberKey + "\x00" + identifier + "\x00" + runID
 }
 
-// remember records where a request's message was posted: the question's
-// (draft false) or the draft's thread reply (draft true).
-func (c *Channel) remember(key, channel, ts string, draft, drafted bool) {
-	if key == "" || ts == "" {
+// questionDigest names a question's text, so a thread answers only the
+// question it was posted for (a run may ask again).
+func questionDigest(question string) string {
+	sum := sha256.Sum256([]byte(question))
+	return hex.EncodeToString(sum[:8])
+}
+
+// remember records where a request's message was posted to channel: the
+// question's (m.draft false) or the draft's thread reply (m.draft true).
+func (c *Channel) remember(channel string, m message, posted postedMessage) {
+	if m.request == "" || posted.TS == "" {
 		return
 	}
 	c.mu.Lock()
@@ -63,22 +77,41 @@ func (c *Channel) remember(key, channel, ts string, draft, drafted bool) {
 			delete(c.refs, k)
 		}
 	}
-	r := c.refs[key]
+	r := c.refs[m.request]
 	if r.channel != "" && r.channel != channel {
 		r = requestRef{} // routed to another channel since: start again there
 	}
-	r.channel = channel
-	if draft {
-		r.draft = ts
-	} else {
-		r.question = ts
+	if !m.draft && r.question != "" && r.question != posted.TS {
+		r = requestRef{} // the run asked again: a new question, a new draft
 	}
-	r.drafted = r.drafted || drafted || draft
+	r.channel = channel
+	if posted.Channel != "" {
+		r.channelID = posted.Channel
+	} else if r.channelID == "" {
+		r.channelID = channel
+	}
+	if m.draft {
+		r.draft = posted.TS
+	} else {
+		r.question, r.digest = posted.TS, m.digest
+	}
+	r.drafted = r.drafted || m.drafted || m.draft
 	r.expires = now.Add(c.cfg.ActionTTL)
-	if _, known := c.refs[key]; !known && len(c.refs) >= maxRequestRefs {
+	if _, known := c.refs[m.request]; !known && len(c.refs) >= maxRequestRefs {
 		c.evictOldestLocked()
 	}
-	c.refs[key] = r
+	c.refs[m.request] = r
+}
+
+// markDrafted records that a request's draft was shown (in people's own
+// boxes), so a repeated notification shows it no more.
+func (c *Channel) markDrafted(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r, ok := c.refs[key]; ok {
+		r.drafted = true
+		c.refs[key] = r
+	}
 }
 
 // evictOldestLocked drops the ref closest to expiry. c.mu is held.
@@ -185,7 +218,7 @@ func (c *Channel) renderDraft(ctx context.Context, n hub.Notification, channel s
 	if d == nil {
 		return message{}, false
 	}
-	key := requestKey(ref.Project, n.Identifier, rc.Run.RunID)
+	key := requestKey(ref.Project, ref.Key(), n.Identifier, rc.Run.RunID)
 	known, have := c.requestRefOf(key)
 	if have && known.drafted && known.channel == channel {
 		return message{}, false // already shown here
@@ -235,11 +268,10 @@ func (c *Channel) replyBox(ref hub.MemberRef, identifier, runID, label, initial 
 	}, true
 }
 
-// markOthersDone marks a request's other message answered too (the
-// question when the draft's box answered, and the other way round), then
-// forgets the request.
-func (c *Channel) markOthersDone(ctx context.Context, a action, answeredTS string, msg message) {
-	key := requestKey(a.Project, a.Identifier, a.RunID)
+// markOthersDone marks a request's messages answered (all but
+// answeredTS, the one already updated: the question when the draft's box
+// answered, and the other way round), then forgets the request.
+func (c *Channel) markOthersDone(ctx context.Context, key, answeredTS string, msg message) {
 	r, ok := c.requestRefOf(key)
 	if !ok {
 		return
@@ -249,7 +281,7 @@ func (c *Channel) markOthersDone(ctx context.Context, a action, answeredTS strin
 		if ts == "" || ts == answeredTS {
 			continue
 		}
-		if err := c.updateMessage(ctx, r.channel, ts, msg); err != nil {
+		if err := c.updateMessage(ctx, r.channelID, ts, msg); err != nil {
 			c.log.Debug("hub: slack: could not update the request's other message", "error", err)
 		}
 	}

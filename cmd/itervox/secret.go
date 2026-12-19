@@ -209,7 +209,6 @@ func resolveEnvLink(path string) string {
 func setEnvSecret(path, key, value string, replace bool) error {
 	path = resolveEnvLink(path)
 	info, statErr := os.Stat(path)
-	ownerDir := filepath.Dir(path)
 	raw, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -254,14 +253,21 @@ func setEnvSecret(path, key, value string, replace bool) error {
 	if err != nil || after[key] != value || !sameOtherValues(before, after, key) {
 		return fmt.Errorf("%s: cannot set %s without changing other lines of the file (is %s inside a multi-line value?); edit it by hand, nothing saved", path, key, key)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	return writeEnvFile(path, content, info, statErr)
+}
+
+// writeEnvFile writes a dotenv file atomically, mode 0600. It keeps the
+// owner of the file it replaces (info, statErr: its Stat before the
+// edit), so a root-run rotation stays readable by the service user; a
+// new file takes its directory's owner.
+func writeEnvFile(path, content string, info os.FileInfo, statErr error) error {
+	ownerDir := filepath.Dir(path)
+	if err := os.MkdirAll(ownerDir, 0o755); err != nil {
 		return err
 	}
 	if err := atomicfs.WriteFile(path, []byte(content), 0o600); err != nil {
 		return err
 	}
-	// Keep the owner (a root-run rotation stays readable by the service
-	// user); a new file takes its directory's owner.
 	if statErr != nil {
 		info, statErr = os.Stat(ownerDir)
 	}
@@ -273,6 +279,45 @@ func setEnvSecret(path, key, value string, replace bool) error {
 		}
 	}
 	return nil
+}
+
+// unsetEnvSecret removes key from the dotenv file at path (every line
+// that assigns it), proving no other value changed; a key that is not
+// there is not an error. Written like setEnvSecret.
+func unsetEnvSecret(path, key string) error {
+	path = resolveEnvLink(path)
+	info, statErr := os.Stat(path)
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	before, err := parseEnv(string(raw))
+	if err != nil {
+		return fmt.Errorf("%s %w", path, err)
+	}
+	if _, ok := before[key]; !ok {
+		return nil
+	}
+	var kept []string
+	for _, l := range strings.Split(strings.TrimRight(string(raw), "\n"), "\n") {
+		k, _, ok := strings.Cut(strings.TrimSpace(l), "=")
+		if ok && strings.TrimSpace(strings.TrimPrefix(k, "export ")) == key {
+			continue
+		}
+		kept = append(kept, l)
+	}
+	content := strings.Join(kept, "\n")
+	if content != "" {
+		content += "\n"
+	}
+	after, err := parseEnv(content)
+	if _, still := after[key]; err != nil || still || len(after) != len(before)-1 || !sameOtherValues(before, after, key) {
+		return fmt.Errorf("%s: cannot remove %s without changing other lines of the file; edit it by hand, nothing changed", path, key)
+	}
+	return writeEnvFile(path, content, info, statErr)
 }
 
 // sameOtherValues reports whether a and b agree on every variable but key.

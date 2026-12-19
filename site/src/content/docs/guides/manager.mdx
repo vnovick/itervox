@@ -135,7 +135,7 @@ command or a push stays a person's decision.
 | `itervox watch` | `draft by manager: …` and `from: …` under the question (first three lines) | Read only: reply with `itervox reply`; the printed command never carries the draft |
 | Desktop app menu | `question, draft ready` | Opens the dashboard at the issue |
 | VS Code / Cursor | "A drafted answer is ready." | **Send draft…** shows the whole draft first; **Reply…** starts from it |
-| Slack | A reply in the question's thread with the draft already in its box | Press Enter, or change the text first |
+| Slack | A reply in the question's thread with the draft already in its box (opt-in: an unsent draft in your own message box) | Press Enter, or change the text first (opt-in: edit and send it in Slack) |
 
 With `agent.inline_input` on, dashboard replies are off: the draft is shown,
 and you answer in your tracker as before.
@@ -155,6 +155,12 @@ as a person's answer (`via: "slack"`). It is routed by the hub's
 `input_suggested` notification kind, on for Slack and off for push and
 desktop by default (the question itself already reached them). See
 [Slack](/guides/slack/) and [Notifications](/guides/hub/).
+
+Opt-in: with `hub.slack.drafts: personal`, the draft goes into your own
+Slack message box in the question's thread instead, as an unsent draft you
+edit in Slack and send yourself; your thread message is the answer. Each
+person signs in once with `itervox hub slack connect`. See [Drafts in your
+own message box](/guides/slack/#drafts-in-your-own-message-box-opt-in).
 
 ## What the manager may do
 

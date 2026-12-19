@@ -421,3 +421,23 @@ func TestDesktopNotificationsStreamOnHubEvents(t *testing.T) {
 	notes, _ = th.h.desktop.after(99) // the hub restarted: ids began again
 	assert.Len(t, notes, 2)
 }
+
+// TestNotificationTestNeverRepeatsAChannelsError: a channel's send error
+// (which could name a credential, such as a Slack user token) never
+// reaches the hub's API answer; GET /hub/api/v1/notifications reports only
+// that the channel is set up.
+func TestNotificationTestNeverRepeatsAChannelsError(t *testing.T) {
+	canary := "xoxp" + "-1-U0ME-hub-api-canary-token-0000000000"
+	ch := &recordingChannel{name: ChannelSlack, fail: errors.New("slack: MCP refused " + canary)}
+	th := startTestHub(t, Config{Channels: []Channel{ch}})
+	resp := doHub(t, th.ts.URL+"/hub/api/v1/notifications/test", http.MethodPost, th.secrets[apitokens.ScopeOperator],
+		strings.NewReader(`{"channel":"slack"}`))
+	assert.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	body := readBody(t, resp)
+	assert.NotContains(t, body, canary)
+	assert.NotContains(t, body, "xoxp-")
+	resp = doHub(t, th.ts.URL+"/hub/api/v1/notifications", http.MethodGet, th.secrets[apitokens.ScopeAdmin], nil)
+	body = readBody(t, resp)
+	assert.Contains(t, body, `{"name":"slack","available":true}`)
+	assert.NotContains(t, body, "xoxp-")
+}
