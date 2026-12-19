@@ -5,18 +5,36 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/vnovick/itervox/internal/gitexec"
 )
 
 // diff.go — #215: a worktree's changes against the merge base with its
 // base branch, for GET /api/v1/issues/{identifier}/diff and the run
-// context's changed files. Every git call goes through gitexec; callers
-// run these off the event loop under a timeout.
+// context's changed files. Every git call goes through gitexec (readGit);
+// callers run these off the event loop under a timeout.
+
+// readGit is a read-only git call in a worktree an agent may be writing to
+// at the same time (a live run's). It never writes the index: `git diff`
+// refreshes the index by default, taking index.lock and rewriting the file,
+// whenever a tracked file's stat changed but not its content, and optional
+// locks off do not stop that (git 2.43), so diff.autoRefreshIndex is off
+// too. A refresh would make the agent's own `git add` fail on the lock, and
+// a diff killed by its timeout would leave the lock behind. The summary is
+// the same either way: --numstat compares content, and statuses are read
+// only for its paths.
+func readGit(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := gitexec.Command(ctx, dir, append([]string{"-c", "diff.autoRefreshIndex=false"}, args...)...)
+	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
+	return cmd
+}
 
 // Diff errors.
 var (
@@ -79,7 +97,7 @@ type FileDiff struct {
 // DiffAgainstBase lists the worktree's changes against the merge base of
 // HEAD with the first of bases that has one.
 func DiffAgainstBase(ctx context.Context, wsPath string, bases []string) (DiffSummary, error) {
-	if out, err := gitexec.Command(ctx, wsPath, "rev-parse", "--is-inside-work-tree").Output(); err != nil || strings.TrimSpace(string(out)) != "true" {
+	if out, err := readGit(ctx, wsPath, "rev-parse", "--is-inside-work-tree").Output(); err != nil || strings.TrimSpace(string(out)) != "true" {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return DiffSummary{}, ctxErr
 		}
@@ -90,7 +108,7 @@ func DiffAgainstBase(ctx context.Context, wsPath string, bases []string) (DiffSu
 		if b == "" || strings.HasPrefix(b, "-") {
 			continue
 		}
-		out, err := gitexec.Command(ctx, wsPath, "merge-base", b, "HEAD").Output()
+		out, err := readGit(ctx, wsPath, "merge-base", b, "HEAD").Output()
 		if err == nil && strings.TrimSpace(string(out)) != "" {
 			sum.Base, sum.MergeBase = b, strings.TrimSpace(string(out))
 			break
@@ -102,11 +120,11 @@ func DiffAgainstBase(ctx context.Context, wsPath string, bases []string) (DiffSu
 	if sum.MergeBase == "" {
 		return DiffSummary{}, ErrDiffBaseNotFound
 	}
-	numstat, err := gitexec.Command(ctx, wsPath, "diff", "--no-renames", "--no-ext-diff", "--numstat", "-z", sum.MergeBase, "--").Output()
+	numstat, err := readGit(ctx, wsPath, "diff", "--no-renames", "--no-ext-diff", "--numstat", "-z", sum.MergeBase, "--").Output()
 	if err != nil {
 		return DiffSummary{}, fmt.Errorf("workspace: diff --numstat: %w", err)
 	}
-	nameStatus, err := gitexec.Command(ctx, wsPath, "diff", "--no-renames", "--no-ext-diff", "--name-status", "-z", sum.MergeBase, "--").Output()
+	nameStatus, err := readGit(ctx, wsPath, "diff", "--no-renames", "--no-ext-diff", "--name-status", "-z", sum.MergeBase, "--").Output()
 	if err != nil {
 		return DiffSummary{}, fmt.Errorf("workspace: diff --name-status: %w", err)
 	}
@@ -118,7 +136,7 @@ func DiffAgainstBase(ctx context.Context, wsPath string, bases []string) (DiffSu
 		}
 		sum.Files = append(sum.Files, f)
 	}
-	untracked, err := gitexec.Command(ctx, wsPath, "ls-files", "--others", "--exclude-standard", "-z").Output()
+	untracked, err := readGit(ctx, wsPath, "ls-files", "--others", "--exclude-standard", "-z").Output()
 	if err != nil {
 		return DiffSummary{}, fmt.Errorf("workspace: ls-files --others: %w", err)
 	}
@@ -186,7 +204,8 @@ func parseNameStatusZ(out []byte) map[string]string {
 }
 
 // untrackedFile describes an untracked path: binary when its head holds a
-// NUL, else its line count (left 0 above untrackedCountMaxBytes).
+// NUL, else its line count (left 0 above untrackedCountMaxBytes). Only a
+// regular file is read (openRegular).
 func untrackedFile(wsPath, rel string) DiffFile {
 	f := DiffFile{Path: rel, Status: DiffUntracked}
 	full := filepath.Join(wsPath, rel)
@@ -194,11 +213,16 @@ func untrackedFile(wsPath, rel string) DiffFile {
 	if err != nil || !info.Mode().IsRegular() {
 		return f
 	}
-	if info.Size() > untrackedCountMaxBytes {
-		f.Binary = sniffBinary(full)
+	fh, err := openRegular(full)
+	if err != nil {
 		return f
 	}
-	data, err := os.ReadFile(full)
+	defer func() { _ = fh.Close() }()
+	if info.Size() > untrackedCountMaxBytes {
+		f.Binary = sniffBinary(fh)
+		return f
+	}
+	data, err := io.ReadAll(fh)
 	if err != nil {
 		return f
 	}
@@ -213,15 +237,30 @@ func untrackedFile(wsPath, rel string) DiffFile {
 	return f
 }
 
-func sniffBinary(path string) bool {
-	fh, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = fh.Close() }()
+// sniffBinary reports whether the head of fh holds a NUL.
+func sniffBinary(fh io.Reader) bool {
 	buf := make([]byte, untrackedSniffBytes)
-	n, _ := fh.Read(buf)
+	n, _ := io.ReadFull(fh, buf)
 	return bytes.IndexByte(buf[:n], 0) >= 0
+}
+
+// errNotRegular: openRegular found something other than a regular file.
+var errNotRegular = errors.New("workspace: not a regular file")
+
+// openRegular opens path for reading when it is a regular file, and never
+// blocks: the caller checked the type by name, but an agent writing its
+// worktree can swap a FIFO in after that, and a plain open of a FIFO waits
+// for a writer, which no context interrupts.
+func openRegular(path string) (*os.File, error) {
+	fh, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := fh.Stat(); err != nil || !fi.Mode().IsRegular() {
+		_ = fh.Close()
+		return nil, errNotRegular
+	}
+	return fh, nil
 }
 
 // cappedBuffer keeps the first limit bytes written and counts the rest.
@@ -264,7 +303,7 @@ func FileDiffAgainst(ctx context.Context, wsPath string, sum DiffSummary, file s
 		cmdArgs = []string{"diff", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", sum.MergeBase, "--", f.Path}
 	}
 	capped := &cappedBuffer{limit: maxBytes}
-	cmd := gitexec.Command(ctx, wsPath, cmdArgs...)
+	cmd := readGit(ctx, wsPath, cmdArgs...)
 	cmd.Stdout = capped
 	if err := cmd.Run(); err != nil {
 		// --no-index exits 1 when the files differ, which they always do.

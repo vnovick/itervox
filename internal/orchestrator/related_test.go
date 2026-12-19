@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,7 +30,7 @@ const relatedForeignSecret = "lin_api_cccccccccccccccccccccccccccccccc"
 // relatedForeignMarks are texts only other issues' descriptions, comments,
 // plans and handoffs hold.
 var relatedForeignMarks = []string{"FOREIGN-DESC-MARK", "FOREIGN-COMMENT-MARK", "FOREIGN-DESC3-MARK",
-	"FOREIGN-PLAN-MARK", relatedForeignSecret}
+	"FOREIGN-PLAN-MARK", "FOREIGN-HANDOFF-MARK", relatedForeignSecret}
 
 func relatedOnCfg() config.RelatedConfig {
 	return config.RelatedConfig{Enabled: true, MaxItems: config.DefaultRelatedMaxItems,
@@ -267,17 +268,29 @@ func TestNoRelatedBlockIsByteIdenticalToBefore(t *testing.T) {
 }
 
 // TestRelatedBlockHasNoForeignIssueText (manager.md §3.1, the goal-chain
-// rule): another issue's description, comments, plan text and secrets never
-// reach a run's prompt through related work, nor the dashboard's related
-// route; the block names the issues by title and link only.
+// rule): another issue's description, comments, plan text, handoff titles
+// and secrets never reach a run's prompt through related work, nor the
+// dashboard's related route; the block names the issues by title and link
+// only (ENG-3, picked, has all of them). The route
+// serves what a run gets, the goal chain's parent (cached by the issue's
+// tracker id) included, also for an issue that is not running.
 func TestRelatedBlockHasNoForeignIssueText(t *testing.T) {
 	f := newRelatedFixture(t, false)
 	f.mt.AddHumanComment("id3", "FOREIGN-COMMENT-MARK on ENG-3")
+	// ENG-3 has a finished run whose handoff the index reads.
+	hd := filepath.Join(f.o.workspace.(*stubWorkspaceProvider).path, HandoffDirRelPath)
+	require.NoError(t, os.MkdirAll(hd, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(hd, "2026-12-01T10-00-00.000Z_implementer.md"),
+		[]byte("# FOREIGN-HANDOFF-MARK streamed the export\n\nbody"), 0o644))
+	f.o.addCompletedRun(CompletedRun{Identifier: "ENG-3", Title: "CSV export for orders is slow", Status: "succeeded"})
+	f.o.knowledgeCache.putChain("id1", domain.GoalChain{Parents: []domain.GoalLink{
+		{Kind: "parent", Identifier: "ENG-50", URL: "https://linear.app/x/ENG-50"}}}, time.Now())
 	f.build(t)
 	p, entry := f.render(t)
 	require.Contains(t, p, related.Heading)
 	require.Contains(t, entry.RelatedIDs, "ENG-2")
 	require.Contains(t, entry.RelatedIDs, "ENG-3")
+	require.Contains(t, entry.RelatedIDs, "ENG-50", "the goal chain's parent")
 	assert.Contains(t, p, "Add CSV parser", "titles are printed")
 	for _, mark := range relatedForeignMarks {
 		assert.NotContains(t, p, mark, "foreign text reached the prompt")
@@ -369,8 +382,13 @@ func TestRelatedOffStartsNothing(t *testing.T) {
 	f.o.relatedWg.Wait()
 	assert.Zero(t, listed.Load())
 	assert.Nil(t, f.o.relatedIdx.index())
-	assert.Empty(t, f.o.relatedIdx.polledIssues())
 	assert.Equal(t, RelatedWorkResult{}, f.o.RelatedWork(t.Context(), "ENG-1"))
+
+	// Off, cmd/itervox wires no sources at all, so no listing holds the
+	// issues: a successful poll's issues are still not kept.
+	f.o.SetRelatedSources(RelatedSources{})
+	f.o.noteRelatedPoll(&trackerPollResult{FetchRan: true, Issues: relatedIssues()})
+	assert.Empty(t, f.o.relatedIdx.polledIssues(), "off: a poll's issues are not kept")
 
 	f.cfg.Related.Enabled = true
 	assert.Equal(t, RelatedWorkResult{Enabled: true}, f.o.RelatedWork(t.Context(), "ENG-1"), "on, not built yet")
@@ -414,11 +432,11 @@ func TestRelatedQueryDeclaredLinksFromState(t *testing.T) {
 }
 
 // TestRelatedCorpusReadsPlansDiffsHandoffsAndPRs (manager.md §3.2-3.3): a
-// build reads the live and continuing runs' worktree diffs (without
-// Itervox's own files and lockfiles), the handoff titles of worktrees with
-// a run, the plans and the PR outcome ledger; a retry's own diff and a live
-// run's diff overlap into "also edits"; handoff titles never reach the
-// block.
+// build reads the live and continuing runs' worktree diffs and the plans
+// (both without Itervox's own files and lockfiles), the handoff titles of
+// worktrees with a run and the PR outcome ledger; a retry's own diff and a
+// live run's diff overlap into "also edits"; a handoff title picks its
+// issue but never reaches the block.
 func TestRelatedCorpusReadsPlansDiffsHandoffsAndPRs(t *testing.T) {
 	root := t.TempDir()
 	cfg := automationBaseCfg()
@@ -432,6 +450,10 @@ func TestRelatedCorpusReadsPlansDiffsHandoffsAndPRs(t *testing.T) {
 		{ID: "id3", Identifier: "ENG-3", Title: "Done work", State: "Done", UpdatedAt: &at},
 	}
 	o := New(cfg, tracker.NewMemoryTracker(issues, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates), nil, workspace.NewManager(cfg))
+	o.SetRelatedSources(RelatedSources{Plans: func() []related.Plan {
+		return []related.Plan{{Identifier: "ENG-2", StepTitles: []string{"Bump the parser"}, UpdatedAt: at,
+			Files: []string{"go.sum", ".itervox/handoff/x.md", "web/pnpm-lock.yaml", "src/retry.ts"}}}
+	}})
 	worktree := func(id string, files map[string]string) {
 		dir := filepath.Join(root, id)
 		require.NoError(t, os.MkdirAll(dir, 0o755))
@@ -469,10 +491,13 @@ func TestRelatedCorpusReadsPlansDiffsHandoffsAndPRs(t *testing.T) {
 	o.addCompletedRun(CompletedRun{Identifier: "ENG-3", Title: "Done work", Status: "succeeded"})
 	o.relatedIdx.setPolled(issues)
 
-	c := o.relatedCorpus(t.Context(), time.Now())
+	c, err := o.relatedCorpus(t.Context(), time.Now())
+	require.NoError(t, err)
 	assert.Equal(t, []string{"src/export.ts"}, c.Diffs["ENG-1"], "no .itervox files, no lockfiles")
 	assert.ElementsMatch(t, []string{"src/export.ts", "src/retry.ts"}, c.Diffs["ENG-2"], "a retry's own diff")
 	assert.Equal(t, []string{"FOREIGN-HANDOFF-MARK wired the CSV writer"}, c.Handoffs["ENG-3"])
+	require.Len(t, c.Plans, 1, "the plans are read")
+	assert.Equal(t, []string{"src/retry.ts"}, c.Plans[0].Files, "a plan's .itervox files and lockfiles are left out too")
 	require.Len(t, c.PRs, 1)
 	assert.Equal(t, 87, c.PRs[0].Number)
 	assert.Len(t, c.Issues, 3)
@@ -490,7 +515,25 @@ func TestRelatedCorpusReadsPlansDiffsHandoffsAndPRs(t *testing.T) {
 	assert.Equal(t, "also edits src/export.ts", b.Items[0].Reason)
 	assert.True(t, b.Items[0].Live)
 	assert.Contains(t, b.Text, "In Progress, an agent is running · also edits src/export.ts")
-	assert.NotContains(t, b.Text, "FOREIGN-HANDOFF-MARK", "handoff titles are indexed, never printed")
+
+	// ENG-3 is picked by its handoff title alone, which is not printed.
+	byHandoff := related.NewBlock(idx.Select(related.Query{Identifier: "ENG-4", Title: "Wire the CSV writer"}, 5), config.DefaultRelatedTokenBudget)
+	require.Contains(t, byHandoff.IDs(), "ENG-3", "picked by what its run did")
+	assert.Contains(t, byHandoff.Text, "- ENG-3 · Done work · Done · PR #87 (merged) · shares: ")
+	assert.NotContains(t, byHandoff.Text, "FOREIGN-HANDOFF-MARK", "handoff titles are indexed, never printed")
+}
+
+// TestRelatedIssueFallsBackToCreatedAt: an issue whose tracker sends no
+// update time (the demo tracker, a hand-written local issue file) is as
+// old as its creation, the way research dates it; the update time wins
+// when there is one.
+func TestRelatedIssueFallsBackToCreatedAt(t *testing.T) {
+	created, updated := time.Now().Add(-48*time.Hour), time.Now().Add(-time.Hour)
+	is := domain.Issue{ID: "id7", Identifier: "ITX-7", Title: "CSV export rounding", State: "Done", CreatedAt: &created}
+	assert.Equal(t, created, relatedIssue(is, []string{"Done"}).UpdatedAt)
+	is.UpdatedAt = &updated
+	assert.Equal(t, updated, relatedIssue(is, []string{"Done"}).UpdatedAt)
+	assert.True(t, relatedIssue(domain.Issue{Identifier: "ITX-9"}, nil).UpdatedAt.IsZero(), "no time at all")
 }
 
 // TestStalledRunKeepsRelatedIDs: the stall exit built by ReconcileStalls
@@ -540,4 +583,231 @@ func TestRelatedPollFeedsTheIndexWithoutAListing(t *testing.T) {
 	g := newRelatedFixture(t, false) // a listing is wired
 	g.o.noteRelatedPoll(&trackerPollResult{FetchRan: true, Issues: relatedIssues()})
 	assert.Empty(t, g.o.relatedIdx.polledIssues(), "the listing holds them already")
+}
+
+// TestRelatedCorpusMaxAgeNeverWraps: a huge related.max_age_days never
+// wraps the age limit into a negative or tiny duration.
+func TestRelatedCorpusMaxAgeNeverWraps(t *testing.T) {
+	f := newRelatedFixture(t, false)
+	maxAge := func() time.Duration {
+		c, err := f.o.relatedCorpus(t.Context(), time.Now())
+		require.NoError(t, err)
+		return c.MaxAge
+	}
+	for _, days := range []int{106752, 213504} {
+		f.cfg.Related.MaxAgeDays = days
+		assert.Equal(t, config.MaxRelatedMaxAgeDays*24*time.Hour, maxAge(), days)
+	}
+	f.cfg.Related.MaxAgeDays = 90
+	assert.Equal(t, 90*24*time.Hour, maxAge())
+}
+
+// TestRelatedListingFailureKeepsTheLastIndex: a build whose issue listing
+// fails keeps the last index instead of publishing one built from the
+// running issues alone, and its log says so; a first build that cannot
+// list leaves the index unbuilt (no block, never a wait); the next build
+// that lists publishes again.
+func TestRelatedListingFailureKeepsTheLastIndex(t *testing.T) {
+	logs := captureSlog(t)
+	f := newRelatedFixture(t, false)
+	ids := func(res RelatedWorkResult) []string {
+		var out []string
+		for _, it := range res.Items {
+			out = append(out, it.Identifier+" "+it.Title)
+		}
+		return out
+	}
+
+	f.mt.InjectError(errors.New("upstream: 503"))
+	f.o.buildRelatedIndexOnce(t.Context())
+	assert.Nil(t, f.o.relatedIdx.index(), "a first build that cannot list publishes nothing")
+
+	f.mt.InjectError(nil)
+	f.build(t)
+	good := f.o.relatedIdx.index()
+	require.Equal(t, 10, good.Len())
+	want := []string{"ENG-2 Add CSV parser", "ENG-3 CSV export for orders is slow"}
+	require.Equal(t, want, ids(f.o.RelatedWork(t.Context(), "ENG-1")))
+
+	// A successful poll, then a build whose listing fails.
+	f.o.noteRelatedPoll(&trackerPollResult{FetchRan: true, Issues: relatedIssues()})
+	f.mt.InjectError(errors.New("upstream: 503"))
+	f.o.buildRelatedIndexOnce(t.Context())
+	assert.Same(t, good, f.o.relatedIdx.index(), "the last index is kept")
+	assert.Equal(t, want, ids(f.o.RelatedWork(t.Context(), "ENG-1")))
+	assert.Contains(t, logs.String(), "keeping the last index")
+	assert.NotContains(t, logs.String(), "using the polled ones", "no fallback the build does not have")
+
+	f.mt.InjectError(nil)
+	f.build(t)
+	assert.NotSame(t, good, f.o.relatedIdx.index(), "a build that lists publishes again")
+	assert.Equal(t, 10, f.o.relatedIdx.index().Len())
+}
+
+// TestRelatedCorpusLogsUnexpectedDiffErrors: a live run's worktree diff
+// that fails for a reason other than "no worktree yet" or "no base to diff
+// against" (git failed, the diff timed out) is logged with the issue and
+// the error, so a missing "also edits" signal can be traced; the two
+// expected cases stay quiet.
+func TestRelatedCorpusLogsUnexpectedDiffErrors(t *testing.T) {
+	root := t.TempDir()
+	cfg := automationBaseCfg()
+	cfg.Workspace.Root = root
+	cfg.Workspace.BaseBranch = "main"
+	cfg.Related = relatedOnCfg()
+	o := New(cfg, tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates), nil, workspace.NewManager(cfg))
+	repo := func(id, branch string) string {
+		dir := filepath.Join(root, id)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		gitRun(t, dir, "init", "-q", "-b", branch)
+		gitRun(t, dir, "config", "user.email", "t@t")
+		gitRun(t, dir, "config", "user.name", "t")
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "README"), []byte("base\n"), 0o644))
+		gitRun(t, dir, "add", ".")
+		gitRun(t, dir, "commit", "-q", "-m", "base")
+		return dir
+	}
+	broken := repo("ENG-1", "main")
+	// git diff fails on it: "index file smaller than expected".
+	require.NoError(t, os.WriteFile(filepath.Join(broken, ".git", "index"), []byte("DIRC"), 0o644))
+	repo("ENG-2", "trunk") // no base branch to diff against
+	state := NewState(cfg)
+	for _, id := range []string{"ENG-1", "ENG-2", "ENG-3"} { // ENG-3 has no worktree yet
+		state.Running["id-"+id] = &RunEntry{Issue: domain.Issue{ID: "id-" + id, Identifier: id}}
+	}
+	o.storeSnap(state)
+
+	logs := captureSlog(t)
+	c, err := o.relatedCorpus(t.Context(), time.Now())
+	require.NoError(t, err)
+	assert.Empty(t, c.Diffs)
+	out := logs.String()
+	assert.Contains(t, out, "could not diff a worktree")
+	assert.Contains(t, out, "identifier=ENG-1")
+	assert.Contains(t, out, "diff --numstat")
+	assert.NotContains(t, out, "identifier=ENG-2", "no base to diff against: nothing to say")
+	assert.NotContains(t, out, "identifier=ENG-3", "no worktree yet: nothing to say")
+}
+
+// TestRelatedIssueTerminalMatchesDomainPredicate: related work calls an
+// issue finished exactly when dispatch and the dashboard do
+// (domain.IsTerminalState): both sides trimmed, any case, and a blank
+// state never terminal.
+func TestRelatedIssueTerminalMatchesDomainPredicate(t *testing.T) {
+	for _, c := range []struct {
+		state    string
+		terminal []string
+		want     bool
+	}{
+		{"Done", []string{"Done "}, true},
+		{" Done", []string{"Done"}, true},
+		{"done", []string{"Done"}, true},
+		{"", []string{"Done", ""}, false},
+		{"Todo", []string{"Done"}, false},
+	} {
+		got := relatedIssue(domain.Issue{Identifier: "ENG-1", State: c.state}, c.terminal).Terminal
+		assert.Equal(t, c.want, got, "%q in %q", c.state, c.terminal)
+		assert.Equal(t, domain.IsTerminalState(c.state, c.terminal), got, "%q in %q", c.state, c.terminal)
+	}
+}
+
+// lateFirstListTracker answers its first candidate list read with what it
+// read at the start, but only once released, ignoring its context (a read
+// the poll watchdog gives up on); later reads answer at once.
+type lateFirstListTracker struct {
+	*tracker.MemoryTracker
+	calls   atomic.Int32
+	read    chan struct{}
+	release chan struct{}
+}
+
+func (l *lateFirstListTracker) FetchCandidateIssues(ctx context.Context) ([]domain.Issue, error) {
+	issues, err := l.MemoryTracker.FetchCandidateIssues(ctx)
+	if l.calls.Add(1) == 1 {
+		close(l.read)
+		<-l.release
+	}
+	return issues, err
+}
+
+// TestRelatedPollKeepsTheAcceptedPollsIssues: with no issue listing wired,
+// related work keeps the issues of the poll the event loop accepted, never
+// those of a poll it dropped as stale (the watchdog released it and a newer
+// poll finished first), so dispatch and related work go by the same poll.
+func TestRelatedPollKeepsTheAcceptedPollsIssues(t *testing.T) {
+	cfg := stallTestCfg()
+	cfg.Related = relatedOnCfg()
+	at := time.Now().Add(-time.Hour)
+	tr := &lateFirstListTracker{read: make(chan struct{}), release: make(chan struct{}),
+		MemoryTracker: tracker.NewMemoryTracker([]domain.Issue{
+			{ID: "id1", Identifier: "ENG-1", Title: "Export orders as CSV", State: "Todo", UpdatedAt: &at},
+			{ID: "id2", Identifier: "ENG-2", Title: "CSV export is slow", State: "Todo", UpdatedAt: &at},
+		}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)}
+	o := New(cfg, tr, nil, nil)
+	o.SetRelatedSources(RelatedSources{}) // a remote tracker: the polls are the corpus
+	o.trackerReadBudgetOverride = time.Second
+	ctx := t.Context()
+	state := NewState(cfg)
+	state.DispatchPaused = DispatchPause{Active: true} // the test is about the list, not dispatch
+	polled := func() []string {
+		var ids []string
+		for _, is := range o.relatedIdx.polledIssues() {
+			ids = append(ids, is.Identifier)
+		}
+		return ids
+	}
+
+	// Poll A reads ENG-1 and ENG-2, then hangs past its deadline: the
+	// watchdog releases it.
+	reqA := o.planTrackerPoll(&state, time.Now())
+	require.NotNil(t, reqA)
+	o.startTrackerPoll(ctx, &state, reqA)
+	<-tr.read
+	o.reclaimStuckTrackerReads(&state, time.Now().Add(time.Second+trackerReadWatchdogGrace+time.Second))
+	require.False(t, state.TrackerPoll.InFlight)
+
+	// ENG-2 is finished meanwhile; poll B reads ENG-1 alone and is accepted.
+	tr.SetIssueState("id2", "Done")
+	reqB := o.planTrackerPoll(&state, time.Now())
+	require.NotNil(t, reqB)
+	o.startTrackerPoll(ctx, &state, reqB)
+	state = o.applyTrackerPoll(ctx, state, (<-o.events).TrackerPoll, claimsOffLoop)
+	require.Equal(t, []string{"ENG-1"}, polled())
+
+	// Poll A answers late: the loop drops it, and so does related work.
+	close(tr.release)
+	before := state.TrackerPoll.LastFinishedAt
+	state = o.applyTrackerPoll(ctx, state, (<-o.events).TrackerPoll, claimsOffLoop)
+	require.Equal(t, before, state.TrackerPoll.LastFinishedAt, "the loop dropped the late poll")
+	assert.Equal(t, []string{"ENG-1"}, polled(), "related work keeps the accepted poll's issues")
+	o.trackerReadsWg.Wait()
+}
+
+// TestRelatedFilesFiltersTheCleanedPath: relatedFiles judges a path as the
+// index cleans it (related.CleanFile), so a padded lockfile or .itervox path
+// (a hand-edited plan file) is left out like a clean one instead of
+// reaching the index as one every issue "plans to edit"; a directory keeps
+// its trailing slash; a path that leaves the repository is dropped.
+func TestRelatedFilesFiltersTheCleanedPath(t *testing.T) {
+	got := relatedFiles([]string{" package-lock.json", " .itervox/plan-checks.json", "web/pnpm-lock.yaml ",
+		"package-lock.json", ".itervox/handoff/x.md", "./src/a.go", " src/export/ ", "../outside.go", `src\win.go`})
+	assert.Equal(t, []string{"src/a.go", "src/export/", "src/win.go"}, got)
+
+	// Two hand-edited plans that both name a padded lockfile share nothing.
+	f := newRelatedFixture(t, false)
+	f.o.SetRelatedSources(RelatedSources{
+		Issues: func(ctx context.Context) ([]domain.Issue, error) {
+			return f.mt.FetchIssuesByStates(ctx, append(append([]string{}, f.cfg.Tracker.ActiveStates...), f.cfg.Tracker.TerminalStates...))
+		},
+		Plans: func() []related.Plan {
+			return []related.Plan{
+				{Identifier: "ENG-9", Files: []string{" package-lock.json", "src/tls.go"}, UpdatedAt: time.Now()},
+				{Identifier: "FIL-A", Files: []string{" package-lock.json", "web/theme.css"}, UpdatedAt: time.Now()},
+			}
+		},
+	})
+	f.build(t)
+	for _, it := range f.o.RelatedWork(t.Context(), "ENG-9").Items {
+		assert.NotEqual(t, related.KindFiles, it.Kind, "%s: %s", it.Identifier, it.Reason)
+	}
 }

@@ -107,3 +107,23 @@ func TestEmbeddingsWarningCoversRelatedWork(t *testing.T) {
 		assert.Empty(t, cfg.EmbeddingsWarning(), "bm25 uses no embeddings")
 	}
 }
+
+// TestRelatedMaxAgeDaysIsBounded: related.max_age_days is capped at 100
+// years when loaded (from a settings file or the front matter) and the
+// Settings page refuses more, so the age limit never overflows into a
+// negative or tiny duration.
+func TestRelatedMaxAgeDaysIsBounded(t *testing.T) {
+	wf := layeredProject(t, "", "", `{"related": {"enabled": true, "max_age_days": 213504}}`)
+	cfg, err := config.Load(wf)
+	require.NoError(t, err)
+	assert.Equal(t, config.MaxRelatedMaxAgeDays, cfg.Related.MaxAgeDays, "a settings file")
+
+	wf = layeredProject(t, "related:\n  enabled: true\n  max_age_days: 106752\n", "", "")
+	cfg, err = config.Load(wf)
+	require.NoError(t, err)
+	assert.Equal(t, config.MaxRelatedMaxAgeDays, cfg.Related.MaxAgeDays, "the front matter")
+
+	assert.Error(t, config.ValidateSettingValue("related.max_age_days", float64(213504)), "the Settings page refuses it")
+	assert.NoError(t, config.ValidateSettingValue("related.max_age_days", float64(config.MaxRelatedMaxAgeDays)))
+	assert.Equal(t, 36500, config.MaxRelatedMaxAgeDays)
+}

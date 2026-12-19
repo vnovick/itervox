@@ -58,14 +58,45 @@ type Term struct {
 // ranks issues with the same terms.
 func TextTerms(s string) []Term {
 	var out []Term
-	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	}) {
-		if len(w) >= 3 && !stopWords[w] {
-			out = append(out, Term{Word: w, Stem: stem(w)})
+	eachWord(s, func(w string, _, _ int) bool {
+		out = append(out, Term{Word: w, Stem: stem(w)})
+		return true
+	})
+	return out
+}
+
+// rankingWord reports whether a lowercase word counts in a search: at least
+// three bytes long and not a stop word.
+func rankingWord(w string) bool {
+	return len(w) >= 3 && !stopWords[w]
+}
+
+// eachWord calls fn with each ranking word of s in order: a run of letters
+// and digits, lowercased, that rankingWord keeps, with its byte offsets in
+// s (on rune boundaries). It is the one word rule of TextTerms, words and
+// MatchSpans. fn returns false to stop.
+func eachWord(s string, fn func(word string, start, end int) bool) {
+	start := -1
+	emit := func(end int) bool {
+		if start < 0 {
+			return true
+		}
+		w, at := strings.ToLower(s[start:end]), start
+		start = -1
+		return !rankingWord(w) || fn(w, at, end)
+	}
+	for i, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if !emit(i) {
+			return
 		}
 	}
-	return out
+	emit(len(s))
 }
 
 // BM25IDF is the inverse document frequency memory search gives a term
@@ -94,13 +125,10 @@ func BM25TF(tf, docLen, avgLen float64) float64 {
 // stemming lives in tokens, not here.
 func words(s string) map[string]bool {
 	out := map[string]bool{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	}) {
-		if len(w) >= 3 && !stopWords[w] {
-			out[w] = true
-		}
-	}
+	eachWord(s, func(w string, _, _ int) bool {
+		out[w] = true
+		return true
+	})
 	return out
 }
 

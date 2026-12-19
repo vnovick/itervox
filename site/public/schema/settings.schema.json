@@ -1159,6 +1159,7 @@
         "max_age_days": {
           "default": 90,
           "description": "Leave out finished issues last active more than this many days ago, unless they are linked to the issue (blockers, parent, sub-issues, duplicates). Read at startup.",
+          "maximum": 36500,
           "minimum": 1,
           "title": "Age limit (days)",
           "type": "integer",

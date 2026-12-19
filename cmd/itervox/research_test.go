@@ -382,7 +382,8 @@ func walkJSONStrings(v any, fn func(string)) {
 
 // newResearchCorpusFixture holds one record of every kind about CSV work,
 // plus records research must leave out: the asking issue ENG-1's own
-// (issue, plan, answer), an untracked issue, memory a manager may not use.
+// (issue, plan, handoff, pull request, answer), an untracked issue, memory a
+// manager may not use.
 func newResearchCorpusFixture(t *testing.T) *researchFixture {
 	t.Helper()
 	billing := strings.Repeat("The billing page shows invoices, payments and credits for each customer account. ", 12) +
@@ -417,6 +418,7 @@ func newResearchCorpusFixture(t *testing.T) *researchFixture {
 		Steps: []issueplan.Step{{ID: "s1", Title: "Fix CSV totals"}}})
 	f.writeHandoff(t, "ENG-4", "2026-12-01T10-00-00.000Z_implementer.md", "# CSV notes\n\nUse the streaming writer.\n")
 	f.writeHandoff(t, "ENG-4", "2026-12-02T10-00-00.000Z_implementer.md", "# CSV notes\n\nThe writer quotes every field now.\n")
+	f.writeHandoff(t, "ENG-1", "2026-12-03T10-00-00.000Z_implementer.md", "# CSV totals fix\n\nThe asking issue's own handoff.\n")
 	f.history = []orchestrator.CompletedRun{
 		{Identifier: "ENG-5", Title: "CSV importer", Status: "succeeded"},
 		{Identifier: "ENG-5", Title: "CSV bulk importer", Status: "succeeded"},
@@ -523,8 +525,39 @@ func TestResearchSearchRanksAcrossKinds(t *testing.T) {
 	assert.Contains(t, got, "memory:csv-reviewer")
 	assert.Contains(t, got, "issue:ENG-1")
 	assert.Contains(t, got, "plan:ENG-1")
+	assert.Contains(t, got, "handoff:ENG-1/2026-12-03T10-00-00.000Z_implementer.md")
 	assert.Contains(t, got, "answer:a2")
 	assert.NotContains(t, got, "issue:ENG-2")
+}
+
+// TestResearchTitleAndLabelMatchesOutrankTextMentions: what an item is
+// counts more than a passing mention (a title's words three times, a
+// label's twice): between two issues of the same length, the one with the
+// word in its title, or its labels, ranks first and scores higher, even
+// though the other is newer (ties go to the newer).
+func TestResearchTitleAndLabelMatchesOutrankTextMentions(t *testing.T) {
+	newer := func(i *domain.Issue) {
+		at := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+		i.UpdatedAt = &at
+	}
+	labelled := func(i *domain.Issue) { i.Labels = []string{"invoices"} }
+	f := newResearchFixture(t, []domain.Issue{
+		researchIssue("1", "ENG-1", "The asking issue", "In Progress", "Nothing to match."),
+		researchIssue("2", "ENG-2", "CSV export", "Done", "Adds a download button."),
+		researchIssue("3", "ENG-3", "Download button", "Done", "Adds a CSV export.", newer),
+		researchIssue("4", "ENG-4", "Billing page", "Done", "Shows the totals.", labelled),
+		researchIssue("5", "ENG-5", "Billing page", "Done", "Shows the invoices.", newer),
+	})
+	token := f.grant(t, "ENG-1", "manager", config.AgentActionResearch)
+	for _, tc := range []struct{ query, first, second string }{
+		{"csv", "issue:ENG-2", "issue:ENG-3"},
+		{"invoices", "issue:ENG-4", "issue:ENG-5"},
+	} {
+		out := f.search(t, token, tc.query, server.ResearchMaxLimit)
+		require.Len(t, out.Results, 2, tc.query)
+		assert.Equal(t, []string{tc.first, tc.second}, []string{out.Results[0].ID, out.Results[1].ID}, tc.query)
+		assert.Greater(t, out.Results[0].Score, out.Results[1].Score, tc.query)
+	}
 }
 
 // TestResearchReadWorkEachKind: read-work returns every kind in full (an
@@ -597,27 +630,43 @@ func TestResearchReadWorkEachKind(t *testing.T) {
 	// What the project does not hold, or the run may not see.
 	secretFile := filepath.Join(f.dir, "secret.txt")
 	writeTestFile(t, secretFile, "SECRET-CONTENT")
-	if runtime.GOOS != "windows" {
-		require.NoError(t, os.Symlink(secretFile, filepath.Join(f.worktrees["ENG-4"], ".itervox", "handoff", "evil.md")))
-	}
-	f.writeHandoff(t, "ENG-7", "2026-12-01T10-00-00.000Z_implementer.md", "# A handoff of a tracked issue\n")
-	detailsBefore := f.tr.details.Load()
-	for _, id := range []string{
+	// The id that would reach the planted secret from ENG-4's handoff
+	// directory, were ".." let through.
+	traversal, err := filepath.Rel(filepath.Join(f.worktrees["ENG-4"], ".itervox", "handoff"), secretFile)
+	require.NoError(t, err)
+	ids := []string{
 		"issue:ENG-404",
 		"issue:ENG-8", // Archived: outside the tracked states
 		"plan:ENG-404",
 		"plan:..",
 		"handoff:ENG-4/missing.md",
-		"handoff:ENG-4/../../secret.txt",
-		"handoff:ENG-4/evil.md",
+		"handoff:ENG-4/" + filepath.ToSlash(traversal),
 		"handoff:ENG-404/2026-12-01T10-00-00.000Z_implementer.md",
+		// A handoff left in the worktree of an issue the project does not
+		// know (archived, never run, planned or given a PR here).
+		"handoff:ENG-8/2026-12-01T10-00-00.000Z_implementer.md",
 		"handoff:ENG-4",
 		"pr:https://github.com/acme/web/pull/999",
 		"memory:csv-reviewer", // the reviewer's, not the manager's
 		"memory:csv-proposed", // not approved
 		"memory:nope",
 		"answer:nope",
-	} {
+	}
+	f.writeHandoff(t, "ENG-8", "2026-12-01T10-00-00.000Z_implementer.md", "# Unknown issue's handoff\n\nSECRET-CONTENT\n")
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Symlink(secretFile, filepath.Join(f.worktrees["ENG-4"], ".itervox", "handoff", "evil.md")))
+		// ENG-5 (known: it ran here) links its handoff directory outside
+		// its worktree.
+		writeTestFile(t, filepath.Join(f.dir, "outside", "outside.md"), "# Outside\n\nSECRET-CONTENT\n")
+		eng5 := filepath.Join(f.dir, "workspaces", "ENG-5")
+		require.NoError(t, os.MkdirAll(filepath.Join(eng5, ".itervox"), 0o755))
+		require.NoError(t, os.Symlink(filepath.Join(f.dir, "outside"), filepath.Join(eng5, ".itervox", "handoff")))
+		f.worktrees["ENG-5"] = eng5
+		ids = append(ids, "handoff:ENG-4/evil.md", "handoff:ENG-5/outside.md")
+	}
+	f.writeHandoff(t, "ENG-7", "2026-12-01T10-00-00.000Z_implementer.md", "# A handoff of a tracked issue\n")
+	detailsBefore := f.tr.details.Load()
+	for _, id := range ids {
 		got, code := f.read(t, token, id)
 		assert.Equal(t, http.StatusNotFound, code, id)
 		assert.NotContains(t, got.Item.Text, "SECRET-CONTENT", id)
@@ -630,6 +679,34 @@ func TestResearchReadWorkEachKind(t *testing.T) {
 		after, err := os.ReadFile(p)
 		require.NoError(t, err)
 		assert.Equal(t, string(b), string(after), "research is read-only: %s", p)
+	}
+}
+
+// TestResearchPlanTextShowsWhatTheHandoffShows: read-work's plan text
+// carries what the approved plan's handoff carries (the flow, a
+// recommendation the operator did not overrule, the steps' tags), as
+// information: never the handoff's instructions to the issue's own worker.
+func TestResearchPlanTextShowsWhatTheHandoffShows(t *testing.T) {
+	rec := 1
+	p := issueplan.Plan{Identifier: "ENG-3", Status: issueplan.StatusApproved, Revision: 1, Grounded: true,
+		Summary: "Post through the outbox.",
+		Steps:   []issueplan.Step{{ID: "s1", Title: "Add lookup", Detail: "by key", Files: []string{"a.go"}, Size: "S", Shared: true}},
+		Flow: &issueplan.Flow{Nodes: []issueplan.FlowNode{{ID: "a", Label: "Outbox", Status: issueplan.NodeChanged}, {ID: "b", Label: "Tracker", Status: issueplan.NodeExternal}},
+			Edges: []issueplan.FlowEdge{{From: "a", To: "b", Label: "post", New: true}}},
+		Questions: []issueplan.Question{
+			{ID: "q1", Text: "Log every retry?", Options: []string{"a", "b"}, Recommended: &rec},
+			{ID: "q2", Text: "Name the queue?"},
+		},
+	}
+	text := researchPlanText(p)
+	handoff := issueplan.RenderHandoff(p)
+	for _, want := range []string{"Outbox (changed) → Tracker (post) [new]", "b (the planner's recommendation", "(size S, changes shared code)"} {
+		assert.Contains(t, handoff, want)
+		assert.Contains(t, text, want, "research shows what the handoff shows")
+	}
+	assert.Contains(t, text, "- Name the queue?\n  Decision: not decided")
+	for _, instruction := range []string{"Follow it", "choose the safest option", "say which in your handoff", "Run these"} {
+		assert.NotContains(t, text, instruction)
 	}
 }
 
@@ -677,6 +754,96 @@ func TestResearchReportsWhatItCouldNotRead(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, f.post(t, "read-work", "ENG-1", token, map[string]any{"id": "answer:a1"}).Code)
 }
 
+// TestResearchHandoffReadDuringAnOutageIsRetryable: whether an issue's
+// handoff may be read depends on sources that can fail (the tracker list
+// for an issue known only through the tracked scope, the issue's plan file
+// for one known only through its plan). When the one that would decide
+// cannot be read, read-work says so (503 source_unavailable, a retry), never
+// "no item with that id" for an id search-work just returned.
+func TestResearchHandoffReadDuringAnOutageIsRetryable(t *testing.T) {
+	f := newResearchCorpusFixture(t)
+	token := f.grant(t, "ENG-1", "manager", config.AgentActionResearch)
+	name := "2026-12-01T10-00-00.000Z_implementer.md"
+	f.writeHandoff(t, "ENG-7", name, "# Postgres notes\n") // tracked only
+	_, code := f.read(t, token, "handoff:ENG-7/"+name)
+	require.Equal(t, http.StatusOK, code)
+
+	f.tr.InjectError(errors.New("linear: 502"))
+	rec := f.post(t, "read-work", "ENG-1", token, map[string]any{"id": "handoff:ENG-7/" + name})
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "source_unavailable")
+	assert.Equal(t, "5", rec.Header().Get("Retry-After"))
+	_, code = f.read(t, token, "handoff:ENG-4/2026-12-02T10-00-00.000Z_implementer.md")
+	assert.Equal(t, http.StatusOK, code, "an issue the run history names is known without the tracker")
+	f.tr.InjectError(nil)
+
+	// ENG-11 is known only through its plan, and its plan file is corrupt.
+	f.writeHandoff(t, "ENG-11", name, "# Plan notes\n")
+	planFile := filepath.Join(f.dir, ".itervox", issueplan.DirName, "ENG-11.json")
+	writeTestFile(t, planFile, "{not json")
+	rec = f.post(t, "read-work", "ENG-1", token, map[string]any{"id": "handoff:ENG-11/" + name})
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	require.NoError(t, os.Remove(planFile))
+	f.savePlan(t, issueplan.Plan{Identifier: "ENG-11", Status: issueplan.StatusDraft, Summary: "Plan notes."})
+	_, code = f.read(t, token, "handoff:ENG-11/"+name)
+	assert.Equal(t, http.StatusOK, code, "readable again")
+}
+
+// TestResearchHandoffHeaderIsTheSameInSearchAndRead: read-work gives a
+// handoff the header search-work gave it, the untitled one's "Handoff
+// <name>" title included.
+func TestResearchHandoffHeaderIsTheSameInSearchAndRead(t *testing.T) {
+	f := newResearchCorpusFixture(t)
+	token := f.grant(t, "ENG-1", "manager", config.AgentActionResearch)
+	name := "2026-12-03T10-00-00.000Z_reviewer.partial.md"
+	f.writeHandoff(t, "ENG-4", name, "No heading, just notes.\n")
+	out := f.search(t, token, "reviewer", server.ResearchMaxLimit)
+	var found *server.WorkSearchItem
+	for i := range out.Results {
+		if out.Results[i].ID == "handoff:ENG-4/"+name {
+			found = &out.Results[i]
+		}
+	}
+	require.NotNil(t, found, "search-work lists it")
+	got, code := f.read(t, token, found.ID)
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "Handoff "+name, found.Title)
+	assert.Equal(t, []string{found.ID, found.Kind, found.Identifier, found.Title, found.State},
+		[]string{got.Item.ID, got.Item.Kind, got.Item.Identifier, got.Item.Title, got.Item.State})
+}
+
+// TestResearchListsAndReadsTheSameHandoffs: search-work and read-work
+// decide which issues' handoffs research reads with the same rule, each
+// for itself (corpus's known set, knownIdentifier): an issue known by any
+// one source (the tracked scope, the run history, a plan, a pull request)
+// has its handoff listed and readable; an issue known by none has it
+// neither.
+func TestResearchListsAndReadsTheSameHandoffs(t *testing.T) {
+	f := newResearchCorpusFixture(t)
+	token := f.grant(t, "ENG-1", "manager", config.AgentActionResearch)
+	at := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	f.history = append(f.history, orchestrator.CompletedRun{Identifier: "ENG-12", Title: "Ran here", Status: "succeeded"})
+	f.savePlan(t, issueplan.Plan{Identifier: "ENG-13", Status: issueplan.StatusDraft, Summary: "Planned here."})
+	f.prs = append(f.prs, orchestrator.PROutcome{PRURL: "https://github.com/acme/web/pull/95", Identifier: "ENG-14",
+		State: orchestrator.PROutcomeOpen, UpdatedAt: at})
+	name := "2026-12-04T10-00-00.000Z_implementer.md"
+	for _, id := range []string{"ENG-7", "ENG-12", "ENG-13", "ENG-14", "ENG-15"} {
+		f.writeHandoff(t, id, name, "# Parity notes\n")
+	}
+	var listed []string
+	for _, r := range f.search(t, token, "parity", server.ResearchMaxLimit).Results {
+		listed = append(listed, r.ID)
+	}
+	known := []string{"handoff:ENG-7/" + name, "handoff:ENG-12/" + name, "handoff:ENG-13/" + name, "handoff:ENG-14/" + name}
+	assert.ElementsMatch(t, known, listed, "tracked, run, planned or with a PR; ENG-15 is known by none")
+	for _, id := range known {
+		_, code := f.read(t, token, id)
+		assert.Equal(t, http.StatusOK, code, id)
+	}
+	_, code := f.read(t, token, "handoff:ENG-15/"+name)
+	assert.Equal(t, http.StatusNotFound, code)
+}
+
 // TestResearchFindsNoAnswersUntilTheLogExists: without an answers log (no
 // log directory) the daemon's answers source has none: a search finds none
 // and reading an answer is not found.
@@ -719,6 +886,44 @@ func TestResearchSnippetCutsAroundTheMatch(t *testing.T) {
 	assert.True(t, strings.HasSuffix(s, "end match"), "a match at the end shows the end")
 	assert.True(t, strings.HasPrefix(s, "…ünï "), "from a whole word: %q", s)
 	assert.Equal(t, "short text", researchSnippet("short   text", "x"))
+
+	// A secret across the cut in text with no space near it (a long URL):
+	// redacted before the cut, so no part of it is kept.
+	const secret = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB"
+	s = researchSnippet("Download: https://files.example.com/"+strings.Repeat("a/", 120)+"?token="+secret+" then unpack.", "zzz")
+	assert.NotContains(t, s, secret[:8], s)
+	assert.LessOrEqual(t, len(s), server.ResearchSnippetBytes)
+}
+
+// TestResearchSnippetKeepsAMatchInsideALongWordNearTheEnd: a match inside
+// a long unspaced token (a URL, a path) near the end of the text is still in
+// the snippet: the cut back to the end never moves past the match to reach
+// the next word.
+func TestResearchSnippetKeepsAMatchInsideALongWordNearTheEnd(t *testing.T) {
+	lead := "The nightly report job crashes with a nil pointer dereference in"
+	url := "https://example.com/org/widgets/blob/main/internal/billing/reporting/handlers/csv_export_handler.go"
+	for tail := 150; tail <= 320; tail += 5 {
+		text := lead + " " + url + " " + strings.TrimSpace(strings.Repeat("after the third deploy ", 20)[:tail])
+		s := researchSnippet(text, "export")
+		assert.Contains(t, s, "export", "tail %d: %q", tail, s)
+		assert.LessOrEqual(t, len(s), server.ResearchSnippetBytes, "tail %d", tail)
+	}
+}
+
+// TestResearchPRTitleReadsTheNumberLikeTheRestOfItervox: a pull request's
+// title takes its number the way related work and the rest of Itervox read
+// it (prdetector.PRNumber): from a pull or merge request URL, a trailing
+// path, query or fragment included, and never from an issue URL.
+func TestResearchPRTitleReadsTheNumberLikeTheRestOfItervox(t *testing.T) {
+	for url, want := range map[string]string{
+		"https://github.com/example/web/pull/42":                     "Pull request #42 for ENG-5",
+		"https://github.com/example/web/pull/42/files":               "Pull request #42 for ENG-5",
+		"https://github.com/example/web/pull/42#issuecomment-1":      "Pull request #42 for ENG-5",
+		"https://gitlab.example.com/example/web/-/merge_requests/7/": "Pull request #7 for ENG-5",
+		"https://github.com/example/web/issues/42":                   "Pull request for ENG-5",
+	} {
+		assert.Equal(t, want, prResearchItem(orchestrator.PROutcome{PRURL: url, Identifier: "ENG-5"}, "").Title, url)
+	}
 }
 
 // TestSearchWorkActionArgs: `itervox action search-work` needs --query,
@@ -771,6 +976,16 @@ func TestReadWorkActionArgs(t *testing.T) {
 	}
 	_, err = readWorkActionArgs([]string{"--id", "issue:ENG-12", "extra"}, &stderr)
 	assert.ErrorContains(t, err, "unexpected argument")
+
+	// The CLI refuses exactly the ids the daemon refuses as malformed.
+	f := newResearchFixture(t, nil)
+	token := f.grant(t, "ENG-1", "manager", config.AgentActionResearch)
+	for _, id := range []string{"issue:ENG-12", "answer:a1", "pr:https://x/" + strings.Repeat("a", server.ResearchMaxIDBytes-len("pr:https://x/")),
+		"ENG-12", "wiki:ENG-12", "issue:", "issue:ENG\x0012", "issue:ENG\u008512", "pr:https://x/" + strings.Repeat("a", server.ResearchMaxIDBytes)} {
+		_, cliErr := readWorkActionArgs([]string{"--id", id}, &stderr)
+		rec := f.post(t, "read-work", "ENG-1", token, map[string]any{"id": id})
+		assert.Equal(t, cliErr != nil, rec.Code == http.StatusBadRequest, "%q: CLI %v, daemon %d", id, cliErr, rec.Code)
+	}
 }
 
 // TestResearchActionPrintsAnUntrustedBlock: the CLI wraps any answer, an
@@ -823,4 +1038,41 @@ func TestResearchActionNoticeTeachesTheCommands(t *testing.T) {
 	composed, err = orchestrator.ComposeEvalPrompt(orchestrator.EvalPromptInput{Config: cfg, ProfileName: "worker", Issue: issue})
 	require.NoError(t, err)
 	assert.NotContains(t, composed.Text, "search-work")
+}
+
+// statesTracker records the states each list read asks for.
+type statesTracker struct {
+	*tracker.MemoryTracker
+	asked [][]string
+}
+
+func (s *statesTracker) FetchIssuesByStates(ctx context.Context, states []string) ([]domain.Issue, error) {
+	s.asked = append(s.asked, states)
+	return s.MemoryTracker.FetchIssuesByStates(ctx, states)
+}
+
+// TestResearchAndRelatedReadTheDashboardsTrackedStates: research and
+// related work list the tracked scope with the states the dashboard's
+// list read uses (trackedStates: backlog, then the runtime-settable
+// active, terminal and completion states as the getter returns them at
+// that moment, each once), so with the tracker store on they read the same
+// view.
+func TestResearchAndRelatedReadTheDashboardsTrackedStates(t *testing.T) {
+	cfg := &config.Config{Tracker: config.TrackerConfig{BacklogStates: []string{"Backlog", "Todo"},
+		ActiveStates: []string{"Todo", "In Progress"}, TerminalStates: []string{"Done"}, CompletionState: "In Review"}}
+	tr := &statesTracker{MemoryTracker: tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)}
+	orch := orchestrator.New(cfg, tr, nil, nil)
+	want := []string{"Backlog", "Todo", "In Progress", "Done", "In Review"}
+	assert.Equal(t, want, trackedStates(cfg, orch.TrackerStatesCfg))
+
+	_, err := newResearchAdapter(cfg, orch, tr, nil).trackedIssues(t.Context())
+	require.NoError(t, err)
+	src := relatedSources(cfg, tr, true, issueplan.NewStore(t.TempDir()), orch.TrackerStatesCfg)
+	_, err = src.Issues(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{want, want}, tr.asked)
+
+	orch.SetTrackerStatesCfg([]string{"Doing"}, []string{"Closed"}, "")
+	assert.Equal(t, []string{"Backlog", "Todo", "Doing", "Closed"}, trackedStates(cfg, orch.TrackerStatesCfg),
+		"the runtime-settable states as they are now")
 }

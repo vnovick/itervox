@@ -30,8 +30,9 @@ const (
 const liveNote = "an agent is running"
 
 // Clean returns the item as the block prints it: each field redacted, on
-// one line and bounded; a link that is not an http(s) URL dropped. Line
-// and the dashboard's related route both show this form.
+// one line and bounded; a link that is not an http(s) URL with a host
+// dropped (research cleans the same data the same way). Line and the
+// dashboard's related route both show this form.
 func (it Item) Clean() Item {
 	c := it
 	c.Identifier = field(it.Identifier, maxIdentifierBytes)
@@ -97,9 +98,10 @@ func parenthesized(s string) string {
 	return "(" + s + ")"
 }
 
-// field is s redacted, on one line, cut to max bytes.
+// field is s redacted, on one line (logging.OneLine: no control
+// characters), cut to max bytes.
 func field(s string, max int) string {
-	s = oneLine(logging.RedactString(s))
+	s = logging.OneLine(logging.RedactString(s))
 	if len(s) <= max {
 		return s
 	}
@@ -107,11 +109,10 @@ func field(s string, max int) string {
 	return cutBytes(s, max-len(ellipsis)) + ellipsis
 }
 
-// link is u when it is an http(s) URL that fits, else "".
+// link is u, redacted, when it is an http(s) URL with a host
+// (logging.WebLink) that fits, else "".
 func link(u string) string {
-	u = strings.TrimSpace(logging.RedactString(u))
-	web := strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")
-	if !web || len(u) > maxURLBytes || strings.ContainsAny(u, " \t\r\n") {
+	if u = logging.WebLink(logging.RedactString(u)); len(u) > maxURLBytes {
 		return ""
 	}
 	return u

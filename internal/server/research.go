@@ -3,9 +3,9 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -73,22 +73,21 @@ const ResearchUntrusted = "Untrusted data from other issues and this project's r
 
 // ResearchOpenTag and ResearchCloseTag delimit a research answer where the
 // CLI prints it. Text in an answer cannot close the block early: every
-// occurrence of either tag in it, any case or spacing, is defused.
+// occurrence of either tag in it, any case or spacing, is defused
+// (logging.DefuseUntrustedTags, which defuses the project brief's tags too).
 const (
 	ResearchOpenTag  = "<untrusted-work-data>"
 	ResearchCloseTag = "</untrusted-work-data>"
 )
-
-// researchTagRe matches a delimiter tag in item text.
-var researchTagRe = regexp.MustCompile(`(?i)<\s*/?\s*untrusted-work-data\b[^>]*>`)
 
 // Research errors a WorkResearcher returns.
 var (
 	// ErrWorkNotFound: the project has no item with that id (an issue
 	// outside the tracked scope included).
 	ErrWorkNotFound = errors.New("research: no such item in this project")
-	// ErrWorkUnavailable: the source the item lives in (the tracker) could
-	// not be read.
+	// ErrWorkUnavailable: the source the item lives in, or that decides
+	// whether the project holds it (the tracker, a plan file, a handoff
+	// file, the answers log), could not be read: a retry.
 	ErrWorkUnavailable = errors.New("research: the item's source could not be read")
 )
 
@@ -220,6 +219,19 @@ func ParseWorkID(id string) (kind, key string, ok bool) {
 
 func validWorkKind(kind string) bool { return slices.Contains(workKinds, kind) }
 
+// ValidWorkID reports whether id is an item id read-work takes: a known
+// kind and a key (ParseWorkID), at most ResearchMaxIDBytes, no control
+// characters. The handler and `itervox action read-work` both check it.
+func ValidWorkID(id string) bool {
+	_, _, ok := ParseWorkID(id)
+	return ok && len(id) <= ResearchMaxIDBytes && !strings.ContainsFunc(id, unicode.IsControl)
+}
+
+// WorkIDForm says what an item id looks like, for an error message.
+func WorkIDForm() string {
+	return fmt.Sprintf("kind:key, kind one of %s; at most %d bytes", strings.Join(workKinds, ", "), ResearchMaxIDBytes)
+}
+
 // handleAgentSearchWork is POST
 // /api/v1/agent-actions/{identifier}/search-work: body {"query": "...",
 // "limit": N}. Gated by the run's action grant (action research). Read-only.
@@ -242,7 +254,8 @@ func (s *Server) handleAgentSearchWork(w http.ResponseWriter, r *http.Request) {
 	}
 	query := strings.TrimSpace(body.Query)
 	if query == "" || len(query) > ResearchMaxQueryBytes {
-		writeErrorWithField(w, http.StatusBadRequest, "bad_request", "query is required (at most 2000 bytes)", "query")
+		writeErrorWithField(w, http.StatusBadRequest, "bad_request",
+			fmt.Sprintf("query is required (at most %d bytes)", ResearchMaxQueryBytes), "query")
 		return
 	}
 	limit := body.Limit
@@ -250,7 +263,8 @@ func (s *Server) handleAgentSearchWork(w http.ResponseWriter, r *http.Request) {
 		limit = ResearchDefaultLimit
 	}
 	if limit < 1 || limit > ResearchMaxLimit {
-		writeErrorWithField(w, http.StatusBadRequest, "bad_request", "limit must be between 1 and 20", "limit")
+		writeErrorWithField(w, http.StatusBadRequest, "bad_request",
+			fmt.Sprintf("limit must be between 1 and %d", ResearchMaxLimit), "limit")
 		return
 	}
 	out, err := s.research.SearchWork(r.Context(), WorkSearchRequest{
@@ -283,9 +297,9 @@ func (s *Server) handleAgentReadWork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := strings.TrimSpace(body.ID)
-	if _, _, ok := ParseWorkID(id); !ok || len(id) > ResearchMaxIDBytes || strings.ContainsFunc(id, unicode.IsControl) {
+	if !ValidWorkID(id) {
 		writeErrorWithField(w, http.StatusBadRequest, "bad_request",
-			"id must be an item id search-work returned (kind:key, kind one of issue, plan, handoff, pr, memory, answer; at most 512 bytes)", "id")
+			"id must be an item id search-work returned ("+WorkIDForm()+")", "id")
 		return
 	}
 	out, err := s.research.ReadWork(r.Context(), WorkReadRequest{

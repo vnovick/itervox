@@ -13,7 +13,8 @@ import (
 // TestBuildAgentActionContext_EnumeratesEverySupportedAction guards against
 // menu/constant drift (P0-E acceptance). If a new constant is added to
 // supportedAgentActions but never gets a menu line here, the agent runs
-// without being taught the corresponding CLI subcommand.
+// without being taught the corresponding CLI subcommand. It walks every
+// supported action, so a new one without a marker below fails too.
 func TestBuildAgentActionContext_EnumeratesEverySupportedAction(t *testing.T) {
 	allActions := config.SupportedAgentActions()
 	got := buildAgentActionContext(allActions, agentactions.Scope{CreateIssueState: "Backlog", MoveIssueState: "Done"}, false)
@@ -25,12 +26,21 @@ func TestBuildAgentActionContext_EnumeratesEverySupportedAction(t *testing.T) {
 		config.AgentActionMergePR:      "itervox action merge-pr ",
 		config.AgentActionMoveState:    "itervox action move-state ",
 		config.AgentActionProvideInput: "itervox action provide-input ",
+		config.AgentActionSuggestInput: "itervox action suggest-input ",
 		config.AgentActionMemorySearch: "itervox action memory-search ",
 		config.AgentActionResearch:     "itervox action search-work ",
 	}
-	for action, marker := range mustMention {
+	for _, action := range allActions {
+		marker, ok := mustMention[action]
+		if !ok {
+			t.Errorf("supported action %q has no menu marker in this test: add its CLI line", action)
+			continue
+		}
 		if !strings.Contains(got, marker) {
 			t.Errorf("menu missing CLI line for action %q (marker %q); got:\n%s", action, marker, got)
+		}
+		if alone := buildAgentActionContext([]string{action}, agentactions.Scope{}, false); !strings.Contains(alone, marker) {
+			t.Errorf("a profile granted only %q is not taught its command (marker %q); got:\n%s", action, marker, alone)
 		}
 	}
 }

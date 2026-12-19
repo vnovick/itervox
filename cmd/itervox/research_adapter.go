@@ -99,17 +99,13 @@ func newResearchAdapter(cfg *config.Config, orch *orchestrator.Orchestrator, tr 
 	return &researchAdapter{
 		workflowPath: cfg.WorkflowPath,
 		tr:           tr,
-		states: func() []string {
-			active, terminal, completion := orch.TrackerStatesCfg()
-			// BacklogStates has no runtime setter: read without cfgMu.
-			return deduplicateStates(cfg.Tracker.BacklogStates, active, terminal, completion)
-		},
-		plans:    plans,
-		handoffs: orch.Handoffs,
-		worktree: orch.WorktreePath,
-		prs:      orch.PROutcomes,
-		history:  orch.RunHistory,
-		answers:  logAnswers{log: orch.AnswersLog},
+		states:       func() []string { return trackedStates(cfg, orch.TrackerStatesCfg) },
+		plans:        plans,
+		handoffs:     orch.Handoffs,
+		worktree:     orch.WorktreePath,
+		prs:          orch.PROutcomes,
+		history:      orch.RunHistory,
+		answers:      logAnswers{log: orch.AnswersLog},
 	}
 }
 

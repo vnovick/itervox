@@ -1,11 +1,13 @@
 package slack
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -248,6 +250,18 @@ func TestSlackPersonalDraftNeverForAnApproval(t *testing.T) {
 func TestPersonalDraftTextCannotMention(t *testing.T) {
 	d := &draftView{Text: "Ship it <!channel>,\nask <@U0BOSS> & go"}
 	assert.Equal(t, "Ship it &lt;!channel&gt;, ask &lt;@U0BOSS&gt; &amp; go", personalDraftText(d))
-	long := &draftView{Text: strings.Repeat("a", 5000)}
-	assert.LessOrEqual(t, len(personalDraftText(long)), 3000)
+	// A draft longer than a reply box is never offered, in anyone's own box
+	// or in the thread: it is refused whole, never cut (usableDraft).
+	waiting := func(text string) runContext {
+		var rc runContext
+		body, err := json.Marshal(map[string]any{"run": map[string]any{
+			"pendingInput": "Round totals?", "suggestion": map[string]any{"text": text}}})
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(body, &rc))
+		return rc
+	}
+	assert.Nil(t, usableDraft(waiting(strings.Repeat("a", MaxReplyChars+1))), "too long: not offered")
+	fits := usableDraft(waiting(strings.Repeat("я", MaxReplyChars)))
+	require.NotNil(t, fits, "at the bound, in characters: offered")
+	assert.Equal(t, MaxReplyChars, utf8.RuneCountInString(personalDraftText(fits)), "and placed whole")
 }

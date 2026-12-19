@@ -80,8 +80,8 @@ func TestAgentSuggestInputNeedsTheAction(t *testing.T) {
 }
 
 // TestAgentSuggestInputValidation: an empty draft is a 400 before the
-// daemon sees it, the daemon's refusal is a 400 with its reason, and a busy
-// daemon is a 503.
+// daemon sees it, the daemon's refusal is a 400 with its reason, a busy
+// daemon is a 503, and a question that already has a draft is a 409.
 func TestAgentSuggestInputValidation(t *testing.T) {
 	store := agentactions.NewStore()
 	token, err := store.Issue("ENG-1", "run-m", []string{config.AgentActionSuggestInput}, "", time.Minute)
@@ -103,6 +103,11 @@ func TestAgentSuggestInputValidation(t *testing.T) {
 	c.err = ErrBusy
 	w = postSuggest(t, srv, "ENG-1", token, `{"text":"x"}`)
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+
+	c.err = ErrSuggestionExists
+	w = postSuggest(t, srv, "ENG-1", token, `{"text":"x"}`)
+	assert.Equal(t, http.StatusConflict, w.Code, "a second draft is refused, not accepted")
+	assert.Contains(t, w.Body.String(), "already_drafted")
 	assert.Empty(t, c.got)
 }
 

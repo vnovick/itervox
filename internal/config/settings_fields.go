@@ -401,7 +401,7 @@ var SettingFields = []SettingField{
 	{Key: "related.enabled", Type: TypeBoolean, Group: "Related work", Default: false,
 		Label:       "Related work",
 		Description: "Give every run a short `## Related work` block: the other issues that matter to its issue (declared links and duplicates, shared files, similar text), titles and links only. Picked without a model call; with memory.search hybrid, text matching also uses the embeddings endpoint. Read at startup."},
-	{Key: "related.max_age_days", Type: TypeInteger, Group: "Related work", Default: DefaultRelatedMaxAgeDays, Minimum: ptr(1),
+	{Key: "related.max_age_days", Type: TypeInteger, Group: "Related work", Default: DefaultRelatedMaxAgeDays, Minimum: ptr(1), Maximum: ptr(MaxRelatedMaxAgeDays),
 		Label:       "Age limit (days)",
 		Description: "Leave out finished issues last active more than this many days ago, unless they are linked to the issue (blockers, parent, sub-issues, duplicates). Read at startup."},
 	{Key: "related.max_items", Type: TypeInteger, Group: "Related work", Default: DefaultRelatedMaxItems, Minimum: ptr(1), Maximum: ptr(MaxRelatedMaxItems),

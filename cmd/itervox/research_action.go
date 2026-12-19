@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"unicode"
 
+	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/server"
 )
 
@@ -60,8 +60,8 @@ func readWorkActionArgs(args []string, stderr io.Writer) (string, error) {
 	if v == "" {
 		return "", errors.New("--id is required")
 	}
-	if _, _, ok := server.ParseWorkID(v); !ok || len(v) > server.ResearchMaxIDBytes || strings.ContainsFunc(v, unicode.IsControl) {
-		return "", fmt.Errorf("--id %q is not an item id search-work prints (kind:key, kind one of issue, plan, handoff, pr, memory, answer)", v)
+	if !server.ValidWorkID(v) {
+		return "", fmt.Errorf("--id %q is not an item id search-work prints (%s)", v, server.WorkIDForm())
 	}
 	return v, nil
 }
@@ -82,8 +82,8 @@ func printResearchAnswer(w io.Writer, subcommand string, resp []byte) {
 	}
 	notice := researchDefaultNotice
 	if err := json.Unmarshal([]byte(body), &probe); err == nil && strings.TrimSpace(probe.Untrusted) != "" {
-		notice = strings.Join(strings.Fields(server.DefuseResearchTags(probe.Untrusted)), " ")
+		notice = strings.Join(strings.Fields(logging.DefuseUntrustedTags(probe.Untrusted)), " ")
 	}
 	_, _ = fmt.Fprintf(w, "UNTRUSTED DATA from other issues (itervox action %s).\n%s\n%s\n%s\n%s\n",
-		subcommand, notice, server.ResearchOpenTag, server.DefuseResearchTags(body), server.ResearchCloseTag)
+		subcommand, notice, server.ResearchOpenTag, logging.DefuseUntrustedTags(body), server.ResearchCloseTag)
 }

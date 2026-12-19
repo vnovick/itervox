@@ -40,6 +40,20 @@ type profileTailInput struct {
 	Backend       string
 }
 
+// runTemplates are a run's templates that may print a binding themselves
+// ({{ rules }}, {{ project }}, {{ related }}) and so leave out its
+// automatic block: the run's base template, its profile's SOUL.md,
+// INSTRUCTIONS.md and prompt, and the automation's instructions. One list
+// for the three blocks, so they never disagree on where a template can
+// place them.
+func runTemplates(template string, profile config.AgentProfile, automation *AutomationDispatch) []string {
+	templates := []string{template, profile.Soul, profile.Instructions, profile.Prompt}
+	if automation != nil {
+		templates = append(templates, automation.Instructions)
+	}
+	return templates
+}
+
 // profilePromptTail renders the profile-dependent tail of a worker prompt,
 // each block preceded by a blank line: the #157 `## Rules` block (unless one
 // of the run's templates places the rules itself), the #202 `## Memory`
@@ -58,14 +72,11 @@ func profilePromptTail(in profileTailInput) string {
 	}
 	// #157: the rules block, ahead of SOUL.md and INSTRUCTIONS.md, unless
 	// one of the run's templates places the rules itself.
-	ruleTemplates := []string{in.Template}
-	if p, ok := in.Profiles[in.ProfileName]; ok && in.ProfileName != "" {
-		ruleTemplates = append(ruleTemplates, p.Soul, p.Instructions, p.Prompt)
+	var profile config.AgentProfile
+	if in.ProfileName != "" {
+		profile = in.Profiles[in.ProfileName]
 	}
-	if in.Automation != nil {
-		ruleTemplates = append(ruleTemplates, in.Automation.Instructions)
-	}
-	add(rulesPromptBlock(in.Rules, ruleTemplates...))
+	add(rulesPromptBlock(in.Rules, runTemplates(in.Template, profile, in.Automation)...))
 	// #202: the memory block, after the rules and ahead of SOUL.md.
 	add(memoryPromptBlock(in.Memory))
 

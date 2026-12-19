@@ -33,7 +33,28 @@ const DefaultHandoffBudgetBytes = 30 * 1024
 // terminal-state `.partial.md` rename would overwrite the prior attempt's
 // partial deliverable.
 func handoffRunTimestamp(t time.Time) string {
-	return t.UTC().Format("2006-01-02T15-04-05.000Z")
+	return t.UTC().Format(handoffTimeLayout)
+}
+
+// handoffTimeLayout is the time at the start of a handoff file name:
+// ISO8601 with the colons replaced, so names sort as they were written.
+const handoffTimeLayout = "2006-01-02T15-04-05.000Z"
+
+// ParseHandoffName reads a handoff file name as handoffPathFor writes it,
+// <ISO8601>_<role>.md (<…>.partial.md once a run that did not finish left
+// it): when it was written and by which role. Zero and "" for what the
+// name does not say.
+func ParseHandoffName(name string) (time.Time, string) {
+	base := strings.TrimSuffix(strings.TrimSuffix(name, ".md"), ".partial")
+	stamp, role, ok := strings.Cut(base, "_")
+	if !ok {
+		return time.Time{}, ""
+	}
+	at, err := time.Parse(handoffTimeLayout, stamp)
+	if err != nil {
+		return time.Time{}, role
+	}
+	return at, role
 }
 
 // handoffPathFor builds the canonical handoff file path (relative to the

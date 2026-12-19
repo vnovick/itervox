@@ -50,7 +50,7 @@ func runContextRow(v orchestrator.RunContextView) server.RunContextRow {
 		StartedAt: v.StartedAt, FinishedAt: v.FinishedAt, Outcome: v.Outcome, UpdatedAt: v.UpdatedAt,
 		BaseBranch: v.BaseBranch, CurrentStep: v.CurrentStep, ToolCalls: v.ToolCalls,
 		TurnCount: v.TurnCount, InputTokens: v.InputTokens, OutputTokens: v.OutputTokens, TotalTokens: v.TotalTokens,
-		PendingInput: v.PendingInput, PendingApproval: v.PendingApproval, QueuedSteers: v.QueuedSteers,
+		PendingInput: v.PendingInput, PendingApproval: v.PendingApproval, PendingRunID: v.PendingRunID, QueuedSteers: v.QueuedSteers,
 		PendingReasons:  v.PendingReasons,
 		Steers:          make([]server.RunSteerRow, 0, len(v.Steers)),
 		GuardrailBlocks: v.GuardrailBlocks, LastGuardrailKind: v.LastGuardrailKind,

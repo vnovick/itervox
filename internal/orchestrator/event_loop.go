@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/vnovick/itervox/internal/agent"
+	"github.com/vnovick/itervox/internal/answers"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/logging"
@@ -294,6 +295,7 @@ func (o *Orchestrator) applyTrackerPoll(ctx context.Context, state State, res *t
 		return state
 	}
 	state = o.recordPollSuccess(state, now)
+	o.noteRelatedPoll(res) // related work: this accepted poll's issues, then a build soon
 	issues := res.Issues
 	observeKnowledgeProjects(&state, issues, now) // project brief
 
@@ -1980,7 +1982,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 		state.PendingInputResumes[ev.Identifier] = buildPendingInputResumeEntry(entry, ev.Message)
 		via := cmp.Or(ev.Via, "dashboard") // #230: "slack" for the hub's Slack app
 		if ev.FromAgent {
-			via = "agent"
+			via = answers.ViaAgent // never a person's: no precedent, no evidence
 		}
 		actor := ev.Actor
 		if ev.FromAgent {
@@ -2610,6 +2612,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			if entry == nil {
 				break
 			}
+			entry.RunID = cmpRunID(ev.RunID, liveEntry) // the run that asked
 			if liveEntry != nil && ev.RunEntry != nil {
 				if ev.RunEntry.TurnCount > 0 {
 					liveEntry.TurnCount = ev.RunEntry.TurnCount

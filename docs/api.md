@@ -1672,7 +1672,9 @@ runs, this session only), plus the worktree's changed files and handoffs.
   `toolCalls` counts finished calls.
 - `turnCount` and the token counts are the run's so far; `pendingInput` is
   the question the issue waits on (`pendingApproval: true` for a guardrail
-  approval), and `suggestion` its drafted answer when one is attached
+  approval), `pendingRunId` the run that asked it (`runId` can be a later
+  run, such as an `input_required` helper; the hub's Slack app binds a reply
+  to it), and `suggestion` its drafted answer when one is attached
   (the `needsYou` row's shape; the hub's Slack app reads it); `steers` are
   the newest delivered steering messages and `queuedSteers` those not yet
   delivered; `guardrailBlocks` counts the operations a guardrail refused in
@@ -3050,7 +3052,8 @@ prints the answer between `<untrusted-work-data>` tags under the `untrusted`
 notice. The answer goes only to the agent that asked: never a prompt, the
 snapshot, the feed or a log line. Errors: `400` for a malformed query, limit
 or id; `403` `agent_action_denied` without `research` in the grant; `404`
-`not_found`; `503` `source_unavailable` when the tracker could not be read.
+`not_found`; `503` `source_unavailable` when the item's source (the
+tracker, a plan file, a handoff file, the answers log) could not be read.
 The tracker reads run on the request's goroutine, never the event loop; with
 the tracker store on, a search's list read costs no tracker request.
 
