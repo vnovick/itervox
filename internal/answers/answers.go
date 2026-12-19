@@ -11,11 +11,11 @@
 package answers
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -98,6 +98,9 @@ type Log struct {
 	loaded bool
 	count  int
 	oldest time.Time
+	// overlong is how many over-long lines the last read skipped; a change
+	// is logged once, not on every read.
+	overlong int
 	// recent is the entries as last read or written, oldest first: what
 	// Recent returns without touching the file. Replaced, never changed in
 	// place.
@@ -199,7 +202,8 @@ func (l *Log) compactLocked(now time.Time) error {
 }
 
 // Read returns the entries, oldest first, without those past MaxAge. A
-// missing file is empty; a line that does not parse is skipped.
+// missing file is empty; a line that does not parse, or is longer than any
+// entry can be, is skipped.
 func (l *Log) Read() ([]Entry, error) {
 	if l == nil || l.path == "" {
 		return nil, nil
@@ -216,6 +220,11 @@ func (l *Log) Read() ([]Entry, error) {
 	return kept, nil
 }
 
+// maxLineBytes bounds one line of the file. An entry is a few KB at most,
+// so a longer line is corrupt or a foreign write: it is skipped like a line
+// that does not parse, and the lines after it are still read.
+const maxLineBytes = 1 << 20
+
 func (l *Log) readLocked() ([]Entry, error) {
 	raw, err := os.ReadFile(l.path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -225,12 +234,22 @@ func (l *Log) readLocked() ([]Entry, error) {
 		return nil, fmt.Errorf("answers: read %s: %w", l.path, err)
 	}
 	var out []Entry
-	sc := bufio.NewScanner(bytes.NewReader(raw))
-	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
-	for sc.Scan() {
+	overlong := 0
+	for line := range bytes.Lines(raw) {
+		line = bytes.TrimSuffix(line, []byte("\n"))
+		if len(line) > maxLineBytes {
+			overlong++
+			continue
+		}
 		var e Entry
-		if json.Unmarshal(sc.Bytes(), &e) == nil && e.Identifier != "" {
+		if json.Unmarshal(line, &e) == nil && e.Identifier != "" {
 			out = append(out, e)
+		}
+	}
+	if overlong != l.overlong {
+		l.overlong = overlong
+		if overlong > 0 {
+			slog.Warn("answers: over-long lines in the answers log skipped", "path", l.path, "lines", overlong)
 		}
 	}
 	return out, nil

@@ -1,6 +1,9 @@
 package answers
 
 import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,6 +83,73 @@ func TestReadSkipsBadLinesAndMissingFile(t *testing.T) {
 	var nilLog *Log
 	assert.NoError(t, appendOne(nilLog, Entry{Identifier: "x"}))
 	assert.NoError(t, appendOne(New(""), Entry{Identifier: "x"}))
+}
+
+// writeLines writes raw lines to the log's file, an over-long one included.
+func writeLines(t *testing.T, l *Log, lines ...string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(l.Path()), 0o755))
+	require.NoError(t, os.WriteFile(l.Path(), []byte(strings.Join(lines, "\n")+"\n"), 0o600))
+}
+
+func entryLine(t *testing.T, e Entry) string {
+	t.Helper()
+	raw, err := json.Marshal(e)
+	require.NoError(t, err)
+	return string(raw)
+}
+
+func identifiers(entries []Entry) []string {
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.Identifier)
+	}
+	return out
+}
+
+// TestReadSkipsAnOverlongLine: a line too long to be an entry (a corrupt
+// or foreign write) is skipped like any line that does not parse; the
+// entries after it are still read.
+func TestReadSkipsAnOverlongLine(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	l := testLog(t, now)
+	writeLines(t, l,
+		entryLine(t, Entry{At: now.Add(-2 * time.Hour), Identifier: "ENG-1", Answer: "a"}),
+		strings.Repeat("x", 2<<20),
+		entryLine(t, Entry{At: now.Add(-time.Hour), Identifier: "ENG-2", Answer: "b"}),
+	)
+	var logged bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	got, err := l.Read()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ENG-1", "ENG-2"}, identifiers(got))
+	_, err = l.Read()
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(logged.String(), "over-long lines in the answers log skipped"), "logged once: %s", logged.String())
+	assert.Contains(t, logged.String(), "lines=1")
+}
+
+// TestCompactionKeepsEntriesAfterAnOverlongLine: an append that prunes an
+// entry past MaxAge rewrites the file with every entry still in bounds,
+// those after an over-long line included.
+func TestCompactionKeepsEntriesAfterAnOverlongLine(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	l := testLog(t, now)
+	writeLines(t, l,
+		entryLine(t, Entry{At: now.Add(-MaxAge - time.Hour), Identifier: "OLD-1", Answer: "old"}),
+		strings.Repeat("x", 2<<20),
+		entryLine(t, Entry{At: now.Add(-time.Hour), Identifier: "ENG-2", Answer: "b"}),
+	)
+	require.NoError(t, appendOne(l, Entry{Identifier: "ENG-3", Answer: "c"}))
+	got, err := l.Read()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ENG-2", "ENG-3"}, identifiers(got))
+	raw, err := os.ReadFile(l.Path())
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"ENG-2"`, "never dropped from the file")
+	assert.NotContains(t, string(raw), `"OLD-1"`)
 }
 
 // TestDraftOutcome: the same text is as_is, a close variant edited, and a
