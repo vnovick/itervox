@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/vnovick/itervox/internal/gitexec"
 )
@@ -202,7 +204,8 @@ func parseNameStatusZ(out []byte) map[string]string {
 }
 
 // untrackedFile describes an untracked path: binary when its head holds a
-// NUL, else its line count (left 0 above untrackedCountMaxBytes).
+// NUL, else its line count (left 0 above untrackedCountMaxBytes). Only a
+// regular file is read (openRegular).
 func untrackedFile(wsPath, rel string) DiffFile {
 	f := DiffFile{Path: rel, Status: DiffUntracked}
 	full := filepath.Join(wsPath, rel)
@@ -210,11 +213,16 @@ func untrackedFile(wsPath, rel string) DiffFile {
 	if err != nil || !info.Mode().IsRegular() {
 		return f
 	}
-	if info.Size() > untrackedCountMaxBytes {
-		f.Binary = sniffBinary(full)
+	fh, err := openRegular(full)
+	if err != nil {
 		return f
 	}
-	data, err := os.ReadFile(full)
+	defer func() { _ = fh.Close() }()
+	if info.Size() > untrackedCountMaxBytes {
+		f.Binary = sniffBinary(fh)
+		return f
+	}
+	data, err := io.ReadAll(fh)
 	if err != nil {
 		return f
 	}
@@ -229,15 +237,30 @@ func untrackedFile(wsPath, rel string) DiffFile {
 	return f
 }
 
-func sniffBinary(path string) bool {
-	fh, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = fh.Close() }()
+// sniffBinary reports whether the head of fh holds a NUL.
+func sniffBinary(fh io.Reader) bool {
 	buf := make([]byte, untrackedSniffBytes)
-	n, _ := fh.Read(buf)
+	n, _ := io.ReadFull(fh, buf)
 	return bytes.IndexByte(buf[:n], 0) >= 0
+}
+
+// errNotRegular: openRegular found something other than a regular file.
+var errNotRegular = errors.New("workspace: not a regular file")
+
+// openRegular opens path for reading when it is a regular file, and never
+// blocks: the caller checked the type by name, but an agent writing its
+// worktree can swap a FIFO in after that, and a plain open of a FIFO waits
+// for a writer, which no context interrupts.
+func openRegular(path string) (*os.File, error) {
+	fh, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := fh.Stat(); err != nil || !fi.Mode().IsRegular() {
+		_ = fh.Close()
+		return nil, errNotRegular
+	}
+	return fh, nil
 }
 
 // cappedBuffer keeps the first limit bytes written and counts the rest.
