@@ -54,15 +54,12 @@ func (o *Orchestrator) relatedQueryFor(state State, issueID string, base related
 		if e == nil || e.Identifier == "" || e.Identifier == id {
 			continue
 		}
-		for _, b := range e.BlockedBy {
-			if b.Identifier == nil || *b.Identifier != id {
-				continue
+		for _, b := range relatedBlockers(e.BlockedBy) {
+			if b.Identifier == id {
+				l := related.ReverseLink(e.Identifier, b)
+				l.State = e.IssueState
+				links = append(links, l)
 			}
-			reason := related.ReasonBlockedByThis
-			if b.Origin == domain.BlockerOriginSubIssue {
-				reason = related.ReasonParentOfThis
-			}
-			links = append(links, related.Link{Identifier: e.Identifier, Reason: reason, State: e.IssueState})
 		}
 	}
 	for _, e := range state.InferredDeps[id] {

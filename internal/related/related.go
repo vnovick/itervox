@@ -63,6 +63,19 @@ type Blocker struct {
 	SubIssue bool
 }
 
+// ReverseLink is the declared link a tracker blocker gives the blocker's
+// own issue: blocked is blocked by b's issue, so seen from b's issue it is
+// "blocked by this", or "parent of this" when the tracker derived b from a
+// sub-issue. Build and the orchestrator's dependency-audit links both use
+// it, so a blocker edge reads the same from either.
+func ReverseLink(blocked string, b Blocker) Link {
+	reason := ReasonBlockedByThis
+	if b.SubIssue {
+		reason = ReasonParentOfThis
+	}
+	return Link{Identifier: blocked, Reason: reason}
+}
+
 // Issue is one tracked issue as the index holds it.
 type Issue struct {
 	// ID is the tracker's id of the issue, for the caller's own look-ups
@@ -237,11 +250,7 @@ func Build(c Corpus) *Index {
 		}
 		descTotal += e.desc.n
 		for _, b := range e.BlockedBy {
-			reason := ReasonBlockedByThis
-			if b.SubIssue {
-				reason = ReasonParentOfThis
-			}
-			x.reverse[b.Identifier] = append(x.reverse[b.Identifier], Link{Identifier: e.Identifier, Reason: reason})
+			x.reverse[b.Identifier] = append(x.reverse[b.Identifier], ReverseLink(e.Identifier, b))
 		}
 	}
 	if changeDocs > 0 {
