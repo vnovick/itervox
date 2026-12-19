@@ -5,7 +5,9 @@ sidebar:
   order: 10
 ---
 
-An issue says *what* to do. The reasons usually live elsewhere: the project's overview, its PRDs and specs, the initiative it serves, the milestone it ships in, the parent issue it is part of. With `knowledge.enabled`, Itervox gives every run of a Linear issue that context too, as a bounded block marked as information, not instructions.
+import GuideShot from '../../../components/GuideShot.astro';
+
+An issue says *what* to do. The reasons usually live elsewhere: the project's overview, its PRDs and specs, the initiative it serves, the milestone it ships in, the parent issue it is part of. With `knowledge.enabled` (off by default: it costs tracker requests and drafting tokens), Itervox gives every run of a Linear issue that context too, as a bounded block marked as information, not instructions.
 
 ## What a run gets
 
@@ -58,6 +60,12 @@ Drafting reuses the lesson machinery: one short call to `knowledge.draft_profile
 
 You can edit an approved brief by hand; keep the `itervox-source` lines so staleness keeps working.
 
+## The Knowledge tab
+
+**Memory → Knowledge** has one card per project the daemon has seen: the approved brief and its path, how many sources it cites, when the sources were last checked, which sections are stale, and the last refresh error. A pending proposal shows why it was drafted (a new brief or changed sources) and which profile drafted it, with **Approve** and **Reject**. **Refresh** re-reads that project's sources now. Refresh, Approve and Reject need the operator scope. On GitHub Issues or local issue files the tab says the tracker cannot read project context.
+
+<GuideShot name="guides/project-brief/01-knowledge-tab" alt="Memory, Knowledge: the checkout card with Approved brief, 3 cited sources, .itervox/knowledge/checkout.md and when it was checked; Stale: document:prd changed; and a proposal (sources changed) drafted by profile:reviewer, not used until approved, with Approve and Reject" caption="Memory → Knowledge: the approved brief, its stale section, and the proposal waiting for Approve or Reject." />
+
 ## Commands
 
 ```bash
@@ -68,7 +76,11 @@ itervox knowledge reject checkout
 itervox knowledge refresh [slug]    # ask the running daemon to re-read the tracker now
 ```
 
-`itervox doctor` warns about a stale brief.
+`status`, `show`, `approve` and `reject` work on the files, so they run without a daemon; `refresh` asks the running daemon. `itervox doctor` warns about a brief the last refresh found stale.
+
+## API
+
+`GET /api/v1/knowledge` (viewer) lists each project's brief, citations, staleness and proposal. `POST /api/v1/knowledge/refresh` (operator, body `{"slug": "checkout"}` or empty for every project), `POST /api/v1/knowledge/{slug}/approve` and `POST /api/v1/knowledge/{slug}/reject` (operator) act on them. See the [API reference](/api-reference/#project-briefs).
 
 ## Prompt templates
 
@@ -84,7 +96,7 @@ Linear reads the project's overview (`description` + `content`), documents, init
 
 ## Configuration
 
-See [`knowledge`](/configuration/#knowledge) in the configuration reference.
+See [`knowledge`](/configuration/#knowledge) in the configuration reference. `knowledge` is a layered settings section, read at startup.
 
 ```jsonc
 // .itervox/settings.jsonc
@@ -94,7 +106,9 @@ See [`knowledge`](/configuration/#knowledge) in the configuration reference.
     "token_budget": 1500,
     "refresh_interval_hours": 24,
     "draft_profile": "",            // the reviewer profile; "template" never calls an agent
-    "auto_approve_template": false
+    "auto_approve_template": false,
+    "draft_token_budget": 12000,
+    "draft_timeout_ms": 120000
   }
 }
 ```

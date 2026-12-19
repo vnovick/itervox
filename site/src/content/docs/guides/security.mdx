@@ -5,6 +5,8 @@ sidebar:
   order: 5
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+
 Itervox serves its dashboard and REST/SSE API from one daemon. This page
 covers who can do what on it.
 
@@ -21,7 +23,7 @@ unless you set `server.allow_unauthenticated: true`. That token is the
 - an ephemeral token the daemon generates at startup (printed once on a
   terminal, otherwise written to `<logs-dir>/api-token`).
 
-Nothing about it changes with token scopes: existing dashboards, the Mac app,
+Nothing about it changes with token scopes: existing dashboards, the desktop app,
 `itervox watch` and other CLI clients keep working as admin.
 
 ## Scoped tokens
@@ -71,10 +73,16 @@ project's `WORKFLOW.md`.
 creation, last use and expiry, creates new ones and rotates or revokes them.
 A created or rotated secret is shown once with a copy button.
 
+<GuideShot name="guides/security/01-access-tokens" alt="Settings, Access: the New token form with Name, Scope and Expires, and three stored tokens (teammate laptop, ci, mcp) with their scope, creation, last use, expiry, Rotate and Revoke" caption="Settings → Access: the stored tokens, and the form that creates a new one with a scope and an expiry." />
+
+<GuideShot name="guides/security/02-new-token-shown-once" alt="A new operator token named phone, its secret (an example value shown here masked) with Copy and Done, and the note that it is shown only once" caption="A created or rotated secret is shown once, with a copy button. (The value here is a masked example.)" />
+
 ### Rotation and revocation
 
 Rotating gives a token a new secret and keeps its id, name, scope and expiry;
 revoking deletes it. Either way the old secret stops working:
+
+<GuideShot name="guides/security/03-revoke" alt="The token list with Revoke pressed on teammate laptop: Are you sure? Yes, revoke or Cancel" caption="Revoke asks first; the old secret stops working at once." />
 
 - at once, when done through the dashboard or API;
 - within one second, when done with `itervox token` in another process —
@@ -171,7 +179,9 @@ whose sandbox is unavailable does not start. Hooks are not sandboxed. See
 
 **Open in Terminal** in the desktop app's Sessions window starts a terminal on your machine that runs `tmux attach` — locally, or over `ssh -t` (or `gcloud compute ssh --tunnel-through-iap`) to the remote's host — as you, with your own SSH credentials. The terminal can therefore reach whatever your SSH login on that host can, which is more than the dashboard token allows: the attached tmux client types into the session, and nothing stops you opening a shell there. It is you at your keyboard, not a new capability of the app or the daemon. It adds no write path into the daemon or into other processes: the app does not run tmux itself, the daemon is unchanged (`internal/tmuxctl` is still its only tmux caller), and the app offers the action only for sessions it may attach to — those itervox started, and hand-started ones under `sessions.tmux_control`. The command is built as separate arguments from a checked session name (`[A-Za-z0-9_-]`) and the connection's checked destination, never as a shell line from the daemon's text. See [Open in Terminal](/guides/desktop-app/#open-in-terminal).
 
-**Live terminal** is different: it reaches nothing beyond the dashboard token. Its window loads the daemon's own terminal page from the daemon's address (or its tunnel's local end) and uses [the live terminal](#the-live-terminal) exactly as the dashboard does — a single-use ticket, the daemon's origin check, read-only unless an admin token meets `sessions.terminal_write: true`. The app hands the token to that window through a script limited to the daemon's address, never in a URL, and the window does not navigate to other sites. See [Live terminal](/guides/desktop-app/#live-terminal).
+The optional `terminal_command` preference in the app's `projects.json` chooses which program **Open in Terminal** runs. It is a list of arguments, never a shell line, with `{command}` or `{script}` as a whole element; the program runs as you, with the attach command as its arguments. The app checks it when you save it, when it starts and on every click, and runs the system terminal instead of a value that does not validate. Anyone who can write `projects.json` can choose that program, so it is as sensitive as your shell profile. See [Choosing the terminal](/guides/desktop-app/#choosing-the-terminal).
+
+**Live terminal** is different: it reaches nothing beyond the dashboard token. Its window loads the daemon's own terminal page from the daemon's address (or its tunnel's local end) and uses [the live terminal](#the-live-terminal) exactly as the dashboard does — a single-use ticket, the daemon's origin check, read-only unless an admin token meets `sessions.terminal_write: true`. The app hands the token to that window through a script limited to the daemon's address, never in a URL, and the window does not navigate to other sites. For a project the app reads through a remote host's hub, the window loads the hub's terminal page instead, with the app's hub token, and is always read-only: the [hub's brokered pass-through](#the-live-terminal) above. See [Live terminal](/guides/desktop-app/#live-terminal).
 
 ## API scope table
 

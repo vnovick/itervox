@@ -15,14 +15,33 @@ Orchestrate AI agents across issues, profiles, and machines. Full visibility fro
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/ATU5n3yZNX)
 
-**[itervox.dev](https://itervox.dev)** · **[Docs](https://itervox.dev/getting-started/)**
+**[itervox.dev](https://itervox.dev)** · **[Docs](https://itervox.dev/getting-started/)** · **[What's new in v0.3.4](https://itervox.dev/guides/whats-new-v034/)**
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/vnovick/itervox/main/site/public/screenshots/itervox-live-dashboard-dark.png" /><img src="https://raw.githubusercontent.com/vnovick/itervox/main/site/public/screenshots/itervox-live-dashboard-light.png" width="900" alt="Itervox dashboard: live overview of running agent sessions" /></picture>
 
 </div>
 
 ---
 
-Itervox is a long-running Go daemon that polls Linear, GitHub Issues or Markdown issue files in the repository, spawns Claude Code, Codex, OpenCode or Cursor agents per issue, and gives you a live web dashboard and terminal commands (`itervox watch`, `itervox logs -f`) while they work. One `WORKFLOW.md` per project, one static binary, no runtime. It's a full Go implementation of the [OpenAI Symphony spec](https://github.com/openai/symphony/blob/main/SPEC.md) — formerly known as "Symphony Go".
+Itervox is a long-running Go daemon that polls Linear, GitHub Issues or Markdown issue files in the repository, spawns Claude Code, Codex, OpenCode, Cursor or Oh My Pi (omp) agents per issue, and gives you a live web dashboard and terminal commands (`itervox watch`, `itervox logs -f`) while they work. One `WORKFLOW.md` per project, one static binary, no runtime. It's a full Go implementation of the [OpenAI Symphony spec](https://github.com/openai/symphony/blob/main/SPEC.md) — formerly known as "Symphony Go".
+
+## See it in action
+
+Short recordings of the real dashboard and CLI (scripted agents and generated demo data; nothing calls a model). Click one for its guide, where the full-length video plays.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><a href="https://itervox.dev/getting-started/"><img src="https://raw.githubusercontent.com/vnovick/itervox/main/site/public/videos/cli/quickstart.gif" width="440" alt="itervox quickstart" /></a><br/><b>itervox quickstart</b> — From a fresh repository to a first run: quickstart shows what it found and what it will write, asks once, then prints the first-run command.</td>
+    <td width="50%" valign="top"><a href="https://itervox.dev/guides/terminal/"><img src="https://raw.githubusercontent.com/vnovick/itervox/main/site/public/videos/cli/demo-watch.gif" width="440" alt="itervox demo and itervox watch" /></a><br/><b>itervox demo and itervox watch</b> — A scripted demo board in the background, the live terminal panel, and answering the agent that asked a question with itervox reply.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="https://itervox.dev/guides/automations/"><img src="https://raw.githubusercontent.com/vnovick/itervox/main/site/public/videos/automations/create-an-automation.gif" width="440" alt="Create an automation" /></a><br/><b>Create an automation</b> — Add a cron automation that runs the qa profile on issues in Ready for QA, save it, and watch it fire.</td>
+    <td width="50%" valign="top"><a href="https://itervox.dev/guides/now-and-changes/"><img src="https://raw.githubusercontent.com/vnovick/itervox/main/site/public/videos/lanes/held-push-lanes-view.gif" width="440" alt="A held push in the Lanes view" /></a><br/><b>A held push in the Lanes view</b> — A push that changes CI is held for a person; the Lanes view shows each file’s lane and the finding, with file and line, that put it there.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="https://itervox.dev/guides/new-task/"><img src="https://raw.githubusercontent.com/vnovick/itervox/main/site/public/videos/new-task/create-a-task-and-watch-it-run.gif" width="440" alt="Create a task and watch it run" /></a><br/><b>Create a task and watch it run</b> — Create a task from the dashboard, start it, and follow the agent in the Now panel and the Changes tab.</td>
+    <td width="50%" valign="top"><a href="https://itervox.dev/guides/desktop-app/"><img src="https://raw.githubusercontent.com/vnovick/itervox/main/site/public/videos/desktop/desktop-project-tabs.gif" width="440" alt="Projects as tabs" /></a><br/><b>Projects as tabs</b> — Each project is a tab with its health, running agents and waiting requests. A tab opens that project's embedded dashboard, right-click gives the tab menu, and + adds a project.</td>
+  </tr>
+</table>
 
 ## Spec conformance
 

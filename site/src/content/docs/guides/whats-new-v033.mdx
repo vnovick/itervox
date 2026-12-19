@@ -5,6 +5,9 @@ sidebar:
   order: 1
 ---
 
+import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 This page lists what each feature since v0.3.1 brings and links to its
 guide. It ends with [what to check when you upgrade from
 v0.3.1](#upgrading-from-v031). The
@@ -23,6 +26,8 @@ how to keep secrets out of its reach. `itervox doctor` gains a
 **Permissions** section that warns about every run with full permissions.
 → [Safety](/guides/safety/)
 
+<GuideVideo name="cli/doctor" title="itervox doctor: permissions and lanes" caption="The Permissions section of itervox doctor lists the profiles that run with full permissions, followed by the lanes in effect." />
+
 ### Local models and quota pools
 
 Point a profile's agent at a model server on your machine, for example
@@ -38,6 +43,8 @@ The desktop app checks the model servers your projects use every 30 seconds,
 shows GPU usage through `nvidia-smi`, and notifies you when a server stops
 answering and when it comes back.
 → [Local models: in the desktop app](/guides/local-models/#in-the-desktop-app)
+
+<GuideVideo name="desktop/desktop-model-servers" title="Model servers and GPU" caption="Model servers in the desktop app: each server’s state, the projects using it, and the GPU." />
 
 ### The Claude Code plugin
 
@@ -56,6 +63,8 @@ each result with ed25519. A failing check holds the run, and
 `itervox attest verify` checks the records offline.
 → [Signed checks](/guides/signed-checks/)
 
+<GuideShot name="guides/signed-checks/03-failing-then-passing" alt="The Signed checks section with two runs: the first with test failed exit 1, the second with test and lint ok exit 0, each record verified and each run sealed on its own tree" caption="The issue panel’s Signed checks section: a failed check, then a passing one on the next run’s tree, each record verified." />
+
 ### Lanes
 
 The pre-push hook sorts every push by the files it changes. A push that
@@ -63,6 +72,8 @@ touches the human lane (CI workflows, test config, `WORKFLOW.md`, …) waits
 for your approval as a **Pipeline change**, and `merge_pr` never merges it. A
 second-opinion lane needs a reviewer on a different backend.
 → [Lanes](/guides/lanes/)
+
+<GuideShot name="guides/lanes/01-needs-attention" alt="Needs attention panel with one row: DEMO-1, Pipeline change: the agent wants to push changes to .github/workflows/ci.yml, awaiting reply, with Reply and Open buttons" caption="A push that changes a CI workflow waits in Needs attention as a Pipeline change." />
 
 ### Safer CI mode
 
@@ -73,6 +84,8 @@ credentials are in the job's environment. `safe-mode: false` turns refusals
 into warnings.
 → [Running in CI: Safer CI mode](/guides/ci/#safer-ci-mode)
 
+<GuideVideo name="cli/ci-safe-mode" title="Safer CI mode: the pipeline check" caption="The action’s pipeline check refuses a branch that changes WORKFLOW.md, a workflow-scoped token and a deploy credential with exit 5; main passes." />
+
 ### itervox referee
 
 A CI referee for any agent and any CI, as `itervox referee` and as a
@@ -81,6 +94,8 @@ policy read from the base branch (exit `0` / `10` / `20`), `audit` reports
 weakened checks, `pin` checks a policy's hash, and `run` / `verify` sign check
 runs. A composite GitHub Action ships with it.
 → [referee](/guides/referee/)
+
+<GuideVideo name="cli/referee-lanes" title="referee lanes and audit" caption="referee lanes sorts a change into lanes (exit 10 or 20), and referee audit names the line that weakens a check." />
 
 ### itervox hook
 
@@ -124,6 +139,8 @@ waiting run is not treated as stalled. `agent.turn_timeout_ms` still bounds
 the wait. A held pipeline push also shows its files in the Needs-attention
 row and the issue's Now panel.
 → [Lanes: a held push](/guides/lanes/#a-held-push-pipeline-change)
+
+<GuideShot name="guides/lanes/02-issue-now-panel" alt="The issue's Now panel: the agent is pushing the branch, Waiting for approval, a Pipeline change badge listing .github/workflows/ci.yml and Makefile, and the changed files" caption="The issue’s Now panel while a pipeline push waits for approval, with the files it changes." />
 
 ### The pipeline-guard demo
 

@@ -53,6 +53,8 @@ Where you see it:
 - the desktop tray: each project's line reads, for example, `running · 3
   agents · 1.2 GB`.
 
+<GuideShot name="guides/system-visibility/01-run-resources" alt="A run's resources in the Now panel: CPU 83%, memory 700 MB with an 870 MB peak, 6 processes, 3.0 MB written, 2 open connections, and the busiest child commands with their CPU and memory" caption="A live run's resources in the Now panel, with its busiest child commands." />
+
 Totals are monotonic: a process that exits keeps the CPU time and I/O it was
 last seen with. Work a process does between its last sample and its exit is
 not counted.
@@ -86,6 +88,8 @@ A filter narrows the lists. The audit is served by
 `GET /api/v1/issues/{identifier}/activity?run=<runId>`, an **operator**
 route: command lines, paths and remote addresses say a lot about your code
 and machine even after redaction. A viewer sees a note instead.
+
+<GuideShot name="guides/system-visibility/02-activity-audit" alt="The Activity section opened: the sampled badge, a warning chip for 1 write outside the workspace, Commands, Files and Connections tabs with a filter, and the run's commands with how often each ran" caption="The Activity audit: commands, files and connections of the run, with the recording mode and outside-workspace writes flagged." />
 
 ### Modes and platforms
 
@@ -174,6 +178,8 @@ the regular [dispatch pause](/guides/pause-and-feed/) (reason `Low disk
 space: …`), so running agents finish and nothing new starts; it resumes on
 its own once free space is back above the threshold plus 0.5 GB. It only
 ever resumes its own pause: a pause you set by hand stays.
+
+<GuideShot name="guides/system-visibility/03-low-disk" alt="The dashboard's warning banner: Low disk space, 3.2 GB free of 500 GB on the workspace volume, below the 5.0 GB warning threshold" caption="Below disk_warn_free_gb, the dashboard shows a low-disk banner." />
 
 ## Settings
 

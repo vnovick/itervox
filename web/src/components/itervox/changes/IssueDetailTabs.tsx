@@ -1,7 +1,8 @@
-export type IssueDetailTab = 'details' | 'changes' | 'evidence';
+export type IssueDetailTab = 'details' | 'plan' | 'changes' | 'evidence';
 
 const TABS: readonly { id: IssueDetailTab; label: string }[] = [
   { id: 'details', label: 'Details' },
+  { id: 'plan', label: 'Plan' },
   { id: 'changes', label: 'Changes' },
   { id: 'evidence', label: 'Evidence' },
 ];
@@ -9,7 +10,7 @@ const TABS: readonly { id: IssueDetailTab; label: string }[] = [
 const DEFAULT_TABS: readonly IssueDetailTab[] = ['details', 'changes'];
 
 /**
- * #215 — the issue detail's tab bar (Details | Changes | Evidence). `tabs`
+ * #215 — the issue detail's tab bar (Details | Plan | Changes | Evidence). `tabs`
  * names the ones the daemon serves (Details is always first).
  */
 export function IssueDetailTabs({

@@ -1,0 +1,212 @@
+[
+  {
+    "slug": "quickstart",
+    "files": {
+      "mp4": "/videos/cli/quickstart.mp4",
+      "poster": "/videos/cli/quickstart.webp",
+      "gif": "/videos/cli/quickstart.gif"
+    },
+    "title": "itervox quickstart",
+    "caption": "From a fresh repository to a first run: quickstart shows what it found and what it will write, asks once, then prints the first-run command.",
+    "targetGuide": "site/src/content/docs/getting-started.mdx",
+    "targetSection": "Five minutes to a first run",
+    "readme": true,
+    "durationSec": 22.4
+  },
+  {
+    "slug": "demo-watch",
+    "files": {
+      "mp4": "/videos/cli/demo-watch.mp4",
+      "poster": "/videos/cli/demo-watch.webp",
+      "gif": "/videos/cli/demo-watch.gif"
+    },
+    "title": "itervox demo and itervox watch",
+    "caption": "A scripted demo board in the background, the live terminal panel, and answering the agent that asked a question with itervox reply.",
+    "targetGuide": "site/src/content/docs/guides/terminal.mdx",
+    "targetSection": "The live panel",
+    "readme": true,
+    "durationSec": 42.8
+  },
+  {
+    "slug": "automations",
+    "files": {
+      "mp4": "/videos/cli/automations.mp4",
+      "poster": "/videos/cli/automations.webp"
+    },
+    "title": "Automations from the config",
+    "caption": "init --template daily-qa writes a cron automation to .itervox/settings.jsonc; itervox doctor refuses a rule that names an unknown profile.",
+    "targetGuide": "site/src/content/docs/guides/automations.mdx",
+    "targetSection": "Configuration shape",
+    "readme": false,
+    "durationSec": 45.1
+  },
+  {
+    "slug": "referee-lanes",
+    "files": {
+      "mp4": "/videos/cli/referee-lanes.mp4",
+      "poster": "/videos/cli/referee-lanes.webp"
+    },
+    "title": "referee lanes and audit",
+    "caption": "A lockfile change needs a second opinion (exit 10); a CI file change needs a human (exit 20), and referee audit names the line that weakens the check.",
+    "targetGuide": "site/src/content/docs/guides/referee.mdx",
+    "targetSection": "referee lanes",
+    "readme": false,
+    "durationSec": 34.4
+  },
+  {
+    "slug": "referee-tools",
+    "files": {
+      "mp4": "/videos/cli/referee-tools.mp4",
+      "poster": "/videos/cli/referee-tools.webp"
+    },
+    "title": "referee envcheck and diff",
+    "caption": "A deploy CLI bump reads a deploy-target variable the guard does not classify (envcheck, exit 20) and asks a new question (diff, exit 10).",
+    "targetGuide": "site/src/content/docs/guides/referee.mdx",
+    "targetSection": "referee envcheck",
+    "readme": false,
+    "durationSec": 29.7
+  },
+  {
+    "slug": "packs",
+    "files": {
+      "mp4": "/videos/cli/packs.mp4",
+      "poster": "/videos/cli/packs.webp"
+    },
+    "title": "Install a pack",
+    "caption": "itervox pack validate, install (the permissions envelope and verify commands are shown before you say yes), enable, list, and the lock file.",
+    "targetGuide": "site/src/content/docs/guides/packs.mdx",
+    "targetSection": "Install and enable",
+    "readme": false,
+    "durationSec": 34.0
+  },
+  {
+    "slug": "from-omp",
+    "files": {
+      "mp4": "/videos/cli/from-omp.mp4",
+      "poster": "/videos/cli/from-omp.webp"
+    },
+    "title": "Migrate from omp",
+    "caption": "itervox init --from-omp: omp agents become profiles, modelRoles pick their models, commands become playbooks, the approval mode carries over.",
+    "targetGuide": "site/src/content/docs/guides/migrate-from-omp.mdx",
+    "targetSection": "The default agent becomes omp",
+    "readme": false,
+    "durationSec": 30.6
+  },
+  {
+    "slug": "evidence",
+    "files": {
+      "mp4": "/videos/cli/evidence.mp4",
+      "poster": "/videos/cli/evidence.webp"
+    },
+    "title": "itervox evidence",
+    "caption": "One issue's evidence in the terminal: the runs, the signed checks (failed, then passed), the rejected push and the pull request. Reproduced with scripted agents.",
+    "targetGuide": "site/src/content/docs/guides/evidence.mdx",
+    "targetSection": "Where to see it",
+    "readme": false,
+    "durationSec": 19.6
+  },
+  {
+    "slug": "doctor",
+    "files": {
+      "mp4": "/videos/cli/doctor.mp4",
+      "poster": "/videos/cli/doctor.webp"
+    },
+    "title": "itervox doctor: permissions and lanes",
+    "caption": "The Permissions, Lanes and Packs sections of itervox doctor: which profiles run with full permissions, the default human and second-opinion lanes.",
+    "targetGuide": "site/src/content/docs/guides/lanes.mdx",
+    "targetSection": "Check your lanes",
+    "readme": false,
+    "durationSec": 19.0
+  },
+  {
+    "slug": "isolation",
+    "files": {
+      "mp4": "/videos/cli/isolation.mp4",
+      "poster": "/videos/cli/isolation.webp"
+    },
+    "title": "A sandboxed run with an egress allowlist",
+    "caption": "isolation: process with egress: allowlist: the registry is reached through the run's proxy, an upload to another host is refused with 403, and the agent's own git push is refused. A scripted agent.",
+    "targetGuide": "site/src/content/docs/guides/isolation.mdx",
+    "targetSection": "Network egress allowlist",
+    "readme": false,
+    "durationSec": 37.0
+  },
+  {
+    "slug": "ci-safe-mode",
+    "files": {
+      "mp4": "/videos/cli/ci-safe-mode.mp4",
+      "poster": "/videos/cli/ci-safe-mode.webp"
+    },
+    "title": "Safer CI mode: the pipeline check",
+    "caption": "The GitHub Action's pipeline check on a branch that relaxes WORKFLOW.md, in a job with a deploy credential and a workflow-scoped token: three refusals and exit 5. On main it passes. gh is a stub.",
+    "targetGuide": "site/src/content/docs/guides/ci.mdx",
+    "targetSection": "Safer CI mode",
+    "readme": false,
+    "durationSec": 34.6
+  },
+  {
+    "slug": "mcp",
+    "files": {
+      "mp4": "/videos/cli/mcp.mp4",
+      "poster": "/videos/cli/mcp.webp"
+    },
+    "title": "itervox mcp in Claude Code",
+    "caption": "In a project whose daemon runs, claude mcp add registers itervox mcp, and claude mcp list connects to it.",
+    "targetGuide": "site/src/content/docs/guides/mcp.mdx",
+    "targetSection": "Claude Code",
+    "readme": false,
+    "durationSec": 16.8
+  },
+  {
+    "slug": "claude-code-plugin",
+    "files": {
+      "mp4": "/videos/cli/claude-code-plugin.mp4",
+      "poster": "/videos/cli/claude-code-plugin.webp"
+    },
+    "title": "Install the Claude Code plugin",
+    "caption": "Add the repository's marketplace and install the itervox plugin from the shell.",
+    "targetGuide": "site/src/content/docs/guides/claude-code-plugin.mdx",
+    "targetSection": "Install",
+    "readme": false,
+    "durationSec": 24.8
+  },
+  {
+    "slug": "install",
+    "files": {
+      "mp4": "/videos/cli/install.mp4",
+      "poster": "/videos/cli/install.webp"
+    },
+    "title": "Install the itervox CLI",
+    "caption": "brew install vnovick/tap/itervox, then itervox --version and itervox --help to check it.",
+    "targetGuide": "site/src/content/docs/getting-started.mdx",
+    "targetSection": "Install",
+    "readme": false,
+    "durationSec": 18.7
+  },
+  {
+    "slug": "manual-setup",
+    "files": {
+      "mp4": "/videos/cli/manual-setup.mp4",
+      "poster": "/videos/cli/manual-setup.webp"
+    },
+    "title": "Manual setup",
+    "caption": "itervox init for Linear, a placeholder key in .itervox/.env, then itervox: the first log lines, and Ctrl-C to stop.",
+    "targetGuide": "site/src/content/docs/getting-started.mdx",
+    "targetSection": "Manual setup",
+    "readme": false,
+    "durationSec": 25.0
+  },
+  {
+    "slug": "workspace-setup",
+    "files": {
+      "mp4": "/videos/cli/workspace-setup.mp4",
+      "poster": "/videos/cli/workspace-setup.webp"
+    },
+    "title": "Workspace setup",
+    "caption": "A gitignored .env: itervox init puts it in workspace.copy_files, and itervox config show lists the workspace settings and the layer each comes from.",
+    "targetGuide": "site/src/content/docs/getting-started.mdx",
+    "targetSection": "Workspace setup",
+    "readme": false,
+    "durationSec": 24.5
+  }
+]

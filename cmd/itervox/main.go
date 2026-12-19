@@ -967,6 +967,10 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	// wiring — srv.Notify doesn't exist until `server.New` runs inside the
 	// `srvListener != nil` block below — so it stays called from there.
 	depsSvc, bindDepsNotify := wireDepsAnalyzerService(ctx, orch, cfg, tr, runner, workflowPath, agentSessionsDir)
+	// The plan service (internal/issueplan): drafts on demand, no goroutine
+	// until a plan is requested.
+	planSvc := newPlanService(ctx, orch, cfg, tr, runner, workflowPath, agentSessionsDir)
+	defer planSvc.Close()
 
 	// System visibility: the run monitor (sysmon_wire.go).
 	runMon, removeRunMon := startRunMonitor(ctx, cfg, workflowPath, orch)
@@ -1214,6 +1218,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 			Memory:           newMemoryAdapter(cfg, orch),         // #202, #203
 			SettingsLayers:   adapter,                             // #158
 			DepsAnalyzer:     depsSvc,
+			Plans:            planSvc,
 			// #204: the guardrail endpoints of agent shims and hooks.
 			Guardrails: wireGuardrails(cfg, orch, sessTmux, actionTokenStore, actualAddr),
 			// gaps_11 G-3 — merge_pr policy is read-only after startup, so it

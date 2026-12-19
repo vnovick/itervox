@@ -66,7 +66,7 @@ func queuedReviewRows(m map[string]orchestrator.ReviewContinuation) []server.Que
 	rows := make([]server.QueuedReviewRow, 0, len(m))
 	for id, rc := range m {
 		rows = append(rows, server.QueuedReviewRow{Identifier: id, Comments: len(rc.Comments),
-			HasNote: strings.TrimSpace(rc.Note) != "", MoveToActive: rc.MoveToActive, QueuedAt: rc.QueuedAt})
+			HasNote: strings.TrimSpace(rc.Note) != "", HasPlan: strings.TrimSpace(rc.Plan) != "", MoveToActive: rc.MoveToActive, QueuedAt: rc.QueuedAt})
 	}
 	slices.SortFunc(rows, func(a, b server.QueuedReviewRow) int {
 		if c := a.QueuedAt.Compare(b.QueuedAt); c != 0 {
@@ -113,7 +113,7 @@ func (c changeReviewAdapter) ContinueFromReview(ctx context.Context, identifier 
 	// An issue in an active state is dispatched by the normal tick either
 	// way; only an issue left where it is takes the in-place path.
 	queuedAt, err := c.orch.QueueReviewContinuation(ctx, orchestrator.ReviewContinuation{
-		IssueID: issue.ID, Identifier: identifier, Note: in.Note, Comments: comments,
+		IssueID: issue.ID, Identifier: identifier, Note: in.Note, Comments: comments, Plan: in.Plan,
 		MoveToActive: move || isActive,
 	})
 	switch {

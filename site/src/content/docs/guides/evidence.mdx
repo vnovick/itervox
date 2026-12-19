@@ -5,6 +5,8 @@ sidebar:
   order: 13
 ---
 
+import GuideVideo from '../../../components/GuideVideo.astro';
+
 Before you merge a pull request an agent opened, you want three answers:
 
 - **What ran?** Which runs worked on the issue, with which profile, backend and prompt version.
@@ -19,11 +21,15 @@ Turning it on records nothing new about your code or your prompts.
 
 - **Dashboard.** Open an issue and choose the **Evidence** tab. The tab loads only when you open
   it, and refreshes every 10 seconds while the issue has a live run.
-- **Terminal.** `itervox evidence ENG-7` prints the report as text. Add `--json` to print the API
+- **Terminal.** `itervox evidence DEMO-7` prints the report as text. Add `--json` to print the API
   response as it came. The command finds the daemon like [`itervox watch`](/cli/#itervox-watch--a-live-terminal-panel)
   does: `--workflow`, `--url`, or `--project NAME` through the hub.
 - **API.** `GET /api/v1/issues/{identifier}/evidence` (viewer scope). See the
   [API reference](/api-reference/#get-apiv1issuesidentifierevidence).
+
+<GuideVideo name="evidence/evidence-report" title="The evidence report of an issue" caption="Open an issue’s Evidence tab: what ran, what was checked, who approved, and the pull request, in one report." />
+
+<GuideVideo name="cli/evidence" title="itervox evidence" caption="One issue's evidence in the terminal: the runs, the signed checks (failed, then passed), the rejected push and the pull request. Reproduced with scripted agents." />
 
 ## What it contains
 
@@ -33,7 +39,7 @@ Turning it on records nothing new about your code or your prompts.
 | **Gates per run** | The worker | The [`require_evidence`](/configuration/#done-needs-evidence) gate and the [signed checks](/guides/signed-checks/) gate. For each: the check names it asked for, the names that were not proved, and whether it passed. A signed-checks gate names its record run, which links it to the signed records. |
 | **What was checked** | Attestation store, reviewers, guardrails | The signed checks of each run: name, exit code, whether it timed out, and whether the record verifies. You also see each reviewer's verdict and backend, with the number of reasons and line comments (never their text), and the review quorum. Guardrail refusals appear by kind (`force_push`, `tag`, …). The [push lane](/guides/lanes/) shows how many files reached it and whether the list was cut, but never the paths. |
 | **Who approved** | Event feed and pending requests | Every answer to a [guardrail approval](/guides/guardrails/) (a held command, or a held push in the human lane) and every answer to an agent's question. Each answer shows its decision (approved, rejected, answered, dismissed), when it was given, through which channel (`dashboard`, `slack`, `tracker`, `dismiss`), and who gave it. A request that is still waiting comes last, as `pending`. |
-| **Pull requests** | Managed PRs, runs, feed | The PRs the issue's runs recorded. A PR shows as `merged` when this daemon saw the merge, and as `recorded` otherwise. |
+| **Pull requests** | Managed PRs, runs, feed | The PRs the issue's runs recorded. A PR shows its outcome from the PR ledger (`merged`, `closed` or `reverted`) when there is one, `merged` when this daemon's `merge_pr` merged it, and `recorded` otherwise (open, or the outcome is unknown). |
 
 The report never contains prompt text, agent output, a reviewer's findings, the lines of a pushed
 file, a held command line or an output tail. For the signed records themselves, with their commands

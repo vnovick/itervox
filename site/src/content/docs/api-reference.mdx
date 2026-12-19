@@ -382,7 +382,7 @@ Useful top-level fields include:
   [guardrail approval](/guides/guardrails/) request (#240): `approve` (or
   `itervox approve <issue>`) runs the held command once, any other reply
   rejects it.
-- `needsYou[]` is the "Needs you" lane: every issue blocked on a person,
+- `needsYou[]` is the [Needs you](/guides/needs-you/) lane: every issue blocked on a person,
   oldest first (rows without a time last), derived from the waiting
   `inputRequired[]` rows (an answered question that is only resuming is
   left out). Each row is `{ "kind": "question" | "approval" |
@@ -395,6 +395,14 @@ Useful top-level fields include:
   `queuedAt`, persisted with the entry; a question rebuilt from the
   tracker keeps its comment's time). Omitted when nothing waits. Treat
   unknown `kind` values as `question`.
+- `policyChanged` — the latest change to a file that governs agents
+  (`WORKFLOW.md`, the settings and rules layers, playbooks, profiles) seen
+  while runs were active: `{ "at", "source": "config_watcher" | "dispatch",
+  "files", "runIds", "possiblyAgent"? }`. `files` are names only;
+  `possiblyAgent` is set when a running unsandboxed agent could have made the
+  change. The dashboard shows it as a dismissible banner. Absent when none was
+  seen since the daemon started. Each change is also a `policy_changed`
+  [feed event](#get-apiv1feed).
 - `proposedLessons` (#203) — how many proposed lessons wait in the Memory
   page's review queue (the Memory nav item's count); omitted when none.
 - `autoSwitches` (CORE-055) — issues whose next run uses an automatic
@@ -930,10 +938,20 @@ to the daemon's history file). Each row may carry, besides the fields above
   dashboard shows its first 12 characters.
 - `memoryIds` — the ids of the memory entries the run's prompt carried
   (#202), in block order; omitted when it had none.
-- `promptParts` — `{ "soul"?, "instructions"?, "rules"?, "memory"?, "template"? }`:
+- `promptParts` — `{ "soul"?, "instructions"?, "rules"?, "memory"?,
+  "playbook"?, "task"?, "pack"?, "skills"?, "knowledge"?, "template"? }`:
   16-hex-character digests of each component (absent when the run had none),
-  so two versions can be compared part by part. History stores only these
-  hashes, never prompt text.
+  so two versions can be compared part by part. `pack` is the digest of the
+  run's pack provenance, `skills` of its `## Skills` block, `knowledge` of the
+  approved [project brief](/guides/project-brief/) it carried. History stores
+  only these hashes, never prompt text.
+- `pack` / `packLockHash` — the [pack](/guides/packs/) the run's profile came
+  from, and its hash in `.itervox/packs.lock.json`; `packOverridePermissions`
+  is `true` when the local settings layer let project settings loosen the
+  pack's permissions envelope (`packs[].override_permissions`).
+- `policyChanged` — names of the files that govern agents, and the config
+  keys of the run's profile (as `config:<key>`), that changed while the run
+  ran; omitted when nothing changed.
 - `steers` — operator messages delivered to the run from the Sessions panel:
   `[{ "text", "at", "delivery": "live" | "resume" }]`, in delivery order.
   Text is redacted like the rest of run data and cut to 1 KiB; a run keeps
@@ -990,7 +1008,7 @@ Prompt versions section reads this endpoint.
 ### `GET /api/v1/outcomes`
 
 How runs turned out, per profile and per playbook, over a window (viewer
-scope). `?window=` is `<days>d` or a duration such as `36h`, from `1h` to
+scope; the dashboard's [Outcomes](/guides/repo-analysis/#outcomes) table). `?window=` is `<days>d` or a duration such as `36h`, from `1h` to
 `90d`; the default is `30d`. Anything else is `400 invalid_window`
 (`field: "window"`). Nothing is stored for it: the figures are computed on
 request from the same run history as `GET /api/v1/history`, so they cover at
@@ -1590,6 +1608,75 @@ One line or range comment, sent to the running agent or posted on the PR.
   pr_closed` (closed or merged), `404 pr_not_found` (the credentials cannot
   read the PR), `502 github_failed`.
 
+#### `GET /issues/{identifier}/plan`, `POST /issues/{identifier}/plan`, `POST /issues/{identifier}/plan/approve`, `POST /issues/{identifier}/plan/split`, `DELETE /issues/{identifier}/plan`
+
+An issue's plan: what a planner agent proposes to change before a worker
+starts ([Plan and review an issue](/guides/plan-and-review/)). Advertised as
+the `issue_plan` capability. `GET` is viewer; the rest are operator.
+
+- **`GET`** answers the plan, or `404 no_plan`. While `status` is
+  `drafting`, poll it.
+- **`POST .../plan`** with `{"note": "…"}` (optional guidance, at most
+  4 KiB) starts drafting and answers `202` with the plan in status
+  `drafting`; a redraft is the next `revision`. The planner is
+  `agent.planner_profile`, else `agent.reviewer_profile`, else
+  `agent.command`; it runs in a throwaway detached checkout of the
+  project's repository at its `HEAD` (no checkout outside a git
+  repository: `grounded: false`) with the sandbox permission mode, and
+  never in an issue's workspace. Refusals: `409 plan_drafting`,
+  `409 run_live`, `409 draining`, `503 backend_limited`,
+  `404 issue_not_found`, `400 no_planner`.
+- **`POST .../plan/approve`** with `{"answers": {"q1": "…"}, "moveToActive": true}`
+  approves a `draft` (`409 plan_not_draft` otherwise) and queues it for the
+  issue's next worker run through the same path as `review-continue`
+  below (same `moveToActive`, refusals and gates). That run writes it into
+  its worktree as `.itervox/handoff/<ISO8601>_plan.md` ahead of its own
+  handoff. Answers to unknown questions are dropped; each is at most
+  1 KiB. If queueing fails, the plan is a draft again. Answers
+  `{"plan": {…}, "queuedAt": "…", "movedTo": "Todo"}`.
+- **`POST .../plan/split`** with `{"answers": {…}, "dispatch": true}` turns
+  a `draft` of two or more steps into one tracker sub-issue per step and
+  answers `{"plan": {…}}` with `status: "split"` and `children`
+  (`stepId`, `issueId`, `identifier`, `url`). A step's `dependsOn` (earlier
+  steps only) decides its blocker: the sub-issue is created from the
+  sub-issue of the last step it depends on, which becomes its tracker
+  blocker, so dispatch holds it until that step lands; an independent step
+  is created from the parent and can run at once. Each description carries
+  the step, its files, what it depends on, the whole plan's summary and
+  steps, the decisions and the checks. `dispatch` (default `true`) creates
+  them in the first active state, else the first backlog state. A parent
+  in an active state is moved to the first backlog state (refused,
+  `409 parent_active`, when `tracker.backlog_states` is empty), and gets a
+  comment naming the sub-issues. A tracker failure answers
+  `502 split_incomplete` with the plan: the sub-issues made so far stay in
+  `children`, `error` says why, and splitting again creates only the
+  missing ones. A split plan is not approved or redrafted
+  (`409 plan_split`; discard it to plan again). Other refusals:
+  `400 plan_too_small`, `409 no_state`, `409 plan_splitting`,
+  `409 run_live`.
+- **`DELETE`** cancels a draft in progress and deletes the plan (`204`).
+
+```json
+{
+  "version": 1, "identifier": "ENG-412", "status": "draft", "revision": 2,
+  "draftedBy": "profile:planner", "baseCommit": "3f1c…", "grounded": true,
+  "summary": "Look comments up by key before a retry posts them again.",
+  "steps": [{"id": "s1", "title": "Add a by-key lookup", "files": ["internal/tracker/jira/issue.go"], "size": "S"},
+            {"id": "s2", "title": "Test a lost response", "files": ["internal/tracker/jira/issue_test.go"], "dependsOn": ["s1"]}],
+  "flow": {"nodes": [{"id": "n1", "label": "Outbox", "status": "changed"}, {"id": "n2", "label": "Jira API", "status": "external"}],
+           "edges": [{"from": "n1", "to": "n2", "label": "on retry", "new": true}]},
+  "questions": [{"id": "q1", "text": "If Jira refuses comment properties?", "options": ["Fail the comment", "Post without a key"], "recommended": 0}],
+  "assumptions": ["…"], "risks": ["…"], "checks": ["go test -race ./internal/tracker/jira/..."],
+  "tokens": {"input": 41000, "output": 3200}
+}
+```
+
+Plans are local runtime state: one file per issue under
+`.itervox/plans/` next to `WORKFLOW.md`; only a split writes to the tracker. Every text
+field is redacted and bounded (12 steps, 24 flow nodes, 40 edges, 6
+questions). A plan left `drafting` by a daemon that stopped is reported as
+`failed`.
+
 #### `POST /issues/{identifier}/review-continue`
 
 The operator's whole draft review — line and range comments plus an
@@ -2175,8 +2262,11 @@ by hand come last, most recently written first.
 | `messages` | Operator messages sent to the issue's sessions, newest last (at most 20): `status` `queued`, `delivered` (with `delivery` `live` or `resume`) or `dropped` (with `reason`). |
 
 The response also carries `tmux` — `{"available": true, "version": "tmux 3.4",
-"installHint": "brew install tmux", "control": false}`, re-detected every
-discovery pass (`control` is `sessions.tmux_control`) — and `newSession` —
+"installHint": "brew install tmux", "control": false, "terminal": true,
+"terminalWrite": false}`, re-detected every discovery pass (`control` is
+`sessions.tmux_control`; `terminal` is whether the daemon's platform runs the
+[live terminal](#post-apiv1sessionsidterminalticket), false on Windows;
+`terminalWrite` is `sessions.terminal_write`) — and `newSession` —
 `{"projectRoot": "…", "folders": ["…"], "profiles": ["…"], "max": 8}`, what
 New session offers (the project directory, then itervox's workspaces).
 
@@ -2483,7 +2573,7 @@ The [project brief](/guides/project-brief/) endpoints, behind the Memory page's 
 | Method | Path | Scope | Request body | Success response | Errors |
 |---|---|---|---|---|---|
 | `GET` | `/knowledge` | viewer | — | `{"enabled","supported","projects":[{"slug","brief"?,"briefPath","citations":[Citation],"status":{"slug","checkedAt"?,"fingerprint"?,"staleness"?:{"stale"?,"removed"?,"new"?},"rejected"?,"error"?},"proposal"?:{"slug","projectName"?,"createdAt","draftedBy","fingerprint","reason":"new"\|"stale","brief","sources":[Citation]},"error"?}]}` | `503 not_supported` |
-| `POST` | `/knowledge/refresh` | operator | `{"slug"?}` (empty: every project the daemon has seen) | `202 {"slug"}` | `400 bad_slug`, `503 orchestrator_busy` |
+| `POST` | `/knowledge/refresh` | operator | `{"slug"?}` (empty: every project the daemon has seen) | `202 {"slug"}` | `400 bad_slug`, `409 knowledge_unavailable` (`knowledge.enabled` off, or the tracker cannot read project context), `503 orchestrator_busy` |
 | `POST` | `/knowledge/{slug}/approve` | operator | — | `{"slug","decision":"approved","draftedBy","briefPath"}` | `400 bad_slug`, `404 no_proposal` |
 | `POST` | `/knowledge/{slug}/reject` | operator | — | `{"slug","decision":"rejected","draftedBy"}` | `400 bad_slug`, `404 no_proposal` |
 
@@ -2814,7 +2904,7 @@ daemon-backed permissions through profile `allowed_actions`.
 | `POST` | `/agent-actions/{identifier}/create-issue` | `{"title":"...","body":"...","labels":["repo:web"],"blocked_by_source":true}` (`labels` and `blocked_by_source` optional) | `{"ok":true,"issue":{...}}` |
 | `POST` | `/agent-actions/{identifier}/move-state` | `{"state":"Todo"}` | `{"ok":true}` |
 | `POST` | `/agent-actions/{identifier}/provide-input` | `{"message":"..."}` | `{"ok":true}` |
-| `POST` | `/agent-actions/{identifier}/memory-search` | `{"query":"...","limit":5}` (`limit` 1–20, default 5; `query` at most 2000 bytes) | `{"search":"bm25","results":[{"id":"...","type":"fact","text":"...","tags":["..."],"score":1.7}]}`; `"partial":true,"unreadable":["private"]` when a memory file could not be read |
+| `POST` | `/agent-actions/{identifier}/memory-search` | `{"query":"...","limit":5}` (`limit` 1–20, default 5; `query` at most 2000 bytes) | `{"search":"bm25","results":[{"id":"...","type":"fact","text":"...","tags":["..."],"score":1.7}]}`; `search` is `bm25`, or `hybrid` when [`memory.search: hybrid`](/configuration/#memory) fused embeddings into the ranking; `"partial":true,"unreadable":["private"]` when a memory file could not be read |
 
 These routes require an `Authorization: Bearer <grant-token>` header carrying a
 short-lived action grant for the specific issue and action.

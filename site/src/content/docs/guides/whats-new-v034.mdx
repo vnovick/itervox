@@ -1,0 +1,337 @@
+---
+title: What's new in v0.3.4 (upgrading from v0.3.3)
+description: Everything since v0.3.3 in one place — the planner and its companion, the Oh My Pi backend and import, packs, memory search, the project brief, Needs you, the evidence report, run outcomes, approvals that allow one request once, network egress, guarded SSH workers, lockfiles in the second-opinion lane, the Lanes view, stack split, referee envcheck and diff, the live terminal, quickstart and model servers on profiles — and what to check when you upgrade.
+sidebar:
+  order: 0
+---
+
+import GuideVideo from '../../../components/GuideVideo.astro';
+
+This page lists what each feature since v0.3.3 brings and links to its
+guide. It ends with [what to check when you upgrade from
+v0.3.3](#upgrading-from-v033). The
+[CHANGELOG](https://github.com/vnovick/itervox/blob/main/CHANGELOG.md) has
+every entry.
+
+The theme of v0.3.4: **the policy an agent runs under stays out of its
+reach, and what waits on you is in one place.**
+
+## Plan and review an issue
+
+### The planner drafts, you approve
+
+Before a worker starts, a planner agent drafts the issue's plan: ordered
+steps with the files each touches and its size, a flow diagram of the parts
+the change touches, open questions with the planner's pick, assumptions,
+risks, and **Done means**: the commands and tests that will show it works.
+Answer the questions and **Approve & dispatch**. The worker gets the plan as
+a handoff in its worktree, and the issue is dispatched like **Send to
+agent**. The planner is `agent.planner_profile`, else
+`agent.reviewer_profile`, else `agent.command`, and it reads a throwaway
+checkout, never your working copy. Plans stay local under `.itervox/plans/`.
+→ [Plan and review an issue](/guides/plan-and-review/)
+
+<GuideVideo name="plan-and-review/draft-and-approve-a-plan" title="Draft and approve a plan" caption="A planner drafts the plan with steps, a flow diagram, open questions and Done means; you answer and approve it to start the worker." />
+
+### Split a plan into sub-issues
+
+A plan of two or more steps can become one tracker issue per step. A step
+that depends on another is created blocked by it, so independent steps run
+in parallel and the rest wait for the dependency gate.
+→ [Split into sub-issues](/guides/plan-and-review/#split-into-sub-issues)
+
+<GuideVideo name="plan-and-review/split-into-sub-issues" title="Split a plan into sub-issues" caption="A multi-step plan split into one tracker issue per step: independent steps start in parallel, a dependent step waits." />
+
+### The companion: plan vs. diff
+
+The same page reviews the result: each plan step against the diff, files
+nobody planned, and a change map grouped by package with a marker only where
+a file needs a look. It opens from the issue's **Plan** tab, in a browser at
+`/companion/<identifier>`, or in the desktop app as one window per issue.
+→ [Review](/guides/plan-and-review/#review)
+
+<GuideVideo name="plan-and-review/review-the-change" title="Review the change against the plan" caption="The companion in Review mode: each plan step done or not, unplanned files, the change map, and a file’s diff with its findings." />
+
+## Oh My Pi (omp)
+
+### A new backend: `backend: omp`
+
+`backend: omp`, or a profile command whose program is `omp`, runs
+[Oh My Pi](https://github.com/can1357/oh-my-pi) one turn per process and
+resumes its session on the next turn. `permission_mode: bypass` passes
+`--approval-mode yolo`, `sandbox` passes `--approval-mode write`. Cost,
+tokens and tool calls are read from omp's JSON events.
+→ [Backends: Oh My Pi](/guides/backends/#oh-my-pi-omp)
+
+### `itervox init --from-omp`
+
+Imports an omp setup: `.omp/agents/*.md` become `backend: omp` profiles,
+`modelRoles` set their models, `commands/*.md` become playbooks,
+`tools.approvalMode` sets the permission mode and `tools.restrictedFolders`
+join the human lane. `--dry-run` writes nothing; nothing is overwritten.
+→ [Migrate from Oh My Pi](/guides/migrate-from-omp/)
+
+<GuideVideo name="cli/from-omp" title="Migrate from omp" caption="itervox init --from-omp turns omp agents into profiles, modelRoles into their models and commands into playbooks." />
+
+### omp sessions and files
+
+The Sessions panel lists omp sessions you started by hand, and the skills
+inventory reads omp's skills, agents, commands, MCP servers, hooks and
+instruction files.
+→ [Sessions started by hand](/guides/sessions/#sessions-started-by-hand),
+[Skills Inventory](/guides/skills-inventory/)
+
+### One permission mode for the project
+
+`agent.permission_mode` (`bypass` or `sandbox`) applies to runs without a
+profile and to profiles that set none. `itervox doctor` and
+`itervox config show` print the mode each run gets.
+→ [Agent permissions](/guides/agent-permissions/)
+
+## What agents know
+
+### Packs
+
+A pack installs a ready-made agent crew (profiles, playbooks, rules, skills,
+MCP servers, `verify` checks) from a directory or zip, locked by SHA-256 in
+`.itervox/packs.lock.json`. Its permissions are a ceiling your project
+settings cannot loosen without `override_permissions` in the local layer.
+`itervox pack import` turns a Claude Code plugin, Codex skills, Cursor rules
+or an OpenCode tree into a pack.
+→ [Packs](/guides/packs/)
+
+<GuideVideo name="cli/packs" title="Install a pack" caption="itervox pack validate, install (with the permissions envelope and verify commands shown first), enable, list, and the lock file." />
+
+### Memory search
+
+Memory is ranked with BM25, so "login" finds "auth". `memory.search: hybrid`
+with `memory.embeddings.endpoint` adds embeddings from any OpenAI-compatible
+server. Agents can search memory mid-run with the `memory_search` action.
+→ [Memory: search](/guides/memory/#search-bm25-and-optional-embeddings)
+
+<GuideVideo name="memory/search-memory" title="Search memory" caption="Searching the facts, decisions and lessons agents get in their prompts, with where each came from and which runs used it." />
+
+### The project brief (Linear)
+
+With `knowledge.enabled: true`, Itervox drafts a cited brief per Linear
+project from its description, documents, milestone and initiatives. Nothing
+reaches a prompt until a person approves it. Runs then get a
+`## Project context` block with the brief and the issue's goal chain.
+→ [Project brief](/guides/project-brief/)
+
+### Reviewer findings carry a priority
+
+A reviewer's line comment may set `priority` `P0` to `P3`. An approve with a
+`P0` finding counts as a block, and findings are listed P0 first.
+→ [Cross-review](/guides/cross-review/)
+
+## What waits on you, and what happened
+
+### Needs you
+
+One list of every issue blocked on a person, oldest first, with how long it
+has waited: on the dashboard, in `itervox watch`, in the desktop app's tray
+and in `GET /api/v1/state`.
+→ [Needs you](/guides/needs-you/)
+
+<GuideVideo name="needs-you/answer-and-approve" title="Needs you: answer and approve" caption="The Needs you lane on the dashboard: answering an agent’s question and approving a held command." />
+
+### Evidence report
+
+One report per issue: what ran, what was checked, and who approved. In the
+issue panel's **Evidence** tab, with `itervox evidence <issue>` and at
+`GET /api/v1/issues/{identifier}/evidence`.
+→ [Evidence report](/guides/evidence/)
+
+<GuideVideo name="evidence/evidence-report" title="The evidence report of an issue" caption="An issue’s Evidence tab: what ran, what was checked, who approved, and the pull request." />
+
+### Run and PR outcomes
+
+Each run records its cache tokens, retry attempt and its PR's outcome
+(`open`, `merged`, `closed`, `reverted`). **Repo Analysis → Outcomes** and
+`GET /api/v1/outcomes` show success rates per profile and playbook.
+→ [Repo Analysis: Outcomes](/guides/repo-analysis/#outcomes)
+
+## Policy out of the agent's reach
+
+### Approvals allow one request, once
+
+An approval answers one request and is spent by its first use. No answer
+path writes policy. `itervox run --approve <command>` allows the command
+once in that run.
+→ [Guardrails: approvals](/guides/guardrails/#approvals-allow-one-request-once)
+
+### Policy changes during a run are loud
+
+A change to `WORKFLOW.md`, the settings, rules or `.referee.yml` while runs
+are active is fed as `policy_changed`, shown as a dashboard banner and
+printed by `itervox watch`. With `isolation: process` the daemon's own
+copies of those files are read-only to the agent.
+→ [Guardrails: policy changes](/guides/guardrails/#policy-changes-during-a-run),
+[Process isolation](/guides/isolation/#what-a-sandboxed-run-may-do)
+
+### Network egress allowlist
+
+`agent.egress: allowlist` (with `isolation: process`) leaves the agent no
+network of its own. It reaches only the model API, the package registries
+and `agent.egress_allow` hosts, through a proxy the daemon runs; git remotes
+are always refused.
+→ [Process isolation: egress](/guides/isolation/#network-egress-allowlist)
+
+<GuideVideo name="cli/isolation" title="A sandboxed run with an egress allowlist" caption={'A sandboxed run with egress: allowlist: the registry answers, an upload to another host gets 403 from the proxy, and the agent\'s git push is refused.'} />
+
+### Guardrails on SSH workers
+
+A run on an `agent.ssh_hosts` worker gets the same shims and pre-push hook
+as a local run, installed on the worker. A run whose guardrails cannot be
+installed does not start.
+→ [Guardrails: SSH worker hosts](/guides/guardrails/#on-ssh-worker-hosts)
+
+## Lanes
+
+### Lockfiles need a second opinion
+
+`guardrails.lanes.second_opinion` now defaults to the dependency lockfiles
+(`go.sum`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`
+and others). See [Upgrading](#upgrading-from-v033).
+→ [Lanes](/guides/lanes/#the-three-lanes)
+
+<GuideVideo name="cli/referee-lanes" title="referee lanes and audit" caption="referee lanes: a lockfile change needs a second opinion (exit 10), a CI file change needs a human (exit 20)." />
+
+### Why a push needs a person, and the Lanes view
+
+A held push lists its reasons with file and line (a `continue-on-error`, a
+skipped test, a lowered threshold) and the pattern that put each file in the
+lane. **Files | Lanes** in the Changes tab draws the lanes as a diagram.
+→ [Lanes: the Lanes view](/guides/lanes/#the-lanes-view)
+
+<GuideVideo name="lanes/held-push-lanes-view" title="A held push in the Lanes view" caption="A push that changes CI is held for a person; the Lanes view shows each file’s lane and the finding, with file and line, that put it there." />
+
+### Stack split
+
+With `guardrails.lanes.split: true` and `push: daemon`, a change that touches
+both pipeline files and code is pushed as two stacked pull requests, so the
+code does not wait for a person unless it needs the pipeline change.
+→ [Lanes: stack split](/guides/lanes/#stack-split-code-and-pipeline-as-two-pull-requests)
+
+## referee
+
+### `referee envcheck` and `referee diff`
+
+`envcheck` fails when an installed deploy tool (Convex, Inngest, Supabase,
+Vercel, or one you describe in `tools:`) reads a deploy-target variable your
+guard does not classify. `diff` runs each tool's probes on the base and head
+installs and reports new prompts, flags and exit codes.
+→ [referee envcheck](/guides/referee/#referee-envcheck),
+[referee diff](/guides/referee/#referee-diff)
+
+<GuideVideo name="cli/referee-tools" title="referee envcheck and diff" caption="referee envcheck flags a deploy-target variable the guard does not classify (exit 20); referee diff reports a new prompt (exit 10)." />
+
+### A signed record of the referee itself
+
+`--key` and `--record` on `lanes` and `audit` (and every `run`) append a
+signed record of the referee's version, ruleset, policy hash and exit code.
+`referee verify` checks it.
+→ [The referee record](/guides/referee/#the-referee-record)
+
+### Audit rules for TypeScript and JS projects
+
+`referee audit` reports `@ts-ignore`, `eslint-disable`, rules turned off,
+`--passWithNoTests`, stubbed test scripts, ignored test paths and more.
+→ [referee audit](/guides/referee/#referee-audit)
+
+### GitLab CI, CircleCI and Buildkite
+
+`referee/ci/` has a template for each, with the GitHub Action's exit codes
+and each CI's own approval step.
+→ [GitLab CI, CircleCI and Buildkite](/guides/referee/#gitlab-ci-circleci-and-buildkite)
+
+## Sessions and terminals
+
+### A live terminal for tmux sessions
+
+A controllable tmux session's screen is a live terminal in the Sessions
+panel. Operators get a read-only attach; admins can type only with
+`sessions.terminal_write: true`. Through the hub it is always read-only.
+→ [Sessions: live terminal](/guides/sessions/#live-terminal),
+[Hub: the live terminal](/guides/hub/#the-live-terminal)
+
+### In the desktop app
+
+**Live terminal** opens a session in its own window, **Open in Terminal**
+attaches your terminal to it, and `terminal_command` picks which terminal.
+→ [Desktop app: Live terminal](/guides/desktop-app/#live-terminal),
+[Open in Terminal](/guides/desktop-app/#open-in-terminal)
+
+<GuideVideo name="desktop/desktop-live-terminal" title="Live terminal in its own window" caption="Live terminal opens a tmux session in its own desktop window; with sessions.terminal_write on, typing goes to the session." />
+
+## Setup
+
+### Quickstart in five minutes
+
+`itervox quickstart` detects your tracker, agent CLIs, model servers, CI and
+test commands, shows a plan before it writes anything, and with the local
+tracker writes a demo issue, `DEMO-1`.
+→ [Getting started](/getting-started/#five-minutes-to-a-first-run)
+
+<GuideVideo name="cli/quickstart" title="itervox quickstart" caption="quickstart shows what it found and what it will write, asks once, then prints the first-run command." />
+
+### `model_server` on a profile
+
+`model_server: http://127.0.0.1:<port>` replaces writing
+`ANTHROPIC_BASE_URL=…` into the command. The profile gets its own quota pool
+and longer timeouts.
+→ [Local models](/guides/local-models/#2-point-a-profile-at-it)
+
+<GuideVideo name="desktop/desktop-model-servers" title="Model servers and GPU" caption="A profile with model_server adds Model servers to the desktop app: each server’s state, the projects using it, and the GPU." />
+
+### Profile commands with setup steps
+
+`{ source ~/.nvm/nvm.sh; claude; }` now gets the runner's flags in the right
+place. Ambiguous commands are refused at load with the reason.
+→ [Commands with setup steps](/guides/agent-profiles/#commands-with-setup-steps)
+
+## Upgrading from v0.3.3
+
+Your `WORKFLOW.md` keeps loading as it is. Some defaults change what
+happens:
+
+1. **Install the new version.** `brew upgrade vnovick/tap/itervox`, or
+   download the release. For the desktop app, see
+   [Desktop app: Updates](/guides/desktop-app/#updates).
+2. **Lockfiles now need a second opinion.** When
+   `guardrails.lanes.second_opinion` (or `second_opinion` in `.referee.yml`)
+   is not set, it is the dependency lockfiles, at any depth. A push that
+   changes one goes through, but `merge_pr` waits for an approving review
+   from a reviewer on a different backend, and `referee lanes` exits `10`.
+   Set `second_opinion: []` to keep the old behaviour; a list you set
+   replaces the default, so keep your lockfiles in it.
+   `itervox doctor` marks the list `(default)`.
+   → [Lanes](/guides/lanes/#configure)
+3. **SSH worker runs are guarded, and fail closed.** A run on an
+   `agent.ssh_hosts` worker whose OS or architecture differs from the
+   daemon's binary, or whose guardrails cannot be uploaded, no longer
+   starts. Set `guardrails.allow_unguarded_ssh: true` to run it unguarded
+   with a warning. → [Guardrails](/guides/guardrails/#on-ssh-worker-hosts)
+4. **A sandboxed agent cannot edit the daemon's live policy.** With
+   `isolation: process`, the project's `WORKFLOW.md`,
+   `.itervox/settings*.jsonc`, `.itervox/rules*.json` and `.referee.yml`,
+   and your user settings and rules files, are read-only to the agent when
+   one of its writable paths holds them. The copies in the agent's own
+   worktree stay writable. → [Process isolation](/guides/isolation/#what-a-sandboxed-run-may-do)
+5. **`itervox run --approve <command>` allows it once.** A second attempt
+   in the same run is held again.
+6. **The referee's ruleset version changed.** The new audit rules change
+   the hash `referee --version` prints, so update any `expect-ruleset` you
+   pin. `referee audit` may now report findings (exit `20`) on JS and
+   TypeScript changes that passed before.
+7. **`itervox run` fails when `origin` cannot be reached.** It used to
+   start from a stale local copy of the issue branch.
+8. **`memory:` in the front matter is deprecated.** It still applies;
+   `itervox init --update` moves it to `.itervox/settings.jsonc`.
+9. **An unknown `agent.permission_mode` fails the load.** An unknown value
+   on a profile falls back to it.
+10. **Nothing changes until you opt in** for packs, the project brief
+    (`knowledge.enabled`), hybrid memory search, network egress
+    (`agent.egress`), stack split (`guardrails.lanes.split`) and typing in
+    the live terminal (`sessions.terminal_write`).

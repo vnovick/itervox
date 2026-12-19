@@ -1,0 +1,54 @@
+---
+// The feature tour: the main features as short recordings, in the order an
+// issue meets them. Titles and captions follow the video manifests in
+// public/videos/*.manifest.json.
+import VideoTour, { type TourItem } from './VideoTour.astro';
+
+const items: TourItem[] = [
+  {
+    name: 'cli/quickstart', where: 'Terminal', label: 'Set up a repository',
+    title: 'A first run in five minutes',
+    caption: 'itervox quickstart finds your tracker and agents, shows what it will write, and asks once.',
+    href: '/getting-started/#five-minutes-to-a-first-run',
+  },
+  {
+    name: 'new-task/create-a-task-and-watch-it-run', where: 'Dashboard', label: 'Start a task',
+    title: 'Create a task and watch it run',
+    caption: 'Follow the agent live: its current step, the files it changed, and the diff.',
+    href: '/guides/new-task/',
+  },
+  {
+    name: 'needs-you/answer-and-approve', where: 'Dashboard', label: 'Answer the agent',
+    title: 'Answer and approve',
+    caption: 'Every agent waiting on you, in one list.',
+    href: '/guides/needs-you/',
+  },
+  {
+    name: 'lanes/held-push-lanes-view', where: 'Dashboard', label: 'Review a held push',
+    title: 'A held push, and why',
+    caption: 'A push that touches CI waits for a person, with the file and line that held it.',
+    href: '/guides/lanes/#the-lanes-view',
+  },
+  {
+    name: 'evidence/evidence-report', where: 'Dashboard', label: 'Read the evidence',
+    title: 'The evidence report',
+    caption: 'What ran, what was checked, and who approved.',
+    href: '/guides/evidence/',
+  },
+  {
+    name: 'automations/create-an-automation', where: 'Dashboard', label: 'Automate',
+    title: 'Create an automation',
+    caption: 'Run a helper profile on a schedule or on tracker events.',
+    href: '/guides/automations/',
+  },
+];
+---
+<section id="tour" class="wrap section">
+  <div class="section-head">
+    <div>
+      <h2 class="h2">See it work</h2>
+    </div>
+    <p class="lead">Recordings of the real app, from a fresh repository to a reviewed pull request.</p>
+  </div>
+  <VideoTour id="tour" items={items} label="Features" />
+</section>

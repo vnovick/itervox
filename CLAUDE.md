@@ -207,6 +207,14 @@ only the event loop mutates them.
   its first prompt and only then deletes it; reviewer and automation runs never
   take it. Without the tracker move, `resumeReviewContinuations` starts the
   issue in place once every admission gate except "in an active state" allows.
+  An approved plan (`internal/issueplan`, `POST .../plan/approve`) rides the
+  same record as `ReviewContinuation.Plan` (rendered Markdown): the run
+  writes it as `.itervox/handoff/<ISO8601>_plan.md` ahead of the review
+  file. The plans themselves are NOT `State`: one file per issue under
+  `.itervox/plans/` (`issueplan.Store`, its own mutex), drafted by
+  `cmd/itervox/plan_service.go` on its own goroutine in a throwaway detached
+  checkout (`issueplan.TempCheckout`), never in an issue's workspace.
+  `agent.planner_profile` is load-time config, NOT in the cfgMu allowlist.
 - `StackOnReviewState` (tick snapshot of `tracker.completion_state` when
   `dependencies.stacked_prs` is on) and `StackUnavailable` are event-loop
   state. An issue whose only unresolved blocker is in review is admitted
@@ -1077,6 +1085,10 @@ gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
 
 workflow ──── config ──── workspace (hooks — also imports procgroup, gitexec,
                                      atomicfs and logging)
+
+issueplan (issue plans: schema, store, prompt, planner turn, throwaway
+           checkout — imports agent, atomicfs, config, gitexec, logging;
+           used by server and cmd/itervox; never orchestrator)
 
 rules (layered JSONC rules, #157 — imports config only; used by orchestrator,
        server and cmd/itervox)

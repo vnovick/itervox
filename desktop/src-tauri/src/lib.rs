@@ -8,6 +8,7 @@
 pub mod autostart;
 pub mod cli_tool;
 pub mod client;
+pub mod companion_window;
 pub mod daemon_state;
 pub mod dashboard;
 pub mod events;

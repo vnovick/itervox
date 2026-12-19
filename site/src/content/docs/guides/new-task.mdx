@@ -6,6 +6,7 @@ sidebar:
 ---
 
 import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
 
 Work usually starts from a tracker issue. A quick, one-off task ("upgrade lodash", "add tests for the parser") should not need an issue first and a wait for the next poll, and some instructions apply to one task only. **New task** creates the task, keeps its own instructions with it, and starts it through the same path as every other issue.
 
@@ -14,6 +15,8 @@ Work usually starts from a tracker issue. A quick, one-off task ("upgrade lodash
 - **Dashboard:** the **+ New task** button above the issue board (operator scope).
 - **Mac app:** **New Task…** in each project's submenu of the tray menu, and in the **Projects** menu (<kbd>⇧⌘N</kbd>, for the project in front). Both open that project's dashboard with the form open; from the tray, a window already showing the project opens the form in place.
 - **Terminal:** `itervox task "<title>"` on the machine running the daemon, or with `--project` through the hub. See the [CLI reference](/cli/#new-task).
+
+<GuideVideo name="new-task/create-a-task-and-watch-it-run" title="Create a task and watch it run" caption="Create a task from the dashboard, start it, and follow the agent in the Now panel and the Changes tab." />
 
 ```bash
 itervox task "Upgrade lodash" --instructions @notes.md --start

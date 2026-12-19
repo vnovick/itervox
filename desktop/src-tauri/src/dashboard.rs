@@ -78,6 +78,14 @@ pub const SHELL_GLOBAL: &str = "__ITERVOX_SHELL__";
 /// [`SHELL_GLOBAL`]'s value in the app's dashboard windows.
 pub const SHELL_DESKTOP: &str = "desktop";
 
+/// The global listing what the app's dashboard windows do for the page
+/// beyond [`SHELL_GLOBAL`], set by the same script: a list of feature
+/// names the dashboard feature-detects before it asks the app for
+/// something (an older app sets none, so the dashboard keeps its browser
+/// behaviour). Holds [`crate::companion_window::FEATURE`]: the dashboard
+/// may ask for an issue's companion window.
+pub const DESKTOP_FEATURES_GLOBAL: &str = "__ITERVOX_DESKTOP_FEATURES__";
+
 fn js(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
@@ -109,9 +117,14 @@ pub fn token_init_script(origin: &str, token: &str) -> String {
 
 /// The initialization script of a project's dashboard webview in an app
 /// window: marks the page as embedded ([`SHELL_GLOBAL`]) and hands over the
-/// token, if the daemon has one. Origin-guarded like [`token_init_script`].
+/// token, if the daemon has one, and lists the app's features for the page
+/// ([`DESKTOP_FEATURES_GLOBAL`]). Origin-guarded like [`token_init_script`].
 pub fn dashboard_init_script(origin: &str, token: Option<&str>) -> String {
-    let shell = format!("window.{SHELL_GLOBAL}={};", js(SHELL_DESKTOP));
+    let shell = format!(
+        "window.{SHELL_GLOBAL}={};window.{DESKTOP_FEATURES_GLOBAL}=[{}];",
+        js(SHELL_DESKTOP),
+        js(crate::companion_window::FEATURE),
+    );
     let token = token.map(token_statements).unwrap_or_default();
     origin_guarded(origin, &format!("{shell}{token}"))
 }
@@ -242,8 +255,15 @@ mod tests {
         let open = dashboard_init_script("http://127.0.0.1:8090", None);
         assert!(open.contains(guard) && open.contains(flag), "{open}");
         assert!(!open.contains("sessionStorage"), "{open}");
+        // The app's features, on the daemon's origin only, as a list.
+        let features = r#"window.__ITERVOX_DESKTOP_FEATURES__=["companion_window"];"#;
+        assert!(s.find(features).is_some_and(|i| i > g), "{s}");
+        assert!(open.contains(features), "{open}");
         // The hub window is not a project dashboard: no flag.
         assert!(!token_init_script("http://127.0.0.1:8090", "tok").contains(SHELL_GLOBAL));
+        assert!(
+            !token_init_script("http://127.0.0.1:8090", "tok").contains(DESKTOP_FEATURES_GLOBAL)
+        );
     }
 
     #[test]

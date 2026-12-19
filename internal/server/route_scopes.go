@@ -88,6 +88,7 @@ var routeScopes = map[string]routeAccess{
 	"GET /api/v1/issues/{identifier}/decisions":     accessViewer, // #218: redacted, bounded decision logs
 	"GET /api/v1/issues/{identifier}/attestations":  accessViewer, // signed checks: redacted at record time
 	"GET /api/v1/issues/{identifier}/evidence":      accessViewer, // evidence report: redacted per scope (evidenceForScope)
+	"GET /api/v1/issues/{identifier}/plan":          accessViewer, // planning: redacted when drafted
 	"GET /api/v1/playbooks":                         accessViewer, // #218
 	"GET /api/v1/knowledge":                         accessViewer, // project brief: redacted tracker text
 	"GET /api/v1/task-templates":                    accessViewer, // #251
@@ -144,6 +145,10 @@ var routeScopes = map[string]routeAccess{
 	"POST /api/v1/issues/{identifier}/review-comments":       accessOperator, // #238: to the running agent or the PR
 	"POST /api/v1/issues/{identifier}/pr-review":             accessOperator, // #238: one GitHub review, never merges
 	"POST /api/v1/issues/{identifier}/review-continue":       accessOperator, // the draft review to the agent: steer, or queue for the next run
+	"POST /api/v1/issues/{identifier}/plan":                  accessOperator, // planning: runs the planner agent
+	"POST /api/v1/issues/{identifier}/plan/approve":          accessOperator, // planning: queues the plan for the next run and dispatches
+	"POST /api/v1/issues/{identifier}/plan/split":            accessOperator, // planning: creates one tracker sub-issue per step
+	"DELETE /api/v1/issues/{identifier}/plan":                accessOperator, // planning
 	"POST /api/v1/repo/readiness/verify-skill-issue":         accessOperator, // #218: creates a tracker issue
 	"DELETE /api/v1/issues/{identifier}/deps-override":       accessOperator,
 	"POST /api/v1/issues/{identifier}/failures/ack":          accessOperator,
