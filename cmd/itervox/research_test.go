@@ -530,6 +530,36 @@ func TestResearchSearchRanksAcrossKinds(t *testing.T) {
 	assert.NotContains(t, got, "issue:ENG-2")
 }
 
+// TestResearchTitleAndLabelMatchesOutrankTextMentions: what an item is
+// counts more than a passing mention (a title's words three times, a
+// label's twice): between two issues of the same length, the one with the
+// word in its title, or its labels, ranks first and scores higher, even
+// though the other is newer (ties go to the newer).
+func TestResearchTitleAndLabelMatchesOutrankTextMentions(t *testing.T) {
+	newer := func(i *domain.Issue) {
+		at := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+		i.UpdatedAt = &at
+	}
+	labelled := func(i *domain.Issue) { i.Labels = []string{"invoices"} }
+	f := newResearchFixture(t, []domain.Issue{
+		researchIssue("1", "ENG-1", "The asking issue", "In Progress", "Nothing to match."),
+		researchIssue("2", "ENG-2", "CSV export", "Done", "Adds a download button."),
+		researchIssue("3", "ENG-3", "Download button", "Done", "Adds a CSV export.", newer),
+		researchIssue("4", "ENG-4", "Billing page", "Done", "Shows the totals.", labelled),
+		researchIssue("5", "ENG-5", "Billing page", "Done", "Shows the invoices.", newer),
+	})
+	token := f.grant(t, "ENG-1", "manager", config.AgentActionResearch)
+	for _, tc := range []struct{ query, first, second string }{
+		{"csv", "issue:ENG-2", "issue:ENG-3"},
+		{"invoices", "issue:ENG-4", "issue:ENG-5"},
+	} {
+		out := f.search(t, token, tc.query, server.ResearchMaxLimit)
+		require.Len(t, out.Results, 2, tc.query)
+		assert.Equal(t, []string{tc.first, tc.second}, []string{out.Results[0].ID, out.Results[1].ID}, tc.query)
+		assert.Greater(t, out.Results[0].Score, out.Results[1].Score, tc.query)
+	}
+}
+
 // TestResearchReadWorkEachKind: read-work returns every kind in full (an
 // issue through one by-ID tracker read, with its comments; a plan as plain
 // text; a handoff file; a pull request's record; a memory entry; an
