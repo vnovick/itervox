@@ -382,7 +382,8 @@ func walkJSONStrings(v any, fn func(string)) {
 
 // newResearchCorpusFixture holds one record of every kind about CSV work,
 // plus records research must leave out: the asking issue ENG-1's own
-// (issue, plan, answer), an untracked issue, memory a manager may not use.
+// (issue, plan, handoff, pull request, answer), an untracked issue, memory a
+// manager may not use.
 func newResearchCorpusFixture(t *testing.T) *researchFixture {
 	t.Helper()
 	billing := strings.Repeat("The billing page shows invoices, payments and credits for each customer account. ", 12) +
@@ -417,6 +418,7 @@ func newResearchCorpusFixture(t *testing.T) *researchFixture {
 		Steps: []issueplan.Step{{ID: "s1", Title: "Fix CSV totals"}}})
 	f.writeHandoff(t, "ENG-4", "2026-12-01T10-00-00.000Z_implementer.md", "# CSV notes\n\nUse the streaming writer.\n")
 	f.writeHandoff(t, "ENG-4", "2026-12-02T10-00-00.000Z_implementer.md", "# CSV notes\n\nThe writer quotes every field now.\n")
+	f.writeHandoff(t, "ENG-1", "2026-12-03T10-00-00.000Z_implementer.md", "# CSV totals fix\n\nThe asking issue's own handoff.\n")
 	f.history = []orchestrator.CompletedRun{
 		{Identifier: "ENG-5", Title: "CSV importer", Status: "succeeded"},
 		{Identifier: "ENG-5", Title: "CSV bulk importer", Status: "succeeded"},
@@ -523,6 +525,7 @@ func TestResearchSearchRanksAcrossKinds(t *testing.T) {
 	assert.Contains(t, got, "memory:csv-reviewer")
 	assert.Contains(t, got, "issue:ENG-1")
 	assert.Contains(t, got, "plan:ENG-1")
+	assert.Contains(t, got, "handoff:ENG-1/2026-12-03T10-00-00.000Z_implementer.md")
 	assert.Contains(t, got, "answer:a2")
 	assert.NotContains(t, got, "issue:ENG-2")
 }
