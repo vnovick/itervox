@@ -92,13 +92,22 @@ func TestRepeatedAnswerKeepsNegation(t *testing.T) {
 }
 
 // TestRepeatedAnswerCountsOnlyPeople: an agent's answer (provide_input,
-// via "agent") is logged but is no evidence, and lessons off proposes
-// nothing at all.
+// through the event loop) is logged as the agent's (answers.ViaAgent) and
+// is no evidence, and lessons off proposes nothing at all.
 func TestRepeatedAnswerCountsOnlyPeople(t *testing.T) {
 	f := newLessonFixture(t, &agenttest.FakeRunner{})
-	f.o.SetAnswersLog(answers.New(filepath.Join(t.TempDir(), answers.FileName)))
+	log := answers.New(filepath.Join(t.TempDir(), answers.FileName))
+	f.o.SetAnswersLog(log)
 	q := "Which port does the API listen on?"
-	answerOn(f, "ENG-1", q, "The API listens on port 8080.", "agent")
+	f.state.InputRequiredIssues["ENG-1"] = &InputRequiredEntry{IssueID: "id1", Identifier: "ENG-1",
+		Context: agent.InputRequiredSentinel + "\n" + q, SessionID: "s1"}
+	require.NoError(t, f.o.ProvideAgentInput("ENG-1", "The API listens on port 8080."))
+	f.state = f.o.handleEvent(t.Context(), f.state, <-f.o.events)
+	f.o.answersWg.Wait()
+	logged, err := log.Read()
+	require.NoError(t, err)
+	require.Len(t, logged, 1)
+	assert.Equal(t, answers.ViaAgent, logged[0].Via, "an agent's provide_input is logged as the agent's")
 	answerOn(f, "ENG-4", q, "The API listens on port 8080.", "dashboard")
 	answerOn(f, "ENG-9", q, "The API listens on port 8080.", "dashboard")
 	assert.Empty(t, repeatedAnswerLessons(f), "the agent's answer does not count")

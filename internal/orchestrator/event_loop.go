@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/vnovick/itervox/internal/agent"
+	"github.com/vnovick/itervox/internal/answers"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/logging"
@@ -1979,7 +1980,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 		state.PendingInputResumes[ev.Identifier] = buildPendingInputResumeEntry(entry, ev.Message)
 		via := cmp.Or(ev.Via, "dashboard") // #230: "slack" for the hub's Slack app
 		if ev.FromAgent {
-			via = "agent"
+			via = answers.ViaAgent // never a person's: no precedent, no evidence
 		}
 		actor := ev.Actor
 		if ev.FromAgent {
