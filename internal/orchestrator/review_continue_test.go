@@ -428,8 +428,9 @@ func TestApprovedPlanIsTheRunsFirstHandoff(t *testing.T) {
 	stop := startLoop(t, o)
 	defer stop()
 
-	// Hold dispatch until both reviews are queued: the issue is ready at once,
-	// so the loop may start it on the first and refuse the second as live.
+	// Hold dispatch until both reviews are queued. Otherwise the plan alone
+	// can start the run first, and the second review is then refused
+	// ("the issue has a live run"), which made this test fail now and then.
 	_, err := o.PauseDispatch(context.Background(), "queue both reviews first", time.Time{})
 	require.NoError(t, err)
 	_, err = o.QueueReviewContinuation(context.Background(), ReviewContinuation{
@@ -439,6 +440,7 @@ func TestApprovedPlanIsTheRunsFirstHandoff(t *testing.T) {
 	_, err = o.QueueReviewContinuation(context.Background(), ReviewContinuation{
 		IssueID: issue.ID, Identifier: issue.Identifier, Note: "Keep the old retry count."})
 	require.NoError(t, err)
+	assert.Zero(t, rr.count(), "no run while dispatch is paused")
 	_, err = o.ResumeDispatch(context.Background())
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return rr.count() == 1 }, 5*time.Second, 5*time.Millisecond, "the run starts")
