@@ -41,13 +41,18 @@ const (
 	KindReviewVerdict  = "review_verdict"
 	KindPRMerged       = "pr_merged"
 	KindLessonProposed = "lesson_proposed"
+	// KindBriefProposed is a project brief proposal waiting for review: an
+	// answer the manager keeps using was proposed for the brief
+	// (docs/design/manager.md §5). Like a lesson, off by default and
+	// batched.
+	KindBriefProposed  = "brief_proposed"
 	KindDispatchPaused = "dispatch_paused"
 )
 
 // NotificationKinds lists every notification kind, in display order.
 var NotificationKinds = []string{
 	KindInputRequired, KindGuardrailApproval, KindInputSuggested, KindRunFailed, KindReviewVerdict,
-	KindPRMerged, KindLessonProposed, KindDispatchPaused,
+	KindPRMerged, KindLessonProposed, KindBriefProposed, KindDispatchPaused,
 }
 
 // urgentKinds are delivered at once and never batched into a digest.
@@ -321,6 +326,8 @@ func NotificationKindOf(ev Event) string {
 		return KindPRMerged
 	case "lesson_proposed":
 		return KindLessonProposed
+	case "brief_proposed":
+		return KindBriefProposed
 	case "dispatch_paused":
 		return KindDispatchPaused
 	}

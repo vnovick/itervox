@@ -103,6 +103,25 @@ describe('HubNotificationSettings', () => {
     });
   });
 
+  it('labels a waiting brief proposal, off by default like a lesson', async () => {
+    const response = {
+      ...RESPONSE,
+      settings: {
+        ...RESPONSE.settings,
+        defaults: { ...RESPONSE.settings.defaults, brief_proposed: [] },
+      },
+      kinds: [...RESPONSE.kinds, { name: 'brief_proposed', urgent: false }],
+    };
+    global.fetch = vi.fn(() => Promise.resolve(json(response))) as unknown as typeof fetch;
+    renderSettings();
+    const table = await screen.findByRole('table', { name: 'alpha notification routes' });
+    expect(within(table).getByRole('rowheader', { name: 'Brief proposal' })).toBeTruthy();
+    const briefSlack = within(table).getByRole('checkbox', {
+      name: 'alpha Brief proposal via Slack',
+    });
+    expect((briefSlack as HTMLInputElement).checked).toBe(false);
+  });
+
   it('snoozes a project and changes the digest interval', async () => {
     const fetchMock = vi.fn((_url: string, init?: RequestInit) =>
       Promise.resolve(

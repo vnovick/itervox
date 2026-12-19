@@ -14,6 +14,7 @@ export const KIND_LABELS: Record<string, string> = {
   review_verdict: 'Review verdict',
   pr_merged: 'PR merged',
   lesson_proposed: 'Lesson proposed',
+  brief_proposed: 'Brief proposal',
   dispatch_paused: 'Dispatch paused',
 };
 

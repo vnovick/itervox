@@ -203,6 +203,8 @@ func eventNotification(channel, kind string, ev Event) Notification {
 		n.Title = who + " PR merged"
 	case KindLessonProposed:
 		n.Title = strings.TrimSpace("Lesson proposed " + who)
+	case KindBriefProposed:
+		n.Title = ev.Project + " has a brief proposal to review"
 	case KindDispatchPaused:
 		n.Title = "Dispatch paused"
 	}

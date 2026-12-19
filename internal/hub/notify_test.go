@@ -109,7 +109,7 @@ func TestNotificationSettingsRouteKindsToChannels(t *testing.T) {
 	for feed, want := range map[string]string{
 		"input_suggested": KindInputSuggested,
 		"run_failed":      KindRunFailed, "review_verdict": KindReviewVerdict, "pr_merged": KindPRMerged,
-		"lesson_proposed": KindLessonProposed, "dispatch_paused": KindDispatchPaused,
+		"lesson_proposed": KindLessonProposed, "brief_proposed": KindBriefProposed, "dispatch_paused": KindDispatchPaused,
 		"run_started": "", "run_finished": "", "input_answered": "", "pr_opened": "", "dispatch_resumed": "",
 	} {
 		assert.Equal(t, want, NotificationKindOf(feedEv("p", feed, "A-1", "")), feed)
@@ -121,7 +121,7 @@ func TestNotificationSettingsRouteKindsToChannels(t *testing.T) {
 	for _, k := range []string{KindInputRequired, KindGuardrailApproval, KindRunFailed} {
 		assert.Equal(t, all, s.Route("any", k, now), "%s defaults to every channel", k)
 	}
-	for _, k := range []string{KindReviewVerdict, KindPRMerged, KindLessonProposed, KindDispatchPaused} {
+	for _, k := range []string{KindReviewVerdict, KindPRMerged, KindLessonProposed, KindBriefProposed, KindDispatchPaused} {
 		assert.Empty(t, s.Route("any", k, now), "%s is off by default", k)
 	}
 	assert.Equal(t, []string{ChannelSlack}, s.Route("any", KindInputSuggested, now),
@@ -296,6 +296,53 @@ func TestDigestBatchesLowPriority(t *testing.T) {
 	require.Len(t, got, 2)
 	assert.Equal(t, KindRunFailed, got[1].Kind)
 	assert.Equal(t, "ENG-9 run failed", got[1].Title)
+}
+
+// TestBriefProposalNotification (manager.md §5): a brief_proposed feed event
+// (an answer the manager keeps using, proposed for a project brief) is the
+// brief_proposed notification kind; like a lesson proposal it is off by
+// default and batched into the digest once a route turns it on; its title
+// names the hub project, and it carries the project and the issue only,
+// never the payload's text.
+func TestBriefProposalNotification(t *testing.T) {
+	const payload = `{"project":"checkout","kind":"answer","outcome":"merged","text":"ANSWER-TEXT-MARK"}`
+	ev := feedEv("alpha", "brief_proposed", "DEMO-12", payload)
+	assert.Equal(t, KindBriefProposed, NotificationKindOf(ev))
+	assert.Equal(t, []string{KindBriefProposed}, notificationKindsOfFeedKind("brief_proposed"))
+	assert.Contains(t, NotificationKinds, KindBriefProposed)
+	assert.False(t, IsUrgentKind(KindBriefProposed), "batched like a lesson proposal")
+	defaults := DefaultNotificationSettings()
+	assert.Empty(t, defaults.Route("alpha", KindBriefProposed, time.Now()), "off by default, like a lesson proposal")
+	assert.Equal(t, defaults.Defaults[KindLessonProposed], defaults.Defaults[KindBriefProposed])
+
+	n := eventNotification(ChannelSlack, KindBriefProposed, ev)
+	assert.Equal(t, "alpha has a brief proposal to review", n.Title)
+	assert.Equal(t, "alpha", n.Project)
+	assert.Equal(t, "DEMO-12", n.Identifier)
+	assert.Equal(t, "/hub/p/alpha/?issue=DEMO-12", n.URL)
+	assert.False(t, n.Urgent)
+	raw, err := json.Marshal(n)
+	require.NoError(t, err)
+	for _, s := range []string{"ANSWER-TEXT-MARK", "checkout", "merged", `"answer"`} {
+		assert.NotContains(t, string(raw), s, "the notification carries no payload text")
+	}
+
+	// Routed: it waits for the digest, then goes out as itself.
+	s := DefaultNotificationSettings()
+	s.Projects["alpha"] = ProjectNotificationSettings{Routes: map[string][]string{KindBriefProposed: {ChannelSlack}}}
+	cn, ch, clock, _ := newTestChannelNotifier(t, ChannelSlack, s)
+	assert.True(t, cn.Enabled("alpha", "brief_proposed"))
+	assert.False(t, cn.Enabled("beta", "brief_proposed"), "another project keeps the default: off")
+	ctx := context.Background()
+	require.NoError(t, cn.Notify(ctx, ev))
+	require.NoError(t, cn.Notify(ctx, feedEv("beta", "brief_proposed", "OPS-1", payload)))
+	assert.Empty(t, ch.got(), "not urgent: it waits for the digest")
+	clock.advance(time.Duration(DefaultDigestIntervalMinutes) * time.Minute)
+	cn.flushDue(ctx)
+	got := ch.got()
+	require.Len(t, got, 1)
+	assert.Equal(t, KindBriefProposed, got[0].Kind)
+	assert.Equal(t, "alpha has a brief proposal to review", got[0].Title)
 }
 
 // TestNotificationSettingsAPI (#229): GET and PUT /hub/api/v1/notifications
