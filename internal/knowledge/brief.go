@@ -192,30 +192,36 @@ func Compose(slug, name string, sources []domain.KnowledgeDoc, summaries map[str
 func ParseCitations(brief string) []Citation {
 	var out []Citation
 	for _, m := range sourceLineRe.FindAllStringSubmatch(brief, -1) {
-		var c Citation
-		for _, f := range strings.Fields(m[1]) {
-			k, v, ok := strings.Cut(f, "=")
-			if !ok {
-				continue
-			}
-			switch k {
-			case "kind":
-				c.Kind = v
-			case "id":
-				c.ID = v
-			case "url":
-				c.URL = v
-			case "updated":
-				if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
-					c.UpdatedAt = t.UTC()
-				}
-			}
-		}
-		if c.Kind != "" && c.ID != "" {
+		if c := parseCitation(m[1]); c.Kind != "" && c.ID != "" {
 			out = append(out, c)
 		}
 	}
 	return out
+}
+
+// parseCitation reads one citation line's fields (key=value, space
+// separated); unknown keys are ignored.
+func parseCitation(fields string) Citation {
+	var c Citation
+	for _, f := range strings.Fields(fields) {
+		k, v, ok := strings.Cut(f, "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "kind":
+			c.Kind = v
+		case "id":
+			c.ID = v
+		case "url":
+			c.URL = v
+		case "updated":
+			if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
+				c.UpdatedAt = t.UTC()
+			}
+		}
+	}
+	return c
 }
 
 // Staleness is how a brief's citations compare with the current sources.
@@ -231,8 +237,11 @@ type Staleness struct {
 // Any reports whether anything changed.
 func (s Staleness) Any() bool { return len(s.Stale)+len(s.Removed)+len(s.New) > 0 }
 
-// Compare reports which of brief's sections are stale against current.
+// Compare reports which of brief's sections are stale against current. An
+// answer's citation (the section of answers the manager keeps using) is
+// not a tracker source: it is never stale, removed or new.
 func Compare(cited, current []Citation) Staleness {
+	cited, current = trackerCitations(cited), trackerCitations(current)
 	now := map[string]Citation{}
 	for _, c := range current {
 		now[c.Key()] = c

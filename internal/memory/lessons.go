@@ -48,6 +48,10 @@ const (
 	// on several issues (docs/design/manager.md §5); the lesson is the
 	// answer, so the next agent has it in its prompt and stops asking.
 	TriggerRepeatedAnswer LessonTrigger = "repeated_answer"
+	// TriggerManagerFact: the manager's drafts on several issues cited the
+	// same earlier answer, and no project brief could hold it (no Linear
+	// project, or project briefs off; docs/design/manager.md §5).
+	TriggerManagerFact LessonTrigger = "manager_fact"
 )
 
 // Lesson is the review record of a lesson entry.
@@ -90,7 +94,7 @@ var lessonKeys = []string{"trigger", "situation", "wentWrong", "worked", "correc
 // LessonTriggers lists the triggers.
 var LessonTriggers = []LessonTrigger{
 	TriggerInputReply, TriggerSteering, TriggerFailedThenSucceeded,
-	TriggerReviewerAsk, TriggerRevertedPR, TriggerRecipe, TriggerRepeatedAnswer,
+	TriggerReviewerAsk, TriggerRevertedPR, TriggerRecipe, TriggerRepeatedAnswer, TriggerManagerFact,
 }
 
 func validateLesson(l *Lesson) error {
@@ -206,6 +210,7 @@ var triggerConfidence = map[LessonTrigger]float64{
 	TriggerRevertedPR:          0.7,
 	TriggerRecipe:              0.6,
 	TriggerRepeatedAnswer:      0.7,
+	TriggerManagerFact:         0.7,
 }
 
 // confidenceStep is how much each repeat sighting raises confidence, up to
@@ -294,17 +299,33 @@ func NewLessonEntry(c Candidate, d Draft) Entry {
 // asks “…”: <the answer>." The issues are its evidence, the answer its
 // correction (so a rejected one is not proposed again).
 func RepeatedAnswerEntry(question, answer string, issues []string) Entry {
+	return answerLessonEntry(TriggerRepeatedAnswer, question, answer, "answered the same way on", issues)
+}
+
+// ManagerFactEntry is the proposed entry for an earlier answer the
+// manager's drafts on several issues cited, where no project brief can
+// hold it (TriggerManagerFact). It is worded like a repeated answer, from
+// the same answer as its correction, so ProposeLesson takes a lesson for
+// the same answer, of either trigger, as the same lesson: it bumps that
+// one, or stays rejected with it.
+func ManagerFactEntry(question, answer string, issues []string) Entry {
+	return answerLessonEntry(TriggerManagerFact, question, answer, "the manager's drafts cited this answer on", issues)
+}
+
+// answerLessonEntry is a lesson whose text is an answer to an agent's
+// question; evidence says how the issues bear it out.
+func answerLessonEntry(trigger LessonTrigger, question, answer, evidence string, issues []string) Entry {
 	q := strings.TrimRight(boundText(oneLine(question), 300), " ")
 	a := boundText(oneLine(answer), 1200)
 	situation := "an agent asks “" + q + "”"
 	if len(issues) > 0 {
-		situation += " (answered the same way on " + strings.Join(issues, ", ") + ")"
+		situation += " (" + evidence + " " + strings.Join(issues, ", ") + ")"
 	}
 	last := ""
 	if len(issues) > 0 {
 		last = issues[len(issues)-1]
 	}
-	cand := Candidate{Trigger: TriggerRepeatedAnswer, Issue: last, Situation: situation, Corrections: []string{answer}}
+	cand := Candidate{Trigger: trigger, Issue: last, Situation: situation, Corrections: []string{answer}}
 	d := Draft{
 		Text:      boundText("When an agent asks “"+q+"”: "+sentence(a), MaxTextBytes),
 		Situation: boundText(situation, 600), Worked: a, DraftedBy: "template",

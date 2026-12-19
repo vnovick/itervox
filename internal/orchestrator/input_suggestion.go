@@ -161,8 +161,9 @@ func (o *Orchestrator) AnswersLog() *answers.Log {
 }
 
 // recordAnswer hands an answered question to the answers log, off the
-// loop: the question's first lines, the answer, how it arrived, and what
-// the person did with a drafted answer. Event loop only.
+// loop: the question's first lines, the answer, how it arrived, the issue's
+// project, and what the person did with a drafted answer and what the
+// draft cited. Event loop only.
 func (o *Orchestrator) recordAnswer(entry *InputRequiredEntry, answer, via string) {
 	l := o.answersLog.Load()
 	if l == nil || entry == nil {
@@ -174,9 +175,11 @@ func (o *Orchestrator) recordAnswer(entry *InputRequiredEntry, answer, via strin
 		Question:   strings.ReplaceAll(entry.Context, agent.InputRequiredSentinel, ""),
 		Answer:     answer,
 		Via:        via,
+		Project:    entry.ProjectSlug,
 	}
 	if s := entry.Suggestion; s != nil {
 		e.Draft, e.DraftedBy = answers.DraftOutcome(s.Text, answer), s.DraftedBy
+		e.Sources = slices.Clone(s.Sources)
 	}
 	goSafe(&o.answersWg, "answers-log", entry.Identifier, func() {
 		stored, err := l.Append(e)
@@ -184,7 +187,10 @@ func (o *Orchestrator) recordAnswer(entry *InputRequiredEntry, answer, via strin
 			slog.Warn("orchestrator: answered question not logged", "identifier", e.Identifier, "error", err)
 			return
 		}
-		o.proposeRepeatedAnswer(l, stored)
+		// The cited answer first: what it counted, or a brief that holds it,
+		// the repeated-answer check leaves alone (one place per answer).
+		counted := o.proposeNeededFacts(l, stored)
+		o.proposeRepeatedAnswer(l, stored, counted)
 	}, nil)
 }
 
@@ -193,9 +199,12 @@ func (o *Orchestrator) recordAnswer(entry *InputRequiredEntry, answer, via strin
 // (answers.FindRepeat, docs/design/manager.md §5). It goes through the
 // lesson proposal path: a rejected one stays rejected, a duplicate bumps
 // the existing lesson, and nothing reaches a prompt before it is approved
-// (unless memory.lessons.auto_approve says so). On the answers goroutine,
+// (unless memory.lessons.auto_approve says so). An answer the manager's
+// drafts kept citing is left to that check (answers_facts.go): the same
+// lesson as one it just counted (counted), or as one the issue's project
+// brief holds or proposes, is not proposed here. On the answers goroutine,
 // never the event loop: the loop hears of it only as a feed event.
-func (o *Orchestrator) proposeRepeatedAnswer(l *answers.Log, latest answers.Entry) {
+func (o *Orchestrator) proposeRepeatedAnswer(l *answers.Log, latest answers.Entry, counted []string) {
 	if !o.lessonsOn() {
 		return
 	}
@@ -207,13 +216,14 @@ func (o *Orchestrator) proposeRepeatedAnswer(l *answers.Log, latest answers.Entr
 	if !ok {
 		return
 	}
-	lc := o.cfg.Memory.Lessons
+	entry := memory.RepeatedAnswerEntry(rep.Question, rep.Answer, rep.Issues)
+	if sameAnswerLesson(counted, entry.Text) || o.briefHoldsAnswer(latest.Project, entry.Text) {
+		slog.Info("orchestrator: a repeated answer the manager's drafts kept citing; left to that proposal",
+			"identifier", latest.Identifier, "project", latest.Project)
+		return
+	}
 	store := memory.Store{WorkflowPath: o.cfg.WorkflowPath}
-	opts := memory.ProposeOptions{Scope: memory.Scope(lc.Scope), AutoApprove: map[memory.Scope]bool{
-		memory.ScopePrivate: lc.AutoApprove(string(memory.ScopePrivate)),
-		memory.ScopeProject: lc.AutoApprove(string(memory.ScopeProject)),
-	}}
-	res, err := store.ProposeLesson(memory.RepeatedAnswerEntry(rep.Question, rep.Answer, rep.Issues), opts)
+	res, err := store.ProposeLesson(entry, o.lessonProposeOptions())
 	if err != nil {
 		slog.Warn("orchestrator: repeated answer not proposed as memory", "identifier", latest.Identifier, "error", err)
 		return

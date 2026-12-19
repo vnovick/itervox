@@ -321,11 +321,27 @@ only the event loop mutates them.
   log directory, bounded 1000 entries / 180 days, redacted, its own lock) is
   NOT `State`: the `EventProvideInput` handler and the tracker-reply path
   hand each answer to `recordAnswer`, which writes it on a `goSafe`
-  goroutine joined by `answersWg`. On that goroutine a person's answer that
-  repeats the answer given to the same question on `answers.RepeatIssues`
-  issues (negation kept, `answers.FindRepeat`) proposes a `repeated_answer`
-  lesson through `memory.Store.ProposeLesson` (rejections and duplicates
-  as for any lesson) and tells the loop only through `RecordFeedEvent`.
+  goroutine joined by `answersWg`. An entry records the draft's sources
+  (`Sources`, when the question had a draft) and the issue's tracker
+  project (`Project`, from `InputRequiredEntry.ProjectSlug`, which the
+  worker, tracker rehydration and restack conflicts set from the issue and
+  `input_required.json` persists). On that goroutine, first, a person's
+  answer that sent a draft citing an earlier answer
+  (`answer:<answers.EntryID>`, research's id for it) on the
+  `answers.RepeatIssues`-th issue (`answers.FindNeededFacts`: drafts sent as
+  is or edited only, an issue once, never an agent's answer) proposes that
+  answer for the brief of each project with that many of the issues
+  (`knowledge.Store.ProposeFact`, `knowledge.enabled` on), else as a
+  `manager_fact` lesson (`answers_facts.go`, manager.md §5). Then a
+  person's answer that repeats the answer given to the same question on
+  `answers.RepeatIssues` issues (negation kept, `answers.FindRepeat`)
+  proposes a `repeated_answer` lesson through `memory.Store.ProposeLesson`
+  (rejections and duplicates as for any lesson). One place per answer: the
+  first check defers to a lesson memory holds already
+  (`memory.Store.PrecheckEntry`), and the second skips an answer the first
+  counted or the issue's brief holds or proposes
+  (`knowledge.Store.AnswerTexts`). Both tell the loop only through
+  `RecordFeedEvent` (`brief_proposed`, `lesson_proposed`), never the text.
 - `PendingRestacks` holds dependents whose blockers landed while they were
   running: the restack is never run under an agent, so it is deferred to the
   first dependency audit that finds the issue idle (dropped if it is blocked
@@ -534,6 +550,14 @@ only the event loop mutates them.
   writes a proposal via `internal/knowledge` and reports
   `EventKnowledgeRefreshed`; a report whose `Seq` is not current (the
   watchdog past `knowledgeRefreshDeadline` reclaimed it) changes nothing.
+  The answers goroutine is the other writer of proposals: an answer the
+  manager keeps using (see the answers log) joins the pending proposal,
+  never replacing it, or opens one of the approved brief, as a
+  `## Answers the manager keeps using` section of `answer` citations
+  (`knowledge.Store.ProposeFact`). `Compare` never counts an answer as
+  stale, a refresh carries the section over (`writeRefreshed`, under the
+  store's lock) and never writes an answer nobody approved, and rejecting
+  records each added answer's fingerprint (`Status.RejectedFacts`).
   Session-scoped, not persisted. The project contexts and goal chains read
   from the tracker live in `knowledgeCache` — a mutex-guarded TTL cache on
   the Orchestrator, NOT State — filled off the loop by the refresh goroutine
@@ -1179,9 +1203,9 @@ memory (managed memory files, BM25/hybrid selection and the `## Memory`
         block — imports atomicfs, config, logging, metrics; imported by
         orchestrator, server, related, answers and cmd/itervox)
 
-answers (the answers log and repeated-answer detection — imports
-         atomicfs, logging, memory; imported by orchestrator and
-         cmd/itervox)
+answers (the answers log, repeated-answer detection and the earlier
+         answers drafts keep citing — imports atomicfs, logging, memory;
+         imported by orchestrator and cmd/itervox)
 
 knowledge (the project brief: sources, cited brief compile, staleness,
            proposals, approve/reject, the `## Project context` block —

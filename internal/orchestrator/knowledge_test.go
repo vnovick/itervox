@@ -464,7 +464,9 @@ func TestKnowledgeDigestGoldenUnchangedWithoutBrief(t *testing.T) {
 // descriptions — reaches a prompt ONLY through the approved brief. With no
 // brief, and after the only proposal was rejected, the goal chain carries
 // the initiative, project and milestone titles only; parent issues keep
-// their (redacted) description, being issue data like the issue body.
+// their (redacted) description, being issue data like the issue body. An
+// answer the manager keeps using (manager.md §5) is no different: while
+// its section waits in a proposal, no prompt carries it.
 func TestNoProjectWideTrackerTextWithoutApprovedBrief(t *testing.T) {
 	f := newKnowledgeFixture(t, nil)
 	f.cfg.PromptTemplate = "TEMPLATE-MARK {{ issue.identifier }}"
@@ -485,16 +487,50 @@ func TestNoProjectWideTrackerTextWithoutApprovedBrief(t *testing.T) {
 	brief, _ := f.store.Brief("checkout")
 	require.Empty(t, brief, "precondition: no approved brief")
 	p1, _ := f.renderKnowledgePrompt(t)
+	out, err := f.store.ProposeFact("checkout", knowledge.Fact{ID: "3f2a9c1b7d4e", Question: "Should totals round?",
+		Answer: "ANSWER-MARK round half-up to the cent.", At: time.Now()}, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, knowledge.FactProposed, out)
+	p2, _ := f.renderKnowledgePrompt(t)
 
-	for name, p := range map[string]string{"no brief": p0, "rejected proposal": p1} {
+	for name, p := range map[string]string{"no brief": p0, "rejected proposal": p1, "pending answer": p2} {
 		for _, mark := range []string{"INITIATIVE-MARK", "Project: Checkout", "MILESTONE-MARK", "PARENT-MARK", "PARENT-DESC"} {
 			assert.Contains(t, p, mark, "%s: the goal chain keeps %s", name, mark)
 		}
-		for _, leak := range []string{"PROJECT-WHY", "Q4.", "MILESTONE-DESC", "PRD-MARK", "### Project brief"} {
-			assert.NotContains(t, p, leak, "%s: project-wide tracker text without an approved brief: %s", name, leak)
+		for _, leak := range []string{"PROJECT-WHY", "Q4.", "MILESTONE-DESC", "PRD-MARK", "### Project brief", "ANSWER-MARK", knowledge.FactsHeading} {
+			assert.NotContains(t, p, leak, "%s: project-wide text without an approved brief: %s", name, leak)
 		}
 		assert.NotContains(t, p, knowledgeSecret, "%s: a parent description is redacted", name)
 	}
+}
+
+// TestApprovedManagerFactReachesThePrompt (manager.md §5): once a person
+// approves the section, runs of the project's issues get the answer inside
+// the project context block, first in the brief, without its citation line.
+func TestApprovedManagerFactReachesThePrompt(t *testing.T) {
+	f := newKnowledgeFixture(t, nil)
+	f.cfg.PromptTemplate = "TEMPLATE-MARK {{ issue.identifier }}"
+	f.cfg.Agent.MaxTurns = 1
+	f.cfg.Agent.Profiles["implementer"] = config.AgentProfile{Command: "claude"}
+	_, err := f.store.Refresh(knowledge.RefreshInput{Context: knowledgeProjectContext(), Now: time.Now()})
+	require.NoError(t, err)
+	_, err = f.store.Approve("checkout")
+	require.NoError(t, err)
+	_, err = f.store.ProposeFact("checkout", knowledge.Fact{ID: "3f2a9c1b7d4e", Question: "Should totals round?",
+		Answer: "ANSWER-MARK round half-up to the cent.", At: time.Now(), Issues: []string{"ENG-2", "ENG-3", "ENG-4"}}, time.Now())
+	require.NoError(t, err)
+	before, _ := f.renderKnowledgePrompt(t)
+	assert.Contains(t, before, "PROJECT-WHY", "the approved brief")
+	assert.NotContains(t, before, "ANSWER-MARK", "the answer waits for approval")
+
+	_, err = f.store.Approve("checkout")
+	require.NoError(t, err)
+	p, _ := f.renderKnowledgePrompt(t)
+	block := p[strings.Index(p, "<project-context>"):strings.Index(p, "</project-context>")]
+	assert.Contains(t, block, "- When an agent asks “Should totals round?”: ANSWER-MARK round half-up to the cent.")
+	assert.Less(t, strings.Index(block, "ANSWER-MARK"), strings.Index(block, "PROJECT-WHY"), "first in the brief")
+	assert.NotContains(t, p, "kind=answer", "no citation line")
+	assert.NotContains(t, p, "ENG-3", "the citing issues stay in the brief file")
 }
 
 // TestProjectContextReadFailureIsLogged: a failed project context read in

@@ -76,6 +76,13 @@ func (w *watcher) eventText(ev server.FeedEvent) (line, command string) {
 		if pl.MemoryID != "" {
 			what += " (" + pl.MemoryID + ")"
 		}
+	case "brief_proposed":
+		// An answer the manager keeps using (manager.md §5): never its text.
+		project := cmpStr(pl.Project, "project")
+		what = "proposed an answer for the " + project + " brief: itervox knowledge show " + project + " --proposal"
+		if pl.Outcome == "merged" {
+			what = "added an answer to the " + project + " brief proposal: itervox knowledge show " + project + " --proposal"
+		}
 	case "dispatch_paused":
 		what, colour = "all dispatch paused", sgrMagenta
 		if pl.Reason != "" {

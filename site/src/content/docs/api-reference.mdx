@@ -636,6 +636,7 @@ endpoint.
 | `guardrail_approved` | A guardrail approval was granted (`kind: "lane_human"` for a held push) | `via`, `actor`, `runId`, `kind` |
 | `policy_changed` | A file that governs agents (WORKFLOW.md, settings or rules layers, playbooks, profiles) changed while runs were active (`source`: `config_watcher`, `dispatch`), or a run's policy fingerprint changed between its start and exit (`source: "run_exit"`) | `source`, `files` (names only; config keys as `config:<key>`), `runIds`, `possiblyAgent` |
 | `lesson_proposed` | A lesson was proposed (or auto-approved) | `outcome`, `memoryId` |
+| `brief_proposed` | An answer the manager's drafts kept citing was proposed for a project brief: in a new proposal (`outcome: "proposed"`) or added to the pending one (`"merged"`); the answer itself stays in the proposal | `project` (the project's slug), `kind` (`answer`), `outcome` |
 | `dispatch_paused` | All dispatch was paused | `reason`, `until` |
 | `dispatch_resumed` | Dispatch resumed (`via`: `operator` or `expired`) | `via` |
 | `review_comment_posted` | An operator's line comment went to the running agent (`via: "agent"`) or the PR (`via: "github"`) (#238) | `via`, `runId` or `prUrl` |
@@ -2636,12 +2637,14 @@ The [project brief](/guides/project-brief/) endpoints, behind the Memory page's 
 
 | Method | Path | Scope | Request body | Success response | Errors |
 |---|---|---|---|---|---|
-| `GET` | `/knowledge` | viewer | — | `{"enabled","supported","projects":[{"slug","brief"?,"briefPath","citations":[Citation],"status":{"slug","checkedAt"?,"fingerprint"?,"staleness"?:{"stale"?,"removed"?,"new"?},"rejected"?,"error"?},"proposal"?:{"slug","projectName"?,"createdAt","draftedBy","fingerprint","reason":"new"\|"stale","brief","sources":[Citation]},"error"?}]}` | `503 not_supported` |
+| `GET` | `/knowledge` | viewer | — | `{"enabled","supported","projects":[{"slug","brief"?,"briefPath","citations":[Citation],"status":{"slug","checkedAt"?,"fingerprint"?,"staleness"?:{"stale"?,"removed"?,"new"?},"rejected"?,"rejectedFacts"?,"error"?},"proposal"?:{"slug","projectName"?,"createdAt","draftedBy","fingerprint","reason":"new"\|"stale"\|"facts","brief","sources":[Citation]},"addedAnswers"?:[Citation],"error"?}]}` | `503 not_supported` |
 | `POST` | `/knowledge/refresh` | operator | `{"slug"?}` (empty: every project the daemon has seen) | `202 {"slug"}` | `400 bad_slug`, `409 knowledge_unavailable` (`knowledge.enabled` off, or the tracker cannot read project context), `503 orchestrator_busy` |
 | `POST` | `/knowledge/{slug}/approve` | operator | — | `{"slug","decision":"approved","draftedBy","briefPath"}` | `400 bad_slug`, `404 no_proposal` |
 | `POST` | `/knowledge/{slug}/reject` | operator | — | `{"slug","decision":"rejected","draftedBy"}` | `400 bad_slug`, `404 no_proposal` |
 
-A `Citation` is `{"kind":"project"|"document"|"initiative"|"milestone","id","title"?,"url"?,"updatedAt"?}`. The run history's `promptParts` gains `knowledge`, the digest of the approved brief a run carried.
+A `Citation` is `{"kind":"project"|"document"|"initiative"|"milestone"|"answer","id","title"?,"url"?,"updatedAt"?}`. The run history's `promptParts` gains `knowledge`, the digest of the approved brief a run carried.
+
+An `answer` citation is an answer the manager's drafts kept citing ([the manager](/guides/manager/#answers-the-manager-keeps-using-join-the-project-brief)): its `id` is the answer's id in the answers log, and it is never stale, removed or new. A proposal whose `reason` is `"facts"` only adds such answers to the approved brief (`draftedBy: "answers log"`); `addedAnswers` lists the answers any pending proposal adds. Rejecting a proposal records each added answer's fingerprint in `status.rejectedFacts`, and that answer is not proposed again.
 
 ## Memory
 
@@ -2679,7 +2682,9 @@ or `"enforced"` (its enforcement suggestion was accepted, #217) with `notHelping
 lesson `analytics`: `{"applied","runs","succeeded","failed"}` (how many runs had it in their prompt,
 and the runs in history that used it by outcome; #217). `lessons` also carries `enforceThreshold`.
 `lesson.trigger` is `input_reply`, `steering`, `failed_then_succeeded`, or since #217
-`reviewer_ask`, `reverted_pr` or `recipe`. Lessons Itervox proposes arrive as `status: "proposed"` entries;
+`reviewer_ask`, `reverted_pr` or `recipe`, or from the answers log `repeated_answer` (a question
+answered the same way on three issues) or `manager_fact` (an earlier answer the manager's drafts
+cited on three issues, where no project brief can hold it). Lessons Itervox proposes arrive as `status: "proposed"` entries;
 approve and reject change the snapshot's `proposedLessons`, which is pushed at once. A promote's `diff`
 is `git diff` of the project file after the move, or the whole file when git does not track it
 yet (`diffNote` says so); outside a git repository it is empty. A file that does not parse is

@@ -47,10 +47,13 @@ type FeedPayload struct {
 	Via     string `json:"via,omitempty"`
 	// Actor names who answered an input or approval (operator and admin
 	// only: GET /api/v1/feed leaves it out below operator).
-	Actor    string    `json:"actor,omitempty"`
-	MemoryID string    `json:"memoryId,omitempty"`
-	Reason   string    `json:"reason,omitempty"`
-	Until    time.Time `json:"until,omitzero"`
+	Actor    string `json:"actor,omitempty"`
+	MemoryID string `json:"memoryId,omitempty"`
+	// Project is the tracker project a brief proposal is for
+	// (brief_proposed).
+	Project string    `json:"project,omitempty"`
+	Reason  string    `json:"reason,omitempty"`
+	Until   time.Time `json:"until,omitzero"`
 	// Count is the line comments of an operator PR review (#238).
 	Count int `json:"count,omitempty"`
 	// Source, Files, RunIDs and PossiblyAgent describe a policy_changed

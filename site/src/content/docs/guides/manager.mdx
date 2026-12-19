@@ -198,6 +198,40 @@ proposal you reject is not proposed again. It follows the
 [lesson settings](/guides/memory/): with `memory.lessons.enabled: false`
 nothing is proposed.
 
+## Answers the manager keeps using join the project brief
+
+When the manager's drafts on three issues cite the same earlier answer
+(`answer:<id>` among their sources), and people send those drafts as they
+were or edited, that answer is a fact the project keeps needing. Itervox
+proposes it for the issues' [project brief](/guides/project-brief/#answers-the-manager-keeps-using),
+in a section called **Answers the manager keeps using**: "When an agent
+asks “…”: *the answer*.", citing the answer. You approve or reject it with
+the brief, in **Memory → Knowledge** or with `itervox knowledge`; once
+approved, every run of the project's issues gets it in its project context.
+
+- **What counts:** only drafts people sent as they were or edited. Your
+  own answer over a draft does not count, an agent's answer never does,
+  and an issue counts once. The cited answer must still be in the answers
+  log.
+- **Which brief:** the brief of the project those three issues belong to
+  (a Linear project), with `knowledge.enabled: true`. A pending brief
+  proposal is never replaced: the answer joins it, so one review decides
+  both.
+- **No brief:** on GitHub Issues or local issue files, for issues outside
+  a project, when no one project has three of the issues, or with briefs off,
+  it is proposed as a memory entry instead, through **Memory → Lessons**
+  (trigger `manager_fact`), worded like a repeated answer.
+- **One place per answer:** a question asked the same way each time
+  repeats before the drafts reach three issues, so the same answer could be
+  proposed twice. It goes to the first place it was proposed: memory keeps
+  it if it was there first, and a repeated answer the brief holds already
+  is not proposed as memory.
+- **Rejected stays rejected:** an answer you reject is not proposed again.
+
+Nothing is used until you approve it. The event feed says when a proposal
+was made (`brief_proposed`, or `lesson_proposed` for memory), never what it
+says.
+
 ## Turn it off
 
 Disable or remove the three automations (or the profile). Questions then

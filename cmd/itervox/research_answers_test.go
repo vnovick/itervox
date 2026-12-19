@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vnovick/itervox/internal/answers"
+	"github.com/vnovick/itervox/internal/server"
 )
 
 // TestResearchReadsPeoplesAnswersFromTheLog (docs/design/manager.md §4.2):
@@ -42,4 +43,22 @@ func TestResearchReadsPeoplesAnswersFromTheLog(t *testing.T) {
 	again, err := src.Answers(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, got[0].ID, again[0].ID, "an answer keeps its id")
+}
+
+// TestResearchAnswerIDIsTheOneDraftsCite: the work id research offers for
+// an answer is the source a draft cites it by (answers.SourcePrefix +
+// answers.EntryID), so the answers log can count the drafts that cite it.
+func TestResearchAnswerIDIsTheOneDraftsCite(t *testing.T) {
+	log := answers.New(filepath.Join(t.TempDir(), answers.FileName))
+	stored, err := log.Append(answers.Entry{At: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), Identifier: "ENG-1",
+		Question: "Round totals?", Answer: "Half-up to the cent.", Via: "dashboard"})
+	require.NoError(t, err)
+	got, err := logAnswers{log: func() *answers.Log { return log }}.Answers(t.Context())
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	workID := server.WorkID(server.WorkKindAnswer, got[0].ID)
+	assert.Equal(t, answers.SourcePrefix+answers.EntryID(stored), workID)
+	id, ok := answers.CitedAnswer(workID)
+	require.True(t, ok)
+	assert.Equal(t, got[0].ID, id)
 }

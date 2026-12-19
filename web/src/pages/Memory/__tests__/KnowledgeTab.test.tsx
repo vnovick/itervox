@@ -114,6 +114,79 @@ describe('Memory page — Knowledge tab (project brief)', () => {
     });
   });
 
+  it('shows a proposal of answers the manager keeps using like any other, and approves or rejects it', async () => {
+    const answer = { kind: 'answer', id: '3f2a9c1b7d4e', updatedAt: '2026-11-02T00:00:00Z' };
+    serve({
+      enabled: true,
+      supported: true,
+      projects: [
+        {
+          slug: 'checkout',
+          brief: '# Project brief: Checkout\n\nAPPROVED-BRIEF-TEXT',
+          briefPath: '.itervox/knowledge/checkout.md',
+          citations: [{ kind: 'project', id: 'p1', updatedAt: '2026-11-01T00:00:00Z' }],
+          status: { slug: 'checkout' },
+          proposal: {
+            slug: 'checkout',
+            createdAt: '2026-11-02T00:00:00Z',
+            draftedBy: 'answers log',
+            fingerprint: 'abc',
+            reason: 'facts',
+            brief:
+              '# Project brief: Checkout\n\n## Answers the manager keeps using\n' +
+              '<!-- itervox-source: kind=answer id=3f2a9c1b7d4e updated=2026-11-02T00:00:00Z -->\n' +
+              '- When an agent asks “Should totals round?”: Round half-up to the cent.\n',
+            sources: [{ kind: 'project', id: 'p1' }, answer],
+          },
+          addedAnswers: [answer],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    render(<Memory />);
+    useUIStore.setState({ memoryTab: 'knowledge' });
+    const card = await screen.findByTestId('knowledge-checkout');
+    const proposal = within(card).getByTestId('knowledge-proposal');
+    expect(proposal).toHaveTextContent(
+      'Proposal (answers the manager keeps using) · drafted by answers log',
+    );
+    expect(within(proposal).getByTestId('knowledge-added-answers')).toHaveTextContent(
+      'Adds an answer the manager keeps using',
+    );
+    expect(proposal).toHaveTextContent(
+      'When an agent asks “Should totals round?”: Round half-up to the cent.',
+    );
+    expect(within(card).queryByTestId('knowledge-stale')).not.toBeInTheDocument();
+
+    await user.click(within(proposal).getByRole('button', { name: 'Approve' }));
+    await waitFor(() => {
+      expect(posts().map((p) => p.url)).toContain('/api/v1/knowledge/checkout/approve');
+    });
+    await user.click(within(proposal).getByRole('button', { name: 'Reject' }));
+    await waitFor(() => {
+      expect(posts().map((p) => p.url)).toContain('/api/v1/knowledge/checkout/reject');
+    });
+  });
+
+  it('says nothing about answers for a tracker proposal, and reads an unknown reason as a new brief', async () => {
+    serve({
+      ...KNOWLEDGE,
+      projects: [
+        {
+          ...KNOWLEDGE.projects[0],
+          proposal: { ...KNOWLEDGE.projects[0].proposal, reason: 'later' },
+        },
+      ],
+    });
+    render(<Memory />);
+    useUIStore.setState({ memoryTab: 'knowledge' });
+    const card = await screen.findByTestId('knowledge-checkout');
+    expect(within(card).getByTestId('knowledge-proposal')).toHaveTextContent(
+      'Proposal (new brief)',
+    );
+    expect(within(card).queryByTestId('knowledge-added-answers')).not.toBeInTheDocument();
+  });
+
   it('hides the controls from a viewer and explains an empty, disabled feature', async () => {
     serve({ enabled: false, supported: true, projects: [] });
     render(<Memory />, { snapshot: makeSnapshot({ callerScope: 'viewer' }) });

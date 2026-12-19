@@ -1937,6 +1937,7 @@ func (o *Orchestrator) queueInputRequiredEntry(
 		WorkerHost:  workerHost,
 		ProfileName: profileName,
 		Reviewer:    runIsReviewer(ctx),
+		ProjectSlug: issue.ProjectSlug,
 		QueuedAt:    time.Now(),
 	})
 }

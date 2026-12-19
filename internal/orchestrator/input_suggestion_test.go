@@ -27,7 +27,7 @@ func suggestionRig(t *testing.T) (*Orchestrator, State) {
 	state := NewState(cfg)
 	state.InputRequiredIssues["ENG-1"] = &InputRequiredEntry{
 		IssueID: "id1", Identifier: "ENG-1", SessionID: "s1", Context: "Round totals to the cent?\nSecond line\nThird\nFourth",
-		Backend: "claude", QueuedAt: time.Now(),
+		Backend: "claude", ProjectSlug: "checkout", QueuedAt: time.Now(),
 	}
 	return o, state
 }
@@ -153,6 +153,7 @@ func TestSuggestionSurvivesRestart(t *testing.T) {
 	assert.Equal(t, []string{"DEMO-9"}, got.Suggestion.Sources)
 	assert.Equal(t, "manager", got.Suggestion.DraftedBy)
 	assert.False(t, got.Suggestion.DraftedAt.IsZero())
+	assert.Equal(t, "checkout", got.ProjectSlug, "the issue's project is kept with the question")
 
 	snap := o.Snapshot()
 	snap.InputRequiredIssues["ENG-1"].Suggestion.Sources[0] = "changed"
@@ -209,4 +210,35 @@ func TestTrackerAnswerIsLogged(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "tracker", got[0].Via)
 	assert.Equal(t, answers.DraftAsIs, got[0].Draft)
+}
+
+// TestAnswersLogTheDraftsSourcesAndTheProject (docs/design/manager.md §5):
+// an answer to a question that had a draft records what the draft cited;
+// one without a draft records no sources; both record the issue's project.
+func TestAnswersLogTheDraftsSourcesAndTheProject(t *testing.T) {
+	o, state := suggestionRig(t)
+	log := answers.New(filepath.Join(t.TempDir(), answers.FileName))
+	o.SetAnswersLog(log)
+	state = suggest(t, o, state, "ENG-1", InputSuggestion{Text: "Round totals half-up to the cent.",
+		Sources: []string{"answer:3f2a9c1b7d4e", "DEMO-9"}, DraftedBy: "manager"})
+	require.NoError(t, o.ProvideInputVia("ENG-1", "Round totals half-up to the cent.", InputViaSlack))
+	state = o.handleEvent(t.Context(), state, <-o.events)
+
+	state.InputRequiredIssues["ENG-2"] = &InputRequiredEntry{IssueID: "id2", Identifier: "ENG-2",
+		Context: "Which port does the API use?", ProjectSlug: "checkout", QueuedAt: time.Now()}
+	require.NoError(t, o.ProvideInput("ENG-2", "8080"))
+	_ = o.handleEvent(t.Context(), state, <-o.events)
+	o.answersWg.Wait()
+
+	got, err := log.Read()
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	byIssue := map[string]answers.Entry{got[0].Identifier: got[0], got[1].Identifier: got[1]}
+	drafted, own := byIssue["ENG-1"], byIssue["ENG-2"]
+	assert.Equal(t, answers.DraftAsIs, drafted.Draft)
+	assert.Equal(t, []string{"answer:3f2a9c1b7d4e", "DEMO-9"}, drafted.Sources, "the draft's sources, in its order")
+	assert.Empty(t, own.Draft)
+	assert.Nil(t, own.Sources, "no draft, no sources")
+	assert.Equal(t, "checkout", drafted.Project)
+	assert.Equal(t, "checkout", own.Project)
 }

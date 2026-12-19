@@ -147,6 +147,41 @@ Drafting reuses the lesson machinery: one short call to `knowledge.draft_profile
 
 Without a profile, or when the call fails, runs over budget or returns nothing usable, the brief is the deterministic template: each source's own text, truncated to fit. Only that template may skip the approval step, and only with `knowledge.auto_approve_template: true`.
 
+### Answers the manager keeps using
+
+The brief can also hold answers to questions your agents keep asking. When
+[the manager](/guides/manager/#answers-the-manager-keeps-using-join-the-project-brief)'s
+drafts on three issues of a project cite the same earlier answer, and
+people send those drafts, Itervox proposes that answer for the project's
+brief, in its own section, first after the header:
+
+```markdown
+## Answers the manager keeps using
+_Questions agents asked on several issues, with the answer people sent each time (from the answers log, not the tracker)._
+
+<!-- itervox-source: kind=answer id=3f2a9c1b7d4e updated=2026-12-10T10:00:00Z issues=DEMO-12,DEMO-15,DEMO-20 -->
+- When an agent asks “Should invoice totals round half-up to the cent?”: Round invoice totals half-up to the cent.
+```
+
+- **It goes through the same review.** With no proposal pending, it is a
+  new proposal: the approved brief plus the section (the card says
+  *answers the manager keeps using*). A pending proposal is never replaced:
+  the answer joins it, and the card says it adds an answer. One **Approve**
+  or **Reject** decides everything in the proposal.
+- **It is not a tracker source.** The citation's kind is `answer` and its
+  id is the answer's id in the answers log. It is never stale, removed or
+  new, and a refresh carries the section into its next proposal. A refresh
+  never writes an answer nobody approved, even with
+  `knowledge.auto_approve_template`.
+- **Rejected stays rejected.** Rejecting a proposal records each answer it
+  added (a fingerprint, in the runtime status file), and the same answer is
+  not proposed again.
+- **Bounded.** At most 10 answers in 4 KB, the oldest going first; each
+  question and answer one line, redacted and bounded.
+- **Edit it like the rest.** Keep the heading and the `itervox-source`
+  lines; the `issues=` field names the issues whose drafts cited it, for
+  you, and stays out of prompts.
+
 ### Prompt templates
 
 `{{ project.context }}` prints the whole block, `{{ project.brief }}` the approved brief, `{{ project.goal_chain }}` the goal chain and `{{ project.slug }}` the issue's project. Printing any of them in the `WORKFLOW.md` body, the reviewer prompt, a profile's `SOUL.md`/`INSTRUCTIONS.md` or automation instructions turns off the automatic block, the way `{{ rules }}` does.
@@ -157,7 +192,7 @@ The approved brief is a prompt-version component (the run history's `knowledge` 
 
 ### API
 
-`GET /api/v1/knowledge` (viewer) lists each project's brief, citations, staleness and proposal. `POST /api/v1/knowledge/refresh` (operator, body `{"slug": "checkout"}` or empty for every project), `POST /api/v1/knowledge/{slug}/approve` and `POST /api/v1/knowledge/{slug}/reject` (operator) act on them. See the [API reference](/api-reference/#project-briefs).
+`GET /api/v1/knowledge` (viewer) lists each project's brief, citations, staleness and proposal, and the answers the proposal adds (`addedAnswers`). `POST /api/v1/knowledge/refresh` (operator, body `{"slug": "checkout"}` or empty for every project), `POST /api/v1/knowledge/{slug}/approve` and `POST /api/v1/knowledge/{slug}/reject` (operator) act on them. See the [API reference](/api-reference/#project-briefs).
 
 ## Related work in every run
 

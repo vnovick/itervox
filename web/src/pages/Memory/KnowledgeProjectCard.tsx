@@ -4,7 +4,14 @@
 import { RequireScope } from '../../components/itervox/RequireScope';
 import { Button } from '../../components/ui/button';
 import { useDecideKnowledge, useRefreshKnowledge } from '../../queries/knowledge';
-import type { KnowledgeProject, KnowledgeStaleness } from '../../types/schemas';
+import type { KnowledgeProject, KnowledgeProposal, KnowledgeStaleness } from '../../types/schemas';
+
+// Why a proposal was drafted, in words.
+const REASON_LABELS: Record<KnowledgeProposal['reason'], string> = {
+  new: 'new brief',
+  stale: 'sources changed',
+  facts: 'answers the manager keeps using',
+};
 
 function staleParts(s: KnowledgeStaleness | undefined): string[] {
   if (!s) return [];
@@ -20,6 +27,7 @@ export function KnowledgeProjectCard({ project }: { project: KnowledgeProject })
   const refresh = useRefreshKnowledge();
   const stale = project.brief ? staleParts(project.status.staleness) : [];
   const proposal = project.proposal;
+  const added = project.addedAnswers.length;
   const busy = decide.isPending;
 
   return (
@@ -68,9 +76,18 @@ export function KnowledgeProjectCard({ project }: { project: KnowledgeProject })
       {proposal && (
         <div className="mt-3" data-testid="knowledge-proposal">
           <p className="text-theme-text text-[13px] font-medium">
-            Proposal ({proposal.reason === 'stale' ? 'sources changed' : 'new brief'}) · drafted by{' '}
-            {proposal.draftedBy} · not used until approved
+            Proposal ({REASON_LABELS[proposal.reason]}) · drafted by {proposal.draftedBy} · not used
+            until approved
           </p>
+          {added > 0 && (
+            <p
+              className="text-theme-text-secondary mt-1 text-xs"
+              data-testid="knowledge-added-answers"
+            >
+              Adds {added === 1 ? 'an answer' : `${String(added)} answers`} the manager keeps using:
+              questions agents asked on several issues, with the answer people sent each time.
+            </p>
+          )}
           <pre className="text-theme-text mt-1 max-h-72 overflow-auto text-xs whitespace-pre-wrap">
             {proposal.brief}
           </pre>
