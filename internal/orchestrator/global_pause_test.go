@@ -248,7 +248,19 @@ func TestPauseSurvivesRestartAndExpiresAtUntil(t *testing.T) {
 	assert.False(t, time.Now().Before(until), "not before until")
 	require.Eventually(t, func() bool { return rr.count() == 1 }, 5*time.Second, 5*time.Millisecond,
 		"the waiting issue starts once the pause ended")
-	page := second.Feed(0, 0)
+	// Feed reads the published snapshot, which the loop stores only after
+	// the iteration that started the run, so the runner can be called
+	// before run_started is visible: wait for the feed, not the runner.
+	var page FeedPage
+	require.Eventually(t, func() bool {
+		page = second.Feed(0, 0)
+		for _, e := range page.Events {
+			if e.Kind == FeedRunStarted {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 5*time.Millisecond, "run_started is published")
 	kinds := make([]string, 0, len(page.Events))
 	for _, e := range page.Events {
 		kinds = append(kinds, e.Kind)
