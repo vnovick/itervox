@@ -1615,7 +1615,8 @@ starts ([Plan and review an issue](/guides/plan-and-review/)). Advertised as
 the `issue_plan` capability. `GET` is viewer; the rest are operator.
 
 - **`GET`** answers the plan, or `404 no_plan`. While `status` is
-  `drafting`, poll it.
+  `drafting`, poll it. Each step carries the failure hotspots its files
+  fall on (below).
 - **`POST .../plan`** with `{"note": "…"}` (optional guidance, at most
   4 KiB) starts drafting and answers `202` with the plan in status
   `drafting`; a redraft is the next `revision`. The planner is
@@ -1676,6 +1677,40 @@ Plans are local runtime state: one file per issue under
 field is redacted and bounded (12 steps, 24 flow nodes, 40 edges, 6
 questions). A plan left `drafting` by a daemon that stopped is reported as
 `failed`.
+
+**Failure hotspots per step.** Every answer that carries the plan (`GET`,
+and the draft, approve and split answers) matches each step's files
+against the latest [failure hotspots](#get-apiv1repohotspots) result, the
+rows Repo Analysis lists. A step's file matches its own row in `files`,
+else the closest row in `directories` above it, so a file never matches
+two rows. The route reads the cached result only: it never runs git and
+never waits (like a hotspots request, it may start the background
+refresh).
+
+- `steps[].hotspots`, absent for a step that matches no row: one entry per
+  matched row, file rows first, then directory rows, each in the hotspots
+  order. `path` is the row's path (a directory ends in `/`), `files` the
+  step's files on it, then the row's `failed`, `stalled`,
+  `changeRequests`, `inputRequests`, `reverted`, `total` and `issues`.
+- `hotspots`: `{"status": "ready", "generatedAt": "…"}` once a result was
+  computed, `{"status": "pending"}` before the first one (no step has
+  matches then). Absent when the daemon serves no hotspots.
+
+```json
+{
+  "identifier": "DEMO-12", "status": "draft",
+  "steps": [{"id": "s1", "title": "Round once, on the total", "files": ["internal/money/round.go"],
+             "hotspots": [{"path": "internal/money/round.go", "files": ["internal/money/round.go"],
+                           "failed": 2, "stalled": 0, "changeRequests": 0, "inputRequests": 0,
+                           "reverted": 1, "total": 3, "issues": ["DEMO-3", "DEMO-7"]}]}],
+  "hotspots": {"status": "ready", "generatedAt": "2026-12-09T09:00:00Z"}
+}
+```
+
+Approving writes the same matches into the plan handed to the run: under
+each matching step, a short note with at most 3 paths, their counts and
+at most 5 issues each. A plan without matches is handed over exactly as
+before.
 
 #### `POST /issues/{identifier}/review-continue`
 

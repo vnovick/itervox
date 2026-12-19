@@ -62,6 +62,38 @@ switch modes yourself.
 
 <GuideVideo name="plan-and-review/draft-and-approve-a-plan" title="Draft and approve a plan" caption="Have a planner draft the issue’s plan (steps, a flow diagram, open questions, Done means), answer its questions, and approve it to start the worker." />
 
+### Where earlier agent runs went wrong
+
+A step that touches files where agent work went wrong before gets a line
+under it, for example:
+
+> Earlier agent runs went wrong here: `internal/money/round.go` (2 failed,
+> 1 PR reverted) · DEMO-3, DEMO-7
+
+Above **Approve & dispatch**, one line counts those steps ("2 steps touch
+files where earlier agent runs went wrong."). Both are information only:
+approving is never blocked.
+
+- **Where the numbers come from:** the
+  [failure hotspots](/guides/repo-analysis/#hotspots) on Repo Analysis,
+  the same rows that page lists. A run in the daemon's history (the newest
+  200 runs) counts when it failed or stalled, asked for input, was a
+  reviewer that requested changes, or opened a PR that was later reverted,
+  and it counts for the files its branch changed. A step's file matches
+  its own row, else the closest directory row above it (so a new file in
+  such a directory is marked too).
+- **Facts only:** the counts and issues of those rows. There is no score
+  and no forecast for this run.
+- Each line names at most 3 paths and 5 issues. A path opens the Repo
+  page's hotspots; an issue opens its logs.
+- **The run sees it too:** approving writes the same note under each such
+  step of the plan the worker reads first, so the agent can look at what
+  went wrong in those issues before it changes the files. A plan with no
+  such step is handed over unchanged.
+- The daemon computes the hotspots in the background, at most every 10
+  minutes. Until the first result lands no step is marked, and the plan
+  view checks again every 10 seconds.
+
 ### Split into sub-issues
 
 A plan whose steps are independent enough can run as several issues at
