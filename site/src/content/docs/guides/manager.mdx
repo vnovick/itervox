@@ -90,11 +90,13 @@ automations:
 ## Related work in every run
 
 With `related.enabled: true`, every run, the manager's included, starts with
-a short **Related work** block: the other issues that block this one, touch
-the same files, had a question answered that bears on this one, or did the
-same kind of work,
-as titles and links only. It needs no model call. The issue panel shows the
-same list under **Related**. See
+a short **Related work** block: the other issues that block this one, that
+Linear marks as its duplicates (or as the issue it duplicates), touch the
+same files, had a question answered that bears on this one, or did the same
+kind of work, as titles and links only. It needs no model call. With
+[hybrid memory search](/guides/memory/#search-bm25-and-optional-embeddings)
+configured, "the same kind of work" also covers issues that mean the same in
+other words. The issue panel shows the same list under **Related**. See
 [Related work in every run](/guides/project-brief/#related-work-in-every-run).
 
 ## How a question flows

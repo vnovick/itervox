@@ -909,7 +909,7 @@
             },
             "endpoint": {
               "default": "",
-              "description": "OpenAI-compatible embeddings URL (e.g. a local Ollama, llama.cpp or LM Studio server at http://127.0.0.1:11434/v1/embeddings). Used only with memory.search hybrid; empty: no embeddings and no network calls. Read at load time.",
+              "description": "OpenAI-compatible embeddings URL (e.g. a local Ollama, llama.cpp or LM Studio server at http://127.0.0.1:11434/v1/embeddings). Used only with memory.search hybrid, by memory search and related work; empty: no embeddings and no network calls. Read at load time.",
               "title": "Embeddings endpoint",
               "type": "string",
               "x-itervox-group": "Memory search"
@@ -1072,7 +1072,7 @@
         },
         "search": {
           "default": "bm25",
-          "description": "How entries are ranked against the issue: bm25 (lexical, no setup) or hybrid (BM25 fused with embeddings from memory.embeddings.endpoint; falls back to BM25 on any embeddings error). Read at load time.",
+          "description": "How entries are ranked against the issue: bm25 (lexical, no setup) or hybrid (BM25 fused with embeddings from memory.embeddings.endpoint; falls back to BM25 on any embeddings error). Related work's text matching follows it. Read at load time.",
           "enum": [
             "bm25",
             "hybrid"
@@ -1136,18 +1136,18 @@
     },
     "related": {
       "additionalProperties": false,
-      "description": "A short list of the issues next to each run's issue (declared links, shared files, similar text), picked without a model call. Titles and links only. Read at startup.",
+      "description": "A short list of the issues next to each run's issue (declared links and duplicates, shared files, similar text), picked without a model call (with memory.search hybrid, text matching also uses embeddings). Titles and links only. Read at startup.",
       "properties": {
         "enabled": {
           "default": false,
-          "description": "Give every run a short `## Related work` block: the other issues that matter to its issue (declared links, shared files, similar text), titles and links only, picked without a model call. Read at startup.",
+          "description": "Give every run a short `## Related work` block: the other issues that matter to its issue (declared links and duplicates, shared files, similar text), titles and links only. Picked without a model call; with memory.search hybrid, text matching also uses the embeddings endpoint. Read at startup.",
           "title": "Related work",
           "type": "boolean",
           "x-itervox-group": "Related work"
         },
         "max_age_days": {
           "default": 90,
-          "description": "Leave out finished issues last active more than this many days ago, unless they are linked to the issue (blockers, parent, sub-issues). Read at startup.",
+          "description": "Leave out finished issues last active more than this many days ago, unless they are linked to the issue (blockers, parent, sub-issues, duplicates). Read at startup.",
           "minimum": 1,
           "title": "Age limit (days)",
           "type": "integer",

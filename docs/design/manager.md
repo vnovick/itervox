@@ -1,13 +1,14 @@
 # Related work and the manager (draft)
 
 **Status:** built on the branch stacked on this design: related work (§3,
-text matching by BM25 only; the embeddings fusion and the duplicate signal
-are not built), research, drafted answers on every surface including Slack's
-thread reply, the answers log, the manager template, and repeated answers
-proposing memory (§5). Not built yet: a project fact the manager keeps
-needing proposing a brief section (§5), and the opt-in real Slack drafts
-(§4.5). Decided 2026-12-18: the manager suggests answers and a person sends
-them (§4.4).
+with embeddings fused into text matching under hybrid search and Linear's
+duplicates as declared links; GitHub and local issues have no duplicates to
+read), research, drafted answers on every surface including Slack's thread
+reply, the answers log, the manager template, and repeated answers proposing
+memory (§5). Not built yet: a project fact the manager keeps needing
+proposing a brief section (§5), and the opt-in real Slack drafts (§4.5).
+Decided 2026-12-18: the manager suggests answers and a person sends them
+(§4.4).
 **Date:** 2026-12-18
 
 Today every Itervox agent works one issue with that issue's context: its
@@ -109,7 +110,13 @@ Deterministic signals, strongest first:
 
 1. **Declared links:** tracker blockers, parent and sub-issues and duplicates
    (`DependencyAudit`, the goal chain), and inferred edges above their
-   confidence threshold.
+   confidence threshold. Duplicates come from Linear's "duplicate"
+   relations, read from the inverse relations the blockers already come
+   from (`domain.Issue.DuplicatedBy`, no extra query), and count both ways:
+   "duplicate of this" on the original, "this is a duplicate of it" on each
+   duplicate, which the index derives as it derives a blocker's reverse.
+   GitHub and local issues have no cheap source for duplicates (GitHub's
+   would be a timeline read per issue), so they have none.
 2. **File overlap:** files named in this issue's plan steps, or this run's own
    diff on a retry or continuation, against the diffs of the other live runs
    (`WorktreeDiff`) and the files in recent plans.
@@ -119,10 +126,17 @@ Deterministic signals, strongest first:
    handoff titles and the titles of merged PRs), then over the tracker
    store's issue titles and descriptions, so a match on a change outranks a
    match on a description; fused with embeddings by reciprocal rank when
-   `memory.search: hybrid` is on (memory's machinery). The descriptions are
-   indexed, never printed.
+   hybrid search is configured (`memory.search: hybrid` with
+   `memory.embeddings.endpoint`; memory's client, int8 vectors and fusion).
+   Each issue has one vector, of its title and the start of its description
+   (memory's query text form), and a run's issue uses its own: BM25's order
+   (a change match first) and the embeddings' order are fused, so an issue
+   that means the same but shares no word can be picked ("similar in
+   meaning"). A missing vector means BM25, for the whole selection or for
+   that one issue, counted in `itervox_related_embedding_fallbacks_total`.
+   The descriptions are indexed, never printed.
 
-**What changes, before how it is described (proposed).** Two issues worded
+**What changes, before how it is described.** Two issues worded
 differently that edit the same code belong together ("Fix rounding on
 invoices" and "Totals off by a cent in exports" both change the money
 code); two that read alike may touch unrelated code. That is why file
@@ -133,13 +147,14 @@ independent reproduction of a JEPA language-grounding result,
 instead of to a still picture of the scene, raised task success from 17.5%
 to 46.7%.
 
-**Shared words drown out the one that matters (proposed).** The same work
+**Shared words drown out the one that matters.** The same work
 found that "open the white box" and "close the white box" score 0.93 to 0.98
 similar in a standard text model, because the shared words outweigh the one
 that differs; subtracting the average of all the instructions brings the
 difference back. Here, embeddings are compared after subtracting the
 corpus's average vector (centering), once the corpus is large enough for the
-average to mean something (proposed: 50 items). Lesson matching keeps
+average to mean something: from 50 vectors on, plain cosine below. Lesson
+matching keeps
 negation for the same reason
 (`memory.Similarity`, fixed in #382, where a rejected "Do not round totals"
 also blocked "Round totals"), and the answers check in §5 must too.
@@ -147,12 +162,12 @@ also blocked "Round totals"), and the answers check in §5 must too.
 Ties go to the most recently active item. Terminal issues older than
 `related.max_age_days` (default 90) are left out unless declared.
 
-**How many (proposed).** Five is a ceiling, not a target. An item makes the
+**How many.** Five is a ceiling, not a target. An item makes the
 list only when its signal is strong enough: a declared link always; file
 overlap when at least one file is shared; an answered question or a text match
-only when its score is at least half the best match's, and no more than two
-text matches. Most runs should get none to three items, and an empty list
-prints no block.
+only when its score is at least half the best match's (with embeddings, the
+fused score), and no more than two text matches. Most runs should get none
+to three items, and an empty list prints no block.
 
 ### 3.3 Where it runs
 
@@ -162,10 +177,21 @@ plans, handoffs or answers change, into a cache with its own lock (not
 vector cache. An index that is not ready yet gives no block, never a wait.
 `related.*` is load-time config, not in the `cfgMu` allowlist.
 
+With embeddings, only the index goroutine calls the endpoint. A build
+publishes its index with the vectors already cached, then embeds what they
+miss (at most 256 texts, the most recently active issues first, within 10 s,
+each request bounded by `memory.embeddings.timeout_ms`) and publishes again.
+Vectors are cached in memory by a hash of the embedder and the text, so an
+unchanged issue is never embedded again; a failed request leaves the cache
+as it was and is counted. A restart embeds again.
+
 ### 3.4 Cost
 
-No model calls. Memory: one inverted index over the tracked issues (titles and
-descriptions are already in the store file).
+No model calls without hybrid search. With it, one embeddings request per
+64 new or edited issue texts, on the index goroutine, at most 256 texts a
+build. Memory: one inverted index over the tracked issues (titles and
+descriptions are already in the store file), and with hybrid search one int8
+vector per issue that is not finished and old.
 
 ## 4. Layer 2: the manager answers with research
 

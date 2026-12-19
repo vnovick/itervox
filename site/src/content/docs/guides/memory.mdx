@@ -186,6 +186,8 @@ Dispatch never waits for the server. Vectors are computed off the dispatch path 
 
 If the server is down, slow (`embeddings.timeout_ms`, default 2000, at most 10000) or the issue was not embedded yet, the run is ranked with BM25. The fallback is counted in `itervox_memory_embedding_fallbacks_total` (label `reason`: `timeout`, `error` or `not_ready`). A query from `memory-search` or recall (below) is embedded when it arrives, bounded by the same timeout, and falls back the same way. See [`memory`](/configuration/#memory) for every key.
 
+The same two settings turn on meaning for [related work](/guides/project-brief/#similar-meaning-with-embeddings) when it is on, even with `memory.enabled: false`: it embeds the issues themselves with the same server, model and timeout, while it builds its index, and counts its own fallbacks in `itervox_related_embedding_fallbacks_total`.
+
 ## Searching memory mid-run
 
 A profile that lists `memory_search` in its [`allowed_actions`](/guides/agent-profiles/#let-a-profile-use-daemon-actions) (**Search memory** in the profile editor) lets its agent search memory beyond the block in its prompt:
@@ -227,8 +229,8 @@ Each finished run lists the memory it was given (`memoryIds` in run history) and
 | `memory.enabled` | `true` | Turns memory on |
 | `memory.token_budget` | `2000` | Most tokens a run's memory block may take; pinned entries are always included |
 | `memory.prompt_share_tokens` | `8000` | Most tokens the rules and memory blocks add together; memory gets what the rules leave |
-| `memory.search` | `bm25` | `bm25`, or `hybrid` with `memory.embeddings.endpoint` |
-| `memory.embeddings.endpoint` / `.model` / `.api_key` / `.dimensions` | `""` / `""` / `""` / `0` | The embeddings server for hybrid search |
+| `memory.search` | `bm25` | `bm25`, or `hybrid` with `memory.embeddings.endpoint`; related work follows it |
+| `memory.embeddings.endpoint` / `.model` / `.api_key` / `.dimensions` | `""` / `""` / `""` / `0` | The embeddings server for hybrid search (memory and related work) |
 | `memory.embeddings.timeout_ms` | `2000` | Bound on one embeddings call (at most `10000`); past it, BM25 |
 | `memory.lessons.enabled` | `true` | Propose lessons (also needs `memory.enabled`) |
 | `memory.lessons.profile` | `""` (the reviewer profile) | Profile whose backend drafts a lesson; `template` always uses the template |

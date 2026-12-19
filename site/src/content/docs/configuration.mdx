@@ -1363,8 +1363,8 @@ How much [managed memory](#memory-files) each run gets and how entries are ranke
 | `enabled` | bool | `true` | Give runs a `## Memory` block. `false`: no run gets memory; the Memory page can still edit the files. |
 | `token_budget` | int | `2000` | The most tokens (estimated at four bytes each) the memory block may take. Pinned entries are always included; the rest fill what is left, best match first, and the first that does not fit ends the block, so the lowest-ranked are dropped first. Zero or negative falls back to the default. |
 | `prompt_share_tokens` | int | `8000` | The most tokens the rules block and the memory block add to a prompt together. Memory gets what the rules leave, up to `token_budget`; rules are never cut. Pinned entries are the one exception: they are kept even past the share (a warning is logged). Zero or negative falls back to the default. |
-| `search` | `bm25` \| `hybrid` | `bm25` | How entries are ranked against the issue. `bm25`: lexical BM25 over each entry's text and tags (pure Go, no setup, no network). `hybrid`: BM25 fused with embedding similarity from `embeddings.endpoint` (reciprocal rank fusion); needs an endpoint, and falls back to BM25 whenever embeddings are unavailable. Any other value is `bm25` (logged). |
-| `embeddings.endpoint` | string | `""` | An OpenAI-compatible embeddings URL, e.g. a local Ollama, llama.cpp or LM Studio server at `http://127.0.0.1:11434/v1/embeddings`. Used only with `search: hybrid`; empty means no embeddings and no network calls. Itervox bundles no model. |
+| `search` | `bm25` \| `hybrid` | `bm25` | How entries are ranked against the issue. `bm25`: lexical BM25 over each entry's text and tags (pure Go, no setup, no network). `hybrid`: BM25 fused with embedding similarity from `embeddings.endpoint` (reciprocal rank fusion); needs an endpoint, and falls back to BM25 whenever embeddings are unavailable. Any other value is `bm25` (logged). [Related work](#related)'s text matching follows it, whether or not `enabled` is on. |
+| `embeddings.endpoint` | string | `""` | An OpenAI-compatible embeddings URL, e.g. a local Ollama, llama.cpp or LM Studio server at `http://127.0.0.1:11434/v1/embeddings`. Used only with `search: hybrid`, by memory search and related work; empty means no embeddings and no network calls. Itervox bundles no model. |
 | `embeddings.model` | string | `""` | The model name sent with each request. |
 | `embeddings.dimensions` | int | `0` | Vector size requested from servers that can shorten their vectors; `0` uses the model's own size. |
 | `embeddings.timeout_ms` | int | `2000` | Bound on one embeddings request. A slower or failing server leaves the run on BM25. Zero or negative falls back to the default; above `10000` it is capped at `10000` (logged). |
@@ -1438,7 +1438,7 @@ Zero or negative limits fall back to their defaults.
 
 ## related
 
-[Related work](/guides/project-brief/#related-work-in-every-run): a short `## Related work` block in every run, listing the other issues that matter to the run's issue. Issues are picked without a model call, from data Itervox already holds: linked issues (blockers, parent and sub-issues, inferred dependencies), issues that change the same files, and issues with similar text. The block names them by identifier, title, state and link only, never their descriptions or comments. Works with every tracker. A layered section: set it in `.itervox/settings.jsonc`. Read at startup.
+[Related work](/guides/project-brief/#related-work-in-every-run): a short `## Related work` block in every run, listing the other issues that matter to the run's issue. Issues are picked without a model call, from data Itervox already holds: linked issues (blockers, parent and sub-issues, duplicates, inferred dependencies), issues that change the same files, and issues with similar text. Duplicates come from Linear (an issue marked as a duplicate of another), listed both ways; GitHub and local issues have none. The block names them by identifier, title, state and link only, never their descriptions or comments. Works with every tracker. A layered section: set it in `.itervox/settings.jsonc`. Read at startup.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -1457,6 +1457,8 @@ Zero or negative values fall back to their defaults.
 ```
 
 With Linear or GitHub, related work reads the [tracker store](#tracker) (on by default), so it can list issues in every state at no tracker request. With `tracker.store.enabled: false` it covers only the issues each poll returns: the active ones.
+
+**Similar meaning.** With [`memory.search: hybrid`](#memory) and `memory.embeddings.endpoint` set (memory itself on or not), the text matching also compares embeddings: BM25's ranking and the embeddings' ranking are fused by reciprocal rank, an issue that shares no word but means the same can be listed ("similar in meaning"), and the same bar applies (half the best fused score, at most two text matches). From 50 embedded issues on, they are compared after subtracting their mean. Each issue's title and the start of its description are embedded while the index is built, never when a run starts: at most 256 texts a build, the most recently active first, within 10 seconds, each request bounded by `memory.embeddings.timeout_ms`; finished issues older than `max_age_days` are not embedded. Vectors are kept in memory, keyed by a hash of the embedder and the text, so an unchanged issue is never embedded again (a restart embeds them again). An issue without a vector yet is matched by words alone; each such fallback, and each failed request, is counted in `itervox_related_embedding_fallbacks_total{reason}` (`not_ready`, `timeout`, `error`).
 
 ---
 

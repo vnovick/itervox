@@ -547,7 +547,23 @@ only the event loop mutates them.
   wait. The block carries titles and links only — never another issue's
   description, comments, plan or handoff text
   (`TestRelatedBlockHasNoForeignIssueText`). `related.*` is load-time
-  config, NOT in the cfgMu allowlist.
+  config, NOT in the cfgMu allowlist. Embeddings (§3.2, signal 4): with
+  hybrid search configured (`memory.search: hybrid` + an endpoint,
+  `MemoryConfig.HybridConfigured`, memory on or not) a build embeds the
+  issues' texts ON the index goroutine (`related_embed.go`: memory's
+  client through `memory.EmbedWithin`, at most `relatedEmbedPerBuild`
+  texts within `relatedEmbedBudget`, an in-memory cache keyed by
+  `memory.ContentKey`; a failed request changes nothing and is counted)
+  and publishes the index with the cached vectors first, then again
+  (`related.Index.WithVectors`). Selection fuses BM25's order with the
+  embeddings' (`memory.FuseRanks`, centered from
+  `related.CenterMinVectors` vectors); the query's vector is its own
+  issue's in the index, so startRun never calls the endpoint, and a
+  missing vector is BM25, counted
+  (`itervox_related_embedding_fallbacks_total`). Duplicates
+  (`domain.Issue.DuplicatedBy`, Linear's "duplicate" inverse relations;
+  none for GitHub or local issues) are declared links both ways, the
+  reverse derived in the index like a blocker's.
 - `DispatchPressure` records, per tick, whether dispatch was *slot-bound*
   (no free slots with eligible work waiting) or *dependency-bound* (free
   slots that went unused because remaining candidates were blocked). It is
@@ -1117,7 +1133,7 @@ filelock (stdlib, plus winflock on Windows — the cross-process sidecar
 
 metrics (stdlib only — process-wide counters + hand-written Prometheus text
          exposition; a leaf imported by tracker, orchestrator, server,
-         logbuffer and depsanalysis. It imports NO internal package: the
+         logbuffer, depsanalysis, memory and related. It imports NO internal package: the
          View is injected by cmd/itervox from Snapshot(), never cfgMu)
 
 logging (stdlib only — RedactingHandler / RedactString; imported by agent,
@@ -1143,7 +1159,7 @@ apitokens (stored API tokens + scopes, #214 — imports atomicfs and
 
 memory (managed memory files, BM25/hybrid selection and the `## Memory`
         block — imports atomicfs, config, logging, metrics; imported by
-        orchestrator, server and cmd/itervox)
+        orchestrator, server, related, answers and cmd/itervox)
 
 answers (the answers log and repeated-answer detection — imports
          atomicfs, logging, memory; imported by orchestrator and
@@ -1156,9 +1172,10 @@ knowledge (the project brief: sources, cited brief compile, staleness,
            cmd/itervox)
 
 related (related work, docs/design/manager.md §3: the index, the
-         relevance bar and the `## Related work` block — imports logging
-         and memory (BM25 terms and formula); pure, no tracker, files or
-         network; imported by orchestrator and cmd/itervox)
+         relevance bar and the `## Related work` block — imports logging,
+         memory (BM25 terms and formula, int8 vectors, rank fusion) and
+         metrics (its embeddings fallback counter); pure, no tracker,
+         files or network; imported by orchestrator and cmd/itervox)
 
 gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
          & co. and requires a dir; audited by TestNoRawGitExecOutsideGitexec)
