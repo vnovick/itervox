@@ -35,10 +35,10 @@ type InputSuggestionRequest struct {
 }
 
 // InputSuggester is implemented by a Client that can attach a drafted
-// answer to an issue's waiting question. Like ProvideInput it looks
-// nothing up (the event loop decides): it returns ErrSuggestionInvalid for
-// an empty or oversized draft, ErrBusy when the daemon cannot take it now,
-// and nil once it is queued.
+// answer to an issue's waiting question (the event loop decides): it
+// returns ErrSuggestionInvalid for an empty or oversized draft,
+// ErrSuggestionExists when the question already has a draft, ErrBusy when
+// the daemon cannot take it now, and nil once it is queued.
 type InputSuggester interface {
 	SuggestInput(identifier string, s InputSuggestionRequest) error
 }
@@ -47,12 +47,16 @@ type InputSuggester interface {
 // refuses (empty, longer than 3000 characters, or too many sources).
 var ErrSuggestionInvalid = errors.New("server: invalid drafted answer")
 
+// ErrSuggestionExists is the InputSuggester error for a question that
+// already has a drafted answer: a question takes one draft.
+var ErrSuggestionExists = errors.New("server: the question already has a drafted answer")
+
 // handleAgentSuggestInput is POST
 // /api/v1/agent-actions/{identifier}/suggest-input: body {"text": "...",
 // "sources": ["DEMO-12", "https://…"]}. Gated by the run's action grant
 // (action suggest_input). It attaches a draft to the issue's waiting
 // question for a person to send; it never answers or resumes anything.
-// 202 once queued, whatever the event loop then decides.
+// 202 once queued; 409 when the question already has a draft.
 func (s *Server) handleAgentSuggestInput(w http.ResponseWriter, r *http.Request) {
 	grant, ok := s.validateAgentActionRequest(w, r, config.AgentActionSuggestInput)
 	if !ok {
@@ -78,6 +82,9 @@ func (s *Server) handleAgentSuggestInput(w http.ResponseWriter, r *http.Request)
 	switch {
 	case errors.Is(err, ErrSuggestionInvalid):
 		writeError(w, http.StatusBadRequest, "bad_request", strings.TrimPrefix(err.Error(), "server: "))
+		return
+	case errors.Is(err, ErrSuggestionExists):
+		writeError(w, http.StatusConflict, "already_drafted", "the question already has a drafted answer; a question takes one draft")
 		return
 	case err != nil:
 		writeBusyOr404(w, err, "not_found", "issue "+identifier+" is not waiting for input")

@@ -298,9 +298,15 @@ only the event loop mutates them.
   action `suggest_input`); persisted with the entry in `input_required.json`
   and gone when the question is answered or dismissed. The loop refuses a
   draft for an issue that waits on nothing, for a guardrail approval, and a
-  second draft. A draft never answers: every surface sends it as a person's
-  ordinary provide-input. Its feed event (`input_suggested`) carries the
-  drafting profile only, never the text.
+  second draft; `SuggestInput` also refuses a second draft the published
+  snapshot shows (`ErrSuggestionExists`, a 409), so the agent is told. A
+  question with a draft does not start an `input_required` automation whose
+  profile holds `suggest_input` again (`redraftSkipped`, in
+  `dispatchOrQueueAutomation` and the queue drain): a restart or a reload
+  replays the rules for every waiting question. A draft never answers:
+  every surface sends it as a person's ordinary provide-input. Its feed
+  event (`input_suggested`) carries the drafting profile only, never the
+  text.
 - The **answers log** (`internal/answers`, `answers.jsonl` in the daemon's
   log directory, bounded 1000 entries / 180 days, redacted, its own lock) is
   NOT `State`: the `EventProvideInput` handler and the tracker-reply path
@@ -309,7 +315,8 @@ only the event loop mutates them.
   repeats the answer given to the same question on `answers.RepeatIssues`
   issues (negation kept, `answers.FindRepeat`) proposes a `repeated_answer`
   lesson through `memory.Store.ProposeLesson` (rejections and duplicates
-  as for any lesson) and tells the loop only through `RecordFeedEvent`.
+  as for any lesson) and tells the loop only through `RecordFeedEvent`,
+  and `RecordFailure` when the log write, its read or the proposal fails.
 - `PendingRestacks` holds dependents whose blockers landed while they were
   running: the restack is never run under an agent, so it is deferred to the
   first dependency audit that finds the issue idle (dropped if it is blocked
@@ -1120,10 +1127,12 @@ metrics (stdlib only — process-wide counters + hand-written Prometheus text
          logbuffer and depsanalysis. It imports NO internal package: the
          View is injected by cmd/itervox from Snapshot(), never cfgMu)
 
-logging (stdlib only — RedactingHandler / RedactString, and OneLine /
-         WebLink, the cleaners of another source's titles and links that
-         related work and research share; imported by agent, orchestrator,
-         related, server and cmd/itervox)
+logging (stdlib only — RedactingHandler / RedactString; OneLine / WebLink,
+         the cleaners of another source's titles and links that related
+         work and research share; and DefuseUntrustedTags, the one defuser
+         of the project-context and untrusted-work-data delimiter tags;
+         imported by agent, orchestrator, related, server, knowledge and
+         cmd/itervox)
 
 sysmon (system visibility: per-run resource sampling, activity audit,
         machine status — imports atomicfs and logging, plus gopsutil

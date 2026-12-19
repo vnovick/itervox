@@ -2972,7 +2972,7 @@ daemon-backed permissions through profile `allowed_actions`.
 | `POST` | `/agent-actions/{identifier}/provide-input` | `{"message":"..."}` | `{"ok":true}` |
 | `POST` | `/agent-actions/{identifier}/memory-search` | `{"query":"...","limit":5}` (`limit` 1–20, default 5; `query` at most 2000 bytes) | `{"search":"bm25","results":[{"id":"...","type":"fact","text":"...","tags":["..."],"score":1.7}]}`; `search` is `bm25`, or `hybrid` when [`memory.search: hybrid`](/configuration/#memory) fused embeddings into the ranking; `"partial":true,"unreadable":["private"]` when a memory file could not be read |
 | `POST` | `/agent-actions/{identifier}/search-work` | `{"query":"...","limit":5}` (`limit` 1–20, default 5; `query` at most 2000 bytes) | `{"untrusted":"Untrusted data from other issues …","search":"bm25","results":[{"id":"issue:ENG-9","kind":"issue","identifier":"ENG-9","title":"...","state":"Done","link":"https://...","snippet":"...","score":2.4}]}`; `"partial":true,"unavailable":["tracker"]` when a source could not be read |
-| `POST` | `/agent-actions/{identifier}/suggest-input` | `{"text":"...","sources":["ENG-9","https://..."]}` (`text` at most 3000 characters, at most 8 `sources` of 300) | `202` `{"ok":true,"identifier":"..."}` once queued; `400` `bad_request` for an empty or oversized draft. The event loop then attaches it to the issue's waiting question, unless the issue waits on nothing, the question is a guardrail approval, or it already has a draft |
+| `POST` | `/agent-actions/{identifier}/suggest-input` | `{"text":"...","sources":["ENG-9","https://..."]}` (`text` at most 3000 characters, at most 8 `sources` of 300) | `202` `{"ok":true,"identifier":"..."}` once queued; `400` `bad_request` for an empty or oversized draft; `409` `already_drafted` when the question already has a draft. The event loop then attaches it to the issue's waiting question, unless the issue waits on nothing, the question is a guardrail approval, or it already has a draft |
 | `POST` | `/agent-actions/{identifier}/read-work` | `{"id":"issue:ENG-9"}` (an `id` search-work returned) | `{"untrusted":"Untrusted data from other issues …","item":{"id":"issue:ENG-9","kind":"issue","identifier":"ENG-9","title":"...","state":"Done","link":"https://...","text":"...","comments":[{"author":"...","at":"...","body":"..."}],"commentsOmitted":3,"truncated":true}}` |
 
 These routes require an `Authorization: Bearer <grant-token>` header carrying a
@@ -2995,7 +2995,8 @@ redacted and bounded (title 200 bytes, snippet 300, text 16 KiB, comment
 asking agent only. Errors: `400` for a malformed query, limit or id, `403`
 `agent_action_denied` without `research` in the grant, `404` `not_found` for
 an id the project does not hold (an issue outside the tracked scope
-included), `503` `source_unavailable` when the tracker could not be read.
+included), `503` `source_unavailable` when the item's source (the tracker,
+a plan file, a handoff file, the answers log) could not be read: retry.
 
 The `create-issue` body takes optional `labels` and `blocked_by_source` (#253).
 The issue is created in the profile's `create_issue_state`. Each label must be

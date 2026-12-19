@@ -318,14 +318,17 @@ func suggestionToDisk(s *InputSuggestion) *inputSuggestionDisk {
 
 // suggestionFromDisk restores a drafted answer; one with no text is
 // dropped, and the bounds are applied again, so a hand-edited file cannot
-// carry an oversized draft.
-func suggestionFromDisk(d *inputSuggestionDisk) *InputSuggestion {
+// carry an oversized draft. A dropped draft is logged: the question still
+// waits, without it.
+func suggestionFromDisk(identifier string, d *inputSuggestionDisk) *InputSuggestion {
 	if d == nil {
 		return nil
 	}
 	s, err := normalizeSuggestion(InputSuggestion{Text: d.Text, Sources: d.Sources, DraftedBy: d.DraftedBy,
 		RunID: d.RunID, DraftedAt: parseOptionalTime(d.DraftedAt)})
 	if err != nil {
+		slog.Warn("orchestrator: drafted answer dropped from a waiting question on load",
+			"identifier", identifier, "error", err)
 		return nil
 	}
 	return &s
@@ -525,7 +528,7 @@ func (o *Orchestrator) loadInputRequiredFromDisk(state State) State {
 			QuestionAuthorName: v.QuestionAuthorName,
 			QueuedAt:           queuedAt,
 			LastReplyCheckAt:   parseOptionalTime(v.LastReplyCheckAt),
-			Suggestion:         suggestionFromDisk(v.Suggestion),
+			Suggestion:         suggestionFromDisk(k, v.Suggestion),
 		}
 	}
 	for k, v := range pending {

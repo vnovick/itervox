@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -48,11 +49,19 @@ func TestSuggestInputActionBody(t *testing.T) {
 		assert.Error(t, err, name)
 	}
 	many := []string{"--text", "a"}
-	for range orchestrator.MaxSuggestionSources + 1 {
-		many = append(many, "--source", "DEMO-1")
+	for i := range orchestrator.MaxSuggestionSources + 1 {
+		many = append(many, "--source", "DEMO-"+strconv.Itoa(i))
 	}
 	_, err = suggestInputActionBody(many, io.Discard)
 	assert.Error(t, err)
+
+	// The daemon's own check: a source named twice counts once, and a
+	// source past its bound is refused before the request.
+	named := append(many[:len(many)-1:len(many)-1], "DEMO-0")
+	_, err = suggestInputActionBody(named, io.Discard)
+	assert.NoError(t, err, "nine --source values, one named twice, are eight sources")
+	_, err = suggestInputActionBody([]string{"--text", "a", "--source", strings.Repeat("s", orchestrator.MaxSuggestionSourceRunes+1)}, io.Discard)
+	assert.Error(t, err, "a source past its bound")
 	_, err = suggestInputActionBody([]string{"-h"}, io.Discard)
 	assert.True(t, errors.Is(err, flag.ErrHelp))
 }
@@ -113,8 +122,9 @@ func TestRunContextRowCarriesTheDraft(t *testing.T) {
 }
 
 // TestSuggestInputAdapterErrors: the adapter turns the orchestrator's
-// refusal into server.ErrSuggestionInvalid with its reason, and a full
-// event channel into server.ErrBusy.
+// refusal into server.ErrSuggestionInvalid with its reason, a second draft
+// into server.ErrSuggestionExists, and a full event channel into
+// server.ErrBusy.
 func TestSuggestInputAdapterErrors(t *testing.T) {
 	cfg := &config.Config{Tracker: config.TrackerConfig{ActiveStates: []string{"Todo"}, TerminalStates: []string{"Done"}}}
 	mt := tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
@@ -123,6 +133,8 @@ func TestSuggestInputAdapterErrors(t *testing.T) {
 	require.ErrorIs(t, err, server.ErrSuggestionInvalid)
 	assert.Equal(t, "server: invalid drafted answer: the text is empty", err.Error())
 	require.NoError(t, a.SuggestInput("ENG-1", server.InputSuggestionRequest{Text: "ok", Profile: "manager"}))
+	assert.ErrorIs(t, mapSuggestionErr(orchestrator.ErrSuggestionExists), server.ErrSuggestionExists,
+		"a second draft is the server's conflict")
 	for {
 		if err := a.SuggestInput("ENG-1", server.InputSuggestionRequest{Text: "ok"}); err != nil {
 			assert.ErrorIs(t, err, server.ErrBusy, "a full event channel is busy, not invalid")

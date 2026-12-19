@@ -62,8 +62,7 @@ func relatedSources(cfg *config.Config, tr tracker.Tracker, listsLocally bool, s
 		return src
 	}
 	src.Issues = func(ctx context.Context) ([]domain.Issue, error) {
-		active, terminal, completion := states()
-		return tr.FetchIssuesByStates(ctx, deduplicateStates(cfg.Tracker.BacklogStates, active, terminal, completion))
+		return tr.FetchIssuesByStates(ctx, trackedStates(cfg, states))
 	}
 	return src
 }

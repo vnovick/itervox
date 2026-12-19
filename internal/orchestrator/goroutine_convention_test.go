@@ -41,7 +41,9 @@ func TestEventLoopGoroutinesAreWaitgroupTracked(t *testing.T) {
 		// #203: lesson drafting.
 		"lessons.go",
 		// Related work (manager.md §3.3): the index goroutine.
-		"related_index.go"}
+		"related_index.go",
+		// The answers log appends (recordAnswer).
+		"input_suggestion.go"}
 
 	knownWGs := map[string]struct{}{
 		"autoClearWg":  {},
