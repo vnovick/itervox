@@ -19,8 +19,8 @@ import (
 // thread must be one the hub posted a question in (the request refs,
 // which expire with the action TTL), the question must still be the one
 // it was posted for and still pending, and only the first message counts.
-// Ignored: the bot's own and other apps' messages, other threads, edits,
-// deletions, messages with no text, messages after the request was
+// Ignored: bot messages (this app's and other apps'), other threads,
+// edits, deletions, messages with no text, messages after the request was
 // answered, people outside hub.slack.allowed_users, and anything for a
 // guardrail approval (those keep Approve and Reject only). No message text
 // is logged.

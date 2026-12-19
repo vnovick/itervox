@@ -154,7 +154,7 @@ func hubSlackConnect(args []string, in io.Reader, out, errOut io.Writer) int {
 		return fail("Slack user %s is not in hub.slack.allowed_users: nothing saved%s", user, revoke())
 	}
 	if err := setEnvSecret(envPath, slackUserTokenKey(user), string(tok.Token), true); err != nil {
-		return fail("%v", err)
+		return fail("could not save the sign-in: %v%s", err, revoke())
 	}
 	if fresh {
 		for k, v := range map[string]string{slackClientIDKey: clientID, slackClientSecretKey: string(clientSecret)} {

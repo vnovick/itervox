@@ -402,3 +402,26 @@ func TestHubSlackSetupPersonalDrafts(t *testing.T) {
 
 	require.Equal(t, 2, hubSlackCmd([]string{"setup", "--drafts", "mine"}, nil, &out, &errOut))
 }
+
+// TestHubSlackConnectRevokesASignInItCannotSave: when the hub secrets file
+// cannot take the token (it does not parse), the fresh sign-in is revoked
+// and nothing is kept.
+func TestHubSlackConnectRevokesASignInItCannotSave(t *testing.T) {
+	f := newFakeSlackSignIn(t)
+	envPath, _ := slackConnectHome(t, f, "U0ME")
+	require.NoError(t, os.MkdirAll(filepath.Dir(envPath), 0o700))
+	require.NoError(t, os.WriteFile(envPath, []byte("BROKEN='unterminated\n"), 0o600))
+	slackOpenBrowser = browse
+	var out, errOut bytes.Buffer
+	in := strings.NewReader(cliClientID + "\n" + cliClientSecret + "\n")
+	require.Equal(t, 1, hubSlackCmd([]string{"connect", "--redirect-url", freeLoopbackURL(t)}, in, &out, &errOut))
+	assert.Contains(t, errOut.String(), "could not save the sign-in: ")
+	assert.Contains(t, errOut.String(), "and the sign-in was revoked")
+	assertNoCanaries(t, out.String()+errOut.String())
+	f.mu.Lock()
+	assert.Equal(t, []string{cliUserToken}, f.revoked)
+	f.mu.Unlock()
+	raw, err := os.ReadFile(envPath)
+	require.NoError(t, err)
+	assert.Equal(t, "BROKEN='unterminated\n", string(raw), "the file is left as it was")
+}
