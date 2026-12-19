@@ -121,7 +121,11 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 				f.updates = append(f.updates, m)
 			}
 			f.mu.Unlock()
-			writeAPI(w, map[string]any{"ok": true, "channel": m.Channel, "ts": m.TS})
+			channel := m.Channel
+			if strings.HasPrefix(channel, "U") {
+				channel = "D" + channel[1:] // a user ID posts in the app's DM with them
+			}
+			writeAPI(w, map[string]any{"ok": true, "channel": channel, "ts": m.TS})
 		})
 	}
 	mux.HandleFunc("POST /respond", func(w http.ResponseWriter, r *http.Request) {
