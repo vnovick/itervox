@@ -30,7 +30,7 @@ const relatedForeignSecret = "lin_api_cccccccccccccccccccccccccccccccc"
 // relatedForeignMarks are texts only other issues' descriptions, comments,
 // plans and handoffs hold.
 var relatedForeignMarks = []string{"FOREIGN-DESC-MARK", "FOREIGN-COMMENT-MARK", "FOREIGN-DESC3-MARK",
-	"FOREIGN-PLAN-MARK", relatedForeignSecret}
+	"FOREIGN-PLAN-MARK", "FOREIGN-HANDOFF-MARK", relatedForeignSecret}
 
 func relatedOnCfg() config.RelatedConfig {
 	return config.RelatedConfig{Enabled: true, MaxItems: config.DefaultRelatedMaxItems,
@@ -268,14 +268,21 @@ func TestNoRelatedBlockIsByteIdenticalToBefore(t *testing.T) {
 }
 
 // TestRelatedBlockHasNoForeignIssueText (manager.md §3.1, the goal-chain
-// rule): another issue's description, comments, plan text and secrets never
-// reach a run's prompt through related work, nor the dashboard's related
-// route; the block names the issues by title and link only. The route
+// rule): another issue's description, comments, plan text, handoff titles
+// and secrets never reach a run's prompt through related work, nor the
+// dashboard's related route; the block names the issues by title and link
+// only (ENG-3, picked, has all of them). The route
 // serves what a run gets, the goal chain's parent (cached by the issue's
 // tracker id) included, also for an issue that is not running.
 func TestRelatedBlockHasNoForeignIssueText(t *testing.T) {
 	f := newRelatedFixture(t, false)
 	f.mt.AddHumanComment("id3", "FOREIGN-COMMENT-MARK on ENG-3")
+	// ENG-3 has a finished run whose handoff the index reads.
+	hd := filepath.Join(f.o.workspace.(*stubWorkspaceProvider).path, HandoffDirRelPath)
+	require.NoError(t, os.MkdirAll(hd, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(hd, "2026-12-01T10-00-00.000Z_implementer.md"),
+		[]byte("# FOREIGN-HANDOFF-MARK streamed the export\n\nbody"), 0o644))
+	f.o.addCompletedRun(CompletedRun{Identifier: "ENG-3", Title: "CSV export for orders is slow", Status: "succeeded"})
 	f.o.knowledgeCache.putChain("id1", domain.GoalChain{Parents: []domain.GoalLink{
 		{Kind: "parent", Identifier: "ENG-50", URL: "https://linear.app/x/ENG-50"}}}, time.Now())
 	f.build(t)
@@ -375,8 +382,13 @@ func TestRelatedOffStartsNothing(t *testing.T) {
 	f.o.relatedWg.Wait()
 	assert.Zero(t, listed.Load())
 	assert.Nil(t, f.o.relatedIdx.index())
-	assert.Empty(t, f.o.relatedIdx.polledIssues())
 	assert.Equal(t, RelatedWorkResult{}, f.o.RelatedWork(t.Context(), "ENG-1"))
+
+	// Off, cmd/itervox wires no sources at all, so no listing holds the
+	// issues: a successful poll's issues are still not kept.
+	f.o.SetRelatedSources(RelatedSources{})
+	f.o.noteRelatedPoll(&trackerPollResult{FetchRan: true, Issues: relatedIssues()})
+	assert.Empty(t, f.o.relatedIdx.polledIssues(), "off: a poll's issues are not kept")
 
 	f.cfg.Related.Enabled = true
 	assert.Equal(t, RelatedWorkResult{Enabled: true}, f.o.RelatedWork(t.Context(), "ENG-1"), "on, not built yet")
@@ -420,11 +432,11 @@ func TestRelatedQueryDeclaredLinksFromState(t *testing.T) {
 }
 
 // TestRelatedCorpusReadsPlansDiffsHandoffsAndPRs (manager.md §3.2-3.3): a
-// build reads the live and continuing runs' worktree diffs (without
-// Itervox's own files and lockfiles), the handoff titles of worktrees with
-// a run, the plans and the PR outcome ledger; a retry's own diff and a live
-// run's diff overlap into "also edits"; handoff titles never reach the
-// block.
+// build reads the live and continuing runs' worktree diffs and the plans
+// (both without Itervox's own files and lockfiles), the handoff titles of
+// worktrees with a run and the PR outcome ledger; a retry's own diff and a
+// live run's diff overlap into "also edits"; a handoff title picks its
+// issue but never reaches the block.
 func TestRelatedCorpusReadsPlansDiffsHandoffsAndPRs(t *testing.T) {
 	root := t.TempDir()
 	cfg := automationBaseCfg()
@@ -438,6 +450,10 @@ func TestRelatedCorpusReadsPlansDiffsHandoffsAndPRs(t *testing.T) {
 		{ID: "id3", Identifier: "ENG-3", Title: "Done work", State: "Done", UpdatedAt: &at},
 	}
 	o := New(cfg, tracker.NewMemoryTracker(issues, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates), nil, workspace.NewManager(cfg))
+	o.SetRelatedSources(RelatedSources{Plans: func() []related.Plan {
+		return []related.Plan{{Identifier: "ENG-2", StepTitles: []string{"Bump the parser"}, UpdatedAt: at,
+			Files: []string{"go.sum", ".itervox/handoff/x.md", "web/pnpm-lock.yaml", "src/retry.ts"}}}
+	}})
 	worktree := func(id string, files map[string]string) {
 		dir := filepath.Join(root, id)
 		require.NoError(t, os.MkdirAll(dir, 0o755))
@@ -480,6 +496,8 @@ func TestRelatedCorpusReadsPlansDiffsHandoffsAndPRs(t *testing.T) {
 	assert.Equal(t, []string{"src/export.ts"}, c.Diffs["ENG-1"], "no .itervox files, no lockfiles")
 	assert.ElementsMatch(t, []string{"src/export.ts", "src/retry.ts"}, c.Diffs["ENG-2"], "a retry's own diff")
 	assert.Equal(t, []string{"FOREIGN-HANDOFF-MARK wired the CSV writer"}, c.Handoffs["ENG-3"])
+	require.Len(t, c.Plans, 1, "the plans are read")
+	assert.Equal(t, []string{"src/retry.ts"}, c.Plans[0].Files, "a plan's .itervox files and lockfiles are left out too")
 	require.Len(t, c.PRs, 1)
 	assert.Equal(t, 87, c.PRs[0].Number)
 	assert.Len(t, c.Issues, 3)
@@ -497,7 +515,12 @@ func TestRelatedCorpusReadsPlansDiffsHandoffsAndPRs(t *testing.T) {
 	assert.Equal(t, "also edits src/export.ts", b.Items[0].Reason)
 	assert.True(t, b.Items[0].Live)
 	assert.Contains(t, b.Text, "In Progress, an agent is running · also edits src/export.ts")
-	assert.NotContains(t, b.Text, "FOREIGN-HANDOFF-MARK", "handoff titles are indexed, never printed")
+
+	// ENG-3 is picked by its handoff title alone, which is not printed.
+	byHandoff := related.NewBlock(idx.Select(related.Query{Identifier: "ENG-4", Title: "Wire the CSV writer"}, 5), config.DefaultRelatedTokenBudget)
+	require.Contains(t, byHandoff.IDs(), "ENG-3", "picked by what its run did")
+	assert.Contains(t, byHandoff.Text, "- ENG-3 · Done work · Done · PR #87 (merged) · shares: ")
+	assert.NotContains(t, byHandoff.Text, "FOREIGN-HANDOFF-MARK", "handoff titles are indexed, never printed")
 }
 
 // TestRelatedIssueFallsBackToCreatedAt: an issue whose tracker sends no
