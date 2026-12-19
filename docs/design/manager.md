@@ -147,27 +147,26 @@ independent reproduction of a JEPA language-grounding result,
 instead of to a still picture of the scene, raised task success from 17.5%
 to 46.7%.
 
-**Shared words drown out the one that matters.** The same work
-found that "open the white box" and "close the white box" score 0.93 to 0.98
-similar in a standard text model, because the shared words outweigh the one
-that differs; subtracting the average of all the instructions brings the
+**Shared words drown out the one that matters.** The same work found that
+"open the white box" and "close the white box" score 0.93 to 0.98 similar
+in a standard text model, because the shared words outweigh the one that
+differs; subtracting the average of all the instructions brings the
 difference back. Here, embeddings are compared after subtracting the
-corpus's average vector (centering), once the corpus is large enough for the
-average to mean something: from 50 vectors on, plain cosine below. Lesson
-matching keeps
-negation for the same reason
-(`memory.Similarity`, fixed in #382, where a rejected "Do not round totals"
-also blocked "Round totals"), and the answers check in §5 must too.
+corpus's average vector (centering), once the corpus is large enough for
+the average to mean something: from 50 vectors on, plain cosine below.
+Lesson matching keeps negation for the same reason (`memory.Similarity`,
+fixed in #382, where a rejected "Do not round totals" also blocked "Round
+totals"), and the answers check in §5 must too.
 
 Ties go to the most recently active item. Terminal issues older than
 `related.max_age_days` (default 90) are left out unless declared.
 
-**How many.** Five is a ceiling, not a target. An item makes the
-list only when its signal is strong enough: a declared link always; file
-overlap when at least one file is shared; an answered question or a text match
-only when its score is at least half the best match's (with embeddings, the
-fused score), and no more than two text matches. Most runs should get none
-to three items, and an empty list prints no block.
+**How many.** Five is a ceiling, not a target. An item makes the list only
+when its signal is strong enough: a declared link always; file overlap when
+at least one file is shared; an answered question or a text match only when
+its score is at least half the best match's (with embeddings, the fused
+score), and no more than two text matches. Most runs should get none to
+three items, and an empty list prints no block.
 
 ### 3.3 Where it runs
 

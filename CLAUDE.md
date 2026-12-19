@@ -1133,8 +1133,9 @@ filelock (stdlib, plus winflock on Windows — the cross-process sidecar
 
 metrics (stdlib only — process-wide counters + hand-written Prometheus text
          exposition; a leaf imported by tracker, orchestrator, server,
-         logbuffer, depsanalysis, memory and related. It imports NO internal package: the
-         View is injected by cmd/itervox from Snapshot(), never cfgMu)
+         logbuffer, depsanalysis, memory and related. It imports NO
+         internal package: the View is injected by cmd/itervox from
+         Snapshot(), never cfgMu)
 
 logging (stdlib only — RedactingHandler / RedactString; imported by agent,
          orchestrator, server and cmd/itervox)
