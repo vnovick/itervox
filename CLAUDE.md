@@ -215,6 +215,20 @@ only the event loop mutates them.
   `cmd/itervox/plan_service.go` on its own goroutine in a throwaway detached
   checkout (`issueplan.TempCheckout`), never in an issue's workspace.
   `agent.planner_profile` is load-time config, NOT in the cfgMu allowlist.
+  The plan gate (`agent.plan_required_labels`, `agent.plan_auto_draft`,
+  load-time) is event-loop state: `State.PlanApprovals` (approved/split
+  plans and a split's sub-issues; seeded before Run from the plan files by
+  `SeedPlanApprovals`, then changed only by `EventPlanApproval`, which the
+  plan service sends through `SetPlanApproval`; not persisted) and
+  `State.PlanDraftsRequested` (session-scoped). `IneligibleReason` holds a
+  labelled issue as `plan_required`; `notePlanRequiredCandidates` runs
+  ahead of the slot gate and hands each held issue once to the
+  plan-required hook, which drafts off the loop. An approved plan's checks
+  ride the continuation (`ReviewContinuation.PlanChecks`), are written as
+  `.itervox/handoff/plan-checks.json`, and every later worker run requires
+  them as evidence (`plan-<n>`). The planner's prompt gets the brief,
+  memory and playbook from `Orchestrator.PlannerContextFor` (caller's
+  goroutine; memory use is not recorded).
 - `StackOnReviewState` (tick snapshot of `tracker.completion_state` when
   `dependencies.stacked_prs` is on) and `StackUnavailable` are event-loop
   state. An issue whose only unresolved blocker is in review is admitted

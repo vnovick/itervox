@@ -33,6 +33,11 @@ func IneligibleReason(issue domain.Issue, state State, cfg *config.Config) strin
 	if _, pending := state.DeferredStateMoves[issue.Identifier]; pending {
 		return IneligibleStateMovePending
 	}
+	// The plan gate: a labelled issue waits for an approved plan. Before
+	// the slot gate, so a saturated tick still names it.
+	if planRequired(issue, state, cfg) {
+		return IneligiblePlanRequired
+	}
 	return ineligibleReasonShared(issue, state, cfg, false)
 }
 

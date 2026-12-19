@@ -57,7 +57,7 @@ switch modes yourself.
 <GuideFlow title="The parts of a drafted plan">
   <GuideShot name="guides/plan-and-review/02-flow" alt="How the flow changes: Payment provider (outside the repository) to Payment webhook (changed), which marks the Order store (changed) paid and calls Send receipt (new) once per order, which sends through the Email service (outside the repository)" caption="The flow diagram: new parts in blue, changed ones in orange, dashed for what lives outside the repository." />
   <GuideShot name="guides/plan-and-review/03-open-questions" alt="Two open questions, each with two options; the planner's pick is marked on No, skip it and on The account email" caption="Open questions: pick an option, or leave the planner's pick." />
-  <GuideShot name="guides/plan-and-review/04-done-means" alt="Done means: pnpm test src/payments src/email and pnpm lint, with the note that the run's evidence should show these after approval" caption="Done means: the checks the worker will run, which the run's evidence should show." />
+  <GuideShot name="guides/plan-and-review/04-done-means" alt="Done means: pnpm test src/payments src/email and pnpm lint, with the note that once the plan is approved the issue's runs must prove each one as evidence (plan-1, plan-2, …) before it moves on" caption="Done means: the checks the worker will run. Once the plan is approved, each one is required evidence." />
 </GuideFlow>
 
 <GuideVideo name="plan-and-review/draft-and-approve-a-plan" title="Draft and approve a plan" caption="Have a planner draft the issue’s plan (steps, a flow diagram, open questions, Done means), answer its questions, and approve it to start the worker." />
@@ -98,6 +98,50 @@ them and names the rest in its description.
 **Redraft** asks for a new revision; **Discard** deletes the plan. Plans
 live in `.itervox/plans/` next to `WORKFLOW.md`; only a split writes to
 the tracker (the sub-issues, the parent's move and its comment).
+
+### Plans required before dispatch
+
+<GuideShot name="guides/plan-and-review/01-held-for-a-plan" alt="Issues board: DEMO-7 in Todo with the label Needs an approved plan, beside a running issue and an issue in review" caption="An issue labelled needs-plan waits on the board until its plan is approved." />
+
+To make certain issues wait for a plan, list their labels in
+`agent.plan_required_labels` ([configuration](/configuration/)):
+
+```jsonc
+// .itervox/settings.jsonc
+{ "agent": { "plan_required_labels": ["needs-plan", "epic"] } }
+```
+
+An issue with one of those labels (any letter case) is not dispatched
+until its plan is approved: its card says **Needs an approved plan**
+(reason `plan_required`). The first time Itervox sees it, it drafts the
+plan for you, even while every slot is busy, so the plan is ready when you
+look; turn that off with `agent.plan_auto_draft: false`. **Approve &
+dispatch** (or a split) lets it through. Redrafting or discarding the plan
+holds it again; after a discard, a fresh plan is drafted while
+auto-drafting is on. Approvals come from the plan files, so they survive a
+restart. `itervox run --issue` applies the same gate and reports
+`plan_required`; it does not draft.
+
+### Done means is enforced
+
+The plan's **Done means** checks become required evidence, joining the
+profile's `require_evidence` ([Evidence](/guides/evidence/)). The run that
+takes the plan records them as `.itervox/handoff/plan-checks.json`, which
+is committed with the handoffs, so every later run of the issue (a retry,
+a fresh workspace) keeps them until another plan replaces them. Each check
+is required under the name `plan-1`, `plan-2`, …, and the run's prompt
+lists what each one means. The agent proves them the usual way, in its
+evidence file; until it does, the issue does not move to
+`completion_state`.
+
+### What the planner knows
+
+The planner gets what a worker run of the issue would: the
+[rules](/configuration/#rules-layered-jsonc), the [memory](/guides/memory/) selection, the
+approved [project brief](/guides/project-brief/) with the issue's goal
+chain, and the issue's [playbook](/guides/playbooks/), so the steps and
+checks follow how your project does this kind of task. Memory the planner
+reads is not counted as used.
 
 ### Which agent plans
 

@@ -1631,7 +1631,10 @@ the `issue_plan` capability. `GET` is viewer; the rest are operator.
   issue's next worker run through the same path as `review-continue`
   below (same `moveToActive`, refusals and gates). That run writes it into
   its worktree as `.itervox/handoff/<ISO8601>_plan.md` ahead of its own
-  handoff. Answers to unknown questions are dropped; each is at most
+  handoff, and its `checks` as `.itervox/handoff/plan-checks.json`: every
+  later worker run of the issue requires them as evidence (`plan-1`, …).
+  An approved or split plan also admits an issue held as `plan_required`
+  (`agent.plan_required_labels`). Answers to unknown questions are dropped; each is at most
   1 KiB. If queueing fails, the plan is a draft again. Answers
   `{"plan": {…}, "queuedAt": "…", "movedTo": "Todo"}`.
 - **`POST .../plan/split`** with `{"answers": {…}, "dispatch": true}` turns

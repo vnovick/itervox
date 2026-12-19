@@ -113,7 +113,7 @@ func (c changeReviewAdapter) ContinueFromReview(ctx context.Context, identifier 
 	// An issue in an active state is dispatched by the normal tick either
 	// way; only an issue left where it is takes the in-place path.
 	queuedAt, err := c.orch.QueueReviewContinuation(ctx, orchestrator.ReviewContinuation{
-		IssueID: issue.ID, Identifier: identifier, Note: in.Note, Comments: comments, Plan: in.Plan,
+		IssueID: issue.ID, Identifier: identifier, Note: in.Note, Comments: comments, Plan: in.Plan, PlanChecks: in.PlanChecks,
 		MoveToActive: move || isActive,
 	})
 	switch {

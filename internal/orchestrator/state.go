@@ -201,6 +201,7 @@ type OrchestratorEvent struct { //nolint:revive
 	deferFromState string
 	// reviewContinue is the payload of EventReviewContinue.
 	reviewContinue *reviewContinueRequest
+	planApproval   *planApprovalUpdate // EventPlanApproval
 	// reviewDelivered is the payload of EventReviewContinueDelivered.
 	reviewDelivered *reviewDelivery
 }
@@ -1069,6 +1070,17 @@ type State struct {
 	// .itervox/playbook_overrides.json; SetPlaybookOverride (any goroutine)
 	// only sends the event.
 	PlaybookOverrides map[string]string
+
+	// PlanApprovals are the issue identifiers with an approved (or split)
+	// plan, and the sub-issues a split created: the plan gate
+	// (agent.plan_required_labels) admits them. Mutated only by
+	// EventPlanApproval in the event loop; seeded from the plan files
+	// before Run. Not persisted (plan_gate.go).
+	PlanApprovals map[string]bool
+	// PlanDraftsRequested are the issues the plan gate held and handed to
+	// the plan-required hook this session (once each). Event-loop state,
+	// session-scoped.
+	PlanDraftsRequested map[string]bool
 
 	// StackOnReviewState is tracker.completion_state, lower-cased, when
 	// dependencies.stacked_prs is on, and "" otherwise. Snapshotted each tick

@@ -42,6 +42,16 @@ in parallel and the rest wait for the dependency gate.
 
 <GuideVideo name="plan-and-review/split-into-sub-issues" title="Split a plan into sub-issues" caption="A multi-step plan split into one tracker issue per step: independent steps start in parallel, a dependent step waits." />
 
+### Plans required, and Done means enforced
+
+List labels in `agent.plan_required_labels` and their issues wait for an
+approved plan; Itervox drafts that plan the first time it sees the issue
+(`agent.plan_auto_draft`). Once a plan is approved, its **Done means**
+checks are required evidence (`plan-1`, `plan-2`, …) for every run of the
+issue. The planner also gets the rules, memory, project brief and playbook
+a worker run would.
+→ [Plans required before dispatch](/guides/plan-and-review/#plans-required-before-dispatch)
+
 ### The companion: plan vs. diff
 
 The same page reviews the result: each plan step against the diff, files
