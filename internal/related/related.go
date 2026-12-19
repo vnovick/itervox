@@ -319,14 +319,15 @@ func newFileSet(files []string) fileSet {
 }
 
 // has reports whether the set holds f: the same path, a directory of the
-// set that holds f, or, for a directory f, any path under it.
+// set that holds f (a file or a directory under it), or, for a directory f,
+// any path under it.
 func (s fileSet) has(f string) bool {
 	i, found := slices.BinarySearch(s.paths, f)
 	if found {
 		return true
 	}
-	if strings.HasSuffix(f, "/") {
-		return i < len(s.paths) && strings.HasPrefix(s.paths[i], f)
+	if strings.HasSuffix(f, "/") && i < len(s.paths) && strings.HasPrefix(s.paths[i], f) {
+		return true
 	}
 	return slices.ContainsFunc(s.dirs, func(d string) bool { return strings.HasPrefix(f, d) })
 }

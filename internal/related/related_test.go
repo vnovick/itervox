@@ -223,6 +223,37 @@ func TestFileOverlapFromPlansAndOwnDiff(t *testing.T) {
 	assert.Equal(t, "L-1", got[0].Identifier, "more shared files first")
 }
 
+// TestFileOverlapDirectoryInsidePlannedDirectory: a directory one plan names
+// inside a directory another plan names overlaps whichever issue asks, the
+// way a file under it does.
+func TestFileOverlapDirectoryInsidePlannedDirectory(t *testing.T) {
+	assert.True(t, newFileSet([]string{"src/"}).has("src/a/b/"), "a directory under a directory of the set")
+	assert.True(t, newFileSet([]string{"src/", "src/z.go"}).has("src/a/"), "also with a path after it in the set")
+	assert.True(t, newFileSet([]string{"src/a/b/"}).has("src/"), "a directory holding a path of the set")
+	assert.False(t, newFileSet([]string{"src/a/"}).has("src/ab/"), "a sibling whose name only starts the same")
+
+	x := Build(Corpus{Now: t0, MaxAge: 90 * 24 * time.Hour,
+		Issues: []Issue{
+			{Identifier: "Q-1", Title: "Add delimiter option", State: "Todo", UpdatedAt: t0},
+			{Identifier: "P-1", Title: "Restructure module layout", State: "Todo", UpdatedAt: t0},
+		},
+		Plans: []Plan{
+			{Identifier: "Q-1", Files: []string{"src/export/csv/"}, UpdatedAt: t0},
+			{Identifier: "P-1", Files: []string{"src/export/"}, UpdatedAt: t0},
+		},
+	})
+	for _, c := range []struct{ query, want, reason string }{
+		{"Q-1", "P-1", "plans to edit src/export/csv/"},
+		{"P-1", "Q-1", "plans to edit src/export/"},
+	} {
+		got := x.Select(Query{Identifier: c.query}, 5)
+		require.Len(t, got, 1, "%s: %v", c.query, ids(got))
+		assert.Equal(t, c.want, got[0].Identifier, c.query)
+		assert.Equal(t, KindFiles, got[0].Kind, c.query)
+		assert.Equal(t, c.reason, got[0].Reason, c.query)
+	}
+}
+
 // TestAnsweredQuestionsClearTheBar: answers from the source qualify at half
 // the best answer's score, quoting the question.
 func TestAnsweredQuestionsClearTheBar(t *testing.T) {
