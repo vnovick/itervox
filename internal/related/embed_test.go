@@ -102,7 +102,7 @@ func TestFusedTextMatchesKeepTheBar(t *testing.T) {
 			Issue{Identifier: "Q-1", Title: "Totals off by a cent", UpdatedAt: t0},
 			Issue{Identifier: "B-1", Title: b1Title, UpdatedAt: t0},
 			Issue{Identifier: "M-1", Title: "Invoice amounts", UpdatedAt: t0},
-			Issue{Identifier: "M-2", Title: "Price display", UpdatedAt: t0},
+			Issue{Identifier: "M-2", Title: "Currency display", UpdatedAt: t0},
 		)
 		vecs := map[string][]float32{
 			"Q-1": {1, 1, 0}, "B-1": {1, 1, 0}, "M-1": {1, 0.8, 0}, "M-2": {1, 0.6, 0},

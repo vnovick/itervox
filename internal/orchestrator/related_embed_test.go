@@ -21,9 +21,10 @@ import (
 	"github.com/vnovick/itervox/internal/related"
 )
 
-// fakeEmbeddings is an OpenAI-compatible embeddings server (httptest) with
-// deterministic vectors (embedConcepts). It counts its requests and how
-// often each text was embedded, and can fail (500) or answer slowly.
+// fakeEmbeddings is an embeddings server (httptest) that answers the
+// requests memory's client sends, with deterministic vectors
+// (embedConcepts). It counts its requests and how often each text was
+// embedded, and can fail (500) or answer slowly.
 type fakeEmbeddings struct {
 	srv   *httptest.Server
 	fail  atomic.Bool
@@ -319,7 +320,7 @@ func TestRelatedEmbeddingsCacheByTextAndKeepItOnFailure(t *testing.T) {
 	// and the issues that did not change are still matched by meaning.
 	fake.fail.Store(true)
 	before := metrics.RelatedEmbeddingFallbackCount("error")
-	edit("ENG-22", "The cent sign is missing next to the price.")
+	edit("ENG-22", "The cent sign is missing next to the amount.")
 	f.build(t)
 	assert.Equal(t, before+1, metrics.RelatedEmbeddingFallbackCount("error"))
 	assert.Equal(t, cached, f.o.relatedEmb.cached(), "a failed call leaves the cache as it was")
