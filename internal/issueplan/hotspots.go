@@ -2,9 +2,13 @@ package issueplan
 
 import (
 	"cmp"
+	"fmt"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/vnovick/itervox/internal/logging"
 )
 
 // Failure hotspots before a run: the files and directories where earlier
@@ -125,4 +129,82 @@ func matchRow(f string, files []HotspotRow, fileRank map[string]int, dirs []Hots
 		}
 	}
 	return HotspotRow{}, false
+}
+
+// Bounds of a step's hotspot note in the handoff.
+const (
+	maxNotePaths    = 3
+	maxNoteIssues   = 5
+	maxNoteIssueLen = 64
+)
+
+// writeHotspotNote writes a step's failure hotspots under the step in the
+// handoff: each row's path, its counts and its issues, at most
+// maxNotePaths rows. A step without matches gets nothing.
+func writeHotspotNote(b *strings.Builder, ms []HotspotMatch) {
+	if len(ms) == 0 {
+		return
+	}
+	b.WriteString("   Earlier agent runs went wrong here. Before you change these files, look at what went wrong in those runs' issues:\n")
+	for _, m := range ms[:min(len(ms), maxNotePaths)] {
+		line := "   - `" + noteText(m.Path, maxPathBytes) + "`"
+		if c := hotspotCounts(m.HotspotRow); c != "" {
+			line += ": " + c
+		}
+		if ids := noteIssues(m.Issues); ids != "" {
+			line += " (" + ids + ")"
+		}
+		b.WriteString(line + "\n")
+	}
+	if more := len(ms) - maxNotePaths; more > 0 {
+		fmt.Fprintf(b, "   - and %d more\n", more)
+	}
+}
+
+// hotspotCounts is a row's non-zero counts with the dashboard's labels, in
+// its order: "2 failed, 1 PR reverted".
+func hotspotCounts(r HotspotRow) string {
+	var parts []string
+	for _, c := range []struct {
+		n     int
+		label string
+	}{
+		{r.Failed, "failed"}, {r.Stalled, "stalled"}, {r.ChangeRequests, "change requested"},
+		{r.InputRequests, "input requested"}, {r.Reverted, "PR reverted"},
+	} {
+		if c.n > 0 {
+			parts = append(parts, strconv.Itoa(c.n)+" "+c.label)
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// noteIssues lists at most maxNoteIssues identifiers, then how many more.
+func noteIssues(ids []string) string {
+	var out []string
+	for _, id := range ids {
+		if id = noteText(id, maxNoteIssueLen); id != "" {
+			out = append(out, id)
+		}
+	}
+	if len(out) <= maxNoteIssues {
+		return strings.Join(out, ", ")
+	}
+	return strings.Join(out[:maxNoteIssues], ", ") + " and " + strconv.Itoa(len(out)-maxNoteIssues) + " more"
+}
+
+// noteText is s fit for one Markdown line inside backticks: control
+// characters become spaces, backticks quotes, secrets are redacted and it
+// is cut to limit bytes.
+func noteText(s string, limit int) string {
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r == '`':
+			return '\''
+		case r < ' ' || r == 0x7f:
+			return ' '
+		}
+		return r
+	}, s)
+	return Cut(strings.TrimSpace(logging.RedactString(s)), limit)
 }

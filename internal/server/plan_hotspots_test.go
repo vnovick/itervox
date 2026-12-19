@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -176,4 +177,37 @@ func TestApproveAndSplitAnswerWithStepHotspots(t *testing.T) {
 	require.Len(t, split.Plan.Steps, 3)
 	require.Len(t, split.Plan.Steps[1].Hotspots, 1)
 	assert.Equal(t, "internal/", split.Plan.Steps[1].Hotspots[0].Path)
+}
+
+// TestApprovedPlanHandoffNotesHotspots: the plan queued for the next run
+// carries a note under each step that touches a hotspot, naming the path,
+// its counts and its issues. With no hotspots (none served, or no result
+// yet) it is the plan's handoff byte for byte.
+func TestApprovedPlanHandoffNotesHotspots(t *testing.T) {
+	for name, fn := range map[string]RepoHotspotsFunc{
+		"not served": nil,
+		"pending":    func(context.Context) RepoHotspotsResponse { return RepoHotspotsResponse{Refreshing: true} },
+	} {
+		rig := newHotspotPlanRig(t, fn)
+		rig.plans.plans["DEMO-12"] = hotspotPlan()
+		rec := doJSON(t, rig.srv, http.MethodPost, "/api/v1/issues/DEMO-12/plan/approve", rig.secrets[apitokens.ScopeOperator], nil)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		q := rig.cont.queued()
+		require.Len(t, q, 1, name)
+		assert.Equal(t, issueplan.RenderHandoff(rig.plans.plans["DEMO-12"], nil), q[0].Plan, name)
+		assert.NotContains(t, q[0].Plan, "Earlier agent runs went wrong", name)
+	}
+
+	rig := newHotspotPlanRig(t, func(context.Context) RepoHotspotsResponse { return hotspotsResult() })
+	rig.plans.plans["DEMO-12"] = hotspotPlan()
+	rec := doJSON(t, rig.srv, http.MethodPost, "/api/v1/issues/DEMO-12/plan/approve", rig.secrets[apitokens.ScopeOperator], nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	q := rig.cont.queued()
+	require.Len(t, q, 1)
+	md := q[0].Plan
+	assert.Contains(t, md, "   Files: `internal/money/round.go`\n"+
+		"   Earlier agent runs went wrong here. Before you change these files, look at what went wrong in those runs' issues:\n"+
+		"   - `internal/money/round.go`: 2 failed, 1 PR reverted (DEMO-3, DEMO-7)\n")
+	assert.Contains(t, md, "   - `internal/`: 2 failed, 1 stalled, 1 PR reverted (DEMO-3, DEMO-7, DEMO-8)\n")
+	assert.Equal(t, 2, strings.Count(md, "Earlier agent runs went wrong here"), "the step on docs/ gets no note")
 }

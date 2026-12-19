@@ -73,7 +73,7 @@ func TestRenderHandoff(t *testing.T) {
 		},
 		Answers: map[string]string{"q1": "no"},
 		Checks:  []string{"make verify"}, Assumptions: []string{"fits"}, Note: "small please"}
-	md := RenderHandoff(p)
+	md := RenderHandoff(p, nil)
 	for _, want := range []string{"# Approved plan", "revision 2", "## Summary", "1. **Add lookup** (size S, changes shared code)",
 		"Files: `a.go`", "Outbox (changed) → Jira (post) [new]", "Decision: no", "Decision: b (the planner's recommendation",
 		"not decided", "## Done means", "`make verify`", "## Assumptions", "small please"} {
@@ -81,9 +81,9 @@ func TestRenderHandoff(t *testing.T) {
 	}
 	assert.NotContains(t, md, "issue text alone")
 	p.Grounded = false
-	assert.Contains(t, RenderHandoff(p), "issue text alone")
+	assert.Contains(t, RenderHandoff(p, nil), "issue text alone")
 	p.Summary = strings.Repeat("x", maxHandoffBytes)
-	assert.LessOrEqual(t, len(RenderHandoff(p)), maxHandoffBytes+64)
+	assert.LessOrEqual(t, len(RenderHandoff(p, nil)), maxHandoffBytes+64)
 }
 
 func TestTempCheckoutIsThrowaway(t *testing.T) {
