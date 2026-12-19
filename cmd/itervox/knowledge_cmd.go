@@ -20,7 +20,7 @@ const knowledgeUsage = `usage: itervox knowledge <command> [--workflow WORKFLOW.
   status             every project's brief: stale sections, pending proposal, last check
   show <slug>        print the approved brief (--proposal: the pending proposal)
   approve <slug>     make the pending proposal the brief (.itervox/knowledge/<slug>.md)
-  reject <slug>      discard the pending proposal (the same sources are not proposed again)
+  reject <slug>      discard the pending proposal (the same sources and answers are not proposed again)
   refresh [slug]     ask the running daemon to re-read the tracker now (all projects without a slug)`
 
 // runKnowledge is `itervox knowledge` (the project brief).
@@ -116,7 +116,7 @@ func knowledgeCommand(ctx context.Context, args []string, out, errOut io.Writer)
 		if sub == "approve" {
 			_, _ = fmt.Fprintf(out, "Approved the %s brief (drafted by %s): %s — review and commit it.\n", slug, p.DraftedBy, store.BriefPath(slug))
 		} else {
-			_, _ = fmt.Fprintf(out, "Rejected the %s proposal; the same sources will not be proposed again.\n", slug)
+			_, _ = fmt.Fprintf(out, "Rejected the %s proposal; %s.\n", slug, rejectedWhat(p, store, slug))
 		}
 	case "refresh":
 		if len(pos) > 1 {
@@ -149,6 +149,19 @@ func knowledgeCommand(ctx context.Context, args []string, out, errOut io.Writer)
 	return 0
 }
 
+// rejectedWhat says what a rejected proposal keeps from being proposed
+// again: its tracker sources, the answers it added (the answers the
+// manager keeps using), or both.
+func rejectedWhat(p knowledge.Proposal, store knowledge.Store, slug string) string {
+	if p.Reason == knowledge.ReasonFacts {
+		return "the answers it added will not be proposed again"
+	}
+	if brief, err := store.Brief(slug); err == nil && len(knowledge.AddedAnswers(p.Brief, brief)) > 0 {
+		return "neither the same sources nor the answers it added will be proposed again"
+	}
+	return "the same sources will not be proposed again"
+}
+
 // printKnowledgeStatus prints one block per project.
 func printKnowledgeStatus(views []knowledge.ProjectView, out io.Writer) {
 	if len(views) == 0 {
@@ -167,6 +180,17 @@ func printKnowledgeStatus(views []knowledge.ProjectView, out io.Writer) {
 		if p := v.Proposal; p != nil {
 			_, _ = fmt.Fprintf(out, "  proposal waiting (%s, drafted by %s, %s): itervox knowledge show %s --proposal\n",
 				p.Reason, p.DraftedBy, p.CreatedAt.Format(time.RFC3339), v.Slug)
+		}
+		if n := len(v.AddedAnswers); n > 0 {
+			ids := make([]string, 0, n)
+			for _, c := range v.AddedAnswers {
+				ids = append(ids, c.Key())
+			}
+			what := "1 answer"
+			if n != 1 {
+				what = fmt.Sprintf("%d answers", n)
+			}
+			_, _ = fmt.Fprintf(out, "  it adds %s the manager keeps using: %s\n", what, strings.Join(ids, ", "))
 		}
 		if !v.Status.CheckedAt.IsZero() {
 			_, _ = fmt.Fprintf(out, "  last checked %s\n", v.Status.CheckedAt.Format(time.RFC3339))
