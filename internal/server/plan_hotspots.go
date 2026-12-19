@@ -38,8 +38,8 @@ type PlanResponse struct {
 }
 
 // PlanStepResponse is a plan step and the failure-hotspot rows its files
-// fall on: a file's own row, else the closest directory row above it
-// (issueplan.MatchHotspots).
+// fall on: a file's own row, else its folder's row, never a folder further
+// up (issueplan.MatchHotspots).
 type PlanStepResponse struct {
 	issueplan.Step
 	// Hotspots is absent when none of the step's files match a row.

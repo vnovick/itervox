@@ -72,7 +72,7 @@ export function hotspotMatchJson(
 
 /**
  * A draft whose first two steps touch failure hotspots: step 1 a hotspot
- * file and a file under a hotspot directory, step 2 a hotspot file, step 3
+ * file and a file in a hotspot folder, step 2 a hotspot file, step 3
  * nothing that went wrong.
  */
 export const hotspotPlanJson = {

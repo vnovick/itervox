@@ -80,8 +80,9 @@ approving is never blocked.
   200 runs) counts when it failed or stalled, asked for input, was a
   reviewer that requested changes, or opened a PR that was later reverted,
   and it counts for the files its branch changed. A step's file matches
-  its own row, else the closest directory row above it (so a new file in
-  such a directory is marked too).
+  its own row, else its folder's row (so a new file in such a folder is
+  marked too), never a folder further up: a step is not marked because
+  something went wrong somewhere under `internal/`.
 - **Facts only:** the counts and issues of those rows. There is no score
   and no forecast for this run.
 - Each line names at most 3 paths and 5 issues. A path opens the Repo

@@ -36,19 +36,31 @@ func TestMatchHotspotsFileRow(t *testing.T) {
 	assert.Equal(t, []string{"DEMO-3", "DEMO-7"}, m.Issues)
 }
 
-func TestMatchHotspotsDirectoryRow(t *testing.T) {
+func TestMatchHotspotsFolderRow(t *testing.T) {
 	files, dirs := hotspotRows()
-	got := MatchHotspots([]Step{
-		{ID: "s1", Files: []string{"internal/money/ceil.go", "internal/money/ceil_test.go"}},
-		{ID: "s2", Files: []string{"internal/tax/rate.go"}},
-	}, files, dirs)
-	require.Len(t, got["s1"], 1, "two files under one directory are one match")
-	assert.Equal(t, "internal/money/", got["s1"][0].Path, "the closest directory row above the file")
+	got := MatchHotspots([]Step{{ID: "s1", Files: []string{"internal/money/ceil.go", "internal/money/ceil_test.go"}}},
+		files, dirs)
+	require.Len(t, got["s1"], 1, "two files in one folder are one match")
+	assert.Equal(t, "internal/money/", got["s1"][0].Path, "no row of its own: its folder's row")
 	assert.Equal(t, []string{"internal/money/ceil.go", "internal/money/ceil_test.go"}, got["s1"][0].Files)
 	assert.Equal(t, 3, got["s1"][0].Total)
-	require.Len(t, got["s2"], 1)
-	assert.Equal(t, "internal/", got["s2"][0].Path, "no closer directory row: the next one up")
-	assert.Equal(t, []string{"DEMO-3", "DEMO-7", "DEMO-8"}, got["s2"][0].Issues)
+	assert.Equal(t, []string{"DEMO-3", "DEMO-7"}, got["s1"][0].Issues)
+}
+
+// TestMatchHotspotsNeverAFolderFurtherUp: the directory rows hold every
+// folder above a changed file, so only a file's own folder counts. A file
+// whose folder has no row matches nothing, even with internal/ (or
+// internal/money/) above it, and a directory entry matches only its own row.
+func TestMatchHotspotsNeverAFolderFurtherUp(t *testing.T) {
+	files, dirs := hotspotRows()
+	require.Equal(t, "internal/", dirs[0].Path, "internal/ is a row")
+	got := MatchHotspots([]Step{
+		{ID: "s1", Files: []string{"internal/tax/rate.go"}},
+		{ID: "s2", Files: []string{"internal/money/fx/rates/table.go"}},
+		{ID: "s3", Files: []string{"internal/tax/"}},
+		{ID: "s4", Files: []string{"web/src/cart/Cart.tsx"}},
+	}, files, dirs)
+	assert.Nil(t, got, "internal/tax/, internal/money/fx/rates/ and web/src/cart/ have no row: nothing matches")
 }
 
 func TestMatchHotspotsPrefersTheFileRow(t *testing.T) {
@@ -97,14 +109,15 @@ func TestMatchHotspotsNoResultYet(t *testing.T) {
 func TestMatchHotspotsOrderAndRowsUntouched(t *testing.T) {
 	files, dirs := hotspotRows()
 	got := MatchHotspots([]Step{{ID: "s1", Files: []string{
-		"web/src/cart/Cart.tsx", "internal/tax/rate.go", "web/src/receipt/Total.tsx", "internal/money/round.go",
+		"internal/money/fx/rates.go", "web/main.ts", "web/src/receipt/Total.tsx", "internal/money/ceil.go",
+		"internal/money/round.go",
 	}}}, files, dirs)
 	var paths []string
 	for _, m := range got["s1"] {
 		paths = append(paths, m.Path)
 	}
-	assert.Equal(t, []string{"internal/money/round.go", "web/src/receipt/Total.tsx", "internal/", "web/"}, paths,
-		"file rows first, then directory rows, each in the rows' own order")
+	assert.Equal(t, []string{"internal/money/round.go", "web/src/receipt/Total.tsx", "internal/money/", "web/",
+		"internal/money/fx/"}, paths, "file rows first, then directory rows, each in the rows' own order")
 
 	got["s1"][0].Issues[0] = "CHANGED"
 	assert.Equal(t, "DEMO-3", files[0].Issues[0], "a match never shares the row's issue list")

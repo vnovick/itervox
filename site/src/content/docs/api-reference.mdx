@@ -1682,8 +1682,10 @@ questions). A plan left `drafting` by a daemon that stopped is reported as
 and the draft, approve and split answers) matches each step's files
 against the latest [failure hotspots](#get-apiv1repohotspots) result, the
 rows Repo Analysis lists. A step's file matches its own row in `files`,
-else the closest row in `directories` above it, so a file never matches
-two rows. The route reads the cached result only: it never runs git and
+else its folder's row in `directories`, never a folder further up (the
+directory rows hold every folder above a changed file, so `internal/` alone
+matches nothing). A step entry that names a directory matches only that
+directory's row. The route reads the cached result only: it never runs git and
 never waits (like a hotspots request, it may start the background
 refresh).
 

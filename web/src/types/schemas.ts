@@ -3183,9 +3183,9 @@ const planList = <T extends z.ZodType>(item: T) =>
 
 /**
  * A failure-hotspot row (GET /api/v1/repo/hotspots) that a plan step's
- * files fall on: the file's own row, else the closest directory row above
- * it (its path ends in "/"), with that row's counts and issues. `files` are
- * the step's files on the row.
+ * files fall on: the file's own row, else its folder's row (a path ending
+ * in "/"), never a folder further up, with that row's counts and issues.
+ * `files` are the step's files on the row.
  */
 export const PlanHotspotMatchSchema = z.object({
   path: z.string(),

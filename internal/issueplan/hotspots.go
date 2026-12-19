@@ -34,7 +34,7 @@ type HotspotRow struct {
 }
 
 // HotspotMatch is a hotspot row that some of a step's files fall on: the
-// file's own row, or the directory row it is under.
+// file's own row, or its folder's row.
 type HotspotMatch struct {
 	HotspotRow
 	// Files are the step's files on this row, in the step's order.
@@ -42,11 +42,14 @@ type HotspotMatch struct {
 }
 
 // MatchHotspots returns each step's hotspot matches, keyed by step ID. A
-// step's file matches its own row (in files, or in dirs when the file is a
-// directory), else the closest row in dirs above it, so a file never
-// matches two rows. Matches list file rows first, then directory rows, each
-// in the order given (most problems first). Steps that match nothing are
-// left out; nil when nothing matches. The rows are never changed.
+// step's file matches its own row in files, else its folder's row in dirs,
+// never a folder further up: the directory rows hold every folder above a
+// changed file, so walking up would reach broad rows such as internal/. An
+// entry that names a directory matches only that directory's row. A file
+// never matches two rows. Matches list file rows first, then directory
+// rows, each in the order given (most problems first). Steps that match
+// nothing are left out; nil when nothing matches. The rows are never
+// changed.
 func MatchHotspots(steps []Step, files, dirs []HotspotRow) map[string][]HotspotMatch {
 	if len(files) == 0 && len(dirs) == 0 {
 		return nil
@@ -116,8 +119,9 @@ func rowRanks(rows []HotspotRow) map[string]int {
 	return ranks
 }
 
-// matchRow is the row a step's file falls on: its own row, else the
-// closest directory row above it.
+// matchRow is the row a step's file falls on: its own row, else its
+// folder's row, never a folder further up. An entry ending in "/" names a
+// directory and matches only that directory's row.
 func matchRow(f string, fileRank, dirRank map[string]int) (rowRef, bool) {
 	if f == "" {
 		return rowRef{}, false
@@ -126,16 +130,16 @@ func matchRow(f string, fileRank, dirRank map[string]int) (rowRef, bool) {
 		if i, ok := dirRank[f]; ok {
 			return rowRef{dir: true, rank: i}, true
 		}
-	} else {
-		if i, ok := fileRank[f]; ok {
-			return rowRef{rank: i}, true
-		}
-		// A step may name a directory without its trailing slash.
-		if i, ok := dirRank[f+"/"]; ok {
-			return rowRef{dir: true, rank: i}, true
-		}
+		return rowRef{}, false
 	}
-	for d := path.Dir(strings.TrimSuffix(f, "/")); d != "." && d != "/"; d = path.Dir(d) {
+	if i, ok := fileRank[f]; ok {
+		return rowRef{rank: i}, true
+	}
+	// A step may name a directory without its trailing slash.
+	if i, ok := dirRank[f+"/"]; ok {
+		return rowRef{dir: true, rank: i}, true
+	}
+	if d := path.Dir(f); d != "." && d != "/" {
 		if i, ok := dirRank[d+"/"]; ok {
 			return rowRef{dir: true, rank: i}, true
 		}

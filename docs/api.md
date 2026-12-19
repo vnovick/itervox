@@ -1558,8 +1558,10 @@ An issue's plan matches each step's files against the latest result
 above, the same rows this endpoint lists, in `GET .../plan` and in the
 plan of the draft (`POST .../plan`), approve (`POST .../plan/approve`) and
 split (`POST .../plan/split`) answers. A step's file matches its own row in
-`files`, else the closest row in `directories` above it, so a file never
-matches two rows. The plan routes read the cached result only: they never
+`files`, else its folder's row in `directories`, never a folder further up
+(the directory rows hold every folder above a changed file, so `internal/`
+alone matches nothing). A step entry that names a directory matches only
+that directory's row. The plan routes read the cached result only: they never
 run git and never wait (like a request here, they may start the
 background refresh).
 

@@ -49,14 +49,15 @@ func hotspotsResult() RepoHotspotsResponse {
 }
 
 // hotspotPlan is a draft whose first step touches a hotspot file, second a
-// file under a hotspot directory, third nothing that went wrong.
+// file in a hotspot folder, third a file whose folder has no row (only
+// internal/ above it has one).
 func hotspotPlan() issueplan.Plan {
 	return issueplan.Plan{Identifier: "DEMO-12", Status: issueplan.StatusDraft, Revision: 1, Grounded: true,
 		Summary: "Round totals to the cent.",
 		Steps: []issueplan.Step{
 			{ID: "s1", Title: "Round once", Files: []string{"internal/money/round.go"}, Size: "S"},
-			{ID: "s2", Title: "Tax on the total", Files: []string{"internal/tax/rate.go"}},
-			{ID: "s3", Title: "Document it", Files: []string{"docs/rounding.md"}},
+			{ID: "s2", Title: "Round up too", Files: []string{"internal/money/ceil.go"}},
+			{ID: "s3", Title: "Tax on the total", Files: []string{"internal/tax/rate.go"}},
 		}}
 }
 
@@ -82,10 +83,10 @@ func stepsOf(t *testing.T, body map[string]any) []map[string]any {
 }
 
 // TestGetPlanCarriesStepHotspots: GET .../plan answers each step with the
-// hotspot rows its files fall on — the file's own row, else the closest
-// directory row above it — with that row's counts and issues, and says the
-// hotspots were matched against a computed result. The plan's own fields
-// are unchanged.
+// hotspot rows its files fall on — the file's own row, else its folder's
+// row, never a folder further up — with that row's counts and issues, and
+// says the hotspots were matched against a computed result. The plan's own
+// fields are unchanged.
 func TestGetPlanCarriesStepHotspots(t *testing.T) {
 	calls := 0
 	rig := newHotspotPlanRig(t, func(context.Context) RepoHotspotsResponse { calls++; return hotspotsResult() })
@@ -113,13 +114,15 @@ func TestGetPlanCarriesStepHotspots(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, s2, 1)
 	m := s2[0].(map[string]any)
-	assert.Equal(t, "internal/", m["path"], "a file without a row of its own: the directory row it is under")
-	assert.Equal(t, []any{"internal/tax/rate.go"}, m["files"])
-	assert.Equal(t, float64(1), m["stalled"])
-	assert.Equal(t, []any{"DEMO-3", "DEMO-7", "DEMO-8"}, m["issues"])
+	assert.Equal(t, "internal/money/", m["path"], "a file without a row of its own: its folder's row")
+	assert.Equal(t, []any{"internal/money/ceil.go"}, m["files"])
+	assert.Equal(t, float64(2), m["failed"])
+	assert.Equal(t, float64(1), m["reverted"])
+	assert.Equal(t, []any{"DEMO-3", "DEMO-7"}, m["issues"])
 	assert.NotContains(t, m, "runs", "a match carries counts and issues, not the runs")
 
-	assert.NotContains(t, steps[2], "hotspots", "a step that matches nothing has no hotspots field")
+	assert.NotContains(t, steps[2], "hotspots",
+		"internal/tax/ has no row, and internal/ above it is never matched: no hotspots field")
 }
 
 // TestGetPlanHotspotsPendingBeforeTheFirstResult: before the hotspot job's
@@ -176,7 +179,8 @@ func TestApproveAndSplitAnswerWithStepHotspots(t *testing.T) {
 	assert.Equal(t, issueplan.StatusSplit, split.Plan.Status)
 	require.Len(t, split.Plan.Steps, 3)
 	require.Len(t, split.Plan.Steps[1].Hotspots, 1)
-	assert.Equal(t, "internal/", split.Plan.Steps[1].Hotspots[0].Path)
+	assert.Equal(t, "internal/money/", split.Plan.Steps[1].Hotspots[0].Path)
+	assert.Empty(t, split.Plan.Steps[2].Hotspots)
 }
 
 // TestApprovedPlanHandoffNotesHotspots: the plan queued for the next run
@@ -208,6 +212,9 @@ func TestApprovedPlanHandoffNotesHotspots(t *testing.T) {
 	assert.Contains(t, md, "   Files: `internal/money/round.go`\n"+
 		"   Earlier agent runs went wrong here. Before you change these files, look at what went wrong in those runs' issues:\n"+
 		"   - `internal/money/round.go`: 2 failed, 1 PR reverted (DEMO-3, DEMO-7)\n")
-	assert.Contains(t, md, "   - `internal/`: 2 failed, 1 stalled, 1 PR reverted (DEMO-3, DEMO-7, DEMO-8)\n")
-	assert.Equal(t, 2, strings.Count(md, "Earlier agent runs went wrong here"), "the step on docs/ gets no note")
+	assert.Contains(t, md, "   Files: `internal/money/ceil.go`\n"+
+		"   Earlier agent runs went wrong here. Before you change these files, look at what went wrong in those runs' issues:\n"+
+		"   - `internal/money/`: 2 failed, 1 PR reverted (DEMO-3, DEMO-7)\n")
+	assert.NotContains(t, md, "`internal/`", "internal/ above a file's folder is never noted")
+	assert.Equal(t, 2, strings.Count(md, "Earlier agent runs went wrong here"), "the step on internal/tax/ gets no note")
 }
