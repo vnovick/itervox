@@ -175,9 +175,9 @@ func researchSnippet(text, query string) string {
 	}
 	const ellipsis = "…"
 	room := server.ResearchSnippetBytes - 2*len(ellipsis)
-	start := 0
+	start, match := 0, 0
 	if spans := memory.MatchSpans(text, query, 1); len(spans) > 0 && spans[0][0] > researchSnippetLead {
-		match := spans[0][0]
+		match = spans[0][0]
 		start = match
 		if i := strings.IndexByte(text[match-researchSnippetLead:match], ' '); i >= 0 {
 			start = match - researchSnippetLead + i + 1
@@ -188,7 +188,9 @@ func researchSnippet(text, query string) string {
 		for start < len(text) && !utf8.RuneStart(text[start]) {
 			start++
 		}
-		if i := strings.IndexByte(text[start:], ' '); i >= 0 && i < researchSnippetLead {
+		// From the next word, unless the match is in this one (a long URL
+		// or path): the snippet never starts past its match.
+		if i := strings.IndexByte(text[start:], ' '); i >= 0 && i < researchSnippetLead && start+i+1 <= match {
 			start += i + 1
 		}
 	}

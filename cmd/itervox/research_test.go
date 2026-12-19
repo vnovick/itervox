@@ -721,6 +721,21 @@ func TestResearchSnippetCutsAroundTheMatch(t *testing.T) {
 	assert.Equal(t, "short text", researchSnippet("short   text", "x"))
 }
 
+// TestResearchSnippetKeepsAMatchInsideALongWordNearTheEnd: a match inside
+// a long unspaced token (a URL, a path) near the end of the text is still in
+// the snippet: the cut back to the end never moves past the match to reach
+// the next word.
+func TestResearchSnippetKeepsAMatchInsideALongWordNearTheEnd(t *testing.T) {
+	lead := "The nightly report job crashes with a nil pointer dereference in"
+	url := "https://example.com/org/widgets/blob/main/internal/billing/reporting/handlers/csv_export_handler.go"
+	for tail := 150; tail <= 320; tail += 5 {
+		text := lead + " " + url + " " + strings.TrimSpace(strings.Repeat("after the third deploy ", 20)[:tail])
+		s := researchSnippet(text, "export")
+		assert.Contains(t, s, "export", "tail %d: %q", tail, s)
+		assert.LessOrEqual(t, len(s), server.ResearchSnippetBytes, "tail %d", tail)
+	}
+}
+
 // TestSearchWorkActionArgs: `itervox action search-work` needs --query,
 // keeps --limit within 1..20, refuses a query past the server's bound and
 // an unquoted extra word before the request.
