@@ -20,6 +20,8 @@ import (
 //
 // GET is viewer; drafting, approving and discarding are operator
 // (route_scopes.go). Plan text is never logged and never put on the feed.
+// Every answer carries the plan with the failure hotspots its steps touch
+// (plan_hotspots.go).
 
 // CapabilityIssuePlan is advertised in StateSnapshot.Capabilities when the
 // daemon serves the plan routes.
@@ -72,10 +74,10 @@ type PlanApproveRequest struct {
 
 // PlanApproveResponse is the 200 body of POST .../plan/approve.
 type PlanApproveResponse struct {
-	Plan     issueplan.Plan `json:"plan"`
-	QueuedAt string         `json:"queuedAt"`
-	MovedTo  string         `json:"movedTo,omitempty"`
-	Resumed  bool           `json:"resumed,omitempty"`
+	Plan     PlanResponse `json:"plan"`
+	QueuedAt string       `json:"queuedAt"`
+	MovedTo  string       `json:"movedTo,omitempty"`
+	Resumed  bool         `json:"resumed,omitempty"`
 }
 
 func (s *Server) planIdentifier(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -103,7 +105,7 @@ func (s *Server) handleGetPlan(w http.ResponseWriter, r *http.Request) {
 	case !found:
 		writeError(w, http.StatusNotFound, "no_plan", "the issue has no plan")
 	default:
-		writeJSON(w, http.StatusOK, p)
+		writeJSON(w, http.StatusOK, s.planResponse(r.Context(), p))
 	}
 }
 
@@ -134,7 +136,7 @@ func (s *Server) handleDraftPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("plans: drafting started", "identifier", id, "revision", p.Revision)
-	writeJSON(w, http.StatusAccepted, p)
+	writeJSON(w, http.StatusAccepted, s.planResponse(r.Context(), p))
 }
 
 func (s *Server) handleApprovePlan(w http.ResponseWriter, r *http.Request) {
@@ -170,6 +172,7 @@ func (s *Server) handleApprovePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	moveToActive := req.MoveToActive == nil || *req.MoveToActive
+	matches, hotspots := s.planHotspotMatches(r.Context(), p)
 	out, err := cont.ContinueFromReview(r.Context(), id, ReviewContinueInput{
 		Plan: issueplan.RenderHandoff(p), MoveToActive: moveToActive})
 	if err != nil {
@@ -194,8 +197,8 @@ func (s *Server) handleApprovePlan(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("plans: plan approved and queued for the next run", "identifier", id,
 		"revision", p.Revision, "answers", len(p.Answers), "moved_to", out.MovedTo)
-	writeJSON(w, http.StatusOK, PlanApproveResponse{Plan: p, QueuedAt: out.QueuedAt.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
-		MovedTo: out.MovedTo, Resumed: out.Resumed})
+	writeJSON(w, http.StatusOK, PlanApproveResponse{Plan: newPlanResponse(p, matches, hotspots),
+		QueuedAt: out.QueuedAt.UTC().Format("2006-01-02T15:04:05.000Z07:00"), MovedTo: out.MovedTo, Resumed: out.Resumed})
 }
 
 func (s *Server) handleSplitPlan(w http.ResponseWriter, r *http.Request) {
@@ -227,7 +230,7 @@ func (s *Server) handleSplitPlan(w http.ResponseWriter, r *http.Request) {
 			// The sub-issues made so far are on the plan; the caller shows
 			// them with the error and can split again to continue.
 			writeJSON(w, http.StatusBadGateway, map[string]any{
-				"error": map[string]string{"code": "split_incomplete", "message": err.Error()}, "plan": p})
+				"error": map[string]string{"code": "split_incomplete", "message": err.Error()}, "plan": s.planResponse(r.Context(), p)})
 			return
 		}
 		writePlanError(w, id, err)
@@ -240,7 +243,7 @@ func (s *Server) handleSplitPlan(w http.ResponseWriter, r *http.Request) {
 	case s.refreshChan <- struct{}{}:
 	default:
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"plan": p})
+	writeJSON(w, http.StatusOK, map[string]any{"plan": s.planResponse(r.Context(), p)})
 }
 
 func (s *Server) handleDiscardPlan(w http.ResponseWriter, r *http.Request) {
