@@ -194,8 +194,9 @@ func (o *Orchestrator) markRestackConflict(state *State, issue domain.Issue, now
 		Context: "Restacking this branch onto " + o.baseBranchForRestack() +
 			" hit a merge conflict after its blocker landed. The rebase was aborted, so the branch is unchanged. " +
 			"Resolve the conflict manually, then resume.",
-		BranchName: workspace.ResolveWorktreeBranch(issue.BranchName, issue.Identifier),
-		QueuedAt:   now,
+		BranchName:  workspace.ResolveWorktreeBranch(issue.BranchName, issue.Identifier),
+		ProjectSlug: issue.ProjectSlug,
+		QueuedAt:    now,
 	}
 	slog.Warn("orchestrator: issue parked for a human after a restack conflict",
 		"identifier", issue.Identifier)

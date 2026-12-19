@@ -311,6 +311,11 @@ type InputRequiredEntry struct {
 	WorkerHost  string // SSH host (for resume on same host)
 	ProfileName string // active profile
 	Reviewer    bool   // the waiting run is a reviewer (#127)
+	// ProjectSlug is the tracker project of the issue (domain.Issue's
+	// ProjectSlug: a Linear project), recorded with the answer in the
+	// answers log so a fact the manager keeps citing finds its project's
+	// brief (docs/design/manager.md §5). Empty when the issue has none.
+	ProjectSlug string
 	// QuestionCommentKey is the idempotency key the agent's question was (or
 	// will be) posted under. It identifies the question BEFORE delivery: on
 	// Linear it is the comment's id, on GitHub a hidden body marker. When set

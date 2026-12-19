@@ -161,8 +161,9 @@ func (o *Orchestrator) AnswersLog() *answers.Log {
 }
 
 // recordAnswer hands an answered question to the answers log, off the
-// loop: the question's first lines, the answer, how it arrived, and what
-// the person did with a drafted answer. Event loop only.
+// loop: the question's first lines, the answer, how it arrived, the issue's
+// project, and what the person did with a drafted answer and what the
+// draft cited. Event loop only.
 func (o *Orchestrator) recordAnswer(entry *InputRequiredEntry, answer, via string) {
 	l := o.answersLog.Load()
 	if l == nil || entry == nil {
@@ -174,9 +175,11 @@ func (o *Orchestrator) recordAnswer(entry *InputRequiredEntry, answer, via strin
 		Question:   strings.ReplaceAll(entry.Context, agent.InputRequiredSentinel, ""),
 		Answer:     answer,
 		Via:        via,
+		Project:    entry.ProjectSlug,
 	}
 	if s := entry.Suggestion; s != nil {
 		e.Draft, e.DraftedBy = answers.DraftOutcome(s.Text, answer), s.DraftedBy
+		e.Sources = slices.Clone(s.Sources)
 	}
 	goSafe(&o.answersWg, "answers-log", entry.Identifier, func() {
 		stored, err := l.Append(e)

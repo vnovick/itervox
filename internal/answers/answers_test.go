@@ -44,6 +44,34 @@ func TestAppendRedactsAndBounds(t *testing.T) {
 	}
 }
 
+// TestAppendKeepsADraftsSourcesBounded: a draft's sources are stored
+// redacted, trimmed, once each and at most MaxSources, each bounded; an
+// entry without a draft has none; the issue's project is kept.
+func TestAppendKeepsADraftsSourcesBounded(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	l := testLog(t, now)
+	token := "ghp_abcdefghijklmnopqrstuvwxyz0123456789AB"
+	sources := []string{" answer:3f2a9c1b7d4e ", "issue:DEMO-9", "answer:3f2a9c1b7d4e", "", "see " + token, strings.Repeat("s", MaxSourceBytes+10)}
+	for i := range MaxSources {
+		sources = append(sources, "issue:DEMO-1"+strings.Repeat("0", i))
+	}
+	stored, err := l.Append(Entry{Identifier: "DEMO-12", Question: "Round?", Answer: "Yes.", Via: "dashboard",
+		Draft: DraftAsIs, DraftedBy: "manager", Sources: sources, Project: " checkout "})
+	require.NoError(t, err)
+	require.NoError(t, appendOne(l, Entry{Identifier: "DEMO-13", Question: "Port?", Answer: "8080", Via: "dashboard"}))
+	got, err := l.Read()
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, stored.Sources, got[0].Sources)
+	require.Len(t, got[0].Sources, MaxSources)
+	assert.Equal(t, []string{"answer:3f2a9c1b7d4e", "issue:DEMO-9"}, got[0].Sources[:2], "trimmed, each once, empty ones dropped")
+	assert.NotContains(t, got[0].Sources[2], token)
+	assert.LessOrEqual(t, len(got[0].Sources[3]), MaxSourceBytes)
+	assert.Equal(t, "checkout", got[0].Project)
+	assert.Nil(t, got[1].Sources, "no draft, no sources")
+	assert.Empty(t, got[1].Project)
+}
+
 // TestLogIsBoundedByCountAndAge: the oldest entries go first past
 // MaxEntries, and entries older than MaxAge are dropped.
 func TestLogIsBoundedByCountAndAge(t *testing.T) {

@@ -35,12 +35,16 @@ import (
 // FileName is the log's file name in the project's log directory.
 const FileName = "answers.jsonl"
 
-// Bounds of the log and of each entry.
+// Bounds of the log and of each entry. A draft's sources keep the bounds
+// a drafted answer has (8 sources of at most 300 characters).
 const (
 	MaxEntries       = 1000
 	MaxAge           = 180 * 24 * time.Hour
 	MaxQuestionBytes = 500
 	MaxAnswerBytes   = 3000
+	MaxSources       = 8
+	MaxSourceBytes   = 1200
+	MaxProjectBytes  = 128
 )
 
 // Draft outcomes: what the person did with a drafted answer.
@@ -71,6 +75,13 @@ type Entry struct {
 	Draft string `json:"draft,omitempty"`
 	// DraftedBy is the profile that drafted it.
 	DraftedBy string `json:"draftedBy,omitempty"`
+	// Sources are the items the draft relied on, as the drafting agent named
+	// them (an issue, a link, a research work id such as answer:<id>);
+	// empty when the question had no draft. Redacted, at most MaxSources.
+	Sources []string `json:"sources,omitempty"`
+	// Project is the tracker project the issue belongs to (a Linear
+	// project's slug), when the daemon knew it.
+	Project string `json:"project,omitempty"`
 }
 
 // SourcePrefix starts a draft source that cites an answer in the log:
@@ -272,7 +283,25 @@ func prune(entries []Entry, now time.Time) []Entry {
 func clean(e Entry) Entry {
 	e.Question = bound(logging.RedactString(firstLines(e.Question, 3)), MaxQuestionBytes)
 	e.Answer = bound(logging.RedactString(strings.TrimSpace(e.Answer)), MaxAnswerBytes)
+	e.Sources = cleanSources(e.Sources)
+	e.Project = bound(strings.Join(strings.Fields(logging.RedactString(e.Project)), " "), MaxProjectBytes)
 	return e
+}
+
+// cleanSources redacts, trims and bounds a draft's sources, keeping each
+// once and at most MaxSources; nil when none is left.
+func cleanSources(in []string) []string {
+	var out []string
+	for _, s := range in {
+		s = bound(logging.RedactString(strings.TrimSpace(s)), MaxSourceBytes)
+		if s == "" || slices.Contains(out, s) {
+			continue
+		}
+		if out = append(out, s); len(out) == MaxSources {
+			break
+		}
+	}
+	return out
 }
 
 // firstLines keeps the first n non-empty lines of s.
