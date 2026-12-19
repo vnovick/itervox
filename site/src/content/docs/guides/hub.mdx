@@ -127,7 +127,7 @@ and restart the hub.
 |---|---|---|---|
 | `input_required` | `input_required` | every channel | never |
 | `guardrail_approval` | `input_required` with payload `kind: guardrail_approval` | every channel | never |
-| `input_suggested` | `input_suggested` (a drafted answer on a waiting question) | `slack` | never |
+| `input_suggested` | `input_suggested` (a drafted answer on a waiting question; with `hub.slack.drafts: personal`, Slack puts it in signed-in people's own message boxes) | `slack` | never |
 | `run_failed` | `run_failed` | every channel | yes |
 | `review_verdict` | `review_verdict` | off | yes |
 | `pr_merged` | `pr_merged` | off | yes |
@@ -461,7 +461,7 @@ wins the election uses its own values.
 | `hub.enabled` | `true` | `false` keeps this daemon out of the hub, like `--no-hub`. |
 | `hub.bind` | `127.0.0.1` | The address the hub listens on. |
 | `hub.port` | `8089` | The hub's port; a busy port moves to the next free one. |
-| `hub.slack.*` | off | The Slack channel ([Slack](/guides/slack/)). |
+| `hub.slack.*` | off | The Slack channel ([Slack](/guides/slack/)); `hub.slack.drafts: personal` puts drafted answers in people's own message boxes. |
 
 Every key is in the [configuration reference](/configuration/#hub).
 

@@ -289,3 +289,67 @@ func TestProposeLessonAutoApproveFollowsLandingScope(t *testing.T) {
 	assert.Equal(t, ScopeProject, res.Entry.Scope)
 	assert.Equal(t, LessonApproved, res.Outcome, "project auto-approve approves what lands in the project file")
 }
+
+// TestManagerFactIsTheSameLessonAsARepeatedAnswer (docs/design/manager.md
+// §5): an answer the manager's drafts kept citing is worded like a
+// repeated answer, so the same answer under either trigger is one lesson:
+// it bumps the other, and a rejected one stays rejected.
+func TestManagerFactIsTheSameLessonAsARepeatedAnswer(t *testing.T) {
+	s, _, _ := testStore(t)
+	q, a := "Should invoice totals round half-up to the cent?", "Round invoice totals half-up to the cent."
+	fact := ManagerFactEntry(q, a, []string{"DEMO-12", "DEMO-15", "DEMO-20"})
+	assert.Equal(t, TriggerManagerFact, fact.Lesson.Trigger)
+	assert.Equal(t, "When an agent asks “"+q+"”: "+a, fact.Text)
+	assert.Contains(t, fact.Lesson.Situation, "the manager's drafts cited this answer on DEMO-12, DEMO-15, DEMO-20")
+	assert.Equal(t, "DEMO-20", fact.Source.Issue)
+	assert.Equal(t, 3, fact.Lesson.Evidence)
+	assert.Equal(t, a, fact.Lesson.Correction)
+	require.NoError(t, validateLesson(fact.Lesson))
+
+	repeated, err := s.ProposeLesson(RepeatedAnswerEntry(q, a, []string{"DEMO-1", "DEMO-4", "DEMO-9"}), ProposeOptions{})
+	require.NoError(t, err)
+	require.Equal(t, LessonProposed, repeated.Outcome)
+	res, err := s.ProposeLesson(fact, ProposeOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, LessonBumped, res.Outcome, "no second lesson for the same answer")
+	assert.Equal(t, repeated.Entry.ID, res.Entry.ID)
+
+	_, err = s.RejectLesson(repeated.Entry.ID)
+	require.NoError(t, err)
+	res, err = s.ProposeLesson(ManagerFactEntry(q, a, []string{"DEMO-30", "DEMO-31", "DEMO-32"}), ProposeOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, LessonSuppressed, res.Outcome, "rejected under the other trigger stays rejected")
+}
+
+// TestPrecheckEntryTellsWhatProposeLessonWouldDo: a drafted lesson is new,
+// would bump an existing lesson (by its text or its correction), or is
+// suppressed as rejected; nothing is written, and an unreadable
+// rejections file fails closed.
+func TestPrecheckEntryTellsWhatProposeLessonWouldDo(t *testing.T) {
+	s, user, _ := testStore(t)
+	q, a := "Which port does the API listen on?", "The API listens on port 8080."
+	fact := ManagerFactEntry(q, a, []string{"DEMO-1", "DEMO-2", "DEMO-3"})
+	out, err := s.PrecheckEntry(fact)
+	require.NoError(t, err)
+	assert.Equal(t, LessonNew, out)
+	_, statErr := os.Stat(user)
+	assert.True(t, os.IsNotExist(statErr), "nothing is written")
+
+	res, err := s.ProposeLesson(RepeatedAnswerEntry(q, a, []string{"DEMO-7", "DEMO-8", "DEMO-9"}), ProposeOptions{})
+	require.NoError(t, err)
+	out, err = s.PrecheckEntry(fact)
+	require.NoError(t, err)
+	assert.Equal(t, LessonBumped, out)
+	_, err = s.RejectLesson(res.Entry.ID)
+	require.NoError(t, err)
+	out, err = s.PrecheckEntry(fact)
+	require.NoError(t, err)
+	assert.Equal(t, LessonSuppressed, out)
+
+	require.NoError(t, os.WriteFile(RejectedPath(s.WorkflowPath), []byte("{broken"), 0o644))
+	out, err = s.PrecheckEntry(fact)
+	assert.Error(t, err)
+	assert.Equal(t, LessonSuppressed, out, "fails closed")
+	_, err = s.PrecheckEntry(Entry{Text: "no lesson record"})
+	assert.ErrorIs(t, err, ErrInvalid)
+}

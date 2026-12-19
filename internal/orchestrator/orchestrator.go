@@ -482,6 +482,10 @@ type Orchestrator struct {
 	// relatedSources are the index's inputs from outside the orchestrator
 	// (SetRelatedSources, before Run; never changed after).
 	relatedSources RelatedSources
+	// relatedEmb is related work's embeddings cache (related_embed.go): nil
+	// unless related work is on and hybrid search is configured. Set in New;
+	// only the index goroutine calls the endpoint.
+	relatedEmb *relatedEmbeddings
 	// enforceMu serializes AcceptLessonEnforcement (HTTP goroutines, never
 	// the loop) and guards enforceCreated: the "Enforce:" issues created
 	// whose acceptance could not be recorded on the lesson yet (lesson id
@@ -602,6 +606,7 @@ func New(cfg *config.Config, tr tracker.Tracker, runner agent.Runner, wm workspa
 		daemonInstanceID:  newDaemonInstanceID(),
 		guardApprovals:    guardrails.NewApprovals(),
 		memorySemantic:    newMemorySemantic(cfg),
+		relatedEmb:        newRelatedEmbeddings(cfg),
 	}
 	o.memorySemantic.OnCacheWriteFailure(o.recordVectorCacheFailure)
 	return o

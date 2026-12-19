@@ -72,9 +72,9 @@ func Cosine(a, b Vector) float64 {
 	return float64(dot) / (math.Sqrt(float64(na)) * math.Sqrt(float64(nb)))
 }
 
-// contentKey is the cache key of a text embedded by embedder: a hash of
+// ContentKey is the cache key of a text embedded by embedder: a hash of
 // both, so an edited entry, another model or another server misses.
-func contentKey(embedder, text string) string {
+func ContentKey(embedder, text string) string {
 	h := sha256.Sum256([]byte(embedder + "\x00" + text))
 	return hex.EncodeToString(h[:16])
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -345,20 +346,20 @@ func TestSlackManifestIsValid(t *testing.T) {
 	require.NoError(t, ValidateManifest(Manifest()))
 
 	var fromYAML AppManifest
-	dec := yaml.NewDecoder(strings.NewReader(ManifestYAML()))
+	dec := yaml.NewDecoder(strings.NewReader(ManifestYAML(DraftsThread)))
 	dec.KnownFields(true)
 	require.NoError(t, dec.Decode(&fromYAML))
 	require.NoError(t, ValidateManifest(fromYAML))
 	assert.Equal(t, Manifest(), fromYAML)
 
 	var fromJSON AppManifest
-	jd := json.NewDecoder(strings.NewReader(ManifestJSON()))
+	jd := json.NewDecoder(strings.NewReader(ManifestJSON(DraftsThread)))
 	jd.DisallowUnknownFields()
 	require.NoError(t, jd.Decode(&fromJSON))
 	assert.Equal(t, Manifest(), fromJSON)
 
 	var raw map[string]any
-	require.NoError(t, yaml.Unmarshal([]byte(ManifestYAML()), &raw))
+	require.NoError(t, yaml.Unmarshal([]byte(ManifestYAML(DraftsThread)), &raw))
 	settings := raw["settings"].(map[string]any)
 	assert.Equal(t, true, settings["socket_mode_enabled"])
 	assert.Equal(t, true, settings["interactivity"].(map[string]any)["is_enabled"])
@@ -370,14 +371,62 @@ func TestSlackManifestIsValid(t *testing.T) {
 	bad.Settings.SocketModeEnabled = false
 	bad.OAuthConfig.Scopes.Bot = append(bad.OAuthConfig.Scopes.Bot, "channels:history")
 	assert.Error(t, ValidateManifest(bad))
+	assert.Equal(t, Manifest(), ManifestFor(DraftsThread))
+}
+
+// TestSlackPersonalManifestAddsOnlyWhatDraftsNeed: the personal-drafts
+// manifest is the default one plus the message events, the history
+// scopes, the user scope and Slack's MCP server, and nothing else; the
+// default manifest has none of them. A manifest with some but not all of
+// them is refused.
+func TestSlackPersonalManifestAddsOnlyWhatDraftsNeed(t *testing.T) {
+	p := ManifestFor(DraftsPersonal)
+	require.NoError(t, ValidateManifest(p))
+	var fromYAML AppManifest
+	dec := yaml.NewDecoder(strings.NewReader(ManifestYAML(DraftsPersonal)))
+	dec.KnownFields(true)
+	require.NoError(t, dec.Decode(&fromYAML))
+	assert.Equal(t, p, fromYAML)
+	var fromJSON AppManifest
+	jd := json.NewDecoder(strings.NewReader(ManifestJSON(DraftsPersonal)))
+	jd.DisallowUnknownFields()
+	require.NoError(t, jd.Decode(&fromJSON))
+	assert.Equal(t, p, fromJSON)
+
+	var raw map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(ManifestYAML(DraftsPersonal)), &raw))
+	settings := raw["settings"].(map[string]any)
+	assert.Equal(t, true, settings["is_mcp_enabled"])
+	assert.ElementsMatch(t, []any{"message.channels", "message.groups", "message.im", "message.mpim"},
+		settings["event_subscriptions"].(map[string]any)["bot_events"])
+	_, hasURL := settings["event_subscriptions"].(map[string]any)["request_url"]
+	assert.False(t, hasURL, "Socket Mode: no request URL")
+	scopes := raw["oauth_config"].(map[string]any)["scopes"].(map[string]any)
+	assert.ElementsMatch(t, []any{"chat:write", "commands", "im:write", "channels:history", "groups:history", "im:history", "mpim:history"}, scopes["bot"])
+	assert.Equal(t, []any{"chat:write"}, scopes["user"])
+
+	d := Manifest()
+	assert.Nil(t, d.Settings.EventSubscriptions)
+	assert.Empty(t, d.OAuthConfig.Scopes.User)
+	assert.False(t, d.Settings.IsMCPEnabled)
+	assert.NotContains(t, ManifestYAML(DraftsThread), "history")
+
+	half := Manifest()
+	half.Settings.EventSubscriptions = &ManifestEvents{BotEvents: slices.Clone(PersonalBotEvents)}
+	assert.Error(t, ValidateManifest(half), "events without the history scopes, user scope and MCP")
+	noMCP := ManifestFor(DraftsPersonal)
+	noMCP.Settings.IsMCPEnabled = false
+	assert.Error(t, ValidateManifest(noMCP))
 }
 
 // TestSlackGuideShowsTheExactManifest (#230): the Slack guide prints the
-// manifest `itervox hub slack setup` prints, byte for byte.
+// manifests `itervox hub slack setup` prints (default and personal
+// drafts), byte for byte.
 func TestSlackGuideShowsTheExactManifest(t *testing.T) {
 	guide, err := os.ReadFile(filepath.Join("..", "..", "..", "site", "src", "content", "docs", "guides", "slack.mdx"))
 	require.NoError(t, err)
-	assert.Contains(t, string(guide), "```yaml\n"+ManifestYAML()+"```", "update the manifest in guides/slack.mdx")
+	assert.Contains(t, string(guide), "```yaml\n"+ManifestYAML(DraftsThread)+"```", "update the manifest in guides/slack.mdx")
+	assert.Contains(t, string(guide), "```yaml\n"+ManifestYAML(DraftsPersonal)+"```", "update the personal-drafts manifest in guides/slack.mdx")
 }
 
 // TestSlackUnreachableMemberCanBeRetried (#230): when the member cannot be

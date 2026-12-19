@@ -448,6 +448,7 @@ func TestInputRequiredResumeReusesWorkspaceWithoutRerunningBeforeRun(t *testing.
 	branch := "feature/eng-1"
 	issue := makeIssue("id1", "ENG-1", "In Progress", nil, nil)
 	issue.BranchName = &branch
+	issue.ProjectSlug = "checkout"
 
 	mt := tracker.NewMemoryTracker(
 		[]domain.Issue{issue},
@@ -468,7 +469,10 @@ func TestInputRequiredResumeReusesWorkspaceWithoutRerunningBeforeRun(t *testing.
 	deadline := time.After(3 * time.Second)
 	for {
 		snap := orch.Snapshot()
-		if _, ok := snap.InputRequiredIssues["ENG-1"]; ok {
+		if entry, ok := snap.InputRequiredIssues["ENG-1"]; ok {
+			// The waiting question knows the issue's project; the answers
+			// log records it with the answer (manager.md §5).
+			assert.Equal(t, "checkout", entry.ProjectSlug)
 			break
 		}
 		select {

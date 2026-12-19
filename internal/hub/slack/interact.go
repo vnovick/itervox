@@ -193,15 +193,21 @@ func (c *Channel) markDone(ctx context.Context, p interactivePayload, a action, 
 		return
 	}
 	verb := map[string]string{"approve": "Approved", "reject": "Rejected", "reply": "Answered"}[name]
-	text := escape(a.Identifier) + " (" + escape(a.Project) + "): " + verb + " by <@" + user + "> in Slack"
-	link := "/hub/p/" + url.PathEscape(a.Project) + "/?issue=" + url.QueryEscape(a.Identifier)
-	msg := message{Text: text, Blocks: []block{section(text), c.linkBlock(link)}}
+	msg := c.answeredMessage(a.Project, a.Identifier, verb, user)
 	if err := c.updateMessage(ctx, channel, p.Container.MessageTS, msg); err != nil {
 		c.log.Debug("hub: slack: could not update the answered message", "error", err)
 	}
 	if name == "reply" {
-		c.markOthersDone(ctx, a, p.Container.MessageTS, msg)
+		c.markOthersDone(ctx, requestKey(a.Project, a.MemberKey, a.Identifier, a.RunID), p.Container.MessageTS, msg)
 	}
+}
+
+// answeredMessage replaces an answered request's message: who answered,
+// and the dashboard link.
+func (c *Channel) answeredMessage(project, identifier, verb, user string) message {
+	text := escape(identifier) + " (" + escape(project) + "): " + verb + " by <@" + user + "> in Slack"
+	link := "/hub/p/" + url.PathEscape(project) + "/?issue=" + url.QueryEscape(identifier)
+	return message{Text: text, Blocks: []block{section(text), c.linkBlock(link)}}
 }
 
 // slashPayload is a slash_commands envelope's payload.

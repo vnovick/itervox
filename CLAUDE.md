@@ -145,8 +145,24 @@ notification kind routed to Slack by default) is posted in its question's
 thread with a box that opens with the draft (`internal/hub/slack/drafts.go`);
 the box is signed like any reply box, and the channel's per-request message
 refs (bounded, expiring with the action TTL) are hub-side state used only to
-thread the draft and mark both messages answered. Slack tokens live in
-`~/.itervox/hub/.env`, never in settings or logs.
+thread the draft and mark both messages answered. With `hub.slack.drafts:
+personal` (load-time, not in the cfgMu allowlist) the draft goes instead to
+each signed-in allowed person's own message box, through Slack's MCP server
+with that person's user token (`personal.go`, `mcp.go`: the tool is found
+with `tools/list`, bounded timeouts, and any failure posts the ready-to-send
+reply), and the first message an allowed person writes in a pending,
+non-approval question's thread is the answer (`thread.go`): bound by the
+request refs (posted channel, question ts and the question's digest) instead
+of a signed value, claimed once per question message, and sent as
+provide-input with `via: "slack"`. Message events are filtered on the Socket
+Mode reader before any goroutine is taken, and their text is never logged.
+Slack tokens live in `~/.itervox/hub/.env`, never in settings or logs: the
+app and bot tokens, and for personal drafts the app's client ID and secret
+and each person's user token, `ITERVOX_SLACK_USER_TOKEN_<user ID>`, written
+by `itervox hub slack connect` (`cmd/itervox/hub_slack_connect.go`: OAuth
+with PKCE and the app's credentials, endpoints from the MCP server's metadata
+and on slack.com only, allow-listed users only; `disconnect` removes and
+revokes) and re-read by the hub for each draft.
 
 ### `orchestrator.State` is a value type
 
@@ -305,11 +321,27 @@ only the event loop mutates them.
   log directory, bounded 1000 entries / 180 days, redacted, its own lock) is
   NOT `State`: the `EventProvideInput` handler and the tracker-reply path
   hand each answer to `recordAnswer`, which writes it on a `goSafe`
-  goroutine joined by `answersWg`. On that goroutine a person's answer that
-  repeats the answer given to the same question on `answers.RepeatIssues`
-  issues (negation kept, `answers.FindRepeat`) proposes a `repeated_answer`
-  lesson through `memory.Store.ProposeLesson` (rejections and duplicates
-  as for any lesson) and tells the loop only through `RecordFeedEvent`.
+  goroutine joined by `answersWg`. An entry records the draft's sources
+  (`Sources`, when the question had a draft) and the issue's tracker
+  project (`Project`, from `InputRequiredEntry.ProjectSlug`, which the
+  worker, tracker rehydration and restack conflicts set from the issue and
+  `input_required.json` persists). On that goroutine, first, a person's
+  answer that sent a draft citing an earlier answer
+  (`answer:<answers.EntryID>`, research's id for it) on the
+  `answers.RepeatIssues`-th issue (`answers.FindNeededFacts`: drafts sent as
+  is or edited only, an issue once, never an agent's answer) proposes that
+  answer for the brief of each project with that many of the issues
+  (`knowledge.Store.ProposeFact`, `knowledge.enabled` on), else as a
+  `manager_fact` lesson (`answers_facts.go`, manager.md §5). Then a
+  person's answer that repeats the answer given to the same question on
+  `answers.RepeatIssues` issues (negation kept, `answers.FindRepeat`)
+  proposes a `repeated_answer` lesson through `memory.Store.ProposeLesson`
+  (rejections and duplicates as for any lesson). One place per answer: the
+  first check defers to a lesson memory holds already
+  (`memory.Store.PrecheckEntry`), and the second skips an answer the first
+  counted or the issue's brief holds or proposes
+  (`knowledge.Store.AnswerTexts`). Both tell the loop only through
+  `RecordFeedEvent` (`brief_proposed`, `lesson_proposed`), never the text.
 - `PendingRestacks` holds dependents whose blockers landed while they were
   running: the restack is never run under an agent, so it is deferred to the
   first dependency audit that finds the issue idle (dropped if it is blocked
@@ -518,6 +550,14 @@ only the event loop mutates them.
   writes a proposal via `internal/knowledge` and reports
   `EventKnowledgeRefreshed`; a report whose `Seq` is not current (the
   watchdog past `knowledgeRefreshDeadline` reclaimed it) changes nothing.
+  The answers goroutine is the other writer of proposals: an answer the
+  manager keeps using (see the answers log) joins the pending proposal,
+  never replacing it, or opens one of the approved brief, as a
+  `## Answers the manager keeps using` section of `answer` citations
+  (`knowledge.Store.ProposeFact`). `Compare` never counts an answer as
+  stale, a refresh carries the section over (`writeRefreshed`, under the
+  store's lock) and never writes an answer nobody approved, and rejecting
+  records each added answer's fingerprint (`Status.RejectedFacts`).
   Session-scoped, not persisted. The project contexts and goal chains read
   from the tracker live in `knowledgeCache` — a mutex-guarded TTL cache on
   the Orchestrator, NOT State — filled off the loop by the refresh goroutine
@@ -547,7 +587,23 @@ only the event loop mutates them.
   wait. The block carries titles and links only — never another issue's
   description, comments, plan or handoff text
   (`TestRelatedBlockHasNoForeignIssueText`). `related.*` is load-time
-  config, NOT in the cfgMu allowlist.
+  config, NOT in the cfgMu allowlist. Embeddings (§3.2, signal 4): with
+  hybrid search configured (`memory.search: hybrid` + an endpoint,
+  `MemoryConfig.HybridConfigured`, memory on or not) a build embeds the
+  issues' texts ON the index goroutine (`related_embed.go`: memory's
+  client through `memory.EmbedWithin`, at most `relatedEmbedPerBuild`
+  texts within `relatedEmbedBudget`, an in-memory cache keyed by
+  `memory.ContentKey`; a failed request changes nothing and is counted)
+  and publishes the index with the cached vectors first, then again
+  (`related.Index.WithVectors`). Selection fuses BM25's order with the
+  embeddings' (`memory.FuseRanks`, centered from
+  `related.CenterMinVectors` vectors); the query's vector is its own
+  issue's in the index, so startRun never calls the endpoint, and a
+  missing vector is BM25, counted
+  (`itervox_related_embedding_fallbacks_total`). Duplicates
+  (`domain.Issue.DuplicatedBy`, Linear's "duplicate" inverse relations;
+  none for GitHub or local issues) are declared links both ways, the
+  reverse derived in the index like a blocker's.
 - `DispatchPressure` records, per tick, whether dispatch was *slot-bound*
   (no free slots with eligible work waiting) or *dependency-bound* (free
   slots that went unused because remaining candidates were blocked). It is
@@ -639,7 +695,8 @@ self-merge (PATH shims for `git`, `gh`, `glab`), and a human approval for
   pre-approves one command for one run, spent by an exclusive marker in the
   run's guardrails dir (`spendPreApproval`). Every answer path — dashboard /
   Mac provide-input and dismiss, tracker reply (`applyReplyChecks`), Slack
-  (`hub.MemberActions`), the hub proxy, `itervox run --approve` — decides
+  (`hub.MemberActions`: buttons, reply boxes and, with personal drafts,
+  thread messages), the hub proxy, `itervox run --approve` — decides
   that one request and never saves a setting or writes WORKFLOW.md, the
   settings or rules layers, playbooks, profiles or the referee policy: those
   writes are admin routes, which the hub refuses. Pinned by
@@ -1117,8 +1174,9 @@ filelock (stdlib, plus winflock on Windows — the cross-process sidecar
 
 metrics (stdlib only — process-wide counters + hand-written Prometheus text
          exposition; a leaf imported by tracker, orchestrator, server,
-         logbuffer and depsanalysis. It imports NO internal package: the
-         View is injected by cmd/itervox from Snapshot(), never cfgMu)
+         logbuffer, depsanalysis, memory and related. It imports NO
+         internal package: the View is injected by cmd/itervox from
+         Snapshot(), never cfgMu)
 
 logging (stdlib only — RedactingHandler / RedactString; imported by agent,
          orchestrator, server and cmd/itervox)
@@ -1143,11 +1201,11 @@ apitokens (stored API tokens + scopes, #214 — imports atomicfs and
 
 memory (managed memory files, BM25/hybrid selection and the `## Memory`
         block — imports atomicfs, config, logging, metrics; imported by
-        orchestrator, server and cmd/itervox)
+        orchestrator, server, related, answers and cmd/itervox)
 
-answers (the answers log and repeated-answer detection — imports
-         atomicfs, logging, memory; imported by orchestrator and
-         cmd/itervox)
+answers (the answers log, repeated-answer detection and the earlier
+         answers drafts keep citing — imports atomicfs, logging, memory;
+         imported by orchestrator and cmd/itervox)
 
 knowledge (the project brief: sources, cited brief compile, staleness,
            proposals, approve/reject, the `## Project context` block —
@@ -1156,9 +1214,10 @@ knowledge (the project brief: sources, cited brief compile, staleness,
            cmd/itervox)
 
 related (related work, docs/design/manager.md §3: the index, the
-         relevance bar and the `## Related work` block — imports logging
-         and memory (BM25 terms and formula); pure, no tracker, files or
-         network; imported by orchestrator and cmd/itervox)
+         relevance bar and the `## Related work` block — imports logging,
+         memory (BM25 terms and formula, int8 vectors, rank fusion) and
+         metrics (its embeddings fallback counter); pure, no tracker,
+         files or network; imported by orchestrator and cmd/itervox)
 
 gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
          & co. and requires a dir; audited by TestNoRawGitExecOutsideGitexec)

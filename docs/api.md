@@ -935,6 +935,7 @@ endpoint.
 | `guardrail_approved` | A guardrail approval was granted | `via` |
 | `policy_changed` | A file that governs agents (WORKFLOW.md, settings or rules layers, playbooks, profiles) changed while runs were active (`source`: `config_watcher`, `dispatch`), or a run's policy fingerprint changed between its start and exit (`source: "run_exit"`) | `source`, `files` (names only; config keys as `config:<key>`), `runIds`, `possiblyAgent` |
 | `lesson_proposed` | A lesson was proposed (or auto-approved) | `outcome`, `memoryId` |
+| `brief_proposed` | An answer the manager's drafts kept citing was proposed for a project brief: in a new proposal (`outcome: "proposed"`) or added to the pending one (`"merged"`); the answer itself stays in the proposal | `project` (the project's slug), `kind` (`answer`), `outcome` |
 | `dispatch_paused` | All dispatch was paused | `reason`, `until` |
 | `dispatch_resumed` | Dispatch resumed (`via`: `operator` or `expired`) | `via` |
 | `review_comment_posted` | An operator's line comment went to the running agent (`via: "agent"`) or the PR (`via: "github"`) (#238) | `via`, `runId` or `prUrl` |
@@ -2725,7 +2726,9 @@ or `"enforced"` (its enforcement suggestion was accepted, #217) with `notHelping
 lesson `analytics`: `{"applied","runs","succeeded","failed"}` (how many runs had it in their prompt,
 and the runs in history that used it by outcome; #217). `lessons` also carries `enforceThreshold`.
 `lesson.trigger` is `input_reply`, `steering`, `failed_then_succeeded`, or since #217
-`reviewer_ask`, `reverted_pr` or `recipe`. Lessons Itervox proposes arrive as `status: "proposed"` entries;
+`reviewer_ask`, `reverted_pr` or `recipe`, or from the answers log `repeated_answer` (a question
+answered the same way on three issues) or `manager_fact` (an earlier answer the manager's drafts
+cited on three issues, where no project brief can hold it). Lessons Itervox proposes arrive as `status: "proposed"` entries;
 approve and reject change the snapshot's `proposedLessons`, which is pushed at once. A promote's `diff`
 is `git diff` of the project file after the move, or the whole file when git does not track it
 yet (`diffNote` says so); outside a git repository it is empty. A file that does not parse is

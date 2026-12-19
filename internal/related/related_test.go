@@ -371,3 +371,43 @@ func BenchmarkSelectLargeCorpus(b *testing.B) {
 		_ = x.Select(q, 5)
 	}
 }
+
+// TestDuplicatesAreDeclaredLinksBothWays (manager.md §3.2, signal 1): the
+// issues the tracker marks as duplicates of this one are declared links
+// ("duplicate of this"), and the issue they duplicate is one for each of
+// them ("this is a duplicate of it", derived from the other side the way
+// a blocker's reverse is). Like every declared link a duplicate always
+// qualifies: before any other signal, when it shares nothing, when it is
+// finished and old, and when the index does not hold it.
+func TestDuplicatesAreDeclaredLinksBothWays(t *testing.T) {
+	old := t0.Add(-200 * 24 * time.Hour)
+	issues := append(filler(8),
+		Issue{Identifier: "DEMO-1", Title: "Export orders as CSV", State: "In Progress", UpdatedAt: t0,
+			DuplicatedBy: []Duplicate{{Identifier: "DEMO-5"}, {Identifier: "OTHER-8", State: "Duplicate", URL: "https://example.test/OTHER-8"}}},
+		Issue{Identifier: "DEMO-5", Title: "Orders spreadsheet download", State: "Duplicate", Terminal: true, UpdatedAt: old},
+		Issue{Identifier: "DEMO-6", Title: "Export orders as CSV faster", State: "Todo", UpdatedAt: t0},
+	)
+	x := Build(Corpus{Issues: issues, Now: t0, MaxAge: 90 * 24 * time.Hour})
+	q := Query{Identifier: "DEMO-1", Title: "Export orders as CSV",
+		DuplicatedBy: []Duplicate{{Identifier: "DEMO-5"}, {Identifier: "OTHER-8", State: "Duplicate", URL: "https://example.test/OTHER-8"}}}
+	got := x.Select(q, 5)
+	require.Len(t, got, 3)
+	assert.Equal(t, "DEMO-5", got[0].Identifier, "declared links first, most recently active first")
+	assert.Equal(t, KindDeclared, got[0].Kind)
+	assert.Equal(t, ReasonDuplicateOfThis, got[0].Reason, "finished long ago and sharing no word: still listed")
+	assert.Equal(t, "Orders spreadsheet download", got[0].Title)
+	assert.Equal(t, "OTHER-8", got[1].Identifier)
+	assert.Equal(t, ReasonDuplicateOfThis, got[1].Reason)
+	assert.Equal(t, "Duplicate", got[1].State, "an issue the index does not hold keeps what the link says")
+	assert.Equal(t, "https://example.test/OTHER-8", got[1].URL)
+	assert.Equal(t, "DEMO-6", got[2].Identifier, "then the text match")
+	assert.Equal(t, KindText, got[2].Kind)
+	assert.Equal(t, []string{"DEMO-5", "OTHER-8"}, ids(x.Select(q, 2)), "a strong text match never pushes a duplicate out")
+
+	back := x.Select(Query{Identifier: "DEMO-5", Title: "Orders spreadsheet download"}, 5)
+	require.NotEmpty(t, back)
+	assert.Equal(t, "DEMO-1", back[0].Identifier)
+	assert.Equal(t, KindDeclared, back[0].Kind)
+	assert.Equal(t, ReasonThisIsDuplicate, back[0].Reason, "derived from DEMO-1's side")
+	assert.Equal(t, "- DEMO-1 · Export orders as CSV · In Progress · this is a duplicate of it", back[0].Line())
+}

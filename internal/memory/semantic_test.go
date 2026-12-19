@@ -68,7 +68,7 @@ func cachedKeys(t *testing.T, wf string, sem *Semantic) map[string]bool {
 	return out
 }
 
-func keyOf(sem *Semantic, e Entry) string { return contentKey(sem.embedder.Name(), entryEmbedText(e)) }
+func keyOf(sem *Semantic, e Entry) string { return ContentKey(sem.embedder.Name(), entryEmbedText(e)) }
 
 // TestMemoryVectorCacheKeptWhenMemoryFileUnparseable: a memory file that
 // fails to parse (a hand edit in progress) contributes nothing to the

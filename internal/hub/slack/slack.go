@@ -26,6 +26,12 @@
 //     reply; never fromAgent); `/itervox steer ISSUE text` goes to POST
 //     /api/v1/sessions/{runId}/message. All through hub.MemberActions: the
 //     member's own API, its route table, the hub's operator token.
+//   - A drafted answer is a ready-to-send reply in the question's thread
+//     (drafts.go). With hub.slack.drafts: personal it is instead an unsent
+//     draft in each signed-in allowed person's own message box, placed
+//     through Slack's MCP server with that person's user token
+//     (personal.go, mcp.go), and the first message an allowed person
+//     writes in the question's thread is the answer (thread.go).
 //   - Every action is logged (Slack user ID, project, issue, action,
 //     outcome; never message text). The tokens are never logged.
 package slack
@@ -89,11 +95,23 @@ type Config struct {
 	DefaultChannel string
 	// KeyPath is the hub-local signing key file (created 0600 on first use).
 	KeyPath string
+	// Drafts is hub.slack.drafts: DraftsThread ("" too), a drafted answer
+	// is a ready-to-send reply in the question's thread; DraftsPersonal,
+	// it is an unsent draft in each signed-in allowed person's own message
+	// box, and a thread message from an allowed person answers (personal.go,
+	// thread.go).
+	Drafts string
+	// UserTokens returns the signed-in people's user tokens by Slack user
+	// ID (`itervox hub slack connect`). It is called for each drafted
+	// answer, so a sign-in or sign-out applies at once. Nil: nobody.
+	UserTokens func() map[string]Secret
 
 	// APIBase is the Web API base URL (DefaultAPIBase); tests point it at a
 	// fake. A response_url must be https://hooks.slack.com/… or on the
 	// APIBase host.
 	APIBase string
+	// MCPURL is Slack's MCP server (DefaultMCPURL); tests point it at a fake.
+	MCPURL string
 	// HTTPClient makes the Web API calls (a 15 s timeout client when nil).
 	HTTPClient *http.Client
 	// Logger receives the channel's logs (slog.Default when nil).
@@ -103,7 +121,14 @@ type Config struct {
 	ReconnectMax time.Duration // reconnect delay cap (2m)
 	ReadIdle     time.Duration // reconnect after this long without a frame (10m)
 	ActionTTL    time.Duration // how long a signed action stays valid (7 days)
+	DraftTimeout time.Duration // placing one drafted answer in everyone's box (30s)
 }
+
+// hub.slack.drafts values.
+const (
+	DraftsThread   = "thread"
+	DraftsPersonal = "personal"
+)
 
 // idRe is a Slack channel, group, DM or user ID.
 var idRe = regexp.MustCompile(`^[CGDUW][A-Z0-9]{2,30}$`)
@@ -131,6 +156,9 @@ func (c Config) Validate() error {
 	}
 	if c.DefaultChannel != "" && !ValidID(c.DefaultChannel) {
 		return errors.New("slack: the default channel is not a Slack channel or user ID")
+	}
+	if c.Drafts != "" && c.Drafts != DraftsThread && c.Drafts != DraftsPersonal {
+		return fmt.Errorf("slack: drafts must be %q or %q", DraftsThread, DraftsPersonal)
 	}
 	if c.KeyPath == "" {
 		return errors.New("slack: no signing key path")
@@ -174,12 +202,22 @@ func New(cfg Config) (*Channel, error) {
 	if cfg.APIBase == "" {
 		cfg.APIBase = DefaultAPIBase
 	}
-	if !strings.HasSuffix(cfg.APIBase, "/") {
-		cfg.APIBase += "/"
+	base, err := apiBaseURL(cfg.APIBase)
+	if err != nil {
+		return nil, err
 	}
-	base, err := url.Parse(cfg.APIBase)
-	if err != nil || base.Host == "" || (base.Scheme != "https" && base.Scheme != "http") {
-		return nil, errors.New("slack: the Web API base is not an http(s) URL")
+	cfg.APIBase = base.String()
+	if cfg.MCPURL == "" {
+		cfg.MCPURL = DefaultMCPURL
+	}
+	if u, err := url.Parse(cfg.MCPURL); err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return nil, errors.New("slack: the MCP server URL is not an http(s) URL")
+	}
+	if cfg.Drafts == "" {
+		cfg.Drafts = DraftsThread
+	}
+	if cfg.DraftTimeout <= 0 {
+		cfg.DraftTimeout = 30 * time.Second
 	}
 	if cfg.ReconnectMin <= 0 {
 		cfg.ReconnectMin = time.Second
@@ -236,6 +274,10 @@ func (c *Channel) allowed(user string) bool {
 // interactive reports whether messages get buttons and reply boxes: only
 // when someone may use them.
 func (c *Channel) interactive() bool { return len(c.cfg.AllowedUsers) > 0 }
+
+// personal reports whether drafted answers go to people's own boxes
+// (hub.slack.drafts: personal).
+func (c *Channel) personal() bool { return c.cfg.Drafts == DraftsPersonal }
 
 // channelFor is the Slack channel of a project ("" when none is set).
 func (c *Channel) channelFor(project string) string {

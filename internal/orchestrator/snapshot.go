@@ -280,6 +280,7 @@ type inputRequiredDisk struct {
 	WorkerHost         string `json:"worker_host,omitempty"`
 	ProfileName        string `json:"profile_name,omitempty"`
 	Reviewer           bool   `json:"reviewer,omitempty"`
+	ProjectSlug        string `json:"project_slug,omitempty"`
 	QuestionCommentKey string `json:"question_comment_key,omitempty"`
 	QuestionCommentID  string `json:"question_comment_id,omitempty"`
 	QuestionAuthorID   string `json:"question_author_id,omitempty"`
@@ -408,6 +409,7 @@ func (o *Orchestrator) saveInputRequiredToDisk(entries map[string]*InputRequired
 			WorkerHost:         v.WorkerHost,
 			ProfileName:        v.ProfileName,
 			Reviewer:           v.Reviewer,
+			ProjectSlug:        v.ProjectSlug,
 			QuestionCommentKey: v.QuestionCommentKey,
 			QuestionCommentID:  v.QuestionCommentID,
 			QuestionAuthorID:   v.QuestionAuthorID,
@@ -516,6 +518,7 @@ func (o *Orchestrator) loadInputRequiredFromDisk(state State) State {
 			WorkerHost:         v.WorkerHost,
 			ProfileName:        v.ProfileName,
 			Reviewer:           v.Reviewer,
+			ProjectSlug:        v.ProjectSlug,
 			QuestionCommentKey: v.QuestionCommentKey,
 			QuestionCommentID:  v.QuestionCommentID,
 			QuestionAuthorID:   v.QuestionAuthorID,
@@ -891,6 +894,7 @@ func copyDomainIssue(issue domain.Issue) domain.Issue {
 	cp := issue
 	cp.Labels = append([]string(nil), issue.Labels...)
 	cp.BlockedBy = copyBlockerRefs(issue.BlockedBy)
+	cp.DuplicatedBy = append([]domain.DuplicateRef(nil), issue.DuplicatedBy...)
 	cp.Comments = append([]domain.Comment(nil), issue.Comments...)
 	cp.Assignees = append([]string(nil), issue.Assignees...) // #198
 	return cp

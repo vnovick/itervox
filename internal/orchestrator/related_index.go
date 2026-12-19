@@ -197,7 +197,9 @@ func (o *Orchestrator) runRelatedIndex(ctx context.Context) {
 }
 
 // buildRelatedIndexOnce builds and publishes the index; a panic is
-// recovered and logged, and the goroutine keeps serving nudges.
+// recovered and logged, and the goroutine keeps serving nudges. With
+// embeddings (related_embed.go) the index is published with the vectors
+// already cached, then embeds what they miss and is published again.
 func (o *Orchestrator) buildRelatedIndexOnce(ctx context.Context) {
 	defer RecoverGoroutine("related-index-build", "", nil)
 	started := time.Now()
@@ -205,8 +207,23 @@ func (o *Orchestrator) buildRelatedIndexOnce(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
+	if r := o.relatedEmb; r != nil {
+		o.relatedIdx.set(idx.WithVectors(r.lookup))
+		if !r.embedMissing(ctx, idx.Embeddable()) || ctx.Err() != nil {
+			logRelatedBuild(o.relatedIdx.index(), started)
+			return
+		}
+		idx = idx.WithVectors(r.lookup)
+	}
 	o.relatedIdx.set(idx)
-	slog.Debug("orchestrator: related-work index built", "issues", idx.Len(), "took", time.Since(started).String())
+	logRelatedBuild(idx, started)
+}
+
+// logRelatedBuild logs a published build at debug level.
+func logRelatedBuild(idx *related.Index, started time.Time) {
+	vectors, centered := idx.Vectors()
+	slog.Debug("orchestrator: related-work index built", "issues", idx.Len(), "vectors", vectors,
+		"centered", centered, "took", time.Since(started).String())
 }
 
 // relatedCorpus gathers what the index is built from. Off the loop: reads
@@ -304,6 +321,18 @@ func relatedIssue(is domain.Issue, terminal []string) related.Issue {
 		out.UpdatedAt = *is.UpdatedAt
 	}
 	out.BlockedBy = relatedBlockers(is.BlockedBy)
+	out.DuplicatedBy = relatedDuplicates(is.DuplicatedBy)
+	return out
+}
+
+// relatedDuplicates are the tracker's duplicates of an issue that name one.
+func relatedDuplicates(refs []domain.DuplicateRef) []related.Duplicate {
+	var out []related.Duplicate
+	for _, d := range refs {
+		if d.Identifier != "" {
+			out = append(out, related.Duplicate{Identifier: d.Identifier, State: d.State, URL: d.URL})
+		}
+	}
 	return out
 }
 

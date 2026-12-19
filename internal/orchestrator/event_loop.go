@@ -1082,6 +1082,7 @@ func recoverInputRequired(issue domain.Issue, detailed *domain.Issue, dismissed 
 		Identifier:         issue.Identifier,
 		Context:            questionCtx,
 		BranchName:         branchNameValue(issue.BranchName),
+		ProjectSlug:        issue.ProjectSlug,
 		QuestionCommentID:  questionComment.ID,
 		QuestionAuthorID:   questionComment.AuthorID,
 		QuestionAuthorName: questionComment.AuthorName,

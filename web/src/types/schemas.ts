@@ -2035,6 +2035,7 @@ export const LESSON_TRIGGERS = [
   'reverted_pr',
   'recipe',
   'repeated_answer',
+  'manager_fact',
 ] as const;
 
 // #217 — the enforcement Itervox suggests for a lesson seen enough times.
@@ -2731,8 +2732,23 @@ const knowledgeKeyList = z
   .nullish()
   .transform((v) => v ?? []);
 
+// What a brief section cites: a tracker source, or an answer from the
+// answers log (the section of answers the manager keeps using,
+// docs/design/manager.md §5).
+export const KNOWLEDGE_CITATION_KINDS = [
+  'project',
+  'initiative',
+  'document',
+  'milestone',
+  'answer',
+] as const;
+
+// Why a proposal was drafted: no approved brief yet, changed tracker
+// sources, or only answers the manager keeps using to add.
+export const KNOWLEDGE_PROPOSAL_REASONS = ['new', 'stale', 'facts'] as const;
+
 export const KnowledgeCitationSchema = z.object({
-  kind: z.string(),
+  kind: tolerantEnum('knowledge.citation.kind', KNOWLEDGE_CITATION_KINDS, 'document'),
   id: z.string(),
   title: z.string().optional(),
   url: z.string().optional(),
@@ -2753,7 +2769,7 @@ export const KnowledgeProposalSchema = z.object({
   createdAt: z.string(),
   draftedBy: z.string(),
   fingerprint: z.string(),
-  reason: z.string(),
+  reason: tolerantEnum('knowledge.proposal.reason', KNOWLEDGE_PROPOSAL_REASONS, 'new'),
   brief: z.string(),
   sources: z
     .array(KnowledgeCitationSchema)
@@ -2779,6 +2795,11 @@ export const KnowledgeProjectSchema = z.object({
     error: z.string().optional(),
   }),
   proposal: KnowledgeProposalSchema.optional(),
+  // The answers the proposal adds to the approved brief.
+  addedAnswers: z
+    .array(KnowledgeCitationSchema)
+    .nullish()
+    .transform((v) => v ?? []),
   error: z.string().optional(),
 });
 export type KnowledgeProject = z.infer<typeof KnowledgeProjectSchema>;

@@ -90,15 +90,42 @@ func (x *Index) textScores(stems []string) map[int]*textScore {
 	return out
 }
 
+// textHit is one issue's BM25 text match.
+type textHit struct {
+	// i is the issue's entry.
+	i int
+	// tier is 0 when what its work changes matches, 1 when only its
+	// description does.
+	tier  int
+	score float64
+	// hit are the stems it shares with the query.
+	hit []string
+}
+
+// byHitStrength orders BM25 matches the way byStrength orders candidates:
+// tier, score, recency, then identifier.
+func (x *Index) byHitStrength(a, b textHit) int {
+	ea, eb := &x.entries[a.i], &x.entries[b.i]
+	return cmp.Or(cmp.Compare(a.tier, b.tier), cmp.Compare(b.score, a.score),
+		eb.activity.Compare(ea.activity), cmp.Compare(ea.Identifier, eb.Identifier))
+}
+
+// sharesReason is a BM25 match's reason: the words it shares with q.
+func (x *Index) sharesReason(hit []string, words map[string]string) string {
+	return "shares: " + strings.Join(x.sharedWords(hit, words), ", ")
+}
+
 // textMatches is the issues whose text matches q's, at most maxTextMatches,
-// each scoring at least half the best match.
+// each scoring at least half the best match: BM25's score, or with
+// embeddings (a hybrid index and a vector for q's issue) the fused one
+// (embed.go). Only the picked matches are made into items.
 func (x *Index) textMatches(q Query, seen map[string]bool) []candidate {
 	stems, words := x.queryTerms(q)
-	if len(stems) == 0 {
+	qv, own, hybrid := x.queryVector(q)
+	if len(stems) == 0 && !hybrid {
 		return nil
 	}
-	var all []candidate
-	best := 0.0
+	var hits []textHit
 	for i, s := range x.textScores(stems) {
 		e := x.entries[i]
 		total := s.change + s.desc
@@ -109,22 +136,29 @@ func (x *Index) textMatches(q Query, seen map[string]bool) []candidate {
 		if s.change > 0 {
 			tier = 0
 		}
-		all = append(all, candidate{
-			item:  x.item(i, q, KindText, "shares: "+strings.Join(x.sharedWords(s.hit, words), ", ")),
-			score: total, tier: tier, activity: e.activity,
-		})
-		best = max(best, total)
+		hits = append(hits, textHit{i: i, tier: tier, score: total, hit: s.hit})
 	}
-	slices.SortFunc(all, byStrength)
+	slices.SortFunc(hits, x.byHitStrength)
+	if hybrid {
+		if out, ok := x.fusedTextMatches(q, seen, hits, words, qv, own); ok {
+			return out
+		}
+	}
+	best := 0.0
+	for _, h := range hits {
+		best = max(best, h.score)
+	}
 	var out []candidate
-	for _, c := range all {
+	for _, h := range hits {
 		if len(out) == maxTextMatches {
 			break
 		}
-		if seen[c.item.Identifier] || c.score < best*scoreBar {
+		e := &x.entries[h.i]
+		if seen[e.Identifier] || h.score < best*scoreBar {
 			continue
 		}
-		out = append(out, c)
+		out = append(out, candidate{item: x.item(h.i, q, KindText, x.sharesReason(h.hit, words)),
+			score: h.score, tier: h.tier, activity: e.activity})
 	}
 	return out
 }
