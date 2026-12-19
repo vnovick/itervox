@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -304,6 +305,8 @@ func (a *researchAdapter) readAnswer(ctx context.Context, id string) (server.Wor
 // researchPlanText is a plan as plain text: what it proposes, not an
 // instruction to follow it (an approved plan's handoff tells its own
 // issue's worker to; another issue's reader must not take that as its own).
+// Steps' tags, the flow and the decisions read as the handoff reads them
+// (issueplan.StepTags, FlowLines, Decision).
 func researchPlanText(p issueplan.Plan) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Plan for %s: %s", p.Identifier, p.Status)
@@ -324,11 +327,8 @@ func researchPlanText(p issueplan.Plan) string {
 		b.WriteString("\nSteps:\n")
 		for i, s := range p.Steps {
 			fmt.Fprintf(&b, "%d. %s", i+1, s.Title)
-			if s.Size != "" {
-				b.WriteString(" (size " + s.Size + ")")
-			}
-			if s.Shared {
-				b.WriteString(" (changes shared code)")
+			if tags := issueplan.StepTags(s); tags != "" {
+				b.WriteString(" (" + tags + ")")
 			}
 			b.WriteString("\n")
 			if d := strings.TrimSpace(s.Detail); d != "" {
@@ -339,14 +339,13 @@ func researchPlanText(p issueplan.Plan) string {
 			}
 		}
 	}
+	if lines := issueplan.FlowLines(p); len(lines) > 0 {
+		b.WriteString("\nFlow:\n- " + strings.Join(lines, "\n- ") + "\n")
+	}
 	if len(p.Questions) > 0 {
 		b.WriteString("\nDecisions:\n")
 		for _, q := range p.Questions {
-			ans := strings.TrimSpace(p.Answers[q.ID])
-			if ans == "" {
-				ans = "not decided"
-			}
-			fmt.Fprintf(&b, "- %s\n  Decision: %s\n", q.Text, ans)
+			fmt.Fprintf(&b, "- %s\n  Decision: %s\n", q.Text, cmp.Or(issueplan.Decision(p, q), "not decided"))
 		}
 	}
 	for _, l := range []struct {

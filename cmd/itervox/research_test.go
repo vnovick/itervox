@@ -682,6 +682,34 @@ func TestResearchReadWorkEachKind(t *testing.T) {
 	}
 }
 
+// TestResearchPlanTextShowsWhatTheHandoffShows: read-work's plan text
+// carries what the approved plan's handoff carries (the flow, a
+// recommendation the operator did not overrule, the steps' tags), as
+// information: never the handoff's instructions to the issue's own worker.
+func TestResearchPlanTextShowsWhatTheHandoffShows(t *testing.T) {
+	rec := 1
+	p := issueplan.Plan{Identifier: "ENG-3", Status: issueplan.StatusApproved, Revision: 1, Grounded: true,
+		Summary: "Post through the outbox.",
+		Steps:   []issueplan.Step{{ID: "s1", Title: "Add lookup", Detail: "by key", Files: []string{"a.go"}, Size: "S", Shared: true}},
+		Flow: &issueplan.Flow{Nodes: []issueplan.FlowNode{{ID: "a", Label: "Outbox", Status: issueplan.NodeChanged}, {ID: "b", Label: "Tracker", Status: issueplan.NodeExternal}},
+			Edges: []issueplan.FlowEdge{{From: "a", To: "b", Label: "post", New: true}}},
+		Questions: []issueplan.Question{
+			{ID: "q1", Text: "Log every retry?", Options: []string{"a", "b"}, Recommended: &rec},
+			{ID: "q2", Text: "Name the queue?"},
+		},
+	}
+	text := researchPlanText(p)
+	handoff := issueplan.RenderHandoff(p)
+	for _, want := range []string{"Outbox (changed) → Tracker (post) [new]", "b (the planner's recommendation", "(size S, changes shared code)"} {
+		assert.Contains(t, handoff, want)
+		assert.Contains(t, text, want, "research shows what the handoff shows")
+	}
+	assert.Contains(t, text, "- Name the queue?\n  Decision: not decided")
+	for _, instruction := range []string{"Follow it", "choose the safest option", "say which in your handoff", "Run these"} {
+		assert.NotContains(t, text, instruction)
+	}
+}
+
 // TestResearchReportsWhatItCouldNotRead: a source that fails is named and
 // the rest still answer (a tracker outage leaves plans, handoffs, pull
 // requests, memory and answers searchable); a failed by-ID read returns the
