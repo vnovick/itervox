@@ -9,12 +9,19 @@ import { authedFetch } from '../../auth/authedFetch';
 import { ApiError } from '../../auth/apiRequest';
 import { useItervoxStore } from '../../store/itervoxStore';
 import { useToastStore } from '../../store/toastStore';
-import { draftPlanJson } from '../../components/itervox/plan/__tests__/planFixture';
 import {
+  draftPlanJson,
+  hotspotPlanJson,
+  makePlan,
+} from '../../components/itervox/plan/__tests__/planFixture';
+import { PlanSchema } from '../../types/schemas';
+import {
+  PLAN_HOTSPOTS_POLL_MS,
   PLAN_KEY,
   PLAN_POLL_MS,
   planErrorCode,
   planErrorMessage,
+  planRefetchMs,
   useApprovePlan,
   useDiscardPlan,
   useDraftPlan,
@@ -104,6 +111,44 @@ describe('usePlan', () => {
     expect(calls).toBe(3);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(PLAN_POLL_MS * 3);
+    });
+    expect(mockFetch.mock.calls.length).toBe(calls);
+  });
+});
+
+describe('planRefetchMs', () => {
+  it('re-reads a drafting plan, and one with steps while its hotspots are pending', () => {
+    const pending = { ...hotspotPlanJson, hotspots: { status: 'pending' } };
+    expect(planRefetchMs(makePlan({ status: 'drafting' }))).toBe(PLAN_POLL_MS);
+    expect(planRefetchMs(PlanSchema.parse(pending))).toBe(PLAN_HOTSPOTS_POLL_MS);
+    expect(planRefetchMs(makePlan({ hotspots: { status: 'pending' } }))).toBe(false); // no steps
+    expect(planRefetchMs(PlanSchema.parse(hotspotPlanJson))).toBe(false); // ready
+    expect(planRefetchMs(PlanSchema.parse(draftPlanJson))).toBe(false); // no hotspots served
+    expect(planRefetchMs(null)).toBe(false);
+    expect(planRefetchMs(undefined)).toBe(false);
+  });
+
+  it('polls every 10 s while the hotspots are pending and stops once they are ready', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mockFetch
+      .mockResolvedValueOnce(json({ ...hotspotPlanJson, hotspots: { status: 'pending' } }))
+      .mockResolvedValue(json(hotspotPlanJson));
+    const { result } = renderHook(() => usePlan('DEMO-12'), { wrapper });
+    await waitFor(() => {
+      expect(result.current.data?.hotspots?.status).toBe('pending');
+    });
+    expect(PLAN_HOTSPOTS_POLL_MS).toBe(10_000);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PLAN_HOTSPOTS_POLL_MS);
+    });
+    await waitFor(() => {
+      expect(result.current.data?.hotspots?.status).toBe('ready');
+    });
+    expect(result.current.data?.steps[0]?.hotspots).toHaveLength(2);
+    const calls = mockFetch.mock.calls.length;
+    expect(calls).toBe(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PLAN_HOTSPOTS_POLL_MS * 3);
     });
     expect(mockFetch.mock.calls.length).toBe(calls);
   });
