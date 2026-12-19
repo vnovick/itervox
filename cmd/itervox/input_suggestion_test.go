@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"io"
@@ -80,6 +81,35 @@ func TestInputRequiredRowCarriesTheDraft(t *testing.T) {
 	assert.Nil(t, rows[1].Suggestion)
 	rows[0].Suggestion.Sources[0] = "changed"
 	assert.Equal(t, "DEMO-9", s.Sources[0])
+}
+
+// TestRunContextRowCarriesTheDraft: the run context row (GET
+// /api/v1/issues/{identifier}/context, where the hub's Slack channel
+// reads run.suggestion) carries the question's draft, as a copy.
+func TestRunContextRowCarriesTheDraft(t *testing.T) {
+	at := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	s := &orchestrator.InputSuggestion{Text: "Round half-up.", Sources: []string{"DEMO-9"}, DraftedBy: "manager", DraftedAt: at}
+	row := runContextRow(orchestrator.RunContextView{PendingInput: "Round?", Suggestion: s})
+	require.NotNil(t, row.Suggestion, "the row carries the draft")
+	assert.Equal(t, server.InputSuggestionView{Text: "Round half-up.", Sources: []string{"DEMO-9"}, DraftedBy: "manager", DraftedAt: at}, *row.Suggestion)
+
+	raw, err := json.Marshal(row)
+	require.NoError(t, err)
+	var wire struct {
+		Suggestion struct {
+			Text      string   `json:"text"`
+			Sources   []string `json:"sources"`
+			DraftedBy string   `json:"draftedBy"`
+		} `json:"suggestion"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &wire))
+	assert.Equal(t, "Round half-up.", wire.Suggestion.Text)
+	assert.Equal(t, []string{"DEMO-9"}, wire.Suggestion.Sources)
+	assert.Equal(t, "manager", wire.Suggestion.DraftedBy)
+
+	row.Suggestion.Sources[0] = "changed"
+	assert.Equal(t, "DEMO-9", s.Sources[0])
+	assert.Nil(t, runContextRow(orchestrator.RunContextView{PendingInput: "Colour?"}).Suggestion)
 }
 
 // TestSuggestInputAdapterErrors: the adapter turns the orchestrator's

@@ -159,6 +159,29 @@ func TestSuggestionSurvivesRestart(t *testing.T) {
 	assert.Equal(t, "DEMO-9", state.InputRequiredIssues["ENG-1"].Suggestion.Sources[0], "the snapshot owns its copy")
 }
 
+// TestRunContextCarriesTheDraft: the issue's run context (GET
+// /api/v1/issues/{identifier}/context, where the hub's Slack channel
+// reads it) carries the waiting question's draft, as a copy.
+func TestRunContextCarriesTheDraft(t *testing.T) {
+	o, state := suggestionRig(t)
+	state.RunContexts = map[string]RunContext{"run-1": {RunID: "run-1", Identifier: "ENG-1", FinishedAt: time.Now()}}
+	state = suggest(t, o, state, "ENG-1", InputSuggestion{Text: "Round half-up.", Sources: []string{"DEMO-9"}, DraftedBy: "manager", RunID: "run-m"})
+	o.storeSnap(state)
+
+	v, ok := o.RunContext("ENG-1")
+	require.True(t, ok)
+	require.NotNil(t, v.Suggestion, "the run context carries the draft")
+	assert.Equal(t, *state.InputRequiredIssues["ENG-1"].Suggestion, *v.Suggestion)
+	assert.Equal(t, "Round half-up.", v.Suggestion.Text)
+	assert.Equal(t, []string{"DEMO-9"}, v.Suggestion.Sources)
+	assert.Equal(t, "manager", v.Suggestion.DraftedBy)
+
+	v.Suggestion.Sources[0] = "changed"
+	again, _ := o.RunContext("ENG-1")
+	assert.Equal(t, "DEMO-9", again.Suggestion.Sources[0], "each view owns its copy")
+	assert.Equal(t, "DEMO-9", state.InputRequiredIssues["ENG-1"].Suggestion.Sources[0])
+}
+
 // TestAnswersAreLoggedWithTheDraftOutcome: each answered question is
 // appended to the answers log with how it arrived and what the person did
 // with the draft; an opposite answer counts as their own.
