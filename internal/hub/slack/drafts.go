@@ -215,12 +215,12 @@ func (c *Channel) renderDraft(ctx context.Context, n hub.Notification, channel s
 	if d == nil {
 		return message{}, false, nil
 	}
-	key := requestKey(ref.Project, n.Identifier, rc.Run.RunID)
+	key := requestKey(ref.Project, n.Identifier, rc.requestRun())
 	known, have := c.requestRefOf(key)
 	if have && known.drafted && known.channel == channel {
 		return message{}, false, nil // already shown here
 	}
-	box, ok := c.replyBox(ref, n.Identifier, rc.Run.RunID, "Send this answer (edit it first if you like)", draftInitialValue(d))
+	box, ok := c.replyBox(ref, n.Identifier, rc.requestRun(), "Send this answer (edit it first if you like)", draftInitialValue(d))
 	if !ok {
 		return message{}, false, nil
 	}

@@ -180,6 +180,95 @@ func TestSlackReplyIsHumanNotAgent(t *testing.T) {
 	assert.Len(t, alpha.writes(), 1)
 }
 
+// replyBoxOf is the signed value of a message's reply box; ok is false
+// when the message has none.
+func replyBoxOf(m postedMsg) (string, bool) {
+	for _, b := range m.Blocks {
+		if b["type"] == "input" {
+			v, _ := b["block_id"].(string)
+			return v, v != ""
+		}
+	}
+	return "", false
+}
+
+// TestSlackReplyFollowsTheQuestionNotTheHelpersRun: once the manager's
+// input_required helper runs on an issue, the member's run context names
+// the helper's run (runId) and the run that asked (pendingRunId). A reply
+// binds to the run that asked, so the question keeps a working reply box
+// while the helper runs and after it ran, and its draft still threads
+// under it; each answer is a person's provide-input via "slack". A box
+// whose run did not ask the waiting question answers nothing, and a member
+// that does not name the run that asked is read as before.
+func TestSlackReplyFollowsTheQuestionNotTheHelpersRun(t *testing.T) {
+	rigFor := func(t *testing.T) (*rig, *fakeProject) {
+		r := newRig(t, func(c *Config) { c.Channels = map[string]string{"alpha": "C0ALPHA"} }, "alpha")
+		return r, r.members.project("alpha")
+	}
+	answer := func(t *testing.T, r *rig, p *fakeProject, msg postedMsg, text string) {
+		t.Helper()
+		box, ok := replyBoxOf(msg)
+		require.True(t, ok, "the message has a reply box: %v", msg.Blocks)
+		r.click("e1", "U0ALLOWED", actionReply, box, text, msg)
+		writes := r.waitWrites(p, 1)
+		assert.Equal(t, "/api/v1/issues/ENG-1/provide-input", writes[0].Path)
+		assert.JSONEq(t, `{"message":"`+text+`","via":"slack"}`, writes[0].Body)
+	}
+
+	t.Run("question posted while the helper runs", func(t *testing.T) {
+		r, alpha := rigFor(t)
+		alpha.set(func() {
+			alpha.pending["ENG-1"], alpha.live["ENG-1"], alpha.runIDs["ENG-1"] = "Which database?", true, "run-helper"
+		})
+		r.send(inputNotification("alpha", "ENG-1")) // names run-ENG-1, the run that asked
+		q := r.lastPost()
+		assert.Contains(t, fmt.Sprint(q.Blocks), ">Which database?", "the question is shown")
+		answer(t, r, alpha, q, "Postgres")
+	})
+	t.Run("box signed before the helper ran", func(t *testing.T) {
+		r, alpha := rigFor(t)
+		alpha.set(func() { alpha.pending["ENG-1"] = "Which database?" })
+		r.send(inputNotification("alpha", "ENG-1"))
+		q := r.lastPost()
+		alpha.set(func() { alpha.runIDs["ENG-1"] = "run-helper" }) // it ran and exited since
+		answer(t, r, alpha, q, "Postgres")
+	})
+	t.Run("draft threads under its question while the helper runs", func(t *testing.T) {
+		r, alpha := rigFor(t)
+		alpha.set(func() {
+			alpha.pending["ENG-1"], alpha.live["ENG-1"], alpha.runIDs["ENG-1"] = "Which database?", true, "run-helper"
+		})
+		r.send(inputNotification("alpha", "ENG-1"))
+		q := r.lastPost()
+		alpha.set(func() { alpha.drafts["ENG-1"] = map[string]any{"text": "Postgres"} })
+		r.send(draftNotification("alpha", "ENG-1"))
+		d := r.lastPost()
+		assert.Equal(t, q.TS, d.ThreadTS, "the draft is a reply in the question's thread")
+		answer(t, r, alpha, d, "Postgres")
+	})
+	t.Run("box whose run did not ask the waiting question", func(t *testing.T) {
+		r, alpha := rigFor(t)
+		alpha.set(func() { alpha.pending["ENG-1"] = "Which database?" })
+		r.send(inputNotification("alpha", "ENG-1"))
+		q := r.lastPost()
+		box, ok := replyBoxOf(q)
+		require.True(t, ok)
+		// The context's own run is still the box's, but a later run asked
+		// the question that waits now: pendingRunId decides.
+		alpha.set(func() { alpha.asked["ENG-1"] = "run-later" })
+		r.click("e1", "U0ALLOWED", actionReply, box, "Postgres", q)
+		assert.Equal(t, msgHandled, r.waitResponses(1)[0])
+		time.Sleep(100 * time.Millisecond)
+		assert.Empty(t, alpha.writes(), "it answers nothing")
+	})
+	t.Run("member that does not name the run that asked", func(t *testing.T) {
+		r, alpha := rigFor(t)
+		alpha.set(func() { alpha.pending["ENG-1"], alpha.asked["ENG-1"] = "Which database?", "" })
+		r.send(inputNotification("alpha", "ENG-1"))
+		answer(t, r, alpha, r.lastPost(), "Postgres")
+	})
+}
+
 // TestSlackRejectsUsersOutsideAllowList (#230): a user outside
 // hub.slack.allowed_users gets an ephemeral "not allowed" and nothing
 // reaches a member; with an empty allow-list nobody may act and messages

@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,6 +56,9 @@ type runContext struct {
 		Live            bool   `json:"live"`
 		PendingInput    string `json:"pendingInput"`
 		PendingApproval bool   `json:"pendingApproval"`
+		// PendingRunID is the run that asked the pending request; RunID
+		// can be a later run (an input_required helper that ran since).
+		PendingRunID string `json:"pendingRunId"`
 		// PendingReasons say why a held push needs a person (one line
 		// each, file and line), guardrails.lanes.
 		PendingReasons []string `json:"pendingReasons"`
@@ -106,12 +110,19 @@ func retryable(status int, err error) bool {
 }
 
 // pending reports whether the run context still waits on the request a
-// signed action was issued for.
+// signed action was issued for: one of that kind, asked by runID.
 func (rc runContext) pending(kind, runID string) bool {
 	if rc.Run == nil || rc.Run.PendingInput == "" || rc.Run.PendingApproval != (kind == kindApproval) {
 		return false
 	}
-	return runID == "" || rc.Run.RunID == runID
+	return runID == "" || rc.requestRun() == runID
+}
+
+// requestRun is the run the pending request belongs to, which a reply box
+// or a decision is signed for: the run that asked, or — from a member that
+// does not name it — the run context's own run.
+func (rc runContext) requestRun() string {
+	return cmp.Or(rc.Run.PendingRunID, rc.Run.RunID)
 }
 
 // Send implements hub.Channel: one chat.postMessage per destination
@@ -279,7 +290,7 @@ func (c *Channel) requestBlocks(ctx context.Context, n hub.Notification) request
 	if kind == kindApproval {
 		value, err := c.sign(action{
 			Kind: kind, Project: ref.Project, MemberKey: ref.Key(), Identifier: n.Identifier,
-			RunID: rc.Run.RunID, Expires: c.now().Add(c.cfg.ActionTTL),
+			RunID: rc.requestRun(), Expires: c.now().Add(c.cfg.ActionTTL),
 		})
 		if err != nil {
 			return out
@@ -295,12 +306,12 @@ func (c *Channel) requestBlocks(ctx context.Context, n hub.Notification) request
 		out.blocks = append(out.blocks, draftBlocks(d)...)
 		label, initial, out.drafted = "Send this answer (edit it first if you like)", draftInitialValue(d), true
 	}
-	box, ok := c.replyBox(ref, n.Identifier, rc.Run.RunID, label, initial)
+	box, ok := c.replyBox(ref, n.Identifier, rc.requestRun(), label, initial)
 	if !ok {
 		return out
 	}
 	out.blocks = append(out.blocks, box)
-	out.key = requestKey(ref.Project, n.Identifier, rc.Run.RunID)
+	out.key = requestKey(ref.Project, n.Identifier, rc.requestRun())
 	return out
 }
 
