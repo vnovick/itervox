@@ -270,15 +270,20 @@ func TestNoRelatedBlockIsByteIdenticalToBefore(t *testing.T) {
 // TestRelatedBlockHasNoForeignIssueText (manager.md §3.1, the goal-chain
 // rule): another issue's description, comments, plan text and secrets never
 // reach a run's prompt through related work, nor the dashboard's related
-// route; the block names the issues by title and link only.
+// route; the block names the issues by title and link only. The route
+// serves what a run gets, the goal chain's parent (cached by the issue's
+// tracker id) included, also for an issue that is not running.
 func TestRelatedBlockHasNoForeignIssueText(t *testing.T) {
 	f := newRelatedFixture(t, false)
 	f.mt.AddHumanComment("id3", "FOREIGN-COMMENT-MARK on ENG-3")
+	f.o.knowledgeCache.putChain("id1", domain.GoalChain{Parents: []domain.GoalLink{
+		{Kind: "parent", Identifier: "ENG-50", URL: "https://linear.app/x/ENG-50"}}}, time.Now())
 	f.build(t)
 	p, entry := f.render(t)
 	require.Contains(t, p, related.Heading)
 	require.Contains(t, entry.RelatedIDs, "ENG-2")
 	require.Contains(t, entry.RelatedIDs, "ENG-3")
+	require.Contains(t, entry.RelatedIDs, "ENG-50", "the goal chain's parent")
 	assert.Contains(t, p, "Add CSV parser", "titles are printed")
 	for _, mark := range relatedForeignMarks {
 		assert.NotContains(t, p, mark, "foreign text reached the prompt")

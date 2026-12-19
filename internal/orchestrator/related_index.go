@@ -317,7 +317,7 @@ func (o *Orchestrator) relatedCorpus(ctx context.Context, now time.Time) (relate
 // the way research dates an issue.
 func relatedIssue(is domain.Issue, terminal []string) related.Issue {
 	out := related.Issue{
-		Identifier: is.Identifier, Title: is.Title, State: is.State,
+		ID: is.ID, Identifier: is.Identifier, Title: is.Title, State: is.State,
 		Terminal: domain.IsTerminalState(is.State, terminal),
 	}
 	if is.Description != nil {

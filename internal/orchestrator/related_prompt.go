@@ -168,7 +168,8 @@ func (o *Orchestrator) RelatedWork(ctx context.Context, identifier string) Relat
 	issueID, base, ok := relatedRunningBase(snap, identifier)
 	if !ok {
 		if is, found := idx.Lookup(identifier); found {
-			base, ok = related.Query{Identifier: is.Identifier, Title: is.Title, Description: is.Description, BlockedBy: is.BlockedBy}, true
+			issueID, ok = is.ID, true
+			base = related.Query{Identifier: is.Identifier, Title: is.Title, Description: is.Description, BlockedBy: is.BlockedBy}
 		}
 	}
 	if !ok && o.tracker != nil {

@@ -65,6 +65,9 @@ type Blocker struct {
 
 // Issue is one tracked issue as the index holds it.
 type Issue struct {
+	// ID is the tracker's id of the issue, for the caller's own look-ups
+	// (the goal chain is cached by it); never printed.
+	ID         string
 	Identifier string
 	Title      string
 	// Description is indexed for text similarity and never printed.
