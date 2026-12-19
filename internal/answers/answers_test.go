@@ -94,6 +94,33 @@ func TestDraftOutcome(t *testing.T) {
 		"the opposite of the draft is not an edit of it")
 }
 
+// TestEntryIDIsStableAndCitable: an answer's id depends only on its time,
+// issue and answer (12 hex digits, the same after a write and a read), and
+// a draft cites it as answer:<id>.
+func TestEntryIDIsStableAndCitable(t *testing.T) {
+	at := time.Date(2026, 12, 18, 12, 0, 0, 123456789, time.FixedZone("x", 3600))
+	l := testLog(t, at)
+	stored, err := l.Append(Entry{At: at, Identifier: "DEMO-9", Question: "Round totals?", Answer: "Half-up to the cent.", Via: "dashboard"})
+	require.NoError(t, err)
+	read, err := l.Read()
+	require.NoError(t, err)
+	require.Len(t, read, 1)
+	id := EntryID(stored)
+	assert.Len(t, id, 12)
+	assert.Equal(t, id, EntryID(read[0]), "the same id after the entry was read back")
+	other := stored
+	other.Answer = "Half-even."
+	assert.NotEqual(t, id, EntryID(other))
+
+	got, ok := CitedAnswer(" " + SourcePrefix + strings.ToUpper(id) + " ")
+	assert.True(t, ok)
+	assert.Equal(t, id, got)
+	for _, src := range []string{"DEMO-9", "issue:DEMO-9", "answer:", "https://example.com/answer:1"} {
+		_, ok := CitedAnswer(src)
+		assert.False(t, ok, src)
+	}
+}
+
 // appendOne is Append without the stored entry.
 func appendOne(l *Log, e Entry) error {
 	_, err := l.Append(e)

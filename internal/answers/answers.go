@@ -13,6 +13,8 @@ package answers
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,6 +71,27 @@ type Entry struct {
 	Draft string `json:"draft,omitempty"`
 	// DraftedBy is the profile that drafted it.
 	DraftedBy string `json:"draftedBy,omitempty"`
+}
+
+// SourcePrefix starts a draft source that cites an answer in the log:
+// "answer:<EntryID>", the research action's work id for it.
+const SourcePrefix = "answer:"
+
+// EntryID names an answer: the first 12 hex digits of the SHA-256 of its
+// time, issue and answer. It is stable while the entry is in the log, since
+// entries are only appended or pruned. The research action offers it
+// (answer:<id>), and drafts cite it by it.
+func EntryID(e Entry) string {
+	sum := sha256.Sum256([]byte(e.At.UTC().Format(time.RFC3339Nano) + "\x00" + e.Identifier + "\x00" + e.Answer))
+	return hex.EncodeToString(sum[:6])
+}
+
+// CitedAnswer is the id of the answer a draft source cites ("answer:<id>"),
+// lower-cased; ok is false for any other source.
+func CitedAnswer(source string) (id string, ok bool) {
+	id, ok = strings.CutPrefix(strings.TrimSpace(source), SourcePrefix)
+	id = strings.ToLower(strings.TrimSpace(id))
+	return id, ok && id != ""
 }
 
 // DraftOutcome classifies an answer against the draft it may have started
