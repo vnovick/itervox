@@ -117,6 +117,34 @@ func TestSlackDraftSendIsAPersonsAnswer(t *testing.T) {
 	assert.Len(t, alpha.writes(), 1, "the question was answered once")
 }
 
+// TestSlackQuestionBoxAnswerMarksTheDraftAnswered: a person who writes
+// their own answer in the question's box (the draft waiting in its
+// thread) answers once, via "slack"; both messages are then marked
+// answered, so the draft's box no longer looks pending, and it answers
+// nothing more.
+func TestSlackQuestionBoxAnswerMarksTheDraftAnswered(t *testing.T) {
+	r, alpha, question, draft := questionThenDraft(t)
+	r.click("e1", "U0ALLOWED", actionReply, control(t, question, actionReply), "MySQL", question)
+	writes := r.waitWrites(alpha, 1)
+	require.Len(t, writes, 1)
+	assert.Equal(t, "/api/v1/issues/ENG-1/provide-input", writes[0].Path)
+	assert.JSONEq(t, `{"message":"MySQL","via":"slack"}`, writes[0].Body)
+
+	var updates []postedMsg
+	require.Eventually(t, func() bool { _, updates, _, _ = r.slack.snapshot(); return len(updates) >= 2 },
+		5*time.Second, 10*time.Millisecond, "both messages are marked answered")
+	marked := map[string]bool{}
+	for _, u := range updates {
+		marked[u.TS] = true
+		assert.Contains(t, u.Text, "Answered by <@U0ALLOWED> in Slack")
+	}
+	assert.Equal(t, map[string]bool{question.TS: true, draft.TS: true}, marked)
+
+	r.click("e2", "U0ALLOWED", actionReply, control(t, draft, actionReply), "Postgres, as on ENG-9.", draft)
+	assert.Equal(t, msgHandled, r.waitResponses(1)[0])
+	assert.Len(t, alpha.writes(), 1, "the question was answered once")
+}
+
 // TestSlackDraftAlreadyThereFillsTheQuestionsBox: when the draft is there
 // as the question's message is built (a retry after Slack was unreachable),
 // the question's own box opens with it and no thread reply follows.
