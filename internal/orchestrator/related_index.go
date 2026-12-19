@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/guardrails"
 	"github.com/vnovick/itervox/internal/logging"
@@ -241,9 +242,12 @@ func (o *Orchestrator) relatedCorpus(ctx context.Context, now time.Time) related
 			byID[r.Issue.Identifier] = r.Issue
 		}
 	}
+	// Bounded before multiplying (config caps it at load, a cfg built in
+	// code is capped here), so the age limit never wraps.
+	maxAge := time.Duration(min(o.cfg.Related.MaxAgeDays, config.MaxRelatedMaxAgeDays)) * 24 * time.Hour
 	c := related.Corpus{
 		Now:      now,
-		MaxAge:   time.Duration(o.cfg.Related.MaxAgeDays) * 24 * time.Hour,
+		MaxAge:   maxAge,
 		Handoffs: map[string][]string{},
 		Diffs:    map[string][]string{},
 	}

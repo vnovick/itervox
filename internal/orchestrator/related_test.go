@@ -554,3 +554,15 @@ func TestRelatedPollFeedsTheIndexWithoutAListing(t *testing.T) {
 	g.o.noteRelatedPoll(&trackerPollResult{FetchRan: true, Issues: relatedIssues()})
 	assert.Empty(t, g.o.relatedIdx.polledIssues(), "the listing holds them already")
 }
+
+// TestRelatedCorpusMaxAgeNeverWraps: a huge related.max_age_days never
+// wraps the age limit into a negative or tiny duration.
+func TestRelatedCorpusMaxAgeNeverWraps(t *testing.T) {
+	f := newRelatedFixture(t, false)
+	for _, days := range []int{106752, 213504} {
+		f.cfg.Related.MaxAgeDays = days
+		assert.Equal(t, config.MaxRelatedMaxAgeDays*24*time.Hour, f.o.relatedCorpus(t.Context(), time.Now()).MaxAge, days)
+	}
+	f.cfg.Related.MaxAgeDays = 90
+	assert.Equal(t, 90*24*time.Hour, f.o.relatedCorpus(t.Context(), time.Now()).MaxAge)
+}
