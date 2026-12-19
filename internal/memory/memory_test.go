@@ -318,6 +318,11 @@ func TestPublishedMemorySchemaMatchesParser(t *testing.T) {
 	assert.Equal(t, MaxTextBytes, p["text"].MaxLength)
 	assert.ElementsMatch(t, []string{"kind", "issue", "runIds", "links"}, keys(p["source"].Properties))
 	assert.ElementsMatch(t, lessonKeys, keys(p["lesson"].Properties), "#203: the lesson record")
+	var trigger struct {
+		Enum []string `json:"enum"`
+	}
+	require.NoError(t, json.Unmarshal(p["lesson"].Properties["trigger"], &trigger))
+	assert.ElementsMatch(t, toStrings(LessonTriggers), trigger.Enum, "every lesson trigger")
 	assert.Equal(t, MaxListItems, schema.Defs.Names.MaxItems)
 	assert.Equal(t, MaxItemBytes, schema.Defs.Names.Items.MaxLength)
 }
