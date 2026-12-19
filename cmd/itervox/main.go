@@ -1043,7 +1043,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 				Supervised:  supervisorTokenActive,
 			})
 		}
-		writeDaemonRegistryEntry(newDaemonRecord(workflowPath, actualAddr, filepath.Dir(logFile), os.Getenv("ITERVOX_API_TOKEN"), tokenGenerated, supervisorTokenActive))
+		writeDaemonRegistryEntry(newDaemonRecord(workflowPath, actualAddr, filepath.Dir(logFile), cfg.Workspace.Root, os.Getenv("ITERVOX_API_TOKEN"), tokenGenerated, supervisorTokenActive))
 		// Persist the bound URL for Vite's dev proxy and for `itervox doctor`.
 		// Written LAST, after the token file and the registry record: a
 		// process scan (`status --all`) that finds this pid with a port but
@@ -1217,7 +1217,8 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 			ProjectManager:   pm,
 			ScopeManager:     newScopeManager(tr, workflowPath, settingsGen), // #182
 			APIToken:         os.Getenv("ITERVOX_API_TOKEN"),
-			Tokens:           openTokenStore(ctx, workflowPath), // #214: viewer/operator/admin tokens
+			StartedAt:        processStartedAt.Format(time.RFC3339), // as the registry record says
+			Tokens:           openTokenStore(ctx, workflowPath),     // #214: viewer/operator/admin tokens
 			ActionTokenStore: actionTokenStore,
 			SkillsClient:     adapter,
 			Rules:            &rulesAdapter{cfg: cfg, orch: orch}, // #157

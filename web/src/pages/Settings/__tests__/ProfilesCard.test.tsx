@@ -143,4 +143,41 @@ describe('ProfilesCard', () => {
     expect(await screen.findByRole('dialog', { name: /Edit "qa"/ })).toBeInTheDocument();
     expect(document.getElementById('profile-qa')).not.toBeNull();
   });
+
+  it('shows each profile track record, "no runs" for an idle one, and nothing without records', () => {
+    const defs = {
+      planner: { command: 'claude', backend: 'claude', prompt: 'Plan.', enabled: true },
+      triage: { command: 'codex', backend: 'codex', prompt: 'Triage.', enabled: true },
+    };
+    const { rerender } = render(
+      <ProfilesCard
+        profileDefs={defs}
+        onUpsert={vi.fn().mockResolvedValue(true)}
+        onDelete={vi.fn().mockResolvedValue(true)}
+        records={{
+          planner: [
+            { label: 'Runs', value: '6' },
+            { label: 'Succeeded', value: '100%' },
+          ],
+          triage: [],
+        }}
+        recordWindow="7 days"
+      />,
+    );
+    const planner = screen.getByTestId('profile-record-planner');
+    expect(within(planner).getByText('Last 7 days:')).toBeInTheDocument();
+    expect(within(planner).getByText('Runs').nextSibling).toHaveTextContent('6');
+    expect(within(planner).getByText('100%')).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('profile-record-triage')).getByText('no runs'),
+    ).toBeInTheDocument();
+    rerender(
+      <ProfilesCard
+        profileDefs={defs}
+        onUpsert={vi.fn().mockResolvedValue(true)}
+        onDelete={vi.fn().mockResolvedValue(true)}
+      />,
+    );
+    expect(screen.queryByTestId('profile-record-planner')).toBeNull();
+  });
 });

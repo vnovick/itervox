@@ -20,6 +20,8 @@ import { InputReplyBox } from '../../../components/itervox/InputReplyBox';
 import { PipelineChangeNotice } from '../../../components/itervox/PipelineChangeNotice';
 import { ReviewSourcePill } from '../../../components/itervox/ReviewSourcePill';
 import { RequireScope } from '../../../components/itervox/RequireScope';
+import { CrewAvatar } from '../../../components/itervox/pixel/CrewAvatar';
+import { useIsNarrow } from '../../../hooks/useIsNarrow';
 import { plainButtonClass } from '../../../components/ui/button/buttonRecipe';
 
 // CORE-077 — the attention inbox, pinned at the top of the Dashboard. One
@@ -57,6 +59,7 @@ function itemTestKey(item: OperatorQueueItem): string {
 
 export function AttentionInbox({ onSelectIssue }: { onSelectIssue: (identifier: string) => void }) {
   const queue = useOperatorQueue();
+  const narrow = useIsNarrow();
   const attention = useAttentionCount();
   const inlineInput = useItervoxStore((s) => s.snapshot?.inlineInput ?? false);
   const navigate = useNavigate();
@@ -228,7 +231,16 @@ export function AttentionInbox({ onSelectIssue }: { onSelectIssue: (identifier: 
                     aria-hidden="true"
                     className={`status-dot ${operatorToneDotClass(item.tone)}`}
                   />
-                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                  {/* On a phone the bubble would squeeze the identifier. */}
+                  {id && (
+                    <CrewAvatar
+                      issue={{ identifier: id, orchestratorState: 'idle' }}
+                      bubble={!narrow}
+                    />
+                  )}
+                  {/* At least 9rem for the text: on a phone, three actions wrap
+                      below it rather than squeeze it to a column. */}
+                  <div className="flex min-w-[9rem] flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5">
                     <span className="text-theme-text font-mono text-xs font-medium">
                       {item.title}
                     </span>

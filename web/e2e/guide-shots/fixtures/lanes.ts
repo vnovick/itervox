@@ -1,6 +1,7 @@
 // Lanes guide: an agent asked to fix a red build pushes a change to the CI
 // workflow; the push is held as a Pipeline change, the operator rejects it
-// with a reason, and the agent fixes the code instead.
+// with a reason, and the agent fixes the code instead. The Lanes view shows
+// the held change's files in their lanes, with the findings that explain it.
 
 import type { MockApiHandle } from '../../fixtures/mockApi';
 import type { Scenario } from '../../fixtures/scenarios';
@@ -120,4 +121,90 @@ export function fixedMocks(api: MockApiHandle): void {
       ],
     }),
   );
+}
+
+// The Lanes view (Changes → Lanes) while the push is held: the CI workflow
+// and the Makefile in the human lane (the workflow with the finding that
+// hides the failing test), the lockfile in the second-opinion lane, the
+// test file in the auto lane.
+const CI_FINDING = {
+  kind: 'finding',
+  path: '.github/workflows/ci.yml',
+  line: 24,
+  rule: 'ci_continue_on_error',
+  message: 'failure ignored in a CI workflow (continue-on-error / allow_failure: true)',
+  text: 'continue-on-error: true',
+};
+const LANE_REASONS = [
+  CI_FINDING,
+  { kind: 'lane_rule', path: '.github/workflows/ci.yml', lane: 'human', rule: '.github/**' },
+  { kind: 'lane_rule', path: 'Makefile', lane: 'human', rule: 'Makefile' },
+  { kind: 'lane_rule', path: 'go.sum', lane: 'second_opinion', rule: 'go.sum' },
+];
+const LANE_FILES = [
+  {
+    path: '.github/workflows/ci.yml',
+    status: 'modified',
+    additions: 1,
+    deletions: 0,
+    lane: 'human',
+    rule: '.github/**',
+    findings: [CI_FINDING],
+  },
+  {
+    path: 'Makefile',
+    status: 'modified',
+    additions: 2,
+    deletions: 1,
+    lane: 'human',
+    rule: 'Makefile',
+    findings: [],
+  },
+  {
+    path: 'go.sum',
+    status: 'modified',
+    additions: 4,
+    deletions: 2,
+    lane: 'second_opinion',
+    rule: 'go.sum',
+    findings: [],
+  },
+  {
+    path: 'internal/cart/cart_test.go',
+    status: 'modified',
+    additions: 3,
+    deletions: 0,
+    lane: 'auto',
+    findings: [],
+  },
+];
+
+export function lanesViewMocks(api: MockApiHandle): void {
+  heldMocks(api);
+  fixed(api, /\/api\/v1\/issues\/[^/]+\/lanes$/, {
+    identifier: ISSUE,
+    base: 'origin/main',
+    mergeBase: '7c41e09a2d5b',
+    enforced: true,
+    lane: 'human',
+    approvalPending: true,
+    textAllowed: true,
+    files: LANE_FILES,
+    reasons: LANE_REASONS,
+    reasonsTotal: LANE_REASONS.length,
+  });
+  fixed(api, /\/api\/v1\/issues\/[^/]+\/diff$/, {
+    identifier: ISSUE,
+    base: 'origin/main',
+    mergeBase: '7c41e09a2d5b',
+    files: LANE_FILES.map(({ path, status, additions, deletions }) => ({
+      path,
+      status,
+      additions,
+      deletions,
+    })),
+    hunksAllowed: true,
+    source: 'worktree',
+    sources: ['worktree'],
+  });
 }

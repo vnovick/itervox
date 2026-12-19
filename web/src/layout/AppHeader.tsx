@@ -10,6 +10,7 @@ import { DemoModeBadge } from '../components/itervox/DemoModeBadge';
 import { HubProjectSwitcher } from '../components/itervox/HubProjectSwitcher';
 import { useUIStore } from '../store/uiStore';
 import { NewTaskButton } from '../components/itervox/newTask/NewTaskButton';
+import { CrewToggle } from '../components/itervox/pixel/CrewToggle';
 import { useEmbedded } from '../hooks/useEmbeddedShell';
 import { EmbeddedTitle } from './EmbeddedTitle';
 import { StatusPills } from './StatusPills';
@@ -182,6 +183,9 @@ const AppHeader: React.FC<{ onMenuClick?: () => void }> = ({ onMenuClick }) => {
           <span className="sr-only sm:not-sr-only">Commands</span>
           <kbd className="text-theme-muted hidden font-sans sm:inline">Ctrl/⌘ K</kbd>
         </button>
+
+        {/* Crew mode: agents as pixel people, and the Floor view. */}
+        <CrewToggle />
 
         {/* #251 — New task, from every page (operator scope). */}
         <NewTaskButton />

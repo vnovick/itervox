@@ -1,104 +1,218 @@
 ---
-title: Migrating v0.1 → v0.2
+title: Upgrade from 0.1 to 0.2
 description: Upgrade an existing WORKFLOW.md to schema 2 with itervox init --update — file-backed profiles, the schema marker, backup semantics, and what to commit.
 sidebar:
-  order: 2
+  label: Upgrade from 0.1
 ---
 
-Itervox v0.2.0 introduces **workflow schema 2**: agent prompt content moves out of
-`WORKFLOW.md` into per-profile files on disk. This guide walks an operator through
-upgrading an existing v0.1.x workflow.
+import { Aside, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
 
-## Why schema 2
+Itervox 0.2 moved each agent profile's prompt out of `WORKFLOW.md` and into
+files on disk: *workflow schema 2*. One command upgrades a 0.1 workflow. It
+backs the file up, moves each profile's prompt into its own files, and stamps
+the schema marker.
 
-In v0.1.x each profile carried its full prompt inline in `WORKFLOW.md`
-(`agent.profiles.<name>.prompt`). That made workflows hard to review, impossible to
-diff per-agent, and pushed identity and operating rules into one undifferentiated blob.
-
-Schema 2 replaces the inline prompt with two file references per profile:
-
-- `soul_file` — typically `.itervox/agents/<name>/SOUL.md`: the compact identity ("who you are").
-- `instructions_file` — typically `.itervox/agents/<name>/INSTRUCTIONS.md`: the operational and behavioural rules.
-
-At dispatch time the daemon assembles the prompt as **SOUL.md → INSTRUCTIONS.md →
-per-issue Liquid template** and passes it to the agent subprocess.
-
-## The mandatory schema marker
-
-Every `WORKFLOW.md` must now start its front matter with:
-
-```yaml
-itervox_schema_version: 2
+```text
+$ itervox init --update --workflow WORKFLOW.md
+itervox init --update: migrated WORKFLOW.md to schema 2
+itervox init --update: backup written to WORKFLOW.md.bak — review the migrated workflow, then remove the backup once the migration is confirmed
+itervox init --update: migrated profiles: implementer, reviewer
+…
 ```
 
-The daemon **hard-fails at startup** if the marker is absent or set to a different
-version. Inline `agent.profiles.<name>.prompt` is rejected by schema 2 validation.
+<Aside type="tip" title="In short">
+- **Run** `itervox init --update --workflow WORKFLOW.md`. It writes `WORKFLOW.md.bak` before it changes anything.
+- **Then check** with `itervox doctor`, and read the generated `SOUL.md` and `INSTRUCTIONS.md` files.
+- **Remember:** commit `WORKFLOW.md` and `.itervox/agents/**`; the daemon refuses to start without the schema marker.
+</Aside>
 
-## Running the migration
+## Upgrade a 0.1 workflow
 
-```bash
-itervox init --update --workflow WORKFLOW.md
-```
+<Steps>
 
-This single command:
+1. Install the new version.
 
-1. **Writes a backup** of the original file to `WORKFLOW.md.bak` before touching anything.
-2. **Extracts each profile's inline `prompt:`** into `.itervox/agents/<name>/INSTRUCTIONS.md`.
-3. **Generates a starter `SOUL.md`** per profile (seeded from the prompt's "You are …" sentence when one exists).
-4. **Rewrites each profile** to reference `soul_file` and `instructions_file` instead of `prompt:`.
-5. **Scaffolds the `deps-analyzer` profile** and sets `agent.deps_analyzer_profile` if the workflow predates dependency analysis.
-6. **Patches `.gitignore`**: adds carve-outs so `.itervox/agents/**` and `.itervox/handoff/**` stay committable under a broad `.itervox/` ignore, and ignores `WORKFLOW.md.bak` and `.WORKFLOW.md.lock` (the transient inter-process edit lock every `WORKFLOW.md` writer takes).
-7. **Stamps `itervox_schema_version: 2`** as the first key of the front matter.
+2. Preview the upgrade. `--dry-run` writes nothing; on a workflow that is not
+   on schema 2 yet, it says that the schema migration runs first:
 
-The rewrite edits the YAML node tree instead of re-serialising a map, so your
-comments (including the GitHub label setup notes many workflows carry), key
-order, quoting style and indent width all survive. Only the migrated keys
-change; `diff WORKFLOW.md.bak WORKFLOW.md` shows just the schema marker, the
-profile file references and any scaffolded `deps-analyzer` profile. The one
-cosmetic change is that a trailing comment is re-aligned to a single space
-after the value.
+   ```bash
+   itervox init --update --workflow WORKFLOW.md --dry-run
+   ```
 
-The command is idempotent — re-running it on an already-migrated workflow reports
-"already uses schema 2" and changes nothing.
+3. Run it:
 
-## `--force` semantics
+   ```bash
+   itervox init --update --workflow WORKFLOW.md
+   ```
 
-Without `--force`, the migration refuses to proceed when it would overwrite existing state:
+4. Check the result without starting the daemon:
 
-- **A stale `WORKFLOW.md.bak` already exists** — from an earlier migration run. Review and move/delete it, or re-run with `--force` to overwrite the backup with the current workflow.
-- **`.itervox/agents/<name>/SOUL.md` or `INSTRUCTIONS.md` already exists** for a profile that still has an inline `prompt:` — move the file aside, or re-run with `--force` to overwrite the generated agent files.
-- **Legacy `agent.reviewer_prompt`** is detected but only migrated (appended to the reviewer profile's `INSTRUCTIONS.md`, then removed from `WORKFLOW.md`) with `--force`, because it changes the reviewer's effective prompt envelope.
+   ```bash
+   # Validate YAML, schema 2, and agent-file existence
+   itervox doctor
 
-Profiles that have **no** inline prompt are treated as already migrated: their
-`SOUL.md`/`INSTRUCTIONS.md` are operator-owned and are never overwritten, even with `--force`.
+   # Confirm the marker and file references landed
+   grep itervox_schema_version WORKFLOW.md
+   ls .itervox/agents/*/SOUL.md .itervox/agents/*/INSTRUCTIONS.md
+   ```
 
-## Verifying the migration
+5. Read each generated `SOUL.md` and `INSTRUCTIONS.md`. The starter `SOUL.md`
+   in particular is a scaffold meant to be edited.
 
-```bash
-# Validate YAML, schema 2, and agent-file existence without starting the daemon
-itervox doctor
+6. Start the daemon as usual.
 
-# Confirm the marker and file references landed
-grep itervox_schema_version WORKFLOW.md
-ls .itervox/agents/*/SOUL.md .itervox/agents/*/INSTRUCTIONS.md
-```
+7. Once a run is healthy, remove `WORKFLOW.md.bak`. The command reminds you;
+   the file is gitignored, so it cannot be committed by accident.
 
-Read each generated `SOUL.md` and `INSTRUCTIONS.md` — the starter SOUL content in
-particular is a scaffold meant to be edited. Then start the daemon as usual. Once
-you have confirmed a healthy run, **remove `WORKFLOW.md.bak`** (the CLI reminds you
-of this after migrating; the file is gitignored so it cannot be committed by accident).
+8. Commit `WORKFLOW.md` and `.itervox/agents/**` (see
+   [What to commit](#what-to-commit)).
+
+</Steps>
+
+<Aside type="note">
+Today the same command also does the later upgrades: it adds the `guardrails:`
+block with its defaults, and moves the layered settings out of the front
+matter into `.itervox/settings.jsonc`. See
+[Move settings out of WORKFLOW.md](/guides/settings-migration/).
+</Aside>
 
 ## What to commit
 
 Commit:
 
-- `WORKFLOW.md` (now schema 2)
-- `.itervox/agents/**` — SOUL and INSTRUCTIONS files are part of your project's agent configuration
+- `WORKFLOW.md` (now schema 2);
+- `.itervox/agents/**`: the `SOUL.md` and `INSTRUCTIONS.md` files are part of
+  your project's agent configuration.
 
-Keep ignored (the migration's `.gitignore` patching handles these):
+Keep these ignored (the migration's `.gitignore` patch handles them):
 
-- `WORKFLOW.md.bak` — disposable migration backup
-- `.WORKFLOW.md.lock` — inter-process edit lock next to `WORKFLOW.md`, transient
-- `.itervox/HEARTBEAT.md` — daemon liveness file, transient runtime state
-- `.itervox/.env` — secrets, loaded by the daemon at startup
-- Runtime queue files and daemon logs under `.itervox/`
+- `WORKFLOW.md.bak`: the disposable migration backup;
+- `.WORKFLOW.md.lock`: the transient inter-process edit lock next to
+  `WORKFLOW.md`;
+- `.itervox/HEARTBEAT.md`: the daemon's liveness file, transient runtime state;
+- `.itervox/.env`: secrets, loaded by the daemon at startup;
+- runtime queue files and daemon logs under `.itervox/`.
+
+## How it works
+
+### Why schema 2
+
+In 0.1 each profile carried its full prompt inline in `WORKFLOW.md`
+(`agent.profiles.<name>.prompt`). That made workflows hard to review,
+impossible to diff per agent, and pushed identity and operating rules into
+one undifferentiated block.
+
+Schema 2 replaces the inline prompt with two file references per profile:
+
+- `soul_file`, usually `.itervox/agents/<name>/SOUL.md`: the compact identity
+  ("who you are");
+- `instructions_file`, usually `.itervox/agents/<name>/INSTRUCTIONS.md`: the
+  operational and behavioural rules.
+
+At dispatch the daemon renders the per-issue Liquid template first, then adds
+the profile's `SOUL.md` and `INSTRUCTIONS.md` (after any rules and memory),
+and passes the prompt to the agent.
+
+### The schema marker
+
+Every `WORKFLOW.md` must have this in its front matter:
+
+```yaml
+itervox_schema_version: 2
+```
+
+The daemon **refuses to start** when the marker is missing or set to another
+version, and schema 2 validation rejects an inline
+`agent.profiles.<name>.prompt`.
+
+### What the command does
+
+1. **Writes a backup** of the original file to `WORKFLOW.md.bak` before
+   touching anything.
+2. **Moves each profile's inline `prompt:`** into
+   `.itervox/agents/<name>/INSTRUCTIONS.md`.
+3. **Writes a starter `SOUL.md`** per profile (seeded from the prompt's "You
+   are …" sentence when there is one).
+4. **Rewrites each profile** to reference `soul_file` and `instructions_file`
+   instead of `prompt:`.
+5. **Adds the `deps-analyzer` profile** and sets `agent.deps_analyzer_profile`
+   if the workflow predates dependency analysis.
+6. **Patches `.gitignore`**: adds carve-outs so `.itervox/agents/**` and
+   `.itervox/handoff/**` stay committable under a broad `.itervox/` ignore,
+   and ignores `WORKFLOW.md.bak` and `.WORKFLOW.md.lock` (the transient
+   inter-process edit lock every `WORKFLOW.md` writer takes).
+7. **Stamps `itervox_schema_version: 2`** as the first key of the front matter.
+
+The rewrite edits the YAML node tree instead of re-serialising a map, so your
+comments (including the GitHub label setup notes many workflows carry), key
+order, quoting style and indent width all survive. Only the migrated keys
+change: `diff WORKFLOW.md.bak WORKFLOW.md` shows just the schema marker, the
+profile file references and any added `deps-analyzer` profile. The one
+cosmetic change is that a trailing comment is re-aligned to a single space
+after the value.
+
+### Running it again
+
+The command is idempotent. On a workflow already on schema 2 it reports
+`already uses schema 2` (and, when nothing else needs doing,
+`nothing to migrate; WORKFLOW.md is up to date`) and changes nothing.
+
+### `--force` semantics
+
+Without `--force`, the migration refuses to overwrite existing state:
+
+- **A stale `WORKFLOW.md.bak` already exists** from an earlier run. Review and
+  move or delete it, or run again with `--force` to overwrite the backup with
+  the current workflow.
+- **`.itervox/agents/<name>/SOUL.md` or `INSTRUCTIONS.md` already exists** for
+  a profile that still has an inline `prompt:`. Move the file aside, or run
+  again with `--force` to overwrite the generated agent files.
+- **A legacy `agent.reviewer_prompt`** is detected, but only migrated
+  (appended to the reviewer profile's `INSTRUCTIONS.md`, then removed from
+  `WORKFLOW.md`) with `--force`, because it changes the reviewer's effective
+  prompt.
+
+Profiles that have **no** inline prompt are treated as already migrated: their
+`SOUL.md` and `INSTRUCTIONS.md` belong to you and are never overwritten, even
+with `--force`.
+
+## Settings
+
+| Key | Value | What it does |
+|---|---|---|
+| `itervox_schema_version` | `2` (required) | Marks the workflow as schema 2; the daemon refuses to start without it. |
+| `agent.profiles.<name>.soul_file` | a path, usually `.itervox/agents/<name>/SOUL.md` | The profile's identity. |
+| `agent.profiles.<name>.instructions_file` | a path, usually `.itervox/agents/<name>/INSTRUCTIONS.md` | The profile's operating rules. |
+| `agent.profiles.<name>.prompt` | refused | The 0.1 inline prompt; `itervox init --update` moves it. |
+
+The rest is in the [configuration reference](/configuration/).
+
+## Troubleshooting
+
+### The daemon refuses to start: "WORKFLOW.md is missing itervox_schema_version"
+
+Run `itervox init --update --workflow WORKFLOW.md`. The same command fixes
+"WORKFLOW.md uses the legacy inline profile-prompt schema".
+
+### The migration refuses because WORKFLOW.md.bak exists
+
+It is from an earlier run. Review it, then move or delete it, or run again
+with `--force`.
+
+### The migration refuses because a profile's files already exist
+
+A profile with an inline prompt already has `SOUL.md` or `INSTRUCTIONS.md`.
+Move them aside, or run again with `--force`.
+
+### The reviewer's old prompt is still in WORKFLOW.md
+
+`agent.reviewer_prompt` moves only with `--force`, because it changes what the
+reviewer is told.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Give agents roles with profiles" href="/guides/agent-profiles/" description="SOUL.md, INSTRUCTIONS.md and every profile field." />
+  <LinkCard title="Move settings out of WORKFLOW.md" href="/guides/settings-migration/" description="The next step: one settings format." />
+  <LinkCard title="What's new in 0.2" href="/guides/whats-new-v020/" description="Everything 0.2 brought." />
+</CardGrid>

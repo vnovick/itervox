@@ -1,0 +1,447 @@
+{
+  "name": "itervox-crew",
+  "displayName": "Itervox Crew",
+  "description": "Your Itervox agents in the editor: it finds the daemons on your machine and connects on its own, lists every project like the hub does, shows who is working and the ones waiting on you in the status bar and in notifications (answer them right there), the work that waits for your review as diffs with line comments you send to the agent, in your checkout or in the issue's own worktree, and the crew Floor in a panel.",
+  "version": "0.1.0",
+  "publisher": "itervox",
+  "license": "Apache-2.0",
+  "homepage": "https://itervox.dev/guides/editor/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vnovick/itervox.git",
+    "directory": "editors/vscode"
+  },
+  "bugs": "https://github.com/vnovick/itervox/issues",
+  "packageManager": "pnpm@10.9.0",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "itervox",
+    "agents",
+    "code review",
+    "pixel-art"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "workspaceContains:.itervox/dashboard_url",
+    "workspaceContains:WORKFLOW.md",
+    "onStartupFinished",
+    "onUri",
+    "onFileSystem:itervox-review"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "The extension reads .itervox/dashboard_url and .itervox/.env from the workspace and the daemon registry under ~/.itervox, sends the access token to the address it finds there, runs git in the workspace, and runs itervox to make a hub token when you ask it to."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "itervox",
+          "title": "Itervox",
+          "icon": "media/itervox.svg"
+        }
+      ],
+      "panel": [
+        {
+          "id": "itervox-crew",
+          "title": "Crew",
+          "icon": "media/itervox.svg"
+        }
+      ]
+    },
+    "views": {
+      "itervox": [
+        {
+          "id": "itervox.crew.projects",
+          "name": "Projects"
+        },
+        {
+          "id": "itervox.crew.ready",
+          "name": "Ready for review"
+        },
+        {
+          "id": "itervox.crew.waiting",
+          "name": "Waiting on you"
+        }
+      ],
+      "itervox-crew": [
+        {
+          "type": "webview",
+          "id": "itervox.crew.floor",
+          "name": "Floor"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "itervox.crew.projects",
+        "contents": "Looking for the Itervox daemons on this machine…",
+        "when": "itervox.projects == loading || !itervox.projects"
+      },
+      {
+        "view": "itervox.crew.projects",
+        "contents": "No Itervox daemon is running on this machine.\nStart itervox in the folder that holds your project's WORKFLOW.md (itervox init makes one): it shows up here on its own.\n[Refresh](command:itervox.crew.projects.refresh)",
+        "when": "itervox.projects == none && itervox.hub != available && itervox.hub != refused"
+      },
+      {
+        "view": "itervox.crew.projects",
+        "contents": "The hub serves the projects on this machine. Connect to list them here.\n[Connect to the hub](command:itervox.crew.hub.connect)",
+        "when": "itervox.projects == none && itervox.hub =~ /^(available|refused)$/"
+      },
+      {
+        "view": "itervox.crew.ready",
+        "contents": "The daemon needs an access token the editor does not have.\nCreate one with itervox token create --name vscode --scope operator in the project folder (--scope viewer to watch only), then set it here.\n[Set access token](command:itervox.crew.setToken)",
+        "when": "itervox.fix == setToken"
+      },
+      {
+        "view": "itervox.crew.ready",
+        "contents": "The daemon keeps its access token where the editor cannot read it (the Itervox app started it). Connect to the hub to reach it through the hub, or set a token of your own.\n[Connect to the hub](command:itervox.crew.hub.connect)\n[Set access token](command:itervox.crew.setToken)",
+        "when": "itervox.fix == connectHub"
+      },
+      {
+        "view": "itervox.crew.ready",
+        "contents": "No Itervox daemon runs for this folder.\nStart itervox in the folder that holds WORKFLOW.md: Itervox Crew finds it and connects on its own.\n[Show the projects](command:itervox.crew.projects.focus)",
+        "when": "itervox.fix == noDaemon"
+      },
+      {
+        "view": "itervox.crew.waiting",
+        "contents": "The daemon needs an access token the editor does not have.\nCreate one with itervox token create --name vscode --scope operator in the project folder (--scope viewer to watch only), then set it here.\n[Set access token](command:itervox.crew.setToken)",
+        "when": "itervox.fix == setToken"
+      },
+      {
+        "view": "itervox.crew.waiting",
+        "contents": "The daemon keeps its access token where the editor cannot read it (the Itervox app started it). Connect to the hub to reach it through the hub, or set a token of your own.\n[Connect to the hub](command:itervox.crew.hub.connect)\n[Set access token](command:itervox.crew.setToken)",
+        "when": "itervox.fix == connectHub"
+      },
+      {
+        "view": "itervox.crew.waiting",
+        "contents": "No Itervox daemon runs for this folder.\nStart itervox in the folder that holds WORKFLOW.md: Itervox Crew finds it and connects on its own.\n[Show the projects](command:itervox.crew.projects.focus)",
+        "when": "itervox.fix == noDaemon"
+      }
+    ],
+    "commands": [
+      {
+        "command": "itervox.crew.show",
+        "title": "Show the crew",
+        "category": "Itervox"
+      },
+      {
+        "command": "itervox.crew.needsYou",
+        "title": "Show who needs you",
+        "category": "Itervox"
+      },
+      {
+        "command": "itervox.crew.setToken",
+        "title": "Set access token",
+        "category": "Itervox"
+      },
+      {
+        "command": "itervox.crew.review",
+        "title": "Review an issue",
+        "category": "Itervox"
+      },
+      {
+        "command": "itervox.crew.review.refresh",
+        "title": "Refresh the review list",
+        "category": "Itervox",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "itervox.crew.review.send",
+        "title": "Send review to agent",
+        "category": "Itervox",
+        "icon": "$(send)"
+      },
+      {
+        "command": "itervox.crew.review.checkout",
+        "title": "Check out branch",
+        "category": "Itervox",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "itervox.crew.review.openWorktree",
+        "title": "Open worktree",
+        "category": "Itervox",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "itervox.crew.review.discard",
+        "title": "Discard review",
+        "category": "Itervox",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "itervox.crew.review.openPR",
+        "title": "Open pull request",
+        "category": "Itervox",
+        "icon": "$(git-pull-request)"
+      },
+      {
+        "command": "itervox.crew.review.openFile",
+        "title": "Open the diff",
+        "category": "Itervox"
+      },
+      {
+        "command": "itervox.crew.review.comment",
+        "title": "Add to review",
+        "category": "Itervox"
+      },
+      {
+        "command": "itervox.crew.review.deleteComment",
+        "title": "Delete comment",
+        "category": "Itervox",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "itervox.crew.answer",
+        "title": "Answer",
+        "category": "Itervox"
+      },
+      {
+        "command": "itervox.crew.openDashboard",
+        "title": "Open dashboard",
+        "category": "Itervox"
+      },
+      {
+        "command": "itervox.crew.projects.refresh",
+        "title": "Refresh the projects",
+        "category": "Itervox",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "itervox.crew.projects.open",
+        "title": "Open project",
+        "category": "Itervox",
+        "icon": "$(empty-window)"
+      },
+      {
+        "command": "itervox.crew.projects.openDashboard",
+        "title": "Open the project’s dashboard",
+        "category": "Itervox",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "itervox.crew.hub.connect",
+        "title": "Connect to the hub",
+        "category": "Itervox",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "itervox.crew.hub.disconnect",
+        "title": "Disconnect from the hub",
+        "category": "Itervox"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "itervox.crew.review.openFile",
+          "when": "false"
+        },
+        {
+          "command": "itervox.crew.review.comment",
+          "when": "false"
+        },
+        {
+          "command": "itervox.crew.review.deleteComment",
+          "when": "false"
+        },
+        {
+          "command": "itervox.crew.answer",
+          "when": "false"
+        },
+        {
+          "command": "itervox.crew.projects.open",
+          "when": "false"
+        },
+        {
+          "command": "itervox.crew.projects.openDashboard",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "itervox.crew.review.refresh",
+          "when": "view == itervox.crew.ready",
+          "group": "navigation"
+        },
+        {
+          "command": "itervox.crew.hub.connect",
+          "when": "view == itervox.crew.projects && itervox.hub =~ /^(available|refused)$/",
+          "group": "navigation@1"
+        },
+        {
+          "command": "itervox.crew.projects.refresh",
+          "when": "view == itervox.crew.projects",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "itervox.crew.review.send",
+          "when": "view == itervox.crew.ready && viewItem =~ /\\bdraft\\b/",
+          "group": "inline@1"
+        },
+        {
+          "command": "itervox.crew.review.openPR",
+          "when": "view == itervox.crew.ready && viewItem =~ /\\bpr\\b/",
+          "group": "inline@2"
+        },
+        {
+          "command": "itervox.crew.review.openWorktree",
+          "when": "view == itervox.crew.ready && viewItem =~ /\\bworktree\\b/",
+          "group": "inline@3"
+        },
+        {
+          "command": "itervox.crew.review.checkout",
+          "when": "view == itervox.crew.ready && viewItem =~ /^review\\b(?!.*\\bworktree\\b)/",
+          "group": "inline@3"
+        },
+        {
+          "command": "itervox.crew.review.discard",
+          "when": "view == itervox.crew.ready && viewItem =~ /\\bdraft\\b/",
+          "group": "inline@4"
+        },
+        {
+          "command": "itervox.crew.review.send",
+          "when": "view == itervox.crew.ready && viewItem =~ /\\bdraft\\b/",
+          "group": "1_review@1"
+        },
+        {
+          "command": "itervox.crew.review.openPR",
+          "when": "view == itervox.crew.ready && viewItem =~ /\\bpr\\b/",
+          "group": "1_review@2"
+        },
+        {
+          "command": "itervox.crew.review.openWorktree",
+          "when": "view == itervox.crew.ready && viewItem =~ /\\bworktree\\b/",
+          "group": "1_review@3"
+        },
+        {
+          "command": "itervox.crew.review.checkout",
+          "when": "view == itervox.crew.ready && viewItem =~ /^review\\b/",
+          "group": "1_review@3"
+        },
+        {
+          "command": "itervox.crew.review.discard",
+          "when": "view == itervox.crew.ready && viewItem =~ /\\bdraft\\b/",
+          "group": "1_review@4"
+        },
+        {
+          "command": "itervox.crew.projects.open",
+          "when": "view == itervox.crew.projects && viewItem =~ /^project\\b/",
+          "group": "inline@1"
+        },
+        {
+          "command": "itervox.crew.projects.openDashboard",
+          "when": "view == itervox.crew.projects && viewItem =~ /^project\\b/",
+          "group": "inline@2"
+        },
+        {
+          "command": "itervox.crew.projects.open",
+          "when": "view == itervox.crew.projects && viewItem =~ /^project\\b/",
+          "group": "1_project@1"
+        },
+        {
+          "command": "itervox.crew.projects.openDashboard",
+          "when": "view == itervox.crew.projects && viewItem =~ /^project\\b/",
+          "group": "1_project@2"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "itervox.crew.review.send",
+          "when": "resourceScheme == itervox-review",
+          "group": "navigation"
+        }
+      ],
+      "comments/commentThread/context": [
+        {
+          "command": "itervox.crew.review.comment",
+          "when": "commentController == itervox.review",
+          "group": "inline"
+        }
+      ],
+      "comments/comment/title": [
+        {
+          "command": "itervox.crew.review.deleteComment",
+          "when": "commentController == itervox.review && comment == draft",
+          "group": "inline"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Itervox Crew",
+      "properties": {
+        "itervox.crew.statusBar": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show in the status bar how many agents are working, how many wait on you and how many issues wait for your review."
+        },
+        "itervox.crew.notifications": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show a notification when an agent asks a question or waits for an approval, with **Reply**, **Approve** and **Reject** (they need an operator token), and when an issue becomes ready for your review."
+        },
+        "itervox.crew.openProjectIn": {
+          "type": "string",
+          "enum": [
+            "newWindow",
+            "currentWindow"
+          ],
+          "default": "newWindow",
+          "enumDescriptions": [
+            "A new window (VS Code brings forward a window already on the project).",
+            "This window: its folder is replaced."
+          ],
+          "markdownDescription": "Where **Open project** in the Projects view opens a project."
+        },
+        "itervox.crew.openWorktreeIn": {
+          "type": "string",
+          "enum": [
+            "newWindow",
+            "currentWindow"
+          ],
+          "default": "newWindow",
+          "enumDescriptions": [
+            "A new window, which opens the issue's review at once.",
+            "This window: its folder is replaced by the worktree, and the issue's review opens."
+          ],
+          "markdownDescription": "Where **Open worktree** opens an issue's worktree, the folder its agent worked in."
+        },
+        "itervox.crew.itervoxPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The `itervox` binary **Connect to the hub** runs to make the editor's hub token when the daemon that serves the hub does not say where its own is. Empty: `itervox` on your `PATH`."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/build.mjs && node scripts/test.mjs",
+    "check:webview": "node scripts/check-webview.mjs",
+    "check:daemon": "node scripts/check-daemon.mjs",
+    "check:projects": "node scripts/check-projects.mjs",
+    "check:review": "node scripts/check-review.mjs",
+    "vscode:prepublish": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "@types/vscode": "~1.90.0",
+    "typescript": "^5.9.3"
+  }
+}

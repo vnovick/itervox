@@ -21,6 +21,9 @@ function renderHeader(overrides: Partial<React.ComponentProps<typeof DashboardIs
     setStateFilter: vi.fn(),
     search: '',
     setSearch: vi.fn(),
+    collapsed: false,
+    onToggleCollapsed: vi.fn(),
+    summary: [],
     ...overrides,
   };
 
@@ -49,5 +52,34 @@ describe('DashboardIssuesHeader', () => {
 
     expect(screen.getByRole('button', { name: 'Deps' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByLabelText('Search issues')).not.toBeInTheDocument();
+  });
+
+  it('folds to the title and a count per column, with the button to open it again', () => {
+    const onToggleCollapsed = vi.fn();
+    renderHeader({
+      collapsed: true,
+      onToggleCollapsed,
+      summary: [
+        { state: 'Todo', count: 2 },
+        { state: 'In Progress', count: 1 },
+      ],
+    });
+    expect(screen.queryByRole('group', { name: 'Issue view' })).toBeNull();
+    expect(screen.queryByLabelText('Search issues')).toBeNull();
+    const columns = screen.getByRole('list', { name: 'Issues per column' });
+    expect(columns).toHaveTextContent('Todo 2');
+    expect(columns).toHaveTextContent('In Progress 1');
+    const expand = screen.getByRole('button', { name: 'Expand Issues' });
+    expect(expand).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(expand);
+    expect(onToggleCollapsed).toHaveBeenCalledOnce();
+  });
+
+  it('open, it offers to fold', () => {
+    renderHeader();
+    expect(screen.getByRole('button', { name: 'Collapse Issues' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
   });
 });

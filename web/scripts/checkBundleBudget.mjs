@@ -29,8 +29,11 @@ export const BUDGET = {
    * Raised from 2320 KiB for the plan & review companion: its page, the
    * Plan view and the flow diagram (~33 KiB, all lazy; React Flow stays in
    * its shared chunk) took the total to ~2335 KiB.
+   * Raised from 2380 KiB for crew mode: @itervox/pixel-crew (the sprite
+   * atlas and animator with the board, ~12 KiB; the Floor engine in its own
+   * lazy FloorPanel chunk, ~28 KiB) took the total to ~2396 KiB.
    */
-  totalJsBytes: 2380 * KB,
+  totalJsBytes: 2420 * KB,
   /**
    * The entry script plus its modulepreloads from index.html (before #211:
    * 499,682). Raised from 520 KiB with the total: the visual refresh's shell

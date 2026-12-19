@@ -1172,7 +1172,7 @@ func readLines(ctx context.Context, log Logger, onProgress func(TurnResult), r i
 						// item.started: log as action_started so operators can see
 						// long-running shell/collab work immediately, not only on completion.
 						log.Info(logPrefix+": action_started", "session_id", ev.SessionID, "tool", tc.Name, "description", desc)
-					} else if nameLower == "agent" || nameLower == "task" || nameLower == "spawn_agent" {
+					} else if IsSubagentTool(tc.Name) {
 						log.Info(logPrefix+": subagent", "session_id", ev.SessionID, "tool", tc.Name, "description", desc)
 					} else {
 						log.Info(logPrefix+": action", "session_id", ev.SessionID, "tool", tc.Name, "description", desc)
@@ -1222,11 +1222,13 @@ func readLines(ctx context.Context, log Logger, onProgress func(TurnResult), r i
 			case EventError:
 				log.Warn(logPrefix+": error event", "text", ev.Message)
 			}
+			open := len(result.OpenSubagents)
 			result = ApplyEvent(result, ev)
-			// Only broadcast progress for meaningful state changes.
-			// InProgress events (item.started) just log action_started and don't
-			// advance the turn result; broadcasting them causes spurious dashboard churn.
-			if onProgress != nil && (ev.Type == "assistant" || ev.Type == "system") && !ev.InProgress {
+			// Only broadcast progress for meaningful state changes
+			// (ReportsProgress). InProgress events (item.started) just log
+			// action_started and don't advance the turn result; broadcasting
+			// them causes spurious dashboard churn.
+			if onProgress != nil && ReportsProgress(ev, open, result) {
 				onProgress(result)
 			}
 		}

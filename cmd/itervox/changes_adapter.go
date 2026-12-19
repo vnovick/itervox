@@ -30,6 +30,20 @@ func (c changesAdapter) RunContext(identifier string) (server.RunContextRow, boo
 	return row, true
 }
 
+// RunActivities is every running run's activity, from the published
+// snapshot (no git).
+func (c changesAdapter) RunActivities() []server.RunActivityRow {
+	acts := c.orch.RunActivities()
+	rows := make([]server.RunActivityRow, 0, len(acts))
+	for _, a := range acts {
+		rows = append(rows, server.RunActivityRow{
+			Identifier: a.Identifier, RunID: a.RunID, Kind: a.Kind, LastTool: a.LastTool,
+			LastToolAt: a.LastToolAt, UpdatedAt: a.UpdatedAt, Subagents: a.Subagents,
+		})
+	}
+	return rows
+}
+
 func runContextRow(v orchestrator.RunContextView) server.RunContextRow {
 	row := server.RunContextRow{
 		RunID: v.RunID, Live: v.Live, Kind: v.Kind, Profile: v.ProfileName, Backend: v.Backend,

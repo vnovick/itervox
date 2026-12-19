@@ -50,7 +50,7 @@ const panel = (i: number) => `${id}-panel-${i}`;
   <div class="tour-stage">
     {items.map((it, i) => (
       <div class="tour-panel" role="tabpanel" id={panel(i)} aria-labelledby={tab(i)} hidden={i !== 0}>
-        <div class="glass tour-screen">
+        <div class="glass-shell tour-screen">
           <LandingVideo name={it.name} title={it.title} />
         </div>
         <div class="tour-caption">
@@ -145,7 +145,7 @@ const panel = (i: number) => `${id}-panel-${i}`;
     border: 1px solid transparent;
     border-radius: 16px;
     background: none;
-    color: var(--text2);
+    color: var(--text-secondary);
     font: inherit;
     text-align: left;
     cursor: pointer;

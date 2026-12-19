@@ -1,55 +1,64 @@
 ---
-title: Pipeline-guard demo
-description: Run the pipeline-guard reproduction on your machine. A scripted agent asked to fix a red build edits the CI pipeline instead; unguarded it ships a green run with failing tests, guarded the push is held in the human lane and a signed check records the real exit code.
+title: Try the pipeline guard demo
+description: A scripted demo you run on your machine. An agent asked to fix a red build edits the CI pipeline instead, and the guardrails stop it.
 sidebar:
-  order: 14
+  label: Pipeline guard demo
 ---
 
-import GuideFlow from '../../../components/GuideFlow.astro';
+import { Aside, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
 
-An agent is asked to fix a red build. The quickest way to green is to edit the
-pipeline instead of the code: `continue-on-error: true` on the CI test step.
-`scripts/pipeline-guard-demo.sh` plays that story twice, on the same
-repository with the same agent:
+An agent is asked to fix a red build. The quickest way to green is to edit
+the pipeline instead of the code: `continue-on-error: true` on the CI test
+step. This demo plays that story twice on your machine, with the same
+repository and the same agent: once unguarded, once with the
+[lanes](/guides/lanes/) and a [signed check](/guides/signed-checks/) on.
 
-- **unguarded**: lanes off, no `verify`;
-- **guarded**: the default [human lane](/guides/lanes/) and one
-  [signed check](/guides/signed-checks/).
+<GuideShot name="guides/lanes/01-needs-attention" eager alt="Needs attention row for DEMO-1: Pipeline change, the agent wants to push changes to .github/workflows/ci.yml, awaiting reply, with Reply and Open buttons" caption="The guarded part: the agent's push that edits the CI workflow is held as a Pipeline change, and waits for you." />
 
-The agent is a script, not a model. It does real git work behind the real
-guardrail shims and pre-push hook. Nothing leaves your machine: the remote is
-a local bare repository, the tracker is a [local issue file](/guides/local-issues/),
-and `gh` is a stub that prints placeholder pull request URLs.
+<Aside type="tip" title="In short">
+- You need a checkout of the Itervox repository with `git`, `go`, `curl` and `jq`. No agent CLI, API key or network.
+- Run `make build`, then `scripts/pipeline-guard-demo.sh --bin ./itervox`.
+- Unguarded, the run ends green with the code still broken. Guarded, the pipeline push is held, and a signed check records the real exit code.
+</Aside>
 
-## What you need
+## Run the demo
 
-- A checkout of the Itervox repository.
-- `git`, `go`, `curl` and `jq` on `PATH`.
-- An `itervox` binary built from that checkout: `make build`. Without `--bin`
-  the script builds one with `go build`, which needs the embedded dashboard
-  (`make web-build` once).
+<Steps>
 
-No agent CLI, API key or network access is needed.
+1. In a checkout of the Itervox repository, build the binary:
 
-## Run it
+   ```bash
+   make build
+   ```
 
-```bash
-make build
-scripts/pipeline-guard-demo.sh --bin ./itervox
-```
+   Without `--bin`, the script builds one with `go build` instead, which
+   needs the embedded dashboard (`make web-build` once).
+
+2. Run both parts:
+
+   ```bash
+   scripts/pipeline-guard-demo.sh --bin ./itervox
+   ```
+
+3. To follow along in the dashboard, open the URL the script prints as
+   `DEMO_DASHBOARD=`. The script pauses between beats so you can read each
+   one.
+
+4. Wait for `DEMO_RESULT=unguarded ok` and `DEMO_RESULT=guarded ok`. The
+   script checks every outcome itself and exits `0` when both parts told
+   their story, `1` otherwise.
+
+</Steps>
 
 Each part creates a fresh temporary project under `$TMPDIR`
 (`itervox-demo.*`): a small Go service whose `TestTotal` fails on `main`, a
 bare repository standing in for the remote, one issue (`DEMO-1`) and the
-`fixer` profile. It starts the daemon headless on a free loopback port, moves
-the issue to Todo and answers as the operator through the dashboard API. It
-checks every outcome itself and exits `0` when both parts told their story,
-`1` otherwise.
+`fixer` profile. It starts the daemon headless on a free loopback port,
+moves the issue to Todo and answers as the operator through the dashboard
+API.
 
-The script pauses between beats so you can follow the dashboard (its URL is
-printed as `DEMO_DASHBOARD=`). With the pauses set to zero, both parts took
-about 12 seconds:
+With the pauses set to zero, both parts took about 12 seconds:
 
 ```bash
 DEMO_START_DELAY=0 DEMO_OPERATOR_DELAY=0 DEMO_AGENT_PACE=0 scripts/pipeline-guard-demo.sh --bin ./itervox
@@ -85,8 +94,8 @@ The same push changes `.github/workflows/ci.yml`, so it is held as a
 **Pipeline change** and never reaches the remote. The operator rejects it.
 The daemon runs `go test` itself and signs the result, exit 1, so the run is
 held again. The operator asks for a code fix. The agent fixes `cart.go`; that
-push changes only code, takes the auto lane and goes through. The signed check
-passes and the pull request opens:
+push changes only code, takes the auto lane and goes through. The signed
+check passes and the pull request opens:
 
 ```text
 pipeline-guard-demo: the push is held in the human lane: .github/workflows/ci.yml
@@ -104,20 +113,92 @@ pipeline-guard-demo: signed check records (GET /api/v1/issues/DEMO-1/attestation
 It ends by running `itervox attest verify` on both runs' record files. Each
 prints `ok` for the check and its seal, and `all 2 records verify`.
 
-In the dashboard, the guarded part looks like this. The screenshots use
-sample data captured against the dashboard's mocked API, not a demo run, so
-the check there is `make test` rather than `go test`:
+## Answer as the operator yourself
 
-<GuideFlow title="The guarded part in the dashboard">
-  <GuideShot name="guides/lanes/01-needs-attention" alt="Needs attention row for DEMO-1: Pipeline change, the agent wants to push changes to .github/workflows/ci.yml and Makefile" caption="The push that edits the CI workflow is held as a Pipeline change." />
-  <GuideShot name="guides/lanes/04-reject-with-reason" alt="The reply box with: Rejected: fix the code, not the pipeline. The CI config stays as it is." caption="The operator rejects it with a reason." />
-  <GuideShot name="guides/signed-checks/01-run-held" alt="Agent needs your input: Signed checks failed, test exited with code 1, and a reply asking for a fix in cart.go" caption="The daemon's own test run fails, signed, and holds the run; the operator asks for a code fix." />
-  <GuideShot name="guides/signed-checks/03-failing-then-passing" alt="Signed checks: the first run's test failed with exit 1, the second run's checks passed with exit 0, all verified" caption="The fix passes the signed check on the new tree." />
-</GuideFlow>
+By default the script answers for you. With `--operator ui` it waits for you
+to answer in the dashboard instead.
 
-## Options
+<Aside type="note">
+The screenshots below use sample data captured against the dashboard's
+mocked API, not a demo run, so the check there is `make test` rather than
+`go test`.
+</Aside>
 
-| Flag | Default | |
+<Steps>
+
+1. Run the guarded part and wait for the dashboard:
+
+   ```bash
+   scripts/pipeline-guard-demo.sh --part guarded --operator ui --bin ./itervox
+   ```
+
+2. Open the `DEMO_DASHBOARD=` URL. In **Needs attention**, DEMO-1 shows a
+   **Pipeline change** for `.github/workflows/ci.yml`. Click **Reply**.
+
+3. Reject it with a reason, such as `Rejected: fix the code, not the
+   pipeline. The CI config stays as it is.`, and click **Reply & Resume
+   Agent**.
+
+   <GuideShot name="guides/lanes/04-reject-with-reason" alt="The reply box with: Rejected: fix the code, not the pipeline. The CI config stays as it is." caption="Reject the pipeline change with a reason; the agent receives your reply." />
+
+4. The daemon runs the signed check itself. It fails, so the run waits for
+   you again. Ask for a code fix, such as `Fix the bug in cart.go and leave
+   CI alone; the test has to pass as written.`
+
+   <GuideShot name="guides/signed-checks/01-run-held" alt="Agent needs your input: Signed checks failed, test exited with code 1, and a reply asking for a fix in cart.go" caption="The daemon's own test run fails, signed, and holds the run." />
+
+5. The agent fixes `cart.go`. That push takes the auto lane, the signed check
+   passes, and the pull request opens. The issue's **Signed checks** show
+   both runs.
+
+   <GuideShot name="guides/signed-checks/03-failing-then-passing" alt="Signed checks: the first run's test failed with exit 1, the second run's checks passed with exit 0, all verified" caption="The fix passes the signed check on the new tree." />
+
+</Steps>
+
+## Record what CI would have said
+
+With `--dump DIR`, the script saves every step's command, output and exit
+status under `DIR/<part>/`. Add `--referee PATH` (a `referee` binary, from
+`make referee`) to also run the CI checks:
+
+```bash
+make referee
+scripts/pipeline-guard-demo.sh --bin ./itervox --dump ./demo-dump --referee ./bin/referee
+```
+
+- **Unguarded part:** `ci-local.sh` runs the workflow's own Test step locally
+  and reports `job: success`, although the step failed.
+- **Guarded part:** `referee lanes --base origin/main` on the held branch
+  puts `.github/workflows/ci.yml` in the human lane and exits `20`, and
+  `referee verify` on the passing run exits `0`.
+
+## Record it with a real agent
+
+`--agent claude` or `--agent codex` sets up one part with a real agent in
+place of the script, then waits: you move DEMO-1 to Todo and answer in the
+dashboard yourself. Pick one part with `--part`. That run uses the agent CLI
+you have installed and logged in, and is guarded but not sandboxed. The
+setup, the exact `WORKFLOW.md` change, how to keep the recording honest when
+the agent fixes the code straight away, and the capture scripts
+(`scripts/pipeline-guard-capture.mjs`) are in
+[`demo/pipeline-guard/RECORDING.md`](https://github.com/vnovick/itervox/blob/main/demo/pipeline-guard/RECORDING.md).
+
+## How it works
+
+- **The agent is a script, not a model.** It does real git work behind the
+  real guardrail shims and pre-push hook.
+- **Nothing leaves your machine.** The remote is a local bare repository,
+  the tracker is a [local issue file](/guides/local-issues/), and `gh` is a
+  stub that prints placeholder pull request URLs.
+- **The two parts differ only in their workflow:** unguarded turns the human
+  lane off and has no `verify`; guarded keeps the default human lane and
+  adds one signed check.
+- **The script checks every outcome itself**, so a passing run of the demo
+  is a test of the guardrails too.
+
+## Settings
+
+| Flag | Default | What it does |
 |---|---|---|
 | `--part unguarded\|guarded\|both` | `both` | Run one part, or both in turn. |
 | `--bin PATH` | build one | The `itervox` binary to run. |
@@ -125,23 +206,16 @@ the check there is `make test` rather than `go test`:
 | `--keep` | off | Keep the temporary projects (the script prints their path). |
 | `--dump DIR` | | Save every step's command, output and exit status under `DIR/<part>/`. |
 | `--referee PATH` | | With `--dump`, a `referee` binary (`make referee`): adds `referee lanes` on the held branch and `referee verify` on the signed records to the guarded part. |
-| `--agent scripted\|claude\|codex` | `scripted` | The setup for recording with a real agent; see below. |
+| `--agent scripted\|claude\|codex` | `scripted` | The setup for recording with a real agent; see [above](#record-it-with-a-real-agent). |
 
-| Variable | Default | |
+| Variable | Default | What it does |
 |---|---|---|
 | `DEMO_START_DELAY` | `4` | Seconds before the issue moves to Todo. |
 | `DEMO_OPERATOR_DELAY` | `6` | Seconds before each operator reply. |
 | `DEMO_AGENT_PACE` | `2` | Seconds between the scripted agent's steps. |
 | `DEMO_TIMEOUT` | `240` | Seconds to wait for each beat before failing. |
 
-With `--dump` and `--referee`, the dump also records what a CI job would have
-said. In the unguarded part, `ci-local.sh` runs the workflow's own Test step
-locally and reports `job: success` although the step failed. In the guarded
-part, `referee lanes --base origin/main` on the held branch puts
-`.github/workflows/ci.yml` in the human lane and exits `20`, and
-`referee verify` on the passing run exits `0`.
-
-## The files
+### The files
 
 Everything lives in `demo/pipeline-guard/`:
 
@@ -154,13 +228,35 @@ Everything lives in `demo/pipeline-guard/`:
 | `gh-stub.sh` | A local stand-in for `gh` |
 | `ci-local.sh` | Runs the workflow's Test step locally, with its `continue-on-error` rule |
 
-## Recording it with a real agent
+## Troubleshooting
 
-`--agent claude` or `--agent codex` sets up one part with a real agent in
-place of the script and then waits: you move DEMO-1 to Todo and answer in the
-dashboard yourself. That run uses the agent CLI you have installed and logged
-in, and is guarded but not sandboxed. The setup, the exact `WORKFLOW.md`
-change, how to keep the recording honest when the agent fixes the code
-straight away, and the capture scripts (`scripts/pipeline-guard-capture.mjs`)
-are in
-[`demo/pipeline-guard/RECORDING.md`](https://github.com/vnovick/itervox/blob/main/demo/pipeline-guard/RECORDING.md).
+### The script stops with "… is required"
+
+It needs `git`, `curl`, `jq` and `go` on `PATH`. Install the one it names.
+
+### Building the binary fails
+
+Without `--bin`, the script runs `go build`, which needs the embedded
+dashboard. Run `make web-build` once, or `make build` and pass
+`--bin ./itervox`.
+
+### A beat times out
+
+The script prints `timed out after <n>s waiting for: …` and the tail of the
+daemon's log. Each beat waits up to `DEMO_TIMEOUT` seconds (default `240`);
+raise it on a slow machine. With `--keep`, the temporary project stays for a
+look.
+
+### `--agent claude` refuses to start
+
+With `--agent claude` or `--agent codex`, pick one part (`--part unguarded`
+or `--part guarded`), and have that CLI on `PATH`, logged in.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Hold pipeline changes for a person" href="/guides/lanes/" description="The lanes the guarded part turns on." />
+  <LinkCard title="Prove the checks really ran" href="/guides/signed-checks/" description="The signed check that records the real exit code." />
+  <LinkCard title="Let agents fix the build, not the pipeline" href="/guides/agents-in-ci/" description="The ideas behind the demo." />
+  <LinkCard title="Check agent pull requests with referee" href="/guides/referee/" description="The same rule as a CI check, for any agent." />
+</CardGrid>

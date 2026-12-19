@@ -1,14 +1,44 @@
 ---
-title: What's new in v0.3 (upgrading from v0.2.1)
-description: Everything from v0.2.2 to v0.3.0 in one place — the hub, your phone, Slack, change review, one settings format, itervox watch, guardrails on by default, the Mac app — and the steps to upgrade from v0.2.1.
+title: What's new in 0.3
+description: Everything from 0.2.2 to 0.3.0 in one place — the hub, your phone, Slack, change review, one settings format, itervox watch, guardrails on by default, the Mac app — and the steps to upgrade from 0.2.1.
 sidebar:
-  order: 1
+  label: What's new in 0.3
 ---
 
-v0.3 is the sum of the releases from v0.2.2 to v0.3.0. This page lists what
+import { CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
+import GuideShot from '../../../components/GuideShot.astro';
+
+0.3 is the sum of the releases from 0.2.2 to 0.3.0. This page lists what
 each brought, links to its guide, and ends with the [upgrade steps from
-v0.2.1](#upgrading-from-v021). The [CHANGELOG](https://github.com/vnovick/itervox/blob/main/CHANGELOG.md)
+0.2.1](#upgrade-steps). The [CHANGELOG](https://github.com/vnovick/itervox/blob/main/CHANGELOG.md)
 has every entry, release by release, including each release's upgrade notes.
+
+<GuideShot
+  name="guides/hub/01-projects"
+  eager
+  alt="The hub page: three projects (acme-shop, acme-api, acme-docs), each with its path, version, running and needs-input counts and an Open dashboard button; tabs Projects, Notifications and Phones"
+  caption="New in 0.3: the hub lists every project on the machine, with what each one needs from you."
+/>
+
+## At a glance
+
+- **The hub.** One address for every project on your machine.
+  → [See every project in one place](/guides/hub/)
+- **Your phone.** The dashboard as an installable app, with push
+  notifications. → [Use Itervox on your phone](/guides/phone/)
+- **Slack.** Answer agents and approve commands from Slack.
+  → [Answer agents from Slack](/guides/slack/)
+- **Change review.** Comment on an agent's diff and send the review back.
+  → [Review an agent's changes](/guides/change-review/)
+- **One settings format.** Layered JSONC settings files; `WORKFLOW.md` keeps
+  the prompt. → [Move settings out of WORKFLOW.md](/guides/settings-migration/)
+- **`itervox watch`** replaces the terminal UI.
+  → [Work from the terminal](/guides/terminal/)
+- **Guardrails, on by default.** → [Control pushes, merges and risky commands](/guides/guardrails/)
+- **The Mac app.** → [Run every project from the desktop app](/guides/desktop-app/)
+
+Upgrading needs a few steps: remove `--tui`, move the settings, and review
+the guardrails against your prompts. See the [upgrade steps](#upgrade-steps).
 
 ## The headlines
 
@@ -150,11 +180,15 @@ command-line tool, so install one or the other.
 - **A Settings page from the config schema**, `itervox config`, `itervox import`
   and `itervox export --symphony`. → [CLI reference](/cli/#itervox-config--settings-and-where-they-come-from)
 
-## Upgrading from v0.2.1
+## Upgrade steps
 
-Your `WORKFLOW.md` keeps loading as it is (`itervox_schema_version: 2`, no
-schema bump). Most changes need nothing from you; the steps below cover the
-ones that might.
+<span id="upgrading-from-v021"></span>
+
+From 0.2.1: your `WORKFLOW.md` keeps loading as it is
+(`itervox_schema_version: 2`, no schema bump). Most changes need nothing from
+you; the steps below cover the ones that might.
+
+<Steps>
 
 1. **Install the new version.** `brew upgrade vnovick/tap/itervox`, or download the
    release. The Mac app updates itself when the release is signed;
@@ -210,5 +244,18 @@ ones that might.
 8. **Restart and watch.** Start the daemon, then `itervox watch` (or open
    the dashboard) and check that work is dispatched as before.
 
+</Steps>
+
 Every upgrade note, with the release that introduced it, is in the
 [CHANGELOG](https://github.com/vnovick/itervox/blob/main/CHANGELOG.md).
+
+## Related
+
+<CardGrid>
+  <LinkCard title="The hub" description="Every project on the machine in one place." href="/guides/hub/" />
+  <LinkCard title="Your phone" description="Answer agents and get push notifications on the go." href="/guides/phone/" />
+  <LinkCard title="Slack" description="Answer questions and approvals in Slack." href="/guides/slack/" />
+  <LinkCard title="Review changes" description="Read an agent's diff and send it a review." href="/guides/change-review/" />
+  <LinkCard title="Guardrails" description="Control pushes, merges and risky commands." href="/guides/guardrails/" />
+  <LinkCard title="Desktop app" description="Itervox in your menu bar or tray." href="/guides/desktop-app/" />
+</CardGrid>

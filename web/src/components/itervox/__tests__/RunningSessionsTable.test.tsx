@@ -489,4 +489,66 @@ describe('RunningSessionsTable', () => {
       }
     });
   });
+
+  it('in crew mode a paused row shows its agent asleep in place of the dot', () => {
+    withSnapshot({ running: [baseRow], paused: ['ISS-99'] });
+    useUIStore.setState({ crewMode: true });
+    try {
+      render(<RunningSessionsTable />, { wrapper: makeWrapper() });
+      const row = screen.getByTestId('paused-row-ISS-99');
+      expect(within(row).getByRole('img', { name: /: paused$/ })).toBeInTheDocument();
+      expect(row.querySelector('.status-dot')).toBeNull();
+    } finally {
+      useUIStore.setState({ crewMode: false });
+    }
+  });
+
+  it('in crew mode the header stays with a Floor/List switch, even with nothing running', async () => {
+    withSnapshot({ running: [] });
+    useUIStore.setState({ crewMode: true, sessionsView: 'list' });
+    try {
+      render(<RunningSessionsTable />, { wrapper: makeWrapper() });
+      expect(screen.getByRole('heading', { name: 'Running Sessions' })).toBeInTheDocument();
+      expect(screen.getByText('No agents running')).toBeInTheDocument();
+      const group = screen.getByRole('group', { name: 'Show running sessions as' });
+      expect(within(group).getByRole('button', { name: 'List' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      await userEvent.click(within(group).getByRole('button', { name: 'Floor' }));
+      expect(useUIStore.getState().sessionsView).toBe('floor');
+    } finally {
+      useUIStore.setState({ crewMode: false, sessionsView: 'floor' });
+    }
+  });
+
+  it('outside crew mode there is no switch', () => {
+    withSnapshot({ running: [baseRow] });
+    render(<RunningSessionsTable />, { wrapper: makeWrapper() });
+    expect(screen.queryByRole('group', { name: 'Show running sessions as' })).toBeNull();
+  });
+
+  it('folds to its header; in crew mode a strip of agents opens each issue', async () => {
+    withSnapshot({ running: [baseRow], paused: ['ISS-99'] });
+    useUIStore.setState({ crewMode: true, sessionsView: 'list' });
+    try {
+      render(<RunningSessionsTable />, { wrapper: makeWrapper() });
+      await userEvent.click(screen.getByRole('button', { name: 'Collapse Running Sessions' }));
+      expect(useUIStore.getState().collapsedPanels.sessions).toBe(true);
+      expect(screen.queryByTestId('running-row-ISS-42')).toBeNull();
+      expect(screen.queryByTestId('paused-row-ISS-99')).toBeNull();
+      const strip = screen.getByTestId('crew-strip');
+      expect(within(strip).getAllByRole('img')).toHaveLength(2);
+      await userEvent.click(within(strip).getByRole('button', { name: 'Open ISS-99' }));
+      expect(mockSetSelectedIdentifier).toHaveBeenCalledWith('ISS-99');
+      await userEvent.click(screen.getByRole('button', { name: 'Expand Running Sessions' }));
+      expect(screen.getByTestId('running-row-ISS-42')).toBeInTheDocument();
+    } finally {
+      useUIStore.setState({
+        crewMode: false,
+        sessionsView: 'floor',
+        collapsedPanels: { sessions: false, issues: false },
+      });
+    }
+  });
 });

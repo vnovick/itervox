@@ -17,6 +17,7 @@ import type {
   StateSnapshot,
   TrackerIssue,
 } from '../../../types/schemas';
+import { boardColumnCounts } from './issuesSummary';
 import { DashboardIssuesHeader } from './DashboardIssuesHeader';
 import { DashboardIssueViews } from './DashboardIssueViews';
 import { useNotificationsTotal } from './useNotificationsTotal';
@@ -68,6 +69,20 @@ export function DashboardIssuesPanel({
   onProfileChange,
 }: DashboardIssuesPanelProps) {
   const viewMode = useUIStore((s) => s.dashboardViewMode);
+  const collapsed = useUIStore((s) => s.collapsedPanels.issues);
+  const setPanelCollapsed = useUIStore((s) => s.setPanelCollapsed);
+  const summary = useMemo(
+    () =>
+      collapsed
+        ? boardColumnCounts(issues, {
+            backlogStates,
+            activeStates,
+            completionState,
+            terminalStates,
+          })
+        : [],
+    [collapsed, issues, backlogStates, activeStates, completionState, terminalStates],
+  );
   const setViewMode = useUIStore((s) => s.setDashboardViewMode);
   const search = useUIStore((s) => s.dashboardSearch);
   const setSearch = useUIStore((s) => s.setDashboardSearch);
@@ -171,29 +186,38 @@ export function DashboardIssuesPanel({
         setStateFilter={setStateFilter}
         search={search}
         setSearch={setSearch}
+        collapsed={collapsed}
+        onToggleCollapsed={() => {
+          setPanelCollapsed('issues', !collapsed);
+        }}
+        summary={summary}
       />
-      <DashboardIssueViews
-        viewMode={viewMode}
-        filteredIssues={filtered}
-        allIssues={issues}
-        backlogStates={backlogStates}
-        availableProfiles={availableProfiles}
-        profileDefs={profileDefs}
-        availableModels={availableModels}
-        supportedAgentActions={supportedAgentActions}
-        runningBackendByIdentifier={runningBackendByIdentifier}
-        defaultBackend={defaultBackend}
-        dependencyGraphNodes={dependencyGraphNodes}
-        dependencyGraphEdges={dependencyGraphEdges}
-        dependencyCycles={dependencyCycles}
-        depsAnalyzerProfile={depsAnalyzerProfile}
-        depsLastAnalyzedAt={depsLastAnalyzedAt}
-        depsAnalyzeJob={depsAnalyzeJob}
-        onIssueSelect={onIssueSelect}
-        onStateChange={onStateChange}
-        onProfileChange={onProfileChange}
-        onEditProfile={handleEditProfile}
-      />
+      {!collapsed && (
+        <div id="issues-body" className="flex min-w-0 flex-col gap-3">
+          <DashboardIssueViews
+            viewMode={viewMode}
+            filteredIssues={filtered}
+            allIssues={issues}
+            backlogStates={backlogStates}
+            availableProfiles={availableProfiles}
+            profileDefs={profileDefs}
+            availableModels={availableModels}
+            supportedAgentActions={supportedAgentActions}
+            runningBackendByIdentifier={runningBackendByIdentifier}
+            defaultBackend={defaultBackend}
+            dependencyGraphNodes={dependencyGraphNodes}
+            dependencyGraphEdges={dependencyGraphEdges}
+            dependencyCycles={dependencyCycles}
+            depsAnalyzerProfile={depsAnalyzerProfile}
+            depsLastAnalyzedAt={depsLastAnalyzedAt}
+            depsAnalyzeJob={depsAnalyzeJob}
+            onIssueSelect={onIssueSelect}
+            onStateChange={onStateChange}
+            onProfileChange={onProfileChange}
+            onEditProfile={handleEditProfile}
+          />
+        </div>
+      )}
     </section>
   );
 }

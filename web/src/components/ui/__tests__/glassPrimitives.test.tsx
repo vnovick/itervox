@@ -1,6 +1,6 @@
 // Visual refresh — the shared surface primitives render the glass recipes
-// from index.css (.glass-panel / .glass-card / .glass-sheet / .glass-scrim /
-// .glass-chip / .pill-*), so pages inherit one look.
+// from @itervox/ui's surfaces.css (.glass-panel / .glass-card / .glass-sheet /
+// .glass-chip / .pill-*) and index.css (.glass-scrim), so pages inherit one look.
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';

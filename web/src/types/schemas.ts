@@ -2503,6 +2503,30 @@ export const RunContextResponseSchema = z.object({
 });
 export type RunContextResponse = z.infer<typeof RunContextResponseSchema>;
 
+// GET /api/v1/run-activity — what every running run did last, for crew
+// mode: its latest tool call's name, when that call and its context last
+// changed, and how many sub-agents it has running (backends whose streams
+// carry tool-use ids). Names, counts and times only: never a tool's target,
+// step text or output.
+export const RunActivityRowSchema = z.object({
+  identifier: z.string(),
+  runId: z.string(),
+  kind: z.string().optional(),
+  lastTool: z.string().optional(),
+  lastToolAt: z.string().optional(),
+  updatedAt: z.string().optional(),
+  subagents: z.number().optional(),
+});
+export type RunActivityRow = z.infer<typeof RunActivityRowSchema>;
+
+export const RunActivityResponseSchema = z.object({
+  runs: z
+    .array(RunActivityRowSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+});
+export type RunActivityResponse = z.infer<typeof RunActivityResponseSchema>;
+
 export const DiffResponseSchema = z.object({
   identifier: z.string(),
   base: z.string(),
@@ -3262,3 +3286,32 @@ export type PlanApproveResult = z.infer<typeof PlanApproveResultSchema>;
 
 // POST /api/v1/issues/{identifier}/plan/split
 export const PlanSplitResultSchema = z.object({ plan: PlanSchema });
+
+// #213 — GET /api/v1/feed?since=: the event feed. Crew mode's Floor reads it
+// to animate what happened (choreographer.ts). Payloads are small, structured
+// and never carry agent output, a question or a reply; unknown kinds and
+// fields pass through untouched so a newer daemon does not fail the parse.
+export const FeedEventSchema = z.object({
+  seq: z.number(),
+  ts: z.string(),
+  kind: z.string(),
+  identifier: z.string().optional().default(''),
+  payload: z
+    .record(z.string(), z.unknown())
+    .nullish()
+    .transform((v) => v ?? {}),
+});
+export type FeedEvent = z.infer<typeof FeedEventSchema>;
+
+export const FeedPageSchema = z.object({
+  events: z
+    .array(FeedEventSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+  nextSeq: z.number(),
+  headSeq: z.number(),
+  oldestSeq: z.number().optional(),
+  truncated: z.boolean().optional().default(false),
+  hasMore: z.boolean().optional().default(false),
+});
+export type FeedPage = z.infer<typeof FeedPageSchema>;

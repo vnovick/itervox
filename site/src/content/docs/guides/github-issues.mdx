@@ -1,41 +1,70 @@
 ---
-title: GitHub Issues
-description: Set up Itervox to resolve GitHub Issues with AI agents — state labels, priority labels, blocker phrases, identifiers and gh auth.
+title: Connect GitHub Issues
+description: "Use GitHub Issues as your backlog: a token, a repository and a few labels are all Itervox needs."
 sidebar:
-  order: 4
+  label: Connect GitHub Issues
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
 
-This guide connects Itervox to a GitHub repository so agents pick up issues and open pull requests. GitHub is the quickest tracker to start with, but it works differently from Linear in a few ways that matter: **states are labels**, **priority is a label**, and **blockers are phrases in the issue body**. Each is covered below.
+Connect Itervox to a GitHub repository and agents pick up the issues you
+label `todo`, then open pull requests. GitHub differs from Linear in three
+ways that matter: **states are labels**, **priority is a label**, and
+**blockers are phrases in the issue body**.
 
-## Prerequisites
+<GuideShot name="guides/github-issues/01-board" eager alt="The dashboard board for acme/shop on GitHub: columns Backlog, todo, in-progress, in-review and done named after the state labels; issues #48, #44, #45 (Blocked 1), #41 and #39 running, and #36" caption="The board of a GitHub repository: one column per state label, issues by number, and #45 held by its blocker #41." />
+
+<Aside type="tip" title="In short">
+- **You need** a GitHub token, the `gh` CLI signed in, and a local checkout of the repository.
+- **Create the state labels once** with `itervox doctor --fix`: a state is a label, and an issue without an active-state label is never picked up.
+- **Hand an issue to an agent** by giving it the `todo` label: `gh issue edit 42 --add-label todo`.
+</Aside>
+
+## Before you start
 
 - A GitHub repository (public or private) and a local checkout of it
-- A GitHub token with the scopes below
-- The `itervox` binary on your `$PATH`
-- The [GitHub CLI](https://cli.github.com/) (`gh`), authenticated — see [gh auth](#authenticate-gh)
+- A GitHub token with the permissions below
+- The `itervox` binary on your `$PATH` ([Get started](/getting-started/))
+- The [GitHub CLI](https://cli.github.com/) (`gh`), authenticated — see [Authenticate gh](#authenticate-gh)
 
 ## Create a token
 
-Itervox reads issues, changes their labels and posts comments. Agents push branches and open pull requests.
+Itervox reads issues, changes their labels and posts comments. Agents push
+branches and open pull requests.
 
-### Fine-grained token (recommended)
+<Tabs syncKey="gh-token">
+<TabItem label="Fine-grained (recommended)">
+
+<Steps>
 
 1. Go to **GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens**.
+
 2. Click **Generate new token**.
-3. Under **Repository access**, choose **Only select repositories** and pick your repo.
+
+3. Under **Repository access**, choose **Only select repositories** and pick your repository.
+
 4. Under **Permissions**, grant:
    - **Issues** — Read and write (labels, comments)
    - **Pull requests** — Read and write
    - **Contents** — Read and write (agents push branches)
+
 5. Generate the token and copy it.
 
-### Classic token
+</Steps>
+
+</TabItem>
+<TabItem label="Classic">
 
 A classic token with the `repo` scope also works.
 
-Put the token where the daemon reads it. `itervox init` creates `.itervox/.env` (gitignored), which the daemon loads at startup:
+</TabItem>
+</Tabs>
+
+Put the token where the daemon reads it. `itervox init` creates
+`.itervox/.env` (gitignored), which the daemon loads at startup. Save the
+token there with `itervox secret set GITHUB_TOKEN` (it asks without
+echoing), or edit the file:
 
 ```bash
 # .itervox/.env
@@ -46,7 +75,13 @@ An exported `GITHUB_TOKEN` in your shell works too.
 
 ## Authenticate gh
 
-The daemon and the agents call the `gh` CLI for pull-request work: detecting the PR for an issue (`gh pr view`), posting PR comments (`gh pr comment`), merging from the dashboard, and opening PRs from the agent's prompt. `gh` uses `GH_TOKEN` or `GITHUB_TOKEN` when one is in its environment (the daemon's environment includes `.itervox/.env`, so usually the same token as above), and otherwise its own login. Make sure it works on the machine that runs Itervox:
+The daemon and the agents call the `gh` CLI for pull-request work:
+detecting the PR for an issue (`gh pr view`), posting PR comments
+(`gh pr comment`), merging from the dashboard, and opening PRs from the
+agent's prompt. `gh` uses `GH_TOKEN` or `GITHUB_TOKEN` when one is in its
+environment (the daemon's environment includes `.itervox/.env`, so usually
+the same token as above), and otherwise its own login. Make sure it works on
+the machine that runs Itervox:
 
 ```bash
 gh auth login        # interactive
@@ -55,33 +90,53 @@ export GH_TOKEN=github_pat_xxxxxxxxxxxxxxxxxxxx
 gh auth status       # should report "Logged in to github.com"
 ```
 
-`itervox doctor --deploy` runs `gh auth status` for you: a missing `gh` is a warning, a logged-out one a failure.
+`itervox doctor --deploy` runs `gh auth status` for you: a missing `gh` is a
+warning, a logged-out one a failure.
 
-## Initialize WORKFLOW.md
+## Create the workflow
 
-From the root of the repository:
+<Steps>
 
-```bash
-itervox init --tracker github
+1. From the root of the repository, run:
+
+   ```bash
+   itervox init --tracker github
+   ```
+
+   It writes `WORKFLOW.md` (the prompt and the profiles) and the `.itervox/`
+   scaffolding, with the tracker settings in `.itervox/settings.jsonc`.
+
+2. Check the `tracker` section: the repository as `owner/repo` and the
+   state labels.
+
+3. Create the labels (next section).
+
+</Steps>
+
+`itervox quickstart` does all of this in one step when `origin` is on
+github.com and `GITHUB_TOKEN` is set or `gh auth status` succeeds
+([Get started](/getting-started/#connect-linear-or-github-issues)). A
+minimal tracker section:
+
+```jsonc
+// .itervox/settings.jsonc
+{
+  "tracker": {
+    "kind": "github",
+    "api_key": "$GITHUB_TOKEN",          // resolved from the environment at runtime
+    "project_slug": "owner/repo",        // the repository, as owner/repo
+    "active_states": ["todo", "in-progress"],
+    "working_state": "in-progress",      // label applied when an agent starts
+    "completion_state": "in-review",     // label applied when the agent finishes
+    "terminal_states": ["done", "cancelled"],
+    "backlog_states": ["backlog"]
+  }
+}
 ```
 
-This writes `WORKFLOW.md` and the `.itervox/` scaffolding. A minimal tracker section:
+The prompt is the body of `WORKFLOW.md`, for example:
 
-```yaml
----
-itervox_schema_version: 2
-
-tracker:
-  kind: github
-  api_key: $GITHUB_TOKEN        # resolved from the environment at runtime
-  project_slug: owner/repo      # the repository, as owner/repo
-  active_states: ["todo", "in-progress"]
-  working_state: "in-progress"  # label applied when an agent starts
-  completion_state: "in-review" # label applied when the agent finishes
-  terminal_states: ["done", "cancelled"]
-  backlog_states: ["backlog"]
----
-
+```liquid
 You are working on {{ issue.identifier }}: {{ issue.title }}.
 
 {% if issue.description %}
@@ -91,47 +146,32 @@ You are working on {{ issue.identifier }}: {{ issue.title }}.
 Push your changes to a new branch and open a pull request whose body says "Closes {{ issue.identifier }}".
 ```
 
-## States are labels
+## Create the labels
 
-GitHub issues are only `open` or `closed`. Every other state Itervox needs — "to do", "in progress", "in review" — is an **issue label**. Each state name in `WORKFLOW.md` is the name of a label on the repository:
+Labels must exist on the repository before Itervox can find issues by them.
 
-| Field | What Itervox does with it |
-|---|---|
-| `active_states` | Fetches **open** issues carrying one of these labels and dispatches them. An open issue with none of them is never picked up. |
-| `working_state` | Adds this label when an agent starts, removing any `active_states`, `terminal_states` and `backlog_states` labels. |
-| `completion_state` | Adds this label when the agent finishes successfully. It does **not** close the issue. |
-| `terminal_states` | Issues with one of these labels are done. `closed` is special: any **closed** issue counts as terminal, labelled or not. An **open** issue that carries both an active and a terminal label counts as active. |
-| `backlog_states` | Fetched and shown as the leftmost board column; never dispatched. |
-| `failed_state` | Added when retries are exhausted. |
+<Steps>
 
-Two consequences that catch people out:
+1. Run `itervox doctor`. It checks every configured state label and prints
+   the command for each missing one:
 
-- **`active_states: ["open"]` does not mean "all open issues".** `open` is read as a label name, so only issues labelled `open` are dispatched. Use a real label such as `todo`.
-- **`completion_state: closed` does not close the issue.** It adds a label named `closed`; the issue stays open on GitHub. Let the pull request close it instead: a PR body containing `Closes #42` closes issue #42 when the PR merges into the default branch.
+   ```text
+   ERROR: 3 state label(s) missing on owner/repo — issues in those states are never dispatched or moved. Create them with `itervox doctor --fix`, or:
+     gh label create "todo" --color "0075ca" --repo owner/repo
+     gh label create "in-progress" --color "e4e669" --repo owner/repo
+     gh label create "in-review" --color "d93f0b" --repo owner/repo
+   ```
 
-To change them at runtime, use **Settings → Tracker States**. Saving writes `active_states`, `terminal_states` and `completion_state` to `.itervox/settings.jsonc` (or `.itervox/settings.local.jsonc` when that file already sets them) and applies them without a reload.
+2. Create them all at once:
 
-<GuideShot name="guides/github-issues/02-tracker-states" alt="Settings, Tracker States: active states todo and in-progress, terminal states done and cancelled, completion state in-review, and Save Changes" caption="Settings → Tracker States on a GitHub project: the state names are the label names." />
+   ```bash
+   itervox doctor --fix          # asks before creating
+   itervox doctor --fix --yes    # no prompt (CI)
+   ```
 
-### Create the labels
+</Steps>
 
-Labels must exist on the repository before Itervox can find issues by them. `itervox doctor` checks every configured state label and prints the command for each missing one:
-
-```text
-ERROR: 3 state label(s) missing on owner/repo — issues in those states are never dispatched or moved. Create them with `itervox doctor --fix`, or:
-  gh label create "todo" --color "0075ca" --repo owner/repo
-  gh label create "in-progress" --color "e4e669" --repo owner/repo
-  gh label create "in-review" --color "d93f0b" --repo owner/repo
-```
-
-Create them all at once:
-
-```bash
-itervox doctor --fix          # asks before creating
-itervox doctor --fix --yes    # no prompt (CI)
-```
-
-Or by hand, one per state:
+Or create them by hand, one per state:
 
 ```bash
 gh label create "todo"        --color "0075ca" --repo owner/repo
@@ -142,23 +182,90 @@ gh label create "cancelled"   --color "cccccc" --repo owner/repo
 gh label create "backlog"     --color "f9f9f9" --repo owner/repo
 ```
 
-Label names match case-insensitively, as on GitHub. Then add the `todo` label to an issue to hand it to an agent.
+Label names match case-insensitively, as on GitHub.
+
+## Run Itervox and hand it an issue
+
+<Steps>
+
+1. Check everything, then start the daemon:
+
+   ```bash
+   itervox doctor     # schema, labels, agent commands
+   itervox            # start the daemon
+   ```
+
+2. Open the dashboard with `itervox open` (its token-free URL is in
+   `.itervox/dashboard_url`).
+
+3. Give an issue the `todo` label:
+
+   ```bash
+   gh issue edit 42 --add-label todo
+   ```
+
+</Steps>
+
+Itervox polls every `polling.interval_ms`, dispatches labelled issues up to
+`agent.max_concurrent_agents`, and swaps the issue's labels as the run goes.
+
+To limit which issues agents take, use a dedicated label such as `ready` as
+the only entry in `active_states`, and add it only to issues you have
+triaged.
+
+## Change the states on the dashboard
+
+<Steps>
+
+1. Open **Settings → Tracker States**.
+
+2. Edit **Active States**, **Terminal States** and **Completion State**:
+   each name is a label on the repository.
+
+3. Click **Save Changes**.
+
+</Steps>
+
+<GuideShot name="guides/github-issues/02-tracker-states" alt="Settings, Tracker States: active states todo and in-progress, terminal states done and cancelled, completion state in-review, and Save Changes" caption="Settings → Tracker States on a GitHub project: the state names are the label names." />
+
+Saving writes `active_states`, `terminal_states` and `completion_state` to
+`.itervox/settings.jsonc` (or `.itervox/settings.local.jsonc` when that file
+already sets them) and applies them without a reload.
 
 ## Filter which issues are read
 
-By default Itervox reads every issue carrying an active-state label. `tracker.filter` (#198) narrows that with groups of conditions — every condition in a group must match, and an issue is read when **any** group matches:
+By default Itervox reads every issue carrying an active-state label.
+`tracker.filter` narrows that with groups of conditions: every condition in
+a group must match, and an issue is read when **any** group matches.
 
-```yaml
-tracker:
-  kind: github
-  api_key: $GITHUB_TOKEN
-  project_slug: owner/repo
-  active_states: ["todo", "in-progress"]
-  filter:
-    - labels_any: [agent, ai]          # agent work…
-      labels_none: [blocked, needs-human]
-    - assignee: me                     # …or anything assigned to the token's user
-      milestone: "v1.2"
+<Steps>
+
+1. Open **Settings** and scroll to **Tracker Scope**.
+
+2. Add conditions with **+ Add condition (AND)…** and groups with
+   **+ Add group (OR)**. The preview counts the issues the draft matches.
+
+3. Click **Save filter**. It applies without a reload.
+
+</Steps>
+
+<GuideShot name="guides/github-issues/03-tracker-scope" alt="Settings, Tracker Scope with one group: Labels (any of) agent AND Labels (none of) needs-human; the summary agent · ¬needs-human and the preview: 4 issues in the active states match (#44, #45, #41, #36)" caption="Settings → Tracker Scope on GitHub: one group of label conditions and a live count of the issues it matches." />
+
+Saving writes `tracker.filter` to `.itervox/settings.jsonc` (or
+`.itervox/settings.local.jsonc` when that file already sets it) and removes
+it from `WORKFLOW.md`. In the file it looks like this:
+
+```jsonc
+"tracker": {
+  "kind": "github",
+  "api_key": "$GITHUB_TOKEN",
+  "project_slug": "owner/repo",
+  "active_states": ["todo", "in-progress"],
+  "filter": [
+    { "labels_any": ["agent", "ai"], "labels_none": ["blocked", "needs-human"] }, // agent work…
+    { "assignee": "me", "milestone": "v1.2" }                                      // …or anything assigned to the token's user
+  ]
+}
 ```
 
 - Supported conditions: `assignee` (`me` — the token's user — or a login), `labels_any`, `labels_all`, `labels_none`, `states` (narrows `active_states`; `working_state` always stays in) and `milestone`. `projects`, `teams`, `priority` and `cycle` have no GitHub search equivalent: they are a config error naming the condition, never ignored.
@@ -166,84 +273,44 @@ tracker:
 - **States stay labels.** The filter decides which issues; the state labels still decide each issue's state exactly as without a filter, so put no state label in `labels_none` unless you mean to exclude that state. Terminal reads search the closed issues a group matches.
 - The search API allows 30 requests a minute and at most 1,000 results per query. With the tracker store on (the default) the poll reads the store; only its full pulls search, and its incremental pull lists the repository's changed issues and drops the ones the filter no longer matches. Keep the number of groups (and split labels) small.
 - Webhook refreshes and retries check an issue against the same filter in memory: an issue that gains an excluded label mid-run finishes its run and is not re-dispatched.
-- Edit it at runtime in **Settings → Tracker Scope** (group builder with a live match count). Saving writes `tracker.filter` to `.itervox/settings.jsonc` (or `.itervox/settings.local.jsonc` when that file already sets it), removes it from `WORKFLOW.md`, and applies it without a reload. `itervox doctor` validates it and prints the match count. See the [configuration reference](/configuration/#tracker-filter).
-
-## Priority labels
-
-GitHub has no priority field. Itervox reads priority from labels named `p0`, `p1`, `p2` and `p3` (any case):
-
-| Label | Priority | Dispatch order |
-|---|---|---|
-| `p0` | 0 | first |
-| `p1` | 1 | |
-| `p2` | 2 | |
-| `p3` | 3 | |
-| none | — | after every prioritised issue |
-
-When several eligible issues compete for free agent slots, lower numbers go first and issues without a priority label go last. That holds for `dependencies.ordering: critical_path` (the default) and `simple`; under `critical_path_strict`, how many issues a candidate unblocks outranks its priority. If an issue carries more than one `p` label, the first one in its label list counts, not the lowest. Any other label (`urgent`, `high`, `priority: high`) is ignored for ordering.
-
-```bash
-gh label create "p0" --color "b60205" --repo owner/repo
-gh label create "p1" --color "d93f0b" --repo owner/repo
-gh label create "p2" --color "fbca04" --repo owner/repo
-gh label create "p3" --color "0e8a16" --repo owner/repo
-```
-
-## Blockers: phrases in the issue body
-
-GitHub's native issue relationships are not read. A blocker is declared by writing one of these phrases in the **issue body**, followed by issue references:
-
-- `blocked by` / `blocked on`
-- `depends on` / `depends upon`
-- `requires`
-- `waiting on` / `waiting for`
-
-Phrases are case-insensitive and may end with a colon. References are same-repository `#N` numbers, separated by spaces, commas, `and` or `&`, or written as a bullet list on the following lines:
-
-```markdown
-Depends on #12 and #15.
-
-Blocked by: #20, #21
-
-Waiting on:
-- #30
-- #31
-```
-
-An issue is not dispatched until every blocker is closed or carries one of your `terminal_states` labels. A blocker whose state cannot be read counts as unresolved. Details:
-
-- A bare `#12` without a phrase is **not** a blocker.
-- Casual wording matches too: "requires #5 to be reviewed" declares #5 as a blocker.
-- `owner/repo#N` references to other repositories are skipped; the list continues past them.
-- A blank line, or any other word, ends the list.
-- An issue never blocks itself.
+- `itervox doctor` validates the filter and prints the match count. See the [configuration reference](/configuration/#tracker-filter).
 
 ## Agent-ready issue template
 
-Agents do much better with a well-specified issue. `itervox init` and `itervox quickstart` offer to add `.github/ISSUE_TEMPLATE/agent-task.md` when they write a new GitHub workflow (`[y/N]`; `itervox init --issue-template` or `itervox quickstart --yes` adds it without asking). `init` asks only when run in a terminal; otherwise it skips the question and says so. To add it to a project that already has a workflow, run `itervox init --tracker github --issue-template`: with a `WORKFLOW.md` present it adds only the template and leaves everything else as it is. It is never written over an existing file. Commit it, and **New issue** offers an "Agent task" template with these sections:
+Agents do much better with a well-specified issue. `itervox init` and `itervox quickstart` offer to add `.github/ISSUE_TEMPLATE/agent-task.md` when they write a new GitHub workflow (`[y/N]`; `itervox init --issue-template` or `itervox quickstart --yes` adds it without asking). `init` asks only when run in a terminal; otherwise it skips the question and says so.
+
+To add it to a project that already has a workflow, run:
+
+```bash
+itervox init --tracker github --issue-template
+```
+
+With a `WORKFLOW.md` present it adds only the template and leaves everything else as it is. It is never written over an existing file. Commit it, and **New issue** on GitHub offers an "Agent task" template with these sections:
 
 - **Goal**: what should be true when the work is done.
 - **Acceptance criteria**: a checklist the agent works through.
 - **Likely files or areas**: where to start.
 - **How to verify**: the commands or steps that prove it works.
 - **Out of scope**: what not to change.
-- **Blockers**: one line per prerequisite, using a phrase from the list above, e.g. `Blocked by #12, #15`. Delete the line when there are none; left unfilled (`Blocked by #`) it declares nothing.
+- **Blockers**: one line per prerequisite, using a phrase from the [blocker list](#blockers-phrases-in-the-issue-body), e.g. `Blocked by #12, #15`. Delete the line when there are none; left unfilled (`Blocked by #`) it declares nothing.
 
 The template sets no labels, so an issue created from it is not picked up until you give it an active-state label. For Linear, `itervox init` and `itervox quickstart` offer to print the same sections to paste into a Linear issue template; its Blockers section points to Linear's own "Blocked by" relation, which is what Itervox reads there.
 
 ## Comment commands
 
 Maintainers can drive Itervox from an issue comment, without the dashboard or
-a label change. Off by default; turn it on in `WORKFLOW.md`:
+a label change. Off by default; turn it on in the `tracker` section:
 
-```yaml
-tracker:
-  kind: github
-  comment_commands:
-    enabled: true
-    # allow: [trusted-contributor]   # extra logins, besides users with write access
-    # allow_token_user: false        # see "Security model"
-    # reply_to_unauthorized: false   # reply to commands from users without access
+```jsonc
+"tracker": {
+  "kind": "github",
+  "comment_commands": {
+    "enabled": true
+    // "allow": ["trusted-contributor"],  // extra logins, besides users with write access
+    // "allow_token_user": false,         // see "Security model"
+    // "reply_to_unauthorized": false     // reply to commands from users without access
+  }
+}
 ```
 
 The command must start the comment's first line, on an issue (comments on pull requests are ignored):
@@ -265,6 +332,12 @@ Itervox reads the repository's comments with **one request per 30 seconds**
 permission check per commenter, cached for 10 minutes.
 
 ### Security model
+
+<Aside type="caution">
+An agent posts as the account of the token it was given. Never give agents a
+maintainer's credentials, and prefer a separate bot token for Itervox in a
+public repository.
+</Aside>
 
 - **Who is obeyed.** Users with write access to the repository (the
   collaborator permission API's base level `admin` or `write`, which includes
@@ -297,9 +370,162 @@ permission check per commenter, cached for 10 minutes.
   commenter's permission cannot be read, the command is retried for about
   five minutes, then ignored.
 
-<GuideShot name="guides/github-issues/03-tracker-scope" alt="Settings, Tracker Scope with one group: Labels (any of) agent AND Labels (none of) needs-human; the summary agent · ¬needs-human and the preview: 4 issues in the active states match (#44, #45, #41, #36)" caption="Settings → Tracker Scope on GitHub: one group of label conditions and a live count of the issues it matches." />
+## How it works
 
-## Identifiers
+### States are labels
+
+GitHub issues are only `open` or `closed`. Every other state Itervox needs —
+"to do", "in progress", "in review" — is an **issue label**. Each state name
+in the tracker settings is the name of a label on the repository:
+
+| Field | What Itervox does with it |
+|---|---|
+| `active_states` | Fetches **open** issues carrying one of these labels and dispatches them. An open issue with none of them is never picked up. |
+| `working_state` | Adds this label when an agent starts, removing any `active_states`, `terminal_states` and `backlog_states` labels. |
+| `completion_state` | Adds this label when the agent finishes successfully. It does **not** close the issue. |
+| `terminal_states` | Issues with one of these labels are done. `closed` is special: any **closed** issue counts as terminal, labelled or not. An **open** issue that carries both an active and a terminal label counts as active. |
+| `backlog_states` | Fetched and shown as the leftmost board column; never dispatched. |
+| `failed_state` | Added when retries are exhausted. |
+
+Only issues are picked up. GitHub's issues API also returns pull requests,
+and a PR can carry the same labels, but Itervox skips every pull request.
+
+### Priority labels
+
+GitHub has no priority field. Itervox reads priority from labels named `p0`, `p1`, `p2` and `p3` (any case):
+
+| Label | Priority | Dispatch order |
+|---|---|---|
+| `p0` | 0 | first |
+| `p1` | 1 | |
+| `p2` | 2 | |
+| `p3` | 3 | |
+| none | — | after every prioritised issue |
+
+When several eligible issues compete for free agent slots, lower numbers go first and issues without a priority label go last. That holds for `dependencies.ordering: critical_path` (the default) and `simple`; under `critical_path_strict`, how many issues a candidate unblocks outranks its priority. If an issue carries more than one `p` label, the first one in its label list counts, not the lowest. Any other label (`urgent`, `high`, `priority: high`) is ignored for ordering.
+
+```bash
+gh label create "p0" --color "b60205" --repo owner/repo
+gh label create "p1" --color "d93f0b" --repo owner/repo
+gh label create "p2" --color "fbca04" --repo owner/repo
+gh label create "p3" --color "0e8a16" --repo owner/repo
+```
+
+### Blockers: phrases in the issue body
+
+GitHub's native issue relationships are not read. A blocker is declared by writing one of these phrases in the **issue body**, followed by issue references:
+
+- `blocked by` / `blocked on`
+- `depends on` / `depends upon`
+- `requires`
+- `waiting on` / `waiting for`
+
+Phrases are case-insensitive and may end with a colon. References are same-repository `#N` numbers, separated by spaces, commas, `and` or `&`, or written as a bullet list on the following lines:
+
+```markdown
+Depends on #12 and #15.
+
+Blocked by: #20, #21
+
+Waiting on:
+- #30
+- #31
+```
+
+An issue is not dispatched until every blocker is closed or carries one of your `terminal_states` labels. A blocker whose state cannot be read counts as unresolved. Details:
+
+- A bare `#12` without a phrase is **not** a blocker.
+- Casual wording matches too: "requires #5 to be reviewed" declares #5 as a blocker.
+- `owner/repo#N` references to other repositories are skipped; the list continues past them.
+- A blank line, or any other word, ends the list.
+- An issue never blocks itself.
+
+### Branches
+
+With `workspace.worktree: true`, which `itervox init` writes, each issue gets
+its own git worktree on a branch named after it, `itervox/42` for `#42`. A
+later run checks that branch out again when it still exists, so work
+continues where it stopped. When the worktree is first created and the issue
+body links an open pull request (a `https://github.com/…/pull/N` URL, checked
+with `gh`), the worktree uses the pull request's branch instead.
+
+After a turn that ends on any branch other than `main`, `master` or
+`develop` (or a detached `HEAD`), Itervox records the branch on the issue as
+a hidden comment (`<!-- itervox:branch:<name> -->`), because GitHub issues
+have no branch field. With worktrees that happens after the first turn,
+since `itervox/42` already counts. The comment is posted again only when the
+branch changes. The first turn of each later run reads it back, so
+`{{ issue.branch_name }}` names the branch in the prompt.
+
+### Differences from Linear
+
+| | GitHub | Linear |
+|---|---|---|
+| Workflow states | Labels you create on the repo | Native workflow states |
+| Scope | One repository (`project_slug: owner/repo`). No project filter: GitHub Projects (v2) boards are not read, and the dashboard project picker is Linear-only. | A team, optionally filtered to one project (`project_slug`) and switchable at runtime |
+| Priority | `p0`–`p3` labels | Native priority field |
+| Blockers | Phrases in the issue body | Native "blocked by" relations, plus **sub-issue gating**: an unfinished child blocks its parent |
+| Sub-issues | Not read; a parent is never held back by its sub-issues | Gate the parent |
+| State refresh | One API request **per issue** (no batch endpoint); blocker states are also read per blocker, cached for 5 minutes | Batched GraphQL queries (one per page of issues) |
+| Branch | Hidden marker comment on the issue | Native branch field |
+| Identifier | `#42` | `ENG-42` |
+
+The per-issue reads are why polling cost grows with the number of running
+issues on GitHub. The 5,000 requests per hour of an authenticated token is
+plenty for a handful of concurrent agents at the default interval; lower
+`polling.interval_ms` only if you need faster pickup.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `tracker.project_slug` | required | The repository, as `owner/repo`. |
+| `tracker.active_states` | `["Todo", "In Progress"]`; `itervox init` writes `["todo", "in-progress"]` | Labels whose open issues are dispatched. |
+| `tracker.working_state` | `"In Progress"`; `itervox init` writes `"in-progress"` | Label added when an agent starts. |
+| `tracker.completion_state` | *(empty)*; `itervox init` writes `"in-review"` | Label added on success. Does not close the issue. |
+| `tracker.terminal_states` | `["Closed", "Cancelled", "Canceled", "Duplicate", "Done"]`; `itervox init` writes `["done", "cancelled"]` | Labels that mean done. Any closed issue is terminal too. |
+| `tracker.backlog_states` | `[]`; `itervox init` writes `["backlog"]` | Shown on the board, never dispatched. |
+| `tracker.failed_state` | *(empty)* | Label added when retries are exhausted. |
+| `tracker.filter` | none | Filter groups, above. |
+| `tracker.comment_commands.enabled` | `false` | `/itervox` comment commands, above. |
+| `tracker.endpoint` | GitHub's API | Your server's API, for GitHub Enterprise. |
+
+The rest is in the [configuration reference](/configuration/#tracker).
+
+## Troubleshooting
+
+### An open issue is never picked up
+
+- **It needs an active-state label.** `active_states: ["open"]` does not mean
+  "all open issues": `open` is read as a label name, so only issues labelled
+  `open` are dispatched. Use a real label such as `todo`.
+- **The label must exist.** `itervox doctor` lists missing state labels;
+  `itervox doctor --fix` creates them.
+- **Its blockers must be done.** An issue is held until every blocker phrase
+  in its body points at a closed or terminal issue.
+
+### The issue stays open after the agent finishes
+
+`completion_state: closed` does not close the issue: it adds a label named
+`closed`, and the issue stays open on GitHub. Let the pull request close it
+instead: a PR body containing `Closes #42` closes issue #42 when the PR
+merges into the default branch.
+
+### A command with `#42` does nothing in my shell
+
+GitHub identifiers start with `#`, which a shell reads as a comment. Quote
+them: `itervox reply '#42' "…"`.
+
+### The dashboard shows "rate limited until HH:MM"
+
+GitHub rate-limited Itervox. It waits for the published reset, and queued
+comments and label changes show a **rate limited until HH:MM** chip in the
+dashboard's Outbox panel. They are held until the reset, not dropped or
+posted twice.
+
+## Reference
+
+### Identifiers and prompt variables
 
 A GitHub issue's identifier is its number with a hash: `#42`. That is what the dashboard, logs and `itervox` commands show. In prompt templates:
 
@@ -326,53 +552,7 @@ Branch: {{ issue.branch_name | default: issue.identifier }}
 
 `p0` is the number `0`, which Liquid treats as set, so these guards keep it.
 
-Branches: with `workspace.worktree: true`, which `itervox init` writes, each issue gets its own git worktree on a branch named after it, `itervox/42` for `#42`. A later run checks that branch out again when it still exists, so work continues where it stopped. When the worktree is first created and the issue body links an open pull request (a `https://github.com/…/pull/N` URL, checked with `gh`), the worktree uses the pull request's branch instead.
-
-After a turn that ends on any branch other than `main`, `master` or `develop` (or a detached `HEAD`), Itervox records the branch on the issue as a hidden comment (`<!-- itervox:branch:<name> -->`), because GitHub issues have no branch field. With worktrees that happens after the first turn, since `itervox/42` already counts. The comment is posted again only when the branch changes. The first turn of each later run reads it back, so `{{ issue.branch_name }}` names the branch in the prompt.
-
-Only issues are picked up. GitHub's issues API also returns pull requests, and a PR can carry the same labels, but Itervox skips every pull request.
-
-## Run Itervox
-
-```bash
-itervox doctor     # schema, labels, agent commands
-itervox            # start the daemon
-```
-
-Itervox polls every `polling.interval_ms`, dispatches labelled issues up to `agent.max_concurrent_agents`, and serves the dashboard (the URL is in `.itervox/dashboard_url`).
-
-<GuideShot name="guides/github-issues/01-board" alt="The dashboard board for acme/shop on GitHub: columns Backlog, todo, in-progress, in-review and done named after the state labels; issues #48, #44, #45 (Blocked 1), #41 and #39 running, and #36" caption="The board of a GitHub repository: one column per state label, issues by number, and #45 held by its blocker #41." />
-
-## Differences from Linear
-
-| | GitHub | Linear |
-|---|---|---|
-| Workflow states | Labels you create on the repo | Native workflow states |
-| Scope | One repository (`project_slug: owner/repo`). No project filter: GitHub Projects (v2) boards are not read, and the dashboard project picker is Linear-only. | A team, optionally filtered to one project (`project_slug`) and switchable at runtime |
-| Priority | `p0`–`p3` labels | Native priority field |
-| Blockers | Phrases in the issue body | Native "blocked by" relations, plus **sub-issue gating**: an unfinished child blocks its parent |
-| Sub-issues | Not read; a parent is never held back by its sub-issues | Gate the parent |
-| State refresh | One API request **per issue** (no batch endpoint); blocker states are also read per blocker, cached for 5 minutes | Batched GraphQL queries (one per page of issues) |
-| Branch | Hidden marker comment on the issue | Native branch field |
-| Identifier | `#42` | `ENG-42` |
-
-The per-issue reads are why polling cost grows with the number of running issues on GitHub. The 5,000 requests per hour of an authenticated token is plenty for a handful of concurrent agents at the default interval; lower `polling.interval_ms` only if you need faster pickup. If GitHub does rate-limit Itervox, it waits for the published reset, and queued comments and label changes show a **rate limited until HH:MM** chip in the dashboard's Outbox panel. They are held until the reset, not dropped or posted twice.
-
-## GitHub Enterprise
-
-Point `tracker.endpoint` at your server's API:
-
-```yaml
-tracker:
-  kind: github
-  endpoint: https://github.yourcompany.com/api/v3
-  api_key: $GITHUB_TOKEN
-  project_slug: org/repo
-```
-
-Authenticate `gh` against the same host: `gh auth login --hostname github.yourcompany.com`.
-
-## Prompt tips
+### Prompt tips
 
 Labels are available to the prompt, so one workflow can brief agents differently per issue type:
 
@@ -392,4 +572,26 @@ Implement the change, add tests, and update the docs it affects.
 Open a pull request whose body says "Closes {{ issue.identifier }}".
 ```
 
-To limit which issues agents take, use a dedicated label such as `ready` as the only entry in `active_states`, and add it only to issues you have triaged.
+### GitHub Enterprise
+
+Point `tracker.endpoint` at your server's API:
+
+```jsonc
+"tracker": {
+  "kind": "github",
+  "endpoint": "https://github.example.com/api/v3",
+  "api_key": "$GITHUB_TOKEN",
+  "project_slug": "org/repo"
+}
+```
+
+Authenticate `gh` against the same host: `gh auth login --hostname github.example.com`.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Pick up tracker changes instantly" href="/guides/tracker-webhooks/" description="A GitHub webhook tells Itervox about a label change in seconds." />
+  <LinkCard title="Run issues in the right order" href="/guides/dependency-management/" description="How blockers hold issues, and what Itervox infers on its own." />
+  <LinkCard title="Run Itervox in GitHub Actions" href="/guides/ci/" description="Run agents from a workflow: on a schedule, on a label, or when CI fails." />
+  <LinkCard title="Connect Linear" href="/guides/linear-setup/" description="The same setup for Linear, with native states and priorities." />
+</CardGrid>

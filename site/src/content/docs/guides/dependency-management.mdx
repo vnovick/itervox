@@ -1,56 +1,99 @@
 ---
-title: Dependency Management
-description: How Itervox audits blocked-by state, unblocks queued work, and uses blockers_resolved automations safely.
+title: Run issues in the right order
+description: Itervox waits for blockers, spots dependencies nobody declared, and starts dependent work as soon as it can.
 sidebar:
-  order: 7
+  label: Dependencies
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideFlow from '../../../components/GuideFlow.astro';
 import GuideShot from '../../../components/GuideShot.astro';
 import GuideVideo from '../../../components/GuideVideo.astro';
 
-Itervox treats dependencies as dispatch eligibility and observable audit state. It does not implement a full DAG scheduler and it does not mutate tracker state from the core audit path.
+Issues often depend on each other. Itervox reads the blockers from your
+tracker, holds an issue until every blocker is done, and starts it on the next
+tick once they are. A dependency analyzer can also spot blockers nobody wrote
+down.
 
-## Dependency sources
+<GuideShot name="guides/dependency-management/01-blocked-on-the-board" eager alt="The board: DEMO-33 in Todo with Blocked by DEMO-32 and Blocked 2; DEMO-35 with Inferred block: DEMO-32; DEMO-34 in Backlog with Blocked 1; DEMO-32 in In Review; DEMO-31 in Done" caption="On the board, a held issue says why: Blocked by DEMO-32, or an inferred block." />
 
-### Linear
+<Aside type="tip" title="In short">
+- **Declare blockers in your tracker:** a Linear relation or sub-issue, a "Blocked by #12" line in a GitHub issue, or `blocked_by:` in a local issue file.
+- **A blocked issue waits.** Its card and its issue panel say what it waits for.
+- **Remember:** an issue starts only once every blocker is done in the tracker. A merged pull request alone does not unblock it.
+</Aside>
 
-Blockers come from native issue relations — inverse relations of type `blocks` — **and from sub-issues**: a parent with open children is blocked by them.
+## Declare a blocker
 
-:::caution[Parent ↔ child 2-cycle]
-A board where a parent also carries a `blocks` relation on its own child ("spec work first") now forms a genuine cycle: both issues are held and a cycle alert is raised. That is the correct rendering of a contradictory model, but a board using that pattern goes from working to wedged on upgrade. Remove the relation, or restructure.
-:::
+<Tabs>
+  <TabItem label="Linear">
+    Blockers come from Linear's own issue relations (inverse relations of type
+    `blocks`) **and from sub-issues**: a parent with open children is blocked
+    by them.
 
-### GitHub
+    A 51st sub-issue is invisible to Itervox (it reads `children(first: 50)`)
+    and **fails open**: the parent stays dispatchable rather than being held
+    on data Itervox cannot see.
 
-Blockers are text-derived from the issue body. GitHub comments are **not** parsed.
+    <Aside type="caution">
+    A parent that also carries a `blocks` relation on its own child ("spec
+    work first") forms a real cycle: both issues are held and a cycle alert is
+    raised. That is the correct reading of a contradictory model, but a board
+    that uses this pattern goes from working to stuck. Remove the relation, or
+    restructure the issues.
+    </Aside>
+  </TabItem>
+  <TabItem label="GitHub">
+    Blockers are read from the issue **body**; comments are not parsed. These
+    phrases count, each followed by one or more `#123` references:
+    `blocked by`, `blocked on`, `depends on`, `depends upon`, `requires`,
+    `waiting on`, `waiting for`.
 
-Matched phrases: `blocked by`, `blocked on`, `depends on`, `depends upon`, `requires`, `waiting on`, `waiting for` — each followed by one or more `#123` references.
+    | Form | Example | Captured |
+    |---|---|---|
+    | List separators | `depends on #3, #4 and #5` / `depends on #3 & #4` | `#3 #4 #5` |
+    | Optional colon | `Depends on: #3` | `#3` |
+    | Bullet list across lines | `Depends on:`<br/>`- #3`<br/>`- #4` | `#3 #4` |
+    | Cross-repo reference mid-list | `depends on #3, foo/bar#4, #5` | `#3 #5` |
 
-| Form | Example | Captured |
-|---|---|---|
-| List separators | `depends on #3, #4 and #5` / `depends on #3 & #4` | `#3 #4 #5` |
-| Optional colon | `Depends on: #3` | `#3` |
-| Bullet list across newlines | `Depends on:`<br/>`- #3`<br/>`- #4` | `#3 #4` |
-| Cross-repo mid-list | `depends on #3, foo/bar#4, #5` | `#3 #5` |
+    - A blank line, or a line that is neither a bullet nor a reference, ends
+      the list.
+    - Only same-repository `#N` references become blockers. A cross-repo
+      reference is recognised and skipped, never matched as a blocker.
+    - Casual phrasing such as `requires #5 to be reviewed` also matches. That
+      is deliberate: missing a real dependency is worse than holding an issue
+      you can unblock yourself.
+  </TabItem>
+  <TabItem label="Local issues">
+    List the blockers in the issue file's front matter:
 
-A blank line, or a non-bullet non-reference line, ends the list. Only same-repo `#N` references become blocker edges — a cross-repo reference is recognized and skipped, never matched as a blocker itself.
+    ```yaml
+    blocked_by: [DEMO-3]
+    ```
 
-Casual phrasing such as `requires #5 to be reviewed` also matches. That is deliberate: under-capturing a real dependency is worse than occasionally holding an issue an operator can unblock explicitly.
+    A blocker that is not terminal keeps the issue from being dispatched, and
+    so does a blocker with no file. See
+    [Use Markdown files as issues](/guides/local-issues/).
+  </TabItem>
+</Tabs>
 
-A 51st sub-issue (Linear `children(first: 50)`) is invisible and **fails open** — the parent stays dispatchable rather than being held on data itervox cannot see.
+## Watch an issue wait, then start
 
-### Audit source labels
+<Steps>
 
-The dependency audit exposes labels such as `tracker_relation` and `issue_text` so operators can see where blocker data came from.
+1. Find the held issue on the board. Its card says **Blocked by** and the
+   blocker, or **Inferred block** for a dependency the analyzer found.
 
-## Eligibility
+2. Open the issue. **Not dispatchable** names the unresolved blocker, and
+   **Blocked by** lists every blocker with its state.
 
-An issue with unresolved blockers is not eligible for normal dispatch. A queued automation blocked by dependencies stays queued with a `blocked_by` reason until every blocker is observed as terminal.
+3. Finish the blocker: move it to a terminal state (Done, Closed) in the
+   tracker.
 
-Unknown blocker state is not treated as resolved. A paused blocker is still unresolved; pausing only stops local work, it does not prove the blocker is terminal. The dependent issue remains blocked until the tracker adapter can prove the blocker is terminal. GitHub's missing/deleted referenced issue fallback maps that blocker to closed, matching the GitHub adapter behavior.
+4. On the next refresh the audit marks the issue unblocked, and the next tick
+   starts it.
 
-Merged PRs do not unblock dependents by themselves. Itervox waits until the blocking issue itself is observed as terminal, closed, or done by the tracker.
+</Steps>
 
 <GuideFlow title="A blocked issue, from held to running">
   <GuideShot name="guides/dependency-management/01-blocked-on-the-board" alt="The board: DEMO-33 in Todo with Blocked by DEMO-32 and Blocked 2; DEMO-35 with Inferred block: DEMO-32; DEMO-34 in Backlog with Blocked 1; DEMO-32 in In Review; DEMO-31 in Done" caption="On the board, a held issue says why: Blocked by DEMO-32, or an inferred block." />
@@ -60,25 +103,40 @@ Merged PRs do not unblock dependents by themselves. Itervox waits until the bloc
 
 <GuideVideo name="dependency-management/blocked-issue-unblocks" title="A blocked issue unblocks" caption="DEMO-33 is not dispatched while its blocker DEMO-32 is in review; when DEMO-32 is observed as done, the audit marks DEMO-33 unblocked and the next tick starts it." />
 
-With `dependencies.stacked_prs: true` there is one exception: an issue whose only unresolved blocker is in review (`tracker.completion_state`) starts right away on the blocker's branch. See [Stacked pull requests](/guides/stacked-prs/).
+To see every blocker at once, open the **Deps** tab: see
+[See what blocks what](/guides/dashboard-deps/).
 
-## Dependency audit
+## Let Itervox find undeclared dependencies
 
-Audit rows record:
+A dependency *analyzer* is an agent profile that reads your open issues and
+infers blockers nobody declared, each with its evidence and a confidence.
 
-- current issue state
-- `blocked`, `unblocked`, or `unknown` status
-- all blockers, unresolved blockers, and resolved blockers
-- dependency source labels
-- first blocked time, last audit time, and unblock transition metadata
+<Steps>
 
-When an issue moves from blocked or unknown-with-blockers to unblocked, Itervox records a `blockers_resolved` transition version.
+1. Set `agent.deps_analyzer_profile` to the profile that runs the analysis.
+   The default `itervox init` template scaffolds a `deps-analyzer` profile and
+   sets it.
 
-The audit is not startup-only. On each poll and manual refresh, the event loop refreshes known audit rows, including rows for issues outside active states and outside `blockers_resolved` source filters. If tracker data changes and a blocker becomes terminal, the next refresh updates the audit row, Deps graph, automation queue eligibility, and any matching `blockers_resolved` transition. A row for an issue outside the active states (a Backlog issue) exists only once something audited it: with a `blockers_resolved` automation configured, the refresh lists the issues in the states that rule can fire in once per `agent.dependency_audit_refresh_interval_ms` and audits them, so a blocked Backlog issue is recorded and its unblock fires the rule (see [`blockers_resolved`](/guides/automations/#blockers_resolved)).
+2. Leave `dependencies.analysis_mode` at `auto` to analyze after issues
+   change, or set `manual` and run it from the **Deps** tab's
+   **Analyze dependencies** button.
 
-## Safe unblock automation
+3. Check what it found on the **Deps** tab: inferred blockers are dashed
+   edges with their evidence.
 
-Core audit is read-only. Moving a tracker issue requires an opt-in automation and a profile with `move_state`.
+</Steps>
+
+An inferred blocker holds an issue only while `dependencies.inferred_gating`
+is on, its confidence is at least `dependencies.confidence_threshold` (0.7 by
+default), and it is younger than `dependencies.staleness_hours` (168 by
+default). You can dismiss an issue's inferred blockers on the Deps tab. Tracker
+blockers are different: they always hold the issue, whatever these settings
+say.
+
+## Move unblocked backlog issues to Todo
+
+The audit itself never changes your tracker. To move an issue once its
+blockers are done, add an opt-in automation and a profile with `move_state`:
 
 ```yaml
 automations:
@@ -96,10 +154,131 @@ automations:
       Do not move review, in-review, PR-open, or merged issues.
 ```
 
-The default source-state filter is intentionally limited to `backlog` / `Backlog`. Review, in-review, PR-open, merged, and closed states are excluded from the release-safe example.
+The source-state filter is limited to `backlog` / `Backlog` on purpose; review,
+in-review, PR-open, merged and closed states are left out of this release-safe
+example. The profile must include `move_state` in `allowed_actions`; without
+it, it can comment or report readiness but cannot move tracker state through
+daemon actions. See [`blockers_resolved`](/guides/automations/#blockers_resolved)
+for how Itervox finds Backlog issues.
 
-The selected profile must include `move_state` in `allowed_actions`. Without that permission, it can comment/report readiness but cannot move tracker state through daemon actions.
+## Start dependent work before the blocker merges
 
-## Execution order
+With `dependencies.stacked_prs: true` there is one exception to waiting: an
+issue whose only unresolved blocker is in review (`tracker.completion_state`)
+starts right away, on the blocker's branch. See
+[Stack pull requests on each other](/guides/stacked-prs/).
 
-Itervox keeps ordering simple: unresolved blockers make dependents ineligible; after blockers resolve, normal dispatch uses priority, created time, and identifier. Automation queue drain preserves FIFO queue order after eligibility is satisfied.
+## How it works
+
+### When an issue may start
+
+- An issue with unresolved blockers is not eligible for normal dispatch. A
+  queued automation blocked by dependencies stays queued with a `blocked_by`
+  reason until every blocker is observed as terminal.
+- Unknown blocker state is not treated as resolved. A paused blocker is still
+  unresolved: pausing only stops local work, it does not prove the blocker is
+  done. The dependent stays blocked until the tracker adapter can prove the
+  blocker is terminal.
+- On GitHub, a referenced issue that is missing or deleted counts as closed,
+  as the GitHub adapter treats it.
+- Merged PRs do not unblock dependents by themselves. Itervox waits until the
+  blocking issue itself is observed as terminal, closed or done in the
+  tracker.
+
+### The dependency audit
+
+Itervox keeps an audit row per issue with blockers. Each row records:
+
+- the issue's current state;
+- its status: `blocked`, `unblocked` or `unknown`;
+- all blockers, the unresolved ones and the resolved ones;
+- where the blocker data came from: source labels such as `tracker_relation`
+  and `issue_text`;
+- when it was first blocked, when it was last audited, and how it was
+  unblocked.
+
+When an issue moves from blocked (or unknown with blockers) to unblocked,
+Itervox records a `blockers_resolved` transition version.
+
+The audit is not startup-only. On each poll and manual refresh, the event loop
+refreshes the known audit rows, including rows for issues outside the active
+states and outside any `blockers_resolved` filter. When tracker data changes
+and a blocker becomes terminal, the next refresh updates the audit row, the
+Deps graph, automation queue eligibility and any matching `blockers_resolved`
+transition. A row for an issue outside the active states (a Backlog issue)
+exists only once something audited it: with a `blockers_resolved` automation
+configured, the refresh lists the issues in the states that rule can fire in
+once per `agent.dependency_audit_refresh_interval_ms` and audits them, so a
+blocked Backlog issue is recorded and its unblock fires the rule.
+
+### Which issue goes first
+
+Unresolved blockers make dependents ineligible. Among the eligible issues,
+`dependencies.ordering` decides the order:
+
+| Mode | Order |
+|---|---|
+| `critical_path` (default) | priority, then how many issues finishing this one unblocks, then the longest chain after it |
+| `critical_path_strict` | how many issues it unblocks and the chain length first, then priority |
+| `simple` | priority only |
+
+All three end with the creation time (oldest first), then the identifier.
+Without any dependency edges, the graph-aware modes order exactly like
+`simple`. The automation queue drains in its own order (first in, first out)
+once each entry may start. The [configuration reference](/configuration/#ordering-modes)
+explains the trade-offs.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `dependencies.inferred_gating` | `true` | Let inferred blockers hold an issue back. Tracker blockers always do. |
+| `dependencies.confidence_threshold` | `0.7` | Inferred blockers below this confidence (0 to 1) do not hold dispatch. |
+| `dependencies.staleness_hours` | `168` | Inferred blockers older than this no longer hold dispatch. |
+| `dependencies.ordering` | `critical_path` | How eligible issues are ordered: `critical_path`, `critical_path_strict` or `simple`. |
+| `dependencies.escalate_blocked_after_hours` | `48` | Flag an issue blocked longer than this. `0`: never. |
+| `dependencies.analysis_mode` | `auto` | `auto`: the analyzer runs on its own when issues change; `manual`: only from **Analyze dependencies**. |
+| `dependencies.stacked_prs` | `false` | Start a dependent on its in-review blocker's branch. |
+| `agent.deps_analyzer_profile` | empty | The profile that runs the dependency analysis. |
+| `agent.dependency_audit_refresh_interval_ms` | `600000` (10 minutes) | How often issues outside the active states are re-audited for `blockers_resolved`. |
+
+The rest is in the [configuration reference](/configuration/#dependencies).
+
+## Troubleshooting
+
+### The blocker's pull request merged, but the issue still waits
+
+A merged PR does not unblock its dependents. Move the blocking issue to a
+terminal state in the tracker; the next refresh unblocks the dependent.
+
+### An issue waits for a dependency nobody declared
+
+It is an inferred blocker. Dismiss it on the **Deps** tab (see
+[See what blocks what](/guides/dashboard-deps/#dismiss-inferred-blockers)),
+raise `dependencies.confidence_threshold`, or turn off
+`dependencies.inferred_gating`.
+
+### A parent and its child both wait
+
+The parent blocks its child with a relation while the child blocks its parent
+as a sub-issue: a cycle. Remove the `blocks` relation.
+
+### A GitHub issue starts although its body names a blocker
+
+Check the phrase and the reference: only the listed phrases count, only
+same-repository `#N` references, only in the body (not comments), and a blank
+line ends a list.
+
+### A Linear parent with many sub-issues started early
+
+Itervox reads the first 50 sub-issues; a parent with more fails open. Split
+the parent.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="See what blocks what" href="/guides/dashboard-deps/" description="The Deps tab: every blocker as a graph, and the analyzer's guesses." />
+  <LinkCard title="Stack pull requests on each other" href="/guides/stacked-prs/" description="Start a dependent while its blocker is still in review." />
+  <LinkCard title="Automate work with triggers and schedules" href="/guides/automations/#blockers_resolved" description="The blockers_resolved trigger and its scan." />
+  <LinkCard title="See why an automation is waiting" href="/guides/automation-queue/" description="Queued automations held by a blocker." />
+</CardGrid>

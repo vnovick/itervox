@@ -1,9 +1,12 @@
-// Shot for site/src/content/docs/guides/agent-permissions.mdx: the issue
-// detail's header while its agent runs under process isolation.
+// Shots for site/src/content/docs/guides/agent-permissions.mdx: the issue
+// detail's header while its agent runs under process isolation, and the
+// project-wide permission mode on the Settings page.
 
 import { expect } from '@playwright/test';
 import { defineGuideShots } from './shoot';
+import { settingsMatrixScenario } from '../fixtures/scenarios';
 import { issueMocks, issueScenario } from './fixtures/issue-detail';
+import { allSettings, filterSettings, settingsMocks } from './fixtures/isolation';
 import { makeRunningIssue } from '../../src/test/fixtures/issues';
 import { makeRunningRow } from '../../src/test/fixtures/snapshots';
 
@@ -42,5 +45,15 @@ defineGuideShots('agent-permissions', [
     crop: (p) => p.getByRole('dialog'),
     viewport: { width: 1100, height: 300 },
     pad: 16,
+  },
+  {
+    slug: '02-permission-mode-setting',
+    scenario: settingsMatrixScenario,
+    mocks: settingsMocks({ 'agent.permission_mode': 'sandbox' }),
+    route: '/settings',
+    // A narrow window keeps the settings card near the docs column's width.
+    viewport: { width: 820, height: 1200 },
+    ready: (p) => filterSettings(p, 'permission', 'Permission mode'),
+    crop: allSettings,
   },
 ]);

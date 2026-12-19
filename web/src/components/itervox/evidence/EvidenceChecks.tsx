@@ -1,11 +1,11 @@
 import type { EvidenceReport } from '../../../types/schemas';
 import { checkDuration } from '../../../utils/signedChecks';
-import { evidenceTime } from './evidenceFormat';
+import { countOf, evidenceTime } from './evidenceFormat';
 
 type Props = Pick<EvidenceReport, 'signedChecks' | 'reviews' | 'guardrailBlocks' | 'pushLane'>;
 
 function laneFiles(total: number, kept?: number): string {
-  const files = `${String(total)} file${total === 1 ? '' : 's'}`;
+  const files = countOf(total, 'file');
   return kept === undefined ? files : `${files} (${String(kept)} kept)`;
 }
 
@@ -58,7 +58,7 @@ export function EvidenceChecks({ signedChecks, reviews, guardrailBlocks, pushLan
           <span className="text-theme-text font-medium">Review</span> {v.profile}{' '}
           {okPill(v.verdict === 'approve', v.verdict, v.verdict)}{' '}
           <span className="text-theme-muted">
-            {[v.backend, `${String(v.reasons)} reasons`, `${String(v.comments)} line comments`]
+            {[v.backend, countOf(v.reasons, 'reason'), countOf(v.comments, 'line comment')]
               .filter(Boolean)
               .join(' · ')}
           </span>

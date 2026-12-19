@@ -19,7 +19,9 @@ export default defineConfig({
   // ignore them here — they assume a Vite dev server + mockApi which this
   // config doesn't provide.
   // Guide screenshots (e2e/guide-shots/) run only via playwright.guides.config.ts.
-  testIgnore: ['ui-current-*.spec.ts', 'guide-shots/**'],
+  // Route-mocked specs, and the guide screenshots and videos, have their own
+  // configs (playwright.ui/guides/guide-videos.config.ts).
+  testIgnore: ['ui-current-*.spec.ts', 'guide-shots/**', 'guide-videos/**'],
   // Each spec spawns its own daemon — short timeout is sufficient.
   timeout: 30_000,
   expect: {

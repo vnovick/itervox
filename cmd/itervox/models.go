@@ -45,12 +45,13 @@ func runModels(args []string) {
 
 Subcommands:
   list                  Print agent.available_models from WORKFLOW.md.
-  refresh               Query Anthropic / OpenAI APIs for available models
-                        and rewrite agent.available_models in WORKFLOW.md.
+  refresh               Query Anthropic / OpenAI APIs (and the opencode and
+                        omp CLIs) for available models and rewrite
+                        agent.available_models in WORKFLOW.md.
 
 Refresh flags:
   --workflow PATH       Path to WORKFLOW.md (default: WORKFLOW.md)
-  --backend STRING      claude | codex | all (default: all)
+  --backend STRING      claude | codex | opencode | omp | all (default: all)
   --dry-run             Print the discovered list; do not write WORKFLOW.md`)
 	default:
 		fmt.Fprintf(os.Stderr, "itervox models: unknown subcommand %q\n", sub)

@@ -153,6 +153,7 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `GET` | `/api/v1/issues` | viewer |
 | `GET` | `/api/v1/issues/{identifier}` | viewer |
 | `GET` | `/api/v1/issues/{identifier}/context` | viewer |
+| `GET` | `/api/v1/run-activity` | viewer (tool names, counts and times; no git) |
 | `GET` | `/api/v1/issues/{identifier}/attestations` | viewer (signed check records with `verified`; redacted at record time) |
 | `GET` | `/api/v1/issues/{identifier}/evidence` | viewer (the evidence report; below operator no steering text and no approver) |
 | `GET` | `/api/v1/issues/{identifier}/decisions` | viewer (redacted, bounded decision logs, #218) |
@@ -355,6 +356,7 @@ has every key:
 | `executable` | string | Path of the daemon binary |
 | `path_source` | string | `login_shell` or `inherited` (see Login-shell PATH) |
 | `hub_member` | bool | `true` when the daemon takes part in the machine's hub (#228); `false` for `--no-hub`, `hub.enabled: false`, and daemons older than v0.2.9 |
+| `workspace_root` | string | `workspace.root` made absolute: the directory holding the per-issue worktrees, so an editor can tell which daemon a worktree belongs to; `""` from older daemons |
 | `source` | string | `registry`, or `process_scan` for a daemon started by a binary older than the registry |
 
 A token is never part of the output. Unknown values are `""` (or `0`).
@@ -427,11 +429,15 @@ Auth-exempt liveness probe.
 **Response** `200`
 
 ```json
-{ "status": "ok" }
+{ "status": "ok", "pid": 4242, "startedAt": "2026-12-18T09:00:00Z" }
 ```
 
 A static answer: it proves the HTTP server is up, not that the orchestrator
-is working. Use it for liveness (restart-on-failure); use `/ready` for
+is working. A daemon also answers its `pid` and `startedAt`, the same values
+as its host registry record (`pid`, `started_at`), so a client that read the
+registry can tell this daemon from another process now answering at a stale
+record's address before it sends a token; neither is secret. A server built
+without them answers `{ "status": "ok" }`. Use it for liveness (restart-on-failure); use `/ready` for
 readiness and alerting.
 
 ### `GET /api/v1/ready`
@@ -942,7 +948,7 @@ daemons' envelope, `{"error":{"code","message"}}`.
 
 | Route | Scope | |
 |---|---|---|
-| `GET /hub/api/v1/health` | none | `{"status":"ok","hub":true}` |
+| `GET /hub/api/v1/health` | none | `{"status":"ok","hub":true,"pid":…,"startedAt":"…"}`: `pid` and `startedAt` repeat `hub.lock`'s, to check before sending a hub token |
 | `GET /hub/api/v1/whoami` | viewer | `{"principal":{"scope","tokenId","name"},"hub":true}` |
 | `GET /hub/api/v1/projects` | viewer | the members |
 | `GET /hub/api/v1/feed?since=&limit=` | viewer | the merged event feed |
@@ -1203,7 +1209,7 @@ address as JSON (never a token):
 
 The file is never deleted; a hub that stops empties it. A reader must check
 that the lock is held (a shared non-blocking `flock` that fails), or ask the
-`url`'s `/hub/api/v1/health`, before trusting the content. `itervox hub
+`url`'s `/hub/api/v1/health` and compare its `pid` and `startedAt` with the lock's, before trusting the content. `itervox hub
 --json` prints `{"hub": <this object or null>, "members": [...]}`.
 
 ---
@@ -1632,7 +1638,7 @@ runs, this session only), plus the worktree's changed files and handoffs.
   },
   "port": 41000,
   "changedFiles": [{"path": "internal/server/changes.go", "status": "added", "additions": 120, "deletions": 0}],
-  "handoffs": [{"title": "Plan the endpoints", "path": ".itervox/handoff/2026-10-22T09-58-00Z_planner.md"}]
+  "handoffs": [{"title": "Plan the endpoints", "path": ".itervox/handoff/2026-10-22T09-58-00.412Z_planner.md"}]
 }
 ```
 
@@ -1662,6 +1668,28 @@ runs, this session only), plus the worktree's changed files and handoffs.
 The run context is updated by each worker at most once a second (plus once
 at the end of every turn) through the event loop, and is not part of the
 `/state` snapshot or the SSE frames: read it here.
+
+#### `GET /run-activity`
+
+What every running run did last, for crew mode: its latest tool call's
+name, when that call and the run's context last changed, and how many
+sub-agents it has running. Names, counts and times only, never a tool's
+target, step text or output. It reads the daemon's memory only (the context
+route also runs git for the changed files), so a dashboard can poll it.
+
+```json
+{
+  "runs": [
+    {"identifier": "ENG-12", "runId": "r-8f2c", "kind": "worker", "lastTool": "Task",
+     "lastToolAt": "2026-10-22T10:04:31Z", "updatedAt": "2026-10-22T10:04:31Z", "subagents": 2}
+  ]
+}
+```
+
+- `subagents` counts the sub-agents the run started this turn whose results
+  have not come back. Only backends whose streams carry tool-use ids
+  (Claude) report it.
+- `503 not_supported` when the daemon serves no run context.
 
 #### `GET /issues/{identifier}/diff`
 
@@ -1823,8 +1851,10 @@ scope and redaction rules as the worktree diff.
   falls back to the worktree with `prError` (`github_failed`,
   `pr_not_found`); an explicit `?source=pr` answers `502 github_failed`,
   `404 pr_not_found` or `504 github_timeout` instead.
-- `worktreePath` is the worktree's directory on the daemon's host, for the
-  dashboard's open-in-editor links.
+- `worktreePath` is the worktree's absolute directory on the daemon's host
+  (a relative `workspace.root` is resolved against the daemon's working
+  directory, as the registry's `workspace_root` is), for the dashboard's
+  open-in-editor links and the editor's **Open worktree**.
 
 #### `POST /issues/{identifier}/review-comments`
 
@@ -1924,7 +1954,7 @@ agent**). Operator scope; advertised as the `review_continue` capability.
     its state. An issue in another terminal state is refused
     (`409 issue_closed`).
   - The run works on the issue's own branch (an open PR's branch, else the
-    issue's branch). When `workspace.auto_clear_workspace` removed the
+    issue's branch). When `workspace.auto_clear` removed the
     worktree and its local branch after the last run, the worktree is
     recreated from `origin/<branch>` (in a `workspace.clone_url` bare clone
     and in the operator's own clone), not from the base branch.

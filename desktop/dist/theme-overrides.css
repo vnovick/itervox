@@ -1,0 +1,28 @@
+/* The desktop app's overrides of @itervox/ui tokens (ui/tokens.css), for its
+   translucency: only values the app's own translucent backdrop needs, each
+   with why. Every other token is the package's value, the same as on the
+   dashboard and the site; `make ui-drift` allows token overrides only in this
+   file. The pages set no data-theme, so these follow the system setting, as
+   the package's tokens do there. */
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    /* The glows of the page's colour field (theme.css .page::before) are
+       drawn under a 68% veil (--veil) that keeps the panels over them
+       legible; through it the dashboard's paler glows, which it draws bare,
+       would tint the page less. So the app keeps deeper ones. With a system
+       material behind the window the field is not drawn at all. */
+    --glow-blue: rgba(70, 110, 230, 0.55);
+    --glow-peach: rgba(255, 140, 90, 0.42);
+    --glow-mint: rgba(60, 200, 170, 0.36);
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    /* The same glows under the dark veil. */
+    --glow-blue: rgba(70, 110, 230, 0.46);
+    --glow-peach: rgba(255, 140, 90, 0.32);
+    --glow-mint: rgba(60, 200, 170, 0.22);
+  }
+}

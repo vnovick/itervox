@@ -11,9 +11,10 @@ const live = pauseLive();
 defineGuideVideo('command-palette', {
   slug: 'search-and-run',
   title: 'Search and run from the command palette',
-  caption: 'Open the palette, find an issue with a fuzzy query, then pause dispatch from the keyboard.',
+  caption:
+    'Open the palette, find an issue with a fuzzy query, then pause dispatch from the keyboard.',
   targetGuide: 'site/src/content/docs/guides/command-palette.mdx',
-  targetSection: 'Command palette',
+  targetSection: 'Search and open anything',
   readme: false,
   scenario: live.scenario,
   route: '/',
@@ -43,7 +44,9 @@ defineGuideVideo('command-palette', {
     await p.keyboard.press('ControlOrMeta+k');
     await expect(box).toBeFocused();
     await v.type(box, '>pause', { delay: 140 });
-    await expect(palette.getByRole('option', { name: 'Pause dispatch', exact: true })).toBeVisible();
+    await expect(
+      palette.getByRole('option', { name: 'Pause dispatch', exact: true }),
+    ).toBeVisible();
     await v.hold(1200);
 
     await v.say('Run it', 'Pause dispatch asks first, like the button');

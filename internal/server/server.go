@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1597,6 +1598,12 @@ type Config struct {
 	// /api/ routes except /api/v1/health. Requests must include the header
 	// "Authorization: Bearer <token>".
 	APIToken string
+	// StartedAt is when this daemon process started, as its host registry
+	// record says (RFC 3339). When set, GET /api/v1/health also answers the
+	// pid and this time, so a client that read the registry can tell this
+	// daemon from another process now answering at a stale record's address
+	// before it sends a token. Neither is secret.
+	StartedAt string
 	// Tokens is the stored-token index (.itervox/tokens.json, #214): named
 	// viewer / operator / admin tokens accepted alongside APIToken, which
 	// stays admin. Consulted only in token mode (APIToken set); nil means
@@ -1733,6 +1740,7 @@ type Config struct {
 // Server is an HTTP server exposing orchestrator state.
 type Server struct {
 	router         *chi.Mux
+	startedAt      string // Config.StartedAt: echoed by /api/v1/health with the pid
 	snapshot       func() StateSnapshot
 	refreshChan    chan struct{}
 	logFile        string
@@ -1842,6 +1850,7 @@ func New(cfg Config) *Server {
 	}
 	s := &Server{
 		router:         chi.NewRouter(),
+		startedAt:      cfg.StartedAt,
 		snapshot:       cfg.Snapshot,
 		refreshChan:    cfg.RefreshChan,
 		logFile:        cfg.LogFile,
@@ -2062,6 +2071,7 @@ func (s *Server) routes() {
 			r.Get("/issues/{identifier}/sublogs", s.handleSubLogs)
 			r.Get("/issues/{identifier}/sublog-stream", s.handleSubLogStream)
 			r.Get("/issues/{identifier}/context", s.handleIssueContext)           // #215
+			r.Get("/run-activity", s.handleRunActivity)                           // crew mode: names and counts, no git
 			r.Get("/issues/{identifier}/activity", s.handleIssueActivity)         // system visibility: operator
 			r.Get("/issues/{identifier}/diff", s.handleIssueDiff)                 // #215: hunks need operator
 			r.Get("/issues/{identifier}/lanes", s.handleIssueLanes)               // guardrails.lanes: the Lanes view
@@ -2223,7 +2233,13 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	s.metrics.ServeHTTP(w, r)
 }
 
-// handleHealth returns a lightweight 200 OK for load balancer probes.
+// handleHealth returns a lightweight 200 OK for load balancer probes. A
+// daemon that knows its start time (Config.StartedAt) adds its pid and that
+// time, which match its host registry record.
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	if s.startedAt == "" {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "pid": os.Getpid(), "startedAt": s.startedAt})
 }

@@ -1,20 +1,25 @@
 ---
-title: Why Vercel Is Not Suitable
-description: Itervox is a long-running daemon; Vercel is a serverless function host. Why they don't fit together, and where to run Itervox instead.
+title: Why Itervox doesn't run on Vercel
+description: Itervox is a long-running daemon with git worktrees and agent processes, which serverless hosts can't run. Where to run it instead.
 sidebar:
-  order: 12
+  label: Why not Vercel
 ---
 
-**TL;DR:** Vercel cannot host Itervox, and it cannot host just the dashboard
-either. The daemon needs one process that stays alive for days; Vercel runs
-functions with a maximum duration and no guaranteed reuse between invocations.
-Run Itervox on a VM (GCP Compute Engine, AWS EC2, Azure VM) or as the
-[official container image](/guides/deployment/#official-container-image) on a
-host you control. See the [platform tier matrix](/guides/deployment/#platform-tier-matrix).
+import { Aside, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
 
----
+Vercel cannot host the Itervox daemon. The daemon needs one process that
+stays alive for days; Vercel runs functions with a maximum duration and no
+guaranteed reuse between invocations. Run the daemon on a VM or as the
+official container image instead. A static host can still serve the
+dashboard, pointed at a daemon that runs somewhere else.
 
-## Why the mismatch
+<Aside type="tip" title="In short">
+- The daemon can't run on Vercel, or on any other serverless or scale-to-zero host.
+- Run it on a VM (GCP Compute Engine, AWS EC2, Azure VM) or as the [official container image](/guides/deployment/#official-container-image) on a host you control.
+- A dashboard served from a static host works only with a daemon that runs elsewhere and lists the page's origin in `server.allowed_origins`.
+</Aside>
+
+## Why the daemon can't run there
 
 | Itervox needs | Vercel's model |
 |---|---|
@@ -25,23 +30,38 @@ host you control. See the [platform tier matrix](/guides/deployment/#platform-ti
 | Long-lived SSE connections (`/api/v1/events` for as long as a tab is open) | Responses are bounded by the function's duration |
 | A drain on `SIGTERM` that waits for in-flight agent turns (`--shutdown-grace`) | No controllable shutdown window |
 
-Any one of these rules it out.
+Any one of these rules it out. The same holds for other function hosts; see
+the [platform tier matrix](/guides/deployment/#platform-tier-matrix).
 
----
+## Run the daemon on a VM
 
-## What to do instead
+This is the recommended setup: one VM with a persistent disk and a systemd
+unit.
 
-### VM + systemd (recommended)
+<Steps>
 
-```bash
-./deploy/gcp/provision.sh            # or aws/ or azure/ — prints the --data-disk path
-sudo ./bootstrap.sh --repo git@github.com:you/project.git --data-disk <path>
-```
+1. Provision the VM with your cloud's script. It prints the `--data-disk`
+   path:
 
-Reach the dashboard through the cloud's private tunnel (IAP, SSM, Bastion) or
-Tailscale — no public IP needed. See the [VM deployment guide](/guides/deployment/).
+   ```bash
+   ./deploy/gcp/provision.sh            # or aws/ or azure/
+   ```
 
-### The official container image
+2. On the VM, run the bootstrap:
+
+   ```bash
+   sudo ./bootstrap.sh --repo git@github.com:you/project.git --data-disk <path>
+   ```
+
+3. Reach the dashboard through the cloud's private tunnel (IAP, SSM,
+   Bastion) or Tailscale. No public IP is needed.
+
+</Steps>
+
+The [cloud VM guide](/guides/deployment/) has every step, including secrets
+and the deploy doctor.
+
+## Or run the container image
 
 ```bash
 docker build -f deploy/docker/Dockerfile -t itervox:dev .
@@ -53,24 +73,88 @@ docker run -d --stop-timeout 300 \
 ```
 
 Run it with exactly one replica, a persistent volume for `/data`, and a stop
-timeout of at least `--shutdown-grace` + 35 s. Managed container platforms are
-listed as experimental in the
-[platform tier matrix](/guides/deployment/#platform-tier-matrix) — Cloud Run, for
-example, allows only 10 s between `SIGTERM` and `SIGKILL`, so every rollout
-cancels in-flight agent turns.
+timeout of at least `--shutdown-grace` + 35 s. Managed container platforms
+are listed as experimental in the [platform tier
+matrix](/guides/deployment/#platform-tier-matrix). Cloud Run, for example,
+allows only 10 s between `SIGTERM` and `SIGKILL`, so every rollout cancels
+in-flight agent turns.
 
----
+## Host only the dashboard on a static host
 
-## Can I host just the web UI on Vercel?
+The dashboard is a static bundle, so a static host such as Vercel can serve
+it, as long as the daemon (or the [hub](/guides/hub/)) runs somewhere else
+and your browser can reach it.
 
-**No, not without changing the daemon.** The dashboard talks to the daemon's
-API with an `Authorization: Bearer` header, and a browser only sends such a
-request to another origin after a CORS preflight that the server approves. The
-daemon emits no CORS headers at all (there is no `Access-Control-*` anywhere in
-`internal/server/`), so a UI served from a Vercel origin cannot call it. With
-`server.allow_unauthenticated: true` the cross-origin guard additionally refuses
-state-changing requests from other origins.
+<Steps>
 
-It would not buy anything anyway: the web bundle is embedded in the `itervox`
-binary and served by the daemon itself, and you still need the always-on daemon
-somewhere else.
+1. Run the daemon on a VM or as the container image, reachable from your
+   browser over HTTPS: a Tailscale name, or Caddy in front of it.
+
+2. Point the bundle at it. Build it with
+   `VITE_API_ORIGIN=https://my-host.example.com pnpm build` in `web/`, or set
+   it at runtime in the served `index.html`:
+   `<meta name="itervox-api-origin" content="https://my-host.example.com">`.
+
+3. Route every path to `index.html`.
+
+4. List the page's origin in `server.allowed_origins` of the daemon it calls
+   (for the hub, the daemon that serves it), and restart that daemon:
+
+   ```jsonc
+   { "server": { "allowed_origins": ["https://dash.example.com"] } }
+   ```
+
+</Steps>
+
+It buys little on its own: the web bundle is embedded in the `itervox`
+binary and served by the daemon itself, and you still need the always-on
+daemon somewhere else. It helps when you want the dashboard at a fixed
+address of your own, such as an app on your phone (see [Your
+phone](/guides/phone/#a-dashboard-hosted-elsewhere)).
+
+## How it works
+
+- **Same-origin by default.** The dashboard calls the daemon's API with an
+  `Authorization: Bearer` header, and a browser sends that to another origin
+  only after a CORS preflight the server approves. With the default, an
+  empty `server.allowed_origins`, the daemon sends no CORS header and
+  refuses every cross-origin preflight (`403 origin_not_allowed`), so a page
+  on another origin can neither call it with a token nor read an answer.
+- **A listed origin** gets `Access-Control-Allow-Origin` for exactly itself,
+  never `*` and never credentials: the API authenticates with the bearer
+  header, not cookies.
+- **Without a token** (`server.allow_unauthenticated: true`), the
+  cross-origin guard still refuses state-changing requests from other
+  origins, listed or not. A dashboard on another origin can read, but not
+  change anything.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `server.allowed_origins` | `[]` (same-origin only) | origins (`https://host[:port]`, no path) whose pages may call this daemon's API, and the hub's when this daemon serves it. Read at startup |
+| `server.allow_unauthenticated` | `false` | serve the API without a bearer token; cross-origin changes are then refused |
+
+See the [configuration reference](/configuration/#server) for the rest.
+
+## Troubleshooting
+
+### The dashboard on my static host gets `403 origin_not_allowed`
+
+The daemon does not list the page's origin. Add it to
+`server.allowed_origins` exactly as the browser sends it (scheme, host and
+port, no path), and restart the daemon.
+
+### The hosted dashboard can read but not change anything
+
+The daemon runs with `server.allow_unauthenticated: true`, so its
+cross-origin guard refuses state-changing requests from other origins
+(`cross_origin_forbidden`). Run the daemon with a token instead.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Run Itervox on a cloud VM" href="/guides/deployment/" description="The supported way to run the daemon on a server." />
+  <LinkCard title="Use Itervox on your phone" href="/guides/phone/" description="Install the dashboard as an app, including from a host of your own." />
+  <LinkCard title="Reach your dashboard from anywhere" href="/guides/remote-access/" description="Tailscale, tunnels and other safe ways in." />
+</CardGrid>

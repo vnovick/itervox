@@ -2,7 +2,7 @@
 import type { ReactNode } from 'react';
 
 /**
- * Surface recipes (index.css):
+ * Surface recipes (@itervox/ui surfaces.css; `.subtle-fill` in index.css):
  * - `panel`   top-level glass section (`.glass-panel`, radius 24, blurred)
  * - `card`    an item inside a panel (`.glass-card`, radius 16)
  * - `subtle`  an inset well (`.subtle-fill`, radius 16)

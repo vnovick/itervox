@@ -31,7 +31,7 @@ defineGuideVideo('phone', {
   caption:
     'Needs you across every project, answering a question, approving a held push, then Projects and This phone.',
   targetGuide: 'site/src/content/docs/guides/phone.mdx',
-  targetSection: 'What the phone shows',
+  targetSection: 'Answer, approve and steer from the phone',
   readme: false,
   viewport: { width: 390, height: 844 },
   scenario: shopScenario,

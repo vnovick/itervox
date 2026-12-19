@@ -1,34 +1,97 @@
 ---
-title: Process isolation
-description: Run each agent inside an operating-system sandbox (bubblewrap or Landlock on Linux, sandbox-exec on macOS) so it can write only to its own workspace and cannot read credentials elsewhere on the machine.
+title: Sandbox agents with process isolation
+description: Run each agent in a sandbox that writes only to its own workspace and, with an egress allowlist, reaches only the hosts you allow.
 sidebar:
-  order: 11
+  label: Process isolation
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
 import GuideVideo from '../../../components/GuideVideo.astro';
+
+Process isolation runs each agent inside an operating-system sandbox. The agent
+can write only to its own workspace and cannot read your credentials; with an
+egress allowlist it also reaches only the hosts you name. Use it when an agent
+must not be able to touch the rest of your machine.
+
+<GuideShot
+  name="guides/isolation/01-sandboxed-run"
+  eager
+  alt="The issue panel for DEMO-1 with the badges In Progress, running and Sandboxed (bubblewrap); the Now panel says the agent is committing the change and Itervox pushes after its checks, and Guardrails blocked 1 operation"
+  caption="A live sandboxed run: the issue panel names the sandbox it runs in (here bubblewrap)."
+/>
+
+<Aside type="tip" title="In short">
+- Add `isolation: process` to a profile, or `agent.isolation: process` for all of them. Linux uses bubblewrap (or Landlock); macOS uses sandbox-exec.
+- Add `egress: allowlist` to close the network but for the hosts you allow. With `push: daemon` as well, the agent cannot push at all.
+- A run whose sandbox cannot start does not run at all. Hooks are never sandboxed.
+</Aside>
 
 [Permission modes](/guides/agent-permissions/) and [guardrails](/guides/guardrails/)
 decide what an agent is *asked* to do and refuse dangerous commands through
 shims. Neither confines the process itself: a backend without its own sandbox,
 or a tool the agent runs outside the shims, can write anywhere the daemon's
-user can and read every credential in `$HOME`.
+user can and read every credential in `$HOME`. `isolation: process` closes
+that gap. The agent CLI, and every process it starts, runs inside an
+operating-system sandbox chosen per profile.
 
-`isolation: process` closes that gap. The agent CLI — and every process it
-starts — runs inside an operating-system sandbox chosen per profile.
+## Turn on isolation
 
-```yaml
-agent:
-  isolation: none            # default for profiles that set nothing
-  profiles:
-    coder:
-      command: claude
-      isolation: process     # this profile runs sandboxed
-      isolation_extra_write:
-        - ~/.npm             # npm's cache, for `npm install`
-      isolation_extra_deny:
-        - ~/work/other-client
-```
+<Tabs syncKey="config-place">
+<TabItem label="Configuration file">
+
+<Steps>
+
+1. On Linux, install bubblewrap with your package manager
+   (`apt install bubblewrap`, `dnf install bubblewrap`). Landlock and macOS's
+   sandbox-exec need nothing installed.
+
+2. Set `isolation: process` on the profile, with any extra paths it needs:
+
+   ```yaml
+   agent:
+     isolation: none            # default for profiles that set nothing
+     profiles:
+       coder:
+         command: claude
+         isolation: process     # this profile runs sandboxed
+         isolation_extra_write:
+           - ~/.npm             # npm's cache, for `npm install`
+         isolation_extra_deny:
+           - ~/work/other-client
+   ```
+
+3. Run `itervox doctor` and read its **Isolation** section: the mechanism
+   your runs will use, and the lists ([below](#check-that-a-run-is-sandboxed)).
+
+4. Start a run. While it is live, the issue shows **Sandboxed (bubblewrap)**
+   (or `landlock`, `sandbox-exec`).
+
+</Steps>
+
+</TabItem>
+<TabItem label="Settings page">
+
+<Steps>
+
+1. Open **Settings**, then **All settings** (admin token), and pick the
+   **Project** layer.
+
+2. Type `isolation` in the filter and set **Isolation** to `process`.
+
+3. Click **Save to Project** and restart the daemon: the setting is read at
+   load time.
+
+</Steps>
+
+<GuideShot name="guides/isolation/03-isolation-setting" alt="Settings, All settings, the Project layer filtered to isolation: the Isolation field (agent.isolation) set to process in this layer, applies after a restart, with its description and Save to Project" caption="The project-wide default, agent.isolation, on the Settings page." />
+
+The per-profile keys (`isolation`, `isolation_extra_write`,
+`isolation_extra_deny`, `egress`, `egress_allow`, `egress_defaults`) have no
+dashboard control: set them in the configuration file.
+
+</TabItem>
+</Tabs>
 
 | Value | Meaning |
 |---|---|
@@ -37,15 +100,13 @@ agent:
 
 `agent.isolation` is the default for profiles that do not set `isolation`.
 Existing projects see no change: nothing is sandboxed until you ask for it.
-An unknown value fails config load — falling back to `none` would be less
+An unknown value fails config load: falling back to `none` would be less
 confined than what you asked for.
 
 The project-wide defaults `agent.isolation`, `agent.egress`,
 `agent.egress_allow` and `agent.egress_defaults` also appear on the Settings
 page under **All settings** (the **Core** group). They are read at load time,
-so a save there applies after a restart. The per-profile keys (`isolation`,
-`isolation_extra_write`, `isolation_extra_deny`, `egress`, `egress_allow`,
-`egress_defaults`) have no dashboard control: set them in the config file.
+so a save there applies after a restart.
 
 ## What a sandboxed run may do
 
@@ -54,8 +115,8 @@ so a save there applies after a restart. The per-profile keys (`isolation`,
 - the issue's workspace;
 - the git directories that worktree needs: its private git dir
   (`.git/worktrees/<name>`, or `.bare/worktrees/<name>` for the shared clone)
-  and the shared `objects`, `refs` and `logs` (the shared git dir itself —
-  `config`, `hooks`, `packed-refs` — stays readable);
+  and the shared `objects`, `refs` and `logs` (the shared git dir itself,
+  `config`, `hooks` and `packed-refs`, stays readable);
 - the system temp directory;
 - the agent CLIs' own state: `~/.claude`, `~/.claude.json`, `~/.codex`,
   `~/.cache`, OpenCode's `~/.local/share/opencode`, `~/.local/state/opencode`
@@ -70,7 +131,7 @@ so a save there applies after a restart. The per-profile keys (`isolation`,
   `~/.docker/config.json`, `~/.kube`;
 - the daemon's own secrets: the project's `.itervox/.env`,
   `.itervox/*token*` files and `.itervox/attest.key` (the key that signs
-  [signed checks](/guides/guardrails/#signed-checks)),
+  [signed checks](/guides/signed-checks/)),
   `~/.itervox/hub` and the dashboard token files under `~/.itervox/logs`;
 - every other workspace (the whole workspace root is hidden; this run's
   workspace is put back);
@@ -100,6 +161,166 @@ in the daemon's process group, so cancelling a run still stops all of it.
 The lists live in one place in the code (`internal/agent/isolation_policy.go`)
 and `itervox doctor` prints them.
 
+## Network egress allowlist
+
+`isolation: process` limits the filesystem. `egress: allowlist` limits the
+network as well: the sandboxed agent has no network of its own and reaches
+only the hosts on its allowlist, through an HTTP proxy the daemon runs for
+that one run. Git traffic stays with the daemon.
+
+<Steps>
+
+1. Keep `isolation: process` on the profile (or on `agent`): egress needs it.
+
+2. Set `egress: allowlist`, and list the hosts the agent needs beyond the
+   defaults in `egress_allow`:
+
+   ```yaml
+   agent:
+     isolation: process
+     egress: allowlist            # default for profiles that set nothing: off
+     egress_allow:                # on top of the defaults below
+       - registry.example.com     # ports 443 and 80
+       - mirror.example.org:8443  # this port only
+       - "*.corp.example"         # every subdomain (not corp.example itself)
+     egress_defaults: true        # add the model API and registry hosts (default)
+     push: daemon                 # patches only: Itervox pushes, see below
+     profiles:
+       reviewer:
+         command: claude
+         egress_allow: [docs.example.com]   # added to agent.egress_allow
+         # egress: "off"                    # this profile keeps an open network
+   ```
+
+3. Run `itervox doctor`: its **Isolation** section says whether egress can be
+   enforced on this machine.
+
+4. Watch the run's log for `egress refused` lines, and add a host you meant
+   to allow.
+
+</Steps>
+
+<GuideShot name="guides/isolation/04-egress-settings" alt="Settings, All settings, the Project layer filtered to egress: Network egress set to allowlist, Egress allowlist with registry.example.com and docs.example.com, and Egress defaults checked (from Default), each read after a restart" caption="The project-wide egress defaults on the Settings page: agent.egress, agent.egress_allow and agent.egress_defaults." />
+
+| Key | Where | Default | Meaning |
+|---|---|---|---|
+| `egress` | `agent.` and per profile | `off` | `allowlist` closes the network but for the allowlist. A profile's own value wins; unset inherits `agent.egress`. Any other value fails config load. |
+| `egress_allow` | `agent.` and per profile | `[]` | Entries: `host` (ports 443 and 80), `host:port`, `*.domain` (subdomains). A URL, a bare `*` or a wildcard on an IP address fails config load. The profile's list adds to the agent's. |
+| `egress_defaults` | `agent.` and per profile | `true` | Adds the backend's model API hosts and the package registries (below). |
+
+`egress: allowlist` needs `isolation: process`: a profile (or `agent.command`)
+that resolves to `allowlist` without the sandbox fails config load, naming
+it. Without a sandbox, nothing stops the agent from opening a connection
+itself.
+
+**Default allowlist** (`egress_defaults: true`):
+
+- model API: `api.anthropic.com`, `console.anthropic.com` (Claude);
+  `api.openai.com`, `auth.openai.com`, `chatgpt.com` (Codex). Other backends
+  have no default: list their API host in `egress_allow`;
+- a model server the profile command points at
+  (`ANTHROPIC_BASE_URL=https://llm.example.com claude`, also
+  `OPENAI_BASE_URL` / `OPENAI_API_BASE`, in the command or the daemon's
+  environment): its host and port are allowed; one on loopback
+  (`localhost`, `127.0.0.1`, `::1`, `0.0.0.0` or `::`, e.g.
+  `http://127.0.0.1:8000`) is reached directly instead. Another local
+  address (`127.0.0.2`, a link-local address) is not bridged and is refused;
+- registries: `registry.npmjs.org`, `registry.yarnpkg.com`, `pypi.org`,
+  `files.pythonhosted.org`, `proxy.golang.org`, `sum.golang.org`,
+  `crates.io`, `index.crates.io`, `static.crates.io`, `rubygems.org`.
+
+**Always refused**, whatever the allowlist says:
+
+- every host the workspace's git remotes name (fetch and push URLs): an
+  agent cannot push, or fetch, through the proxy;
+- git over SSH (port 22) and any other port an entry does not name;
+- a host that resolves to a loopback, link-local (cloud metadata),
+  unspecified or multicast address: the daemon's machine is not reachable
+  through the proxy;
+- anything not on the allowlist.
+
+**Git credentials are hidden** as well: on top of the deny list above, an
+egress run cannot read `~/.git-credentials`, `~/.config/git/credentials`,
+`~/.config/glab-cli`, `~/.config/hub`, git's credential-cache sockets
+(`~/.git-credential-cache`, `~/.cache/git/credential`) or the SSH agent
+socket, and `SSH_AUTH_SOCK`, `GIT_ASKPASS` and `SSH_ASKPASS` are removed from
+its environment.
+
+**What the agent sees:** `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY` (and
+the lower-case spellings) name the proxy on its loopback, `NO_PROXY` covers
+loopback (`localhost,127.0.0.1,::1,0.0.0.0,::`), `NODE_USE_ENV_PROXY=1` makes
+Node's `fetch` honour them, and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
+stops Claude Code's telemetry, error reports and update checks, which the
+allowlist would refuse anyway. A refused request gets `403` with
+`itervox egress: <host>:<port> refused (not_allowed)`; a tool that ignores the
+proxy variables gets no route at all.
+
+<GuideVideo name="cli/isolation" title="A sandboxed run with an egress allowlist" caption={'A run under isolation: process and egress: allowlist (macOS, sandbox-exec, a scripted agent): the registry answers, the upload to uploads.example.com gets 403 from the proxy, and the agent\'s git push is refused.'} />
+
+Every proxy decision is logged with the host and port only (never a path,
+query or header): `egress: allowed` at info, `egress: refused` at warn. The
+run log gets `worker: egress refused: <host>:<port> (<reason>); add it to agent.egress_allow to allow it`
+once per destination, the [event feed](/guides/pause-and-feed/) an
+`egress_refused` event (run id, reason, host:port), and `/metrics`
+`itervox_egress_decisions_total{outcome="allowed|refused"}`.
+
+<GuideShot name="guides/isolation/02-egress-refused-log" alt="The Logs page for DEMO-1: the worker's isolation line (process via bubblewrap, the writable paths, network: egress allowlist via proxy with the allowed hosts), then a curl upload to uploads.example.com, a warning worker: egress refused: uploads.example.com:443 (not_allowed), the agent saying the upload was refused, and guardrails: refused patch_out: git push origin HEAD" caption="The run's log on the dashboard's Logs page: the sandbox and its allowlist, the refused upload, and the refused push." />
+
+### How the proxy reaches the sandbox
+
+- **Linux (bubblewrap):** the agent runs in new network and pid namespaces;
+  its only interface is its own loopback. The daemon's proxy, and one relay
+  per bridged local port, listen on Unix sockets in a private per-run
+  directory (`<tmp>/itervox-egress-<uid>/run-…`, mode 0700). Only that run's
+  directory is bound into the sandbox; the directory holding every run's
+  directory is hidden. Inside the sandbox Itervox first starts a tiny
+  forwarder (the `itervox` binary itself) that listens on the sandbox's
+  loopback (every address: `127.0.0.1`, `0.0.0.0`, and `::1` where the
+  kernel has IPv6) on the proxy port (3128) and the daemon's API port, so the
+  guardrail shims and agent actions still work, plus a loopback model
+  server's port, and pipes each connection to its socket; then it becomes
+  the agent (exec, so the agent keeps the pid, the prompt on fd 3 and the
+  exit status). When the agent exits, its pid namespace ends the forwarder.
+  Process groups are not namespaced, so cancelling a run still stops all of
+  it.
+- **macOS (sandbox-exec):** the profile denies `network*` and allows
+  outbound connections only to the proxy (on the daemon's loopback) and the
+  daemon's API port; binding and accepting on loopback stay allowed (a dev
+  server, a test's listener), connecting to other loopback ports does not,
+  and there is no DNS (the proxy resolves names).
+- **Landlock** cannot restrict connections by host. An egress run never
+  falls back to it: on a machine where bubblewrap cannot create the network
+  and pid namespaces, the run does not start, and `itervox doctor` fails.
+
+### Egress plus patches only: the agent cannot push
+
+With `isolation: process`, `egress: allowlist` and
+[`push: daemon`](#patches-only-the-daemon-pushes) together, **the agent
+cannot push at all**: it has no route to the remote (the proxy refuses the
+workspace's remotes, and SSH has no network), no credential (hidden files,
+stripped variables) and its push commands are refused by the guardrails.
+Itervox pushes the branch itself, outside the sandbox, after the run's checks.
+With `push: agent` an egress run cannot push either: the run log says so and
+suggests `push: daemon`.
+
+<Aside type="caution" title="Enforced only for these runs">
+This holds only for runs Itervox starts on its own host with both settings.
+What remains guidance, not enforcement:
+
+- runs with `egress: off`, runs on SSH workers (refused with isolation),
+  [hooks](#hooks-are-not-sandboxed), and sessions started by hand;
+- **New session** in the Sessions panel refuses a profile with
+  `egress: allowlist` for now (a long-lived tmux session would have no owner
+  for its proxy);
+- an allowlisted host is reachable for anything, including uploading what
+  the agent can read: keep the list short;
+- credentials outside files (the macOS keychain), see
+  [Patches only](#patches-only-the-daemon-pushes).
+
+Branch protection and required CI on the remote stay the control for
+everything outside Itervox (see [Safety](/guides/safety/#confine-your-agents)).
+</Aside>
+
 ## Patches only: the daemon pushes
 
 With [`push: daemon`](/guides/safety/#patches-only-the-daemon-pushes) the
@@ -124,198 +345,7 @@ the CLIs from using them, but a program that asks the keychain directly is
 not stopped. With `~/.ssh` hidden, an agent cannot fetch over SSH either;
 the daemon's own git commands are not sandboxed.
 
-## Network egress allowlist
-
-`isolation: process` limits the filesystem. `egress: allowlist` limits the
-network as well: the sandboxed agent has no network of its own and reaches
-only the hosts on its allowlist, through an HTTP proxy the daemon runs for
-that one run. Git traffic stays with the daemon.
-
-```yaml
-agent:
-  isolation: process
-  egress: allowlist            # default for profiles that set nothing: off
-  egress_allow:                # on top of the defaults below
-    - registry.example.com     # ports 443 and 80
-    - mirror.example.org:8443  # this port only
-    - "*.corp.example"         # every subdomain (not corp.example itself)
-  egress_defaults: true        # add the model API and registry hosts (default)
-  push: daemon                 # patches only: Itervox pushes, see below
-  profiles:
-    reviewer:
-      command: claude
-      egress_allow: [docs.example.com]   # added to agent.egress_allow
-      # egress: "off"                    # this profile keeps an open network
-```
-
-| Key | Where | Default | Meaning |
-|---|---|---|---|
-| `egress` | `agent.` and per profile | `off` | `allowlist` closes the network but for the allowlist. A profile's own value wins; unset inherits `agent.egress`. Any other value fails config load. |
-| `egress_allow` | `agent.` and per profile | `[]` | Entries: `host` (ports 443 and 80), `host:port`, `*.domain` (subdomains). A URL, a bare `*` or a wildcard on an IP address fails config load. The profile's list adds to the agent's. |
-| `egress_defaults` | `agent.` and per profile | `true` | Adds the backend's model API hosts and the package registries (below). |
-
-`egress: allowlist` needs `isolation: process`: a profile (or `agent.command`)
-that resolves to `allowlist` without the sandbox fails config load, naming it —
-without a sandbox nothing stops the agent from opening a connection itself.
-
-**Default allowlist** (`egress_defaults: true`):
-
-- model API: `api.anthropic.com`, `console.anthropic.com` (Claude);
-  `api.openai.com`, `auth.openai.com`, `chatgpt.com` (Codex). Other backends
-  have no default: list their API host in `egress_allow`;
-- a model server the profile command points at
-  (`ANTHROPIC_BASE_URL=https://llm.example.com claude`, also
-  `OPENAI_BASE_URL` / `OPENAI_API_BASE`, in the command or the daemon's
-  environment): its host and port are allowed; one on loopback
-  (`localhost`, `127.0.0.1`, `::1`, `0.0.0.0` or `::`, e.g.
-  `http://127.0.0.1:8000`) is reached directly instead. Another local
-  address (`127.0.0.2`, a link-local address) is not bridged and is refused;
-- registries: `registry.npmjs.org`, `registry.yarnpkg.com`, `pypi.org`,
-  `files.pythonhosted.org`, `proxy.golang.org`, `sum.golang.org`,
-  `crates.io`, `index.crates.io`, `static.crates.io`, `rubygems.org`.
-
-**Always refused**, whatever the allowlist says:
-
-- every host the workspace's git remotes name (fetch and push URLs): an
-  agent cannot push, or fetch, through the proxy;
-- git over SSH (port 22) and any other port an entry does not name;
-- a host that resolves to a loopback, link-local (cloud metadata),
-  unspecified or multicast address — the daemon's machine is not reachable
-  through the proxy;
-- anything not on the allowlist.
-
-**Git credentials are hidden** as well: on top of the deny list above, an
-egress run cannot read `~/.git-credentials`, `~/.config/git/credentials`,
-`~/.config/glab-cli`, `~/.config/hub`, git's credential-cache sockets
-(`~/.git-credential-cache`, `~/.cache/git/credential`) or the SSH agent
-socket, and `SSH_AUTH_SOCK`, `GIT_ASKPASS` and `SSH_ASKPASS` are removed from
-its environment.
-
-**What the agent sees:** `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY` (and
-the lower-case spellings) name the proxy on its loopback, `NO_PROXY` covers
-loopback (`localhost,127.0.0.1,::1,0.0.0.0,::`), `NODE_USE_ENV_PROXY=1` makes Node's `fetch` honour them, and
-`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` stops Claude Code's telemetry,
-error reports and update checks, which the allowlist would refuse anyway. A
-refused request gets `403` with `itervox egress: <host>:<port> refused
-(not_allowed)`; a tool that ignores the proxy variables gets no route at all.
-
-<GuideVideo name="cli/isolation" title="A sandboxed run with an egress allowlist" caption={'A run under isolation: process and egress: allowlist (macOS, sandbox-exec, a scripted agent): the registry answers, the upload to uploads.example.com gets 403 from the proxy, and the agent\'s git push is refused.'} />
-
-### How the proxy reaches the sandbox
-
-- **Linux (bubblewrap):** the agent runs in new network and pid namespaces —
-  its only interface is its own loopback. The daemon's proxy, and one relay
-  per bridged local port, listen on Unix sockets in a private per-run
-  directory (`<tmp>/itervox-egress-<uid>/run-…`, mode 0700). Only that run's
-  directory is bound into the sandbox; the directory holding every run's
-  directory is hidden. Inside the sandbox Itervox first starts a tiny
-  forwarder (the `itervox` binary itself) that listens on the sandbox's
-  loopback (every address: `127.0.0.1`, `0.0.0.0`, and `::1` where the
-  kernel has IPv6) — the proxy port (3128) and the daemon's API port, so the
-  guardrail shims and agent actions still work, plus a loopback model
-  server's port — and pipes each connection to its socket; then it becomes
-  the agent (exec, so the agent keeps the pid, the prompt on fd 3 and the
-  exit status). When the agent exits, its pid namespace ends the forwarder.
-  Process groups are not namespaced, so cancelling a run still stops all of
-  it.
-- **macOS (sandbox-exec):** the profile denies `network*` and allows
-  outbound connections only to the proxy (on the daemon's loopback) and the
-  daemon's API port; binding and accepting on loopback stay allowed (a dev
-  server, a test's listener), connecting to other loopback ports does not,
-  and there is no DNS (the proxy resolves names).
-- **Landlock** cannot restrict connections by host. An egress run never
-  falls back to it: on a machine where bubblewrap cannot create the network
-  and pid namespaces, the run does not start, and `itervox doctor` fails.
-
-Every proxy decision is logged with the host and port only (never a path,
-query or header): `egress: allowed` at info, `egress: refused` at warn. The
-run log gets `worker: egress refused: <host>:<port> (<reason>); add it to agent.egress_allow to allow it` once per
-destination, the [event feed](/guides/pause-and-feed/) an `egress_refused`
-event (run id, reason, host:port), and `/metrics`
-`itervox_egress_decisions_total{outcome="allowed|refused"}`.
-
-<GuideShot name="guides/isolation/02-egress-refused-log" alt="The Logs page for DEMO-1: the worker's isolation line (process via bubblewrap, the writable paths, network: egress allowlist via proxy with the allowed hosts), then a curl upload to uploads.example.com, a warning worker: egress refused: uploads.example.com:443 (not_allowed), the agent saying the upload was refused, and guardrails: refused patch_out: git push origin HEAD" caption="The run's log on the dashboard's Logs page: the sandbox and its allowlist, the refused upload, and the refused push." />
-
-### Egress plus patches only: the agent cannot push
-
-With `isolation: process`, `egress: allowlist` and
-[`push: daemon`](#patches-only-the-daemon-pushes) together, **the agent
-cannot push at all**: it has no route to the remote (the proxy refuses the
-workspace's remotes, and SSH has no network), no credential (hidden files,
-stripped variables) and its push commands are refused by the guardrails.
-Itervox pushes the branch itself, outside the sandbox, after the run's checks.
-With `push: agent` an egress run cannot push either — the run log says so and
-suggests `push: daemon`.
-
-This holds only for runs Itervox starts on its own host with both settings.
-What remains guidance, not enforcement:
-
-- runs with `egress: off`, runs on SSH workers (refused with isolation),
-  [hooks](#hooks-are-not-sandboxed), and sessions started by hand;
-- **New session** in the Sessions panel refuses a profile with
-  `egress: allowlist` for now (a long-lived tmux session would have no owner
-  for its proxy);
-- an allowlisted host is reachable for anything, including uploading what
-  the agent can read: keep the list short;
-- credentials outside files (the macOS keychain) — see above.
-
-Branch protection and required CI on the remote stay the control for
-everything outside Itervox (see [Safety](/guides/safety/#confine-your-agents)).
-
-## Mechanisms
-
-| Platform | Mechanism | How |
-|---|---|---|
-| Linux | **bubblewrap** (`bwrap`), preferred | A read-only bind of `/`, writable binds for the write list, an empty read-only tmpfs over each denied directory and `/dev/null` over each denied file. Only a mount namespace: same PIDs, same network — plus network and pid namespaces with [egress](#network-egress-allowlist). |
-| Linux | **Landlock** (kernel 5.13+), fallback | Used when `bwrap` is missing or cannot create namespaces (for example where unprivileged user namespaces are disabled). Itervox re-executes itself as a small launcher that restricts itself and then execs the agent. |
-| macOS | **sandbox-exec** | A generated profile: writes denied except the write list, reads and writes denied on the deny list. |
-
-Install bubblewrap with your package manager (`apt install bubblewrap`,
-`dnf install bubblewrap`). Landlock needs nothing installed, but it can only
-grant access, so the deny list becomes "everything except": a directory that
-holds a denied path (your `$HOME`, `/` itself) cannot be *listed* under
-Landlock, though everything in it that is not denied can still be opened, and
-entries created there after the run started are not reachable. Prefer
-bubblewrap where you can.
-
-With bubblewrap a single writable *file* (such as `~/.claude.json`) can be
-written in place but not replaced by renaming another file over it; on macOS
-the file's lock and temp siblings (`~/.claude.json.tmp…`) are writable too.
-
-## Fail closed
-
-When a profile asks for `process` and no mechanism works, **the run does not
-start.** The issue's log says why (`worker: run not started: agent: process
-isolation unavailable: bubblewrap: bwrap is not installed; landlock: …`), the
-run counts as a failed attempt like other configuration errors, and
-`itervox doctor` reports it as an error. There is no silent fallback to running
-unconfined.
-
-The same applies to a [tmux session](/guides/sessions/) started from the
-Sessions panel with a sandboxed profile (or under `agent.isolation: process`):
-the request is refused with the reason instead of starting an unconfined CLI.
-The dependency analyzer and live evals run their profile's agent sandboxed
-too.
-
-## SSH workers
-
-The sandbox wraps a local subprocess; on an SSH worker the only local process
-is `ssh`. So for now `isolation: process` together with `agent.ssh_hosts` is
-refused when the config loads, naming the profiles:
-
-```text
-config: isolation "process" is not supported on SSH workers yet: coder set isolation: process while agent.ssh_hosts is set; remove agent.ssh_hosts or set isolation: none for them
-```
-
-SSH hosts added at runtime are caught too: such a run fails with the same
-reason instead of starting.
-
-## Hooks are not sandboxed
-
-`after_create`, `before_run`, `after_run` and `before_remove` are your own
-scripts and run as before, outside the sandbox.
-
-## Seeing it
+## Check that a run is sandboxed
 
 - The run's log states the mechanism and the policy:
   `worker: isolation: process via bubblewrap; write: …; read-only re-exposed: …; protected policy files: …; denied: …; network: allowed`.
@@ -346,11 +376,122 @@ Isolation
   hooks: not sandboxed
 ```
 
-<GuideShot name="guides/isolation/01-sandboxed-run" alt="The issue panel for DEMO-1 with the badges In Progress, running and Sandboxed (bubblewrap); the Now panel says the agent is committing the change and Itervox pushes after its checks, with Guardrails blocked 1 operation" caption="A live sandboxed run: the issue panel's Sandboxed (bubblewrap) badge." />
+## How it works
 
-## Not covered
+| Platform | Mechanism | How |
+|---|---|---|
+| Linux | **bubblewrap** (`bwrap`), preferred | A read-only bind of `/`, writable binds for the write list, an empty read-only tmpfs over each denied directory and `/dev/null` over each denied file. Only a mount namespace: same PIDs, same network; plus network and pid namespaces with [egress](#network-egress-allowlist). |
+| Linux | **Landlock** (kernel 5.13+), fallback | Used when `bwrap` is missing or cannot create namespaces (for example where unprivileged user namespaces are disabled). Itervox re-executes itself as a small launcher that restricts itself and then execs the agent. |
+| macOS | **sandbox-exec** | A generated profile: writes denied except the write list, reads and writes denied on the deny list. |
+
+Install bubblewrap with your package manager (`apt install bubblewrap`,
+`dnf install bubblewrap`). Landlock needs nothing installed, but it can only
+grant access, so the deny list becomes "everything except": a directory that
+holds a denied path (your `$HOME`, `/` itself) cannot be *listed* under
+Landlock, though everything in it that is not denied can still be opened, and
+entries created there after the run started are not reachable. Prefer
+bubblewrap where you can.
+
+With bubblewrap a single writable *file* (such as `~/.claude.json`) can be
+written in place but not replaced by renaming another file over it; on macOS
+the file's lock and temp siblings (`~/.claude.json.tmp…`) are writable too.
+
+### Fail closed
+
+When a profile asks for `process` and no mechanism works, **the run does not
+start.** The issue's log says why (`worker: run not started: agent: process
+isolation unavailable: bubblewrap: bwrap is not installed; landlock: …`), the
+run counts as a failed attempt like other configuration errors, and
+`itervox doctor` reports it as an error. There is no silent fallback to running
+unconfined.
+
+The same applies to a [tmux session](/guides/sessions/) started from the
+Sessions panel with a sandboxed profile (or under `agent.isolation: process`):
+the request is refused with the reason instead of starting an unconfined CLI.
+The dependency analyzer and live evals run their profile's agent sandboxed
+too.
+
+### SSH workers
+
+The sandbox wraps a local subprocess; on an SSH worker the only local process
+is `ssh`. So for now `isolation: process` together with `agent.ssh_hosts` is
+refused when the config loads, naming the profiles:
+
+```text
+config: isolation "process" is not supported on SSH workers yet: coder set isolation: process while agent.ssh_hosts is set; remove agent.ssh_hosts or set isolation: none for them
+```
+
+SSH hosts added at runtime are caught too: such a run fails with the same
+reason instead of starting.
+
+### Hooks are not sandboxed
+
+`after_create`, `before_run`, `after_run` and `before_remove` are your own
+scripts and run as before, outside the sandbox.
+
+### What it does not cover
 
 - Container or VM isolation per run.
 - Network filtering by URL or content: the egress allowlist decides by host
   and port.
 - Sandboxing SSH workers.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `agent.isolation`, a profile's `isolation` | `none` | `process` runs the agent in an operating-system sandbox. |
+| a profile's `isolation_extra_write` | `[]` | More paths the agent may write (absolute or `~/`). |
+| a profile's `isolation_extra_deny` | `[]` | More paths the agent may not read (absolute or `~/`). |
+| `agent.egress`, a profile's `egress` | `off` | `allowlist` closes the network but for the allowlist. Needs `isolation: process`. |
+| `agent.egress_allow`, a profile's `egress_allow` | `[]` | Hosts to allow on top of the defaults; a profile's list adds to the agent's. |
+| `agent.egress_defaults`, a profile's `egress_defaults` | `true` | Allow the backend's model API hosts and the package registries. |
+| `agent.push`, a profile's `push` | `agent` | `daemon`: patches only; Itervox pushes after its checks. |
+
+All are read at load time. See the [configuration reference](/configuration/)
+for the rest.
+
+## Troubleshooting
+
+### A sandboxed run does not start
+
+No mechanism works on that machine, and Itervox never runs it unconfined
+instead. The issue's log says why. On Linux, install bubblewrap, or allow
+unprivileged user namespaces; run `itervox doctor` to see each mechanism.
+
+### A tool fails to write its cache inside the sandbox
+
+Only the paths in [What a sandboxed run may do](#what-a-sandboxed-run-may-do)
+are writable. Add the tool's directory to `isolation_extra_write`, such as
+`~/.npm` for `npm install`.
+
+### A request fails with `403` and "itervox egress: … refused (not_allowed)"
+
+The host is not on the allowlist. Add it to `egress_allow` (the run log names
+the `host:port`), or to the profile's own list. A workspace's git remote, port
+22 and local addresses stay refused whatever the list says.
+
+### The configuration fails to load after I set `egress: allowlist`
+
+`egress: allowlist` needs `isolation: process` on the same profile (or on
+`agent`). An `egress_allow` entry that is a URL, a bare `*` or a wildcard on an
+IP address fails the load too.
+
+### `isolation: process` fails to load with SSH hosts
+
+Process isolation is local only for now. Remove `agent.ssh_hosts`, or set
+`isolation: none` on the profiles the error names.
+
+### New session refuses my profile
+
+A tmux session cannot run a profile with `egress: allowlist` yet, and a
+sandboxed profile is refused when no sandbox works on the machine.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Safety overview" href="/guides/safety/" description="Every safety layer, and where each one acts." />
+  <LinkCard title="Guardrails" href="/guides/guardrails/" description="Pushes only to the issue branch, no self-merge, approvals for risky commands." />
+  <LinkCard title="Permissions and rules" href="/guides/agent-permissions/" description="Permission modes and the hooks that enforce your repository's rules." />
+  <LinkCard title="Run Itervox on a cloud VM" href="/guides/deployment/" description="A machine you can rebuild: the one layer that limits everything." />
+</CardGrid>

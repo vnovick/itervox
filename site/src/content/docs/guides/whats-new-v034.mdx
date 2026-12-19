@@ -1,20 +1,59 @@
 ---
-title: What's new in v0.3.4 (upgrading from v0.3.3)
-description: Everything since v0.3.3 in one place — the planner and its companion, the Oh My Pi backend and import, packs, memory search, the project brief, Needs you, the evidence report, run outcomes, approvals that allow one request once, network egress, guarded SSH workers, lockfiles in the second-opinion lane, the Lanes view, stack split, referee envcheck and diff, the live terminal, quickstart and model servers on profiles — and what to check when you upgrade.
+title: What's new in 0.3.4
+description: "Everything since 0.3.3 in one place: plans before code, Oh My Pi, packs, memory search, the project brief, Needs you, evidence reports, policy kept out of the agent's reach, and what to check when you upgrade."
 sidebar:
-  order: 0
+  label: What's new in 0.3.4
+  badge: { text: New, variant: tip }
 ---
 
+import { CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
+import GuideShot from '../../../components/GuideShot.astro';
 import GuideVideo from '../../../components/GuideVideo.astro';
 
-This page lists what each feature since v0.3.3 brings and links to its
-guide. It ends with [what to check when you upgrade from
-v0.3.3](#upgrading-from-v033). The
+This page lists what each feature since 0.3.3 brings and links to its
+guide. It ends with the [upgrade steps from 0.3.3](#upgrade-steps). The
 [CHANGELOG](https://github.com/vnovick/itervox/blob/main/CHANGELOG.md) has
 every entry.
 
-The theme of v0.3.4: **the policy an agent runs under stays out of its
+The theme of 0.3.4: **the policy an agent runs under stays out of its
 reach, and what waits on you is in one place.**
+
+<GuideShot
+  name="guides/plan-and-review/01-plan-tab"
+  eager
+  alt="The issue detail of DEMO-17 on its Plan tab: a draft plan with Redraft, Add guidance, Approve & dispatch, Split into 4 sub-issues and Discard, the summary, the flow diagram, and four steps with their files, sizes and dependencies"
+  caption="New in 0.3.4: plan an issue before an agent starts. You approve the steps and the checks first."
+/>
+
+## At a glance
+
+- **Plan before code.** A planner drafts the steps and the checks; you approve
+  the plan, then review the result against it.
+  → [Plan an issue before an agent starts](/guides/plan-and-review/)
+- **Oh My Pi.** A new `omp` backend, and `itervox init --from-omp` imports an
+  omp setup. → [Choose your agent](/guides/backends/#oh-my-pi-omp),
+  [Switch from Oh My Pi](/guides/migrate-from-omp/)
+- **Packs.** Install profiles, skills, playbooks and MCP servers as one
+  versioned, checked pack. → [Share agent setups as packs](/guides/packs/)
+- **What agents know.** Memory search, and an approved project brief every
+  agent reads first. → [Give agents memory](/guides/memory/),
+  [Give agents a project brief](/guides/project-brief/)
+- **What waits on you.** Every question and approval in one list, and an
+  evidence report per issue. → [Answer agents that are waiting on you](/guides/needs-you/),
+  [Get an evidence report for each issue](/guides/evidence/)
+- **Policy out of the agent's reach.** Approvals allow one request once, a
+  network egress allowlist, guarded SSH workers.
+  → [Guardrails](/guides/guardrails/), [Process isolation](/guides/isolation/)
+- **Lanes.** Lockfiles need a second opinion, the Lanes view, and stack split.
+  → [Hold pipeline changes for a person](/guides/lanes/)
+- **A live terminal** for tmux sessions, in the dashboard and the desktop app.
+  → [Talk to running agents](/guides/sessions/#live-terminal)
+- **Run outcomes** per profile and playbook.
+  → [Repo Analysis: Outcomes](/guides/repo-analysis/#outcomes)
+
+Upgrading changes some defaults: lockfiles now need a second opinion, and SSH
+worker runs fail closed when their guardrails cannot be installed. See the
+[upgrade steps](#upgrade-steps).
 
 ## Plan and review an issue
 
@@ -203,7 +242,7 @@ installed does not start.
 
 `guardrails.lanes.second_opinion` now defaults to the dependency lockfiles
 (`go.sum`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`
-and others). See [Upgrading](#upgrading-from-v033).
+and others). See the [upgrade steps](#upgrade-steps).
 → [Lanes](/guides/lanes/#the-three-lanes)
 
 <GuideVideo name="cli/referee-lanes" title="referee lanes and audit" caption="referee lanes: a lockfile change needs a second opinion (exit 10), a CI file change needs a human (exit 20)." />
@@ -301,10 +340,14 @@ and longer timeouts.
 place. Ambiguous commands are refused at load with the reason.
 → [Commands with setup steps](/guides/agent-profiles/#commands-with-setup-steps)
 
-## Upgrading from v0.3.3
+## Upgrade steps
 
-Your `WORKFLOW.md` keeps loading as it is. Some defaults change what
-happens:
+<span id="upgrading-from-v033"></span>
+
+From 0.3.3: your `WORKFLOW.md` keeps loading as it is. Some defaults change
+what happens:
+
+<Steps>
 
 1. **Install the new version.** `brew upgrade vnovick/tap/itervox`, or
    download the release. For the desktop app, see
@@ -345,3 +388,16 @@ happens:
     (`knowledge.enabled`), hybrid memory search, network egress
     (`agent.egress`), stack split (`guardrails.lanes.split`) and typing in
     the live terminal (`sessions.terminal_write`).
+
+</Steps>
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Plan before code" description="Draft a plan, review it, then let the agent start." href="/guides/plan-and-review/" />
+  <LinkCard title="What needs you" description="Every question and approval in one list, longest wait first." href="/guides/needs-you/" />
+  <LinkCard title="Lanes" description="Hold pipeline changes for a person." href="/guides/lanes/" />
+  <LinkCard title="Project brief" description="Give agents the context of the whole project." href="/guides/project-brief/" />
+  <LinkCard title="Switch from Oh My Pi" description="Bring an omp setup over to Itervox." href="/guides/migrate-from-omp/" />
+  <LinkCard title="Sessions" description="Talk to running agents and open their terminals." href="/guides/sessions/" />
+</CardGrid>

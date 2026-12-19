@@ -1,0 +1,81 @@
+name: pixel-crew release
+
+# @itervox/pixel-crew (web/packages/pixel-crew) on npm. A pull request or a
+# push to main that changes the package builds it and runs a dry-run
+# publish; a pixel-crew-v<version> tag publishes that version with npm
+# provenance. The tag must match the package.json version.
+#
+# Publishing needs the @itervox organization on npm and an NPM_TOKEN secret
+# (an automation token that can publish to it).
+
+on:
+  push:
+    branches: [main]
+    tags: ['pixel-crew-v*']
+    paths: ['web/packages/pixel-crew/**', '.github/workflows/pixel-crew-release.yml']
+  pull_request:
+    branches: [main, "v[0-9]*"]
+    paths: ['web/packages/pixel-crew/**', '.github/workflows/pixel-crew-release.yml']
+  workflow_dispatch:
+
+jobs:
+  package:
+    name: Build · Test · Publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm provenance
+    defaults:
+      run:
+        working-directory: web
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v5
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: web/pnpm-lock.yaml
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test the package
+        run: pnpm exec vitest run packages/pixel-crew
+
+      - name: Build dist/
+        run: pnpm build:pixel-crew
+
+      - name: The built modules load without a DOM
+        working-directory: web/packages/pixel-crew
+        run: node -e "import('./dist/index.js').then((m) => { if (typeof m.mountFloor !== 'function') process.exit(1); })"
+
+      - name: The tag names the package's version
+        if: startsWith(github.ref, 'refs/tags/pixel-crew-v')
+        working-directory: web/packages/pixel-crew
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "pixel-crew-v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match package.json version ${version}"
+            exit 1
+          fi
+
+      - name: Dry-run publish
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        working-directory: web/packages/pixel-crew
+        run: npm publish --dry-run --access public
+
+      - name: Publish with provenance
+        if: startsWith(github.ref, 'refs/tags/pixel-crew-v')
+        working-directory: web/packages/pixel-crew
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

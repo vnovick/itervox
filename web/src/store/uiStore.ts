@@ -2,6 +2,10 @@ import { create } from 'zustand';
 import type { MemoryEntry, MemoryScope, MemoryType } from '../types/schemas';
 
 type ViewMode = 'board' | 'list' | 'agents' | 'deps' | 'notifications';
+/** Crew mode's live panel: the sessions list or the Floor. */
+export type SessionsView = 'list' | 'floor';
+/** Dashboard panels a viewer can fold down to their header. */
+export type CollapsiblePanel = 'sessions' | 'issues';
 
 export type AutomationsTab = 'configure' | 'activity';
 
@@ -35,6 +39,42 @@ export const DEFAULT_MEMORY_FILTERS: MemoryFilters = {
   usage: 'all',
 };
 
+const CREW_MODE_KEY = 'itervox.crewMode';
+const SESSIONS_VIEW_KEY = 'itervox.sessionsView';
+const COLLAPSED_KEY = 'itervox.collapsedPanels';
+
+function readCrewMode(): boolean {
+  try {
+    return localStorage.getItem(CREW_MODE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Which dashboard panels this viewer folded; every panel open by default. */
+function readCollapsed(): Record<CollapsiblePanel, boolean> {
+  const open = { sessions: false, issues: false };
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '{}');
+    if (raw && typeof raw === 'object') {
+      const r = raw as Partial<Record<CollapsiblePanel, unknown>>;
+      return { sessions: r.sessions === true, issues: r.issues === true };
+    }
+  } catch {
+    // Unreadable or blocked storage: everything open.
+  }
+  return open;
+}
+
+/** The Floor unless the viewer picked the list (crew mode only). */
+function readSessionsView(): SessionsView {
+  try {
+    return localStorage.getItem(SESSIONS_VIEW_KEY) === 'list' ? 'list' : 'floor';
+  } catch {
+    return 'floor';
+  }
+}
+
 interface UIState {
   // Dashboard preferences (ZUSTAND-3) — persist across navigation
   dashboardViewMode: ViewMode;
@@ -55,6 +95,16 @@ interface UIState {
   // polled snapshot (false) when both are available.
   sessionsLiveTerminal: boolean;
   logsIssueSearch: string;
+
+  // Crew mode: agents shown as pixel people, plus the Floor view. A
+  // per-viewer preference, kept in this browser's localStorage.
+  crewMode: boolean;
+  // In crew mode, the live panel shows the Floor or the sessions list
+  // (the board stays below either way). Kept in localStorage too.
+  sessionsView: SessionsView;
+  // Dashboard panels folded to their header (Running Sessions / the Floor,
+  // and the Issues board). Per viewer, in localStorage.
+  collapsedPanels: Record<CollapsiblePanel, boolean>;
 
   // Timeline page chip — restrict to runs with an automationId.
   timelineAutomationOnly: boolean;
@@ -100,6 +150,9 @@ interface UIActions {
   setAutomationsTab: (tab: AutomationsTab) => void;
   setLogsAutomationOnly: (value: boolean) => void;
   setSessionsLiveTerminal: (value: boolean) => void;
+  setCrewMode: (on: boolean) => void;
+  setSessionsView: (view: SessionsView) => void;
+  setPanelCollapsed: (panel: CollapsiblePanel, collapsed: boolean) => void;
   setLogsIssueSearch: (search: string) => void;
   setTimelineAutomationOnly: (value: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
@@ -127,6 +180,9 @@ export const useUIStore = create<UIState & UIActions>((set) => ({
   automationsTab: 'configure',
   logsAutomationOnly: false,
   sessionsLiveTerminal: true,
+  crewMode: readCrewMode(),
+  sessionsView: readSessionsView(),
+  collapsedPanels: readCollapsed(),
   logsIssueSearch: '',
   timelineAutomationOnly: false,
   commandPaletteOpen: false,
@@ -167,6 +223,33 @@ export const useUIStore = create<UIState & UIActions>((set) => ({
   },
   setSessionsLiveTerminal: (sessionsLiveTerminal) => {
     set({ sessionsLiveTerminal });
+  },
+  setCrewMode: (crewMode) => {
+    try {
+      localStorage.setItem(CREW_MODE_KEY, crewMode ? '1' : '0');
+    } catch {
+      // Private mode or blocked storage: the choice lasts this page only.
+    }
+    set({ crewMode });
+  },
+  setSessionsView: (sessionsView) => {
+    try {
+      localStorage.setItem(SESSIONS_VIEW_KEY, sessionsView);
+    } catch {
+      // Private mode or blocked storage: the choice lasts this page only.
+    }
+    set({ sessionsView });
+  },
+  setPanelCollapsed: (panel, collapsed) => {
+    set((s) => {
+      const collapsedPanels = { ...s.collapsedPanels, [panel]: collapsed };
+      try {
+        localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsedPanels));
+      } catch {
+        // Private mode or blocked storage: the choice lasts this page only.
+      }
+      return { collapsedPanels };
+    });
   },
   setLogsIssueSearch: (logsIssueSearch) => {
     set({ logsIssueSearch });

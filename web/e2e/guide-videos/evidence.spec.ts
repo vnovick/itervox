@@ -145,7 +145,7 @@ defineGuideVideo('evidence', {
   caption:
     'Open an issue’s Evidence tab: what ran, what was checked, who approved, and the pull request, in one report.',
   targetGuide: 'site/src/content/docs/guides/evidence.mdx',
-  targetSection: 'Where to see it',
+  targetSection: 'Open the report',
   scenario: live.scenario,
   route: '/',
   mocks: (api) => {

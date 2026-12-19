@@ -1,171 +1,241 @@
 ---
-title: Running in CI (GitHub Actions)
-description: Run one issue per CI job with `itervox run` and the itervox GitHub Action — label to start, `/itervox` comments to answer and approve, a nightly sweep, API-key auth and least-privilege permissions.
+title: Run Itervox in GitHub Actions
+description: Run one issue per CI job, then exit — when a label is added, when someone answers in a comment, or every night.
 sidebar:
-  order: 12
+  label: GitHub Actions
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideVideo from '../../../components/GuideVideo.astro';
 
-Itervox normally runs as a daemon on a machine you keep running. In CI there is
-no machine to keep: a job starts, does one thing and ends. `itervox run --issue
-<id>` is that one thing. It loads the same `WORKFLOW.md` and settings files as
-the daemon and runs the daemon's own orchestrator on exactly one issue, then
-exits:
+Add a label to an issue, and a GitHub workflow runs an agent on it, opens a
+pull request and comments the link on the issue. There is no machine to keep
+running: `itervox run` works on one issue in one CI job, then exits. It reads
+your repository's `WORKFLOW.md`, so the agent works exactly as it would under
+the daemon.
 
-1. the agent's turns, with the same prompt assembly, profiles, playbooks, rules,
-   project memory, [guardrails](/guides/guardrails/) and
-   [budgets](/configuration/#per-issue-budgets);
-2. the [reviewer quorum](/guides/agent-profiles/), when `agent.auto_review` is on;
-3. the normal completion path: push the issue branch, open the pull request,
-   comment its link on the issue and move the issue to
-   `tracker.completion_state`.
+This is what the job leaves on the workflow run's page (a sample run; a
+scripted agent stood in for the model):
 
-There is no HTTP server, hub, dashboard, terminal panel, automation or polling
-of other issues — the process opens no listening socket at all.
+```text
+$ itervox run --issue DEMO-12
+## itervox run: DEMO-12
 
-## How a run works
+**Cart total ignores quantities**
 
-- **Workspace.** The job's checkout is the workspace. The run creates the issue
-  branch (`itervox/<issue>`, or the branch the tracker records for the issue) in
-  the checkout itself; `--worktree` puts it in a git worktree under
-  `.itervox/run/worktrees/` instead. A branch that already exists on `origin` —
-  pushed by an earlier run — is checked out as it is, so a run continues where
-  the last one stopped. `hooks.after_create` does not run for the checkout
-  (itervox did not create it; with `--worktree` it runs for the new worktree);
-  `hooks.before_run` and `hooks.after_run` do.
-- **Pull request.** When the run succeeds and the branch has commits beyond the
-  branch the checkout was on, itervox pushes the branch and opens the PR with
-  `gh pr create` (the agent may also open it itself; an open PR is reused). The
-  PR body says `Closes #<n>` on GitHub.
-- **One run per issue.** A lock file in the checkout
-  (`.itervox/run/issue-<id>.lock`, excluded from git through
-  `.git/info/exclude`) refuses a second run of the same issue; across jobs, use
-  `concurrency: itervox-<issue>` (below).
-- **Timeouts.** `--timeout` caps the whole run; the agent's turn timeout is
-  lowered to stay below it. Give the job's `timeout-minutes` a few minutes more.
-- **Retries.** A run dispatches the issue once. A failed turn ends the run with
-  exit 2 instead of waiting for the retry; re-run the job to try again.
+**✅ Pull request opened** (exit 0) — pull request opened
 
-### Exit codes and output
-
-| Code | Meaning |
+| | |
 |---|---|
-| `0` | PR opened, or nothing to do (the issue is not in `tracker.active_states`, or is not eligible) |
-| `2` | Failed (the agent failed, the run timed out, the issue was not found) |
-| `3` | Needs input: the agent asked a question, or a guardrail approval is needed |
-| `4` | Budget exceeded (`agent.budget`): the issue is paused |
-| `5` | Configuration error (`WORKFLOW.md`, settings, flags, the agent CLI); from the action, also a [pipeline check](#safer-ci-mode) refusal |
+| Branch | `itervox/demo-12` |
+| Pull request | https://example.com/acme/app/pull/7 |
+| Turns | 1 |
+| Tokens | 21480 in / 2310 out |
+| Cost | $0.0989 |
+| Duration | 0s |
+```
 
-The run prints a Markdown summary — the issue, branch, PR link, turns, tokens,
-cost and reviewer verdicts — and appends it to `$GITHUB_STEP_SUMMARY` when that
-is set, so it shows on the workflow run's page. `--json` prints one JSON object
-instead (`status`, `exit_code`, `pr_url`, `branch`, `turns`, `input_tokens`,
-`output_tokens`, `cost_usd`, `reviewers`, `review_outcome`, `question`,
-`approval_commands`, `summary`, …). Logs go to stderr, and with `--log-dir` to
-`itervox.log` and `issues/` there; every line is redacted, so the directory can
-be uploaded as an artifact. Agent CLI session logs are not written.
+<Aside type="tip" title="In short">
+- You need a `WORKFLOW.md` in the repository and an agent API key as a repository secret.
+- Add the [label workflow](#run-an-issue-when-a-label-is-added), then label an issue `itervox`. It must also be in one of `tracker.active_states`.
+- The agent's job holds no deploy secrets. Deploy from a separate workflow, after a person merges.
+</Aside>
 
-### Questions and approvals
+## Run an issue when a label is added
 
-When the agent needs input, the run posts the question as an issue comment,
-commits it as a handoff (`.itervox/handoff/<time>_question.md`) on the issue
-branch, pushes the branch and exits `3`. The answer starts a new run:
+<Steps>
+
+1. Add your agent's key as a repository secret: `ANTHROPIC_API_KEY` for
+   Claude Code, or `OPENAI_API_KEY` for Codex. A Claude Code token from
+   `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`) also works in place of the
+   key.
+
+2. Add this workflow as `.github/workflows/itervox.yml`:
+
+   ```yaml
+   # .github/workflows/itervox.yml
+   name: itervox
+   on:
+     issues:
+       types: [labeled]
+
+   permissions:
+     contents: write
+     issues: write
+     pull-requests: write
+
+   jobs:
+     run:
+       if: github.event.label.name == 'itervox'
+       runs-on: ubuntu-latest
+       timeout-minutes: 75
+       concurrency:
+         group: itervox-${{ github.event.issue.number }}
+         cancel-in-progress: false
+       steps:
+         - uses: actions/checkout@v6
+           with:
+             fetch-depth: 0
+         - id: itervox
+           uses: vnovick/itervox/action@v0.3.3
+           with:
+             issue: ${{ github.event.issue.number }}
+             version: 0.3.3
+             timeout: 60m
+             log-dir: ${{ runner.temp }}/itervox-logs
+           env:
+             ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+         - if: always()
+           uses: actions/upload-artifact@v4
+           with:
+             name: itervox-logs-${{ github.event.issue.number }}
+             path: ${{ runner.temp }}/itervox-logs
+             if-no-files-found: ignore
+   ```
+
+   The key goes in `env:` on the action step only, never on the whole job.
+   Pin the action and `version` to a release.
+
+3. Put the issue in one of `tracker.active_states`. With the default GitHub
+   states, that is the `todo` label. Otherwise the run reports
+   `nothing_to_do`.
+
+4. Add the **itervox** label to the issue. The job starts.
+
+5. Open the workflow run. Its summary shows the branch, the pull request,
+   turns, tokens and cost, as above. The issue gets a comment with the pull
+   request's link and moves to `tracker.completion_state`.
+
+</Steps>
+
+The tracker reads its key from `WORKFLOW.md` as usual. For GitHub Issues,
+`api_key: $GITHUB_TOKEN` uses the job's own token, which the action exports.
+For Linear, add `LINEAR_API_KEY` as a secret.
+
+## Answer a question or approve a command
+
+When the agent needs you, the run posts the question as a comment on the
+issue, commits it on the issue branch as a handoff
+(`.itervox/handoff/<time>_question.md`), pushes the branch and exits with
+code `3`. The summary shows the question:
+
+```text
+$ itervox run --issue DEMO-12
+## itervox run: DEMO-12
+
+**Cart total ignores quantities**
+
+**❓ Needs input** (exit 3) — the agent asked a question
+
+| | |
+|---|---|
+| Branch | `itervox/demo-12` |
+| Turns | 1 |
+| Tokens | 18240 in / 1920 out |
+| Cost | $0.0821 |
+| Duration | 0s |
+
+### Question
+
+> Prices can have fractions of a cent once quantities apply. Round the total to whole cents, or keep the fractions?
+
+Answer with an issue comment `/itervox <answer>`, or run `itervox run --issue DEMO-12 --answer "…"`.
+```
+
+Your answer starts a new run. That run checks the branch out from `origin`,
+so the agent sees every handoff committed on it (the earlier agents' and the
+question), and it is told the question and your answer.
+
+<Tabs>
+<TabItem label="Comment on the issue">
+
+<Steps>
+
+1. Add the [comment workflow](#answer-and-approve-from-a-comment) to the
+   repository (once).
+2. Comment on the issue: `/itervox Round to whole cents`.
+3. The workflow runs the issue again with your answer.
+
+</Steps>
+
+</TabItem>
+<TabItem label="From a shell">
 
 ```bash
 itervox run --issue 12 --answer "Use Postgres"     # or --answer @answer.txt
 ```
 
-That run checks the branch out from `origin`, so the agent sees every handoff
-committed on it — the previous agents' and the question — and is told the
-question and your answer. On GitHub, comment `/itervox <your answer>` and the
-[comment workflow](#answer-and-approve-from-a-comment) runs it for you.
+</TabItem>
+</Tabs>
+
+### Approve a command
 
 [Guardrail](/guides/guardrails/) approvals **fail closed** in CI: there is no
 one to ask while the job runs. A command in `guardrails.approval_commands` is
 refused, nothing runs, and the run exits `3` naming the command (in the
-summary, the question comment and the handoff). To allow it:
+summary, the question comment and the handoff).
+
+<Tabs>
+<TabItem label="Comment on the issue">
+
+Comment `/itervox approve vercel --prod`. The comment workflow runs the issue
+again with that command allowed.
+
+</TabItem>
+<TabItem label="From a shell">
 
 ```bash
 itervox run --issue 12 --approve "vercel --prod"
 ```
 
-`--approve` allows exactly that command, for that run only; every other
-approval command is still refused. On GitHub, comment
-`/itervox approve vercel --prod`.
+</TabItem>
+</Tabs>
 
-## The GitHub Action
+`--approve` allows exactly that command, once, in that run. A second attempt
+is refused and named again, and every other approval command is still
+refused.
 
-`vnovick/itervox/action` installs the `itervox` release binary (its SHA-256
-checked against the release's `checksums.txt`) and the agent CLI, checks that
-the trigger is trusted and that the pipeline is out of the agent's reach
-([Safer CI mode](#safer-ci-mode)), and runs `itervox run`.
+## Run every labelled issue nightly
 
-| Input | Default | |
-|---|---|---|
-| `issue` | (required) | `12` or `#12` on GitHub, `ENG-12` on Linear |
-| `agent` | `claude` | `claude`, `codex` or `none` (already installed) |
-| `version` | `latest` | the itervox release, e.g. `0.3.1` — pin it |
-| `answer` | | answer to a question (an issue comment body may be passed as is) |
-| `approve` | | the approval command to allow for this run (`/itervox approve …` bodies too) |
-| `timeout` | `60m` | cap on the whole run |
-| `workflow` | `WORKFLOW.md` | path to `WORKFLOW.md` |
-| `log-dir` | | redacted logs, to upload as an artifact |
-| `fail-on-needs-input` | `false` | make exit 3 fail the step |
-| `github-token` | `github.token` | trust check, release download, `gh pr create` and the GitHub tracker |
-| `dry-run` | `false` | install and check only |
-| `safe-mode` | `true` | refuse the run when the pipeline is within the agent's reach; `false` turns each refusal into a warning. See [Safer CI mode](#safer-ci-mode) |
-| `allow-env` | `''` | variable names the deploy-secrets check lets through (spaces or commas), such as the AWS or Google keys an agent on Bedrock or Vertex needs. Names only; the other checks still run |
-| `policy-ref` | the default branch | the ref `WORKFLOW.md`, `.itervox/settings.jsonc` and `.itervox/agents/` must match |
-| `policy-sha256` | | the SHA-256 `WORKFLOW.md` must have |
-
-Outputs: `status`, `exit-code`, `pr-url` and `summary` (the Markdown). The step
-fails on exit 2, 4 and 5; exit 3 succeeds with `status: needs_input` unless
-`fail-on-needs-input` is set.
-
-**The trust check.** An agent run gets the repository's secrets and a token
-that can push, so the action refuses to run unless:
-
-- a **label** was added by a user with write access (admin, maintain or write);
-- a **comment** was written by an `OWNER`, `MEMBER` or `COLLABORATOR`;
-- or the run is a `schedule` or `workflow_dispatch` (both need write access to
-  start);
-
-and it never runs for a **pull request from a fork**, whatever the trigger.
-Everything else — other events, failed permission lookups — is refused. The
-check is [`action/trust-check.sh`](https://github.com/vnovick/itervox/blob/main/action/trust-check.sh).
+Add the [nightly sweep](#nightly-sweep-of-labelled-issues) below. It runs one
+job per open issue labelled `itervox`, at most three at a time. Issues that are
+done, waiting for an answer or over their budget report `nothing_to_do`,
+`needs_input` or `budget_exceeded` and cost nothing more.
 
 ## Safer CI mode
 
 Agents in CI can fix the build. They should not be able to change the
 pipeline that judges the fix. An agent may change **what** CI checks (the
-code and its tests), never **how** CI checks (the workflows, the run's policy,
-the credentials). The [lanes](/guides/guardrails/#lanes) hold an agent's push
-that touches pipeline files. Safer CI mode adds the other half: before the
-agent starts, the action checks that the job itself keeps the referee outside
-the branch. With `safe-mode: true` (the default), the step
-**Check the pipeline is out of the agent's reach** refuses the run with exit
-code `5` and lists every refusal. See [Lanes](/guides/lanes/) and
-[Signed checks](/guides/signed-checks/) for the rules the policy carries:
+code and its tests), never **how** CI checks (the workflows, the run's
+policy, the credentials).
+
+The [lanes](/guides/lanes/) hold an agent's push that touches pipeline files.
+Safer CI mode adds the other half: before the agent starts, the action checks
+that the job itself keeps the referee outside the branch. With
+`safe-mode: true` (the default), the step **Check the pipeline is out of the
+agent's reach** refuses the run with exit code `5` and lists every refusal.
+See [Lanes](/guides/lanes/) and [Signed checks](/guides/signed-checks/) for
+the rules the policy carries.
+
+<GuideVideo name="cli/ci-safe-mode" title="Safer CI mode: the pipeline check" caption="The action’s pipeline check, run locally: a branch that relaxes WORKFLOW.md, a token with the workflow scope (gh stubbed) and a deploy credential give three refusals and exit 5; main passes." />
 
 | Check | Refuses when | Why |
 |---|---|---|
 | Policy | `WORKFLOW.md` in the checkout differs from the one on `policy-ref`, or `.itervox/settings.jsonc` or anything under `.itervox/agents/` (next to `WORKFLOW.md`) does | `WORKFLOW.md` decides what the agent may do: its guardrails, lanes, `verify` checks and budgets. The run's policy must come from the base branch, not from the branch being worked on. Otherwise a pull request can relax the rules it is then run under. |
 | Hash | `policy-sha256` is set and `WORKFLOW.md` has another SHA-256 (printed) | An exact pin, for a policy that changes rarely. |
 | Token | the `github-token` is a classic token with the `workflow` scope (read from the `X-OAuth-Scopes` header of `gh api -i /`) | A token that can push `.github/workflows` changes lets the agent rewrite CI on its branch. `GITHUB_TOKEN` passes: it can't push changes to `.github/workflows`. A fine-grained token's Workflows permission can't be read this way, so leave it off. |
-| Deploy secrets | the job's environment holds a deploy credential: `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `GOOGLE_APPLICATION_CREDENTIALS`, `AZURE_CLIENT_SECRET`, `NPM_TOKEN`, `NODE_AUTH_TOKEN`, `PYPI_TOKEN`, `TWINE_PASSWORD`, `CARGO_REGISTRY_TOKEN`, `DOCKER_PASSWORD`, `KUBECONFIG`, `CLOUDFLARE_API_TOKEN`, `VERCEL_TOKEN`, `NETLIFY_AUTH_TOKEN`, `FLY_API_TOKEN`, `HEROKU_API_KEY`, `*_DEPLOY_KEY`, `*_DEPLOY_TOKEN` and a few more | Whatever is in the job's environment, the agent can read. Only the variable **names** are read and printed, never their values. The agent's own keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`) and `GH_TOKEN` / `GITHUB_TOKEN` are not deploy credentials. |
+| Deploy secrets | the job's environment holds a deploy credential (the full list is [below](#deploy-credentials-the-check-looks-for)) | Whatever is in the job's environment, the agent can read. Only the variable **names** are read and printed, never their values. The agent's own keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`) and `GH_TOKEN` / `GITHUB_TOKEN` are not deploy credentials. |
 
-A lookup that fails, such as a ref that cannot be fetched or a token whose
-scopes cannot be read, refuses too. `policy-ref` defaults to the repository's
-default branch. The step fetches it from `origin` (`git fetch origin <ref>`,
-with `--depth=1` in a shallow checkout) and compares the files byte for byte.
-With `dry-run: true` the step reports what it would refuse without failing.
-If the agent itself needs cloud credentials (Claude Code on Bedrock or Vertex), name them in `allow-env` rather than turning safe mode off.
-
-With `safe-mode: false` each refusal becomes a `::warning::` and the run goes
-on.
-
-<GuideVideo name="cli/ci-safe-mode" title="Safer CI mode: the pipeline check" caption="The action’s pipeline check, run locally: a branch that relaxes WORKFLOW.md, a token with the workflow scope (gh stubbed) and a deploy credential give three refusals and exit 5; main passes." />
+- **A failed lookup refuses too**, such as a ref that cannot be fetched or a
+  token whose scopes cannot be read.
+- **`policy-ref`** defaults to the repository's default branch. The step
+  fetches it from `origin` (`git fetch origin <ref>`, with `--depth=1` in a
+  shallow checkout) and compares the files byte for byte.
+- **`dry-run: true`** reports what the step would refuse without failing.
+- **`safe-mode: false`** turns each refusal into a `::warning::`, and the run
+  goes on.
+- **An agent that needs cloud credentials** (Claude Code on Bedrock or
+  Vertex): name them in `allow-env` rather than turning safe mode off.
 
 The [example workflows](#example-workflows) pass as they are. They run on
 `issues`, `issue_comment` and `schedule` events, whose checkout is the default
@@ -206,10 +276,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: vnovick/itervox/action@v0.3.1
+      - uses: vnovick/itervox/action@v0.3.3
         with:
           issue: ${{ github.event.issue.number }}
-          version: 0.3.1
+          version: 0.3.3
           safe-mode: 'true'          # the default, shown for clarity
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -237,31 +307,163 @@ jobs:
           DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
 ```
 
-Keep the referee outside the branch on the repository side too. Protect the
-default branch, require the CI checks, and add a `CODEOWNERS` entry for
-`.github/` and `WORKFLOW.md`, so a change to them needs a human review however
-it was pushed. Keep deploy secrets in an environment that only the deploy job
-uses.
+Keep the referee outside the branch on the repository side too:
 
-## Authentication
+- Protect the default branch and require the CI checks.
+- Add a `CODEOWNERS` entry for `.github/` and `WORKFLOW.md`, so a change to
+  them needs a human review however it was pushed.
+- Keep deploy secrets in an environment that only the deploy job uses.
 
-Give the agent an **API key** as a repository secret:
+## Run it without the action
 
-- Claude Code: `ANTHROPIC_API_KEY`
-- Codex: `OPENAI_API_KEY`
+Any CI system works the same way: install the binary and the agent CLI,
+export the API key, run `itervox run --issue <id>` from the checkout, and
+branch on the exit code. For example, in a shell step:
 
-Pass it as `env:` on the action step only, never on the whole job. A Claude
-Code token from `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`) also works in
-place of the key.
+```bash
+set +e
+itervox run --issue "$ISSUE" --timeout 45m --log-dir logs
+code=$?
+set -e
+case $code in
+  0) echo "done" ;;
+  3) echo "waiting for an answer: see the issue" ;;
+  *) exit "$code" ;;
+esac
+```
 
-The tracker reads its key from `WORKFLOW.md` as usual. For GitHub Issues,
-`api_key: $GITHUB_TOKEN` uses the job's own token, which the action exports; for
-Linear, add `LINEAR_API_KEY` as a secret.
+## How it works
+
+`itervox run --issue <id>` loads the same `WORKFLOW.md` and settings files as
+the daemon and runs the daemon's own orchestrator on exactly one issue. Then
+it exits:
+
+1. The agent's turns, with the same prompt assembly, profiles, playbooks,
+   rules, project memory, [guardrails](/guides/guardrails/) and
+   [budgets](/configuration/#per-issue-budgets).
+2. The [reviewer quorum](/guides/agent-profiles/), when `agent.auto_review` is
+   on.
+3. The normal completion path: push the issue branch, open the pull request,
+   comment its link on the issue and move the issue to
+   `tracker.completion_state`.
+
+There is no HTTP server, hub, dashboard, terminal panel, automation or polling
+of other issues. The process opens no listening socket at all.
+
+- **Workspace.** The job's checkout is the workspace. The run creates the
+  issue branch (`itervox/<issue>`, or the branch the tracker records for the
+  issue) in the checkout itself; `--worktree` puts it in a git worktree under
+  `.itervox/run/worktrees/` instead. A branch that already exists on
+  `origin`, pushed by an earlier run, is checked out as it is, so a run
+  continues where the last one stopped. `hooks.after_create` does not run for
+  the checkout (itervox did not create it; with `--worktree` it runs for the
+  new worktree); `hooks.before_run` and `hooks.after_run` do.
+- **Pull request.** When the run succeeds and the branch has commits beyond
+  the branch the checkout was on, itervox pushes the branch and opens the
+  pull request with `gh pr create`. The agent may also open it itself; an
+  open pull request is reused. The body says `Closes #<n>` on GitHub
+  (`Resolves <id>` on other trackers).
+- **One run per issue.** A lock file in the checkout
+  (`.itervox/run/issue-<id>.lock`, excluded from git through
+  `.git/info/exclude`) refuses a second run of the same issue. Across jobs,
+  use `concurrency: itervox-<issue>`, as the example workflows do.
+- **Timeouts.** `--timeout` caps the whole run; the agent's turn timeout is
+  lowered to stay below it. Give the job's `timeout-minutes` a few minutes
+  more.
+- **Retries.** A run dispatches the issue once. A failed turn ends the run
+  with exit `2` instead of waiting for the retry; re-run the job to try again.
+- **The action** installs the `itervox` release binary (its SHA-256 checked
+  against the release's `checksums.txt`) and the agent CLI, sets a git
+  identity (`itervox[bot]`) when none is configured, checks that the trigger
+  is [trusted](#the-trust-check) and that the pipeline is out of the agent's
+  reach ([Safer CI mode](#safer-ci-mode)), and runs `itervox run`.
+
+### Exit codes and output
+
+| Code | Meaning |
+|---|---|
+| `0` | Pull request opened, or nothing to do (the issue is not in `tracker.active_states`, or is not eligible) |
+| `2` | Failed (the agent failed, the run timed out, the issue was not found) |
+| `3` | Needs input: the agent asked a question, or a guardrail approval is needed |
+| `4` | Budget exceeded (`agent.budget`): the issue is paused |
+| `5` | Configuration error (`WORKFLOW.md`, settings, flags, the agent CLI); from the action, also a [pipeline check](#safer-ci-mode) refusal |
+
+- **Summary.** The run prints a Markdown summary (the issue, branch, pull
+  request link, turns, tokens, cost and reviewer verdicts) and appends it to
+  `$GITHUB_STEP_SUMMARY` when that is set, so it shows on the workflow run's
+  page.
+- **JSON.** `--json` prints one JSON object instead: `status`, `exit_code`,
+  `pr_url`, `branch`, `turns`, `input_tokens`, `output_tokens`, `cost_usd`,
+  `reviewers`, `review_outcome`, `question`, `approval_commands`, `summary`
+  and more.
+- **Logs** go to stderr, and with `--log-dir` to `itervox.log` and `issues/`
+  there. Every line is redacted, so the directory can be uploaded as an
+  artifact. Agent CLI session logs are not written.
+
+### The trust check
+
+An agent run gets the repository's secrets and a token that can push, so the
+action refuses to run unless:
+
+- a **label** was added by a user with write access (admin, maintain or
+  write);
+- a **comment** was written by an `OWNER`, `MEMBER` or `COLLABORATOR`;
+- or the run is a `schedule` or `workflow_dispatch` (both need write access
+  to start).
+
+It never runs for a **pull request from a fork**, whatever the trigger.
+Everything else, other events and failed permission lookups included, is
+refused. The check is
+[`action/trust-check.sh`](https://github.com/vnovick/itervox/blob/main/action/trust-check.sh).
+
+## Settings
+
+### Action inputs
+
+| Input | Default | What it does |
+|---|---|---|
+| `issue` | (required) | `12` or `#12` on GitHub, `ENG-12` on Linear |
+| `agent` | `claude` | `claude`, `codex` or `none` (already installed) |
+| `version` | `latest` | the itervox release, e.g. `0.3.3`. Pin it |
+| `answer` | | answer to a question (an issue comment body may be passed as is) |
+| `approve` | | the approval command to allow for this run (`/itervox approve …` bodies too) |
+| `timeout` | `60m` | cap on the whole run |
+| `workflow` | `WORKFLOW.md` | path to `WORKFLOW.md` |
+| `log-dir` | | redacted logs, to upload as an artifact |
+| `fail-on-needs-input` | `false` | make exit 3 fail the step |
+| `github-token` | `github.token` | trust check, release download, `gh pr create` and the GitHub tracker |
+| `dry-run` | `false` | install and check only |
+| `safe-mode` | `true` | refuse the run when the pipeline is within the agent's reach; `false` turns each refusal into a warning. See [Safer CI mode](#safer-ci-mode) |
+| `allow-env` | `''` | variable names the deploy-secrets check lets through (spaces or commas), such as the AWS or Google keys an agent on Bedrock or Vertex needs. Names only; the other checks still run |
+| `policy-ref` | the default branch | the ref `WORKFLOW.md`, `.itervox/settings.jsonc` and `.itervox/agents/` must match |
+| `policy-sha256` | | the SHA-256 `WORKFLOW.md` must have. Needs a release after 0.3.3 |
+
+**Outputs:** `status` (`pr_opened`, `succeeded`, `nothing_to_do`,
+`needs_input`, `budget_exceeded`, `failed`, `config_error`, or `dry_run`),
+`exit-code`, `pr-url` and `summary` (the Markdown). The step fails on exit
+`2`, `4` and `5`; exit `3` succeeds with `status: needs_input` unless
+`fail-on-needs-input` is set.
+
+### `itervox run` flags
+
+| Flag | Default | What it does |
+|---|---|---|
+| `--issue ID` | (required) | the issue to run (`#12` or `12` on GitHub) |
+| `--workflow PATH` | `WORKFLOW.md` | path to `WORKFLOW.md` |
+| `--worktree` | off | work in a git worktree under `.itervox/run/worktrees/` instead of switching the checkout to the issue branch |
+| `--answer TEXT` | | continue a run that asked a question (exit 3) with this answer; `@FILE` reads it from a file |
+| `--approve CMD` | | allow this guardrail approval command, once, in this run |
+| `--timeout DUR` | no cap | cap the whole run (e.g. `45m`); the agent turn timeout is kept below it |
+| `--json` | off | print one JSON object instead of the Markdown summary |
+| `--log-dir DIR` | | write redacted logs (`itervox.log`, `issues/`) here |
+| `--verbose` | off | DEBUG-level logs |
+
+See the [CLI reference](/cli/#itervox-run--one-issue-then-exit-ci) for more.
 
 ### Least-privilege permissions
 
-Set `permissions:` on every workflow (the default token can do more than a run
-needs):
+Set `permissions:` on every workflow (the default token can do more than a
+run needs):
 
 | Permission | Why |
 |---|---|
@@ -270,66 +472,37 @@ needs):
 | `issues: write` | comment on the issue, move its state labels |
 
 Nothing else. The checkout keeps its credentials (`persist-credentials`
-defaults to true) because the run pushes with them; use `fetch-depth: 0` so the
-branch can be compared with its base.
+defaults to true) because the run pushes with them; use `fetch-depth: 0` so
+the branch can be compared with its base.
 
 The repository's `WORKFLOW.md` decides what the agent may do; review it like
-code. Keep `guardrails` on: they stop the agent pushing anywhere but its issue
-branch and merging its own PR.
+code. Keep `guardrails` on: they stop the agent pushing anywhere but its
+issue branch and merging its own pull request.
+
+### Deploy credentials the check looks for
+
+`AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `GOOGLE_APPLICATION_CREDENTIALS`,
+`GOOGLE_CREDENTIALS`, `AZURE_CLIENT_SECRET`, `AZURE_CREDENTIALS`, `NPM_TOKEN`,
+`NODE_AUTH_TOKEN`, `PYPI_TOKEN`, `PYPI_API_TOKEN`, `TWINE_PASSWORD`,
+`CARGO_REGISTRY_TOKEN`, `DOCKER_PASSWORD`, `DOCKERHUB_TOKEN`, `KUBECONFIG`,
+`KUBE_CONFIG`, `CLOUDFLARE_API_TOKEN`, `VERCEL_TOKEN`, `NETLIFY_AUTH_TOKEN`,
+`FLY_API_TOKEN`, `HEROKU_API_KEY`, `DEPLOY_KEY`, `DEPLOY_TOKEN`, and any name
+ending in `_DEPLOY_KEY` or `_DEPLOY_TOKEN`. Names in `allow-env` are let
+through.
 
 ## Example workflows
 
 The issue must be in one of `tracker.active_states` (with the default GitHub
-states, labelled `todo`); otherwise the run reports nothing to do.
-
-### Run when the `itervox` label is added
-
-```yaml
-# .github/workflows/itervox.yml
-name: itervox
-on:
-  issues:
-    types: [labeled]
-
-permissions:
-  contents: write
-  issues: write
-  pull-requests: write
-
-jobs:
-  run:
-    if: github.event.label.name == 'itervox'
-    runs-on: ubuntu-latest
-    timeout-minutes: 75
-    concurrency:
-      group: itervox-${{ github.event.issue.number }}
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - id: itervox
-        uses: vnovick/itervox/action@v0.3.1
-        with:
-          issue: ${{ github.event.issue.number }}
-          version: 0.3.1
-          timeout: 60m
-          log-dir: ${{ runner.temp }}/itervox-logs
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: itervox-logs-${{ github.event.issue.number }}
-          path: ${{ runner.temp }}/itervox-logs
-          if-no-files-found: ignore
-```
+states, labelled `todo`); otherwise the run reports nothing to do. The label
+workflow is in [Run an issue when a label is
+added](#run-an-issue-when-a-label-is-added).
 
 ### Answer and approve from a comment
 
 `/itervox <answer>` continues a run that asked a question; `/itervox approve
-<command>` re-runs it with that command allowed. Comment bodies go to the action
-as inputs, never into a `run:` script, so a comment cannot inject shell.
+<command>` re-runs it with that command allowed. Comment bodies go to the
+action as inputs, never into a `run:` script, so a comment cannot inject
+shell.
 
 ```yaml
 # .github/workflows/itervox-comments.yml
@@ -358,10 +531,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: vnovick/itervox/action@v0.3.1
+      - uses: vnovick/itervox/action@v0.3.3
         with:
           issue: ${{ github.event.issue.number }}
-          version: 0.3.1
+          version: 0.3.3
           answer: ${{ github.event.comment.body }}
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -379,10 +552,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: vnovick/itervox/action@v0.3.1
+      - uses: vnovick/itervox/action@v0.3.3
         with:
           issue: ${{ github.event.issue.number }}
-          version: 0.3.1
+          version: 0.3.3
           approve: ${{ github.event.comment.body }}
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -393,9 +566,9 @@ member or collaborator, so a drive-by `/itervox approve` does nothing.
 
 ### Nightly sweep of labelled issues
 
-A matrix job per open issue labelled `itervox`, at most three at a time; the
-per-issue `concurrency` group is the one the other workflows use, so a sweep and
-a label run never work on the same issue at once.
+A matrix job per open issue labelled `itervox`, at most three at a time. The
+per-issue `concurrency` group is the one the other workflows use, so a sweep
+and a label run never work on the same issue at once.
 
 ```yaml
 # .github/workflows/itervox-nightly.yml
@@ -445,32 +618,59 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: vnovick/itervox/action@v0.3.1
+      - uses: vnovick/itervox/action@v0.3.3
         with:
           issue: ${{ matrix.issue }}
-          version: 0.3.1
+          version: 0.3.3
           timeout: 60m
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
-Issues that are done, waiting for an answer or over their budget report
-`nothing_to_do`, `needs_input` or `budget_exceeded` and cost nothing more.
+## Troubleshooting
 
-## Without the action
+### The run says "nothing to do"
 
-Any CI system works the same way: install the binary and the agent CLI, export
-the API key, run `itervox run --issue <id>` from the checkout, and branch on
-the exit code. For example in a shell step:
+The issue is not in one of `tracker.active_states`, or is not eligible. With
+the default GitHub states, add the `todo` label, then add **itervox** again.
 
-```bash
-set +e
-itervox run --issue "$ISSUE" --timeout 45m --log-dir logs
-code=$?
-set -e
-case $code in
-  0) echo "done" ;;
-  3) echo "waiting for an answer: see the issue" ;;
-  *) exit "$code" ;;
-esac
-```
+### The step fails with exit 5 and `refused:` lines
+
+Safer CI mode refused the job. Each `refused:` line names the problem: a
+policy file that differs from the base branch, a token with the `workflow`
+scope, or a deploy credential in the job. Fix the job; see [Safer CI
+mode](#safer-ci-mode). To see every refusal without failing, run once with
+`dry-run: true`.
+
+### The run exits 3 and names a command
+
+A guardrail approval command was refused, because nobody can approve it
+while the job runs. Comment `/itervox approve <command>` on the issue, or run
+`itervox run --issue <id> --approve "<command>"`.
+
+### A `/itervox` comment does nothing
+
+The trust check refuses comments from anyone who is not an `OWNER`, `MEMBER`
+or `COLLABORATOR`. The example workflow also skips comments on pull requests
+(`!github.event.issue.pull_request`): comment on the issue.
+
+### The push or the pull request fails
+
+The pushes use the checkout's credentials, from the `token` input of
+`actions/checkout`, not the action's `github-token`. Give both the same token,
+or leave both at `github.token`, and keep `persist-credentials` on.
+
+### A second run of the same issue is refused
+
+A run of that issue is already going in this checkout (the lock file
+`.itervox/run/issue-<id>.lock`). Across jobs, give every workflow the same
+`concurrency: itervox-<issue>` group, so the runs wait for each other.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Check agent pull requests with referee" href="/guides/referee/" description="A CI check that compares what an agent changed with what it was allowed to change." />
+  <LinkCard title="Let agents fix the build, not the pipeline" href="/guides/agents-in-ci/" description="The ideas behind lanes, signed checks and the referee." />
+  <LinkCard title="Hold pipeline changes for a person" href="/guides/lanes/" description="Changes to CI and deploy files wait for your approval." />
+  <LinkCard title="Guardrails" href="/guides/guardrails/" description="Pushes only to the issue branch, no self-merge, approvals for risky commands." />
+</CardGrid>

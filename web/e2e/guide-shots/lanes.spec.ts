@@ -1,9 +1,17 @@
 // Shots for site/src/content/docs/guides/lanes.mdx: a held pipeline push,
-// from the Needs-attention row to the agent fixing the code instead.
+// from the Needs-attention row to the agent fixing the code instead, and the
+// held push's Lanes view.
 
 import { expect, type Page } from '@playwright/test';
 import { defineGuideShots } from './shoot';
-import { fixedMocks, fixedScenario, heldMocks, heldScenario, ISSUE } from './fixtures/lanes';
+import {
+  fixedMocks,
+  fixedScenario,
+  heldMocks,
+  heldScenario,
+  ISSUE,
+  lanesViewMocks,
+} from './fixtures/lanes';
 
 const inbox = (p: Page) => p.getByTestId('attention-inbox');
 // A narrower window keeps the inbox row readable when the docs scale it down.
@@ -60,5 +68,19 @@ defineGuideShots('lanes', [
     route: `/?issue=${ISSUE}`,
     ready: (p) => expect(panel(p).getByText(/fixing the total in cart.go/)).toBeVisible(),
     crop: (p) => p.getByTestId('issue-now-panel'),
+  },
+  {
+    // ?lanes=1 is the link an approval card and the Slack message open.
+    slug: '06-lanes-view',
+    scenario: heldScenario,
+    mocks: lanesViewMocks,
+    route: `/?issue=${ISSUE}&lanes=1`,
+    viewport: { width: 1280, height: 1200 },
+    ready: async (p) => {
+      await expect(panel(p).getByTestId('lanes-view')).toBeVisible();
+      await expect(panel(p).getByText('.github/workflows/ci.yml').first()).toBeVisible();
+      await expect(panel(p).getByText(/Why this needs a person/)).toBeVisible();
+    },
+    crop: (p) => panel(p).getByTestId('issue-changes-tab'),
   },
 ]);

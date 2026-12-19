@@ -3,7 +3,14 @@ import { useIssueEvidence } from '../../../queries/evidence';
 import type { EvidenceReport } from '../../../types/schemas';
 import { EvidenceChecks } from './EvidenceChecks';
 import { EvidenceRuns } from './EvidenceRuns';
-import { approvalSubject, approver, decisionPill, evidenceTime } from './evidenceFormat';
+import {
+  approvalSubject,
+  approver,
+  countOf,
+  decisionPill,
+  evidenceTime,
+  withArticle,
+} from './evidenceFormat';
 
 function Section({
   title,
@@ -41,7 +48,7 @@ function Approvals({ approvals }: Pick<EvidenceReport, 'approvals'>) {
             <span className={`pill pill-sm ${decisionPill(a.decision)}`}>{a.decision}</span>{' '}
             <span className="text-theme-muted">
               {[evidenceTime(a.at), a.via, who].filter(Boolean).join(' · ')}
-              {a.pathsTotal ? ` · ${String(a.pathsTotal)} files` : ''}
+              {a.pathsTotal ? ` · ${countOf(a.pathsTotal, 'file')}` : ''}
             </span>
           </li>
         );
@@ -122,8 +129,8 @@ export default function IssueEvidenceTab({
       </Section>
       <p className="text-theme-muted text-[11px]">
         {since ? `Approvals, refusals and merges since ${evidenceTime(since)} UTC. ` : ''}
-        Shown as a {data.scope} sees it. <code>itervox evidence {identifier} --json</code> prints
-        the same report.
+        Shown as {withArticle(data.scope)} sees it.{' '}
+        <code>itervox evidence {identifier} --json</code> prints the same report.
       </p>
     </div>
   );

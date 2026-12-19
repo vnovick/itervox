@@ -1,71 +1,70 @@
 ---
-title: Moving settings out of WORKFLOW.md
+title: Move settings out of WORKFLOW.md
 description: One config format — move the tracker, hooks, dependencies, automations and the other layered sections from WORKFLOW.md's front matter into .itervox/settings.jsonc with itervox init --update.
 sidebar:
-  order: 3
+  label: Move your settings
 ---
 
-Itervox reads its settings from layered JSONC files — your user file
-(`~/.itervox/settings.jsonc`), the project file (`.itervox/settings.jsonc`,
-committed) and the project-local file (`.itervox/settings.local.jsonc`,
-gitignored) — all described by [one published schema](https://itervox.dev/schema/settings.schema.json).
-Since #239 that covers every runtime section: `agent`, `automations`,
-`dependencies`, `hooks`, `hub`, `memory`, `polling`, `server`, `tracker` and `workspace`.
-`WORKFLOW.md` holds the prompt: its body is the Liquid prompt template, and it
-stays the import and export format.
+import { Aside, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
+import GuideShot from '../../../components/GuideShot.astro';
 
-**Nothing breaks.** A workflow that keeps these sections in its front matter
-loads and behaves exactly as before, with `itervox_schema_version: 2` (no schema
-bump). The order is: defaults < your user file (`~/.itervox/settings.jsonc`) <
-`WORKFLOW.md` front matter < the project file < the project-local file. The
-one change in precedence: when the project or local file and the front matter
-set the same key, the file wins. Your user file holds personal defaults for
-every project, so a project's own front matter still wins over it.
+Itervox reads its settings from layered JSONC files, and `WORKFLOW.md` keeps
+the prompt. If your project still keeps settings in `WORKFLOW.md`'s front
+matter, one command moves them. Nothing breaks if you wait: the front matter
+still loads, but it is deprecated for these settings.
 
-**New projects start migrated.** `itervox init` (every template) and
-`itervox quickstart` write the layered sections to `.itervox/settings.jsonc`;
-this guide is for projects created before that.
+<GuideShot name="guides/settings-migration/01-project-settings-file" eager alt={'Settings, All settings, the Project layer in JSON view: .itervox/settings.jsonc with the schema line, a // comment, the tracker block (kind linear with a // comment, api_key $LINEAR_API_KEY, project_slug core) and hooks timeout_ms 90000; Valid: 4 settings; Save file to Project'} caption={'After the move: the project file holds the settings, with your YAML comments carried over as // comments.'} />
 
-## What you see before migrating
+<Aside type="tip" title="In short">
+- **Preview** with `itervox init --update --workflow WORKFLOW.md --dry-run`, then run it without `--dry-run`.
+- **Nothing breaks if you wait:** front-matter settings load exactly as before.
+- **Remember:** commit `.itervox/settings.jsonc`; keep `.itervox/settings.local.jsonc` and `.itervox/.env` out of git.
+</Aside>
 
-- `itervox doctor` prints one `deprecated:` line per front-matter key, naming
-  `.itervox/settings.jsonc` as where it moves.
-- The daemon's startup log names the deprecated keys once.
-- A key set both in the front matter and in the project or local settings
-  file is reported once as a conflict (a `WARNING:` line in `itervox doctor`,
-  one startup-log line), naming the file whose value is in effect. A user-file
-  value under the front matter is not a conflict.
+## Move your settings
 
-## Migrate
+<Steps>
 
-Preview first; `--dry-run` writes nothing:
+1. See what still lives in the front matter:
 
-```bash
-itervox init --update --workflow WORKFLOW.md --dry-run
-```
+   ```bash
+   itervox doctor
+   ```
 
-It prints the keys that would move and the full `.itervox/settings.jsonc` it
-would write. Then run it:
+   It prints one `deprecated:` line per front-matter key, naming
+   `.itervox/settings.jsonc` as where it moves.
 
-```bash
-itervox init --update --workflow WORKFLOW.md
-```
+2. Preview the move. `--dry-run` writes nothing; it prints the keys that would
+   move and the whole `.itervox/settings.jsonc` it would write:
 
-What it does:
+   ```bash
+   itervox init --update --workflow WORKFLOW.md --dry-run
+   ```
 
-1. Writes `WORKFLOW.md.bak` with the workflow as it was, before anything else
-   (an existing backup is not overwritten without `--force`).
-2. Runs the schema-2 steps it always ran (profile prompts to files, the
-   guardrails block).
-3. Moves every layered front-matter key into `.itervox/settings.jsonc`. YAML
-   comments above, beside and below a moved key become `//` comments in the
-   same place; a settings file that already exists keeps its own comments and
-   keys. A key the settings file already sets keeps the file's value — it was
-   already the one in effect — and the front-matter copy is dropped.
-4. Checks that the merged configuration is the same before and after, and
-   refuses the move (writing nothing) if it is not.
+3. Run it:
 
-Before:
+   ```bash
+   itervox init --update --workflow WORKFLOW.md
+   ```
+
+4. Review the result: `diff WORKFLOW.md.bak WORKFLOW.md`, and
+   `.itervox/settings.jsonc`. On the dashboard, **Settings → All settings**
+   shows each layer, with a **Form** and a **JSON** view.
+
+5. Commit `.itervox/settings.jsonc` with `WORKFLOW.md`. Keep
+   `.itervox/settings.local.jsonc` and `.itervox/.env` out of git
+   (`itervox init --update` makes sure they are ignored).
+
+6. Remove `WORKFLOW.md.bak` once you have reviewed the result.
+
+</Steps>
+
+A running daemon reloads once after `itervox init --update`; you do not need
+to restart it.
+
+### Before and after
+
+Before, in `WORKFLOW.md`:
 
 ```yaml
 ---
@@ -107,36 +106,100 @@ itervox_schema_version: 2
 Work on {{ issue.identifier }}: {{ issue.title }}.
 ```
 
-## What stays in WORKFLOW.md
+## Move a key back
+
+The front matter still works, so moving a key back is a hand edit: set it in
+the front matter, and delete it from the project and local settings files
+(they would win). `itervox export --symphony` writes a Symphony `WORKFLOW.md`
+from the merged configuration, wherever the keys live.
+
+## How it works
+
+### Where settings come from
+
+Itervox reads settings from three JSONC files, all described by
+[one published schema](https://itervox.dev/schema/settings.schema.json):
+
+| File | Committed | What it is for |
+|---|---|---|
+| `~/.itervox/settings.jsonc` | no | Your personal defaults for every project. `ITERVOX_USER_SETTINGS` points it elsewhere; `off` turns it off. |
+| `.itervox/settings.jsonc` | yes | The project's settings, shared with the team. |
+| `.itervox/settings.local.jsonc` | no (gitignored) | Your settings for this project only. |
+
+They hold every runtime section: `agent`, `automations`, `dependencies`,
+`hooks`, `hub`, `knowledge`, `memory`, `packs`, `polling`, `server`, `tracker`
+and `workspace`. `WORKFLOW.md` holds the prompt: its body is the Liquid prompt
+template, and it stays the import and export format.
+
+The order, lowest first: defaults < your user file < `WORKFLOW.md` front
+matter < the project file < the project-local file. The one change in
+precedence: when the project or local file and the front matter set the same
+key, the file wins. Your user file holds personal defaults for every project,
+so a project's own front matter still wins over it. A workflow that keeps
+these sections in its front matter loads and behaves exactly as before, with
+`itervox_schema_version: 2` (no schema bump).
+
+**New projects start migrated.** `itervox init` (every template) and
+`itervox quickstart` write the layered sections to `.itervox/settings.jsonc`;
+this guide is for projects created before that.
+
+### What Itervox reports before you migrate
+
+- `itervox doctor` prints one `deprecated:` line per front-matter key, naming
+  `.itervox/settings.jsonc` as where it moves.
+- The daemon's startup log names the deprecated keys once.
+- A key set both in the front matter and in the project or local settings
+  file is reported once as a conflict (a `WARNING:` line in `itervox doctor`,
+  one startup-log line), naming the file whose value is in effect. A user-file
+  value under the front matter is not a conflict.
+
+### What the move does
+
+1. Writes `WORKFLOW.md.bak` with the workflow as it was, before anything else
+   (an existing backup is not overwritten without `--force`).
+2. Runs the schema-2 steps it always ran (profile prompts to files, the
+   guardrails block).
+3. Moves every layered front-matter key into `.itervox/settings.jsonc`. YAML
+   comments above, beside and below a moved key become `//` comments in the
+   same place; a settings file that already exists keeps its own comments and
+   keys. A key the settings file already sets keeps the file's value (it was
+   already the one in effect), and the front-matter copy is dropped.
+4. Checks that the merged configuration is the same before and after, and
+   refuses the move (writing nothing) if it is not.
+
+### What stays in WORKFLOW.md
 
 - The body (the prompt template) and `itervox_schema_version`.
 - The sections that are not layered: `guardrails`, `sessions`, `pr_events`.
 - `agent.profiles` (the profile editor writes them there),
   `agent.available_models` (`itervox models refresh` writes it there unless a
   settings file sets it) and the legacy `agent.reviewer_prompt` (which
-  `itervox init --update --force` moves into the reviewer's INSTRUCTIONS.md).
-- A key holding an inline secret — see below.
+  `itervox init --update --force` moves into the reviewer's `INSTRUCTIONS.md`).
+- A key holding an inline secret (see below).
 
-## Secrets
+### Secrets
 
 Settings files never hold a secret, only a `$VAR` reference to one:
 `"api_key": "$LINEAR_API_KEY"`, with the value in the environment or
-`.itervox/.env`. The move copies a `$VAR` reference as written (it is never
-resolved). A key holding the secret itself (`api_key: lin_…`, or a URL with a
-password) stays in `WORKFLOW.md`, and the migration names it without printing
-the value: put the value in `.itervox/.env`, set the key to `$VAR`, and run
+`.itervox/.env`. The move copies a `$VAR` reference as written; it is never
+resolved.
+
+<Aside type="caution">
+A key holding the secret itself (`api_key: lin_…`, or a URL with a password)
+stays in `WORKFLOW.md`, and the migration names it without printing the
+value. Put the value in `.itervox/.env`, set the key to `$VAR`, and run
 `itervox init --update` again. The Settings page and `itervox config set`
 refuse to write an inline secret.
+</Aside>
 
-## After migrating
+### Saves and reloads after the move
 
-- **Saves.** Dashboard and TUI saves of the moved sections (tracker states,
-  the failed state, the project filter and tracker scope, the dependency
-  analysis mode, automations) write the settings file — the project file, or
-  the project-local file when it already sets the key — through the same
-  comment-preserving writer as every other setting. The Settings page's
-  **All settings** section lists the new sections, and its layer tab picks the
-  file a save writes.
+- **Saves.** Dashboard saves of the moved sections (tracker states, the failed
+  state, the project filter and tracker scope, the dependency analysis mode,
+  automations) write the settings file: the project file, or the project-local
+  file when it already sets the key, through the same comment-preserving
+  writer as every other setting. The Settings page's **All settings** section
+  lists every section, and its layer tab picks the file a save writes.
 - **Reloads.** The daemon watches `.itervox/settings.jsonc`,
   `.itervox/settings.local.jsonc` and `~/.itervox/settings.jsonc` together
   with `WORKFLOW.md`, so a hand edit of any of them is applied live, with the
@@ -144,17 +207,39 @@ refuse to write an inline secret.
   file that does not exist yet is picked up when you create it; deleting one
   reloads without it. Saves from the Settings page never reload, and
   `itervox config set` or `itervox init --update` reload a running daemon
-  once. An edit that does not load keeps the running config and shows on the
-  dashboard banner, naming the file and line. See
+  once. See
   [What an edit to `WORKFLOW.md` or a settings file does](/configuration/#what-an-edit-to-workflowmd-or-a-settings-file-does).
-- **Commit** `.itervox/settings.jsonc` with `WORKFLOW.md`. Keep
-  `.itervox/settings.local.jsonc` and `.itervox/.env` out of git (`itervox init
-  --update` makes sure they are ignored).
-- **Remove** `WORKFLOW.md.bak` once you have reviewed the result.
 
-## Moving back
+## Troubleshooting
 
-The front matter still works, so moving a key back is a hand edit: set it in
-the front matter and delete it from the project and local settings files
-(they would win). `itervox export --symphony` writes a Symphony `WORKFLOW.md` from the
-merged configuration wherever the keys live.
+### `itervox init --update` refused to move the settings
+
+The merged configuration would have changed, so it wrote nothing. Run it with
+`--dry-run` to see the plan, and check for a key set in two places. A stale
+`WORKFLOW.md.bak` from an earlier run also stops it: review and remove it, or
+pass `--force`.
+
+### A key stayed in WORKFLOW.md
+
+It holds an inline secret, or it is one of the keys that live there
+(`agent.profiles`, `agent.available_models`, `agent.reviewer_prompt`, and the
+`guardrails`, `sessions` and `pr_events` sections).
+
+### `itervox doctor` warns about a conflict
+
+The key is set in the front matter and in a settings file. The settings file
+wins; delete the front-matter copy.
+
+### My edit to a settings file did not apply
+
+An edit that does not load keeps the running config and shows on the
+dashboard banner, naming the file and line. Fix the file; the next valid
+save reloads.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Settings files" href="/configuration/#settings-files-jsonc-layers" description="Every layer and section in the configuration reference." />
+  <LinkCard title="Upgrade from 0.1 to 0.2" href="/guides/migration-v01-to-v02/" description="Schema 2 and file-backed profiles." />
+  <LinkCard title="What's new in 0.3" href="/guides/whats-new-v030/" description="The release that brought one settings format." />
+</CardGrid>

@@ -1,43 +1,131 @@
 ---
-title: Repo Analysis
-description: One dashboard page for repository-level signals — the skills inventory, runtime usage and cost, prompt versions with their outcomes, the itervox doctor readiness checks, the latest eval results and the files where agent work goes wrong.
+title: Analyze a repository before agents touch it
+description: Check a repository is ready for agents, then see what they load and cost, how their runs turn out, and the files where their work goes wrong.
 sidebar:
-  order: 9
+  label: Repo analysis
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
 
-The dashboard's **Repo Analysis** page (`/repo`, in the sidebar after Rules) gathers what Itervox knows about the repository your agents work in: what they load, what it costs, which prompt version produced which runs, whether the repository is set up for agents, how the profile evals score, and where agent work goes wrong. On a wide screen each part is a tab; on a phone they are stacked. Each has a deep link:
+Before agents work in a repository, check that it is ready for them. Once
+they do, see what they load, what it costs, which prompt version produced
+which runs, how the evals score, and where their work goes wrong. The
+dashboard's **Repo Analysis** page has all of it.
+
+<GuideShot name="guides/repo-analysis/03-readiness" eager alt={'Repo Analysis, Agent readiness: six checks, four pass and two warn (CLAUDE.md / AGENTS.md, and Project verification skill or script with a Generate verify skill button), each with its detail and fix'} caption={'Agent readiness: the itervox doctor checks, each with its fix.'} />
+
+<Aside type="tip" title="In short">
+- **Find it** under **Repo Analysis** in the sidebar (`/repo`), in the command palette (`g p`), or in a daemon's menu in the desktop app.
+- **Start with Agent readiness:** the repository checks `itervox doctor` runs, each with its fix.
+- **Remember:** the page only reads. It changes something only when you click **Fix** or **Generate verify skill**.
+</Aside>
+
+The page has a section per question. On a wide screen each section is a tab;
+on a phone they are stacked. Each has a deep link:
 
 | Section | Link | What it shows |
 |---|---|---|
+| [Agent readiness](#agent-readiness) | `/repo#readiness` | The repository checks `itervox doctor` runs, pass / warn / fail with the fix |
 | [Capabilities](#capabilities) | `/repo#capabilities` | The skills inventory: skills, subagents, plugins, MCP servers, hooks, instruction docs, analyzer recommendations with **Fix**, **Re-scan** |
 | [Runtime usage and cost](#runtime-usage-and-cost) | `/repo#usage` | Runtime analytics and their recommendations, tokens per profile |
 | [Outcomes](#outcomes) | `/repo#outcomes` | Per profile and per playbook over 7 or 30 days: runs, success rate, PRs merged, median wall time and tokens, retry rate |
 | [Prompt versions](#prompt-versions) | `/repo#prompts` | Per profile, each prompt version with its runs, success rate and duration |
-| [Agent readiness](#agent-readiness) | `/repo#readiness` | The repository checks `itervox doctor` runs, pass / warn / fail with the fix |
 | [Evals](#evals) | `/repo#evals` | The latest saved eval result per profile and scenario: pass / fail, failed assertions, prompt digest, regressions |
 | [Hotspots](#hotspots) | `/repo#hotspots` | Files and directories ranked by failed or stalled runs, change requests, input requests and reverted PRs |
 
-In the [desktop app](/guides/desktop-app/), each daemon's menu has a **Repo Analysis** item that opens this page in the daemon's dashboard window. The command palette lists it too (`g p`).
+In the [desktop app](/guides/desktop-app/), each daemon's menu has a
+**Repo Analysis** item that opens this page in the daemon's dashboard window.
+
+## Agent readiness
+
+Check that a repository is set up for agents before you hand it over.
+
+<Tabs>
+  <TabItem label="Dashboard">
+    <Steps>
+
+    1. Open **Repo Analysis**, then **Agent readiness**. The checks run when
+       the section opens.
+
+    2. Read each row: **pass**, **warn** or **fail**, with what to do.
+
+    3. Fix what is flagged. On the verification row, **Generate verify
+       skill** (operator) creates an issue that asks an agent to write one.
+
+    4. Click **Re-run checks** to check again.
+
+    </Steps>
+  </TabItem>
+  <TabItem label="Terminal">
+    Run `itervox doctor`. It prints the same checks in its `repo readiness:`
+    section; the page and doctor build their rows from the same check
+    functions, so they agree. See
+    [`itervox doctor`](/cli/#itervox-doctor--check-a-workflow).
+  </TabItem>
+</Tabs>
+
+| Check | Passes when | Otherwise |
+|---|---|---|
+| WORKFLOW.md schema 2 marker | the workflow loads and declares `itervox_schema_version: 2` | **fail**: run `itervox init --update --workflow WORKFLOW.md` |
+| `.gitignore` carve-outs | the root `.gitignore` does not ignore `.itervox/`, or keeps `.itervox/agents/**`, `.itervox/handoff/**`, `.itervox/playbooks/**` and `.itervox/memory.json` committable | **warn**: profile files, agent handoffs, playbooks or the shared memory are not committed; `itervox init --update` adds the lines |
+| CLAUDE.md / AGENTS.md | each backend in use has its repository instruction file (Claude Code reads `CLAUDE.md`, Codex `AGENTS.md`) | **warn**: add the missing file at the repository root |
+| Project verification skill or script (`verify_skill`) | the repository has a `.claude/skills/<…verif…>/SKILL.md`, a `scripts/verify*` file, a `verify` Makefile target or a `verify` script in `package.json` | **warn**: "no project verification skill or script"; **Generate verify skill** creates an issue asking an agent to write one. See [Verification readiness](/guides/playbooks/#verification-readiness) |
+| Shared bare clone fetch refspec | no shared bare clone, or its fetch works on the current refspec | **fail** when the last fetch failed; **warn** on the old refspec (migrated automatically) or a stale fetch |
+| Skill and subagent references | every skill and subagent a profile prompt names exists for its backend | **warn**: fix the name or add the skill or subagent |
+| Tracker reachable | one read of the Linear or GitHub API succeeds (local issues need none) | **fail** when it fails or does not answer within 8 seconds; **warn** for a GitHub token without push access |
+
+The checks run on the request (`GET /api/v1/repo/readiness`), never on the
+daemon's dispatch loop: a slow or unreachable tracker delays only this
+section, by at most its timeout.
 
 ## Capabilities
 
-The skills inventory, as it was in Settings before (Settings now links here): the scan status and **Re-scan**, the analyzer's recommendations (expand one for what it means and how to fix it; **Fix** applies a one-click fix, and asks first when it edits configuration), a tile per capability kind with its count and approximate context cost (click one for the list), the skill cost split by provider and the context budget bars. The [Skills Inventory guide](/guides/skills-inventory/) explains the scanners, rules and fixes.
+See everything your agents load: skills, subagents, plugins, MCP servers,
+hooks and instruction files, with what each costs in context.
 
 <GuideShot name="guides/skills-inventory/01-capabilities" alt={'Repo Analysis, Capabilities: the inventory scan status with Re-scan, three recommendations (Duplicate MCP server, Duplicate skill: deploy, Unused profile: coder-cursor with a Disable profile button), the capability tiles, the cost split by provider and the context budget'} caption={'Repo Analysis → Capabilities: the scan status, the analyzer’s recommendations with Fix, the capability tiles and the context budget.'} />
 
+- The scan status and **Re-scan**.
+- The analyzer's recommendations: expand one for what it means and how to fix
+  it. **Fix** applies a one-click fix, and asks first when it edits
+  configuration.
+- A tile per capability kind with its count and approximate context cost
+  (click one for the list), the skill cost split by provider, and the context
+  budget bars.
+
+This is the skills inventory that used to live in Settings (Settings now
+links here). The [Skills Inventory guide](/guides/skills-inventory/) explains
+the scanners, rules and fixes.
+
 ## Runtime usage and cost
 
-What the session logs show agents actually load: how many skills are runtime-verified, how many hooks fired, and the analytics recommendations — `HIGH_COST_LOW_USAGE` (a costly skill not seen loaded lately), `HOOK_STORM` (a hook firing very often), `CONFIGURED_NOT_LOADED` and `LOADED_NOT_CONFIGURED` (inventory and runtime disagree). Without session logs the section says how to collect them (`CLAUDE_CODE_LOG_DIR`).
-
-**Tokens per profile** breaks each agent profile's approximate context cost down into instructions, skills, hooks, MCP tool schemas and the prompt template, so you can see which profile carries the most before it reads the issue.
+See what agents actually load at run time, from the session logs: how many
+skills are runtime-verified and how many hooks fired.
 
 <GuideShot name="guides/skills-inventory/02-runtime-usage" alt={'Repo Analysis, Runtime usage and cost: 3 of 4 skills runtime-verified, 2 hooks with activity, recommendations HIGH_COST_LOW_USAGE, HOOK_STORM and CONFIGURED_NOT_LOADED, and the Tokens per profile table'} caption={'Runtime usage and cost: what recent sessions loaded, the runtime recommendations and the tokens per profile.'} />
 
+The runtime recommendations:
+
+- `HIGH_COST_LOW_USAGE`: a costly skill not seen loaded lately;
+- `HOOK_STORM`: a hook firing very often;
+- `CONFIGURED_NOT_LOADED` and `LOADED_NOT_CONFIGURED`: the inventory and the
+  runtime disagree.
+
+Without session logs, the section says how to collect them
+(`CLAUDE_CODE_LOG_DIR`).
+
+**Tokens per profile** breaks each agent profile's approximate context cost
+down into instructions, skills, hooks, MCP tool schemas and the prompt
+template, so you can see which profile carries the most before it reads the
+issue.
+
 ## Outcomes
 
-How the agents' work turned out, per profile and per playbook, over the last **7 days** or **30 days** (the toggle above the tables):
+Compare how the agents' work turned out, per profile and per playbook, over
+the last **7 days** or **30 days** (the toggle above the tables).
+
+<GuideShot name="guides/repo-analysis/01-outcomes" alt={'Repo Analysis, Outcomes for 30 days: 86 runs, 27 of 34 PRs merged; a table per profile (coder, reviewer, coder-opencode) and per playbook (bug-fix, feature, refactor) with runs, success, PRs merged, median time, median tokens and retry rate'} caption={'Outcomes per profile and per playbook over the last 30 days.'} />
 
 | Column | Meaning |
 |---|---|
@@ -48,65 +136,190 @@ How the agents' work turned out, per profile and per playbook, over the last **7
 | Median tokens | The median run's tokens (input + output, as the backend reported them) |
 | Retry rate | The share of runs that were retries of a failed or stalled run |
 
-<GuideShot name="guides/repo-analysis/01-outcomes" alt={'Repo Analysis, Outcomes for 30 days: 86 runs, 27 of 34 PRs merged; a table per profile (coder, reviewer, coder-opencode) and per playbook (bug-fix, feature, refactor) with runs, success, PRs merged, median time, median tokens and retry rate'} caption={'Outcomes per profile and per playbook over the last 30 days.'} />
-
-The figures are computed from the run history when the page asks for them (`GET /api/v1/outcomes?window=30d`, [API reference](/api-reference/#get-apiv1outcomes)); nothing extra is stored. History keeps the last 200 runs, so on a busy daemon a 30-day window may start later than 30 days ago — the section says so when it does.
-
-**PR outcomes.** A PR a run created or continued is tracked from that run's exit: `open`, then `merged` or `closed` (closed without merging) when the PR-event watcher reads it on GitHub (one conditional request per open PR per poll, or the `pull_request` webhook when [`pr_events.webhook_secret`](/configuration/#pr_events) is set), at once when itervox merges it itself (`merge_pr`). A closed PR that is reopened goes back to `open`. It becomes `reverted` when a revert of it lands on the base branch of the repository the daemon reads: the same scan of the base branch's revert commits as [reverted-PR lessons](/guides/memory/), which runs even while lessons are off. A PR on another forge stays `open`.
-
-The outcomes are kept in `pr_outcomes.json` in the daemon log directory: each PR for 90 days after its last change, at most 1000 PRs.
-
-**Metrics.** [`/metrics`](/api-reference/#get-metrics) counts the same data for a scraper: `itervox_agent_tokens_total{kind}` adds each finished run's tokens by `kind` (`input`, `output`, `cache_read`, `cache_write`), and `itervox_pr_outcomes_total{outcome}` counts each outcome a PR reaches (`merged`, `closed`, `reverted`, and `open` when one is reopened).
-
-The API also takes other windows: `?window=<days>d` or a duration such as `36h`, from `1h` to `90d`; anything else is `400 invalid_window`.
-
-**Per issue.** The issue panel shows one line under its actions: runs (and how many succeeded), retries, turns, wall time, input and output tokens (and prompt-cache reads where the backend reports them), the last run's status and a link to the latest PR labelled with its outcome.
+The issue panel shows the same figures for one issue, in a line under its
+actions: runs (and how many succeeded), retries, turns, wall time, input and
+output tokens (and prompt-cache reads where the backend reports them), the
+last run's status and a link to the latest PR labelled with its outcome. How
+the figures are computed is under [Outcomes in detail](#outcomes-in-detail).
 
 ## Prompt versions
 
-Every run records the version of the prompt it was dispatched with: a digest of the profile's `SOUL.md`, its `INSTRUCTIONS.md`, the resolved rules and the prompt template (see [run history](/api-reference/#run-history)). This section lists, per profile, each version with when it was first and last seen, how many runs used it, their success rate and their average duration, newest first. Select a version to list its runs (the dashboard reads `GET /api/v1/history?prompt=<digest>`); **Clear filter** closes the list.
+Check whether a change to a profile's prompt helped.
+
+<Steps>
+
+1. Change the profile's `SOUL.md` or `INSTRUCTIONS.md`, or a rule.
+
+2. Let a few runs use it. The new version appears at the top of the profile's
+   list once a run uses it.
+
+3. Compare its success rate and duration with the previous version's.
+
+4. Select a version to list its runs; **Clear filter** closes the list.
+
+</Steps>
 
 <GuideShot name="guides/repo-analysis/02-prompt-versions" alt={'Repo Analysis, Prompt versions: for coder, two versions sha256:9f2c4 (19 runs, 89%) and sha256:4be81 (29 runs, 72%); for reviewer, one version'} caption={'Each profile’s prompt versions, newest first, with runs, success rate and average duration.'} />
 
-Use it after you change a profile's SOUL or INSTRUCTIONS or a rule: the new version appears at the top once a run uses it, and its success rate and duration next to the previous version's tell you whether the change helped. Runs recorded before prompt versions existed are counted below the tables but not listed.
-
-## Agent readiness
-
-The repository-level checks of [`itervox doctor`](/cli/#itervox-doctor--check-a-workflow), from `GET /api/v1/repo/readiness`. The page and doctor build their rows from the same check functions, so they agree; doctor prints them in its `repo readiness:` section.
-
-| Check | Passes when | Otherwise |
-|---|---|---|
-| WORKFLOW.md schema 2 marker | the workflow loads and declares `itervox_schema_version: 2` | **fail** — run `itervox init --update --workflow WORKFLOW.md` |
-| `.gitignore` carve-outs | the root `.gitignore` does not ignore `.itervox/`, or keeps `.itervox/agents/**`, `.itervox/handoff/**`, `.itervox/playbooks/**` and `.itervox/memory.json` committable | **warn** — profile files, agent handoffs, playbooks or the shared memory are not committed; `itervox init --update` adds the lines |
-| CLAUDE.md / AGENTS.md | each backend in use has its repository instruction file (Claude Code reads `CLAUDE.md`, Codex `AGENTS.md`) | **warn** — add the missing file at the repository root |
-| Project verification skill or script (`verify_skill`) | the repository has a `.claude/skills/<…verif…>/SKILL.md`, a `scripts/verify*` file, a `verify` Makefile target or a `verify` script in `package.json` | **warn** — "no project verification skill or script"; **Generate verify skill** (operator) creates an issue asking an agent to write one. See [Verification readiness](/guides/playbooks/#verification-readiness) |
-| Shared bare clone fetch refspec | no shared bare clone, or its fetch works on the current refspec | **fail** when the last fetch failed; **warn** on the old refspec (migrated automatically) or a stale fetch |
-| Skill and subagent references | every skill and subagent a profile prompt names exists for its backend | **warn** — fix the name or add the skill / subagent |
-| Tracker reachable | one read of the Linear or GitHub API succeeds (local issues need none) | **fail** when it fails or does not answer within 8 seconds; **warn** for a GitHub token without push access |
-
-<GuideShot name="guides/repo-analysis/03-readiness" alt={'Repo Analysis, Agent readiness: six checks, four pass and two warn (CLAUDE.md / AGENTS.md, and Project verification skill or script with a Generate verify skill button), each with its detail and fix'} caption={'Agent readiness: the doctor checks with their fix, and Generate verify skill on the verification row.'} />
-
-The checks run when the section opens and on **Re-run checks**, on the request, never on the daemon's dispatch loop: a slow or unreachable tracker delays only this section, by at most its timeout.
+Every run records the version of the prompt it was dispatched with: a digest
+of the profile's `SOUL.md`, its `INSTRUCTIONS.md`, the resolved rules and the
+prompt template (see [run history](/api-reference/#run-history)). This section
+lists, per profile, each version with when it was first and last seen, how
+many runs used it, their success rate and their average duration, newest
+first. Selecting a version reads `GET /api/v1/history?prompt=<digest>`. Runs
+recorded before prompt versions existed are counted below the tables but not
+listed.
 
 ## Evals
 
-The latest result of each [profile eval](https://github.com/vnovick/itervox/blob/main/docs/evals.md) scenario, from `GET /api/v1/repo/evals`. `itervox evals recorded` (replays the recorded transcripts; free), `ITERVOX_EVALS_LIVE=1 itervox evals live` and `ITERVOX_EVALS_LIVE=1 itervox evals record` save each judged report to `.itervox/evals/<ISO8601>.json` in the project (gitignored; the newest 20 are kept), and this section reads the newest of them. It never starts an eval run: run them from the project root, where the daemon's `WORKFLOW.md` is.
+Read the latest result of each [profile eval](https://github.com/vnovick/itervox/blob/main/docs/evals.md)
+scenario, and spot a prompt change that broke one.
 
-Per profile, each scenario shows **pass** or **fail**, every assertion that failed (a missing or forbidden action, a `forbidden_phrases` match, a missing marker phrase), a live run's error, when and in which mode it ran, and the **prompt version** it ran against — the same digest the [Prompt versions](#prompt-versions) section shows. A live run computes it from the workflow it used; recorded mode reads it from the recording when a live run made it, and shows "unknown" for the hand-written fixtures. A case that fails on the current digest after passing on the previous one is marked **regression**, with both digests: the prompt change is the first suspect.
+<Steps>
+
+1. From the project root (where the daemon's `WORKFLOW.md` is), run an eval:
+   `itervox evals recorded` replays the recorded transcripts and is free;
+   `ITERVOX_EVALS_LIVE=1 itervox evals live` and
+   `ITERVOX_EVALS_LIVE=1 itervox evals record` run live.
+
+2. Open **Repo Analysis**, then **Evals**. It reads the newest saved report.
+
+3. Look for **fail** and **regression** rows.
+
+</Steps>
 
 <GuideShot name="guides/repo-analysis/04-evals" alt={'Repo Analysis, Evals: coder fixes-a-failing-test passes; coder asks-before-a-schema-change fails, marked regression, passed on sha256:4be81 and fails on sha256:9f2c4, with two failed assertions; reviewer blocks-a-missing-test passes'} caption={'The latest eval result per scenario; a regression names the prompt version it passed on.'} />
 
+Each run saves its judged report to `.itervox/evals/<ISO8601>.json` in the
+project (gitignored; the newest 20 are kept), and the section reads the newest
+one (`GET /api/v1/repo/evals`). It never starts an eval run itself.
+
+Per profile, each scenario shows **pass** or **fail**, every assertion that
+failed (a missing or forbidden action, a `forbidden_phrases` match, a missing
+marker phrase), a live run's error, when and in which mode it ran, and the
+**prompt version** it ran against: the same digest the
+[Prompt versions](#prompt-versions) section shows. A live run computes it from
+the workflow it used; recorded mode reads it from the recording when a live
+run made it, and shows "unknown" for the hand-written fixtures. A case that
+fails on the current digest after passing on the previous one is marked
+**regression**, with both digests: the prompt change is the first suspect.
+
 ## Hotspots
 
-Files and directories ranked by how often agent work on them went wrong, from `GET /api/v1/repo/hotspots`. Over the run history (the newest 200 runs), a run counts when it **failed** or **stalled**, **asked for input**, was a reviewer that **requested changes** (verdict `block`), or opened a PR that was later **reverted** on the base branch. Each such run is attributed to the files its branch changed. Each row shows its count per signal, the issues involved (linked to their logs), and the runs (expand **N runs**), with their PR.
+Find the files and directories where agent work goes wrong, so you know where
+agents need more care: a clearer issue, a playbook, a person reviewing.
 
 <GuideShot name="guides/repo-analysis/05-hotspots" alt={'Repo Analysis, Failure hotspots by file: src/checkout/tax.ts with 8 problems (3 failed, 1 stalled, 2 change requested, 1 input requested, 1 PR reverted), then src/orders/pagination.ts, db/migrations/0042_orders.sql and src/cart/CartPage.tsx'} caption={'Files ranked by how often agent work on them went wrong, with the signals, issues and runs.'} />
 
-The daemon computes it in the background, never on its dispatch loop, and refreshes it at most every 10 minutes; the section shows "Computing…" or "Refreshing…" until a result lands. Git is read-only, through the same scrubbed git runner as the rest of the daemon, with no fetch, and each run's files are cached by run ID, so a refresh only runs git for runs it has not attributed yet. **Files** and **Directories** switch the list; a directory counts a run once however many of its files it changed.
+Over the run history (the newest 200 runs), a run counts when it **failed** or
+**stalled**, **asked for input**, was a reviewer that **requested changes**
+(verdict `block`), or opened a PR that was later **reverted** on the base
+branch. Each such run is attributed to the files its branch changed. Each row
+shows its count per signal, the issues involved (linked to their logs) and the
+runs (expand **N runs**), with their PR. **Files** and **Directories** switch
+the list; a directory counts a run once however many of its files it changed.
 
-Some signals are approximations, and the notes under the list say when one applied:
+## How it works
 
-- **Files a run changed.** Run history records each run's branch, PR and (for a reviewer) verdict from this release on. While the branch exists, the files are its diff against the merge base with the base branch — the branch's state now, not only that run's commits. Once it is merged or deleted, they are the files of the commit on the base branch whose message names the PR (`(#N)` or `Merge pull request #N`). A run with neither is counted as not attributed.
-- **Repository.** The shared bare clone (worktree mode with `clone_url`), the workspace root (worktree mode), or the project directory otherwise; refs are as fresh as the last fetch.
-- **Change requests** count only reviewer runs recorded with a verdict, so reviews from before this release are left out.
-- **Reverted PRs** are found in the newest 500 commits on the base branch, by `Revert "… (#N)"` subjects, GitHub `revert-N-…` branches, and the PR numbers of commits a revert names.
+### Outcomes in detail
+
+The figures are computed from the run history when the page asks for them
+(`GET /api/v1/outcomes?window=30d`, [API reference](/api-reference/#get-apiv1outcomes));
+nothing extra is stored. History keeps the last 200 runs, so on a busy daemon
+a 30-day window may start later than 30 days ago; the section says so when it
+does. The API also takes other windows: `?window=<days>d` or a duration such
+as `36h`, from `1h` to `90d`; anything else is `400 invalid_window`.
+
+**PR outcomes.** A PR a run created or continued is tracked from that run's
+exit: `open`, then `merged` or `closed` (closed without merging) when the
+PR-event watcher reads it on GitHub (one conditional request per open PR per
+poll, or the `pull_request` webhook when
+[`pr_events.webhook_secret`](/configuration/#pr_events) is set), and at once
+when Itervox merges it itself (`merge_pr`). A closed PR that is reopened goes
+back to `open`. It becomes `reverted` when a revert of it lands on the base
+branch of the repository the daemon reads: the same scan of the base branch's
+revert commits as [reverted-PR lessons](/guides/memory/), which runs even while
+lessons are off. A PR on another forge stays `open`.
+
+The outcomes are kept in `pr_outcomes.json` in the daemon log directory: each
+PR for 90 days after its last change, at most 1000 PRs.
+
+**Metrics.** [`/metrics`](/api-reference/#get-metrics) counts the same data for
+a scraper: `itervox_agent_tokens_total{kind}` adds each finished run's tokens
+by `kind` (`input`, `output`, `cache_read`, `cache_write`), and
+`itervox_pr_outcomes_total{outcome}` counts each outcome a PR reaches
+(`merged`, `closed`, `reverted`, and `open` when one is reopened).
+
+### Hotspots in detail
+
+The daemon computes hotspots in the background (`GET /api/v1/repo/hotspots`),
+never on its dispatch loop, and refreshes them at most every 10 minutes; the
+section shows "Computing…" or "Refreshing…" until a result lands. Git is
+read-only, through the same scrubbed git runner as the rest of the daemon,
+with no fetch, and each run's files are cached by run ID, so a refresh only
+runs git for runs it has not attributed yet.
+
+Some signals are approximations, and the notes under the list say when one
+applied:
+
+- **Files a run changed.** Run history records each run's branch, PR and (for
+  a reviewer) verdict; runs recorded by older versions have none of them.
+  While the branch exists, the files
+  are its diff against the merge base with the base branch: the branch's state
+  now, not only that run's commits. Once it is merged or deleted, they are the
+  files of the commit on the base branch whose message names the PR (`(#N)` or
+  `Merge pull request #N`). A run with neither is counted as not attributed.
+- **Repository.** The shared bare clone (worktree mode with `clone_url`), the
+  workspace root (worktree mode), or the project directory otherwise; refs are
+  as fresh as the last fetch.
+- **Change requests** count only reviewer runs recorded with a verdict, so
+  reviews recorded before verdicts were kept are left out.
+- **Reverted PRs** are found in the newest 500 commits on the base branch, by
+  `Revert "… (#N)"` subjects, GitHub `revert-N-…` branches, and the PR numbers
+  of commits a revert names.
+
+## Settings
+
+The page has no settings of its own. One setting changes where its data comes
+from:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `pr_events.webhook_secret` | empty (poll) | With it, PR outcomes come from GitHub's `pull_request` webhook instead of the poll. |
+
+The rest is in the [configuration reference](/configuration/).
+
+## Troubleshooting
+
+### Runtime usage and cost is empty
+
+There are no session logs to read yet. The section says how to collect them
+(`CLAUDE_CODE_LOG_DIR`).
+
+### The 30-day window starts later than 30 days ago
+
+History keeps the last 200 runs; on a busy daemon they cover less than 30
+days. The section says so.
+
+### Evals shows nothing
+
+No report is saved yet. Run `itervox evals recorded` from the project root.
+
+### Hotspots says Computing… for a while
+
+It is computed in the background and refreshed at most every 10 minutes. A
+run with neither a branch nor a merged PR commit is counted as not
+attributed.
+
+### The tracker check fails
+
+It got no answer within 8 seconds, or the read failed. Check the tracker
+token; a GitHub token without push access is a warning, not a failure.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="See what your agents can do" href="/guides/skills-inventory/" description="The scanners, rules and one-click fixes behind Capabilities." />
+  <LinkCard title="Teach agents how to approach a task" href="/guides/playbooks/" description="Playbooks, and the verification readiness check." />
+  <LinkCard title="See what each run costs and does" href="/guides/system-visibility/" description="CPU, memory, disk and tokens per run." />
+</CardGrid>

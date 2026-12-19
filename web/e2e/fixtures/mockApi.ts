@@ -22,7 +22,7 @@ export interface MockApiHandle {
   recordedMutations: RecordedMutation[];
   /** Replace the active scenario after install — useful for mid-test transitions. */
   setScenario: (scenario: Scenario) => void;
-  /** Override one route's response. Last writer wins. */
+  /** Override one route's response. The first override registered for a URL wins. */
   override: (matcher: RegExp, handler: (route: Route) => Promise<void> | void) => void;
 }
 
@@ -137,7 +137,7 @@ export async function installMockApi(page: Page, scenario: Scenario): Promise<Mo
         // SSE stream stub — emit the matching log entries (or empty for sublog) and close.
         const id = decodeURIComponent(m[1]);
         const kind = m[2];
-        const entries: IssueLogEntry[] = kind === 'log-stream' ? current.logs[id] ?? [] : [];
+        const entries: IssueLogEntry[] = kind === 'log-stream' ? (current.logs[id] ?? []) : [];
         // Frames carry `<generation>-<seq>` ids like the daemon's logbuffer
         // (CORE-027). The mock closes the stream after the last frame, so the
         // client reconnects and receives the same frames again; without ids
@@ -150,7 +150,10 @@ export async function installMockApi(page: Page, scenario: Scenario): Promise<Mo
       }
     }
     if (/\/api\/v1\/logs\/identifiers$/.test(path)) {
-      return jsonRoute(route, current.issues.map((i) => i.identifier));
+      return jsonRoute(
+        route,
+        current.issues.map((i) => i.identifier),
+      );
     }
     if (/\/api\/v1\/logs$/.test(path)) {
       return jsonRoute(route, []);
@@ -201,6 +204,56 @@ export async function installMockApi(page: Page, scenario: Scenario): Promise<Mo
     }
     if (/\/api\/v1\/history$/.test(path)) {
       return jsonRoute(route, { history: current.snapshot.history ?? [] });
+    }
+    // Crew mode: what each running run did last (a name, never a target).
+    if (/\/api\/v1\/run-activity$/.test(path)) {
+      const at = new Date().toISOString();
+      return jsonRoute(route, {
+        runs: (current.snapshot.running ?? []).map((r) => ({
+          identifier: r.identifier,
+          runId: r.runId ?? r.identifier,
+          lastTool: 'Edit',
+          lastToolAt: at,
+          updatedAt: at,
+          subagents: 0,
+        })),
+      });
+    }
+    // The Sessions panel and crew mode's Floor: no sessions started by hand.
+    if (/\/api\/v1\/sessions$/.test(path)) {
+      return jsonRoute(route, { generatedAt: new Date().toISOString(), sessions: [] });
+    }
+    // Run and PR outcomes (the Agents page's track record, Repo Analysis):
+    // nothing measured yet in the window.
+    if (/\/api\/v1\/outcomes$/.test(path)) {
+      const span = new URL(url).searchParams.get('window') ?? '7d';
+      const none = {
+        runs: 0,
+        finished: 0,
+        succeeded: 0,
+        successRate: 0,
+        retries: 0,
+        retryRate: 0,
+        prs: 0,
+        prsMerged: 0,
+        prsClosed: 0,
+        prsReverted: 0,
+        prsOpen: 0,
+        medianElapsedMs: 0,
+        medianTokens: 0,
+        totalTokens: 0,
+        cacheReadTokens: 0,
+      };
+      const now = new Date();
+      return jsonRoute(route, {
+        window: span,
+        windowStart: new Date(now.getTime() - 7 * 86_400_000).toISOString(),
+        generatedAt: now.toISOString(),
+        historyRuns: 0,
+        total: { name: 'all', ...none },
+        profiles: [],
+        playbooks: [],
+      });
     }
     // Repo Analysis (#201): no saved eval reports, no hotspots yet.
     if (/\/api\/v1\/repo\/evals$/.test(path)) {

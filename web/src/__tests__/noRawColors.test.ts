@@ -1,6 +1,6 @@
-// Visual refresh — colours live in the design tokens (src/index.css) and the
-// shared primitives, never as literals in component or page code. This scans
-// components/, pages/, layout/ and App.tsx for raw hex / rgb() / hsl()
+// Visual refresh — colours live in the design tokens (@itervox/ui tokens.css)
+// and the shared primitives, never as literals in component or page code.
+// This scans components/, pages/, layout/ and App.tsx for raw hex / rgb() / hsl()
 // colours, Tailwind arbitrary hex classes (`bg-[#…]`) and Tailwind palette
 // colour classes (`text-emerald-300`, `bg-zinc-800`), so a regression fails
 // CI. Use a theme token (`text-theme-success-text`, `var(--warning-soft)`)
