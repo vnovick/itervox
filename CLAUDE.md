@@ -1120,8 +1120,10 @@ metrics (stdlib only — process-wide counters + hand-written Prometheus text
          logbuffer and depsanalysis. It imports NO internal package: the
          View is injected by cmd/itervox from Snapshot(), never cfgMu)
 
-logging (stdlib only — RedactingHandler / RedactString; imported by agent,
-         orchestrator, server and cmd/itervox)
+logging (stdlib only — RedactingHandler / RedactString, and OneLine /
+         WebLink, the cleaners of another source's titles and links that
+         related work and research share; imported by agent, orchestrator,
+         related, server and cmd/itervox)
 
 sysmon (system visibility: per-run resource sampling, activity audit,
         machine status — imports atomicfs and logging, plus gopsutil

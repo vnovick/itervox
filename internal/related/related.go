@@ -63,8 +63,24 @@ type Blocker struct {
 	SubIssue bool
 }
 
+// ReverseLink is the declared link a tracker blocker gives the blocker's
+// own issue: blocked is blocked by b's issue, so seen from b's issue it is
+// "blocked by this", or "parent of this" when the tracker derived b from a
+// sub-issue. Build and the orchestrator's dependency-audit links both use
+// it, so a blocker edge reads the same from either.
+func ReverseLink(blocked string, b Blocker) Link {
+	reason := ReasonBlockedByThis
+	if b.SubIssue {
+		reason = ReasonParentOfThis
+	}
+	return Link{Identifier: blocked, Reason: reason}
+}
+
 // Issue is one tracked issue as the index holds it.
 type Issue struct {
+	// ID is the tracker's id of the issue, for the caller's own look-ups
+	// (the goal chain is cached by it); never printed.
+	ID         string
 	Identifier string
 	Title      string
 	// Description is indexed for text similarity and never printed.
@@ -113,7 +129,8 @@ type Corpus struct {
 	// the runs that will continue (a retry, a paused or waiting run).
 	Diffs map[string][]string
 	// MaxAge leaves out terminal issues last active longer ago than this,
-	// unless a query declares them. Zero keeps them all.
+	// unless a query declares them. Zero keeps them all; an issue with no
+	// known activity time is kept.
 	MaxAge time.Duration
 	// Now is the build time; zero means time.Now().
 	Now time.Time
@@ -233,11 +250,7 @@ func Build(c Corpus) *Index {
 		}
 		descTotal += e.desc.n
 		for _, b := range e.BlockedBy {
-			reason := ReasonBlockedByThis
-			if b.SubIssue {
-				reason = ReasonParentOfThis
-			}
-			x.reverse[b.Identifier] = append(x.reverse[b.Identifier], Link{Identifier: e.Identifier, Reason: reason})
+			x.reverse[b.Identifier] = append(x.reverse[b.Identifier], ReverseLink(e.Identifier, b))
 		}
 	}
 	if changeDocs > 0 {
@@ -269,7 +282,8 @@ func newEntry(is Issue, plans map[string]Plan, prs map[string]PR, c Corpus, now 
 		}
 	}
 	e.diff = newFileSet(c.Diffs[is.Identifier])
-	e.stale = is.Terminal && c.MaxAge > 0 && now.Sub(e.activity) > c.MaxAge
+	// A zero activity time is unknown, not old (now.Sub would saturate).
+	e.stale = is.Terminal && c.MaxAge > 0 && !e.activity.IsZero() && now.Sub(e.activity) > c.MaxAge
 	e.change = newTermDoc(strings.Join(changes, "\n"))
 	e.desc = newTermDoc(is.Title + "\n" + cutBytes(is.Description, maxDescriptionBytes))
 	return e
@@ -319,36 +333,48 @@ func newFileSet(files []string) fileSet {
 }
 
 // has reports whether the set holds f: the same path, a directory of the
-// set that holds f, or, for a directory f, any path under it.
+// set that holds f (a file or a directory under it), or, for a directory f,
+// any path under it.
 func (s fileSet) has(f string) bool {
 	i, found := slices.BinarySearch(s.paths, f)
 	if found {
 		return true
 	}
-	if strings.HasSuffix(f, "/") {
-		return i < len(s.paths) && strings.HasPrefix(s.paths[i], f)
+	if strings.HasSuffix(f, "/") && i < len(s.paths) && strings.HasPrefix(s.paths[i], f) {
+		return true
 	}
 	return slices.ContainsFunc(s.dirs, func(d string) bool { return strings.HasPrefix(f, d) })
 }
 
-// cleanFiles returns the repository-relative paths in files, cleaned,
-// distinct and sorted; a path that leaves the repository is dropped. A
-// directory keeps its trailing slash.
+// CleanFile is f as the index keeps a repository path: forward slashes,
+// trimmed, cleaned, without a leading "./", a directory keeping its
+// trailing slash. ok is false for an empty path or one that leaves the
+// repository. A caller that filters paths before the index (the
+// orchestrator drops lockfiles) judges this form, the one the index keeps.
+func CleanFile(f string) (string, bool) {
+	f = strings.TrimPrefix(strings.TrimSpace(strings.ReplaceAll(f, `\`, "/")), "./")
+	if f == "" || strings.HasPrefix(f, "/") {
+		return "", false
+	}
+	c := path.Clean(f)
+	if c == "." || c == ".." || strings.HasPrefix(c, "../") {
+		return "", false
+	}
+	if strings.HasSuffix(f, "/") {
+		c += "/"
+	}
+	return c, true
+}
+
+// cleanFiles returns the repository-relative paths in files, cleaned
+// (CleanFile), distinct and sorted; a path that leaves the repository is
+// dropped.
 func cleanFiles(files []string) []string {
 	var out []string
 	for _, f := range files {
-		f = strings.TrimPrefix(strings.TrimSpace(strings.ReplaceAll(f, `\`, "/")), "./")
-		if f == "" || strings.HasPrefix(f, "/") {
-			continue
+		if c, ok := CleanFile(f); ok {
+			out = append(out, c)
 		}
-		c := path.Clean(f)
-		if c == "." || c == ".." || strings.HasPrefix(c, "../") {
-			continue
-		}
-		if strings.HasSuffix(f, "/") {
-			c += "/"
-		}
-		out = append(out, c)
 	}
 	slices.Sort(out)
 	out = slices.Compact(out)

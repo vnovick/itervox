@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"path"
@@ -10,11 +11,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/guardrails"
 	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/prdetector"
 	"github.com/vnovick/itervox/internal/related"
+	"github.com/vnovick/itervox/internal/workspace"
 )
 
 // Related work (docs/design/manager.md §3). The index is built OFF the
@@ -22,16 +25,18 @@ import (
 // own lock, NOT State:
 //
 //   - A build is asked for by a nudge (non-blocking, coalescing): at Run
-//     start, after every successful tracker poll (the poll goroutine hands
-//     its issues over first), at every run's exit (handoffs and diffs
-//     changed) and by NoteRelatedWorkChanged (plans, answers). Builds are at
-//     least relatedRebuildGap apart.
+//     start, after every successful tracker poll the event loop accepts
+//     (which hands its issues over first), at every run's exit (handoffs
+//     and diffs changed) and by NoteRelatedWorkChanged (plans, answers).
+//     Builds are at least relatedRebuildGap apart.
 //   - A build reads the published snapshot (running, retrying, paused and
 //     waiting runs, the PR outcome ledger), the tracked issues
 //     (RelatedSources.Issues when the tracker lists from this machine, else
 //     what the polls returned), the plans (RelatedSources.Plans), each
 //     known worktree's handoff titles and, for runs that are live or will
-//     continue, their worktree diffs (git through workspace, bounded).
+//     continue, their worktree diffs (git through workspace, bounded). A
+//     build whose issue listing fails publishes nothing: the last index
+//     stays.
 //   - startRun and the related route only read the cache (relatedQueryFor,
 //     related.Index.Select): an index that is not built yet gives no block,
 //     never a wait.
@@ -146,7 +151,9 @@ func (o *Orchestrator) NoteRelatedWorkChanged() { o.nudgeRelated() }
 
 // noteRelatedPoll asks for a build after a successful poll, handing the
 // poll's issues to the index when no issue listing is wired (with one, the
-// listing holds them already). The poll goroutine calls it, never the loop.
+// listing holds them already). The event loop calls it for a poll it
+// accepted (applyTrackerPoll), so a late poll the watchdog gave up on never
+// replaces a newer one's issues: a brief lock and a copy, no I/O.
 func (o *Orchestrator) noteRelatedPoll(res *trackerPollResult) {
 	if !o.relatedOn() || res == nil || !res.FetchRan || res.FetchErr != nil {
 		return
@@ -197,22 +204,31 @@ func (o *Orchestrator) runRelatedIndex(ctx context.Context) {
 }
 
 // buildRelatedIndexOnce builds and publishes the index; a panic is
-// recovered and logged, and the goroutine keeps serving nudges.
+// recovered and logged, and the goroutine keeps serving nudges. A build
+// whose issue listing fails publishes nothing: the last index stays (none
+// before the first build) until a build lists again.
 func (o *Orchestrator) buildRelatedIndexOnce(ctx context.Context) {
 	defer RecoverGoroutine("related-index-build", "", nil)
 	started := time.Now()
-	idx := related.Build(o.relatedCorpus(ctx, started))
+	c, err := o.relatedCorpus(ctx, started)
 	if ctx.Err() != nil {
 		return
 	}
+	if err != nil {
+		slog.Warn("orchestrator: related-work index could not list the tracked issues; keeping the last index",
+			"error", logging.RedactString(err.Error()))
+		return
+	}
+	idx := related.Build(c)
 	o.relatedIdx.set(idx)
 	slog.Debug("orchestrator: related-work index built", "issues", idx.Len(), "took", time.Since(started).String())
 }
 
 // relatedCorpus gathers what the index is built from. Off the loop: reads
 // the snapshot, the tracker's local listing, the plans, worktree handoffs
-// and diffs.
-func (o *Orchestrator) relatedCorpus(ctx context.Context, now time.Time) related.Corpus {
+// and diffs. It returns the listing's error at once: without the tracked
+// issues the index would hold only the running ones.
+func (o *Orchestrator) relatedCorpus(ctx context.Context, now time.Time) (related.Corpus, error) {
 	snap := o.Snapshot()
 	_, terminal, _ := o.TrackerStatesCfg()
 	byID := map[string]domain.Issue{}
@@ -220,9 +236,8 @@ func (o *Orchestrator) relatedCorpus(ctx context.Context, now time.Time) related
 		rctx, cancel := context.WithTimeout(ctx, relatedReadTimeout)
 		issues, err := list(rctx)
 		cancel()
-		if err != nil && ctx.Err() == nil {
-			slog.Warn("orchestrator: related-work index could not list the tracked issues; using the polled ones",
-				"error", logging.RedactString(err.Error()))
+		if err != nil {
+			return related.Corpus{}, err
 		}
 		for _, is := range issues {
 			byID[is.Identifier] = is
@@ -241,9 +256,12 @@ func (o *Orchestrator) relatedCorpus(ctx context.Context, now time.Time) related
 			byID[r.Issue.Identifier] = r.Issue
 		}
 	}
+	// Bounded before multiplying (config caps it at load, a cfg built in
+	// code is capped here), so the age limit never wraps.
+	maxAge := time.Duration(min(o.cfg.Related.MaxAgeDays, config.MaxRelatedMaxAgeDays)) * 24 * time.Hour
 	c := related.Corpus{
 		Now:      now,
-		MaxAge:   time.Duration(o.cfg.Related.MaxAgeDays) * 24 * time.Hour,
+		MaxAge:   maxAge,
 		Handoffs: map[string][]string{},
 		Diffs:    map[string][]string{},
 	}
@@ -275,9 +293,17 @@ func (o *Orchestrator) relatedCorpus(ctx context.Context, now time.Time) related
 		}
 		dctx, cancel := context.WithTimeout(ctx, relatedDiffTimeout)
 		sum, err := o.WorktreeDiff(dctx, id, "")
+		timedOut := dctx.Err() != nil
 		cancel()
 		if err != nil {
-			continue // no worktree yet, or no base to diff against
+			// No worktree yet, or no base to diff against, is expected.
+			// Anything else (git failed, the diff timed out) leaves the
+			// run's files out of file overlap, so it is logged.
+			if ctx.Err() == nil && !errors.Is(err, ErrNoWorktree) && !errors.Is(err, workspace.ErrDiffBaseNotFound) {
+				slog.Warn("orchestrator: related-work index could not diff a worktree; its files are left out",
+					"identifier", id, "timed_out", timedOut, "error", logging.RedactString(err.Error()))
+			}
+			continue
 		}
 		files := make([]string, 0, len(sum.Files))
 		for _, f := range sum.Files {
@@ -285,14 +311,16 @@ func (o *Orchestrator) relatedCorpus(ctx context.Context, now time.Time) related
 		}
 		c.Diffs[id] = relatedFiles(files)
 	}
-	return c
+	return c, nil
 }
 
-// relatedIssue is a tracker issue as the index holds it.
+// relatedIssue is a tracker issue as the index holds it. Its time is its
+// update time, else its creation time (a tracker that sends no update time),
+// the way research dates an issue.
 func relatedIssue(is domain.Issue, terminal []string) related.Issue {
 	out := related.Issue{
-		Identifier: is.Identifier, Title: is.Title, State: is.State,
-		Terminal: slices.ContainsFunc(terminal, func(s string) bool { return strings.EqualFold(s, is.State) }),
+		ID: is.ID, Identifier: is.Identifier, Title: is.Title, State: is.State,
+		Terminal: domain.IsTerminalState(is.State, terminal),
 	}
 	if is.Description != nil {
 		out.Description = *is.Description
@@ -302,6 +330,8 @@ func relatedIssue(is domain.Issue, terminal []string) related.Issue {
 	}
 	if is.UpdatedAt != nil {
 		out.UpdatedAt = *is.UpdatedAt
+	} else if is.CreatedAt != nil {
+		out.UpdatedAt = *is.CreatedAt
 	}
 	out.BlockedBy = relatedBlockers(is.BlockedBy)
 	return out
@@ -320,15 +350,17 @@ func relatedBlockers(refs []domain.BlockerRef) []related.Blocker {
 
 // relatedFiles drops the paths that say nothing about overlap: Itervox's
 // own files (.itervox/: handoffs, plan checks) and dependency lockfiles,
-// which most changes touch.
+// which most changes touch. It judges, and keeps, each path as the index
+// cleans it (related.CleanFile), so a padded path in a hand-edited plan is
+// filtered like a clean one.
 func relatedFiles(files []string) []string {
 	var out []string
 	for _, f := range files {
-		p := strings.TrimPrefix(path.Clean(strings.ReplaceAll(f, `\`, "/")), "./")
-		if p == ".itervox" || strings.HasPrefix(p, ".itervox/") || guardrails.IsLockfile(p) {
+		p, ok := related.CleanFile(f)
+		if !ok || p == ".itervox" || strings.HasPrefix(p, ".itervox/") || guardrails.IsLockfile(p) {
 			continue
 		}
-		out = append(out, f)
+		out = append(out, p)
 	}
 	return out
 }

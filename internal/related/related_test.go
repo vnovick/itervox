@@ -93,8 +93,14 @@ func TestRelevanceBarOrdersSignalsAndCapsTextMatches(t *testing.T) {
 	}
 	assert.Len(t, text, 2, "at most two text matches: %v", ids(got))
 	assert.Equal(t, "ENG-4", text[0], "a match on what work changes outranks a match on a description")
-	assert.NotContains(t, k, "ENG-7", "a match under half the best is left out")
 	assert.NotContains(t, k, "ENG-1", "the issue itself never appears")
+	// The bar, not the cap: with ENG-5 and ENG-6 taken as declared links,
+	// ENG-7 is the next text match and the cap has room for it.
+	q7 := q
+	q7.Links = []Link{{Identifier: "ENG-5", Reason: ReasonInferredBlocks}, {Identifier: "ENG-6", Reason: ReasonInferredBlocks}}
+	k7 := kinds(x.Select(q7, 10))
+	assert.Equal(t, KindText, k7["ENG-4"])
+	assert.NotContains(t, k7, "ENG-7", "a match under half the best is left out")
 	assert.LessOrEqual(t, len(got), 5)
 	for _, it := range got {
 		if it.Kind == KindText {
@@ -170,16 +176,39 @@ func TestDeclaredLinksBothDirectionsAndStaleRule(t *testing.T) {
 	}
 }
 
+// TestTerminalIssueWithUnknownUpdateTimeIsNotStale: max age leaves out only
+// a finished issue known to be older; one with no activity time at all (a
+// tracker that sends no update time) still matches.
+func TestTerminalIssueWithUnknownUpdateTimeIsNotStale(t *testing.T) {
+	issues := append(filler(8), Issue{Identifier: "ITX-7", Title: "CSV export rounding", State: "Done", Terminal: true})
+	x := Build(Corpus{Issues: issues, Now: t0, MaxAge: 90 * 24 * time.Hour})
+	q := Query{Identifier: "ITX-8", Title: "CSV export rounding is wrong again"}
+	got := x.Select(q, 5)
+	require.Len(t, got, 1, "%v", ids(got))
+	assert.Equal(t, "ITX-7", got[0].Identifier)
+	assert.Equal(t, KindText, got[0].Kind)
+
+	q.Answers = []Answer{{Identifier: "ITX-7", Question: "Round to the cent?", Score: 2, At: t0}}
+	got = x.Select(q, 5)
+	require.Len(t, got, 1, "%v", ids(got))
+	assert.Equal(t, KindAnswer, got[0].Kind, "an answer on it counts too")
+
+	old := Build(Corpus{Now: t0, MaxAge: 90 * 24 * time.Hour, Issues: append(filler(8),
+		Issue{Identifier: "ITX-7", Title: "CSV export rounding", State: "Done", Terminal: true, UpdatedAt: t0.Add(-200 * 24 * time.Hour)})})
+	assert.Empty(t, old.Select(Query{Identifier: "ITX-8", Title: "CSV export rounding is wrong again"}, 5), "known to be older: left out")
+}
+
 // TestTiesGoToTheMostRecentlyActive: equal signals rank the most recently
-// active issue (tracker update, plan or PR) first.
+// active issue (tracker update, plan or PR) first, not the first by name:
+// the newer issue here sorts last by name.
 func TestTiesGoToTheMostRecentlyActive(t *testing.T) {
 	x := Build(Corpus{Now: t0, Issues: []Issue{
 		{Identifier: "Q-1", Title: "Query", UpdatedAt: t0},
-		{Identifier: "Z-1", Title: "Older", UpdatedAt: t0.Add(-5 * time.Hour)},
-		{Identifier: "A-1", Title: "Newer by its PR", UpdatedAt: t0.Add(-9 * time.Hour)},
-	}, PRs: []PR{{Identifier: "A-1", URL: "https://github.com/o/r/pull/87", Number: 87, State: "open", UpdatedAt: t0.Add(-time.Hour)}}})
-	got := x.Select(Query{Identifier: "Q-1", Links: []Link{{Identifier: "Z-1", Reason: ReasonInferredBlocks}, {Identifier: "A-1", Reason: ReasonInferredBlocks}}}, 5)
-	assert.Equal(t, []string{"A-1", "Z-1"}, ids(got))
+		{Identifier: "A-1", Title: "Older", UpdatedAt: t0.Add(-5 * time.Hour)},
+		{Identifier: "Z-1", Title: "Newer by its PR", UpdatedAt: t0.Add(-9 * time.Hour)},
+	}, PRs: []PR{{Identifier: "Z-1", URL: "https://github.com/o/r/pull/87", Number: 87, State: "open", UpdatedAt: t0.Add(-time.Hour)}}})
+	got := x.Select(Query{Identifier: "Q-1", Links: []Link{{Identifier: "A-1", Reason: ReasonInferredBlocks}, {Identifier: "Z-1", Reason: ReasonInferredBlocks}}}, 5)
+	assert.Equal(t, []string{"Z-1", "A-1"}, ids(got))
 	require.NotNil(t, got[0].PR)
 	assert.Equal(t, 87, got[0].PR.Number)
 }
@@ -221,6 +250,56 @@ func TestFileOverlapFromPlansAndOwnDiff(t *testing.T) {
 	assert.NotContains(t, reasons, "S-1", "a run that is not live is not 'also editing'")
 	assert.NotContains(t, reasons, "O-1", "a plan older than max age is not recent")
 	assert.Equal(t, "L-1", got[0].Identifier, "more shared files first")
+
+	// More shared files first, even over a live run; when tied, a live run
+	// before a plan, even an older one.
+	y := Build(Corpus{Now: t0, MaxAge: 90 * 24 * time.Hour,
+		Issues: []Issue{
+			{Identifier: "Q-1", Title: "Query", State: "Todo", UpdatedAt: t0},
+			{Identifier: "L-1", Title: "Live", State: "In Progress", UpdatedAt: t0.Add(-48 * time.Hour)},
+			{Identifier: "P-1", Title: "Planned", State: "Todo", UpdatedAt: t0},
+			{Identifier: "P-2", Title: "Planned too", State: "Todo", UpdatedAt: t0},
+		},
+		Plans: []Plan{
+			{Identifier: "Q-1", Files: []string{"src/a.ts", "src/b.ts", "src/c.ts"}, UpdatedAt: t0},
+			{Identifier: "P-1", Files: []string{"src/a.ts", "src/b.ts", "src/c.ts"}, UpdatedAt: t0},
+			{Identifier: "P-2", Files: []string{"src/b.ts"}, UpdatedAt: t0},
+		},
+		Diffs: map[string][]string{"L-1": {"src/a.ts"}},
+	})
+	got = y.Select(Query{Identifier: "Q-1", Live: map[string]bool{"L-1": true}}, 10)
+	assert.Equal(t, []string{"P-1", "L-1", "P-2"}, ids(got), "three shared files, then one each: the live run first")
+}
+
+// TestFileOverlapDirectoryInsidePlannedDirectory: a directory one plan names
+// inside a directory another plan names overlaps whichever issue asks, the
+// way a file under it does.
+func TestFileOverlapDirectoryInsidePlannedDirectory(t *testing.T) {
+	assert.True(t, newFileSet([]string{"src/"}).has("src/a/b/"), "a directory under a directory of the set")
+	assert.True(t, newFileSet([]string{"src/", "src/z.go"}).has("src/a/"), "also with a path after it in the set")
+	assert.True(t, newFileSet([]string{"src/a/b/"}).has("src/"), "a directory holding a path of the set")
+	assert.False(t, newFileSet([]string{"src/a/"}).has("src/ab/"), "a sibling whose name only starts the same")
+
+	x := Build(Corpus{Now: t0, MaxAge: 90 * 24 * time.Hour,
+		Issues: []Issue{
+			{Identifier: "Q-1", Title: "Add delimiter option", State: "Todo", UpdatedAt: t0},
+			{Identifier: "P-1", Title: "Restructure module layout", State: "Todo", UpdatedAt: t0},
+		},
+		Plans: []Plan{
+			{Identifier: "Q-1", Files: []string{"src/export/csv/"}, UpdatedAt: t0},
+			{Identifier: "P-1", Files: []string{"src/export/"}, UpdatedAt: t0},
+		},
+	})
+	for _, c := range []struct{ query, want, reason string }{
+		{"Q-1", "P-1", "plans to edit src/export/csv/"},
+		{"P-1", "Q-1", "plans to edit src/export/"},
+	} {
+		got := x.Select(Query{Identifier: c.query}, 5)
+		require.Len(t, got, 1, "%s: %v", c.query, ids(got))
+		assert.Equal(t, c.want, got[0].Identifier, c.query)
+		assert.Equal(t, KindFiles, got[0].Kind, c.query)
+		assert.Equal(t, c.reason, got[0].Reason, c.query)
+	}
 }
 
 // TestAnsweredQuestionsClearTheBar: answers from the source qualify at half
@@ -302,11 +381,17 @@ func TestTemplatePlacesRelated(t *testing.T) {
 }
 
 // TestBuildKeepsTheNewestCopyAndDropsUnknowns: a duplicate identifier keeps
-// its most recent copy; plans, PRs and diffs of unknown issues are dropped;
-// paths that leave the repository are dropped.
+// its most recent copy, listed first or last; plans, PRs and diffs of
+// unknown issues are dropped; paths that leave the repository are dropped.
 func TestBuildKeepsTheNewestCopyAndDropsUnknowns(t *testing.T) {
+	oldCopy, newCopy := Issue{Identifier: "A-1", Title: "old", UpdatedAt: t0.Add(-time.Hour)}, Issue{Identifier: "A-1", Title: "new", UpdatedAt: t0}
+	for _, order := range [][]Issue{{newCopy, oldCopy}, {oldCopy, newCopy}} {
+		x := Build(Corpus{Now: t0, Issues: order})
+		require.Equal(t, 1, x.Len())
+		assert.Equal(t, "new", x.entries[0].Title, "listed as %s, %s", order[0].Title, order[1].Title)
+	}
 	x := Build(Corpus{Now: t0,
-		Issues: []Issue{{Identifier: "A-1", Title: "old", UpdatedAt: t0.Add(-time.Hour)}, {Identifier: "A-1", Title: "new", UpdatedAt: t0}, {Identifier: " "}},
+		Issues: []Issue{oldCopy, newCopy, {Identifier: " "}},
 		Plans:  []Plan{{Identifier: "Z-9", Files: []string{"x.go"}}, {Identifier: "A-1", Files: []string{"../etc/passwd", "/abs", "a/../b.go", "b.go"}}},
 		Diffs:  map[string][]string{"Z-9": {"x.go"}},
 	})
@@ -335,6 +420,22 @@ func TestCleanIsWhatTheLinePrints(t *testing.T) {
 	assert.Empty(t, c.PR.URL)
 	assert.Equal(t, "data:text/html,x", it.PR.URL, "the original is not changed")
 	assert.Equal(t, "- X-1 · "+c.Title+" · In Review · blocks this", it.Line(), "no PR link left to print")
+
+	// Research's rules for the same data (logging.OneLine, logging.WebLink):
+	// a control character is a space (a NUL would make the runner refuse
+	// the whole prompt), and a link is an http(s) URL with a host.
+	nul := Item{Identifier: "ENG-2", Title: "Add CSV\x00 parser", State: "Done\x1b[31m", URL: "https://", Reason: "blocks this\x07"}
+	assert.Equal(t, "- ENG-2 · Add CSV parser · Done [31m · blocks this", nul.Line())
+	assert.NotContains(t, NewBlock([]Item{nul}, 400).Text, "\x00")
+	for u, want := range map[string]string{
+		"https://":                            "",
+		"HTTPS://linear.app/acme/issue/ENG-1": "HTTPS://linear.app/acme/issue/ENG-1",
+		"https://linear.app/x\x1b[2J":         "",
+		"http://[::1":                         "",
+		" https://linear.app/x/ENG-1 ":        "https://linear.app/x/ENG-1",
+	} {
+		assert.Equal(t, want, Item{Identifier: "X-1", URL: u}.Clean().URL, "%q", u)
+	}
 }
 
 // BenchmarkSelectLargeCorpus measures one dispatch's selection (it runs on

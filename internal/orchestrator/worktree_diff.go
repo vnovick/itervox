@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/vnovick/itervox/internal/logging"
@@ -174,13 +175,21 @@ func (o *Orchestrator) Handoffs(identifier string) []HandoffRef {
 	return refs
 }
 
-// handoffTitle returns the first Markdown heading of the file's head.
+// handoffTitle returns the first Markdown heading of the file's head. The
+// open never blocks: Handoffs checks the type when it lists the directory,
+// but an agent writing its worktree can swap a FIFO in after that, and a
+// plain open of a FIFO waits for a writer, which no context interrupts
+// (the related-work index reads these on its one goroutine, which Run
+// waits for). Anything but a regular file is titled by its name, unread.
 func handoffTitle(path, fallback string) string {
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return fallback
 	}
 	defer func() { _ = f.Close() }()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return fallback
+	}
 	sc := bufio.NewScanner(io.LimitReader(f, handoffTitleScanBytes))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())

@@ -300,7 +300,6 @@ func (o *Orchestrator) startTrackerPoll(ctx context.Context, state *State, req *
 		if o.memorySemantic != nil && len(res.Issues) > 0 {
 			res.MemoryWarm = time.Since(warmStart)
 		}
-		o.noteRelatedPoll(res) // related work: the polled issues, then a build soon
 		o.sendTrackerReadEvent(ctx, OrchestratorEvent{Type: EventTrackerPolled, TrackerPoll: res})
 	}, func() {
 		// The latch must clear even when the poll panics.

@@ -54,15 +54,12 @@ func (o *Orchestrator) relatedQueryFor(state State, issueID string, base related
 		if e == nil || e.Identifier == "" || e.Identifier == id {
 			continue
 		}
-		for _, b := range e.BlockedBy {
-			if b.Identifier == nil || *b.Identifier != id {
-				continue
+		for _, b := range relatedBlockers(e.BlockedBy) {
+			if b.Identifier == id {
+				l := related.ReverseLink(e.Identifier, b)
+				l.State = e.IssueState
+				links = append(links, l)
 			}
-			reason := related.ReasonBlockedByThis
-			if b.Origin == domain.BlockerOriginSubIssue {
-				reason = related.ReasonParentOfThis
-			}
-			links = append(links, related.Link{Identifier: e.Identifier, Reason: reason, State: e.IssueState})
 		}
 	}
 	for _, e := range state.InferredDeps[id] {
@@ -133,11 +130,7 @@ func runRelated(ctx context.Context) related.Block {
 // which case the automatic block is left out — the way `{{ rules }}` and
 // `{{ project }}` suppress theirs.
 func relatedPlacedByTemplates(template string, profile config.AgentProfile, automation *AutomationDispatch) bool {
-	templates := []string{template, profile.Soul, profile.Instructions, profile.Prompt}
-	if automation != nil {
-		templates = append(templates, automation.Instructions)
-	}
-	return related.TemplatePlacesRelated(templates...)
+	return related.TemplatePlacesRelated(runTemplates(template, profile, automation)...)
 }
 
 // RelatedWorkResult is an issue's related work as the dashboard reads it.
@@ -168,7 +161,8 @@ func (o *Orchestrator) RelatedWork(ctx context.Context, identifier string) Relat
 	issueID, base, ok := relatedRunningBase(snap, identifier)
 	if !ok {
 		if is, found := idx.Lookup(identifier); found {
-			base, ok = related.Query{Identifier: is.Identifier, Title: is.Title, Description: is.Description, BlockedBy: is.BlockedBy}, true
+			issueID, ok = is.ID, true
+			base = related.Query{Identifier: is.Identifier, Title: is.Title, Description: is.Description, BlockedBy: is.BlockedBy}
 		}
 	}
 	if !ok && o.tracker != nil {

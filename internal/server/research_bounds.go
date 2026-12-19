@@ -2,7 +2,6 @@ package server
 
 import (
 	"math"
-	"net/url"
 	"slices"
 	"strings"
 	"unicode"
@@ -91,12 +90,12 @@ func boundWorkRead(v WorkReadView) WorkReadView {
 
 // researchLine is s as a one-line field of a research answer: redacted, the
 // delimiter tags defused, every run of whitespace and control characters
-// one space, cut to maxBytes on a rune boundary ("…" marks a cut).
-// Redaction comes before the cut, and the bound that keeps redaction cheap
-// cuts between words (ResearchBound), so no cut leaves half a secret.
+// one space (logging.OneLine, as related work cleans the same data), cut to
+// maxBytes on a rune boundary ("…" marks a cut). Redaction comes before
+// the cut, and the bound that keeps redaction cheap cuts between words
+// (ResearchBound), so no cut leaves half a secret.
 func researchLine(s string, maxBytes int) string {
-	s = DefuseResearchTags(logging.RedactString(ResearchBound(s, 2*maxBytes)))
-	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	s = logging.OneLine(DefuseResearchTags(logging.RedactString(ResearchBound(s, 2*maxBytes))))
 	s, _ = cutResearch(s, maxBytes)
 	return s
 }
@@ -153,12 +152,10 @@ func DefuseResearchTags(s string) string {
 	})
 }
 
-// researchLink keeps an http(s) URL with a host, redacted; anything else
-// is dropped.
+// researchLink keeps an http(s) URL with a host (logging.WebLink, as
+// related work cleans the same data), redacted; anything else is dropped.
 func researchLink(s string) string {
-	s = strings.TrimSpace(s)
-	u, err := url.Parse(s)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+	if s = logging.WebLink(s); s == "" {
 		return ""
 	}
 	if s = researchLine(s, researchFieldBytes); strings.HasSuffix(s, "…") {
