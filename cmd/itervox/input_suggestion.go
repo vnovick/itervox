@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/vnovick/itervox/internal/orchestrator"
 	"github.com/vnovick/itervox/internal/server"
@@ -66,7 +65,8 @@ func (l *sourceFlags) Set(v string) error {
 // the /agent-actions/{identifier}/suggest-input request body: the draft as
 // --text, or read from --text-file for a long or multi-line one, and each
 // item it relied on as a repeatable --source (an issue identifier, a link,
-// an earlier answer). The daemon applies the same bounds.
+// an earlier answer). It refuses what the daemon would, with the daemon's
+// own check (orchestrator.ValidateSuggestion).
 func suggestInputActionBody(args []string, stderr io.Writer) (map[string]any, error) {
 	fs := flag.NewFlagSet("action suggest-input", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -89,13 +89,11 @@ func suggestInputActionBody(args []string, stderr io.Writer) (map[string]any, er
 		draft = string(raw)
 	}
 	draft = strings.TrimSpace(draft)
-	switch {
-	case draft == "":
+	if draft == "" {
 		return nil, errors.New("--text or --text-file is required")
-	case utf8.RuneCountInString(draft) > orchestrator.MaxSuggestionRunes:
-		return nil, fmt.Errorf("the draft must be at most %d characters", orchestrator.MaxSuggestionRunes)
-	case len(sources) > orchestrator.MaxSuggestionSources:
-		return nil, fmt.Errorf("at most %d --source values", orchestrator.MaxSuggestionSources)
+	}
+	if err := orchestrator.ValidateSuggestion(draft, sources); err != nil {
+		return nil, errors.New(strings.TrimPrefix(err.Error(), orchestrator.ErrSuggestionInvalid.Error()+": "))
 	}
 	body := map[string]any{"text": draft}
 	if len(sources) > 0 {

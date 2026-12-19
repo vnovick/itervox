@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,6 +16,7 @@ import (
 	"github.com/vnovick/itervox/internal/answers"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
+	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/tracker"
 )
 
@@ -182,6 +184,48 @@ func TestSuggestionSurvivesRestart(t *testing.T) {
 	snap := o.Snapshot()
 	snap.InputRequiredIssues["ENG-1"].Suggestion.Sources[0] = "changed"
 	assert.Equal(t, "DEMO-9", state.InputRequiredIssues["ENG-1"].Suggestion.Sources[0], "the snapshot owns its copy")
+}
+
+// TestDraftAcceptedIsDraftReloaded: the bounds are measured on the draft
+// as stored (redacted), so a draft that redaction made longer is refused
+// when it arrives instead of being accepted and then dropped, without a
+// word, from the waiting question at the next restart or reload. A draft
+// at the bound once masked survives the restart; one dropped on load (a
+// hand-edited file) is logged.
+func TestDraftAcceptedIsDraftReloaded(t *testing.T) {
+	grows := " Use https://ci:x@builds.example.com/job and set password=\"\" in the test env."
+	atBound := strings.Repeat("a", MaxSuggestionRunes-utf8.RuneCountInString(grows)) + grows
+	o, _ := suggestionRig(t)
+	assert.ErrorIs(t, o.SuggestInput("ENG-1", InputSuggestion{Text: atBound}), ErrSuggestionInvalid,
+		"masked, the draft is past the bound")
+	longSource := strings.Repeat("s", MaxSuggestionSourceRunes-len(" https://u:x@host")) + " https://u:x@host"
+	assert.ErrorIs(t, o.SuggestInput("ENG-1", InputSuggestion{Text: "Round half-up.", Sources: []string{longSource}}), ErrSuggestionInvalid,
+		"masked, the source is past its bound")
+
+	masked := logging.RedactString(atBound)
+	fits := masked[utf8.RuneCountInString(masked)-MaxSuggestionRunes:]
+	path := filepath.Join(t.TempDir(), "input_required.json")
+	o, state := suggestionRig(t)
+	o.SetInputRequiredFile(path)
+	state = suggest(t, o, state, "ENG-1", InputSuggestion{Text: fits, Sources: []string{longSource[3:]}, DraftedBy: "manager"})
+	o.storeSnap(state)
+	o2, _ := suggestionRig(t)
+	o2.SetInputRequiredFile(path)
+	got := o2.loadInputRequiredFromDisk(NewState(testConfig())).InputRequiredIssues["ENG-1"]
+	require.NotNil(t, got)
+	require.NotNil(t, got.Suggestion, "the accepted draft survives the restart")
+	assert.Equal(t, state.InputRequiredIssues["ENG-1"].Suggestion.Text, got.Suggestion.Text)
+
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	edited := strings.Replace(string(raw), `"text":"`, `"text":"`+strings.Repeat("x", MaxSuggestionRunes), 1)
+	require.NotEqual(t, string(raw), edited)
+	require.NoError(t, os.WriteFile(path, []byte(edited), 0o600))
+	logs := captureSlog(t)
+	got = o2.loadInputRequiredFromDisk(NewState(testConfig())).InputRequiredIssues["ENG-1"]
+	require.NotNil(t, got, "the question still waits")
+	assert.Nil(t, got.Suggestion, "an oversized draft on disk is dropped")
+	assert.Contains(t, logs.String(), "drafted answer dropped", "and the drop is logged")
 }
 
 // TestAnswersAreLoggedWithTheDraftOutcome: each answered question is

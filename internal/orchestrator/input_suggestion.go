@@ -94,25 +94,36 @@ func (o *Orchestrator) SuggestInput(identifier string, s InputSuggestion) error 
 	}
 }
 
-// normalizeSuggestion trims, checks the bounds of, and redacts a draft.
+// ValidateSuggestion is the daemon's own check of a draft: an error wrapping
+// ErrSuggestionInvalid for what SuggestInput would refuse as invalid, nil
+// otherwise. `itervox action suggest-input` checks with it before sending.
+func ValidateSuggestion(text string, sources []string) error {
+	_, err := normalizeSuggestion(InputSuggestion{Text: text, Sources: sources})
+	return err
+}
+
+// normalizeSuggestion trims and redacts a draft and checks its bounds. The
+// bounds are measured on the redacted text, as it is stored and shown:
+// masking a secret can make text longer, and a draft accepted here must
+// load back from disk (suggestionFromDisk applies them again).
 func normalizeSuggestion(s InputSuggestion) (InputSuggestion, error) {
 	text := strings.TrimSpace(s.Text)
 	if text == "" {
 		return s, fmt.Errorf("%w: the text is empty", ErrSuggestionInvalid)
 	}
-	if utf8.RuneCountInString(text) > MaxSuggestionRunes {
+	if text = logging.RedactString(text); utf8.RuneCountInString(text) > MaxSuggestionRunes {
 		return s, fmt.Errorf("%w: the text is longer than %d characters", ErrSuggestionInvalid, MaxSuggestionRunes)
 	}
-	out := InputSuggestion{Text: logging.RedactString(text), DraftedBy: s.DraftedBy, RunID: s.RunID, DraftedAt: s.DraftedAt}
+	out := InputSuggestion{Text: text, DraftedBy: s.DraftedBy, RunID: s.RunID, DraftedAt: s.DraftedAt}
 	for _, src := range s.Sources {
 		src = strings.TrimSpace(src)
 		if src == "" {
 			continue
 		}
-		if utf8.RuneCountInString(src) > MaxSuggestionSourceRunes {
+		if src = logging.RedactString(src); utf8.RuneCountInString(src) > MaxSuggestionSourceRunes {
 			return s, fmt.Errorf("%w: a source is longer than %d characters", ErrSuggestionInvalid, MaxSuggestionSourceRunes)
 		}
-		if src = logging.RedactString(src); !slices.Contains(out.Sources, src) {
+		if !slices.Contains(out.Sources, src) {
 			out.Sources = append(out.Sources, src)
 		}
 	}
