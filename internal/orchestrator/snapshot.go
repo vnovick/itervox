@@ -280,6 +280,7 @@ type inputRequiredDisk struct {
 	WorkerHost         string `json:"worker_host,omitempty"`
 	ProfileName        string `json:"profile_name,omitempty"`
 	Reviewer           bool   `json:"reviewer,omitempty"`
+	RunID              string `json:"run_id,omitempty"` // the run that asked; absent in older files
 	QuestionCommentKey string `json:"question_comment_key,omitempty"`
 	QuestionCommentID  string `json:"question_comment_id,omitempty"`
 	QuestionAuthorID   string `json:"question_author_id,omitempty"`
@@ -408,6 +409,7 @@ func (o *Orchestrator) saveInputRequiredToDisk(entries map[string]*InputRequired
 			WorkerHost:         v.WorkerHost,
 			ProfileName:        v.ProfileName,
 			Reviewer:           v.Reviewer,
+			RunID:              v.RunID,
 			QuestionCommentKey: v.QuestionCommentKey,
 			QuestionCommentID:  v.QuestionCommentID,
 			QuestionAuthorID:   v.QuestionAuthorID,
@@ -516,6 +518,7 @@ func (o *Orchestrator) loadInputRequiredFromDisk(state State) State {
 			WorkerHost:         v.WorkerHost,
 			ProfileName:        v.ProfileName,
 			Reviewer:           v.Reviewer,
+			RunID:              v.RunID,
 			QuestionCommentKey: v.QuestionCommentKey,
 			QuestionCommentID:  v.QuestionCommentID,
 			QuestionAuthorID:   v.QuestionAuthorID,

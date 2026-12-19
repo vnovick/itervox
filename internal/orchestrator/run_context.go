@@ -412,6 +412,10 @@ type RunContextView struct {
 	// PendingApproval marks a guardrail approval request.
 	PendingInput    string
 	PendingApproval bool
+	// PendingRunID is the run that asked it (InputRequiredEntry.RunID).
+	// The view's own run can be a later one: an input_required helper that
+	// ran on the issue since. Empty when unknown.
+	PendingRunID string
 	// PendingReasons say why a held push needs a person (one line each,
 	// at most guardrails.MaxLaneReasonsShown plus "and K more"), for
 	// clients that show the question cut short (Slack).
@@ -462,6 +466,7 @@ func (o *Orchestrator) RunContext(identifier string) (RunContextView, bool) {
 	if in := snap.InputRequiredIssues[identifier]; in != nil {
 		v.PendingInput = sanitizeRunText(in.Context, runContextPendingMaxBytes)
 		v.PendingApproval = in.GuardrailApprovalID != ""
+		v.PendingRunID = in.RunID
 		v.Suggestion = cloneSuggestion(in.Suggestion)
 		switch {
 		case in.GuardrailLaneReasonsUnavailable:

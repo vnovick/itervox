@@ -311,6 +311,11 @@ type InputRequiredEntry struct {
 	WorkerHost  string // SSH host (for resume on same host)
 	ProfileName string // active profile
 	Reviewer    bool   // the waiting run is a reviewer (#127)
+	// RunID is the run that asked (the run its input_required feed event
+	// names): a Slack reply binds to it, whatever ran on the issue since
+	// (an input_required helper). Empty for a question rehydrated from the
+	// tracker.
+	RunID string
 	// QuestionCommentKey is the idempotency key the agent's question was (or
 	// will be) posted under. It identifies the question BEFORE delivery: on
 	// Linear it is the comment's id, on GitHub a hidden body marker. When set

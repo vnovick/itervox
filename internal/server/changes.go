@@ -85,6 +85,10 @@ type RunContextRow struct {
 	TotalTokens     int          `json:"totalTokens"`
 	PendingInput    string       `json:"pendingInput,omitempty"`
 	PendingApproval bool         `json:"pendingApproval,omitempty"`
+	// PendingRunID is the run that asked the pending question or approval;
+	// runId can be a later run (an input_required helper). Slack binds a
+	// reply to it.
+	PendingRunID string `json:"pendingRunId,omitempty"`
 	// PendingReasons say why a held push needs a person, one line each
 	// (guardrails.lanes; Slack shows them under the cut-short question).
 	PendingReasons []string `json:"pendingReasons,omitempty"`

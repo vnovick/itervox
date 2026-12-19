@@ -2609,6 +2609,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			if entry == nil {
 				break
 			}
+			entry.RunID = cmpRunID(ev.RunID, liveEntry) // the run that asked
 			if liveEntry != nil && ev.RunEntry != nil {
 				if ev.RunEntry.TurnCount > 0 {
 					liveEntry.TurnCount = ev.RunEntry.TurnCount
