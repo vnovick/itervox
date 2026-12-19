@@ -130,11 +130,7 @@ func runRelated(ctx context.Context) related.Block {
 // which case the automatic block is left out — the way `{{ rules }}` and
 // `{{ project }}` suppress theirs.
 func relatedPlacedByTemplates(template string, profile config.AgentProfile, automation *AutomationDispatch) bool {
-	templates := []string{template, profile.Soul, profile.Instructions, profile.Prompt}
-	if automation != nil {
-		templates = append(templates, automation.Instructions)
-	}
-	return related.TemplatePlacesRelated(templates...)
+	return related.TemplatePlacesRelated(runTemplates(template, profile, automation)...)
 }
 
 // RelatedWorkResult is an issue's related work as the dashboard reads it.
