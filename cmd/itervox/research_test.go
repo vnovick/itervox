@@ -976,6 +976,16 @@ func TestReadWorkActionArgs(t *testing.T) {
 	}
 	_, err = readWorkActionArgs([]string{"--id", "issue:ENG-12", "extra"}, &stderr)
 	assert.ErrorContains(t, err, "unexpected argument")
+
+	// The CLI refuses exactly the ids the daemon refuses as malformed.
+	f := newResearchFixture(t, nil)
+	token := f.grant(t, "ENG-1", "manager", config.AgentActionResearch)
+	for _, id := range []string{"issue:ENG-12", "answer:a1", "pr:https://x/" + strings.Repeat("a", server.ResearchMaxIDBytes-len("pr:https://x/")),
+		"ENG-12", "wiki:ENG-12", "issue:", "issue:ENG\x0012", "issue:ENG\u008512", "pr:https://x/" + strings.Repeat("a", server.ResearchMaxIDBytes)} {
+		_, cliErr := readWorkActionArgs([]string{"--id", id}, &stderr)
+		rec := f.post(t, "read-work", "ENG-1", token, map[string]any{"id": id})
+		assert.Equal(t, cliErr != nil, rec.Code == http.StatusBadRequest, "%q: CLI %v, daemon %d", id, cliErr, rec.Code)
+	}
 }
 
 // TestResearchActionPrintsAnUntrustedBlock: the CLI wraps any answer, an

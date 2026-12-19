@@ -174,25 +174,32 @@ func TestResearchHandlerValidatesRequests(t *testing.T) {
 	fr := &fakeResearcher{}
 	s, token := newResearchTestServer(t, fr, config.AgentActionResearch)
 
+	queryBound := fmt.Sprintf("at most %d bytes", ResearchMaxQueryBytes)
+	limitBound := fmt.Sprintf("between 1 and %d", ResearchMaxLimit)
+	idHelp := append([]string{fmt.Sprintf("at most %d bytes", ResearchMaxIDBytes)}, workKinds...)
 	for _, tc := range []struct {
 		route string
 		body  any
+		says  []string // what the message names: the bounds as they are
 	}{
-		{"search-work", "{"},
-		{"search-work", map[string]any{"query": "   "}},
-		{"search-work", map[string]any{"query": strings.Repeat("q", ResearchMaxQueryBytes+1)}},
-		{"search-work", map[string]any{"query": "x", "limit": ResearchMaxLimit + 1}},
-		{"search-work", map[string]any{"query": "x", "limit": -1}},
-		{"read-work", "{"},
-		{"read-work", map[string]any{"id": ""}},
-		{"read-work", map[string]any{"id": "ENG-2"}},
-		{"read-work", map[string]any{"id": "wiki:ENG-2"}},
-		{"read-work", map[string]any{"id": "issue:"}},
-		{"read-work", map[string]any{"id": "issue:ENG\n2"}},
-		{"read-work", map[string]any{"id": "pr:https://x/" + strings.Repeat("a", ResearchMaxIDBytes)}},
+		{"search-work", "{", nil},
+		{"search-work", map[string]any{"query": "   "}, []string{queryBound}},
+		{"search-work", map[string]any{"query": strings.Repeat("q", ResearchMaxQueryBytes+1)}, []string{queryBound}},
+		{"search-work", map[string]any{"query": "x", "limit": ResearchMaxLimit + 1}, []string{limitBound}},
+		{"search-work", map[string]any{"query": "x", "limit": -1}, []string{limitBound}},
+		{"read-work", "{", nil},
+		{"read-work", map[string]any{"id": ""}, idHelp},
+		{"read-work", map[string]any{"id": "ENG-2"}, idHelp},
+		{"read-work", map[string]any{"id": "wiki:ENG-2"}, idHelp},
+		{"read-work", map[string]any{"id": "issue:"}, idHelp},
+		{"read-work", map[string]any{"id": "issue:ENG\n2"}, idHelp},
+		{"read-work", map[string]any{"id": "pr:https://x/" + strings.Repeat("a", ResearchMaxIDBytes)}, idHelp},
 	} {
 		rec := postResearch(t, s, tc.route, token, tc.body)
 		assert.Equal(t, http.StatusBadRequest, rec.Code, "%s %v: %s", tc.route, tc.body, rec.Body.String())
+		for _, want := range tc.says {
+			assert.Contains(t, rec.Body.String(), want, "%s %v", tc.route, tc.body)
+		}
 	}
 	assert.Empty(t, fr.searches)
 	assert.Empty(t, fr.reads)
