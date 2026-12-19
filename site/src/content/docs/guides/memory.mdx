@@ -177,7 +177,7 @@ For meaning rather than words, turn on hybrid search with an embeddings server y
    }
    ```
 
-3. Run `itervox doctor`. It warns when `embeddings.api_key` names a variable that is not set.
+3. Run `itervox doctor`. It warns when `embeddings.api_key` names a variable that is not set and, with [related work](/guides/project-brief/#related-work-in-every-run) on, when no `embeddings.endpoint` is set.
 
 </Steps>
 
@@ -187,7 +187,7 @@ Dispatch never waits for the server. Vectors are computed off the dispatch path 
 
 If the server is down, slow (`embeddings.timeout_ms`, default 2000, at most 10000) or the issue was not embedded yet, the run is ranked with BM25. The fallback is counted in `itervox_memory_embedding_fallbacks_total` (label `reason`: `timeout`, `error` or `not_ready`). A query from `memory-search` or recall (below) is embedded when it arrives, bounded by the same timeout, and falls back the same way. See [`memory`](/configuration/#memory) for every key.
 
-The same two settings turn on meaning for [related work](/guides/project-brief/#similar-meaning-with-embeddings) when it is on, even with `memory.enabled: false`: it embeds the issues themselves with the same server, model and timeout, while it builds its index, and counts its own fallbacks in `itervox_related_embedding_fallbacks_total`.
+The same two settings turn on meaning for [related work](/guides/project-brief/#similar-meaning-with-embeddings) when it is on, even with `memory.enabled: false`: it embeds the issues themselves with the same server, model and timeout, while it builds its index, keeps their vectors in `.itervox/runtime/related-vectors.json` (gitignored) across restarts, and counts its own fallbacks in `itervox_related_embedding_fallbacks_total`.
 
 ## Searching memory mid-run
 

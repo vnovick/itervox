@@ -1085,7 +1085,7 @@ guide: [Notifications](../site/src/content/docs/guides/hub.mdx#notifications)):
     "defaults": { "input_required": ["push", "slack", "desktop"], "guardrail_approval": ["push", "slack", "desktop"],
                   "input_suggested": ["slack"],
                   "run_failed": ["push", "slack", "desktop"], "review_verdict": [], "pr_merged": [],
-                  "lesson_proposed": [], "dispatch_paused": [] },
+                  "lesson_proposed": [], "brief_proposed": [], "dispatch_paused": [] },
     "projects": { "web": { "routes": { "pr_merged": ["desktop"] }, "snooze_until": "2026-10-23T08:00:00Z" } }
   },
   "kinds": [ { "name": "input_required", "urgent": true }, { "name": "run_failed", "urgent": false } ],

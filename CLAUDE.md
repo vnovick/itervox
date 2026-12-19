@@ -341,7 +341,8 @@ only the event loop mutates them.
   (`memory.Store.PrecheckEntry`), and the second skips an answer the first
   counted or the issue's brief holds or proposes
   (`knowledge.Store.AnswerTexts`). Both tell the loop only through
-  `RecordFeedEvent` (`brief_proposed`, `lesson_proposed`), never the text.
+  `RecordFeedEvent` (`brief_proposed`, `lesson_proposed`: hub
+  notification kinds of the same names, off by default), never the text.
 - `PendingRestacks` holds dependents whose blockers landed while they were
   running: the restack is never run under an agent, so it is deferred to the
   first dependency audit that finds the issue idle (dropped if it is blocked
@@ -592,11 +593,19 @@ only the event loop mutates them.
   `MemoryConfig.HybridConfigured`, memory on or not) a build embeds the
   issues' texts ON the index goroutine (`related_embed.go`: memory's
   client through `memory.EmbedWithin`, at most `relatedEmbedPerBuild`
-  texts within `relatedEmbedBudget`, an in-memory cache keyed by
+  texts within `relatedEmbedBudget`, a cache keyed by
   `memory.ContentKey`; a failed request changes nothing and is counted)
   and publishes the index with the cached vectors first, then again
-  (`related.Index.WithVectors`). Selection fuses BM25's order with the
-  embeddings' (`memory.FuseRanks`, centered from
+  (`related.Index.WithVectors`). The cache survives a restart: the index
+  goroutine reads `.itervox/runtime/related-vectors.json` (memory's
+  format, `memory.ReadVectorCache`/`WriteVectorCache`, which records the
+  embedder) once before its first build, never in New or on the loop,
+  and writes it through atomicfs after a pass that added or dropped
+  vectors: at most `relatedVectorFileMax` (5000), those the latest builds
+  asked for first, all of one size. A missing, corrupt or unreadable file
+  is an empty cache; a failed write keeps the cache and is warned about
+  and recorded once (persist / `related_vectors`). Selection fuses BM25's
+  order with the embeddings' (`memory.FuseRanks`, centered from
   `related.CenterMinVectors` vectors); the query's vector is its own
   issue's in the index, so startRun never calls the endpoint, and a
   missing vector is BM25, counted
