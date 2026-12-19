@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -12,6 +13,7 @@ import (
 	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/memory"
 	"github.com/vnovick/itervox/internal/orchestrator"
+	"github.com/vnovick/itervox/internal/prdetector"
 	"github.com/vnovick/itervox/internal/server"
 )
 
@@ -82,8 +84,8 @@ func planResearchItem(p issueplan.Plan, issueTitle string) (researchItem, bool) 
 // title (the ledger keeps no PR title).
 func prResearchItem(pr orchestrator.PROutcome, issueTitle string) researchItem {
 	title := "Pull request"
-	if n := prNumberOf(pr.PRURL); n != "" {
-		title += " #" + n
+	if n := prdetector.PRNumber(pr.PRURL); n > 0 {
+		title += " #" + strconv.Itoa(n)
 	}
 	if pr.Identifier != "" {
 		title += " for " + pr.Identifier
@@ -221,16 +223,6 @@ func handoffNameParts(name string) (time.Time, string) {
 		return time.Time{}, role
 	}
 	return at, role
-}
-
-// prNumberOf is the number at the end of a pull request URL, "" when it has
-// none.
-func prNumberOf(prURL string) string {
-	n := path.Base(strings.TrimRight(prURL, "/"))
-	if n == "" || strings.ContainsFunc(n, func(r rune) bool { return r < '0' || r > '9' }) {
-		return ""
-	}
-	return n
 }
 
 // prOutcomeLine says what became of a pull request and when.

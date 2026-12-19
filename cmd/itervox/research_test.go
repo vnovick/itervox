@@ -882,6 +882,22 @@ func TestResearchSnippetKeepsAMatchInsideALongWordNearTheEnd(t *testing.T) {
 	}
 }
 
+// TestResearchPRTitleReadsTheNumberLikeTheRestOfItervox: a pull request's
+// title takes its number the way related work and the rest of Itervox read
+// it (prdetector.PRNumber): from a pull or merge request URL, a trailing
+// path, query or fragment included, and never from an issue URL.
+func TestResearchPRTitleReadsTheNumberLikeTheRestOfItervox(t *testing.T) {
+	for url, want := range map[string]string{
+		"https://github.com/example/web/pull/42":                     "Pull request #42 for ENG-5",
+		"https://github.com/example/web/pull/42/files":               "Pull request #42 for ENG-5",
+		"https://github.com/example/web/pull/42#issuecomment-1":      "Pull request #42 for ENG-5",
+		"https://gitlab.example.com/example/web/-/merge_requests/7/": "Pull request #7 for ENG-5",
+		"https://github.com/example/web/issues/42":                   "Pull request for ENG-5",
+	} {
+		assert.Equal(t, want, prResearchItem(orchestrator.PROutcome{PRURL: url, Identifier: "ENG-5"}, "").Title, url)
+	}
+}
+
 // TestSearchWorkActionArgs: `itervox action search-work` needs --query,
 // keeps --limit within 1..20, refuses a query past the server's bound and
 // an unquoted extra word before the request.
