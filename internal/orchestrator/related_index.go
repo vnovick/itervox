@@ -318,7 +318,7 @@ func (o *Orchestrator) relatedCorpus(ctx context.Context, now time.Time) (relate
 func relatedIssue(is domain.Issue, terminal []string) related.Issue {
 	out := related.Issue{
 		Identifier: is.Identifier, Title: is.Title, State: is.State,
-		Terminal: slices.ContainsFunc(terminal, func(s string) bool { return strings.EqualFold(s, is.State) }),
+		Terminal: domain.IsTerminalState(is.State, terminal),
 	}
 	if is.Description != nil {
 		out.Description = *is.Description

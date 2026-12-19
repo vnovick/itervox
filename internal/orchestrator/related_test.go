@@ -660,3 +660,25 @@ func TestRelatedCorpusLogsUnexpectedDiffErrors(t *testing.T) {
 	assert.NotContains(t, out, "identifier=ENG-2", "no base to diff against: nothing to say")
 	assert.NotContains(t, out, "identifier=ENG-3", "no worktree yet: nothing to say")
 }
+
+// TestRelatedIssueTerminalMatchesDomainPredicate: related work calls an
+// issue finished exactly when dispatch and the dashboard do
+// (domain.IsTerminalState): both sides trimmed, any case, and a blank
+// state never terminal.
+func TestRelatedIssueTerminalMatchesDomainPredicate(t *testing.T) {
+	for _, c := range []struct {
+		state    string
+		terminal []string
+		want     bool
+	}{
+		{"Done", []string{"Done "}, true},
+		{" Done", []string{"Done"}, true},
+		{"done", []string{"Done"}, true},
+		{"", []string{"Done", ""}, false},
+		{"Todo", []string{"Done"}, false},
+	} {
+		got := relatedIssue(domain.Issue{Identifier: "ENG-1", State: c.state}, c.terminal).Terminal
+		assert.Equal(t, c.want, got, "%q in %q", c.state, c.terminal)
+		assert.Equal(t, domain.IsTerminalState(c.state, c.terminal), got, "%q in %q", c.state, c.terminal)
+	}
+}
