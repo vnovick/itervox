@@ -60,6 +60,9 @@ type relatedEmbeddings struct {
 	vecs map[string]relatedVector
 	// build counts the embedding passes.
 	build uint64
+	// failing is set by a failed request and cleared by one that answers,
+	// so a run of failures is warned about once.
+	failing bool
 }
 
 // relatedVector is a cached vector and the last pass that asked for it.
@@ -132,9 +135,7 @@ func (r *relatedEmbeddings) embedMissing(ctx context.Context, want []related.Emb
 		vecs, reason, err := memory.EmbedWithin(ctx, r.embedder, texts[start:end], min(r.timeout, left))
 		if err != nil {
 			if ctx.Err() == nil {
-				metrics.RelatedEmbeddingFallback(reason)
-				slog.Debug("orchestrator: related-work embeddings unavailable; text matches use BM25 until they answer",
-					"reason", reason, "error", logging.RedactString(err.Error()))
+				r.noteFailure(reason, err)
 			}
 			break
 		}
@@ -142,6 +143,7 @@ func (r *relatedEmbeddings) embedMissing(ctx context.Context, want []related.Emb
 		for i, v := range vecs {
 			r.vecs[keys[start+i]] = relatedVector{v: memory.Quantize(v), asked: pass}
 		}
+		r.failing = false
 		r.mu.Unlock()
 		added = true
 	}
@@ -149,4 +151,23 @@ func (r *relatedEmbeddings) embedMissing(ctx context.Context, want []related.Emb
 	maps.DeleteFunc(r.vecs, func(_ string, v relatedVector) bool { return pass-v.asked >= relatedVectorIdleBuilds })
 	r.mu.Unlock()
 	return added
+}
+
+// noteFailure counts a failed embeddings request; the first of a run of
+// failures is a warning, the rest are debug lines. The cache is not
+// touched.
+func (r *relatedEmbeddings) noteFailure(reason string, err error) {
+	metrics.RelatedEmbeddingFallback(reason)
+	r.mu.Lock()
+	first := !r.failing
+	r.failing = true
+	r.mu.Unlock()
+	msg := logging.RedactString(err.Error())
+	if first {
+		slog.Warn("orchestrator: related-work embeddings unavailable; its text matching uses words alone until they answer "+
+			"(check memory.embeddings.endpoint and its key; itervox_related_embedding_fallbacks_total counts each fallback)",
+			"reason", reason, "error", msg)
+		return
+	}
+	slog.Debug("orchestrator: related-work embeddings still unavailable", "reason", reason, "error", msg)
 }

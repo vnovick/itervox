@@ -323,6 +323,7 @@ func TestRelatedEmbeddingsCacheByTextAndKeepItOnFailure(t *testing.T) {
 	f.build(t)
 	assert.Equal(t, before+1, metrics.RelatedEmbeddingFallbackCount("error"))
 	assert.Equal(t, cached, f.o.relatedEmb.cached(), "a failed call leaves the cache as it was")
+	assert.True(t, f.o.relatedEmb.isFailing(), "a run of failures is warned about once")
 	entry := &RunEntry{Issue: f.issue, ProfileName: "implementer", Backend: "claude", StartedAt: time.Now()}
 	_ = f.o.startRun(t.Context(), &f.state, entry)
 	assert.Contains(t, entry.RelatedIDs, "ENG-21", "the unchanged issues keep their vectors")
@@ -334,6 +335,14 @@ func TestRelatedEmbeddingsCacheByTextAndKeepItOnFailure(t *testing.T) {
 	assert.Equal(t, 2, n, "asked once while down, once after")
 	_, n = fake.counts(textOf("ENG-21"))
 	assert.Equal(t, 1, n)
+	assert.False(t, f.o.relatedEmb.isFailing(), "an answer ends the run of failures")
+}
+
+// isFailing reports whether the last request failed.
+func (r *relatedEmbeddings) isFailing() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.failing
 }
 
 // cached is the number of vectors the cache holds.
