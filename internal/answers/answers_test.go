@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -48,7 +50,10 @@ func TestAppendRedactsAndBounds(t *testing.T) {
 }
 
 // TestLogIsBoundedByCountAndAge: the oldest entries go first past
-// MaxEntries, and entries older than MaxAge are dropped.
+// MaxEntries, and entries older than MaxAge are dropped from the file and
+// from Recent by the next append, well below MaxEntries too: after a
+// restart (the first append reads the file) and when an entry ages out
+// while the daemon runs.
 func TestLogIsBoundedByCountAndAge(t *testing.T) {
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	l := testLog(t, now)
@@ -63,6 +68,40 @@ func TestLogIsBoundedByCountAndAge(t *testing.T) {
 		assert.NotEqual(t, "OLD-1", e.Identifier)
 	}
 	assert.Equal(t, now.Add(time.Duration(MaxEntries+4)*time.Second), got[len(got)-1].At, "the newest is kept")
+
+	onDisk := func(l *Log) []string {
+		t.Helper()
+		raw, err := os.ReadFile(l.Path())
+		require.NoError(t, err)
+		var ids []string
+		for line := range strings.Lines(string(raw)) {
+			var e Entry
+			require.NoError(t, json.Unmarshal([]byte(line), &e))
+			ids = append(ids, e.Identifier)
+		}
+		return ids
+	}
+
+	// After a restart: the file still holds an entry past MaxAge.
+	restarted := testLog(t, now)
+	writeLines(t, restarted,
+		entryLine(t, Entry{At: now.Add(-MaxAge - time.Hour), Identifier: "OLD-1", Answer: "old"}),
+		entryLine(t, Entry{At: now.Add(-time.Hour), Identifier: "ENG-1", Answer: "a"}))
+	require.NoError(t, appendOne(restarted, Entry{Identifier: "ENG-2", Answer: "b"}))
+	assert.Equal(t, []string{"ENG-1", "ENG-2"}, onDisk(restarted), "the first append drops what is past MaxAge")
+	assert.Equal(t, []string{"ENG-1", "ENG-2"}, identifiers(restarted.Recent()))
+
+	// While running: an entry passes MaxAge between two appends.
+	clock := now
+	running := testLog(t, now)
+	running.now = func() time.Time { return clock }
+	require.NoError(t, appendOne(running, Entry{Identifier: "ENG-1", At: now.Add(-MaxAge + time.Hour), Answer: "a"}))
+	require.NoError(t, appendOne(running, Entry{Identifier: "ENG-2", Answer: "b"}))
+	assert.Equal(t, []string{"ENG-1", "ENG-2"}, onDisk(running), "still within MaxAge")
+	clock = now.Add(2 * time.Hour)
+	require.NoError(t, appendOne(running, Entry{Identifier: "ENG-3", Answer: "c"}))
+	assert.Equal(t, []string{"ENG-2", "ENG-3"}, onDisk(running), "aged out on the next append")
+	assert.Equal(t, []string{"ENG-2", "ENG-3"}, identifiers(running.Recent()))
 }
 
 // TestReadSkipsBadLinesAndMissingFile: a missing file is empty, and a line
@@ -190,4 +229,52 @@ func TestRecentIsTheLogInMemory(t *testing.T) {
 	require.NoError(t, os.Remove(path))
 	assert.Len(t, l.Recent(), 2, "from memory: the file is not read again")
 	assert.Nil(t, (*Log)(nil).Recent())
+}
+
+// TestRecentWhileAppending: the log is used from several goroutines at
+// once (the answers goroutine appends, the event loop reads Recent, research
+// reads the file), so -race checks that each reader sees a whole slice.
+func TestRecentWhileAppending(t *testing.T) {
+	l := New(filepath.Join(t.TempDir(), FileName))
+	var wg sync.WaitGroup
+	done := make(chan struct{})
+	wg.Go(func() {
+		defer close(done)
+		for i := range 200 {
+			if err := appendOne(l, Entry{Identifier: "ENG-" + strconv.Itoa(i), Answer: "a"}); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	wg.Go(func() {
+		for {
+			for _, e := range l.Recent() {
+				if e.Identifier == "" {
+					t.Error("Recent returned an empty entry")
+					return
+				}
+			}
+			select {
+			case <-done:
+				return
+			default:
+			}
+		}
+	})
+	wg.Go(func() {
+		for {
+			if _, err := l.Read(); err != nil {
+				t.Error(err)
+				return
+			}
+			select {
+			case <-done:
+				return
+			default:
+			}
+		}
+	})
+	wg.Wait()
+	assert.Len(t, l.Recent(), 200)
 }
