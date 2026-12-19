@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/vnovick/itervox/internal/config"
 )
@@ -128,4 +129,26 @@ func fallbackReason(err error) string {
 		return "timeout"
 	}
 	return "error"
+}
+
+// EmbedWithin makes one embeddings request for texts, bounded by timeout,
+// and checks that it returned one vector per text. On a failure it returns
+// the error and its fallback reason, "timeout" or "error". It counts and
+// logs nothing: memory search and related work count their own fallbacks.
+// Never on the event loop.
+func EmbedWithin(ctx context.Context, e Embedder, texts []string, timeout time.Duration) ([][]float32, string, error) {
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	vecs, err := e.Embed(cctx, texts)
+	if err == nil && len(vecs) != len(texts) {
+		err = errEmbed
+	}
+	if err != nil {
+		reason := fallbackReason(err)
+		if cctx.Err() != nil {
+			reason = "timeout"
+		}
+		return nil, reason, err
+	}
+	return vecs, "", nil
 }
