@@ -51,13 +51,22 @@ type fakeSlack struct {
 	// failPosts answers that many chat.postMessage calls with HTTP 500.
 	failPosts atomic.Int64
 
-	mu        sync.Mutex
-	ws        *websocket.Conn
-	posts     []postedMsg
-	updates   []postedMsg
-	responses []string
-	acks      []string
-	seq       int
+	mu         sync.Mutex
+	ws         *websocket.Conn
+	posts      []postedMsg
+	updates    []postedMsg
+	ephemerals []ephemeralMsg
+	responses  []string
+	acks       []string
+	seq        int
+}
+
+// ephemeralMsg is a chat.postEphemeral the fake Web API got.
+type ephemeralMsg struct {
+	Channel  string `json:"channel"`
+	User     string `json:"user"`
+	ThreadTS string `json:"thread_ts"`
+	Text     string `json:"text"`
 }
 
 func newFakeSlack(t *testing.T) *fakeSlack {
@@ -128,6 +137,18 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 			writeAPI(w, map[string]any{"ok": true, "channel": channel, "ts": m.TS})
 		})
 	}
+	mux.HandleFunc("POST /api/chat.postEphemeral", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testBotToken {
+			writeAPI(w, map[string]any{"ok": false, "error": "invalid_auth"})
+			return
+		}
+		var m ephemeralMsg
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&m))
+		f.mu.Lock()
+		f.ephemerals = append(f.ephemerals, m)
+		f.mu.Unlock()
+		writeAPI(w, map[string]any{"ok": true, "message_ts": "1700000099.000001"})
+	})
 	mux.HandleFunc("POST /respond", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Text string `json:"text"`
@@ -167,6 +188,13 @@ func (f *fakeSlack) snapshot() (posts, updates []postedMsg, responses, acks []st
 }
 
 func (f *fakeSlack) responseURL() string { return f.ts.URL + "/respond" }
+
+// ephemeralsSnapshot returns the ephemeral messages so far.
+func (f *fakeSlack) ephemeralsSnapshot() []ephemeralMsg {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]ephemeralMsg(nil), f.ephemerals...)
+}
 
 // memberCall is one MemberActions.Call a fake member received.
 type memberCall struct {
