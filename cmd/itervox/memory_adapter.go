@@ -236,7 +236,8 @@ func (a *memoryAdapter) PromoteMemory(ctx context.Context, id string) (server.Me
 // memoryFileDiff is `git diff` of path in its repository: the working-tree
 // change of a tracked file, or the whole file as new when git does not track
 // it yet. Outside a repository (or when git fails) the diff is empty and the
-// note says why. Read-only: it never touches the index.
+// note says why. Read-only: it never writes the index (gitexec.ReadCommand),
+// which the person may be writing to at the same time.
 func memoryFileDiff(ctx context.Context, path string) (diff, note string) {
 	// git prints the toplevel with symlinks resolved (macOS /var and /tmp
 	// are symlinks), so resolve path too or Rel climbs out of the repo and
@@ -255,7 +256,7 @@ func memoryFileDiff(ctx context.Context, path string) (diff, note string) {
 		rel = path
 	}
 	if gitexec.Command(ctx, root, "ls-files", "--error-unmatch", "--", rel).Run() == nil {
-		b, err := gitexec.Command(ctx, root, "diff", "--no-color", "--", rel).Output()
+		b, err := gitexec.ReadCommand(ctx, root, "diff", "--no-color", "--", rel).Output()
 		if err != nil {
 			return "", fmt.Sprintf("git diff failed: %v", err)
 		}
@@ -263,7 +264,7 @@ func memoryFileDiff(ctx context.Context, path string) (diff, note string) {
 	}
 	// Untracked: show the whole file as added. `git diff --no-index` exits
 	// 1 when the files differ, which is the expected outcome here.
-	b, err := gitexec.Command(ctx, root, "diff", "--no-color", "--no-index", "--", "/dev/null", rel).Output()
+	b, err := gitexec.ReadCommand(ctx, root, "diff", "--no-color", "--no-index", "--", "/dev/null", rel).Output()
 	var exitErr *exec.ExitError
 	if err != nil && (!errors.As(err, &exitErr) || exitErr.ExitCode() != 1) {
 		return "", fmt.Sprintf("git diff failed: %v", err)

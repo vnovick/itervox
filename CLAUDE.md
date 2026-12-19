@@ -810,7 +810,8 @@ self-merge (PATH shims for `git`, `gh`, `glab`), and a human approval for
   `snapshotForScope` (`inputRequiredForScope`) and `lanesForScope` strip it
   below operator. `GET /api/v1/issues/{identifier}/lanes` (viewer) is
   `Orchestrator.WorktreeLanes`: git on the caller's goroutine like
-  `WorktreeDiff`, `StackSplits` / `PushLanes` / the pending approval read
+  `WorktreeDiff`, both through `gitexec.ReadCommand` (never the worktree's
+  index; a file only touched is no change), `StackSplits` / `PushLanes` / the pending approval read
   only through `Snapshot()`. Finding de-duplication is map-based and
   capped (no scans of kept output). No new State.
 
@@ -1240,7 +1241,9 @@ related (related work, docs/design/manager.md §3: the index, the
          files or network; imported by orchestrator and cmd/itervox)
 
 gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
-         & co. and requires a dir; audited by TestNoRawGitExecOutsideGitexec)
+         & co. and requires a dir; audited by TestNoRawGitExecOutsideGitexec.
+         ReadCommand reads a work tree someone else may be writing — an
+         agent's worktree, a person's checkout — and never writes its index)
 
 workflow ──── config ──── workspace (hooks — also imports procgroup, gitexec,
                                      atomicfs and logging)

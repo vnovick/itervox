@@ -133,6 +133,26 @@ func Command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// ReadCommand is [Command] for a read of a work tree that someone else may
+// be writing at the same time: a running agent's worktree, a person's
+// checkout. It never writes the index. By default `git diff` against the
+// work tree, and `git status`, refresh the index: they take index.lock and
+// rewrite the index whenever a tracked file's stat changed but not its
+// content. The other writer's `git add` then fails on the lock, and a read
+// stopped by its timeout or a size cap leaves the lock behind.
+// GIT_OPTIONAL_LOCKS=0 stops the refresh of `git status` but not of
+// `git diff` (git 2.43), so diff.autoRefreshIndex is off too.
+//
+// Without the refresh, `git diff --name-status` and `--raw` also list a
+// file whose stat changed but not its content; `--numstat`, `--stat` and
+// the patch compare content and do not. A caller that lists changed paths
+// keeps only those `--numstat` lists.
+func ReadCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := Command(ctx, dir, append([]string{"-c", "diff.autoRefreshIndex=false"}, args...)...)
+	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
+	return cmd
+}
+
 // UnsetInProcess removes every repository-location variable from the
 // current process environment. It is the belt to [Command]'s braces: the
 // daemon calls it at startup and git-invoking test packages call it from
