@@ -1,5 +1,6 @@
 import type { Plan } from '../../../types/schemas';
 import type { StepProgress } from './planFiles';
+import { PlanStepHotspots } from './PlanStepHotspots';
 
 const MARK_TEXT: Record<StepProgress, string> = {
   done: '✓',
@@ -11,7 +12,8 @@ const MARK_TEXT: Record<StepProgress, string> = {
 /**
  * The plan's steps, numbered: title, files and size, and (selected) the
  * step's detail. Clicking a step selects it (the parent lights up its
- * files); `marks` adds Run mode's progress per step id.
+ * files); `marks` adds Run mode's progress per step id. A step whose files
+ * fall on failure hotspots gets a line under it (PlanStepHotspots).
  */
 export function PlanSteps({
   steps,
@@ -84,6 +86,7 @@ export function PlanSteps({
                   )}
                 </span>
               </button>
+              <PlanStepHotspots stepId={s.id} matches={s.hotspots} />
             </li>
           );
         })}

@@ -1690,7 +1690,8 @@ type Config struct {
 	RepoEvals RepoEvalsFunc
 	// RepoHotspots returns the latest failure-hotspots result for GET
 	// /api/v1/repo/hotspots (#201), computed by a background job off the
-	// event loop. Nil answers 503.
+	// event loop. Nil answers 503. The plan routes match each step's files
+	// against the same result (plan_hotspots.go); nil leaves that out.
 	RepoHotspots RepoHotspotsFunc
 	// Version is the daemon's build version, reported by GET
 	// /api/v1/summary (#212). Read-only after startup.

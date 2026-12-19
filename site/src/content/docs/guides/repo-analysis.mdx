@@ -104,6 +104,8 @@ Files and directories ranked by how often agent work on them went wrong, from `G
 
 The daemon computes it in the background, never on its dispatch loop, and refreshes it at most every 10 minutes; the section shows "Computing…" or "Refreshing…" until a result lands. Git is read-only, through the same scrubbed git runner as the rest of the daemon, with no fetch, and each run's files are cached by run ID, so a refresh only runs git for runs it has not attributed yet. **Files** and **Directories** switch the list; a directory counts a run once however many of its files it changed.
 
+The same rows mark an issue's plan before its run starts: a step whose files fall on a hotspot (the file's own row, else its folder's row) shows the paths, their counts and the issues, and approving hands that note to the worker. See [Plan and review an issue](/guides/plan-and-review/#where-earlier-agent-runs-went-wrong).
+
 Some signals are approximations, and the notes under the list say when one applied:
 
 - **Files a run changed.** Run history records each run's branch, PR and (for a reviewer) verdict from this release on. While the branch exists, the files are its diff against the merge base with the base branch — the branch's state now, not only that run's commits. Once it is merged or deleted, they are the files of the commit on the base branch whose message names the PR (`(#N)` or `Merge pull request #N`). A run with neither is counted as not attributed.
