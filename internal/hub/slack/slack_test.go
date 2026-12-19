@@ -420,11 +420,13 @@ func TestSlackPersonalManifestAddsOnlyWhatDraftsNeed(t *testing.T) {
 }
 
 // TestSlackGuideShowsTheExactManifest (#230): the Slack guide prints the
-// manifest `itervox hub slack setup` prints, byte for byte.
+// manifests `itervox hub slack setup` prints (default and personal
+// drafts), byte for byte.
 func TestSlackGuideShowsTheExactManifest(t *testing.T) {
 	guide, err := os.ReadFile(filepath.Join("..", "..", "..", "site", "src", "content", "docs", "guides", "slack.mdx"))
 	require.NoError(t, err)
 	assert.Contains(t, string(guide), "```yaml\n"+ManifestYAML(DraftsThread)+"```", "update the manifest in guides/slack.mdx")
+	assert.Contains(t, string(guide), "```yaml\n"+ManifestYAML(DraftsPersonal)+"```", "update the personal-drafts manifest in guides/slack.mdx")
 }
 
 // TestSlackUnreachableMemberCanBeRetried (#230): when the member cannot be

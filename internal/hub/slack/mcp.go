@@ -17,15 +17,15 @@ import (
 
 // Slack's MCP server, for a person's own drafts (hub.slack.drafts:
 // personal, docs/design/manager.md §4.5). Slack documents no Web API
-// method for drafts; its hosted MCP server is reported to list a draft
-// tool. The hub calls that one tool with the person's own user token over
-// MCP's streamable HTTP transport: JSON-RPC in a POST, the answer as JSON
-// or as a short event stream. Nothing about the tool is taken on trust: it
+// method for drafts; its MCP server is reported to list a draft tool. The
+// hub calls that one tool with the person's own user token over MCP's
+// streamable HTTP transport: JSON-RPC in a POST, the answer as JSON or as
+// a short event stream. Nothing about the tool is taken on trust: it
 // is found with tools/list and its argument names are read from its input
 // schema. Every failure is a fixed outcome word that the caller falls back
 // on; no text from Slack, and never a token, reaches a log or an error.
 
-// DefaultMCPURL is Slack's hosted MCP server.
+// DefaultMCPURL is Slack's MCP server.
 const DefaultMCPURL = "https://mcp.slack.com/mcp"
 
 // DraftToolName is the draft tool Slack's MCP server is reported to list.
