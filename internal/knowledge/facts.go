@@ -296,6 +296,32 @@ func AddedAnswers(proposal, approved string) []Citation {
 	return factCitations(addedFacts(parseFacts(proposal), parseFacts(approved)))
 }
 
+// AnswerTexts are the answers slug's approved brief holds and its pending
+// proposal adds, as written ("- When an agent asks “…”: …"): what another
+// way of proposing an answer checks so as not to propose it twice.
+func (s Store) AnswerTexts(slug string) ([]string, error) {
+	if !ValidSlug(slug) {
+		return nil, ErrBadSlug
+	}
+	brief, err := s.Brief(slug)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.Proposal(slug)
+	if err != nil {
+		return nil, err
+	}
+	entries := parseFacts(brief)
+	if p != nil {
+		entries = append(entries, addedFacts(parseFacts(p.Brief), entries)...)
+	}
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.text)
+	}
+	return out, nil
+}
+
 // rejectFacts adds the fingerprints of entries to list, once each, keeping
 // the newest maxRejectedFacts.
 func rejectFacts(list []string, entries []factEntry) []string {

@@ -320,3 +320,36 @@ func TestManagerFactIsTheSameLessonAsARepeatedAnswer(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, LessonSuppressed, res.Outcome, "rejected under the other trigger stays rejected")
 }
+
+// TestPrecheckEntryTellsWhatProposeLessonWouldDo: a drafted lesson is new,
+// would bump an existing lesson (by its text or its correction), or is
+// suppressed as rejected; nothing is written, and an unreadable
+// rejections file fails closed.
+func TestPrecheckEntryTellsWhatProposeLessonWouldDo(t *testing.T) {
+	s, user, _ := testStore(t)
+	q, a := "Which port does the API listen on?", "The API listens on port 8080."
+	fact := ManagerFactEntry(q, a, []string{"DEMO-1", "DEMO-2", "DEMO-3"})
+	out, err := s.PrecheckEntry(fact)
+	require.NoError(t, err)
+	assert.Equal(t, LessonNew, out)
+	_, statErr := os.Stat(user)
+	assert.True(t, os.IsNotExist(statErr), "nothing is written")
+
+	res, err := s.ProposeLesson(RepeatedAnswerEntry(q, a, []string{"DEMO-7", "DEMO-8", "DEMO-9"}), ProposeOptions{})
+	require.NoError(t, err)
+	out, err = s.PrecheckEntry(fact)
+	require.NoError(t, err)
+	assert.Equal(t, LessonBumped, out)
+	_, err = s.RejectLesson(res.Entry.ID)
+	require.NoError(t, err)
+	out, err = s.PrecheckEntry(fact)
+	require.NoError(t, err)
+	assert.Equal(t, LessonSuppressed, out)
+
+	require.NoError(t, os.WriteFile(RejectedPath(s.WorkflowPath), []byte("{broken"), 0o644))
+	out, err = s.PrecheckEntry(fact)
+	assert.Error(t, err)
+	assert.Equal(t, LessonSuppressed, out, "fails closed")
+	_, err = s.PrecheckEntry(Entry{Text: "no lesson record"})
+	assert.ErrorIs(t, err, ErrInvalid)
+}

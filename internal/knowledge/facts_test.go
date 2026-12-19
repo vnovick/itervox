@@ -339,3 +339,23 @@ func TestWithFactsIsReversible(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(with, FactsHeading))
 	}
 }
+
+// TestAnswerTextsListsApprovedAndPendingAnswers: the answers an approved
+// brief holds and its pending proposal adds, each once.
+func TestAnswerTextsListsApprovedAndPendingAnswers(t *testing.T) {
+	s, _ := approvedStore(t)
+	texts, err := s.AnswerTexts("checkout")
+	require.NoError(t, err)
+	assert.Empty(t, texts)
+	_, err = s.ProposeFact("checkout", roundingFact(), t0)
+	require.NoError(t, err)
+	_, err = s.Approve("checkout")
+	require.NoError(t, err)
+	_, err = s.ProposeFact("checkout", portFact(), t0)
+	require.NoError(t, err)
+	texts, err = s.AnswerTexts("checkout")
+	require.NoError(t, err)
+	assert.Equal(t, []string{roundingLine, "- When an agent asks “Which port does the API listen on?”: The API listens on port 8080."}, texts)
+	_, err = s.AnswerTexts("../x")
+	assert.ErrorIs(t, err, ErrBadSlug)
+}

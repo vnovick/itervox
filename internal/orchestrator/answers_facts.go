@@ -28,6 +28,13 @@ import (
 //     learns through a gate that exists. It is worded like a repeated
 //     answer, so the same answer is never two lessons.
 //
+// One place per answer, the first it was proposed in: an answer memory
+// holds already as a lesson (proposed or approved, from repeated answers
+// say) gets this evidence there, not a brief section too, and one rejected
+// there is not proposed. The repeated-answer check, which runs after this
+// one, proposes no memory entry for an answer this one just counted, or
+// that the issue's brief holds or proposes.
+//
 // Nothing reaches a prompt before a person approves it. The loop hears of
 // a proposal only as a feed event (brief_proposed or lesson_proposed),
 // never its text.
@@ -39,18 +46,22 @@ import (
 const FeedBriefProposed = "brief_proposed"
 
 // proposeNeededFacts proposes the earlier answers latest's draft cited that
-// drafts on RepeatIssues issues have now cited. The answers goroutine.
-func (o *Orchestrator) proposeNeededFacts(l *answers.Log, latest answers.Entry) {
+// drafts on RepeatIssues issues have now cited, and returns them worded as
+// a lesson ("When an agent asks “…”: …"): answers this answer counted for.
+// The answers goroutine.
+func (o *Orchestrator) proposeNeededFacts(l *answers.Log, latest answers.Entry) []string {
 	if !answers.CitesAnswers(latest) || (!o.knowledgeOn() && !o.lessonsOn()) {
-		return
+		return nil
 	}
 	entries, err := l.Read()
 	if err != nil {
 		slog.Warn("orchestrator: answers log not read for answers the manager keeps citing", "identifier", latest.Identifier, "error", err)
-		return
+		return nil
 	}
+	var counted []string
 	for _, f := range answers.FindNeededFacts(entries, latest) {
-		if slugs := briefProjects(f); o.knowledgeOn() && len(slugs) > 0 {
+		counted = append(counted, memory.ManagerFactEntry(f.Question, f.Answer, f.Issues).Text)
+		if slugs := briefProjects(f); o.knowledgeOn() && len(slugs) > 0 && !o.memoryHoldsAnswer(f) {
 			for _, slug := range slugs {
 				o.proposeFactForBrief(f, slug, latest.Identifier)
 			}
@@ -58,6 +69,37 @@ func (o *Orchestrator) proposeNeededFacts(l *answers.Log, latest answers.Entry) 
 		}
 		o.proposeFactAsMemory(f, latest.Identifier)
 	}
+	return counted
+}
+
+// memoryHoldsAnswer reports whether memory has f's answer as a lesson
+// already, proposed, approved or rejected (memory.Store.PrecheckEntry), with
+// lessons on. An unreadable memory file does not stop the brief: the
+// brief's own rejections still apply. The answers goroutine.
+func (o *Orchestrator) memoryHoldsAnswer(f answers.NeededFact) bool {
+	if !o.lessonsOn() {
+		return false
+	}
+	out, err := memory.Store{WorkflowPath: o.cfg.WorkflowPath}.PrecheckEntry(memory.ManagerFactEntry(f.Question, f.Answer, f.Issues))
+	return err == nil && (out == memory.LessonBumped || out == memory.LessonSuppressed)
+}
+
+// briefHoldsAnswer reports whether slug's brief, approved or pending, has
+// an answer that is the same lesson as text, with briefs on. The answers
+// goroutine.
+func (o *Orchestrator) briefHoldsAnswer(slug, text string) bool {
+	if !o.knowledgeOn() || !knowledge.ValidSlug(slug) {
+		return false
+	}
+	texts, err := o.knowledgeStore().AnswerTexts(slug)
+	return err == nil && sameAnswerLesson(texts, text)
+}
+
+// sameAnswerLesson reports whether one of texts is the same lesson as text:
+// at least memory.DuplicateSimilarity alike, negation kept, as
+// ProposeLesson judges two lessons.
+func sameAnswerLesson(texts []string, text string) bool {
+	return slices.ContainsFunc(texts, func(t string) bool { return memory.Similarity(t, text) >= memory.DuplicateSimilarity })
 }
 
 // briefProjects are the projects whose brief should hold f, sorted: those

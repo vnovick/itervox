@@ -243,3 +243,64 @@ func TestManagerFactProposesNothingWithLessonsAndBriefsOff(t *testing.T) {
 	assert.Empty(t, lessonsWithTrigger(f, memory.TriggerManagerFact))
 	assert.Empty(t, feedEvents(f.o))
 }
+
+// TestOneProposalPerAnswer: the repeated-answer check and this one never
+// propose the same answer twice. Asked the same way each time, the
+// question repeats before the drafts reach three issues (the cited answer
+// counts as one), so memory has the answer first: the drafts' evidence
+// goes to that lesson, once per answer, and no brief section follows.
+func TestOneProposalPerAnswer(t *testing.T) {
+	f, l, store := newFactFixture(t)
+	cite := answers.SourcePrefix + personAnswers(t, f, l, "DEMO-9", "checkout", factQuestion, factAnswer)
+	sendsDraft(f, "DEMO-12", "checkout", factQuestion, factDraft, "dashboard", cite)
+	sendsDraft(f, "DEMO-15", "checkout", factQuestion, factDraft, "dashboard", cite)
+	repeated := lessonsWithTrigger(f, memory.TriggerRepeatedAnswer)
+	require.Len(t, repeated, 1, "precondition: the question repeated on DEMO-9, DEMO-12 and DEMO-15")
+	evidence := repeated[0].Lesson.Evidence
+	require.Equal(t, []string{FeedLessonProposed}, kinds(feedEvents(f.o)))
+
+	sendsDraft(f, "DEMO-20", "checkout", factQuestion, factDraft, "dashboard", cite)
+	p, err := store.Proposal("checkout")
+	require.NoError(t, err)
+	assert.Nil(t, p, "memory had the answer first: no brief section too")
+	assert.Empty(t, lessonsWithTrigger(f, memory.TriggerManagerFact))
+	got := lessonsWithTrigger(f, memory.TriggerRepeatedAnswer)
+	require.Len(t, got, 1)
+	assert.Equal(t, evidence+1, got[0].Lesson.Evidence, "DEMO-20's answer counts once")
+	assert.Empty(t, feedEvents(f.o), "a bump is not a new proposal")
+}
+
+// TestRepeatedAnswerLeavesTheBriefItsAnswer: once a project's brief holds
+// or proposes an answer the manager keeps using, people answering that
+// question the same way propose no memory entry for it.
+func TestRepeatedAnswerLeavesTheBriefItsAnswer(t *testing.T) {
+	f, l, store := newFactFixture(t)
+	cite := answers.SourcePrefix + personAnswers(t, f, l, "DEMO-9", "checkout", factQuestion, factAnswer)
+	for i, issue := range []string{"DEMO-12", "DEMO-15", "DEMO-20"} {
+		sendsDraft(f, issue, "checkout", draftQuestions[i], factDraft, "dashboard", cite)
+	}
+	p, err := store.Proposal("checkout")
+	require.NoError(t, err)
+	require.NotNil(t, p, "precondition: the brief proposal")
+	feedEvents(f.o)
+
+	personAnswers(t, f, l, "DEMO-30", "checkout", factQuestion, factAnswer)
+	personAnswers(t, f, l, "DEMO-31", "checkout", factQuestion, factAnswer)
+	assert.Empty(t, lessonsWithTrigger(f, memory.TriggerRepeatedAnswer), "the brief proposes it already")
+	assert.Empty(t, feedEvents(f.o))
+
+	// Another project's issues are not covered by this project's brief.
+	other, l2, _ := newFactFixture(t)
+	personAnswers(t, other, l2, "DEMO-9", "billing", factQuestion, factAnswer)
+	personAnswers(t, other, l2, "DEMO-30", "billing", factQuestion, factAnswer)
+	personAnswers(t, other, l2, "DEMO-31", "billing", factQuestion, factAnswer)
+	assert.Len(t, lessonsWithTrigger(other, memory.TriggerRepeatedAnswer), 1)
+}
+
+func kinds(evs []FeedEvent) []string {
+	var out []string
+	for _, ev := range evs {
+		out = append(out, ev.Kind)
+	}
+	return out
+}
