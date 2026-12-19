@@ -1671,7 +1671,9 @@ runs, this session only), plus the worktree's changed files and handoffs.
   `toolCalls` counts finished calls.
 - `turnCount` and the token counts are the run's so far; `pendingInput` is
   the question the issue waits on (`pendingApproval: true` for a guardrail
-  approval), and `suggestion` its drafted answer when one is attached
+  approval), `pendingRunId` the run that asked it (`runId` can be a later
+  run, such as an `input_required` helper; the hub's Slack app binds a reply
+  to it), and `suggestion` its drafted answer when one is attached
   (the `needsYou` row's shape; the hub's Slack app reads it); `steers` are
   the newest delivered steering messages and `queuedSteers` those not yet
   delivered; `guardrailBlocks` counts the operations a guardrail refused in
