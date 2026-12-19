@@ -198,25 +198,32 @@ func (o *Orchestrator) runRelatedIndex(ctx context.Context) {
 
 // buildRelatedIndexOnce builds and publishes the index; a panic is
 // recovered and logged, and the goroutine keeps serving nudges. With
-// embeddings (related_embed.go) the index is published with the vectors
-// already cached, then embeds what they miss and is published again.
+// embeddings (related_embed.go) the first build reads the vector cache
+// file; every build publishes the index with the vectors already cached,
+// then embeds what they miss, publishes again, and writes the file when
+// the cache changed.
 func (o *Orchestrator) buildRelatedIndexOnce(ctx context.Context) {
 	defer RecoverGoroutine("related-index-build", "", nil)
+	r := o.relatedEmb
+	if r != nil {
+		r.load.Do(r.loadFile)
+	}
 	started := time.Now()
 	idx := related.Build(o.relatedCorpus(ctx, started))
 	if ctx.Err() != nil {
 		return
 	}
-	if r := o.relatedEmb; r != nil {
-		o.relatedIdx.set(idx.WithVectors(r.lookup))
-		if !r.embedMissing(ctx, idx.Embeddable()) || ctx.Err() != nil {
-			logRelatedBuild(o.relatedIdx.index(), started)
-			return
-		}
-		idx = idx.WithVectors(r.lookup)
+	if r == nil {
+		o.relatedIdx.set(idx)
+		logRelatedBuild(idx, started)
+		return
 	}
-	o.relatedIdx.set(idx)
-	logRelatedBuild(idx, started)
+	o.relatedIdx.set(idx.WithVectors(r.lookup))
+	if r.embedMissing(ctx, idx.Embeddable()) && ctx.Err() == nil {
+		o.relatedIdx.set(idx.WithVectors(r.lookup))
+	}
+	logRelatedBuild(o.relatedIdx.index(), started)
+	r.saveFile()
 }
 
 // logRelatedBuild logs a published build at debug level.

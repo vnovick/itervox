@@ -145,10 +145,12 @@ type vectorEntryJSON struct {
 	Q     string  `json:"q"`
 }
 
-// readVectorCache reads a cache file written for embedder. A missing file,
+// ReadVectorCache reads a vector cache file written for embedder: memory's
+// (VectorCacheFile) or related work's, keyed by ContentKey. A missing file,
 // another format or another embedder is an empty cache, never an error the
-// caller must handle (the vectors are recomputed).
-func readVectorCache(path, embedder string) (map[string]Vector, error) {
+// caller must handle (the vectors are recomputed). A file that cannot be
+// read or parsed, or one over 64 MiB, is an error and an empty cache.
+func ReadVectorCache(path, embedder string) (map[string]Vector, error) {
 	out := map[string]Vector{}
 	if path == "" {
 		return out, nil
@@ -188,9 +190,10 @@ func readVectorCache(path, embedder string) (map[string]Vector, error) {
 	return out, nil
 }
 
-// writeVectorCache writes vecs as a scope's cache file (atomicfs, under the
-// package's write lock), creating its directory.
-func writeVectorCache(path, embedder string, vecs map[string]Vector, perm os.FileMode) error {
+// WriteVectorCache writes vecs as a vector cache file for embedder
+// (atomicfs, under the package's write lock), creating its directory. The
+// file records a hash of the embedder's name, never the name itself.
+func WriteVectorCache(path, embedder string, vecs map[string]Vector, perm os.FileMode) error {
 	if path == "" {
 		return nil
 	}
