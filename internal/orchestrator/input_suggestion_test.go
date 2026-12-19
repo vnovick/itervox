@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vnovick/itervox/internal/answers"
+	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/tracker"
 )
@@ -108,6 +109,30 @@ func TestSuggestionRefusals(t *testing.T) {
 		t.Fatalf("a refused draft reached the loop: %v", ev.Type)
 	default:
 	}
+}
+
+// TestSecondDraftIsRefusedToTheAgent: once the published snapshot shows
+// the question with a draft, a second suggest_input is refused at once
+// (ErrSuggestionExists), so the agent is told, and nothing reaches the
+// loop. The loop still keeps the first draft against one that was queued
+// before the snapshot showed it.
+func TestSecondDraftIsRefusedToTheAgent(t *testing.T) {
+	o, state := suggestionRig(t)
+	require.NoError(t, o.SuggestInput("ENG-1", InputSuggestion{Text: "first"}))
+	queued := <-o.events
+	require.NoError(t, o.SuggestInput("ENG-1", InputSuggestion{Text: "second, before the snapshot"}))
+	early := <-o.events
+	state = o.handleEvent(t.Context(), state, queued)
+	o.storeSnap(state)
+
+	assert.ErrorIs(t, o.SuggestInput("ENG-1", InputSuggestion{Text: "third"}), ErrSuggestionExists)
+	select {
+	case ev := <-o.events:
+		t.Fatalf("a refused draft reached the loop: %v", ev.Type)
+	default:
+	}
+	state = o.handleEvent(t.Context(), state, early)
+	assert.Equal(t, "first", state.InputRequiredIssues["ENG-1"].Suggestion.Text, "the loop keeps the first draft")
 }
 
 // TestSuggestionIsRedacted: a secret in the draft or a source never
@@ -209,4 +234,58 @@ func TestTrackerAnswerIsLogged(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "tracker", got[0].Via)
 	assert.Equal(t, answers.DraftAsIs, got[0].Draft)
+}
+
+// TestDraftedQuestionDoesNotStartItsDrafterAgain: a restart or a reload
+// replays the input_required rules for every waiting question. A question
+// that already has a draft does not start a rule whose profile drafts
+// (holds suggest_input) again: its second draft would be refused. A rule
+// whose profile does not draft still runs, a question without a draft
+// still gets its drafter, and a drafter queued before the draft arrived is
+// dropped when the queue drains.
+func TestDraftedQuestionDoesNotStartItsDrafterAgain(t *testing.T) {
+	cfg := automationBaseCfg()
+	cfg.Agent.Profiles = map[string]config.AgentProfile{
+		"manager":   {Command: "claude", Backend: "claude", AllowedActions: []string{config.AgentActionComment, config.AgentActionSuggestInput}},
+		"responder": {Command: "claude", Backend: "claude", AllowedActions: []string{config.AgentActionComment}},
+	}
+	issue := automationIssue("Todo")
+	waiting := func(drafted bool) *InputRequiredEntry {
+		e := &InputRequiredEntry{IssueID: issue.ID, Identifier: issue.Identifier, Context: "Round totals?", QueuedAt: time.Now()}
+		if drafted {
+			e.Suggestion = &InputSuggestion{Text: "Round half-up.", DraftedBy: "manager"}
+		}
+		return e
+	}
+	for _, tc := range []struct {
+		name    string
+		profile string
+		drafted bool
+		starts  bool
+	}{
+		{"a drafter, for a drafted question", "manager", true, false},
+		{"a drafter, for a question without a draft", "manager", false, true},
+		{"a rule that does not draft, for a drafted question", "responder", true, true},
+	} {
+		o := newOrchestratorForTest(cfg)
+		o.SetInputRequiredAutomations([]InputRequiredAutomation{{ID: "rule", ProfileName: tc.profile}})
+		state := NewState(cfg)
+		entry := waiting(tc.drafted)
+		state.InputRequiredIssues[issue.Identifier] = entry
+		o.dispatchMatchingInputRequiredAutomations(t.Context(), &state, issue, entry, time.Now(), nil)
+		_, started := state.Claimed[issue.ID]
+		assert.Equal(t, tc.starts, started, tc.name)
+		assert.Empty(t, state.AutomationQueue, "%s: nothing queued", tc.name)
+	}
+
+	o := newOrchestratorForTest(cfg)
+	state := NewState(cfg)
+	state.InputRequiredIssues[issue.Identifier] = waiting(true)
+	now := time.Now()
+	require.True(t, enqueueAutomation(&state, issue, AutomationDispatch{AutomationID: "rule", ProfileName: "manager",
+		Trigger: AutomationTriggerContext{Type: config.AutomationTriggerInputRequired, FiredAt: now}}, string(AutomationQueueReasonNoSlots), now))
+	o.drainAutomationQueueWithCandidates(t.Context(), &state, now, map[string]domain.Issue{issue.ID: issue})
+	_, started := state.Claimed[issue.ID]
+	assert.False(t, started, "a queued drafter does not start for a drafted question")
+	assert.Empty(t, state.AutomationQueue, "it is dropped, not kept")
 }

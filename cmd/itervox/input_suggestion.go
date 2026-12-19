@@ -20,12 +20,20 @@ import (
 // SuggestInput implements server.InputSuggester: the drafting run's
 // profile and session come from its action grant.
 func (a *orchestratorAdapter) SuggestInput(identifier string, s server.InputSuggestionRequest) error {
-	err := a.orch.SuggestInput(identifier, orchestrator.InputSuggestion{
+	return mapSuggestionErr(a.orch.SuggestInput(identifier, orchestrator.InputSuggestion{
 		Text: s.Text, Sources: s.Sources, DraftedBy: s.Profile, RunID: s.RunSessionID,
-	})
-	if errors.Is(err, orchestrator.ErrSuggestionInvalid) {
+	}))
+}
+
+// mapSuggestionErr turns the orchestrator's refusals of a draft into the
+// server's: an invalid draft with its reason, and a second draft.
+func mapSuggestionErr(err error) error {
+	switch {
+	case errors.Is(err, orchestrator.ErrSuggestionInvalid):
 		reason := strings.TrimPrefix(err.Error(), orchestrator.ErrSuggestionInvalid.Error()+": ")
 		return fmt.Errorf("%w: %s", server.ErrSuggestionInvalid, reason)
+	case errors.Is(err, orchestrator.ErrSuggestionExists):
+		return server.ErrSuggestionExists
 	}
 	return mapIssueControlErr(err)
 }

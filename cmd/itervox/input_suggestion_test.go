@@ -73,8 +73,9 @@ func TestInputRequiredRowCarriesTheDraft(t *testing.T) {
 }
 
 // TestSuggestInputAdapterErrors: the adapter turns the orchestrator's
-// refusal into server.ErrSuggestionInvalid with its reason, and a full
-// event channel into server.ErrBusy.
+// refusal into server.ErrSuggestionInvalid with its reason, a second draft
+// into server.ErrSuggestionExists, and a full event channel into
+// server.ErrBusy.
 func TestSuggestInputAdapterErrors(t *testing.T) {
 	cfg := &config.Config{Tracker: config.TrackerConfig{ActiveStates: []string{"Todo"}, TerminalStates: []string{"Done"}}}
 	mt := tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
@@ -83,6 +84,8 @@ func TestSuggestInputAdapterErrors(t *testing.T) {
 	require.ErrorIs(t, err, server.ErrSuggestionInvalid)
 	assert.Equal(t, "server: invalid drafted answer: the text is empty", err.Error())
 	require.NoError(t, a.SuggestInput("ENG-1", server.InputSuggestionRequest{Text: "ok", Profile: "manager"}))
+	assert.ErrorIs(t, mapSuggestionErr(orchestrator.ErrSuggestionExists), server.ErrSuggestionExists,
+		"a second draft is the server's conflict")
 	for {
 		if err := a.SuggestInput("ENG-1", server.InputSuggestionRequest{Text: "ok"}); err != nil {
 			assert.ErrorIs(t, err, server.ErrBusy, "a full event channel is busy, not invalid")

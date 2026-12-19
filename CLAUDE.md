@@ -298,9 +298,15 @@ only the event loop mutates them.
   action `suggest_input`); persisted with the entry in `input_required.json`
   and gone when the question is answered or dismissed. The loop refuses a
   draft for an issue that waits on nothing, for a guardrail approval, and a
-  second draft. A draft never answers: every surface sends it as a person's
-  ordinary provide-input. Its feed event (`input_suggested`) carries the
-  drafting profile only, never the text.
+  second draft; `SuggestInput` also refuses a second draft the published
+  snapshot shows (`ErrSuggestionExists`, a 409), so the agent is told. A
+  question with a draft does not start an `input_required` automation whose
+  profile holds `suggest_input` again (`redraftSkipped`, in
+  `dispatchOrQueueAutomation` and the queue drain): a restart or a reload
+  replays the rules for every waiting question. A draft never answers:
+  every surface sends it as a person's ordinary provide-input. Its feed
+  event (`input_suggested`) carries the drafting profile only, never the
+  text.
 - The **answers log** (`internal/answers`, `answers.jsonl` in the daemon's
   log directory, bounded 1000 entries / 180 days, redacted, its own lock) is
   NOT `State`: the `EventProvideInput` handler and the tracker-reply path
