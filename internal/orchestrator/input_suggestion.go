@@ -188,6 +188,7 @@ func (o *Orchestrator) recordAnswer(entry *InputRequiredEntry, answer, via strin
 			return
 		}
 		o.proposeRepeatedAnswer(l, stored)
+		o.proposeNeededFacts(l, stored)
 	}, nil)
 }
 
@@ -210,13 +211,8 @@ func (o *Orchestrator) proposeRepeatedAnswer(l *answers.Log, latest answers.Entr
 	if !ok {
 		return
 	}
-	lc := o.cfg.Memory.Lessons
 	store := memory.Store{WorkflowPath: o.cfg.WorkflowPath}
-	opts := memory.ProposeOptions{Scope: memory.Scope(lc.Scope), AutoApprove: map[memory.Scope]bool{
-		memory.ScopePrivate: lc.AutoApprove(string(memory.ScopePrivate)),
-		memory.ScopeProject: lc.AutoApprove(string(memory.ScopeProject)),
-	}}
-	res, err := store.ProposeLesson(memory.RepeatedAnswerEntry(rep.Question, rep.Answer, rep.Issues), opts)
+	res, err := store.ProposeLesson(memory.RepeatedAnswerEntry(rep.Question, rep.Answer, rep.Issues), o.lessonProposeOptions())
 	if err != nil {
 		slog.Warn("orchestrator: repeated answer not proposed as memory", "identifier", latest.Identifier, "error", err)
 		return
