@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -44,15 +45,18 @@ const (
 const maxRequestRefs = 500
 
 // requestRef is where one waiting request's messages are: the question's
-// and, once posted, the draft's thread reply. drafted records that a draft
-// was shown (in the thread, or already in the question's own box), so it
-// is posted once.
+// and, once posted, the draft's thread reply. channel is the destination
+// as configured (a channel ID, or a user ID for the app's DM) and
+// conversation the one Slack posted in (a DM's D… ID for a user ID), which
+// chat.update needs. drafted records that a draft was shown (in the
+// thread, or already in the question's own box), so it is posted once.
 type requestRef struct {
-	channel  string
-	question string
-	draft    string
-	drafted  bool
-	expires  time.Time
+	channel      string
+	conversation string
+	question     string
+	draft        string
+	drafted      bool
+	expires      time.Time
 }
 
 // requestKey names a waiting request: its project, issue and run.
@@ -61,8 +65,9 @@ func requestKey(project, identifier, runID string) string {
 }
 
 // remember records where a request's message was posted: the question's
-// (draft false) or the draft's thread reply (draft true).
-func (c *Channel) remember(key, channel, ts string, draft, drafted bool) {
+// (draft false) or the draft's thread reply (draft true), sent to channel
+// and posted in conversation (chat.postMessage's answer).
+func (c *Channel) remember(key, channel, conversation, ts string, draft, drafted bool) {
 	if key == "" || ts == "" {
 		return
 	}
@@ -78,7 +83,7 @@ func (c *Channel) remember(key, channel, ts string, draft, drafted bool) {
 	if r.channel != "" && r.channel != channel {
 		r = requestRef{} // routed to another channel since: start again there
 	}
-	r.channel = channel
+	r.channel, r.conversation = channel, cmp.Or(conversation, channel)
 	if draft {
 		r.draft = ts
 	} else {
@@ -274,8 +279,9 @@ func (c *Channel) markOthersDone(ctx context.Context, a action, answeredTS strin
 		if ts == "" || ts == answeredTS {
 			continue
 		}
-		if err := c.updateMessage(ctx, r.channel, ts, msg); err != nil {
-			c.log.Debug("hub: slack: could not update the request's other message", "error", err)
+		if err := c.updateMessage(ctx, r.conversation, ts, msg); err != nil {
+			c.log.Warn("hub: slack: could not mark the request's other message answered",
+				"project", a.Project, "issue", a.Identifier, "error", err)
 		}
 	}
 }

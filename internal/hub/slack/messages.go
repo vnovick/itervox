@@ -142,7 +142,7 @@ func (c *Channel) Send(ctx context.Context, n hub.Notification) error {
 			}
 			return err
 		}
-		c.remember(msg.request, g.channel, posted.TS, msg.draft, msg.drafted)
+		c.remember(msg.request, g.channel, posted.Channel, posted.TS, msg.draft, msg.drafted)
 	}
 	return nil
 }

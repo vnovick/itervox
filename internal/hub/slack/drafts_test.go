@@ -145,6 +145,42 @@ func TestSlackQuestionBoxAnswerMarksTheDraftAnswered(t *testing.T) {
 	assert.Len(t, alpha.writes(), 1, "the question was answered once")
 }
 
+// TestSlackDraftInADMMarksBothMessagesAnswered: a project routed to a
+// user ID posts in the app's DM with that person, and Slack updates a DM
+// message only by the conversation's ID (D…), never the user ID. Whichever
+// box answers, both messages are marked answered in that conversation.
+func TestSlackDraftInADMMarksBothMessagesAnswered(t *testing.T) {
+	for _, from := range []string{"draft", "question"} {
+		t.Run("answered from the "+from, func(t *testing.T) {
+			r := newRig(t, func(c *Config) { c.Channels = map[string]string{"alpha": "U0ALICE"} }, "alpha")
+			alpha := r.members.project("alpha")
+			alpha.set(func() { alpha.pending["ENG-1"] = "Which database?" })
+			r.send(inputNotification("alpha", "ENG-1"))
+			question := r.lastPost()
+			alpha.set(func() { alpha.drafts["ENG-1"] = map[string]any{"text": "Postgres"} })
+			r.send(draftNotification("alpha", "ENG-1"))
+			draft := r.lastPost()
+			require.Equal(t, "D0ALICE", question.Channel, "a user ID posts in the app's DM")
+			require.Equal(t, question.TS, draft.ThreadTS, "the draft is in the question's thread")
+
+			box := draft
+			if from == "question" {
+				box = question
+			}
+			r.click("e1", "U0ALLOWED", actionReply, control(t, box, actionReply), "Postgres", box)
+			r.waitWrites(alpha, 1)
+			var updates []postedMsg
+			require.Eventually(t, func() bool { _, updates, _, _ = r.slack.snapshot(); return len(updates) >= 2 },
+				5*time.Second, 10*time.Millisecond, "both messages are marked answered")
+			marked := map[string]string{}
+			for _, u := range updates {
+				marked[u.TS] = u.Channel
+			}
+			assert.Equal(t, map[string]string{question.TS: "D0ALICE", draft.TS: "D0ALICE"}, marked)
+		})
+	}
+}
+
 // TestSlackDraftAlreadyThereFillsTheQuestionsBox: when the draft is there
 // as the question's message is built (a retry after Slack was unreachable),
 // the question's own box opens with it and no thread reply follows.

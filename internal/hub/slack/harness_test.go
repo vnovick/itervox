@@ -113,6 +113,16 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 			body, _ := io.ReadAll(r.Body)
 			require.NoError(t, json.Unmarshal(body, &m))
 			m.Method = method
+			// Like Slack: a user ID posts in the app's DM with that user, and
+			// the answer names that conversation (D…); chat.update takes the
+			// conversation's ID only.
+			if strings.HasPrefix(m.Channel, "U") || strings.HasPrefix(m.Channel, "W") {
+				if method == "chat.update" {
+					writeAPI(w, map[string]any{"ok": false, "error": "channel_not_found"})
+					return
+				}
+				m.Channel = "D" + m.Channel[1:]
+			}
 			f.mu.Lock()
 			f.seq++
 			if method == "chat.postMessage" {
