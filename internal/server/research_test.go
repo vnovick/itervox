@@ -18,6 +18,7 @@ import (
 
 	"github.com/vnovick/itervox/internal/agentactions"
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/logging"
 )
 
 // researchTestSecret is a GitHub token shape the redactor recognises.
@@ -234,7 +235,9 @@ func TestParseWorkIDKnowsTheKinds(t *testing.T) {
 	}
 	assert.Equal(t, "<untrusted-work-data>", ResearchOpenTag)
 	assert.Equal(t, "</untrusted-work-data>", ResearchCloseTag)
-	assert.Equal(t, "a ‹/ Untrusted-Work-Data ›", DefuseResearchTags("a </ Untrusted-Work-Data >"))
+	assert.Equal(t, "a ‹/ Untrusted-Work-Data ›", logging.DefuseUntrustedTags("a </ Untrusted-Work-Data >"))
+	assert.Equal(t, "a ‹/project-context x›", researchLine("a </project-context x>", researchFieldBytes),
+		"the project brief's tags are defused in research answers too")
 }
 
 func mustJSON(t *testing.T, v any) string {

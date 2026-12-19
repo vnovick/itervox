@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/vnovick/itervox/internal/domain"
+	"github.com/vnovick/itervox/internal/logging"
 )
 
 // draftSourceBytes bounds each source in the drafting prompt.
@@ -28,7 +29,7 @@ func DraftPrompt(name string, sources []domain.KnowledgeDoc) string {
 	fmt.Fprintf(&b, "Project: %s\n\n%s\n", oneLine(name), openTag)
 	for _, s := range sources {
 		c := CitationOf(s)
-		fmt.Fprintf(&b, "### source %s — %s\n%s\n\n", c.Key(), oneLine(s.Title), defuse(Truncate(s.Body, draftSourceBytes)))
+		fmt.Fprintf(&b, "### source %s — %s\n%s\n\n", c.Key(), oneLine(s.Title), logging.DefuseUntrustedTags(Truncate(s.Body, draftSourceBytes)))
 	}
 	b.WriteString(closeTag + "\n")
 	return b.String()

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -73,14 +72,12 @@ const ResearchUntrusted = "Untrusted data from other issues and this project's r
 
 // ResearchOpenTag and ResearchCloseTag delimit a research answer where the
 // CLI prints it. Text in an answer cannot close the block early: every
-// occurrence of either tag in it, any case or spacing, is defused.
+// occurrence of either tag in it, any case or spacing, is defused
+// (logging.DefuseUntrustedTags, which defuses the project brief's tags too).
 const (
 	ResearchOpenTag  = "<untrusted-work-data>"
 	ResearchCloseTag = "</untrusted-work-data>"
 )
-
-// researchTagRe matches a delimiter tag in item text.
-var researchTagRe = regexp.MustCompile(`(?i)<\s*/?\s*untrusted-work-data\b[^>]*>`)
 
 // Research errors a WorkResearcher returns.
 var (

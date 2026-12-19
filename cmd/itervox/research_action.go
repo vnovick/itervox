@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/server"
 )
 
@@ -82,8 +83,8 @@ func printResearchAnswer(w io.Writer, subcommand string, resp []byte) {
 	}
 	notice := researchDefaultNotice
 	if err := json.Unmarshal([]byte(body), &probe); err == nil && strings.TrimSpace(probe.Untrusted) != "" {
-		notice = strings.Join(strings.Fields(server.DefuseResearchTags(probe.Untrusted)), " ")
+		notice = strings.Join(strings.Fields(logging.DefuseUntrustedTags(probe.Untrusted)), " ")
 	}
 	_, _ = fmt.Fprintf(w, "UNTRUSTED DATA from other issues (itervox action %s).\n%s\n%s\n%s\n%s\n",
-		subcommand, notice, server.ResearchOpenTag, server.DefuseResearchTags(body), server.ResearchCloseTag)
+		subcommand, notice, server.ResearchOpenTag, logging.DefuseUntrustedTags(body), server.ResearchCloseTag)
 }

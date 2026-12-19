@@ -95,7 +95,7 @@ func boundWorkRead(v WorkReadView) WorkReadView {
 // Redaction comes before the cut, and the bound that keeps redaction cheap
 // cuts between words (ResearchBound), so no cut leaves half a secret.
 func researchLine(s string, maxBytes int) string {
-	s = DefuseResearchTags(logging.RedactString(ResearchBound(s, 2*maxBytes)))
+	s = logging.DefuseUntrustedTags(logging.RedactString(ResearchBound(s, 2*maxBytes)))
 	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 	s, _ = cutResearch(s, maxBytes)
 	return s
@@ -106,7 +106,7 @@ func researchLine(s string, maxBytes int) string {
 // maxBytes on a rune boundary, as researchLine. cut reports a cut.
 func researchText(s string, maxBytes int) (text string, cut bool) {
 	bounded := ResearchBound(s, 2*maxBytes)
-	clean := DefuseResearchTags(logging.RedactString(bounded))
+	clean := logging.DefuseUntrustedTags(logging.RedactString(bounded))
 	clean = strings.ReplaceAll(clean, "\r\n", "\n")
 	clean = strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' || !unicode.IsControl(r) {
@@ -142,15 +142,6 @@ func cutResearch(s string, maxBytes int) (string, bool) {
 	}
 	const ellipsis = "…"
 	return strings.TrimSpace(issueplan.Cut(s, max(0, maxBytes-len(ellipsis)))) + ellipsis, true
-}
-
-// DefuseResearchTags neutralizes the delimiter tags (ResearchOpenTag,
-// ResearchCloseTag) inside s, any case or spacing, so s cannot end or start
-// a delimited block.
-func DefuseResearchTags(s string) string {
-	return researchTagRe.ReplaceAllStringFunc(s, func(m string) string {
-		return strings.NewReplacer("<", "‹", ">", "›").Replace(m)
-	})
 }
 
 // researchLink keeps an http(s) URL with a host, redacted; anything else
