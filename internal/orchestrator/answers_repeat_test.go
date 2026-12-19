@@ -163,3 +163,19 @@ func TestAnswersGoroutineFailuresAreRecorded(t *testing.T) {
 	assert.Equal(t, []string{"persist", "lessons", "ENG-9"}, []string{string(got[0].Kind), got[0].Source, got[0].Identifier})
 	assert.Contains(t, got[0].Message, "repeated answer not proposed as memory")
 }
+
+// TestRepeatedAnswerFollowsTheLessonsAutoApproval: a repeated answer is
+// proposed the way every lesson is (lessonProposeOptions): with
+// memory.lessons.auto_approve on for its scope, it is approved at once.
+func TestRepeatedAnswerFollowsTheLessonsAutoApproval(t *testing.T) {
+	f := newLessonFixture(t, &agenttest.FakeRunner{})
+	f.cfg.Memory.Lessons.AutoApprovePrivate = true
+	f.o.SetAnswersLog(answers.New(filepath.Join(t.TempDir(), answers.FileName)))
+	for _, id := range []string{"ENG-1", "ENG-4", "ENG-9"} {
+		answerOn(f, id, "Which port does the API listen on?", "The API listens on port 8080.", "dashboard")
+	}
+	got := repeatedAnswerLessons(f)
+	require.Len(t, got, 1)
+	assert.Equal(t, memory.StatusActive, got[0].Status)
+	assert.Equal(t, []string{"lesson_proposed:approved"}, feedKinds(f.o))
+}

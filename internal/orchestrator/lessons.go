@@ -291,13 +291,7 @@ func (o *Orchestrator) proposeLesson(state *State, cand memory.Candidate, now ti
 	}
 	plan := o.lessonDraftPlan()
 	store := memory.Store{WorkflowPath: o.cfg.WorkflowPath}
-	// Auto-approval follows the scope the lesson lands in, decided by the
-	// store (a private proposal falls back to the project file when private
-	// memory is off): each scope's own auto_approve setting.
-	opts := memory.ProposeOptions{Scope: memory.Scope(lc.Scope), AutoApprove: map[memory.Scope]bool{
-		memory.ScopePrivate: lc.AutoApprove(string(memory.ScopePrivate)),
-		memory.ScopeProject: lc.AutoApprove(string(memory.ScopeProject)),
-	}}
+	opts := o.lessonProposeOptions()
 	ctx := context.Background()
 	if p := o.runCtx.Load(); p != nil {
 		ctx = *p
@@ -315,6 +309,18 @@ func (o *Orchestrator) proposeLesson(state *State, cand memory.Candidate, now ti
 			Identifier: identifier, ReservedAt: now, Err: fmt.Errorf("lesson drafting panicked"),
 		}}, identifier)
 	})
+}
+
+// lessonProposeOptions is how every lesson is proposed (memory.lessons).
+// Auto-approval follows the scope the lesson lands in, decided by the
+// store (a private proposal falls back to the project file when private
+// memory is off): each scope's own auto_approve setting.
+func (o *Orchestrator) lessonProposeOptions() memory.ProposeOptions {
+	lc := o.cfg.Memory.Lessons
+	return memory.ProposeOptions{Scope: memory.Scope(lc.Scope), AutoApprove: map[memory.Scope]bool{
+		memory.ScopePrivate: lc.AutoApprove(string(memory.ScopePrivate)),
+		memory.ScopeProject: lc.AutoApprove(string(memory.ScopeProject)),
+	}}
 }
 
 // takeLessonSlot reserves one of the issue's proposals in the rate-limit
