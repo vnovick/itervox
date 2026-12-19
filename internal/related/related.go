@@ -11,11 +11,12 @@
 // retry, against the diffs of other live runs and the files in recent
 // plans), answered questions (an AnswerSource over the answers log) and text
 // similarity (BM25 over what work changes first, then over issue titles and
-// descriptions).
+// descriptions; fused with the issues' embeddings by reciprocal rank when
+// the index was given vectors, embed.go).
 //
 // An Index is built off the event loop from a Corpus and never changed
-// afterwards, so Select is safe from any goroutine. Nothing here reads a
-// tracker, a file or the network.
+// afterwards (WithVectors returns a new one), so Select is safe from any
+// goroutine. Nothing here reads a tracker, a file or the network.
 package related
 
 import (
@@ -24,6 +25,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/vnovick/itervox/internal/memory"
 )
 
 // Kinds of signal an item was picked by, strongest first.
@@ -134,6 +137,12 @@ type Index struct {
 	// reverse lists, per identifier, the issues whose tracker blockers name
 	// it.
 	reverse map[string][]Link
+	// hybrid: the selections fuse embeddings into the text matches
+	// (WithVectors). vectors is how many entries have one, and centered
+	// whether they are stored less their mean (embed.go).
+	hybrid   bool
+	vectors  int
+	centered bool
 }
 
 // entry is one indexed issue.
@@ -152,6 +161,10 @@ type entry struct {
 	// diff is the files the issue's worktree changes.
 	diff fileSet
 	pr   *PR
+	// vec is the embedding of the issue's EmbedText, centered when the
+	// index is (hasVec: it has one).
+	vec    memory.Vector
+	hasVec bool
 }
 
 // BuiltAt is when the index was built.

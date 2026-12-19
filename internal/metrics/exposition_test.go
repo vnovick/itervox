@@ -174,6 +174,7 @@ func TestExpositionIsStrictlyValid(t *testing.T) {
 	GoroutinePanic()
 	EventDropped()
 	MemoryEmbeddingFallback("timeout")
+	RelatedEmbeddingFallback("not_ready")
 
 	var b strings.Builder
 	require.NoError(t, WriteText(&b, sampleView()))
@@ -183,7 +184,7 @@ func TestExpositionIsStrictlyValid(t *testing.T) {
 		"itervox_workers_running", "itervox_worker_exits_total", "itervox_tracker_requests_total",
 		"itervox_goroutine_panics_total", "itervox_events_dropped_total", "itervox_tracker_rate_limited_until_seconds",
 		"itervox_persist_write_errors_total", "itervox_outbox_entries", "itervox_dispatch_ticks_total",
-		"itervox_memory_embedding_fallbacks_total",
+		"itervox_memory_embedding_fallbacks_total", "itervox_related_embedding_fallbacks_total",
 	} {
 		require.Contains(t, fams, name)
 		require.NotEmpty(t, fams[name].samples, "family %s must have a sample", name)
@@ -195,6 +196,7 @@ func TestExpositionIsStrictlyValid(t *testing.T) {
 	assert.Equal(t, 1.0, fams["itervox_goroutine_panics_total"].samples[""])
 	assert.Equal(t, 1.0, fams["itervox_events_dropped_total"].samples[""])
 	assert.Equal(t, 1.0, fams["itervox_memory_embedding_fallbacks_total"].samples[`{reason="timeout"}`])
+	assert.Equal(t, 1.0, fams["itervox_related_embedding_fallbacks_total"].samples[`{reason="not_ready"}`])
 	assert.Equal(t, 1_790_000_000.0, fams["itervox_tracker_rate_limited_until_seconds"].samples[`{adapter="linear"}`])
 	assert.Equal(t, 7.0, fams["itervox_persist_write_errors_total"].samples[""])
 	assert.Equal(t, 3.0, fams["itervox_dispatch_ticks_total"].samples[`{bound="slot"}`])
