@@ -25,10 +25,10 @@ import (
 // own lock, NOT State:
 //
 //   - A build is asked for by a nudge (non-blocking, coalescing): at Run
-//     start, after every successful tracker poll (the poll goroutine hands
-//     its issues over first), at every run's exit (handoffs and diffs
-//     changed) and by NoteRelatedWorkChanged (plans, answers). Builds are at
-//     least relatedRebuildGap apart.
+//     start, after every successful tracker poll the event loop accepts
+//     (which hands its issues over first), at every run's exit (handoffs
+//     and diffs changed) and by NoteRelatedWorkChanged (plans, answers).
+//     Builds are at least relatedRebuildGap apart.
 //   - A build reads the published snapshot (running, retrying, paused and
 //     waiting runs, the PR outcome ledger), the tracked issues
 //     (RelatedSources.Issues when the tracker lists from this machine, else
@@ -151,7 +151,9 @@ func (o *Orchestrator) NoteRelatedWorkChanged() { o.nudgeRelated() }
 
 // noteRelatedPoll asks for a build after a successful poll, handing the
 // poll's issues to the index when no issue listing is wired (with one, the
-// listing holds them already). The poll goroutine calls it, never the loop.
+// listing holds them already). The event loop calls it for a poll it
+// accepted (applyTrackerPoll), so a late poll the watchdog gave up on never
+// replaces a newer one's issues: a brief lock and a copy, no I/O.
 func (o *Orchestrator) noteRelatedPoll(res *trackerPollResult) {
 	if !o.relatedOn() || res == nil || !res.FetchRan || res.FetchErr != nil {
 		return

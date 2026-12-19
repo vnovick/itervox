@@ -710,3 +710,75 @@ func TestRelatedIssueTerminalMatchesDomainPredicate(t *testing.T) {
 		assert.Equal(t, domain.IsTerminalState(c.state, c.terminal), got, "%q in %q", c.state, c.terminal)
 	}
 }
+
+// lateFirstListTracker answers its first candidate list read with what it
+// read at the start, but only once released, ignoring its context (a read
+// the poll watchdog gives up on); later reads answer at once.
+type lateFirstListTracker struct {
+	*tracker.MemoryTracker
+	calls   atomic.Int32
+	read    chan struct{}
+	release chan struct{}
+}
+
+func (l *lateFirstListTracker) FetchCandidateIssues(ctx context.Context) ([]domain.Issue, error) {
+	issues, err := l.MemoryTracker.FetchCandidateIssues(ctx)
+	if l.calls.Add(1) == 1 {
+		close(l.read)
+		<-l.release
+	}
+	return issues, err
+}
+
+// TestRelatedPollKeepsTheAcceptedPollsIssues: with no issue listing wired,
+// related work keeps the issues of the poll the event loop accepted, never
+// those of a poll it dropped as stale (the watchdog released it and a newer
+// poll finished first), so dispatch and related work go by the same poll.
+func TestRelatedPollKeepsTheAcceptedPollsIssues(t *testing.T) {
+	cfg := stallTestCfg()
+	cfg.Related = relatedOnCfg()
+	at := time.Now().Add(-time.Hour)
+	tr := &lateFirstListTracker{read: make(chan struct{}), release: make(chan struct{}),
+		MemoryTracker: tracker.NewMemoryTracker([]domain.Issue{
+			{ID: "id1", Identifier: "ENG-1", Title: "Export orders as CSV", State: "Todo", UpdatedAt: &at},
+			{ID: "id2", Identifier: "ENG-2", Title: "CSV export is slow", State: "Todo", UpdatedAt: &at},
+		}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)}
+	o := New(cfg, tr, nil, nil)
+	o.SetRelatedSources(RelatedSources{}) // a remote tracker: the polls are the corpus
+	o.trackerReadBudgetOverride = time.Second
+	ctx := t.Context()
+	state := NewState(cfg)
+	state.DispatchPaused = DispatchPause{Active: true} // the test is about the list, not dispatch
+	polled := func() []string {
+		var ids []string
+		for _, is := range o.relatedIdx.polledIssues() {
+			ids = append(ids, is.Identifier)
+		}
+		return ids
+	}
+
+	// Poll A reads ENG-1 and ENG-2, then hangs past its deadline: the
+	// watchdog releases it.
+	reqA := o.planTrackerPoll(&state, time.Now())
+	require.NotNil(t, reqA)
+	o.startTrackerPoll(ctx, &state, reqA)
+	<-tr.read
+	o.reclaimStuckTrackerReads(&state, time.Now().Add(time.Second+trackerReadWatchdogGrace+time.Second))
+	require.False(t, state.TrackerPoll.InFlight)
+
+	// ENG-2 is finished meanwhile; poll B reads ENG-1 alone and is accepted.
+	tr.SetIssueState("id2", "Done")
+	reqB := o.planTrackerPoll(&state, time.Now())
+	require.NotNil(t, reqB)
+	o.startTrackerPoll(ctx, &state, reqB)
+	state = o.applyTrackerPoll(ctx, state, (<-o.events).TrackerPoll, claimsOffLoop)
+	require.Equal(t, []string{"ENG-1"}, polled())
+
+	// Poll A answers late: the loop drops it, and so does related work.
+	close(tr.release)
+	before := state.TrackerPoll.LastFinishedAt
+	state = o.applyTrackerPoll(ctx, state, (<-o.events).TrackerPoll, claimsOffLoop)
+	require.Equal(t, before, state.TrackerPoll.LastFinishedAt, "the loop dropped the late poll")
+	assert.Equal(t, []string{"ENG-1"}, polled(), "related work keeps the accepted poll's issues")
+	o.trackerReadsWg.Wait()
+}

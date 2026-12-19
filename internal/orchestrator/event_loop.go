@@ -294,6 +294,7 @@ func (o *Orchestrator) applyTrackerPoll(ctx context.Context, state State, res *t
 		return state
 	}
 	state = o.recordPollSuccess(state, now)
+	o.noteRelatedPoll(res) // related work: this accepted poll's issues, then a build soon
 	issues := res.Issues
 	observeKnowledgeProjects(&state, issues, now) // project brief
 
