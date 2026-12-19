@@ -1,10 +1,5 @@
 package memory
 
-import (
-	"strings"
-	"unicode"
-)
-
 // Generic text search over memory's BM25, for callers that rank texts that
 // are not memory entries (the research agent action ranks the project's
 // issues, plans, handoffs, pull requests and answered questions with the
@@ -46,39 +41,19 @@ func ScoreTexts(query string, docs [][]WeightedText) []float64 {
 // text around the first one.
 func MatchSpans(text, query string, limit int) [][2]int {
 	want := map[string]bool{}
-	for _, w := range tokens(truncateBytes(strings.TrimSpace(query), MaxSearchQueryBytes)) {
-		want[w] = true
+	for _, q := range queryTerms(SearchTarget(query, "")) {
+		want[q.word] = true
 	}
 	if len(want) == 0 {
 		return nil
 	}
 	var out [][2]int
-	start := -1
-	flush := func(end int) bool {
-		if start < 0 {
-			return false
+	eachWord(text, func(w string, start, end int) bool {
+		if want[stem(w)] {
+			out = append(out, [2]int{start, end})
 		}
-		w := strings.ToLower(text[start:end])
-		s := start
-		start = -1
-		if len(w) < 3 || stopWords[w] || !want[stem(w)] {
-			return false
-		}
-		out = append(out, [2]int{s, end})
-		return limit > 0 && len(out) >= limit
-	}
-	for i, r := range text {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			if start < 0 {
-				start = i
-			}
-			continue
-		}
-		if flush(i) {
-			return out
-		}
-	}
-	flush(len(text))
+		return limit <= 0 || len(out) < limit
+	})
 	return out
 }
 

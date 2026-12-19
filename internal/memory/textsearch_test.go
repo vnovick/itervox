@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -69,6 +70,45 @@ func TestMatchSpansFindsTheMatchingWords(t *testing.T) {
 	assert.Len(t, MatchSpans(text, "round", 1), 1, "the limit")
 	assert.Nil(t, MatchSpans(text, "a an", 0), "no searchable word")
 	assert.Empty(t, MatchSpans(text, "kubernetes", 0))
+}
+
+// TestMatchSpansAgreesWithTextTerms: MatchSpans finds exactly the words
+// the ranking reads (TextTerms) whose stem is a query term, and a text
+// scores above 0 exactly when it has a span, so a search-work snippet
+// always shows the match its score came from. Short words, stop words,
+// digits, case, non-ASCII letters and invalid bytes included.
+func TestMatchSpansAgreesWithTextTerms(t *testing.T) {
+	texts := []string{
+		"Settings page: polish the UI spacing and the CSV export",
+		"Export the csv_export_handler.go file at https://example.com/a/b/exports.csv",
+		"K\u212a kelvin İstanbul STRASSE straße ẞ Ωmega naïve café ünï",
+		"Retries retried retrying: the uploader's retry loop; not now, no",
+		"go to db in an ui of it at 42 4242 v2 x1y2z3",
+		"invalid \xff\xfe bytes \xc3 between words",
+		"",
+	}
+	queries := []string{"export csv", "ui polish", "retry upload", "kelvin istanbul strasse naive cafe", "4242 x1y2z3 db", "bytes words", "the and of", "uploader"}
+	for _, text := range texts {
+		for _, query := range queries {
+			want := map[string]bool{}
+			for _, q := range queryTerms(SearchTarget(query, "")) {
+				want[q.word] = true
+			}
+			var ranked []string
+			for _, term := range TextTerms(text) {
+				if want[term.Stem] {
+					ranked = append(ranked, term.Word)
+				}
+			}
+			var spans []string
+			for _, sp := range MatchSpans(text, query, 0) {
+				spans = append(spans, strings.ToLower(text[sp[0]:sp[1]]))
+			}
+			assert.Equal(t, ranked, spans, "text %q, query %q", text, query)
+			score := ScoreTexts(query, [][]WeightedText{{{Text: text, Weight: 1}}, {{Text: "unrelated filler", Weight: 1}}})[0]
+			assert.Equal(t, score > 0, len(spans) > 0, "text %q, query %q: score %v", text, query, score)
+		}
+	}
 }
 
 // TestApplicableEntriesFiltersLikeSelection: only active entries in scope
