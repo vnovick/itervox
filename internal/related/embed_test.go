@@ -246,6 +246,12 @@ func TestEmbeddableListsTheLiveIssuesNewestFirst(t *testing.T) {
 	var nilIndex *Index
 	assert.Nil(t, nilIndex.Embeddable())
 	assert.Nil(t, nilIndex.WithVectors(nil))
+
+	// A finished, old issue is never embedded, so its own selection has no
+	// vector to miss: nothing is counted.
+	before := metrics.RelatedEmbeddingFallbackCount(fallbackNotReady)
+	_ = x.WithVectors(nil).Select(Query{Identifier: "C-1", Title: "Stale"}, 5)
+	assert.Equal(t, before, metrics.RelatedEmbeddingFallbackCount(fallbackNotReady))
 }
 
 // BenchmarkSelectLargeCorpusHybrid is BenchmarkSelectLargeCorpus with a

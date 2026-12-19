@@ -155,12 +155,15 @@ func centered(v memory.Vector, mean []float64) memory.Vector {
 // queryVector is the vector of q's own issue, as the index holds it, and
 // its entry: only while q's text is the indexed one, since a vector stands
 // for the text it was computed from. A hybrid index without one counts a
-// fallback.
+// fallback, unless the issue is finished and old: it is never embedded.
 func (x *Index) queryVector(q Query) (memory.Vector, int, bool) {
 	if !x.hybrid {
 		return memory.Vector{}, -1, false
 	}
 	i, ok := x.byID[q.Identifier]
+	if ok && x.entries[i].stale {
+		return memory.Vector{}, -1, false
+	}
 	if ok && x.entries[i].hasVec && EmbedText(q.Title, q.Description) == EmbedText(x.entries[i].Title, x.entries[i].Description) {
 		return x.entries[i].vec, i, true
 	}
