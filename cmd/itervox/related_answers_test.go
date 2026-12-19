@@ -20,7 +20,9 @@ import (
 // nothing for an empty query or before the log was read.
 func TestRelatedWorkFindsAnsweredQuestions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), answers.FileName)
-	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	// Recent, relative to now: the log drops entries older than
+	// answers.MaxAge, so a fixed date would make this test fail later on.
+	at := time.Now().UTC().Add(-time.Hour)
 	seed := answers.New(path)
 	for _, e := range []answers.Entry{
 		{At: at, Identifier: "ENG-1", Question: "Do invoice totals include tax?", Answer: "Invoice totals include tax.", Via: "slack"},
