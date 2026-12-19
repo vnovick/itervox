@@ -182,9 +182,15 @@ With embeddings, only the index goroutine calls the endpoint. A build
 publishes its index with the vectors already cached, then embeds what they
 miss (at most 256 texts, the most recently active issues first, within 10 s,
 each request bounded by `memory.embeddings.timeout_ms`) and publishes again.
-Vectors are cached in memory by a hash of the embedder and the text, so an
-unchanged issue is never embedded again; a failed request leaves the cache
-as it was and is counted. A restart embeds again.
+Vectors are cached by a hash of the embedder and the text, so an unchanged
+issue is never embedded again; a failed request leaves the cache as it was
+and is counted. The cache survives a restart: the index goroutine reads it
+from `.itervox/runtime/related-vectors.json` (gitignored; memory's vector
+cache format, which records the embedder, so another model reuses nothing)
+once, before its first build, and writes it after a build that added or
+dropped vectors: at most 5000, those of the most recently active issues
+first, all of one size. A missing, corrupt or unreadable file is an empty
+cache; a failed write keeps the cache and is warned about once.
 
 ### 3.4 Cost
 
@@ -192,7 +198,8 @@ No model calls without hybrid search. With it, one embeddings request per
 64 new or edited issue texts, on the index goroutine, at most 256 texts a
 build. Memory: one inverted index over the tracked issues (titles and
 descriptions are already in the store file), and with hybrid search one int8
-vector per issue that is not finished and old.
+vector per issue that is not finished and old, up to 5000 of them also on
+disk.
 
 ## 4. Layer 2: the manager answers with research
 
@@ -473,7 +480,9 @@ ready-to-send reply, for the people who turn it on:
     gets the new evidence there, and a repeated answer that a brief holds
     or proposes is not proposed as memory.
   - **Feed.** `brief_proposed` (the issue, the project, `proposed` or
-    `merged`) or `lesson_proposed`, never the text.
+    `merged`) or `lesson_proposed`, never the text. The hub turns each into
+    a notification kind of the same name, off by default and batched: a
+    brief proposal reads "<project> has a brief proposal to review".
 
 Nothing the manager learns reaches a prompt without an approval.
 

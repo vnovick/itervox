@@ -178,7 +178,7 @@ func (s *Semantic) load() {
 		if done {
 			continue
 		}
-		vecs, err := readVectorCache(VectorCachePath(s.workflowPath, sc), s.embedder.Name())
+		vecs, err := ReadVectorCache(VectorCachePath(s.workflowPath, sc), s.embedder.Name())
 		s.mu.Lock()
 		if err != nil {
 			first := !s.loadFailing[sc]
@@ -355,7 +355,7 @@ func (s *Semantic) warmEntriesLocked(ctx context.Context) error {
 		}
 		loaded := s.loaded[sc]
 		s.mu.Unlock()
-		have, herr := readVectorCache(path, name)
+		have, herr := ReadVectorCache(path, name)
 		switch {
 		case herr != nil || !loaded:
 			// The file could not be read, now or when it was loaded: it
@@ -367,7 +367,7 @@ func (s *Semantic) warmEntriesLocked(ctx context.Context) error {
 		case sameKeys(have, want):
 			continue
 		}
-		err := writeVectorCache(path, name, want, filePerm(sc))
+		err := WriteVectorCache(path, name, want, filePerm(sc))
 		s.noteCacheWrite(sc, err)
 		if err == nil && (herr != nil || !loaded) {
 			if herr != nil {

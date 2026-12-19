@@ -484,7 +484,8 @@ type Orchestrator struct {
 	relatedSources RelatedSources
 	// relatedEmb is related work's embeddings cache (related_embed.go): nil
 	// unless related work is on and hybrid search is configured. Set in New;
-	// only the index goroutine calls the endpoint.
+	// only the index goroutine calls the endpoint and reads or writes its
+	// file (.itervox/runtime/related-vectors.json).
 	relatedEmb *relatedEmbeddings
 	// enforceMu serializes AcceptLessonEnforcement (HTTP goroutines, never
 	// the loop) and guards enforceCreated: the "Enforce:" issues created
@@ -609,6 +610,7 @@ func New(cfg *config.Config, tr tracker.Tracker, runner agent.Runner, wm workspa
 		relatedEmb:        newRelatedEmbeddings(cfg),
 	}
 	o.memorySemantic.OnCacheWriteFailure(o.recordVectorCacheFailure)
+	o.relatedEmb.setOnWriteFailure(o.recordRelatedVectorFailure)
 	return o
 }
 

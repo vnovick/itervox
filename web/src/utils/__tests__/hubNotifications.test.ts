@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  KIND_LABELS,
   effectiveRoute,
   matrixProjects,
   setSnooze,
@@ -42,6 +43,22 @@ describe('hubNotifications', () => {
     expect(snoozedUntil(s, 'alpha', Date.parse('2026-10-22T10:00:00Z'))).toBeNull();
     expect(snoozedUntil(setSnooze(s, 'alpha', null), 'alpha', now)).toBeNull();
     expect(snoozedUntil(setSnooze(BASE, 'x', 'garbage'), 'x', now)).toBeNull();
+  });
+
+  it('labels every kind the hub routes, the brief proposal too', () => {
+    // internal/hub NotificationKinds, in display order.
+    expect(Object.keys(KIND_LABELS)).toEqual([
+      'input_required',
+      'guardrail_approval',
+      'input_suggested',
+      'run_failed',
+      'review_verdict',
+      'pr_merged',
+      'lesson_proposed',
+      'brief_proposed',
+      'dispatch_paused',
+    ]);
+    expect(KIND_LABELS.brief_proposed).toBe('Brief proposal');
   });
 
   it('lists members and projects with saved settings once, sorted', () => {

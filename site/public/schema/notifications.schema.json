@@ -73,6 +73,7 @@
         "review_verdict": { "$ref": "#/$defs/channelList" },
         "pr_merged": { "$ref": "#/$defs/channelList" },
         "lesson_proposed": { "$ref": "#/$defs/channelList" },
+        "brief_proposed": { "$ref": "#/$defs/channelList" },
         "dispatch_paused": { "$ref": "#/$defs/channelList" }
       }
     },
