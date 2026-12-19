@@ -127,25 +127,59 @@ func (s Store) Refresh(in RefreshInput) (RefreshResult, error) {
 	if brief != "" {
 		reason = "stale"
 	}
-	if res.DraftedBy == DraftedByTemplate && in.AutoApproveTemplate {
-		if err := s.WriteBrief(slug, text); err != nil {
-			return RefreshResult{}, err
-		}
-		if err := os.Remove(s.proposalPath(slug)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return RefreshResult{}, fmt.Errorf("knowledge: remove proposal: %w", err)
-		}
-		st.Staleness, seen = Staleness{}, text
+	written, err := s.writeRefreshed(Proposal{
+		Slug: slug, ProjectName: logging.RedactString(in.Context.Name), CreatedAt: now, DraftedBy: res.DraftedBy,
+		Fingerprint: fp, Reason: reason, Brief: text, Sources: cites,
+	}, res.DraftedBy == DraftedByTemplate && in.AutoApproveTemplate)
+	if err != nil {
+		return RefreshResult{}, err
+	}
+	if written != "" {
+		st.Staleness, seen = Staleness{}, written
 		res.Outcome = OutcomeApproved
 		return save(res)
 	}
-	if err := s.Propose(Proposal{
-		Slug: slug, ProjectName: logging.RedactString(in.Context.Name), CreatedAt: now, DraftedBy: res.DraftedBy,
-		Fingerprint: fp, Reason: reason, Brief: text, Sources: cites,
-	}); err != nil {
-		return RefreshResult{}, err
-	}
 	res.Outcome = OutcomeProposed
 	return save(res)
+}
+
+// writeRefreshed writes a refresh's brief as the pending proposal or, with
+// autoApprove, as the brief, carrying the section of answers over: the
+// pending proposal's when there is one (it may add answers a person has
+// not seen yet), else the approved brief's. A brief that would add answers
+// not yet approved is never written by itself: it becomes a proposal, so a
+// person reviews the answers with it. Under storeMu, so an answer
+// ProposeFact added while the refresh drafted is kept. It returns the
+// brief it wrote, "" when it wrote a proposal.
+func (s Store) writeRefreshed(p Proposal, autoApprove bool) (string, error) {
+	storeMu.Lock()
+	defer storeMu.Unlock()
+	brief, err := s.Brief(p.Slug)
+	if err != nil {
+		return "", err
+	}
+	approved := parseFacts(brief)
+	carried := approved
+	pending, err := s.Proposal(p.Slug)
+	if err != nil {
+		return "", err
+	}
+	if pending != nil {
+		carried = parseFacts(pending.Brief)
+	}
+	carried = boundFacts(carried)
+	p.Brief = withFacts(p.Brief, carried)
+	p.Sources = append(p.Sources, factCitations(carried)...)
+	if autoApprove && len(addedFacts(carried, approved)) == 0 {
+		if err := s.WriteBrief(p.Slug, p.Brief); err != nil {
+			return "", err
+		}
+		if err := os.Remove(s.proposalPath(p.Slug)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("knowledge: remove proposal: %w", err)
+		}
+		return p.Brief, nil
+	}
+	return "", writeJSON(s.proposalPath(p.Slug), p)
 }
 
 // RecordError writes a failed refresh into the status file, keeping the last
