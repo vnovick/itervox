@@ -54,43 +54,55 @@ func MatchHotspots(steps []Step, files, dirs []HotspotRow) map[string][]HotspotM
 	fileRank, dirRank := rowRanks(files), rowRanks(dirs)
 	var out map[string][]HotspotMatch
 	for _, s := range steps {
-		var ms []HotspotMatch
-		seen := map[string]int{} // row path → index in ms
+		var refs []rowRef
+		byRef := map[rowRef]*HotspotMatch{}
 		for _, f := range s.Files {
-			row, ok := matchRow(f, files, fileRank, dirs, dirRank)
+			ref, ok := matchRow(f, fileRank, dirRank)
 			if !ok {
 				continue
 			}
-			if i, dup := seen[row.Path]; dup {
-				ms[i].Files = append(ms[i].Files, f)
+			if m := byRef[ref]; m != nil {
+				m.Files = append(m.Files, f)
 				continue
 			}
-			seen[row.Path] = len(ms)
-			row.Issues = slices.Clone(row.Issues)
-			ms = append(ms, HotspotMatch{HotspotRow: row, Files: []string{f}})
+			rows := files
+			if ref.dir {
+				rows = dirs
+			}
+			m := &HotspotMatch{HotspotRow: rows[ref.rank], Files: []string{f}}
+			m.Issues = slices.Clone(m.Issues)
+			byRef[ref] = m
+			refs = append(refs, ref)
 		}
-		if len(ms) == 0 {
+		if len(refs) == 0 {
 			continue
 		}
-		slices.SortStableFunc(ms, func(a, b HotspotMatch) int {
-			ad, bd := strings.HasSuffix(a.Path, "/"), strings.HasSuffix(b.Path, "/")
-			if ad != bd {
-				if ad {
+		slices.SortFunc(refs, func(a, b rowRef) int {
+			if a.dir != b.dir {
+				if a.dir {
 					return 1
 				}
 				return -1
 			}
-			if ad {
-				return cmp.Compare(dirRank[a.Path], dirRank[b.Path])
-			}
-			return cmp.Compare(fileRank[a.Path], fileRank[b.Path])
+			return cmp.Compare(a.rank, b.rank)
 		})
+		ms := make([]HotspotMatch, len(refs))
+		for i, ref := range refs {
+			ms[i] = *byRef[ref]
+		}
 		if out == nil {
 			out = map[string][]HotspotMatch{}
 		}
 		out[s.ID] = ms
 	}
 	return out
+}
+
+// rowRef names a hotspot row: a directory row or a file row, and its
+// position in its list.
+type rowRef struct {
+	dir  bool
+	rank int
 }
 
 // rowRanks maps each row's path to its position (the first one wins).
@@ -106,29 +118,29 @@ func rowRanks(rows []HotspotRow) map[string]int {
 
 // matchRow is the row a step's file falls on: its own row, else the
 // closest directory row above it.
-func matchRow(f string, files []HotspotRow, fileRank map[string]int, dirs []HotspotRow, dirRank map[string]int) (HotspotRow, bool) {
+func matchRow(f string, fileRank, dirRank map[string]int) (rowRef, bool) {
 	if f == "" {
-		return HotspotRow{}, false
+		return rowRef{}, false
 	}
 	if strings.HasSuffix(f, "/") {
 		if i, ok := dirRank[f]; ok {
-			return dirs[i], true
+			return rowRef{dir: true, rank: i}, true
 		}
 	} else {
 		if i, ok := fileRank[f]; ok {
-			return files[i], true
+			return rowRef{rank: i}, true
 		}
 		// A step may name a directory without its trailing slash.
 		if i, ok := dirRank[f+"/"]; ok {
-			return dirs[i], true
+			return rowRef{dir: true, rank: i}, true
 		}
 	}
 	for d := path.Dir(strings.TrimSuffix(f, "/")); d != "." && d != "/"; d = path.Dir(d) {
 		if i, ok := dirRank[d+"/"]; ok {
-			return dirs[i], true
+			return rowRef{dir: true, rank: i}, true
 		}
 	}
-	return HotspotRow{}, false
+	return rowRef{}, false
 }
 
 // Bounds of a step's hotspot note in the handoff.
