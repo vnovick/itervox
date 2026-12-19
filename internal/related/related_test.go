@@ -93,8 +93,14 @@ func TestRelevanceBarOrdersSignalsAndCapsTextMatches(t *testing.T) {
 	}
 	assert.Len(t, text, 2, "at most two text matches: %v", ids(got))
 	assert.Equal(t, "ENG-4", text[0], "a match on what work changes outranks a match on a description")
-	assert.NotContains(t, k, "ENG-7", "a match under half the best is left out")
 	assert.NotContains(t, k, "ENG-1", "the issue itself never appears")
+	// The bar, not the cap: with ENG-5 and ENG-6 taken as declared links,
+	// ENG-7 is the next text match and the cap has room for it.
+	q7 := q
+	q7.Links = []Link{{Identifier: "ENG-5", Reason: ReasonInferredBlocks}, {Identifier: "ENG-6", Reason: ReasonInferredBlocks}}
+	k7 := kinds(x.Select(q7, 10))
+	assert.Equal(t, KindText, k7["ENG-4"])
+	assert.NotContains(t, k7, "ENG-7", "a match under half the best is left out")
 	assert.LessOrEqual(t, len(got), 5)
 	for _, it := range got {
 		if it.Kind == KindText {
@@ -193,15 +199,16 @@ func TestTerminalIssueWithUnknownUpdateTimeIsNotStale(t *testing.T) {
 }
 
 // TestTiesGoToTheMostRecentlyActive: equal signals rank the most recently
-// active issue (tracker update, plan or PR) first.
+// active issue (tracker update, plan or PR) first, not the first by name:
+// the newer issue here sorts last by name.
 func TestTiesGoToTheMostRecentlyActive(t *testing.T) {
 	x := Build(Corpus{Now: t0, Issues: []Issue{
 		{Identifier: "Q-1", Title: "Query", UpdatedAt: t0},
-		{Identifier: "Z-1", Title: "Older", UpdatedAt: t0.Add(-5 * time.Hour)},
-		{Identifier: "A-1", Title: "Newer by its PR", UpdatedAt: t0.Add(-9 * time.Hour)},
-	}, PRs: []PR{{Identifier: "A-1", URL: "https://github.com/o/r/pull/87", Number: 87, State: "open", UpdatedAt: t0.Add(-time.Hour)}}})
-	got := x.Select(Query{Identifier: "Q-1", Links: []Link{{Identifier: "Z-1", Reason: ReasonInferredBlocks}, {Identifier: "A-1", Reason: ReasonInferredBlocks}}}, 5)
-	assert.Equal(t, []string{"A-1", "Z-1"}, ids(got))
+		{Identifier: "A-1", Title: "Older", UpdatedAt: t0.Add(-5 * time.Hour)},
+		{Identifier: "Z-1", Title: "Newer by its PR", UpdatedAt: t0.Add(-9 * time.Hour)},
+	}, PRs: []PR{{Identifier: "Z-1", URL: "https://github.com/o/r/pull/87", Number: 87, State: "open", UpdatedAt: t0.Add(-time.Hour)}}})
+	got := x.Select(Query{Identifier: "Q-1", Links: []Link{{Identifier: "A-1", Reason: ReasonInferredBlocks}, {Identifier: "Z-1", Reason: ReasonInferredBlocks}}}, 5)
+	assert.Equal(t, []string{"Z-1", "A-1"}, ids(got))
 	require.NotNil(t, got[0].PR)
 	assert.Equal(t, 87, got[0].PR.Number)
 }
@@ -243,6 +250,25 @@ func TestFileOverlapFromPlansAndOwnDiff(t *testing.T) {
 	assert.NotContains(t, reasons, "S-1", "a run that is not live is not 'also editing'")
 	assert.NotContains(t, reasons, "O-1", "a plan older than max age is not recent")
 	assert.Equal(t, "L-1", got[0].Identifier, "more shared files first")
+
+	// More shared files first, even over a live run; when tied, a live run
+	// before a plan, even an older one.
+	y := Build(Corpus{Now: t0, MaxAge: 90 * 24 * time.Hour,
+		Issues: []Issue{
+			{Identifier: "Q-1", Title: "Query", State: "Todo", UpdatedAt: t0},
+			{Identifier: "L-1", Title: "Live", State: "In Progress", UpdatedAt: t0.Add(-48 * time.Hour)},
+			{Identifier: "P-1", Title: "Planned", State: "Todo", UpdatedAt: t0},
+			{Identifier: "P-2", Title: "Planned too", State: "Todo", UpdatedAt: t0},
+		},
+		Plans: []Plan{
+			{Identifier: "Q-1", Files: []string{"src/a.ts", "src/b.ts", "src/c.ts"}, UpdatedAt: t0},
+			{Identifier: "P-1", Files: []string{"src/a.ts", "src/b.ts", "src/c.ts"}, UpdatedAt: t0},
+			{Identifier: "P-2", Files: []string{"src/b.ts"}, UpdatedAt: t0},
+		},
+		Diffs: map[string][]string{"L-1": {"src/a.ts"}},
+	})
+	got = y.Select(Query{Identifier: "Q-1", Live: map[string]bool{"L-1": true}}, 10)
+	assert.Equal(t, []string{"P-1", "L-1", "P-2"}, ids(got), "three shared files, then one each: the live run first")
 }
 
 // TestFileOverlapDirectoryInsidePlannedDirectory: a directory one plan names
@@ -355,11 +381,17 @@ func TestTemplatePlacesRelated(t *testing.T) {
 }
 
 // TestBuildKeepsTheNewestCopyAndDropsUnknowns: a duplicate identifier keeps
-// its most recent copy; plans, PRs and diffs of unknown issues are dropped;
-// paths that leave the repository are dropped.
+// its most recent copy, listed first or last; plans, PRs and diffs of
+// unknown issues are dropped; paths that leave the repository are dropped.
 func TestBuildKeepsTheNewestCopyAndDropsUnknowns(t *testing.T) {
+	oldCopy, newCopy := Issue{Identifier: "A-1", Title: "old", UpdatedAt: t0.Add(-time.Hour)}, Issue{Identifier: "A-1", Title: "new", UpdatedAt: t0}
+	for _, order := range [][]Issue{{newCopy, oldCopy}, {oldCopy, newCopy}} {
+		x := Build(Corpus{Now: t0, Issues: order})
+		require.Equal(t, 1, x.Len())
+		assert.Equal(t, "new", x.entries[0].Title, "listed as %s, %s", order[0].Title, order[1].Title)
+	}
 	x := Build(Corpus{Now: t0,
-		Issues: []Issue{{Identifier: "A-1", Title: "old", UpdatedAt: t0.Add(-time.Hour)}, {Identifier: "A-1", Title: "new", UpdatedAt: t0}, {Identifier: " "}},
+		Issues: []Issue{oldCopy, newCopy, {Identifier: " "}},
 		Plans:  []Plan{{Identifier: "Z-9", Files: []string{"x.go"}}, {Identifier: "A-1", Files: []string{"../etc/passwd", "/abs", "a/../b.go", "b.go"}}},
 		Diffs:  map[string][]string{"Z-9": {"x.go"}},
 	})
