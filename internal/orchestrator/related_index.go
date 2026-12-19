@@ -321,6 +321,18 @@ func relatedIssue(is domain.Issue, terminal []string) related.Issue {
 		out.UpdatedAt = *is.UpdatedAt
 	}
 	out.BlockedBy = relatedBlockers(is.BlockedBy)
+	out.DuplicatedBy = relatedDuplicates(is.DuplicatedBy)
+	return out
+}
+
+// relatedDuplicates are the tracker's duplicates of an issue that name one.
+func relatedDuplicates(refs []domain.DuplicateRef) []related.Duplicate {
+	var out []related.Duplicate
+	for _, d := range refs {
+		if d.Identifier != "" {
+			out = append(out, related.Duplicate{Identifier: d.Identifier, State: d.State, URL: d.URL})
+		}
+	}
 	return out
 }
 

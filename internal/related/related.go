@@ -6,7 +6,8 @@
 // project brief).
 //
 // Signals, strongest first: declared links (tracker blockers, parent and
-// sub-issues, inferred dependency edges above their confidence threshold),
+// sub-issues, duplicates, inferred dependency edges above their confidence
+// threshold),
 // file overlap (the files this issue's plan names, or its own diff on a
 // retry, against the diffs of other live runs and the files in recent
 // plans), answered questions (an AnswerSource over the answers log) and text
@@ -46,6 +47,11 @@ const (
 	ReasonSubIssueOfThis    = "sub-issue of this"
 	ReasonInferredBlocks    = "may block this (inferred)"
 	ReasonInferredBlockedBy = "may be blocked by this (inferred)"
+	// ReasonDuplicateOfThis: the tracker marks the item a duplicate of this
+	// issue; ReasonThisIsDuplicate: it marks this issue a duplicate of the
+	// item.
+	ReasonDuplicateOfThis = "duplicate of this"
+	ReasonThisIsDuplicate = "this is a duplicate of it"
 )
 
 // Bounds of what the index keeps per issue.
@@ -66,6 +72,14 @@ type Blocker struct {
 	SubIssue bool
 }
 
+// Duplicate is an issue the tracker marks as a duplicate of another one.
+type Duplicate struct {
+	Identifier string
+	// State and URL describe it when the index does not hold it.
+	State string
+	URL   string
+}
+
 // Issue is one tracked issue as the index holds it.
 type Issue struct {
 	Identifier string
@@ -78,6 +92,9 @@ type Issue struct {
 	Terminal  bool
 	UpdatedAt time.Time
 	BlockedBy []Blocker
+	// DuplicatedBy are the issues the tracker marks as duplicates of this
+	// one.
+	DuplicatedBy []Duplicate
 }
 
 // Plan is an issue's plan as the index reads it.
@@ -134,8 +151,8 @@ type Index struct {
 	// avgChange / avgDesc are the mean term counts of the change texts
 	// (over the issues that have one) and of the descriptions.
 	avgChange, avgDesc float64
-	// reverse lists, per identifier, the issues whose tracker blockers name
-	// it.
+	// reverse lists, per identifier, the issues whose tracker blockers or
+	// duplicates name it.
 	reverse map[string][]Link
 	// hybrid: the selections fuse embeddings into the text matches
 	// (WithVectors). vectors is how many entries have one, and centered
@@ -251,6 +268,9 @@ func Build(c Corpus) *Index {
 				reason = ReasonParentOfThis
 			}
 			x.reverse[b.Identifier] = append(x.reverse[b.Identifier], Link{Identifier: e.Identifier, Reason: reason})
+		}
+		for _, d := range e.DuplicatedBy {
+			x.reverse[d.Identifier] = append(x.reverse[d.Identifier], Link{Identifier: e.Identifier, Reason: ReasonThisIsDuplicate})
 		}
 	}
 	if changeDocs > 0 {

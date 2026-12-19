@@ -30,10 +30,11 @@ var relatedLinkRank = map[string]int{
 	related.ReasonSubIssueOfThis: 3, related.ReasonInferredBlocks: 4, related.ReasonInferredBlockedBy: 5,
 }
 
-// relatedBaseQuery is the query part an issue gives itself: its text and
-// its tracker blockers.
+// relatedBaseQuery is the query part an issue gives itself: its text, its
+// tracker blockers and its duplicates.
 func relatedBaseQuery(issue domain.Issue) related.Query {
-	q := related.Query{Identifier: issue.Identifier, Title: issue.Title, BlockedBy: relatedBlockers(issue.BlockedBy)}
+	q := related.Query{Identifier: issue.Identifier, Title: issue.Title, BlockedBy: relatedBlockers(issue.BlockedBy),
+		DuplicatedBy: relatedDuplicates(issue.DuplicatedBy)}
 	if issue.Description != nil {
 		q.Description = *issue.Description
 	}
@@ -168,7 +169,8 @@ func (o *Orchestrator) RelatedWork(ctx context.Context, identifier string) Relat
 	issueID, base, ok := relatedRunningBase(snap, identifier)
 	if !ok {
 		if is, found := idx.Lookup(identifier); found {
-			base, ok = related.Query{Identifier: is.Identifier, Title: is.Title, Description: is.Description, BlockedBy: is.BlockedBy}, true
+			base, ok = related.Query{Identifier: is.Identifier, Title: is.Title, Description: is.Description,
+				BlockedBy: is.BlockedBy, DuplicatedBy: is.DuplicatedBy}, true
 		}
 	}
 	if !ok && o.tracker != nil {
