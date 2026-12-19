@@ -22,11 +22,11 @@ import (
 //     one; it never writes the brief). The issues' project is the one the
 //     answers log recorded with each answer (the issue's ProjectSlug).
 //   - else, where no brief applies (issues with no tracker project, no one
-//     project with RepeatIssues of them, or briefs off),
-//     as a memory entry through the lessons review
-//     (memory.ManagerFactEntry, trigger manager_fact), so every tracker
-//     learns through a gate that exists. It is worded like a repeated
-//     answer, so the same answer is never two lessons.
+//     project with RepeatIssues of them, or briefs off), as a memory entry
+//     through the lessons review (memory.ManagerFactEntry, trigger
+//     manager_fact), so every tracker learns through a gate that exists.
+//     It is worded like a repeated answer, so the same answer is never two
+//     lessons.
 //
 // One place per answer, the first it was proposed in: an answer memory
 // holds already as a lesson (proposed or approved, from repeated answers
