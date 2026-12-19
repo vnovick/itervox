@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"path"
@@ -16,6 +17,7 @@ import (
 	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/prdetector"
 	"github.com/vnovick/itervox/internal/related"
+	"github.com/vnovick/itervox/internal/workspace"
 )
 
 // Related work (docs/design/manager.md §3). The index is built OFF the
@@ -289,9 +291,17 @@ func (o *Orchestrator) relatedCorpus(ctx context.Context, now time.Time) (relate
 		}
 		dctx, cancel := context.WithTimeout(ctx, relatedDiffTimeout)
 		sum, err := o.WorktreeDiff(dctx, id, "")
+		timedOut := dctx.Err() != nil
 		cancel()
 		if err != nil {
-			continue // no worktree yet, or no base to diff against
+			// No worktree yet, or no base to diff against, is expected.
+			// Anything else (git failed, the diff timed out) leaves the
+			// run's files out of file overlap, so it is logged.
+			if ctx.Err() == nil && !errors.Is(err, ErrNoWorktree) && !errors.Is(err, workspace.ErrDiffBaseNotFound) {
+				slog.Warn("orchestrator: related-work index could not diff a worktree; its files are left out",
+					"identifier", id, "timed_out", timedOut, "error", logging.RedactString(err.Error()))
+			}
+			continue
 		}
 		files := make([]string, 0, len(sum.Files))
 		for _, f := range sum.Files {

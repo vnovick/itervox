@@ -615,3 +615,48 @@ func TestRelatedListingFailureKeepsTheLastIndex(t *testing.T) {
 	assert.NotSame(t, good, f.o.relatedIdx.index(), "a build that lists publishes again")
 	assert.Equal(t, 10, f.o.relatedIdx.index().Len())
 }
+
+// TestRelatedCorpusLogsUnexpectedDiffErrors: a live run's worktree diff
+// that fails for a reason other than "no worktree yet" or "no base to diff
+// against" (git failed, the diff timed out) is logged with the issue and
+// the error, so a missing "also edits" signal can be traced; the two
+// expected cases stay quiet.
+func TestRelatedCorpusLogsUnexpectedDiffErrors(t *testing.T) {
+	root := t.TempDir()
+	cfg := automationBaseCfg()
+	cfg.Workspace.Root = root
+	cfg.Workspace.BaseBranch = "main"
+	cfg.Related = relatedOnCfg()
+	o := New(cfg, tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates), nil, workspace.NewManager(cfg))
+	repo := func(id, branch string) string {
+		dir := filepath.Join(root, id)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		gitRun(t, dir, "init", "-q", "-b", branch)
+		gitRun(t, dir, "config", "user.email", "t@t")
+		gitRun(t, dir, "config", "user.name", "t")
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "README"), []byte("base\n"), 0o644))
+		gitRun(t, dir, "add", ".")
+		gitRun(t, dir, "commit", "-q", "-m", "base")
+		return dir
+	}
+	broken := repo("ENG-1", "main")
+	// git diff fails on it: "index file smaller than expected".
+	require.NoError(t, os.WriteFile(filepath.Join(broken, ".git", "index"), []byte("DIRC"), 0o644))
+	repo("ENG-2", "trunk") // no base branch to diff against
+	state := NewState(cfg)
+	for _, id := range []string{"ENG-1", "ENG-2", "ENG-3"} { // ENG-3 has no worktree yet
+		state.Running["id-"+id] = &RunEntry{Issue: domain.Issue{ID: "id-" + id, Identifier: id}}
+	}
+	o.storeSnap(state)
+
+	logs := captureSlog(t)
+	c, err := o.relatedCorpus(t.Context(), time.Now())
+	require.NoError(t, err)
+	assert.Empty(t, c.Diffs)
+	out := logs.String()
+	assert.Contains(t, out, "could not diff a worktree")
+	assert.Contains(t, out, "identifier=ENG-1")
+	assert.Contains(t, out, "diff --numstat")
+	assert.NotContains(t, out, "identifier=ENG-2", "no base to diff against: nothing to say")
+	assert.NotContains(t, out, "identifier=ENG-3", "no worktree yet: nothing to say")
+}
