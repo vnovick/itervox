@@ -810,6 +810,17 @@
               "type": "string",
               "x-itervox-group": "Hub"
             },
+            "drafts": {
+              "default": "thread",
+              "description": "thread: a ready-to-send reply in the question's thread. personal: an unsent draft in the own message box of each allowed person who signed in with itervox hub slack connect, and the first message an allowed person writes in the question's thread is the answer (needs the app updated from the personal manifest). Read at startup.",
+              "enum": [
+                "thread",
+                "personal"
+              ],
+              "title": "Slack: where drafted answers go",
+              "type": "string",
+              "x-itervox-group": "Hub"
+            },
             "enabled": {
               "default": false,
               "description": "Post hub notifications to your own Slack app over Socket Mode and take replies, approvals and steering back (itervox hub slack setup). Needs the app and bot tokens. Read at startup.",
