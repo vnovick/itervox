@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -469,7 +470,8 @@ func TestRelatedCorpusReadsPlansDiffsHandoffsAndPRs(t *testing.T) {
 	o.addCompletedRun(CompletedRun{Identifier: "ENG-3", Title: "Done work", Status: "succeeded"})
 	o.relatedIdx.setPolled(issues)
 
-	c := o.relatedCorpus(t.Context(), time.Now())
+	c, err := o.relatedCorpus(t.Context(), time.Now())
+	require.NoError(t, err)
 	assert.Equal(t, []string{"src/export.ts"}, c.Diffs["ENG-1"], "no .itervox files, no lockfiles")
 	assert.ElementsMatch(t, []string{"src/export.ts", "src/retry.ts"}, c.Diffs["ENG-2"], "a retry's own diff")
 	assert.Equal(t, []string{"FOREIGN-HANDOFF-MARK wired the CSV writer"}, c.Handoffs["ENG-3"])
@@ -559,10 +561,57 @@ func TestRelatedPollFeedsTheIndexWithoutAListing(t *testing.T) {
 // wraps the age limit into a negative or tiny duration.
 func TestRelatedCorpusMaxAgeNeverWraps(t *testing.T) {
 	f := newRelatedFixture(t, false)
+	maxAge := func() time.Duration {
+		c, err := f.o.relatedCorpus(t.Context(), time.Now())
+		require.NoError(t, err)
+		return c.MaxAge
+	}
 	for _, days := range []int{106752, 213504} {
 		f.cfg.Related.MaxAgeDays = days
-		assert.Equal(t, config.MaxRelatedMaxAgeDays*24*time.Hour, f.o.relatedCorpus(t.Context(), time.Now()).MaxAge, days)
+		assert.Equal(t, config.MaxRelatedMaxAgeDays*24*time.Hour, maxAge(), days)
 	}
 	f.cfg.Related.MaxAgeDays = 90
-	assert.Equal(t, 90*24*time.Hour, f.o.relatedCorpus(t.Context(), time.Now()).MaxAge)
+	assert.Equal(t, 90*24*time.Hour, maxAge())
+}
+
+// TestRelatedListingFailureKeepsTheLastIndex: a build whose issue listing
+// fails keeps the last index instead of publishing one built from the
+// running issues alone, and its log says so; a first build that cannot
+// list leaves the index unbuilt (no block, never a wait); the next build
+// that lists publishes again.
+func TestRelatedListingFailureKeepsTheLastIndex(t *testing.T) {
+	logs := captureSlog(t)
+	f := newRelatedFixture(t, false)
+	ids := func(res RelatedWorkResult) []string {
+		var out []string
+		for _, it := range res.Items {
+			out = append(out, it.Identifier+" "+it.Title)
+		}
+		return out
+	}
+
+	f.mt.InjectError(errors.New("upstream: 503"))
+	f.o.buildRelatedIndexOnce(t.Context())
+	assert.Nil(t, f.o.relatedIdx.index(), "a first build that cannot list publishes nothing")
+
+	f.mt.InjectError(nil)
+	f.build(t)
+	good := f.o.relatedIdx.index()
+	require.Equal(t, 10, good.Len())
+	want := []string{"ENG-2 Add CSV parser", "ENG-3 CSV export for orders is slow"}
+	require.Equal(t, want, ids(f.o.RelatedWork(t.Context(), "ENG-1")))
+
+	// A successful poll, then a build whose listing fails.
+	f.o.noteRelatedPoll(&trackerPollResult{FetchRan: true, Issues: relatedIssues()})
+	f.mt.InjectError(errors.New("upstream: 503"))
+	f.o.buildRelatedIndexOnce(t.Context())
+	assert.Same(t, good, f.o.relatedIdx.index(), "the last index is kept")
+	assert.Equal(t, want, ids(f.o.RelatedWork(t.Context(), "ENG-1")))
+	assert.Contains(t, logs.String(), "keeping the last index")
+	assert.NotContains(t, logs.String(), "using the polled ones", "no fallback the build does not have")
+
+	f.mt.InjectError(nil)
+	f.build(t)
+	assert.NotSame(t, good, f.o.relatedIdx.index(), "a build that lists publishes again")
+	assert.Equal(t, 10, f.o.relatedIdx.index().Len())
 }

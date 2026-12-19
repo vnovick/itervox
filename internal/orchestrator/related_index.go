@@ -32,7 +32,9 @@ import (
 //     (RelatedSources.Issues when the tracker lists from this machine, else
 //     what the polls returned), the plans (RelatedSources.Plans), each
 //     known worktree's handoff titles and, for runs that are live or will
-//     continue, their worktree diffs (git through workspace, bounded).
+//     continue, their worktree diffs (git through workspace, bounded). A
+//     build whose issue listing fails publishes nothing: the last index
+//     stays.
 //   - startRun and the related route only read the cache (relatedQueryFor,
 //     related.Index.Select): an index that is not built yet gives no block,
 //     never a wait.
@@ -198,22 +200,31 @@ func (o *Orchestrator) runRelatedIndex(ctx context.Context) {
 }
 
 // buildRelatedIndexOnce builds and publishes the index; a panic is
-// recovered and logged, and the goroutine keeps serving nudges.
+// recovered and logged, and the goroutine keeps serving nudges. A build
+// whose issue listing fails publishes nothing: the last index stays (none
+// before the first build) until a build lists again.
 func (o *Orchestrator) buildRelatedIndexOnce(ctx context.Context) {
 	defer RecoverGoroutine("related-index-build", "", nil)
 	started := time.Now()
-	idx := related.Build(o.relatedCorpus(ctx, started))
+	c, err := o.relatedCorpus(ctx, started)
 	if ctx.Err() != nil {
 		return
 	}
+	if err != nil {
+		slog.Warn("orchestrator: related-work index could not list the tracked issues; keeping the last index",
+			"error", logging.RedactString(err.Error()))
+		return
+	}
+	idx := related.Build(c)
 	o.relatedIdx.set(idx)
 	slog.Debug("orchestrator: related-work index built", "issues", idx.Len(), "took", time.Since(started).String())
 }
 
 // relatedCorpus gathers what the index is built from. Off the loop: reads
 // the snapshot, the tracker's local listing, the plans, worktree handoffs
-// and diffs.
-func (o *Orchestrator) relatedCorpus(ctx context.Context, now time.Time) related.Corpus {
+// and diffs. It returns the listing's error at once: without the tracked
+// issues the index would hold only the running ones.
+func (o *Orchestrator) relatedCorpus(ctx context.Context, now time.Time) (related.Corpus, error) {
 	snap := o.Snapshot()
 	_, terminal, _ := o.TrackerStatesCfg()
 	byID := map[string]domain.Issue{}
@@ -221,9 +232,8 @@ func (o *Orchestrator) relatedCorpus(ctx context.Context, now time.Time) related
 		rctx, cancel := context.WithTimeout(ctx, relatedReadTimeout)
 		issues, err := list(rctx)
 		cancel()
-		if err != nil && ctx.Err() == nil {
-			slog.Warn("orchestrator: related-work index could not list the tracked issues; using the polled ones",
-				"error", logging.RedactString(err.Error()))
+		if err != nil {
+			return related.Corpus{}, err
 		}
 		for _, is := range issues {
 			byID[is.Identifier] = is
@@ -289,7 +299,7 @@ func (o *Orchestrator) relatedCorpus(ctx context.Context, now time.Time) related
 		}
 		c.Diffs[id] = relatedFiles(files)
 	}
-	return c
+	return c, nil
 }
 
 // relatedIssue is a tracker issue as the index holds it. Its time is its
