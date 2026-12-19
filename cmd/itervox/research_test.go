@@ -1029,3 +1029,40 @@ func TestResearchActionNoticeTeachesTheCommands(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, composed.Text, "search-work")
 }
+
+// statesTracker records the states each list read asks for.
+type statesTracker struct {
+	*tracker.MemoryTracker
+	asked [][]string
+}
+
+func (s *statesTracker) FetchIssuesByStates(ctx context.Context, states []string) ([]domain.Issue, error) {
+	s.asked = append(s.asked, states)
+	return s.MemoryTracker.FetchIssuesByStates(ctx, states)
+}
+
+// TestResearchAndRelatedReadTheDashboardsTrackedStates: research and
+// related work list the tracked scope with the states the dashboard's
+// list read uses (trackedStates: backlog, then the runtime-settable
+// active, terminal and completion states as the getter returns them at
+// that moment, each once), so with the tracker store on they read the same
+// view.
+func TestResearchAndRelatedReadTheDashboardsTrackedStates(t *testing.T) {
+	cfg := &config.Config{Tracker: config.TrackerConfig{BacklogStates: []string{"Backlog", "Todo"},
+		ActiveStates: []string{"Todo", "In Progress"}, TerminalStates: []string{"Done"}, CompletionState: "In Review"}}
+	tr := &statesTracker{MemoryTracker: tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)}
+	orch := orchestrator.New(cfg, tr, nil, nil)
+	want := []string{"Backlog", "Todo", "In Progress", "Done", "In Review"}
+	assert.Equal(t, want, trackedStates(cfg, orch.TrackerStatesCfg))
+
+	_, err := newResearchAdapter(cfg, orch, tr, nil).trackedIssues(t.Context())
+	require.NoError(t, err)
+	src := relatedSources(cfg, tr, true, issueplan.NewStore(t.TempDir()), orch.TrackerStatesCfg)
+	_, err = src.Issues(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{want, want}, tr.asked)
+
+	orch.SetTrackerStatesCfg([]string{"Doing"}, []string{"Closed"}, "")
+	assert.Equal(t, []string{"Backlog", "Todo", "Doing", "Closed"}, trackedStates(cfg, orch.TrackerStatesCfg),
+		"the runtime-settable states as they are now")
+}
