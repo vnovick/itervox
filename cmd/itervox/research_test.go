@@ -825,6 +825,13 @@ func TestResearchSnippetCutsAroundTheMatch(t *testing.T) {
 	assert.True(t, strings.HasSuffix(s, "end match"), "a match at the end shows the end")
 	assert.True(t, strings.HasPrefix(s, "…ünï "), "from a whole word: %q", s)
 	assert.Equal(t, "short text", researchSnippet("short   text", "x"))
+
+	// A secret across the cut in text with no space near it (a long URL):
+	// redacted before the cut, so no part of it is kept.
+	const secret = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB"
+	s = researchSnippet("Download: https://files.example.com/"+strings.Repeat("a/", 120)+"?token="+secret+" then unpack.", "zzz")
+	assert.NotContains(t, s, secret[:8], s)
+	assert.LessOrEqual(t, len(s), server.ResearchSnippetBytes)
 }
 
 // TestResearchSnippetKeepsAMatchInsideALongWordNearTheEnd: a match inside
