@@ -112,7 +112,7 @@ func handoffResearchItem(identifier string, ref orchestrator.HandoffRef) researc
 	if ref.Partial {
 		state = "partial"
 	}
-	at, role := handoffNameParts(name)
+	at, role := orchestrator.ParseHandoffName(name)
 	title := ref.Title
 	if title == "" || title == name {
 		title = "Handoff " + name
@@ -207,22 +207,6 @@ func researchSnippet(text, query string) string {
 		snippet = ellipsis + snippet
 	}
 	return snippet
-}
-
-// handoffNameParts reads a handoff file name, <ISO8601>_<role>.md (or
-// .partial.md): when it was written and by which role. Zero and "" when the
-// name does not say.
-func handoffNameParts(name string) (time.Time, string) {
-	base := strings.TrimSuffix(strings.TrimSuffix(name, ".md"), ".partial")
-	stamp, role, ok := strings.Cut(base, "_")
-	if !ok {
-		return time.Time{}, ""
-	}
-	at, err := time.Parse("2006-01-02T15-04-05.000Z", stamp)
-	if err != nil {
-		return time.Time{}, role
-	}
-	return at, role
 }
 
 // prOutcomeLine says what became of a pull request and when.

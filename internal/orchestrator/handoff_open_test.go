@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -83,4 +85,23 @@ func TestHandoffsStayInsideTheWorktree(t *testing.T) {
 	require.NoError(t, f.Close())
 	require.NoError(t, err)
 	assert.Equal(t, "# CSV notes\nThe writer quotes every field.\n", string(data))
+}
+
+// TestHandoffNameRoundTrip: ParseHandoffName reads back what
+// handoffPathFor writes (a finished run's name and a partial one), so
+// research's "written …" and recency follow any change to the name.
+func TestHandoffNameRoundTrip(t *testing.T) {
+	at := time.Date(2026, 12, 2, 10, 4, 5, 123e6, time.UTC)
+	name := filepath.Base(handoffPathFor(handoffRunTimestamp(at), "code reviewer"))
+	for _, n := range []string{name, strings.TrimSuffix(name, ".md") + ".partial.md"} {
+		got, role := ParseHandoffName(n)
+		assert.True(t, at.Equal(got), n)
+		assert.Equal(t, "code-reviewer", role, n)
+	}
+	got, role := ParseHandoffName("notes.md")
+	assert.True(t, got.IsZero())
+	assert.Empty(t, role)
+	got, role = ParseHandoffName("yesterday_implementer.md")
+	assert.True(t, got.IsZero())
+	assert.Equal(t, "implementer", role)
 }
