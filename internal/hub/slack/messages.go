@@ -75,19 +75,34 @@ var errNoAnswer = errors.New("slack: the project did not answer")
 
 // fetchContextStatus is fetchContext that tells "the member has no such
 // run context" (nil error, rc.Run nil) from "the member could not be
-// asked" (errNoAnswer).
+// asked" (errNoAnswer, wrapping the call's own error when there is one).
 func fetchContextStatus(ctx context.Context, members hub.MemberActions, ref hub.MemberRef, identifier string) (runContext, int, error) {
 	status, body, err := members.Call(ctx, ref, http.MethodGet, "/api/v1/issues/"+url.PathEscape(identifier)+"/context", nil)
 	var rc runContext
 	switch {
 	case err != nil:
-		return runContext{}, 0, errNoAnswer
+		return runContext{}, 0, fmt.Errorf("%w: %w", errNoAnswer, err)
 	case status == http.StatusNotFound:
 		return runContext{}, status, nil
 	case status != http.StatusOK || json.Unmarshal(body, &rc) != nil:
 		return runContext{}, status, errNoAnswer
 	}
 	return rc, status, nil
+}
+
+// retryable reports whether a run context read that failed may succeed
+// when tried again: the member was not reached, or answered a server
+// error. A call the hub refused (hub.ErrMemberActionRefused: no route
+// table, an unauthenticated member), a refusal the member answered (a 4xx)
+// and an answer that does not parse are not.
+func retryable(status int, err error) bool {
+	switch {
+	case errors.Is(err, hub.ErrMemberActionRefused):
+		return false
+	case status == 0:
+		return true
+	}
+	return status >= http.StatusInternalServerError || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
 }
 
 // pending reports whether the run context still waits on the request a
@@ -102,7 +117,9 @@ func (rc runContext) pending(kind, runID string) bool {
 // Send implements hub.Channel: one chat.postMessage per destination
 // channel. A digest is one message. An error the Web API calls permanent
 // (a missing channel, a revoked token) is logged and the notification
-// dropped; any other error is returned so the hub retries it.
+// dropped; any other error is returned so the hub retries it. So is a
+// drafted answer whose question the member could not be asked about
+// (renderDraft).
 func (c *Channel) Send(ctx context.Context, n hub.Notification) error {
 	groups := c.destinations(n)
 	if len(groups) == 0 {
@@ -110,7 +127,10 @@ func (c *Channel) Send(ctx context.Context, n hub.Notification) error {
 		return nil
 	}
 	for _, g := range groups {
-		msg, ok := c.render(ctx, g.n, g.channel)
+		msg, ok, err := c.render(ctx, g.n, g.channel)
+		if err != nil {
+			return err
+		}
 		if !ok {
 			continue
 		}
@@ -169,12 +189,13 @@ func (c *Channel) destinations(n hub.Notification) []destination {
 // guardrail approval gets its question and, when someone may act and the
 // request is still pending, a signed reply box or Approve/Reject buttons;
 // a drafted answer is a reply in the question's thread (renderDraft), and
-// nothing when it cannot be shown (ok false); anything else (or a request
-// that cannot be confirmed) is a plain alert with a dashboard link.
-func (c *Channel) render(ctx context.Context, n hub.Notification, channel string) (message, bool) {
+// nothing when it cannot be shown (ok false) or an error the hub retries
+// when the member could not be asked; anything else (or a request that
+// cannot be confirmed) is a plain alert with a dashboard link.
+func (c *Channel) render(ctx context.Context, n hub.Notification, channel string) (message, bool, error) {
 	switch n.Kind {
 	case hub.NotificationDigest:
-		return c.renderDigest(n), true
+		return c.renderDigest(n), true, nil
 	case hub.KindInputSuggested:
 		return c.renderDraft(ctx, n, channel)
 	}
@@ -194,7 +215,7 @@ func (c *Channel) render(ctx context.Context, n hub.Notification, channel string
 		}
 	}
 	msg.Blocks = append(msg.Blocks, c.linkBlock(link))
-	return msg, true
+	return msg, true, nil
 }
 
 // lanesLink is an issue's dashboard link opened on its Lanes view (the

@@ -2,6 +2,7 @@ package slack
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -180,32 +181,43 @@ func draftInitialValue(d *draftView) string {
 // reply under the question's message when the channel posted it, else the
 // question with the draft on its own. ok is false when there is nothing
 // to post: the request is answered, has no draft, the draft was already
-// shown, or nobody may act on it here.
-func (c *Channel) renderDraft(ctx context.Context, n hub.Notification, channel string) (message, bool) {
+// shown, or nobody may act on it here. The error is set when the member
+// could not be asked about the question (unreachable, a server error), so
+// the hub sends the draft again; a read a retry cannot fix is logged and
+// dropped instead, since the hub's retry would hold every later Slack
+// notification behind it.
+func (c *Channel) renderDraft(ctx context.Context, n hub.Notification, channel string) (message, bool, error) {
 	members := c.actions()
 	if members == nil || !c.interactive() {
-		return message{}, false
+		return message{}, false, nil
 	}
 	ref, ok := members.Member(n.Project)
 	if !ok {
-		return message{}, false
+		return message{}, false, nil
 	}
-	rc, ok := fetchContext(ctx, members, ref, n.Identifier)
-	if !ok || !rc.pending(kindReply, n.RunID) {
-		return message{}, false
+	rc, status, err := fetchContextStatus(ctx, members, ref, n.Identifier)
+	switch {
+	case err != nil && retryable(status, err):
+		return message{}, false, fmt.Errorf("slack: drafted answer of %s (%s) not posted: %w", n.Identifier, n.Project, err)
+	case err != nil:
+		c.log.Warn("hub: slack: drafted answer not posted: its question could not be read",
+			"project", n.Project, "issue", n.Identifier, "status", status, "error", err)
+		return message{}, false, nil
+	case !rc.pending(kindReply, n.RunID):
+		return message{}, false, nil
 	}
 	d := usableDraft(rc)
 	if d == nil {
-		return message{}, false
+		return message{}, false, nil
 	}
 	key := requestKey(ref.Project, n.Identifier, rc.Run.RunID)
 	known, have := c.requestRefOf(key)
 	if have && known.drafted && known.channel == channel {
-		return message{}, false // already shown here
+		return message{}, false, nil // already shown here
 	}
 	box, ok := c.replyBox(ref, n.Identifier, rc.Run.RunID, "Send this answer (edit it first if you like)", draftInitialValue(d))
 	if !ok {
-		return message{}, false
+		return message{}, false, nil
 	}
 	msg := message{Text: n.Identifier + " has a drafted answer", request: key, draft: true, drafted: true}
 	if have && known.channel == channel && known.question != "" {
@@ -220,7 +232,7 @@ func (c *Channel) renderDraft(ctx context.Context, n hub.Notification, channel s
 	}
 	msg.Blocks = append(msg.Blocks, draftBlocks(d)...)
 	msg.Blocks = append(msg.Blocks, box, c.linkBlock(n.URL))
-	return msg, true
+	return msg, true, nil
 }
 
 // replyBox is a signed reply box for a pending question, opening with

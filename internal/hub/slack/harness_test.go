@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -181,6 +182,8 @@ type fakeProject struct {
 	reasons map[string][]string // identifier → why a held push needs a person
 	drafts  map[string]any      // identifier → the question's drafted answer (suggest_input)
 	down    atomic.Bool         // the member does not answer
+	refuse  atomic.Bool         // the hub refuses the call (hub.ErrMemberActionRefused)
+	status  atomic.Int32        // the status GET context answers with (0: as usual)
 }
 
 func (p *fakeProject) writes() []memberCall {
@@ -242,6 +245,9 @@ func (m *fakeMembers) Call(_ context.Context, ref hub.MemberRef, method, path st
 	if p == nil || p.ref.Workflow != ref.Workflow {
 		return 0, nil, hub.ErrMemberActionRefused
 	}
+	if p.refuse.Load() {
+		return 0, nil, fmt.Errorf("%w: no route table for project %q", hub.ErrMemberActionRefused, ref.Project)
+	}
 	if p.down.Load() {
 		return 0, nil, errors.New("connection refused")
 	}
@@ -255,6 +261,9 @@ func (m *fakeMembers) Call(_ context.Context, ref hub.MemberRef, method, path st
 	parts := strings.Split(path, "/") // "", api, v1, issues|sessions, id, verb
 	switch {
 	case method == http.MethodGet && len(parts) == 6 && parts[3] == "issues" && parts[5] == "context":
+		if s := p.status.Load(); s != 0 {
+			return int(s), []byte(`{"error":{"code":"refused"}}`), nil
+		}
 		id := parts[4]
 		q, ok := p.pending[id]
 		if !ok && !p.live[id] {

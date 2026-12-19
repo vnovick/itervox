@@ -3,6 +3,7 @@ package slack
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -255,4 +256,48 @@ func TestSlackDraftSourcesCountCharacters(t *testing.T) {
 	blocks := fmt.Sprint(r.lastPost().Blocks)
 	assert.Contains(t, blocks, "Sources: "+cyrillic+", issue:ENG-9")
 	assert.NotContains(t, blocks, tooLong)
+}
+
+// TestSlackDraftUnreachableMemberIsRetried: a drafted answer whose
+// question the member could not be asked about (unreachable, a server
+// error) is reported to the hub as not sent, so the hub sends it again;
+// once the member answers, the draft goes in the question's thread. A
+// call the hub refuses, or a refusal the member answers, cannot be fixed
+// by a retry (which would hold every later Slack notification): it is
+// logged and dropped.
+func TestSlackDraftUnreachableMemberIsRetried(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.Channels = map[string]string{"alpha": "C0ALPHA"} }, "alpha")
+	alpha := r.members.project("alpha")
+	alpha.set(func() { alpha.pending["ENG-1"] = "Which database?" })
+	r.send(inputNotification("alpha", "ENG-1"))
+	question := r.lastPost()
+	alpha.set(func() { alpha.drafts["ENG-1"] = map[string]any{"text": "Postgres"} })
+
+	ctx := t.Context()
+	alpha.down.Store(true)
+	assert.Error(t, r.ch.Send(ctx, draftNotification("alpha", "ENG-1")), "the member did not answer: the hub retries")
+	alpha.down.Store(false)
+	alpha.status.Store(http.StatusServiceUnavailable)
+	assert.Error(t, r.ch.Send(ctx, draftNotification("alpha", "ENG-1")), "a server error: the hub retries")
+	alpha.status.Store(0)
+	posts, _, _, _ := r.slack.snapshot()
+	require.Len(t, posts, 1, "nothing posted while the member could not be asked")
+
+	r.send(draftNotification("alpha", "ENG-1")) // the hub's retry
+	draft := r.lastPost()
+	assert.Equal(t, question.TS, draft.ThreadTS, "the retried draft goes in the question's thread")
+	assert.Equal(t, "Postgres", replyInitial(draft))
+
+	alpha.set(func() {
+		alpha.pending["ENG-2"] = "Which port?"
+		alpha.drafts["ENG-2"] = map[string]any{"text": "8080"}
+	})
+	alpha.refuse.Store(true)
+	assert.NoError(t, r.ch.Send(ctx, draftNotification("alpha", "ENG-2")), "a call the hub refuses is not retried")
+	alpha.refuse.Store(false)
+	alpha.status.Store(http.StatusForbidden)
+	assert.NoError(t, r.ch.Send(ctx, draftNotification("alpha", "ENG-2")), "nor a refusal the member answered")
+	posts, _, _, _ = r.slack.snapshot()
+	assert.Len(t, posts, 2, "nothing posted for ENG-2")
+	assert.Equal(t, 2, strings.Count(r.logs.String(), "level=WARN msg=\"hub: slack: drafted answer not posted"), "each drop is logged")
 }
