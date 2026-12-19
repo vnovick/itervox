@@ -2993,7 +2993,8 @@ redacted and bounded (title 200 bytes, snippet 300, text 16 KiB, comment
 asking agent only. Errors: `400` for a malformed query, limit or id, `403`
 `agent_action_denied` without `research` in the grant, `404` `not_found` for
 an id the project does not hold (an issue outside the tracked scope
-included), `503` `source_unavailable` when the tracker could not be read.
+included), `503` `source_unavailable` when the item's source (the tracker,
+a plan file, a handoff file, the answers log) could not be read: retry.
 
 The `create-issue` body takes optional `labels` and `blocked_by_source` (#253).
 The issue is created in the profile's `create_issue_state`. Each label must be

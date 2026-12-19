@@ -597,27 +597,43 @@ func TestResearchReadWorkEachKind(t *testing.T) {
 	// What the project does not hold, or the run may not see.
 	secretFile := filepath.Join(f.dir, "secret.txt")
 	writeTestFile(t, secretFile, "SECRET-CONTENT")
-	if runtime.GOOS != "windows" {
-		require.NoError(t, os.Symlink(secretFile, filepath.Join(f.worktrees["ENG-4"], ".itervox", "handoff", "evil.md")))
-	}
-	f.writeHandoff(t, "ENG-7", "2026-12-01T10-00-00.000Z_implementer.md", "# A handoff of a tracked issue\n")
-	detailsBefore := f.tr.details.Load()
-	for _, id := range []string{
+	// The id that would reach the planted secret from ENG-4's handoff
+	// directory, were ".." let through.
+	traversal, err := filepath.Rel(filepath.Join(f.worktrees["ENG-4"], ".itervox", "handoff"), secretFile)
+	require.NoError(t, err)
+	ids := []string{
 		"issue:ENG-404",
 		"issue:ENG-8", // Archived: outside the tracked states
 		"plan:ENG-404",
 		"plan:..",
 		"handoff:ENG-4/missing.md",
-		"handoff:ENG-4/../../secret.txt",
-		"handoff:ENG-4/evil.md",
+		"handoff:ENG-4/" + filepath.ToSlash(traversal),
 		"handoff:ENG-404/2026-12-01T10-00-00.000Z_implementer.md",
+		// A handoff left in the worktree of an issue the project does not
+		// know (archived, never run, planned or given a PR here).
+		"handoff:ENG-8/2026-12-01T10-00-00.000Z_implementer.md",
 		"handoff:ENG-4",
 		"pr:https://github.com/acme/web/pull/999",
 		"memory:csv-reviewer", // the reviewer's, not the manager's
 		"memory:csv-proposed", // not approved
 		"memory:nope",
 		"answer:nope",
-	} {
+	}
+	f.writeHandoff(t, "ENG-8", "2026-12-01T10-00-00.000Z_implementer.md", "# Unknown issue's handoff\n\nSECRET-CONTENT\n")
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Symlink(secretFile, filepath.Join(f.worktrees["ENG-4"], ".itervox", "handoff", "evil.md")))
+		// ENG-5 (known: it ran here) links its handoff directory outside
+		// its worktree.
+		writeTestFile(t, filepath.Join(f.dir, "outside", "outside.md"), "# Outside\n\nSECRET-CONTENT\n")
+		eng5 := filepath.Join(f.dir, "workspaces", "ENG-5")
+		require.NoError(t, os.MkdirAll(filepath.Join(eng5, ".itervox"), 0o755))
+		require.NoError(t, os.Symlink(filepath.Join(f.dir, "outside"), filepath.Join(eng5, ".itervox", "handoff")))
+		f.worktrees["ENG-5"] = eng5
+		ids = append(ids, "handoff:ENG-4/evil.md", "handoff:ENG-5/outside.md")
+	}
+	f.writeHandoff(t, "ENG-7", "2026-12-01T10-00-00.000Z_implementer.md", "# A handoff of a tracked issue\n")
+	detailsBefore := f.tr.details.Load()
+	for _, id := range ids {
 		got, code := f.read(t, token, id)
 		assert.Equal(t, http.StatusNotFound, code, id)
 		assert.NotContains(t, got.Item.Text, "SECRET-CONTENT", id)
@@ -675,6 +691,96 @@ func TestResearchReportsWhatItCouldNotRead(t *testing.T) {
 	out = f.search(t, token, "csv", 20)
 	assert.Equal(t, []string{"answers"}, out.Unavailable)
 	assert.Equal(t, http.StatusServiceUnavailable, f.post(t, "read-work", "ENG-1", token, map[string]any{"id": "answer:a1"}).Code)
+}
+
+// TestResearchHandoffReadDuringAnOutageIsRetryable: whether an issue's
+// handoff may be read depends on sources that can fail (the tracker list
+// for an issue known only through the tracked scope, the issue's plan file
+// for one known only through its plan). When the one that would decide
+// cannot be read, read-work says so (503 source_unavailable, a retry), never
+// "no item with that id" for an id search-work just returned.
+func TestResearchHandoffReadDuringAnOutageIsRetryable(t *testing.T) {
+	f := newResearchCorpusFixture(t)
+	token := f.grant(t, "ENG-1", "manager", config.AgentActionResearch)
+	name := "2026-12-01T10-00-00.000Z_implementer.md"
+	f.writeHandoff(t, "ENG-7", name, "# Postgres notes\n") // tracked only
+	_, code := f.read(t, token, "handoff:ENG-7/"+name)
+	require.Equal(t, http.StatusOK, code)
+
+	f.tr.InjectError(errors.New("linear: 502"))
+	rec := f.post(t, "read-work", "ENG-1", token, map[string]any{"id": "handoff:ENG-7/" + name})
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "source_unavailable")
+	assert.Equal(t, "5", rec.Header().Get("Retry-After"))
+	_, code = f.read(t, token, "handoff:ENG-4/2026-12-02T10-00-00.000Z_implementer.md")
+	assert.Equal(t, http.StatusOK, code, "an issue the run history names is known without the tracker")
+	f.tr.InjectError(nil)
+
+	// ENG-11 is known only through its plan, and its plan file is corrupt.
+	f.writeHandoff(t, "ENG-11", name, "# Plan notes\n")
+	planFile := filepath.Join(f.dir, ".itervox", issueplan.DirName, "ENG-11.json")
+	writeTestFile(t, planFile, "{not json")
+	rec = f.post(t, "read-work", "ENG-1", token, map[string]any{"id": "handoff:ENG-11/" + name})
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	require.NoError(t, os.Remove(planFile))
+	f.savePlan(t, issueplan.Plan{Identifier: "ENG-11", Status: issueplan.StatusDraft, Summary: "Plan notes."})
+	_, code = f.read(t, token, "handoff:ENG-11/"+name)
+	assert.Equal(t, http.StatusOK, code, "readable again")
+}
+
+// TestResearchHandoffHeaderIsTheSameInSearchAndRead: read-work gives a
+// handoff the header search-work gave it, the untitled one's "Handoff
+// <name>" title included.
+func TestResearchHandoffHeaderIsTheSameInSearchAndRead(t *testing.T) {
+	f := newResearchCorpusFixture(t)
+	token := f.grant(t, "ENG-1", "manager", config.AgentActionResearch)
+	name := "2026-12-03T10-00-00.000Z_reviewer.partial.md"
+	f.writeHandoff(t, "ENG-4", name, "No heading, just notes.\n")
+	out := f.search(t, token, "reviewer", server.ResearchMaxLimit)
+	var found *server.WorkSearchItem
+	for i := range out.Results {
+		if out.Results[i].ID == "handoff:ENG-4/"+name {
+			found = &out.Results[i]
+		}
+	}
+	require.NotNil(t, found, "search-work lists it")
+	got, code := f.read(t, token, found.ID)
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "Handoff "+name, found.Title)
+	assert.Equal(t, []string{found.ID, found.Kind, found.Identifier, found.Title, found.State},
+		[]string{got.Item.ID, got.Item.Kind, got.Item.Identifier, got.Item.Title, got.Item.State})
+}
+
+// TestResearchListsAndReadsTheSameHandoffs: search-work and read-work
+// decide which issues' handoffs research reads with the same rule, each
+// for itself (corpus's known set, knownIdentifier): an issue known by any
+// one source (the tracked scope, the run history, a plan, a pull request)
+// has its handoff listed and readable; an issue known by none has it
+// neither.
+func TestResearchListsAndReadsTheSameHandoffs(t *testing.T) {
+	f := newResearchCorpusFixture(t)
+	token := f.grant(t, "ENG-1", "manager", config.AgentActionResearch)
+	at := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	f.history = append(f.history, orchestrator.CompletedRun{Identifier: "ENG-12", Title: "Ran here", Status: "succeeded"})
+	f.savePlan(t, issueplan.Plan{Identifier: "ENG-13", Status: issueplan.StatusDraft, Summary: "Planned here."})
+	f.prs = append(f.prs, orchestrator.PROutcome{PRURL: "https://github.com/acme/web/pull/95", Identifier: "ENG-14",
+		State: orchestrator.PROutcomeOpen, UpdatedAt: at})
+	name := "2026-12-04T10-00-00.000Z_implementer.md"
+	for _, id := range []string{"ENG-7", "ENG-12", "ENG-13", "ENG-14", "ENG-15"} {
+		f.writeHandoff(t, id, name, "# Parity notes\n")
+	}
+	var listed []string
+	for _, r := range f.search(t, token, "parity", server.ResearchMaxLimit).Results {
+		listed = append(listed, r.ID)
+	}
+	known := []string{"handoff:ENG-7/" + name, "handoff:ENG-12/" + name, "handoff:ENG-13/" + name, "handoff:ENG-14/" + name}
+	assert.ElementsMatch(t, known, listed, "tracked, run, planned or with a PR; ENG-15 is known by none")
+	for _, id := range known {
+		_, code := f.read(t, token, id)
+		assert.Equal(t, http.StatusOK, code, id)
+	}
+	_, code := f.read(t, token, "handoff:ENG-15/"+name)
+	assert.Equal(t, http.StatusNotFound, code)
 }
 
 // TestResearchFindsNoAnswersUntilTheLogExists: without an answers log (no

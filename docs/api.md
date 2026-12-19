@@ -3047,7 +3047,8 @@ prints the answer between `<untrusted-work-data>` tags under the `untrusted`
 notice. The answer goes only to the agent that asked: never a prompt, the
 snapshot, the feed or a log line. Errors: `400` for a malformed query, limit
 or id; `403` `agent_action_denied` without `research` in the grant; `404`
-`not_found`; `503` `source_unavailable` when the tracker could not be read.
+`not_found`; `503` `source_unavailable` when the item's source (the
+tracker, a plan file, a handoff file, the answers log) could not be read.
 The tracker reads run on the request's goroutine, never the event loop; with
 the tracker store on, a search's list read costs no tracker request.
 

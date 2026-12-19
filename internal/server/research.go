@@ -84,8 +84,9 @@ var (
 	// ErrWorkNotFound: the project has no item with that id (an issue
 	// outside the tracked scope included).
 	ErrWorkNotFound = errors.New("research: no such item in this project")
-	// ErrWorkUnavailable: the source the item lives in (the tracker) could
-	// not be read.
+	// ErrWorkUnavailable: the source the item lives in, or that decides
+	// whether the project holds it (the tracker, a plan file, a handoff
+	// file, the answers log), could not be read: a retry.
 	ErrWorkUnavailable = errors.New("research: the item's source could not be read")
 )
 

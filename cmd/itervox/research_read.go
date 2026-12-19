@@ -7,9 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -129,14 +127,19 @@ func (a *researchAdapter) readPlan(identifier string) (server.WorkReadView, erro
 }
 
 // readHandoff reads one handoff of a known issue: only a file its listing
-// shows (a regular .md file in the worktree's handoff directory), read
-// through an os.Root so nothing outside that directory is reachable.
+// shows, read as the listing reads it (orchestrator.OpenHandoff: a regular
+// .md file in the worktree's own handoff directory, never through a
+// symlink, never blocking). Its header is the one search-work gives it.
 func (a *researchAdapter) readHandoff(ctx context.Context, key string) (server.WorkReadView, error) {
 	identifier, name, ok := strings.Cut(key, "/")
 	if !ok || identifier == "" || name == "" || strings.ContainsAny(name, `/\`) || a.handoffs == nil || a.worktree == nil {
 		return server.WorkReadView{}, server.ErrWorkNotFound
 	}
-	if !a.knownIdentifier(ctx, identifier) {
+	known, err := a.knownIdentifier(ctx, identifier)
+	if err != nil {
+		return server.WorkReadView{}, err
+	}
+	if !known {
 		return server.WorkReadView{}, server.ErrWorkNotFound
 	}
 	refs := a.handoffs(identifier)
@@ -148,32 +151,21 @@ func (a *researchAdapter) readHandoff(ctx context.Context, key string) (server.W
 	if err != nil {
 		return server.WorkReadView{}, err
 	}
-	ref := refs[i]
-	state := "complete"
-	if ref.Partial {
-		state = "partial"
-	}
+	it := handoffResearchItem(identifier, refs[i])
 	return server.WorkReadView{Item: server.WorkItem{
-		ID: server.WorkID(server.WorkKindHandoff, identifier+"/"+name), Kind: server.WorkKindHandoff,
-		Identifier: identifier, Title: ref.Title, State: state, Text: text, Truncated: cut,
+		ID: it.ID, Kind: it.Kind, Identifier: it.Identifier, Title: it.Title, State: it.State, Text: text, Truncated: cut,
 	}}, nil
 }
 
 // readHandoffFile reads name from worktree's handoff directory, at most
-// researchIndexBytes of it (cut reports a cut).
+// researchIndexBytes of it (cut reports a cut). A handoff that is not there
+// (or not a regular file) is not found; one that could not be read (its
+// directory not searchable, too many open files) is unavailable, a retry.
 func readHandoffFile(worktree, name string) (text string, cut bool, err error) {
 	if worktree == "" {
 		return "", false, server.ErrWorkNotFound
 	}
-	root, err := os.OpenRoot(filepath.Join(worktree, filepath.FromSlash(orchestrator.HandoffDirRelPath)))
-	if err != nil {
-		return "", false, server.ErrWorkNotFound
-	}
-	defer func() { _ = root.Close() }()
-	if fi, err := root.Lstat(name); err != nil || !fi.Mode().IsRegular() {
-		return "", false, server.ErrWorkNotFound
-	}
-	f, err := root.Open(name)
+	f, err := orchestrator.OpenHandoff(worktree, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", false, server.ErrWorkNotFound
 	}
@@ -191,21 +183,36 @@ func readHandoffFile(worktree, name string) (text string, cut bool, err error) {
 
 // knownIdentifier reports whether the project knows the issue: Itervox ran
 // it, planned it or opened a pull request for it here, or it is in the
-// tracked scope.
-func (a *researchAdapter) knownIdentifier(ctx context.Context, identifier string) bool {
+// tracked scope (corpus's known set, read for one issue). When a source it
+// needed could not be read (the tracker list, the issue's plan file), it
+// cannot tell: an error wrapping server.ErrWorkUnavailable, a retry, never
+// "not found".
+func (a *researchAdapter) knownIdentifier(ctx context.Context, identifier string) (bool, error) {
 	if slices.ContainsFunc(a.runHistory(), func(r orchestrator.CompletedRun) bool { return r.Identifier == identifier }) {
-		return true
+		return true, nil
 	}
+	var planErr error
 	if a.plans != nil && issueplan.ValidIdentifier(identifier) {
-		if _, ok, err := a.plans.Load(identifier); err == nil && ok {
-			return true
+		_, ok, err := a.plans.Load(identifier)
+		if ok && err == nil {
+			return true, nil
 		}
+		planErr = err
 	}
 	if a.prs != nil && slices.ContainsFunc(a.prs(), func(pr orchestrator.PROutcome) bool { return pr.Identifier == identifier }) {
-		return true
+		return true, nil
 	}
 	issues, err := a.trackedIssues(ctx)
-	return err == nil && slices.ContainsFunc(issues, func(iss domain.Issue) bool { return iss.Identifier == identifier })
+	if err != nil {
+		return false, fmt.Errorf("%w: tracker list read: %w", server.ErrWorkUnavailable, err)
+	}
+	if slices.ContainsFunc(issues, func(iss domain.Issue) bool { return iss.Identifier == identifier }) {
+		return true, nil
+	}
+	if planErr != nil {
+		return false, fmt.Errorf("%w: plan: %w", server.ErrWorkUnavailable, planErr)
+	}
+	return false, nil
 }
 
 // readPR reads a pull request's record in the outcome ledger.
