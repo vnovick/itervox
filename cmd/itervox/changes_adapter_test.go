@@ -108,8 +108,14 @@ func TestRunContextNamesTheRunThatAsked(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("the input_required helper never started")
 	}
-	asked := askingRunID(orch, "ENG-1")
-	require.NotEmpty(t, asked, "the question's input_required feed event names its run")
+	// Feed reads the published snapshot, which the loop stores after the
+	// iteration that started the helper, so the helper can start before
+	// the question's event is visible: wait for the event.
+	var asked string
+	require.Eventually(t, func() bool {
+		asked = askingRunID(orch, "ENG-1")
+		return asked != ""
+	}, 10*time.Second, 10*time.Millisecond, "the question's input_required feed event names its run")
 	adapter := changesAdapter{orch: orch}
 	var rc servedRunContext
 	require.Eventually(t, func() bool {
