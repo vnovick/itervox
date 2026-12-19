@@ -493,6 +493,19 @@ func TestRelatedCorpusReadsPlansDiffsHandoffsAndPRs(t *testing.T) {
 	assert.NotContains(t, b.Text, "FOREIGN-HANDOFF-MARK", "handoff titles are indexed, never printed")
 }
 
+// TestRelatedIssueFallsBackToCreatedAt: an issue whose tracker sends no
+// update time (the demo tracker, a hand-written local issue file) is as
+// old as its creation, the way research dates it; the update time wins
+// when there is one.
+func TestRelatedIssueFallsBackToCreatedAt(t *testing.T) {
+	created, updated := time.Now().Add(-48*time.Hour), time.Now().Add(-time.Hour)
+	is := domain.Issue{ID: "id7", Identifier: "ITX-7", Title: "CSV export rounding", State: "Done", CreatedAt: &created}
+	assert.Equal(t, created, relatedIssue(is, []string{"Done"}).UpdatedAt)
+	is.UpdatedAt = &updated
+	assert.Equal(t, updated, relatedIssue(is, []string{"Done"}).UpdatedAt)
+	assert.True(t, relatedIssue(domain.Issue{Identifier: "ITX-9"}, nil).UpdatedAt.IsZero(), "no time at all")
+}
+
 // TestStalledRunKeepsRelatedIDs: the stall exit built by ReconcileStalls
 // carries the run's related ids into history.
 func TestStalledRunKeepsRelatedIDs(t *testing.T) {

@@ -288,7 +288,9 @@ func (o *Orchestrator) relatedCorpus(ctx context.Context, now time.Time) related
 	return c
 }
 
-// relatedIssue is a tracker issue as the index holds it.
+// relatedIssue is a tracker issue as the index holds it. Its time is its
+// update time, else its creation time (a tracker that sends no update time),
+// the way research dates an issue.
 func relatedIssue(is domain.Issue, terminal []string) related.Issue {
 	out := related.Issue{
 		Identifier: is.Identifier, Title: is.Title, State: is.State,
@@ -302,6 +304,8 @@ func relatedIssue(is domain.Issue, terminal []string) related.Issue {
 	}
 	if is.UpdatedAt != nil {
 		out.UpdatedAt = *is.UpdatedAt
+	} else if is.CreatedAt != nil {
+		out.UpdatedAt = *is.CreatedAt
 	}
 	out.BlockedBy = relatedBlockers(is.BlockedBy)
 	return out

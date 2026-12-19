@@ -113,7 +113,8 @@ type Corpus struct {
 	// the runs that will continue (a retry, a paused or waiting run).
 	Diffs map[string][]string
 	// MaxAge leaves out terminal issues last active longer ago than this,
-	// unless a query declares them. Zero keeps them all.
+	// unless a query declares them. Zero keeps them all; an issue with no
+	// known activity time is kept.
 	MaxAge time.Duration
 	// Now is the build time; zero means time.Now().
 	Now time.Time
@@ -269,7 +270,8 @@ func newEntry(is Issue, plans map[string]Plan, prs map[string]PR, c Corpus, now 
 		}
 	}
 	e.diff = newFileSet(c.Diffs[is.Identifier])
-	e.stale = is.Terminal && c.MaxAge > 0 && now.Sub(e.activity) > c.MaxAge
+	// A zero activity time is unknown, not old (now.Sub would saturate).
+	e.stale = is.Terminal && c.MaxAge > 0 && !e.activity.IsZero() && now.Sub(e.activity) > c.MaxAge
 	e.change = newTermDoc(strings.Join(changes, "\n"))
 	e.desc = newTermDoc(is.Title + "\n" + cutBytes(is.Description, maxDescriptionBytes))
 	return e

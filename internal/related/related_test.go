@@ -170,6 +170,28 @@ func TestDeclaredLinksBothDirectionsAndStaleRule(t *testing.T) {
 	}
 }
 
+// TestTerminalIssueWithUnknownUpdateTimeIsNotStale: max age leaves out only
+// a finished issue known to be older; one with no activity time at all (a
+// tracker that sends no update time) still matches.
+func TestTerminalIssueWithUnknownUpdateTimeIsNotStale(t *testing.T) {
+	issues := append(filler(8), Issue{Identifier: "ITX-7", Title: "CSV export rounding", State: "Done", Terminal: true})
+	x := Build(Corpus{Issues: issues, Now: t0, MaxAge: 90 * 24 * time.Hour})
+	q := Query{Identifier: "ITX-8", Title: "CSV export rounding is wrong again"}
+	got := x.Select(q, 5)
+	require.Len(t, got, 1, "%v", ids(got))
+	assert.Equal(t, "ITX-7", got[0].Identifier)
+	assert.Equal(t, KindText, got[0].Kind)
+
+	q.Answers = []Answer{{Identifier: "ITX-7", Question: "Round to the cent?", Score: 2, At: t0}}
+	got = x.Select(q, 5)
+	require.Len(t, got, 1, "%v", ids(got))
+	assert.Equal(t, KindAnswer, got[0].Kind, "an answer on it counts too")
+
+	old := Build(Corpus{Now: t0, MaxAge: 90 * 24 * time.Hour, Issues: append(filler(8),
+		Issue{Identifier: "ITX-7", Title: "CSV export rounding", State: "Done", Terminal: true, UpdatedAt: t0.Add(-200 * 24 * time.Hour)})})
+	assert.Empty(t, old.Select(Query{Identifier: "ITX-8", Title: "CSV export rounding is wrong again"}, 5), "known to be older: left out")
+}
+
 // TestTiesGoToTheMostRecentlyActive: equal signals rank the most recently
 // active issue (tracker update, plan or PR) first.
 func TestTiesGoToTheMostRecentlyActive(t *testing.T) {
