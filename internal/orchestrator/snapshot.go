@@ -891,6 +891,7 @@ func copyDomainIssue(issue domain.Issue) domain.Issue {
 	cp := issue
 	cp.Labels = append([]string(nil), issue.Labels...)
 	cp.BlockedBy = copyBlockerRefs(issue.BlockedBy)
+	cp.DuplicatedBy = append([]domain.DuplicateRef(nil), issue.DuplicatedBy...)
 	cp.Comments = append([]domain.Comment(nil), issue.Comments...)
 	cp.Assignees = append([]string(nil), issue.Assignees...) // #198
 	return cp
