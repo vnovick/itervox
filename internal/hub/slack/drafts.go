@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vnovick/itervox/internal/hub"
 )
@@ -25,12 +26,21 @@ type draftView struct {
 	DraftedBy string   `json:"draftedBy"`
 }
 
-// Draft rendering bounds.
+// Draft bounds, in characters. MaxReplyChars is a reply box's max_length
+// (Slack counts it in characters); MaxDraftSources and MaxDraftSourceChars
+// bound the sources line. They are suggest_input's own bounds
+// (orchestrator.MaxSuggestionRunes, MaxSuggestionSources and
+// MaxSuggestionSourceRunes, which this package cannot import; pinned by
+// cmd/itervox's TestSlackDraftBoundsMatchSuggestInput), so every draft the
+// daemon accepts is offered whole.
 const (
-	maxDraftSources   = 8
-	maxDraftSourceLen = 300
-	maxRequestRefs    = 500
+	MaxReplyChars       = 3000
+	MaxDraftSources     = 8
+	MaxDraftSourceChars = 300
 )
+
+// maxRequestRefs bounds the requests whose messages are remembered.
+const maxRequestRefs = 500
 
 // requestRef is where one waiting request's messages are: the question's
 // and, once posted, the draft's thread reply. drafted records that a draft
@@ -113,12 +123,14 @@ func (c *Channel) forgetRequest(key string) {
 }
 
 // usableDraft is the run context's draft when it may be shown: a question
-// (never an approval) that is still pending and has a non-empty draft.
+// (never an approval) that is still pending and has a non-empty draft that
+// fits a reply box. A longer draft (suggest_input never accepts one) is
+// not offered rather than cut, so Enter never sends part of a draft.
 func usableDraft(rc runContext) *draftView {
 	if rc.Run == nil || rc.Run.PendingApproval || rc.Run.PendingInput == "" || rc.Run.Suggestion == nil {
 		return nil
 	}
-	if strings.TrimSpace(rc.Run.Suggestion.Text) == "" {
+	if v := draftInitialValue(rc.Run.Suggestion); v == "" || utf8.RuneCountInString(v) > MaxReplyChars {
 		return nil
 	}
 	return rc.Run.Suggestion
@@ -143,11 +155,11 @@ func sourcesLine(sources []string) string {
 	var parts []string
 	for _, s := range sources {
 		s = strings.Join(strings.Fields(s), " ")
-		if s == "" || len(s) > maxDraftSourceLen {
+		if s == "" || utf8.RuneCountInString(s) > MaxDraftSourceChars {
 			continue
 		}
 		parts = append(parts, escape(s))
-		if len(parts) == maxDraftSources {
+		if len(parts) == MaxDraftSources {
 			break
 		}
 	}
@@ -158,9 +170,10 @@ func sourcesLine(sources []string) string {
 }
 
 // draftInitialValue is a draft as a one-line reply box's starting text:
-// the box sends on Enter, so the draft's line breaks become spaces.
+// the box sends on Enter, so the draft's line breaks become spaces. It is
+// never cut: usableDraft offers no draft longer than the box.
 func draftInitialValue(d *draftView) string {
-	return truncate(strings.Join(strings.Fields(d.Text), " "), 3000)
+	return strings.Join(strings.Fields(d.Text), " ")
 }
 
 // renderDraft builds the input_suggested message for channel: a thread
@@ -222,7 +235,7 @@ func (c *Channel) replyBox(ref hub.MemberRef, identifier, runID, label, initial 
 		return nil, false // too long to carry: answer in the dashboard
 	}
 	element := block{
-		"type": "plain_text_input", "action_id": actionReply, "max_length": 3000,
+		"type": "plain_text_input", "action_id": actionReply, "max_length": MaxReplyChars,
 		"dispatch_action_config": block{"trigger_actions_on": []string{"on_enter_pressed"}},
 		"placeholder":            plain("Type the answer and press Enter"),
 	}

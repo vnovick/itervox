@@ -3,6 +3,7 @@ package slack
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -181,4 +182,77 @@ func TestSlackDraftNeverForAnApprovalOrAnAnsweredQuestion(t *testing.T) {
 	quiet.send(draftNotification("alpha", "ENG-6"))
 	posts, _, _, _ = quiet.slack.snapshot()
 	assert.Empty(t, posts, "no reply box anyone may use: the draft stays in the dashboard")
+}
+
+// suggestInputMaxChars is suggest_input's longest draft, in characters
+// (orchestrator.MaxSuggestionRunes).
+const suggestInputMaxChars = 3000
+
+// textOf describes s by its length and ending, so a failed comparison of
+// two long texts stays readable.
+func textOf(s string) string {
+	runes := []rune(s)
+	return fmt.Sprintf("%d characters ending %q", len(runes), string(runes[max(0, len(runes)-3):]))
+}
+
+// TestSlackDraftBoxKeepsAWholeNonASCIIDraft: a draft is bounded in
+// characters, as suggest_input bounds it, never in bytes. A long non-ASCII
+// draft the daemon accepted opens whole in its reply box, and Enter sends
+// all of it; the daemon's longest draft fills the question's own box whole.
+// A draft longer than the box is not offered at all rather than cut.
+func TestSlackDraftBoxKeepsAWholeNonASCIIDraft(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.Channels = map[string]string{"alpha": "C0ALPHA"} }, "alpha")
+	alpha := r.members.project("alpha")
+	whole := strings.Repeat("д", 2000) // 4000 bytes
+	alpha.set(func() { alpha.pending["ENG-1"] = "Which database?" })
+	r.send(inputNotification("alpha", "ENG-1"))
+	alpha.set(func() { alpha.drafts["ENG-1"] = map[string]any{"text": whole} })
+	r.send(draftNotification("alpha", "ENG-1"))
+	draft := r.lastPost()
+	assert.Equal(t, textOf(whole), textOf(replyInitial(draft)), "the box opens with the whole draft")
+	r.click("e1", "U0ALLOWED", actionReply, control(t, draft, actionReply), replyInitial(draft), draft)
+	writes := r.waitWrites(alpha, 1)
+	var body struct{ Message, Via string }
+	require.NoError(t, json.Unmarshal([]byte(writes[0].Body), &body))
+	assert.Equal(t, textOf(whole), textOf(body.Message), "Enter sends the whole draft")
+	assert.Equal(t, "slack", body.Via)
+
+	longest := strings.Repeat("ж", suggestInputMaxChars)
+	alpha.set(func() {
+		alpha.pending["ENG-2"] = "Which port?"
+		alpha.drafts["ENG-2"] = map[string]any{"text": longest}
+	})
+	r.send(inputNotification("alpha", "ENG-2"))
+	assert.Equal(t, textOf(longest), textOf(replyInitial(r.lastPost())), "the daemon's longest draft fits the question's box whole")
+
+	alpha.set(func() {
+		alpha.pending["ENG-3"] = "Which region?"
+		alpha.drafts["ENG-3"] = map[string]any{"text": longest + "ж"}
+	})
+	r.send(inputNotification("alpha", "ENG-3"))
+	q := r.lastPost()
+	assert.Empty(t, replyInitial(q), "a draft longer than the box is not offered")
+	assert.NotContains(t, fmt.Sprint(q.Blocks), "Suggested answer")
+	posts, _, _, _ := r.slack.snapshot()
+	r.send(draftNotification("alpha", "ENG-3"))
+	again, _, _, _ := r.slack.snapshot()
+	assert.Len(t, again, len(posts), "nor posted in the thread, cut or whole")
+}
+
+// TestSlackDraftSourcesCountCharacters: a source is bounded in characters
+// like suggest_input bounds it, so a long non-ASCII source the daemon
+// accepted is listed; one over the bound is left out.
+func TestSlackDraftSourcesCountCharacters(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.Channels = map[string]string{"alpha": "C0ALPHA"} }, "alpha")
+	alpha := r.members.project("alpha")
+	cyrillic := strings.Repeat("и", 200) // 400 bytes, within 300 characters
+	tooLong := strings.Repeat("s", 301)
+	alpha.set(func() {
+		alpha.pending["ENG-1"] = "Which database?"
+		alpha.drafts["ENG-1"] = map[string]any{"text": "Postgres", "sources": []any{cyrillic, tooLong, "issue:ENG-9"}}
+	})
+	r.send(inputNotification("alpha", "ENG-1"))
+	blocks := fmt.Sprint(r.lastPost().Blocks)
+	assert.Contains(t, blocks, "Sources: "+cyrillic+", issue:ENG-9")
+	assert.NotContains(t, blocks, tooLong)
 }

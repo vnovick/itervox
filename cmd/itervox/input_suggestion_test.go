@@ -15,6 +15,7 @@ import (
 
 	"github.com/vnovick/itervox/internal/agent/agenttest"
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/hub/slack"
 	"github.com/vnovick/itervox/internal/orchestrator"
 	"github.com/vnovick/itervox/internal/server"
 	"github.com/vnovick/itervox/internal/tracker"
@@ -53,6 +54,15 @@ func TestSuggestInputActionBody(t *testing.T) {
 	assert.Error(t, err)
 	_, err = suggestInputActionBody([]string{"-h"}, io.Discard)
 	assert.True(t, errors.Is(err, flag.ErrHelp))
+}
+
+// TestSlackDraftBoundsMatchSuggestInput: the Slack channel bounds a draft
+// with suggest_input's own bounds, in characters, so it offers every draft
+// the daemon accepts whole (hub/slack cannot import the orchestrator).
+func TestSlackDraftBoundsMatchSuggestInput(t *testing.T) {
+	assert.Equal(t, orchestrator.MaxSuggestionRunes, slack.MaxReplyChars)
+	assert.Equal(t, orchestrator.MaxSuggestionSources, slack.MaxDraftSources)
+	assert.Equal(t, orchestrator.MaxSuggestionSourceRunes, slack.MaxDraftSourceChars)
 }
 
 // TestInputRequiredRowCarriesTheDraft: the snapshot's input-required row
