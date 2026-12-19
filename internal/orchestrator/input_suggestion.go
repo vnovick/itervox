@@ -11,6 +11,7 @@ import (
 
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/answers"
+	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/memory"
 	"github.com/vnovick/itervox/internal/metrics"
@@ -55,16 +56,30 @@ const FeedInputSuggested = "input_suggested"
 // ErrSuggestionInvalid is returned for an empty or oversized draft.
 var ErrSuggestionInvalid = errors.New("orchestrator: invalid drafted answer")
 
+// ErrSuggestionExists is returned for a draft on a question that already
+// has one: a question takes one draft.
+var ErrSuggestionExists = errors.New("orchestrator: the question already has a drafted answer")
+
 // SuggestInput hands a drafted answer for identifier's waiting question to
-// the event loop. Like ProvideInput it looks nothing up: the loop decides
-// whether the issue waits on a question that can take a draft. It returns
-// ErrSuggestionInvalid for an empty or oversized draft, ErrBusy when the
-// event channel is full, and nil once the draft is queued. Safe from any
-// goroutine.
+// the event loop, which decides whether the issue waits on a question that
+// can take a draft. It returns ErrSuggestionInvalid for an empty or
+// oversized draft, ErrSuggestionExists when the published snapshot already
+// shows the question with a draft, ErrBusy when the event channel is full,
+// and nil once the draft is queued. Safe from any goroutine.
 func (o *Orchestrator) SuggestInput(identifier string, s InputSuggestion) error {
 	s, err := normalizeSuggestion(s)
 	if err != nil {
 		return err
+	}
+	// The loop refuses a second draft in any case; refusing it here tells
+	// the agent. A draft sent before the snapshot shows the first one is
+	// still refused by the loop, only silently.
+	o.snapMu.RLock()
+	entry := o.lastSnap.InputRequiredIssues[identifier]
+	drafted := entry != nil && entry.Suggestion != nil
+	o.snapMu.RUnlock()
+	if drafted {
+		return ErrSuggestionExists
 	}
 	if s.DraftedAt.IsZero() {
 		s.DraftedAt = time.Now()
@@ -79,25 +94,36 @@ func (o *Orchestrator) SuggestInput(identifier string, s InputSuggestion) error 
 	}
 }
 
-// normalizeSuggestion trims, checks the bounds of, and redacts a draft.
+// ValidateSuggestion is the daemon's own check of a draft: an error wrapping
+// ErrSuggestionInvalid for what SuggestInput would refuse as invalid, nil
+// otherwise. `itervox action suggest-input` checks with it before sending.
+func ValidateSuggestion(text string, sources []string) error {
+	_, err := normalizeSuggestion(InputSuggestion{Text: text, Sources: sources})
+	return err
+}
+
+// normalizeSuggestion trims and redacts a draft and checks its bounds. The
+// bounds are measured on the redacted text, as it is stored and shown:
+// masking a secret can make text longer, and a draft accepted here must
+// load back from disk (suggestionFromDisk applies them again).
 func normalizeSuggestion(s InputSuggestion) (InputSuggestion, error) {
 	text := strings.TrimSpace(s.Text)
 	if text == "" {
 		return s, fmt.Errorf("%w: the text is empty", ErrSuggestionInvalid)
 	}
-	if utf8.RuneCountInString(text) > MaxSuggestionRunes {
+	if text = logging.RedactString(text); utf8.RuneCountInString(text) > MaxSuggestionRunes {
 		return s, fmt.Errorf("%w: the text is longer than %d characters", ErrSuggestionInvalid, MaxSuggestionRunes)
 	}
-	out := InputSuggestion{Text: logging.RedactString(text), DraftedBy: s.DraftedBy, RunID: s.RunID, DraftedAt: s.DraftedAt}
+	out := InputSuggestion{Text: text, DraftedBy: s.DraftedBy, RunID: s.RunID, DraftedAt: s.DraftedAt}
 	for _, src := range s.Sources {
 		src = strings.TrimSpace(src)
 		if src == "" {
 			continue
 		}
-		if utf8.RuneCountInString(src) > MaxSuggestionSourceRunes {
+		if src = logging.RedactString(src); utf8.RuneCountInString(src) > MaxSuggestionSourceRunes {
 			return s, fmt.Errorf("%w: a source is longer than %d characters", ErrSuggestionInvalid, MaxSuggestionSourceRunes)
 		}
-		if src = logging.RedactString(src); !slices.Contains(out.Sources, src) {
+		if !slices.Contains(out.Sources, src) {
 			out.Sources = append(out.Sources, src)
 		}
 	}
@@ -137,6 +163,29 @@ func (o *Orchestrator) handleInputSuggested(state *State, ev OrchestratorEvent) 
 	if o.OnStateChange != nil {
 		o.OnStateChange()
 	}
+}
+
+// redraftSkipped reports, and logs, that dispatch would draft a second
+// answer: an input_required run whose profile holds suggest_input, for a
+// question that already has a draft. A question takes one draft (the loop
+// refuses a second), and a restart or a reload replays the input_required
+// rules for every waiting question, so that run would be spent for
+// nothing. Event loop.
+func (o *Orchestrator) redraftSkipped(state *State, identifier string, dispatch AutomationDispatch) bool {
+	if dispatch.Trigger.Type != config.AutomationTriggerInputRequired {
+		return false
+	}
+	if entry := state.InputRequiredIssues[identifier]; entry == nil || entry.Suggestion == nil {
+		return false
+	}
+	o.cfgMu.RLock()
+	drafts := slices.Contains(config.NormalizeAllowedActions(o.cfg.Agent.Profiles[dispatch.ProfileName].AllowedActions), config.AgentActionSuggestInput)
+	o.cfgMu.RUnlock()
+	if drafts {
+		slog.Info("orchestrator: the question already has a drafted answer; its drafting automation does not run again",
+			"identifier", identifier, "automation", dispatch.AutomationID, "profile", dispatch.ProfileName)
+	}
+	return drafts
 }
 
 func cloneSuggestion(s *InputSuggestion) *InputSuggestion {
@@ -184,7 +233,7 @@ func (o *Orchestrator) recordAnswer(entry *InputRequiredEntry, answer, via strin
 	goSafe(&o.answersWg, "answers-log", entry.Identifier, func() {
 		stored, err := l.Append(e)
 		if err != nil {
-			slog.Warn("orchestrator: answered question not logged", "identifier", e.Identifier, "error", err)
+			o.answersFailed(e.Identifier, "answers", "answered question not logged", err)
 			return
 		}
 		// The cited answer first: what it counted, or a brief that holds it,
@@ -192,6 +241,16 @@ func (o *Orchestrator) recordAnswer(entry *InputRequiredEntry, answer, via strin
 		counted := o.proposeNeededFacts(l, stored)
 		o.proposeRepeatedAnswer(l, stored, counted)
 	}, nil)
+}
+
+// answersFailed reports a failure on the answers goroutine: logged, and
+// recorded in the failure ring like the other off-loop writes.
+func (o *Orchestrator) answersFailed(identifier, source, what string, err error) {
+	slog.Warn("orchestrator: "+what, "identifier", identifier, "error", err)
+	o.RecordFailure(FailureRecord{
+		Kind: FailureKindPersist, Source: source, Identifier: identifier,
+		Message: fmt.Sprintf("%s: %v", what, err),
+	})
 }
 
 // proposeRepeatedAnswer proposes a memory entry when a person's answer
@@ -210,6 +269,7 @@ func (o *Orchestrator) proposeRepeatedAnswer(l *answers.Log, latest answers.Entr
 	}
 	entries, err := l.Read()
 	if err != nil {
+		o.answersFailed(latest.Identifier, "answers", "repeated answers not checked", err)
 		return
 	}
 	rep, ok := answers.FindRepeat(entries, latest)
@@ -225,7 +285,7 @@ func (o *Orchestrator) proposeRepeatedAnswer(l *answers.Log, latest answers.Entr
 	store := memory.Store{WorkflowPath: o.cfg.WorkflowPath}
 	res, err := store.ProposeLesson(entry, o.lessonProposeOptions())
 	if err != nil {
-		slog.Warn("orchestrator: repeated answer not proposed as memory", "identifier", latest.Identifier, "error", err)
+		o.answersFailed(latest.Identifier, "lessons", "repeated answer not proposed as memory", err)
 		return
 	}
 	slog.Info("orchestrator: a question answered the same way on several issues",

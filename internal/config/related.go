@@ -12,6 +12,10 @@ const (
 	// DefaultRelatedMaxAgeDays leaves out terminal issues last active longer
 	// ago, unless they are declared links.
 	DefaultRelatedMaxAgeDays = 90
+	// MaxRelatedMaxAgeDays caps related.max_age_days (100 years), well below
+	// the days a time.Duration can hold (about 106751): past that the age
+	// limit would wrap into a negative or tiny duration.
+	MaxRelatedMaxAgeDays = 36500
 )
 
 // RelatedConfig is the related: section (docs/design/manager.md §3): a short
@@ -28,17 +32,18 @@ type RelatedConfig struct {
 	// TokenBudget is the most tokens the block may take. Default 400.
 	TokenBudget int
 	// MaxAgeDays leaves out terminal issues last active more than this many
-	// days ago, unless they are declared links. Default 90.
+	// days ago, unless they are declared links (1–36500). Default 90.
 	MaxAgeDays int
 }
 
 // parseRelatedConfig reads the related: section. Non-positive values fall
-// back to the defaults; max_items above MaxRelatedMaxItems is capped there.
+// back to the defaults; max_items above MaxRelatedMaxItems and max_age_days
+// above MaxRelatedMaxAgeDays are capped there.
 func parseRelatedConfig(m map[string]any) RelatedConfig {
 	return RelatedConfig{
 		Enabled:     boolField(m, "enabled", false),
 		MaxItems:    min(positiveIntField(m, "max_items", DefaultRelatedMaxItems), MaxRelatedMaxItems),
 		TokenBudget: positiveIntField(m, "token_budget", DefaultRelatedTokenBudget),
-		MaxAgeDays:  positiveIntField(m, "max_age_days", DefaultRelatedMaxAgeDays),
+		MaxAgeDays:  min(positiveIntField(m, "max_age_days", DefaultRelatedMaxAgeDays), MaxRelatedMaxAgeDays),
 	}
 }

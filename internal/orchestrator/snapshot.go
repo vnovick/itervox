@@ -281,6 +281,7 @@ type inputRequiredDisk struct {
 	ProfileName        string `json:"profile_name,omitempty"`
 	Reviewer           bool   `json:"reviewer,omitempty"`
 	ProjectSlug        string `json:"project_slug,omitempty"`
+	RunID              string `json:"run_id,omitempty"` // the run that asked; absent in older files
 	QuestionCommentKey string `json:"question_comment_key,omitempty"`
 	QuestionCommentID  string `json:"question_comment_id,omitempty"`
 	QuestionAuthorID   string `json:"question_author_id,omitempty"`
@@ -318,14 +319,17 @@ func suggestionToDisk(s *InputSuggestion) *inputSuggestionDisk {
 
 // suggestionFromDisk restores a drafted answer; one with no text is
 // dropped, and the bounds are applied again, so a hand-edited file cannot
-// carry an oversized draft.
-func suggestionFromDisk(d *inputSuggestionDisk) *InputSuggestion {
+// carry an oversized draft. A dropped draft is logged: the question still
+// waits, without it.
+func suggestionFromDisk(identifier string, d *inputSuggestionDisk) *InputSuggestion {
 	if d == nil {
 		return nil
 	}
 	s, err := normalizeSuggestion(InputSuggestion{Text: d.Text, Sources: d.Sources, DraftedBy: d.DraftedBy,
 		RunID: d.RunID, DraftedAt: parseOptionalTime(d.DraftedAt)})
 	if err != nil {
+		slog.Warn("orchestrator: drafted answer dropped from a waiting question on load",
+			"identifier", identifier, "error", err)
 		return nil
 	}
 	return &s
@@ -410,6 +414,7 @@ func (o *Orchestrator) saveInputRequiredToDisk(entries map[string]*InputRequired
 			ProfileName:        v.ProfileName,
 			Reviewer:           v.Reviewer,
 			ProjectSlug:        v.ProjectSlug,
+			RunID:              v.RunID,
 			QuestionCommentKey: v.QuestionCommentKey,
 			QuestionCommentID:  v.QuestionCommentID,
 			QuestionAuthorID:   v.QuestionAuthorID,
@@ -519,13 +524,14 @@ func (o *Orchestrator) loadInputRequiredFromDisk(state State) State {
 			ProfileName:        v.ProfileName,
 			Reviewer:           v.Reviewer,
 			ProjectSlug:        v.ProjectSlug,
+			RunID:              v.RunID,
 			QuestionCommentKey: v.QuestionCommentKey,
 			QuestionCommentID:  v.QuestionCommentID,
 			QuestionAuthorID:   v.QuestionAuthorID,
 			QuestionAuthorName: v.QuestionAuthorName,
 			QueuedAt:           queuedAt,
 			LastReplyCheckAt:   parseOptionalTime(v.LastReplyCheckAt),
-			Suggestion:         suggestionFromDisk(v.Suggestion),
+			Suggestion:         suggestionFromDisk(k, v.Suggestion),
 		}
 	}
 	for k, v := range pending {

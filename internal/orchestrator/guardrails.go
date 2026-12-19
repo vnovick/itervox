@@ -434,6 +434,7 @@ func (o *Orchestrator) handleGuardrailApproval(state *State, ev OrchestratorEven
 		Backend:             live.Backend,
 		WorkerHost:          live.WorkerHost,
 		ProfileName:         live.ProfileName,
+		RunID:               live.RunID,
 		QueuedAt:            time.Now(),
 		GuardrailApprovalID: g.ID,
 	}

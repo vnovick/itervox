@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vnovick/itervox/internal/answers"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/issueplan"
@@ -57,9 +59,10 @@ func TestRelatedPlansReadsStepTitlesAndFiles(t *testing.T) {
 
 // TestRelatedSourcesListEveryStateOnlyWhenLocal: a tracker that lists from
 // this machine gives the index every configured state, read through the
-// cfgMu getter; a remote one gives none (the index covers the polled
-// issues); the plans are wired either way. Off, wireRelatedWork wires
-// nothing.
+// cfgMu getter on every listing (so a Settings page change reaches the
+// next build, and a concurrent change is no data race); a remote one gives
+// none (the index covers the polled issues); the plans are wired either
+// way. Off, wireRelatedWork wires nothing, reads nothing and says nothing.
 func TestRelatedSourcesListEveryStateOnlyWhenLocal(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Tracker.Kind = "local"
@@ -67,24 +70,114 @@ func TestRelatedSourcesListEveryStateOnlyWhenLocal(t *testing.T) {
 	cfg.Tracker.TerminalStates = []string{"Done"}
 	cfg.Tracker.BacklogStates = []string{"Backlog"}
 	issues := []domain.Issue{{ID: "a", Identifier: "ENG-1", State: "Backlog"}, {ID: "b", Identifier: "ENG-2", State: "Done"},
-		{ID: "c", Identifier: "ENG-3", State: "Todo"}}
+		{ID: "c", Identifier: "ENG-3", State: "Todo"}, {ID: "d", Identifier: "ENG-4", State: "In Progress"}}
 	mt := tracker.NewMemoryTracker(issues, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
 	orch := orchestrator.New(cfg, mt, nil, nil)
 	store := issueplan.NewStore(t.TempDir())
 	src := relatedSources(cfg, mt, true, store, orch.TrackerStatesCfg)
 	require.NotNil(t, src.Issues)
 	require.NotNil(t, src.Plans)
-	got, err := src.Issues(context.Background())
-	require.NoError(t, err)
-	assert.Len(t, got, 3, "backlog, active and terminal states")
+	listed := func(src orchestrator.RelatedSources) []string {
+		got, err := src.Issues(context.Background())
+		require.NoError(t, err)
+		var ids []string
+		for _, is := range got {
+			ids = append(ids, is.Identifier)
+		}
+		return ids
+	}
+	assert.ElementsMatch(t, []string{"ENG-1", "ENG-2", "ENG-3"}, listed(src), "backlog, active and terminal states")
+
+	// The states come from the getter, not from cfg directly...
+	viaGetter := relatedSources(cfg, mt, true, store, func() ([]string, []string, string) {
+		return []string{"Todo", "In Progress"}, []string{"Done"}, ""
+	})
+	assert.ElementsMatch(t, []string{"ENG-1", "ENG-2", "ENG-3", "ENG-4"}, listed(viaGetter))
+	// ...on every listing: a runtime change (the Settings page) reaches
+	// the next one...
+	orch.SetTrackerStatesCfg([]string{"Todo", "In Progress"}, []string{"Done"}, "")
+	assert.ElementsMatch(t, []string{"ENG-1", "ENG-2", "ENG-3", "ENG-4"}, listed(src))
+	// ...and a concurrent one is read under cfgMu (-race).
+	stop, setterDone := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(setterDone)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+				orch.SetTrackerStatesCfg([]string{"Todo", "In Progress"}, []string{"Done"}, fmt.Sprint(i%2))
+			}
+		}
+	}()
+	for range 20 {
+		_ = listed(src)
+	}
+	close(stop)
+	<-setterDone
 
 	remote := relatedSources(cfg, mt, false, store, orch.TrackerStatesCfg)
 	assert.Nil(t, remote.Issues, "a remote listing costs requests: none")
 	assert.NotNil(t, remote.Plans)
 
-	// Off: nothing is wired, so the index has no sources (and never runs).
-	wireRelatedWork(orch, cfg, mt, true, store)
+	// Off: nothing is wired, so the index has no sources (and never runs);
+	// the answers log is not read and nothing is logged about related work.
+	path := filepath.Join(t.TempDir(), answers.FileName)
+	_, err := answers.New(path).Append(answers.Entry{At: time.Now(), Identifier: "ENG-9", Question: "Which CSV delimiter?", Answer: "Semicolon", Via: "dashboard"})
+	require.NoError(t, err)
+	log := answers.New(path)
+	orch.SetAnswersLog(log)
+	logs := captureSlog(t)
+	wireRelatedWork(orch, cfg, mt, false, store)
+	assert.Empty(t, log.Recent(), "off: the answers log is not read")
+	assert.NotContains(t, logs.String(), "related work", "off: nothing is said about related work")
 	assert.Equal(t, orchestrator.RelatedWorkResult{}, orch.RelatedWork(context.Background(), "ENG-1"))
+}
+
+// TestRelatedWorkWiringFindsAnswersFromBeforeRestart (manager.md §3.2):
+// through the daemon's own wiring — the answers log set on a fresh
+// orchestrator, wireRelatedWork with related work on, then Run — an answer
+// given before the restart reaches the related work of an issue it bears
+// on: the startup read fills the log's in-memory copy, the answers source
+// is wired, and the query asks it.
+func TestRelatedWorkWiringFindsAnswersFromBeforeRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), answers.FileName)
+	at := time.Now().Add(-time.Hour)
+	_, err := answers.New(path).Append(answers.Entry{At: at, Identifier: "ENG-1", Via: "dashboard",
+		Question: "Should invoice totals round half-up?", Answer: "Round invoice totals half-up to the cent."})
+	require.NoError(t, err)
+
+	cfg := &config.Config{}
+	cfg.Tracker.Kind = "memory"
+	cfg.Tracker.ActiveStates = []string{"Todo"}
+	cfg.Tracker.TerminalStates = []string{"Done"}
+	cfg.Tracker.BacklogStates = []string{"Backlog"}
+	cfg.Polling.IntervalMs = 20
+	cfg.Related = config.RelatedConfig{Enabled: true, MaxItems: config.DefaultRelatedMaxItems,
+		TokenBudget: config.DefaultRelatedTokenBudget, MaxAgeDays: config.DefaultRelatedMaxAgeDays}
+	// Nothing to dispatch: one finished issue, one in the backlog, sharing
+	// no words, so only the answer can relate them.
+	mt := tracker.NewMemoryTracker([]domain.Issue{
+		{ID: "id1", Identifier: "ENG-1", Title: "Billing settings page", State: "Done", UpdatedAt: &at},
+		{ID: "id9", Identifier: "ENG-9", Title: "Invoice totals round wrong", State: "Backlog", UpdatedAt: &at},
+	}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	orch := orchestrator.New(cfg, mt, nil, tempWorkspaceProvider{root: t.TempDir()})
+	orch.SetAnswersLog(answers.New(path)) // a restarted daemon: nothing read yet
+	wireRelatedWork(orch, cfg, mt, true, issueplan.NewStore(t.TempDir()))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = orch.Run(ctx); close(done) }() // test driver
+	t.Cleanup(func() { cancel(); <-done })
+
+	var res orchestrator.RelatedWorkResult
+	require.Eventually(t, func() bool {
+		res = orch.RelatedWork(context.Background(), "ENG-9")
+		return res.Ready
+	}, 5*time.Second, 10*time.Millisecond, "the index is built")
+	require.Len(t, res.Items, 1, "%+v", res.Items)
+	assert.Equal(t, "ENG-1", res.Items[0].Identifier)
+	assert.Equal(t, related.KindAnswer, res.Items[0].Kind)
+	assert.Equal(t, `answered here: "Should invoice totals round half-up?"`, res.Items[0].Reason)
 }
 
 // TestRelatedAdapterServesCleanedItems: the route's items are the prompt's

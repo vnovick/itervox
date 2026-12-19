@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -12,6 +13,7 @@ import (
 	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/memory"
 	"github.com/vnovick/itervox/internal/orchestrator"
+	"github.com/vnovick/itervox/internal/prdetector"
 	"github.com/vnovick/itervox/internal/server"
 )
 
@@ -82,8 +84,8 @@ func planResearchItem(p issueplan.Plan, issueTitle string) (researchItem, bool) 
 // title (the ledger keeps no PR title).
 func prResearchItem(pr orchestrator.PROutcome, issueTitle string) researchItem {
 	title := "Pull request"
-	if n := prNumberOf(pr.PRURL); n != "" {
-		title += " #" + n
+	if n := prdetector.PRNumber(pr.PRURL); n > 0 {
+		title += " #" + strconv.Itoa(n)
 	}
 	if pr.Identifier != "" {
 		title += " for " + pr.Identifier
@@ -110,7 +112,7 @@ func handoffResearchItem(identifier string, ref orchestrator.HandoffRef) researc
 	if ref.Partial {
 		state = "partial"
 	}
-	at, role := handoffNameParts(name)
+	at, role := orchestrator.ParseHandoffName(name)
 	title := ref.Title
 	if title == "" || title == name {
 		title = "Handoff " + name
@@ -175,9 +177,9 @@ func researchSnippet(text, query string) string {
 	}
 	const ellipsis = "…"
 	room := server.ResearchSnippetBytes - 2*len(ellipsis)
-	start := 0
+	start, match := 0, 0
 	if spans := memory.MatchSpans(text, query, 1); len(spans) > 0 && spans[0][0] > researchSnippetLead {
-		match := spans[0][0]
+		match = spans[0][0]
 		start = match
 		if i := strings.IndexByte(text[match-researchSnippetLead:match], ' '); i >= 0 {
 			start = match - researchSnippetLead + i + 1
@@ -188,7 +190,9 @@ func researchSnippet(text, query string) string {
 		for start < len(text) && !utf8.RuneStart(text[start]) {
 			start++
 		}
-		if i := strings.IndexByte(text[start:], ' '); i >= 0 && i < researchSnippetLead {
+		// From the next word, unless the match is in this one (a long URL
+		// or path): the snippet never starts past its match.
+		if i := strings.IndexByte(text[start:], ' '); i >= 0 && i < researchSnippetLead && start+i+1 <= match {
 			start += i + 1
 		}
 	}
@@ -203,32 +207,6 @@ func researchSnippet(text, query string) string {
 		snippet = ellipsis + snippet
 	}
 	return snippet
-}
-
-// handoffNameParts reads a handoff file name, <ISO8601>_<role>.md (or
-// .partial.md): when it was written and by which role. Zero and "" when the
-// name does not say.
-func handoffNameParts(name string) (time.Time, string) {
-	base := strings.TrimSuffix(strings.TrimSuffix(name, ".md"), ".partial")
-	stamp, role, ok := strings.Cut(base, "_")
-	if !ok {
-		return time.Time{}, ""
-	}
-	at, err := time.Parse("2006-01-02T15-04-05.000Z", stamp)
-	if err != nil {
-		return time.Time{}, role
-	}
-	return at, role
-}
-
-// prNumberOf is the number at the end of a pull request URL, "" when it has
-// none.
-func prNumberOf(prURL string) string {
-	n := path.Base(strings.TrimRight(prURL, "/"))
-	if n == "" || strings.ContainsFunc(n, func(r rune) bool { return r < '0' || r > '9' }) {
-		return ""
-	}
-	return n
 }
 
 // prOutcomeLine says what became of a pull request and when.

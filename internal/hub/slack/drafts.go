@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vnovick/itervox/internal/hub"
 )
@@ -27,12 +29,21 @@ type draftView struct {
 	DraftedBy string   `json:"draftedBy"`
 }
 
-// Draft rendering bounds.
+// Draft bounds, in characters. MaxReplyChars is a reply box's max_length
+// (Slack counts it in characters); MaxDraftSources and MaxDraftSourceChars
+// bound the sources line. They are suggest_input's own bounds
+// (orchestrator.MaxSuggestionRunes, MaxSuggestionSources and
+// MaxSuggestionSourceRunes, which this package cannot import; pinned by
+// cmd/itervox's TestSlackDraftBoundsMatchSuggestInput), so every draft the
+// daemon accepts is offered whole.
 const (
-	maxDraftSources   = 8
-	maxDraftSourceLen = 300
-	maxRequestRefs    = 500
+	MaxReplyChars       = 3000
+	MaxDraftSources     = 8
+	MaxDraftSourceChars = 300
 )
+
+// maxRequestRefs bounds the requests whose messages are remembered.
+const maxRequestRefs = 500
 
 // requestRef is where one waiting request's messages are: the question's
 // and, once posted, the draft's thread reply. drafted records that a draft
@@ -146,12 +157,14 @@ func (c *Channel) forgetRequest(key string) {
 }
 
 // usableDraft is the run context's draft when it may be shown: a question
-// (never an approval) that is still pending and has a non-empty draft.
+// (never an approval) that is still pending and has a non-empty draft that
+// fits a reply box. A longer draft (suggest_input never accepts one) is
+// not offered rather than cut, so Enter never sends part of a draft.
 func usableDraft(rc runContext) *draftView {
 	if rc.Run == nil || rc.Run.PendingApproval || rc.Run.PendingInput == "" || rc.Run.Suggestion == nil {
 		return nil
 	}
-	if strings.TrimSpace(rc.Run.Suggestion.Text) == "" {
+	if v := draftInitialValue(rc.Run.Suggestion); v == "" || utf8.RuneCountInString(v) > MaxReplyChars {
 		return nil
 	}
 	return rc.Run.Suggestion
@@ -176,11 +189,11 @@ func sourcesLine(sources []string) string {
 	var parts []string
 	for _, s := range sources {
 		s = strings.Join(strings.Fields(s), " ")
-		if s == "" || len(s) > maxDraftSourceLen {
+		if s == "" || utf8.RuneCountInString(s) > MaxDraftSourceChars {
 			continue
 		}
 		parts = append(parts, escape(s))
-		if len(parts) == maxDraftSources {
+		if len(parts) == MaxDraftSources {
 			break
 		}
 	}
@@ -191,41 +204,53 @@ func sourcesLine(sources []string) string {
 }
 
 // draftInitialValue is a draft as a one-line reply box's starting text:
-// the box sends on Enter, so the draft's line breaks become spaces.
+// the box sends on Enter, so the draft's line breaks become spaces. It is
+// never cut: usableDraft offers no draft longer than the box.
 func draftInitialValue(d *draftView) string {
-	return truncate(strings.Join(strings.Fields(d.Text), " "), 3000)
+	return strings.Join(strings.Fields(d.Text), " ")
 }
 
 // renderDraft builds the input_suggested message for channel: a thread
 // reply under the question's message when the channel posted it, else the
 // question with the draft on its own. ok is false when there is nothing
 // to post: the request is answered, has no draft, the draft was already
-// shown, or nobody may act on it here.
-func (c *Channel) renderDraft(ctx context.Context, n hub.Notification, channel string) (message, bool) {
+// shown, or nobody may act on it here. The error is set when the member
+// could not be asked about the question (unreachable, a server error), so
+// the hub sends the draft again; a read a retry cannot fix is logged and
+// dropped instead, since the hub's retry would hold every later Slack
+// notification behind it.
+func (c *Channel) renderDraft(ctx context.Context, n hub.Notification, channel string) (message, bool, error) {
 	members := c.actions()
 	if members == nil || !c.interactive() {
-		return message{}, false
+		return message{}, false, nil
 	}
 	ref, ok := members.Member(n.Project)
 	if !ok {
-		return message{}, false
+		return message{}, false, nil
 	}
-	rc, ok := fetchContext(ctx, members, ref, n.Identifier)
-	if !ok || !rc.pending(kindReply, n.RunID) {
-		return message{}, false
+	rc, status, err := fetchContextStatus(ctx, members, ref, n.Identifier)
+	switch {
+	case err != nil && retryable(status, err):
+		return message{}, false, fmt.Errorf("slack: drafted answer of %s (%s) not posted: %w", n.Identifier, n.Project, err)
+	case err != nil:
+		c.log.Warn("hub: slack: drafted answer not posted: its question could not be read",
+			"project", n.Project, "issue", n.Identifier, "status", status, "error", err)
+		return message{}, false, nil
+	case !rc.pending(kindReply, n.RunID):
+		return message{}, false, nil
 	}
 	d := usableDraft(rc)
 	if d == nil {
-		return message{}, false
+		return message{}, false, nil
 	}
-	key := requestKey(ref.Project, ref.Key(), n.Identifier, rc.Run.RunID)
+	key := requestKey(ref.Project, ref.Key(), n.Identifier, rc.requestRun())
 	known, have := c.requestRefOf(key)
 	if have && known.drafted && known.channel == channel {
-		return message{}, false // already shown here
+		return message{}, false, nil // already shown here
 	}
-	box, ok := c.replyBox(ref, n.Identifier, rc.Run.RunID, "Send this answer (edit it first if you like)", draftInitialValue(d))
+	box, ok := c.replyBox(ref, n.Identifier, rc.requestRun(), "Send this answer (edit it first if you like)", draftInitialValue(d))
 	if !ok {
-		return message{}, false
+		return message{}, false, nil
 	}
 	msg := message{Text: n.Identifier + " has a drafted answer", request: key, draft: true, drafted: true}
 	if have && known.channel == channel && known.question != "" {
@@ -240,7 +265,7 @@ func (c *Channel) renderDraft(ctx context.Context, n hub.Notification, channel s
 	}
 	msg.Blocks = append(msg.Blocks, draftBlocks(d)...)
 	msg.Blocks = append(msg.Blocks, box, c.linkBlock(n.URL))
-	return msg, true
+	return msg, true, nil
 }
 
 // replyBox is a signed reply box for a pending question, opening with
@@ -255,7 +280,7 @@ func (c *Channel) replyBox(ref hub.MemberRef, identifier, runID, label, initial 
 		return nil, false // too long to carry: answer in the dashboard
 	}
 	element := block{
-		"type": "plain_text_input", "action_id": actionReply, "max_length": 3000,
+		"type": "plain_text_input", "action_id": actionReply, "max_length": MaxReplyChars,
 		"dispatch_action_config": block{"trigger_actions_on": []string{"on_enter_pressed"}},
 		"placeholder":            plain("Type the answer and press Enter"),
 	}
@@ -282,7 +307,9 @@ func (c *Channel) markOthersDone(ctx context.Context, key, answeredTS string, ms
 			continue
 		}
 		if err := c.updateMessage(ctx, r.channelID, ts, msg); err != nil {
-			c.log.Debug("hub: slack: could not update the request's other message", "error", err)
+			project, _, identifier, _ := splitRequestKey(key)
+			c.log.Warn("hub: slack: could not mark the request's other message answered",
+				"project", project, "issue", identifier, "error", err)
 		}
 	}
 }

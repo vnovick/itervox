@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/vnovick/itervox/internal/logging"
 )
 
 // The relevance bar (docs/design/manager.md §3.2): five is a ceiling, not a
@@ -282,7 +284,7 @@ func (x *Index) answered(q Query, seen map[string]bool) []candidate {
 			continue
 		}
 		reason := "answered here"
-		if qs := strings.TrimSpace(strings.ReplaceAll(cutBytes(oneLine(a.Question), maxQuestionBytes), `"`, "'")); qs != "" {
+		if qs := strings.TrimSpace(strings.ReplaceAll(cutBytes(logging.OneLine(a.Question), maxQuestionBytes), `"`, "'")); qs != "" {
 			reason += `: "` + qs + `"`
 		}
 		c := candidate{item: Item{Identifier: a.Identifier, Live: q.Live[a.Identifier], Kind: KindAnswer, Reason: reason},
@@ -298,6 +300,3 @@ func (x *Index) answered(q Query, seen map[string]bool) []candidate {
 	slices.SortStableFunc(out, byStrength)
 	return out
 }
-
-// oneLine collapses whitespace.
-func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

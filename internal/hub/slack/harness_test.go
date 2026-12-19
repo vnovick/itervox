@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -121,6 +122,16 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 			body, _ := io.ReadAll(r.Body)
 			require.NoError(t, json.Unmarshal(body, &m))
 			m.Method = method
+			// Like Slack: a user ID posts in the app's DM with that user, and
+			// the answer names that conversation (D…); chat.update takes the
+			// conversation's ID only.
+			if strings.HasPrefix(m.Channel, "U") || strings.HasPrefix(m.Channel, "W") {
+				if method == "chat.update" {
+					writeAPI(w, map[string]any{"ok": false, "error": "channel_not_found"})
+					return
+				}
+				m.Channel = "D" + m.Channel[1:]
+			}
 			f.mu.Lock()
 			f.seq++
 			if method == "chat.postMessage" {
@@ -212,7 +223,11 @@ type fakeProject struct {
 	live    map[string]bool     // identifier → a live run
 	reasons map[string][]string // identifier → why a held push needs a person
 	drafts  map[string]any      // identifier → the question's drafted answer (suggest_input)
+	runIDs  map[string]string   // identifier → the run the context names (default "run-"+identifier)
+	asked   map[string]string   // identifier → its pendingRunId (default "run-"+identifier; "" leaves it out, as an older member does)
 	down    atomic.Bool         // the member does not answer
+	refuse  atomic.Bool         // the hub refuses the call (hub.ErrMemberActionRefused)
+	status  atomic.Int32        // the status GET context answers with (0: as usual)
 }
 
 func (p *fakeProject) writes() []memberCall {
@@ -240,6 +255,7 @@ func newFakeMembers(names ...string) *fakeMembers {
 			ref:     hub.MemberRef{Project: n, Workflow: "/work/" + n + "/WORKFLOW.md"},
 			pending: map[string]string{}, approve: map[string]bool{}, live: map[string]bool{},
 			reasons: map[string][]string{}, drafts: map[string]any{},
+			runIDs: map[string]string{}, asked: map[string]string{},
 		}
 	}
 	return m
@@ -274,6 +290,9 @@ func (m *fakeMembers) Call(_ context.Context, ref hub.MemberRef, method, path st
 	if p == nil || p.ref.Workflow != ref.Workflow {
 		return 0, nil, hub.ErrMemberActionRefused
 	}
+	if p.refuse.Load() {
+		return 0, nil, fmt.Errorf("%w: no route table for project %q", hub.ErrMemberActionRefused, ref.Project)
+	}
 	if p.down.Load() {
 		return 0, nil, errors.New("connection refused")
 	}
@@ -287,14 +306,28 @@ func (m *fakeMembers) Call(_ context.Context, ref hub.MemberRef, method, path st
 	parts := strings.Split(path, "/") // "", api, v1, issues|sessions, id, verb
 	switch {
 	case method == http.MethodGet && len(parts) == 6 && parts[3] == "issues" && parts[5] == "context":
+		if s := p.status.Load(); s != 0 {
+			return int(s), []byte(`{"error":{"code":"refused"}}`), nil
+		}
 		id := parts[4]
 		q, ok := p.pending[id]
 		if !ok && !p.live[id] {
 			return http.StatusNotFound, []byte(`{"error":{"code":"no_run_context"}}`), nil
 		}
+		runID, ok := p.runIDs[id]
+		if !ok {
+			runID = "run-" + id
+		}
 		run := map[string]any{
-			"runId": "run-" + id, "live": p.live[id], "pendingInput": q, "pendingApproval": p.approve[id],
+			"runId": runID, "live": p.live[id], "pendingInput": q, "pendingApproval": p.approve[id],
 			"pendingReasons": p.reasons[id],
+		}
+		asked, ok := p.asked[id]
+		if !ok {
+			asked = "run-" + id
+		}
+		if q != "" && asked != "" {
+			run["pendingRunId"] = asked
 		}
 		if d, ok := p.drafts[id]; ok && q != "" {
 			run["suggestion"] = d

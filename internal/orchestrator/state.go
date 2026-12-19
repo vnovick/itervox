@@ -316,6 +316,11 @@ type InputRequiredEntry struct {
 	// answers log so a fact the manager keeps citing finds its project's
 	// brief (docs/design/manager.md §5). Empty when the issue has none.
 	ProjectSlug string
+	// RunID is the run that asked (the run its input_required feed event
+	// names): a Slack reply binds to it, whatever ran on the issue since
+	// (an input_required helper). Empty for a question rehydrated from the
+	// tracker.
+	RunID string
 	// QuestionCommentKey is the idempotency key the agent's question was (or
 	// will be) posted under. It identifies the question BEFORE delivery: on
 	// Linear it is the comment's id, on GitHub a hidden body marker. When set

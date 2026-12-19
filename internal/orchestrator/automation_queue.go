@@ -520,6 +520,9 @@ func (o *Orchestrator) dispatchOrQueueAutomation(
 	if !claimed {
 		return false
 	}
+	if o.redraftSkipped(state, issue.Identifier, dispatch) {
+		return false
+	}
 	if reason := o.automationProfileUnavailableReason(dispatch); reason != "" {
 		slog.Warn("orchestrator: dropping automation dispatch with invalid profile",
 			"identifier", issue.Identifier,
@@ -609,6 +612,10 @@ func (o *Orchestrator) drainAutomationQueueWithCandidates(
 				"automation", entry.AutomationID,
 				"profile", entry.ProfileName,
 				"reason", reason)
+			removeAutomationQueueEntry(state, entry.ID)
+			continue
+		}
+		if o.redraftSkipped(state, entry.Issue.Identifier, dispatch) {
 			removeAutomationQueueEntry(state, entry.ID)
 			continue
 		}

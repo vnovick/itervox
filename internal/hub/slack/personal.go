@@ -2,6 +2,7 @@ package slack
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -69,15 +70,22 @@ func (c *Channel) sendPersonalDraft(ctx context.Context, n hub.Notification, cha
 	if !ok {
 		return nil
 	}
-	rc, ok := fetchContext(ctx, members, ref, n.Identifier)
-	if !ok || !rc.pending(kindReply, n.RunID) {
+	rc, status, err := fetchContextStatus(ctx, members, ref, n.Identifier)
+	switch {
+	case err != nil && retryable(status, err):
+		return fmt.Errorf("slack: drafted answer of %s (%s) not placed: %w", n.Identifier, n.Project, err)
+	case err != nil:
+		c.log.Warn("hub: slack: drafted answer not placed: its question could not be read",
+			"project", n.Project, "issue", n.Identifier, "status", status, "error", err)
+		return nil
+	case !rc.pending(kindReply, n.RunID):
 		return nil
 	}
 	d := usableDraft(rc)
 	if d == nil {
 		return nil
 	}
-	key := requestKey(ref.Project, ref.Key(), n.Identifier, rc.Run.RunID)
+	key := requestKey(ref.Project, ref.Key(), n.Identifier, rc.requestRun())
 	known, have := c.requestRefOf(key)
 	if have && known.channel == channel && known.drafted {
 		return nil // already shown
@@ -88,7 +96,10 @@ func (c *Channel) sendPersonalDraft(ctx context.Context, n hub.Notification, cha
 		// drafts have a thread to go in.
 		q := n
 		q.Kind, q.Title = hub.KindInputRequired, n.Identifier+" needs input"
-		msg, ok := c.render(ctx, q, channel)
+		msg, ok, err := c.render(ctx, q, channel)
+		if err != nil {
+			return err
+		}
 		if !ok || msg.request != key {
 			return nil
 		}
@@ -106,7 +117,10 @@ func (c *Channel) sendPersonalDraft(ctx context.Context, n hub.Notification, cha
 	}
 	c.log.Info("hub: slack: no personal draft placed; posting the ready-to-send reply",
 		"project", n.Project, "issue", n.Identifier, "signed_in", len(people))
-	msg, ok := c.renderDraft(ctx, n, channel)
+	msg, ok, err := c.renderDraft(ctx, n, channel)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return nil
 	}
