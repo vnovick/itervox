@@ -201,6 +201,18 @@ func TestDraftOutcome(t *testing.T) {
 	assert.Equal(t, DraftOwn, DraftOutcome(draft, "Ask finance first."))
 	assert.Equal(t, DraftOwn, DraftOutcome("Round totals to the cent.", "Do not round totals to the cent."),
 		"the opposite of the draft is not an edit of it")
+
+	// Slack's reply box opens with the draft on one line: sent unchanged,
+	// it is the draft as it was, and an edit of it is an edit.
+	for _, multiLine := range []string{
+		"Postgres,\nas on ENG-9.",
+		"Use the staging database.\nThe prod one is read-only for agents.",
+		"Don't deploy on Friday\nUse the staging DB for the migration",
+	} {
+		assert.Equal(t, DraftAsIs, DraftOutcome(multiLine, strings.Join(strings.Fields(multiLine), " ")), multiLine)
+	}
+	assert.Equal(t, DraftEdited, DraftOutcome("Don't deploy on Friday\nUse the staging DB for the migration",
+		"Don't deploy on Friday Use the staging DB for the big migration"))
 }
 
 // appendOne is Append without the stored entry.

@@ -73,9 +73,11 @@ type Entry struct {
 
 // DraftOutcome classifies an answer against the draft it may have started
 // from: the same text is as_is, a close variant edited, anything else own.
-// Empty when there was no draft.
+// Whitespace does not count: Slack's reply box opens with the draft on one
+// line, so a draft sent from it unchanged is the same text. Empty when
+// there was no draft.
 func DraftOutcome(draft, answer string) string {
-	d, a := strings.TrimSpace(draft), strings.TrimSpace(answer)
+	d, a := collapseSpace(draft), collapseSpace(answer)
 	switch {
 	case d == "":
 		return ""
@@ -85,6 +87,11 @@ func DraftOutcome(draft, answer string) string {
 		return DraftEdited
 	}
 	return DraftOwn
+}
+
+// collapseSpace is s with every run of whitespace one space, trimmed.
+func collapseSpace(s string) string {
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // Log is the answers log of one project.
