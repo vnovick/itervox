@@ -3,11 +3,11 @@
 **Status:** built on the branch stacked on this design: related work (§3,
 text matching by BM25 only; the embeddings fusion and the duplicate signal
 are not built), research, drafted answers on every surface including Slack's
-thread reply, the answers log, the manager template, and repeated answers
-proposing memory (§5). Not built yet: a project fact the manager keeps
-needing proposing a brief section (§5), and the opt-in real Slack drafts
-(§4.5). Decided 2026-12-18: the manager suggests answers and a person sends
-them (§4.4).
+thread reply, the answers log, the manager template, repeated answers
+proposing memory, and an answer the manager's drafts keep citing proposing
+a brief section, or memory where no brief applies (§5). Not built yet: the
+opt-in real Slack drafts (§4.5). Decided 2026-12-18: the manager suggests
+answers and a person sends them (§4.4).
 **Date:** 2026-12-18
 
 Today every Itervox agent works one issue with that issue's context: its
@@ -386,7 +386,46 @@ ready-to-send reply, for the people who turn it on:
   similarity, would call them nearly identical, because the shared words
   outweigh the one that differs.
 - A project-level fact the manager keeps needing proposes a brief section
-  through the knowledge proposals flow.
+  through the knowledge proposals flow. Built as follows:
+  - **The signal.** The answers log records, with each answer, the sources
+    of the draft it answered (when there was one) and the issue's tracker
+    project. When a person sends a draft as it was or edited, and drafts on
+    three issues have now cited the same earlier answer (`answer:<id>`,
+    `answers.EntryID`, the id research gives it) within the log's window,
+    that answer is a fact the manager keeps needing. A person's own answer
+    over a draft does not count, nor does an agent's answer, and an issue
+    counts once. The cited answer must still be a person's answer in the
+    log.
+  - **Which brief.** The fact goes to the brief of each project in which
+    drafts on three of those issues cited it, with `knowledge.enabled` on.
+    The project is the one the log recorded with each answer (the issue's
+    Linear project, kept on the waiting question). The brief is per
+    project, and the runs of that project's issues are the ones that
+    needed it.
+  - **The proposal.** A section, `## Answers the manager keeps using`,
+    first after the brief's header so a run's token budget does not cut it,
+    one line per fact ("When an agent asks “…”: …") under a citation of
+    kind `answer` whose id is the answer's id. Deterministic text, no model
+    call; at most 10 facts in 4 KiB, the oldest first to go; each line
+    redacted and bounded. It never replaces a pending tracker proposal: it
+    joins it, or a new proposal of the approved brief (or an empty one), so
+    one review decides. Approving it writes the brief; rejecting it records
+    each added answer's fingerprint, and that answer is not proposed again.
+    A refresh carries the section over, never writes an answer no one
+    approved (even with `auto_approve_template`), and never counts an
+    answer as stale, removed or new: it is not a tracker source.
+  - **No brief.** Where none applies (GitHub, local issues, issues outside
+    a Linear project or fewer than three in any one, or briefs off) the fact
+    is proposed as a memory entry through the lessons review (trigger
+    `manager_fact`), worded like a repeated answer.
+  - **One place per answer.** Asked the same way each time, a question
+    repeats before the drafts reach three issues (the cited answer counts
+    as one), so both checks would propose the same answer. Each answer goes
+    to the first place it was proposed: an answer memory holds already
+    gets the new evidence there, and a repeated answer that a brief holds
+    or proposes is not proposed as memory.
+  - **Feed.** `brief_proposed` (the issue, the project, `proposed` or
+    `merged`) or `lesson_proposed`, never the text.
 
 Nothing the manager learns reaches a prompt without an approval.
 
@@ -407,8 +446,9 @@ Nothing the manager learns reaches a prompt without an approval.
   `TestResearchResultsAreDelimitedRedactedAndBounded`,
   `TestResearchRefusedWithoutTheAction`, `TestSuggestionNeverAnswersTheQuestion`,
   `TestSuggestedFeedEventCarriesNoText`, `TestSlackDraftOpensInItsOwnReplyBox`,
-  `TestSlackDraftSendIsAPersonsAnswer`, and the existing
-  `TestNoProjectWideTrackerTextWithoutApprovedBrief`.
+  `TestSlackDraftSendIsAPersonsAnswer`, `TestApprovedManagerFactReachesThePrompt`,
+  and the existing `TestNoProjectWideTrackerTextWithoutApprovedBrief`, which
+  now covers an answer waiting in a proposal too.
 
 ## 7. Cost
 

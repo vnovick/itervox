@@ -21,8 +21,8 @@ import (
 //     (knowledge.Store.ProposeFact: it joins the pending proposal or opens
 //     one; it never writes the brief). The issues' project is the one the
 //     answers log recorded with each answer (the issue's ProjectSlug).
-//   - else, where no brief applies (issues with no tracker project, a fact
-//     spread over projects so that none reaches the count, or briefs off),
+//   - else, where no brief applies (issues with no tracker project, no one
+//     project with RepeatIssues of them, or briefs off),
 //     as a memory entry through the lessons review
 //     (memory.ManagerFactEntry, trigger manager_fact), so every tracker
 //     learns through a gate that exists. It is worded like a repeated

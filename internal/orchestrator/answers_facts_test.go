@@ -171,17 +171,17 @@ func TestManagerFactCountsOnlyDraftsPeopleSent(t *testing.T) {
 }
 
 // TestManagerFactWithoutABriefProposesMemory: issues with no tracker
-// project (GitHub, local, a Linear issue outside a project), issues spread
-// over projects, or briefs off: the answer is proposed as a memory entry
-// through the lessons review, and is never a second lesson next to a
-// repeated answer for the same answer.
+// project (GitHub, local, a Linear issue outside a project), no one
+// project with three of them, or briefs off: the answer is proposed as a
+// memory entry through the lessons review, and is never a second lesson
+// next to a repeated answer for the same answer.
 func TestManagerFactWithoutABriefProposesMemory(t *testing.T) {
 	for name, tc := range map[string]struct {
 		projects  [3]string
 		knowledge bool
 	}{
 		"no project":     {projects: [3]string{"", "", ""}, knowledge: true},
-		"spread":         {projects: [3]string{"checkout", "checkout", "billing"}, knowledge: true},
+		"two projects":   {projects: [3]string{"checkout", "checkout", "billing"}, knowledge: true},
 		"briefs are off": {projects: [3]string{"checkout", "checkout", "checkout"}, knowledge: false},
 	} {
 		t.Run(name, func(t *testing.T) {
