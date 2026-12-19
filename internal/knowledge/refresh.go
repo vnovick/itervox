@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/vnovick/itervox/internal/domain"
@@ -169,7 +170,7 @@ func (s Store) writeRefreshed(p Proposal, autoApprove bool) (string, error) {
 	}
 	carried = boundFacts(carried)
 	p.Brief = withFacts(p.Brief, carried)
-	p.Sources = append(p.Sources, factCitations(carried)...)
+	p.Sources = slices.Concat(p.Sources, factCitations(carried))
 	if autoApprove && len(addedFacts(carried, approved)) == 0 {
 		if err := s.WriteBrief(p.Slug, p.Brief); err != nil {
 			return "", err
