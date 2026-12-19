@@ -230,11 +230,21 @@ func (o *Orchestrator) recordAnswer(entry *InputRequiredEntry, answer, via strin
 	goSafe(&o.answersWg, "answers-log", entry.Identifier, func() {
 		stored, err := l.Append(e)
 		if err != nil {
-			slog.Warn("orchestrator: answered question not logged", "identifier", e.Identifier, "error", err)
+			o.answersFailed(e.Identifier, "answers", "answered question not logged", err)
 			return
 		}
 		o.proposeRepeatedAnswer(l, stored)
 	}, nil)
+}
+
+// answersFailed reports a failure on the answers goroutine: logged, and
+// recorded in the failure ring like the other off-loop writes.
+func (o *Orchestrator) answersFailed(identifier, source, what string, err error) {
+	slog.Warn("orchestrator: "+what, "identifier", identifier, "error", err)
+	o.RecordFailure(FailureRecord{
+		Kind: FailureKindPersist, Source: source, Identifier: identifier,
+		Message: fmt.Sprintf("%s: %v", what, err),
+	})
 }
 
 // proposeRepeatedAnswer proposes a memory entry when a person's answer
@@ -250,6 +260,7 @@ func (o *Orchestrator) proposeRepeatedAnswer(l *answers.Log, latest answers.Entr
 	}
 	entries, err := l.Read()
 	if err != nil {
+		o.answersFailed(latest.Identifier, "answers", "repeated answers not checked", err)
 		return
 	}
 	rep, ok := answers.FindRepeat(entries, latest)
@@ -264,7 +275,7 @@ func (o *Orchestrator) proposeRepeatedAnswer(l *answers.Log, latest answers.Entr
 	}}
 	res, err := store.ProposeLesson(memory.RepeatedAnswerEntry(rep.Question, rep.Answer, rep.Issues), opts)
 	if err != nil {
-		slog.Warn("orchestrator: repeated answer not proposed as memory", "identifier", latest.Identifier, "error", err)
+		o.answersFailed(latest.Identifier, "lessons", "repeated answer not proposed as memory", err)
 		return
 	}
 	slog.Info("orchestrator: a question answered the same way on several issues",

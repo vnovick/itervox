@@ -315,7 +315,8 @@ only the event loop mutates them.
   repeats the answer given to the same question on `answers.RepeatIssues`
   issues (negation kept, `answers.FindRepeat`) proposes a `repeated_answer`
   lesson through `memory.Store.ProposeLesson` (rejections and duplicates
-  as for any lesson) and tells the loop only through `RecordFeedEvent`.
+  as for any lesson) and tells the loop only through `RecordFeedEvent`,
+  and `RecordFailure` when the log write, its read or the proposal fails.
 - `PendingRestacks` holds dependents whose blockers landed while they were
   running: the restack is never run under an agent, so it is deferred to the
   first dependency audit that finds the issue idle (dropped if it is blocked

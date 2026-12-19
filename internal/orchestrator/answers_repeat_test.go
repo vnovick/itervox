@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -109,4 +110,56 @@ func TestRepeatedAnswerCountsOnlyPeople(t *testing.T) {
 		answerOn(off, id, q, "The API listens on port 8080.", "dashboard")
 	}
 	assert.Empty(t, repeatedAnswerLessons(off), "lessons off: nothing is proposed")
+}
+
+// failuresRecorded drains the failure records waiting for the loop.
+func failuresRecorded(o *Orchestrator) []FailureRecord {
+	var out []FailureRecord
+	for {
+		select {
+		case ev := <-o.events:
+			if ev.Type == EventFailureRecorded && ev.Failure != nil {
+				out = append(out, *ev.Failure)
+			}
+		default:
+			return out
+		}
+	}
+}
+
+// TestAnswersGoroutineFailuresAreRecorded: what goes wrong on the answers
+// goroutine reaches the failure ring as well as the log: an answer the log
+// could not take, a log repeat detection could not read, and a repeated
+// answer the memory store could not propose.
+func TestAnswersGoroutineFailuresAreRecorded(t *testing.T) {
+	f := newLessonFixture(t, &agenttest.FakeRunner{})
+	logs := captureSlog(t)
+	notADir := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(notADir, nil, 0o600))
+	f.o.SetAnswersLog(answers.New(filepath.Join(notADir, answers.FileName)))
+	answerOn(f, "ENG-1", "Which port?", "8080", "dashboard")
+	got := failuresRecorded(f.o)
+	require.Len(t, got, 1, "an answer the log could not take")
+	assert.Equal(t, []string{"persist", "answers", "ENG-1"}, []string{string(got[0].Kind), got[0].Source, got[0].Identifier})
+	assert.Contains(t, got[0].Message, "answered question not logged")
+
+	f.o.proposeRepeatedAnswer(answers.New(t.TempDir()), answers.Entry{Identifier: "ENG-2", Question: "Which port?", Answer: "8080", Via: "dashboard"})
+	got = failuresRecorded(f.o)
+	require.Len(t, got, 1, "a log that could not be read")
+	assert.Equal(t, []string{"persist", "answers", "ENG-2"}, []string{string(got[0].Kind), got[0].Source, got[0].Identifier})
+	assert.Contains(t, got[0].Message, "repeated answers not checked")
+	assert.Contains(t, logs.String(), "repeated answers not checked", "logged, not only recorded")
+
+	f.o.SetAnswersLog(answers.New(filepath.Join(t.TempDir(), answers.FileName)))
+	require.NoError(t, os.MkdirAll(filepath.Dir(os.Getenv(memory.UserMemoryEnv)), 0o755))
+	require.NoError(t, os.WriteFile(os.Getenv(memory.UserMemoryEnv), []byte("<<<<<<< HEAD\n{}\n"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(filepath.Dir(f.wf), ".itervox"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(f.wf), ".itervox", "memory.json"), []byte("<<<<<<< HEAD\n{}\n"), 0o600))
+	for _, id := range []string{"ENG-1", "ENG-4", "ENG-9"} {
+		answerOn(f, id, "Which port does the API listen on?", "The API listens on port 8080.", "dashboard")
+	}
+	got = failuresRecorded(f.o)
+	require.Len(t, got, 1, "a repeated answer the memory store could not propose")
+	assert.Equal(t, []string{"persist", "lessons", "ENG-9"}, []string{string(got[0].Kind), got[0].Source, got[0].Identifier})
+	assert.Contains(t, got[0].Message, "repeated answer not proposed as memory")
 }
