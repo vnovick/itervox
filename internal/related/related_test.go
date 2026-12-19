@@ -388,6 +388,22 @@ func TestCleanIsWhatTheLinePrints(t *testing.T) {
 	assert.Empty(t, c.PR.URL)
 	assert.Equal(t, "data:text/html,x", it.PR.URL, "the original is not changed")
 	assert.Equal(t, "- X-1 · "+c.Title+" · In Review · blocks this", it.Line(), "no PR link left to print")
+
+	// Research's rules for the same data (logging.OneLine, logging.WebLink):
+	// a control character is a space (a NUL would make the runner refuse
+	// the whole prompt), and a link is an http(s) URL with a host.
+	nul := Item{Identifier: "ENG-2", Title: "Add CSV\x00 parser", State: "Done\x1b[31m", URL: "https://", Reason: "blocks this\x07"}
+	assert.Equal(t, "- ENG-2 · Add CSV parser · Done [31m · blocks this", nul.Line())
+	assert.NotContains(t, NewBlock([]Item{nul}, 400).Text, "\x00")
+	for u, want := range map[string]string{
+		"https://":                            "",
+		"HTTPS://linear.app/acme/issue/ENG-1": "HTTPS://linear.app/acme/issue/ENG-1",
+		"https://linear.app/x\x1b[2J":         "",
+		"http://[::1":                         "",
+		" https://linear.app/x/ENG-1 ":        "https://linear.app/x/ENG-1",
+	} {
+		assert.Equal(t, want, Item{Identifier: "X-1", URL: u}.Clean().URL, "%q", u)
+	}
 }
 
 // BenchmarkSelectLargeCorpus measures one dispatch's selection (it runs on
