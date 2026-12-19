@@ -337,24 +337,35 @@ func (s fileSet) has(f string) bool {
 	return slices.ContainsFunc(s.dirs, func(d string) bool { return strings.HasPrefix(f, d) })
 }
 
-// cleanFiles returns the repository-relative paths in files, cleaned,
-// distinct and sorted; a path that leaves the repository is dropped. A
-// directory keeps its trailing slash.
+// CleanFile is f as the index keeps a repository path: forward slashes,
+// trimmed, cleaned, without a leading "./", a directory keeping its
+// trailing slash. ok is false for an empty path or one that leaves the
+// repository. A caller that filters paths before the index (the
+// orchestrator drops lockfiles) judges this form, the one the index keeps.
+func CleanFile(f string) (string, bool) {
+	f = strings.TrimPrefix(strings.TrimSpace(strings.ReplaceAll(f, `\`, "/")), "./")
+	if f == "" || strings.HasPrefix(f, "/") {
+		return "", false
+	}
+	c := path.Clean(f)
+	if c == "." || c == ".." || strings.HasPrefix(c, "../") {
+		return "", false
+	}
+	if strings.HasSuffix(f, "/") {
+		c += "/"
+	}
+	return c, true
+}
+
+// cleanFiles returns the repository-relative paths in files, cleaned
+// (CleanFile), distinct and sorted; a path that leaves the repository is
+// dropped.
 func cleanFiles(files []string) []string {
 	var out []string
 	for _, f := range files {
-		f = strings.TrimPrefix(strings.TrimSpace(strings.ReplaceAll(f, `\`, "/")), "./")
-		if f == "" || strings.HasPrefix(f, "/") {
-			continue
+		if c, ok := CleanFile(f); ok {
+			out = append(out, c)
 		}
-		c := path.Clean(f)
-		if c == "." || c == ".." || strings.HasPrefix(c, "../") {
-			continue
-		}
-		if strings.HasSuffix(f, "/") {
-			c += "/"
-		}
-		out = append(out, c)
 	}
 	slices.Sort(out)
 	out = slices.Compact(out)

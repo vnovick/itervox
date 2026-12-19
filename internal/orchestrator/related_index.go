@@ -350,15 +350,17 @@ func relatedBlockers(refs []domain.BlockerRef) []related.Blocker {
 
 // relatedFiles drops the paths that say nothing about overlap: Itervox's
 // own files (.itervox/: handoffs, plan checks) and dependency lockfiles,
-// which most changes touch.
+// which most changes touch. It judges, and keeps, each path as the index
+// cleans it (related.CleanFile), so a padded path in a hand-edited plan is
+// filtered like a clean one.
 func relatedFiles(files []string) []string {
 	var out []string
 	for _, f := range files {
-		p := strings.TrimPrefix(path.Clean(strings.ReplaceAll(f, `\`, "/")), "./")
-		if p == ".itervox" || strings.HasPrefix(p, ".itervox/") || guardrails.IsLockfile(p) {
+		p, ok := related.CleanFile(f)
+		if !ok || p == ".itervox" || strings.HasPrefix(p, ".itervox/") || guardrails.IsLockfile(p) {
 			continue
 		}
-		out = append(out, f)
+		out = append(out, p)
 	}
 	return out
 }

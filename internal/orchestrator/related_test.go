@@ -782,3 +782,32 @@ func TestRelatedPollKeepsTheAcceptedPollsIssues(t *testing.T) {
 	assert.Equal(t, []string{"ENG-1"}, polled(), "related work keeps the accepted poll's issues")
 	o.trackerReadsWg.Wait()
 }
+
+// TestRelatedFilesFiltersTheCleanedPath: relatedFiles judges a path as the
+// index cleans it (related.CleanFile), so a padded lockfile or .itervox path
+// (a hand-edited plan file) is left out like a clean one instead of
+// reaching the index as one every issue "plans to edit"; a directory keeps
+// its trailing slash; a path that leaves the repository is dropped.
+func TestRelatedFilesFiltersTheCleanedPath(t *testing.T) {
+	got := relatedFiles([]string{" package-lock.json", " .itervox/plan-checks.json", "web/pnpm-lock.yaml ",
+		"package-lock.json", ".itervox/handoff/x.md", "./src/a.go", " src/export/ ", "../outside.go", `src\win.go`})
+	assert.Equal(t, []string{"src/a.go", "src/export/", "src/win.go"}, got)
+
+	// Two hand-edited plans that both name a padded lockfile share nothing.
+	f := newRelatedFixture(t, false)
+	f.o.SetRelatedSources(RelatedSources{
+		Issues: func(ctx context.Context) ([]domain.Issue, error) {
+			return f.mt.FetchIssuesByStates(ctx, append(append([]string{}, f.cfg.Tracker.ActiveStates...), f.cfg.Tracker.TerminalStates...))
+		},
+		Plans: func() []related.Plan {
+			return []related.Plan{
+				{Identifier: "ENG-9", Files: []string{" package-lock.json", "src/tls.go"}, UpdatedAt: time.Now()},
+				{Identifier: "FIL-A", Files: []string{" package-lock.json", "web/theme.css"}, UpdatedAt: time.Now()},
+			}
+		},
+	})
+	f.build(t)
+	for _, it := range f.o.RelatedWork(t.Context(), "ENG-9").Items {
+		assert.NotEqual(t, related.KindFiles, it.Kind, "%s: %s", it.Identifier, it.Reason)
+	}
+}
