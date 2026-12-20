@@ -159,6 +159,29 @@ func guard(cmd *exec.Cmd, dir string, args []string) {
 	cmd.Env = append(cmd.Env, env...)
 }
 
+// EnvironFor is the environment for a program other than git that runs
+// git itself in dir (gh finds its repository that way): Environ, plus what
+// Command adds for a git command in dir. In a trusted worktree that is the
+// repository's location, or an error when the worktree fails the checks,
+// and the program must then not run; in an agent's plain directory it is
+// core.fsmonitor turned off, as GIT_CONFIG_COUNT settings, since the
+// program's own git arguments are not ours to change.
+func EnvironFor(dir string) ([]string, error) {
+	env := Environ()
+	t, top, ok := workspaceOf(dir)
+	if !ok {
+		return env, nil
+	}
+	if t.common == nil {
+		return append(env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.fsmonitor", "GIT_CONFIG_VALUE_0=false"), nil
+	}
+	pin, err := worktreeEnv(t, top)
+	if err != nil {
+		return nil, err
+	}
+	return append(env, pin...), nil
+}
+
 // worktreeEnv is the environment that names the repository of the
 // trusted worktree top: its private git directory, the repository's
 // common git directory and the work tree.

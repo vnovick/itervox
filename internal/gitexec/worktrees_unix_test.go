@@ -5,6 +5,7 @@ package gitexec
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -255,4 +256,65 @@ func TestEffectiveDir(t *testing.T) {
 	} {
 		assert.Equal(t, c.want, effectiveDir("/a", c.args), "%v", c.args)
 	}
+}
+
+// TestEnvironForPinsAProgramThatRunsGitItself: a program that runs git
+// itself in an agent's worktree (gh finds its repository that way) gets
+// the pinning Command applies. With EnvironFor's environment a rewritten
+// commondir is not read, and a rewritten .git gets an error instead of an
+// environment, so the program never runs. Outside a registered container
+// it gets the scrubbed environment only, and in an agent's plain
+// directory core.fsmonitor off. The control shows that the scrubbed
+// environment alone lets the rewrite run the agent's program.
+func TestEnvironForPinsAProgramThatRunsGitItself(t *testing.T) {
+	f := newWorktreeFixture(t)
+	TrustWorktrees(f.container, func() (string, error) { return f.bare, nil })
+	repo := f.agentRepo(t, f.wt1)
+	program := func(env []string) error { // stands in for gh
+		cmd := exec.Command("sh", "-c", "git status --porcelain")
+		cmd.Dir = f.wt1
+		cmd.Env = append(env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+		return cmd.Run()
+	}
+
+	cd := filepath.Join(f.bare, "worktrees", "ENG-1", "commondir")
+	was, err := os.ReadFile(cd)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(cd, []byte(repo+"\n"), 0o644))
+	_ = program(Environ())
+	require.True(t, f.ran(), "control: the scrubbed environment alone follows the rewritten commondir")
+	require.NoError(t, os.Remove(f.marker))
+
+	env, err := EnvironFor(f.wt1)
+	require.NoError(t, err)
+	assert.Subset(t, env, []string{"GIT_DIR=" + filepath.Join(f.bare, "worktrees", "ENG-1"), "GIT_COMMON_DIR=" + f.bare, "GIT_WORK_TREE=" + f.wt1})
+	require.NoError(t, program(env))
+	assert.False(t, f.ran(), "the repository is named, not found through commondir")
+	env, err = EnvironFor(filepath.Join(f.wt1, "sub"))
+	require.NoError(t, err, "a directory inside the worktree too")
+	assert.Contains(t, env, "GIT_WORK_TREE="+f.wt1)
+	require.NoError(t, os.WriteFile(cd, was, 0o644))
+
+	gitFile := filepath.Join(f.wt1, ".git")
+	orig, err := os.ReadFile(gitFile)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(gitFile, []byte("gitdir: "+repo+"\n"), 0o644))
+	env, err = EnvironFor(f.wt1)
+	require.Error(t, err, "a rewritten .git gets no environment")
+	assert.Nil(t, env)
+	assert.Contains(t, err.Error(), "is not a worktree of")
+	require.NoError(t, os.WriteFile(gitFile, orig, 0o644))
+
+	t.Setenv("GIT_DIR", "/elsewhere")
+	env, err = EnvironFor(t.TempDir())
+	require.NoError(t, err)
+	for _, kv := range env {
+		assert.False(t, strings.HasPrefix(kv, "GIT_DIR=") || strings.HasPrefix(kv, "GIT_CONFIG_COUNT="), "outside a container: scrubbed only, got %s", kv)
+	}
+
+	root := t.TempDir()
+	AgentDirectories(root)
+	env, err = EnvironFor(filepath.Join(root, "ENG-1"))
+	require.NoError(t, err)
+	assert.Subset(t, env, []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.fsmonitor", "GIT_CONFIG_VALUE_0=false"})
 }

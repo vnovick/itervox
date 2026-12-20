@@ -81,7 +81,7 @@ var SettingFields = []SettingField{
 		Description: "Default for profiles that do not set isolation: none, or process (the agent runs in an OS sandbox: bubblewrap or Landlock on Linux, sandbox-exec on macOS; the run does not start when none works). Read at load time."},
 	{Key: "agent.isolation_allow_directory_mode", Type: TypeBoolean, Group: "Core", Default: false,
 		Label:       "Isolation in directory mode",
-		Description: "Lets isolation: process load with workspace.worktree: false. In directory mode each workspace's repository is the agent's own, and Itervox's own git there uses its settings, which can run programs outside the sandbox; prefer workspace.worktree: true. Honoured only in .itervox/settings.local.jsonc. Read at load time."},
+		Description: "Lets isolation: process load with workspace.worktree: false, and itervox run --worktree=false work in the checkout itself. There the workspace's repository is the agent's own, and Itervox's own git uses its settings, which can run programs outside the sandbox; prefer workspace.worktree: true. Honoured only in .itervox/settings.local.jsonc. Read at load time."},
 	{Key: "agent.push", Type: TypeString, Group: "Core", Default: "agent", Enum: []string{"agent", "daemon"},
 		Label:       "Push",
 		Description: "Default for profiles that do not set push: agent (the agent pushes, under the guardrails), or daemon (patches only: the agent gets no forge credentials and Itervox pushes after its checks; needs guardrails.enabled). Read at load time."},

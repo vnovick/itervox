@@ -429,12 +429,14 @@ reason instead of starting.
 ### The daemon's own git in a worktree
 
 Itervox runs git in an agent's worktree itself: for the Changes tab, related
-work, the Lanes view, patches only and stack splits. The agent can rewrite
-the files git uses to find the worktree's repository (the worktree's `.git`
-and the `commondir` file in its private git dir), and a repository's settings
-can run programs. So in worktree mode (`workspace.worktree: true`) every git
-command Itervox runs in a worktree names the worktree's repository itself and
-never reads those two files. A worktree whose `.git` no longer names its own
+work, the Lanes view, patches only and stack splits. It also runs `gh` there
+to find and open the pull request, and `gh` runs git itself. The agent can
+rewrite the files git uses to find the worktree's repository (the worktree's
+`.git` and the `commondir` file in its private git dir), and a repository's
+settings can run programs. So in worktree mode (`workspace.worktree: true`),
+and in the worktrees `itervox run` makes, every git command Itervox runs in a
+worktree, `gh`'s included, names the worktree's repository itself and never
+reads those two files. A worktree whose `.git` no longer names its own
 private git dir is refused, and so is a repository that turns on per-worktree
 settings (`extensions.worktreeConfig`), because their file sits in the
 private git dir the agent can write. Each of these git commands also ends
@@ -444,7 +446,9 @@ running.
 ### Hooks are not sandboxed
 
 `after_create`, `before_run`, `after_run` and `before_remove` are your own
-scripts and run as before, outside the sandbox.
+scripts and run as before, outside the sandbox. A hook that runs git in the
+workspace finds the repository through files the agent can write, so treat
+what it reads there like the agent's own output.
 
 ### What it does not cover
 
@@ -457,17 +461,19 @@ scripts and run as before, outside the sandbox.
   for its own git there. `isolation: process` fails to load in directory
   mode unless you accept that on your machine (see
   [Troubleshooting](#isolation-process-fails-to-load-in-directory-mode)).
-- `itervox run`: the agent works in your checkout, or with `--worktree` in a
-  worktree under `.itervox/run/worktrees/`, and Itervox's own git there (the
-  push included) is not pinned as in worktree mode: it can use repository
-  settings and hooks the agent changed.
+- `itervox run --worktree=false`: in the checkout itself the agent can change
+  the repository settings and hooks the run's own git uses there (the push
+  included). With a sandboxed profile, `itervox run` works in a worktree
+  under `.itervox/run/worktrees/` unless told otherwise, and
+  `--worktree=false` is refused unless you accept the risk with the same
+  setting.
 
 ## Settings
 
 | Setting | Default | What it does |
 |---|---|---|
 | `agent.isolation`, a profile's `isolation` | `none` | `process` runs the agent in an operating-system sandbox. Needs `workspace.worktree: true`. |
-| `agent.isolation_allow_directory_mode` | `false` | Lets `isolation: process` load in directory mode. Only in `.itervox/settings.local.jsonc`. |
+| `agent.isolation_allow_directory_mode` | `false` | Lets `isolation: process` load in directory mode, and `itervox run --worktree=false` work in the checkout. Only in `.itervox/settings.local.jsonc`. |
 | a profile's `isolation_extra_write` | `[]` | More paths the agent may write (absolute or `~/`). |
 | a profile's `isolation_extra_deny` | `[]` | More paths the agent may not read (absolute or `~/`). |
 | `agent.egress`, a profile's `egress` | `off` | `allowlist` closes the network but for the allowlist. Needs `isolation: process`. |
@@ -525,6 +531,11 @@ To accept the risk on one machine instead, set
 or user settings file) it fails the load, so a committed file never loosens
 the sandbox for everyone. While it is set, the startup log and
 `itervox doctor` say what it allows.
+
+`itervox run` never works under `workspace.root`, so this check does not
+apply to it. With a sandboxed profile it works in a worktree under
+`.itervox/run/worktrees/` on its own; `--worktree=false` fails with exit `5`
+unless the same setting is set, and then the run's log says what it allows.
 
 ### New session refuses my profile
 

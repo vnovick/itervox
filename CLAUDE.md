@@ -1278,8 +1278,13 @@ gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
          Explain; LoadWith OwnWorkspaces skips it for itervox run and live
          evals) unless agent.isolation_allow_directory_mode, honoured only
          in the local settings layer (load-time, NOT in the cfgMu
-         allowlist). LinkedWorktree is the same check for the sandbox's
-         git-dir grants. Every command has a WaitDelay)
+         allowlist). EnvironFor gives a program that runs git itself (gh,
+         workspace/pr.go) the same pinning, or an error to refuse it.
+         itervox run registers its worktrees
+         (workspace.GuardRunWorktrees) and, with a sandboxed profile,
+         uses one unless --worktree=false (refused without the opt-out).
+         LinkedWorktree is the same check for the sandbox's git-dir
+         grants. Every command has a WaitDelay)
 
 workflow ──── config ──── workspace (hooks — also imports procgroup, gitexec,
                                      atomicfs and logging)

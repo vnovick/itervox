@@ -214,7 +214,7 @@
         },
         "isolation_allow_directory_mode": {
           "default": false,
-          "description": "Lets isolation: process load with workspace.worktree: false. In directory mode each workspace's repository is the agent's own, and Itervox's own git there uses its settings, which can run programs outside the sandbox; prefer workspace.worktree: true. Honoured only in .itervox/settings.local.jsonc. Read at load time.",
+          "description": "Lets isolation: process load with workspace.worktree: false, and itervox run --worktree=false work in the checkout itself. There the workspace's repository is the agent's own, and Itervox's own git uses its settings, which can run programs outside the sandbox; prefer workspace.worktree: true. Honoured only in .itervox/settings.local.jsonc. Read at load time.",
           "title": "Isolation in directory mode",
           "type": "boolean",
           "x-itervox-group": "Core"

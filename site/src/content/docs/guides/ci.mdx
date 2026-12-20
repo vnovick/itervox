@@ -353,7 +353,12 @@ of other issues. The process opens no listening socket at all.
 - **Workspace.** The job's checkout is the workspace. The run creates the
   issue branch (`itervox/<issue>`, or the branch the tracker records for the
   issue) in the checkout itself; `--worktree` puts it in a git worktree under
-  `.itervox/run/worktrees/` instead. A branch that already exists on
+  `.itervox/run/worktrees/` instead. When a profile runs with
+  [`isolation: process`](/guides/isolation/), the run uses a worktree on its
+  own: in the checkout the agent could change the repository settings and
+  hooks the run's own git uses (the push included). `--worktree=false` with
+  such a profile fails (exit 5) unless `agent.isolation_allow_directory_mode`
+  is set in `.itervox/settings.local.jsonc`. A branch that already exists on
   `origin`, pushed by an earlier run, is checked out as it is, so a run
   continues where the last one stopped. `hooks.after_create` does not run for
   the checkout (itervox did not create it; with `--worktree` it runs for the
@@ -450,7 +455,7 @@ refused. The check is
 |---|---|---|
 | `--issue ID` | (required) | the issue to run (`#12` or `12` on GitHub) |
 | `--workflow PATH` | `WORKFLOW.md` | path to `WORKFLOW.md` |
-| `--worktree` | off | work in a git worktree under `.itervox/run/worktrees/` instead of switching the checkout to the issue branch |
+| `--worktree` | off (on when a profile runs with `isolation: process`) | work in a git worktree under `.itervox/run/worktrees/` instead of switching the checkout to the issue branch; `--worktree=false` with a sandboxed profile needs `agent.isolation_allow_directory_mode` |
 | `--answer TEXT` | | continue a run that asked a question (exit 3) with this answer; `@FILE` reads it from a file |
 | `--approve CMD` | | allow this guardrail approval command, once, in this run |
 | `--timeout DUR` | no cap | cap the whole run (e.g. `45m`); the agent turn timeout is kept below it |

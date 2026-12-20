@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -62,6 +63,17 @@ func executeRun(ctx context.Context, opts runOptions, deps issueRunDeps) runSumm
 		return s.finish(sum, "config_error", runExitConfig, "configuration error: "+err.Error())
 	}
 	s.cfg = cfg
+	worktree, info, warning, err := runWorkspaceMode(cfg, opts.worktree, opts.worktreeSet)
+	if err != nil {
+		return s.finish(sum, "config_error", runExitConfig, "configuration error: "+err.Error())
+	}
+	s.opts.worktree = worktree
+	if info != "" {
+		slog.Info("run: " + info)
+	}
+	if warning != "" {
+		slog.Warn("run: " + warning)
+	}
 	workflowAbs, err := filepath.Abs(opts.workflow)
 	if err != nil {
 		return s.finish(sum, "config_error", runExitConfig, err.Error())
@@ -72,6 +84,9 @@ func executeRun(ctx context.Context, opts runOptions, deps issueRunDeps) runSumm
 	if err := workspace.ExcludeRunDir(ctx, s.dir); err != nil {
 		slog.Warn("run: could not exclude .itervox/run from git", "error", err)
 	}
+	// Git (and gh) in the run's worktrees names the checkout's repository
+	// itself, never the one the worktree's files lead to.
+	workspace.GuardRunWorktrees(s.dir)
 	if s.tr, err = deps.tracker(cfg); err != nil {
 		return s.finish(sum, "config_error", runExitConfig, "tracker: "+err.Error())
 	}
@@ -96,10 +111,40 @@ func executeRun(ctx context.Context, opts runOptions, deps issueRunDeps) runSumm
 			return s.finish(sum, "config_error", runExitConfig, err.Error())
 		}
 	}
-	s.ws = &workspace.CheckoutProvider{Dir: s.dir, Worktree: opts.worktree}
+	s.ws = &workspace.CheckoutProvider{Dir: s.dir, Worktree: s.opts.worktree}
 	s.base = runBaseBranch(ctx, cfg, s.dir, workspace.ResolveWorktreeBranch(issue.BranchName, issue.Identifier))
 	applyRunConfig(cfg, opts.timeout)
 	return s.run(ctx, runner)
+}
+
+// errRunIsolationInCheckout is itervox run's refusal of process isolation
+// in the checkout itself (--worktree=false) without
+// agent.isolation_allow_directory_mode.
+var errRunIsolationInCheckout = errors.New(`isolation "process" needs a worktree in itervox run`)
+
+// runWorkspaceMode decides where the run works: in a worktree under
+// .itervox/run/worktrees/ (whose git Itervox pins,
+// workspace.GuardRunWorktrees) or in the checkout itself. A run that may
+// use a profile with isolation: process works in a worktree unless
+// --worktree=false says otherwise, because in the checkout the agent can
+// change the repository settings and hooks the run's own git uses there
+// (the push included). An explicit --worktree=false is then refused unless
+// agent.isolation_allow_directory_mode accepts the risk. info and warning
+// are what to log.
+func runWorkspaceMode(cfg *config.Config, worktree, worktreeSet bool) (useWorktree bool, info, warning string, err error) {
+	names := config.IsolatedProfiles(cfg.Agent)
+	if len(names) == 0 || worktree {
+		return worktree, "", "", nil
+	}
+	list := strings.Join(names, ", ")
+	if !worktreeSet {
+		return true, fmt.Sprintf("working in a worktree under %s/worktrees/: %s run with isolation: process, and in the checkout itself the agent could change the repository settings and hooks this run's own git uses", workspace.RunDirRel, list), "", nil
+	}
+	if !cfg.Agent.IsolationAllowDirectoryMode {
+		return false, "", "", fmt.Errorf("%w: %s run with isolation: process, and in the checkout itself the agent can change the repository settings and hooks this run's own git uses there (the push included); "+
+			"drop --worktree=false, or accept the risk with agent.isolation_allow_directory_mode: true in .itervox/settings.local.jsonc", errRunIsolationInCheckout, list)
+	}
+	return false, "", fmt.Sprintf("agent.isolation_allow_directory_mode lets %s run with isolation: process in the checkout itself: the agent can change the repository settings and hooks this run's own git uses there (the push included), and those can run a program outside the sandbox; drop --worktree=false to close this", list), nil
 }
 
 // applyRunConfig narrows the loaded config to one run: one agent at a time,

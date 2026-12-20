@@ -77,7 +77,7 @@ created (or continued from `origin`) in place. When the checkout has an `origin`
 |------|-------------|
 | `--issue ID` | The issue to run (required). On GitHub `12` and `#12` both work |
 | `--workflow PATH` | Path to `WORKFLOW.md` (default `WORKFLOW.md`); its git checkout is the workspace |
-| `--worktree` | Work in a git worktree under `.itervox/run/worktrees/` instead of switching the checkout's branch |
+| `--worktree` | Work in a git worktree under `.itervox/run/worktrees/` instead of switching the checkout's branch. The default when a profile runs with `isolation: process`; `--worktree=false` with such a profile is a configuration error (exit `5`) unless `agent.isolation_allow_directory_mode` is set in `.itervox/settings.local.jsonc` |
 | `--answer TEXT` | Continue a run that exited `3` with a question: the new run continues from the handoffs committed on the issue branch, told the question and this answer. `@FILE` reads the answer from a file |
 | `--approve CMD` | Allow this [guardrail approval command](/guides/guardrails/) for this run only (the command an earlier run named when it exited `3`): it runs once, a second attempt in the same run is refused, and every other approval command is still refused. It changes no policy file |
 | `--timeout DUR` | Cap the whole run; the agent turn timeout is lowered below it. Default: no cap |

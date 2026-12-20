@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os/exec"
 	"strings"
 
@@ -106,10 +107,16 @@ func findOpenPRURL(ctx context.Context, wsPath, branch string) string {
 		args = append(args, branch)
 	}
 	args = append(args, "--json", "url,state", "--jq", `select(.state=="OPEN").url`)
+	// gh resolves the repository by running git itself, so in an agent's
+	// worktree it gets the repository named for it (gitexec.EnvironFor).
+	env, err := gitexec.EnvironFor(wsPath)
+	if err != nil {
+		slog.Warn("workspace: not asking gh for the pull request", "dir", wsPath, "error", err)
+		return ""
+	}
 	cmd := exec.CommandContext(ctx, "gh", args...)
 	cmd.Dir = wsPath
-	// gh resolves the repository by running git itself.
-	cmd.Env = gitexec.Environ()
+	cmd.Env = env
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
@@ -278,9 +285,15 @@ func CreatePR(ctx context.Context, dir, head, base, title, body string) (string,
 		args = append(args, "--base", base)
 	}
 	args = append(args, "--title", title, "--body", body)
+	// gh runs git itself in dir (git status included): in an agent's
+	// worktree, with the repository named for it (gitexec.EnvironFor).
+	env, err := gitexec.EnvironFor(dir)
+	if err != nil {
+		return "", fmt.Errorf("gh pr create: %w", err)
+	}
 	cmd := exec.CommandContext(ctx, "gh", args...)
 	cmd.Dir = dir
-	cmd.Env = gitexec.Environ()
+	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("gh pr create: %w: %s", err, logging.RedactString(strings.TrimSpace(string(out))))

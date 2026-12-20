@@ -41,6 +41,15 @@ func (m *Manager) guardWorkspaces() {
 	gitexec.TrustWorktrees(container, commonDirOf(root))
 }
 
+// GuardRunWorktrees registers the worktrees itervox run makes under
+// <checkout>/.itervox/run/worktrees with gitexec, as guardWorkspaces does
+// for the daemon's: every git command run in one, and gh (EnvironFor),
+// names the checkout's repository itself instead of finding it through
+// files the agent can write.
+func GuardRunWorktrees(checkout string) {
+	gitexec.TrustWorktrees(filepath.Join(checkout, filepath.FromSlash(RunDirRel), "worktrees"), commonDirOf(checkout))
+}
+
 // commonDirOf resolves the common git directory of the repository at
 // root (the operator's own clone, in worktree mode without a clone URL),
 // remembering it once found.

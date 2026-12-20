@@ -82,3 +82,109 @@ func TestDiffAgainstBaseNeverRunsTheAgentsSettings(t *testing.T) {
 		})
 	}
 }
+
+// TestGhInAnAgentWorktreeNamesItsRepository: Itervox runs gh in an agent's
+// worktree to find and open its pull request, and gh runs git there itself
+// (git status included). An agent that pointed its private git
+// directory's commondir at a repository it made (one whose core.fsmonitor
+// runs a program) gets nothing run: gh's git is told the worktree's
+// repository. A rewritten .git keeps gh from running at all. This holds
+// for the daemon's worktrees and for itervox run's (GuardRunWorktrees); a
+// worktree of an unregistered checkout is the control, where the same
+// rewrite runs the program.
+func TestGhInAnAgentWorktreeNamesItsRepository(t *testing.T) {
+	ctx := context.Background()
+	bin, logs := t.TempDir(), t.TempDir()
+	calls := filepath.Join(logs, "gh-calls.txt")
+	fakeGh := "#!/bin/sh\nprintf 'GIT_DIR=%s\\n' \"$GIT_DIR\" >> " + calls + "\ngit status --porcelain >/dev/null 2>&1\necho https://github.com/o/r/pull/7\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte(fakeGh), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ghRuns := func() int {
+		raw, err := os.ReadFile(calls)
+		if err != nil {
+			return 0
+		}
+		return strings.Count(string(raw), "\n")
+	}
+
+	daemonWorktree := func(t *testing.T) string {
+		mgr, _ := worktreeManager(t)
+		ws, err := mgr.EnsureWorkspace(ctx, "ENG-1", "itervox/eng-1")
+		require.NoError(t, err)
+		return ws.Path
+	}
+	runWorktree := func(guard bool) func(t *testing.T) string {
+		return func(t *testing.T) string {
+			_, clone := checkoutRig(t)
+			if guard {
+				workspace.GuardRunWorktrees(clone)
+			}
+			ws, err := (&workspace.CheckoutProvider{Dir: clone, Worktree: true}).EnsureWorkspace(ctx, "ENG-1", "itervox/eng-1")
+			require.NoError(t, err)
+			return ws.Path
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		make   func(*testing.T) string
+		pinned bool
+	}{
+		{"daemon worktree", daemonWorktree, true},
+		{"itervox run worktree", runWorktree(true), true},
+		{"control: unregistered checkout", runWorktree(false), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := tc.make(t)
+			out, err := gitexec.Command(ctx, ws, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").Output()
+			require.NoError(t, err)
+			dirs := strings.Fields(string(out))
+			require.Len(t, dirs, 2)
+			privateDir, common := dirs[0], dirs[1]
+
+			outside := t.TempDir()
+			marker, hook := filepath.Join(outside, "ran.txt"), filepath.Join(outside, "hook.sh")
+			require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\necho ran >> "+marker+"\nexit 1\n"), 0o755))
+			repo := filepath.Join(ws, ".agent-git")
+			for _, args := range [][]string{
+				{"clone", "-q", "--bare", common, repo},
+				{"config", "--file", filepath.Join(repo, "config"), "core.bare", "false"},
+				{"config", "--file", filepath.Join(repo, "config"), "core.fsmonitor", hook},
+			} {
+				out, err := gitexec.Command(ctx, outside, args...).CombinedOutput()
+				require.NoError(t, err, "git %v: %s", args, out)
+			}
+			ran := func() bool { _, err := os.Stat(marker); return err == nil }
+
+			commondir := filepath.Join(privateDir, "commondir")
+			was, err := os.ReadFile(commondir)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(commondir, []byte(repo+"\n"), 0o644))
+			url, err := workspace.CreatePR(ctx, ws, "itervox/eng-1", "main", "t", "b")
+			require.NoError(t, err)
+			assert.Equal(t, "https://github.com/o/r/pull/7", url)
+			if !tc.pinned {
+				assert.True(t, ran(), "control: gh's git followed the rewritten commondir")
+				return
+			}
+			assert.Equal(t, "https://github.com/o/r/pull/7", workspace.FindOpenPRURLForBranch(ctx, ws, "itervox/eng-1"))
+			assert.False(t, ran(), "gh's git is told the repository, not sent through commondir")
+			raw, err := os.ReadFile(calls)
+			require.NoError(t, err)
+			assert.Contains(t, string(raw), "GIT_DIR="+privateDir+"\n")
+			require.NoError(t, os.WriteFile(commondir, was, 0o644))
+
+			dotGit := filepath.Join(ws, ".git")
+			orig, err := os.ReadFile(dotGit)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(dotGit, []byte("gitdir: "+repo+"\n"), 0o644))
+			before := ghRuns()
+			_, err = workspace.CreatePR(ctx, ws, "itervox/eng-1", "main", "t", "b")
+			require.Error(t, err, "a worktree whose .git names another repository is refused")
+			assert.Contains(t, err.Error(), "is not a worktree of")
+			assert.Empty(t, workspace.FindOpenPRURLForBranch(ctx, ws, "itervox/eng-1"))
+			assert.Equal(t, before, ghRuns(), "gh never ran")
+			assert.False(t, ran())
+			require.NoError(t, os.WriteFile(dotGit, orig, 0o644))
+		})
+	}
+}
