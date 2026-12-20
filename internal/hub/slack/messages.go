@@ -24,7 +24,8 @@ const (
 	actionOpen    = "itervox_open"
 )
 
-// Slack limits the rendering respects.
+// Slack limits the rendering respects (lengths in characters, as Slack
+// counts them).
 const (
 	maxSectionText = 2900 // a section's text is capped at 3000
 	maxBlockID     = 255
@@ -409,14 +410,18 @@ func escape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }
 
-// truncate cuts s to at most n bytes on a rune boundary.
+// truncate cuts s to at most n characters, as Slack counts its text
+// limits, ending a cut text with "…".
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	if utf8.RuneCountInString(s) <= n {
 		return s
 	}
-	cut := n - len("…")
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
+	kept := 0
+	for i := range s {
+		if kept == n-1 {
+			return s[:i] + "…"
+		}
+		kept++
 	}
-	return s[:cut] + "…"
+	return s
 }

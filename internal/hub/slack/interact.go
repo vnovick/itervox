@@ -3,9 +3,11 @@ package slack
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/vnovick/itervox/internal/hub"
 )
@@ -17,8 +19,17 @@ import (
 // was signed for; the request is still pending; the value was not acted on
 // already. Each refusal answers the user ephemerally and is logged.
 
-// maxReplyBytes bounds a reply relayed to a member.
-const maxReplyBytes = 10 * 1024
+// maxReplyChars bounds a reply relayed to a member (a reply box's or a
+// thread message's) in characters, as Slack counts its reply box
+// (MaxReplyChars) and suggest_input counts a draft, never in bytes: the
+// daemon's longest draft in four-byte characters is 12000 bytes. It keeps
+// the size of the old 10 KiB cap, so no reply taken before is refused.
+const maxReplyChars = 10 * 1024
+
+// maxSteerBytes bounds /itervox steer's text in bytes, as the member's
+// session-message route counts it (orchestrator.MaxSessionMessageBytes):
+// a longer text would only be refused there.
+const maxSteerBytes = 10 * 1024
 
 // Audit outcomes.
 const (
@@ -111,9 +122,9 @@ func (c *Channel) act(ctx context.Context, p interactivePayload, name, value, te
 		c.respond(ctx, p.ResponseURL, msgBadValue)
 		return
 	}
-	if name == "reply" && (text == "" || len(text) > maxReplyBytes) {
+	if name == "reply" && (text == "" || utf8.RuneCountInString(text) > maxReplyChars) {
 		c.audit(user, a.Project, a.Identifier, name, outcomeInvalid)
-		c.respond(ctx, p.ResponseURL, "The reply must be between 1 character and 10 KiB.")
+		c.respond(ctx, p.ResponseURL, fmt.Sprintf("The reply must be between 1 and %d characters.", maxReplyChars))
 		return
 	}
 	members := c.actions()
@@ -239,7 +250,7 @@ func (c *Channel) handleSlashCommand(ctx context.Context, raw json.RawMessage) {
 	}
 	target := fields[1]
 	text := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(p.Text), "steer")), target))
-	if text == "" || len(text) > maxReplyBytes {
+	if text == "" || len(text) > maxSteerBytes {
 		c.respond(ctx, p.ResponseURL, steerUsage)
 		return
 	}

@@ -3,10 +3,12 @@ package slack
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // A thread message as the answer (hub.slack.drafts: personal). A person
@@ -139,10 +141,11 @@ func (c *Channel) answerFromThread(ctx context.Context, ev eventMessage, key str
 		c.ephemeral(ctx, ev.Channel, user, ev.ThreadTS, msgHandled)
 		return
 	}
-	if len(text) > maxReplyBytes {
+	if utf8.RuneCountInString(text) > maxReplyChars {
 		c.release(claim)
 		c.audit(user, project, identifier, "thread_reply", outcomeInvalid)
-		c.ephemeral(ctx, ev.Channel, user, ev.ThreadTS, "Itervox did not take that message: an answer must be at most 10 KiB.")
+		c.ephemeral(ctx, ev.Channel, user, ev.ThreadTS,
+			fmt.Sprintf("Itervox did not take that message: an answer must be at most %d characters.", maxReplyChars))
 		return
 	}
 	// A person's answer: via "slack", never fromAgent.
