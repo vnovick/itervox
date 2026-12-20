@@ -152,7 +152,7 @@ func TestReviewerBaselineSurvivesARetry(t *testing.T) {
 	assert.Equal(t, now.Head, fresh.Head, "a new review starts from the current branch")
 
 	clearReviewerBaseline(ws, "ENG-1", "reviewer")
-	_, err = os.Stat(reviewerBaselinePath(ws, "ENG-1", "reviewer"))
+	_, err = os.Stat(filepath.Join(ws, filepath.FromSlash(reviewerBaselineRel("ENG-1", "reviewer"))))
 	assert.True(t, os.IsNotExist(err))
 }
 

@@ -409,7 +409,7 @@ func TestRunWritesStepSummaryAndJSON(t *testing.T) {
 `, "", func(rt runTurn) (agent.TurnResult, error) {
 		rt.log.Info("agent: output", "text", "token "+secret)
 		if strings.Contains(rt.command, "fake-reviewer") {
-			dir := orchestrator.ReviewDir(rt.ws, "ENG-1", "reviewer")
+			dir := filepath.Join(rt.ws, filepath.FromSlash(orchestrator.ReviewRelDir("ENG-1", "reviewer")))
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				return agent.TurnResult{}, err
 			}

@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -22,10 +23,31 @@ import (
 // a temporary file renamed over the path, so whatever is at the path, a
 // symlink included, is replaced and never written through.
 
+// Bounds of the files the daemon reads back from a reviewer's folder and
+// the evidence folder: far above what Itervox or an agent writes there.
+const (
+	maxReviewVerdictBytes    = 1 << 20
+	maxReviewerBaselineBytes = 8 << 20
+	maxEvidenceFileBytes     = 1 << 20
+)
+
 // handoffRedactSlack is how far past its bound a handoff for a prompt is
 // read, so a secret that crosses the bound is still redacted whole before
 // the cut.
 const handoffRedactSlack = 4 << 10
+
+// readWorktreeFile reads rel (slash-separated) in worktree: at most max
+// bytes, truncated when the file is longer. rel must be a regular file, not
+// a symlink; anything else, or no file, is an error wrapping
+// fs.ErrNotExist (errNotAWorktreeFile).
+func readWorktreeFile(worktree, rel string, max int) (data []byte, truncated bool, err error) {
+	root, err := os.OpenRoot(worktree)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = root.Close() }()
+	return readInRoot(root, rel, max)
+}
 
 // readInRoot reads rel (slash-separated) through root: at most max bytes,
 // truncated when the file is longer. rel must be a regular file, not a
@@ -45,6 +67,21 @@ func readInRoot(root *os.Root, rel string, max int) ([]byte, bool, error) {
 		return data[:max], true, nil
 	}
 	return data, false, nil
+}
+
+// removeWorktreeFile removes rel (slash-separated) in worktree, through
+// its root: a symlink at rel is removed itself, and a folder that leads
+// outside the worktree is an error. No file is not an error.
+func removeWorktreeFile(worktree, rel string) error {
+	root, err := os.OpenRoot(worktree)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // writeWorktreeFile replaces rel (slash-separated) in worktree with data,

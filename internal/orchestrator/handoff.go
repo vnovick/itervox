@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -136,7 +137,7 @@ func buildReviewVerdictBlock(verdictRelPath string) string {
 // its verdict to. Every reviewer records a verdict (#79), a single one
 // included: it is what Itervox posts on the issue.
 func reviewVerdictRelPath(identifier, profileName string) string {
-	return filepath.Join(".itervox", "review", identifier, profileName, ReviewVerdictFileName)
+	return filepath.FromSlash(path.Join(ReviewRelDir(identifier, profileName), ReviewVerdictFileName))
 }
 
 // buildHandoffContextBlock reads the `.md` files in

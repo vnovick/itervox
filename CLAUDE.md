@@ -1139,8 +1139,13 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   on a FIFO, bounded, and the prompt blocks redact; writes (the synthesized
   handoff, the operator-review and plan handoffs, `plan-checks.json`, the
   partial rename) replace what is at the path, never write through it, and
-  refuse a directory that leads outside the worktree. Never open a file the
-  agent may have written with plain `os.ReadFile`/`os.WriteFile`.
+  refuse a directory that leads outside the worktree. The same holds in the
+  reviewer's folder (`.itervox/review/<identifier>/<profile>/`: the verdict,
+  which the event loop reads in `readFinishedVerdict`, the baseline, a
+  flagged verdict) and for the evidence file (`.itervox/evidence/`). Never
+  open a file the agent may have written with plain
+  `os.ReadFile`/`os.WriteFile`: a FIFO there would block the reader, on the
+  event loop the whole daemon.
 - **`.itervox/knowledge/<slug>.md` is the approved project brief** —
   committable (`!.itervox/knowledge/` carve-out, added by `itervox init
   --update`), reviewed in git; each section carries a daemon-written

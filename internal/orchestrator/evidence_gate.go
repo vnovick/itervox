@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -154,11 +153,16 @@ func checkEvidence(
 }
 
 // readEvidenceFile returns the passing check names in the evidence file, or
-// a reason the whole file does not count.
+// a reason the whole file does not count. The agent wrote it, so it is read
+// through the worktree's root (readWorktreeFile): a symlink or a FIFO is no
+// evidence file, never followed or waited on.
 func readEvidenceFile(ctx context.Context, wsPath, relPath string) (map[string]bool, string) {
-	raw, err := os.ReadFile(filepath.Join(wsPath, relPath))
+	raw, truncated, err := readWorktreeFile(wsPath, filepath.ToSlash(relPath), maxEvidenceFileBytes)
 	if err != nil {
 		return nil, fmt.Sprintf("no evidence file at `%s`", relPath)
+	}
+	if truncated {
+		return nil, fmt.Sprintf("`%s` is larger than %d bytes", relPath, maxEvidenceFileBytes)
 	}
 	var ev evidenceFile
 	if err := json.Unmarshal(raw, &ev); err != nil {
