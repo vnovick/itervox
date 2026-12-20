@@ -48,6 +48,7 @@ Each release has its own section, newest first. Changes merged since the last ta
 - **`itervox models --help` lists every backend `--backend` takes**: `claude`, `codex`, `opencode`, `omp` and `all` (it named only the first two and `all`).
 - **The Evidence tab counts in the right number**: "1 file", "1 reason" and "1 line comment", not "1 files", and its footnote reads "Shown as an admin sees it" ("an operator", "a viewer").
 - **Handoff file names in the docs carry their milliseconds** (`2026-05-26T14-30-45.120Z_researcher.md`), as the files Itervox writes do.
+- **A Slack reply box still answers its question after the project's daemon restarts.** A reply in Slack is bound to the run that asked the question, and the daemon looked that run up in what it keeps about recent runs, which a restart clears. So after a restart, a question that was still waiting answered "Already handled" in Slack and was missing from the phone's decision page. The daemon now reports the waiting question and the run that asked it, which it keeps with the question across restarts. A box still answers only its own question, and only once.
 
 ## [0.3.4] — Unreleased
 
