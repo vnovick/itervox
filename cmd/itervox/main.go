@@ -1905,24 +1905,8 @@ func runAction(args []string) {
 // (1..memory.MaxSearchLimit, default memory.DefaultSearchLimit): the
 // server's own bounds.
 func memorySearchActionArgs(args []string, stderr io.Writer) (string, int, error) {
-	fs := flag.NewFlagSet("action memory-search", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	query := fs.String("query", "", "what to look for in Itervox memory")
-	limit := fs.Int("limit", memory.DefaultSearchLimit, fmt.Sprintf("most results (1-%d)", memory.MaxSearchLimit))
-	if err := fs.Parse(args); err != nil {
-		return "", 0, err
-	}
-	q := strings.TrimSpace(*query)
-	if q == "" {
-		return "", 0, errors.New("--query is required")
-	}
-	if len(q) > memory.MaxSearchQueryBytes {
-		return "", 0, fmt.Errorf("--query must be at most %d bytes", memory.MaxSearchQueryBytes)
-	}
-	if *limit < 1 || *limit > memory.MaxSearchLimit {
-		return "", 0, fmt.Errorf("--limit must be between 1 and %d", memory.MaxSearchLimit)
-	}
-	return *query, *limit, nil
+	return queryActionArgs("memory-search", "what to look for in Itervox memory", args, stderr,
+		memory.MaxSearchQueryBytes, memory.DefaultSearchLimit, memory.MaxSearchLimit)
 }
 
 // maxAgentActionResponseBytes bounds the response an action prints.
