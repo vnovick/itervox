@@ -63,7 +63,7 @@ func TestIsolationNoneLeavesCommandUnchanged(t *testing.T) {
 // agent.isolation: process a new session's whole command line runs inside
 // the sandbox, for claude and codex, and the CLI still starts there.
 func TestIsolationProcessWrapsEveryLaunchPath(t *testing.T) {
-	r := newTmuxRig(t, "agent:\n  isolation: process\n", true)
+	r := newTmuxRig(t, "  worktree: true\nagent:\n  isolation: process\n", true)
 	out := filepath.Join(filepath.Dir(r.bin), "out")
 	log := filepath.Join(r.bin, "sandbox.log")
 	fake := newFakeSandbox(t, r.bin, log)
@@ -98,7 +98,7 @@ func TestIsolationProcessWrapsEveryLaunchPath(t *testing.T) {
 // process isolation on a machine with no sandbox is refused with the
 // reason, not started unconfined.
 func TestIsolationTmuxSessionRefusedWhenUnavailable(t *testing.T) {
-	r := newTmuxRig(t, "agent:\n  isolation: process\n", true)
+	r := newTmuxRig(t, "  worktree: true\nagent:\n  isolation: process\n", true)
 	r.ts.isolation = config.IsolationProcess
 	r.ts.isolationDetect = func() (agent.IsolationMechanism, error) {
 		return nil, fmt.Errorf("%w: bubblewrap: bwrap is not installed", agent.ErrIsolationUnavailable)

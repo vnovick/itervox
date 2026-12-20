@@ -30,6 +30,10 @@ type IsolationCheck struct {
 	// none can; EgressUnavailable is why.
 	EgressMechanism   string
 	EgressUnavailable string
+	// DirectoryModeWarning is config.IsolationDirectoryModeWarning: set
+	// while agent.isolation_allow_directory_mode lets Profiles run in
+	// directory mode.
+	DirectoryModeWarning string
 }
 
 // Available is the mechanism runs would use, "" when none works.
@@ -70,6 +74,7 @@ func checkIsolation(cfg *config.Config) IsolationCheck {
 		c.Profiles = config.IsolatedProfiles(cfg.Agent)
 		c.EgressProfiles = config.EgressProfiles(cfg.Agent)
 		c.WorkspaceRoot = cfg.Workspace.Root
+		c.DirectoryModeWarning = config.IsolationDirectoryModeWarning(cfg)
 		c.ProjectDir = filepath.Dir(cfg.WorkflowPath)
 		if abs, err := filepath.Abs(c.ProjectDir); err == nil {
 			c.ProjectDir = abs
@@ -100,6 +105,9 @@ func renderIsolationCheck(b *strings.Builder, c IsolationCheck) {
 		return
 	}
 	fmt.Fprintf(b, "  profiles with isolation: process: %s\n", strings.Join(c.Profiles, ", "))
+	if c.DirectoryModeWarning != "" {
+		fmt.Fprintf(b, "WARNING: %s\n", c.DirectoryModeWarning)
+	}
 	if c.Available() == "" {
 		fmt.Fprintf(b, "ERROR: %s ask for process isolation but no sandbox works on this machine; their runs do not start — install bubblewrap (Linux) or set isolation: none\n",
 			strings.Join(c.Profiles, ", "))

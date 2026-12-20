@@ -613,3 +613,17 @@ func TestRunTimeoutCapsTheRun(t *testing.T) {
 	assert.Equal(t, int64(1800), turnMs.Load(), "turn timeout = 90% of --timeout")
 	assert.Empty(t, r.prCalls())
 }
+
+// itervox run works in the checkout (or its own worktrees), never under
+// workspace.root, so the daemon's check that refuses process isolation in
+// directory mode does not stop it from loading the workflow.
+func TestRunIsNotRefusedByTheDaemonsWorkspaceModeCheck(t *testing.T) {
+	r := newRunRig(t, "  isolation: process\n", "", implementerTurn())
+	_, err := config.Load(filepath.Join(r.repo, "WORKFLOW.md"))
+	require.ErrorIs(t, err, config.ErrIsolationInDirectoryMode, "the daemon refuses this workflow")
+
+	r.mt.SetIssueState("1", "Done")
+	code, out, errOut := r.run("", "--issue", "ENG-1")
+	require.Equal(t, runExitOK, code, "stdout:\n%s\nstderr:\n%s", out, errOut)
+	assert.Contains(t, out, "Nothing to do")
+}

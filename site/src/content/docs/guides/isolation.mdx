@@ -454,13 +454,20 @@ scripts and run as before, outside the sandbox.
 - Sandboxing SSH workers.
 - Directory mode (`workspace.worktree: false`): there each workspace's
   repository is the agent's own, so Itervox has no other repository to name
-  for its own git there. Use worktree mode with isolation.
+  for its own git there. `isolation: process` fails to load in directory
+  mode unless you accept that on your machine (see
+  [Troubleshooting](#isolation-process-fails-to-load-in-directory-mode)).
+- `itervox run`: the agent works in your checkout, or with `--worktree` in a
+  worktree under `.itervox/run/worktrees/`, and Itervox's own git there (the
+  push included) is not pinned as in worktree mode: it can use repository
+  settings and hooks the agent changed.
 
 ## Settings
 
 | Setting | Default | What it does |
 |---|---|---|
-| `agent.isolation`, a profile's `isolation` | `none` | `process` runs the agent in an operating-system sandbox. |
+| `agent.isolation`, a profile's `isolation` | `none` | `process` runs the agent in an operating-system sandbox. Needs `workspace.worktree: true`. |
+| `agent.isolation_allow_directory_mode` | `false` | Lets `isolation: process` load in directory mode. Only in `.itervox/settings.local.jsonc`. |
 | a profile's `isolation_extra_write` | `[]` | More paths the agent may write (absolute or `~/`). |
 | a profile's `isolation_extra_deny` | `[]` | More paths the agent may not read (absolute or `~/`). |
 | `agent.egress`, a profile's `egress` | `off` | `allowlist` closes the network but for the allowlist. Needs `isolation: process`. |
@@ -501,6 +508,23 @@ IP address fails the load too.
 
 Process isolation is local only for now. Remove `agent.ssh_hosts`, or set
 `isolation: none` on the profiles the error names.
+
+### `isolation: process` fails to load in directory mode
+
+In directory mode (`workspace.worktree: false`, the default) each workspace's
+repository is the agent's own. A sandboxed agent could change that
+repository's settings so that Itervox's own git there (the Changes tab,
+related work, patches only) runs a program outside the sandbox. So turn on
+worktree mode: `workspace.worktree: true`, with a git repository at
+`workspace.root` or a `workspace.clone_url`. A pack whose profiles run with
+`isolation: process` needs it too.
+
+To accept the risk on one machine instead, set
+`agent.isolation_allow_directory_mode: true` in
+`.itervox/settings.local.jsonc`. Set anywhere else (WORKFLOW.md, the project
+or user settings file) it fails the load, so a committed file never loosens
+the sandbox for everyone. While it is set, the startup log and
+`itervox doctor` say what it allows.
 
 ### New session refuses my profile
 

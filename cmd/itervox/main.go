@@ -639,6 +639,7 @@ func main() {
 		cfg := loaded
 		logFrontMatterReport(*workflowPath, cfg.FrontMatter) // #239: once per notice
 		maybeStartHub(ctx, cfg, *workflowPath, noHubFlag)    // #228: once, outside the event loop
+		logIsolationDirectoryMode(cfg)
 		firstIter = false
 		reloadAttempt = 0         // reset on every successful load
 		publishConfigInvalid(nil) // clear the banner

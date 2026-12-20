@@ -31,7 +31,8 @@ func TestEgressConfigRoundtrip(t *testing.T) {
 			"      command: claude\n"+
 			"      egress: \"off\"\n"+
 			"    inherits:\n"+
-			"      command: codex\n"))
+			"      command: codex\n"+
+			worktreeMode))
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, config.EgressAllowlist, cfg.Agent.Egress)
@@ -70,7 +71,7 @@ func TestEgressRefusedWithoutIsolation(t *testing.T) {
 			"  profiles:\n    p:\n      command: claude\n      isolation: none\n",
 	}
 	for name, body := range cases {
-		_, err := config.Load(workflowWithContent(t, minimalV2WithProfileFiles(t, body)))
+		_, err := config.Load(workflowWithContent(t, minimalV2WithProfileFiles(t, body+worktreeMode)))
 		require.Error(t, err, name)
 		assert.True(t, errors.Is(err, config.ErrEgressNeedsIsolation), "%s: %v", name, err)
 		assert.Contains(t, err.Error(), "isolation: process", name)
@@ -78,7 +79,7 @@ func TestEgressRefusedWithoutIsolation(t *testing.T) {
 	// A profile with its own sandbox may set egress while the default runs
 	// unconfined.
 	_, err := config.Load(workflowWithContent(t, minimalV2WithProfileFiles(t,
-		"agent:\n  profiles:\n    p:\n      command: claude\n      isolation: process\n      egress: allowlist\n")))
+		"agent:\n  profiles:\n    p:\n      command: claude\n      isolation: process\n      egress: allowlist\n"+worktreeMode)))
 	assert.NoError(t, err)
 }
 

@@ -212,6 +212,13 @@
           "type": "string",
           "x-itervox-group": "Core"
         },
+        "isolation_allow_directory_mode": {
+          "default": false,
+          "description": "Lets isolation: process load with workspace.worktree: false. In directory mode each workspace's repository is the agent's own, and Itervox's own git there uses its settings, which can run programs outside the sandbox; prefer workspace.worktree: true. Honoured only in .itervox/settings.local.jsonc. Read at load time.",
+          "title": "Isolation in directory mode",
+          "type": "boolean",
+          "x-itervox-group": "Core"
+        },
         "live_steering": {
           "default": false,
           "description": "Lets a Sessions-panel message reach a running local Claude turn (stream-json stdin) or omp turn (RPC mode) mid-turn. Off, and always for other backends and SSH workers, a message is delivered as the next turn's prompt. Keep off when agent.command is a wrapper script that reads stdin to EOF. Read at startup.",

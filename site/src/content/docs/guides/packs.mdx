@@ -140,7 +140,7 @@ Installed versions are immutable: installing a version that is already installed
 
 ## Loosen a pack's envelope
 
-The manifest's `permissions` block (`isolation`, `egress`, `egress_allow`, `egress_defaults`, `push`, `permission_mode`, `allowed_actions`, `lanes`) is the default for the pack's profiles **and a ceiling**. Project settings that would loosen it, such as `isolation: none`, `push: agent` or `permission_mode: bypass` on a pack profile, fail the load with an error that names the pack and the key. The full list is in the [configuration reference](/configuration/#packs).
+The manifest's `permissions` block (`isolation`, `egress`, `egress_allow`, `egress_defaults`, `push`, `permission_mode`, `allowed_actions`, `lanes`) is the default for the pack's profiles **and a ceiling**. Project settings that would loosen it, such as `isolation: none`, `push: agent` or `permission_mode: bypass` on a pack profile, fail the load with an error that names the pack and the key. The full list is in the [configuration reference](/configuration/#packs). A pack whose envelope sets `isolation: process` needs worktree mode (`workspace.worktree: true`), like any sandboxed profile: in directory mode the load fails (see [Process isolation](/guides/isolation/#isolation-process-fails-to-load-in-directory-mode)).
 
 <Aside type="caution">
 To loosen it on purpose, set `override_permissions: true` on the pack's entry in `.itervox/settings.local.jsonc`. The pack's agents then run with fewer limits than its author set. Set to `true` in any other settings file it is a load error, so a committed file cannot turn it on for the team (the same holds for `cursor_approve_repo_mcps`). `itervox doctor` shows it, and each run it applies to is marked in run history.

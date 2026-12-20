@@ -810,6 +810,13 @@ type AgentConfig struct {
 	// their own (#258): "none" (the default, no sandbox) or "process" (the
 	// agent subprocess runs inside an OS sandbox). Read-only after startup.
 	Isolation string
+	// IsolationAllowDirectoryMode lets process isolation load in directory
+	// mode (workspace.worktree: false), where each workspace's repository
+	// is the agent's own and Itervox's own git there uses its settings
+	// (ValidateIsolationWorkspace). Honoured only in the local settings
+	// layer. YAML key: agent.isolation_allow_directory_mode. Read-only
+	// after startup.
+	IsolationAllowDirectoryMode bool
 	// Egress is the default egress for profiles that do not set their own
 	// (#258 follow-up): "off" (the default) or "allowlist" (with isolation
 	// "process": the agent reaches only allowlisted hosts through a
@@ -1053,6 +1060,20 @@ type PREventsConfig struct {
 // dispatch loop (i.e. before calling Orchestrator.Run). Utility callers that only need
 // cfg.Workspace.Root, cfg.Tracker.Kind, or similar non-critical fields may omit ValidateDispatch.
 func Load(path string) (*Config, error) {
+	return LoadWith(path, LoadOptions{})
+}
+
+// LoadOptions changes what LoadWith checks.
+type LoadOptions struct {
+	// OwnWorkspaces: the caller runs agents in workspaces of its own, never
+	// under workspace.root (itervox run: the checkout, or its worktrees
+	// under .itervox/run/), so the check of the daemon's workspace mode
+	// (ValidateIsolationWorkspace) is not applied.
+	OwnWorkspaces bool
+}
+
+// LoadWith is Load with options.
+func LoadWith(path string, opts LoadOptions) (*Config, error) {
 	wf, err := workflow.Load(path)
 	if err != nil {
 		return nil, err
@@ -1066,6 +1087,9 @@ func Load(path string) (*Config, error) {
 	}
 	report := frontMatterReport(wf.Config, layers)
 	packLayer := packsLayer(wf.Config, layers)
+	if err := checkLocalOnlyAgentKeys(wf.Config, layers); err != nil {
+		return nil, err
+	}
 	if len(layers) > 0 {
 		wf.Config, _ = mergeLayers(wf.Config, layers)
 	}
@@ -1085,6 +1109,12 @@ func Load(path string) (*Config, error) {
 	cfg, err := fromWorkflow(wf, path, packLayer)
 	if err != nil {
 		return nil, err
+	}
+	if !opts.OwnWorkspaces {
+		// After fromWorkflow: pack profiles are among the profiles.
+		if err := ValidateIsolationWorkspace(cfg); err != nil {
+			return nil, err
+		}
 	}
 	cfg.WorkflowHash = wf.ContentHash
 	cfg.SettingsFiles = files
@@ -1289,6 +1319,7 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	if err := ValidateIsolationMode("agent.isolation", cfg.Agent.Isolation, false); err != nil {
 		return nil, err
 	}
+	cfg.Agent.IsolationAllowDirectoryMode = boolField(agent, "isolation_allow_directory_mode", false)
 	if cfg.Agent.Egress, err = egressModeField(agent, "agent.egress", EgressOff, false); err != nil {
 		return nil, err
 	}

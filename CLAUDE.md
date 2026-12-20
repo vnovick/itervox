@@ -1273,8 +1273,13 @@ gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
          the trusted repository, never the agent-writable .git or
          commondir; a rewritten .git or extensions.worktreeConfig fails
          closed. AgentDirectories (directory mode) only turns
-         core.fsmonitor off. LinkedWorktree is the same check for the
-         sandbox's git-dir grants. Every command has a WaitDelay)
+         core.fsmonitor off, so `isolation: process` in directory mode
+         fails the load (config.ValidateIsolationWorkspace, in Load and
+         Explain; LoadWith OwnWorkspaces skips it for itervox run and live
+         evals) unless agent.isolation_allow_directory_mode, honoured only
+         in the local settings layer (load-time, NOT in the cfgMu
+         allowlist). LinkedWorktree is the same check for the sandbox's
+         git-dir grants. Every command has a WaitDelay)
 
 workflow ──── config ──── workspace (hooks — also imports procgroup, gitexec,
                                      atomicfs and logging)

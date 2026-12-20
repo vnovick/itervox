@@ -51,7 +51,10 @@ type runSession struct {
 func executeRun(ctx context.Context, opts runOptions, deps issueRunDeps) runSummary {
 	s := &runSession{opts: opts, deps: deps, started: time.Now()}
 	sum := s.newSummary()
-	cfg, err := config.Load(opts.workflow)
+	// The run works in the checkout (or its worktrees under .itervox/run/),
+	// never under workspace.root: the daemon's workspace-mode check does
+	// not apply to it.
+	cfg, err := config.LoadWith(opts.workflow, config.LoadOptions{OwnWorkspaces: true})
 	if err == nil {
 		err = config.ValidateDispatch(cfg)
 	}
