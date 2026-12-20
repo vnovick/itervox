@@ -98,33 +98,25 @@ func buildReviewDiffBlock(ctx context.Context, wsPath string, bases []string) st
 }
 
 // buildLatestHandoffBlock renders only the most recent handoff: a reviewer
-// needs what the implementer just did, not the whole history.
+// needs what the implementer just did, not the whole history. Read as the
+// worker's block reads (buildHandoffContextBlock): inside the worktree,
+// never through a symlink or blocking, redacted and cut to the budget.
 func buildLatestHandoffBlock(wsPath string) string {
-	if wsPath == "" {
+	root, names := listHandoffs(wsPath, func(n string) bool { return strings.HasSuffix(n, ".md") })
+	if root == nil {
 		return ""
 	}
-	entries, err := os.ReadDir(filepath.Join(wsPath, HandoffDirRelPath))
-	if err != nil {
-		return ""
-	}
-	var names []string
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
-			names = append(names, e.Name())
-		}
-	}
+	defer func() { _ = root.Close() }()
 	if len(names) == 0 {
 		return ""
 	}
-	sort.Strings(names) // ISO8601 prefix: last is newest
-	latest := names[len(names)-1]
-	data, err := os.ReadFile(filepath.Join(wsPath, HandoffDirRelPath, latest))
+	latest := names[len(names)-1] // ISO8601 prefix: last is newest
+	body, cut, err := handoffPromptBody(root, latest, DefaultHandoffBudgetBytes)
 	if err != nil {
 		return ""
 	}
-	body := strings.TrimSpace(string(data))
-	if len(body) > DefaultHandoffBudgetBytes {
-		body = body[:DefaultHandoffBudgetBytes] + "\n… (truncated)"
+	if cut {
+		body += handoffCutNote(latest)
 	}
 	return fmt.Sprintf("## Latest Handoff\n\n### %s\n\n%s", latest, body)
 }

@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
-
-	"github.com/vnovick/itervox/internal/atomicfs"
+	"syscall"
 )
 
 // An approved plan's checks ("done means") join the #80 evidence gate.
@@ -61,10 +59,14 @@ func cleanPlanChecks(checks []string) []string {
 // those of an earlier plan. A plan without checks removes the file. Worker
 // goroutine.
 func writePlanChecks(wsPath string, checks []string) error {
-	abs := filepath.Join(wsPath, PlanChecksRelPath)
 	checks = cleanPlanChecks(checks)
+	root, err := os.OpenRoot(wsPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
 	if len(checks) == 0 {
-		if err := os.Remove(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := root.Remove(PlanChecksRelPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		return nil
@@ -73,31 +75,41 @@ func writePlanChecks(wsPath string, checks []string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-		return err
-	}
-	return atomicfs.WriteFile(abs, append(data, '\n'), 0o644)
+	return writeInRoot(root, PlanChecksRelPath, append(data, '\n'), 0o644)
 }
 
 // readPlanChecks returns the approved plan's checks recorded in wsPath, or
 // nil when there are none. An unreadable or malformed file counts as none,
-// with the reason. Worker goroutine.
+// with the reason; so does a symlink or anything else that is not a
+// regular file in the worktree (read through its root, never blocking).
+// Worker goroutine.
 func readPlanChecks(wsPath string) ([]string, error) {
 	if wsPath == "" {
 		return nil, nil
 	}
-	abs := filepath.Join(wsPath, PlanChecksRelPath)
-	info, err := os.Stat(abs)
+	root, err := os.OpenRoot(wsPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxPlanChecksFileSize {
-		return nil, fmt.Errorf("%s is not a regular file under %d bytes", PlanChecksRelPath, maxPlanChecksFileSize)
+	defer func() { _ = root.Close() }()
+	info, err := root.Lstat(PlanChecksRelPath)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil, nil
 	}
-	data, err := os.ReadFile(abs)
+	if err != nil {
+		return nil, err
+	}
+	notRegular := fmt.Errorf("%s is not a regular file under %d bytes", PlanChecksRelPath, maxPlanChecksFileSize)
+	if !info.Mode().IsRegular() || info.Size() > maxPlanChecksFileSize {
+		return nil, notRegular
+	}
+	data, truncated, err := readInRoot(root, PlanChecksRelPath, maxPlanChecksFileSize)
+	if errors.Is(err, fs.ErrNotExist) || truncated {
+		return nil, notRegular // swapped since the Lstat
+	}
 	if err != nil {
 		return nil, err
 	}

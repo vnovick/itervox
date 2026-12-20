@@ -1,11 +1,13 @@
 package orchestrator
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -137,79 +139,65 @@ func reviewVerdictRelPath(identifier, profileName string) string {
 	return filepath.Join(".itervox", "review", identifier, profileName, ReviewVerdictFileName)
 }
 
-// buildHandoffContextBlock reads every `.md` file in
+// buildHandoffContextBlock reads the `.md` files in
 // `<workspacePath>/.itervox/handoff/`, sorts them by filename (lexicographic
 // equals chronological because the prefix is ISO8601), applies a byte budget
 // (dropping oldest files first with a truncation marker), and returns a
 // `## Prior Agent Handoffs` Markdown block suitable for appending to the
 // agent's prompt. Returns "" when no handoff files exist.
 //
+// The agent wrote these files, so they are read as handoff_open.go reads:
+// regular files inside the worktree only (a symlink, or a handoff directory
+// that leads elsewhere, is no handoff), never blocking on a FIFO. Each is
+// redacted and cut to the budget, and a file past the budget is not read.
+//
 // Files with the `.partial.md` suffix (recorded when a prior worker exited
 // non-success mid-deliverable) are included and explicitly marked so the
 // agent does not mistake them for completed work.
 func buildHandoffContextBlock(workspacePath string, budget int) string {
-	if workspacePath == "" {
-		return ""
-	}
 	if budget <= 0 {
 		budget = DefaultHandoffBudgetBytes
 	}
-	dir := filepath.Join(workspacePath, HandoffDirRelPath)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+	root, names := listHandoffs(workspacePath, func(n string) bool { return strings.HasSuffix(n, ".md") })
+	if root == nil {
 		// No handoff dir yet — first agent in the pipeline. Not an error.
 		return ""
 	}
-	var names []string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if !strings.HasSuffix(name, ".md") {
-			continue
-		}
-		names = append(names, name)
-	}
-	if len(names) == 0 {
-		return ""
-	}
-	sort.Strings(names) // ISO8601 prefix → lexicographic = chronological
+	defer func() { _ = root.Close() }()
 
-	type rendered struct {
-		name string
-		body string
-	}
-	pieces := make([]rendered, 0, len(names))
-	totalBytes := 0
-	for _, name := range names {
-		data, err := os.ReadFile(filepath.Join(dir, name))
+	// Newest first until the budget is spent, oldest dropped: the newest
+	// is always kept (cut to the budget), and a handoff past the budget is
+	// never read.
+	var pieces []string // newest first
+	totalBytes, truncated := 0, 0
+	for i := len(names) - 1; i >= 0; i-- {
+		name := names[i]
+		body, cut, err := handoffPromptBody(root, name, budget)
 		if err != nil {
-			slog.Warn("handoff: skipping unreadable file",
-				"path", filepath.Join(dir, name), "error", err)
+			if !errors.Is(err, fs.ErrNotExist) {
+				slog.Warn("handoff: skipping unreadable file", "path", HandoffDirRelPath+"/"+name, "error", err)
+			}
 			continue
 		}
-		body := strings.TrimSpace(string(data))
 		marker := ""
 		if strings.HasSuffix(name, ".partial.md") {
 			marker = " (partial — prior agent exited before completing this deliverable)"
 		}
+		if cut {
+			body += handoffCutNote(name)
+		}
 		piece := fmt.Sprintf("### %s%s\n\n%s", name, marker, body)
-		pieces = append(pieces, rendered{name: name, body: piece})
+		if len(pieces) > 0 && totalBytes+len(piece) > budget {
+			truncated = i + 1
+			break
+		}
+		pieces = append(pieces, piece)
 		totalBytes += len(piece)
 	}
 	if len(pieces) == 0 {
 		return ""
 	}
-
-	// Budget enforcement: drop oldest first until under budget.
-	truncated := 0
-	for totalBytes > budget && len(pieces) > 1 {
-		dropped := pieces[0]
-		totalBytes -= len(dropped.body)
-		pieces = pieces[1:]
-		truncated++
-	}
+	slices.Reverse(pieces)
 
 	var b strings.Builder
 	b.WriteString("## Prior Agent Handoffs\n\n")
@@ -219,10 +207,15 @@ func buildHandoffContextBlock(workspacePath string, budget int) string {
 	}
 	for _, p := range pieces {
 		b.WriteString("\n")
-		b.WriteString(p.body)
+		b.WriteString(p)
 		b.WriteString("\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// handoffCutNote ends a handoff cut to fit a prompt block.
+func handoffCutNote(name string) string {
+	return "\n\n_(cut to fit; the whole file is `" + HandoffDirRelPath + "/" + name + "`)_"
 }
 
 // synthesizedHandoffHeader marks a handoff the orchestrator wrote on the
@@ -241,19 +234,28 @@ func ensureHandoffOnSuccess(workspacePath, handoffRelPath, sessionSummary string
 	if workspacePath == "" || handoffRelPath == "" {
 		return false, nil
 	}
-	path := filepath.Join(workspacePath, handoffRelPath)
-	if info, statErr := os.Stat(path); statErr == nil && !info.IsDir() && info.Size() > 0 {
-		return false, nil // agent wrote its own handoff — done is done
+	root, err := os.OpenRoot(workspacePath)
+	if err != nil {
+		return false, fmt.Errorf("handoff: open the workspace: %w", err)
 	}
+	defer func() { _ = root.Close() }()
+	rel := filepath.ToSlash(handoffRelPath)
+	switch info, statErr := root.Lstat(rel); {
+	case statErr == nil && info.Mode().IsRegular() && info.Size() > 0:
+		return false, nil // agent wrote its own handoff — done is done
+	case statErr == nil && info.IsDir():
+		return false, fmt.Errorf("handoff: %s is a directory, not a handoff", rel)
+	}
+	// Absent, empty, or not a regular file (a symlink, a FIFO): the
+	// synthesized handoff replaces what is there and is never written
+	// through it, so a symlink the agent left at its own handoff path
+	// cannot make the daemon write outside the worktree.
 	body := strings.TrimSpace(sessionSummary)
 	if body == "" {
 		body = "_The agent produced no session summary for this run._"
 	}
 	content := synthesizedHandoffHeader + "\n\n" + body + "\n"
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return false, fmt.Errorf("handoff: mkdir for synthesized handoff: %w", err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := writeInRoot(root, rel, []byte(content), 0o644); err != nil {
 		return false, fmt.Errorf("handoff: write synthesized handoff: %w", err)
 	}
 	return true, nil
@@ -271,13 +273,18 @@ func markHandoffPartial(workspacePath, handoffRelPath string) error {
 	if workspacePath == "" || handoffRelPath == "" {
 		return nil
 	}
-	src := filepath.Join(workspacePath, handoffRelPath)
+	src := filepath.ToSlash(handoffRelPath)
 	if strings.HasSuffix(src, ".partial.md") {
 		return nil
 	}
-	info, err := os.Stat(src)
+	root, err := os.OpenRoot(workspacePath)
 	if err != nil {
-		if os.IsNotExist(err) {
+		return fmt.Errorf("handoff: open the workspace: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Lstat(src)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		return fmt.Errorf("handoff: stat %s: %w", src, err)
@@ -286,7 +293,7 @@ func markHandoffPartial(workspacePath, handoffRelPath string) error {
 		return nil
 	}
 	dst := strings.TrimSuffix(src, ".md") + ".partial.md"
-	if err := os.Rename(src, dst); err != nil {
+	if err := root.Rename(src, dst); err != nil {
 		return fmt.Errorf("handoff: rename to partial %s: %w", src, err)
 	}
 	return nil
@@ -327,30 +334,20 @@ func markLatestHandoffPartial(workspacePath, profileName string, notBefore time.
 	if role == "" {
 		role = "agent"
 	}
-	dir := filepath.Join(workspacePath, HandoffDirRelPath)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("handoff: read dir %s: %w", dir, err)
-	}
-
 	suffix := "_" + role + ".md"
+	root, names := listHandoffs(workspacePath, func(n string) bool { return strings.HasSuffix(n, suffix) })
+	if root == nil {
+		return nil
+	}
+	defer func() { _ = root.Close() }()
+
 	var (
 		latestName string
 		latestMod  time.Time
 	)
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if !strings.HasSuffix(name, suffix) {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil {
+	for _, name := range names {
+		info, err := root.Lstat(HandoffDirRelPath + "/" + name)
+		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		mod := info.ModTime()
@@ -367,5 +364,5 @@ func markLatestHandoffPartial(workspacePath, profileName string, notBefore time.
 	if latestName == "" {
 		return nil
 	}
-	return markHandoffPartial(workspacePath, filepath.Join(HandoffDirRelPath, latestName))
+	return markHandoffPartial(workspacePath, HandoffDirRelPath+"/"+latestName)
 }

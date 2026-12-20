@@ -1132,6 +1132,15 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   to `<basename>.partial.md` so partials are visible to the next agent without
   being mistaken for completed work; `TerminalInputRequired` does not rename
   (the agent will resume).
+  The agent controls this directory, so every daemon read and write in it goes
+  through an `os.Root` of the worktree (`handoff_open.go`, `worktree_files.go`):
+  reads (both prompt blocks, the lesson recipe, the decision logs, plan
+  checks) take regular files only, never through a symlink and never blocking
+  on a FIFO, bounded, and the prompt blocks redact; writes (the synthesized
+  handoff, the operator-review and plan handoffs, `plan-checks.json`, the
+  partial rename) replace what is at the path, never write through it, and
+  refuse a directory that leads outside the worktree. Never open a file the
+  agent may have written with plain `os.ReadFile`/`os.WriteFile`.
 - **`.itervox/knowledge/<slug>.md` is the approved project brief** —
   committable (`!.itervox/knowledge/` carve-out, added by `itervox init
   --update`), reviewed in git; each section carries a daemon-written
