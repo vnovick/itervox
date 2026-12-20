@@ -7,27 +7,46 @@ import (
 	"io/fs"
 	"os"
 	"strings"
-	"syscall"
 )
 
 // An approved plan's checks ("done means") join the #80 evidence gate.
-// Approving a plan writes them next to the plan's handoff file, in the
-// issue's handoff dir, which the worker commits after each run. Every later
-// worker run of the issue reads that file, so the checks stay required
-// across retries and a recreated workspace, until another plan replaces
-// them. Each check is required under the name plan-<n>.
+// The run that takes an approved plan writes them next to the plan's
+// handoff file, in the issue's handoff dir (plan-checks.json), for the
+// agent to read. What every worker run requires comes from the daemon's
+// own record instead: the approved plan in the plan store, read through
+// SetPlanChecksSource, never from that file, which the agent can delete or
+// edit. The checks stay required across retries and a recreated workspace
+// while the plan is approved, until another plan replaces it. Each check
+// is required under the name plan-<n>.
 
 // PlanChecksRelPath is the approved plan's checks in the workspace. Not a
 // .md file, so the Prior Agent Handoffs block does not show it.
 const PlanChecksRelPath = HandoffDirRelPath + "/plan-checks.json"
 
-// Bounds on what a run reads back: a plan has at most 10 checks
+// Bounds on the checks a run requires: a plan has at most 10 checks
 // (issueplan.MaxListItems); the rest is room for a hand edit.
 const (
-	maxPlanChecks         = 20
-	maxPlanCheckBytes     = 1200
-	maxPlanChecksFileSize = 64 << 10
+	maxPlanChecks     = 20
+	maxPlanCheckBytes = 1200
 )
+
+// SetPlanChecksSource sets where a worker run reads its issue's approved
+// plan's checks: cmd/itervox reads the plan store (the checks of an
+// approved plan, nil when the issue has none). Daemon-owned, unlike the
+// worktree's plan-checks.json. Set before Run; unset, no plan checks are
+// required.
+func (o *Orchestrator) SetPlanChecksSource(fn func(identifier string) []string) {
+	o.planChecksSource = fn
+}
+
+// approvedPlanChecks returns the checks identifier's approved plan
+// requires, cleaned and bounded. Worker goroutine.
+func (o *Orchestrator) approvedPlanChecks(identifier string) []string {
+	if o.planChecksSource == nil {
+		return nil
+	}
+	return cleanPlanChecks(o.planChecksSource(identifier))
+}
 
 type planChecksFile struct {
 	Checks []string `json:"checks"`
@@ -61,6 +80,9 @@ func cleanPlanChecks(checks []string) []string {
 func writePlanChecks(wsPath string, checks []string) error {
 	checks = cleanPlanChecks(checks)
 	root, err := os.OpenRoot(wsPath)
+	if errors.Is(err, fs.ErrNotExist) && len(checks) == 0 {
+		return nil // no workspace: no earlier plan's checks to remove
+	}
 	if err != nil {
 		return err
 	}
@@ -76,48 +98,6 @@ func writePlanChecks(wsPath string, checks []string) error {
 		return err
 	}
 	return writeInRoot(root, PlanChecksRelPath, append(data, '\n'), 0o644)
-}
-
-// readPlanChecks returns the approved plan's checks recorded in wsPath, or
-// nil when there are none. An unreadable or malformed file counts as none,
-// with the reason; so does a symlink or anything else that is not a
-// regular file in the worktree (read through its root, never blocking).
-// Worker goroutine.
-func readPlanChecks(wsPath string) ([]string, error) {
-	if wsPath == "" {
-		return nil, nil
-	}
-	root, err := os.OpenRoot(wsPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = root.Close() }()
-	info, err := root.Lstat(PlanChecksRelPath)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	notRegular := fmt.Errorf("%s is not a regular file under %d bytes", PlanChecksRelPath, maxPlanChecksFileSize)
-	if !info.Mode().IsRegular() || info.Size() > maxPlanChecksFileSize {
-		return nil, notRegular
-	}
-	data, truncated, err := readInRoot(root, PlanChecksRelPath, maxPlanChecksFileSize)
-	if errors.Is(err, fs.ErrNotExist) || truncated {
-		return nil, notRegular // swapped since the Lstat
-	}
-	if err != nil {
-		return nil, err
-	}
-	var f planChecksFile
-	if err := json.Unmarshal(data, &f); err != nil {
-		return nil, fmt.Errorf("%s: %w", PlanChecksRelPath, err)
-	}
-	return cleanPlanChecks(f.Checks), nil
 }
 
 // planEvidenceNames are the evidence names of checks: plan-1, plan-2, ….

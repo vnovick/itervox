@@ -245,9 +245,12 @@ only the event loop mutates them.
   labelled issue as `plan_required`; `notePlanRequiredCandidates` runs
   ahead of the slot gate and hands each held issue once to the
   plan-required hook, which drafts off the loop. An approved plan's checks
-  ride the continuation (`ReviewContinuation.PlanChecks`), are written as
-  `.itervox/handoff/plan-checks.json`, and every later worker run requires
-  them as evidence (`plan-<n>`). The planner's prompt gets the brief,
+  ride the continuation (`ReviewContinuation.PlanChecks`) and are written
+  as `.itervox/handoff/plan-checks.json` for the agent to read; every later
+  worker run requires them as evidence (`plan-<n>`), taking them from the
+  approved plan in the plan store (`SetPlanChecksSource`, wired by
+  cmd/itervox's `planChecksSource`), never from that file, which the agent
+  can delete or edit. The planner's prompt gets the brief,
   memory and playbook from `Orchestrator.PlannerContextFor` (caller's
   goroutine; memory use is not recorded).
 - `StackOnReviewState` (tick snapshot of `tracker.completion_state` when
@@ -1134,8 +1137,8 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   (the agent will resume).
   The agent controls this directory, so every daemon read and write in it goes
   through an `os.Root` of the worktree (`handoff_open.go`, `worktree_files.go`):
-  reads (both prompt blocks, the lesson recipe, the decision logs, plan
-  checks) take regular files only, never through a symlink and never blocking
+  reads (both prompt blocks, the lesson recipe, the decision logs) take
+  regular files only, never through a symlink and never blocking
   on a FIFO, bounded, and the prompt blocks redact; writes (the synthesized
   handoff, the operator-review and plan handoffs, `plan-checks.json`, the
   partial rename) replace what is at the path, never write through it, and

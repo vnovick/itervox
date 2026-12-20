@@ -38,7 +38,8 @@ func confinedFixture(t *testing.T) (o *Orchestrator, wt, handoffDir, outside, se
 
 // TestHandoffReadsNeverLeaveTheWorktree: a handoff that is a symlink, or a
 // handoff directory that is one, is never read into a worker's or a
-// reviewer's prompt, a lesson recipe, the decision logs or the plan checks.
+// reviewer's prompt, a lesson recipe or the decision logs (the plan's
+// checks are not read from the worktree at all: plan_checks.go).
 // A sandboxed agent cannot read outside its worktree; the daemon must not
 // read there for it.
 func TestHandoffReadsNeverLeaveTheWorktree(t *testing.T) {
@@ -47,9 +48,6 @@ func TestHandoffReadsNeverLeaveTheWorktree(t *testing.T) {
 	// Named to sort last, so each reader would take it as the newest.
 	require.NoError(t, os.Symlink(secret, filepath.Join(hd, "2026-01-02T00-00-00.000Z_worker.md")))
 	require.NoError(t, os.Symlink(secret, filepath.Join(hd, "2026-01-02T00-00-00.000Z_worker.decisions.tsv")))
-	planJSON := filepath.Join(outside, "plan.json")
-	require.NoError(t, os.WriteFile(planJSON, []byte(`{"checks": ["OUTSIDE-SECRET"]}`), 0o644))
-	require.NoError(t, os.Symlink(planJSON, filepath.Join(wt, filepath.FromSlash(PlanChecksRelPath))))
 
 	block := buildHandoffContextBlock(wt, 0)
 	assert.Contains(t, block, "real body")
@@ -60,9 +58,6 @@ func TestHandoffReadsNeverLeaveTheWorktree(t *testing.T) {
 	worked, _ := recipeFromHandoff(wt, time.Time{})
 	assert.Equal(t, "real body", worked)
 	assert.Empty(t, o.Decisions("ENG-1"), "a decision log that is a symlink is no log")
-	checks, err := readPlanChecks(wt)
-	assert.Error(t, err, "plan checks that are a symlink are not read")
-	assert.Empty(t, checks)
 
 	// The handoff directory itself pointed outside the worktree.
 	require.NoError(t, os.RemoveAll(hd))

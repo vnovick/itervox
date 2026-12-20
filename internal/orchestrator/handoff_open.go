@@ -14,8 +14,8 @@ import (
 // Reading from a worktree the agent controls. Every handoff listing
 // (listHandoffs: the Handoffs view, both prompt blocks, the decision logs,
 // the lesson recipe) and every read of a file an agent may have written
-// (openInRoot: handoffs, their titles, OpenHandoff for research, plan
-// checks, reviewer verdicts and baselines, evidence; worktree_files.go)
+// (openInRoot: handoffs, their titles, OpenHandoff for research, reviewer
+// verdicts and baselines, evidence; worktree_files.go)
 // go through an os.Root of the worktree, so nothing outside the worktree
 // is reachable: a .itervox or .itervox/handoff that is a symlink is no
 // handoff directory, and a file that is a symlink is no file. Every open

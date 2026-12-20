@@ -615,14 +615,12 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	pb := runPlaybook(ctx)
 	_, taskBlock := runTask(ctx) // #251
 	requiredEvidence := runEvidenceChecks(profilesSnap[profileName].RequireEvidence, pb)
-	// An approved plan's checks (written by the plan's delivery above or an
-	// earlier run) are required too, for worker runs that move the issue.
+	// An approved plan's checks are required too, for worker runs that move
+	// the issue: from the plan store, never from the worktree's
+	// plan-checks.json, which the agent could delete or edit.
 	var planChecks []string
 	if !automationRun && !readOnlyReviewer {
-		var perr error
-		if planChecks, perr = readPlanChecks(wsPath); perr != nil {
-			slog.Warn("worker: ignoring the approved plan's checks", "issue_identifier", issue.Identifier, "error", perr)
-		}
+		planChecks = o.approvedPlanChecks(issue.Identifier)
 		requiredEvidence = config.NormalizeEvidenceChecks(append(requiredEvidence, planEvidenceNames(planChecks)...))
 	}
 	// Signed checks: the daemon runs these itself after the run; a

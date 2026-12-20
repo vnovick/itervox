@@ -239,6 +239,11 @@ type Orchestrator struct {
 	seedFailureAcks   map[string]time.Time // M6-close V3 (CORE-175 acks across reload)
 	seedTmux          []TmuxSession        // #178: SeedTmuxSessions, applied at the top of Run
 
+	// planChecksSource reads an issue's approved plan's checks from the
+	// plan store (SetPlanChecksSource, plan_checks.go); set before Run,
+	// read by workers.
+	planChecksSource func(identifier string) []string
+
 	// CORE-043: readiness signals, written only by the event loop and read
 	// lock-free by the /ready probe (see readiness.go).
 	loopIdleNano    atomic.Int64
