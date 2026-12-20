@@ -40,6 +40,36 @@ type profileTailInput struct {
 	Backend       string
 }
 
+// runBaseTemplate is the template a run of profile renders first:
+// agent.reviewer_prompt for a reviewer (a configured reviewer profile, or a
+// run dispatched as one) when one is set, else the WORKFLOW.md body. The
+// worker, the run's prompt digest (profilePromptComponents) and the Rules
+// page's preview (RunTemplates) share it. Callers hold cfgMu (the reviewer
+// chain is runtime-mutable) or own cfg.
+func runBaseTemplate(cfg *config.Config, profile string, reviewerRun bool) string {
+	if (reviewerRun || isReviewerProfile(cfg, profile)) && cfg.Agent.ReviewerPrompt != "" {
+		return cfg.Agent.ReviewerPrompt
+	}
+	return cfg.PromptTemplate
+}
+
+// RunTemplates are the templates a run of profileName (prof) renders,
+// automation instructions aside: its base template (runBaseTemplate) and
+// the profile's SOUL.md, INSTRUCTIONS.md and prompt. The Rules page asks
+// them whether a run places the rules itself. The caller owns cfg; a
+// running daemon's configuration goes through RunTemplatesFor.
+func RunTemplates(cfg *config.Config, profileName string, prof config.AgentProfile) []string {
+	return runTemplates(runBaseTemplate(cfg, profileName, false), prof, nil)
+}
+
+// RunTemplatesFor is RunTemplates over the daemon's configuration, read
+// under cfgMu: safe from any goroutine.
+func (o *Orchestrator) RunTemplatesFor(profileName string, prof config.AgentProfile) []string {
+	o.cfgMu.RLock()
+	defer o.cfgMu.RUnlock()
+	return RunTemplates(o.cfg, profileName, prof)
+}
+
 // runTemplates are a run's templates that may print a binding themselves
 // ({{ rules }}, {{ project }}, {{ related }}) and so leave out its
 // automatic block: the run's base template, its profile's SOUL.md,

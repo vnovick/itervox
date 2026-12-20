@@ -94,6 +94,14 @@ func (a *rulesAdapter) PreviewRules(_ context.Context, profile, identifier strin
 		Backend:  backend,
 	}
 	set := rules.Resolve(a.workflowPath(), target)
+	// The templates the run renders: a reviewer's reviewer_prompt, not the
+	// WORKFLOW.md body.
+	var templates []string
+	if a.orch != nil {
+		templates = a.orch.RunTemplatesFor(profile, prof)
+	} else {
+		templates = orchestrator.RunTemplates(a.cfg, profile, prof)
+	}
 	return server.RulesPreview{
 		Profile:             cmp.Or(profile, rules.DefaultProfile),
 		Backend:             backend,
@@ -105,7 +113,7 @@ func (a *rulesAdapter) PreviewRules(_ context.Context, profile, identifier strin
 		Block:               set.Block(),
 		Hash:                set.Hash(),
 		IDs:                 set.IDs(),
-		TemplatePlacesRules: rules.TemplatePlacesRules(a.cfg.PromptTemplate, prof.Soul, prof.Instructions, prof.Prompt),
+		TemplatePlacesRules: rules.TemplatePlacesRules(templates...),
 	}, nil
 }
 

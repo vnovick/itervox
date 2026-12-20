@@ -707,13 +707,8 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			attemptPtr = &a
 		}
 		o.cfgMu.RLock()
-		reviewerTmpl := o.cfg.Agent.ReviewerPrompt
+		promptTemplate := runBaseTemplate(o.cfg, profileName, readOnlyReviewer)
 		o.cfgMu.RUnlock()
-
-		promptTemplate := o.cfg.PromptTemplate
-		if readOnlyReviewer && reviewerTmpl != "" {
-			promptTemplate = reviewerTmpl
-		}
 		renderedPrompt, err := prompt.RenderWith(promptTemplate, issue, attemptPtr, runVars)
 		if err != nil {
 			slog.Warn("worker: prompt render failed",
