@@ -171,17 +171,66 @@ func usableDraft(rc runContext) *draftView {
 }
 
 // draftBlocks are a draft's text, who drafted it and its sources (the
-// reply box is added by the caller).
+// reply box is added by the caller). The text is shown whole, as the box
+// sends it, never cut: escaped, the longest draft is longer than one
+// section holds, so it goes on in as many sections as it needs.
 func draftBlocks(d *draftView) []block {
 	head := "*Suggested answer*"
 	if d.DraftedBy != "" {
 		head += " (drafted by " + escape(truncate(d.DraftedBy, 80)) + ")"
 	}
-	blocks := []block{section(head + "\n" + truncate(escape(d.Text), maxSectionText-len(head)-1))}
+	var blocks []block
+	for _, text := range sectionTexts(head+"\n", escape(d.Text)) {
+		blocks = append(blocks, section(text))
+	}
 	if src := sourcesLine(d.Sources); src != "" {
 		blocks = append(blocks, block{"type": "context", "elements": []block{{"type": "mrkdwn", "text": src}}})
 	}
 	return blocks
+}
+
+// sectionTexts lays escaped text out after head in section texts of at
+// most maxSectionText characters each. Nothing is dropped: joined, they
+// are head and text (sectionCut says where text is cut).
+func sectionTexts(head, text string) []string {
+	var out []string
+	room := maxSectionText - utf8.RuneCountInString(head)
+	for utf8.RuneCountInString(text) > room {
+		cut := sectionCut(text, room)
+		out = append(out, head+text[:cut])
+		head, text, room = "", text[cut:], maxSectionText
+	}
+	return append(out, head+text)
+}
+
+// sectionCut is the byte index at which to cut escaped text, longer than n
+// characters: the part before it holds at most n characters, ends between
+// two characters and outside an &amp;, &lt; or &gt; entity (it holds more
+// only when n is shorter than the entity text starts with), and ends after
+// a line break, else a space, when one falls in its latter half.
+func sectionCut(text string, n int) int {
+	end, kept := len(text), 0
+	for i := range text {
+		if kept == max(n, 1) {
+			end = i
+			break
+		}
+		kept++
+	}
+	// escape made every & an entity's start: never end inside one.
+	if amp := strings.LastIndexByte(text[:end], '&'); amp >= 0 && !strings.Contains(text[amp:end], ";") {
+		if amp > 0 {
+			end = amp
+		} else if semi := strings.IndexByte(text, ';'); semi >= 0 {
+			end = semi + 1
+		}
+	}
+	for _, sep := range []byte{'\n', ' '} {
+		if i := strings.LastIndexByte(text[:end], sep); i >= 0 && i+1 > end/2 {
+			return i + 1
+		}
+	}
+	return end
 }
 
 // sourcesLine lists a draft's sources as plain mrkdwn text.
