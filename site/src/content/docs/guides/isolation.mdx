@@ -116,7 +116,9 @@ so a save there applies after a restart.
 - the git directories that worktree needs: its private git dir
   (`.git/worktrees/<name>`, or `.bare/worktrees/<name>` for the shared clone)
   and the shared `objects`, `refs` and `logs` (the shared git dir itself,
-  `config`, `hooks` and `packed-refs`, stays readable);
+  `config`, `hooks` and `packed-refs`, stays readable). They are granted only
+  while the worktree's `.git` names its own private git dir, which names the
+  worktree back: a `.git` the agent pointed anywhere else gets none of them;
 - the system temp directory;
 - the agent CLIs' own state: `~/.claude`, `~/.claude.json`, `~/.codex`,
   `~/.cache`, OpenCode's `~/.local/share/opencode`, `~/.local/state/opencode`
@@ -424,6 +426,21 @@ config: isolation "process" is not supported on SSH workers yet: coder set isola
 SSH hosts added at runtime are caught too: such a run fails with the same
 reason instead of starting.
 
+### The daemon's own git in a worktree
+
+Itervox runs git in an agent's worktree itself: for the Changes tab, related
+work, the Lanes view, patches only and stack splits. The agent can rewrite
+the files git uses to find the worktree's repository (the worktree's `.git`
+and the `commondir` file in its private git dir), and a repository's settings
+can run programs. So in worktree mode (`workspace.worktree: true`) every git
+command Itervox runs in a worktree names the worktree's repository itself and
+never reads those two files. A worktree whose `.git` no longer names its own
+private git dir is refused, and so is a repository that turns on per-worktree
+settings (`extensions.worktreeConfig`), because their file sits in the
+private git dir the agent can write. Each of these git commands also ends
+within a few seconds of its time limit, even if something it started keeps
+running.
+
 ### Hooks are not sandboxed
 
 `after_create`, `before_run`, `after_run` and `before_remove` are your own
@@ -435,6 +452,9 @@ scripts and run as before, outside the sandbox.
 - Network filtering by URL or content: the egress allowlist decides by host
   and port.
 - Sandboxing SSH workers.
+- Directory mode (`workspace.worktree: false`): there each workspace's
+  repository is the agent's own, so Itervox has no other repository to name
+  for its own git there. Use worktree mode with isolation.
 
 ## Settings
 

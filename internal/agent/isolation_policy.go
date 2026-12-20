@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/gitexec"
 )
 
 // The sandbox lists (#258), in one place. `itervox doctor` prints them and
@@ -331,31 +333,23 @@ func dedupe(paths []string) []string {
 // its private git dir (.git/worktrees/<name>) and the shared objects, refs
 // and reflogs as writable, and the shared git dir (config, hooks,
 // packed-refs) as readable. A workspace whose .git is a directory (a full
-// clone) needs nothing extra.
+// clone) needs nothing extra. The worktree's .git file is the agent's to
+// write, so the dirs it names are granted only once gitexec.LinkedWorktree
+// has checked them: the worktree's own private git dir in its repository,
+// which names the worktree back. Anything else gets nothing (the agent's
+// git then cannot commit) and a warning.
 func worktreeGitDirs(ws string) (write, read []string) {
-	data, err := os.ReadFile(filepath.Join(ws, ".git"))
+	gitDir, common, err := gitexec.LinkedWorktree(ws)
 	if err != nil {
+		slog.Warn("isolation: the worktree's .git does not name its own git directory; the sandbox grants no git directory outside the worktree",
+			"workspace", ws, "error", err)
 		return nil, nil
 	}
-	line, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
-	if !ok {
+	if gitDir == "" {
 		return nil, nil
 	}
-	gitDir := strings.TrimSpace(line)
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(ws, gitDir)
-	}
-	write = append(write, gitDir)
-	common := gitDir
-	if c, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil {
-		common = strings.TrimSpace(string(c))
-		if !filepath.IsAbs(common) {
-			common = filepath.Join(gitDir, common)
-		}
-	}
-	read = append(read, common)
-	write = append(write, filepath.Join(common, "objects"), filepath.Join(common, "refs"), filepath.Join(common, "logs"))
-	return write, read
+	return []string{gitDir, filepath.Join(common, "objects"), filepath.Join(common, "refs"), filepath.Join(common, "logs")},
+		[]string{common}
 }
 
 // isolationRuleKind is what a rule grants. The order is the tie-break on

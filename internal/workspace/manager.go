@@ -80,7 +80,9 @@ type Manager struct {
 
 // NewManager constructs a Manager using the given config.
 func NewManager(cfg *config.Config) *Manager {
-	return &Manager{cfg: cfg}
+	m := &Manager{cfg: cfg}
+	m.guardWorkspaces()
+	return m
 }
 
 // EnsureWorkspace creates or reuses the workspace for the given identifier.

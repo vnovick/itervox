@@ -1266,7 +1266,15 @@ related (related work, docs/design/manager.md §3: the index, the
 gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
          & co. and requires a dir; audited by TestNoRawGitExecOutsideGitexec.
          ReadCommand reads a work tree someone else may be writing — an
-         agent's worktree, a person's checkout — and never writes its index)
+         agent's worktree, a person's checkout — and never writes its index.
+         In a worktree of a registered container (TrustWorktrees, which
+         workspace.NewManager calls in worktree mode) every command names
+         the repository itself: GIT_DIR/GIT_COMMON_DIR/GIT_WORK_TREE from
+         the trusted repository, never the agent-writable .git or
+         commondir; a rewritten .git or extensions.worktreeConfig fails
+         closed. AgentDirectories (directory mode) only turns
+         core.fsmonitor off. LinkedWorktree is the same check for the
+         sandbox's git-dir grants. Every command has a WaitDelay)
 
 workflow ──── config ──── workspace (hooks — also imports procgroup, gitexec,
                                      atomicfs and logging)
@@ -1291,7 +1299,8 @@ packs (docs/design/packs.md: manifest parse/validation, install + lock,
        ResolvedPack, with the CLI shapes in internal/agent/mcp.go)
 
 agent (claude/codex subprocess runners — imports domain, config, egress,
-       procgroup, logging)
+       gitexec (LinkedWorktree, for the sandbox's git-dir grants), procgroup,
+       logging)
 
 attest (signed daemon-run checks, 0.3.3 — imports gitexec, logging,
         procgroup, atomicfs; used by orchestrator and cmd/itervox)
