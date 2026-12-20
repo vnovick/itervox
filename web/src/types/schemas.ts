@@ -2867,6 +2867,9 @@ export const RelatedResponseSchema = z.object({
   identifier: z.string(),
   enabled: z.boolean(),
   ready: z.boolean(),
+  // Set when the tracker did not answer for the issue: `items` then hold
+  // only the links known locally, so the list may be incomplete.
+  unavailable: z.boolean().optional(),
   items: z
     .array(RelatedItemSchema)
     .nullish()

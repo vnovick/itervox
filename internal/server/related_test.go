@@ -81,3 +81,23 @@ func TestIssueRelatedRouteScopeAndShape(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 	assert.Contains(t, rec.Body.String(), "not_supported")
 }
+
+// TestIssueRelatedRouteMarksAnUnreadIssue: when the tracker did not answer
+// for the issue, the route serves the links known locally and says so
+// ("unavailable": true), so a client can tell an incomplete list from
+// "nothing related"; a complete answer leaves the field out.
+func TestIssueRelatedRouteMarksAnUnreadIssue(t *testing.T) {
+	fr := &fakeRelated{resp: RelatedResponse{Enabled: true, Ready: true, Unavailable: true, Items: []RelatedItemView{
+		{Identifier: "ENG-1", Title: "Export orders as CSV", State: "Todo", Kind: "declared", Reason: "blocked by this"}}}}
+	srv := New(Config{Snapshot: func() StateSnapshot { return StateSnapshot{} }, RefreshChan: make(chan struct{}, 1),
+		APIToken: scopesTestBootstrap, Related: fr})
+	rec := doBody(t, srv, http.MethodGet, "/api/v1/issues/ENG-2/related", scopesTestBootstrap, "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.JSONEq(t, `{"identifier":"ENG-2","enabled":true,"ready":true,"unavailable":true,"items":[
+	  {"identifier":"ENG-1","title":"Export orders as CSV","state":"Todo","kind":"declared","reason":"blocked by this"}]}`,
+		rec.Body.String())
+
+	fr.resp = RelatedResponse{Enabled: true, Ready: true}
+	rec = doBody(t, srv, http.MethodGet, "/api/v1/issues/ENG-2/related", scopesTestBootstrap, "")
+	assert.JSONEq(t, `{"identifier":"ENG-2","enabled":true,"ready":true,"items":[]}`, rec.Body.String())
+}

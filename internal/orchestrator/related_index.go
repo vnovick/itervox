@@ -93,6 +93,33 @@ type relatedCache struct {
 	// before the build coalesce.
 	nudgeOnce sync.Once
 	nudge     chan struct{}
+	// unreadWarned is when the related route last warned that the tracker
+	// did not answer for an issue (warnUnread).
+	warnMu       sync.Mutex
+	unreadWarned map[string]time.Time
+}
+
+// relatedUnreadWarnEvery is how often, per issue, the related route warns
+// that the tracker did not answer for it: a dashboard asking about the
+// issue during a tracker outage logs once a minute, not on every request.
+const relatedUnreadWarnEvery = time.Minute
+
+// warnUnread logs that the tracker did not answer for identifier, at most
+// once per relatedUnreadWarnEvery per issue (the record starts over past
+// 256 issues).
+func (c *relatedCache) warnUnread(identifier string, err error, now time.Time) {
+	c.warnMu.Lock()
+	if last, ok := c.unreadWarned[identifier]; ok && now.Sub(last) < relatedUnreadWarnEvery {
+		c.warnMu.Unlock()
+		return
+	}
+	if c.unreadWarned == nil || len(c.unreadWarned) >= 256 {
+		c.unreadWarned = map[string]time.Time{}
+	}
+	c.unreadWarned[identifier] = now
+	c.warnMu.Unlock()
+	slog.Warn("orchestrator: related work: the tracker did not answer for the issue; serving the links known locally",
+		"identifier", identifier, "error", logging.RedactString(err.Error()))
 }
 
 // nudgeCh is the build-request channel, made on first use.

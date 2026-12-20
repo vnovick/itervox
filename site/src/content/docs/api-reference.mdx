@@ -2033,7 +2033,11 @@ and links only, never another issue's description or comments; every field
 is redacted and cut as the prompt prints it. `kind` is the signal that picked
 the issue (`declared`, `files`, `answer`, `text`) and `reason` says why.
 `enabled` is `related.enabled`; `ready` is `false` until the daemon has built
-its index, and the list is empty until then. `503 not_supported` when the
+its index, and the list is empty until then. When the issue is neither
+running nor indexed and the tracker does not answer for it (a rate limit, a
+timeout), `unavailable` is `true` and the list holds only the links the
+daemon knows locally (declared blockers and dependencies), so it may be
+incomplete; the field is left out otherwise. `503 not_supported` when the
 daemon has no related work wired.
 
 ```json

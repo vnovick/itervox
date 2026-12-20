@@ -36,9 +36,14 @@ type RelatedResponse struct {
 	Identifier string `json:"identifier"`
 	// Enabled is related.enabled. Ready is set once the index behind it has
 	// been built; before that the list is empty.
-	Enabled bool              `json:"enabled"`
-	Ready   bool              `json:"ready"`
-	Items   []RelatedItemView `json:"items"`
+	Enabled bool `json:"enabled"`
+	Ready   bool `json:"ready"`
+	// Unavailable is set when the issue is neither running nor indexed and
+	// the tracker did not answer for it: Items then hold only the links
+	// known locally (declared blockers and dependencies), so the list may
+	// be incomplete. Left out when the answer is complete.
+	Unavailable bool              `json:"unavailable,omitempty"`
+	Items       []RelatedItemView `json:"items"`
 }
 
 // RelatedClient backs GET /api/v1/issues/{identifier}/related. It runs on
