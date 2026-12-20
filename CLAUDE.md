@@ -967,8 +967,14 @@ the run), or — for an `inlined` backend — into a `## Skills` prompt block
 `--mcp-config` temp file, codex `-c mcp_servers.*`, opencode
 `OPENCODE_CONFIG_CONTENT` (RunEnv), cursor worktree `.cursor/mcp.json` +
 `--approve-mcps` (a repo file only with the local-layer
-`cursor_approve_repo_mcps`: merged, `--skip-worktree`, restored); omp is a
-registered seam with no route. Env values are never written (names only). A
+`cursor_approve_repo_mcps`: merged, `--skip-worktree`, restored), omp
+worktree `.omp/mcp.json` (generated, or merged into a copy of the
+repository's). Every worktree read, write and removal of a delivery, the
+cleanup after the run included, goes through an `os.Root` of the worktree
+(`ensureWorktreeDirs`, `removeCreatedDirs`, `readInRoot`, `writeInRoot`):
+a symlink the agent leaves is reported, never followed out of the
+worktree, and a write replaces what is at its path. Env values are never
+written (names only). A
 run with no route, a missing required variable or an SSH host is refused
 before the agent starts. The added flags go on each turn's command only,
 never on the command an input-required entry records. The dispatch resolver

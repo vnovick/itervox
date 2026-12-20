@@ -15,7 +15,8 @@ import (
 
 // worktree_files.go — the daemon's reads and writes of files in the
 // folders agents write into (.itervox/handoff, .itervox/review,
-// .itervox/evidence). The agent owns its worktree, so each goes through an
+// .itervox/evidence) and of the files a pack run delivers (pack_skills.go,
+// pack_mcp.go). The agent owns its worktree, so each goes through an
 // os.Root of it: no path, symlink or `..` reaches outside the worktree. A
 // read opens a regular file only, never through a symlink at the path and
 // never blocking (openInRoot: a FIFO cannot hang the reader, and the event
