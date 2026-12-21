@@ -91,7 +91,15 @@ type MemoryEmbeddingsConfig struct {
 // HybridSearch reports whether runs rank memory with embeddings: memory is
 // on, memory.search is "hybrid" and an endpoint is configured.
 func (m MemoryConfig) HybridSearch() bool {
-	return m.Enabled && m.Search == MemorySearchHybrid && m.Embeddings.Endpoint != ""
+	return m.Enabled && m.HybridConfigured()
+}
+
+// HybridConfigured reports whether hybrid search is configured:
+// memory.search is "hybrid" and an endpoint is set, memory on or not.
+// Related work's text matching fuses embeddings on it
+// (docs/design/manager.md §3.2).
+func (m MemoryConfig) HybridConfigured() bool {
+	return m.Search == MemorySearchHybrid && m.Embeddings.Endpoint != ""
 }
 
 // EmbeddingsKeyWarning is why hybrid memory search will likely fall back

@@ -72,6 +72,23 @@ describe('PausedSessionRow', () => {
     expect(props.onToggle).not.toHaveBeenCalled();
   });
 
+  // #375 — why it is paused, on a line of its own.
+  it('says why it is paused: the halt, with the note it left', () => {
+    setup({
+      pauseReason: 'halted',
+      pauseNote: { reason: 'broken builds', by: 'dashboard:bootstrap', at: '2026-12-21T10:42:00Z' },
+    });
+    const note = screen.getByTestId('pause-note');
+    expect(note).toHaveTextContent('Stopped by the halt');
+    expect(note).toHaveTextContent('“broken builds”');
+    expect(note).toHaveTextContent('by dashboard:bootstrap');
+  });
+
+  it('has no reason line when the daemon sent none', () => {
+    setup();
+    expect(screen.queryByTestId('pause-note')).toBeNull();
+  });
+
   it('picks the profile to resume with', async () => {
     const user = userEvent.setup();
     const { props } = setup({ availableProfiles: ['fixer', 'reviewer'], profile: 'fixer' });

@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/vnovick/itervox/internal/apitokens"
+	"github.com/vnovick/itervox/internal/gitexec"
 	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/sysmon"
 )
@@ -85,13 +86,19 @@ type RunContextRow struct {
 	TotalTokens     int          `json:"totalTokens"`
 	PendingInput    string       `json:"pendingInput,omitempty"`
 	PendingApproval bool         `json:"pendingApproval,omitempty"`
+	// PendingRunID is the run that asked the pending question or approval;
+	// runId can be a later run (an input_required helper). Slack binds a
+	// reply to it.
+	PendingRunID string `json:"pendingRunId,omitempty"`
 	// PendingReasons say why a held push needs a person, one line each
 	// (guardrails.lanes; Slack shows them under the cut-short question).
-	PendingReasons    []string      `json:"pendingReasons,omitempty"`
-	QueuedSteers      int           `json:"queuedSteers"`
-	Steers            []RunSteerRow `json:"steers"`
-	GuardrailBlocks   int           `json:"guardrailBlocks"`
-	LastGuardrailKind string        `json:"lastGuardrailKind,omitempty"`
+	PendingReasons []string `json:"pendingReasons,omitempty"`
+	// Suggestion is the waiting question's drafted answer (suggest_input).
+	Suggestion        *InputSuggestionView `json:"suggestion,omitempty"`
+	QueuedSteers      int                  `json:"queuedSteers"`
+	Steers            []RunSteerRow        `json:"steers"`
+	GuardrailBlocks   int                  `json:"guardrailBlocks"`
+	LastGuardrailKind string               `json:"lastGuardrailKind,omitempty"`
 	// Playbook is the live run's task-type playbook (#218).
 	Playbook string `json:"playbook,omitempty"`
 	// Resources is the run's resource use (system visibility): the latest
@@ -197,7 +204,11 @@ type ChangesClient interface {
 
 // writeChangesError maps a ChangesClient error to its response.
 func writeChangesError(w http.ResponseWriter, err error) {
+	var refused *gitexec.RefusedError
 	switch {
+	case errors.As(err, &refused):
+		// The worktree is there, but Itervox does not run git in it.
+		writeError(w, http.StatusConflict, "git_refused", "Itervox does not run git in this worktree: "+refused.Reason())
 	case errors.Is(err, ErrNoWorktree):
 		writeError(w, http.StatusNotFound, "no_worktree", "the issue has no worktree")
 	case errors.Is(err, ErrDiffBaseNotFound):

@@ -115,6 +115,9 @@ func writeStatusJSON(w io.Writer, projectDir string, all bool) error {
 			return !pathEquals(r.ProjectDir, projectDir)
 		})
 	}
+	for i := range records {
+		records[i].DispatchPaused = readStatusPause(records[i].LogsDir) // #375
+	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(records)

@@ -21,7 +21,22 @@ export interface NeedsYouRow {
   summary: string;
   /** When it started waiting (RFC 3339), when the daemon knows. */
   waitingSince?: string;
+  /** A question's drafted answer (suggest_input): sent only when a person chooses to. */
+  suggestion?: Suggestion;
 }
+
+/** A drafted answer: the manager's words, redacted and bounded by the daemon. */
+export interface Suggestion {
+  text: string;
+  /** What it relied on: issue identifiers, research ids or links, shown as plain text. */
+  sources: string[];
+  draftedBy?: string;
+}
+
+/** The daemon's bounds on a draft (internal/orchestrator/input_suggestion.go), kept here too. */
+const MAX_DRAFT_CHARS = 3000;
+const MAX_DRAFT_SOURCES = 8;
+const MAX_SOURCE_CHARS = 300;
 
 export interface Summary {
   projectName?: string;
@@ -43,6 +58,20 @@ const count = (v: unknown): number =>
 
 const KINDS: ReadonlySet<string> = new Set(['question', 'approval', 'pipeline-change']);
 
+/** A question's drafted answer in `v`, or undefined when there is none (or it is out of bounds). */
+export function readSuggestion(v: unknown): Suggestion | undefined {
+  const o = obj(v);
+  const text = str(o?.text);
+  if (!o || !text || [...text].length > MAX_DRAFT_CHARS) return undefined;
+  const sources = Array.isArray(o.sources)
+    ? o.sources
+        .filter((x): x is string => typeof x === 'string' && x.trim() !== '')
+        .filter((x) => [...x].length <= MAX_SOURCE_CHARS)
+        .slice(0, MAX_DRAFT_SOURCES)
+    : [];
+  return { text, sources, draftedBy: str(o.draftedBy) };
+}
+
 /** The Needs you rows in `v` (a needsYou list): each needs an identifier. */
 export function readNeedsYou(v: unknown): NeedsYouRow[] {
   if (!Array.isArray(v)) return [];
@@ -52,6 +81,7 @@ export function readNeedsYou(v: unknown): NeedsYouRow[] {
     const identifier = str(o?.identifier);
     if (!o || !identifier) continue;
     const kind = typeof o.kind === 'string' && KINDS.has(o.kind) ? o.kind : 'other';
+    const suggestion = kind === 'question' ? readSuggestion(o.suggestion) : undefined;
     out.push({
       kind: kind as NeedsYouKind,
       identifier,
@@ -59,6 +89,7 @@ export function readNeedsYou(v: unknown): NeedsYouRow[] {
       sessionId: str(o.sessionId),
       summary: typeof o.summary === 'string' ? o.summary : '',
       waitingSince: str(o.waitingSince),
+      ...(suggestion ? { suggestion } : {}),
     });
   }
   return out;

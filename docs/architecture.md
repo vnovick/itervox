@@ -289,7 +289,9 @@ into their prompt.
   `agent`.
 - `buildHandoffContextBlock(wsPath, budget)` reads every `.md` file in
   `<wsPath>/.itervox/handoff/`, sorts by filename (chronological), applies the
-  budget (default 30 KB; oldest dropped first with a truncation marker), and
+  budget (`agent.handoff_budget_bytes`, default 30 KB; the first handoff and
+  the newest are kept, the ones between dropped from the oldest with a
+  truncation marker, #369), and
   returns a `## Prior Agent Handoffs` Markdown block. Files with the
   `.partial.md` suffix are included and explicitly marked.
 - `buildRunContextBlock(timestamp, handoffPath)` builds the `## Run Context`

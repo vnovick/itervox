@@ -53,7 +53,20 @@ type HubSlackConfig struct {
 	// DefaultChannel (hub.slack.default_channel) serves every project
 	// without its own channel. Empty: such projects are not posted.
 	DefaultChannel string
+	// Drafts (hub.slack.drafts, default "thread") is where a drafted
+	// answer goes: "thread", a ready-to-send reply in the question's
+	// thread; or "personal", an unsent draft in the own message box of
+	// each allowed person who signed in (`itervox hub slack connect`),
+	// with the first thread message from an allowed person taken as the
+	// answer. Load-time, not in the cfgMu allowlist.
+	Drafts string
 }
+
+// hub.slack.drafts values.
+const (
+	HubSlackDraftsThread   = "thread"
+	HubSlackDraftsPersonal = "personal"
+)
 
 // slackIDRe is a Slack channel, group, DM or user ID.
 var slackIDRe = regexp.MustCompile(`^[CGDUW][A-Z0-9]{2,30}$`)
@@ -83,6 +96,10 @@ func parseHubSlackConfig(m map[string]any) (HubSlackConfig, error) {
 		AllowedUsers:   strSliceField(m, "allowed_users", nil),
 		Channels:       stringMapField(m, "channels", nil),
 		DefaultChannel: strings.TrimSpace(strField(m, "default_channel", "")),
+		Drafts:         strings.TrimSpace(strField(m, "drafts", HubSlackDraftsThread)),
+	}
+	if s.Drafts != HubSlackDraftsThread && s.Drafts != HubSlackDraftsPersonal {
+		return s, fmt.Errorf("config: hub.slack.drafts must be %q or %q (got %q)", HubSlackDraftsThread, HubSlackDraftsPersonal, s.Drafts)
 	}
 	for i, u := range s.AllowedUsers {
 		u = strings.TrimSpace(u)

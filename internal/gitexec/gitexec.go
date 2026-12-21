@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // repoLocationVars are the variables that make git operate on a repository
@@ -121,15 +122,51 @@ func Environ(extra ...string) []string {
 // Start/Run/Output fail with an error rather than silently using the
 // daemon's working directory.
 //
+// In an agent's worktree (TrustWorktrees, worktrees.go) the command names
+// the worktree's repository itself, so git never finds it through the
+// files the agent can write, or it does not run at all; in an agent's
+// plain directory (AgentDirectories) core.fsmonitor is off. Wait returns
+// at most waitDelay after the context ends or git exits, even when a
+// process git started still holds its output.
+//
 // Callers that need extra variables append to cmd.Env (never replace it with
 // os.Environ(), which would reintroduce the inherited variables).
 func Command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Env = Environ()
 	cmd.Dir = dir
+	cmd.WaitDelay = waitDelay
 	if dir == "" {
 		cmd.Err = errNoDir
+		return cmd
 	}
+	guard(ctx, cmd, dir, args)
+	return cmd
+}
+
+// waitDelay bounds how long Wait waits, once the context ended or git
+// exited, for git's output to close: a process git started that keeps it
+// open (a hook or a helper left in the background) cannot hold the
+// caller past its context.
+var waitDelay = 5 * time.Second
+
+// ReadCommand is [Command] for a read of a work tree that someone else may
+// be writing at the same time: a running agent's worktree, a person's
+// checkout. It never writes the index. By default `git diff` against the
+// work tree, and `git status`, refresh the index: they take index.lock and
+// rewrite the index whenever a tracked file's stat changed but not its
+// content. The other writer's `git add` then fails on the lock, and a read
+// stopped by its timeout or a size cap leaves the lock behind.
+// GIT_OPTIONAL_LOCKS=0 stops the refresh of `git status` but not of
+// `git diff` (git 2.43), so diff.autoRefreshIndex is off too.
+//
+// Without the refresh, `git diff --name-status` and `--raw` also list a
+// file whose stat changed but not its content; `--numstat`, `--stat` and
+// the patch compare content and do not. A caller that lists changed paths
+// keeps only those `--numstat` lists.
+func ReadCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := Command(ctx, dir, append([]string{"-c", "diff.autoRefreshIndex=false"}, args...)...)
+	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
 	return cmd
 }
 

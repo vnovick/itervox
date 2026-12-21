@@ -20,6 +20,9 @@ const RESPONSE = {
       pr_merged: [],
       lesson_proposed: [],
       dispatch_paused: [],
+      // #375 — the halt and a person's stop: on for every channel by default.
+      halted: ALL,
+      issue_stopped: ALL,
     },
     projects: {},
   },
@@ -101,6 +104,54 @@ describe('HubNotificationSettings', () => {
       pr_merged: ['desktop'],
       run_failed: ['push', 'desktop'],
     });
+  });
+
+  it('labels a waiting brief proposal, off by default like a lesson', async () => {
+    const response = {
+      ...RESPONSE,
+      settings: {
+        ...RESPONSE.settings,
+        defaults: { ...RESPONSE.settings.defaults, brief_proposed: [] },
+      },
+      kinds: [...RESPONSE.kinds, { name: 'brief_proposed', urgent: false }],
+    };
+    global.fetch = vi.fn(() => Promise.resolve(json(response))) as unknown as typeof fetch;
+    renderSettings();
+    const table = await screen.findByRole('table', { name: 'alpha notification routes' });
+    expect(within(table).getByRole('rowheader', { name: 'Brief proposal' })).toBeTruthy();
+    const briefSlack = within(table).getByRole('checkbox', {
+      name: 'alpha Brief proposal via Slack',
+    });
+    expect((briefSlack as HTMLInputElement).checked).toBe(false);
+  });
+
+  // #375 — the halt (urgent) and a person's stop of one issue.
+  it('labels the halt and a stopped issue, both on for every channel by default', async () => {
+    const response = {
+      ...RESPONSE,
+      kinds: [
+        ...RESPONSE.kinds,
+        { name: 'halted', urgent: true },
+        { name: 'issue_stopped', urgent: false },
+      ],
+    };
+    globalThis.fetch = vi.fn(() => Promise.resolve(json(response))) as unknown as typeof fetch;
+    renderSettings();
+    const table = await screen.findByRole('table', { name: 'alpha notification routes' });
+    const halted = within(table).getByRole('rowheader', { name: /Daemon halted/ });
+    expect(halted).toHaveTextContent('(urgent)');
+    const stopped = within(table).getByRole('rowheader', { name: 'Issue stopped' });
+    expect(stopped).not.toHaveTextContent('(urgent)');
+    for (const channel of ['Push', 'Slack', 'Desktop']) {
+      const haltedBox = within(table).getByRole('checkbox', {
+        name: `alpha Daemon halted via ${channel}`,
+      });
+      const stoppedBox = within(table).getByRole('checkbox', {
+        name: `alpha Issue stopped via ${channel}`,
+      });
+      expect((haltedBox as HTMLInputElement).checked).toBe(true);
+      expect((stoppedBox as HTMLInputElement).checked).toBe(true);
+    }
   });
 
   it('snoozes a project and changes the digest interval', async () => {

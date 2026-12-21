@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, Runtime, WebviewUrl, WebviewWindowBuilder, Wry};
-use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_notification::NotificationExt;
 
 use crate::app_hub;
@@ -25,6 +25,7 @@ use crate::app_material;
 use crate::app_remote::RemoteShared;
 use crate::app_update;
 use crate::client;
+use crate::control;
 use crate::dashboard::{token_init_script, window_label};
 use crate::hub_source::{hub_page_url, read_local, HubPage, HubReader, HubStatus};
 use crate::machine_health::HealthAlert;
@@ -41,7 +42,8 @@ use crate::registry::{registry_dir, DaemonLister};
 use crate::remote::is_remote_key;
 use crate::sessions::{
     live_terminal_target, new_session_link, page_action, push_script, read_all, session_link,
-    terminal_target, LiveTerminalTarget, PageAction, SessionsView, TerminalPref,
+    stop_target, terminal_target, LiveTerminalTarget, PageAction, SessionsJob, SessionsView,
+    StopTarget, TerminalPref,
 };
 use crate::supervisor::{self, last_line, output_log_name, record_for};
 use crate::token::{generate_token, platform_store, TokenStore};
@@ -741,6 +743,7 @@ fn handle_action(app: &AppHandle, shared: &Arc<Shared>, action: MenuAction) {
         MenuAction::OpenSessions => open_sessions(app, shared),
         MenuAction::PauseAll => set_dispatch_all(app, shared, true),
         MenuAction::ResumeAll => set_dispatch_all(app, shared, false),
+        MenuAction::HaltAll => halt_all(app, shared),
         MenuAction::RefreshNow => {
             shared
                 .sweep
@@ -844,40 +847,160 @@ fn add_project(app: &AppHandle, shared: &Arc<Shared>) {
         });
 }
 
-/// Pauses (or resumes) all dispatch on every running local daemon (#213),
-/// off the main thread; a failure shows in a dialog, and the next refresh
-/// shows the new state in the menu.
-fn set_dispatch_all(app: &AppHandle, shared: &Arc<Shared>, paused: bool) {
-    let jobs = {
+/// Every daemon the app reads, as the Sessions window reads them: the local
+/// daemons at their own address, the remote ones through their tunnel or
+/// their host's hub, each with the token the app reads it with. The tray's
+/// Pause all, Resume all and Halt all act on these (#213, #375), and the
+/// Sessions window's Stop on one of them. Reads the token stores, so never
+/// on the main thread.
+fn daemon_jobs(shared: &Shared) -> Vec<SessionsJob> {
+    let mut jobs = {
         let core = lock(&shared.core);
-        core.fetch_jobs(
+        core.session_jobs(
             core.last_records(),
             shared.tokens.as_ref(),
             &read_token_file,
         )
     };
+    jobs.extend(shared.remote.session_jobs());
+    jobs
+}
+
+/// Every daemon the app knows of that may run agents, by key and the name
+/// its dialogs use: the local daemons in the registry and every remote
+/// daemon of every connection. Halt all names the ones it cannot reach
+/// ([`control::unreached`]).
+fn known_daemons(shared: &Shared) -> Vec<(String, String)> {
+    let mut known: Vec<(String, String)> = lock(&shared.core)
+        .views()
+        .iter()
+        .filter(|v| v.running())
+        .map(|v| (v.key.clone(), v.name.clone()))
+        .collect();
+    for c in shared.remote.views() {
+        known.extend(
+            c.daemons
+                .iter()
+                .map(|d| (d.key.clone(), format!("{} ({})", d.name, c.name))),
+        );
+    }
+    known
+}
+
+/// Pauses (or resumes) all dispatch on every daemon the app reaches, local
+/// and remote (#213; a resume also ends a halt, #375), off the main thread;
+/// failures show in a dialog, and the next refresh shows the new state in
+/// the menu.
+fn set_dispatch_all(app: &AppHandle, shared: &Arc<Shared>, paused: bool) {
     let app2 = app.clone();
     let shared2 = Arc::clone(shared);
     let _ = std::thread::Builder::new()
         .name("itervox-dispatch".into())
         .spawn(move || {
-            let failed: Vec<String> = jobs
-                .iter()
-                .filter_map(|j| {
-                    client::set_dispatch_paused(&j.url, j.token.as_deref(), paused)
-                        .err()
-                        .map(|e| format!("{}: {e}", j.key))
-                })
-                .collect();
+            let failed = control::set_dispatch_all(&daemon_jobs(&shared2), paused);
             if !failed.is_empty() {
                 let verb = if paused { "pause" } else { "resume" };
                 error_dialog(
                     &app2,
-                    &format!("Could not {verb} dispatch on:\n{}", failed.join("\n")),
+                    &control::failure_message(&format!("Could not {verb} dispatch on:"), &failed),
                 );
             }
             wake(&shared2);
         });
+}
+
+/// Halt all agents now… (#375): after a confirmation that says how many
+/// daemons it reaches (and names the ones it cannot), halts every one of
+/// them, local and remote: all dispatch pauses and every running agent
+/// stops now. Off the main thread; failures show in a dialog, and the next
+/// refresh shows the halt.
+fn halt_all(app: &AppHandle, shared: &Arc<Shared>) {
+    let app2 = app.clone();
+    let shared2 = Arc::clone(shared);
+    let _ = std::thread::Builder::new()
+        .name("itervox-halt".into())
+        .spawn(move || {
+            let jobs = daemon_jobs(&shared2);
+            if jobs.is_empty() {
+                error_dialog(
+                    &app2,
+                    "No daemon can be reached, so there is nothing to halt.",
+                );
+                return;
+            }
+            let missed = control::unreached(&known_daemons(&shared2), &jobs);
+            let (app3, shared3) = (app2.clone(), Arc::clone(&shared2));
+            confirm(
+                &app2,
+                control::HALT_TITLE,
+                control::halt_confirmation(jobs.len(), &missed),
+                control::HALT_BUTTON,
+                move || {
+                    // Listed again: a tunnel may have moved while the
+                    // dialog was open.
+                    let jobs = daemon_jobs(&shared3);
+                    let failed = if jobs.is_empty() {
+                        vec!["no daemon can be reached any more".to_string()]
+                    } else {
+                        control::halt_all(&jobs)
+                    };
+                    if !failed.is_empty() {
+                        error_dialog(&app3, &control::failure_message("Could not halt:", &failed));
+                    }
+                    wake(&shared3);
+                },
+            );
+        });
+}
+
+/// Asks `message` in a native warning dialog whose buttons are `button`
+/// and Cancel; `then` runs off the main thread once the person confirms.
+fn confirm(
+    app: &AppHandle,
+    title: &str,
+    message: String,
+    button: &str,
+    then: impl FnOnce() + Send + 'static,
+) {
+    app.dialog()
+        .message(message)
+        .title(title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            button.to_string(),
+            control::CANCEL_BUTTON.to_string(),
+        ))
+        .show(move |confirmed| {
+            if confirmed {
+                then();
+            }
+        });
+}
+
+/// The Sessions window's Stop (#375): after a confirmation, asks the
+/// daemon of `daemon` — reached as the window reads it, now — to stop the
+/// agent of `target.identifier` and pause the issue. Through the daemon's
+/// API only; a failure shows in a dialog, and the window shows the stop on
+/// the next refresh.
+fn stop_session(app: &AppHandle, shared: &Arc<Shared>, daemon: String, target: StopTarget) {
+    let (app2, shared2) = (app.clone(), Arc::clone(shared));
+    confirm(
+        app,
+        control::STOP_TITLE,
+        control::stop_confirmation(&target.identifier, &target.project),
+        control::STOP_BUTTON,
+        move || {
+            let jobs = daemon_jobs(&shared2);
+            let job = jobs.iter().find(|j| j.key == daemon);
+            if let Err(e) = control::stop(job, &target.identifier) {
+                error_dialog(
+                    &app2,
+                    &format!("Could not stop the agent on {}: {e}", target.identifier),
+                );
+            }
+            wake(&shared2);
+        },
+    );
 }
 
 /// Runs a start/stop/restart on its own thread; the menu shows it as
@@ -1080,21 +1203,11 @@ fn push_sessions(app: &AppHandle, shared: &Arc<Shared>) {
     let Some(window) = app.get_webview_window(SESSIONS_LABEL) else {
         return;
     };
-    let (mut jobs, terminal) = {
-        let core = lock(&shared.core);
-        (
-            core.session_jobs(
-                core.last_records(),
-                shared.tokens.as_ref(),
-                &read_token_file,
-            ),
-            TerminalPref::of(
-                core.saved.terminal_command.as_ref(),
-                crate::platform::Os::current(),
-            ),
-        )
-    };
-    jobs.extend(shared.remote.session_jobs());
+    let terminal = TerminalPref::of(
+        lock(&shared.core).saved.terminal_command.as_ref(),
+        crate::platform::Os::current(),
+    );
+    let jobs = daemon_jobs(shared);
     let mut view = read_all(&jobs, client::fetch_sessions);
     view.terminal = terminal;
     let _ = window.eval(push_script(&view));
@@ -1233,6 +1346,15 @@ fn handle_page_action(app: &AppHandle, shared: &Arc<Shared>, action: PageAction)
                 return;
             };
             open_live_terminal(app, shared, &daemon, target);
+        }
+        PageAction::StopSession { daemon, session } => {
+            // Only an agent the window was shown Stop for, and the issue
+            // that view names (#375).
+            let Some(target) = stop_target(&lock(&shared.sessions_last), &daemon, &session) else {
+                error_dialog(app, "That agent is no longer running.");
+                return;
+            };
+            stop_session(app, shared, daemon, target);
         }
     }
 }

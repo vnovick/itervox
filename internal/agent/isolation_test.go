@@ -314,6 +314,8 @@ func newIsolationListFixture(t *testing.T) isolationListFixture {
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(f.ws, ".git"), []byte("gitdir: "+f.gitDir+"\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(f.gitDir, "commondir"), []byte("../..\n"), 0o644))
+	// As git writes it: the worktree's git dir names the worktree back.
+	require.NoError(t, os.WriteFile(filepath.Join(f.gitDir, "gitdir"), []byte(filepath.Join(f.ws, ".git")+"\n"), 0o644))
 	f.in = IsolationInputs{
 		Workspace: f.ws, WorkspaceRoot: filepath.Join(f.home, ".itervox", "workspaces"), ProjectDir: project,
 		Home: f.home, TempDir: filepath.Join(base, "tmp"),
@@ -427,4 +429,27 @@ func TestPatchOutIsolationDeniesCredentialFiles(t *testing.T) {
 	args := bubblewrapArgs(p)
 	assert.GreaterOrEqual(t, argsIndexSeq(args, []string{"--ro-bind", "/dev/null", creds}), 0, "bwrap hides the file")
 	assert.GreaterOrEqual(t, argsIndexSeq(args, []string{"--tmpfs", glab}), 0, "bwrap hides the directory")
+}
+
+// TestIsolationGrantsOnlyTheWorktreesOwnGitDir: the sandbox makes a
+// worktree's git dirs writable from its .git file, which the agent can
+// rewrite between runs. A .git that names any other directory (the home
+// directory, another repository) gets no grant at all, so a run cannot
+// widen what the next run may write.
+func TestIsolationGrantsOnlyTheWorktreesOwnGitDir(t *testing.T) {
+	f := newIsolationListFixture(t)
+	p := BuildIsolationPolicy(f.in)
+	assert.Contains(t, p.Write, f.gitDir, "the worktree's own git dir")
+
+	other := filepath.Join(f.home, "other-repo", ".git")
+	require.NoError(t, os.MkdirAll(filepath.Join(other, "worktrees", "x"), 0o755))
+	for name, target := range map[string]string{"the home directory": f.home, "another repository": filepath.Join(other, "worktrees", "x")} {
+		require.NoError(t, os.WriteFile(filepath.Join(f.ws, ".git"), []byte("gitdir: "+target+"\n"), 0o644))
+		p := BuildIsolationPolicy(f.in)
+		for _, w := range p.Write {
+			assert.False(t, w == target || strings.HasPrefix(w, f.home+string(filepath.Separator)+"other-repo") || w == f.home,
+				"%s: %s is writable", name, w)
+		}
+		assert.NotContains(t, p.Write, f.gitDir, name)
+	}
 }

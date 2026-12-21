@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/templates/scaffold"
 )
 
@@ -38,11 +39,14 @@ type initOptions struct {
 }
 
 // planProfile is one agent profile a scaffold writes: its name, the backend
-// it runs on and its allowed_actions ("" for none).
+// it runs on and its allowed_actions ("" for none). createIssueState and
+// push are written only when set (the manager's).
 type planProfile struct {
-	name    string
-	runner  string
-	actions string
+	name             string
+	runner           string
+	actions          string
+	createIssueState string
+	push             string
 }
 
 // workflowPlan is what a template plus a preset put in the agent section and
@@ -66,6 +70,7 @@ func (p workflowPlan) has(name string) bool { return p.index(name) >= 0 }
 const (
 	prReviewerProfileName = "pr-reviewer"
 	qaProfileName         = "qa"
+	managerProfileName    = "manager"
 	reviewChain           = "chain"
 )
 
@@ -76,6 +81,9 @@ func profileActions(name string) string {
 		return "[comment, provide_input]"
 	case initDepsAnalyzerProfileName:
 		return "" // read-only with respect to the tracker
+	case managerProfileName:
+		// Drafts answers, never sends them: no provide_input (docs/design/manager.md §4.3).
+		return "[comment, suggest_input, create_issue, memory_search, research]"
 	default:
 		return "[comment, comment_pr]"
 	}
@@ -83,6 +91,25 @@ func profileActions(name string) string {
 
 func newPlanProfile(name, runner string) planProfile {
 	return planProfile{name: name, runner: runner, actions: profileActions(name)}
+}
+
+// newManagerProfile is the manager: its follow-ups wait in the backlog for a
+// person to promote them, and it can never push (push: daemon; it makes no
+// commits of its own).
+func newManagerProfile(trackerKind, runner string) planProfile {
+	pp := newPlanProfile(managerProfileName, runner)
+	pp.createIssueState = backlogStateFor(trackerKind)
+	pp.push = config.PushDaemon
+	return pp
+}
+
+// backlogStateFor is the backlog state init's workflow lists for a tracker
+// kind (a label on GitHub).
+func backlogStateFor(trackerKind string) string {
+	if trackerKind == "github" {
+		return "backlog"
+	}
+	return "Backlog"
 }
 
 // planWorkflow decides the profiles, review mode, fallback and automations
@@ -99,8 +126,9 @@ func planWorkflow(trackerKind, runner string, opts initOptions) workflowPlan {
 		add("implementer")
 	case scaffold.Full:
 		add(initAgentProfileNames...)
+		p.profiles = append(p.profiles, newManagerProfile(trackerKind, runner))
 		p.review = reviewChain
-		p.automations = []string{inputResponderAutomation, failureTriageAutomation}
+		p.automations = managerAutomations()
 	case scaffold.RateLimitFallback:
 		add("implementer")
 		p.profiles = append(p.profiles, newPlanProfile(fallbackImplementerProfile(runner), otherRunner(runner)))
@@ -113,6 +141,10 @@ func planWorkflow(trackerKind, runner string, opts initOptions) workflowPlan {
 	case scaffold.DailyQA:
 		add("implementer", qaProfileName)
 		p.automations = []string{dailyQAAutomation(trackerKind)}
+	case scaffold.Manager:
+		add("implementer", "reviewer")
+		p.profiles = append(p.profiles, newManagerProfile(trackerKind, runner))
+		p.automations = managerAutomations()
 	default:
 		add(initAgentProfileNames...)
 	}
@@ -147,6 +179,12 @@ func writeAgentProfiles(b *strings.Builder, p workflowPlan, runner string) {
 		b.WriteString("      instructions_file: .itervox/agents/" + pp.name + "/INSTRUCTIONS.md\n")
 		if pp.actions != "" {
 			b.WriteString("      allowed_actions: " + pp.actions + "\n")
+		}
+		if pp.createIssueState != "" {
+			b.WriteString("      create_issue_state: " + pp.createIssueState + "   # follow-ups wait for a person to promote them\n")
+		}
+		if pp.push != "" {
+			b.WriteString("      push: " + pp.push + "   # it can never push\n")
 		}
 	}
 
@@ -255,30 +293,6 @@ func writeAutomations(b *strings.Builder, p workflowPlan) {
 
 // The starter templates' automation rules. Instructions are Liquid; the
 // trigger.* variables are listed in the automations guide.
-const inputResponderAutomation = `  - id: input-responder
-    enabled: true
-    profile: input-responder
-    trigger:
-      type: input_required
-    filter:
-      input_context_regex: "continue|branch|which file|test command"
-    policy:
-      auto_resume: true
-    instructions: |
-      Answer narrow, low-risk unblocker questions.
-      If the request is ambiguous, state the safest bounded assumption.
-`
-
-const failureTriageAutomation = `  - id: failure-triage
-    enabled: true
-    profile: input-responder
-    trigger:
-      type: run_failed
-    instructions: |
-      The last run on this issue failed and will not be retried: {{ trigger.error_message }}
-      In one short comment, give the likely cause and the decision a human must make.
-`
-
 const reviewOpenedPRAutomation = `  - id: review-opened-pr
     enabled: true
     profile: pr-reviewer

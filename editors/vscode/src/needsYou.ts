@@ -73,8 +73,10 @@ export function notificationText(row: NeedsYouRow): string {
   const id = row.identifier;
   const what = plainText(row.summary);
   switch (row.kind) {
-    case 'question':
-      return what ? `${id} asks: ${what}` : `${id} has a question for you.`;
+    case 'question': {
+      const ask = what ? `${id} asks: ${what}` : `${id} has a question for you.`;
+      return row.suggestion ? `${ask} A drafted answer is ready.` : ask;
+    }
     case 'approval':
       return what ? `${id} waits for your approval: ${what}` : `${id} waits for your approval.`;
     case 'pipeline-change':
@@ -94,9 +96,10 @@ export function manyText(n: number): string {
 /** At most this many requests get a notification each; more get one together. */
 export const EACH_MAX = 3;
 
-export type Action = 'reply' | 'approve' | 'reject' | 'open';
+export type Action = 'send-draft' | 'reply' | 'approve' | 'reject' | 'open';
 
 export const ACTION_LABEL: Record<Action, string> = {
+  'send-draft': 'Send draft…',
   reply: 'Reply…',
   approve: 'Approve…',
   reject: 'Reject',
@@ -104,17 +107,19 @@ export const ACTION_LABEL: Record<Action, string> = {
 };
 
 /**
- * The answers a request gets in the editor. A question takes typed text;
- * an approval or a held pipeline push only Approve or Reject (the daemon
- * approves a reply whose first word is "ok", "yes" or "approve", so typed
- * text never goes to one). A token that may not answer (viewer), or a kind
- * this extension does not know, gets Open only.
+ * The answers a request gets in the editor. A question takes typed text,
+ * and one with a drafted answer also Send draft (shown in full before it
+ * goes; Reply starts from the draft); an approval or a held pipeline push
+ * only Approve or Reject (the daemon approves a reply whose first word is
+ * "ok", "yes" or "approve", so typed text never goes to one). A token that
+ * may not answer (viewer), or a kind this extension does not know, gets
+ * Open only.
  */
-export function actionsFor(kind: NeedsYouKind, canAnswer: boolean): Action[] {
+export function actionsFor(kind: NeedsYouKind, canAnswer: boolean, drafted = false): Action[] {
   if (!canAnswer) return ['open'];
   switch (kind) {
     case 'question':
-      return ['reply', 'open'];
+      return drafted ? ['send-draft', 'reply', 'open'] : ['reply', 'open'];
     case 'approval':
     case 'pipeline-change':
       return ['approve', 'reject', 'open'];
@@ -206,4 +211,19 @@ export function statusBarView(
     attention: waiting,
     click: waiting ? 'needsYou' : 'review',
   };
+}
+
+/** A drafted answer as the Send draft confirmation shows it: the text, who drafted it, and its sources. */
+export function draftDetail(row: NeedsYouRow): string {
+  const d = row.suggestion;
+  if (!d) return '';
+  const parts = [plainText(row.summary, 200), '', d.text.replace(/\]\(/g, '] (')];
+  const by = d.draftedBy ? `Drafted by ${plainText(d.draftedBy, 60)}` : 'Drafted';
+  parts.push(
+    '',
+    d.sources.length > 0
+      ? `${by}, from: ${d.sources.map((x) => plainText(x, 120)).join(', ')}`
+      : `${by}.`,
+  );
+  return parts.join('\n');
 }

@@ -885,6 +885,101 @@ func TestStartAutomations_ReplaysPersistedInputRequiredIssueOnStartup(t *testing
 	}, 3*time.Second, 25*time.Millisecond)
 }
 
+// TestStartAutomations_DoesNotRedraftADraftedQuestionOnStartup: a restart
+// (or a reload) replays the input_required rules for every waiting question,
+// but a question that already has a drafted answer does not start the
+// drafter (a profile holding suggest_input) again: its second draft would
+// be refused. A waiting question without a draft still gets it.
+func TestStartAutomations_DoesNotRedraftADraftedQuestionOnStartup(t *testing.T) {
+	cfg := &config.Config{
+		Polling: config.PollingConfig{IntervalMs: 20},
+		Tracker: config.TrackerConfig{
+			ActiveStates:    []string{"Todo"},
+			TerminalStates:  []string{"Done"},
+			CompletionState: "Done",
+		},
+		Agent: config.AgentConfig{
+			Command:             "claude",
+			MaxConcurrentAgents: 2,
+			Profiles: map[string]config.AgentProfile{
+				"manager": {Command: "claude", AllowedActions: []string{config.AgentActionComment, config.AgentActionSuggestInput}},
+			},
+			TurnTimeoutMs: 60000,
+			ReadTimeoutMs: 30000,
+		},
+		Automations: []config.AutomationConfig{{
+			ID:      "manager-draft-answer",
+			Enabled: true,
+			Profile: "manager",
+			Trigger: config.AutomationTriggerConfig{Type: config.AutomationTriggerInputRequired},
+		}},
+	}
+	issues := []domain.Issue{
+		{ID: "id-1", Identifier: "ENG-1", Title: "Drafted", State: "Todo"},
+		{ID: "id-2", Identifier: "ENG-2", Title: "Not drafted", State: "Todo"},
+	}
+	tr := tracker.NewMemoryTracker(issues, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	runner := &countingDoneRunner{
+		Runner: agenttest.NewFakeRunner([]agent.StreamEvent{
+			{Type: "system", SessionID: "s1"},
+			{Type: "result", SessionID: "s1"},
+		}),
+		done: make(chan struct{}, 4),
+	}
+	orch := orchestrator.New(cfg, tr, runner, nil)
+	irFile := filepath.Join(t.TempDir(), "input_required.json")
+	require.NoError(t, os.WriteFile(irFile, []byte(`{
+  "awaiting": {
+    "ENG-1": {
+      "issue_id": "id-1",
+      "identifier": "ENG-1",
+      "context": "Round totals to the cent?",
+      "queued_at": "2026-12-18T10:00:00Z",
+      "suggestion": {"text": "Round half-up to the cent.", "drafted_by": "manager"}
+    },
+    "ENG-2": {
+      "issue_id": "id-2",
+      "identifier": "ENG-2",
+      "context": "Which port?",
+      "queued_at": "2026-12-18T10:00:00Z"
+    }
+  }
+}`), 0o644))
+	orch.SetInputRequiredFile(irFile)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	runDone := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-runDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("orchestrator did not stop before test cleanup")
+		}
+	})
+	startAutomations(ctx, cfg, tr, orch)
+	go func() {
+		_ = orch.Run(ctx)
+		close(runDone)
+	}()
+
+	// Both replays are decided before the loop's first tick: once ENG-2's
+	// drafter has finished and nothing runs, a drafter for ENG-1 would
+	// have run too.
+	require.Eventually(t, func() bool {
+		return len(orch.RunHistory()) > 0 && len(orch.Snapshot().Running) == 0
+	}, 3*time.Second, 25*time.Millisecond)
+	var ran []string
+	for _, r := range orch.RunHistory() {
+		ran = append(ran, r.Identifier)
+	}
+	assert.Equal(t, []string{"ENG-2"}, ran, "only the question without a draft starts the drafter")
+	got := orch.Snapshot().InputRequiredIssues["ENG-1"]
+	require.NotNil(t, got)
+	require.NotNil(t, got.Suggestion)
+	assert.Equal(t, "Round half-up to the cent.", got.Suggestion.Text)
+}
+
 // TestStartAutomations_DoesNotReplayEntryTheEventLoopAlreadyReplayed pins the
 // single-owner rule for startup replay: Orchestrator.Run replays persisted
 // input-required entries itself, so the automation scheduler's first pass must

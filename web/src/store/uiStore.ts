@@ -16,6 +16,11 @@ export type RulesEditorView = 'form' | 'json';
 /** Memory page (#202): the Entries list or the Lessons review queue. */
 export type MemoryTab = 'entries' | 'lessons' | 'knowledge';
 
+/** #375 — the open halt confirm: where it was opened from (its context line). */
+export interface HaltDialogState {
+  context?: string;
+}
+
 /** Lessons tab (#203): the review queue or the approved lessons not helping. */
 export type LessonsView = 'queue' | 'approved' | 'not-helping';
 
@@ -113,6 +118,8 @@ interface UIState {
   commandPaletteOpen: boolean;
   /** #251 — the New task dialog is open. */
   newTaskOpen: boolean;
+  /** #375 — the halt confirm (HaltDialogHost); null while closed. */
+  haltDialog: HaltDialogState | null;
   /**
    * guardrails.lanes — the issue whose detail should open on Changes →
    * Lanes (an approval card's "Why" link, or ?lanes=1); consumed by the
@@ -157,6 +164,7 @@ interface UIActions {
   setTimelineAutomationOnly: (value: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setNewTaskOpen: (open: boolean) => void;
+  setHaltDialog: (dialog: HaltDialogState | null) => void;
   setIssueLanesFor: (identifier: string | null) => void;
   setRulesLayer: (layer: RulesLayerTab) => void;
   setRulesView: (view: RulesEditorView) => void;
@@ -187,6 +195,7 @@ export const useUIStore = create<UIState & UIActions>((set) => ({
   timelineAutomationOnly: false,
   commandPaletteOpen: false,
   newTaskOpen: false,
+  haltDialog: null,
   issueLanesFor: null,
   rulesLayer: 'project',
   rulesView: 'form',
@@ -262,6 +271,9 @@ export const useUIStore = create<UIState & UIActions>((set) => ({
   },
   setNewTaskOpen: (newTaskOpen) => {
     set({ newTaskOpen });
+  },
+  setHaltDialog: (haltDialog) => {
+    set({ haltDialog });
   },
   setIssueLanesFor: (issueLanesFor) => {
     set({ issueLanesFor });

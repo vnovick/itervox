@@ -81,6 +81,10 @@ function permissionTitle(action: string): string {
       return 'Can move tracker issue state.';
     case 'memory_search':
       return 'Can search Itervox memory (read-only).';
+    case 'research':
+      return 'Can search and read this project’s other issues, plans and handoffs (read-only).';
+    case 'suggest_input':
+      return 'Can draft answers for a person to send.';
     default:
       return 'Can comment on tracker issues.';
   }

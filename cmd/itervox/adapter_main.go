@@ -63,14 +63,22 @@ type orchestratorAdapter struct {
 	outboxEnabled bool
 }
 
+// trackedStates are the tracked scope's states: the list read the
+// dashboard makes, and research and related work read the same view
+// (with the tracker store on, another set of states is another view).
+// states is the cfgMu getter (Orchestrator.TrackerStatesCfg): the active,
+// terminal and completion states have a runtime setter. BacklogStates has
+// none, so it is read from cfg directly.
+func trackedStates(cfg *config.Config, states func() (active, terminal []string, completion string)) []string {
+	active, terminal, completion := states()
+	return deduplicateStates(cfg.Tracker.BacklogStates, active, terminal, completion)
+}
+
 func (a *orchestratorAdapter) FetchIssues(ctx context.Context) ([]server.TrackerIssue, error) {
 	// cfg.Tracker.ActiveStates/TerminalStates/CompletionState are cfgMu-guarded
 	// (runtime setter: SetTrackerStatesCfg via PUT /settings/tracker/states);
-	// read via the getter to avoid racing a concurrent HTTP settings update.
-	// BacklogStates has no runtime setter, so the direct cfg read stays legal.
-	active, terminal, completion := a.orch.TrackerStatesCfg()
-	allStates := deduplicateStates(a.cfg.Tracker.BacklogStates, active, terminal, completion)
-	issues, err := a.tr.FetchIssuesByStates(ctx, allStates)
+	// trackedStates reads them through the getter.
+	issues, err := a.tr.FetchIssuesByStates(ctx, trackedStates(a.cfg, a.orch.TrackerStatesCfg))
 	if err != nil {
 		return nil, err
 	}
@@ -103,6 +111,12 @@ func mapIssueControlErr(err error) error {
 
 func (a *orchestratorAdapter) CancelIssue(identifier string) error {
 	return mapIssueControlErr(a.orch.CancelIssue(identifier))
+}
+
+// StopIssue is CancelIssue with a person's reason (#375):
+// server.IssueStopper.
+func (a *orchestratorAdapter) StopIssue(identifier, reason, by string) error {
+	return mapIssueControlErr(a.orch.StopIssue(identifier, reason, by))
 }
 
 func (a *orchestratorAdapter) ResumeIssue(identifier string) error {

@@ -554,6 +554,10 @@ type AgentProfile struct {
 	BackendCommands map[string]string
 }
 
+// DefaultHandoffBudgetBytes is agent.handoff_budget_bytes' default: 30 KiB
+// of prior handoffs in each worker prompt (#369).
+const DefaultHandoffBudgetBytes = 30 * 1024
+
 // AgentConfig holds agent runner settings.
 type AgentConfig struct {
 	MaxConcurrentAgents        int
@@ -605,7 +609,11 @@ type AgentConfig struct {
 	// Default: 300 000 ms (5 min).
 	MaxRetryBackoffMs int
 	MaxTurns          int
-	Command           string
+	// HandoffBudgetBytes caps the `## Prior Agent Handoffs` block in each
+	// worker prompt (#369, agent.handoff_budget_bytes); <= 0 is the default
+	// (DefaultHandoffBudgetBytes). Load-time.
+	HandoffBudgetBytes int
+	Command            string
 	// Backend optionally overrides runner selection for the default agent command
 	// when it cannot be inferred from the command string alone.
 	Backend string
@@ -810,6 +818,13 @@ type AgentConfig struct {
 	// their own (#258): "none" (the default, no sandbox) or "process" (the
 	// agent subprocess runs inside an OS sandbox). Read-only after startup.
 	Isolation string
+	// IsolationAllowDirectoryMode lets process isolation load in directory
+	// mode (workspace.worktree: false), where each workspace's repository
+	// is the agent's own and Itervox's own git there uses its settings
+	// (ValidateIsolationWorkspace). Honoured only in the local settings
+	// layer. YAML key: agent.isolation_allow_directory_mode. Read-only
+	// after startup.
+	IsolationAllowDirectoryMode bool
 	// Egress is the default egress for profiles that do not set their own
 	// (#258 follow-up): "off" (the default) or "allowlist" (with isolation
 	// "process": the agent reaches only allowlisted hosts through a
@@ -997,7 +1012,10 @@ type Config struct {
 	Hub HubConfig
 	// Knowledge is the `knowledge` section (the project brief). Read-only
 	// after startup.
-	Knowledge    KnowledgeConfig
+	Knowledge KnowledgeConfig
+	// Related is the `related` section (docs/design/manager.md §3): the
+	// related-work block of every run. Read-only after startup.
+	Related      RelatedConfig
 	Dependencies DependenciesConfig
 	// Sessions configures the Sessions panel's discovery of agent sessions
 	// started by hand (#178). Read-only after startup.
@@ -1013,8 +1031,13 @@ type Config struct {
 	// (pr_check_completed, pr_synchronized, pr_review_submitted,
 	// pr_mergeable_changed) learn about GitHub activity. Read once at
 	// startup.
-	PREvents       PREventsConfig
-	Automations    []AutomationConfig
+	PREvents    PREventsConfig
+	Automations []AutomationConfig
+	// PRLanes is pr_lanes (#389): groups of automations that share a pull
+	// request, with one run per PR at a time, coalesced events and round
+	// caps. Validated against Automations at load. Load-time and read-only
+	// after it (NOT in the cfgMu allowlist).
+	PRLanes        []PRLaneConfig
 	PromptTemplate string
 	// FrontMatter reports the layered keys WORKFLOW.md's front matter still
 	// sets: deprecated (they move to the settings files) and in conflict
@@ -1050,6 +1073,20 @@ type PREventsConfig struct {
 // dispatch loop (i.e. before calling Orchestrator.Run). Utility callers that only need
 // cfg.Workspace.Root, cfg.Tracker.Kind, or similar non-critical fields may omit ValidateDispatch.
 func Load(path string) (*Config, error) {
+	return LoadWith(path, LoadOptions{})
+}
+
+// LoadOptions changes what LoadWith checks.
+type LoadOptions struct {
+	// OwnWorkspaces: the caller runs agents in workspaces of its own, never
+	// under workspace.root (itervox run: the checkout, or its worktrees
+	// under .itervox/run/), so the check of the daemon's workspace mode
+	// (ValidateIsolationWorkspace) is not applied.
+	OwnWorkspaces bool
+}
+
+// LoadWith is Load with options.
+func LoadWith(path string, opts LoadOptions) (*Config, error) {
 	wf, err := workflow.Load(path)
 	if err != nil {
 		return nil, err
@@ -1063,6 +1100,9 @@ func Load(path string) (*Config, error) {
 	}
 	report := frontMatterReport(wf.Config, layers)
 	packLayer := packsLayer(wf.Config, layers)
+	if err := checkLocalOnlyAgentKeys(wf.Config, layers); err != nil {
+		return nil, err
+	}
 	if len(layers) > 0 {
 		wf.Config, _ = mergeLayers(wf.Config, layers)
 	}
@@ -1082,6 +1122,12 @@ func Load(path string) (*Config, error) {
 	cfg, err := fromWorkflow(wf, path, packLayer)
 	if err != nil {
 		return nil, err
+	}
+	if !opts.OwnWorkspaces {
+		// After fromWorkflow: pack profiles are among the profiles.
+		if err := ValidateIsolationWorkspace(cfg); err != nil {
+			return nil, err
+		}
 	}
 	cfg.WorkflowHash = wf.ContentHash
 	cfg.SettingsFiles = files
@@ -1201,6 +1247,7 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	cfg.Agent.MaxAutomationQueueLength = positiveIntField(agent, "max_automation_queue_length", 100)
 	cfg.Agent.MaxRetryBackoffMs = positiveIntField(agent, "max_retry_backoff_ms", 300000)
 	cfg.Agent.MaxTurns = positiveIntField(agent, "max_turns", 20)
+	cfg.Agent.HandoffBudgetBytes = positiveIntField(agent, "handoff_budget_bytes", DefaultHandoffBudgetBytes) // #369
 	cfg.Agent.Command = strField(agent, "command", "claude")
 	cfg.Agent.Backend = strField(agent, "backend", "")
 	cfg.Agent.TurnTimeoutMs = intField(agent, "turn_timeout_ms", 3600000)
@@ -1286,6 +1333,7 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	if err := ValidateIsolationMode("agent.isolation", cfg.Agent.Isolation, false); err != nil {
 		return nil, err
 	}
+	cfg.Agent.IsolationAllowDirectoryMode = boolField(agent, "isolation_allow_directory_mode", false)
 	if cfg.Agent.Egress, err = egressModeField(agent, "agent.egress", EgressOff, false); err != nil {
 		return nil, err
 	}
@@ -1401,6 +1449,9 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	// Knowledge (the project brief)
 	cfg.Knowledge = parseKnowledgeConfig(nestedMap(raw, "knowledge"))
 
+	// Related work (docs/design/manager.md §3)
+	cfg.Related = parseRelatedConfig(nestedMap(raw, "related"))
+
 	// Sessions (#178)
 	cfg.Sessions = parseSessionsConfig(nestedMap(raw, "sessions"))
 
@@ -1508,6 +1559,16 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 		}
 		cfg.Automations = legacy
 	}
+	// #389: a malformed lane, or one naming an automation that is not
+	// defined or is in another lane, fails the load.
+	lanes, err := parsePRLanes(raw["pr_lanes"])
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidatePRLanes(lanes, cfg.Automations); err != nil {
+		return nil, err
+	}
+	cfg.PRLanes = lanes
 
 	// Packs: parsed after everything else, since the resolver adds pack
 	// profiles next to the project's and checks the envelope against the

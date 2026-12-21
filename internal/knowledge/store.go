@@ -48,8 +48,11 @@ type Proposal struct {
 	ProjectName string    `json:"projectName,omitempty"`
 	CreatedAt   time.Time `json:"createdAt"`
 	DraftedBy   string    `json:"draftedBy"`
-	Fingerprint string    `json:"fingerprint"`
-	// Reason is "new" (no approved brief) or "stale".
+	// Fingerprint identifies the tracker source revisions the proposal's
+	// tracker sections cite.
+	Fingerprint string `json:"fingerprint"`
+	// Reason is "new" (no approved brief), "stale", or "facts" (it only
+	// adds answers the manager keeps using to the approved brief).
 	Reason  string     `json:"reason"`
 	Brief   string     `json:"brief"`
 	Sources []Citation `json:"sources"`
@@ -66,6 +69,9 @@ type Status struct {
 	// Rejected is the fingerprint of the last rejected proposal: the same
 	// source revisions are not proposed again.
 	Rejected string `json:"rejected,omitempty"`
+	// RejectedFacts are the fingerprints of the answers rejected proposals
+	// added (the newest 200): the same answer is not proposed again.
+	RejectedFacts []string `json:"rejectedFacts,omitempty"`
 	// Error is the last refresh's failure (redacted, bounded), "" on success.
 	Error string `json:"error,omitempty"`
 }
@@ -175,14 +181,20 @@ func (s Store) SaveStatus(st Status) error {
 	return s.saveStatusLocked(st)
 }
 
-// saveStatusLocked is SaveStatus with storeMu held.
+// saveStatusLocked is SaveStatus with storeMu held. The rejections st
+// carries none of are the ones on disk.
 func (s Store) saveStatusLocked(st Status) error {
-	if st.Rejected == "" {
+	if st.Rejected == "" || st.RejectedFacts == nil {
 		old, err := s.Status(st.Slug)
 		if err != nil {
 			return err
 		}
-		st.Rejected = old.Rejected
+		if st.Rejected == "" {
+			st.Rejected = old.Rejected
+		}
+		if st.RejectedFacts == nil {
+			st.RejectedFacts = old.RejectedFacts
+		}
 	}
 	return writeJSON(s.statusPath(st.Slug), st)
 }
@@ -207,19 +219,9 @@ func (s Store) saveRefreshStatus(st Status, briefSeen string, cites []Citation) 
 	return s.saveStatusLocked(st)
 }
 
-// Propose writes p as the project's pending proposal (replacing an older
-// one).
-func (s Store) Propose(p Proposal) error {
-	if !ValidSlug(p.Slug) {
-		return ErrBadSlug
-	}
-	storeMu.Lock()
-	defer storeMu.Unlock()
-	return writeJSON(s.proposalPath(p.Slug), p)
-}
-
 // WriteBrief writes the approved brief (the auto_approve_template path and
-// Approve).
+// Approve): the tracker sections' MaxBriefBytes plus the answers section's
+// MaxFactsBytes at most.
 func (s Store) WriteBrief(slug, brief string) error {
 	if !ValidSlug(slug) {
 		return ErrBadSlug
@@ -228,12 +230,14 @@ func (s Store) WriteBrief(slug, brief string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("knowledge: create %s: %w", filepath.Dir(path), err)
 	}
-	return atomicfs.WriteFile(path, []byte(Truncate(brief, MaxBriefBytes)), 0o644)
+	return atomicfs.WriteFile(path, []byte(Truncate(brief, MaxBriefBytes+MaxFactsBytes)), 0o644)
 }
 
 // Approve makes the pending proposal the project's brief and removes the
 // proposal; the status's staleness is cleared (the brief now cites the
-// proposal's revisions). ErrNoProposal when there is none.
+// proposal's revisions), except for a proposal that only added answers,
+// whose tracker sections are the approved brief's. ErrNoProposal when
+// there is none.
 func (s Store) Approve(slug string) (Proposal, error) {
 	storeMu.Lock()
 	defer storeMu.Unlock()
@@ -251,12 +255,18 @@ func (s Store) Approve(slug string) (Proposal, error) {
 		return Proposal{}, fmt.Errorf("knowledge: remove proposal: %w", err)
 	}
 	st, _ := s.Status(slug)
-	st.Slug, st.Staleness, st.Fingerprint = slug, Staleness{}, p.Fingerprint
+	st.Slug = slug
+	if p.Reason != ReasonFacts {
+		st.Staleness, st.Fingerprint = Staleness{}, p.Fingerprint
+	}
 	return *p, writeJSON(s.statusPath(slug), st)
 }
 
 // Reject discards the pending proposal and records its fingerprint so the
-// same source revisions are not proposed again.
+// same source revisions are not proposed again (not for a proposal that
+// only added answers: it proposed no revisions), and the fingerprint of
+// each answer it added to the approved brief, so the same answer is not
+// proposed again either.
 func (s Store) Reject(slug string) (Proposal, error) {
 	storeMu.Lock()
 	defer storeMu.Unlock()
@@ -267,11 +277,16 @@ func (s Store) Reject(slug string) (Proposal, error) {
 	if p == nil {
 		return Proposal{}, ErrNoProposal
 	}
+	brief, _ := s.Brief(slug)
 	if err := os.Remove(s.proposalPath(slug)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return Proposal{}, fmt.Errorf("knowledge: remove proposal: %w", err)
 	}
 	st, _ := s.Status(slug)
-	st.Slug, st.Rejected = slug, p.Fingerprint
+	st.Slug = slug
+	if p.Reason != ReasonFacts {
+		st.Rejected = p.Fingerprint
+	}
+	st.RejectedFacts = rejectFacts(st.RejectedFacts, addedFacts(parseFacts(p.Brief), parseFacts(brief)))
 	return *p, writeJSON(s.statusPath(slug), st)
 }
 
@@ -283,6 +298,9 @@ type ProjectView struct {
 	Citations []Citation `json:"citations"`
 	Status    Status     `json:"status"`
 	Proposal  *Proposal  `json:"proposal,omitempty"`
+	// AddedAnswers are the answers the pending proposal adds to the
+	// approved brief (the section of answers the manager keeps using).
+	AddedAnswers []Citation `json:"addedAnswers,omitempty"`
 	// Err is a file that could not be read (redacted path errors only).
 	Err string `json:"error,omitempty"`
 }
@@ -329,6 +347,9 @@ func (s Store) View(slug string) ProjectView {
 	}
 	if v.Proposal, err = s.Proposal(slug); err != nil {
 		errs = append(errs, err.Error())
+	}
+	if v.Proposal != nil {
+		v.AddedAnswers = AddedAnswers(v.Proposal.Brief, brief)
 	}
 	v.Err = strings.Join(errs, "; ")
 	return v

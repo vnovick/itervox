@@ -3,8 +3,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import MarkdownPanel from './MarkdownPanel';
 import IssueDetailHeader, { IssueDetailBadges } from './IssueDetailHeader';
 import { IssueBlockerDetails } from './IssueBlockerDetails';
+import { IssueRelatedWork } from './IssueRelatedWork';
 import { IssueReviewThread } from './IssueReviewThread';
 import { IssueOutcomeLine } from './IssueOutcomeLine';
+import { IssuePauseNote } from './PauseNoteLine';
 import { IssueStatusChanges } from './IssueStatusChanges';
 import { IssueReviews } from './IssueReviews';
 import { InputRequiredPanel } from './InputRequiredPanel';
@@ -200,6 +202,8 @@ export default function IssueDetailSlide() {
             )}
           </div>
           <IssueOutcomeLine outcome={issue.outcome} />
+          {/* #375 — why it is paused: the reason and a person's note. */}
+          {issue.orchestratorState === 'paused' && <IssuePauseNote identifier={issue.identifier} />}
           {/* Status changes beside decisions; either takes the full width
               when the other has nothing to show. */}
           <div className="flex flex-col gap-3 empty:hidden sm:flex-row sm:items-start [&>*]:min-w-0 [&>*]:flex-1">
@@ -267,6 +271,7 @@ export default function IssueDetailSlide() {
             </div>
           )}
           <IssueBlockerDetails issue={issue} attention={issueAttention} />
+          <IssueRelatedWork identifier={issue.identifier} />
           {/* Description */}
           <div>
             <h4 className="field-label mb-1.5">Description</h4>

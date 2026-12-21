@@ -1,0 +1,119 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vnovick/itervox/internal/agent/agenttest"
+	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/domain"
+	"github.com/vnovick/itervox/internal/logbuffer"
+	"github.com/vnovick/itervox/internal/orchestrator"
+	"github.com/vnovick/itervox/internal/outbox"
+	"github.com/vnovick/itervox/internal/server"
+	"github.com/vnovick/itervox/internal/tracker"
+)
+
+const lanePRURL = "https://github.com/acme/app/pull/42"
+
+// TestSnapshotCarriesNeedsPersonAndPRLanes (#389): the daemon's snapshot
+// (buildSnapFunc) lists the persisted needs-person items, puts each in the
+// Needs you lane as a needs-person row with its key, and summarizes the PR
+// lanes; the adapter's dismissal (server.NeedsPersonDismisser) clears the
+// item through the event loop, and an unknown item is the server's 404.
+func TestSnapshotCarriesNeedsPersonAndPRLanes(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	raised := "2026-10-22T09:00:00Z"
+	text := "PR " + lanePRURL + " reached its round cap for ci at h3abcdef: a person needs to look."
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "needs_person.json"), []byte(`{"version": 1, "items": {
+  "any": {"identifier": "ENG-1", "issue_id": "issue-1", "kind": "ci", "text": "`+text+`", "pr_url": "`+lanePRURL+`",
+    "head_sha": "h3abcdef9", "raised_at": "`+raised+`", "source": "pr_lane_cap"},
+  "seen": {"identifier": "ENG-1", "issue_id": "issue-1", "kind": "review", "text": "dismissed already", "pr_url": "`+lanePRURL+`",
+    "head_sha": "h3abcdef9", "raised_at": "2026-10-22T08:00:00Z", "source": "pr_lane_cap", "dismissed_at": "2026-10-22T08:30:00Z"}}}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "pr_lanes.json"), []byte(`{"version": 1, "lanes": {
+  "pr-fix|`+lanePRURL+`": {"lane": "pr-fix", "pr_url": "`+lanePRURL+`", "issue_id": "issue-1", "identifier": "ENG-1",
+    "rounds": {"ci": 2}, "rounds_total": 2, "last_head": "h3abcdef9", "own_head": "h3abcdef9", "heads": ["h1", "h2", "h3abcdef9"],
+    "last_run_head": "h2", "last_run_at": "2026-10-22T08:00:00Z", "runs_on_head": 1, "capped_events": 1,
+    "updated_at": "2026-10-22T09:00:00Z"}}}`), 0o600))
+
+	cfg := &config.Config{
+		Tracker:     config.TrackerConfig{ActiveStates: []string{"Todo"}, TerminalStates: []string{"Done"}, ProjectSlug: "web-app"},
+		Automations: []config.AutomationConfig{{ID: "check-done", Profile: "fixer"}},
+		PRLanes:     []config.PRLaneConfig{{ID: "pr-fix", Automations: []string{"check-done"}, Concurrency: config.PRLaneConcurrencyPerPR}},
+	}
+	mt := tracker.NewMemoryTracker([]domain.Issue{{ID: "issue-1", Identifier: "ENG-1", Title: "Fix CI", State: "In Review"}},
+		cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	orch := orchestrator.New(cfg, mt, &agenttest.FakeRunner{}, nil)
+	orch.SetNeedsPersonFile(filepath.Join(dir, "needs_person.json"))
+	orch.SetPRLanesFile(filepath.Join(dir, "pr_lanes.json"))
+	ctx, cancel := context.WithCancel(t.Context())
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		_ = orch.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-runDone
+	})
+	ob, err := outbox.New("")
+	require.NoError(t, err)
+
+	snap := buildSnapFunc(orch, mt, cfg, "sess-1", logbuffer.New(), filepath.Join(dir, "WORKFLOW.md"), nil, ob)
+	var got server.StateSnapshot
+	require.Eventually(t, func() bool {
+		got = snap()
+		return len(got.NeedsPerson) == 1 && len(got.PRLanes) == 1
+	}, 5*time.Second, 10*time.Millisecond, "the fixture loaded; the item dismissed already has no row")
+
+	item := got.NeedsPerson[0]
+	assert.NotEmpty(t, item.Key)
+	assert.Equal(t, server.NeedsPersonRow{Key: item.Key, Identifier: "ENG-1", Kind: "ci", Text: text, PRURL: lanePRURL,
+		HeadSHA: "h3abcdef9", RaisedAt: time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC), Source: "pr_lane_cap"}, item)
+	assert.Equal(t, []server.NeedsYouRow{{Kind: server.NeedsYouNeedsPerson, Identifier: "ENG-1", Project: "web-app",
+		Summary: text, WaitingSince: raised, Key: item.Key}}, got.NeedsYou)
+	assert.Equal(t, server.PRLaneRow{Lane: "pr-fix", PRURL: lanePRURL, Identifier: "ENG-1", Rounds: map[string]int{"ci": 2},
+		RoundsTotal: 2, LastHead: "h3abcdef9", OwnHead: "h3abcdef9", CappedEvents: 1,
+		UpdatedAt: time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)}, got.PRLanes[0], "the last run was on another head")
+
+	adapter := &orchestratorAdapter{orch: orch, cfg: cfg, tr: mt, notify: func() {}}
+	assert.ErrorIs(t, adapter.DismissNeedsPerson("ENG-1", "not-a-key"), server.ErrNeedsPersonNotFound)
+	require.NoError(t, adapter.DismissNeedsPerson("ENG-1", item.Key))
+	require.Eventually(t, func() bool {
+		got = snap()
+		return len(got.NeedsPerson) == 0 && len(got.NeedsYou) == 0
+	}, 5*time.Second, 10*time.Millisecond, "the dismissal hides the item and its Needs you row")
+	assert.ErrorIs(t, adapter.DismissNeedsPerson("ENG-1", item.Key), server.ErrNeedsPersonNotFound, "dismissed already")
+}
+
+// TestSetAutomationsRefusesToDropALaneAutomation (#389): an automations
+// save that would drop a rule a PR lane names is refused (409 through
+// server.ErrAutomationInPRLane) before anything is written.
+func TestSetAutomationsRefusesToDropALaneAutomation(t *testing.T) {
+	cfg := &config.Config{
+		Agent:       config.AgentConfig{Command: "claude", Profiles: map[string]config.AgentProfile{"fixer": {Command: "claude"}}},
+		Automations: []config.AutomationConfig{{ID: "check-done", Profile: "fixer"}, {ID: "sweep", Profile: "fixer"}},
+		PRLanes:     []config.PRLaneConfig{{ID: "pr-fix", Automations: []string{"check-done", "sweep"}, Concurrency: config.PRLaneConcurrencyPerPR}},
+	}
+	orch := orchestrator.New(cfg, nil, &agenttest.FakeRunner{}, nil)
+	wf := filepath.Join(t.TempDir(), "WORKFLOW.md")
+	require.NoError(t, os.WriteFile(wf, []byte("---\nitervox_schema_version: 2\n---\nDo it.\n"), 0o644))
+	adapter := &orchestratorAdapter{orch: orch, cfg: cfg, workflowPath: wf, notify: func() {}}
+
+	keep := server.AutomationDef{ID: "check-done", Enabled: true, Profile: "fixer"}
+	keep.Trigger.Type = config.AutomationTriggerPRCheckCompleted
+	err := adapter.SetAutomations([]server.AutomationDef{keep})
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, server.ErrAutomationInPRLane), err)
+	assert.Contains(t, err.Error(), `automation "sweep" is not defined in automations`)
+	_, statErr := os.Stat(config.ProjectSettingsPath(wf))
+	assert.True(t, os.IsNotExist(statErr), "nothing was written")
+}

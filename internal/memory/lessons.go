@@ -44,6 +44,14 @@ const (
 	// failed attempts, a steer, or a long turn count); the lesson is a
 	// recipe: what worked and the verification that proved it (#217).
 	TriggerRecipe LessonTrigger = "recipe"
+	// TriggerRepeatedAnswer: people answered the same question the same way
+	// on several issues (docs/design/manager.md §5); the lesson is the
+	// answer, so the next agent has it in its prompt and stops asking.
+	TriggerRepeatedAnswer LessonTrigger = "repeated_answer"
+	// TriggerManagerFact: the manager's drafts on several issues cited the
+	// same earlier answer, and no project brief could hold it (no Linear
+	// project, or project briefs off; docs/design/manager.md §5).
+	TriggerManagerFact LessonTrigger = "manager_fact"
 )
 
 // Lesson is the review record of a lesson entry.
@@ -86,7 +94,7 @@ var lessonKeys = []string{"trigger", "situation", "wentWrong", "worked", "correc
 // LessonTriggers lists the triggers.
 var LessonTriggers = []LessonTrigger{
 	TriggerInputReply, TriggerSteering, TriggerFailedThenSucceeded,
-	TriggerReviewerAsk, TriggerRevertedPR, TriggerRecipe,
+	TriggerReviewerAsk, TriggerRevertedPR, TriggerRecipe, TriggerRepeatedAnswer, TriggerManagerFact,
 }
 
 func validateLesson(l *Lesson) error {
@@ -201,6 +209,8 @@ var triggerConfidence = map[LessonTrigger]float64{
 	TriggerReviewerAsk:         0.6,
 	TriggerRevertedPR:          0.7,
 	TriggerRecipe:              0.6,
+	TriggerRepeatedAnswer:      0.7,
+	TriggerManagerFact:         0.7,
 }
 
 // confidenceStep is how much each repeat sighting raises confidence, up to
@@ -284,6 +294,48 @@ func NewLessonEntry(c Candidate, d Draft) Entry {
 	return e
 }
 
+// RepeatedAnswerEntry is the proposed entry for a question people answered
+// the same way on several issues (TriggerRepeatedAnswer): "When an agent
+// asks “…”: <the answer>." The issues are its evidence, the answer its
+// correction (so a rejected one is not proposed again).
+func RepeatedAnswerEntry(question, answer string, issues []string) Entry {
+	return answerLessonEntry(TriggerRepeatedAnswer, question, answer, "answered the same way on", issues)
+}
+
+// ManagerFactEntry is the proposed entry for an earlier answer the
+// manager's drafts on several issues cited, where no project brief can
+// hold it (TriggerManagerFact). It is worded like a repeated answer, from
+// the same answer as its correction, so ProposeLesson takes a lesson for
+// the same answer, of either trigger, as the same lesson: it bumps that
+// one, or stays rejected with it.
+func ManagerFactEntry(question, answer string, issues []string) Entry {
+	return answerLessonEntry(TriggerManagerFact, question, answer, "the manager's drafts cited this answer on", issues)
+}
+
+// answerLessonEntry is a lesson whose text is an answer to an agent's
+// question; evidence says how the issues bear it out.
+func answerLessonEntry(trigger LessonTrigger, question, answer, evidence string, issues []string) Entry {
+	q := strings.TrimRight(boundText(oneLine(question), 300), " ")
+	a := boundText(oneLine(answer), 1200)
+	situation := "an agent asks “" + q + "”"
+	if len(issues) > 0 {
+		situation += " (" + evidence + " " + strings.Join(issues, ", ") + ")"
+	}
+	last := ""
+	if len(issues) > 0 {
+		last = issues[len(issues)-1]
+	}
+	cand := Candidate{Trigger: trigger, Issue: last, Situation: situation, Corrections: []string{answer}}
+	d := Draft{
+		Text:      boundText("When an agent asks “"+q+"”: "+sentence(a), MaxTextBytes),
+		Situation: boundText(situation, 600), Worked: a, DraftedBy: "template",
+	}
+	e := NewLessonEntry(cand, d)
+	e.Lesson.Evidence = max(len(issues), 1)
+	e.Tags = append(e.Tags, "answers")
+	return e
+}
+
 // approvalWords are replies that agree rather than correct.
 var approvalRe = regexp.MustCompile(`^(yes|yep|yeah|ok|okay|sure|go ahead|approved?|lgtm|sounds good|proceed|continue|looks good|thanks|thank you|done)\b`)
 
@@ -330,9 +382,13 @@ func LessonFingerprint(text string) string {
 }
 
 // Similarity is the Jaccard similarity of two texts' normalized word sets,
-// 0 (nothing shared, or either empty) to 1 (same words).
+// 0 (nothing shared, or either empty) to 1 (same words). Words a negation
+// governs count apart from the same words without one (signedWords), so
+// a text and its opposite ("Do not round totals to the cent" / "Round
+// totals to the cent") are not alike; texts without a negation score as
+// plain word sets do.
 func Similarity(a, b string) float64 {
-	return jaccard(words(a), words(b))
+	return jaccard(signedWords(a), signedWords(b))
 }
 
 func jaccard(x, y map[string]bool) float64 {
@@ -354,7 +410,7 @@ const DuplicateSimilarity = 0.6
 
 // sameLesson reports whether two (text, correction) pairs are the same
 // lesson: either pair of non-empty texts is at least DuplicateSimilarity
-// alike.
+// alike. A lesson and its opposite are not the same lesson (Similarity).
 func sameLesson(textA, corrA, textB, corrB string) bool {
 	if textA != "" && textB != "" && Similarity(textA, textB) >= DuplicateSimilarity {
 		return true

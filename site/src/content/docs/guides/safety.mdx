@@ -117,7 +117,8 @@ From strongest to weakest:
    - A run whose sandbox (or egress) is unavailable does not start.
 
    Set it per profile, or for all of them with `agent.isolation: process`.
-   See [Process isolation](/guides/isolation/).
+   It needs worktree mode (`workspace.worktree: true`). See
+   [Process isolation](/guides/isolation/).
 3. **`permission_mode: sandbox`.** It limits what the agent does without asking:
    - on Codex, it writes only to the workspace;
    - on Claude, it auto-accepts edits only;

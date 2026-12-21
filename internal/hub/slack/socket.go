@@ -143,8 +143,20 @@ func (c *Channel) session(ctx context.Context) error {
 }
 
 // dispatch handles an acknowledged envelope on its own goroutine (bounded;
-// a full pool answers nothing rather than blocking the connection).
+// a full pool answers nothing rather than blocking the connection). A
+// message event takes a goroutine only when it may answer a question
+// (thread.go): with drafts: personal the app hears every message in its
+// channels, and those must not crowd out button clicks.
 func (c *Channel) dispatch(ctx context.Context, env envelope) {
+	var thread eventMessage
+	var threadKey string
+	var threadRef requestRef
+	if env.Type == "events_api" {
+		var ok bool
+		if thread, threadKey, threadRef, ok = c.threadAnswer(env.Payload); !ok {
+			return
+		}
+	}
 	select {
 	case c.sem <- struct{}{}:
 	default:
@@ -161,6 +173,8 @@ func (c *Channel) dispatch(ctx context.Context, env envelope) {
 			c.handleInteractive(actCtx, env.Payload)
 		case "slash_commands":
 			c.handleSlashCommand(actCtx, env.Payload)
+		case "events_api":
+			c.answerFromThread(actCtx, thread, threadKey, threadRef)
 		}
 	}()
 }

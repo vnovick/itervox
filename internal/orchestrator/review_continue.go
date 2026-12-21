@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vnovick/itervox/internal/atomicfs"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/tracker"
@@ -363,16 +362,12 @@ func (o *Orchestrator) deliverReviewContinuation(ctx context.Context, rc *Review
 const PlanHandoffRole = "plan"
 
 // writeContinuationFile writes one handoff file of a continuation at the
-// given time and returns its path relative to the workspace. Worker
-// goroutine.
+// given time and returns its path relative to the workspace: through the
+// worktree's root (writeWorktreeFile), so a handoff directory the agent
+// pointed elsewhere is refused, never written into. Worker goroutine.
 func writeContinuationFile(wsPath string, at time.Time, role, body, identifier string) (string, bool) {
 	rel := handoffPathFor(handoffRunTimestamp(at), role)
-	abs := filepath.Join(wsPath, rel)
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-		slog.Warn("worker: cannot create the handoff dir for the "+role+" handoff", "identifier", identifier, "error", err)
-		return "", false
-	}
-	if err := atomicfs.WriteFile(abs, []byte(body), 0o644); err != nil {
+	if err := writeWorktreeFile(wsPath, filepath.ToSlash(rel), []byte(body), 0o644); err != nil {
 		slog.Warn("worker: cannot write the "+role+" handoff", "identifier", identifier, "error", err)
 		return "", false
 	}

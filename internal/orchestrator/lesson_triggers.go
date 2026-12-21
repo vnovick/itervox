@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -357,33 +355,24 @@ var (
 // notBefore in the workspace and returns what worked and how it was
 // verified, each bounded and redacted. Empty when there is none.
 func recipeFromHandoff(wsPath string, notBefore time.Time) (worked, verification string) {
-	if wsPath == "" {
+	root, names := listHandoffs(wsPath, func(n string) bool {
+		return strings.HasSuffix(n, ".md") && !strings.HasSuffix(n, ".partial.md")
+	})
+	if root == nil {
 		return "", ""
 	}
-	dir := filepath.Join(wsPath, HandoffDirRelPath)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", ""
-	}
-	var names []string
-	for _, e := range entries {
-		if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".md") && !strings.HasSuffix(e.Name(), ".partial.md") {
-			names = append(names, e.Name())
-		}
-	}
-	slices.Sort(names)
+	defer func() { _ = root.Close() }()
 	if len(names) == 0 {
 		return "", ""
 	}
-	path := filepath.Join(dir, names[len(names)-1])
-	if info, err := os.Stat(path); err != nil || info.ModTime().Before(notBefore.Add(-time.Second)) {
-		return "", "" // an earlier run's handoff
-	}
-	f, err := os.Open(path) //nolint:gosec // daemon-controlled workspace path
+	f, err := openInRoot(root, HandoffDirRelPath+"/"+names[len(names)-1], false)
 	if err != nil {
 		return "", ""
 	}
 	defer func() { _ = f.Close() }()
+	if info, err := f.Stat(); err != nil || info.ModTime().Before(notBefore.Add(-time.Second)) {
+		return "", "" // an earlier run's handoff
+	}
 	sections := handoffSections(io.LimitReader(f, recipeHandoffBytes))
 	clean := func(s string) string {
 		return boundUTF8(strings.Join(strings.Fields(logging.RedactString(s)), " "), recipeSectionBytes)

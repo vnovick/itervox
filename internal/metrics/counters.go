@@ -86,6 +86,7 @@ var (
 	tmuxSends       = newCounterVec("kind")
 	guardrailBlocks = newCounterVec("kind")
 	memoryFallbacks = newCounterVec("reason")
+	relatedFallback = newCounterVec("reason")
 	runTokens       = newCounterVec("kind")
 	prOutcomes      = newCounterVec("outcome")
 	egressDecisions = newCounterVec("outcome")
@@ -236,6 +237,17 @@ func MemoryEmbeddingFallback(reason string) { memoryFallbacks.get(reason).Add(1)
 // MemoryEmbeddingFallbackCount reads one fallback counter. A cross-package
 // test reader.
 func MemoryEmbeddingFallbackCount(reason string) uint64 { return memoryFallbacks.get(reason).Load() }
+
+// RelatedEmbeddingFallback counts one time related work's text matching
+// used BM25 where it fuses embeddings (docs/design/manager.md §3.2):
+// "not_ready" (a selection whose issue, or an issue it matched, had no
+// vector yet) or "timeout" / "error" (an embeddings request of an index
+// build failed).
+func RelatedEmbeddingFallback(reason string) { relatedFallback.get(reason).Add(1) }
+
+// RelatedEmbeddingFallbackCount reads one related-work fallback counter. A
+// cross-package test reader.
+func RelatedEmbeddingFallbackCount(reason string) uint64 { return relatedFallback.get(reason).Load() }
 
 // Egress decision outcomes for EgressDecision.
 const (

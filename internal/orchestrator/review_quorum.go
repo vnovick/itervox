@@ -6,8 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"time"
 
@@ -180,10 +179,12 @@ func ReviewerProfileChain(cfg *config.Config) []string {
 	return out
 }
 
-// ReviewDir is the per-issue directory reviewers write verdicts into. It is
+// ReviewRelDir is the per-issue directory reviewers write verdicts into,
+// relative to the workspace and slash-separated (every daemon read and
+// write in it goes through the worktree's root, worktree_files.go). It is
 // namespaced by profile so sequential reviewers cannot overwrite each other.
-func ReviewDir(workdir, identifier, profile string) string {
-	return filepath.Join(workdir, ".itervox", "review", identifier, profile)
+func ReviewRelDir(identifier, profile string) string {
+	return path.Join(".itervox", "review", identifier, profile)
 }
 
 // ReadReviewVerdict loads and normalizes the verdict a reviewer wrote for one
@@ -193,11 +194,19 @@ func ReviewDir(workdir, identifier, profile string) string {
 // reviewer finished without recording a judgement. The caller converts that
 // into a blocking verdict (see recordReviewVerdict), consistent with the
 // fail-closed rule in NormalizeReviewVerdict.
+//
+// The reviewer wrote the file, and the event loop reads it
+// (readFinishedVerdict), so it is read through the worktree's root
+// (readWorktreeFile): a symlink, a FIFO or anything but a regular file is
+// no verdict, never followed or waited on, and a file over
+// maxReviewVerdictBytes is refused.
 func ReadReviewVerdict(workdir, identifier, profile string, now time.Time) (ReviewVerdict, error) {
-	path := filepath.Join(ReviewDir(workdir, identifier, profile), ReviewVerdictFileName)
-	raw, err := os.ReadFile(path) //nolint:gosec // path is composed from daemon-controlled workdir + tracker identifier
+	raw, truncated, err := readWorktreeFile(workdir, path.Join(ReviewRelDir(identifier, profile), ReviewVerdictFileName), maxReviewVerdictBytes)
 	if err != nil {
 		return ReviewVerdict{}, fmt.Errorf("orchestrator: read review verdict: %w", err)
+	}
+	if truncated {
+		return ReviewVerdict{}, fmt.Errorf("orchestrator: read review verdict: larger than %d bytes", maxReviewVerdictBytes)
 	}
 	var parsed ReviewVerdict
 	if err := json.Unmarshal(raw, &parsed); err != nil {

@@ -37,6 +37,8 @@ func (s State) Clone() State {
 	c.RetryAttempts = copyRetryMap(s.RetryAttempts)
 	c.PausedIdentifiers = maps.Clone(s.PausedIdentifiers)
 	c.PauseReasons = maps.Clone(s.PauseReasons)
+	c.PauseNotes = maps.Clone(s.PauseNotes)
+	c.DispatchPaused.Stopped = cloneSlice(s.DispatchPaused.Stopped)
 	c.PausedSessions = copyPtrValueMap(s.PausedSessions)
 	c.IssueProfiles = maps.Clone(s.IssueProfiles)
 	c.IssueBackends = maps.Clone(s.IssueBackends)
@@ -71,7 +73,9 @@ func (s State) Clone() State {
 	c.ManagedPRs = maps.Clone(s.ManagedPRs) // value type, no reference fields
 	c.PREventDispatched = maps.Clone(s.PREventDispatched)
 	c.PREventBaselines = maps.Clone(s.PREventBaselines)
-	c.PROutcomes = maps.Clone(s.PROutcomes) // value type, no reference fields
+	c.PRLanes = clonePRLanes(s.PRLanes)       // #389
+	c.NeedsPerson = maps.Clone(s.NeedsPerson) // #389: value type, no reference fields
+	c.PROutcomes = maps.Clone(s.PROutcomes)   // value type, no reference fields
 	c.CronCursors = maps.Clone(s.CronCursors)
 	c.InferredDeps = copyInferredDepsMap(s.InferredDeps)
 	c.DepsOverrides = maps.Clone(s.DepsOverrides)

@@ -100,6 +100,20 @@ const (
 // adds 1/(rrfK + r).
 const rrfK = 60
 
+// FuseRanks is reciprocal rank fusion (k = 60) over rankings of n items:
+// each ranking lists item indexes, best first, and an item ranked r (from 1)
+// in one adds 1/(60 + r) to its score. An item no ranking lists scores 0.
+// Memory's hybrid search and related work's text matches share it.
+func FuseRanks(n int, rankings ...[]int) []float64 {
+	fused := make([]float64, n)
+	for _, ranking := range rankings {
+		for r, i := range ranking {
+			fused[i] += 1 / float64(rrfK+r+1)
+		}
+	}
+	return fused
+}
+
 // maxCandidateIDs bounds the candidate ids a selection records.
 const maxCandidateIDs = 100
 
@@ -252,13 +266,7 @@ func fuse(out []scored, qv Vector, vec VectorLookup) bool {
 	}
 	slices.SortStableFunc(bmList, byScore(func(i int) float64 { return out[i].score }))
 	slices.SortStableFunc(cosList, byScore(func(i int) float64 { return cos[i] }))
-	fused := make([]float64, n)
-	for r, i := range bmList {
-		fused[i] += 1 / float64(rrfK+r+1)
-	}
-	for r, i := range cosList {
-		fused[i] += 1 / float64(rrfK+r+1)
-	}
+	fused := FuseRanks(n, bmList, cosList)
 	for i := range out {
 		out[i].score = fused[i]
 	}
