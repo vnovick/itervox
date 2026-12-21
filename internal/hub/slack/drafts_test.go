@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -260,6 +261,14 @@ func textOf(s string) string {
 	return fmt.Sprintf("%d characters ending %q", len(runes), string(runes[max(0, len(runes)-3):]))
 }
 
+// sameText fails unless got is want, describing both with textOf.
+func sameText(t *testing.T, want, got, msg string) {
+	t.Helper()
+	if got != want {
+		assert.Fail(t, msg, "want %s, got %s", textOf(want), textOf(got))
+	}
+}
+
 // TestSlackDraftBoxKeepsAWholeNonASCIIDraft: a draft is bounded in
 // characters, as suggest_input bounds it, never in bytes. A long non-ASCII
 // draft the daemon accepted opens whole in its reply box, and Enter sends
@@ -302,6 +311,197 @@ func TestSlackDraftBoxKeepsAWholeNonASCIIDraft(t *testing.T) {
 	r.send(draftNotification("alpha", "ENG-3"))
 	again, _, _, _ := r.slack.snapshot()
 	assert.Len(t, again, len(posts), "nor posted in the thread, cut or whole")
+}
+
+// TestSlackTakesTheLongestFourByteDraftWhole: a reply is bounded in
+// characters, never in bytes. The daemon's longest draft in four-byte
+// characters (3000 characters, 12000 bytes: over 10 KiB) opens whole in
+// its reply box and Enter sends all of it as the person's answer; sent
+// from a person's own box as a thread message (drafts: personal) it
+// answers whole too. A reply over the bound is still refused, and uses
+// nothing up.
+func TestSlackTakesTheLongestFourByteDraftWhole(t *testing.T) {
+	longest := strings.Repeat("𝄞", suggestInputMaxChars)
+	require.Greater(t, len(longest), 10*1024, "more bytes than 10 KiB")
+	sent := func(t *testing.T, p *fakeProject) string {
+		t.Helper()
+		writes := p.writes()
+		require.Len(t, writes, 1, "one answer")
+		assert.Equal(t, "/api/v1/issues/ENG-1/provide-input", writes[0].Path)
+		var body struct{ Message, Via string }
+		require.NoError(t, json.Unmarshal([]byte(writes[0].Body), &body))
+		assert.Equal(t, "slack", body.Via)
+		return body.Message
+	}
+
+	t.Run("reply box", func(t *testing.T) {
+		r := newRig(t, func(c *Config) { c.Channels = map[string]string{"alpha": "C0ALPHA"} }, "alpha")
+		alpha := r.members.project("alpha")
+		alpha.set(func() { alpha.pending["ENG-1"] = "Which clef?" })
+		r.send(inputNotification("alpha", "ENG-1"))
+		alpha.set(func() { alpha.drafts["ENG-1"] = map[string]any{"text": longest} })
+		r.send(draftNotification("alpha", "ENG-1"))
+		draft := r.lastPost()
+		require.Equal(t, textOf(longest), textOf(replyInitial(draft)), "the box opens with the whole draft")
+		box := control(t, draft, actionReply)
+
+		r.click("e1", "U0ALLOWED", actionReply, box, strings.Repeat("𝄞", 10*1024+1), draft)
+		r.waitResponses(1)
+		assert.Empty(t, alpha.writes(), "a reply over the bound is refused")
+		r.click("e2", "U0ALLOWED", actionReply, box, replyInitial(draft), draft)
+		var responses []string
+		require.Eventually(t, func() bool {
+			_, _, responses, _ = r.slack.snapshot()
+			return len(alpha.writes()) > 0 || len(responses) > 1
+		}, 5*time.Second, 10*time.Millisecond)
+		assert.Len(t, responses, 1, "Enter on the whole draft is not refused: %q", responses)
+		sameText(t, longest, sent(t, alpha), "Enter sends the whole draft")
+	})
+	t.Run("thread message", func(t *testing.T) {
+		r, _, _ := newPersonalRig(t, nil, "alpha")
+		alpha := r.members.project("alpha")
+		question := askQuestion(t, r, "ENG-1", "Which clef?")
+		r.event("e1", threadEvent("C0ALPHA", "U0ALLOWED", question.TS, longest))
+		var refused []ephemeralMsg
+		require.Eventually(t, func() bool {
+			refused = r.slack.ephemeralsSnapshot()
+			return len(alpha.writes()) > 0 || len(refused) > 0
+		}, 5*time.Second, 10*time.Millisecond)
+		assert.Empty(t, refused, "the thread answer is not refused")
+		sameText(t, longest, sent(t, alpha), "the whole answer")
+	})
+}
+
+// draftShown is the draft text m shows: its sections from the one headed
+// "*Suggested answer*" up to the next block that is not a section, joined,
+// without the head line. Each section must be within Slack's limit, in
+// characters, and none may end inside an escaped &, < or >.
+func draftShown(t *testing.T, m postedMsg) string {
+	t.Helper()
+	var parts []string
+	for _, b := range m.Blocks {
+		text := ""
+		if b["type"] == "section" {
+			tb, _ := b["text"].(map[string]any)
+			text, _ = tb["text"].(string)
+		}
+		switch {
+		case len(parts) == 0 && !strings.HasPrefix(text, "*Suggested answer*"):
+			continue
+		case len(parts) > 0 && b["type"] != "section":
+			return shownBody(t, parts)
+		}
+		assert.LessOrEqual(t, utf8.RuneCountInString(text), maxSectionText, "a section is within Slack's limit")
+		if i := strings.LastIndex(text, "&"); i >= 0 {
+			assert.Contains(t, text[i:], ";", "a section never ends inside an escaped character")
+		}
+		parts = append(parts, text)
+	}
+	return shownBody(t, parts)
+}
+
+// sourcesShown is the sources line m shows ("" when it has none).
+func sourcesShown(m postedMsg) string {
+	for _, b := range m.Blocks {
+		if b["type"] != "context" {
+			continue
+		}
+		els, _ := b["elements"].([]any)
+		for _, e := range els {
+			el, _ := e.(map[string]any)
+			if text, _ := el["text"].(string); strings.HasPrefix(text, "Sources: ") {
+				return text
+			}
+		}
+	}
+	return ""
+}
+
+func shownBody(t *testing.T, parts []string) string {
+	t.Helper()
+	require.NotEmpty(t, parts, "the message shows a draft")
+	_, body, ok := strings.Cut(strings.Join(parts, ""), "\n")
+	require.True(t, ok, "the head is a line of its own")
+	return body
+}
+
+// TestSlackShowsTheWholeDraft: a draft is shown whole, never cut, in
+// characters as Slack counts them: a long non-ASCII draft and the daemon's
+// longest draft (escaped, so longer than one section holds) are shown in
+// full, in the question's thread and in the question's own message, over
+// as many sections as they need. Its sources line, bounded in characters
+// too, lists every source the daemon accepts.
+func TestSlackShowsTheWholeDraft(t *testing.T) {
+	long := strings.Repeat("д", 2000) // 4000 bytes
+	longest := strings.Repeat("<a & b>\n", suggestInputMaxChars/8-1) + "<a & b>."
+	require.Equal(t, suggestInputMaxChars, utf8.RuneCountInString(longest))
+	sources := make([]any, MaxDraftSources)
+	for i := range sources {
+		sources[i] = fmt.Sprintf("%d%s", i, strings.Repeat("и", MaxDraftSourceChars-1))
+	}
+
+	r := newRig(t, func(c *Config) { c.Channels = map[string]string{"alpha": "C0ALPHA"} }, "alpha")
+	alpha := r.members.project("alpha")
+	alpha.set(func() { alpha.pending["ENG-1"] = "Which database?" })
+	r.send(inputNotification("alpha", "ENG-1"))
+	alpha.set(func() {
+		alpha.drafts["ENG-1"] = map[string]any{"text": long, "draftedBy": "manager", "sources": sources}
+	})
+	r.send(draftNotification("alpha", "ENG-1"))
+	thread := r.lastPost()
+	require.NotEmpty(t, thread.ThreadTS, "the draft is in the question's thread")
+	sameText(t, long, draftShown(t, thread), "a long non-ASCII draft is shown whole")
+	line := sourcesShown(thread)
+	for i, s := range sources {
+		assert.True(t, strings.Contains(line, s.(string)), "source %d is listed (the line shows %s)", i, textOf(line))
+	}
+
+	alpha.set(func() {
+		alpha.pending["ENG-2"] = "Which hosts?"
+		alpha.drafts["ENG-2"] = map[string]any{"text": longest, "draftedBy": "manager"}
+	})
+	r.send(inputNotification("alpha", "ENG-2"))
+	question := r.lastPost()
+	sameText(t, escape(longest), draftShown(t, question), "the longest draft is shown whole, escaped")
+	assert.Equal(t, strings.Join(strings.Fields(longest), " "), replyInitial(question), "and its box opens with all of it")
+}
+
+// TestSectionTextsKeepEveryCharacter: a draft's text, laid out in
+// sections, keeps every character in order, each section within the
+// limit, and no section ends or starts inside an escaped &, < or > —
+// wherever the entities fall against the cut, with no line break or space
+// to cut at, and with every character an entity. Text cut short elsewhere
+// is cut in characters, as Slack counts them.
+func TestSectionTextsKeepEveryCharacter(t *testing.T) {
+	texts := []string{
+		strings.Repeat("&", MaxReplyChars),
+		strings.Repeat("д", MaxReplyChars),
+		strings.Repeat("a <b> & c\nd ", MaxReplyChars/12),
+	}
+	for pad := range 6 { // an entity across each position of the cut
+		texts = append(texts, strings.Repeat("x", maxSectionText-40-pad)+strings.Repeat("<&>", 400))
+	}
+	for i, raw := range texts {
+		for _, head := range []string{"*Suggested answer*\n", "*Suggested answer* (drafted by manager)\n"} {
+			text := escape(raw)
+			parts := sectionTexts(head, text)
+			require.Greater(t, len(parts), 1, "text %d needs more than one section", i)
+			assert.True(t, strings.Join(parts, "") == head+text, "text %d is kept whole, in order", i)
+			for j, p := range parts {
+				assert.LessOrEqual(t, utf8.RuneCountInString(p), maxSectionText, "text %d section %d", i, j)
+				if amp := strings.LastIndex(p, "&"); amp >= 0 {
+					assert.Contains(t, p[amp:], ";", "text %d section %d ends inside an entity", i, j)
+				}
+				for _, tail := range []string{"amp;", "lt;", "gt;", "mp;", "t;", ";"} {
+					if strings.HasPrefix(p, tail) {
+						t.Errorf("text %d section %d starts inside an entity: %q", i, j, p[:min(len(p), 8)])
+					}
+				}
+			}
+		}
+	}
+	assert.Equal(t, "дд…", truncate("дддд", 3))
+	assert.Equal(t, "дддд", truncate("дддд", 4))
 }
 
 // TestSlackDraftSourcesCountCharacters: a source is bounded in characters

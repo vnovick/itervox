@@ -122,6 +122,23 @@ func totalsRow(s orchestrator.State) *server.TotalsRow {
 
 // pauseReasonsMap is State.PauseReasons restricted to currently paused
 // issues (M6-close BH-M6-3); nil when none.
+// pauseNotesMap is StateSnapshot.PauseNotes (#375): the notes of issues
+// that are still paused.
+func pauseNotesMap(s orchestrator.State) map[string]server.PauseNoteRow {
+	var out map[string]server.PauseNoteRow
+	for id := range s.PausedIdentifiers {
+		n, ok := s.PauseNotes[id]
+		if !ok {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]server.PauseNoteRow)
+		}
+		out[id] = server.PauseNoteRow{Reason: n.Reason, By: n.By, At: n.At}
+	}
+	return out
+}
+
 func pauseReasonsMap(s orchestrator.State) map[string]string {
 	var out map[string]string
 	for id := range s.PausedIdentifiers {

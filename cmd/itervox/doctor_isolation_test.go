@@ -2,10 +2,13 @@ package main
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/config"
@@ -106,4 +109,42 @@ func TestDoctorEgressSection(t *testing.T) {
 	renderIsolationCheck(&b, c)
 	assert.False(t, c.Failing(), "no profile asks for egress: no failure")
 	assert.Contains(t, b.String(), "network: allowed (no profile sets egress: allowlist)")
+}
+
+// TestDoctorWarnsWhileIsolationRunsInDirectoryMode: process isolation in
+// directory mode fails the load, and doctor shows the error; with the
+// local opt-out agent.isolation_allow_directory_mode, doctor's Isolation
+// section says plainly what it allows, as a warning (the exit code is the
+// one worktree mode gets); in worktree mode it says nothing. It runs the
+// doctor checks on a real WORKFLOW.md, so the line that fills the report
+// from the loaded config is covered, not only the renderer.
+func TestDoctorWarnsWhileIsolationRunsInDirectoryMode(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("ITERVOX_API_TOKEN", "")
+	t.Setenv(config.UserSettingsEnv, "off")
+	prev := isolationMechanismReport
+	t.Cleanup(func() { isolationMechanismReport = prev })
+	isolationMechanismReport = func() []agent.IsolationMechanismStatus {
+		return []agent.IsolationMechanismStatus{{Name: "landlock"}}
+	}
+	dir := t.TempDir()
+	wf := filepath.Join(dir, "WORKFLOW.md")
+	write := func(workspace string) {
+		require.NoError(t, os.WriteFile(wf, []byte("---\nitervox_schema_version: 2\ntracker:\n  kind: local\n"+workspace+
+			"agent:\n  isolation: process\n---\nPrompt.\n"), 0o644))
+	}
+	write("")
+	report, _ := runDoctorChecks(wf, nil)
+	assert.Contains(t, report, `isolation "process" needs workspace.worktree: true`)
+
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".itervox"), 0o755))
+	require.NoError(t, os.WriteFile(config.LocalSettingsPath(wf), []byte(`{"agent": {"isolation_allow_directory_mode": true}}`), 0o644))
+	report, optOutCode := runDoctorChecks(wf, nil)
+	assert.Contains(t, report, "WARNING: agent.isolation_allow_directory_mode lets (default) run with isolation: process in directory mode")
+	assert.NotContains(t, report, "needs workspace.worktree")
+
+	write("workspace:\n  worktree: true\n")
+	report, worktreeCode := runDoctorChecks(wf, nil)
+	assert.NotContains(t, report, "WARNING: agent.isolation_allow_directory_mode")
+	assert.Equal(t, worktreeCode, optOutCode, "the warning does not change the exit code")
 }

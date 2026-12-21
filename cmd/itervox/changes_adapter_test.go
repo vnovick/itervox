@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -133,4 +134,79 @@ func TestRunContextNamesTheRunThatAsked(t *testing.T) {
 	rc = serveRunContext(t, adapter, "ENG-1")
 	assert.Equal(t, helper, rc.RunID, "the newest finished context is the helper's")
 	assert.Equal(t, asked, rc.PendingRunID, "after the helper exits, the context still names the run that asked")
+}
+
+// TestRunContextAfterRestartNamesTheRunThatAsked: run contexts are not
+// persisted, so after the daemon restarts an issue whose question still
+// waits has no run context of its own. The run context Slack reads still
+// reports the question and the run that asked it (persisted with the
+// question in input_required.json), so a Slack reply box signed for that
+// run before the restart still takes the person's answer instead of
+// saying the request was already handled.
+func TestRunContextAfterRestartNamesTheRunThatAsked(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Tracker.ActiveStates = []string{"Todo", "In Progress"}
+	cfg.Tracker.TerminalStates = []string{"Done", "Cancelled"}
+	cfg.Agent.MaxConcurrentAgents = 3
+	cfg.Agent.MaxConcurrentAgentsByState = map[string]int{}
+	cfg.Agent.MaxTurns = 2
+	cfg.Polling.IntervalMs = 20
+	cfg.Agent.Profiles = map[string]config.AgentProfile{"implementer": {Command: "claude", Instructions: "IMPLEMENTER-ROLE"}}
+	issue := domain.Issue{ID: "id1", Identifier: "ENG-1", Title: "Export", State: "In Progress"}
+	mt := tracker.NewMemoryTracker([]domain.Issue{issue}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	irFile := filepath.Join(t.TempDir(), "input_required.json")
+	// No input_required helper is configured: the worker asks, and nothing
+	// else runs on the issue.
+	runner := &helperRunner{release: make(chan struct{}), started: make(chan struct{})}
+	start := func() (*orchestrator.Orchestrator, func()) {
+		o := orchestrator.New(cfg, mt, runner, nil)
+		o.SetIssueProfile("ENG-1", "implementer")
+		o.SetInputRequiredFile(irFile)
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		done := make(chan struct{})
+		go func() { _ = o.Run(ctx); close(done) }()
+		var once sync.Once
+		return o, func() { once.Do(func() { cancel(); <-done }) }
+	}
+	waiting := func(o *orchestrator.Orchestrator) func() bool {
+		return func() bool { _, ok := o.Snapshot().InputRequiredIssues["ENG-1"]; return ok }
+	}
+
+	before, stop := start()
+	t.Cleanup(stop)
+	var asked string
+	require.Eventually(t, func() bool {
+		asked = askingRunID(before, "ENG-1")
+		return asked != "" && waiting(before)()
+	}, 20*time.Second, 10*time.Millisecond, "the worker asked its question")
+	rc := serveRunContext(t, changesAdapter{orch: before}, "ENG-1")
+	require.Equal(t, asked, rc.PendingRunID, "before the restart the context names the run that asked")
+	stop() // the daemon stops; input_required.json keeps the question
+
+	after, stopAfter := start()
+	t.Cleanup(stopAfter)
+	require.Eventually(t, waiting(after), 10*time.Second, 10*time.Millisecond, "the question still waits after the restart")
+	row, ok := changesAdapter{orch: after}.RunContext("ENG-1")
+	require.True(t, ok, "after the restart the waiting question still has a run context (the hub read run: null)")
+	raw, err := json.Marshal(row)
+	require.NoError(t, err)
+	var served servedRunContext
+	require.NoError(t, json.Unmarshal(raw, &served))
+	assert.Equal(t, asked, served.PendingRunID, "a reply still binds to the run that asked")
+	assert.Equal(t, asked, served.RunID, "the context is that run's, finished")
+	assert.False(t, served.Live)
+	assert.Equal(t, "Which database should the export use?", served.PendingInput)
+
+	// The person answers from Slack; the resumed run asks again. The newer
+	// question names its own run, so a box signed for the first one cannot
+	// answer it.
+	require.NoError(t, after.ProvideInputVia("ENG-1", "Postgres", "slack"))
+	var next string
+	require.Eventually(t, func() bool {
+		next = askingRunID(after, "ENG-1")
+		return next != "" && next != asked && waiting(after)()
+	}, 20*time.Second, 10*time.Millisecond, "the resumed run asked again")
+	require.Eventually(t, func() bool {
+		return serveRunContext(t, changesAdapter{orch: after}, "ENG-1").PendingRunID == next
+	}, 10*time.Second, 10*time.Millisecond, "the newer question names its own run, not %s", asked)
 }

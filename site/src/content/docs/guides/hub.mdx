@@ -128,11 +128,15 @@ and restart the hub.
 | `input_required` | `input_required` | every channel | never |
 | `guardrail_approval` | `input_required` with payload `kind: guardrail_approval` | every channel | never |
 | `input_suggested` | `input_suggested` (a drafted answer on a waiting question; with `hub.slack.drafts: personal`, Slack puts it in signed-in people's own message boxes) | `slack` | never |
+| `needs_person` | `needs_person` (a [PR lane](/guides/automations/#pr-lanes)'s kind reached its round cap: "ENG-12 needs a person (ci)"; the issue keeps running) | every channel | yes |
 | `run_failed` | `run_failed` | every channel | yes |
 | `review_verdict` | `review_verdict` | off | yes |
 | `pr_merged` | `pr_merged` | off | yes |
 | `lesson_proposed` | `lesson_proposed` | off | yes |
+| `brief_proposed` | `brief_proposed` (an answer the [manager](/guides/manager/) keeps using was proposed for a project brief: "web has a brief proposal to review") | off | yes |
 | `dispatch_paused` | `dispatch_paused` | off | yes |
+| `halted` | `halted` (a daemon was [halted](/guides/pause-and-feed/#halt-stop-every-agent-now): who, why and which agents stopped) | every channel | never |
+| `issue_stopped` | `issue_stopped` (one agent was stopped with a reason: who and why) | every channel | yes |
 
 There is no budget kind yet: an issue paused by its budget emits no feed
 event.
@@ -153,8 +157,8 @@ Slack, push and desktop always agree.
 week from the dashboard): its notifications are dropped, not delayed, until
 then.
 
-**Digests.** Urgent kinds (input required, guardrail approval) are sent at
-once. The others wait: the first one opens a window of
+**Digests.** Urgent kinds (input required, guardrail approval, a drafted
+answer, a halt) are sent at once. The others wait: the first one opens a window of
 `digest_interval_minutes` (default 15), and when it closes everything that
 arrived goes out as one digest per channel ("3 updates across 2 projects"),
 or as itself when it was alone. Digests are hub memory: a hub that stops

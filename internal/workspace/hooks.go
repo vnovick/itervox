@@ -134,6 +134,65 @@ func PortEnv(port int) []string {
 // PortEnvVar is the variable agents and hooks find their workspace port in.
 const PortEnvVar = "ITERVOX_PORT"
 
+// The run context a hook reads (#377). The daemon sets each one it knows
+// over any inherited value, and strips an inherited one it does not set
+// (hookEnv), so a stale export in its own environment never reaches a
+// hook. ITERVOX_ISSUE_IDENTIFIER and ITERVOX_RUN_ID carry the same values
+// an agent with allowed_actions gets under those names.
+const (
+	HookEnvIssueIdentifier = "ITERVOX_ISSUE_IDENTIFIER"
+	HookEnvIssueID         = "ITERVOX_ISSUE_ID"
+	HookEnvIssueURL        = "ITERVOX_ISSUE_URL"
+	HookEnvBranch          = "ITERVOX_BRANCH"
+	HookEnvRunID           = "ITERVOX_RUN_ID"
+	HookEnvProfile         = "ITERVOX_PROFILE"
+	HookEnvRunOutcome      = "ITERVOX_RUN_OUTCOME"
+)
+
+// hookRunContextKeys are the run context variables above.
+var hookRunContextKeys = []string{
+	HookEnvIssueIdentifier, HookEnvIssueID, HookEnvIssueURL, HookEnvBranch,
+	HookEnvRunID, HookEnvProfile, HookEnvRunOutcome,
+}
+
+// How the turn before an after_run hook ended (ITERVOX_RUN_OUTCOME).
+const (
+	OutcomeSucceeded     = "succeeded"
+	OutcomeFailed        = "failed"
+	OutcomeInputRequired = "input_required"
+	OutcomeCancelled     = "cancelled"
+	OutcomeTimedOut      = "timed_out"
+)
+
+// IssueHookEnv is the issue's part of a hook's run context (#377): its
+// identifier, tracker id and URL, and the workspace branch. Empty values
+// are left out.
+func IssueHookEnv(identifier, id, url, branch string) []string {
+	return hookVars(HookEnvIssueIdentifier, identifier, HookEnvIssueID, id, HookEnvIssueURL, url, HookEnvBranch, branch)
+}
+
+// RunHookEnv is a run's part (#377): its id and the profile it runs.
+func RunHookEnv(runID, profile string) []string {
+	return hookVars(HookEnvRunID, runID, HookEnvProfile, profile)
+}
+
+// OutcomeHookEnv is how the turn before an after_run hook ended (#377).
+func OutcomeHookEnv(outcome string) []string {
+	return hookVars(HookEnvRunOutcome, outcome)
+}
+
+// hookVars turns name, value pairs into NAME=value entries, leaving out an
+// empty value and one a process environment cannot hold (a NUL byte).
+func hookVars(pairs ...string) []string {
+	var out []string
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if v := pairs[i+1]; v != "" && !strings.ContainsRune(v, 0) {
+			out = append(out, pairs[i]+"="+v)
+		}
+	}
+	return out
+}
+
 type cappedOutput struct {
 	max       int
 	buf       []byte
@@ -171,11 +230,12 @@ func (b *cappedOutput) String() string {
 // every variable in itervoxEnvAllowlist whose process-level value is non-empty
 // is present, and overwrites any inherited duplicates so the daemon's view
 // wins over any pre-existing stale value (e.g. an operator who exported
-// ITERVOX_BIN in their shell rc).
+// ITERVOX_BIN in their shell rc). An inherited run context variable (#377)
+// is dropped: only the daemon's own value, from WithHookEnv, reaches a hook.
 func hookEnv(base []string) []string {
 	out := make([]string, 0, len(base)+len(itervoxEnvAllowlist))
 	for _, v := range base {
-		if isItervoxAllowlistKey(v) {
+		if isItervoxAllowlistKey(v) || hasEnvKey(v, hookRunContextKeys) {
 			continue
 		}
 		out = append(out, v)
@@ -189,9 +249,13 @@ func hookEnv(base []string) []string {
 }
 
 func isItervoxAllowlistKey(kv string) bool {
-	for _, key := range itervoxEnvAllowlist {
-		prefix := key + "="
-		if strings.HasPrefix(kv, prefix) {
+	return hasEnvKey(kv, itervoxEnvAllowlist)
+}
+
+// hasEnvKey reports whether the NAME=value entry kv names one of keys.
+func hasEnvKey(kv string, keys []string) bool {
+	for _, key := range keys {
+		if strings.HasPrefix(kv, key+"=") {
 			return true
 		}
 	}

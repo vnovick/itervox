@@ -252,16 +252,13 @@ func (o *Orchestrator) runPromptComponents(entry *RunEntry, set rules.Set, mem m
 // ComposeEvalPrompt (#201, a loaded config nobody else holds) share it, so
 // an eval and a dispatched run of one prompt version get one digest.
 func profilePromptComponents(cfg *config.Config, profile, backend string, reviewerRun bool, set rules.Set, mem memory.Selection, pb string) promptComponents {
-	c := promptComponents{rules: set, memory: mem, playbook: pb, template: cfg.PromptTemplate}
+	c := promptComponents{rules: set, memory: mem, playbook: pb, template: runBaseTemplate(cfg, profile, reviewerRun)}
 	if p, ok := cfg.Agent.Profiles[profile]; ok && profile != "" {
 		c.soul, c.instructions = p.Soul, p.Instructions
 		c.skills = packSkillsBlock(cfg.Packs, profile, p, backend)
 	}
 	if rp, ok := cfg.PackForProfile(profile); ok {
 		c.pack = rp.Ref() + "\n" + rp.LockHash
-	}
-	if (reviewerRun || isReviewerProfile(cfg, profile)) && cfg.Agent.ReviewerPrompt != "" {
-		c.template = cfg.Agent.ReviewerPrompt
 	}
 	return c
 }

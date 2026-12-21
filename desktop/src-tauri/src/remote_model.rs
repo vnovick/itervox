@@ -61,6 +61,22 @@ impl RemoteDaemonView {
         self.url().is_some() && self.hub_path.is_none()
     }
 
+    /// Its tunnel (or its host's hub) is up and its state was read: the
+    /// tray's Pause all, Resume all and Halt all count it (#213, #375).
+    pub fn reachable(&self) -> bool {
+        self.url().is_some() && matches!(self.health, Health::Ok(_))
+    }
+
+    /// All dispatch is paused on it (#213); a halt is a pause too.
+    pub fn dispatch_paused(&self) -> bool {
+        matches!(&self.health, Health::Ok(s) if s.dispatch_paused)
+    }
+
+    /// It is halted (#375).
+    pub fn halted(&self) -> bool {
+        matches!(&self.health, Health::Ok(s) if s.halted)
+    }
+
     pub fn status_line(&self) -> String {
         let Some(t) = &self.tunnel else {
             return "not connected".into();
@@ -78,6 +94,9 @@ impl RemoteDaemonView {
                 let w = st.waiting_for_input().count();
                 if w > 0 {
                     parts.push(format!("{w} need{} input", if w == 1 { "s" } else { "" }));
+                }
+                if let Some(p) = crate::model::pause_word(st) {
+                    parts.push(p.into());
                 }
                 if self.hub_path.is_some() {
                     parts.push("via hub".into());

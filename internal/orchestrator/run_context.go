@@ -432,9 +432,30 @@ type RunContextView struct {
 	Playbook string
 }
 
+// waitingRunContext is the context of the run that asked a waiting
+// question, for an issue with no context kept: run contexts are
+// session-scoped, so after a restart a question persisted with its run
+// (InputRequiredEntry.RunID) has none. That run finished by asking; the
+// view reports it, so a reply bound to it (Slack's reply box) still
+// reaches the question. ok is false for a question that names no run (one
+// rehydrated from the tracker: nothing a reply could be bound to) and for
+// a guardrail approval, which belongs to its live run.
+func waitingRunContext(identifier string, in *InputRequiredEntry) (RunContext, bool) {
+	if in == nil || in.RunID == "" || in.GuardrailApprovalID != "" {
+		return RunContext{}, false
+	}
+	kind := "worker"
+	if in.Reviewer {
+		kind = "reviewer"
+	}
+	return RunContext{RunID: in.RunID, Identifier: identifier, ProfileName: in.ProfileName,
+		Backend: in.Backend, Kind: kind, Outcome: string(TerminalInputRequired)}, true
+}
+
 // RunContext returns identifier's run context from the published snapshot.
 // Safe from any goroutine; it copies only what it returns. ok is false when
-// the issue has neither a running run nor a kept finished context.
+// the issue has neither a running run, nor a kept finished context, nor a
+// waiting question that names the run that asked it (waitingRunContext).
 func (o *Orchestrator) RunContext(identifier string) (RunContextView, bool) {
 	o.snapMu.RLock()
 	defer o.snapMu.RUnlock()
@@ -459,7 +480,11 @@ func (o *Orchestrator) RunContext(identifier string) (RunContextView, bool) {
 			}
 		}
 		if !found {
-			return RunContextView{}, false
+			rc, ok := waitingRunContext(identifier, snap.InputRequiredIssues[identifier])
+			if !ok {
+				return RunContextView{}, false
+			}
+			v.RunContext = rc
 		}
 		v.Kind = cmp.Or(v.Kind, "worker")
 	}

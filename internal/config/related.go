@@ -47,3 +47,43 @@ func parseRelatedConfig(m map[string]any) RelatedConfig {
 		MaxAgeDays:  min(positiveIntField(m, "max_age_days", DefaultRelatedMaxAgeDays), MaxRelatedMaxAgeDays),
 	}
 }
+
+// EmbeddingsWarning is the one line itervox doctor prints about
+// memory.embeddings, "" when nothing applies. With memory.search: hybrid,
+// memory search (memory on) and related work (related.enabled) use the
+// same settings, so the line names every feature it affects:
+//
+//   - related work on and no memory.embeddings.endpoint: related work
+//     matches issues by words alone (memory search too, when on);
+//   - an endpoint whose api_key names an unset variable: the requests
+//     carry no key, and each feature falls back to words alone if the
+//     server needs one (memory alone: EmbeddingsKeyWarning).
+//
+// Neither changes doctor's exit code.
+func (c *Config) EmbeddingsWarning() string {
+	m := c.Memory
+	if m.Search != MemorySearchHybrid {
+		return ""
+	}
+	switch {
+	case m.Embeddings.Endpoint == "":
+		if !c.Related.Enabled {
+			return ""
+		}
+		who := "related work matches issues by words alone"
+		if m.Enabled {
+			who = "related work and memory search match by words alone"
+		}
+		return "memory.search is hybrid but memory.embeddings.endpoint is not set: " + who
+	case m.Embeddings.APIKeyUnsetVar == "":
+		return ""
+	case !c.Related.Enabled:
+		return m.EmbeddingsKeyWarning()
+	}
+	who := "related work falls"
+	if m.Enabled {
+		who = "memory search and related work fall"
+	}
+	return "memory.embeddings.api_key names $" + m.Embeddings.APIKeyUnsetVar +
+		", which is not set: embeddings requests carry no key, and " + who + " back to words alone if the server needs one"
+}

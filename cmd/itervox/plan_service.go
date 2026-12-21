@@ -165,6 +165,9 @@ func (s *planService) StartPlan(ctx context.Context, identifier, note string) (i
 	if s.orch != nil && s.orch.AdmissionClosed() {
 		return issueplan.Plan{}, server.ErrDraining
 	}
+	if s.orch != nil && s.orch.Halted() { // #375: a draft runs the planner's agent
+		return issueplan.Plan{}, server.ErrHalted
+	}
 	if s.issueHasLiveRun(identifier) {
 		return issueplan.Plan{}, issueplan.ErrRunLive
 	}

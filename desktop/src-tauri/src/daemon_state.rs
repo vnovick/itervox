@@ -78,6 +78,9 @@ pub struct StateSummary {
     /// All dispatch is paused (#213: `dispatchPaused` is not null): running
     /// agents continue, nothing new starts.
     pub dispatch_paused: bool,
+    /// The pause is a halt (#375: `dispatchPaused.halt`): every agent that
+    /// was running was stopped, and nothing starts until it is resumed.
+    pub halted: bool,
     /// System visibility: the live local runs' resident memory in bytes
     /// (`system.runs.rssBytes`), 0 when unknown.
     pub runs_rss_bytes: u64,
@@ -195,7 +198,8 @@ struct RawState {
     /// Absent on daemons older than the "Needs you" lane.
     needs_you: Option<Vec<NeedsYou>>,
     recent_failures: Option<Vec<RawFailure>>,
-    /// #213: null (or absent, on older daemons) unless paused.
+    /// #213: null (or absent, on older daemons) unless paused; #375 adds
+    /// `halt: true` for a halt.
     dispatch_paused: Option<serde_json::Value>,
     /// System visibility (absent on daemons without the run monitor).
     system: Option<RawSystem>,
@@ -239,6 +243,7 @@ pub fn parse_state(body: &[u8]) -> Result<StateSummary, String> {
         raw.running.map(|r| r.len()).unwrap_or(0)
     };
     let system = raw.system.unwrap_or_default();
+    let pause = raw.dispatch_paused.filter(serde_json::Value::is_object);
     let input = raw.input_required.unwrap_or_default();
     let needs_you = match raw.needs_you {
         Some(rows) => rows
@@ -258,7 +263,12 @@ pub fn parse_state(body: &[u8]) -> Result<StateSummary, String> {
             free_bytes: system.machine.disk.map(|d| d.free_bytes).unwrap_or(0),
             critical: system.machine.disk_critical,
         }),
-        dispatch_paused: raw.dispatch_paused.is_some_and(|v| v.is_object()),
+        halted: pause
+            .as_ref()
+            .and_then(|p| p.get("halt"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+        dispatch_paused: pause.is_some(),
         project_name: raw.project_name,
         running,
         retrying: counts.retrying,
@@ -383,6 +393,27 @@ mod tests {
             !parse_state(b"{}").unwrap().dispatch_paused,
             "an older daemon is not paused"
         );
+        assert!(!paused.halted, "a plain pause is not a halt");
+    }
+
+    /// #375: a halt is the pause with `halt: true`; it is paused too.
+    #[test]
+    fn reads_the_halt() {
+        let halted = parse_state(
+            br#"{"dispatchPaused": {"reason": "Halted from the Itervox app", "pausedAt": "t", "halt": true, "by": "token:me", "stopped": ["ENG-1"]}}"#,
+        )
+        .unwrap();
+        assert!(halted.dispatch_paused && halted.halted);
+        for body in [
+            br#"{"dispatchPaused": {"pausedAt": "t", "halt": false}}"#.as_slice(),
+            br#"{"dispatchPaused": {"pausedAt": "t", "halt": "yes"}}"#,
+            br#"{"dispatchPaused": null}"#,
+            br#"{"dispatchPaused": true}"#,
+            b"{}",
+        ] {
+            let s = parse_state(body).unwrap();
+            assert!(!s.halted, "{}", String::from_utf8_lossy(body));
+        }
     }
 
     /// System visibility: the live runs' memory and the low-disk warning;

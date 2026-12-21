@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,23 +17,11 @@ import (
 
 // diff.go — #215: a worktree's changes against the merge base with its
 // base branch, for GET /api/v1/issues/{identifier}/diff and the run
-// context's changed files. Every git call goes through gitexec (readGit);
-// callers run these off the event loop under a timeout.
-
-// readGit is a read-only git call in a worktree an agent may be writing to
-// at the same time (a live run's). It never writes the index: `git diff`
-// refreshes the index by default, taking index.lock and rewriting the file,
-// whenever a tracked file's stat changed but not its content, and optional
-// locks off do not stop that (git 2.43), so diff.autoRefreshIndex is off
-// too. A refresh would make the agent's own `git add` fail on the lock, and
-// a diff killed by its timeout would leave the lock behind. The summary is
-// the same either way: --numstat compares content, and statuses are read
-// only for its paths.
-func readGit(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	cmd := gitexec.Command(ctx, dir, append([]string{"-c", "diff.autoRefreshIndex=false"}, args...)...)
-	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
-	return cmd
-}
+// context's changed files. Every git call is a gitexec.ReadCommand, which
+// never writes the worktree's index (an agent may be writing to it at the
+// same time); the file list comes from --numstat, which compares content,
+// and statuses are read only for its paths. Callers run these off the event
+// loop under a timeout.
 
 // Diff errors.
 var (
@@ -97,9 +84,14 @@ type FileDiff struct {
 // DiffAgainstBase lists the worktree's changes against the merge base of
 // HEAD with the first of bases that has one.
 func DiffAgainstBase(ctx context.Context, wsPath string, bases []string) (DiffSummary, error) {
-	if out, err := readGit(ctx, wsPath, "rev-parse", "--is-inside-work-tree").Output(); err != nil || strings.TrimSpace(string(out)) != "true" {
+	if out, err := gitexec.ReadCommand(ctx, wsPath, "rev-parse", "--is-inside-work-tree").Output(); err != nil || strings.TrimSpace(string(out)) != "true" {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return DiffSummary{}, ctxErr
+		}
+		if gitexec.Refused(err) {
+			// A worktree the daemon does not run git in is there: say why,
+			// never "no work tree".
+			return DiffSummary{}, err
 		}
 		return DiffSummary{}, ErrNotWorkTree
 	}
@@ -108,7 +100,7 @@ func DiffAgainstBase(ctx context.Context, wsPath string, bases []string) (DiffSu
 		if b == "" || strings.HasPrefix(b, "-") {
 			continue
 		}
-		out, err := readGit(ctx, wsPath, "merge-base", b, "HEAD").Output()
+		out, err := gitexec.ReadCommand(ctx, wsPath, "merge-base", b, "HEAD").Output()
 		if err == nil && strings.TrimSpace(string(out)) != "" {
 			sum.Base, sum.MergeBase = b, strings.TrimSpace(string(out))
 			break
@@ -120,11 +112,11 @@ func DiffAgainstBase(ctx context.Context, wsPath string, bases []string) (DiffSu
 	if sum.MergeBase == "" {
 		return DiffSummary{}, ErrDiffBaseNotFound
 	}
-	numstat, err := readGit(ctx, wsPath, "diff", "--no-renames", "--no-ext-diff", "--numstat", "-z", sum.MergeBase, "--").Output()
+	numstat, err := gitexec.ReadCommand(ctx, wsPath, "diff", "--no-renames", "--no-ext-diff", "--numstat", "-z", sum.MergeBase, "--").Output()
 	if err != nil {
 		return DiffSummary{}, fmt.Errorf("workspace: diff --numstat: %w", err)
 	}
-	nameStatus, err := readGit(ctx, wsPath, "diff", "--no-renames", "--no-ext-diff", "--name-status", "-z", sum.MergeBase, "--").Output()
+	nameStatus, err := gitexec.ReadCommand(ctx, wsPath, "diff", "--no-renames", "--no-ext-diff", "--name-status", "-z", sum.MergeBase, "--").Output()
 	if err != nil {
 		return DiffSummary{}, fmt.Errorf("workspace: diff --name-status: %w", err)
 	}
@@ -136,7 +128,7 @@ func DiffAgainstBase(ctx context.Context, wsPath string, bases []string) (DiffSu
 		}
 		sum.Files = append(sum.Files, f)
 	}
-	untracked, err := readGit(ctx, wsPath, "ls-files", "--others", "--exclude-standard", "-z").Output()
+	untracked, err := gitexec.ReadCommand(ctx, wsPath, "ls-files", "--others", "--exclude-standard", "-z").Output()
 	if err != nil {
 		return DiffSummary{}, fmt.Errorf("workspace: ls-files --others: %w", err)
 	}
@@ -213,7 +205,7 @@ func untrackedFile(wsPath, rel string) DiffFile {
 	if err != nil || !info.Mode().IsRegular() {
 		return f
 	}
-	fh, err := openRegular(full)
+	fh, err := openRegular(full, info)
 	if err != nil {
 		return f
 	}
@@ -247,16 +239,17 @@ func sniffBinary(fh io.Reader) bool {
 // errNotRegular: openRegular found something other than a regular file.
 var errNotRegular = errors.New("workspace: not a regular file")
 
-// openRegular opens path for reading when it is a regular file, and never
-// blocks: the caller checked the type by name, but an agent writing its
-// worktree can swap a FIFO in after that, and a plain open of a FIFO waits
-// for a writer, which no context interrupts.
-func openRegular(path string) (*os.File, error) {
+// openRegular opens path for reading when it is still the regular file
+// checked (checked, from os.Lstat), and never blocks: an agent writing its
+// worktree can swap a FIFO in after the check (a plain open of a FIFO waits
+// for a writer, which no context interrupts), or a symlink to a file of
+// the daemon's, which the open would follow.
+func openRegular(path string, checked os.FileInfo) (*os.File, error) {
 	fh, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
-	if fi, err := fh.Stat(); err != nil || !fi.Mode().IsRegular() {
+	if fi, err := fh.Stat(); err != nil || !fi.Mode().IsRegular() || !os.SameFile(checked, fi) {
 		_ = fh.Close()
 		return nil, errNotRegular
 	}
@@ -303,7 +296,7 @@ func FileDiffAgainst(ctx context.Context, wsPath string, sum DiffSummary, file s
 		cmdArgs = []string{"diff", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", sum.MergeBase, "--", f.Path}
 	}
 	capped := &cappedBuffer{limit: maxBytes}
-	cmd := readGit(ctx, wsPath, cmdArgs...)
+	cmd := gitexec.ReadCommand(ctx, wsPath, cmdArgs...)
 	cmd.Stdout = capped
 	if err := cmd.Run(); err != nil {
 		// --no-index exits 1 when the files differ, which they always do.

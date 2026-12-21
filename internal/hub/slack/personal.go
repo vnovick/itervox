@@ -54,8 +54,8 @@ func (c *Channel) signedIn() []personToken {
 }
 
 // personalDraftText is the draft as the text of a person's own message:
-// the reply box's (one line, at most 3000 bytes), escaped for Slack, so it
-// cannot mention a channel or a person.
+// the reply box's (one line, at most MaxReplyChars characters), escaped
+// for Slack, so it cannot mention a channel or a person.
 func personalDraftText(d *draftView) string { return escape(draftInitialValue(d)) }
 
 // sendPersonalDraft delivers an input_suggested notification with drafts:

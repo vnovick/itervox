@@ -73,12 +73,18 @@ var SettingFields = []SettingField{
 	{Key: "agent.egress_defaults", Type: TypeBoolean, Group: "Core", Default: true,
 		Label:       "Egress defaults",
 		Description: "Add the backend's model API hosts and the package registries (npm, PyPI, Go proxy, crates.io, RubyGems) to every egress allowlist. Read at load time."},
+	{Key: "agent.handoff_budget_bytes", Type: TypeInteger, Group: "Core", Default: DefaultHandoffBudgetBytes, Minimum: ptr(0),
+		Label:       "Handoff block budget (bytes)",
+		Description: "Most bytes of prior handoffs inlined in each run's prompt. The newest and the first (the design) are always kept; the ones between are dropped from the oldest. 0: the default."},
 	{Key: "agent.inline_input", Type: TypeBoolean, Group: "Core", Default: false, Live: true,
 		Label:       "Inline input via tracker comments",
 		Description: "When an agent asks for input, the tracker issue is the only place to reply (the dashboard reply box is hidden)."},
 	{Key: "agent.isolation", Type: TypeString, Group: "Core", Default: "none", Enum: []string{"none", "process"},
 		Label:       "Isolation",
 		Description: "Default for profiles that do not set isolation: none, or process (the agent runs in an OS sandbox: bubblewrap or Landlock on Linux, sandbox-exec on macOS; the run does not start when none works). Read at load time."},
+	{Key: "agent.isolation_allow_directory_mode", Type: TypeBoolean, Group: "Core", Default: false,
+		Label:       "Isolation in directory mode",
+		Description: "Lets isolation: process load with workspace.worktree: false, and itervox run --worktree=false work in the checkout itself. There the workspace's repository is the agent's own, and Itervox's own git uses its settings, which can run programs outside the sandbox; prefer workspace.worktree: true. Honoured only in .itervox/settings.local.jsonc. Read at load time."},
 	{Key: "agent.push", Type: TypeString, Group: "Core", Default: "agent", Enum: []string{"agent", "daemon"},
 		Label:       "Push",
 		Description: "Default for profiles that do not set push: agent (the agent pushes, under the guardrails), or daemon (patches only: the agent gets no forge credentials and Itervox pushes after its checks; needs guardrails.enabled). Read at load time."},
@@ -299,6 +305,11 @@ var SettingFields = []SettingField{
 	{Key: "polling.rate_limit_reserve_percent", Type: TypeInteger, Group: "Polling", Default: DefaultRateLimitReservePercent, Minimum: ptr(0),
 		Label:       "Rate-limit reserve (%)",
 		Description: "Share of the tracker's request budget held back for writes. 0: off."},
+
+	// ── pr_lanes (#389) ────────────────────────────────────────────────────
+	{Key: "pr_lanes", Type: TypeArray, Items: TypeObject, Group: "PR lanes",
+		Label:       "PR lanes",
+		Description: "Groups of automations that share a pull request: [{\"id\": \"pr-fix\", \"automations\": [\"check-done\", \"review-changes\"], \"max_rounds\": {\"default\": 2}}]. Keys: id and automations (required; rules with a pr_check_completed, pr_synchronized, pr_review_submitted, pr_mergeable_changed, cron or tracker_comment_added trigger), concurrency (per_pr), coalesce (true), coalesce_window_seconds (60), once_per_head (true), max_rounds ({\"default\": n, \"per_kind\": {kind: n}}, 0: unlimited) and on_cap (needs_person). A settings file sets the whole list. Read at load time."},
 
 	// ── hub ────────────────────────────────────────────────────────────────
 	{Key: "hub.bind", Type: TypeString, Group: "Hub", Default: DefaultHubBind,

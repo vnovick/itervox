@@ -388,7 +388,7 @@ func main() {
 		case "knowledge": // the project brief
 			runKnowledge(os.Args[2:])
 			return
-		case "watch", "logs", "pause", "resume", "dispatch", "workers", "reply", "approve", "evidence": // #120, #240
+		case "watch", "logs", "pause", "resume", "halt", "dispatch", "workers", "reply", "approve", "evidence": // #120, #240, #375
 			runClientCommand(os.Args[1], os.Args[2:])
 			return
 		case "--version", "-version":
@@ -639,6 +639,7 @@ func main() {
 		cfg := loaded
 		logFrontMatterReport(*workflowPath, cfg.FrontMatter) // #239: once per notice
 		maybeStartHub(ctx, cfg, *workflowPath, noHubFlag)    // #228: once, outside the event loop
+		logIsolationDirectoryMode(cfg)
 		firstIter = false
 		reloadAttempt = 0         // reset on every successful load
 		publishConfigInvalid(nil) // clear the banner
@@ -938,6 +939,8 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 		orch.SetSpendFile(filepath.Join(logDir, "issue_spend.json"))                        // #136
 		orch.SetPROutcomesFile(filepath.Join(logDir, "pr_outcomes.json"))                   // outcome visibility
 		orch.SetPREventsFile(filepath.Join(logDir, "pr_events.json"))                       // #173
+		orch.SetPRLanesFile(filepath.Join(logDir, "pr_lanes.json"))                         // #389
+		orch.SetNeedsPersonFile(filepath.Join(logDir, "needs_person.json"))                 // #389
 		orch.SetDeferredStateMovesFile(filepath.Join(logDir, "deferred_state_moves.json"))  // #177
 		orch.SetReviewContinuationsFile(filepath.Join(logDir, "review_continuations.json")) // review and continue
 		orch.SetFeedFile(filepath.Join(logDir, "feed.jsonl"))                               // #213
@@ -977,6 +980,9 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	// The plan gate (agent.plan_required_labels): approvals from the plan
 	// files, and drafts for the issues it holds.
 	seedPlanGate(orch, cfg.Agent.PlanRequiredLabels, planSvc.store)
+	// What an approved plan's checks require of each run: from the plan
+	// files, never the worktree.
+	orch.SetPlanChecksSource(planChecksSource(planSvc.store))
 	wireRelatedWork(orch, cfg, tr, listsLocally, planSvc.store) // related work (docs/design/manager.md §3)
 	if len(cfg.Agent.PlanRequiredLabels) > 0 {
 		orch.SetPlanRequiredHook(planSvc.planRequired)
@@ -1902,24 +1908,8 @@ func runAction(args []string) {
 // (1..memory.MaxSearchLimit, default memory.DefaultSearchLimit): the
 // server's own bounds.
 func memorySearchActionArgs(args []string, stderr io.Writer) (string, int, error) {
-	fs := flag.NewFlagSet("action memory-search", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	query := fs.String("query", "", "what to look for in Itervox memory")
-	limit := fs.Int("limit", memory.DefaultSearchLimit, fmt.Sprintf("most results (1-%d)", memory.MaxSearchLimit))
-	if err := fs.Parse(args); err != nil {
-		return "", 0, err
-	}
-	q := strings.TrimSpace(*query)
-	if q == "" {
-		return "", 0, errors.New("--query is required")
-	}
-	if len(q) > memory.MaxSearchQueryBytes {
-		return "", 0, fmt.Errorf("--query must be at most %d bytes", memory.MaxSearchQueryBytes)
-	}
-	if *limit < 1 || *limit > memory.MaxSearchLimit {
-		return "", 0, fmt.Errorf("--limit must be between 1 and %d", memory.MaxSearchLimit)
-	}
-	return *query, *limit, nil
+	return queryActionArgs("memory-search", "what to look for in Itervox memory", args, stderr,
+		memory.MaxSearchQueryBytes, memory.DefaultSearchLimit, memory.MaxSearchLimit)
 }
 
 // maxAgentActionResponseBytes bounds the response an action prints.

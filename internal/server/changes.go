@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/vnovick/itervox/internal/apitokens"
+	"github.com/vnovick/itervox/internal/gitexec"
 	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/sysmon"
 )
@@ -203,7 +204,11 @@ type ChangesClient interface {
 
 // writeChangesError maps a ChangesClient error to its response.
 func writeChangesError(w http.ResponseWriter, err error) {
+	var refused *gitexec.RefusedError
 	switch {
+	case errors.As(err, &refused):
+		// The worktree is there, but Itervox does not run git in it.
+		writeError(w, http.StatusConflict, "git_refused", "Itervox does not run git in this worktree: "+refused.Reason())
 	case errors.Is(err, ErrNoWorktree):
 		writeError(w, http.StatusNotFound, "no_worktree", "the issue has no worktree")
 	case errors.Is(err, ErrDiffBaseNotFound):

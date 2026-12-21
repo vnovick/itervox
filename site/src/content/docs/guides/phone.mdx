@@ -159,13 +159,18 @@ The phone app has these pages:
   waiting for an answer — questions, guardrail approvals and pushes held as
   [pipeline changes](/guides/lanes/), with the files they change — and
   recent failed runs, oldest first.
-- **Projects**: every project on the hub with its health and counts.
+- **Projects**: every project on the hub with its health and counts. With
+  an operator token, each project that runs agents has **Halt**, which
+  stops every agent in that project now (it asks first, with an optional
+  reason; see [Halt](/guides/pause-and-feed/#halt-stop-every-agent-now)).
+  A halted project says so, with the reason.
 - **An issue** (`/hub/p/{project}/m/{issue}`): what the run is doing now,
   the question with a reply box, or **Approve** and **Reject** for a
   guardrail approval, the steering chips and a message box for a running
-  agent, and **Pause dispatch** / **Resume dispatch** for the project. These
-  are the dashboard's own controls over the project's API through the hub,
-  with your phone's token's scope.
+  agent, **Pause this issue** for a running agent (it stops that agent and
+  asks for an optional reason), and **Pause dispatch** / **Resume dispatch**
+  for the project. These are the dashboard's own controls over the
+  project's API through the hub, with your phone's token's scope.
 - **This phone**: turn notifications on, and see or remove every device the
   hub pushes to.
 

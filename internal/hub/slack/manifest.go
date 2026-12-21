@@ -37,7 +37,7 @@ var PersonalBotEvents = []string{"message.channels", "message.groups", "message.
 // scheduling a message; that it also covers drafts is not confirmed.
 var PersonalUserScopes = []string{"chat:write"}
 
-// SlashCommand is the steering command.
+// SlashCommand is the steer, stop and halt command.
 const SlashCommand = "/itervox"
 
 // AppManifest is a Slack app manifest (the fields Itervox sets).
@@ -115,18 +115,19 @@ func Manifest() AppManifest {
 	return AppManifest{
 		DisplayInformation: ManifestDisplay{
 			Name:        "Itervox",
-			Description: "Itervox hub: agent questions, approvals and steering",
+			Description: "Itervox hub: agent questions, approvals, steering and stops",
 			LongDescription: "Your own Itervox hub's Slack app. It posts when an agent needs input, a guardrail " +
 				"needs approval, a run fails or a review lands, takes your reply or decision back to the " +
-				"project, and steers a running agent with /itervox steer. It connects over Socket Mode from " +
+				"project, steers a running agent with /itervox steer, and stops one agent with /itervox stop " +
+				"or every agent in a project with /itervox halt. It connects over Socket Mode from " +
 				"the machine that runs the hub, so no inbound port or public URL is needed.",
 			BackgroundColor: "#1f2937",
 		},
 		Features: ManifestFeatures{
 			BotUser: ManifestBotUser{DisplayName: "Itervox"},
 			SlashCommands: []ManifestCommand{{
-				Command: SlashCommand, Description: "Steer a running Itervox agent",
-				UsageHint: "steer [project/]ISSUE text",
+				Command: SlashCommand, Description: "Steer, stop or halt Itervox agents",
+				UsageHint: "steer [project/]ISSUE text | stop [project/]ISSUE [reason] | halt [project] [reason]",
 			}},
 		},
 		OAuthConfig: ManifestOAuth{Scopes: ManifestScopes{Bot: slices.Clone(BotScopes)}},

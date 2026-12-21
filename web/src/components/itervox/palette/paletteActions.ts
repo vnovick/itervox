@@ -2,13 +2,24 @@
 // passes null (or false) for what is unavailable — no capability, not the
 // scope for it, nothing to act on — and the action is left out.
 
+import { haltResumeLine } from '../../../lib/haltModel';
 import type { Command } from './paletteModel';
 
 export interface PaletteActionContext {
   /** Opens the New task dialog (operator scope); null hides it. */
   newTask: (() => void) | null;
-  /** The dispatch pause (capability + operator scope); null hides it. */
-  dispatch: { paused: boolean; set: (paused: boolean) => void } | null;
+  /**
+   * The dispatch pause (capability + operator scope); null hides it. `halt`
+   * is set while the pause is a halt (#375): resuming ends it, and the
+   * issues it stopped stay paused.
+   */
+  dispatch: {
+    paused: boolean;
+    set: (paused: boolean) => void;
+    halt?: { stopped: number };
+  } | null;
+  /** #375 — opens the halt confirm (capability + operator scope, not halted); null hides it. */
+  halt: (() => void) | null;
   theme: { current: 'light' | 'dark'; toggle: () => void } | null;
   /**
    * Hub projects to switch to: the others the switcher lists, empty unless
@@ -33,7 +44,7 @@ export function actionCommands(ctx: PaletteActionContext): Command[] {
     out.push({ id: 'action:new-task', group: 'actions', label: 'New task', top: true, run });
   }
   if (ctx.dispatch) {
-    const { paused, set } = ctx.dispatch;
+    const { paused, set, halt } = ctx.dispatch;
     out.push(
       paused
         ? {
@@ -45,8 +56,9 @@ export function actionCommands(ctx: PaletteActionContext): Command[] {
               set(false);
             },
             confirm: {
-              prompt:
-                'Resume dispatch? Waiting issues, retries, reviews and automations start again as slots allow.',
+              prompt: halt
+                ? `End the halt? ${haltResumeLine(halt.stopped)}`
+                : 'Resume dispatch? Waiting issues, retries, reviews and automations start again as slots allow.',
               confirmLabel: 'Resume dispatch',
               tone: 'primary',
             },
@@ -67,6 +79,18 @@ export function actionCommands(ctx: PaletteActionContext): Command[] {
             },
           },
     );
+  }
+  if (ctx.halt) {
+    // The halt's own dialog is the confirm step (it also takes a reason).
+    out.push({
+      id: 'action:halt',
+      group: 'actions',
+      label: 'Halt all agents',
+      keywords: 'stop emergency kill cancel running',
+      danger: true,
+      top: true,
+      run: ctx.halt,
+    });
   }
   if (ctx.pr) {
     const { identifier, open } = ctx.pr;

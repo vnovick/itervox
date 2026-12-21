@@ -21,10 +21,22 @@ import (
 // (1..server.ResearchMaxLimit, default server.ResearchDefaultLimit): the
 // server's own bounds.
 func searchWorkActionArgs(args []string, stderr io.Writer) (string, int, error) {
-	fs := flag.NewFlagSet("action search-work", flag.ContinueOnError)
+	return queryActionArgs("search-work",
+		"what to look for in this project's other issues, plans, handoffs, pull requests, memory and answered questions",
+		args, stderr, server.ResearchMaxQueryBytes, server.ResearchDefaultLimit, server.ResearchMaxLimit)
+}
+
+// queryActionArgs parses the --query and --limit flags of a search action
+// (search-work, memory-search): a query, required, trimmed and at most
+// maxBytes, and a limit in 1..maxLimit, defaultLimit when unset. A stray
+// argument is refused: Go's flag parsing stops at the first one, so an
+// unquoted query would lose every word after the first, and every flag
+// after them.
+func queryActionArgs(name, about string, args []string, stderr io.Writer, maxBytes, defaultLimit, maxLimit int) (string, int, error) {
+	fs := flag.NewFlagSet("action "+name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	query := fs.String("query", "", "what to look for in this project's other issues, plans, handoffs, pull requests, memory and answered questions")
-	limit := fs.Int("limit", server.ResearchDefaultLimit, fmt.Sprintf("most results (1-%d)", server.ResearchMaxLimit))
+	query := fs.String("query", "", about)
+	limit := fs.Int("limit", defaultLimit, fmt.Sprintf("most results (1-%d)", maxLimit))
 	if err := fs.Parse(args); err != nil {
 		return "", 0, err
 	}
@@ -35,11 +47,11 @@ func searchWorkActionArgs(args []string, stderr io.Writer) (string, int, error) 
 	if q == "" {
 		return "", 0, errors.New("--query is required")
 	}
-	if len(q) > server.ResearchMaxQueryBytes {
-		return "", 0, fmt.Errorf("--query must be at most %d bytes", server.ResearchMaxQueryBytes)
+	if len(q) > maxBytes {
+		return "", 0, fmt.Errorf("--query must be at most %d bytes", maxBytes)
 	}
-	if *limit < 1 || *limit > server.ResearchMaxLimit {
-		return "", 0, fmt.Errorf("--limit must be between 1 and %d", server.ResearchMaxLimit)
+	if *limit < 1 || *limit > maxLimit {
+		return "", 0, fmt.Errorf("--limit must be between 1 and %d", maxLimit)
 	}
 	return q, *limit, nil
 }

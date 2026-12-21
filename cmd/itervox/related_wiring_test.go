@@ -216,3 +216,19 @@ func TestRelatedAdapterServesCleanedItems(t *testing.T) {
 	assert.NotNil(t, empty.Items)
 	assert.Empty(t, empty.Items)
 }
+
+// TestRelatedAdapterKeepsUnavailable: a result marked unavailable (the
+// tracker did not answer for the issue) reaches the route marked, with
+// the links known locally.
+func TestRelatedAdapterKeepsUnavailable(t *testing.T) {
+	resp := relatedAdapter{work: func(context.Context, string) orchestrator.RelatedWorkResult {
+		return orchestrator.RelatedWorkResult{Enabled: true, Ready: true, Unavailable: true, Items: []related.Item{
+			{Identifier: "ENG-1", Title: "Export orders as CSV", State: "Todo", Kind: related.KindDeclared, Reason: related.ReasonBlockedByThis}}}
+	}}.Related(context.Background(), "ENG-2")
+	assert.True(t, resp.Unavailable)
+	require.Len(t, resp.Items, 1)
+	assert.Equal(t, "ENG-1", resp.Items[0].Identifier)
+	assert.False(t, relatedAdapter{work: func(context.Context, string) orchestrator.RelatedWorkResult {
+		return orchestrator.RelatedWorkResult{Enabled: true, Ready: true}
+	}}.Related(context.Background(), "ENG-2").Unavailable)
+}

@@ -19,6 +19,7 @@ import type { SettingsFieldDef } from '../../../../lib/settingsSchema';
 const none: PaletteActionContext = {
   newTask: null,
   dispatch: null,
+  halt: null,
   theme: null,
   projects: [],
   switchProject: () => undefined,
@@ -40,6 +41,7 @@ describe('actionCommands availability', () => {
     ['new task', { newTask: fn }, 'action:new-task'],
     ['pause dispatch', { dispatch: { paused: false, set: fn } }, 'action:pause-dispatch'],
     ['resume dispatch', { dispatch: { paused: true, set: fn } }, 'action:resume-dispatch'],
+    ['halt', { halt: fn }, 'action:halt'],
     ['theme', { theme: { current: 'dark', toggle: fn } }, 'action:theme'],
     ['analyze deps', { analyzeDeps: fn }, 'action:analyze-deps'],
     ['refresh models', { refreshModels: fn }, 'action:refresh-models'],
@@ -78,6 +80,26 @@ describe('actionCommands availability', () => {
     expect(review.confirm).toBeDefined();
     const [theme] = actionCommands({ ...none, theme: { current: 'light', toggle: fn } });
     expect(theme.label).toBe('Switch to dark theme');
+  });
+
+  // #375 — the halt opens its own confirm (it takes a reason); resuming a
+  // halt says the stopped issues stay paused.
+  it('the halt runs at once into its own dialog; resuming a halt says what stays paused', () => {
+    const halt = vi.fn();
+    const [haltCmd] = actionCommands({ ...none, halt });
+    expect(haltCmd.label).toBe('Halt all agents');
+    expect(haltCmd.danger).toBe(true);
+    expect(haltCmd.confirm).toBeUndefined();
+    haltCmd.run();
+    expect(halt).toHaveBeenCalledTimes(1);
+    const [resume] = actionCommands({
+      ...none,
+      dispatch: { paused: true, set: fn, halt: { stopped: 2 } },
+    });
+    expect(resume.label).toBe('Resume dispatch');
+    expect(resume.confirm?.prompt).toBe(
+      'End the halt? New work starts again as slots allow. The 2 issues the halt stopped stay paused until you resume each one.',
+    );
   });
 
   it('switching project calls back with the name', () => {

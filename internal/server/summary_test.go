@@ -163,6 +163,20 @@ func TestSummaryReportsDispatchPause(t *testing.T) {
 	require.NotNil(t, sum.PausedUntil)
 	assert.True(t, sum.PausedUntil.Equal(until))
 	assert.Contains(t, w.Body.String(), `"paused":true`)
+	assert.False(t, sum.Halted)
+	assert.NotContains(t, w.Body.String(), `"halted"`)
+
+	// #375: a halt is a pause the summary names, and its ETag moves.
+	etag := w.Header().Get("ETag")
+	src.update(func(s *server.StateSnapshot) {
+		s.DispatchPaused = &server.DispatchPauseRow{Reason: "deploy freeze", Until: &until, PausedAt: t0, Halt: true}
+	})
+	w = getSummary(h, "", true)
+	sum = server.Summary{}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &sum))
+	assert.True(t, sum.Paused)
+	assert.True(t, sum.Halted)
+	assert.NotEqual(t, etag, w.Header().Get("ETag"), "a pause turning into a halt changes the ETag")
 }
 
 // TestSummaryCountsMatchSnapshot checks every summary count against the

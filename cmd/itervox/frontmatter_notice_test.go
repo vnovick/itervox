@@ -195,3 +195,25 @@ func TestUserSettingsDoNotOverrideProjectFrontMatter(t *testing.T) {
 	assert.Equal(t, []string{"Project"}, cfg.Tracker.ActiveStates)
 	assert.Equal(t, []config.SettingsConflict{{Key: "tracker.active_states", Layer: config.LayerProject, Path: config.ProjectSettingsPath(path)}}, cfg.FrontMatter.Conflicts)
 }
+
+// TestIsolationDirectoryModeIsLoggedOnce: while the local opt-out lets
+// process isolation run in directory mode, the startup log says what it
+// allows, once per process (a reload does not repeat it); in worktree mode
+// it says nothing.
+func TestIsolationDirectoryModeIsLoggedOnce(t *testing.T) {
+	buf := captureSlog(t)
+	cfg := &config.Config{}
+	// A profile name of its own: the notices already logged are per process.
+	cfg.Agent.Profiles = map[string]config.AgentProfile{"logged-once": {Command: "claude", Isolation: config.IsolationProcess}}
+	cfg.Agent.IsolationAllowDirectoryMode = true
+	logIsolationDirectoryMode(cfg)
+	logIsolationDirectoryMode(cfg)
+	assert.Equal(t, 1, strings.Count(buf.String(), "agent.isolation_allow_directory_mode lets logged-once run with isolation: process in directory mode"), buf.String())
+	assert.Contains(t, buf.String(), "level=WARN")
+
+	buf.Reset()
+	cfg.Agent.Profiles = map[string]config.AgentProfile{"logged-never": {Command: "claude", Isolation: config.IsolationProcess}}
+	cfg.Workspace.Worktree = true
+	logIsolationDirectoryMode(cfg)
+	assert.Empty(t, buf.String())
+}

@@ -140,7 +140,13 @@ route table (viewer/operator routes only — fail closed). Every Slack action
 needs an allow-listed Slack user (`hub.slack.allowed_users`, empty = nobody),
 a value the hub signed (HMAC binding project, member, issue, run, kind), a
 still-pending request and a first use; a reply is provide-input with
-`via: "slack"`, never `fromAgent`. A drafted answer (`input_suggested`, a
+`via: "slack"`, never `fromAgent`. `/itervox stop` and `/itervox halt`
+(#375) need only the allow-listed user (no signed value: like `steer`, the
+target resolves to a current member) and reach the member's operator
+cancel and halt routes with `hub.WithCaller` naming the Slack user, which
+`MemberActions.Call` sends in the hub caller header (dropped when the
+member would not accept it); a member trusts that header only from a
+`KindHub` token. A drafted answer (`input_suggested`, a
 notification kind routed to Slack by default) is posted in its question's
 thread with a box that opens with the draft (`internal/hub/slack/drafts.go`);
 the box is signed like any reply box, and the channel's per-request message
@@ -245,9 +251,12 @@ only the event loop mutates them.
   labelled issue as `plan_required`; `notePlanRequiredCandidates` runs
   ahead of the slot gate and hands each held issue once to the
   plan-required hook, which drafts off the loop. An approved plan's checks
-  ride the continuation (`ReviewContinuation.PlanChecks`), are written as
-  `.itervox/handoff/plan-checks.json`, and every later worker run requires
-  them as evidence (`plan-<n>`). The planner's prompt gets the brief,
+  ride the continuation (`ReviewContinuation.PlanChecks`) and are written
+  as `.itervox/handoff/plan-checks.json` for the agent to read; every later
+  worker run requires them as evidence (`plan-<n>`), taking them from the
+  approved plan in the plan store (`SetPlanChecksSource`, wired by
+  cmd/itervox's `planChecksSource`), never from that file, which the agent
+  can delete or edit. The planner's prompt gets the brief,
   memory and playbook from `Orchestrator.PlannerContextFor` (caller's
   goroutine; memory use is not recorded).
 - `StackOnReviewState` (tick snapshot of `tracker.completion_state` when
@@ -347,7 +356,8 @@ only the event loop mutates them.
   (`memory.Store.PrecheckEntry`), and the second skips an answer the first
   counted or the issue's brief holds or proposes
   (`knowledge.Store.AnswerTexts`). Both tell the loop only through
-  `RecordFeedEvent` (`brief_proposed`, `lesson_proposed`), never the text,
+  `RecordFeedEvent` (`brief_proposed`, `lesson_proposed`: hub
+  notification kinds of the same names, off by default), never the text,
   and `RecordFailure` when the log write, its read or a proposal fails.
 - `PendingRestacks` holds dependents whose blockers landed while they were
   running: the restack is never run under an agent, so it is deferred to the
@@ -460,6 +470,59 @@ only the event loop mutates them.
   `EventDispatchAutomation`, and `claimPREventDedup` in the event loop decides
   managed-ness, staleness and the once-per-event dedup. Persisted to
   `pr_events.json` by the ledger writer; pruned when the issue turns terminal.
+- `PRLanes` (#389) is each PR lane's state on each pull request (key
+  `<lane id>|<PR URL>`; `pr_lanes` is load-time config, NOT in the cfgMu
+  allowlist; a lane takes only rules of the four PR events, `cron` and
+  `tracker_comment_added` — `config.ValidatePRLanes` refuses any other
+  trigger, and `notePRLaneEvent` hands such a dispatch back, so it goes on
+  as if in no lane). After the dedup claims, `dispatchOrQueueAutomation`
+  hands a lane automation's dispatch to `notePRLaneEvent` (the PR is the
+  trigger's for the four PR events, else the issue's managed PR; a test
+  fire, or no PR, goes on as before) as a pending event (bounded, 50);
+  `pumpPRLane` (on the event, each tick, and after the events that drain
+  the automation queue) starts ONE run per PR through `admitAutomation`, so
+  every gate applies: when nothing of the lane is in flight (`RunID` with
+  the issue it runs for, `RunIssueID`, never changed by a later event; or
+  the queue entry `QueueID`) and the coalesce window passed or the events
+  arrived during the previous run. The run carries every pending event
+  (`trigger.events`), `Round`, `RoundsByKind` and `PreviousRunsOnHead`, and
+  the whole issue (as the automation queue keeps it). It is linked to its
+  lane by `AutomationDispatch.PRLane` → `RunEntry.PRLane` →
+  `RunRecord.PRLane` (`startRun` records the run ID on the lane,
+  `notePRLaneRunStarted`), never a side map. **Rounds come from what the
+  worker measured** (`run_pr_heads.go`, worker goroutine, git through
+  gitexec in the run's worktree, only with `pr_lanes` configured): the
+  branch head on the remote before the first turn (`RunEntry.StartHeadSHA`)
+  and at the exit, on EVERY outcome (`HeadSHA`), the run's commits
+  (`OwnHeads`, first parent, ≤ 32) and its pull request (`HeadPRURL`). The
+  lane's run is a round when the two heads differ (RunHead only when the
+  start is unknown); its own exit (`settlePRLaneExit`, not reconcile's stop
+  event) decides it, and stall detection's head-less exit leaves it open
+  (`OpenRoundRunID`) for the worker's own exit. Every itervox run's exit —
+  any outcome, a superseded one's too — adds its heads to the lanes of its
+  PR or issue (`notePRLaneExitHeads`): a seen head is never a person's push
+  and never moves `LastHead`; the lane's own runs' heads (`LaneHeads`)
+  never fire its `pr_synchronized` rule. `Heads` and `LaneHeads` are
+  bounded (64 each). `releasePRLaneGone` frees a lane whose run or queue
+  entry vanished unseen (a restart). A head never seen, first seen while no
+  run of the issue is live, is a person's push: it resets the rounds. A
+  capped kind starts nothing and raises a needs-person item. Persisted to
+  `pr_lanes.json` by the ledger writer; pruned when the issue turns
+  terminal.
+- `NeedsPerson` (#389) holds the items that wait on a person without
+  pausing their issue (dispatch never reads them), keyed by (issue, kind,
+  text hash, head). Their only source is a PR lane's round cap, with a
+  sentence the daemon writes; an agent's run cannot raise one (#387's
+  run-output marker is not implemented). `raiseNeedsPerson` dedupes and
+  emits the `needs_person` feed event (hub kind `needs_person`); cleared by a
+  new head on the PR or the issue turning terminal. `EventDismissNeedsPerson`
+  (`DismissNeedsPerson` from
+  `POST /api/v1/issues/{identifier}/needs-person/{key}/dismiss`, operator)
+  only sets `DismissedAt`: the item is shown nowhere but keeps its key, so
+  the same item is not raised again for that head. Bounded (200, dismissed
+  items dropped first), persisted to
+  `needs_person.json` by the ledger writer; the snapshot lists them
+  (`needsPerson`) and the Needs you lane shows each as a `needs-person` row.
 - `PROutcomes` (cost and outcome visibility) is the PR outcome ledger, per PR
   URL: `open` → `merged` / `closed` (unmerged, can be reopened) → `reverted`
   (final). A run's exit that carries a PR records it open
@@ -529,7 +592,26 @@ only the event loop mutates them.
   event). While active `AvailableSlots` is 0, `fireRetries` keeps retries
   due, `dispatchRun` holds the issue as a retry and `dispatchReviewer` records
   a `PendingReview` (reason `dispatch_paused`); running agents continue.
-  Persisted to `dispatch_paused.json` via the ledger writer.
+  Persisted to `dispatch_paused.json` via the ledger writer. A **halt**
+  (#375, `Orchestrator.Halt`, `POST /api/v1/halt`) is the same pause with
+  `Halt`, `By` and `Stopped` set, applied by `haltDispatch` in the loop: it
+  submits the pause before cancelling every running worker through the
+  user-cancel path (each exit pauses the issue with `PauseReasonHalted`
+  and the halt's note), and `Halt` returns only after flushing that ledger.
+  A halt has no `Until`, a plain pause never changes it, and only
+  `ResumeDispatch` ends it; the issues it stopped stay paused. While
+  halted, the loop starts no project brief refresh and hands no issue to
+  the plan-required hook, lessons draft from the template, and the
+  planner and the dependency analyzer refuse with `server.ErrHalted`
+  (they read `Orchestrator.Halted()`, the published snapshot). Sessions
+  started with **New session** are not workers and are left alone.
+- `PauseNotes` (#375) holds a person's note on a paused issue (reason, who
+  asked, when): from `StopIssue` (a stop with a reason, staged off the
+  loop in `stopNotes` until the cancel's exit is applied) or the halt that
+  stopped it. Event-loop state, cleared with the issue's pause reason,
+  persisted beside `paused.json` (`paused.json.notes.json`, ledger writer)
+  and restored only for issues still paused. `By` is redacted below
+  operator (`scope_redact.go`), as is `DispatchPaused.By`.
 - `RunContexts` (#215) is event-loop state keyed by run ID: what a run is
   doing (last step, last tool call — never tool output — counts). Workers
   send the debounced `EventRunContext` (at most 1/s per run plus one per
@@ -599,11 +681,19 @@ only the event loop mutates them.
   `MemoryConfig.HybridConfigured`, memory on or not) a build embeds the
   issues' texts ON the index goroutine (`related_embed.go`: memory's
   client through `memory.EmbedWithin`, at most `relatedEmbedPerBuild`
-  texts within `relatedEmbedBudget`, an in-memory cache keyed by
+  texts within `relatedEmbedBudget`, a cache keyed by
   `memory.ContentKey`; a failed request changes nothing and is counted)
   and publishes the index with the cached vectors first, then again
-  (`related.Index.WithVectors`). Selection fuses BM25's order with the
-  embeddings' (`memory.FuseRanks`, centered from
+  (`related.Index.WithVectors`). The cache survives a restart: the index
+  goroutine reads `.itervox/runtime/related-vectors.json` (memory's
+  format, `memory.ReadVectorCache`/`WriteVectorCache`, which records the
+  embedder) once before its first build, never in New or on the loop,
+  and writes it through atomicfs after a pass that added or dropped
+  vectors: at most `relatedVectorFileMax` (5000), those the latest builds
+  asked for first, all of one size. A missing, corrupt or unreadable file
+  is an empty cache; a failed write keeps the cache and is warned about
+  and recorded once (persist / `related_vectors`). Selection fuses BM25's
+  order with the embeddings' (`memory.FuseRanks`, centered from
   `related.CenterMinVectors` vectors); the query's vector is its own
   issue's in the index, so startRun never calls the endpoint, and a
   missing vector is BM25, counted
@@ -801,7 +891,8 @@ self-merge (PATH shims for `git`, `gh`, `glab`), and a human approval for
   `snapshotForScope` (`inputRequiredForScope`) and `lanesForScope` strip it
   below operator. `GET /api/v1/issues/{identifier}/lanes` (viewer) is
   `Orchestrator.WorktreeLanes`: git on the caller's goroutine like
-  `WorktreeDiff`, `StackSplits` / `PushLanes` / the pending approval read
+  `WorktreeDiff`, both through `gitexec.ReadCommand` (never the worktree's
+  index; a file only touched is no change), `StackSplits` / `PushLanes` / the pending approval read
   only through `Snapshot()`. Finding de-duplication is map-based and
   capped (no scans of kept output). No new State.
 
@@ -821,7 +912,9 @@ event-loop state. Do not mirror it into `orchestrator.State`.
   and keeps the summary on `CompletedRun.Resources`. The snapshot builder,
   the run context and `/metrics` read copies. The low-disk guard
   (`cmd/itervox/sysmon_wire.go`) pauses through `PauseDispatch` with the
-  reason prefix `Low disk space` and only ever resumes that pause.
+  reason prefix `Low disk space` and only ever resumes that pause, through
+  `ResumeOwnDispatchPause`: the event loop ends only a plain pause with that
+  prefix, never a halt (#375) or a pause that replaced the guard's.
 
 ### `cfgMu` guards exactly these fields (and nothing else)
 
@@ -873,8 +966,9 @@ front-matter key is reported as a conflict.
 
 - **Layered sections** (`config.LayeredSections`): `agent`, `automations`
   (a list section, `config.ListSections`: a file sets the whole list),
-  `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `packs` (a list
-  section too), `polling`, `server`, `tracker`, `workspace`.
+  `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `packs` and
+  `pr_lanes` (#389; list sections too), `polling`, `related`, `server`,
+  `tracker`, `workspace`.
   Every key the loader reads in them has a `config.SettingFields` entry (the
   published schema and the Settings page come from it; the schema tests fail
   otherwise — regenerate with `make settings-schema`).
@@ -954,8 +1048,14 @@ the run), or — for an `inlined` backend — into a `## Skills` prompt block
 `--mcp-config` temp file, codex `-c mcp_servers.*`, opencode
 `OPENCODE_CONFIG_CONTENT` (RunEnv), cursor worktree `.cursor/mcp.json` +
 `--approve-mcps` (a repo file only with the local-layer
-`cursor_approve_repo_mcps`: merged, `--skip-worktree`, restored); omp is a
-registered seam with no route. Env values are never written (names only). A
+`cursor_approve_repo_mcps`: merged, `--skip-worktree`, restored), omp
+worktree `.omp/mcp.json` (generated, or merged into a copy of the
+repository's). Every worktree read, write and removal of a delivery, the
+cleanup after the run included, goes through an `os.Root` of the worktree
+(`ensureWorktreeDirs`, `removeCreatedDirs`, `readInRoot`, `writeInRoot`):
+a symlink the agent leaves is reported, never followed out of the
+worktree, and a write replaces what is at its path. Env values are never
+written (names only). A
 run with no route, a missing required variable or an SSH host is refused
 before the agent starts. The added flags go on each turn's command only,
 never on the command an input-required entry records. The dispatch resolver
@@ -1122,6 +1222,20 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   to `<basename>.partial.md` so partials are visible to the next agent without
   being mistaken for completed work; `TerminalInputRequired` does not rename
   (the agent will resume).
+  The agent controls this directory, so every daemon read and write in it goes
+  through an `os.Root` of the worktree (`handoff_open.go`, `worktree_files.go`):
+  reads (both prompt blocks, the lesson recipe, the decision logs) take
+  regular files only, never through a symlink and never blocking
+  on a FIFO, bounded, and the prompt blocks redact; writes (the synthesized
+  handoff, the operator-review and plan handoffs, `plan-checks.json`, the
+  partial rename) replace what is at the path, never write through it, and
+  refuse a directory that leads outside the worktree. The same holds in the
+  reviewer's folder (`.itervox/review/<identifier>/<profile>/`: the verdict,
+  which the event loop reads in `readFinishedVerdict`, the baseline, a
+  flagged verdict) and for the evidence file (`.itervox/evidence/`). Never
+  open a file the agent may have written with plain
+  `os.ReadFile`/`os.WriteFile`: a FIFO there would block the reader, on the
+  event loop the whole daemon.
 - **`.itervox/knowledge/<slug>.md` is the approved project brief** —
   committable (`!.itervox/knowledge/` carve-out, added by `itervox init
   --update`), reviewed in git; each section carries a daemon-written
@@ -1231,7 +1345,52 @@ related (related work, docs/design/manager.md §3: the index, the
          files or network; imported by orchestrator and cmd/itervox)
 
 gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
-         & co. and requires a dir; audited by TestNoRawGitExecOutsideGitexec)
+         & co. and requires a dir; audited by TestNoRawGitExecOutsideGitexec.
+         ReadCommand reads a work tree someone else may be writing — an
+         agent's worktree, a person's checkout — and never writes its index.
+         In a worktree of a registered container (TrustWorktrees, which
+         workspace.NewManager calls in worktree mode) every command names
+         the repository itself: GIT_DIR/GIT_COMMON_DIR/GIT_WORK_TREE from
+         the trusted repository, never the agent-writable .git or
+         commondir; a rewritten .git or extensions.worktreeConfig fails
+         closed (cmd.Err is a *RefusedError: callers test
+         gitexec.Refused and never read it as "no work tree" — the
+         evidence gate, the verify seal, the reviewer's branch check and
+         egress's push remotes fail closed, and workspace.EnsureWorkspace
+         and itervox run's CheckoutProvider refuse such a worktree before
+         any agent starts; the worker holds a run whose agent broke it).
+         Every such command also carries worktreeSettings (`-c`: fsmonitor
+         off, diff.ignoreSubmodules=dirty, no submodule recursion): a
+         submodule's repository comes from files the agent writes and git
+         starts git in it without the pin. diff-files, diff-index and a
+         whole-tree add ignore them, so daemon code never runs those over
+         an agent's index with submodules in it (attest drops them first).
+         The most specific registered container wins (a reload registers
+         again; nothing is pruned); only git's answer on
+         extensions.worktreeConfig is cached, never a failure.
+         AgentDirectories (directory mode) only turns
+         core.fsmonitor off, so `isolation: process` in directory mode
+         fails the load (config.ValidateIsolationWorkspace, in Load and
+         Explain; LoadWith OwnWorkspaces skips it for itervox run and live
+         evals) unless agent.isolation_allow_directory_mode, honoured only
+         in the local settings layer (load-time, NOT in the cfgMu
+         allowlist). EnvironFor gives a program that runs git itself (gh,
+         workspace/pr.go) the same pinning, or an error to refuse it.
+         itervox run registers its worktrees
+         (workspace.GuardRunWorktrees) and, with a sandboxed profile,
+         uses one unless --worktree=false (refused without the opt-out).
+         LinkedWorktree is the same check for the sandbox's git-dir
+         grants. agent.PrepareIsolation refuses a sandbox whose
+         workspace holds a repository Itervox's git may use
+         (RepositoryInReach: a checkout other than a pinned worktree, a
+         git dir or inside one, or the folder of a registered container's
+         repository; a New session in the project) unless the opt-out
+         (IsolationInputs.AllowWritableRepository): no sandbox can protect
+         a file git reads that does not exist yet (commondir) or a
+         renamed .git.
+         ReadSmallFile is the non-blocking, regular-files-only read for an
+         agent-written file read where blocking would stall the daemon.
+         Every command has a WaitDelay)
 
 workflow ──── config ──── workspace (hooks — also imports procgroup, gitexec,
                                      atomicfs and logging)
@@ -1256,7 +1415,8 @@ packs (docs/design/packs.md: manifest parse/validation, install + lock,
        ResolvedPack, with the CLI shapes in internal/agent/mcp.go)
 
 agent (claude/codex subprocess runners — imports domain, config, egress,
-       procgroup, logging)
+       gitexec (LinkedWorktree, for the sandbox's git-dir grants), procgroup,
+       logging)
 
 attest (signed daemon-run checks, 0.3.3 — imports gitexec, logging,
         procgroup, atomicfs; used by orchestrator and cmd/itervox)

@@ -365,7 +365,7 @@ func TestMemoryVectorCacheInvalidatedByContentHash(t *testing.T) {
 	writeProjectEntries(t, wf, edited...)
 	require.NoError(t, fresh.WarmEntries(ctx))
 	assert.Equal(t, int64(3), f.inputs.Load(), "only the edited entry is embedded again")
-	cached, err := readVectorCache(path, fresh.embedder.Name())
+	cached, err := ReadVectorCache(path, fresh.embedder.Name())
 	require.NoError(t, err)
 	assert.Len(t, cached, 2, "the old vector was pruned")
 	assert.Contains(t, cached, ContentKey(fresh.embedder.Name(), entryEmbedText(edited[0])))

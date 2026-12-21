@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -193,18 +194,60 @@ func TestBuildHandoffContextBlockIncludesPartialMarker(t *testing.T) {
 	assert.Contains(t, block, "(partial — prior agent exited before completing this deliverable)")
 }
 
-func TestBuildHandoffContextBlockBudgetDropsOldest(t *testing.T) {
+// TestBuildHandoffContextBlockBudgetKeepsTheFirst (#369): over the budget
+// the first handoff (the design) and the newest are kept, and the ones
+// between are dropped from the oldest.
+func TestBuildHandoffContextBlockBudgetKeepsTheFirst(t *testing.T) {
 	ws := t.TempDir()
 	bigBody := strings.Repeat("x", 600)
 	writeHandoff(t, ws, "2026-05-25T14-00-00Z_a.md", bigBody)
 	writeHandoff(t, ws, "2026-05-25T15-00-00Z_b.md", bigBody)
 	writeHandoff(t, ws, "2026-05-25T16-00-00Z_c.md", bigBody)
 
-	// Budget tight enough to force dropping the oldest.
+	// Budget tight enough to drop one.
 	block := buildHandoffContextBlock(ws, 1500)
-	assert.Contains(t, block, "earlier handoffs truncated")
-	assert.NotContains(t, block, "2026-05-25T14-00-00Z_a.md")
-	assert.Contains(t, block, "2026-05-25T16-00-00Z_c.md")
+	assert.Contains(t, block, "_[1 handoffs after the first truncated to fit budget")
+	assert.Contains(t, block, "2026-05-25T14-00-00Z_a.md", "the first is kept")
+	assert.NotContains(t, block, "2026-05-25T15-00-00Z_b.md", "the one after it goes")
+	assert.Contains(t, block, "2026-05-25T16-00-00Z_c.md", "the newest is kept")
+	a, marker, c := strings.Index(block, "_a.md"), strings.Index(block, "truncated"), strings.Index(block, "_c.md")
+	assert.True(t, a < marker && marker < c, "chronological, the marker where the dropped ones were")
+}
+
+// TestHandoffBlockKeepsTheDesignOverManyLaneNotes (#369): a 4 KB first
+// handoff followed by 40 KB of later ones inlines the first plus the
+// newest that fit, and the marker names how many were dropped.
+func TestHandoffBlockKeepsTheDesignOverManyLaneNotes(t *testing.T) {
+	ws := t.TempDir()
+	writeHandoff(t, ws, "2026-05-25T09-00-00Z_implementer.md", "DESIGN "+strings.Repeat("d", 4*1024-7))
+	var later []string
+	for i := range 10 {
+		name := fmt.Sprintf("2026-05-25T1%d-00-00Z_lane.md", i)
+		later = append(later, name)
+		writeHandoff(t, ws, name, fmt.Sprintf("NOTE%d ", i)+strings.Repeat("n", 4*1024-6))
+	}
+	block := buildHandoffContextBlock(ws, 0) // the default budget
+	assert.Contains(t, block, "DESIGN ", "the first handoff is inlined")
+	assert.Contains(t, block, later[9], "and the newest")
+	dropped := 0
+	keptSince := -1
+	for i, name := range later {
+		if !strings.Contains(block, name) {
+			dropped++
+			assert.Equal(t, -1, keptSince, "dropped from the oldest after the first: %s", name)
+			continue
+		}
+		if keptSince < 0 {
+			keptSince = i
+		}
+	}
+	require.Positive(t, dropped)
+	assert.Contains(t, block, fmt.Sprintf("_[%d handoffs after the first truncated to fit budget", dropped))
+	assert.LessOrEqual(t, len(block), DefaultHandoffBudgetBytes+1024, "within the budget, give or take the headings")
+
+	small := buildHandoffContextBlock(ws, 12*1024)
+	assert.Contains(t, small, "DESIGN ", "a smaller budget still keeps the design")
+	assert.Contains(t, small, later[9])
 }
 
 func TestBuildHandoffContextBlockKeepsAtLeastOneFile(t *testing.T) {
@@ -441,4 +484,16 @@ func TestMarkLatestHandoffPartialToleratesCoarseMtime(t *testing.T) {
 	require.NoError(t, err, "the run's own handoff is marked partial")
 	_, err = os.Stat(old)
 	require.NoError(t, err, "a predecessor's handoff is left alone")
+}
+
+// TestHandoffBlockOnlyTheFirstReadable (#369): when every newer handoff is
+// unreadable (here, a directory named like one), the first is the newest
+// and gets the whole budget.
+func TestHandoffBlockOnlyTheFirstReadable(t *testing.T) {
+	ws := t.TempDir()
+	writeHandoff(t, ws, "2026-05-25T09-00-00Z_implementer.md", strings.Repeat("d", 1000))
+	require.NoError(t, os.MkdirAll(filepath.Join(ws, ".itervox", "handoff", "2026-05-25T10-00-00Z_lane.md"), 0o755))
+	block := buildHandoffContextBlock(ws, 1500)
+	assert.Contains(t, block, strings.Repeat("d", 1000), "not cut to half the budget")
+	assert.NotContains(t, block, "truncated")
 }

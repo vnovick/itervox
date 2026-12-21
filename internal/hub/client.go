@@ -173,14 +173,10 @@ func (c *memberClient) getOnce(ctx context.Context, m MemberRecord, scope apitok
 	return c.doOnce(ctx, m, scope, http.MethodGet, path, nil, hdr)
 }
 
-// do calls method path on m with the token of scope and a JSON body (nil:
-// none). A 401 drops the cached token and retries once with a fresh one.
-func (c *memberClient) do(ctx context.Context, m MemberRecord, scope apitokens.Scope, method, path string, body []byte) (memberReply, error) {
-	return c.doHeaders(ctx, m, scope, method, path, body, nil)
-}
-
-// doHeaders is do with extra request headers (the terminal ticket's hub
-// caller, terminal.go).
+// doHeaders calls method path on m with the token of scope, a JSON body
+// (nil: none) and extra request headers (nil: none; the hub caller of a
+// terminal ticket or a member action). A 401 drops the cached token and
+// retries once with a fresh one.
 func (c *memberClient) doHeaders(ctx context.Context, m MemberRecord, scope apitokens.Scope, method, path string, body []byte, extra http.Header) (memberReply, error) {
 	hdr := extra.Clone()
 	if body != nil {

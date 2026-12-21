@@ -238,10 +238,12 @@ plan in the companion's **Review** mode.
 ### Done means is enforced
 
 The plan's **Done means** checks become required evidence, joining the
-profile's `require_evidence` ([Evidence](/guides/evidence/)). The run that
-takes the plan records them as `.itervox/handoff/plan-checks.json`, which is
-committed with the handoffs, so every later run of the issue (a retry, a
-fresh workspace) keeps them until another plan replaces them. Each check is
+profile's `require_evidence` ([Evidence](/guides/evidence/)). Itervox takes
+them from the approved plan itself, so every later run of the issue (a
+retry, a fresh workspace) keeps them while the plan stays approved, until
+another plan replaces it. An agent can't drop a check by editing a file in
+its worktree. The run that takes the plan also writes them to
+`.itervox/handoff/plan-checks.json`, for the agent to read. Each check is
 required under the name `plan-1`, `plan-2`, …, and the run's prompt lists
 what each one means. The agent proves them the usual way, in its evidence
 file; until it does, the issue does not move to `completion_state`.
