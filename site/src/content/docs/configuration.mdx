@@ -1268,7 +1268,30 @@ Shell commands run at lifecycle points in each issue's workspace. All hooks run 
 | `before_remove` | string | `""` | Shell command run before the workspace directory is deleted (when `workspace.auto_clear: true` or on manual removal). |
 | `timeout_ms` | int | `60000` | Maximum time allowed for any single hook to complete (60 seconds). |
 
-All hooks run via `bash -lc` in the issue workspace (on Windows, Git Bash's `bash.exe` or `ITERVOX_SHELL`; without one every hook fails — see [Running on Windows](/guides/windows/#which-shell-runs-what)). Itervox does not inject any per-issue environment variables into hook processes; hooks inherit the daemon's environment as-is. `before_run` is intentionally per-attempt, not per-turn, so setup hooks do not wipe agent progress between turns. On an in-place `input_required` resume, Itervox skips `before_run`; if the workspace had to be recreated first, the normal setup hooks run again.
+All hooks run via `bash -lc` in the issue workspace (on Windows, Git Bash's `bash.exe` or `ITERVOX_SHELL`; without one every hook fails — see [Running on Windows](/guides/windows/#which-shell-runs-what)). `before_run` is intentionally per-attempt, not per-turn, so setup hooks do not wipe agent progress between turns. On an in-place `input_required` resume, Itervox skips `before_run`; if the workspace had to be recreated first, the normal setup hooks run again.
+
+### What a hook can read
+
+A hook inherits the daemon's environment (with `GIT_DIR`, `GIT_WORK_TREE` and the other repository-selecting git variables removed), plus these variables. Itervox sets each one over any value the daemon's own environment exports, and drops an exported run-context variable it does not set, so a hook never reads a stale value.
+
+| Variable | Value | Hooks |
+|---|---|---|
+| `ITERVOX_ISSUE_IDENTIFIER` | The tracker identifier, e.g. `ENG-123` (the same value an agent with `allowed_actions` gets) | all |
+| `ITERVOX_ISSUE_ID` | The tracker's internal id | every hook a run starts |
+| `ITERVOX_ISSUE_URL` | The issue's URL, when the tracker has one | every hook a run starts |
+| `ITERVOX_BRANCH` | The workspace branch: the worktree's branch in worktree mode, else the branch the workspace is on once it is not the default branch (for `before_remove`, the branch being removed) | all, when there is one |
+| `ITERVOX_RUN_ID` | The run's id, the one the dashboard and the API use (the same value an agent with `allowed_actions` gets) | every hook a run starts |
+| `ITERVOX_PROFILE` | The agent profile the run uses, when it is a named one | every hook a run starts |
+| `ITERVOX_RUN_OUTCOME` | How the turn before it ended: `succeeded`, `failed`, `input_required`, `cancelled` (the turn was interrupted while the run went on) or `timed_out` (`agent.turn_timeout_ms`, or no output for `agent.read_timeout_ms`) | `after_run` |
+| `ITERVOX_PORT` | The workspace's port from `workspace.port_range` ([Workspace setup](#workspace-setup)) | all, when it has one |
+| `ITERVOX_BIN`, `ITERVOX_API_TOKEN`, `ITERVOX_DAEMON_URL`, `ITERVOX_ACTION_TOKEN` | The daemon's own values, when its environment sets them | all |
+
+"Every hook a run starts" is `after_create`, `before_run`, `after_run`, the [stack split](/guides/lanes/)'s hooks in its temporary worktrees, and `before_remove` when a run removes its workspace; a `before_remove` from cleanup outside a run (auto-clear, `itervox clear`) reads the issue identifier and branch only. When a person stops or halts a run, its turn ends without an `after_run`.
+
+```bash
+# hooks.after_run: post each turn's outcome somewhere
+curl -s -X POST "$CHAT_WEBHOOK" --data "$ITERVOX_ISSUE_IDENTIFIER ($ITERVOX_PROFILE): $ITERVOX_RUN_OUTCOME"
+```
 
 By default `after_run` failures are logged and ignored. Set `hooks.after_run_required: true` to turn `after_run` into a per-unit completion gate: a unit whose final `after_run` hook fails does not complete, regardless of the agent's own clean exit. Use it to run `make test` (or any operator-owned verification) as part of the definition of done, complementing the CI-governed merge gate.
 
