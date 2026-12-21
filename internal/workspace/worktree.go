@@ -149,6 +149,9 @@ func (m *Manager) ensureWorktree(ctx context.Context, identifier, branchName, re
 		if err := AssertContained(root, wtPath); err != nil {
 			return Workspace{}, err
 		}
+		if err := guardAccepts(wtPath); err != nil {
+			return Workspace{}, err
+		}
 		return Workspace{Path: wtPath, Identifier: identifier, CreatedNow: false,
 			StackedOn: m.stackedOn(ctx, wtPath, requestedStart)}, nil
 	}
@@ -269,11 +272,29 @@ func (m *Manager) ensureWorktree(ctx context.Context, identifier, branchName, re
 		return Workspace{}, err
 	}
 
+	if err := guardAccepts(wtPath); err != nil {
+		return Workspace{}, err
+	}
+
 	// Decided from the resulting history, not from the requested start point:
 	// when the branch already existed, `worktree add` checked it out as it is
 	// and the start point was never used.
 	return Workspace{Path: wtPath, Identifier: identifier, CreatedNow: true,
 		StackedOn: m.stackedOn(ctx, wtPath, requestedStart), BareFetchFailure: fetchFailure}, nil
+}
+
+// guardAccepts is nil when the daemon can run git in the worktree wtPath,
+// else gitexec's refusal (gitexec.Refused) with its reason: the repository
+// turns on per-worktree settings, or the worktree's .git no longer names
+// its own git directory (the agent may have changed it). No agent starts
+// in a worktree the daemon cannot run git in: the checks after a run (the
+// evidence gate, the reviewer's branch check, PR detection, egress's push
+// remotes) all read it.
+func guardAccepts(wtPath string) error {
+	if _, err := gitexec.EnvironFor(wtPath); err != nil {
+		return fmt.Errorf("workspace: git is not run in %s, so no agent starts there: %w", wtPath, err)
+	}
+	return nil
 }
 
 // stackedOn reports blocker as the branch the worktree at wtPath is stacked

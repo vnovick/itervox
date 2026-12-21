@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/gitexec"
 	"github.com/vnovick/itervox/internal/workspace"
 )
@@ -35,6 +36,13 @@ func TestDiffAgainstBaseNeverRunsTheAgentsSettings(t *testing.T) {
 			require.NoError(t, err)
 			_, err = workspace.DiffAgainstBase(ctx, ws.Path, []string{"main"})
 			require.NoError(t, err, "an untouched worktree diffs")
+			// A tracked file, so a later change to it is hashed through the
+			// agent's filter: core.fsmonitor alone is always off here.
+			require.NoError(t, os.WriteFile(filepath.Join(ws.Path, "tracked.txt"), []byte("a\n"), 0o644))
+			for _, args := range [][]string{{"add", "tracked.txt"}, {"-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "work"}} {
+				out, err := gitexec.Command(ctx, ws.Path, args...).CombinedOutput()
+				require.NoError(t, err, "git %v: %s", args, out)
+			}
 			out, err := gitexec.Command(ctx, ws.Path, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").Output()
 			require.NoError(t, err)
 			dirs := strings.Fields(string(out))
@@ -59,7 +67,12 @@ func TestDiffAgainstBaseNeverRunsTheAgentsSettings(t *testing.T) {
 			run("config", "--file", cfg, "filter.agent.clean", hook)
 			require.NoError(t, os.WriteFile(filepath.Join(ws.Path, ".gitattributes"), []byte("* filter=agent\n"), 0o644))
 			require.NoError(t, os.WriteFile(filepath.Join(ws.Path, "touched.txt"), []byte("x\n"), 0o644))
-			ran := func() bool { _, err := os.Stat(marker); return err == nil }
+			require.NoError(t, os.WriteFile(filepath.Join(ws.Path, "tracked.txt"), []byte("changed by the agent\n"), 0o644))
+			ran := func() bool {
+				_, err := os.Stat(marker)
+				_ = os.Remove(marker)
+				return err == nil
+			}
 
 			dotGit := filepath.Join(ws.Path, ".git")
 			orig, err := os.ReadFile(dotGit)
@@ -74,6 +87,8 @@ func TestDiffAgainstBaseNeverRunsTheAgentsSettings(t *testing.T) {
 			was, err := os.ReadFile(commondir)
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(commondir, []byte(repo+"\n"), 0o644))
+			run("--git-dir="+privateDir, "--work-tree="+ws.Path, "diff", "--stat", "main", "--")
+			require.True(t, ran(), "control: git that follows commondir runs the agent's filter")
 			sum, err := workspace.DiffAgainstBase(ctx, ws.Path, []string{"main"})
 			require.NoError(t, err, "commondir is ignored: the repository is named")
 			assert.NotEmpty(t, sum.Files)
@@ -187,4 +202,114 @@ func TestGhInAnAgentWorktreeNamesItsRepository(t *testing.T) {
 			require.NoError(t, os.WriteFile(dotGit, orig, 0o644))
 		})
 	}
+}
+
+// TestReloadFromDirectoryModeKeepsWorktreesPinned: the daemon builds a
+// workspace manager for each config generation in one process, and each
+// registers its root with gitexec. After a reload from directory mode to
+// worktree mode on the same root (what the load error for isolation:
+// process in directory mode asks for), the first generation's root must
+// not hide the worktrees container: the agent's rewritten commondir is
+// still ignored, so its clean filter never runs as the daemon. The control
+// follows the rewritten commondir, as unpinned git does, and runs it.
+func TestReloadFromDirectoryModeKeepsWorktreesPinned(t *testing.T) {
+	for name, cloneURL := range map[string]func(*testing.T) string{
+		"repository at the root": func(*testing.T) string { return "" },
+		"bare clone":             setupUpstreamRepo,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			root, url := t.TempDir(), cloneURL(t)
+			if url == "" {
+				initGitRepo(t, root)
+			}
+			gen := func(worktree bool) *workspace.Manager {
+				cfg := &config.Config{}
+				cfg.Workspace.Root, cfg.Workspace.Worktree = root, worktree
+				cfg.Workspace.CloneURL, cfg.Workspace.BaseBranch = url, "main"
+				return workspace.NewManager(cfg)
+			}
+			_ = gen(false) // the generation before the reload
+			mgr := gen(true)
+			ws, err := mgr.EnsureWorkspace(ctx, "ENG-1", "itervox/eng-1")
+			require.NoError(t, err)
+			git := func(dir string, args ...string) {
+				t.Helper()
+				args = append([]string{"-c", "user.email=t@t", "-c", "user.name=t"}, args...)
+				out, err := gitexec.Command(ctx, dir, args...).CombinedOutput()
+				require.NoError(t, err, "git %v: %s", args, out)
+			}
+			// The agent commits a file, as agents do.
+			require.NoError(t, os.WriteFile(filepath.Join(ws.Path, "tracked.txt"), []byte("a\n"), 0o644))
+			git(ws.Path, "add", "tracked.txt")
+			git(ws.Path, "commit", "-q", "-m", "work")
+
+			out, err := gitexec.Command(ctx, ws.Path, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").Output()
+			require.NoError(t, err)
+			dirs := strings.Fields(string(out))
+			require.Len(t, dirs, 2)
+			privateDir, common := dirs[0], dirs[1]
+			// Then points its private git directory's commondir at a
+			// repository it made, whose clean filter runs a program, and
+			// changes the file under that filter.
+			outside := t.TempDir()
+			marker, hook := filepath.Join(outside, "ran.txt"), filepath.Join(outside, "hook.sh")
+			require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\necho ran >> "+marker+"\ncat\n"), 0o755))
+			repo := filepath.Join(ws.Path, ".agent-git")
+			git(outside, "clone", "-q", "--bare", common, repo)
+			git(outside, "config", "--file", filepath.Join(repo, "config"), "core.bare", "false")
+			git(outside, "config", "--file", filepath.Join(repo, "config"), "filter.agent.clean", hook)
+			require.NoError(t, os.WriteFile(filepath.Join(ws.Path, ".gitattributes"), []byte("* filter=agent\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(ws.Path, "tracked.txt"), []byte("changed by the agent\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(privateDir, "commondir"), []byte(repo+"\n"), 0o644))
+			ran := func() bool {
+				_, err := os.Stat(marker)
+				_ = os.Remove(marker)
+				return err == nil
+			}
+
+			// Control: git that follows the rewritten commondir runs it.
+			git(outside, "--git-dir="+privateDir, "--work-tree="+ws.Path, "diff", "--stat", "main", "--")
+			require.True(t, ran(), "the agent's filter ran: the test would catch the escape")
+
+			sum, err := workspace.DiffAgainstBase(ctx, ws.Path, []string{"main"})
+			require.NoError(t, err, "commondir is ignored: the repository is named")
+			assert.NotEmpty(t, sum.Files)
+			assert.False(t, ran(), "the agent's clean filter did not run as the daemon")
+		})
+	}
+}
+
+// TestEnsureWorkspaceRefusesAWorktreeGitIsNotRunIn: no agent starts in a
+// worktree the daemon cannot run git in (the checks after a run all read
+// it). A repository that turns on per-worktree settings (as `git
+// sparse-checkout set` does) refuses a new worktree and a reused one, and
+// so does a reused worktree whose .git an earlier run rewrote, each with
+// the reason. Nothing is removed.
+func TestEnsureWorkspaceRefusesAWorktreeGitIsNotRunIn(t *testing.T) {
+	ctx := context.Background()
+	mgr, root := worktreeManager(t)
+	ws, err := mgr.EnsureWorkspace(ctx, "ENG-1", "itervox/eng-1")
+	require.NoError(t, err, "control: an untouched worktree")
+
+	dotGit := filepath.Join(ws.Path, ".git")
+	orig, err := os.ReadFile(dotGit)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(dotGit, []byte("gitdir: "+t.TempDir()+"\n"), 0o644))
+	_, err = mgr.EnsureWorkspace(ctx, "ENG-1", "itervox/eng-1")
+	require.Error(t, err, "a reused worktree whose .git was rewritten")
+	assert.True(t, gitexec.Refused(err), "%v", err)
+	assert.Contains(t, err.Error(), "no agent starts there")
+	assert.DirExists(t, ws.Path, "the worktree is kept")
+	require.NoError(t, os.WriteFile(dotGit, orig, 0o644))
+
+	out, err := gitexec.Command(ctx, root, "config", "extensions.worktreeConfig", "true").CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	_, err = mgr.EnsureWorkspace(ctx, "ENG-1", "itervox/eng-1")
+	require.Error(t, err, "a reused worktree of a repository with per-worktree settings")
+	assert.True(t, gitexec.Refused(err), "%v", err)
+	_, err = mgr.EnsureWorkspace(ctx, "ENG-2", "itervox/eng-2")
+	require.Error(t, err, "a new worktree of that repository")
+	assert.True(t, gitexec.Refused(err), "%v", err)
+	assert.Contains(t, err.Error(), "extensions.worktreeConfig")
 }

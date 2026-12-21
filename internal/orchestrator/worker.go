@@ -1277,6 +1277,28 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		return
 	}
 
+	// A worktree the daemon no longer runs git in (the agent changed its
+	// .git during the run, or the repository turned on per-worktree
+	// settings): nothing after the run can be checked there (the signed
+	// checks' seal, the evidence stamp, the reviewer's branch, the pull
+	// request), so the run is held with the reason, before any success
+	// side effect, instead of going on as if the workspace had no git.
+	if wsPath != "" && ctx.Err() == nil {
+		if _, gerr := gitexec.EnvironFor(wsPath); gerr != nil {
+			slog.Warn("worker: holding issue: git is not run in its worktree",
+				"issue_id", issue.ID, "issue_identifier", issue.Identifier, "error", gerr)
+			if o.logBuf != nil {
+				o.logBuf.Add(issue.Identifier, makeBufLineWithSession("WARN",
+					"worker: git is not run in this worktree: "+gerr.Error(), runLogID))
+			}
+			o.queueInputRequiredEntry(ctx, issue, attempt, runLogID, claudeSessionID, backend, agentCommand,
+				workerHost, profileName, activeBranchName, gitRefusedHoldContext(gerr), "",
+				buildInputRequiredExitRunEntry(issue, attempt, startedAt, turn, runLogID, workerHost, backend,
+					cumulativeInput, cumulativeCached, cumulativeOutput, agent.TurnResult{}))
+			return
+		}
+	}
+
 	// Signed checks: the writer is never the judge. With a verify list the
 	// daemon runs each check itself in the worktree, signs what it saw and
 	// gates the run on it, before any success side effect (handoff, PR,
@@ -1455,8 +1477,13 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		reviewCtx, reviewCancel := context.WithTimeout(context.Background(), postRunTimeout)
 		defer reviewCancel()
 		var changes []string
+		var afterErr error
 		if reviewerTracked {
-			if after, ok := captureReviewerBranchState(reviewCtx, wsPath); ok {
+			after, ok, err := captureReviewerBranchState(reviewCtx, wsPath)
+			switch {
+			case err != nil:
+				afterErr = err
+			case ok:
 				changes = reviewerChanges(reviewCtx, wsPath, reviewerBefore, after)
 			}
 		}
@@ -1474,6 +1501,14 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			}
 		case reviewerBaselineErr != nil:
 			blockReason = reviewerBaselineUnknownReason(reviewerBaselineErr)
+			if o.logBuf != nil {
+				o.logBuf.Add(issue.Identifier, makeBufLineWithSession("WARN",
+					"worker: "+blockReason+"; verdict recorded as block", runLogID))
+			}
+		case afterErr != nil:
+			blockReason = reviewerAfterUnknownReason(afterErr)
+			slog.Warn("worker: cannot read the branch after a read-only review; its verdict counts as a block",
+				"issue_identifier", issue.Identifier, "profile", profileName, "error", afterErr)
 			if o.logBuf != nil {
 				o.logBuf.Add(issue.Identifier, makeBufLineWithSession("WARN",
 					"worker: "+blockReason+"; verdict recorded as block", runLogID))
@@ -1542,7 +1577,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		// A read-only reviewer's run never commits (#79): its handoff stays in
 		// the working tree for the next implementer run to commit.
 		if !readOnlyReviewer {
-			if staged, err := workspace.CommitPathOnly(ctx, wsPath, HandoffDirRelPath, "chore(itervox): record agent handoff"); staged && err != nil {
+			if _, err := workspace.CommitPathOnly(ctx, wsPath, HandoffDirRelPath, "chore(itervox): record agent handoff"); err != nil {
 				slog.Warn("worker: handoff commit failed (file remains uncommitted)",
 					"issue_identifier", issue.Identifier, "error", err)
 			}

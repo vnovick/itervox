@@ -477,6 +477,7 @@ func writeLayerPacks(workflow, layer string, list []any, errOut io.Writer, verb 
 		_, _ = fmt.Fprintf(errOut, "itervox pack %s: %v\n", verb, readErr)
 		return false
 	}
+	alreadyRefused := isolationAlreadyRefused(workflow)
 	// An empty list is written as [], never removed: packs is a list
 	// section, so a layer without the key lets a lower layer's list (the
 	// project's under a local edit, WORKFLOW.md's under a project edit)
@@ -489,7 +490,7 @@ func writeLayerPacks(workflow, layer string, list []any, errOut io.Writer, verb 
 		_, _ = fmt.Fprintf(errOut, "itervox pack %s: %v\n", verb, err)
 		return false
 	}
-	if _, err := config.Load(workflow); err != nil {
+	if _, err := loadAfterChange(workflow, alreadyRefused); err != nil {
 		if rerr := packRestoreSettings(path, before, readErr == nil); rerr != nil {
 			_, _ = fmt.Fprintf(errOut, "itervox pack %s: %s does not load with this change (%v), and restoring %s failed: %v; the file still holds the change\n", verb, workflow, err, path, rerr)
 			return false

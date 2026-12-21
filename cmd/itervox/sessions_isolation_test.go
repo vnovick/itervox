@@ -109,3 +109,37 @@ func TestIsolationTmuxSessionRefusedWhenUnavailable(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(filepath.Dir(r.bin), "out", "claude.args"))
 	assert.Empty(t, r.list().Sessions, "no session is left reserved")
 }
+
+// TestSandboxedNewSessionRefusedInTheProjectCheckout: a sandboxed New
+// session does not start in a project that is a git checkout, the form's
+// default folder: the agent could change what that repository's git runs
+// (its settings, or the files git finds them through), and Itervox's own
+// git uses it. The refusal says why and how to go on, and nothing starts
+// or stays reserved. A folder inside the project starts, and so does the
+// project itself with agent.isolation_allow_directory_mode.
+func TestSandboxedNewSessionRefusedInTheProjectCheckout(t *testing.T) {
+	r := newTmuxRig(t, "  worktree: true\nagent:\n  isolation: process\n", true)
+	out := filepath.Join(filepath.Dir(r.bin), "out")
+	initGitRepo(t, r.project)
+	fake := newFakeSandbox(t, r.bin, filepath.Join(r.bin, "sandbox.log"))
+	r.ts.isolation = config.IsolationProcess
+	r.ts.isolationDetect = func() (agent.IsolationMechanism, error) { return fake, nil }
+
+	w := r.do(http.MethodPost, "/api/v1/sessions", `{"backend":"claude"}`)
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	for _, want := range []string{"it is a git checkout", "a folder that holds no repository", "agent.isolation_allow_directory_mode"} {
+		assert.Contains(t, w.Body.String(), want)
+	}
+	assert.NoFileExists(t, filepath.Join(out, "claude.args"))
+	assert.Empty(t, r.list().Sessions, "no session is left reserved")
+
+	require.NoError(t, os.MkdirAll(filepath.Join(r.project, "web"), 0o755))
+	w = r.do(http.MethodPost, "/api/v1/sessions", `{"backend":"claude","cwd":"web"}`)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	readLines(t, filepath.Join(out, "claude.args")) // waits: the CLI ran inside the sandbox
+
+	r.ts.allowWritableRepository = true
+	w = r.do(http.MethodPost, "/api/v1/sessions", `{"backend":"codex"}`)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	readLines(t, filepath.Join(out, "codex.args"))
+}
