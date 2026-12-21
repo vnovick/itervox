@@ -2,7 +2,8 @@
 // it, approve it (the plan becomes the next worker run's first handoff and
 // the issue is dispatched) or discard it. Every request goes through
 // apiRequest → authedFetch. There is no SSE event for plans in v1, so a
-// plan that is drafting is re-read every PLAN_POLL_MS.
+// plan that is drafting is re-read every PLAN_POLL_MS, and one whose
+// failure hotspots are still pending every PLAN_HOTSPOTS_POLL_MS.
 //
 // GET    /api/v1/issues/{identifier}/plan          viewer
 // POST   /api/v1/issues/{identifier}/plan          operator (draft)
@@ -28,6 +29,12 @@ export const PLAN_CAPABILITY = 'issue_plan';
 
 /** How often a drafting plan is re-read. */
 export const PLAN_POLL_MS = 2_000;
+/**
+ * How often a plan with steps is re-read while the daemon's failure
+ * hotspots are still pending (their first result is computed in the
+ * background), so the step markers appear once it lands.
+ */
+export const PLAN_HOTSPOTS_POLL_MS = 10_000;
 const PLAN_STALE_MS = 10_000;
 
 export const PLAN_KEY = (identifier: string) => ['issuePlan', identifier] as const;
@@ -79,9 +86,17 @@ function toastPlanError(prefix: string, err: unknown) {
   useToastStore.getState().addToast(`${prefix}: ${planErrorMessage(err)}`, 'error');
 }
 
+/** How soon to re-read a plan: while it drafts, or while its hotspots are pending. */
+export function planRefetchMs(plan: Plan | null | undefined): number | false {
+  if (plan?.status === 'drafting') return PLAN_POLL_MS;
+  if (plan?.hotspots?.status === 'pending' && plan.steps.length > 0) return PLAN_HOTSPOTS_POLL_MS;
+  return false;
+}
+
 /**
  * The issue's plan; null when it has none (404 no_plan). Re-read every
- * PLAN_POLL_MS while the plan is drafting.
+ * PLAN_POLL_MS while the plan is drafting, and every PLAN_HOTSPOTS_POLL_MS
+ * while its failure hotspots are pending.
  */
 export function usePlan(identifier: string, enabled = true) {
   return useQuery({
@@ -96,7 +111,7 @@ export function usePlan(identifier: string, enabled = true) {
         throw err;
       }
     },
-    refetchInterval: (query) => (query.state.data?.status === 'drafting' ? PLAN_POLL_MS : false),
+    refetchInterval: (query) => planRefetchMs(query.state.data),
     staleTime: PLAN_STALE_MS,
   });
 }

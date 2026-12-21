@@ -9,6 +9,10 @@ Each release has its own section, newest first. Changes merged since the last ta
 
 ## [Unreleased]
 
+### Added
+
+- **Failure hotspots before a run.** A plan can touch a file where earlier agent runs went wrong; now you see it before you approve. Under each step whose files fall on a [failure hotspot](https://itervox.dev/guides/repo-analysis/#hotspots), the plan view shows one line: the paths with their counts (failed, stalled, change requested, input requested, PR reverted) and the issues of those runs, linked to the Repo page's hotspots and to the issues' logs (at most 3 paths and 5 issues). Above **Approve & dispatch**, one line says how many steps touch such files. It is information only and never blocks approval. A step's file matches its own hotspot row, else its folder's row (never a folder further up, so a broad row like `internal/` marks nothing), from the hotspot job's latest result: the same rows Repo Analysis lists, with no new thresholds. A plan request never runs git or waits for the job; before its first result the plan says the hotspots are pending and the view checks again every 10 seconds. Approving writes the same short note under each matching step of the plan the worker reads first; a plan without matches is handed over byte for byte as before. API: `steps[].hotspots` and `hotspots` on the plan in `GET /api/v1/issues/{identifier}/plan` and in the draft, approve and split answers. See [Plan and review an issue](https://itervox.dev/guides/plan-and-review/#where-earlier-agent-runs-went-wrong).
+
 ## [0.3.4] — Unreleased
 
 ### Added

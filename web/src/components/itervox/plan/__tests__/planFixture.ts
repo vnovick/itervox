@@ -56,6 +56,62 @@ export const draftPlanJson = {
   tokens: { input: 41000, output: 3200 },
 };
 
+/** One failure-hotspot match as the daemon serves it on a plan step. */
+export function hotspotMatchJson(
+  path: string,
+  counts: Partial<
+    Record<'failed' | 'stalled' | 'changeRequests' | 'inputRequests' | 'reverted', number>
+  >,
+  issues: string[],
+  files: string[] = [path],
+) {
+  const c = { failed: 0, stalled: 0, changeRequests: 0, inputRequests: 0, reverted: 0, ...counts };
+  const total = c.failed + c.stalled + c.changeRequests + c.inputRequests + c.reverted;
+  return { path, files, ...c, total, issues };
+}
+
+/**
+ * A draft whose first two steps touch failure hotspots: step 1 a hotspot
+ * file and a file in a hotspot folder, step 2 a hotspot file, step 3
+ * nothing that went wrong.
+ */
+export const hotspotPlanJson = {
+  version: 1,
+  identifier: 'DEMO-12',
+  status: 'draft',
+  revision: 1,
+  grounded: true,
+  summary: 'Round totals to the cent once, on the order total.',
+  steps: [
+    {
+      id: 's1',
+      title: 'Round once, on the total',
+      files: ['internal/money/round.go', 'internal/money/round_test.go'],
+      size: 'S',
+      hotspots: [
+        hotspotMatchJson('internal/money/round.go', { failed: 2, reverted: 1 }, [
+          'DEMO-3',
+          'DEMO-7',
+        ]),
+        hotspotMatchJson(
+          'internal/money/',
+          { failed: 2, stalled: 1, reverted: 1 },
+          ['DEMO-3', 'DEMO-7', 'DEMO-8'],
+          ['internal/money/round_test.go'],
+        ),
+      ],
+    },
+    {
+      id: 's2',
+      title: 'Same rounding in the receipt',
+      files: ['web/src/receipt/Total.tsx'],
+      hotspots: [hotspotMatchJson('web/src/receipt/Total.tsx', { changeRequests: 1 }, ['DEMO-9'])],
+    },
+    { id: 's3', title: 'Document the rule', files: ['docs/rounding.md'] },
+  ],
+  hotspots: { status: 'ready', generatedAt: '2026-12-09T09:00:00Z' },
+};
+
 export function makePlan(over: Partial<Plan> = {}): Plan {
   return {
     identifier: 'ITV-1',

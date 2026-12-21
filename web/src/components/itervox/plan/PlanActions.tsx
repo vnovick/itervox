@@ -16,6 +16,8 @@ const NOTE_MAX = 4096;
  * issue per step; Continue split after a partial one) and Discard. Approve
  * is enabled only for a draft and an operator token; viewers see it
  * disabled and nothing else. A split plan is not redrafted or approved.
+ * Above Approve, one line says how many steps touch failure hotspots: it
+ * informs and never blocks approval.
  */
 export function PlanActions({
   identifier,
@@ -44,6 +46,8 @@ export function PlanActions({
   const steps = plan?.steps.length ?? 0;
   const canSplit = operator && onSplit && status === 'draft' && steps >= 2 && !approving;
   const canResume = operator && onSplit && split && Boolean(plan?.error);
+  const showApprove = plan !== null && status !== 'approved' && !split;
+  const hotspotSteps = plan?.steps.filter((s) => s.hotspots.length > 0).length ?? 0;
 
   const startDraft = () => {
     draft.mutate(
@@ -59,6 +63,12 @@ export function PlanActions({
 
   return (
     <div className="space-y-2" data-testid="plan-actions">
+      {showApprove && hotspotSteps > 0 && (
+        <p className="text-theme-warning-text text-xs" data-testid="plan-hotspots-line">
+          {hotspotSteps === 1 ? '1 step touches' : `${String(hotspotSteps)} steps touch`} files
+          where earlier agent runs went wrong.
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         {operator && !drafting && !split && (
           <>
@@ -82,7 +92,7 @@ export function PlanActions({
             </button>
           </>
         )}
-        {plan && status !== 'approved' && !split && (
+        {showApprove && (
           <button
             type="button"
             className={PRIMARY}
