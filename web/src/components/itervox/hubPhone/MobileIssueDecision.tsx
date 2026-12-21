@@ -3,6 +3,7 @@ import { Button } from '../../ui/button';
 import { InputReplyBox } from '../InputReplyBox';
 import { PipelineChangeNotice } from '../PipelineChangeNotice';
 import { RequireScope } from '../RequireScope';
+import { SuggestedAnswer } from '../SuggestedAnswer';
 import { useDismissInput, useProvideInput } from '../../../queries/issues';
 import { useRunContext } from '../../../queries/changes';
 import { useItervoxStore } from '../../../store/itervoxStore';
@@ -72,16 +73,32 @@ export function MobileIssueDecision({ identifier }: { identifier: string }) {
             </Button>
           </div>
         ) : (
-          <InputReplyBox
-            identifier={identifier}
-            inlineInput={inlineInput}
-            draft={draft}
-            onDraftChange={setDraft}
-            provideInputMutation={provide}
-            dismissInputMutation={dismiss}
-            sending={provide.isPending}
-            dismissing={dismiss.isPending}
-          />
+          <>
+            {run.suggestion && (
+              <SuggestedAnswer
+                identifier={identifier}
+                suggestion={run.suggestion}
+                inlineInput={inlineInput}
+                sending={provide.isPending}
+                onSend={() => {
+                  if (run.suggestion) provide.mutate({ identifier, message: run.suggestion.text });
+                }}
+                onEdit={() => {
+                  if (run.suggestion && draft.trim() === '') setDraft(run.suggestion.text);
+                }}
+              />
+            )}
+            <InputReplyBox
+              identifier={identifier}
+              inlineInput={inlineInput}
+              draft={draft}
+              onDraftChange={setDraft}
+              provideInputMutation={provide}
+              dismissInputMutation={dismiss}
+              sending={provide.isPending}
+              dismissing={dismiss.isPending}
+            />
+          </>
         )}
       </section>
     </RequireScope>

@@ -17,6 +17,7 @@ import (
 //
 //	itervox hub [--json]
 //	itervox hub slack setup|status   (#230, hub_slack.go)
+//	itervox hub slack connect|disconnect   (personal drafts, hub_slack_connect.go)
 
 // hubStatus is the `itervox hub --json` shape.
 type hubStatus struct {
@@ -46,7 +47,7 @@ func hubCmd(args []string, out, errOut io.Writer) int {
 	fs.SetOutput(errOut)
 	asJSON := fs.Bool("json", false, "print JSON: {\"hub\": <hub.lock record or null>, \"members\": [...]}")
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(errOut, "usage: itervox hub [--json]\n       itervox hub slack setup|status\n\nPrints the machine's itervox hub URL and its member projects.\nHub tokens: itervox token create --hub --name NAME --scope viewer|operator|admin")
+		_, _ = fmt.Fprintln(errOut, "usage: itervox hub [--json]\n       itervox hub slack setup|status|connect|disconnect\n\nPrints the machine's itervox hub URL and its member projects.\nHub tokens: itervox token create --hub --name NAME --scope viewer|operator|admin")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {

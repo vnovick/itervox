@@ -55,8 +55,10 @@ type AuditResult struct {
 // the git repository at dir from commit from to commit to — to "" is the
 // working tree (the Lanes view's live worktree), its untracked files
 // included as all-added files (read through an os.Root of dir, regular
-// files only; the index is never touched). Runs git through gitexec on the
-// caller's goroutine; ctx bounds it.
+// files only). Git never writes the index (gitexec.ReadCommand: an agent
+// may be writing to the worktree at the same time), and a file whose stat
+// changed but not its content is no change. Runs git through gitexec on
+// the caller's goroutine; ctx bounds it.
 func AuditRange(ctx context.Context, dir, from, to string) (AuditResult, error) {
 	rangeArgs := []string{from}
 	if to != "" {
@@ -69,6 +71,20 @@ func AuditRange(ctx context.Context, dir, from, to string) (AuditResult, error) 
 	}
 	if statusTruncated { // whole records only: cut after the last NUL
 		status = status[:bytes.LastIndexByte(status, 0)+1]
+	}
+	if to == "" {
+		// Without the index refresh, name-status also lists a file whose
+		// stat changed but not its content; numstat compares content.
+		numstat, numstatTruncated, err := boundedGit(ctx, dir, maxAuditPatchBytes,
+			append(append([]string{"diff", "--numstat", "-z", "--no-renames", "--no-ext-diff"}, rangeArgs...), "--")...)
+		if err != nil {
+			return AuditResult{}, fmt.Errorf("guardrails: audit: numstat: %w", err)
+		}
+		if numstatTruncated { // a path past the cut is not known to have changed
+			numstat = numstat[:bytes.LastIndexByte(numstat, 0)+1]
+			statusTruncated = true
+		}
+		status = keepContentChanges(status, numstat)
 	}
 	res := AuditResult{Paths: nameStatusPaths(status), Truncated: statusTruncated, PathsTruncated: statusTruncated}
 	patch, truncated, err := boundedGit(ctx, dir, maxAuditPatchBytes,
@@ -94,6 +110,33 @@ func AuditRange(ctx context.Context, dir, from, to string) (AuditResult, error) 
 		}
 	}
 	return res, nil
+}
+
+// keepContentChanges keeps the records of `git diff --name-status -z
+// --no-renames` output (status, path pairs) whose path the same diff's
+// `--numstat -z --no-renames` output lists ("added\tdeleted\tpath"
+// records): a change of content, mode or type, a binary change, an added
+// or a deleted file. A file only touched (its stat changed, its content
+// not) is in name-status alone when git does not refresh the index.
+func keepContentChanges(status, numstat []byte) []byte {
+	changed := map[string]bool{}
+	for rec := range bytes.SplitSeq(numstat, []byte{0}) {
+		_, rest, ok := bytes.Cut(rec, []byte{'\t'})
+		if !ok {
+			continue
+		}
+		if _, path, ok := bytes.Cut(rest, []byte{'\t'}); ok && len(path) > 0 {
+			changed[string(path)] = true
+		}
+	}
+	fields := bytes.Split(status, []byte{0})
+	out := make([]byte, 0, len(status))
+	for i := 0; i+1 < len(fields); i += 2 {
+		if changed[string(fields[i+1])] {
+			out = append(append(append(append(out, fields[i]...), 0), fields[i+1]...), 0)
+		}
+	}
+	return out
 }
 
 // nameStatusPaths are the paths of `git diff --name-status -z
@@ -213,12 +256,13 @@ func auditAddedFile(p string, data []byte) []AuditFinding {
 	return append(appendHunkFindings(out, p, h, exactOK), exact...)
 }
 
-// boundedGit runs git and reads at most limit bytes of its output; a
-// longer output stops git and reports truncated.
+// boundedGit runs a git read (gitexec.ReadCommand: it never writes the
+// index) and reads at most limit bytes of its output; a longer output
+// stops git and reports truncated.
 func boundedGit(ctx context.Context, dir string, limit int, args ...string) (out []byte, truncated bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := gitexec.Command(ctx, dir, args...)
+	cmd := gitexec.ReadCommand(ctx, dir, args...)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, false, err

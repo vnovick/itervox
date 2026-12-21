@@ -90,7 +90,8 @@ func startRunMonitor(ctx context.Context, cfg *config.Config, workflowPath strin
 func (w *runMonitorWiring) bindNotify(f func()) { w.notify.Store(&f) }
 
 // lowDiskPausePrefix starts the reason of a pause the disk guard set, so
-// the guard resumes only its own pause, never an operator's.
+// the guard resumes only its own pause, never an operator's or a halt
+// (#375), whatever its reason says.
 const lowDiskPausePrefix = "Low disk space"
 
 // diskPauseResumeMargin is how far above workspace.disk_pause_free_gb free
@@ -106,7 +107,7 @@ type diskPauseGuard struct {
 	orch       interface {
 		Snapshot() orchestrator.State
 		PauseDispatch(ctx context.Context, reason string, until time.Time) (orchestrator.DispatchPause, error)
-		ResumeDispatch(ctx context.Context) (orchestrator.DispatchPause, error)
+		ResumeOwnDispatchPause(ctx context.Context, reasonPrefix string) (orchestrator.DispatchPause, error)
 	}
 	busy atomic.Bool
 }
@@ -118,7 +119,9 @@ func (g *diskPauseGuard) observe(ctx context.Context, st sysmon.MachineStatus) {
 		return
 	}
 	cur := g.orch.Snapshot().DispatchPaused
-	ours := cur.Active && strings.HasPrefix(cur.Reason, lowDiskPausePrefix)
+	// A halt is never the guard's, even one whose reason starts like its
+	// own ("Low disk space on the runner"): only itervox resume ends it.
+	ours := cur.Active && !cur.Halt && strings.HasPrefix(cur.Reason, lowDiskPausePrefix)
 	var act func(context.Context) error
 	switch {
 	case g.pauseBytes > 0 && st.DiskCritical && !cur.Active:
@@ -129,10 +132,12 @@ func (g *diskPauseGuard) observe(ctx context.Context, st sysmon.MachineStatus) {
 			return err
 		}
 	// Its own pause (also one persisted by an earlier run) ends once free
-	// space recovers, or once the threshold is turned off.
+	// space recovers, or once the threshold is turned off. The loop checks
+	// again that the pause is still the guard's: a halt or an operator's
+	// pause that replaced it after the read above stays.
 	case ours && (g.pauseBytes == 0 || st.Disk.FreeBytes >= g.pauseBytes+diskPauseResumeMargin):
 		act = func(c context.Context) error {
-			_, err := g.orch.ResumeDispatch(c)
+			_, err := g.orch.ResumeOwnDispatchPause(c, lowDiskPausePrefix)
 			return err
 		}
 	default:

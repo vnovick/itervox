@@ -239,11 +239,13 @@ type DoctorReport struct {
 	// agent at (ANTHROPIC_BASE_URL=… claude): one that does not answer
 	// warns. Never changes the exit code.
 	ModelServers ModelServerCheck
-	// MemoryEmbeddingsWarning is set when hybrid memory search's
-	// memory.embeddings.api_key names an unset environment variable
-	// (config.MemoryConfig.EmbeddingsKeyWarning). Never changes the exit
-	// code.
-	MemoryEmbeddingsWarning string
+	// EmbeddingsWarning is set when the features that use hybrid search's
+	// embeddings will likely fall back to words alone
+	// (config.Config.EmbeddingsWarning): memory.embeddings.api_key names an
+	// unset environment variable (memory search or related work), or
+	// related work is on with no memory.embeddings.endpoint. One line for
+	// both features. Never changes the exit code.
+	EmbeddingsWarning string
 	// Lanes shows the guardrails.lanes globs in effect and warns where a
 	// verify check is defined by a file outside the human lane. Never
 	// changes the exit code.
@@ -527,7 +529,7 @@ func collectDoctorReport(workflowPath string) (DoctorReport, *config.Config) {
 	report.Permissions = checkPermissions(cfg)
 	report.ModelServers = checkModelServers(cfg)
 	if cfg != nil {
-		report.MemoryEmbeddingsWarning = cfg.Memory.EmbeddingsKeyWarning()
+		report.EmbeddingsWarning = cfg.EmbeddingsWarning()
 	}
 	report.Lanes = checkLanes(cfg)
 	report.Packs, report.packsCfg = checkPacks(workflowPath, cfg), cfg
@@ -691,8 +693,8 @@ func renderDoctorReport(r DoctorReport) string {
 	renderIsolationCheck(&b, r.Isolation)
 	renderPermissionsCheck(&b, r.Permissions)
 	renderModelServerCheck(&b, r.ModelServers)
-	if r.MemoryEmbeddingsWarning != "" {
-		fmt.Fprintf(&b, "WARNING: %s\n", r.MemoryEmbeddingsWarning)
+	if r.EmbeddingsWarning != "" {
+		fmt.Fprintf(&b, "WARNING: %s\n", r.EmbeddingsWarning)
 	}
 	renderLanesCheck(&b, r.Lanes)
 	renderPacksCheck(&b, r.Packs, r.packsCfg)

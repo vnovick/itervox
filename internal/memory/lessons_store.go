@@ -47,10 +47,17 @@ type Rejection struct {
 	Fingerprint string `json:"fingerprint"`
 	// Text / Correction are the normalized word sets of the lesson text and
 	// of the correction it came from (NormalizeLessonText).
-	Text       string    `json:"text,omitempty"`
-	Correction string    `json:"correction,omitempty"`
-	Issue      string    `json:"issue,omitempty"`
-	At         time.Time `json:"at"`
+	Text       string `json:"text,omitempty"`
+	Correction string `json:"correction,omitempty"`
+	// SignedText / SignedCorrection are the same word sets with the words a
+	// negation governs marked "-" (normalizeSigned), so the rejected
+	// lesson's opposite is not taken for it. A rejection recorded before
+	// they existed has neither and matches by Fingerprint, Text and
+	// Correction, opposite included.
+	SignedText       string    `json:"signedText,omitempty"`
+	SignedCorrection string    `json:"signedCorrection,omitempty"`
+	Issue            string    `json:"issue,omitempty"`
+	At               time.Time `json:"at"`
 }
 
 type rejectedDoc struct {
@@ -94,14 +101,27 @@ func writeRejected(path string, list []Rejection) error {
 }
 
 // rejectedMatch reports whether a lesson (text, correction) was rejected
-// before: the same fingerprint, or near-duplicate text or correction.
+// before: near-duplicate text or correction, compared with negation kept
+// (a rejected "Do not round totals" leaves "Round totals" proposable). A
+// rejection recorded before signed words existed cannot tell a lesson from
+// its opposite, so it matches both, as it always did: the same
+// fingerprint, or near-duplicate words.
 func rejectedMatch(list []Rejection, text, correction string) bool {
 	fps := []string{LessonFingerprint(text), LessonFingerprint(correction)}
 	for _, r := range list {
+		if r.SignedText != "" || r.SignedCorrection != "" {
+			if signedMatch(text, r.SignedText) || signedMatch(correction, r.SignedCorrection) {
+				return true
+			}
+			continue
+		}
 		if r.Fingerprint != "" && slices.Contains(fps, r.Fingerprint) {
 			return true
 		}
-		if sameLesson(text, correction, r.Text, r.Correction) {
+		if text != "" && r.Text != "" && unsignedSimilarity(text, r.Text) >= DuplicateSimilarity {
+			return true
+		}
+		if correction != "" && r.Correction != "" && unsignedSimilarity(correction, r.Correction) >= DuplicateSimilarity {
 			return true
 		}
 	}
@@ -186,6 +206,32 @@ func (s Store) PrecheckLesson(correction string) (LessonOutcome, error) {
 		return LessonSuppressed, nil
 	}
 	if _, _, ok := s.load().lessonMatch("", correction); ok {
+		return LessonBumped, nil
+	}
+	return LessonNew, nil
+}
+
+// PrecheckEntry tells what ProposeLesson would do with the drafted lesson
+// e: suppress it (rejected before), bump an existing lesson, or add it
+// (LessonNew). It compares e's text and correction as ProposeLesson does
+// and writes nothing. An unreadable rejections file fails closed:
+// LessonSuppressed with the error.
+func (s Store) PrecheckEntry(e Entry) (LessonOutcome, error) {
+	if e.Lesson == nil {
+		return "", fmt.Errorf("%w: a lesson needs its lesson record", ErrInvalid)
+	}
+	e.Text = boundText(e.Text, MaxTextBytes)
+	writeMu.Lock()
+	defer writeMu.Unlock()
+	e = scrub(e)
+	rejected, err := readRejected(RejectedPath(s.WorkflowPath))
+	if err != nil {
+		return LessonSuppressed, err
+	}
+	if rejectedMatch(rejected, e.Text, e.Lesson.Correction) {
+		return LessonSuppressed, nil
+	}
+	if _, _, ok := s.load().lessonMatch(e.Text, e.Lesson.Correction); ok {
 		return LessonBumped, nil
 	}
 	return LessonNew, nil
@@ -414,7 +460,8 @@ func (s Store) RejectLesson(id string) (Entry, error) {
 		}
 		list = append(list, Rejection{
 			Fingerprint: cmp.Or(LessonFingerprint(corr), LessonFingerprint(e.Text)), Text: NormalizeLessonText(e.Text),
-			Correction: NormalizeLessonText(corr), Issue: e.Source.Issue, At: s.now(),
+			Correction: NormalizeLessonText(corr), SignedText: normalizeSigned(e.Text),
+			SignedCorrection: normalizeSigned(corr), Issue: e.Source.Issue, At: s.now(),
 		})
 		if err := writeRejected(path, list); err != nil {
 			return Entry{}, err

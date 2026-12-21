@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -23,6 +24,8 @@ type fakePauser struct {
 	pause      orchestrator.DispatchPause
 	pauses     []string
 	resumes    int
+	// resumeCalls counts every own-pause resume asked for, applied or not.
+	resumeCalls int
 }
 
 func (f *fakePauser) Snapshot() orchestrator.State {
@@ -43,11 +46,17 @@ func (f *fakePauser) PauseDispatch(_ context.Context, reason string, _ time.Time
 	return f.pause, nil
 }
 
-func (f *fakePauser) ResumeDispatch(context.Context) (orchestrator.DispatchPause, error) {
+// ResumeOwnDispatchPause applies the loop's rule: only a plain pause whose
+// reason starts with the prefix ends (TestOwnPauseResumeNeverEndsAHalt
+// pins the loop itself).
+func (f *fakePauser) ResumeOwnDispatchPause(_ context.Context, prefix string) (orchestrator.DispatchPause, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.pause = orchestrator.DispatchPause{}
-	f.resumes++
+	f.resumeCalls++
+	if f.pause.Active && !f.pause.Halt && strings.HasPrefix(f.pause.Reason, prefix) {
+		f.pause = orchestrator.DispatchPause{}
+		f.resumes++
+	}
 	return f.pause, nil
 }
 
@@ -127,6 +136,23 @@ func TestDiskPauseGuardPausesAndResumesOnlyItsOwn(t *testing.T) {
 	f.mu.Unlock()
 	observe(off, diskAt(0.1, 0))
 	waitCounts(t, f, 1, 2)
+
+	// #375: a halt is never the guard's, even one whose reason starts like
+	// its own. The guard does not ask to resume it, with the threshold off
+	// or the disk back above it, and never pauses over it.
+	f.mu.Lock()
+	f.pause = orchestrator.DispatchPause{Active: true, Halt: true, Reason: lowDiskPausePrefix + " on the runner"}
+	calls := f.resumeCalls
+	f.mu.Unlock()
+	observe(off, diskAt(50, 0))
+	observe(g, diskAt(50, 5))
+	observe(g, diskAt(1, 5))
+	require.Eventually(t, func() bool { return !g.busy.Load() && !off.busy.Load() }, 5*time.Second, time.Millisecond)
+	waitCounts(t, f, 1, 2)
+	f.mu.Lock()
+	assert.Equal(t, calls, f.resumeCalls, "the guard asks nothing of a halt")
+	assert.True(t, f.pause.Halt, "the halt stays")
+	f.mu.Unlock()
 }
 
 // TestWithSystemSnapshotAddsTheMonitor: the decorator adds the system

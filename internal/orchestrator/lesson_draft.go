@@ -84,6 +84,12 @@ func (o *Orchestrator) resolveLessonDraftPlan() (plan lessonDraftPlan, missing s
 	return plan, ""
 }
 
+// templateOnly is p drafting from the template: no profile, no call.
+func (p lessonDraftPlan) templateOnly() lessonDraftPlan {
+	p.Profile, p.Command, p.ModelServerEnv = "", "", ""
+	return p
+}
+
 // draftedBy labels what this plan drafts with: "profile:<name>", or
 // "template" when it calls no profile.
 func (p lessonDraftPlan) draftedBy() string {

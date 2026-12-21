@@ -1070,6 +1070,11 @@ func skipJSONValue(p []byte, i int) (int, bool) {
 	}
 }
 
+// ErrReadTimeout is a turn whose CLI printed nothing for read_timeout_ms
+// (#377: an after_run hook reads it as the outcome timed_out, like the hard
+// turn timeout's context.DeadlineExceeded).
+var ErrReadTimeout = errors.New("agent: read timeout")
+
 // readLines reads stream-json lines from r, accumulating a TurnResult.
 // log is used for INFO-level output (assistant messages, turn result) so that
 // Claude's live activity appears in the log stream with the caller's context.
@@ -1141,7 +1146,7 @@ func readLines(ctx context.Context, log Logger, onProgress func(TurnResult), r i
 				held = false
 				continue
 			}
-			return result, fmt.Errorf("agent: read timeout after %dms idle", readTimeoutMs)
+			return result, fmt.Errorf("%w after %dms idle", ErrReadTimeout, readTimeoutMs)
 
 		case sr := <-lineCh:
 			timer.Stop()

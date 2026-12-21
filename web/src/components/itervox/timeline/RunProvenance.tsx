@@ -16,6 +16,7 @@ const PART_LABELS: readonly [keyof PromptParts, string][] = [
   ['pack', 'pack'], // packs §8
   ['skills', 'skills'], // packs §5.2 (an inlined pack's skills block)
   ['knowledge', 'project brief'],
+  ['related', 'related work'],
   ['template', 'template'],
 ];
 

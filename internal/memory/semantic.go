@@ -54,21 +54,21 @@ type Semantic struct {
 	// loadFailing holds the scopes whose cache file failed to read in the
 	// current run of failures, so the failure is warned about once.
 	loadFailing map[Scope]bool
-	entries     map[string]Vector // contentKey → vector, both scopes
+	entries     map[string]Vector // ContentKey → vector, both scopes
 	// used is each entry vector's last use (insert or lookup), on the
 	// tick clock: while a memory file cannot be read, the stale vectors
 	// past entryCap are evicted least recently used first.
 	used     map[string]uint64
 	tick     uint64
 	entryCap int
-	queries  map[string]Vector // contentKey → vector
+	queries  map[string]Vector // ContentKey → vector
 	qorder   []string          // insertion order of queries, oldest first
 }
 
 // Batch and cache bounds.
 const (
-	// embedBatch is the most texts one embeddings request carries.
-	embedBatch = 64
+	// EmbedBatch is the most texts one embeddings request carries.
+	EmbedBatch = 64
 	// maxQueryVectors bounds the query vectors kept in memory.
 	maxQueryVectors = 512
 	// maxEntryVectors bounds the entry vectors kept in memory: twice what
@@ -110,7 +110,7 @@ func (s *Semantic) QueryVector(t Target) (Vector, bool) {
 	if s == nil {
 		return Vector{}, false
 	}
-	key := contentKey(s.embedder.Name(), QueryText(t))
+	key := ContentKey(s.embedder.Name(), QueryText(t))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.queries[key]
@@ -122,7 +122,7 @@ func (s *Semantic) EntryVector(e Entry) (Vector, bool) {
 	if s == nil {
 		return Vector{}, false
 	}
-	key := contentKey(s.embedder.Name(), entryEmbedText(e))
+	key := ContentKey(s.embedder.Name(), entryEmbedText(e))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.entries[key]
@@ -178,7 +178,7 @@ func (s *Semantic) load() {
 		if done {
 			continue
 		}
-		vecs, err := readVectorCache(VectorCachePath(s.workflowPath, sc), s.embedder.Name())
+		vecs, err := ReadVectorCache(VectorCachePath(s.workflowPath, sc), s.embedder.Name())
 		s.mu.Lock()
 		if err != nil {
 			first := !s.loadFailing[sc]
@@ -286,7 +286,7 @@ func (s *Semantic) warmEntriesLocked(ctx context.Context) error {
 				continue
 			}
 			text := entryEmbedText(e)
-			it := item{key: contentKey(name, text), scope: f.Scope, text: text}
+			it := item{key: ContentKey(name, text), scope: f.Scope, text: text}
 			all = append(all, it)
 			if _, ok := s.entries[it.key]; !ok && !seen[it.key] {
 				missing = append(missing, it)
@@ -297,8 +297,8 @@ func (s *Semantic) warmEntriesLocked(ctx context.Context) error {
 	s.mu.Unlock()
 
 	var firstErr error
-	for start := 0; start < len(missing); start += embedBatch {
-		batch := missing[start:min(start+embedBatch, len(missing))]
+	for start := 0; start < len(missing); start += EmbedBatch {
+		batch := missing[start:min(start+EmbedBatch, len(missing))]
 		texts := make([]string, len(batch))
 		for i, it := range batch {
 			texts[i] = it.text
@@ -355,7 +355,7 @@ func (s *Semantic) warmEntriesLocked(ctx context.Context) error {
 		}
 		loaded := s.loaded[sc]
 		s.mu.Unlock()
-		have, herr := readVectorCache(path, name)
+		have, herr := ReadVectorCache(path, name)
 		switch {
 		case herr != nil || !loaded:
 			// The file could not be read, now or when it was loaded: it
@@ -367,7 +367,7 @@ func (s *Semantic) warmEntriesLocked(ctx context.Context) error {
 		case sameKeys(have, want):
 			continue
 		}
-		err := writeVectorCache(path, name, want, filePerm(sc))
+		err := WriteVectorCache(path, name, want, filePerm(sc))
 		s.noteCacheWrite(sc, err)
 		if err == nil && (herr != nil || !loaded) {
 			if herr != nil {
@@ -422,7 +422,7 @@ func (s *Semantic) WarmQueries(ctx context.Context, texts []string) error {
 		if t == "" {
 			continue
 		}
-		k := contentKey(name, t)
+		k := ContentKey(name, t)
 		if _, ok := s.queries[k]; ok || seen[k] {
 			continue
 		}
@@ -431,8 +431,8 @@ func (s *Semantic) WarmQueries(ctx context.Context, texts []string) error {
 		keys = append(keys, k)
 	}
 	s.mu.Unlock()
-	for start := 0; start < len(missing); start += embedBatch {
-		end := min(start+embedBatch, len(missing))
+	for start := 0; start < len(missing); start += EmbedBatch {
+		end := min(start+EmbedBatch, len(missing))
 		vecs, err := s.embed(ctx, missing[start:end])
 		if err != nil {
 			return err
@@ -475,17 +475,8 @@ func (s *Semantic) putQuery(key string, v Vector) {
 // embed makes one bounded embeddings request; a failure is counted and
 // logged at debug level.
 func (s *Semantic) embed(ctx context.Context, texts []string) ([][]float32, error) {
-	cctx, cancel := context.WithTimeout(ctx, s.timeout)
-	defer cancel()
-	vecs, err := s.embedder.Embed(cctx, texts)
-	if err == nil && len(vecs) != len(texts) {
-		err = errEmbed
-	}
+	vecs, reason, err := EmbedWithin(ctx, s.embedder, texts, s.timeout)
 	if err != nil {
-		reason := fallbackReason(err)
-		if cctx.Err() != nil {
-			reason = "timeout"
-		}
 		metrics.MemoryEmbeddingFallback(reason)
 		slog.Debug("memory: embeddings unavailable; memory search uses BM25", "reason", reason, "error", err)
 		return nil, err

@@ -27,8 +27,13 @@ func (o *Orchestrator) prepareRunIsolation(ctx context.Context, profile config.A
 	in := agent.RunIsolationInputs(wsPath, o.cfg.Workspace.Root, filepath.Dir(o.cfg.WorkflowPath), profile)
 	in.PatchOut = config.ResolvePush(profile.Push, o.cfg.Agent.Push) == config.PushDaemon
 	in.WorkflowFile = o.cfg.WorkflowPath
+	in.AllowWritableRepository = o.cfg.Agent.IsolationAllowDirectoryMode
 	if mode == config.IsolationProcess {
-		in.Egress = o.runEgressInputs(ctx, profile, backend, command, wsPath, identifier, runLogID)
+		eg, err := o.runEgressInputs(ctx, profile, backend, command, wsPath, identifier, runLogID)
+		if err != nil {
+			return nil, err
+		}
+		in.Egress = eg
 	}
 	iso, err := agent.PrepareIsolation(mode, in, o.isolationDetect)
 	if err == nil && iso.EgressOn() {

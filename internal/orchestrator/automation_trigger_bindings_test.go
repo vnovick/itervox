@@ -106,3 +106,49 @@ func TestAutomationTriggerBindingsRenderBlockersResolvedLiquid(t *testing.T) {
 	assert.Contains(t, rendered, "unblocked=2026-05-07T12:30:00Z")
 	assert.Contains(t, rendered, "move=Todo")
 }
+
+// TestAutomationTriggerBindingsExposePRLaneFields (#389): a PR lane's run
+// exposes trigger.events (one map per coalesced event), trigger.round,
+// trigger.rounds_by_kind and trigger.previous_runs_on_head, and they render
+// under the prompts' strict variables.
+func TestAutomationTriggerBindingsExposePRLaneFields(t *testing.T) {
+	fired := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+	d := &AutomationDispatch{AutomationID: "check-done", Trigger: AutomationTriggerContext{
+		Type: config.AutomationTriggerPRCheckCompleted,
+		Events: []PRLaneEvent{
+			{Type: config.AutomationTriggerPRCheckCompleted, Kind: "ci", AutomationID: "check-done", CheckName: "CI",
+				CheckConclusion: "failure", HeadSHA: "h1", MergeableState: "unstable", FiredAt: fired},
+			{Type: config.AutomationTriggerPRReviewSubmitted, Kind: "review", AutomationID: "review-changes",
+				HeadSHA: "h1", ReviewState: "changes_requested", ReviewAuthor: "greptile-apps[bot]"},
+		},
+		Round: 3, RoundsByKind: map[string]int{"ci": 2, "review": 0}, PreviousRunsOnHead: 1,
+	}}
+	trigger := automationTriggerBindings(d)["trigger"].(map[string]any)
+	events := trigger["events"].([]map[string]any)
+	require.Len(t, events, 2)
+	assert.Equal(t, map[string]any{"type": config.AutomationTriggerPRCheckCompleted, "kind": "ci", "automation_id": "check-done",
+		"check_name": "CI", "check_conclusion": "failure", "head_sha": "h1", "review_state": "", "review_author": "",
+		"mergeable_state": "unstable", "fired_at": "2026-12-01T09:30:00Z"}, events[0])
+	assert.Equal(t, "", events[1]["fired_at"], "an unknown time is empty, not year 1")
+	assert.Equal(t, 3, trigger["round"])
+	assert.Equal(t, map[string]any{"ci": 2, "review": 0}, trigger["rounds_by_kind"])
+	assert.Equal(t, 1, trigger["previous_runs_on_head"])
+
+	rendered := prompt.RenderPromptOverlay(
+		"{% for e in trigger.events %}{{ e.kind }}:{{ e.review_author }}{{ e.check_name }}/{% endfor %} round {{ trigger.round }}, ci {{ trigger.rounds_by_kind.ci }}, on head {{ trigger.previous_runs_on_head }}",
+		domain.Issue{Identifier: "ENG-1"}, nil, automationTriggerBindings(d))
+	assert.Equal(t, "ci:CI/review:greptile-apps[bot]/ round 3, ci 2, on head 1", rendered)
+
+	// Any other run: no events, round 0, no rounds, 0 earlier runs, and a
+	// template that names them still renders (strict variables).
+	plain := &AutomationDispatch{AutomationID: "sweep", Trigger: AutomationTriggerContext{Type: config.AutomationTriggerCron}}
+	trigger = automationTriggerBindings(plain)["trigger"].(map[string]any)
+	assert.Equal(t, []map[string]any{}, trigger["events"])
+	assert.Equal(t, 0, trigger["round"])
+	assert.Equal(t, map[string]any{}, trigger["rounds_by_kind"])
+	assert.Equal(t, 0, trigger["previous_runs_on_head"])
+	rendered = prompt.RenderPromptOverlay(
+		"[{% for e in trigger.events %}{{ e.kind }}{% endfor %}] round {{ trigger.round }}, ci {{ trigger.rounds_by_kind.ci | default: 0 }}, on head {{ trigger.previous_runs_on_head }}",
+		domain.Issue{Identifier: "ENG-1"}, nil, automationTriggerBindings(plain))
+	assert.Equal(t, "[] round 0, ci 0, on head 0", rendered)
+}

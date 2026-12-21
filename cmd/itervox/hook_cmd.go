@@ -142,7 +142,11 @@ func findWorkflow(dir string) string {
 // directory edited paths fall back to outside a git repository. A nil
 // policy means guardrails are off.
 func hookPolicy(path string) (*guardrails.Policy, string, error) {
-	cfg, err := config.Load(path)
+	// As itervox run loads it: the hook guards agents in itervox run's
+	// worktrees too, and the daemon's own workspace-mode check (which
+	// refuses process isolation in directory mode at the daemon's start)
+	// is not the hook's to make.
+	cfg, err := config.LoadWith(path, config.LoadOptions{OwnWorkspaces: true})
 	if err != nil {
 		return nil, "", fmt.Errorf("cannot load %s: %w", path, err)
 	}

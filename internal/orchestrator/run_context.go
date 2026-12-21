@@ -412,10 +412,17 @@ type RunContextView struct {
 	// PendingApproval marks a guardrail approval request.
 	PendingInput    string
 	PendingApproval bool
+	// PendingRunID is the run that asked it (InputRequiredEntry.RunID).
+	// The view's own run can be a later one: an input_required helper that
+	// ran on the issue since. Empty when unknown.
+	PendingRunID string
 	// PendingReasons say why a held push needs a person (one line each,
 	// at most guardrails.MaxLaneReasonsShown plus "and K more"), for
 	// clients that show the question cut short (Slack).
 	PendingReasons []string
+	// Suggestion is the waiting question's drafted answer (suggest_input),
+	// for clients that offer it ready to send (Slack); nil when it has none.
+	Suggestion *InputSuggestion
 	// QueuedSteers counts operator messages not yet delivered; Steers are
 	// the newest delivered ones (already redacted and bounded, #186).
 	QueuedSteers int
@@ -425,9 +432,30 @@ type RunContextView struct {
 	Playbook string
 }
 
+// waitingRunContext is the context of the run that asked a waiting
+// question, for an issue with no context kept: run contexts are
+// session-scoped, so after a restart a question persisted with its run
+// (InputRequiredEntry.RunID) has none. That run finished by asking; the
+// view reports it, so a reply bound to it (Slack's reply box) still
+// reaches the question. ok is false for a question that names no run (one
+// rehydrated from the tracker: nothing a reply could be bound to) and for
+// a guardrail approval, which belongs to its live run.
+func waitingRunContext(identifier string, in *InputRequiredEntry) (RunContext, bool) {
+	if in == nil || in.RunID == "" || in.GuardrailApprovalID != "" {
+		return RunContext{}, false
+	}
+	kind := "worker"
+	if in.Reviewer {
+		kind = "reviewer"
+	}
+	return RunContext{RunID: in.RunID, Identifier: identifier, ProfileName: in.ProfileName,
+		Backend: in.Backend, Kind: kind, Outcome: string(TerminalInputRequired)}, true
+}
+
 // RunContext returns identifier's run context from the published snapshot.
 // Safe from any goroutine; it copies only what it returns. ok is false when
-// the issue has neither a running run nor a kept finished context.
+// the issue has neither a running run, nor a kept finished context, nor a
+// waiting question that names the run that asked it (waitingRunContext).
 func (o *Orchestrator) RunContext(identifier string) (RunContextView, bool) {
 	o.snapMu.RLock()
 	defer o.snapMu.RUnlock()
@@ -452,13 +480,19 @@ func (o *Orchestrator) RunContext(identifier string) (RunContextView, bool) {
 			}
 		}
 		if !found {
-			return RunContextView{}, false
+			rc, ok := waitingRunContext(identifier, snap.InputRequiredIssues[identifier])
+			if !ok {
+				return RunContextView{}, false
+			}
+			v.RunContext = rc
 		}
 		v.Kind = cmp.Or(v.Kind, "worker")
 	}
 	if in := snap.InputRequiredIssues[identifier]; in != nil {
 		v.PendingInput = sanitizeRunText(in.Context, runContextPendingMaxBytes)
 		v.PendingApproval = in.GuardrailApprovalID != ""
+		v.PendingRunID = in.RunID
+		v.Suggestion = cloneSuggestion(in.Suggestion)
 		switch {
 		case in.GuardrailLaneReasonsUnavailable:
 			v.PendingReasons = []string{laneReasonsUnavailableNote}

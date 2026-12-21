@@ -10,8 +10,9 @@ import GuideShot from '../../../components/GuideShot.astro';
 
 The [hub](/guides/hub/) can post to Slack and take your answers back: an
 agent's question with a reply box, a guardrail approval with **Approve** and
-**Reject**, a failed run or a review verdict with a dashboard link, and
-`/itervox steer` for a running agent. It uses **a Slack app you create
+**Reject**, a failed run or a review verdict with a dashboard link,
+`/itervox steer` for a running agent, and `/itervox stop` and
+`/itervox halt` to stop agents. It uses **a Slack app you create
 yourself** in your own workspace, connected over **Socket Mode**: the hub
 opens one outgoing WebSocket to Slack, so no inbound port, public URL or
 tunnel is needed, and nothing goes through a service of ours.
@@ -20,7 +21,7 @@ tunnel is needed, and nothing goes through a service of ours.
 
 <Aside type="tip" title="In short">
 - **You need** the hub running and a Slack app made from the manifest `itervox hub slack setup` prints.
-- **Only allowed users act:** `hub.slack.allowed_users` lists the Slack user IDs that may reply, approve and steer. Empty means alerts only.
+- **Only allowed users act:** `hub.slack.allowed_users` lists the Slack user IDs that may reply, approve, steer, stop and halt. Empty means alerts only.
 - **Check it** with `itervox hub slack status`, then **Send test** on the hub's Notifications page.
 </Aside>
 
@@ -68,13 +69,15 @@ as every channel decide what is sent; Slack never routes on its own.
 | Notification | Message |
 |---|---|
 | Input required | The agent's question and a reply box. Type the answer and press Enter. |
+| Drafted answer (`input_suggested`, on for Slack by default) | A reply in the question's thread: **Suggested answer**, its sources, and a reply box that opens with the draft. Press Enter to send it as it is, or change it first. See [The manager](/guides/manager/#slack). With [`drafts: personal`](#drafts-in-your-own-message-box-opt-in), an unsent draft in your own message box instead. |
 | Guardrail approval | The command the agent wants to run, with **Approve** and **Reject**. |
 | Pipeline change (a push held by [`guardrails.lanes.human`](/guides/lanes/)) | The request, a **Why this needs a person** list (file, line and rule for each reason), and **Approve** and **Reject**. Its dashboard link opens the issue's Lanes view. |
 | Run failed, review verdict, PR merged, ... | A one-line summary with an **Open in dashboard** link. |
 | Digest | One message listing every batched update. |
 
 After an answer, the message is updated to say who answered ("Approved by
-@you in Slack") and the controls are removed.
+@you in Slack") and the controls are removed; a question answered from its
+draft's thread reply marks both messages answered.
 
 To steer a running agent, use the slash command:
 
@@ -89,12 +92,188 @@ endpoint (`POST /api/v1/sessions/{runId}/message`), like the dashboard's
 channel the command came from, else the one project with a live run of that
 issue; when several projects run it, name one (`project/ISSUE`).
 
+## Stop or halt agents
+
+When an agent misbehaves, stop it from Slack without opening a terminal:
+
+```
+/itervox stop ENG-12 pushing to the wrong branch
+/itervox stop web/ENG-12
+/itervox halt web ENG-12 is looping
+```
+
+- **`/itervox stop [project/]ISSUE [reason]`** stops that issue's agent;
+  the issue stays paused until someone resumes it, and the project's other
+  agents keep running. The project is found as for `steer`. The reason
+  (*Stopped from Slack* when you give none) and your Slack user are
+  recorded on the issue.
+- **`/itervox halt [project] [reason]`** halts the project: every running
+  agent stops now and nothing starts until `itervox resume`. The first
+  word names the project; leave it out in a project's own channel or when
+  the hub has one project. With several projects and none named, nothing
+  is halted and the answer lists them.
+
+Both go through the project's own API (`POST /api/v1/issues/{id}/cancel`
+and `POST /api/v1/halt`, operator routes) with your Slack user named as who
+asked, and the hub sends the `issue_stopped` or `halted` notification to
+your channels. Like every Slack action they need an allowed user; a refused
+attempt is logged with the user and the outcome, never the reason. Neither
+can resume: that stays a terminal, dashboard or desktop app action. See
+[Pause, halt and catch up](/guides/pause-and-feed/#halt-stop-every-agent-now).
+A Slack app made from an older manifest takes both commands as it is;
+update its manifest only to see them in Slack's command hint.
+
 <Aside type="note">
 The question (and, for an approval, the command) is posted to your Slack
 workspace: it is the text the dashboard and the tracker comment already
 show. It is fetched from the project's run context when the message is
 sent, and a request that is no longer pending is posted as a plain alert.
 </Aside>
+
+## Drafts in your own message box (opt-in)
+
+With `hub.slack.drafts` set to `personal`, a drafted answer is not posted as
+a reply. It goes into your own message box in the question's thread, as an
+unsent draft (the one Slack lists under **Drafts & Sent**). Only you see it.
+Edit it in Slack's own composer and press Send: your message in the thread is
+the answer.
+
+- **Who gets it.** Each allowed person signs in once with their own Slack
+  account (`itervox hub slack connect`). Everyone who signed in gets the draft
+  in their own box, and the bot posts no draft of its own.
+- **The answer.** The first message an allowed person writes in a waiting
+  question's thread is the answer. It reaches the project as that person's
+  answer (`via: "slack"`), like the reply box. The rest is ignored: the bot's
+  messages, edits, deletions, messages with no text, messages from people
+  outside `hub.slack.allowed_users`, and messages after the question was
+  answered (the first of those gets a note, seen only by its writer, that the
+  question was already answered).
+- **Everything else stays.** The question's own reply box still answers, and
+  so does every other surface. A guardrail approval never gets a draft and its
+  thread answers nothing: it keeps **Approve** and **Reject**.
+- **Falling back.** When nobody got the draft (nobody signed in, a sign-in
+  Slack refuses, Slack's MCP server off or blocked, no draft tool, a draft
+  already in that thread, or any other error), the hub posts the
+  ready-to-send reply instead.
+
+### Turn it on
+
+<Steps>
+
+1. Update the app. Print the [personal-drafts
+   manifest](#the-personal-drafts-manifest):
+
+   ```bash
+   itervox hub slack setup --manifest-only --drafts personal
+   ```
+
+   At [api.slack.com/apps](https://api.slack.com/apps), open your app, choose
+   **App Manifest**, paste it and save. It adds message events, the history
+   scopes for the channels the app posts in, the user scope `chat:write` and
+   Slack's MCP server. Then choose **Install App > Reinstall to Workspace**:
+   new scopes need a reinstall, and a workspace admin may have to approve
+   them.
+
+2. Under **Agents & AI Apps**, check that Model Context Protocol is on (the
+   manifest sets `is_mcp_enabled`). Workspace admins can block it.
+
+3. Under **OAuth & Permissions > Redirect URLs**, add
+   `http://localhost:53147/slack/callback` and save. If Slack refuses an
+   `http` address, add an `https` one (such as
+   `https://localhost/slack/callback`) and pass it to `connect
+   --redirect-url`: after the sign-in your browser shows an error page; copy
+   its address and paste it into the terminal.
+
+4. Set `"drafts": "personal"` under `hub.slack` in
+   `~/.itervox/settings.jsonc` and restart the daemon that serves the hub.
+   For a new app, `itervox hub slack setup --drafts personal` prints these
+   steps and sets it.
+
+5. Each allowed person runs:
+
+   ```bash
+   itervox hub slack connect
+   ```
+
+   The first time, it asks for the app's client ID and secret (**Basic
+   Information > App Credentials**). It opens Slack's sign-in in your browser,
+   checks that you are in `hub.slack.allowed_users` and that Slack offers the
+   draft tool to your sign-in, and saves your token. `itervox hub slack
+   status` lists who signed in.
+
+</Steps>
+
+To stop, `itervox hub slack disconnect` removes your sign-in and revokes it
+with Slack (`--user U...` when several people signed in on this machine).
+
+### The sign-in
+
+OAuth 2.0 with PKCE and your app's own client ID and secret: Slack's MCP
+server has no dynamic client registration. The endpoints are read from the
+server's metadata
+(`https://mcp.slack.com/.well-known/oauth-protected-resource`, then its
+authorization server's), and must be on `slack.com`. A sign-in by a Slack
+user outside `hub.slack.allowed_users` is revoked at once and nothing is
+saved.
+
+Your token is kept with the other Slack tokens in `~/.itervox/hub/.env`
+(`0600`), as `ITERVOX_SLACK_USER_TOKEN_<your user ID>`, and the app's
+credentials as `ITERVOX_SLACK_CLIENT_ID` and `ITERVOX_SLACK_CLIENT_SECRET`.
+They never go to settings or logs and are never printed. The hub reads the
+file for each draft, so a sign-in or sign-out applies at once. With token
+rotation on, Slack's sign-in ends after a while (connect says when); the
+manifest keeps it off.
+
+### How a draft is placed
+
+For each signed-in allowed person, the hub calls the draft tool
+(`slack_send_message_draft`) on Slack's MCP server, `https://mcp.slack.com/mcp`,
+with that person's token: the question's channel and thread, and the draft as
+text. The text is the reply box's (one line, at most 3,000 characters),
+escaped so it cannot mention a channel or a person. The hub finds the tool
+with `tools/list` and reads its argument names from the tool's schema; a
+missing tool or argument means no draft, never a guessed call. Each request
+has 10 seconds and all of them 30, they run off the Socket Mode connection,
+and each outcome is logged with the person, project and issue, never the
+text.
+
+### Limits
+
+- **One draft per thread.** Slack keeps one draft per conversation and does
+  not overwrite it. If you already have one in that thread, you get none
+  (others may), and when nobody gets one the reply is posted.
+- **A draft stays.** After someone answers, the drafts in other people's
+  boxes stay: there is no way to remove them. Sending one then answers
+  nothing.
+- **The first message answers.** Anything an allowed person writes first in
+  a waiting question's thread is the answer, even "let me check". Discuss it
+  elsewhere, or answer with the box.
+- **Only questions this hub posted.** Threads of questions posted before the
+  hub's daemon started answer nothing; use the box.
+- **More permissions.** The app now hears every message in the channels it
+  is in. Only question threads are read; other messages are dropped and never
+  logged.
+
+### Not confirmed yet
+
+Slack's documentation site could not be reached while this was built, so
+these come from search results and other clients' notes. Each is checked at
+run time, and a mismatch means the ready-to-send reply, never a wrong action:
+
+- The draft tool's name and arguments (`slack_send_message_draft` with
+  `channel_id`, `message` and `thread_ts`): read from `tools/list` each time.
+- The scope it needs. Slack lists `chat:write` for sending and scheduling
+  messages; drafting may need another. If `connect` warns that the tool is
+  missing, check Slack's MCP scope table and connect again with `--scopes`.
+- The error for an existing draft, reported both as `attached_draft_exists`
+  and `draft_already_exists`; both are handled.
+- Whether Slack accepts an `http://localhost` redirect URL: its docs say
+  `https`, while MCP clients are reported to use `localhost`. Hence
+  `--redirect-url` and the pasted address.
+- The manifest key `is_mcp_enabled`. If Slack refuses the manifest, remove
+  that line and turn MCP on under **Agents & AI Apps**.
+- The sign-in parameters at the endpoints the metadata names (`scope` for the
+  user scopes, and `resource`).
 
 ## Check it
 
@@ -110,11 +289,13 @@ app token (ITERVOX_SLACK_APP_TOKEN): set
 bot token (ITERVOX_SLACK_BOT_TOKEN): set
 hub.slack.enabled: true (user settings: ~/.itervox/settings.jsonc)
 allowed users: U012ABCDEF
+drafts: thread
 hub: not running
 ```
 
 While the hub runs, the `hub:` line names its address, followed by each
-project and its channel.
+project and its channel. With `drafts: personal`, two more lines say whether
+the app's client ID and secret are set and who signed in.
 
 **Hub > Notifications > Send test** on the `slack` row posts a test message
 to `hub.slack.default_channel` (a test belongs to no project, so without a
@@ -148,6 +329,11 @@ over, the connection moves with it.
   with the member's operator token: the member's own route table, refusals and
   redaction apply. A guardrail approval needs `approve`; Reject sends a
   refusal.
+- **Thread answers (personal drafts).** A thread message answers only in the
+  thread of a question this hub posted, while that same question waits, from
+  an allowed person, once per question. It takes the same path as a reply
+  (`via: "slack"`); anyone else's messages in the thread are ignored without
+  a note.
 - **Audit.** Every action is logged by the hub with the Slack user ID,
   project, issue, action and outcome (never the message text), and the
   project's feed records `input_answered`, `guardrail_approved` or
@@ -192,11 +378,13 @@ writes them there):
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | Register the Slack channel when this daemon serves the hub (it also needs both tokens). |
-| `allowed_users` | `[]` | Slack user IDs (`U...`) that may reply, approve, reject and steer. **Empty means nobody**: messages are alerts only, with no buttons or reply box. |
+| `allowed_users` | `[]` | Slack user IDs (`U...`) that may reply, approve, reject, steer, stop and halt. **Empty means nobody**: messages are alerts only, with no buttons or reply box. |
 | `channels` | `{}` | Hub project name (the `/hub/p/{project}` segment) to a channel ID (`C...`, `G...`) or a user ID for a DM. |
 | `default_channel` | `""` | Channel for projects without their own; empty: such projects are not posted. |
+| `drafts` | `"thread"` | Where a drafted answer goes: `thread`, a ready-to-send reply in the question's thread; `personal`, an unsent draft in each signed-in allowed person's own box, answered by their thread message ([opt-in](#drafts-in-your-own-message-box-opt-in)). |
 
-A value that is not a Slack ID is refused when the daemon starts.
+A value that is not a Slack ID, or a `drafts` value other than `thread` or
+`personal`, is refused when the daemon starts.
 
 ### Tokens
 
@@ -212,6 +400,8 @@ secrets file `~/.itervox/hub/.env` (`0600`):
 |---|---|
 | `ITERVOX_SLACK_APP_TOKEN` | the app-level token, `xapp-...` (opens the Socket Mode connection) |
 | `ITERVOX_SLACK_BOT_TOKEN` | the bot token, `xoxb-...` (posts and updates messages) |
+| `ITERVOX_SLACK_CLIENT_ID`, `ITERVOX_SLACK_CLIENT_SECRET` | the app's credentials, for `connect` (personal drafts) |
+| `ITERVOX_SLACK_USER_TOKEN_<user ID>` | one person's sign-in, `xoxp-...` (personal drafts; `connect` and `disconnect`) |
 
 To rotate one: `itervox secret set ITERVOX_SLACK_BOT_TOKEN --hub --replace`,
 then restart the hub's daemon. The daemon's environment is used when the file
@@ -250,7 +440,7 @@ not names.
 
 ## Reference
 
-- `itervox hub slack setup|status`, `itervox secret --hub`: [CLI](/cli/#itervox-hub--the-machines-hub-and-its-members)
+- `itervox hub slack setup|status|connect|disconnect`, `itervox secret --hub`: [CLI](/cli/#itervox-hub--the-machines-hub-and-its-members)
 - `hub.slack.*`: [Configuration](/configuration/#hub)
 - `provide-input`'s `via`: [API reference](/api-reference/)
 
@@ -261,8 +451,8 @@ This is the exact manifest (`itervox hub slack setup --manifest-only`):
 ```yaml
 display_information:
   name: Itervox
-  description: 'Itervox hub: agent questions, approvals and steering'
-  long_description: Your own Itervox hub's Slack app. It posts when an agent needs input, a guardrail needs approval, a run fails or a review lands, takes your reply or decision back to the project, and steers a running agent with /itervox steer. It connects over Socket Mode from the machine that runs the hub, so no inbound port or public URL is needed.
+  description: 'Itervox hub: agent questions, approvals, steering and stops'
+  long_description: Your own Itervox hub's Slack app. It posts when an agent needs input, a guardrail needs approval, a run fails or a review lands, takes your reply or decision back to the project, steers a running agent with /itervox steer, and stops one agent with /itervox stop or every agent in a project with /itervox halt. It connects over Socket Mode from the machine that runs the hub, so no inbound port or public URL is needed.
   background_color: '#1f2937'
 features:
   bot_user:
@@ -270,8 +460,8 @@ features:
     always_online: false
   slash_commands:
     - command: /itervox
-      description: Steer a running Itervox agent
-      usage_hint: steer [project/]ISSUE text
+      description: Steer, stop or halt Itervox agents
+      usage_hint: steer [project/]ISSUE text | stop [project/]ISSUE [reason] | halt [project] [reason]
       should_escape: false
 oauth_config:
   scopes:
@@ -290,6 +480,60 @@ settings:
 Socket Mode on, interactivity on (no request URL: interactions arrive over the
 socket), the `/itervox` command, and the bot scopes `chat:write` (post and
 update messages), `commands` (`/itervox`) and `im:write` (DMs).
+
+### The personal-drafts manifest
+
+This is the exact manifest for [personal drafts](#drafts-in-your-own-message-box-opt-in)
+(`itervox hub slack setup --manifest-only --drafts personal`):
+
+```yaml
+display_information:
+  name: Itervox
+  description: 'Itervox hub: agent questions, approvals, steering and stops'
+  long_description: Your own Itervox hub's Slack app. It posts when an agent needs input, a guardrail needs approval, a run fails or a review lands, takes your reply or decision back to the project, steers a running agent with /itervox steer, and stops one agent with /itervox stop or every agent in a project with /itervox halt. It connects over Socket Mode from the machine that runs the hub, so no inbound port or public URL is needed.
+  background_color: '#1f2937'
+features:
+  bot_user:
+    display_name: Itervox
+    always_online: false
+  slash_commands:
+    - command: /itervox
+      description: Steer, stop or halt Itervox agents
+      usage_hint: steer [project/]ISSUE text | stop [project/]ISSUE [reason] | halt [project] [reason]
+      should_escape: false
+oauth_config:
+  scopes:
+    user:
+      - chat:write
+    bot:
+      - chat:write
+      - commands
+      - im:write
+      - channels:history
+      - groups:history
+      - im:history
+      - mpim:history
+settings:
+  event_subscriptions:
+    bot_events:
+      - message.channels
+      - message.groups
+      - message.im
+      - message.mpim
+  interactivity:
+    is_enabled: true
+  is_mcp_enabled: true
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false
+```
+
+On top of the manifest above: the user scope `chat:write` (the draft tool's,
+as far as Slack's docs show), the bot scopes `channels:history`,
+`groups:history`, `im:history` and `mpim:history` (reading question threads
+in public and private channels, DMs and group DMs), the matching `message.*`
+events over Socket Mode (no request URL), and `is_mcp_enabled` (Slack's MCP
+server for the app).
 
 ## Related
 

@@ -179,20 +179,23 @@ func canonicalPath(p string) string {
 // checked out. It reads the worktree's HEAD from disk instead of running git,
 // so the orchestrator's event loop can re-check a branch_in_use hold every
 // tick cheaply. Any read error (the worktree was removed) reports false: the
-// branch is free as far as that worktree is concerned.
+// branch is free as far as that worktree is concerned. The agent can write
+// the worktree's .git and the HEAD it leads to, and this runs on the event
+// loop: both are read as regular files only, without blocking
+// (gitexec.ReadSmallFile), so a FIFO there cannot stall the daemon.
 func BranchCheckedOutAt(path, branch string) bool {
 	if path == "" || branch == "" {
 		return false
 	}
 	dotGit := filepath.Join(path, ".git")
-	info, err := os.Stat(dotGit)
+	info, err := os.Lstat(dotGit)
 	if err != nil {
 		return false
 	}
 	gitDir := dotGit
 	if !info.IsDir() {
 		// A linked worktree: .git is a file "gitdir: <repo>/worktrees/<name>".
-		raw, err := os.ReadFile(dotGit)
+		raw, err := gitexec.ReadSmallFile(dotGit)
 		if err != nil {
 			return false
 		}
@@ -205,7 +208,7 @@ func BranchCheckedOutAt(path, branch string) bool {
 			gitDir = filepath.Join(path, gitDir)
 		}
 	}
-	head, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	head, err := gitexec.ReadSmallFile(filepath.Join(gitDir, "HEAD"))
 	if err != nil {
 		return false
 	}

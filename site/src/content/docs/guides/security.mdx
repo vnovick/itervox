@@ -488,6 +488,7 @@ fails when a new route has no declaration.
 | `POST` | `/api/v1/issues/{identifier}/deps-override` | operator |
 | `POST` | `/api/v1/issues/{identifier}/dismiss-input` | operator |
 | `POST` | `/api/v1/issues/{identifier}/failures/ack` | operator |
+| `POST` | `/api/v1/issues/{identifier}/needs-person/{key}/dismiss` | operator |
 | `DELETE` | `/api/v1/issues/{identifier}/logs` | operator |
 | `DELETE` | `/api/v1/issues/{identifier}/plan` | operator (the issue's plan) |
 | `POST` | `/api/v1/issues/{identifier}/plan` | operator (runs the planner agent) |
@@ -582,6 +583,9 @@ fails when a new route has no declaration.
 | `POST` | `/api/v1/agent-actions/{identifier}/merge_pr` | per-run agent grant |
 | `POST` | `/api/v1/agent-actions/{identifier}/move-state` | per-run agent grant |
 | `POST` | `/api/v1/agent-actions/{identifier}/provide-input` | per-run agent grant |
+| `POST` | `/api/v1/agent-actions/{identifier}/read-work` | per-run agent grant (read-only research: untrusted data for the asking agent only) |
+| `POST` | `/api/v1/agent-actions/{identifier}/search-work` | per-run agent grant (read-only research: untrusted data for the asking agent only) |
+| `POST` | `/api/v1/agent-actions/{identifier}/suggest-input` | per-run agent grant (a drafted answer for a person to send; never answers) |
 
 See also the [API reference](/api-reference/) and
 [Remote access](/guides/remote-access/).

@@ -108,7 +108,7 @@ func TestUpsertReviewVerdictReplacesSameProfile(t *testing.T) {
 
 func TestReadReviewVerdictRoundTrip(t *testing.T) {
 	workdir := t.TempDir()
-	dir := ReviewDir(workdir, "ENG-1", "security")
+	dir := filepath.Join(workdir, filepath.FromSlash(ReviewRelDir("ENG-1", "security")))
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	body, err := json.Marshal(ReviewVerdict{Verdict: "approve", Reasons: []string{"looks fine"}})
 	require.NoError(t, err)
@@ -128,7 +128,7 @@ func TestReadReviewVerdictRoundTrip(t *testing.T) {
 // returning an empty (and therefore block-normalized but reason-less) value.
 func TestReadReviewVerdictMalformedIsAnError(t *testing.T) {
 	workdir := t.TempDir()
-	dir := ReviewDir(workdir, "ENG-1", "security")
+	dir := filepath.Join(workdir, filepath.FromSlash(ReviewRelDir("ENG-1", "security")))
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ReviewVerdictFileName), []byte("{not json"), 0o600))
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatWait, isDecision, waitOf } from '../needsYou';
+import { NEEDS_YOU_KIND_LABEL, formatWait, isDecision, waitOf } from '../needsYou';
 import { NeedsYouRowSchema } from '../../types/schemas';
 
 describe('needsYou model', () => {
@@ -23,6 +23,20 @@ describe('needsYou model', () => {
     expect(isDecision('approval')).toBe(true);
     expect(isDecision('pipeline-change')).toBe(true);
     expect(isDecision('question')).toBe(false);
+    expect(isDecision('needs-person')).toBe(false);
+  });
+
+  it('parses a needs-person row with its key (#389)', () => {
+    const row = NeedsYouRowSchema.parse({
+      kind: 'needs-person',
+      identifier: 'ENG-1',
+      summary:
+        'PR https://github.com/acme/app/pull/42 reached its round cap for ci at h3: a person needs to look.',
+      key: 'k1',
+    });
+    expect(row.kind).toBe('needs-person');
+    expect(row.key).toBe('k1');
+    expect(NEEDS_YOU_KIND_LABEL['needs-person']).toBe('Needs a person');
   });
 
   it('parses a row, tolerating an unknown kind from a newer daemon', () => {

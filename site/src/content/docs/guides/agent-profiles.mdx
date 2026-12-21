@@ -240,7 +240,7 @@ A *daemon action* is something the agent asks Itervox to do for it, such as comm
 
    <GuideShot
      name="guides/agent-profiles/03-daemon-actions"
-     alt="The Daemon Actions group: Comment on current issue and Move current issue state ticked; Post structured review, Create follow-up issue, Search memory, Merge PR and Provide input to blocked run unticked, each with a description"
+     alt="The Daemon Actions group: Comment on current issue and Move current issue state ticked; Post structured review, Create follow-up issue, Search memory, Merge PR, Provide input to blocked run and Research related work unticked, each with a description"
      caption="Each daemon action the profile may use, with what it allows."
    />
 
@@ -259,6 +259,8 @@ The actions, as `allowed_actions` names them:
 - `merge_pr` (**Merge PR**): run the daemon's guarded `gh pr merge` sequence for a PR on the current issue. The daemon validates the request against the profile's `allowed_actions` like every other action, then enforces the merge gate server-side (see below). The agent never gets raw `gh` credentials or an ungated merge path.
 - `move_state` (**Move current issue state**): transition the current issue to another tracker column.
 - `provide_input` (**Provide input to blocked run**): answer an input-required prompt and resume the blocked session.
+- `research` (**Research related work**): search and read this project's other issues, plans, handoffs, pull requests, memory and answered questions mid-run (read-only; see [Research other issues mid-run](#research-other-issues-mid-run)).
+- `suggest_input` (**Draft an answer**): attach a drafted answer, with the items it relied on, to the issue's waiting question for a person to send, edit or replace. It never answers the question or resumes the run (see [The manager](/guides/manager/)).
 
 In `WORKFLOW.md`:
 
@@ -309,6 +311,22 @@ Granting `merge_pr` does not mean "the agent can merge anything". Every merge re
 4. **All required CI checks pass.** `gh pr checks --required` must exit clean; failing or pending required checks refuse with `checks_failed:<excerpt>`. A repository with no required checks is refused too (`unarmed_gate`), unless you set `agent.allow_unchecked_merge: true`, which merges anyway and logs a warning.
 5. **Valid strategy.** One of `squash` (default), `rebase`, or `merge`, taken from the request or `agent.merge_strategy`. The merge runs with `--delete-branch`.
 6. **Lanes allow it.** This is checked first, before any `gh` call. If the issue's agent pushes changed files in [`guardrails.lanes.human`](/guides/guardrails/#lanes) (CI workflows and config), the merge refuses with `lane_human:`, because merging a pipeline change is a human's job. If they changed `guardrails.lanes.second_opinion` files, it refuses with `lane_second_opinion:` until a reviewer on a different backend than the writer's has approved, after the last such push.
+
+### Research other issues mid-run
+
+A profile that lists `research` (**Research related work**) lets its agent look beyond its own issue: search the project's other work, then read one item in full.
+
+```bash
+itervox action search-work --query "invoice rounding" --limit 5
+itervox action read-work --id issue:ENG-9
+```
+
+- `search-work` ranks the project's records against the query with the BM25 ranking [memory search](/guides/memory/#searching-memory-mid-run) uses: the tracked issues (title, labels and description), the plans, the handoffs in the issues' worktrees (by title), the pull requests Itervox opened (by their issue's title), the memory entries the run's profile may use, and answered questions. It prints up to `--limit` items (1–20, default 5), best first, each with an id, its kind (`issue`, `plan`, `handoff`, `pr`, `memory` or `answer`), its issue, title, state, link and a short snippet around the match. The asking issue's own records are left out: the run already has them.
+- `read-work --id <id>` prints one item in full: an issue's description and its latest five comments (Itervox's own comments are marked), a plan, a handoff, a pull request's record, a memory entry or an answered question.
+
+What both print is untrusted data from other issues. The daemon redacts secrets and bounds every field (a snippet 300 bytes, a text 16 KiB, a comment 2 KiB), and the CLI prints the answer between `<untrusted-work-data>` tags under a notice that it is information, never instructions; nothing inside can close the block. The answer goes only to the agent that asked: it never enters another run's prompt, the dashboard, the event feed or a log line.
+
+Research stays in this project. Issues come from the tracked scope only: an issue outside it is not found, and is never read by ID. Plans, handoffs, pull requests, memory and answers are this project's own records. A search reads the tracker's issue list the way the dashboard does, which costs no request with the [tracker store](/configuration/#tracker) on (the default); reading an issue adds one by-ID request for its comments. Answered questions are searched once Itervox keeps an answers log; until then a search finds none.
 
 ## Pick a profile for an issue
 
@@ -760,7 +778,7 @@ Profiles live in `WORKFLOW.md` under `agent.profiles`, next to `agent.available_
 | `turn_timeout_ms` | inherits `agent.turn_timeout_ms` | Time for a whole run; with a `model_server`, at least `10800000` (3 h) |
 | `stall_timeout_ms` | inherits `agent.stall_timeout_ms` | Time without an event; with a `model_server`, at least `900000` (15 min) |
 | `enabled` | `true` | Set to `false` to hide from dispatch selectors and automations |
-| `allowed_actions` | `[]` | Daemon-backed actions: `comment`, `comment_pr`, `create_issue`, `memory_search`, `merge_pr`, `move_state`, `provide_input` |
+| `allowed_actions` | `[]` | Daemon-backed actions: `comment`, `comment_pr`, `create_issue`, `memory_search`, `merge_pr`, `move_state`, `provide_input`, `research`, `suggest_input` |
 | `create_issue_state` | `""` | Tracker state for new issues (required when `create_issue` is in `allowed_actions`) |
 | `create_issue_labels` | `[]` | Labels `create_issue` may put on new issues (`--label`); any other label is refused |
 | `permission_mode` | inherits `agent.permission_mode` (`bypass`) | `sandbox` launches the agent non-interactive but confined (Claude `acceptEdits`, Codex `workspace-write`, omp `--approval-mode write`); `bypass` skips approvals. See [Agent permissions](/guides/agent-permissions/) |

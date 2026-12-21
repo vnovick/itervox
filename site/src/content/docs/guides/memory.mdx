@@ -88,10 +88,12 @@ Itervox proposes a lesson when:
 3. **Reviewers asked for the same kind of change twice**: a reviewer's blocking verdict asks for a change (its reasons and line comments) that a reviewer already asked for on another run or issue, by the same normalized-word similarity that deduplicates lessons. The daemon's own verdict notes ("no parseable verdict recorded", "reviewer changed the branch") never count.
 4. **A merged agent PR was reverted**: every 30 minutes, off the event loop, the daemon scans the base branch for reverts the same way Repo Analysis hotspots do (`Revert "… (#N)"` subjects, `revert-N-…` branches, "This reverts commit …" bodies, read-only through git). It proposes a lesson on the issue of the agent run that opened the reverted PR, naming the PR and the revert.
 5. **A hard-won success (a recipe)**: a worker run succeeded after at least `recipe_min_failed_runs` failed attempts (default 2), after a steering message, or after at least `recipe_min_turns` turns (default 40), and no failed-then-succeeded lesson already explains it. The recipe is what worked and the check that proved it, read from the run's handoff (its "What changed" / "Summary" and "Verification" / "Tests" sections), else the steering messages. It is drafted as "Recipe: when *situation*, *what worked*. Verify with: *the check*."
+6. **A question was answered the same way on three issues**: people (never an agent) answered an agent's question the same way on three different issues, by the [answers log](/guides/manager/#the-answers-log). Questions are grouped by similarity; "the same way" is judged on the answers, with negation kept ("Round to the cent" and "Do not round to the cent" are opposite answers). It is worded "When an agent asks “*the question*”: *the answer*.", from a template, with the issues as its evidence. Once approved, agents get the answer in their prompt and stop asking. See [The manager](/guides/manager/#answers-that-repeat-become-memory).
+7. **The manager's drafts kept citing an earlier answer, and no project brief can hold it** (`manager_fact`): drafts on three issues cited the same answer from the answers log, and people sent them as they were or edited, but the issues have no Linear project (GitHub Issues, local issue files, an issue outside a project), no one project has three of them, or project briefs are off. Where a brief applies, the answer is proposed for the brief instead. It is worded like a repeated answer, so the same answer under either trigger is one lesson: the second bumps the first, and one you rejected stays rejected. See [The manager](/guides/manager/#answers-the-manager-keeps-using-join-the-project-brief).
 
 **Drafting.** The daemon notices these on its event loop, but the wording is drafted off it: one short call to the backend of the lesson profile (`memory.lessons.profile`, by default the reviewer profile) with the evidence attached, no tools, an empty temporary directory and a hard budget (`draft_token_budget`, `draft_timeout_ms`). With no profile, or when the call fails or runs over budget, the lesson is filled in from a template: "When *situation*, *what worked*. Instead of: *what went wrong*." Secrets are redacted before anything is saved.
 
-**One lesson, not ten.** A proposal that is a near-duplicate of an existing proposed or approved lesson (by normalized-word similarity of its text, or of the correction it came from) does not add a second entry. It bumps the existing lesson's evidence (its runs and links, the "seen" count and its confidence) and skips the drafting call. Each issue proposes at most `memory.lessons.max_per_issue` lessons (default 3) per `rate_window_hours` (default 24). A sighting whose runs are all already part of a lesson's evidence (the same revert scanned again after a restart, say) does not raise its count.
+**One lesson, not ten.** A proposal that is a near-duplicate of an existing proposed or approved lesson (by normalized-word similarity of its text, or of the correction it came from, with negation kept: "Retry the upload" and "Do not retry the upload" are two lessons) does not add a second entry. It bumps the existing lesson's evidence (its runs and links, the "seen" count and its confidence) and skips the drafting call. Each issue proposes at most `memory.lessons.max_per_issue` lessons (default 3) per `rate_window_hours` (default 24). A sighting whose runs are all already part of a lesson's evidence (the same revert scanned again after a restart, say) does not raise its count.
 
 ## Review proposed lessons
 
@@ -110,11 +112,11 @@ Itervox proposes a lesson when:
 3. Decide:
    - **Approve** it into **Private** or **Project shared** (**Approve into**), moving it between the files when needed. From then on runs use it like any other entry.
    - **Edit** the wording, then **Save and approve**.
-   - **Reject** it. Itervox removes it and remembers it, so the same lesson, or a near-duplicate of it, is not proposed again.
+   - **Reject** it. Itervox removes it and remembers it, so the same lesson, or a near-duplicate of it, is not proposed again. Its opposite still can be: rejecting "Do not round totals to the cent" leaves "Round totals to the cent" free to be proposed.
 
 </Steps>
 
-Rejections are kept in `.itervox/lessons-rejected.json`: only the normalized words and a fingerprint, never the text. The file is gitignored with the other runtime files under `.itervox/`. `memory.lessons.auto_approve` (`private` and `project`, both `false` by default) approves proposals into that scope as they land.
+Rejections are kept in `.itervox/lessons-rejected.json`: only the normalized words, with the ones under a "not" marked, and a fingerprint, never the text. The file is gitignored with the other runtime files under `.itervox/`. A rejection saved before Itervox kept negation cannot tell a lesson from its opposite, so it keeps blocking both. `memory.lessons.auto_approve` (`private` and `project`, both `false` by default) approves proposals into that scope as they land.
 
 ## Turn a lesson into a rule or a check
 
@@ -175,7 +177,7 @@ For meaning rather than words, turn on hybrid search with an embeddings server y
    }
    ```
 
-3. Run `itervox doctor`. It warns when `embeddings.api_key` names a variable that is not set.
+3. Run `itervox doctor`. It warns when `embeddings.api_key` names a variable that is not set and, with [related work](/guides/project-brief/#related-work-in-every-run) on, when no `embeddings.endpoint` is set.
 
 </Steps>
 
@@ -184,6 +186,8 @@ The BM25 and embedding rankings are fused with reciprocal rank fusion, so an ent
 Dispatch never waits for the server. Vectors are computed off the dispatch path (at startup and on each tracker poll) and cached as int8 in `.itervox/memory-vectors.json` (gitignored) and `~/.itervox/memory-vectors.json`, keyed by a hash of each entry, so an edited entry is embedded again and nothing else is.
 
 If the server is down, slow (`embeddings.timeout_ms`, default 2000, at most 10000) or the issue was not embedded yet, the run is ranked with BM25. The fallback is counted in `itervox_memory_embedding_fallbacks_total` (label `reason`: `timeout`, `error` or `not_ready`). A query from `memory-search` or recall (below) is embedded when it arrives, bounded by the same timeout, and falls back the same way. See [`memory`](/configuration/#memory) for every key.
+
+The same two settings turn on meaning for [related work](/guides/project-brief/#similar-meaning-with-embeddings) when it is on, even with `memory.enabled: false`: it embeds the issues themselves with the same server, model and timeout, while it builds its index, keeps their vectors in `.itervox/runtime/related-vectors.json` (gitignored) across restarts, and counts its own fallbacks in `itervox_related_embedding_fallbacks_total`.
 
 ## Searching memory mid-run
 
@@ -226,8 +230,8 @@ Each finished run lists the memory it was given (`memoryIds` in run history) and
 | `memory.enabled` | `true` | Turns memory on |
 | `memory.token_budget` | `2000` | Most tokens a run's memory block may take; pinned entries are always included |
 | `memory.prompt_share_tokens` | `8000` | Most tokens the rules and memory blocks add together; memory gets what the rules leave |
-| `memory.search` | `bm25` | `bm25`, or `hybrid` with `memory.embeddings.endpoint` |
-| `memory.embeddings.endpoint` / `.model` / `.api_key` / `.dimensions` | `""` / `""` / `""` / `0` | The embeddings server for hybrid search |
+| `memory.search` | `bm25` | `bm25`, or `hybrid` with `memory.embeddings.endpoint`; related work follows it |
+| `memory.embeddings.endpoint` / `.model` / `.api_key` / `.dimensions` | `""` / `""` / `""` / `0` | The embeddings server for hybrid search (memory and related work) |
 | `memory.embeddings.timeout_ms` | `2000` | Bound on one embeddings call (at most `10000`); past it, BM25 |
 | `memory.lessons.enabled` | `true` | Propose lessons (also needs `memory.enabled`) |
 | `memory.lessons.profile` | `""` (the reviewer profile) | Profile whose backend drafts a lesson; `template` always uses the template |

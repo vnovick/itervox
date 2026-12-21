@@ -27,6 +27,8 @@ tracker:
   kind: linear
   api_key: key
   project_slug: proj
+workspace:
+  worktree: true
 agent:
   command: claude
   profiles:
@@ -110,6 +112,8 @@ tracker:
   kind: linear
   api_key: key
   project_slug: proj
+workspace:
+  worktree: true
 agent:
   command: claude
   profiles:

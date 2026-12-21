@@ -4,7 +4,8 @@ import { Route, Routes } from 'react-router';
 import MobileIssuePage from '../index';
 import { configureApiContext } from '../../../auth/apiBase';
 import { render } from '../../../test/render';
-import { makeSnapshot } from '../../../test/fixtures/snapshots';
+import { makeRunningRow, makeSnapshot } from '../../../test/fixtures/snapshots';
+import { HaltDialogHost } from '../../../components/itervox/halt/HaltDialogHost';
 
 // #231 — one issue on a phone through the hub: approve / reject a guardrail
 // approval, reply to a question, steer and pause, all against the project's
@@ -171,5 +172,106 @@ describe('MobileIssuePage', () => {
     expect(screen.getByRole('link', { name: 'Back to the hub' }).getAttribute('href')).toBe(
       '/hub/m',
     );
+  });
+});
+
+// #375 — stop this issue's worker with a reason, and halt the project, from
+// the phone.
+describe('MobileIssuePage pause and halt', () => {
+  function renderRunning(callerScope = 'operator', running = true) {
+    return render(
+      <>
+        <Routes>
+          <Route path="/m/:identifier" element={<MobileIssuePage />} />
+        </Routes>
+        <HaltDialogHost />
+      </>,
+      {
+        route: '/m/ENG-1',
+        snapshot: makeSnapshot({
+          callerScope,
+          capabilities: ['dispatch_pause', 'halt'],
+          running: running ? [makeRunningRow({ identifier: 'ENG-1' })] : [],
+        }),
+      },
+    );
+  }
+
+  it('pauses the running issue with a reason, through the project proxy', async () => {
+    const calls = mockFetch(context({ currentStep: 'Running the test suite' }));
+    renderRunning();
+    fireEvent.click(await screen.findByRole('button', { name: '⏸ Pause this issue' }));
+    const dialog = screen.getByRole('dialog', { name: 'Pause ENG-1?' });
+    expect(
+      within(dialog).getByText('Its agent stops now. The workspace and branch are kept.'),
+    ).toBeTruthy();
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+    fireEvent.change(within(dialog).getByLabelText('Reason (optional)'), {
+      target: { value: '  wrong approach  ' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Pause' }));
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'POST')).toBe(true);
+    });
+    const post = calls.find((c) => c.method === 'POST');
+    expect(post?.url).toBe('/hub/p/alpha/api/v1/issues/ENG-1/cancel');
+    expect(post?.body).toEqual({ reason: 'wrong approach' });
+    expect(screen.queryByRole('dialog', { name: 'Pause ENG-1?' })).toBeNull();
+  });
+
+  it('pauses with no body when no reason is given', async () => {
+    const calls = mockFetch(context({}));
+    renderRunning();
+    fireEvent.click(await screen.findByRole('button', { name: '⏸ Pause this issue' }));
+    const dialog = screen.getByRole('dialog', { name: 'Pause ENG-1?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Pause' }));
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'POST')).toBe(true);
+    });
+    const post = calls.find((c) => c.method === 'POST');
+    expect(post?.url).toBe('/hub/p/alpha/api/v1/issues/ENG-1/cancel');
+    expect(post?.body).toBeUndefined();
+  });
+
+  it('refuses a reason over 500 bytes before sending it', async () => {
+    const calls = mockFetch(context({}));
+    renderRunning();
+    fireEvent.click(await screen.findByRole('button', { name: '⏸ Pause this issue' }));
+    const dialog = screen.getByRole('dialog', { name: 'Pause ENG-1?' });
+    fireEvent.change(within(dialog).getByLabelText('Reason (optional)'), {
+      target: { value: 'x'.repeat(501) },
+    });
+    expect(within(dialog).getByRole('alert').textContent).toBe(
+      'The reason is too long: 500 bytes at most.',
+    );
+    expect(within(dialog).getByRole('button', { name: 'Pause' })).toHaveProperty('disabled', true);
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it('offers no pause to a viewer, nor for an issue that is not running', async () => {
+    mockFetch(context({}));
+    const { unmount } = renderRunning('viewer');
+    await screen.findByTestId('issue-now-panel');
+    expect(screen.queryByRole('button', { name: '⏸ Pause this issue' })).toBeNull();
+    unmount();
+    renderRunning('operator', false);
+    await screen.findByTestId('issue-now-panel');
+    expect(screen.queryByRole('button', { name: '⏸ Pause this issue' })).toBeNull();
+  });
+
+  it('halts the project, naming it in the confirm', async () => {
+    const calls = mockFetch(context({}));
+    renderRunning();
+    fireEvent.click(await screen.findByTestId('halt-button'));
+    const dialog = await screen.findByRole('dialog', { name: 'Halt all agents?' });
+    expect(within(dialog).getByText('Project alpha')).toBeTruthy();
+    expect(within(dialog).getByText('The running agent stops now.')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Halt all agents' }));
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'POST')).toBe(true);
+    });
+    const post = calls.find((c) => c.method === 'POST');
+    expect(post?.url).toBe('/hub/p/alpha/api/v1/halt');
+    expect(post?.body).toEqual({});
   });
 });

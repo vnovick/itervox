@@ -1,7 +1,16 @@
 # Related work and the manager (draft)
 
-**Status:** proposal; nothing here is built yet. Decided 2026-12-18: the
-manager suggests answers and a person sends them (§4.4).
+**Status:** built on the branch stacked on this design: related work (§3,
+with embeddings fused into text matching under hybrid search and Linear's
+duplicates as declared links; GitHub and local issues have no duplicates to
+read), research, drafted answers on every surface including Slack's thread
+reply, the answers log, the manager template, repeated answers proposing
+memory, an answer the manager's drafts keep citing proposing a brief
+section, or memory where no brief applies (§5), and the opt-in real Slack
+drafts (§4.5, `hub.slack.drafts: personal`; built against Slack's MCP
+server as it is reported and tested with fakes only, so see its unknowns).
+Decided 2026-12-18: the manager suggests answers and a person sends them
+(§4.4).
 **Date:** 2026-12-18
 
 Today every Itervox agent works one issue with that issue's context: its
@@ -103,7 +112,13 @@ Deterministic signals, strongest first:
 
 1. **Declared links:** tracker blockers, parent and sub-issues and duplicates
    (`DependencyAudit`, the goal chain), and inferred edges above their
-   confidence threshold.
+   confidence threshold. Duplicates come from Linear's "duplicate"
+   relations, read from the inverse relations the blockers already come
+   from (`domain.Issue.DuplicatedBy`, no extra query), and count both ways:
+   "duplicate of this" on the original, "this is a duplicate of it" on each
+   duplicate, which the index derives as it derives a blocker's reverse.
+   GitHub and local issues have no cheap source for duplicates (GitHub's
+   would be a timeline read per issue), so they have none.
 2. **File overlap:** files named in this issue's plan steps, or this run's own
    diff on a retry or continuation, against the diffs of the other live runs
    (`WorktreeDiff`) and the files in recent plans.
@@ -113,10 +128,17 @@ Deterministic signals, strongest first:
    handoff titles and the titles of merged PRs), then over the tracker
    store's issue titles and descriptions, so a match on a change outranks a
    match on a description; fused with embeddings by reciprocal rank when
-   `memory.search: hybrid` is on (memory's machinery). The descriptions are
-   indexed, never printed.
+   hybrid search is configured (`memory.search: hybrid` with
+   `memory.embeddings.endpoint`; memory's client, int8 vectors and fusion).
+   Each issue has one vector, of its title and the start of its description
+   (memory's query text form), and a run's issue uses its own: BM25's order
+   (a change match first) and the embeddings' order are fused, so an issue
+   that means the same but shares no word can be picked ("similar in
+   meaning"). A missing vector means BM25, for the whole selection or for
+   that one issue, counted in `itervox_related_embedding_fallbacks_total`.
+   The descriptions are indexed, never printed.
 
-**What changes, before how it is described (proposed).** Two issues worded
+**What changes, before how it is described.** Two issues worded
 differently that edit the same code belong together ("Fix rounding on
 invoices" and "Totals off by a cent in exports" both change the money
 code); two that read alike may touch unrelated code. That is why file
@@ -127,26 +149,26 @@ independent reproduction of a JEPA language-grounding result,
 instead of to a still picture of the scene, raised task success from 17.5%
 to 46.7%.
 
-**Shared words drown out the one that matters (proposed).** The same work
-found that "open the white box" and "close the white box" score 0.93 to 0.98
-similar in a standard text model, because the shared words outweigh the one
-that differs; subtracting the average of all the instructions brings the
+**Shared words drown out the one that matters.** The same work found that
+"open the white box" and "close the white box" score 0.93 to 0.98 similar
+in a standard text model, because the shared words outweigh the one that
+differs; subtracting the average of all the instructions brings the
 difference back. Here, embeddings are compared after subtracting the
-corpus's average vector (centering), once the corpus is large enough for the
-average to mean something (proposed: 50 items). Lesson matching keeps
-negation for the same reason
-(`memory.Similarity`, fixed in #382, where a rejected "Do not round totals"
-also blocked "Round totals"), and the answers check in §5 must too.
+corpus's average vector (centering), once the corpus is large enough for
+the average to mean something: from 50 vectors on, plain cosine below.
+Lesson matching keeps negation for the same reason (`memory.Similarity`,
+fixed in #382, where a rejected "Do not round totals" also blocked "Round
+totals"), and the answers check in §5 must too.
 
 Ties go to the most recently active item. Terminal issues older than
 `related.max_age_days` (default 90) are left out unless declared.
 
-**How many (proposed).** Five is a ceiling, not a target. An item makes the
-list only when its signal is strong enough: a declared link always; file
-overlap when at least one file is shared; an answered question or a text match
-only when its score is at least half the best match's, and no more than two
-text matches. Most runs should get none to three items, and an empty list
-prints no block.
+**How many.** Five is a ceiling, not a target. An item makes the list only
+when its signal is strong enough: a declared link always; file overlap when
+at least one file is shared; an answered question or a text match only when
+its score is at least half the best match's (with embeddings, the fused
+score), and no more than two text matches. Most runs should get none to
+three items, and an empty list prints no block.
 
 ### 3.3 Where it runs
 
@@ -156,10 +178,28 @@ plans, handoffs or answers change, into a cache with its own lock (not
 vector cache. An index that is not ready yet gives no block, never a wait.
 `related.*` is load-time config, not in the `cfgMu` allowlist.
 
+With embeddings, only the index goroutine calls the endpoint. A build
+publishes its index with the vectors already cached, then embeds what they
+miss (at most 256 texts, the most recently active issues first, within 10 s,
+each request bounded by `memory.embeddings.timeout_ms`) and publishes again.
+Vectors are cached by a hash of the embedder and the text, so an unchanged
+issue is never embedded again; a failed request leaves the cache as it was
+and is counted. The cache survives a restart: the index goroutine reads it
+from `.itervox/runtime/related-vectors.json` (gitignored; memory's vector
+cache format, which records the embedder, so another model reuses nothing)
+once, before its first build, and writes it after a build that added or
+dropped vectors: at most 5000, those of the most recently active issues
+first, all of one size. A missing, corrupt or unreadable file is an empty
+cache; a failed write keeps the cache and is warned about once.
+
 ### 3.4 Cost
 
-No model calls. Memory: one inverted index over the tracked issues (titles and
-descriptions are already in the store file).
+No model calls without hybrid search. With it, one embeddings request per
+64 new or edited issue texts, on the index goroutine, at most 256 texts a
+build. Memory: one inverted index over the tracked issues (titles and
+descriptions are already in the store file), and with hybrid search one int8
+vector per issue that is not finished and old, up to 5000 of them also on
+disk.
 
 ## 4. Layer 2: the manager answers with research
 
@@ -358,10 +398,31 @@ ready-to-send reply, for the people who turn it on:
   revoked, the workspace blocks Slack's MCP server, or a draft already sits in
   that thread, which third parties report Slack will not overwrite), the hub
   posts the ready-to-send reply instead.
-- **Unknowns to settle first.** Which Slack permission the draft tool needs
-  (Slack's docs do not say); whether a draft can be taken out of someone's box
-  once another person has answered; and whether workspaces that granted
-  today's three bot permissions will accept reading thread messages.
+- **What is known.** Slack's docs site could not be reached from the build
+  machine, so this comes from search results quoting it and from other MCP
+  clients' setup notes. Slack's MCP server takes the app's own client ID and
+  secret (confidential OAuth, no dynamic registration); its user-token
+  endpoints are `https://slack.com/oauth/v2_user/authorize` and
+  `oauth.v2.user.access`, which takes PKCE's `code_verifier`. An app turns
+  the server on under Agents & AI Apps, or with the manifest key
+  `settings.is_mcp_enabled`. Third-party catalogs list
+  `slack_send_message_draft`, which saves a draft to Drafts & Sent without
+  sending it, and community notes say it does not overwrite a draft that is
+  already there (error `draft_already_exists`; `attached_draft_exists` was
+  not found in any source, and both are handled).
+- **Still unknown.** The draft tool's scope: Slack's table lists `chat:write`
+  for sending and scheduling, with no row for drafts, so `connect` asks for
+  `chat:write` and `--scopes` changes it. The tool's argument names (read
+  from `tools/list` at run time). Whether Slack accepts an `http://localhost`
+  redirect URL (its docs say `https`; MCP clients are reported to use
+  localhost), so the redirect URL is configurable and the browser's address
+  can be pasted back. Whether a draft can be taken out of someone's box once
+  another person has answered: no tool for it was reported, so the drafts
+  stay. Whether workspaces that granted today's three bot permissions will
+  accept reading thread messages.
+- **How the build copes.** Each of these is read or checked at run time and
+  falls back to the ready-to-send reply; `connect` checks the tool with the
+  person's own token and says what is missing.
 
 ## 5. Layer 3: learning through the existing gates
 
@@ -380,7 +441,48 @@ ready-to-send reply, for the people who turn it on:
   similarity, would call them nearly identical, because the shared words
   outweigh the one that differs.
 - A project-level fact the manager keeps needing proposes a brief section
-  through the knowledge proposals flow.
+  through the knowledge proposals flow. Built as follows:
+  - **The signal.** The answers log records, with each answer, the sources
+    of the draft it answered (when there was one) and the issue's tracker
+    project. When a person sends a draft as it was or edited, and drafts on
+    three issues have now cited the same earlier answer (`answer:<id>`,
+    `answers.EntryID`, the id research gives it) within the log's window,
+    that answer is a fact the manager keeps needing. A person's own answer
+    over a draft does not count, nor does an agent's answer, and an issue
+    counts once. The cited answer must still be a person's answer in the
+    log.
+  - **Which brief.** The fact goes to the brief of each project in which
+    drafts on three of those issues cited it, with `knowledge.enabled` on.
+    The project is the one the log recorded with each answer (the issue's
+    Linear project, kept on the waiting question). The brief is per
+    project, and the runs of that project's issues are the ones that
+    needed it.
+  - **The proposal.** A section, `## Answers the manager keeps using`,
+    first after the brief's header so a run's token budget does not cut it,
+    one line per fact ("When an agent asks “…”: …") under a citation of
+    kind `answer` whose id is the answer's id. Deterministic text, no model
+    call; at most 10 facts in 4 KiB, the oldest first to go; each line
+    redacted and bounded. It never replaces a pending tracker proposal: it
+    joins it, or a new proposal of the approved brief (or an empty one), so
+    one review decides. Approving it writes the brief; rejecting it records
+    each added answer's fingerprint, and that answer is not proposed again.
+    A refresh carries the section over, never writes an answer no one
+    approved (even with `auto_approve_template`), and never counts an
+    answer as stale, removed or new: it is not a tracker source.
+  - **No brief.** Where none applies (GitHub, local issues, issues outside
+    a Linear project or fewer than three in any one, or briefs off) the fact
+    is proposed as a memory entry through the lessons review (trigger
+    `manager_fact`), worded like a repeated answer.
+  - **One place per answer.** Asked the same way each time, a question
+    repeats before the drafts reach three issues (the cited answer counts
+    as one), so both checks would propose the same answer. Each answer goes
+    to the first place it was proposed: an answer memory holds already
+    gets the new evidence there, and a repeated answer that a brief holds
+    or proposes is not proposed as memory.
+  - **Feed.** `brief_proposed` (the issue, the project, `proposed` or
+    `merged`) or `lesson_proposed`, never the text. The hub turns each into
+    a notification kind of the same name, off by default and batched: a
+    brief proposal reads "<project> has a brief proposal to review".
 
 Nothing the manager learns reaches a prompt without an approval.
 
@@ -401,8 +503,13 @@ Nothing the manager learns reaches a prompt without an approval.
   `TestResearchResultsAreDelimitedRedactedAndBounded`,
   `TestResearchRefusedWithoutTheAction`, `TestSuggestionNeverAnswersTheQuestion`,
   `TestSuggestedFeedEventCarriesNoText`, `TestSlackDraftOpensInItsOwnReplyBox`,
-  `TestSlackDraftSendIsAPersonsAnswer`, and the existing
-  `TestNoProjectWideTrackerTextWithoutApprovedBrief`.
+  `TestSlackDraftSendIsAPersonsAnswer`, `TestApprovedManagerFactReachesThePrompt`,
+  for the opt-in Slack drafts `TestSlackThreadMessageAnswersOnce`,
+  `TestSlackThreadMessageNeverAnswersAnApprovalOrAnAnsweredQuestion`,
+  `TestSlackPersonalDraftFallsBackToTheReadyToSendReply` and
+  `TestHubSlackConnectRefusesPeopleOutsideTheAllowList`, and the existing
+  `TestNoProjectWideTrackerTextWithoutApprovedBrief`, which now covers an
+  answer waiting in a proposal too.
 
 ## 7. Cost
 

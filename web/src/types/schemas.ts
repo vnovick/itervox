@@ -325,6 +325,7 @@ export const PromptPartsSchema = z.object({
   pack: z.string().optional(), // packs §8 — absent when the profile came from no pack
   skills: z.string().optional(), // packs §5.2 — absent unless an inlined pack's skills block was in the prompt
   knowledge: z.string().optional(), // project brief — absent when the run had no approved brief
+  related: z.string().optional(), // related work — absent when the run had no related-work block
   template: z.string().optional(),
 });
 
@@ -366,6 +367,9 @@ export const HistoryRowSchema = z.object({
   ruleIds: z.array(z.string()).optional(),
   // #202 — the memory entries the run's prompt carried; absent when none.
   memoryIds: z.array(z.string()).optional(),
+  // Related work (docs/design/manager.md §3) — the issues the run's
+  // related-work block listed; absent when it had none.
+  relatedIds: z.array(z.string()).optional(),
   // #186 — run provenance; all absent on rows recorded before it existed.
   profileName: z.string().optional(),
   runId: z.string().optional(),
@@ -439,6 +443,8 @@ const AGENT_ACTIONS = [
   'merge_pr',
   'move_state',
   'provide_input',
+  'research',
+  'suggest_input',
 ] as const;
 // Strict: used by the profile form. Snapshot fields use tolerantEnumList.
 export const AllowedAgentActionSchema = z.enum(AGENT_ACTIONS);
@@ -668,6 +674,22 @@ export const LaneReasonSchema = z.object({
 });
 export type LaneReason = z.infer<typeof LaneReasonSchema>;
 
+// InputSuggestionSchema mirrors server.InputSuggestionView
+// (internal/server/input_suggestion.go): a waiting question's drafted
+// answer (suggest_input). A person sends it as it is, edits it or writes
+// their own through the ordinary reply paths; a draft never answers
+// anything itself. Redacted and bounded by the daemon.
+export const InputSuggestionSchema = z.object({
+  text: z.string(),
+  sources: z
+    .array(z.string())
+    .nullish()
+    .transform((v) => v ?? []),
+  draftedBy: z.string().optional(),
+  draftedAt: z.string().optional(),
+});
+export type InputSuggestion = z.infer<typeof InputSuggestionSchema>;
+
 export const InputRequiredEntrySchema = z.object({
   identifier: z.string(),
   sessionId: z.string(),
@@ -699,20 +721,31 @@ export const InputRequiredEntrySchema = z.object({
   // The daemon could not recompute the reasons from the worktree (it never
   // shows the agent's own): only the paths are known.
   guardrailLaneReasonsUnavailable: z.boolean().optional(),
+  // A drafted answer for the question (suggest_input); never on an approval.
+  suggestion: InputSuggestionSchema.optional(),
 });
 
 // NeedsYouRowSchema mirrors server.NeedsYouRow (internal/server/needs_you.go):
 // one item of the "Needs you" lane — an issue blocked on a person, with the
 // one-line question or approval (already redacted for every scope) and when
-// it started waiting. The daemon sends the lane oldest first.
+// it started waiting; or a needs-person item (#389), which no run waits on
+// and which is dismissed by its key. The daemon sends the lane oldest first.
 export const NeedsYouRowSchema = z.object({
-  kind: tolerantEnum('needsYou.kind', ['question', 'approval', 'pipeline-change'], 'question'),
+  kind: tolerantEnum(
+    'needsYou.kind',
+    ['question', 'approval', 'pipeline-change', 'needs-person'],
+    'question',
+  ),
   identifier: z.string(),
   title: z.string().optional(),
   project: z.string().optional(),
   sessionId: z.string().optional(),
   summary: z.string(),
   waitingSince: z.string().optional(),
+  // A drafted answer for a question row (suggest_input).
+  suggestion: InputSuggestionSchema.optional(),
+  // A needs-person row's key: what its dismiss route takes (#389).
+  key: z.string().optional(),
 });
 
 export const AutomationQueueBackpressureSchema = z.object({
@@ -1071,12 +1104,40 @@ export const AutoSwitchRowSchema = z.object({
 });
 
 // #213 — StateSnapshot.dispatchPaused: why and until when nothing new starts.
+// #375 — a halt is this pause with `halt` set: every running agent was
+// cancelled and only a resume ends it. `by` names who halted (operator and
+// admin tokens only); `stopped` lists the issues it stopped. All three are
+// absent on a plain pause and on daemons predating the halt.
 export const DispatchPauseRowSchema = z.object({
   reason: z.string().optional(),
   until: z.string().optional(),
   pausedAt: z.string(),
+  halt: z.boolean().optional(),
+  by: z.string().optional(),
+  stopped: z.array(z.string()).optional(),
 });
 export type DispatchPauseRow = z.infer<typeof DispatchPauseRowSchema>;
+
+// #213 — the answer of POST /api/v1/dispatch/pause, /dispatch/resume and
+// (#375) /halt: the pause the daemon applied (null once resumed). A resume
+// that ended a halt also lists the issues the halt stopped that are still
+// paused (haltedIssues), so the caller can say so.
+export const DispatchPauseResultSchema = z.object({
+  dispatchPaused: DispatchPauseRowSchema.nullish(),
+  haltedIssues: z.array(z.string()).optional(),
+});
+export type DispatchPauseResult = z.infer<typeof DispatchPauseResultSchema>;
+
+// #375 — StateSnapshot.pauseNotes: the note a person's stop or the halt left
+// on a paused issue: the reason given, who asked (operator and admin tokens
+// only) and when.
+export const PauseNoteSchema = z.object({
+  reason: z.string().optional(),
+  by: z.string().optional(),
+  // .optional() again so the key stays optional after the year-zero drop.
+  at: optionalTimeString.optional(),
+});
+export type PauseNote = z.infer<typeof PauseNoteSchema>;
 
 // Review and continue — one operator review waiting for its next run.
 export const QueuedReviewRowSchema = z.object({
@@ -1101,9 +1162,12 @@ export const StateSnapshotSchema = z.object({
   pausedWithPR: z.record(z.string(), z.string()).optional(),
   // M6-close BH-M6-3 — why each paused issue is paused: 'user_cancelled' |
   // 'user_dismissed_input' | 'retries_exhausted' | 'transition_failed' |
-  // 'budget_exceeded'
+  // 'budget_exceeded' | 'halted' (#375)
   // (open set; unknown values are opaque). Absent on older daemons.
   pauseReasons: z.record(z.string(), z.string()).optional(),
+  // #375 — a person's note on a paused issue (a stop's or the halt's
+  // reason, who, when). Absent when nothing is noted and on older daemons.
+  pauseNotes: z.record(z.string(), PauseNoteSchema).optional(),
   maxConcurrentAgents: z.number(),
   // G: per-issue retry budget. 0 means "unlimited" (matches Go semantics).
   // Required (no Zod default) per gap §10.3 — a server bug that omits the
@@ -2008,6 +2072,8 @@ export const LESSON_TRIGGERS = [
   'reviewer_ask',
   'reverted_pr',
   'recipe',
+  'repeated_answer',
+  'manager_fact',
 ] as const;
 
 // #217 — the enforcement Itervox suggests for a lesson seen enough times.
@@ -2475,6 +2541,8 @@ export const RunContextRunSchema = z.object({
   pendingApproval: z.boolean().optional(),
   // guardrails.lanes — why a held push needs a person, one line each.
   pendingReasons: z.array(z.string()).optional(),
+  // The waiting question's drafted answer (suggest_input).
+  suggestion: InputSuggestionSchema.optional(),
   queuedSteers: z.number().default(0),
   steers: z
     .array(z.object({ text: z.string(), at: z.string(), delivery: z.string().optional() }))
@@ -2702,8 +2770,23 @@ const knowledgeKeyList = z
   .nullish()
   .transform((v) => v ?? []);
 
+// What a brief section cites: a tracker source, or an answer from the
+// answers log (the section of answers the manager keeps using,
+// docs/design/manager.md §5).
+export const KNOWLEDGE_CITATION_KINDS = [
+  'project',
+  'initiative',
+  'document',
+  'milestone',
+  'answer',
+] as const;
+
+// Why a proposal was drafted: no approved brief yet, changed tracker
+// sources, or only answers the manager keeps using to add.
+export const KNOWLEDGE_PROPOSAL_REASONS = ['new', 'stale', 'facts'] as const;
+
 export const KnowledgeCitationSchema = z.object({
-  kind: z.string(),
+  kind: tolerantEnum('knowledge.citation.kind', KNOWLEDGE_CITATION_KINDS, 'document'),
   id: z.string(),
   title: z.string().optional(),
   url: z.string().optional(),
@@ -2724,7 +2807,7 @@ export const KnowledgeProposalSchema = z.object({
   createdAt: z.string(),
   draftedBy: z.string(),
   fingerprint: z.string(),
-  reason: z.string(),
+  reason: tolerantEnum('knowledge.proposal.reason', KNOWLEDGE_PROPOSAL_REASONS, 'new'),
   brief: z.string(),
   sources: z
     .array(KnowledgeCitationSchema)
@@ -2750,6 +2833,11 @@ export const KnowledgeProjectSchema = z.object({
     error: z.string().optional(),
   }),
   proposal: KnowledgeProposalSchema.optional(),
+  // The answers the proposal adds to the approved brief.
+  addedAnswers: z
+    .array(KnowledgeCitationSchema)
+    .nullish()
+    .transform((v) => v ?? []),
   error: z.string().optional(),
 });
 export type KnowledgeProject = z.infer<typeof KnowledgeProjectSchema>;
@@ -2794,6 +2882,38 @@ export const DecisionsResponseSchema = z.object({
     .transform((v) => v ?? []),
 });
 export type DecisionsResponse = z.infer<typeof DecisionsResponseSchema>;
+
+// Related work (docs/design/manager.md §3) — GET
+// /api/v1/issues/{identifier}/related (internal/server/related.go): the
+// issues a run of this issue gets in its `## Related work` block, titles and
+// links only. `kind` is the signal that picked one (unknown → 'text', the
+// weakest); `reason` says why in a few words.
+export const RelatedItemSchema = z.object({
+  identifier: z.string(),
+  title: z.string(),
+  state: z.string(),
+  url: z.string().optional(),
+  prUrl: z.string().optional(),
+  prState: z.string().optional(),
+  live: z.boolean().optional(),
+  kind: tolerantEnum('related.kind', ['declared', 'files', 'answer', 'text'], 'text'),
+  reason: z.string(),
+});
+export type RelatedItem = z.infer<typeof RelatedItemSchema>;
+
+export const RelatedResponseSchema = z.object({
+  identifier: z.string(),
+  enabled: z.boolean(),
+  ready: z.boolean(),
+  // Set when the tracker did not answer for the issue: `items` then hold
+  // only the links known locally, so the list may be incomplete.
+  unavailable: z.boolean().optional(),
+  items: z
+    .array(RelatedItemSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+});
+export type RelatedResponse = z.infer<typeof RelatedResponseSchema>;
 
 // Signed checks (agent.profiles.<name>.verify, 0.3.3) — GET
 // /api/v1/issues/{identifier}/attestations (internal/server/attestations.go).
@@ -3009,6 +3129,10 @@ export type VerifySkillIssueResult = z.infer<typeof VerifySkillIssueResultSchema
 export const HubMemberSummarySchema = z.object({
   projectName: z.string().optional(),
   paused: z.boolean().optional(),
+  // #375 — the pause is a halt (every agent was stopped; only a resume ends
+  // it), and the pause's reason. Absent on members predating them.
+  halted: z.boolean().optional(),
+  pauseReason: z.string().optional(),
   counts: z
     .object({
       running: z.number().optional(),
@@ -3055,6 +3179,21 @@ export const HubProjectsResponseSchema = z.object({
     .transform((v) => v ?? []),
 });
 export type HubProjectsResponse = z.infer<typeof HubProjectsResponseSchema>;
+
+// #375 — GET /hub/api/v1/whoami (internal/hub api.go handleWhoami): the hub
+// token's principal. The phone reads its scope to offer a project's Halt to
+// operator and admin hub tokens only (the hub and the member enforce it).
+export const HubWhoamiSchema = z.object({
+  principal: z
+    .object({
+      scope: z.string(),
+      tokenId: z.string().optional(),
+      name: z.string().optional(),
+    })
+    .optional(),
+  hub: z.boolean().optional(),
+});
+export type HubWhoami = z.infer<typeof HubWhoamiSchema>;
 
 // #229 — GET/PUT /hub/api/v1/notifications (internal/hub notify_api.go
 // NotificationsResponse; the settings are notifications.json, schema at
@@ -3291,15 +3430,19 @@ export const PlanSplitResultSchema = z.object({ plan: PlanSchema });
 // to animate what happened (choreographer.ts). Payloads are small, structured
 // and never carry agent output, a question or a reply; unknown kinds and
 // fields pass through untouched so a newer daemon does not fail the parse.
+// #375 — the fields read by name are typed; a malformed one is dropped, never
+// a failed page. `identifiers` lists the issues a halt stopped (halted).
+export const FeedPayloadSchema = z.looseObject({
+  identifiers: z.array(z.string()).optional().catch(undefined),
+});
+export type FeedPayload = z.infer<typeof FeedPayloadSchema>;
+
 export const FeedEventSchema = z.object({
   seq: z.number(),
   ts: z.string(),
   kind: z.string(),
   identifier: z.string().optional().default(''),
-  payload: z
-    .record(z.string(), z.unknown())
-    .nullish()
-    .transform((v) => v ?? {}),
+  payload: FeedPayloadSchema.nullish().transform((v): FeedPayload => v ?? {}),
 });
 export type FeedEvent = z.infer<typeof FeedEventSchema>;
 

@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -195,4 +196,68 @@ func TestDiffRunsOffEventLoop(t *testing.T) {
 		ev := <-o.events
 		assert.Equal(t, EventWorkerUpdate, ev.Type)
 	}
+}
+
+// TestWorktreeDiffNeverWritesTheIndex: the diff the Changes tab and the
+// related-work index read from a run's worktree never rewrites the
+// worktree's git index. By default `git diff` refreshes the index, taking
+// index.lock, when a tracked file's stat changed but not its content (git
+// 2.43, optional locks off or not): the agent's own `git add` then fails on
+// the lock, and a diff killed by its timeout leaves the lock behind. A lock
+// someone else holds does not stop the diff, which leaves it in place.
+func TestWorktreeDiffNeverWritesTheIndex(t *testing.T) {
+	root := t.TempDir()
+	cfg := automationBaseCfg()
+	cfg.Workspace.Root = root
+	cfg.Workspace.BaseBranch = "main"
+	o := New(cfg, tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates), nil, workspace.NewManager(cfg))
+	dir := filepath.Join(root, "ENG-1")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	write := func(name, body string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644))
+	}
+	gitRun(t, dir, "init", "-q", "-b", "main")
+	gitRun(t, dir, "config", "user.email", "t@t")
+	gitRun(t, dir, "config", "user.name", "t")
+	names := []string{"a.txt", "b.txt", "c.txt", "d.txt"}
+	for _, n := range names {
+		write(n, n+"\n")
+	}
+	gitRun(t, dir, "add", ".")
+	gitRun(t, dir, "commit", "-q", "-m", "base")
+	gitRun(t, dir, "checkout", "-q", "-b", "itervox/eng-1")
+	write("a.txt", "changed\n")
+	gitRun(t, dir, "commit", "-q", "-am", "work")
+	// Stat-only changes, as a build step or a reverted edit leaves them.
+	later := time.Now().Add(time.Hour)
+	for _, n := range names[1:] {
+		require.NoError(t, os.Chtimes(filepath.Join(dir, n), later, later))
+	}
+	index := filepath.Join(dir, ".git", "index")
+	before, err := os.Stat(index)
+	require.NoError(t, err)
+	beforeBytes, err := os.ReadFile(index)
+	require.NoError(t, err)
+
+	sum, err := o.WorktreeDiff(t.Context(), "ENG-1", "")
+	require.NoError(t, err)
+	require.Len(t, sum.Files, 1, "a stat-only change is no change: %v", sum.Files)
+	assert.Equal(t, "a.txt", sum.Files[0].Path)
+	fd, err := o.WorktreeFileDiff(t.Context(), "ENG-1", "", "a.txt")
+	require.NoError(t, err)
+	assert.Contains(t, fd.Patch, "+changed")
+
+	after, err := os.Stat(index)
+	require.NoError(t, err)
+	afterBytes, err := os.ReadFile(index)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(before, after), "the index was replaced: the diff took index.lock and renamed it over the index")
+	assert.Equal(t, before.ModTime(), after.ModTime())
+	assert.True(t, bytes.Equal(beforeBytes, afterBytes), "the index bytes changed")
+	assert.NoFileExists(t, index+".lock")
+
+	require.NoError(t, os.WriteFile(index+".lock", nil, 0o644))
+	_, err = o.WorktreeDiff(t.Context(), "ENG-1", "")
+	require.NoError(t, err, "a lock someone else holds does not stop the diff")
+	assert.FileExists(t, index+".lock", "and the diff leaves it in place")
 }

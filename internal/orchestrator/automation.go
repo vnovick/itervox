@@ -118,6 +118,16 @@ type AutomationTriggerContext struct {
 	DependencyAuditVersion int64
 	DependencyUnblockedAt  time.Time
 	MoveToState            string
+
+	// ─── PR lane fields (#389): set only on a lane's run ──────────────
+	// Events are the events the lane coalesced into the run, oldest first
+	// (trigger.events). Round is the lane's rounds on the PR so far plus
+	// one, RoundsByKind its rounds per kind, and PreviousRunsOnHead how many
+	// lane runs started on the PR's current head before this one.
+	Events             []PRLaneEvent
+	Round              int
+	RoundsByKind       map[string]int
+	PreviousRunsOnHead int
 }
 
 // AutomationDispatch is the message an automation producer (cron goroutine,
@@ -138,6 +148,11 @@ type AutomationDispatch struct {
 	// run through the normal issue lifecycle: working transition, PR/comment
 	// handling, completion-state transition, and active-state reconciliation.
 	UseIssueLifecycle bool
+	// PRLane names the PR lane a lane's run belongs to (#389,
+	// prLaneKey: "<lane id>|<PR URL>"); empty for every other dispatch.
+	// startAutomationRunOrHold copies it onto the RunEntry and startRun onto
+	// the run's record, so the run's exit finds its lane.
+	PRLane string
 }
 
 // InputRequiredAutomation is the compiled, event-loop-ready form of an
@@ -907,6 +922,7 @@ func (o *Orchestrator) startAutomationRunOrHold(
 		Kind:         kind,
 		AutomationID: automation.AutomationID,
 		TriggerType:  automation.Trigger.Type,
+		PRLane:       automation.PRLane, // #389
 		StartedAt:    now,
 		RetryAttempt: &attempt,
 		WorkerCancel: workerCancel,

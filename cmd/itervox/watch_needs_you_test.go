@@ -154,3 +154,87 @@ func TestWatchNeedsYouWordsItLikeTheDaemon(t *testing.T) {
 	assert.NotContains(t, status.NeedsYou[0].Context, "hunter2")
 	assert.NotContains(t, status.NeedsYou[0].Context, "Second line")
 }
+
+// TestWatchNeedsYouShowsTheDraftReadOnly (suggest_input): a question with a
+// drafted answer shows it under the question (its first lines, who drafted
+// it and the sources) with escape sequences stripped, in the text view and
+// in --json. The reply command never carries the draft: watch reads only,
+// and an agent's text pasted into a shell line could run.
+func TestWatchNeedsYouShowsTheDraftReadOnly(t *testing.T) {
+	draft := "Use Postgres, as on ENG-9.\n\x1b[31m$(rm -rf ~)\x1b[0m\nline three\nline four"
+	state := map[string]any{
+		"maxConcurrentAgents": 2,
+		"inputRequired": []any{
+			map[string]any{"identifier": "ENG-1", "state": "input_required", "context": "Which database?", "queuedAt": "2026-10-22T09:00:00Z"},
+		},
+		"needsYou": []any{
+			map[string]any{"kind": "question", "identifier": "ENG-1", "summary": "Which database?", "waitingSince": "2026-10-22T09:00:00Z",
+				"suggestion": map[string]any{"text": draft, "sources": []any{"issue:ENG-9", "https://example.com/adr/12"}, "draftedBy": "manager"}},
+		},
+	}
+	d := needsYouDaemon(t, state)
+	code, out, errOut := runClient(t, t.Context(), d, "watch", "--once", "--since", "0")
+	require.Equal(t, 0, code, errOut)
+	block := out[strings.Index(out, "NEEDS YOU"):]
+	assert.Contains(t, block, "draft by manager: Use Postgres, as on ENG-9.")
+	assert.Contains(t, block, "line three")
+	assert.NotContains(t, block, "line four", "three lines at most")
+	assert.Contains(t, block, "the rest in the dashboard's Needs you lane")
+	assert.Contains(t, block, "from: issue:ENG-9, https://example.com/adr/12")
+	assert.NotContains(t, out, "\x1b[31m", "no escape sequence from the draft reaches the terminal")
+	assert.Contains(t, block, `ENG-1 "<your answer>"`, "the plain reply command")
+	for _, line := range strings.Split(block, "\n") {
+		if strings.Contains(line, "itervox reply") {
+			assert.NotContains(t, line, "Postgres", "the command never carries the draft")
+		}
+	}
+
+	code, out, errOut = runClient(t, t.Context(), d, "watch", "--json", "--once", "--since", "0")
+	require.Equal(t, 0, code, errOut)
+	var status struct {
+		NeedsYou []struct {
+			Identifier string `json:"identifier"`
+			Command    string `json:"command"`
+			Draft      *struct {
+				Text      string   `json:"text"`
+				Sources   []string `json:"sources"`
+				DraftedBy string   `json:"draftedBy"`
+			} `json:"draft"`
+		} `json:"needsYou"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(strings.SplitN(out, "\n", 2)[0]), &status), out)
+	require.Len(t, status.NeedsYou, 1)
+	require.NotNil(t, status.NeedsYou[0].Draft)
+	assert.True(t, strings.HasPrefix(status.NeedsYou[0].Draft.Text, "Use Postgres, as on ENG-9.\n"))
+	assert.NotContains(t, status.NeedsYou[0].Draft.Text, "\x1b")
+	assert.Equal(t, []string{"issue:ENG-9", "https://example.com/adr/12"}, status.NeedsYou[0].Draft.Sources)
+	assert.Equal(t, "manager", status.NeedsYou[0].Draft.DraftedBy)
+	assert.NotContains(t, status.NeedsYou[0].Command, "Postgres")
+
+	_ = server.NeedsYouQuestion // the lane kind the draft rides on
+}
+
+// TestWatchNeedsYouShowsANeedsPersonItem (#389): a needs-person row is
+// listed as one, never as an approval, with no command that would answer
+// another request of the same issue.
+func TestWatchNeedsYouShowsANeedsPersonItem(t *testing.T) {
+	state := map[string]any{
+		"maxConcurrentAgents": 2,
+		"inputRequired": []any{
+			map[string]any{"identifier": "ENG-1", "state": "input_required", "context": "Which DB?", "queuedAt": "2026-10-22T10:00:00Z"},
+		},
+		"needsYou": []any{
+			map[string]any{"kind": "needs-person", "identifier": "ENG-1", "key": "k1", "waitingSince": "2026-10-22T09:00:00Z",
+				"summary": "PR https://github.com/acme/app/pull/42 reached its round cap for ci at h3: a person needs to look."},
+			map[string]any{"kind": "question", "identifier": "ENG-1", "summary": "Which DB?", "waitingSince": "2026-10-22T10:00:00Z"},
+		},
+	}
+	d := needsYouDaemon(t, state)
+	code, out, errOut := runClient(t, t.Context(), d, "watch", "--once", "--since", "0")
+	require.Equal(t, 0, code, errOut)
+	block := out[strings.Index(out, "NEEDS YOU"):]
+	assert.Regexp(t, `\* ENG-1 +\S+ +needs a person: PR https://github.com/acme/app/pull/42 reached its round cap for ci at h3`, block)
+	assert.Contains(t, block, "the issue keeps running; dismiss it in the dashboard's Needs you")
+	assert.Equal(t, 1, strings.Count(block, "itervox reply"), "only the question has an answer command")
+	assert.NotContains(t, block, "itervox approve", "a needs-person item is never an approval")
+}

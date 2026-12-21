@@ -40,7 +40,9 @@ func (s *runSession) run(ctx context.Context, runner agent.Runner) runSummary {
 	orch.SetAppSessionID(newAppSessionID())
 	// The plan gate holds a labelled issue without an approved plan here
 	// too (reported as plan_required); run does not draft plans.
-	seedPlanGate(orch, s.cfg.Agent.PlanRequiredLabels, planStoreFor(s.cfg.WorkflowPath))
+	plans := planStoreFor(s.cfg.WorkflowPath)
+	seedPlanGate(orch, s.cfg.Agent.PlanRequiredLabels, plans)
+	orch.SetPlanChecksSource(planChecksSource(plans)) // an approved plan's checks, as in the daemon
 	if profilesUseVerify(s.cfg) {
 		// Signed checks, as in the daemon. Only when a profile has verify:
 		// `itervox run` works in the user's own checkout, which must not

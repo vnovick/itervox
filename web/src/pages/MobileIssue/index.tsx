@@ -3,14 +3,16 @@ import { getApiContext } from '../../auth/apiBase';
 import { IssueNowPanel } from '../../components/itervox/changes/IssueNowPanel';
 import { IssueSteerBox } from '../../components/itervox/IssueSteerBox';
 import { MobileIssueDecision } from '../../components/itervox/hubPhone/MobileIssueDecision';
+import { MobileIssuePause } from '../../components/itervox/hubPhone/MobileIssuePause';
 import { DispatchPauseToggle } from '../Dashboard/components/DispatchPauseToggle';
 import { buttonClass } from '../../components/ui/button/buttonStyles';
 
 // #231 — one issue on a phone, inside its project through the hub
 // (/hub/p/{project}/m/{issue}): what the run is doing now, the answer it
-// waits for (reply, or approve / reject), steering chips, and the project's
-// dispatch pause. Every piece is the dashboard's own component over the
-// project's proxied API.
+// waits for (reply, or approve / reject), steering chips, pausing this issue
+// with an optional reason (#375), and the project's dispatch pause and halt.
+// Every piece is the dashboard's own component over the project's proxied
+// API.
 
 export default function MobileIssuePage() {
   const { identifier = '' } = useParams();
@@ -36,8 +38,10 @@ export default function MobileIssuePage() {
       {/* The approval card above names a held push's pipeline files. */}
       <IssueNowPanel identifier={identifier} live pipelineNotice={false} />
       <IssueSteerBox identifier={identifier} />
-      <section aria-label="Project dispatch" className="grid">
-        <DispatchPauseToggle />
+      <MobileIssuePause identifier={identifier} />
+      <section aria-label="Project dispatch" className="grid gap-2">
+        {/* The confirms name the project: the hub serves many. */}
+        <DispatchPauseToggle context={project ? `Project ${project}` : undefined} />
       </section>
       {project && (
         <a
