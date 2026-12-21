@@ -46,7 +46,10 @@ permissions:
 jobs:
   extension:
     name: Build · Test · Package
-    runs-on: ubuntu-latest
+    # Pinned: this job installs Playwright's Chromium, and Playwright 1.59
+    # knows Ubuntu up to 24.04 only ("does not support chromium on
+    # ubuntu26.04-x64" once ubuntu-latest moved on). Move it with Playwright.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     steps:
