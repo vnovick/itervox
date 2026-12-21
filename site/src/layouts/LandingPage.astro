@@ -17,6 +17,12 @@ interface Props {
   url: string;
   image?: string;
   imageAlt?: string;
+  /**
+   * The page's video for link previews (og:video): an mp4 under /videos/,
+   * for the apps that play one in a preview. X shows `image` either way: it
+   * plays video in a card only for sites it has approved.
+   */
+  video?: string;
 }
 const {
   title,
@@ -24,7 +30,13 @@ const {
   url,
   image = 'https://itervox.dev/og-image.png',
   imageAlt = 'Itervox: a crew of pixel agents at their desks in a night-shift office',
+  video = '/videos/crew-mode/crew-floor.mp4',
 } = Astro.props;
+
+// The video's own size, from the file, so the tags never disagree with it.
+import { videoSize } from '../lib/videoSize';
+const [videoWidth, videoHeight] = videoSize(video);
+const videoUrl = new URL(video, 'https://itervox.dev').href;
 ---
 
 <html lang="en" data-theme="dark">
@@ -44,6 +56,11 @@ const {
     <meta property="og:image:alt" content={imageAlt} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
+    <meta property="og:video" content={videoUrl} />
+    <meta property="og:video:secure_url" content={videoUrl} />
+    <meta property="og:video:type" content="video/mp4" />
+    <meta property="og:video:width" content={String(videoWidth)} />
+    <meta property="og:video:height" content={String(videoHeight)} />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />

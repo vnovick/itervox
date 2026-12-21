@@ -1,0 +1,95 @@
+---
+// The page's switch between crew mode and the plain dashboard, the same
+// choice as the Crew toggle in the app's top bar. Every copy on the page
+// (the hero, See it work) shows one choice, kept for the next visit
+// (localStorage). Content that differs by view is marked data-view="crew"
+// or data-view="dashboard" and starts with the crew copy showing (the
+// dashboard copy `hidden`), so without JavaScript the page is in crew mode.
+import PixelPerson from '../PixelPerson.astro';
+
+interface Props {
+  /** Accessible name of the group. */
+  label?: string;
+  class?: string;
+}
+const { label = 'Show the app as', class: extra = '' } = Astro.props;
+---
+<div class={`segmented view-switch ${extra}`} role="group" aria-label={label} data-view-switch>
+  <button type="button" aria-pressed="true" data-view-choice="crew">
+    <span class="view-icon" aria-hidden="true">
+      <PixelPerson profile="crew" backend="claude" state="done" bubble={false} scale={1} />
+    </span>
+    Crew mode
+  </button>
+  <button type="button" aria-pressed="false" data-view-choice="dashboard">
+    <svg class="view-grid" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"></rect><rect x="14" y="3" width="7" height="5" rx="1.5"></rect><rect x="14" y="12" width="7" height="9" rx="1.5"></rect><rect x="3" y="16" width="7" height="5" rx="1.5"></rect></svg>
+    Dashboard
+  </button>
+</div>
+
+<script>
+  type View = 'crew' | 'dashboard';
+  const KEY = 'itervox.site.view';
+
+  const stored = (): View => {
+    try {
+      return localStorage.getItem(KEY) === 'dashboard' ? 'dashboard' : 'crew';
+    } catch {
+      return 'crew';
+    }
+  };
+
+  /** Shows `view` everywhere on the page and tells the parts that care (the tour). */
+  const show = (view: View) => {
+    for (const b of document.querySelectorAll<HTMLButtonElement>('[data-view-choice]')) {
+      b.setAttribute('aria-pressed', String(b.dataset.viewChoice === view));
+    }
+    for (const el of document.querySelectorAll<HTMLElement>('[data-view]')) {
+      el.hidden = el.dataset.view !== view;
+    }
+    document.dispatchEvent(new CustomEvent<View>('itervox:view', { detail: view }));
+  };
+
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-view-choice]')) {
+    b.addEventListener('click', () => {
+      const view: View = b.dataset.viewChoice === 'dashboard' ? 'dashboard' : 'crew';
+      try {
+        localStorage.setItem(KEY, view);
+      } catch {
+        // Private mode or blocked storage: the choice lasts for this page.
+      }
+      show(view);
+    });
+  }
+  if (stored() !== 'crew') show(stored());
+</script>
+
+<style>
+  /* Buttons in the shared segmented control: no browser chrome, so the
+     control's own pressed state (surfaces.css) is all that shows. */
+  .view-switch button {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    border: 0;
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .view-switch button:not([aria-pressed='true']) {
+    background: none;
+  }
+  /* The app's Crew toggle shows a pixel person; so does this one, cropped
+     at the chest like the app's. */
+  .view-icon {
+    display: flex;
+    align-items: flex-end;
+    height: 20px;
+    margin: -4px 0 -4px -4px;
+    overflow: hidden;
+  }
+  .view-grid {
+    flex: none;
+  }
+</style>

@@ -3,12 +3,15 @@
 // between (tabs). The visible video plays muted while on screen (see
 // LandingVideo) and, when it ends, the next one is selected; with reduced
 // motion nothing plays until the viewer presses play. Without JavaScript the
-// first video shows.
+// first video shows. An item with a crew-mode recording shows it or the plain
+// one by the page's Crew mode / Dashboard switch (ViewSwitch), crew first.
 import LandingVideo from './LandingVideo.astro';
 
 export interface TourItem {
   /** Video path under /videos/, without the extension. */
   name: string;
+  /** The same flow recorded with crew mode on (`<name>-crew`), when there is one. */
+  crew?: string;
   /** Short name in the list. */
   label: string;
   /** Where it happens: Dashboard, Terminal, Desktop app. */
@@ -51,7 +54,14 @@ const panel = (i: number) => `${id}-panel-${i}`;
     {items.map((it, i) => (
       <div class="tour-panel" role="tabpanel" id={panel(i)} aria-labelledby={tab(i)} hidden={i !== 0}>
         <div class="glass-shell tour-screen">
-          <LandingVideo name={it.name} title={it.title} />
+          {it.crew ? (
+            <>
+              <div data-view="crew"><LandingVideo name={it.crew} title={`${it.title}, in crew mode`} /></div>
+              <div data-view="dashboard" hidden><LandingVideo name={it.name} title={it.title} /></div>
+            </>
+          ) : (
+            <LandingVideo name={it.name} title={it.title} />
+          )}
         </div>
         <div class="tour-caption">
           <h3 class="h3">{it.title}</h3>
@@ -69,12 +79,24 @@ const panel = (i: number) => `${id}-panel-${i}`;
   for (const root of document.querySelectorAll<HTMLElement>('[data-tour]')) {
     const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
     const panels = tabs.map((t) => document.getElementById(t.getAttribute('aria-controls') ?? '')!);
-    const videos = panels.map((p) => p.querySelector('video')!);
+    // Each panel's videos: one, or a crew-mode and a plain one of which the
+    // page's view switch shows one.
+    const takes = panels.map((p) => [...p.querySelectorAll('video')]);
+    const shown = (i: number) =>
+      takes[i].find((v) => !v.closest<HTMLElement>('[data-view]')?.hidden) ?? takes[i][0];
     let current = 0;
+
+    /** Start the panel's showing video from the top, as if just selected. */
+    const rewind = (i: number) => {
+      const v = shown(i);
+      delete v.dataset.lvUserPaused;
+      if (v.currentTime > 0 && !v.ended) v.currentTime = 0;
+      tabs[i].style.removeProperty('--p');
+    };
 
     const select = (i: number, focus = false) => {
       if (i === current) return;
-      videos[current].pause();
+      shown(current).pause();
       tabs[current].setAttribute('aria-selected', 'false');
       tabs[current].tabIndex = -1;
       tabs[current].style.removeProperty('--p');
@@ -83,8 +105,7 @@ const panel = (i: number) => `${id}-panel-${i}`;
       tabs[i].setAttribute('aria-selected', 'true');
       tabs[i].tabIndex = 0;
       panels[i].hidden = false;
-      delete videos[i].dataset.lvUserPaused;
-      if (videos[i].currentTime > 0 && !videos[i].ended) videos[i].currentTime = 0;
+      rewind(i);
       if (focus) tabs[i].focus();
       // Keep the chosen tab in view in a scrolling row, without moving the page.
       const list = tabs[i].parentElement!;
@@ -107,13 +128,25 @@ const panel = (i: number) => `${id}-panel-${i}`;
       });
     });
 
-    videos.forEach((v, i) => {
-      v.addEventListener('timeupdate', () => {
-        if (v.duration) tabs[i].style.setProperty('--p', String(v.currentTime / v.duration));
-      });
-      v.addEventListener('ended', () => {
-        if (i === current && !reduce.matches) select((i + 1) % tabs.length);
-      });
+    takes.forEach((list, i) => {
+      for (const v of list) {
+        v.addEventListener('timeupdate', () => {
+          if (v === shown(i) && v.duration) {
+            tabs[i].style.setProperty('--p', String(v.currentTime / v.duration));
+          }
+        });
+        v.addEventListener('ended', () => {
+          if (i === current && v === shown(i) && !reduce.matches) select((i + 1) % tabs.length);
+        });
+      }
+    });
+
+    // The view switch hid one take and showed the other: the hidden one
+    // stops (it no longer intersects, see LandingVideo) and the shown one
+    // starts this feature from the top.
+    document.addEventListener('itervox:view', () => {
+      for (const v of takes[current]) if (v !== shown(current)) v.pause();
+      rewind(current);
     });
   }
 </script>

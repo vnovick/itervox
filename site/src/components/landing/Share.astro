@@ -1,8 +1,13 @@
 ---
 // Share and star: plain links (no third-party scripts, no tracking) with the
-// text prefilled, and a copy-link button. Three pixel people cheer above it
-// (hover one and it hops).
+// text prefilled, a copy-link button, and the crew video to attach to a post
+// (share links cannot carry a video, and X plays video in a link card only
+// for sites it has approved). Three pixel people cheer above it (hover one
+// and it hops).
 import PixelPerson from '../PixelPerson.astro';
+import { videoDuration } from '../../lib/videoSize';
+const clip = '/videos/crew-mode/crew-floor.mp4';
+const clipSeconds = Math.round(videoDuration(clip));
 const url = 'https://itervox.dev';
 const text =
   'Itervox: hand your backlog to a crew of coding agents (Claude Code, Codex, Cursor and more), watch them work, review their pull requests. Open source.';
@@ -43,6 +48,13 @@ const links = [
         <a class="btn btn-glass" href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a>
       ))}
       <button class="btn btn-glass" type="button" data-copy={url}><span data-copy-label>Copy link</span></button>
+    </div>
+    <div class="badge-row">
+      <span class="body">Posting about it? A video gets more eyes than a link: attach the crew at work.</span>
+      <a class="btn btn-glass" href={clip} download="itervox-crew.mp4">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path></svg>
+        Download the {clipSeconds}-second video
+      </a>
     </div>
     <div class="badge-row">
       <img src="/badge.svg" width="124" height="20" alt="Built with Itervox" />
