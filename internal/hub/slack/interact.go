@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/vnovick/itervox/internal/hub"
@@ -230,27 +232,68 @@ type slashPayload struct {
 	ResponseURL string `json:"response_url"`
 }
 
-const steerUsage = "Usage: /itervox steer [project/]ISSUE text — sends text to the issue's running agent."
+// The slash command's usage lines.
+const (
+	steerUsage = "Usage: /itervox steer [project/]ISSUE text — sends text to the issue's running agent."
+	stopUsage  = "Usage: /itervox stop [project/]ISSUE [reason] — stops the issue's agent; the issue stays paused until resumed."
+	haltUsage  = "Usage: /itervox halt [project] [reason] — stops every running agent in the project now; nothing starts until itervox resume."
+	slashUsage = steerUsage + "\n" + stopUsage + "\n" + haltUsage
+)
 
-// handleSlashCommand handles `/itervox steer [project/]ISSUE text`.
+// maxStopReasonBytes bounds a stop's or a halt's reason as the member's
+// routes do (a pause reason): a longer one would only be refused there.
+const maxStopReasonBytes = 500
+
+// slackStopReason is a Slack stop's reason when the person gave none: a
+// stop from Slack is always recorded on the issue, with who asked.
+const slackStopReason = "Stopped from Slack"
+
+// handleSlashCommand handles `/itervox steer [project/]ISSUE text`,
+// `/itervox stop [project/]ISSUE [reason]` and `/itervox halt [project]
+// [reason]` (#375). A stop or a halt names the Slack user to the member
+// (hub.WithCaller), which records it as who asked.
 func (c *Channel) handleSlashCommand(ctx context.Context, raw json.RawMessage) {
 	var p slashPayload
 	if json.Unmarshal(raw, &p) != nil {
 		return
 	}
+	verb, rest := cutWord(p.Text)
 	if !c.allowed(p.UserID) {
-		c.audit(p.UserID, "", "", "steer", outcomeNotAllowed)
+		act := verb
+		if act != "steer" && act != "stop" && act != "halt" {
+			act = "command"
+		}
+		c.audit(p.UserID, "", "", act, outcomeNotAllowed)
 		c.respond(ctx, p.ResponseURL, msgNotAllowed)
 		return
 	}
-	fields := strings.Fields(p.Text)
-	if len(fields) < 3 || fields[0] != "steer" {
-		c.respond(ctx, p.ResponseURL, steerUsage)
-		return
+	switch verb {
+	case "steer":
+		c.slashSteer(ctx, p, rest)
+	case "stop":
+		c.slashStop(ctx, p, rest)
+	case "halt":
+		c.slashHalt(ctx, p, rest)
+	default:
+		c.respond(ctx, p.ResponseURL, slashUsage)
 	}
-	target := fields[1]
-	text := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(p.Text), "steer")), target))
-	if text == "" || len(text) > maxSteerBytes {
+}
+
+// cutWord splits s, trimmed, at its first run of spaces: the first word
+// and the rest, trimmed.
+func cutWord(s string) (word, rest string) {
+	s = strings.TrimSpace(s)
+	i := strings.IndexFunc(s, unicode.IsSpace)
+	if i < 0 {
+		return s, ""
+	}
+	return s[:i], strings.TrimSpace(s[i:])
+}
+
+// slashSteer handles `/itervox steer [project/]ISSUE text`.
+func (c *Channel) slashSteer(ctx context.Context, p slashPayload, rest string) {
+	target, text := cutWord(rest)
+	if target == "" || text == "" || len(text) > maxSteerBytes {
 		c.respond(ctx, p.ResponseURL, steerUsage)
 		return
 	}
@@ -259,7 +302,7 @@ func (c *Channel) handleSlashCommand(ctx context.Context, raw json.RawMessage) {
 		c.respond(ctx, p.ResponseURL, msgNotReady)
 		return
 	}
-	ref, identifier, runID, problem := c.resolveSteer(ctx, members, target, p.ChannelID)
+	ref, identifier, runID, problem := c.resolveLiveRun(ctx, members, target, p.ChannelID, "steer", " text")
 	if problem != "" {
 		c.audit(p.UserID, ref.Project, identifier, "steer", outcomeInvalid)
 		c.respond(ctx, p.ResponseURL, problem)
@@ -275,36 +318,134 @@ func (c *Channel) handleSlashCommand(ctx context.Context, raw json.RawMessage) {
 		c.audit(p.UserID, ref.Project, identifier, "steer", outcomeRefused)
 		c.respond(ctx, p.ResponseURL, identifier+" is waiting for an answer: reply to its question instead.")
 	default:
-		outcome := outcomeFailed
-		if err == nil {
-			outcome = outcomeRefused
-		}
-		c.audit(p.UserID, ref.Project, identifier, "steer", outcome)
+		c.audit(p.UserID, ref.Project, identifier, "steer", failedOutcome(err))
 		c.respond(ctx, p.ResponseURL, "The project did not take the steer; is "+identifier+" still running?")
 	}
 }
 
-// resolveSteer finds the member and live run of target ("ISSUE" or
-// "project/ISSUE"). Without a project it uses the project whose channel
-// the command came from, else the one member with a live run of ISSUE.
-func (c *Channel) resolveSteer(ctx context.Context, members hub.MemberActions, target, channelID string) (hub.MemberRef, string, string, string) {
-	identifier := target
-	var candidates []hub.MemberRef
+// slashStop handles `/itervox stop [project/]ISSUE [reason]` (#375): the
+// member's cancel route with the reason, so the issue's agent stops, the
+// issue stays paused until resumed, and the reason and who asked are
+// recorded on it and posted to the hub.
+func (c *Channel) slashStop(ctx context.Context, p slashPayload, rest string) {
+	target, reason := cutWord(rest)
+	if target == "" || len(reason) > maxStopReasonBytes {
+		c.respond(ctx, p.ResponseURL, stopUsage)
+		return
+	}
+	if reason == "" {
+		reason = slackStopReason
+	}
+	members := c.actions()
+	if members == nil {
+		c.respond(ctx, p.ResponseURL, msgNotReady)
+		return
+	}
+	ref, identifier, problem := c.resolveStop(ctx, members, target, p.ChannelID)
+	if problem != "" {
+		c.audit(p.UserID, ref.Project, identifier, "stop", outcomeInvalid)
+		c.respond(ctx, p.ResponseURL, problem)
+		return
+	}
+	status, _, err := members.Call(hub.WithCaller(ctx, "slack:"+p.UserID), ref, http.MethodPost,
+		"/api/v1/issues/"+url.PathEscape(identifier)+"/cancel", map[string]string{"reason": reason})
+	switch {
+	case err == nil && status == http.StatusOK:
+		c.audit(p.UserID, ref.Project, identifier, "stop", outcomeOK)
+		c.respond(ctx, p.ResponseURL, "Stopped "+identifier+" ("+ref.Project+"). It stays paused until someone resumes it: itervox resume "+identifier+".")
+	case err == nil && status == http.StatusNotFound:
+		c.audit(p.UserID, ref.Project, identifier, "stop", outcomeRefused)
+		c.respond(ctx, p.ResponseURL, "Nothing to stop: "+identifier+" is not running in "+ref.Project+".")
+	default:
+		c.audit(p.UserID, ref.Project, identifier, "stop", failedOutcome(err))
+		c.respond(ctx, p.ResponseURL, "The project did not take the stop; try again or use the dashboard.")
+	}
+}
+
+// slashHalt handles `/itervox halt [project] [reason]` (#375): the
+// member's halt route, which stops every running agent now and keeps
+// dispatch paused until itervox resume.
+func (c *Channel) slashHalt(ctx context.Context, p slashPayload, rest string) {
+	members := c.actions()
+	if members == nil {
+		c.respond(ctx, p.ResponseURL, msgNotReady)
+		return
+	}
+	ref, reason, problem := c.resolveHalt(members, rest, p.ChannelID)
+	if problem != "" {
+		c.audit(p.UserID, "", "", "halt", outcomeInvalid)
+		c.respond(ctx, p.ResponseURL, problem)
+		return
+	}
+	if len(reason) > maxStopReasonBytes {
+		c.respond(ctx, p.ResponseURL, haltUsage)
+		return
+	}
+	status, reply, err := members.Call(hub.WithCaller(ctx, "slack:"+p.UserID), ref, http.MethodPost, "/api/v1/halt",
+		map[string]string{"reason": reason})
+	if err != nil || status != http.StatusOK {
+		c.audit(p.UserID, ref.Project, "", "halt", failedOutcome(err))
+		c.respond(ctx, p.ResponseURL, "The project did not take the halt; try again, or run itervox halt on its machine.")
+		return
+	}
+	var res struct {
+		DispatchPaused *struct {
+			Stopped []string `json:"stopped"`
+		} `json:"dispatchPaused"`
+	}
+	_ = json.Unmarshal(reply, &res)
+	stopped := "no agent was running"
+	if d := res.DispatchPaused; d != nil && len(d.Stopped) > 0 {
+		stopped = "stopped " + strings.Join(d.Stopped, ", ")
+	}
+	c.audit(p.UserID, ref.Project, "", "halt", outcomeOK)
+	c.respond(ctx, p.ResponseURL, "Halted "+ref.Project+": "+stopped+". Nothing starts until itervox resume; workspaces and branches are kept.")
+}
+
+// failedOutcome is the audit outcome of a member call that did not take:
+// refused when the member answered, failed when it was not reached.
+func failedOutcome(err error) string {
+	if err == nil {
+		return outcomeRefused
+	}
+	return outcomeFailed
+}
+
+// targetMembers splits target ("ISSUE" or "project/ISSUE") and lists the
+// members it may name: the named project; else the one whose channel the
+// command came from; else every member. problem names a project that is
+// not on the hub.
+func (c *Channel) targetMembers(members hub.MemberActions, target, channelID string) (refs []hub.MemberRef, identifier string, named bool, problem string) {
 	if project, id, ok := strings.Cut(target, "/"); ok {
-		if ref, ok := members.Member(project); ok {
-			candidates, identifier = []hub.MemberRef{ref}, id
+		ref, ok := members.Member(project)
+		if !ok {
+			return nil, id, false, "No project " + project + " on this hub."
+		}
+		return []hub.MemberRef{ref}, id, true, ""
+	}
+	if ref, ok := c.channelMember(members, channelID); ok {
+		return []hub.MemberRef{ref}, target, false, ""
+	}
+	return members.Projects(), target, false, ""
+}
+
+// channelMember is the one member whose channel is channelID.
+func (c *Channel) channelMember(members hub.MemberActions, channelID string) (hub.MemberRef, bool) {
+	var found []hub.MemberRef
+	for _, ref := range members.Projects() {
+		if channelID != "" && c.cfg.Channels[ref.Project] == channelID {
+			found = append(found, ref)
 		}
 	}
-	if candidates == nil {
-		for _, ref := range members.Projects() {
-			if channelID != "" && c.cfg.Channels[ref.Project] == channelID {
-				candidates = append(candidates, ref)
-			}
-		}
-		if len(candidates) != 1 {
-			candidates = members.Projects()
-		}
+	if len(found) != 1 {
+		return hub.MemberRef{}, false
 	}
+	return found[0], true
+}
+
+// liveRuns returns the candidates with a live run of identifier, and the
+// last one's run ID.
+func liveRuns(ctx context.Context, members hub.MemberActions, candidates []hub.MemberRef, identifier string) ([]hub.MemberRef, string) {
 	var found []hub.MemberRef
 	var runID string
 	for _, ref := range candidates {
@@ -313,11 +454,80 @@ func (c *Channel) resolveSteer(ctx context.Context, members hub.MemberActions, t
 			found, runID = append(found, ref), rc.Run.RunID
 		}
 	}
+	return found, runID
+}
+
+// resolveLiveRun finds the member and live run of target ("ISSUE" or
+// "project/ISSUE") for verb (its arguments after the target in args, for
+// the "name one" hint). Without a project it uses the project whose
+// channel the command came from, else the one member with a live run of
+// ISSUE.
+func (c *Channel) resolveLiveRun(ctx context.Context, members hub.MemberActions, target, channelID, verb, args string) (hub.MemberRef, string, string, string) {
+	candidates, identifier, _, problem := c.targetMembers(members, target, channelID)
+	if problem != "" {
+		return hub.MemberRef{}, identifier, "", problem
+	}
+	found, runID := liveRuns(ctx, members, candidates, identifier)
 	switch len(found) {
 	case 0:
 		return hub.MemberRef{}, identifier, "", "No running agent for " + identifier + " on this hub."
 	case 1:
 		return found[0], identifier, runID, ""
 	}
-	return hub.MemberRef{}, identifier, "", identifier + " runs in several projects; name one: /itervox steer PROJECT/" + identifier + " text"
+	return hub.MemberRef{}, identifier, "", identifier + " runs in several projects; name one: /itervox " + verb + " PROJECT/" + identifier + args
+}
+
+// resolveStop finds the member to stop target on: a named project, or the
+// only candidate, without asking it first (its cancel route says when
+// nothing runs or waits to retry); among several, the one with a live run.
+func (c *Channel) resolveStop(ctx context.Context, members hub.MemberActions, target, channelID string) (hub.MemberRef, string, string) {
+	candidates, identifier, named, problem := c.targetMembers(members, target, channelID)
+	switch {
+	case problem != "":
+		return hub.MemberRef{}, identifier, problem
+	case identifier == "":
+		return hub.MemberRef{}, "", stopUsage
+	}
+	if named || len(candidates) == 1 {
+		return candidates[0], identifier, ""
+	}
+	if len(candidates) == 0 {
+		return hub.MemberRef{}, identifier, "No project is on this hub."
+	}
+	found, _ := liveRuns(ctx, members, candidates, identifier)
+	switch len(found) {
+	case 0:
+		return hub.MemberRef{}, identifier, "No running agent for " + identifier + " on this hub; to stop one waiting to retry, name its project: /itervox stop PROJECT/" + identifier + " [reason]"
+	case 1:
+		return found[0], identifier, ""
+	}
+	return hub.MemberRef{}, identifier, identifier + " runs in several projects; name one: /itervox stop PROJECT/" + identifier + " [reason]"
+}
+
+// resolveHalt finds the member to halt and the reason: a first word that
+// names a project; else the project whose channel the command came from,
+// or the hub's only project, with all of rest as the reason. With several
+// projects it asks for one, never halting them all.
+func (c *Channel) resolveHalt(members hub.MemberActions, rest, channelID string) (hub.MemberRef, string, string) {
+	if first, after := cutWord(rest); first != "" {
+		if ref, ok := members.Member(first); ok {
+			return ref, after, ""
+		}
+	}
+	if ref, ok := c.channelMember(members, channelID); ok {
+		return ref, rest, ""
+	}
+	all := members.Projects()
+	switch len(all) {
+	case 0:
+		return hub.MemberRef{}, "", "No project is on this hub."
+	case 1:
+		return all[0], rest, ""
+	}
+	names := make([]string, 0, len(all))
+	for _, ref := range all {
+		names = append(names, ref.Project)
+	}
+	slices.Sort(names)
+	return hub.MemberRef{}, "", "Several projects are on this hub; name one: /itervox halt PROJECT [reason] (" + strings.Join(names, ", ") + ")."
 }

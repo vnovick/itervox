@@ -290,6 +290,12 @@ func (o *Orchestrator) proposeLesson(state *State, cand memory.Candidate, now ti
 		return
 	}
 	plan := o.lessonDraftPlan()
+	if state.DispatchPaused.Halt && plan.Command != "" {
+		// #375: a halted daemon calls no model; the correction is still
+		// proposed, drafted from the template.
+		slog.Info("orchestrator: daemon halted; drafting the lesson from the template", "issue_identifier", cand.Issue)
+		plan = plan.templateOnly()
+	}
 	store := memory.Store{WorkflowPath: o.cfg.WorkflowPath}
 	opts := o.lessonProposeOptions()
 	ctx := context.Background()

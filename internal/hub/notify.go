@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Channel delivers notifications to one place (desktop, Slack, Web Push).
@@ -207,6 +208,13 @@ func eventNotification(channel, kind string, ev Event) Notification {
 		n.Title = ev.Project + " has a brief proposal to review"
 	case KindDispatchPaused:
 		n.Title = "Dispatch paused"
+	case KindHalted: // #375: who halted, why, and the workers it stopped
+		n.Title = "Daemon halted"
+		n.Body = joinNonEmpty(" — ", ev.Project, personWords(ev.Payload, "actor"), personWords(ev.Payload, "reason"),
+			stoppedList(ev.Payload))
+	case KindIssueStopped:
+		n.Title = who + " stopped"
+		n.Body = joinNonEmpty(" — ", ev.Project, personWords(ev.Payload, "actor"), personWords(ev.Payload, "reason"))
 	}
 	n.Title = strings.TrimSpace(n.Title)
 	return n
@@ -246,16 +254,75 @@ func projectLink(project, identifier string) string {
 // payloadWord returns the first of keys that holds a short enum word in a
 // feed payload (letters, digits, '_' and '-' only; anything else is left
 // out, so free text never reaches a notification).
+// maxPersonWords bounds a person's words in a notification (#375).
+const maxPersonWords = 200
+
+// personWords is a person's own words from a halt or stop payload (#375):
+// the reason they gave, or who they are. Unlike payloadWord, which carries
+// only single tokens, these are free text — but never agent output: the
+// daemon records only what the person sent, redacted. One line, bounded.
+func personWords(payload []byte, key string) string {
+	var p map[string]any
+	if len(payload) == 0 || json.Unmarshal(payload, &p) != nil {
+		return ""
+	}
+	s, _ := p[key].(string)
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) > maxPersonWords {
+		s = string([]rune(s)[:maxPersonWords]) + "…"
+	}
+	return s
+}
+
+// stoppedList names the issues a halt stopped (#375), from its payload's
+// identifiers (single tokens only), at most ten, then a count.
+func stoppedList(payload []byte) string {
+	var p struct {
+		Identifiers []string `json:"identifiers"`
+	}
+	if len(payload) == 0 || json.Unmarshal(payload, &p) != nil || len(p.Identifiers) == 0 {
+		return ""
+	}
+	var ids []string
+	for _, id := range p.Identifiers {
+		if len(ids) == 10 {
+			break
+		}
+		if isPayloadWord(id) {
+			ids = append(ids, id)
+		}
+	}
+	out := "stopped " + strings.Join(ids, ", ")
+	if more := len(p.Identifiers) - len(ids); more > 0 {
+		out += fmt.Sprintf(" and %d more", more)
+	}
+	return out
+}
+
+func joinNonEmpty(sep string, parts ...string) string {
+	var out []string
+	for _, p := range parts {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, sep)
+}
+
 func payloadWord(payload []byte, keys ...string) string {
 	var p map[string]any
 	if len(payload) == 0 || json.Unmarshal(payload, &p) != nil {
 		return ""
 	}
 	for _, k := range keys {
-		s, _ := p[k].(string)
-		if s != "" && len(s) <= 40 && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == "" {
+		if s, _ := p[k].(string); isPayloadWord(s) {
 			return s
 		}
 	}
 	return ""
+}
+
+// isPayloadWord reports a single short token: letters, digits, _ and -.
+func isPayloadWord(s string) bool {
+	return s != "" && len(s) <= 40 && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ""
 }

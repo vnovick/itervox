@@ -46,6 +46,11 @@ var ErrBusy = errors.New("server: orchestrator event queue is full")
 // {"code":"draining"}; the operator retries once the daemon is back.
 var ErrDraining = errors.New("server: daemon is draining; not admitting new work")
 
+// ErrHalted is returned by work that would start an agent (a plan draft,
+// a dependency analysis) while the daemon is halted (#375): nothing starts
+// until itervox resume. Handlers map it to 409 {"code":"halted"}.
+var ErrHalted = errors.New("server: daemon is halted; resume it first")
+
 // ErrBackendLimited is returned by a DepsAnalyzer enqueue while the analyzer
 // profile's backend breaker is open (CORE-173 a); the handler answers
 // 409 backend_limited.
@@ -855,6 +860,10 @@ type StateSnapshot struct {
 	// opaque). An issue paused without a recorded reason (legacy pause file)
 	// is absent. Omitted when nothing is listed.
 	PauseReasons map[string]string `json:"pauseReasons,omitempty"`
+	// PauseNotes maps a paused issue to the note a person's stop or the
+	// daemon's halt left on it (#375): the reason, who asked (operator and
+	// admin only) and when. Omitted when nothing is listed.
+	PauseNotes map[string]PauseNoteRow `json:"pauseNotes,omitempty"`
 	// PollIntervalMs is the configured tracker poll interval in milliseconds.
 	// The TUI uses this to derive a safe background refresh rate.
 	PollIntervalMs int `json:"pollIntervalMs,omitempty"`
@@ -2058,6 +2067,7 @@ func (s *Server) routes() {
 			r.Get("/feed", s.handleFeed)                                           // #213: the event feed, by cursor
 			r.Post("/dispatch/pause", s.handlePauseDispatch)                       // #213
 			r.Post("/dispatch/resume", s.handleResumeDispatch)                     // #213
+			r.Post("/halt", s.handleHalt)                                          // #375
 			r.Get("/history", s.handleHistory)                                     // #186
 			r.Get("/history/prompt-versions", s.handleHistoryPromptVersions)       // #186
 			r.Get("/outcomes", s.handleOutcomes)                                   // cost and outcome visibility

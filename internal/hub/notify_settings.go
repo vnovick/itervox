@@ -47,16 +47,22 @@ const (
 	// batched.
 	KindBriefProposed  = "brief_proposed"
 	KindDispatchPaused = "dispatch_paused"
+	// KindHalted is a daemon's halt (#375): who halted it, why and which
+	// workers it stopped. Urgent, on by default.
+	KindHalted = "halted"
+	// KindIssueStopped is a person's stop of one issue with a reason (#375):
+	// who and why. On by default.
+	KindIssueStopped = "issue_stopped"
 )
 
 // NotificationKinds lists every notification kind, in display order.
 var NotificationKinds = []string{
 	KindInputRequired, KindGuardrailApproval, KindInputSuggested, KindRunFailed, KindReviewVerdict,
-	KindPRMerged, KindLessonProposed, KindBriefProposed, KindDispatchPaused,
+	KindPRMerged, KindLessonProposed, KindBriefProposed, KindDispatchPaused, KindHalted, KindIssueStopped,
 }
 
 // urgentKinds are delivered at once and never batched into a digest.
-var urgentKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindInputSuggested: true}
+var urgentKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindInputSuggested: true, KindHalted: true}
 
 // defaultRoutes are kinds whose built-in route is a few channels, not all
 // or none: a drafted answer goes to Slack, where it arrives ready to send;
@@ -65,7 +71,8 @@ var defaultRoutes = map[string][]string{KindInputSuggested: {ChannelSlack}}
 
 // defaultOnKinds go to every enabled channel unless a project says
 // otherwise; every other kind is off by default.
-var defaultOnKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindRunFailed: true}
+var defaultOnKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindRunFailed: true,
+	KindHalted: true, KindIssueStopped: true}
 
 // IsUrgentKind reports whether kind is delivered at once, never batched.
 func IsUrgentKind(kind string) bool { return urgentKinds[kind] }
@@ -330,6 +337,10 @@ func NotificationKindOf(ev Event) string {
 		return KindBriefProposed
 	case "dispatch_paused":
 		return KindDispatchPaused
+	case "halted":
+		return KindHalted
+	case "issue_stopped":
+		return KindIssueStopped
 	}
 	return ""
 }

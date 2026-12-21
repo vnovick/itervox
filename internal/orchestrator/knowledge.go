@@ -231,6 +231,9 @@ func (o *Orchestrator) maybeRefreshKnowledge(state *State, now time.Time) {
 		k.InFlight = false
 		k.Seq++ // its late report is now stale
 	}
+	if state.DispatchPaused.Halt { // #375: no new refresh until the resume
+		return
+	}
 	interval := time.Duration(o.cfg.Knowledge.RefreshIntervalHours) * time.Hour
 	slug := nextKnowledgeProject(*k, now, interval)
 	if slug == "" {

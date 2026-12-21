@@ -530,6 +530,10 @@ type Orchestrator struct {
 	// failed, so the event loop can record PauseReasonTransitionFailed rather
 	// than mislabelling it a user cancel (#42-F).
 	transitionFailed transitionFailedSet
+	// stopNotes carries a person's stop note (#375, halt.go) from the
+	// goroutine that asks for the stop to the event loop that pauses the
+	// issue.
+	stopNotes stopNoteSet
 
 	// depsRefreshWg tracks the in-flight dependency-refresh goroutine so Run
 	// can wait for it before returning.

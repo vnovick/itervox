@@ -5,6 +5,9 @@ import type { DispatchPauseRow } from '../../../types/schemas';
 
 export const DISPATCH_PAUSE_CAPABILITY = 'dispatch_pause';
 
+/** #375 — advertised by a daemon that serves POST /api/v1/halt. */
+export const HALT_CAPABILITY = 'halt';
+
 function formatUntil(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }

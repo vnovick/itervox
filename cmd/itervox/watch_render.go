@@ -289,6 +289,9 @@ func (w *watcher) renderStatus(s *watchState, now time.Time, live bool) string {
 	}
 	if dp := s.DispatchPaused; dp != nil { // #213
 		line := "ALL DISPATCH PAUSED — running agents continue, nothing new starts"
+		if dp.Halt { // #375
+			line = "HALTED — every agent was stopped, nothing starts"
+		}
 		if dp.Reason != "" {
 			line += ": " + redactLine(dp.Reason)
 		}

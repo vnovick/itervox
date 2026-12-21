@@ -16,6 +16,10 @@ export const KIND_LABELS: Record<string, string> = {
   lesson_proposed: 'Lesson proposed',
   brief_proposed: 'Brief proposal',
   dispatch_paused: 'Dispatch paused',
+  // #375 — the halt (urgent) and a person's stop of one issue; both on by
+  // default for every channel (internal/hub defaultOnKinds).
+  halted: 'Daemon halted',
+  issue_stopped: 'Issue stopped',
 };
 
 /** Display labels of the channels. */

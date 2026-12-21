@@ -42,6 +42,7 @@ type watchStatusJSON struct {
 	BlockedByDependencies int             `json:"blockedByDependencies"`
 	Paused                int             `json:"paused"`
 	DispatchPaused        bool            `json:"dispatchPaused"`
+	Halted                bool            `json:"halted,omitempty"`
 	PauseReason           string          `json:"pauseReason,omitempty"`
 	Hub                   string          `json:"hub,omitempty"`
 	FeedCursor            int64           `json:"feedCursor"`
@@ -74,7 +75,7 @@ func (w *watcher) statusJSON(s *watchState, now time.Time) watchStatusJSON {
 		j.NeedsYou = []prompt{}
 	}
 	if dp := s.DispatchPaused; dp != nil {
-		j.DispatchPaused, j.PauseReason = true, redactLine(dp.Reason)
+		j.DispatchPaused, j.Halted, j.PauseReason = true, dp.Halt, redactLine(dp.Reason)
 	}
 	if w.opt.hubLine != nil {
 		j.Hub = w.opt.hubLine()

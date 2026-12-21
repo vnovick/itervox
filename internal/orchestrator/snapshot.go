@@ -1272,6 +1272,68 @@ func (o *Orchestrator) loadPauseReasonsFromDisk(state State) State {
 	return state
 }
 
+func pauseNotesPath(pausedFile string) string {
+	if pausedFile == "" {
+		return ""
+	}
+	return pausedFile + ".notes.json"
+}
+
+// savePauseNotesToDisk persists the people's notes on paused issues (#375),
+// the way savePauseReasonsToDisk persists the reasons: skipped while there is
+// nothing to record and no stale file to clear, failures logged.
+func (o *Orchestrator) savePauseNotesToDisk(notes map[string]PauseNote) {
+	o.pausedMu.RLock()
+	path := pauseNotesPath(o.pausedFile)
+	o.pausedMu.RUnlock()
+	if path == "" {
+		return
+	}
+	if len(notes) == 0 && !o.ledger(ledgerPauseNotes).hasSubmitted() {
+		if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
+			return
+		}
+	}
+	data, err := json.Marshal(notes)
+	if err != nil {
+		slog.Warn("orchestrator: failed to marshal pause notes", "error", err)
+		return
+	}
+	o.persistLedger(ledgerPauseNotes, path, data, 0o644)
+}
+
+// loadPauseNotesFromDisk restores the notes of issues that are still paused.
+func (o *Orchestrator) loadPauseNotesFromDisk(state State) State {
+	o.pausedMu.RLock()
+	path := pauseNotesPath(o.pausedFile)
+	o.pausedMu.RUnlock()
+	if path == "" {
+		return state
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // daemon-controlled path
+	if err != nil {
+		if !os.IsNotExist(err) {
+			slog.Warn("orchestrator: failed to load pause notes file", "path", path, "error", err)
+		}
+		return state
+	}
+	var notes map[string]PauseNote
+	if err := json.Unmarshal(data, &notes); err != nil {
+		slog.Warn("orchestrator: failed to parse pause notes file, continuing without notes", "path", path, "error", err)
+		return state
+	}
+	for ident, note := range notes {
+		if _, stillPaused := state.PausedIdentifiers[ident]; !stillPaused {
+			continue
+		}
+		if state.PauseNotes == nil {
+			state.PauseNotes = make(map[string]PauseNote, len(notes))
+		}
+		state.PauseNotes[ident] = newPauseNote(note.Reason, note.By, note.At)
+	}
+	return state
+}
+
 func (o *Orchestrator) savePausedToDisk(paused map[string]string) {
 	o.pausedMu.RLock()
 	path := o.pausedFile
@@ -1316,6 +1378,7 @@ func (o *Orchestrator) storeSnap(s State) {
 	// indistinguishable from a user cancel again, which is the whole point of
 	// #42-F. Persisting here covers every pause site by construction.
 	o.savePauseReasonsToDisk(snap.PauseReasons)
+	o.savePauseNotesToDisk(snap.PauseNotes) // #375
 	o.saveInputRequiredToDisk(snap.InputRequiredIssues, snap.PendingInputResumes, snap.DismissedInputQuestions)
 	o.saveAutomationQueueToDisk(snap.AutomationQueue, snap.AutomationQueueOrder, snap.AutomationQueueBackpressure, snap.DependencyAudit, snap.DependencyTransitionSeq, snap.CronCursors)
 	o.savePREventsToDisk(snap) // #173

@@ -1,6 +1,7 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../auth/apiRequest';
 import { HUB_API_BASE, hubProjectApiUrl } from '../auth/apiBase';
+import { HUB_PROJECTS_KEY } from './hub';
 import { UnauthorizedError } from '../auth/UnauthorizedError';
 import { subscribeBrowserPush } from '../lib/pwa';
 import { useToastStore } from '../store/toastStore';
@@ -117,6 +118,41 @@ function toastError(err: unknown, what: string): void {
   if (err instanceof UnauthorizedError) return; // AuthGate handles the UI
   const message = err instanceof Error ? err.message : 'unknown error';
   useToastStore.getState().addToast(`${what}: ${message}`, 'error');
+}
+
+export interface HaltProjectVars {
+  project: string;
+  /** Optional reason, shown on the project's dashboard and in its feed. */
+  reason?: string;
+}
+
+/**
+ * #375 — halts one hub project through the hub proxy
+ * (POST /hub/p/{project}/api/v1/halt): every agent it runs stops now and
+ * nothing starts until it is resumed. The project list is read again after,
+ * so the card shows the halt once the hub has the member's new summary. A
+ * refused halt is not resent on its own (a 503 may mean the member got it).
+ */
+export function useHaltHubProject() {
+  const qc = useQueryClient();
+  return useMutation<HaltProjectVars, Error, HaltProjectVars>({
+    mutationFn: async (vars) => {
+      const reason = vars.reason?.trim();
+      await apiRequest(hubProjectApiUrl(vars.project, '/api/v1/halt'), {
+        op: `halt ${vars.project}`,
+        method: 'POST',
+        json: reason ? { reason } : {},
+      });
+      return vars;
+    },
+    onSuccess: ({ project }) => {
+      void qc.invalidateQueries({ queryKey: HUB_PROJECTS_KEY });
+      useToastStore.getState().addToast(`Halted ${project}: every agent was stopped.`, 'success');
+    },
+    onError: (err, { project }) => {
+      toastError(err, `Halting ${project} failed`);
+    },
+  });
 }
 
 export const HUB_PUSH_DEVICES_KEY = ['hub', 'pushDevices'] as const;

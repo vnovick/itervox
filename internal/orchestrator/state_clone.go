@@ -37,6 +37,8 @@ func (s State) Clone() State {
 	c.RetryAttempts = copyRetryMap(s.RetryAttempts)
 	c.PausedIdentifiers = maps.Clone(s.PausedIdentifiers)
 	c.PauseReasons = maps.Clone(s.PauseReasons)
+	c.PauseNotes = maps.Clone(s.PauseNotes)
+	c.DispatchPaused.Stopped = cloneSlice(s.DispatchPaused.Stopped)
 	c.PausedSessions = copyPtrValueMap(s.PausedSessions)
 	c.IssueProfiles = maps.Clone(s.IssueProfiles)
 	c.IssueBackends = maps.Clone(s.IssueBackends)

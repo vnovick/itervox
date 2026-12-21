@@ -119,7 +119,8 @@ type FeedPayload struct {
 	// Via is how an input or approval was answered ("dashboard",
 	// "slack" (#230), "agent", "tracker", "dismiss").
 	Via string `json:"via,omitempty"`
-	// Actor names who answered an input or approval when it is known: the
+	// Actor names who answered an input or approval, who halted the daemon
+	// (halted) or who stopped an issue (issue_stopped) when it is known: the
 	// API principal ("dashboard:<token id>", "dashboard:bootstrap") or the
 	// tracker comment's author ("tracker:<name>"). Never a secret. The feed
 	// and the evidence report show it to operators and admins only.
@@ -135,8 +136,11 @@ type FeedPayload struct {
 	// Until is when a pause expires (dispatch_paused); zero = until resumed.
 	Until time.Time `json:"until,omitzero"`
 	// Count is how many line comments an operator's PR review carried
-	// (pr_review_submitted_by_operator, #238).
+	// (pr_review_submitted_by_operator, #238), or how many workers a halt
+	// stopped (halted, #375).
 	Count int `json:"count,omitempty"`
+	// Identifiers are the issues a halt stopped (halted, #375).
+	Identifiers []string `json:"identifiers,omitempty"`
 	// Source, Files, RunIDs and PossiblyAgent describe a policy change
 	// (policy_changed): who saw it (config_watcher, dispatch, run_exit),
 	// the governing files and config keys (names only), the runs active,

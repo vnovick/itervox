@@ -35,6 +35,7 @@ describe('uiStore', () => {
       'dashboardViewMode',
       'expandedPausedId',
       'expandedRunningId',
+      'haltDialog', // #375 — the halt confirm
       'issueLanesFor', // guardrails.lanes — open an issue on Changes → Lanes
       'logsAutomationOnly',
       'logsIssueSearch',
@@ -119,5 +120,13 @@ describe('uiStore', () => {
     expect(useUIStore.getState().crewMode).toBe(false);
     expect(localStorage.getItem('itervox.crewMode')).toBe('0');
     useUIStore.getState().setSessionsView('floor');
+  });
+
+  it('opens the halt confirm with where it came from, and closes it (#375)', () => {
+    expect(useUIStore.getState().haltDialog).toBeNull();
+    useUIStore.getState().setHaltDialog({ context: 'Command palette' });
+    expect(useUIStore.getState().haltDialog).toEqual({ context: 'Command palette' });
+    useUIStore.getState().setHaltDialog(null);
+    expect(useUIStore.getState().haltDialog).toBeNull();
   });
 });

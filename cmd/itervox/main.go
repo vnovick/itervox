@@ -388,7 +388,7 @@ func main() {
 		case "knowledge": // the project brief
 			runKnowledge(os.Args[2:])
 			return
-		case "watch", "logs", "pause", "resume", "dispatch", "workers", "reply", "approve", "evidence": // #120, #240
+		case "watch", "logs", "pause", "resume", "halt", "dispatch", "workers", "reply", "approve", "evidence": // #120, #240, #375
 			runClientCommand(os.Args[1], os.Args[2:])
 			return
 		case "--version", "-version":
