@@ -256,8 +256,8 @@ func TestStackSplitRunsBeforeRemoveHookInTempWorktrees(t *testing.T) {
 	r := newPatchOutRig(t, patchOutOpts{
 		file: "pkg/fix.go", extra: []string{ciFile}, split: true, human: []string{".github/**"}, completion: "In Review",
 		verify:       []config.VerifyCheck{{Name: "test", Run: "test -f pkg/fix.go", TimeoutMs: 60_000}},
-		afterCreate:  `echo "up $PWD" >> '` + hookLog + `'`,
-		beforeRemove: `echo "down $PWD" >> '` + hookLog + `'`,
+		afterCreate:  `echo "up $PWD|$ITERVOX_ISSUE_IDENTIFIER|$ITERVOX_RUN_ID" >> '` + hookLog + `'`,
+		beforeRemove: `echo "down $PWD|$ITERVOX_ISSUE_IDENTIFIER|$ITERVOX_RUN_ID" >> '` + hookLog + `'`,
 	})
 	r.waitApproval()
 	assert.Equal(t, orchestrator.StackSplitCodeFirst, r.split().Order)
@@ -265,10 +265,14 @@ func TestStackSplitRunsBeforeRemoveHookInTempWorktrees(t *testing.T) {
 	require.NoError(t, err)
 	var ups, downs []string
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		kind, dir, _ := strings.Cut(line, " ")
+		kind, rest, _ := strings.Cut(line, " ")
+		dir, runContext, _ := strings.Cut(rest, "|")
 		if !strings.Contains(dir, "itervox-split-") {
 			continue // not a split's temporary worktree
 		}
+		ident, runID, _ := strings.Cut(runContext, "|")
+		assert.Equal(t, "ENG-1", ident, "#377: a split's hooks know their issue")
+		assert.NotEmpty(t, runID, "#377: and their run")
 		switch kind {
 		case "up":
 			ups = append(ups, dir)

@@ -193,6 +193,14 @@
           "type": "boolean",
           "x-itervox-group": "Core"
         },
+        "handoff_budget_bytes": {
+          "default": 30720,
+          "description": "Most bytes of prior handoffs inlined in each run's prompt. The newest and the first (the design) are always kept; the ones between are dropped from the oldest. 0: the default.",
+          "minimum": 0,
+          "title": "Handoff block budget (bytes)",
+          "type": "integer",
+          "x-itervox-group": "Core"
+        },
         "inline_input": {
           "default": false,
           "description": "When an agent asks for input, the tracker issue is the only place to reply (the dashboard reply box is hidden).",
