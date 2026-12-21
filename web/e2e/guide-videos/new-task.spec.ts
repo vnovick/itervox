@@ -146,9 +146,12 @@ defineGuideVideo('new-task', {
   targetGuide: 'site/src/content/docs/guides/new-task.mdx',
   targetSection: 'Start a task',
   readme: true,
+  crew: true,
   scenario: live.scenario,
   route: '/',
   mocks: (api) => {
+    stage = 0;
+    live.restart();
     live.install(api);
     installIssueData(api, {
       [ID]: {
@@ -184,15 +187,20 @@ defineGuideVideo('new-task', {
 
     await v.say('Create and start', 'The task goes to your tracker and is dispatched now');
     await v.click(form.getByRole('button', { name: 'Create and start' }), { after: 400 });
-    const row = p.getByTestId(`running-row-${ID}`);
+    const row = v.session(ID);
     await expect(row).toBeVisible();
+    if (v.crew) {
+      await v.say('A new agent takes a desk', 'Crew mode: every run is a person on the Floor');
+      await v.reveal(v.sessions());
+      await v.hold(1800);
+    }
     await v.highlight(row, 1600);
 
     await v.say(
       'Open it to see what the agent is doing now',
       'The Now panel: current step, last tool call',
     );
-    await v.click(p.getByRole('button', { name: `View details for ${ID}` }), { after: 1600 });
+    await v.click(v.sessionOpener(ID), { after: 1600 });
     const panel = p.getByRole('dialog');
     stage = 1;
     await v.hold(2400);

@@ -18,8 +18,8 @@ const tiles: Tile[] = [
     person: { profile: 'implementer', backend: 'claude', state: 'editing', script: 'editing:4800,command:3600,thinking:3000' },
     body: 'See the step an agent is on and every file it has changed, while it works. Send it a message without stopping it.',
     href: '/guides/now-and-changes/',
-    img: { shot: 'steer-the-run' },
-    alt: 'An issue in the dashboard while its agent works: the current step, the files changed so far and a box to send the agent a message',
+    img: { guide: 'guides/isolation/01-sandboxed-run' },
+    alt: 'An issue while its agent works, in crew mode: the agent’s pixel face, the current step, the files changed so far, and Steer the run to send it a message',
     big: true,
   },
   {
@@ -27,8 +27,8 @@ const tiles: Tile[] = [
     person: { profile: 'reviewer', backend: 'codex', state: 'reviewing', script: 'reviewing:5200,done:2400' },
     body: 'Comment on the diff and send the whole review back. The agent picks it up and pushes again.',
     href: '/guides/change-review/',
-    img: { shot: 'review-continue' },
-    alt: 'The Changes tab with a comment on a diff line and a draft review ready to send to the agent',
+    img: { guide: 'guides/change-review/02-send-to-agent' },
+    alt: 'A review with a comment on a diff line, ready to send back to the agent',
     big: true,
   },
   {
@@ -69,16 +69,16 @@ const tiles: Tile[] = [
     person: { profile: 'qa', backend: 'opencode', state: 'running', script: 'running:4200,retrying:2800,done:2200' },
     body: 'Run helper agents on a schedule, or when something happens: a failing check, a new label, an answered question.',
     href: '/guides/automations/',
-    img: { shot: 'automations' },
-    alt: 'The Automations page with three rules and starter templates',
+    img: { guide: 'guides/automations/01-activity' },
+    alt: 'Automation rules with their success rate, timing and recent runs',
   },
   {
     title: 'Know what each run costs',
     person: { profile: 'planner', backend: 'omp', state: 'searching', script: 'searching:4600,thinking:3200' },
     body: 'Tokens, CPU, memory and disk for every run, and an audit of the commands and files each agent touched.',
     href: '/guides/system-visibility/',
-    img: { shot: 'system-visibility' },
-    alt: 'An issue’s run with its resource use and the audit of its commands and files',
+    img: { guide: 'guides/system-visibility/01-run-resources' },
+    alt: 'A run’s CPU, memory, processes and disk, and the commands it ran',
   },
 ];
 

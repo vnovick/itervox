@@ -52,7 +52,8 @@ const waiting = {
   },
 };
 type Id = keyof typeof waiting;
-const open = new Set<Id>(['DEMO-12', 'DEMO-15']);
+const WAITING: readonly Id[] = ['DEMO-12', 'DEMO-15'];
+const open = new Set<Id>(WAITING);
 
 function blocked(): Partial<StateSnapshot> {
   const ids = [...open];
@@ -78,9 +79,14 @@ defineGuideVideo('needs-you', {
     'The Needs you lane lists every agent waiting on a person; answer a question and approve a held command from the dashboard.',
   targetGuide: 'site/src/content/docs/guides/needs-you.mdx',
   targetSection: 'Approve or reject a held command or push',
+  crew: true,
   scenario: live.scenario,
   route: '/',
   mocks: (api) => {
+    // Each take starts with both agents waiting (a crew take follows the plain one).
+    open.clear();
+    for (const id of WAITING) open.add(id);
+    live.restart();
     live.install(api);
     installIssueData(api, {});
     api.override(/\/api\/v1\/issues\/[^/]+\/provide-input$/, async (route: Route) => {
@@ -114,6 +120,12 @@ defineGuideVideo('needs-you', {
     v.poster();
     await v.hold(2600);
     await v.unzoom();
+    if (v.crew) {
+      await v.say('On the Floor they wait at the help desk', 'Crew mode', { numbered: false });
+      await v.reveal(v.sessions());
+      await v.hold(2800);
+      await v.reveal(lane);
+    }
 
     await v.say('A question: answer it', 'The agent resumes with your reply');
     await v.click(p.getByRole('button', { name: 'Answer DEMO-12' }), { after: 700 });
@@ -130,9 +142,12 @@ defineGuideVideo('needs-you', {
     await v.highlight(p.getByTestId('needs-you-item-DEMO-15'), 1800);
     await v.click(p.getByRole('button', { name: 'Approve DEMO-15' }), { after: 400 });
     await expect(lane).toBeHidden();
-    await v.say('Nothing waits on you; both agents carry on', '', { numbered: false });
-    const sessions = p.getByText('Running Sessions');
-    await v.reveal(sessions);
-    await v.hold(2800);
+    await v.say(
+      'Nothing waits on you; both agents carry on',
+      v.crew ? 'back from the help desk to their desks' : '',
+      { numbered: false },
+    );
+    await v.reveal(v.crew ? v.sessions() : p.getByText('Running Sessions'));
+    await v.hold(v.crew ? 3600 : 2800);
   },
 });

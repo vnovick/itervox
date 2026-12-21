@@ -4,6 +4,7 @@
 // plain dashboard. Without JavaScript, a still of the Floor; under reduced
 // motion, one still frame. Claims follow getting-started and crew-mode.
 import Shot from './Shot.astro';
+import ViewSwitch from './ViewSwitch.astro';
 import PixelPerson from '../PixelPerson.astro';
 import { CREW_STATES, type CrewState } from '@itervox/pixel-crew';
 
@@ -63,11 +64,11 @@ const legend = [
 </section>
 
 <div class="wrap stage">
-  <div class="segmented stage-switch" role="tablist" aria-label="Show the fleet as">
-    <button type="button" role="tab" id="stage-tab-crew" aria-controls="stage-crew" aria-selected="true" data-stage="crew">Crew mode</button>
-    <button type="button" role="tab" id="stage-tab-dashboard" aria-controls="stage-dashboard" aria-selected="false" data-stage="dashboard">Dashboard</button>
+  <div class="stage-head">
+    <ViewSwitch label="Show the fleet as" />
+    <span class="stage-note">The same switch as in the app's top bar</span>
   </div>
-  <div class="glass-shell stage-crew" id="stage-crew" role="tabpanel" aria-labelledby="stage-tab-crew">
+  <div class="glass-shell stage-crew" id="stage-crew" data-view="crew">
     <div class="crew-floor" data-hero-floor>
       <img
         class="crew-poster"
@@ -84,7 +85,7 @@ const legend = [
       <li class="legend-link"><a href="/guides/crew-mode/">How crew mode works →</a></li>
     </ul>
   </div>
-  <div class="stage-dashboard" id="stage-dashboard" role="tabpanel" aria-labelledby="stage-tab-dashboard" hidden>
+  <div class="stage-dashboard" id="stage-dashboard" data-view="dashboard" hidden>
     <div class="glass-shell phone-frame show-sm">
       <Shot name="phone-dashboard" alt="The Itervox dashboard on a phone: status bar, what needs you, status chips" sizes="300px" />
     </div>
@@ -116,29 +117,6 @@ const legend = [
         if (label) label.textContent = 'Select and copy';
       }
       setTimeout(() => label && (label.textContent = 'Copy'), 1500);
-    });
-  }
-
-  // The switch between the crew Floor and the dashboard screenshot.
-  const tabs = [...document.querySelectorAll<HTMLButtonElement>('.stage-switch [data-stage]')];
-  const select = (tab: HTMLButtonElement) => {
-    for (const t of tabs) {
-      const on = t === tab;
-      t.setAttribute('aria-selected', String(on));
-      t.tabIndex = on ? 0 : -1;
-      const panel = document.getElementById(t.getAttribute('aria-controls') ?? '');
-      if (panel) panel.hidden = !on;
-    }
-  };
-  for (const [i, tab] of tabs.entries()) {
-    tab.tabIndex = i === 0 ? 0 : -1;
-    tab.addEventListener('click', () => select(tab));
-    tab.addEventListener('keydown', (e) => {
-      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-      e.preventDefault();
-      const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
-      select(next);
-      next.focus();
     });
   }
 
@@ -305,17 +283,16 @@ const legend = [
     align-items: center;
     gap: 16px;
   }
-  /* Buttons in the shared segmented control: no browser chrome, so the
-     control's own selected state (surfaces.css) is all that shows. */
-  .stage-switch button {
-    appearance: none;
-    border: 0;
-    font: inherit;
-    font-size: 14px;
-    cursor: pointer;
+  .stage-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px 14px;
   }
-  .stage-switch button:not([aria-selected='true']) {
-    background: none;
+  .stage-note {
+    font-size: 13px;
+    color: var(--muted);
   }
   .stage-crew,
   .stage-dashboard {

@@ -1,14 +1,19 @@
 ---
 // Starlight's footer, with a share row on the getting-started page and every
-// guide: plain links (no third-party scripts, no tracking) and copy-link,
-// next to a pixel person from crew mode. Each guide gets its own face (the
-// face comes from a name, here the guide's id) and a visor colour.
+// guide: plain links (no third-party scripts, no tracking), copy-link and the
+// guide's video to attach to a post, next to a pixel person from crew mode.
+// A shared link previews with a frame of that video (src/routeData.ts). Each
+// guide gets its own face (the face comes from a name, here the guide's id)
+// and a visor colour. Under every page: who built Itervox.
 import Default from '@astrojs/starlight/components/Footer.astro';
 import PixelPerson from './PixelPerson.astro';
+import { isShared, shareVideo } from '../lib/shareVideo';
 
 const route = Astro.locals.starlightRoute;
 const id = route.entry.id;
-const show = id === 'getting-started' || id.startsWith('guides/');
+const show = isShared(id);
+const video = show ? shareVideo(id) : null;
+const videoFile = `itervox-${id.replace(/^guides\//, '')}.mp4`;
 const url = new URL(Astro.url.pathname, Astro.site ?? 'https://itervox.dev').href;
 const title = route.entry.data.title;
 const backends = ['claude', 'codex', 'cursor', 'opencode', 'omp'];
@@ -35,10 +40,17 @@ const links = [
       <button type="button" data-copy-guide={url}>
         <span data-copy-label>Copy link</span>
       </button>
+      {video && (
+        <a class="share-guide-video" href={video.mp4} download={videoFile}>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"></path></svg>
+          {video.own ? 'Video' : 'Crew video'}, {Math.round(video.seconds)} s
+        </a>
+      )}
     </div>
   )
 }
 <Default />
+<p class="built-by"><a href="https://novicklabs.com" rel="author">Built by Vladimir Novick</a></p>
 
 <script>
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-copy-guide]')) {
@@ -90,5 +102,24 @@ const links = [
   .share-guide button:focus-visible {
     border-color: var(--sl-color-accent);
     color: var(--sl-color-accent-high);
+  }
+  .share-guide .share-guide-video {
+    gap: 0.35rem;
+    border-color: var(--sl-color-accent);
+  }
+  .built-by {
+    margin-top: 1.5rem;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+  }
+  .built-by a {
+    color: var(--sl-color-gray-2);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .built-by a:hover,
+  .built-by a:focus-visible {
+    color: var(--sl-color-accent-high);
+    text-decoration: underline;
   }
 </style>

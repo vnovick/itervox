@@ -3,7 +3,7 @@
 // its desk. Generic sample data; nothing talks to a daemon.
 
 import { expect, type Page } from '@playwright/test';
-import { defineGuideShots } from './shoot';
+import { defineGuideShotsCrewOff } from './shoot';
 import { dashboardMocks, dashboardScenario } from '../guide-videos/fixtures/dashboard';
 import type { MockApiHandle } from '../fixtures/mockApi';
 import { makeRunningRow } from '../../src/test/fixtures/snapshots';
@@ -101,7 +101,7 @@ const crewOn = async (p: Page) => {
   await expect(p.getByTestId('pixel-agent').first()).toBeVisible();
 };
 
-defineGuideShots('crew-activity', [
+defineGuideShotsCrewOff('crew-activity', [
   {
     slug: 'a01-floor-activity',
     scenario,

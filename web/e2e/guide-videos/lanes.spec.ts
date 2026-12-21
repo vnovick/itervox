@@ -215,9 +215,12 @@ defineGuideVideo('lanes', {
   targetGuide: 'site/src/content/docs/guides/now-and-changes.mdx',
   targetSection: 'Lanes view',
   readme: true,
+  crew: true,
   scenario: live.scenario,
   route: '/',
   mocks: (api) => {
+    held = true;
+    live.restart();
     live.install(api);
     installIssueData(api, {
       [ID]: { context, diff: () => ({ files: FILES, patches: PATCHES }), lanes: () => LANES },
@@ -278,12 +281,12 @@ defineGuideVideo('lanes', {
     await v.click(p.getByRole('button', { name: 'Close' }).first(), { after: 900 });
     await v.click(p.getByRole('button', { name: `Reject ${ID}` }), { after: 400 });
     await expect(p.getByTestId('needs-you-lane')).toBeHidden();
-    const row = p.getByTestId(`running-row-${ID}`);
-    await v.reveal(row);
+    const row = v.session(ID);
+    await v.reveal(v.crew ? v.sessions() : row);
     await v.say('Rejected: the agent goes back to the code', 'The CI config stays as it is', {
       numbered: false,
       top: true,
     });
-    await v.highlight(row, 2800);
+    await v.highlight(v.crew ? v.sessions() : row, 2800);
   },
 });

@@ -33,6 +33,20 @@ and the video's entry in `site/public/videos/web.manifest.json` (slug, files,
 title, caption, target guide and section, `readme`, duration). Commit them
 with the spec.
 
+A video with `crew: true` is recorded twice: as above, and with crew mode on
+as `<slug>-crew.mp4` and `<slug>-crew.webp` (no GIF; its manifest entry has
+`"crew": true`). Crew mode shows the pixel people and puts the Floor where
+the Running Sessions list was, so the script reads `v.crew` for its
+crew-only beats and finds a running issue with `v.session(id)` (its row, or
+its person's button under the Floor), `v.sessionOpener(id)` and
+`v.sessions()`, which work in either take. Both takes run in one process,
+so the spec's `mocks` must start the take over: `live.restart()` before
+`live.install(api)`, and any variable the script changes set back. The
+landing page's See it work shows the crew take first and the plain one
+under its Dashboard switch.
+`make guide-videos VIDEO=new-task` records both; add `-g 'crew$'` to the
+`pnpm guide-videos` command line for the crew take alone.
+
 ## How a video is recorded
 
 `record.ts` boots the app in the dark theme at 1440×900 CSS px, device scale

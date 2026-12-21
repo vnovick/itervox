@@ -13,6 +13,7 @@ const cols = [
       <div class="brand"><Mark size={34} /><span class="wordmark">itervox</span></div>
       <p class="body">From Latin <em>iter</em> (journey) + <em>vox</em> (voice). Your codebase's journey, narrated by agents.</p>
       <p class="body small">Apache 2.0 · Implements the OpenAI Symphony spec and the Orchestrated Coding spec at L3.</p>
+      <p class="body small"><a class="credit" href="https://novicklabs.com" rel="author">Built by Vladimir Novick</a></p>
     </div>
     {cols.map((c) => (
       <nav class="col" aria-label={c.label}>
@@ -46,6 +47,16 @@ const cols = [
   .small {
     font-size: 13px;
     color: var(--muted);
+  }
+  .credit {
+    color: var(--text-secondary);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .credit:hover,
+  .credit:focus-visible {
+    color: var(--text);
+    text-decoration: underline;
   }
   .brand {
     display: flex;

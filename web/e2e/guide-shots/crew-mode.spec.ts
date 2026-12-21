@@ -1,7 +1,7 @@
 // Crew mode, off and on, on the dashboard the site videos use.
 
 import { expect, type Page } from '@playwright/test';
-import { defineGuideShots } from './shoot';
+import { defineGuideShotsCrewOff } from './shoot';
 import { dashboardMocks, dashboardScenario, RUNNING } from '../guide-videos/fixtures/dashboard';
 import { crewAgentsMocks, crewAgentsScenario } from './fixtures/crewAgents';
 
@@ -24,7 +24,7 @@ const freshScenario = {
   },
 };
 
-defineGuideShots('crew-mode', [
+defineGuideShotsCrewOff('crew-mode', [
   {
     // The top bar with Crew on: the button that turns crew mode on and off.
     slug: '00-crew-button',

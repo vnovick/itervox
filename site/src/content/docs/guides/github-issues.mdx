@@ -7,6 +7,7 @@ sidebar:
 
 import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
 
 Connect Itervox to a GitHub repository and agents pick up the issues you
 label `todo`, then open pull requests. GitHub differs from Linear in three
@@ -208,6 +209,12 @@ Label names match case-insensitively, as on GitHub.
 
 Itervox polls every `polling.interval_ms`, dispatches labelled issues up to
 `agent.max_concurrent_agents`, and swaps the issue's labels as the run goes.
+
+<GuideVideo
+  name="github-issues/your-tracker-as-it-is"
+  title="Your tracker, as it is"
+  caption="The dashboard names the repository it reads, the board's columns are your states, and an issue in Todo is picked up and moves on to In Review with its pull request."
+/>
 
 To limit which issues agents take, use a dedicated label such as `ready` as
 the only entry in `active_states`, and add it only to issues you have
