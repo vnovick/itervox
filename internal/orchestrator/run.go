@@ -106,6 +106,10 @@ type runHandle struct {
 	// Read by the event loop only, never changed: renaming or deleting the
 	// profile mid-run does not change it.
 	stallMs int
+	// prStart is what the worker measured on the run's pull request before
+	// its first turn (#389, run_pr_heads.go): written once by the worker,
+	// read by its own deliverExit. The event loop never reads it.
+	prStart atomic.Pointer[runPRStart]
 }
 
 // runUsage is a run's cumulative usage at the end of its latest turn (#136).
@@ -203,6 +207,9 @@ type RunRecord struct {
 	// (docs/design/packs.md §8); empty for a project profile.
 	Pack         string
 	PackLockHash string
+	// PRLane is the PR lane whose run this is (#389), from the RunEntry;
+	// empty for every other run. The run's exit ends the lane's run.
+	PRLane string
 }
 
 // IsReviewer reports whether the recorded run was a reviewer.
@@ -258,8 +265,10 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 		state.LatestRun[entry.Issue.ID] = RunRecord{
 			ID: h.id, Identifier: entry.Issue.Identifier, Kind: entry.Kind, ProfileName: entry.ProfileName,
 			Backend: entry.Backend, RulesHash: used.Hash, RuleIDs: used.IDs,
-			Pack: entry.Pack, PackLockHash: entry.PackLockHash,
+			Pack: entry.Pack, PackLockHash: entry.PackLockHash, PRLane: entry.PRLane,
 		}
+		// #389: a lane's run is the lane's run in flight from here.
+		notePRLaneRunStarted(state, entry.PRLane, h.id, entry.Issue.ID, entry.StartedAt)
 	}
 	entry.RunID = h.id
 	entry.SessionID = h.id
@@ -394,7 +403,7 @@ func finishedRun(state State, live *RunEntry, ev OrchestratorEvent) (RunRecord, 
 		return RunRecord{
 			ID: live.RunID, Identifier: live.Issue.Identifier, Kind: live.Kind, ProfileName: live.ProfileName,
 			Backend: live.Backend, Stopped: recorded && rec.Stopped, Exited: recorded && rec.Exited,
-			RulesHash: live.RulesHash, RuleIDs: live.RuleIDs,
+			RulesHash: live.RulesHash, RuleIDs: live.RuleIDs, PRLane: live.PRLane,
 		}, true
 	}
 	return rec, recorded

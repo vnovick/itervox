@@ -214,6 +214,7 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `POST` | `/api/v1/issues/{identifier}/deps-override` | operator |
 | `POST` | `/api/v1/issues/{identifier}/dismiss-input` | operator |
 | `POST` | `/api/v1/issues/{identifier}/failures/ack` | operator |
+| `POST` | `/api/v1/issues/{identifier}/needs-person/{key}/dismiss` | operator |
 | `DELETE` | `/api/v1/issues/{identifier}/logs` | operator |
 | `POST` | `/api/v1/issues/{identifier}/pr-review` | operator (one GitHub review, never merges, #238) |
 | `POST` | `/api/v1/issues/{identifier}/playbook` | operator (per-issue playbook override, #218) |
@@ -714,8 +715,27 @@ Useful top-level fields include:
   (`suggest_input`) also carries `suggestion`: `{ "text", "sources"?,
   "draftedBy"?, "draftedAt"? }`, redacted and bounded by the daemon; it
   answers nothing until a person sends it through provide-input. The same
-  `suggestion` is on the waiting `inputRequired[]` row. Omitted when
-  nothing waits. Treat unknown `kind` values as `question`.
+  `suggestion` is on the waiting `inputRequired[]` row. A needs-person item
+  (#389, `needsPerson[]` below) is a row of kind `needs-person` with its
+  `key` and the daemon's sentence as `summary`; no run waits on it, and
+  `POST /issues/{identifier}/needs-person/{key}/dismiss` hides it. Omitted
+  when nothing waits. Treat unknown `kind` values as `question`.
+- `needsPerson[]` (#389) — items that wait on a person without pausing their
+  issue, oldest first: `{ "key", "identifier", "kind", "text", "prUrl"?,
+  "headSha"?, "raisedAt", "source" }`. Only a [PR lane](../site/src/content/docs/guides/automations.mdx#pr-lanes)'s
+  round cap raises them (`source: "pr_lane_cap"`, `kind` the capped kind):
+  one per issue, pull request, kind and head; an agent's run cannot raise
+  one. `text` is the daemon's own sentence, never agent output. An item leaves when a new head replaces the
+  one it names, when its issue reaches a terminal state, or when it is
+  dismissed. Omitted when empty.
+- `prLanes[]` (#389) — a read-only summary of each PR lane on each pull
+  request, by lane then pull request: `{ "lane", "prUrl", "identifier",
+  "pending", "runId"?, "queued"?, "rounds"?, "roundsTotal"?, "lastHead"?,
+  "ownHead"?, "runsOnHead"?, "cappedEvents"?, "oncePerHeadSkips"?,
+  "pendingDropped"?, "updatedAt" }`. `pending` counts the events waiting
+  for the lane's next run; `runId` is its live run and `queued` is true
+  while that run waits in the automation queue; `rounds` are the rounds per
+  kind since the last person's push. Omitted when empty.
 - `proposedLessons` (#203) — how many proposed lessons wait in the Memory
   page's review queue (the Memory nav item's count); omitted when none.
 - `autoSwitches` (CORE-055) — issues whose next run uses an automatic
@@ -839,7 +859,8 @@ token like `/state`, and built from the same snapshot.
     "paused": 1,
     "inputRequired": 1,
     "pendingInputResume": 0,
-    "recentFailures": 3
+    "recentFailures": 3,
+    "needsPerson": 0
   },
   "paused": true,
   "pauseReason": "deploy freeze",
@@ -859,7 +880,8 @@ token like `/state`, and built from the same snapshot.
 - `counts.running`, `counts.retrying` and `counts.paused` are `counts` of
   `GET /state` (`paused` counts paused issues); `counts.inputRequired` and
   `counts.pendingInputResume` split `inputRequired[]` by `state`;
-  `counts.recentFailures` is the length of `recentFailures[]`.
+  `counts.recentFailures` is the length of `recentFailures[]`;
+  `counts.needsPerson` (#389) is the length of `needsPerson[]`.
 - `paused` is the daemon-wide [dispatch pause](#dispatch-pause) (#213):
   `true` while nothing new starts. `pauseReason` and `pausedUntil` describe
   it and are omitted when unset; `halted` (#375) is `true` while the pause
@@ -954,6 +976,7 @@ endpoint.
 | `review_comment_posted` | An operator's line comment went to the running agent (`via: "agent"`) or the PR (`via: "github"`) (#238) | `via`, `runId` or `prUrl` |
 | `pr_review_submitted_by_operator` | An operator submitted a PR review from the dashboard (#238) | `prUrl`, `verdict` (`approve`, `request_changes`, `comment`), `count` |
 | `egress_refused` | A sandboxed run's egress proxy (`agent.egress: allowlist`) refused a connection; once per destination per run | `runId`, `kind` (`not_allowed`, `push_remote`, `local_address`, `bad_request`), `reason` (the destination `host:port`, never a URL) |
+| `needs_person` | A needs-person item was raised (#389): a PR lane's kind reached its round cap. Once per item | `kind` (the capped kind), `prUrl` |
 
 Payloads are small and structured. They never contain agent output, prompt
 text, a question or reply, failure text or a guardrail command line; the
@@ -1096,7 +1119,7 @@ guide: [Notifications](../site/src/content/docs/guides/hub.mdx#notifications)):
     "digest_interval_minutes": 15,
     "channels": { "push": { "enabled": true }, "slack": { "enabled": true }, "desktop": { "enabled": true } },
     "defaults": { "input_required": ["push", "slack", "desktop"], "guardrail_approval": ["push", "slack", "desktop"],
-                  "input_suggested": ["slack"],
+                  "input_suggested": ["slack"], "needs_person": ["push", "slack", "desktop"],
                   "run_failed": ["push", "slack", "desktop"], "review_verdict": [], "pr_merged": [],
                   "lesson_proposed": [], "brief_proposed": [], "dispatch_paused": [],
                   "halted": ["push", "slack", "desktop"], "issue_stopped": ["push", "slack", "desktop"] },
@@ -2348,6 +2371,7 @@ message) when the tracker refuses.
 | `POST` | `/issues/{identifier}/provide-input` | `{"message":"...","fromAgent"?:true,"via"?:"slack"}` | `{"ok":true}` |
 | `POST` | `/issues/{identifier}/dismiss-input` | — | `{"ok":true}` |
 | `POST` | `/issues/{identifier}/failures/ack` | `{"upTo":"2026-09-27T10:00:00Z"}` | `202 {"queued":true}` |
+| `POST` | `/issues/{identifier}/needs-person/{key}/dismiss` | — | `202 {"ok":true,"identifier":"ENG-1","key":"…"}` |
 | `POST` | `/issues/{identifier}/comment` | `{"body":"..."}` | `202 {"queued":true,"identifier":"ENG-1"}` or `200 {"ok":true,"identifier":"ENG-1"}` |
 
 `backend` returns `400 bad_request` for anything but `claude`, `codex` or `""`,
@@ -2382,6 +2406,17 @@ event loop (the latest `upTo` per issue wins), is allowed while the daemon
 drains (it starts no work), and is not persisted: like `recentFailures`, it
 does not survive a restart, and it is dropped once the issue's failures leave
 the ring. Offered only when `capabilities` includes `failure_ack`.
+
+`needs-person/{key}/dismiss` (#389, operator) dismisses one needs-person item
+(`needsPerson[].key`, also on its `needsYou` row): it leaves `needsPerson`
+and `needsYou`, and the same item (issue, kind, head) is not raised again
+until the pull request gets a new head. The issue's runs are not touched: a
+needs-person item never paused it. `404 not_found` when the issue has no
+item with that key or it was dismissed already, `503 orchestrator_busy`
+(`Retry-After: 1`) when the event queue is full, `501 not_supported` on a
+daemon without the items.
+The dismissal is applied by the event loop and persisted in
+`needs_person.json` in the daemon log directory.
 
 `provide-input` / `dismiss-input` return `404 not_found` when the issue is not
 currently in `input_required`. `provide-input` returns `409 inline_input_enabled`
@@ -2886,7 +2921,11 @@ fields.
 | `PUT` | `/settings/automations` | `{"automations":[AutomationDef]}` | `{"ok":true}` |
 
 There is no dedicated `GET /settings/automations`; the current list is exposed
-via `GET /state` / `GET /events`.
+via `GET /state` / `GET /events`. A list that drops a rule a `pr_lanes` entry
+names (#389), or gives it a trigger a lane does not take (anything but the
+four PR events, `cron` and `tracker_comment_added`), is refused with
+`409 automation_in_pr_lane` before anything is written: `pr_lanes` is
+load-time and would fail the next load.
 
 Supported trigger types:
 

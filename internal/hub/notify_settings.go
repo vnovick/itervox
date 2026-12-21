@@ -47,6 +47,10 @@ const (
 	// batched.
 	KindBriefProposed  = "brief_proposed"
 	KindDispatchPaused = "dispatch_paused"
+	// KindNeedsPerson is a needs-person item (#389): something a person
+	// should look at while the issue keeps running (only a PR lane's round
+	// cap raises one). On by default, never urgent (batched into a digest).
+	KindNeedsPerson = "needs_person"
 	// KindHalted is a daemon's halt (#375): who halted it, why and which
 	// workers it stopped. Urgent, on by default.
 	KindHalted = "halted"
@@ -57,7 +61,7 @@ const (
 
 // NotificationKinds lists every notification kind, in display order.
 var NotificationKinds = []string{
-	KindInputRequired, KindGuardrailApproval, KindInputSuggested, KindRunFailed, KindReviewVerdict,
+	KindInputRequired, KindGuardrailApproval, KindInputSuggested, KindNeedsPerson, KindRunFailed, KindReviewVerdict,
 	KindPRMerged, KindLessonProposed, KindBriefProposed, KindDispatchPaused, KindHalted, KindIssueStopped,
 }
 
@@ -71,7 +75,7 @@ var defaultRoutes = map[string][]string{KindInputSuggested: {ChannelSlack}}
 
 // defaultOnKinds go to every enabled channel unless a project says
 // otherwise; every other kind is off by default.
-var defaultOnKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindRunFailed: true,
+var defaultOnKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindNeedsPerson: true, KindRunFailed: true,
 	KindHalted: true, KindIssueStopped: true}
 
 // IsUrgentKind reports whether kind is delivered at once, never batched.
@@ -128,8 +132,8 @@ type ProjectNotificationSettings struct {
 }
 
 // DefaultNotificationSettings is the built-in configuration: input
-// required, guardrail approval and run failed go to every channel, a
-// drafted answer to Slack; the other kinds are off.
+// required, guardrail approval, needs person and run failed go to every
+// channel, a drafted answer to Slack; the other kinds are off.
 func DefaultNotificationSettings() NotificationSettings {
 	s := NotificationSettings{}
 	s.normalize()
@@ -337,6 +341,8 @@ func NotificationKindOf(ev Event) string {
 		return KindBriefProposed
 	case "dispatch_paused":
 		return KindDispatchPaused
+	case "needs_person":
+		return KindNeedsPerson
 	case "halted":
 		return KindHalted
 	case "issue_stopped":

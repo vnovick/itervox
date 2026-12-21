@@ -209,6 +209,11 @@ type Orchestrator struct {
 	prEventsFile string
 	// prOutcomesFile persists State.PROutcomes (pr_outcomes.json).
 	prOutcomesFile string
+	// prLanesFile persists State.PRLanes (pr_lanes.json) and
+	// needsPersonFile State.NeedsPerson (needs_person.json) (#389). Set
+	// before Run; read-only afterwards.
+	prLanesFile     string
+	needsPersonFile string
 	// daemonInstanceID stamps the queue persistence envelope so a reader can
 	// distinguish state written by this daemon from state inherited from
 	// another (todolist4 A.2). Set once at construction; reads are lock-free.

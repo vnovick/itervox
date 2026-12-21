@@ -79,6 +79,7 @@ export const ISSUE_MUTATION_KEYS = {
   resume: ['issue-action', 'resume'],
   terminate: ['issue-action', 'terminate'],
   dismissInput: ['issue-action', 'dismissInput'],
+  dismissNeedsPerson: ['issue-action', 'dismissNeedsPerson'],
 } as const;
 
 /** Identifiers with an in-flight mutation of `kind` (any hook instance). */
@@ -695,6 +696,30 @@ export function useDismissInput() {
     },
     onError: (err: unknown) => {
       toastApiError(err, 'Failed to dismiss input request.');
+    },
+  });
+}
+
+/**
+ * #389 — dismiss a needs-person item (a "Needs you" row of kind
+ * needs-person, such as a PR lane's round cap). The item leaves with the
+ * next snapshot; the issue's runs are not touched.
+ */
+export function useDismissNeedsPerson() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: ISSUE_MUTATION_KEYS.dismissNeedsPerson,
+    mutationFn: async ({ identifier, key }: { identifier: string; key: string }) => {
+      await apiRequest(
+        `/api/v1/issues/${encodeURIComponent(identifier)}/needs-person/${encodeURIComponent(key)}/dismiss`,
+        { op: 'dismissNeedsPerson', method: 'POST' },
+      );
+    },
+    onSuccess: (_data, { identifier }) => {
+      refreshIssueViews(queryClient, identifier);
+    },
+    onError: (err: unknown) => {
+      toastApiError(err, 'Failed to dismiss the item.');
     },
   });
 }

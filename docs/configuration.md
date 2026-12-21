@@ -32,7 +32,8 @@ blocked_by, branch_name, …) and the `attempt` counter on retries.
 ## Settings files and WORKFLOW.md (#239)
 
 The runtime sections — `agent`, `automations`, `dependencies`, `hooks`, `hub`,
-`polling`, `server`, `tracker` and `workspace` — are layered settings. Each can
+`polling`, `pr_lanes`, `server`, `tracker` and `workspace` — are layered
+settings. Each can
 live in three JSONC files with one published schema
 (`https://itervox.dev/schema/settings.schema.json`, `itervox config schema`):
 
@@ -518,6 +519,48 @@ dependency audit, and dashboard surfaces, see:
 - `docs/dashboard-deps.md`
 - `docs/status-history.md`
 - `site/src/content/docs/guides/automations.mdx`
+
+### `pr_lanes` (#389)
+
+A PR lane groups the automations that work on the same pull request: one run
+per pull request at a time, the events that arrive close together (or during a
+run) coalesced into one run, and rounds counted per kind and capped. A list
+section of the settings files (a file sets the whole list); read at load time,
+not changeable at runtime.
+
+```jsonc
+"pr_lanes": [{
+  "id": "pr-fix",
+  "automations": ["check-done", "review-changes", "conflict", "sweep"],
+  "coalesce_window_seconds": 60,
+  "max_rounds": { "default": 2, "per_kind": { "greptile": 2, "ci": 2 } }
+}]
+```
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `id` | string | required | The lane's name, unique. |
+| `automations` | string[] | required | The ids of the rules in the lane: each defined in `automations` with a `pr_check_completed`, `pr_synchronized`, `pr_review_submitted`, `pr_mergeable_changed`, `cron` or `tracker_comment_added` trigger, each in one lane at most. |
+| `concurrency` | string | `per_pr` | The only value: one run per pull request across the lane. |
+| `coalesce` | bool | `true` | One run for the events within the window or during the lane's run. `false`: one run per event, one at a time. |
+| `coalesce_window_seconds` | int | `60` | Wait after the first pending event (0 to 86400). `0` starts a lone event at once. Checked on each poll, so a run can start up to one `polling.interval_ms` later. |
+| `once_per_head` | bool | `true` | A run that no PR event asks for is skipped on a head the lane already ran on, unless a PR event arrived after that run started. |
+| `max_rounds` | object or int | unlimited | `{"default": n, "per_kind": {"<kind>": n}}` (a number sets `default`); `0` is unlimited. |
+| `on_cap` | string | `needs_person` | The only value: a capped kind raises one needs-person item per (issue, PR, kind, head) and starts no run. |
+
+Kinds: a check's name in lower case (`pr_check_completed`), `review`,
+`conflict`, `push`, else the trigger type. A round is a lane run whose
+worker read another PR head when the run ended than before its first turn,
+whatever the run's outcome, counted once per kind among its events. Every
+head an Itervox run's exit reports (the head it left and the commits it made,
+also when it failed or stalled) is Itervox's own. A new head that no Itervox
+run left, seen while no run of the issue is live, is a person's push: it
+resets the counts. Needs-person items come only from the round cap. The lane's run gets `trigger.events`,
+`trigger.round`, `trigger.rounds_by_kind` and `trigger.previous_runs_on_head`.
+State persists in `pr_lanes.json` and `needs_person.json` (daemon log
+directory). An undefined rule, a rule in two lanes, or a rule with another
+trigger, fails the load. See
+`site/src/content/docs/guides/automations.mdx` ("PR lanes").
 
 ### Migrating from `schedules:` (deprecated)
 

@@ -183,6 +183,9 @@ var routeScopes = map[string]routeAccess{
 	"POST /api/v1/skills/scan":                               accessOperator,
 	"POST /api/v1/skills/check-refs":                         accessOperator, // read-only, but a POST
 
+	// #389: clears one needs-person item; the issue's runs are not touched.
+	"POST /api/v1/issues/{identifier}/needs-person/{key}/dismiss": accessOperator,
+
 	// Admin: configuration, tokens, tmux control, destructive maintenance.
 	"POST /api/v1/sessions":                                        accessAdmin, // starts a tmux session
 	"DELETE /api/v1/sessions/{id}":                                 accessAdmin,

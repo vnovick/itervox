@@ -1,4 +1,8 @@
-import type { useDismissInput, useProvideInput } from '../../../queries/issues';
+import type {
+  useDismissInput,
+  useDismissNeedsPerson,
+  useProvideInput,
+} from '../../../queries/issues';
 import { InputReplyBox } from '../../../components/itervox/InputReplyBox';
 import { PipelineChangeNotice } from '../../../components/itervox/PipelineChangeNotice';
 import { RequireScope } from '../../../components/itervox/RequireScope';
@@ -14,6 +18,7 @@ const KIND_PILL: Record<NeedsYouRow['kind'], string> = {
   question: 'pill pill-accent',
   approval: 'pill pill-warn',
   'pipeline-change': 'pill pill-danger',
+  'needs-person': 'pill pill-warn',
 };
 
 export interface NeedsYouItemProps {
@@ -30,6 +35,8 @@ export interface NeedsYouItemProps {
   onDraftChange: (draft: string) => void;
   provideInput: ReturnType<typeof useProvideInput>;
   dismissInput: ReturnType<typeof useDismissInput>;
+  /** Dismisses a needs-person row (#389). */
+  dismissNeedsPerson: ReturnType<typeof useDismissNeedsPerson>;
   sending: boolean;
   dismissing: boolean;
 }
@@ -40,7 +47,8 @@ export interface NeedsYouItemProps {
 // with the same "approve" / "reject" provide-input answer the phone and
 // `itervox approve` send. A question with a drafted answer (suggest_input)
 // offers Send, Edit and Write your own; all three end in the same
-// provide-input reply. Operator scope; the daemon enforces it.
+// provide-input reply. A needs-person row (#389) waits on no run: a person
+// reads it and dismisses it. Operator scope; the daemon enforces it.
 export function NeedsYouItem({
   row,
   wait,
@@ -53,12 +61,14 @@ export function NeedsYouItem({
   onDraftChange,
   provideInput,
   dismissInput,
+  dismissNeedsPerson,
   sending,
   dismissing,
 }: NeedsYouItemProps) {
   const id = row.identifier;
   const decision = isDecision(row.kind);
-  const suggestion = decision ? undefined : row.suggestion;
+  const needsPerson = row.kind === 'needs-person';
+  const suggestion = decision || needsPerson ? undefined : row.suggestion;
   // Edit keeps anything already typed; Write your own clears an untouched draft.
   const editSuggestion = () => {
     if (suggestion && draft.trim() === '') onDraftChange(suggestion.text);
@@ -86,7 +96,19 @@ export function NeedsYouItem({
         </div>
         <div className="flex flex-shrink-0 flex-wrap items-center gap-1.5">
           <RequireScope scope="operator">
-            {decision ? (
+            {needsPerson ? (
+              <button
+                type="button"
+                className={ACTION_BUTTON}
+                aria-label={`Dismiss ${id}`}
+                disabled={dismissing || !row.key}
+                onClick={() => {
+                  if (row.key) dismissNeedsPerson.mutate({ identifier: id, key: row.key });
+                }}
+              >
+                Dismiss
+              </button>
+            ) : decision ? (
               <>
                 <button
                   type="button"
@@ -156,7 +178,7 @@ export function NeedsYouItem({
           </div>
         </RequireScope>
       )}
-      {replyOpen && !decision && (
+      {replyOpen && !decision && !needsPerson && (
         <div id={`needs-you-reply-${id}`} className="mt-2 space-y-2">
           <RequireScope scope="operator">
             <InputReplyBox
