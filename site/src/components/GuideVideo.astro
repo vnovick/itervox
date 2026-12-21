@@ -1,9 +1,11 @@
 ---
 // A short how-to video for the docs: <name>.mp4 with its <name>.webp poster
 // under public/videos/. Recorded by `make guide-videos`
-// (web/e2e/guide-videos/README.md); a missing file fails the build. The
-// size comes from the poster, which has the video's dimensions. Nothing
-// loads until the reader presses play (preload="none").
+// (web/e2e/guide-videos/README.md); a missing file fails the build. When
+// the flow was also recorded in crew mode (<name>-crew.mp4), that take
+// plays, so the guides look like the app with crew mode on. The size comes
+// from the poster, which has the video's dimensions. Nothing loads until
+// the reader presses play (preload="none").
 //
 //   <GuideVideo name="automations/create-an-automation" title="Create an automation"
 //     caption="Add a cron automation, save it, and watch it fire." />
@@ -18,7 +20,9 @@ interface Props {
   title: string;
   caption?: string;
 }
-const { name, title, caption } = Astro.props;
+const { name: asked, title, caption } = Astro.props;
+const crewTake = `${asked}-crew`;
+const name = existsSync(join(process.cwd(), 'public', 'videos', `${crewTake}.mp4`)) ? crewTake : asked;
 
 function file(ext: 'mp4' | 'webp') {
   const p = `/videos/${name}.${ext}`;

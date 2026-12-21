@@ -37,6 +37,8 @@ export default defineConfig({
         // A share row under the getting-started page and every guide.
         Footer: './src/components/DocsFooter.astro',
       },
+      // Those pages preview with their own video when shared (src/routeData.ts).
+      routeMiddleware: './src/routeData.ts',
       description: 'Hand your backlog to a crew of coding agents. Guides for every part of Itervox, with screenshots.',
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/vnovick/itervox' },
