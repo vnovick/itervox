@@ -133,17 +133,33 @@ type reviewerBranchState struct {
 // reviewerBookkeeping are the paths a reviewer is expected to write.
 var reviewerBookkeeping = []string{HandoffDirRelPath + "/", ".itervox/review/", EvidenceDirRelPath + "/"}
 
-func captureReviewerBranchState(ctx context.Context, wsPath string) (reviewerBranchState, bool) {
+// captureReviewerBranchState records the branch state of wsPath. ok is
+// false outside a git work tree, where there is nothing to track. A
+// worktree the daemon does not run git in (gitexec.Refused: its .git was
+// changed, or the repository turns on per-worktree settings) is an error:
+// the state cannot be recorded, and the caller must count the review's
+// verdict as a block, not as untracked.
+func captureReviewerBranchState(ctx context.Context, wsPath string) (reviewerBranchState, bool, error) {
 	if wsPath == "" {
-		return reviewerBranchState{}, false
+		return reviewerBranchState{}, false, nil
+	}
+	var refused error
+	note := func(err error) {
+		if refused == nil && gitexec.Refused(err) {
+			refused = err
+		}
 	}
 	git := func(args ...string) (string, error) {
 		out, err := gitexec.Command(ctx, wsPath, args...).Output()
+		note(err)
 		return string(out), err
 	}
 	head, err := git("rev-parse", "HEAD")
+	if refused != nil {
+		return reviewerBranchState{}, false, refused
+	}
 	if err != nil {
-		return reviewerBranchState{}, false
+		return reviewerBranchState{}, false, nil
 	}
 	st := reviewerBranchState{Head: strings.TrimSpace(head), Dirty: map[string]string{}, RemoteRefs: map[string]string{}}
 	if out, err := git("status", "--porcelain", "-z", "--untracked-files=all"); err == nil {
@@ -172,6 +188,7 @@ func captureReviewerBranchState(ctx context.Context, wsPath string) (reviewerBra
 			lsCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			refs, err := gitexec.Command(lsCtx, wsPath, "ls-remote", "--heads", "--tags", remote).Output()
 			cancel()
+			note(err)
 			if err != nil {
 				continue // unreachable remote: its pushes cannot be checked
 			}
@@ -185,7 +202,10 @@ func captureReviewerBranchState(ctx context.Context, wsPath string) (reviewerBra
 	if out, err := git("reflog", "show", "--format=%H", "HEAD"); err == nil {
 		st.ReflogCount = len(strings.Fields(out))
 	}
-	return st, true
+	if refused != nil {
+		return reviewerBranchState{}, false, refused
+	}
+	return st, true, nil
 }
 
 // reviewerBaselineRel keeps the "before" state of a reviewer run, relative
@@ -216,7 +236,12 @@ func reviewerBaseline(ctx context.Context, wsPath, identifier, profile string, f
 			}
 		}
 	}
-	st, ok := captureReviewerBranchState(ctx, wsPath)
+	st, ok, err := captureReviewerBranchState(ctx, wsPath)
+	if err != nil {
+		slog.Warn("review: cannot read the reviewer's branch; its verdict counts as a block",
+			"identifier", identifier, "profile", profile, "error", err)
+		return st, false, err
+	}
 	if !ok {
 		return st, false, nil
 	}
@@ -321,6 +346,13 @@ func reviewerBranchChangedReason(changes []string) string {
 // starting branch state could not be recorded.
 func reviewerBaselineUnknownReason(err error) string {
 	return "the branch state this reviewer started from could not be recorded (" + err.Error() + "), so changes it made cannot be ruled out"
+}
+
+// reviewerAfterUnknownReason is the block reason when the branch could not
+// be read once the reviewer was done (gitexec refused the worktree: its
+// .git was changed during the review).
+func reviewerAfterUnknownReason(err error) string {
+	return "the branch state this reviewer left could not be read (" + err.Error() + "), so changes it made cannot be ruled out"
 }
 
 // flagReviewerVerdict rewrites the reviewer's verdict file as a block that

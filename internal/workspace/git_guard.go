@@ -2,7 +2,10 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -52,23 +55,62 @@ func GuardRunWorktrees(checkout string) {
 
 // commonDirOf resolves the common git directory of the repository at
 // root (the operator's own clone, in worktree mode without a clone URL),
-// remembering it once found.
+// remembering it once found. The lock is not held while git runs, so a
+// slow first answer does not queue every command behind it, and a failure
+// is not remembered.
 func commonDirOf(root string) func() (string, error) {
 	var mu sync.Mutex
 	var dir string
 	return func() (string, error) {
 		mu.Lock()
-		defer mu.Unlock()
-		if dir != "" {
-			return dir, nil
+		d := dir
+		mu.Unlock()
+		if d != "" {
+			return d, nil
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		out, err := gitexec.Command(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+		d, err := resolveCommonDir(root)
 		if err != nil {
-			return "", fmt.Errorf("git rev-parse --git-common-dir in %s: %w", root, err)
+			return "", err
 		}
-		dir = filepath.Clean(strings.TrimSpace(string(out)))
-		return dir, nil
+		mu.Lock()
+		dir = d
+		mu.Unlock()
+		return d, nil
 	}
+}
+
+// resolveCommonDir asks git for the common git directory of the repository
+// at root, as an absolute path to an existing directory. It does not use
+// --path-format: git before 2.31 echoes an option it does not know and
+// exits 0, so the answer would be two lines. A relative answer is relative
+// to root, where git ran.
+func resolveCommonDir(root string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := gitexec.Command(ctx, root, "rev-parse", "--git-common-dir").Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			if msg := strings.TrimSpace(string(exit.Stderr)); msg != "" {
+				err = fmt.Errorf("%w: %s", err, msg)
+			}
+		}
+		return "", fmt.Errorf("git rev-parse --git-common-dir in %s: %w", root, err)
+	}
+	answer := strings.TrimSpace(string(out))
+	if answer == "" || strings.Contains(answer, "\n") {
+		return "", fmt.Errorf("git rev-parse --git-common-dir in %s answered %q, not one path", root, answer)
+	}
+	dir := answer
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(root, dir)
+	}
+	dir, err = filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse --git-common-dir in %s: %w", root, err)
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return "", fmt.Errorf("git rev-parse --git-common-dir in %s answered %q, which is not a directory", root, answer)
+	}
+	return dir, nil
 }

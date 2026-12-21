@@ -1299,7 +1299,22 @@ gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
          the repository itself: GIT_DIR/GIT_COMMON_DIR/GIT_WORK_TREE from
          the trusted repository, never the agent-writable .git or
          commondir; a rewritten .git or extensions.worktreeConfig fails
-         closed. AgentDirectories (directory mode) only turns
+         closed (cmd.Err is a *RefusedError: callers test
+         gitexec.Refused and never read it as "no work tree" — the
+         evidence gate, the verify seal, the reviewer's branch check and
+         egress's push remotes fail closed, and workspace.EnsureWorkspace
+         and itervox run's CheckoutProvider refuse such a worktree before
+         any agent starts; the worker holds a run whose agent broke it).
+         Every such command also carries worktreeSettings (`-c`: fsmonitor
+         off, diff.ignoreSubmodules=dirty, no submodule recursion): a
+         submodule's repository comes from files the agent writes and git
+         starts git in it without the pin. diff-files, diff-index and a
+         whole-tree add ignore them, so daemon code never runs those over
+         an agent's index with submodules in it (attest drops them first).
+         The most specific registered container wins (a reload registers
+         again; nothing is pruned); only git's answer on
+         extensions.worktreeConfig is cached, never a failure.
+         AgentDirectories (directory mode) only turns
          core.fsmonitor off, so `isolation: process` in directory mode
          fails the load (config.ValidateIsolationWorkspace, in Load and
          Explain; LoadWith OwnWorkspaces skips it for itervox run and live
@@ -1311,7 +1326,17 @@ gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
          (workspace.GuardRunWorktrees) and, with a sandboxed profile,
          uses one unless --worktree=false (refused without the opt-out).
          LinkedWorktree is the same check for the sandbox's git-dir
-         grants. Every command has a WaitDelay)
+         grants. agent.PrepareIsolation refuses a sandbox whose
+         workspace holds a repository Itervox's git may use
+         (RepositoryInReach: a checkout other than a pinned worktree, a
+         git dir or inside one, or the folder of a registered container's
+         repository; a New session in the project) unless the opt-out
+         (IsolationInputs.AllowWritableRepository): no sandbox can protect
+         a file git reads that does not exist yet (commondir) or a
+         renamed .git.
+         ReadSmallFile is the non-blocking, regular-files-only read for an
+         agent-written file read where blocking would stall the daemon.
+         Every command has a WaitDelay)
 
 workflow ──── config ──── workspace (hooks — also imports procgroup, gitexec,
                                      atomicfs and logging)

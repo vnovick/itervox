@@ -10,6 +10,7 @@ import (
 
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/egress"
+	"github.com/vnovick/itervox/internal/gitexec"
 )
 
 // Process-level agent isolation (#258).
@@ -169,13 +170,35 @@ func IsolateShellCommand(iso *Isolation, command string) (string, error) {
 	return strings.Join(quoted, " "), nil
 }
 
+// repositoryInReach refuses a sandbox in ws when the agent there could
+// change what a repository Itervox's own git uses runs
+// (gitexec.RepositoryInReach: ws is a checkout other than a pinned
+// worktree, is inside a git directory, or holds the repository of Itervox's
+// worktrees), or when that cannot be told. The sandbox could not stop it:
+// git reads files whose absence matters, and a sandbox protects only what
+// exists.
+func repositoryInReach(ws string) error {
+	why, err := gitexec.RepositoryInReach(ws)
+	if err != nil {
+		why = "Itervox cannot tell whether it holds a repository its own git uses (" + err.Error() + ")"
+	}
+	if why == "" {
+		return nil
+	}
+	return fmt.Errorf("%w: a sandboxed agent does not start in %s: %s, and an agent there could change what git runs, outside the sandbox, when Itervox's own git uses that repository; start it in an Itervox worktree or a folder that holds no repository, or set agent.isolation_allow_directory_mode in .itervox/settings.local.jsonc to accept that risk",
+		ErrIsolationUnavailable, ws, why)
+}
+
 // PrepareIsolation resolves the sandbox for one run. mode "none" (or "")
 // returns nil: no sandbox. mode "process" picks the first available
 // mechanism through detect and builds the policy from in; when none is
 // available it returns an error wrapping ErrIsolationUnavailable with the
 // reason, and the caller must not start the run. With in.Egress set it also
 // starts the run's egress proxy (the caller must Close the Isolation), and
-// fails the same way when the mechanism cannot close the network.
+// fails the same way when the mechanism cannot close the network. A
+// workspace that holds a git repository Itervox's own git may use is
+// refused the same way on every mechanism (repositoryInReach), unless
+// in.AllowWritableRepository.
 func PrepareIsolation(mode string, in IsolationInputs, detect func() (IsolationMechanism, error)) (*Isolation, error) {
 	switch mode {
 	case "", config.IsolationNone:
@@ -183,6 +206,11 @@ func PrepareIsolation(mode string, in IsolationInputs, detect func() (IsolationM
 	case config.IsolationProcess:
 	default:
 		return nil, fmt.Errorf("%w: unknown isolation %q", ErrIsolationUnavailable, mode)
+	}
+	if !in.AllowWritableRepository && in.Workspace != "" {
+		if err := repositoryInReach(in.Workspace); err != nil {
+			return nil, err
+		}
 	}
 	if detect == nil {
 		detect = DetectIsolation

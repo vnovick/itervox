@@ -92,6 +92,9 @@ func TestWorkerEgressRunReportsRefusals(t *testing.T) {
 	}
 	cfg := automationBaseCfg()
 	cfg.Agent.MaxTurns = 1
+	// The workspace is a full checkout (directory mode), where a sandbox
+	// starts only with the local opt-out.
+	cfg.Agent.IsolationAllowDirectoryMode = true
 	off := false
 	cfg.Agent.Profiles["sandboxed"] = config.AgentProfile{Command: "claude", Isolation: config.IsolationProcess,
 		Egress: config.EgressAllowlist, EgressAllow: []string{"github.com"}, EgressDefaults: &off}
@@ -161,9 +164,38 @@ func TestWorkspaceRemoteHosts(t *testing.T) {
 		out, err := gitexec.Command(context.Background(), ws, args...).CombinedOutput()
 		require.NoError(t, err, "%s", out)
 	}
-	got := workspaceRemoteHosts(t.Context(), ws)
+	got, err := workspaceRemoteHosts(t.Context(), ws)
+	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"github.com", "gitlab.example.com", "push.example.org"}, got)
-	assert.Empty(t, workspaceRemoteHosts(t.Context(), ""))
+	got, err = workspaceRemoteHosts(t.Context(), "")
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	got, err = workspaceRemoteHosts(t.Context(), t.TempDir())
+	require.NoError(t, err, "a directory that is no git work tree has no remotes")
+	assert.Empty(t, got)
+}
+
+// TestEgressRefusesARunWhoseRemotesCannotBeRead: the proxy refuses the
+// workspace's remote hosts even when the allowlist names them. In a
+// worktree the daemon does not run git in, those hosts cannot be read, and
+// an empty deny list would let an allowlisted remote through: no run.
+func TestEgressRefusesARunWhoseRemotesCannotBeRead(t *testing.T) {
+	ws := refusedWorktree(t)
+	_, err := workspaceRemoteHosts(t.Context(), ws)
+	require.Error(t, err)
+	assert.True(t, gitexec.Refused(err), "%v", err)
+
+	for _, k := range config.ModelServerEnvVars {
+		t.Setenv(k, "")
+	}
+	cfg := automationBaseCfg()
+	cfg.Agent.Egress = config.EgressAllowlist
+	cfg.Agent.EgressAllow = []string{"github.com"}
+	o := New(cfg, tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates), &egressProbeRunner{}, &stubWorkspaceProvider{})
+	profile := config.AgentProfile{Command: "claude", Isolation: config.IsolationProcess}
+	in, err := o.runEgressInputs(t.Context(), profile, "claude", "claude", ws, "ENG-1", "log-1")
+	require.Error(t, err)
+	assert.Nil(t, in)
 }
 
 // TestRunEgressInputsNoRaceWithSetMaxWorkers: building a run's egress on the
@@ -188,7 +220,8 @@ func TestRunEgressInputsNoRaceWithSetMaxWorkers(t *testing.T) {
 		}
 	}()
 	for range 200 {
-		in := o.runEgressInputs(t.Context(), profile, "claude", "claude", "", "ENG-1", "log-1")
+		in, err := o.runEgressInputs(t.Context(), profile, "claude", "claude", "", "ENG-1", "log-1")
+		require.NoError(t, err)
 		require.NotNil(t, in)
 		assert.Contains(t, in.Allow, "agent.example")
 	}

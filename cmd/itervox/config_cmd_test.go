@@ -154,3 +154,24 @@ func TestConfigSchemaPrintsPublishedSchema(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, string(published), out.String())
 }
+
+// TestConfigSetJudgesTheChangeNotTheProject: a change is refused only when
+// it is what stops the workflow from loading. A project with process
+// isolation in directory mode (refused by the daemon at its start, run by
+// itervox run) still takes an unrelated change; a change that turns
+// worktree mode off under an isolated profile is refused and undone.
+func TestConfigSetJudgesTheChangeNotTheProject(t *testing.T) {
+	wf, _ := configProject(t, "agent:\n  isolation: process\n", "")
+	var out, errOut bytes.Buffer
+	require.Equal(t, 0, configCmd([]string{"set", "agent.max_retries", "3", "--workflow", wf}, &out, &errOut), errOut.String())
+	cfg, err := config.LoadWith(wf, config.LoadOptions{OwnWorkspaces: true})
+	require.NoError(t, err)
+	assert.Equal(t, 3, cfg.Agent.MaxRetries)
+
+	wf, _ = configProject(t, "agent:\n  isolation: process\nworkspace:\n  worktree: true\n", "")
+	errOut.Reset()
+	assert.Equal(t, 1, configCmd([]string{"set", "workspace.worktree", "false", "--workflow", wf}, &out, &errOut))
+	assert.Contains(t, errOut.String(), "does not load with this change, so it was not made")
+	_, err = config.Load(wf)
+	require.NoError(t, err, "the change was undone")
+}

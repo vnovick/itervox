@@ -140,7 +140,7 @@ func Command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		cmd.Err = errNoDir
 		return cmd
 	}
-	guard(cmd, dir, args)
+	guard(ctx, cmd, dir, args)
 	return cmd
 }
 

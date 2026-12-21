@@ -40,10 +40,12 @@ func reviewRepo(t *testing.T) (ws string, git func(dir string, args ...string) s
 
 func changesAfter(t *testing.T, ws string, act func()) []string {
 	t.Helper()
-	before, ok := captureReviewerBranchState(context.Background(), ws)
+	before, ok, err := captureReviewerBranchState(context.Background(), ws)
+	require.NoError(t, err)
 	require.True(t, ok)
 	act()
-	after, ok := captureReviewerBranchState(context.Background(), ws)
+	after, ok, err := captureReviewerBranchState(context.Background(), ws)
+	require.NoError(t, err)
 	require.True(t, ok)
 	return reviewerChanges(context.Background(), ws, before, after)
 }
@@ -144,7 +146,7 @@ func TestReviewerBaselineSurvivesARetry(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, first.Head, again.Head, "the retry reuses the first baseline")
-	now, _ := captureReviewerBranchState(context.Background(), ws)
+	now, _, _ := captureReviewerBranchState(context.Background(), ws)
 	assert.NotEmpty(t, reviewerChanges(context.Background(), ws, again, now), "the earlier commit is still flagged")
 
 	// A new review round never reuses a file left by an abandoned one.

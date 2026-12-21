@@ -691,10 +691,15 @@ func TestRunRefusesAnExplicitCheckoutForASandboxedProfile(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(config.LocalSettingsPath(filepath.Join(r.repo, "WORKFLOW.md")),
 		[]byte(`{"agent": {"isolation_allow_directory_mode": true}}`), 0o644))
+	// With the opt-out the run works in the checkout itself: it moves the
+	// checkout onto the issue branch and makes no worktree. (Whether the
+	// turn then starts depends on the machine's sandbox and is not checked.)
+	r.mt.SetIssueState("1", "Todo")
 	code, out, errOut = r.run("", "--issue", "ENG-1", "--worktree=false")
-	require.Equal(t, runExitOK, code, "stdout:\n%s\nstderr:\n%s", out, errOut)
-	assert.Contains(t, out, "Nothing to do")
-	assert.Contains(t, errOut, "agent.isolation_allow_directory_mode lets (default) run with isolation: process in the checkout itself")
+	assert.Contains(t, errOut, "agent.isolation_allow_directory_mode lets (default) run with isolation: process in the checkout itself",
+		"exit %d\nstdout:\n%s\nstderr:\n%s", code, out, errOut)
+	assert.Equal(t, "itervox/eng-1", rigGit(t, r.repo, "rev-parse", "--abbrev-ref", "HEAD"), "the run used the checkout")
+	assert.NoDirExists(t, filepath.Join(r.repo, ".itervox", "run", "worktrees", "ENG-1"), "and made no worktree")
 }
 
 // TestRunWorksInAWorktreeForASandboxedProfile: with a profile under
@@ -747,4 +752,24 @@ func TestRunWorktreeGitNamesTheCheckoutsRepository(t *testing.T) {
 	assert.Contains(t, r.remoteFiles("itervox/eng-1"), "feature.txt")
 	_, err := os.Stat(marker)
 	assert.True(t, os.IsNotExist(err), "the agent's core.fsmonitor never ran")
+}
+
+// TestRunInASparseCheckoutSaysWhyAndFails: a checkout that turns on
+// per-worktree settings (as `git sparse-checkout set` does) is one whose
+// worktrees itervox does not run git in. The run fails before the agent
+// starts and says why; it never reports success with "no changes to
+// propose" and leaves the agent's commits unpushed.
+func TestRunInASparseCheckoutSaysWhyAndFails(t *testing.T) {
+	var turns int
+	r := newRunRig(t, "", "", func(rt runTurn) (agent.TurnResult, error) {
+		turns++
+		return implementerTurn()(rt)
+	})
+	rigGit(t, r.repo, "config", "extensions.worktreeConfig", "true")
+	code, out, errOut := r.run("", "--issue", "ENG-1", "--worktree", "--json")
+	assert.NotEqual(t, runExitOK, code, "stdout:\n%s\nstderr:\n%s", out, errOut)
+	assert.NotContains(t, out, `"status":"succeeded"`)
+	assert.Contains(t, out+errOut, "extensions.worktreeConfig")
+	assert.Zero(t, turns, "the agent never started")
+	assert.Empty(t, r.prCalls())
 }

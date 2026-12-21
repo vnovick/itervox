@@ -12,6 +12,7 @@ import (
 	"github.com/vnovick/itervox/internal/attest"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
+	"github.com/vnovick/itervox/internal/gitexec"
 )
 
 // Signed checks: agent.profiles.<name>.verify. require_evidence (#80) asks
@@ -143,11 +144,18 @@ func (o *Orchestrator) runVerifyChecks(ctx context.Context, wsPath string, run v
 
 	seal := attest.NewSeal(ctx, wsPath, verifyTreeExcludes)
 	stamp(&seal)
-	if v.ok() && seal.TreeHash != "" {
-		for _, r := range v.Records {
-			if r.TreeHash != seal.TreeHash {
-				v.Failed = append(v.Failed, fmt.Sprintf("`%s`: the working tree changed while the checks ran (the check ran on tree %s, the run ends on %s); a check must not modify tracked or untracked, non-ignored files", r.Name, shortHash(r.TreeHash), shortHash(seal.TreeHash)))
-				break
+	if v.ok() {
+		if _, err := gitexec.EnvironFor(wsPath); err != nil {
+			// The daemon no longer runs git in the worktree (its .git was
+			// changed while the checks ran): the tree they ran on cannot be
+			// compared with the one the run ends on.
+			v.Failed = append(v.Failed, fmt.Sprintf("the working tree cannot be sealed (%v)", err))
+		} else if seal.TreeHash != "" {
+			for _, r := range v.Records {
+				if r.TreeHash != seal.TreeHash {
+					v.Failed = append(v.Failed, fmt.Sprintf("`%s`: the working tree changed while the checks ran (the check ran on tree %s, the run ends on %s); a check must not modify tracked or untracked, non-ignored files", r.Name, shortHash(r.TreeHash), shortHash(seal.TreeHash)))
+					break
+				}
 			}
 		}
 	}
