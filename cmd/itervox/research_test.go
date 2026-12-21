@@ -699,7 +699,7 @@ func TestResearchPlanTextShowsWhatTheHandoffShows(t *testing.T) {
 		},
 	}
 	text := researchPlanText(p)
-	handoff := issueplan.RenderHandoff(p)
+	handoff := issueplan.RenderHandoff(p, nil)
 	for _, want := range []string{"Outbox (changed) → Tracker (post) [new]", "b (the planner's recommendation", "(size S, changes shared code)"} {
 		assert.Contains(t, handoff, want)
 		assert.Contains(t, text, want, "research shows what the handoff shows")
