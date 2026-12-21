@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -211,6 +212,7 @@ func (f *fakeSlack) ephemeralsSnapshot() []ephemeralMsg {
 type memberCall struct {
 	Method, Path string
 	Body         string
+	Caller       string // hub.CallerFrom: the person the call was for
 }
 
 // fakeProject is one member behind fakeMembers.
@@ -285,7 +287,7 @@ func (m *fakeMembers) Member(project string) (hub.MemberRef, bool) {
 	return p.ref, true
 }
 
-func (m *fakeMembers) Call(_ context.Context, ref hub.MemberRef, method, path string, body any) (int, []byte, error) {
+func (m *fakeMembers) Call(ctx context.Context, ref hub.MemberRef, method, path string, body any) (int, []byte, error) {
 	p := m.project(ref.Project)
 	if p == nil || p.ref.Workflow != ref.Workflow {
 		return 0, nil, hub.ErrMemberActionRefused
@@ -302,7 +304,7 @@ func (m *fakeMembers) Call(_ context.Context, ref hub.MemberRef, method, path st
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.calls = append(p.calls, memberCall{Method: method, Path: path, Body: string(raw)})
+	p.calls = append(p.calls, memberCall{Method: method, Path: path, Body: string(raw), Caller: hub.CallerFrom(ctx)})
 	parts := strings.Split(path, "/") // "", api, v1, issues|sessions, id, verb
 	switch {
 	case method == http.MethodGet && len(parts) == 6 && parts[3] == "issues" && parts[5] == "context":
@@ -340,6 +342,23 @@ func (m *fakeMembers) Call(_ context.Context, ref hub.MemberRef, method, path st
 		return http.StatusAccepted, []byte(`{"ok":true}`), nil
 	case method == http.MethodPost && len(parts) == 6 && parts[3] == "sessions" && parts[5] == "message":
 		return http.StatusAccepted, []byte(`{"message":{}}`), nil
+	case method == http.MethodPost && len(parts) == 6 && parts[3] == "issues" && parts[5] == "cancel":
+		if !p.live[parts[4]] {
+			return http.StatusNotFound, []byte(`{"error":{"code":"not_running"}}`), nil
+		}
+		delete(p.live, parts[4])
+		return http.StatusOK, []byte(`{"cancelled":true}`), nil
+	case method == http.MethodPost && path == "/api/v1/halt":
+		var stopped []string
+		for id, live := range p.live {
+			if live {
+				stopped = append(stopped, id)
+			}
+		}
+		slices.Sort(stopped)
+		clear(p.live)
+		resp, _ := json.Marshal(map[string]any{"dispatchPaused": map[string]any{"active": true, "halt": true, "stopped": stopped}})
+		return http.StatusOK, resp, nil
 	}
 	return http.StatusNotFound, nil, nil
 }

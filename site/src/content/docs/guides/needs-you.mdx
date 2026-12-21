@@ -35,6 +35,7 @@ dashboard, the terminal, the desktop app or your editor.
 | **Question** | An agent asked for input (`input_required`) | A reply: the agent resumes with it |
 | **Approval** | A command in `guardrails.approval_commands` | `approve` runs it once; any other reply rejects it |
 | **Pipeline change** | A push that changes `guardrails.lanes.human` files | `approve` lets it through once; any other reply rejects it |
+| **Needs a person** | A [PR lane](/guides/automations/#pr-lanes)'s fix loop reached its round cap on a head (the only source: an agent's run cannot raise one). No run waits: the issue keeps running | **Dismiss** when you have looked: it is not raised again for that head. A new head on the pull request clears it too |
 
 Each row shows how long it has waited, the issue (and its title when the
 daemon knows it), the kind, and the one line it is stuck on.

@@ -244,12 +244,15 @@ Commands:
              --interval 2s   refresh interval; --once prints once and exits
   logs    print an issue's run log; -f keeps following new lines
              itervox logs [-f] <issue>
-  pause    <issue>         stop the issue's agent and pause the issue
+  pause    <issue> [--reason r]
+                           stop the issue's agent and pause the issue
   resume   <issue>         resume a paused issue
   pause    [--reason r] [--for 2h]
                            pause ALL dispatch: running agents continue,
                            nothing new starts (until resume, or --for)
-  resume                   resume all dispatch
+  resume                   resume all dispatch, or end a halt
+  halt     [--reason r]    stop every running agent now and start nothing
+                           until resume; survives a restart
   dispatch <issue>         move the issue to the first active state
   workers  <n>             set max_concurrent_agents (saved to WORKFLOW.md)
   reply    <issue> <text>  answer an agent's question

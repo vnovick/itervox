@@ -209,6 +209,7 @@ var readByHand = []string{
 	"agent.backend_fallback",
 	"automations",
 	"packs",
+	"pr_lanes",
 	"tracker.filter",
 	"tracker.sync",
 	"server.allow_unauthenticated_lan",

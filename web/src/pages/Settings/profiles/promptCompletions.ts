@@ -92,6 +92,10 @@ export const TRIGGER_VARIABLES: readonly Completion[] = [
   v('trigger.previous_mergeable_state', 'mergeable_state before the change'),
   v('trigger.review_author', 'Review author login (pr_review_submitted)'),
   v('trigger.review_state', 'Review state, e.g. changes_requested'),
+  v('trigger.events', 'Events a PR lane coalesced into this run'),
+  v('trigger.round', "The PR lane's round on this PR, from 1"),
+  v('trigger.rounds_by_kind', 'PR lane rounds so far per kind'),
+  v('trigger.previous_runs_on_head', 'PR lane runs already on this head'),
 ];
 
 const f = (label: string, detail: string): Completion => ({

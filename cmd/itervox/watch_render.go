@@ -85,10 +85,13 @@ func (w *watcher) approveCommandLine(identifier string) string {
 // prompt is one request waiting for a human.
 type prompt struct {
 	Identifier string `json:"identifier"`
-	// Kind is "input" (a question) or "approval" (a guardrail approval).
+	// Kind is "input" (a question), "approval" (a guardrail approval) or
+	// "needs_person" (#389: an item no run waits on, dismissed in the
+	// dashboard).
 	Kind    string `json:"kind"`
 	Context string `json:"context"`
 	// Command answers it; Reject (approvals only) refuses it with a reason.
+	// Empty for a needs-person item: nothing answers it.
 	Command string `json:"command"`
 	Reject  string `json:"reject,omitempty"`
 	// WaitingSince is when the request started waiting (RFC 3339, UTC);
@@ -177,6 +180,10 @@ func (w *watcher) prompts(st *watchState) []prompt {
 				Command: w.replyCommand(n.Identifier), WaitingSince: since, Draft: draftOf(n.Suggestion)})
 			continue
 		}
+		if n.Kind == server.NeedsYouNeedsPerson { // #389: no run waits; never an approval
+			out = append(out, prompt{Identifier: n.Identifier, Kind: "needs_person", Context: summary, WaitingSince: since})
+			continue
+		}
 		pr := prompt{Identifier: n.Identifier, Kind: "approval", Context: summary,
 			Command: w.approveCommandLine(n.Identifier), Reject: w.command("reply", n.Identifier, `"<why not>"`),
 			WaitingSince: since, pipeline: n.Kind == server.NeedsYouPipelineChange}
@@ -204,6 +211,8 @@ func (w *watcher) renderPrompts(b *strings.Builder, ps []prompt, now time.Time, 
 			label, mark = "pipeline change", "!"
 		case pr.Kind == "approval":
 			label, mark = "approval", "!"
+		case pr.Kind == "needs_person":
+			label, mark = "needs a person", "*"
 		}
 		wait := ""
 		if live && pr.WaitingSince != nil {
@@ -218,6 +227,10 @@ func (w *watcher) renderPrompts(b *strings.Builder, ps []prompt, now time.Time, 
 			fmt.Fprintf(b, "      %s %s\n", w.p.c(sgrDim, "why:"), r)
 		}
 		w.renderDraft(b, pr.Draft)
+		if pr.Command == "" {
+			fmt.Fprintf(b, "      %s %s\n", w.p.c(sgrYellow, "→"), w.p.c(sgrDim, "the issue keeps running; dismiss it in the dashboard's Needs you"))
+			continue
+		}
 		fmt.Fprintf(b, "      %s %s\n", w.p.c(sgrYellow, "→"), w.p.c(sgrBold, pr.Command))
 		if pr.Reject != "" {
 			fmt.Fprintf(b, "      %s\n", w.p.c(sgrDim, "to refuse it: "+pr.Reject))
@@ -289,6 +302,9 @@ func (w *watcher) renderStatus(s *watchState, now time.Time, live bool) string {
 	}
 	if dp := s.DispatchPaused; dp != nil { // #213
 		line := "ALL DISPATCH PAUSED — running agents continue, nothing new starts"
+		if dp.Halt { // #375
+			line = "HALTED — every agent was stopped, nothing starts"
+		}
 		if dp.Reason != "" {
 			line += ": " + redactLine(dp.Reason)
 		}

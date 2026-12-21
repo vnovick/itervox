@@ -40,6 +40,7 @@ type watchState struct {
 	// DispatchPaused is the daemon-wide dispatch pause (#213), nil when none.
 	DispatchPaused *struct {
 		Reason string `json:"reason"`
+		Halt   bool   `json:"halt"` // #375
 	} `json:"dispatchPaused"`
 }
 

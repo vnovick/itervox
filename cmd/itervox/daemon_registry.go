@@ -77,6 +77,52 @@ type daemonRecord struct {
 	// Source is how `status` found the daemon: "registry", or "process_scan"
 	// for a daemon started by a binary older than the registry. Not stored.
 	Source string `json:"source"`
+	// DispatchPaused is the daemon's dispatch pause or halt (#213, #375),
+	// read by `status` from <logs_dir>/dispatch_paused.json, so it shows
+	// while the daemon restarts too. null when dispatch runs. Not stored.
+	DispatchPaused *statusPause `json:"dispatch_paused"`
+}
+
+// statusPause is daemonRecord.DispatchPaused.
+type statusPause struct {
+	Halt     bool       `json:"halt"`
+	Reason   string     `json:"reason,omitempty"`
+	By       string     `json:"by,omitempty"`
+	PausedAt *time.Time `json:"paused_at,omitempty"`
+	Until    *time.Time `json:"until,omitempty"`
+	Stopped  []string   `json:"stopped,omitempty"`
+}
+
+// readStatusPause reads the pause a daemon persisted in logsDir; nil when
+// none is active or the file cannot be read.
+func readStatusPause(logsDir string) *statusPause {
+	if logsDir == "" {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(logsDir, "dispatch_paused.json"))
+	if err != nil {
+		return nil
+	}
+	var f struct {
+		Active   bool      `json:"active"`
+		Halt     bool      `json:"halt"`
+		Reason   string    `json:"reason"`
+		By       string    `json:"by"`
+		PausedAt time.Time `json:"pausedAt"`
+		Until    time.Time `json:"until"`
+		Stopped  []string  `json:"stopped"`
+	}
+	if json.Unmarshal(data, &f) != nil || !f.Active {
+		return nil
+	}
+	p := &statusPause{Halt: f.Halt, Reason: f.Reason, By: f.By, Stopped: f.Stopped}
+	if !f.PausedAt.IsZero() {
+		p.PausedAt = &f.PausedAt
+	}
+	if !f.Until.IsZero() && !f.Halt {
+		p.Until = &f.Until
+	}
+	return p
 }
 
 // daemonRegistryDir is ~/.itervox/daemons.

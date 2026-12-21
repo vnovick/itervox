@@ -140,7 +140,13 @@ route table (viewer/operator routes only — fail closed). Every Slack action
 needs an allow-listed Slack user (`hub.slack.allowed_users`, empty = nobody),
 a value the hub signed (HMAC binding project, member, issue, run, kind), a
 still-pending request and a first use; a reply is provide-input with
-`via: "slack"`, never `fromAgent`. A drafted answer (`input_suggested`, a
+`via: "slack"`, never `fromAgent`. `/itervox stop` and `/itervox halt`
+(#375) need only the allow-listed user (no signed value: like `steer`, the
+target resolves to a current member) and reach the member's operator
+cancel and halt routes with `hub.WithCaller` naming the Slack user, which
+`MemberActions.Call` sends in the hub caller header (dropped when the
+member would not accept it); a member trusts that header only from a
+`KindHub` token. A drafted answer (`input_suggested`, a
 notification kind routed to Slack by default) is posted in its question's
 thread with a box that opens with the draft (`internal/hub/slack/drafts.go`);
 the box is signed like any reply box, and the channel's per-request message
@@ -464,6 +470,59 @@ only the event loop mutates them.
   `EventDispatchAutomation`, and `claimPREventDedup` in the event loop decides
   managed-ness, staleness and the once-per-event dedup. Persisted to
   `pr_events.json` by the ledger writer; pruned when the issue turns terminal.
+- `PRLanes` (#389) is each PR lane's state on each pull request (key
+  `<lane id>|<PR URL>`; `pr_lanes` is load-time config, NOT in the cfgMu
+  allowlist; a lane takes only rules of the four PR events, `cron` and
+  `tracker_comment_added` — `config.ValidatePRLanes` refuses any other
+  trigger, and `notePRLaneEvent` hands such a dispatch back, so it goes on
+  as if in no lane). After the dedup claims, `dispatchOrQueueAutomation`
+  hands a lane automation's dispatch to `notePRLaneEvent` (the PR is the
+  trigger's for the four PR events, else the issue's managed PR; a test
+  fire, or no PR, goes on as before) as a pending event (bounded, 50);
+  `pumpPRLane` (on the event, each tick, and after the events that drain
+  the automation queue) starts ONE run per PR through `admitAutomation`, so
+  every gate applies: when nothing of the lane is in flight (`RunID` with
+  the issue it runs for, `RunIssueID`, never changed by a later event; or
+  the queue entry `QueueID`) and the coalesce window passed or the events
+  arrived during the previous run. The run carries every pending event
+  (`trigger.events`), `Round`, `RoundsByKind` and `PreviousRunsOnHead`, and
+  the whole issue (as the automation queue keeps it). It is linked to its
+  lane by `AutomationDispatch.PRLane` → `RunEntry.PRLane` →
+  `RunRecord.PRLane` (`startRun` records the run ID on the lane,
+  `notePRLaneRunStarted`), never a side map. **Rounds come from what the
+  worker measured** (`run_pr_heads.go`, worker goroutine, git through
+  gitexec in the run's worktree, only with `pr_lanes` configured): the
+  branch head on the remote before the first turn (`RunEntry.StartHeadSHA`)
+  and at the exit, on EVERY outcome (`HeadSHA`), the run's commits
+  (`OwnHeads`, first parent, ≤ 32) and its pull request (`HeadPRURL`). The
+  lane's run is a round when the two heads differ (RunHead only when the
+  start is unknown); its own exit (`settlePRLaneExit`, not reconcile's stop
+  event) decides it, and stall detection's head-less exit leaves it open
+  (`OpenRoundRunID`) for the worker's own exit. Every itervox run's exit —
+  any outcome, a superseded one's too — adds its heads to the lanes of its
+  PR or issue (`notePRLaneExitHeads`): a seen head is never a person's push
+  and never moves `LastHead`; the lane's own runs' heads (`LaneHeads`)
+  never fire its `pr_synchronized` rule. `Heads` and `LaneHeads` are
+  bounded (64 each). `releasePRLaneGone` frees a lane whose run or queue
+  entry vanished unseen (a restart). A head never seen, first seen while no
+  run of the issue is live, is a person's push: it resets the rounds. A
+  capped kind starts nothing and raises a needs-person item. Persisted to
+  `pr_lanes.json` by the ledger writer; pruned when the issue turns
+  terminal.
+- `NeedsPerson` (#389) holds the items that wait on a person without
+  pausing their issue (dispatch never reads them), keyed by (issue, kind,
+  text hash, head). Their only source is a PR lane's round cap, with a
+  sentence the daemon writes; an agent's run cannot raise one (#387's
+  run-output marker is not implemented). `raiseNeedsPerson` dedupes and
+  emits the `needs_person` feed event (hub kind `needs_person`); cleared by a
+  new head on the PR or the issue turning terminal. `EventDismissNeedsPerson`
+  (`DismissNeedsPerson` from
+  `POST /api/v1/issues/{identifier}/needs-person/{key}/dismiss`, operator)
+  only sets `DismissedAt`: the item is shown nowhere but keeps its key, so
+  the same item is not raised again for that head. Bounded (200, dismissed
+  items dropped first), persisted to
+  `needs_person.json` by the ledger writer; the snapshot lists them
+  (`needsPerson`) and the Needs you lane shows each as a `needs-person` row.
 - `PROutcomes` (cost and outcome visibility) is the PR outcome ledger, per PR
   URL: `open` → `merged` / `closed` (unmerged, can be reopened) → `reverted`
   (final). A run's exit that carries a PR records it open
@@ -533,7 +592,26 @@ only the event loop mutates them.
   event). While active `AvailableSlots` is 0, `fireRetries` keeps retries
   due, `dispatchRun` holds the issue as a retry and `dispatchReviewer` records
   a `PendingReview` (reason `dispatch_paused`); running agents continue.
-  Persisted to `dispatch_paused.json` via the ledger writer.
+  Persisted to `dispatch_paused.json` via the ledger writer. A **halt**
+  (#375, `Orchestrator.Halt`, `POST /api/v1/halt`) is the same pause with
+  `Halt`, `By` and `Stopped` set, applied by `haltDispatch` in the loop: it
+  submits the pause before cancelling every running worker through the
+  user-cancel path (each exit pauses the issue with `PauseReasonHalted`
+  and the halt's note), and `Halt` returns only after flushing that ledger.
+  A halt has no `Until`, a plain pause never changes it, and only
+  `ResumeDispatch` ends it; the issues it stopped stay paused. While
+  halted, the loop starts no project brief refresh and hands no issue to
+  the plan-required hook, lessons draft from the template, and the
+  planner and the dependency analyzer refuse with `server.ErrHalted`
+  (they read `Orchestrator.Halted()`, the published snapshot). Sessions
+  started with **New session** are not workers and are left alone.
+- `PauseNotes` (#375) holds a person's note on a paused issue (reason, who
+  asked, when): from `StopIssue` (a stop with a reason, staged off the
+  loop in `stopNotes` until the cancel's exit is applied) or the halt that
+  stopped it. Event-loop state, cleared with the issue's pause reason,
+  persisted beside `paused.json` (`paused.json.notes.json`, ledger writer)
+  and restored only for issues still paused. `By` is redacted below
+  operator (`scope_redact.go`), as is `DispatchPaused.By`.
 - `RunContexts` (#215) is event-loop state keyed by run ID: what a run is
   doing (last step, last tool call — never tool output — counts). Workers
   send the debounced `EventRunContext` (at most 1/s per run plus one per
@@ -834,7 +912,9 @@ event-loop state. Do not mirror it into `orchestrator.State`.
   and keeps the summary on `CompletedRun.Resources`. The snapshot builder,
   the run context and `/metrics` read copies. The low-disk guard
   (`cmd/itervox/sysmon_wire.go`) pauses through `PauseDispatch` with the
-  reason prefix `Low disk space` and only ever resumes that pause.
+  reason prefix `Low disk space` and only ever resumes that pause, through
+  `ResumeOwnDispatchPause`: the event loop ends only a plain pause with that
+  prefix, never a halt (#375) or a pause that replaced the guard's.
 
 ### `cfgMu` guards exactly these fields (and nothing else)
 
@@ -886,8 +966,9 @@ front-matter key is reported as a conflict.
 
 - **Layered sections** (`config.LayeredSections`): `agent`, `automations`
   (a list section, `config.ListSections`: a file sets the whole list),
-  `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `packs` (a list
-  section too), `polling`, `server`, `tracker`, `workspace`.
+  `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `packs` and
+  `pr_lanes` (#389; list sections too), `polling`, `related`, `server`,
+  `tracker`, `workspace`.
   Every key the loader reads in them has a `config.SettingFields` entry (the
   published schema and the Settings page come from it; the schema tests fail
   otherwise — regenerate with `make settings-schema`).

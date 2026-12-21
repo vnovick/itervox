@@ -181,6 +181,7 @@ func buildSnapFunc(orch *orchestrator.Orchestrator, tr tracker.Tracker, cfg *con
 			Retrying:                     retrying,
 			Paused:                       paused,
 			PauseReasons:                 pauseReasonsMap(s), // M6-close BH-M6-3
+			PauseNotes:                   pauseNotesMap(s),   // #375
 			MaxConcurrentAgents:          orch.MaxWorkers(),
 			MaxRetries:                   orch.MaxRetriesCfg(),
 			FailedState:                  orch.FailedStateCfg(),
@@ -259,7 +260,7 @@ func buildSnapFunc(orch *orchestrator.Orchestrator, tr tracker.Tracker, cfg *con
 			// CORE-175 — operator acks of worker failures + the capability
 			// that makes the dashboard offer the action.
 			FailureAcks:  failureAckRows(s),
-			Capabilities: []string{server.CapabilityFailureAck, server.CapabilityDispatchPause, server.CapabilityRunContext, server.CapabilityChangeReview, server.CapabilityReviewContinue, server.CapabilityIssueEvidence, server.CapabilityIssuePlan},
+			Capabilities: []string{server.CapabilityFailureAck, server.CapabilityDispatchPause, server.CapabilityHalt, server.CapabilityRunContext, server.CapabilityChangeReview, server.CapabilityReviewContinue, server.CapabilityIssueEvidence, server.CapabilityIssuePlan},
 			// #213 — the daemon-wide dispatch pause and the feed head.
 			DispatchPaused: dispatchPauseRow(s.DispatchPaused),
 			FeedSeq:        s.FeedSeq,
@@ -279,7 +280,9 @@ func buildSnapFunc(orch *orchestrator.Orchestrator, tr tracker.Tracker, cfg *con
 		// surface visually even when no automation guards against them.
 		staleAfter := longestInputRequiredMaxAge(orch.AutomationsCfg(), 24*time.Hour)
 		snap.InputRequired = sortedInputRequiredRows(s.InputRequiredIssues, s.PendingInputResumes, staleAfter, now)
-		snap.NeedsYou = server.BuildNeedsYou(snap.InputRequired, issueTitles(snap.Running, snap.History), snap.ProjectName)
+		snap.NeedsPerson = needsPersonRows(s.NeedsPerson) // #389
+		snap.PRLanes = prLaneRows(s.PRLanes)              // #389
+		snap.NeedsYou = server.BuildNeedsYouLane(snap.InputRequired, snap.NeedsPerson, issueTitles(snap.Running, snap.History), snap.ProjectName)
 		// Surface in-flight WORKFLOW.md reload failures (T-26). nil when valid.
 		snap.ConfigInvalid = loadConfigInvalid()
 		snap.PolicyChanged = loadPolicyAlert()

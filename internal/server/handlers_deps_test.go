@@ -358,3 +358,21 @@ func TestHandleDepsAnalyze_DrainingReturns409(t *testing.T) {
 	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), `"draining"`)
 }
+
+// TestDepsAnalyzeRefusedWhileHalted (#375): an analysis refused because the
+// daemon is halted answers 409 {"code":"halted"}.
+func TestDepsAnalyzeRefusedWhileHalted(t *testing.T) {
+	da := &fakeDepsAnalyzer{
+		defaultProfile: "deps-analyzer",
+		enqueueFn: func(string, string) (string, time.Time, error) {
+			return "", time.Time{}, server.ErrHalted
+		},
+	}
+	srv := newDepsTestServer(t, da)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/deps/analyze", nil)
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"halted"`)
+	assert.Contains(t, w.Body.String(), "itervox resume")
+}

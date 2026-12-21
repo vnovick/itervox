@@ -213,3 +213,28 @@ func TestWatchNeedsYouShowsTheDraftReadOnly(t *testing.T) {
 
 	_ = server.NeedsYouQuestion // the lane kind the draft rides on
 }
+
+// TestWatchNeedsYouShowsANeedsPersonItem (#389): a needs-person row is
+// listed as one, never as an approval, with no command that would answer
+// another request of the same issue.
+func TestWatchNeedsYouShowsANeedsPersonItem(t *testing.T) {
+	state := map[string]any{
+		"maxConcurrentAgents": 2,
+		"inputRequired": []any{
+			map[string]any{"identifier": "ENG-1", "state": "input_required", "context": "Which DB?", "queuedAt": "2026-10-22T10:00:00Z"},
+		},
+		"needsYou": []any{
+			map[string]any{"kind": "needs-person", "identifier": "ENG-1", "key": "k1", "waitingSince": "2026-10-22T09:00:00Z",
+				"summary": "PR https://github.com/acme/app/pull/42 reached its round cap for ci at h3: a person needs to look."},
+			map[string]any{"kind": "question", "identifier": "ENG-1", "summary": "Which DB?", "waitingSince": "2026-10-22T10:00:00Z"},
+		},
+	}
+	d := needsYouDaemon(t, state)
+	code, out, errOut := runClient(t, t.Context(), d, "watch", "--once", "--since", "0")
+	require.Equal(t, 0, code, errOut)
+	block := out[strings.Index(out, "NEEDS YOU"):]
+	assert.Regexp(t, `\* ENG-1 +\S+ +needs a person: PR https://github.com/acme/app/pull/42 reached its round cap for ci at h3`, block)
+	assert.Contains(t, block, "the issue keeps running; dismiss it in the dashboard's Needs you")
+	assert.Equal(t, 1, strings.Count(block, "itervox reply"), "only the question has an answer command")
+	assert.NotContains(t, block, "itervox approve", "a needs-person item is never an approval")
+}
