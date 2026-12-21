@@ -83,6 +83,11 @@ type IsolationInputs struct {
 	ExtraDeny  []string
 	// PatchOut is push: daemon: IsolationPatchOutHomeDeny is denied too.
 	PatchOut bool
+	// AllowWritableRepository is agent.isolation_allow_directory_mode: the
+	// sandbox may start in a workspace that holds a git repository
+	// Itervox's own git may use (gitexec.RepositoryInReach), the risk that
+	// opt-out accepts. Without it PrepareIsolation refuses there.
+	AllowWritableRepository bool
 	// WorkflowFile is the daemon's WORKFLOW.md (protected like
 	// IsolationProjectProtect); empty means ProjectDir/WORKFLOW.md.
 	WorkflowFile string

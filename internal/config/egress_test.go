@@ -92,8 +92,12 @@ func TestEgressRefusesBadValues(t *testing.T) {
 		"profile entry":   "agent:\n  isolation: process\n  profiles:\n    p:\n      command: claude\n      egress_allow: [\"a b\"]\n",
 		"bad port number": "agent:\n  isolation: process\n  egress_allow: [\"example.com:70000\"]\n",
 	} {
-		_, err := config.Load(workflowWithContent(t, minimalV2WithProfileFiles(t, body)))
-		assert.Error(t, err, name)
+		// Worktree mode, so the daemon's workspace-mode check passes and the
+		// egress value is what is refused.
+		_, err := config.Load(workflowWithContent(t, minimalV2WithProfileFiles(t, body+worktreeMode)))
+		require.Error(t, err, name)
+		assert.NotErrorIs(t, err, config.ErrIsolationInDirectoryMode, name)
+		assert.Contains(t, err.Error(), "egress", name)
 	}
 }
 
