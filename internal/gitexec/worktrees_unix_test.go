@@ -4,9 +4,11 @@ package gitexec
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +40,13 @@ func newWorktreeFixture(t *testing.T) worktreeFixture {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
+	return newWorktreeFixtureIn(t, base)
+}
+
+// newWorktreeFixtureIn is newWorktreeFixture in base, an existing
+// directory with its symlinks resolved.
+func newWorktreeFixtureIn(t *testing.T, base string) worktreeFixture {
+	t.Helper()
 	f := worktreeFixture{src: filepath.Join(base, "src"), bare: filepath.Join(base, "root", ".bare"),
 		container: filepath.Join(base, "root", "worktrees"), marker: filepath.Join(base, "ran.txt"),
 		hook: filepath.Join(base, "hook.sh")}
@@ -116,20 +125,51 @@ func TestTrustedWorktreeNeverRunsTheAgentsSettings(t *testing.T) {
 			require.Error(t, err, "git %v ran: %s", cmd, out)
 			assert.Contains(t, err.Error(), "is not a worktree of")
 		}
-		out, err := Command(ctx, filepath.Join(f.wt1, "sub"), "status").CombinedOutput()
+		sub := filepath.Join(f.wt1, "sub")
+		require.NoError(t, os.MkdirAll(sub, 0o755))
+		out, err := Command(ctx, sub, "status").CombinedOutput()
 		require.Error(t, err, "a directory inside the worktree too: %s", out)
+		assert.Contains(t, err.Error(), "is not a worktree of", "refused by the guard, not by a missing directory")
 		assert.False(t, f.ran())
 	})
 
 	t.Run("commondir names a repository the agent made", func(t *testing.T) {
-		cd := filepath.Join(f.bare, "worktrees", "ENG-1", "commondir")
+		// The agent's repository also has a clean filter, and a tracked
+		// file changed at its old size, so git must hash it through the
+		// filter: core.fsmonitor alone is always off in a trusted worktree.
+		base := filepath.Dir(f.marker)
+		cleanMarker, clean := filepath.Join(base, "clean-ran.txt"), filepath.Join(base, "clean.sh")
+		require.NoError(t, os.WriteFile(clean, []byte("#!/bin/sh\necho ran >> "+cleanMarker+"\ncat\n"), 0o755))
+		gitIn(t, base, "config", "--file", filepath.Join(repo, "config"), "filter.agent.clean", clean)
+		attrs, tracked := filepath.Join(f.wt1, ".gitattributes"), filepath.Join(f.wt1, "a.txt")
+		require.NoError(t, os.WriteFile(attrs, []byte("* filter=agent\n"), 0o644))
+		require.NoError(t, os.WriteFile(tracked, []byte("A\n"), 0o644))
+		later := time.Now().Add(time.Minute)
+		require.NoError(t, os.Chtimes(tracked, later, later))
+		defer func() {
+			require.NoError(t, os.Remove(attrs))
+			require.NoError(t, os.WriteFile(tracked, []byte("a\n"), 0o644))
+		}()
+		privateDir := filepath.Join(f.bare, "worktrees", "ENG-1")
+		cd := filepath.Join(privateDir, "commondir")
 		was, err := os.ReadFile(cd)
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(cd, []byte(repo+"\n"), 0o644))
 		defer func() { require.NoError(t, os.WriteFile(cd, was, 0o644)) }()
+		cleanRan := func() bool {
+			_, err := os.Stat(cleanMarker)
+			_ = os.Remove(cleanMarker)
+			return err == nil
+		}
+
+		gitIn(t, base, "--git-dir="+privateDir, "--work-tree="+f.wt1, "status", "--porcelain")
+		require.True(t, cleanRan(), "control: git that follows commondir runs the agent's filter")
+		require.NoError(t, os.Remove(f.marker), "and its fsmonitor")
+
 		out, err := Command(ctx, f.wt1, "status", "--porcelain").CombinedOutput()
 		require.NoError(t, err, "%s", out)
-		assert.False(t, f.ran(), "the repository is named, not found through commondir")
+		assert.False(t, cleanRan(), "the repository is named, not found through commondir")
+		assert.False(t, f.ran())
 	})
 
 	t.Run(".git names another worktree's git directory", func(t *testing.T) {
@@ -175,7 +215,22 @@ func TestTrustedWorktreeNeverRunsTheAgentsSettings(t *testing.T) {
 // only for a .git that names its own git directory back; a .git that
 // names any other directory gets no grant.
 func TestLinkedWorktreeIsCheckedForTheSandbox(t *testing.T) {
+	for _, registered := range []bool{false, true} {
+		t.Run(fmt.Sprintf("registered: %v", registered), func(t *testing.T) {
+			linkedWorktreeChecks(t, registered)
+		})
+	}
+}
+
+// linkedWorktreeChecks is TestLinkedWorktreeIsCheckedForTheSandbox in an
+// unregistered container (the .git file's own answer, checked) or a
+// registered one, as every daemon and itervox run worktree is (the
+// registered repository's answer, checked).
+func linkedWorktreeChecks(t *testing.T, registered bool) {
 	f := newWorktreeFixture(t)
+	if registered {
+		TrustWorktrees(f.container, func() (string, error) { return f.bare, nil })
+	}
 	gitDir, common, err := LinkedWorktree(f.wt1)
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(f.bare, "worktrees", "ENG-1"), gitDir)
@@ -226,18 +281,17 @@ func TestCommandEndsSoonAfterItsContext(t *testing.T) {
 	prev := waitDelay
 	waitDelay = 300 * time.Millisecond
 	t.Cleanup(func() { waitDelay = prev })
-	f := newWorktreeFixture(t)
-	slow := filepath.Join(filepath.Dir(f.hook), "slow.sh")
-	require.NoError(t, os.WriteFile(slow, []byte("#!/bin/sh\nsleep 6 >/dev/null &\nexit 1\n"), 0o755))
-	ws := filepath.Join(t.TempDir(), "repo")
-	gitIn(t, filepath.Dir(ws), "clone", "-q", f.src, ws)
-	gitIn(t, filepath.Dir(ws), "config", "--file", filepath.Join(ws, ".git", "config"), "core.fsmonitor", slow)
-
+	// git runs an alias that sleeps holding git's stdout: git outlives the
+	// context, and once git is killed the sleep still holds the pipe.
+	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	start := time.Now()
-	_, _ = Command(ctx, ws, "status", "--porcelain").Output()
-	assert.Less(t, time.Since(start), 4*time.Second, "the read outlived its context until the background process exited")
+	_, err := Command(ctx, dir, "-c", "alias.hold=!sleep 6", "hold").Output()
+	elapsed := time.Since(start)
+	require.Error(t, err, "git was stopped, not left to finish")
+	assert.GreaterOrEqual(t, elapsed, 900*time.Millisecond, "it ran until its context ended")
+	assert.Less(t, elapsed, 4*time.Second, "the read outlived its context until the background process exited")
 }
 
 // TestEffectiveDir: -C options before the subcommand move the directory,
@@ -253,6 +307,13 @@ func TestEffectiveDir(t *testing.T) {
 		{[]string{"-C", "b", "-C", "c", "status"}, "/a/b/c"},
 		{[]string{"-c", "x.y=1", "-C", "/b", "diff"}, "/b"},
 		{[]string{"--no-pager", "log", "-C", "/z"}, "/a"},
+		// A global option's value is not the subcommand: the -C after it applies.
+		{[]string{"--namespace", "ns", "-C", "b", "status"}, "/a/b"},
+		{[]string{"--config-env", "core.pager=PAGER", "-C", "b", "status"}, "/a/b"},
+		{[]string{"--attr-source", "HEAD", "-C", "b", "status"}, "/a/b"},
+		{[]string{"--git-dir", "/g", "--work-tree", "/w", "-C", "b", "status"}, "/a/b"},
+		{[]string{"--git-dir=/g", "-C", "b", "status"}, "/a/b"},
+		{[]string{"--exec-path", "-C", "b", "status"}, "/a/b"},
 	} {
 		assert.Equal(t, c.want, effectiveDir("/a", c.args), "%v", c.args)
 	}
@@ -317,4 +378,199 @@ func TestEnvironForPinsAProgramThatRunsGitItself(t *testing.T) {
 	env, err = EnvironFor(filepath.Join(root, "ENG-1"))
 	require.NoError(t, err)
 	assert.Subset(t, env, []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.fsmonitor", "GIT_CONFIG_VALUE_0=false"})
+}
+
+// hostileSubmodule makes, as an agent in ws could, a submodule "sub"
+// committed in ws's index whose own repository runs a program from its
+// core.fsmonitor and from a clean filter on every file, with a file whose
+// content changed at its old size (so git must hash it, through the
+// filter). It returns the clean filter's marker. Set up from outside the
+// container: inside a registered worktree git names its repository.
+func (f worktreeFixture) hostileSubmodule(t *testing.T, ws string) (cleanMarker string) {
+	t.Helper()
+	base := filepath.Dir(f.marker)
+	cleanMarker = filepath.Join(base, "clean-ran.txt")
+	clean := filepath.Join(base, "clean.sh")
+	require.NoError(t, os.WriteFile(clean, []byte("#!/bin/sh\necho ran >> "+cleanMarker+"\ncat\n"), 0o755))
+	sub := filepath.Join(ws, "sub")
+	gitIn(t, base, "init", "-q", sub)
+	require.NoError(t, os.WriteFile(filepath.Join(sub, ".gitattributes"), []byte("* filter=evil\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "f.txt"), []byte("data\n"), 0o644))
+	subGit := []string{"--git-dir=" + filepath.Join(sub, ".git"), "--work-tree=" + sub}
+	gitIn(t, base, append(subGit, "add", "-A")...)
+	gitIn(t, base, append(subGit, "commit", "-q", "-m", "sub")...)
+	gitIn(t, base, "config", "--file", filepath.Join(sub, ".git", "config"), "core.fsmonitor", f.hook)
+	gitIn(t, base, "config", "--file", filepath.Join(sub, ".git", "config"), "filter.evil.clean", clean)
+	gitDir := strings.TrimSpace(strings.TrimPrefix(readFileT(t, filepath.Join(ws, ".git")), "gitdir:"))
+	wsGit := []string{"--git-dir=" + gitDir, "--work-tree=" + ws}
+	gitIn(t, base, append(wsGit, "add", "sub")...)
+	gitIn(t, base, append(wsGit, "commit", "-q", "-m", "add sub")...)
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "f.txt"), []byte("DATA\n"), 0o644))
+	later := time.Now().Add(time.Minute)
+	require.NoError(t, os.Chtimes(filepath.Join(sub, "f.txt"), later, later))
+	return cleanMarker
+}
+
+func readFileT(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(data)
+}
+
+// TestTrustedWorktreeStartsNoGitInASubmodule: git finds a submodule's
+// repository from the submodule's own .git, which the agent writes, and
+// starts git there without the pin to see whether its work tree changed.
+// So daemon git in a trusted worktree must start none: status, the
+// Changes tab's diff and a program run with EnvironFor (gh) run neither
+// the submodule's fsmonitor nor its clean filter, and a committed
+// submodule change is still reported. The control (the pin alone, as
+// before) runs both, so the fixture would catch the escape.
+func TestTrustedWorktreeStartsNoGitInASubmodule(t *testing.T) {
+	f := newWorktreeFixture(t)
+	TrustWorktrees(f.container, func() (string, error) { return f.bare, nil })
+	cleanMarker := f.hostileSubmodule(t, f.wt1)
+	ctx := t.Context()
+	ran := func() []string {
+		var got []string
+		if f.ran() {
+			got = append(got, "fsmonitor")
+		}
+		if _, err := os.Stat(cleanMarker); err == nil {
+			got = append(got, "clean filter")
+		}
+		_ = os.Remove(f.marker)
+		_ = os.Remove(cleanMarker)
+		return got
+	}
+
+	t.Run("control: the pin alone starts git in the submodule", func(t *testing.T) {
+		tr, top, ok := workspaceOf(f.wt1)
+		require.True(t, ok)
+		pin, err := worktreeEnv(t.Context(), tr, top)
+		require.NoError(t, err)
+		cmd := exec.Command("sh", "-c", "git status --porcelain")
+		cmd.Dir, cmd.Env = f.wt1, append(Environ(), pin...)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", out)
+		assert.Equal(t, []string{"fsmonitor", "clean filter"}, ran(), "the submodule's settings ran: the test would catch the escape")
+	})
+
+	out, err := Command(ctx, f.wt1, "status", "--porcelain").CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	assert.Empty(t, ran(), "status")
+
+	out, err = ReadCommand(ctx, f.wt1, "diff", "--no-renames", "--no-ext-diff", "--numstat", "-z", "main", "--").CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	assert.Empty(t, ran(), "the Changes tab's diff against the merge base")
+
+	out, err = Command(ctx, f.wt1, "diff", "--name-status", "main", "HEAD").CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	assert.Contains(t, string(out), "A\tsub", "a committed submodule change is still reported")
+	assert.Empty(t, ran(), "diff between commits")
+
+	env, err := EnvironFor(f.wt1)
+	require.NoError(t, err)
+	cmd := exec.Command("sh", "-c", "git status --porcelain")
+	cmd.Dir, cmd.Env = f.wt1, env
+	out, err = cmd.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	assert.Empty(t, ran(), "a program run with EnvironFor (gh)")
+}
+
+// pinned reports whether a daemon git command in dir names the
+// repository itself (GIT_DIR set by the guard).
+func pinned(t *testing.T, dir string) bool {
+	t.Helper()
+	cmd := Command(t.Context(), dir, "status", "--porcelain")
+	require.NoError(t, cmd.Err)
+	return slices.ContainsFunc(cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, "GIT_DIR=") })
+}
+
+// TestMostSpecificContainerWins: the registry is never pruned (a config
+// reload registers its workspace root again in the same process), so a
+// root of plain directories from an earlier generation and the worktrees
+// container a later one registered under it are both there, in either
+// order. A worktree's command is pinned all the same, a rewritten .git is
+// still refused, and a plain directory in the root still gets only
+// core.fsmonitor turned off.
+func TestMostSpecificContainerWins(t *testing.T) {
+	for _, dirModeFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("directory mode first: %v", dirModeFirst), func(t *testing.T) {
+			f := newWorktreeFixture(t)
+			root := filepath.Dir(f.container)
+			trust := func() { TrustWorktrees(f.container, func() (string, error) { return f.bare, nil }) }
+			if dirModeFirst {
+				AgentDirectories(root) // the generation before the reload
+				trust()
+			} else {
+				trust()
+				AgentDirectories(root)
+			}
+			assert.True(t, pinned(t, f.wt1), "the worktree's command names its repository")
+
+			repo := f.agentRepo(t, f.wt1)
+			require.NoError(t, os.WriteFile(filepath.Join(f.wt1, ".git"), []byte("gitdir: "+repo+"\n"), 0o644))
+			out, err := Command(t.Context(), f.wt1, "status", "--porcelain").CombinedOutput()
+			require.Error(t, err, "a rewritten .git is refused: %s", out)
+			assert.False(t, f.ran(), "the agent's setting did not run")
+
+			plain := filepath.Join(root, "ENG-9")
+			require.NoError(t, os.MkdirAll(plain, 0o755))
+			cmd := Command(t.Context(), plain, "status")
+			assert.Equal(t, []string{"git", "-c", "core.fsmonitor=false", "status"}, cmd.Args, "a plain directory in the root")
+		})
+	}
+}
+
+// TestContainerRegisteredBeforeItExists: a container registered by a path
+// through a symlink, before the container is made, matches its worktrees
+// by their resolved paths too.
+func TestContainerRegisteredBeforeItExists(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	alias := filepath.Join(t.TempDir(), "alias")
+	require.NoError(t, os.Symlink(base, alias))
+	bare := filepath.Join(base, "root", ".bare")
+	TrustWorktrees(filepath.Join(alias, "root", "worktrees"), func() (string, error) { return bare, nil })
+
+	f := newWorktreeFixtureIn(t, base) // makes root/worktrees now
+	require.Equal(t, bare, f.bare)
+	assert.True(t, pinned(t, f.wt1), "the worktree's resolved path")
+	assert.True(t, pinned(t, filepath.Join(alias, "root", "worktrees", "ENG-1")), "the registered path")
+}
+
+// TestWorktreeConfigFailureIsNotRemembered: the guard keeps git's answer
+// on extensions.worktreeConfig, never a failure to get one. A check that
+// failed for a moment (no git on PATH) refuses that command, with git's
+// reason, and the next command runs once git is back.
+func TestWorktreeConfigFailureIsNotRemembered(t *testing.T) {
+	f := newWorktreeFixture(t)
+	TrustWorktrees(f.container, func() (string, error) { return f.bare, nil })
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", t.TempDir()) // no git
+	cmd := Command(t.Context(), f.wt1, "status", "--porcelain")
+	require.Error(t, cmd.Err)
+	assert.True(t, Refused(cmd.Err), "%v", cmd.Err)
+	assert.Contains(t, cmd.Err.Error(), "read extensions.worktreeConfig")
+
+	t.Setenv("PATH", path)
+	out, err := Command(t.Context(), f.wt1, "status", "--porcelain").CombinedOutput()
+	require.NoError(t, err, "the failure was not remembered: %s", out)
+}
+
+// TestWorktreeConfigRefusalSaysWhatGitSaid: when git cannot read the
+// repository's config, the refusal carries git's own message, not only
+// "exit status 128".
+func TestWorktreeConfigRefusalSaysWhatGitSaid(t *testing.T) {
+	f := newWorktreeFixture(t)
+	TrustWorktrees(f.container, func() (string, error) { return f.bare, nil })
+	cfg := filepath.Join(f.bare, "config")
+	data, err := os.ReadFile(cfg)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(cfg, append(data, []byte("[broken\n")...), 0o644))
+	cmd := Command(t.Context(), f.wt1, "status")
+	require.Error(t, cmd.Err)
+	assert.True(t, Refused(cmd.Err))
+	assert.Regexp(t, `exit status \d+: .+`, cmd.Err.Error(), "git's message is kept")
 }

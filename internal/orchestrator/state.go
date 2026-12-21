@@ -277,6 +277,9 @@ const (
 	// PauseReasonBudgetExceeded: the issue reached agent.budget (#136); it
 	// runs again once the budget is raised and it is resumed.
 	PauseReasonBudgetExceeded = "budget_exceeded"
+	// PauseReasonHalted: the daemon's halt cancelled the run (#375); it runs
+	// again once the halt is over and it is resumed.
+	PauseReasonHalted = "halted"
 )
 
 // ResumeContext, when non-nil, configures a worker to continue an existing
@@ -753,6 +756,10 @@ type State struct {
 	// existed", which callers must treat as unknown rather than as any
 	// specific reason.
 	PauseReasons map[string]string
+	// PauseNotes holds a person's note on a paused issue (#375): the reason
+	// a stop or a halt gave, who asked, when. Cleared with the pause
+	// (clearPauseReason); persisted beside the pause reasons.
+	PauseNotes map[string]PauseNote
 	// PausedSessions stores per-issue session-resume info captured at pause time.
 	// When a user pauses a running issue, the orchestrator captures the live
 	// RunEntry's SessionID, WorkerHost, Backend, Command, and ProfileName so that

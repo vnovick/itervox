@@ -222,8 +222,10 @@ func (m *Manager) RemoveWorkspace(ctx context.Context, identifier, branchName st
 	}
 
 	// #250: before_remove still sees the workspace's port; it is released
-	// once the workspace is gone.
+	// once the workspace is gone. #377: and the issue and branch it is for,
+	// over whatever run context the caller's ctx carries.
 	hookCtx := WithHookEnv(ctx, PortEnv(m.WorkspacePort(identifier))...)
+	hookCtx = WithHookEnv(hookCtx, IssueHookEnv(identifier, "", "", branchName)...)
 	defer func() {
 		if _, err := os.Stat(hookPath); errors.Is(err, os.ErrNotExist) {
 			m.releasePort(identifier)

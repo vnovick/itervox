@@ -527,3 +527,32 @@ func TestNotificationTestNeverRepeatsAChannelsError(t *testing.T) {
 	assert.Contains(t, body, `{"name":"slack","available":true}`)
 	assert.NotContains(t, body, "xoxp-")
 }
+
+// TestHaltAndStopNotifications (#375): a halt and a person's stop map to
+// their own kinds, go to every channel by default (a halt at once, never
+// batched), and say who, why and — for a halt — which workers stopped:
+// the person's words on one bounded line, the issues as single tokens.
+func TestHaltAndStopNotifications(t *testing.T) {
+	assert.Equal(t, KindHalted, NotificationKindOf(feedEv("p", "halted", "", "")))
+	assert.Equal(t, KindIssueStopped, NotificationKindOf(feedEv("p", "issue_stopped", "ENG-1", "")))
+	now := time.Now()
+	s := DefaultNotificationSettings()
+	all := []string{ChannelPush, ChannelSlack, ChannelDesktop}
+	assert.Equal(t, all, s.Route("any", KindHalted, now))
+	assert.Equal(t, all, s.Route("any", KindIssueStopped, now))
+	assert.True(t, IsUrgentKind(KindHalted), "a halt is delivered at once")
+	assert.False(t, IsUrgentKind(KindIssueStopped))
+
+	ids := `["ENG-1","ENG-2","ENG-3","ENG-4","ENG-5","ENG-6","ENG-7","ENG-8","ENG-9","ENG-10","ENG-11","bad id"]`
+	n := eventNotification(ChannelSlack, KindHalted, feedEv("app", "halted", "",
+		`{"reason":"loop\non the\tdeploy branch","actor":"hub:slack:U123","identifiers":`+ids+`,"count":12}`))
+	assert.Equal(t, "Daemon halted", n.Title)
+	assert.True(t, n.Urgent)
+	assert.Equal(t, "app — hub:slack:U123 — loop on the deploy branch — stopped ENG-1, ENG-2, ENG-3, ENG-4, ENG-5, ENG-6, ENG-7, ENG-8, ENG-9, ENG-10 and 2 more", n.Body)
+
+	long := strings.Repeat("x", 300)
+	n = eventNotification(ChannelSlack, KindIssueStopped, feedEv("app", "issue_stopped", "ENG-4",
+		`{"reason":"`+long+`","actor":"dashboard:tok_1"}`))
+	assert.Equal(t, "ENG-4 stopped", n.Title)
+	assert.Equal(t, "app — dashboard:tok_1 — "+strings.Repeat("x", 200)+"…", n.Body, "bounded to one line of 200 characters")
+}

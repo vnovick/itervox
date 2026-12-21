@@ -14,7 +14,10 @@ import { useItervoxStore } from '../../../store/itervoxStore';
 import { useReviewDraftStore } from '../../../store/reviewDraftStore';
 import { useUIStore } from '../../../store/uiStore';
 import type { DiffResponse } from '../../../types/schemas';
-import { DISPATCH_PAUSE_CAPABILITY } from '../../../pages/Dashboard/components/dispatchPauseModel';
+import {
+  DISPATCH_PAUSE_CAPABILITY,
+  HALT_CAPABILITY,
+} from '../../../pages/Dashboard/components/dispatchPauseModel';
 import { actionCommands } from './paletteActions';
 import type { Command } from './paletteModel';
 
@@ -38,7 +41,12 @@ export function usePaletteActions(go: (to: string) => void): Command[] {
   const snap = useItervoxStore(
     useShallow((s) => ({
       pausable: s.snapshot?.capabilities?.includes(DISPATCH_PAUSE_CAPABILITY) ?? false,
+      haltable: s.snapshot?.capabilities?.includes(HALT_CAPABILITY) ?? false,
       paused: (s.snapshot?.dispatchPaused ?? null) !== null,
+      // #375 — a halt: how many issues it stopped (resuming leaves them paused).
+      haltStopped: s.snapshot?.dispatchPaused?.halt
+        ? (s.snapshot.dispatchPaused.stopped?.length ?? 0)
+        : null,
       analyzer: s.snapshot?.depsAnalyzerProfile ?? '',
       analyzerDef: s.snapshot?.profileDefs?.[s.snapshot.depsAnalyzerProfile ?? ''],
       jobStatus: s.snapshot?.depsAnalyzeJob?.status,
@@ -86,6 +94,13 @@ export function usePaletteActions(go: (to: string) => void): Command[] {
             set: (paused) => {
               dispatch.mutate({ paused });
             },
+            halt: snap.haltStopped === null ? undefined : { stopped: snap.haltStopped },
+          }
+        : null,
+    halt:
+      snap.haltable && canOperate && snap.haltStopped === null
+        ? () => {
+            useUIStore.getState().setHaltDialog({ context: 'Command palette' });
           }
         : null,
     theme: theme ? { current: theme.theme, toggle: theme.toggleTheme } : null,

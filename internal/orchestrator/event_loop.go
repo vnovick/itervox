@@ -44,6 +44,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	o.seedTmux = nil
 	state = o.loadPausedFromDisk(state)
 	state = o.loadPauseReasonsFromDisk(state)
+	state = o.loadPauseNotesFromDisk(state) // #375
 	state = o.loadAutoSwitchedFromDisk(state)
 	state = o.loadBackendHealthFromDisk(state)
 	state = o.loadInputRequiredFromDisk(state)
@@ -1963,6 +1964,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 		state = CancelRetry(state, ev.IssueID)
 		state.PausedIdentifiers[ev.Identifier] = ev.IssueID
 		setPauseReason(&state, ev.Identifier, PauseReasonUserCancelled)
+		o.recordStopNote(&state, ev.Identifier, false) // #375
 		o.savePausedToDisk(maps.Clone(state.PausedIdentifiers))
 		o.savePauseReasonsToDisk(maps.Clone(state.PauseReasons))
 		slog.Info("orchestrator: retry-queue issue cancelled and paused", "identifier", ev.Identifier)
@@ -2392,12 +2394,16 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			// the tracker write did not, which is recoverable without a human.
 			// #42-F.
 			reason := PauseReasonUserCancelled
+			halted := haltedRun(&state, issue.Identifier) // #375
 			if o.takeTransitionFailed(issue.Identifier) {
 				reason = PauseReasonTransitionFailed
 			} else if budgetStopped {
 				reason = PauseReasonBudgetExceeded // #136
+			} else if halted {
+				reason = PauseReasonHalted
 			}
 			setPauseReason(&state, issue.Identifier, reason)
+			o.recordStopNote(&state, issue.Identifier, halted) // #375
 			// Capture session info so resume can continue the same agent session
 			// via --resume / `exec resume` instead of starting from scratch.
 			// Only meaningful when the agent has actually established a session

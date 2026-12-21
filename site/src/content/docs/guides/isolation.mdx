@@ -443,6 +443,40 @@ private git dir the agent can write. Each of these git commands also ends
 within a few seconds of its time limit, even if something it started keeps
 running.
 
+Itervox's git in a worktree also never looks into a submodule's work tree:
+the submodule's repository is found through files the agent writes, and git
+would start git in it to see what changed there. A submodule moved to another
+commit still shows in the Changes tab; changes inside a submodule that are
+not committed there do not.
+
+A worktree Itervox does not run git in gets no agent: the run fails and says
+why, so nothing after a run goes unchecked. A
+[sparse checkout](https://git-scm.com/docs/git-sparse-checkout) turns on
+per-worktree settings: in the repository Itervox works in, run
+`git sparse-checkout disable` and then
+`git config --unset extensions.worktreeConfig`, or set `workspace.clone_url`
+so the daemon keeps a clone of its own. If an agent changes its worktree's
+`.git` during a run, the run waits for you and says why: put the `.git`
+back, then reply to resume.
+
+### A sandbox never starts next to Itervox's repositories
+
+A sandboxed agent does not start in a folder that holds a git repository
+Itervox's own git may use: a full checkout (a New session in your project
+folder, when it is a git checkout), a git directory, or the folder that holds
+Itervox's worktrees and their repository. An agent there could change what
+git runs, and that would run outside the sandbox the next time Itervox's git
+uses the repository. Keeping single files read-only would not stop it: git
+also reads files that do not exist yet (a `commondir` file put in `.git`
+moves the repository's settings elsewhere), and the agent could rename
+`.git` and make a new one.
+
+Start such a session in an Itervox workspace, or in a folder inside the
+project: the agent there can change files but not commit, since the
+project's `.git` is outside what it may write. To accept the risk on one
+machine, set `agent.isolation_allow_directory_mode: true` in
+`.itervox/settings.local.jsonc`, the same setting directory mode needs.
+
 ### Hooks are not sandboxed
 
 `after_create`, `before_run`, `after_run` and `before_remove` are your own
@@ -540,7 +574,20 @@ unless the same setting is set, and then the run's log says what it allows.
 ### New session refuses my profile
 
 A tmux session cannot run a profile with `egress: allowlist` yet, and a
-sandboxed profile is refused when no sandbox works on the machine.
+sandboxed profile is refused when no sandbox works on the machine. A
+sandboxed session is also refused in a folder that holds a repository
+Itervox's own git may use, such as your project folder when it is a git
+checkout ("it is a git checkout"). Pick an Itervox workspace or a folder
+inside the project in the form, or set `agent.isolation_allow_directory_mode`
+in `.itervox/settings.local.jsonc` to accept the risk.
+
+### A run fails with "git is not run in"
+
+The repository turns on per-worktree settings (a sparse checkout does), or
+the worktree's `.git` no longer names its own git directory. Itervox does not
+start an agent where it cannot check the run afterwards. In the repository,
+run `git sparse-checkout disable` if it is a sparse checkout, then
+`git config --unset extensions.worktreeConfig`; or set `workspace.clone_url`.
 
 ## Related
 

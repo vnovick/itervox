@@ -140,7 +140,13 @@ route table (viewer/operator routes only — fail closed). Every Slack action
 needs an allow-listed Slack user (`hub.slack.allowed_users`, empty = nobody),
 a value the hub signed (HMAC binding project, member, issue, run, kind), a
 still-pending request and a first use; a reply is provide-input with
-`via: "slack"`, never `fromAgent`. A drafted answer (`input_suggested`, a
+`via: "slack"`, never `fromAgent`. `/itervox stop` and `/itervox halt`
+(#375) need only the allow-listed user (no signed value: like `steer`, the
+target resolves to a current member) and reach the member's operator
+cancel and halt routes with `hub.WithCaller` naming the Slack user, which
+`MemberActions.Call` sends in the hub caller header (dropped when the
+member would not accept it); a member trusts that header only from a
+`KindHub` token. A drafted answer (`input_suggested`, a
 notification kind routed to Slack by default) is posted in its question's
 thread with a box that opens with the draft (`internal/hub/slack/drafts.go`);
 the box is signed like any reply box, and the channel's per-request message
@@ -586,7 +592,26 @@ only the event loop mutates them.
   event). While active `AvailableSlots` is 0, `fireRetries` keeps retries
   due, `dispatchRun` holds the issue as a retry and `dispatchReviewer` records
   a `PendingReview` (reason `dispatch_paused`); running agents continue.
-  Persisted to `dispatch_paused.json` via the ledger writer.
+  Persisted to `dispatch_paused.json` via the ledger writer. A **halt**
+  (#375, `Orchestrator.Halt`, `POST /api/v1/halt`) is the same pause with
+  `Halt`, `By` and `Stopped` set, applied by `haltDispatch` in the loop: it
+  submits the pause before cancelling every running worker through the
+  user-cancel path (each exit pauses the issue with `PauseReasonHalted`
+  and the halt's note), and `Halt` returns only after flushing that ledger.
+  A halt has no `Until`, a plain pause never changes it, and only
+  `ResumeDispatch` ends it; the issues it stopped stay paused. While
+  halted, the loop starts no project brief refresh and hands no issue to
+  the plan-required hook, lessons draft from the template, and the
+  planner and the dependency analyzer refuse with `server.ErrHalted`
+  (they read `Orchestrator.Halted()`, the published snapshot). Sessions
+  started with **New session** are not workers and are left alone.
+- `PauseNotes` (#375) holds a person's note on a paused issue (reason, who
+  asked, when): from `StopIssue` (a stop with a reason, staged off the
+  loop in `stopNotes` until the cancel's exit is applied) or the halt that
+  stopped it. Event-loop state, cleared with the issue's pause reason,
+  persisted beside `paused.json` (`paused.json.notes.json`, ledger writer)
+  and restored only for issues still paused. `By` is redacted below
+  operator (`scope_redact.go`), as is `DispatchPaused.By`.
 - `RunContexts` (#215) is event-loop state keyed by run ID: what a run is
   doing (last step, last tool call — never tool output — counts). Workers
   send the debounced `EventRunContext` (at most 1/s per run plus one per
@@ -887,7 +912,9 @@ event-loop state. Do not mirror it into `orchestrator.State`.
   and keeps the summary on `CompletedRun.Resources`. The snapshot builder,
   the run context and `/metrics` read copies. The low-disk guard
   (`cmd/itervox/sysmon_wire.go`) pauses through `PauseDispatch` with the
-  reason prefix `Low disk space` and only ever resumes that pause.
+  reason prefix `Low disk space` and only ever resumes that pause, through
+  `ResumeOwnDispatchPause`: the event loop ends only a plain pause with that
+  prefix, never a halt (#375) or a pause that replaced the guard's.
 
 ### `cfgMu` guards exactly these fields (and nothing else)
 
@@ -1326,7 +1353,22 @@ gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
          the repository itself: GIT_DIR/GIT_COMMON_DIR/GIT_WORK_TREE from
          the trusted repository, never the agent-writable .git or
          commondir; a rewritten .git or extensions.worktreeConfig fails
-         closed. AgentDirectories (directory mode) only turns
+         closed (cmd.Err is a *RefusedError: callers test
+         gitexec.Refused and never read it as "no work tree" — the
+         evidence gate, the verify seal, the reviewer's branch check and
+         egress's push remotes fail closed, and workspace.EnsureWorkspace
+         and itervox run's CheckoutProvider refuse such a worktree before
+         any agent starts; the worker holds a run whose agent broke it).
+         Every such command also carries worktreeSettings (`-c`: fsmonitor
+         off, diff.ignoreSubmodules=dirty, no submodule recursion): a
+         submodule's repository comes from files the agent writes and git
+         starts git in it without the pin. diff-files, diff-index and a
+         whole-tree add ignore them, so daemon code never runs those over
+         an agent's index with submodules in it (attest drops them first).
+         The most specific registered container wins (a reload registers
+         again; nothing is pruned); only git's answer on
+         extensions.worktreeConfig is cached, never a failure.
+         AgentDirectories (directory mode) only turns
          core.fsmonitor off, so `isolation: process` in directory mode
          fails the load (config.ValidateIsolationWorkspace, in Load and
          Explain; LoadWith OwnWorkspaces skips it for itervox run and live
@@ -1338,7 +1380,17 @@ gitexec (stdlib only — the ONLY way to run `git`: scrubs GIT_DIR/GIT_WORK_TREE
          (workspace.GuardRunWorktrees) and, with a sandboxed profile,
          uses one unless --worktree=false (refused without the opt-out).
          LinkedWorktree is the same check for the sandbox's git-dir
-         grants. Every command has a WaitDelay)
+         grants. agent.PrepareIsolation refuses a sandbox whose
+         workspace holds a repository Itervox's git may use
+         (RepositoryInReach: a checkout other than a pinned worktree, a
+         git dir or inside one, or the folder of a registered container's
+         repository; a New session in the project) unless the opt-out
+         (IsolationInputs.AllowWritableRepository): no sandbox can protect
+         a file git reads that does not exist yet (commondir) or a
+         renamed .git.
+         ReadSmallFile is the non-blocking, regular-files-only read for an
+         agent-written file read where blocking would stall the daemon.
+         Every command has a WaitDelay)
 
 workflow ──── config ──── workspace (hooks — also imports procgroup, gitexec,
                                      atomicfs and logging)

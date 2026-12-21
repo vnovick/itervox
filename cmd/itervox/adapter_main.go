@@ -113,6 +113,12 @@ func (a *orchestratorAdapter) CancelIssue(identifier string) error {
 	return mapIssueControlErr(a.orch.CancelIssue(identifier))
 }
 
+// StopIssue is CancelIssue with a person's reason (#375):
+// server.IssueStopper.
+func (a *orchestratorAdapter) StopIssue(identifier, reason, by string) error {
+	return mapIssueControlErr(a.orch.StopIssue(identifier, reason, by))
+}
+
 func (a *orchestratorAdapter) ResumeIssue(identifier string) error {
 	err := a.orch.ResumeIssue(identifier)
 	if err == nil {

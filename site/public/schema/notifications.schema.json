@@ -35,7 +35,7 @@
     },
     "defaults": {
       "$ref": "#/$defs/routes",
-      "description": "The route of each kind for a project without its own. A kind left out uses the built-in default: input_required, guardrail_approval, needs_person and run_failed go to every channel, input_suggested to slack; the other kinds are off."
+      "description": "The route of each kind for a project without its own. A kind left out uses the built-in default: input_required, guardrail_approval, needs_person, run_failed, halted and issue_stopped go to every channel, input_suggested to slack; the other kinds are off."
     },
     "projects": {
       "type": "object",
@@ -75,7 +75,9 @@
         "pr_merged": { "$ref": "#/$defs/channelList" },
         "lesson_proposed": { "$ref": "#/$defs/channelList" },
         "brief_proposed": { "$ref": "#/$defs/channelList" },
-        "dispatch_paused": { "$ref": "#/$defs/channelList" }
+        "dispatch_paused": { "$ref": "#/$defs/channelList" },
+        "halted": { "$ref": "#/$defs/channelList" },
+        "issue_stopped": { "$ref": "#/$defs/channelList" }
       }
     },
     "project": {

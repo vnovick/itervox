@@ -27,6 +27,7 @@ type fakeDispatch struct {
 	events []server.FeedEvent
 	seq    int64
 	pauses atomic.Int32
+	halts  [][2]string // reason, by (#375)
 }
 
 func (d *fakeDispatch) add(kind, identifier string, ts time.Time) int64 {
@@ -61,6 +62,20 @@ func (d *fakeDispatch) PauseDispatch(context.Context, string, time.Time) (*serve
 
 func (d *fakeDispatch) ResumeDispatch(context.Context) (*server.DispatchPauseRow, error) {
 	return nil, nil
+}
+
+// Halt implements server.HaltClient (#375), recording who halted.
+func (d *fakeDispatch) Halt(_ context.Context, reason, by string) (*server.DispatchPauseRow, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.halts = append(d.halts, [2]string{reason, by})
+	return &server.DispatchPauseRow{Halt: true, Reason: reason, By: by}, nil
+}
+
+func (d *fakeDispatch) haltsSeen() [][2]string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([][2]string(nil), d.halts...)
 }
 
 // fakeMember is a real daemon API (internal/server) with its own token

@@ -56,6 +56,9 @@ type Summary struct {
 	Paused      bool       `json:"paused"`
 	PauseReason string     `json:"pauseReason,omitempty"`
 	PausedUntil *time.Time `json:"pausedUntil,omitempty"`
+	// Halted is true while the pause is a halt (#375): every running agent
+	// was stopped, and only a resume ends it.
+	Halted bool `json:"halted,omitempty"`
 	// System is the run monitor's summary (system visibility): the live
 	// runs' memory and the workspace disk warning, rounded so the ETag
 	// moves only when the tray's text would. Absent without the monitor.
@@ -111,6 +114,7 @@ type summaryDigestInput struct {
 	Paused       bool
 	PauseReason  string
 	PausedUntil  *time.Time
+	Halted       bool
 	System       *SummarySystem
 	Input        []summaryDigestInputRow
 	Failures     []summaryDigestFailure
@@ -144,7 +148,7 @@ func buildSummary(snap StateSnapshot, version string) Summary {
 		System:      summarySystem(snap.System),
 	}
 	if p := snap.DispatchPaused; p != nil { // #213
-		sum.Paused, sum.PauseReason, sum.PausedUntil = true, p.Reason, p.Until
+		sum.Paused, sum.PauseReason, sum.PausedUntil, sum.Halted = true, p.Reason, p.Until, p.Halt
 	}
 	in := summaryDigestInput{Version: version, ProjectName: snap.ProjectName, Capabilities: snap.Capabilities}
 	for _, r := range snap.InputRequired {
@@ -158,7 +162,7 @@ func buildSummary(snap StateSnapshot, version string) Summary {
 	for _, f := range snap.RecentFailures {
 		in.Failures = append(in.Failures, summaryDigestFailure{f.Kind, f.Identifier, f.Source, f.Message, f.OccurredAt, f.Count})
 	}
-	in.Counts, in.Paused, in.PauseReason, in.PausedUntil = sum.Counts, sum.Paused, sum.PauseReason, sum.PausedUntil
+	in.Counts, in.Paused, in.PauseReason, in.PausedUntil, in.Halted = sum.Counts, sum.Paused, sum.PauseReason, sum.PausedUntil, sum.Halted
 	in.System = sum.System
 	if len(snap.NeedsYou) > 0 {
 		sum.NeedsYou = snap.NeedsYou[:min(len(snap.NeedsYou), summaryNeedsYouMax)]

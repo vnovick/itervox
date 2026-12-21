@@ -32,8 +32,13 @@ export const BUDGET = {
    * Raised from 2380 KiB for crew mode: @itervox/pixel-crew (the sprite
    * atlas and animator with the board, ~12 KiB; the Floor engine in its own
    * lazy FloorPanel chunk, ~28 KiB) took the total to ~2396 KiB.
+   * Raised from 2420 KiB for #375: the tree before it already measured
+   * ~2423 KiB, and the halt (its confirm, the halted banner, the pause notes,
+   * the phone's project halt and issue pause, ~12 KiB, mostly lazy) takes the
+   * total to ~2436 KiB; 2460 KiB leaves room without hiding a regression the
+   * size of a new dependency.
    */
-  totalJsBytes: 2420 * KB,
+  totalJsBytes: 2460 * KB,
   /**
    * The entry script plus its modulepreloads from index.html (before #211:
    * 499,682). Raised from 520 KiB with the total: the visual refresh's shell

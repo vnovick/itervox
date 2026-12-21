@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/vnovick/itervox/internal/apitokens"
 )
@@ -56,7 +58,8 @@ type MemberActions interface {
 	// for it. It fails closed (ErrMemberActionRefused) for a member that is
 	// gone or replaced, unauthenticated or without a route table, and for a
 	// route the table does not declare as viewer or operator. The reply is
-	// bounded; status is the member's.
+	// bounded; status is the member's. A person WithCaller put in ctx goes
+	// in the hub caller header.
 	Call(ctx context.Context, ref MemberRef, method, path string, body any) (status int, reply []byte, err error)
 	// AbsoluteURL turns a hub-relative dashboard link (Notification.URL)
 	// into an absolute one on this hub.
@@ -65,6 +68,44 @@ type MemberActions interface {
 
 // ErrMemberActionRefused is a Call the hub refused before reaching the member.
 var ErrMemberActionRefused = errors.New("hub: member action refused")
+
+// callerKey is WithCaller's context key.
+type callerKey struct{}
+
+// WithCaller names the person a member action is for, e.g. "slack:U123"
+// (#375). MemberActions.Call sends it in the hub caller header, which a
+// member trusts only from the hub's own member token and records as who
+// asked ("hub:<name>"). A name the member does not accept (not 1-64
+// printable characters) is ignored there, never trusted.
+func WithCaller(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, callerKey{}, name)
+}
+
+// CallerFrom returns the name WithCaller put in ctx, or "".
+func CallerFrom(ctx context.Context) string {
+	name, _ := ctx.Value(callerKey{}).(string)
+	return name
+}
+
+// maxCallerRunes is the longest caller name a member accepts
+// (internal/server's maxHubCallerLen).
+const maxCallerRunes = 64
+
+// callerHeaderValue is name as the hub caller header carries it: trimmed,
+// 1-64 printable characters, the rule the member applies. ok is false for
+// anything else, which Call then leaves out rather than failing the call.
+func callerHeaderValue(name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxCallerRunes {
+		return "", false
+	}
+	for _, r := range name {
+		if !unicode.IsPrint(r) {
+			return "", false
+		}
+	}
+	return name, true
+}
 
 // hubActions implements MemberActions over a serving hub.
 type hubActions struct{ h *Hub }
@@ -119,7 +160,11 @@ func (a hubActions) Call(ctx context.Context, ref MemberRef, method, path string
 			return 0, nil, fmt.Errorf("hub: member action body: %w", err)
 		}
 	}
-	rep, err := a.h.client.do(ctx, m.rec, scope, method, path, data)
+	var extra http.Header
+	if name, ok := callerHeaderValue(CallerFrom(ctx)); ok {
+		extra = http.Header{hubCallerHeader: {name}}
+	}
+	rep, err := a.h.client.doHeaders(ctx, m.rec, scope, method, path, data, extra)
 	if err != nil {
 		return 0, nil, err
 	}

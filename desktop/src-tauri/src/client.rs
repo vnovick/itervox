@@ -140,8 +140,55 @@ pub fn probe_model_server(url: &str, timeout: Duration) -> Result<(), String> {
     Ok(())
 }
 
+/// Per-request bound of a control request (pause, resume, halt, stop):
+/// longer than a read's, because the daemon answers only once its event
+/// loop has applied the request, and a halt matters most when the daemon
+/// is busy.
+pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The agent of the control requests ([`CONTROL_TIMEOUT`]).
+fn control_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(CONTROL_TIMEOUT))
+            .http_status_as_error(false)
+            .proxy(None)
+            .build()
+            .into()
+    })
+}
+
+/// POST `{base_url}{path}` with `body` as JSON (none: an empty body) and
+/// `Authorization: Bearer` when a token is given; wants a 200.
+fn post(
+    base_url: &str,
+    path: &str,
+    token: Option<&str>,
+    body: Option<&serde_json::Value>,
+) -> Result<(), FetchError> {
+    let url = format!("{}{path}", ensure_slash(base_url));
+    let mut req = control_agent().post(&url);
+    if let Some(t) = token {
+        req = req.header("Authorization", &format!("Bearer {t}"));
+    }
+    let sent = match body {
+        Some(b) => req.send_json(b),
+        None => req.send_empty(),
+    };
+    let mut resp = sent.map_err(|e| FetchError::Transport(e.to_string()))?;
+    let status = resp.status().as_u16();
+    let _ = resp.body_mut().with_config().limit(1 << 20).read_to_vec();
+    match status {
+        200 => Ok(()),
+        401 => Err(FetchError::Unauthorized),
+        other => Err(FetchError::Status(other)),
+    }
+}
+
 /// POST `{base_url}api/v1/dispatch/pause` (or `/resume`) (#213): pause or
-/// resume ALL dispatch of one daemon. Running agents continue either way.
+/// resume ALL dispatch of one daemon. Running agents continue either way;
+/// a resume also ends a halt (#375).
 pub fn set_dispatch_paused(
     base_url: &str,
     token: Option<&str>,
@@ -152,21 +199,34 @@ pub fn set_dispatch_paused(
     } else {
         "api/v1/dispatch/resume"
     };
-    let url = format!("{}{path}", ensure_slash(base_url));
-    let mut req = shared_agent().post(&url);
-    if let Some(t) = token {
-        req = req.header("Authorization", &format!("Bearer {t}"));
-    }
-    let mut resp = req
-        .send_empty()
-        .map_err(|e| FetchError::Transport(e.to_string()))?;
-    let status = resp.status().as_u16();
-    let _ = resp.body_mut().with_config().limit(1 << 20).read_to_vec();
-    match status {
-        200 => Ok(()),
-        401 => Err(FetchError::Unauthorized),
-        other => Err(FetchError::Status(other)),
-    }
+    post(base_url, path, token, None)
+}
+
+/// POST `{base_url}api/v1/halt` with `{"reason": reason}` (#375): halt one
+/// daemon. All dispatch pauses until it is resumed and every running agent
+/// is stopped now; the daemon stays up. Needs an operator token: a weaker
+/// one is refused with 403.
+pub fn halt(base_url: &str, token: Option<&str>, reason: &str) -> Result<(), FetchError> {
+    let body = serde_json::json!({ "reason": reason });
+    post(base_url, "api/v1/halt", token, Some(&body))
+}
+
+/// POST `{base_url}api/v1/issues/{identifier}/cancel` with
+/// `{"reason": reason}` (#375): stop the agent running on one issue and
+/// pause the issue, recording why and who asked. Through the daemon's API
+/// only: nothing writes to the agent's process. 404 when it no longer runs.
+pub fn stop_issue(
+    base_url: &str,
+    token: Option<&str>,
+    identifier: &str,
+    reason: &str,
+) -> Result<(), FetchError> {
+    let path = format!(
+        "api/v1/issues/{}/cancel",
+        crate::sessions::percent_encode(identifier)
+    );
+    let body = serde_json::json!({ "reason": reason });
+    post(base_url, &path, token, Some(&body))
 }
 
 /// One answer: status, ETag header and body (empty for a 304).
@@ -367,12 +427,197 @@ pub fn fetch_all(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::mpsc;
     use std::sync::{Arc, Mutex};
+
+    /// One request a [`Recorder`] answered.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(crate) struct Seen {
+        /// Method and path, e.g. "POST /api/v1/halt".
+        pub request: String,
+        /// The Authorization header ("" when none).
+        pub auth: String,
+        pub content_type: String,
+        pub body: String,
+    }
+
+    impl Seen {
+        /// The body as JSON (`null` when empty).
+        pub(crate) fn json(&self) -> serde_json::Value {
+            if self.body.is_empty() {
+                return serde_json::Value::Null;
+            }
+            serde_json::from_str(&self.body).expect("a JSON body")
+        }
+    }
+
+    /// A keep-alive HTTP server that records every request, its body
+    /// included, and answers each with `answer(path)` (status, body).
+    pub(crate) struct Recorder {
+        /// The base URL, with a trailing slash.
+        pub url: String,
+        seen: Arc<Mutex<Vec<Seen>>>,
+    }
+
+    impl Recorder {
+        pub(crate) fn start(
+            answer: impl Fn(&str) -> (u16, &'static str) + Send + Sync + 'static,
+        ) -> Self {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/", l.local_addr().unwrap());
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let (log, answer) = (Arc::clone(&seen), Arc::new(answer));
+            std::thread::spawn(move || {
+                for s in l.incoming() {
+                    let Ok(mut s) = s else { return };
+                    let (log, answer) = (Arc::clone(&log), Arc::clone(&answer));
+                    std::thread::spawn(move || {
+                        let mut r = BufReader::new(s.try_clone().unwrap());
+                        loop {
+                            let mut first = String::new();
+                            if r.read_line(&mut first).unwrap_or(0) == 0 {
+                                return;
+                            }
+                            let (mut auth, mut content_type, mut len) =
+                                (String::new(), String::new(), 0usize);
+                            loop {
+                                let mut line = String::new();
+                                if r.read_line(&mut line).unwrap_or(0) == 0 {
+                                    return;
+                                }
+                                if line == "\r\n" {
+                                    break;
+                                }
+                                let (k, v) = line.split_once(':').unwrap_or((&line, ""));
+                                match k.trim().to_ascii_lowercase().as_str() {
+                                    "authorization" => auth = v.trim().to_string(),
+                                    "content-type" => content_type = v.trim().to_string(),
+                                    "content-length" => len = v.trim().parse().unwrap_or(0),
+                                    _ => {}
+                                }
+                            }
+                            let mut body = vec![0; len];
+                            if r.read_exact(&mut body).is_err() {
+                                return;
+                            }
+                            let mut words = first.split_whitespace();
+                            let method = words.next().unwrap_or("").to_string();
+                            let path = words.next().unwrap_or("").to_string();
+                            log.lock().unwrap().push(Seen {
+                                request: format!("{method} {path}"),
+                                auth,
+                                content_type,
+                                body: String::from_utf8_lossy(&body).into_owned(),
+                            });
+                            let (code, reply) = answer(&path);
+                            let _ = write!(
+                                s,
+                                "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}",
+                                reply.len()
+                            );
+                        }
+                    });
+                }
+            });
+            Recorder { url, seen }
+        }
+
+        /// The requests answered so far, in arrival order.
+        pub(crate) fn seen(&self) -> Vec<Seen> {
+            self.seen.lock().unwrap().clone()
+        }
+    }
+
+    /// #375: a halt POSTs the daemon's halt endpoint with its token and the
+    /// reason as a JSON body; a token below operator scope gets 403 and a
+    /// busy daemon 503, reported as such.
+    #[test]
+    fn halt_posts_the_reason_to_the_halt_endpoint() {
+        let r = Recorder::start(|_| {
+            (
+                200,
+                r#"{"dispatchPaused":{"pausedAt":"t","halt":true,"stopped":["ENG-1"]}}"#,
+            )
+        });
+        assert_eq!(
+            halt(
+                &r.url,
+                Some("secret-token-123456"),
+                "Halted from the Itervox app"
+            ),
+            Ok(())
+        );
+        assert_eq!(halt(&r.url, None, "why"), Ok(()));
+        let seen = r.seen();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].request, "POST /api/v1/halt");
+        assert_eq!(seen[0].auth, "Bearer secret-token-123456");
+        assert!(
+            seen[0].content_type.starts_with("application/json"),
+            "{seen:?}"
+        );
+        assert_eq!(
+            seen[0].json(),
+            serde_json::json!({"reason": "Halted from the Itervox app"})
+        );
+        assert_eq!(seen[1].auth, "", "no token: no header");
+        assert_eq!(seen[1].json(), serde_json::json!({"reason": "why"}));
+
+        for (code, want) in [
+            (401, FetchError::Unauthorized),
+            (403, FetchError::Status(403)),
+            (404, FetchError::Status(404)),
+            (503, FetchError::Status(503)),
+        ] {
+            let r = Recorder::start(move |_| (code, "{}"));
+            assert_eq!(halt(&r.url, None, "x"), Err(want), "{code}");
+        }
+        assert!(matches!(
+            halt("http://127.0.0.1:1/", None, "x"),
+            Err(FetchError::Transport(_))
+        ));
+    }
+
+    /// #375: Stop POSTs the issue's cancel route on the daemon's own
+    /// address or its hub member route, with the token and the reason; the
+    /// identifier is one path segment (`#12` is `%2312`).
+    #[test]
+    fn stop_posts_the_issue_cancel_with_a_reason() {
+        let r = Recorder::start(|_| (200, r#"{"cancelled":true}"#));
+        assert_eq!(
+            stop_issue(
+                &format!("{}hub/p/app/", r.url),
+                Some("hub-token-123456"),
+                "ENG-1",
+                "Stopped from the Itervox app"
+            ),
+            Ok(())
+        );
+        assert_eq!(stop_issue(&r.url, None, "#12", "Stopped"), Ok(()));
+        let seen = r.seen();
+        assert_eq!(
+            seen[0].request,
+            "POST /hub/p/app/api/v1/issues/ENG-1/cancel"
+        );
+        assert_eq!(seen[0].auth, "Bearer hub-token-123456");
+        assert!(seen[0].content_type.starts_with("application/json"));
+        assert_eq!(
+            seen[0].json(),
+            serde_json::json!({"reason": "Stopped from the Itervox app"})
+        );
+        assert_eq!(seen[1].request, "POST /api/v1/issues/%2312/cancel");
+        assert_eq!(seen[1].auth, "");
+
+        let gone = Recorder::start(|_| (404, r#"{"error":{"code":"not_running"}}"#));
+        assert_eq!(
+            stop_issue(&gone.url, None, "ENG-1", "x"),
+            Err(FetchError::Status(404))
+        );
+    }
 
     /// A one-shot HTTP server that answers with `status`/`body` and reports
     /// the Authorization header it saw.

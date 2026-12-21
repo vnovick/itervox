@@ -306,11 +306,30 @@ export function useSetIssuePlaybook() {
   });
 }
 
-/** POST /cancel. Pauses a running issue; on a retrying issue it cancels the retry. */
+/**
+ * #375 — a pause with a person's reason: the daemon records it on the paused
+ * issue with who asked (at most 500 bytes; longer is a 400).
+ */
+export interface StopIssueVars {
+  identifier: string;
+  reason?: string;
+}
+
+/** The identifier and reason of a cancel call (an identifier alone, or both). */
+function stopTarget(vars: string | StopIssueVars): StopIssueVars {
+  return typeof vars === 'string' ? { identifier: vars } : vars;
+}
+
+/**
+ * POST /cancel. Pauses a running issue; on a retrying issue it cancels the
+ * retry. Takes the identifier, or (#375) `{ identifier, reason }` to send an
+ * optional reason as `{"reason"}`; without one there is no body.
+ */
 export function useCancelIssue({ verb = 'Pause' }: IssueActionOptions = {}) {
   const queryClient = useQueryClient();
   return useMutation({
-    onMutate: async (identifier: string) => {
+    onMutate: async (vars: string | StopIssueVars) => {
+      const { identifier } = stopTarget(vars);
       await queryClient.cancelQueries({ queryKey: ISSUES_KEY });
       await queryClient.cancelQueries({ queryKey: ISSUE_KEY(identifier) });
       const { prevIssue, prevIssues } = updateIssueCaches(queryClient, identifier, (issue) => ({
@@ -334,14 +353,18 @@ export function useCancelIssue({ verb = 'Pause' }: IssueActionOptions = {}) {
         prevSnapshot: prevSnapshot ?? undefined,
       };
     },
-    mutationFn: async (identifier: string) => {
+    mutationFn: async (vars: string | StopIssueVars) => {
+      const { identifier, reason } = stopTarget(vars);
+      const text = reason?.trim();
       await apiRequest(`/api/v1/issues/${encodeURIComponent(identifier)}/cancel`, {
         op: 'cancelIssue',
         method: 'POST',
+        json: text ? { reason: text } : undefined,
       });
     },
     onError: makeRollbackHandler(queryClient),
-    onSuccess: (_data, identifier) => {
+    onSuccess: (_data, vars) => {
+      const { identifier } = stopTarget(vars);
       toastActionRequested(verb, identifier);
       refreshIssueViews(queryClient, identifier);
     },

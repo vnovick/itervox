@@ -554,6 +554,10 @@ type AgentProfile struct {
 	BackendCommands map[string]string
 }
 
+// DefaultHandoffBudgetBytes is agent.handoff_budget_bytes' default: 30 KiB
+// of prior handoffs in each worker prompt (#369).
+const DefaultHandoffBudgetBytes = 30 * 1024
+
 // AgentConfig holds agent runner settings.
 type AgentConfig struct {
 	MaxConcurrentAgents        int
@@ -605,7 +609,11 @@ type AgentConfig struct {
 	// Default: 300 000 ms (5 min).
 	MaxRetryBackoffMs int
 	MaxTurns          int
-	Command           string
+	// HandoffBudgetBytes caps the `## Prior Agent Handoffs` block in each
+	// worker prompt (#369, agent.handoff_budget_bytes); <= 0 is the default
+	// (DefaultHandoffBudgetBytes). Load-time.
+	HandoffBudgetBytes int
+	Command            string
 	// Backend optionally overrides runner selection for the default agent command
 	// when it cannot be inferred from the command string alone.
 	Backend string
@@ -1239,6 +1247,7 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	cfg.Agent.MaxAutomationQueueLength = positiveIntField(agent, "max_automation_queue_length", 100)
 	cfg.Agent.MaxRetryBackoffMs = positiveIntField(agent, "max_retry_backoff_ms", 300000)
 	cfg.Agent.MaxTurns = positiveIntField(agent, "max_turns", 20)
+	cfg.Agent.HandoffBudgetBytes = positiveIntField(agent, "handoff_budget_bytes", DefaultHandoffBudgetBytes) // #369
 	cfg.Agent.Command = strField(agent, "command", "claude")
 	cfg.Agent.Backend = strField(agent, "backend", "")
 	cfg.Agent.TurnTimeoutMs = intField(agent, "turn_timeout_ms", 3600000)

@@ -78,6 +78,8 @@ struct Summary {
     project_name: String,
     counts: SummaryCounts,
     paused: bool,
+    /// The pause is a halt (#375); absent from older members.
+    halted: bool,
     /// System visibility: the summary's rounded run memory and disk warning.
     system: SummarySystem,
     /// The member's oldest "Needs you" items (absent from older members).
@@ -124,6 +126,9 @@ pub fn summary_state(summary: &serde_json::Value) -> Option<StateSummary> {
             .collect(),
         failures: Vec::new(),
         dispatch_paused: s.paused,
+        // An older member's summary has no `halted`: its halt shows as a
+        // pause.
+        halted: s.paused && s.halted,
         runs_rss_bytes: s.system.runs_rss_bytes,
         disk: s.system.disk_low.then_some(DiskWarning {
             free_bytes: s.system.disk_free_bytes,
@@ -617,7 +622,13 @@ pub(crate) mod tests {
         assert_eq!(st.waiting_for_input().count(), 1);
         assert_eq!(st.input_required.len(), 3);
         assert!(st.dispatch_paused);
+        assert!(!st.halted, "a member without the halted flag shows a pause");
         assert_eq!((st.runs_rss_bytes, st.disk), (0, None), "an older hub");
+        let halted = summary_state(&serde_json::json!({"paused": true, "halted": true})).unwrap();
+        assert!(
+            halted.dispatch_paused && halted.halted,
+            "#375: the summary names a halt"
+        );
         let sys = summary_state(&serde_json::json!({
             "system": {"runsRssBytes": 1073741824u64, "diskLow": true, "diskCritical": true, "diskFreeBytes": 805306368u64}
         }))

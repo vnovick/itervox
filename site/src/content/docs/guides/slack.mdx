@@ -10,8 +10,9 @@ import GuideShot from '../../../components/GuideShot.astro';
 
 The [hub](/guides/hub/) can post to Slack and take your answers back: an
 agent's question with a reply box, a guardrail approval with **Approve** and
-**Reject**, a failed run or a review verdict with a dashboard link, and
-`/itervox steer` for a running agent. It uses **a Slack app you create
+**Reject**, a failed run or a review verdict with a dashboard link,
+`/itervox steer` for a running agent, and `/itervox stop` and
+`/itervox halt` to stop agents. It uses **a Slack app you create
 yourself** in your own workspace, connected over **Socket Mode**: the hub
 opens one outgoing WebSocket to Slack, so no inbound port, public URL or
 tunnel is needed, and nothing goes through a service of ours.
@@ -20,7 +21,7 @@ tunnel is needed, and nothing goes through a service of ours.
 
 <Aside type="tip" title="In short">
 - **You need** the hub running and a Slack app made from the manifest `itervox hub slack setup` prints.
-- **Only allowed users act:** `hub.slack.allowed_users` lists the Slack user IDs that may reply, approve and steer. Empty means alerts only.
+- **Only allowed users act:** `hub.slack.allowed_users` lists the Slack user IDs that may reply, approve, steer, stop and halt. Empty means alerts only.
 - **Check it** with `itervox hub slack status`, then **Send test** on the hub's Notifications page.
 </Aside>
 
@@ -90,6 +91,37 @@ endpoint (`POST /api/v1/sessions/{runId}/message`), like the dashboard's
 **Steer the run** box. Without a project, the hub uses the project whose
 channel the command came from, else the one project with a live run of that
 issue; when several projects run it, name one (`project/ISSUE`).
+
+## Stop or halt agents
+
+When an agent misbehaves, stop it from Slack without opening a terminal:
+
+```
+/itervox stop ENG-12 pushing to the wrong branch
+/itervox stop web/ENG-12
+/itervox halt web ENG-12 is looping
+```
+
+- **`/itervox stop [project/]ISSUE [reason]`** stops that issue's agent;
+  the issue stays paused until someone resumes it, and the project's other
+  agents keep running. The project is found as for `steer`. The reason
+  (*Stopped from Slack* when you give none) and your Slack user are
+  recorded on the issue.
+- **`/itervox halt [project] [reason]`** halts the project: every running
+  agent stops now and nothing starts until `itervox resume`. The first
+  word names the project; leave it out in a project's own channel or when
+  the hub has one project. With several projects and none named, nothing
+  is halted and the answer lists them.
+
+Both go through the project's own API (`POST /api/v1/issues/{id}/cancel`
+and `POST /api/v1/halt`, operator routes) with your Slack user named as who
+asked, and the hub sends the `issue_stopped` or `halted` notification to
+your channels. Like every Slack action they need an allowed user; a refused
+attempt is logged with the user and the outcome, never the reason. Neither
+can resume: that stays a terminal, dashboard or desktop app action. See
+[Pause, halt and catch up](/guides/pause-and-feed/#halt-stop-every-agent-now).
+A Slack app made from an older manifest takes both commands as it is;
+update its manifest only to see them in Slack's command hint.
 
 <Aside type="note">
 The question (and, for an approval, the command) is posted to your Slack
@@ -346,7 +378,7 @@ writes them there):
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | Register the Slack channel when this daemon serves the hub (it also needs both tokens). |
-| `allowed_users` | `[]` | Slack user IDs (`U...`) that may reply, approve, reject and steer. **Empty means nobody**: messages are alerts only, with no buttons or reply box. |
+| `allowed_users` | `[]` | Slack user IDs (`U...`) that may reply, approve, reject, steer, stop and halt. **Empty means nobody**: messages are alerts only, with no buttons or reply box. |
 | `channels` | `{}` | Hub project name (the `/hub/p/{project}` segment) to a channel ID (`C...`, `G...`) or a user ID for a DM. |
 | `default_channel` | `""` | Channel for projects without their own; empty: such projects are not posted. |
 | `drafts` | `"thread"` | Where a drafted answer goes: `thread`, a ready-to-send reply in the question's thread; `personal`, an unsent draft in each signed-in allowed person's own box, answered by their thread message ([opt-in](#drafts-in-your-own-message-box-opt-in)). |
@@ -419,8 +451,8 @@ This is the exact manifest (`itervox hub slack setup --manifest-only`):
 ```yaml
 display_information:
   name: Itervox
-  description: 'Itervox hub: agent questions, approvals and steering'
-  long_description: Your own Itervox hub's Slack app. It posts when an agent needs input, a guardrail needs approval, a run fails or a review lands, takes your reply or decision back to the project, and steers a running agent with /itervox steer. It connects over Socket Mode from the machine that runs the hub, so no inbound port or public URL is needed.
+  description: 'Itervox hub: agent questions, approvals, steering and stops'
+  long_description: Your own Itervox hub's Slack app. It posts when an agent needs input, a guardrail needs approval, a run fails or a review lands, takes your reply or decision back to the project, steers a running agent with /itervox steer, and stops one agent with /itervox stop or every agent in a project with /itervox halt. It connects over Socket Mode from the machine that runs the hub, so no inbound port or public URL is needed.
   background_color: '#1f2937'
 features:
   bot_user:
@@ -428,8 +460,8 @@ features:
     always_online: false
   slash_commands:
     - command: /itervox
-      description: Steer a running Itervox agent
-      usage_hint: steer [project/]ISSUE text
+      description: Steer, stop or halt Itervox agents
+      usage_hint: steer [project/]ISSUE text | stop [project/]ISSUE [reason] | halt [project] [reason]
       should_escape: false
 oauth_config:
   scopes:
@@ -457,8 +489,8 @@ This is the exact manifest for [personal drafts](#drafts-in-your-own-message-box
 ```yaml
 display_information:
   name: Itervox
-  description: 'Itervox hub: agent questions, approvals and steering'
-  long_description: Your own Itervox hub's Slack app. It posts when an agent needs input, a guardrail needs approval, a run fails or a review lands, takes your reply or decision back to the project, and steers a running agent with /itervox steer. It connects over Socket Mode from the machine that runs the hub, so no inbound port or public URL is needed.
+  description: 'Itervox hub: agent questions, approvals, steering and stops'
+  long_description: Your own Itervox hub's Slack app. It posts when an agent needs input, a guardrail needs approval, a run fails or a review lands, takes your reply or decision back to the project, steers a running agent with /itervox steer, and stops one agent with /itervox stop or every agent in a project with /itervox halt. It connects over Socket Mode from the machine that runs the hub, so no inbound port or public URL is needed.
   background_color: '#1f2937'
 features:
   bot_user:
@@ -466,8 +498,8 @@ features:
     always_online: false
   slash_commands:
     - command: /itervox
-      description: Steer a running Itervox agent
-      usage_hint: steer [project/]ISSUE text
+      description: Steer, stop or halt Itervox agents
+      usage_hint: steer [project/]ISSUE text | stop [project/]ISSUE [reason] | halt [project] [reason]
       should_escape: false
 oauth_config:
   scopes:

@@ -3,6 +3,8 @@ import { plainButtonClass } from '../ui/button/buttonRecipe';
 import { SessionAccordion } from './SessionAccordion';
 import { AgentProfileSelector } from './selectors';
 import { CrewAvatar } from './pixel/CrewAvatar';
+import { PauseNoteLine } from './PauseNoteLine';
+import type { PauseNote } from '../../types/schemas';
 
 const ACTION_BUTTON = plainButtonClass('secondary', 'sm', { pill: true });
 
@@ -10,6 +12,9 @@ export interface PausedSessionRowProps {
   identifier: string;
   /** The paused issue's open PR, if it has one. */
   prURL?: string;
+  /** #375 — why it is paused (StateSnapshot.pauseReasons) and a person's note. */
+  pauseReason?: string;
+  pauseNote?: PauseNote;
   title?: string;
   expanded: boolean;
   /** Crew mode shows the agent asleep at its desk instead of the dot. */
@@ -28,11 +33,14 @@ export interface PausedSessionRowProps {
 /**
  * One paused session in the Running Sessions panel: its agent (or a dot),
  * identifier, title and PR, the profile to resume with, Resume and Discard,
- * and the same log accordion as a running row.
+ * why it is paused (#375: the reason and a person's note, on a line of its
+ * own) and the same log accordion as a running row.
  */
 export function PausedSessionRow({
   identifier,
   prURL,
+  pauseReason,
+  pauseNote,
   title,
   expanded,
   crewMode,
@@ -160,6 +168,9 @@ export function PausedSessionRow({
             }}
           />
         </div>
+
+        {/* #375 — why it is paused: the reason and a person's note. */}
+        <PauseNoteLine reason={pauseReason} note={pauseNote} className="basis-full pl-8" />
       </div>
 
       {/* Expandable accordion — reuses SessionAccordion */}

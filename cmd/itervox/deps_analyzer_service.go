@@ -141,6 +141,9 @@ func (s *depsAnalyzerService) EnqueueAnalysisWithTrigger(profile, mode, trigger 
 	if s.orch != nil && s.orch.AdmissionClosed() {
 		return "", time.Time{}, server.ErrDraining
 	}
+	if s.orch != nil && s.orch.Halted() { // #375: nothing starts while halted
+		return "", time.Time{}, server.ErrHalted
+	}
 	if _, ok := s.lookupProfile(profile); !ok {
 		return "", time.Time{}, fmt.Errorf("profile %q is not configured or is disabled", profile)
 	}

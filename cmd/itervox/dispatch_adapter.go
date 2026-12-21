@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/vnovick/itervox/internal/orchestrator"
@@ -22,6 +23,12 @@ func (d dispatchAdapter) Feed(since int64, limit int) server.FeedPage {
 
 func (d dispatchAdapter) PauseDispatch(ctx context.Context, reason string, until time.Time) (*server.DispatchPauseRow, error) {
 	p, err := d.orch.PauseDispatch(ctx, reason, until)
+	return dispatchPauseRow(p), mapDispatchPauseErr(err)
+}
+
+// Halt halts the daemon (#375): server.HaltClient.
+func (d dispatchAdapter) Halt(ctx context.Context, reason, by string) (*server.DispatchPauseRow, error) {
+	p, err := d.orch.Halt(ctx, reason, by)
 	return dispatchPauseRow(p), mapDispatchPauseErr(err)
 }
 
@@ -47,7 +54,8 @@ func dispatchPauseRow(p orchestrator.DispatchPause) *server.DispatchPauseRow {
 	if !p.Active {
 		return nil
 	}
-	row := &server.DispatchPauseRow{Reason: p.Reason, PausedAt: p.PausedAt}
+	row := &server.DispatchPauseRow{Reason: p.Reason, PausedAt: p.PausedAt,
+		Halt: p.Halt, By: p.By, Stopped: slices.Clone(p.Stopped)}
 	if !p.Until.IsZero() {
 		until := p.Until
 		row.Until = &until

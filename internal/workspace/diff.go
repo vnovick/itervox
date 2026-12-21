@@ -88,6 +88,11 @@ func DiffAgainstBase(ctx context.Context, wsPath string, bases []string) (DiffSu
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return DiffSummary{}, ctxErr
 		}
+		if gitexec.Refused(err) {
+			// A worktree the daemon does not run git in is there: say why,
+			// never "no work tree".
+			return DiffSummary{}, err
+		}
 		return DiffSummary{}, ErrNotWorkTree
 	}
 	var sum DiffSummary
@@ -200,7 +205,7 @@ func untrackedFile(wsPath, rel string) DiffFile {
 	if err != nil || !info.Mode().IsRegular() {
 		return f
 	}
-	fh, err := openRegular(full)
+	fh, err := openRegular(full, info)
 	if err != nil {
 		return f
 	}
@@ -234,16 +239,17 @@ func sniffBinary(fh io.Reader) bool {
 // errNotRegular: openRegular found something other than a regular file.
 var errNotRegular = errors.New("workspace: not a regular file")
 
-// openRegular opens path for reading when it is a regular file, and never
-// blocks: the caller checked the type by name, but an agent writing its
-// worktree can swap a FIFO in after that, and a plain open of a FIFO waits
-// for a writer, which no context interrupts.
-func openRegular(path string) (*os.File, error) {
+// openRegular opens path for reading when it is still the regular file
+// checked (checked, from os.Lstat), and never blocks: an agent writing its
+// worktree can swap a FIFO in after the check (a plain open of a FIFO waits
+// for a writer, which no context interrupts), or a symlink to a file of
+// the daemon's, which the open would follow.
+func openRegular(path string, checked os.FileInfo) (*os.File, error) {
 	fh, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
-	if fi, err := fh.Stat(); err != nil || !fi.Mode().IsRegular() {
+	if fi, err := fh.Stat(); err != nil || !fi.Mode().IsRegular() || !os.SameFile(checked, fi) {
 		_ = fh.Close()
 		return nil, errNotRegular
 	}
