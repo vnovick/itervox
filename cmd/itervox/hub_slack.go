@@ -28,6 +28,10 @@ import (
 // --hub`), are registered for log redaction the moment they are read and
 // are never printed. hub.slack.* are load-time settings of the daemon that
 // serves the hub (usually the user layer, ~/.itervox/settings.jsonc).
+// With hub.slack.drafts: personal, each person's own user token
+// (`itervox hub slack connect`, hub_slack_connect.go) lives there too, as
+// ITERVOX_SLACK_USER_TOKEN_<Slack user ID>, and the daemon reads them
+// again for every drafted answer.
 
 // Environment keys of the Slack tokens in ~/.itervox/hub/.env (or the
 // daemon's environment).
@@ -48,17 +52,44 @@ func hubEnvPath() (string, error) {
 	return filepath.Join(dir, ".env"), nil
 }
 
+// readHubEnv reads ~/.itervox/hub/.env (nil when it is missing or does
+// not parse; the parse error is never logged: it quotes the file).
+func readHubEnv() map[string]string {
+	path, err := hubEnvPath()
+	if err != nil {
+		return nil
+	}
+	m, err := godotenv.Read(path)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("hub: slack: the hub secrets file does not parse", "path", path)
+		}
+		return nil
+	}
+	return m
+}
+
+// hubSlackUserTokens are the signed-in people's user tokens in
+// ~/.itervox/hub/.env, by Slack user ID, each registered for redaction.
+// The daemon's Slack channel calls it for every drafted answer, so a
+// connect or disconnect applies without a restart.
+func hubSlackUserTokens() map[string]slack.Secret {
+	out := map[string]slack.Secret{}
+	for k, v := range readHubEnv() {
+		user, ok := strings.CutPrefix(k, slackUserTokenPrefix)
+		if v = strings.TrimSpace(v); !ok || v == "" || !slack.ValidID(user) {
+			continue
+		}
+		logging.RegisterSecret(v)
+		out[user] = slack.Secret(v)
+	}
+	return out
+}
+
 // hubSlackTokens reads the Slack tokens: ~/.itervox/hub/.env first, then
 // the process environment. Both are registered for redaction.
 func hubSlackTokens() (app, bot string) {
-	var file map[string]string
-	if path, err := hubEnvPath(); err == nil {
-		if m, rerr := godotenv.Read(path); rerr == nil {
-			file = m
-		} else if !errors.Is(rerr, os.ErrNotExist) {
-			slog.Warn("hub: slack: the hub secrets file does not parse", "path", path)
-		}
-	}
+	file := readHubEnv()
 	get := func(k string) string {
 		v := strings.TrimSpace(file[k])
 		if v == "" {
@@ -89,6 +120,7 @@ func hubChannels(cfg *config.Config, stateDir string) []hub.Channel {
 		AppToken: slack.Secret(app), BotToken: slack.Secret(bot),
 		AllowedUsers: sc.AllowedUsers, Channels: sc.Channels, DefaultChannel: sc.DefaultChannel,
 		KeyPath: filepath.Join(stateDir, hubSlackKeyFile),
+		Drafts:  sc.Drafts, UserTokens: hubSlackUserTokens,
 	})
 	if err != nil {
 		slog.Warn("hub: slack: not started", "error", err)
@@ -97,43 +129,64 @@ func hubChannels(cfg *config.Config, stateDir string) []hub.Channel {
 	if len(sc.AllowedUsers) == 0 {
 		slog.Info("hub: slack: hub.slack.allowed_users is empty, so Slack messages are alerts only")
 	}
+	if sc.Drafts == config.HubSlackDraftsPersonal {
+		slog.Info("hub: slack: drafted answers go to signed-in people's own message boxes (itervox hub slack connect)",
+			"signed_in", len(hubSlackUserTokens()))
+	}
 	return []hub.Channel{ch}
 }
 
-// hubSlackCmd runs `itervox hub slack setup|status` and returns the exit
-// code.
+// hubSlackUsage is `itervox hub slack`'s usage.
+const hubSlackUsage = "usage: itervox hub slack setup [--json] [--manifest-only] [--drafts thread|personal]\n" +
+	"       itervox hub slack status [--json]\n" +
+	"       itervox hub slack connect [--redirect-url URL] [--scopes LIST] [--no-browser]\n" +
+	"       itervox hub slack disconnect [--user U...]"
+
+// hubSlackCmd runs `itervox hub slack setup|status|connect|disconnect`
+// and returns the exit code.
 func hubSlackCmd(args []string, in io.Reader, out, errOut io.Writer) int {
-	usage := "usage: itervox hub slack setup [--json] [--manifest-only]\n       itervox hub slack status [--json]"
+	if len(args) > 0 {
+		switch args[0] {
+		case "connect":
+			return hubSlackConnect(args[1:], in, out, errOut)
+		case "disconnect":
+			return hubSlackDisconnect(args[1:], out, errOut)
+		}
+	}
 	if len(args) == 0 || (args[0] != "setup" && args[0] != "status") {
-		_, _ = fmt.Fprintln(errOut, usage)
+		_, _ = fmt.Fprintln(errOut, hubSlackUsage)
 		return 2
 	}
 	fs := flag.NewFlagSet("hub slack "+args[0], flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	asJSON := fs.Bool("json", false, "setup: print the manifest as JSON; status: print JSON")
 	manifestOnly := fs.Bool("manifest-only", false, "setup: print the app manifest and stop")
-	if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
-		_, _ = fmt.Fprintln(errOut, usage)
+	drafts := fs.String("drafts", config.HubSlackDraftsThread, "setup: where drafted answers go, thread or personal (the manifest and hub.slack.drafts)")
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 ||
+		(*drafts != config.HubSlackDraftsThread && *drafts != config.HubSlackDraftsPersonal) {
+		_, _ = fmt.Fprintln(errOut, hubSlackUsage)
 		return 2
 	}
 	if args[0] == "status" {
 		return hubSlackStatus(*asJSON, out, errOut)
 	}
-	return hubSlackSetup(*asJSON, *manifestOnly, in, out, errOut)
+	return hubSlackSetup(*asJSON, *manifestOnly, *drafts, in, out, errOut)
 }
 
 // hubSlackSetup prints the app manifest and the steps to create the app,
 // then reads the two tokens (echo off) into ~/.itervox/hub/.env and the
 // allowed users and per-project channels into the user settings layer.
-func hubSlackSetup(asJSON, manifestOnly bool, in io.Reader, out, errOut io.Writer) int {
-	if err := slack.ValidateManifest(slack.Manifest()); err != nil { // never print a manifest Slack would refuse
+// With drafts personal the manifest and steps add what personal drafts
+// need, and hub.slack.drafts is set to personal.
+func hubSlackSetup(asJSON, manifestOnly bool, drafts string, in io.Reader, out, errOut io.Writer) int {
+	if err := slack.ValidateManifest(slack.ManifestFor(drafts)); err != nil { // never print a manifest Slack would refuse
 		_, _ = fmt.Fprintf(errOut, "itervox hub slack setup: %v\n", err)
 		return 1
 	}
-	manifest := slack.ManifestYAML()
+	manifest := slack.ManifestYAML(drafts)
 	format := "YAML"
 	if asJSON {
-		manifest, format = slack.ManifestJSON(), "JSON"
+		manifest, format = slack.ManifestJSON(drafts), "JSON"
 	}
 	if manifestOnly {
 		_, _ = fmt.Fprint(out, manifest)
@@ -152,6 +205,18 @@ func hubSlackSetup(asJSON, manifestOnly bool, in io.Reader, out, errOut io.Write
 4. Invite the app to each channel it should post in (/invite @Itervox).
 
 `, format, manifest)
+	if drafts == config.HubSlackDraftsPersonal {
+		_, _ = fmt.Fprintf(out, `Personal drafts also need:
+
+5. Agents & AI Apps: check that Model Context Protocol is on (the manifest
+   sets is_mcp_enabled).
+6. OAuth & Permissions > Redirect URLs: add %s
+   (or the URL you will pass to connect --redirect-url).
+7. Each allowed person runs itervox hub slack connect once, with the
+   app's client ID and secret (Basic Information > App Credentials).
+
+`, defaultSlackRedirectURL)
+	}
 	envPath, err := hubEnvPath()
 	if err != nil {
 		_, _ = fmt.Fprintf(errOut, "itervox hub slack setup: %v\n", err)
@@ -183,7 +248,7 @@ func hubSlackSetup(asJSON, manifestOnly bool, in io.Reader, out, errOut io.Write
 	}
 	_, _ = fmt.Fprintf(out, "Saved %s and %s to %s (values not shown).\n\n", slackAppTokenKey, slackBotTokenKey, envPath)
 
-	settings := []config.SettingAssignment{{Key: "hub.slack.enabled", Value: true}}
+	settings := []config.SettingAssignment{{Key: "hub.slack.enabled", Value: true}, {Key: "hub.slack.drafts", Value: drafts}}
 	users := splitIDs(readLine("Slack user IDs that may reply, approve and steer (U…, comma-separated; Enter for none: alerts only)", rd, out))
 	for _, u := range users {
 		if !slack.ValidID(u) || (u[0] != 'U' && u[0] != 'W') {
@@ -293,7 +358,7 @@ func toAnySlice(ss []string) []any {
 }
 
 // hubSlackStatusJSON is `itervox hub slack status --json`. It never holds a
-// token: only whether each is set.
+// token: only whether each is set, and who signed in.
 type hubSlackStatusJSON struct {
 	AppToken       string            `json:"appToken"` // set | missing
 	BotToken       string            `json:"botToken"`
@@ -305,26 +370,57 @@ type hubSlackStatusJSON struct {
 	HubURL         string            `json:"hubUrl,omitempty"`
 	// Projects are the hub members and the channel each posts to ("" when none).
 	Projects map[string]string `json:"projects"`
+	// Drafts is hub.slack.drafts; ClientID and ClientSecret say whether
+	// the app's credentials for connect are set; SignedIn are the Slack
+	// user IDs with a stored sign-in (`itervox hub slack connect`).
+	Drafts       string   `json:"drafts"`
+	ClientID     string   `json:"clientId"`
+	ClientSecret string   `json:"clientSecret"`
+	SignedIn     []string `json:"signedIn"`
+}
+
+// hubSlackUserLayer is hub.slack from the user settings layer
+// (~/.itervox/settings.jsonc); nil when the layer is off or sets none.
+func hubSlackUserLayer() (map[string]any, error) {
+	path := config.UserSettingsPath()
+	if path == "" {
+		return nil, nil
+	}
+	raw, err := config.ReadSettingsFile(path)
+	if err != nil {
+		return nil, err
+	}
+	hubSec, _ := raw["hub"].(map[string]any)
+	sc, _ := hubSec["slack"].(map[string]any)
+	return sc, nil
 }
 
 // hubSlackStatus prints what the hub's Slack channel would use: tokens set
-// or missing (never their values), the user layer's hub.slack settings and
-// each member project's channel.
+// or missing (never their values), the user layer's hub.slack settings,
+// each member project's channel and who signed in for personal drafts.
 func hubSlackStatus(asJSON bool, out, errOut io.Writer) int {
 	app, bot := hubSlackTokens()
+	env := readHubEnv()
 	st := hubSlackStatusJSON{AppToken: setOrMissing(app), BotToken: setOrMissing(bot),
-		SettingsFile: config.UserSettingsPath(), AllowedUsers: []string{}, Channels: map[string]string{}, Projects: map[string]string{}}
-	if st.SettingsFile != "" {
-		raw, err := config.ReadSettingsFile(st.SettingsFile)
-		if err != nil {
-			_, _ = fmt.Fprintf(errOut, "itervox hub slack status: %v\n", err)
-			return 1
-		}
-		hubSec, _ := raw["hub"].(map[string]any)
-		sc, _ := hubSec["slack"].(map[string]any)
+		SettingsFile: config.UserSettingsPath(), AllowedUsers: []string{}, Channels: map[string]string{}, Projects: map[string]string{},
+		Drafts: config.HubSlackDraftsThread, ClientID: setOrMissing(strings.TrimSpace(env[slackClientIDKey])),
+		ClientSecret: setOrMissing(strings.TrimSpace(env[slackClientSecretKey])), SignedIn: []string{}}
+	for user := range hubSlackUserTokens() {
+		st.SignedIn = append(st.SignedIn, user)
+	}
+	slices.Sort(st.SignedIn)
+	sc, err := hubSlackUserLayer()
+	if err != nil {
+		_, _ = fmt.Fprintf(errOut, "itervox hub slack status: %v\n", err)
+		return 1
+	}
+	if sc != nil {
 		st.Enabled, _ = sc["enabled"].(bool)
 		st.AllowedUsers = append(st.AllowedUsers, anyStrings(sc["allowed_users"])...)
 		st.DefaultChannel, _ = sc["default_channel"].(string)
+		if d, _ := sc["drafts"].(string); d != "" {
+			st.Drafts = d
+		}
 		if chs, ok := sc["channels"].(map[string]any); ok {
 			for k, v := range chs {
 				if s, ok := v.(string); ok {
@@ -358,6 +454,15 @@ func hubSlackStatus(asJSON bool, out, errOut io.Writer) int {
 		_, _ = fmt.Fprintln(out, "allowed users: none (alerts only; nobody may act from Slack)")
 	} else {
 		_, _ = fmt.Fprintf(out, "allowed users: %s\n", strings.Join(st.AllowedUsers, ", "))
+	}
+	_, _ = fmt.Fprintf(out, "drafts: %s\n", st.Drafts)
+	if st.Drafts == config.HubSlackDraftsPersonal {
+		signedIn := "nobody (itervox hub slack connect)"
+		if len(st.SignedIn) > 0 {
+			signedIn = strings.Join(st.SignedIn, ", ")
+		}
+		_, _ = fmt.Fprintf(out, "  app client ID (%s): %s, client secret (%s): %s\n  signed in: %s\n",
+			slackClientIDKey, st.ClientID, slackClientSecretKey, st.ClientSecret, signedIn)
 	}
 	if st.HubURL == "" {
 		_, _ = fmt.Fprintln(out, "hub: not running")

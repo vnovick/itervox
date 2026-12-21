@@ -1,12 +1,14 @@
 // The shared page recipes added for the visual refresh (index.css): each
-// class exists, and the code well's text meets AA in both themes.
+// class exists, and the code well's text meets AA in both themes (its
+// tokens live in the @itervox/ui package, packages/ui/tokens.css).
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const css: string = readFileSync(resolve(process.cwd(), 'src', 'index.css'), 'utf8');
+const indexCss: string = readFileSync(resolve(process.cwd(), 'src', 'index.css'), 'utf8');
+const tokensCss: string = readFileSync(resolve(process.cwd(), 'packages/ui/tokens.css'), 'utf8');
 
-function rule(selector: string): string {
+function rule(selector: string, css = indexCss): string {
   const start = css.indexOf(`${selector} {`);
   if (start === -1) throw new Error(`rule not found: ${selector}`);
   return css.slice(start, css.indexOf('}', start));
@@ -71,10 +73,10 @@ describe('shared page recipes', () => {
   // The code well sits on a panel over the page; check it over the page
   // colour and over white/black extremes of what can scroll beneath it.
   it.each([
-    ['light', "  [data-theme='light']", ['#e9edf5', '#ffffff']],
-    ['dark', "  :root,\n  [data-theme='dark']", ['#080c17', '#363942']],
+    ['light', "[data-theme='light']", ['#e9edf5', '#ffffff']],
+    ['dark', ":root,\n[data-theme='dark']", ['#080c17', '#363942']],
   ] as const)('code text is AA on the code well (%s)', (_name, selector, bases) => {
-    const block = rule(selector);
+    const block = rule(selector, tokensCss);
     const bg = parse(token(block, '--code-bg'));
     const fg = parse(token(block, '--code-text'));
     for (const base of bases) {

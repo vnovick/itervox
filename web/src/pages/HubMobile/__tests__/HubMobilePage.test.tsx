@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import HubMobilePage from '../index';
 import { configureApiContext, configureApiOrigin } from '../../../auth/apiBase';
+import { HUB_WHOAMI_KEY } from '../../../queries/hub';
 import { pipelineChangeSummary, projectsNeedingAttention } from '../../../queries/hubPhone';
+import { useToastStore } from '../../../store/toastStore';
 import { HubProjectsResponseSchema } from '../../../types/schemas';
 
 const project = (name: string, counts: Record<string, number>, proxied = true) => ({
@@ -203,5 +205,140 @@ describe('HubMobilePage needs-attention list', () => {
       );
     });
     expect(fetchMock.mock.calls[0]?.[0]).toBe('https://hub.example.ts.net/hub/api/v1/projects');
+  });
+});
+
+// #375 — halt a project from the phone's project list.
+describe('HubMobilePage project halt', () => {
+  const HALT_PROJECTS = {
+    ...PROJECTS,
+    projects: [
+      { ...project('alpha', { running: 2 }), capabilities: ['dispatch_pause', 'halt'] },
+      {
+        ...project('beta', { running: 0 }),
+        capabilities: ['dispatch_pause', 'halt'],
+        summary: {
+          counts: { running: 0 },
+          paused: true,
+          halted: true,
+          pauseReason: 'broken builds',
+        },
+      },
+      { ...project('legacy', { running: 1 }, false), capabilities: ['dispatch_pause', 'halt'] },
+      project('gamma', { running: 1 }), // a member without the dispatch pause
+      { ...project('delta', { running: 1 }), capabilities: ['dispatch_pause'] }, // an older member: pause, no halt
+    ],
+  };
+
+  function hubFetch(scope: string | null, haltStatus = 200) {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    const fn = vi.fn((url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({
+        url,
+        method,
+        body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined,
+      });
+      const json = (body: unknown, status = 200) =>
+        Promise.resolve(new Response(JSON.stringify(body), { status }));
+      if (url.endsWith('/hub/api/v1/whoami')) {
+        return scope === null
+          ? json({ error: { code: 'internal', message: 'no' } }, 500)
+          : json({ principal: { scope, tokenId: 't1', name: 'phone' }, hub: true });
+      }
+      if (url.endsWith('/api/v1/halt')) {
+        return haltStatus === 200
+          ? json({ dispatchPaused: { pausedAt: '2026-12-21T10:00:00Z', halt: true } })
+          : json(
+              { error: { code: 'busy', message: 'the orchestrator did not answer; try again' } },
+              haltStatus,
+            );
+      }
+      return json(HALT_PROJECTS);
+    });
+    globalThis.fetch = fn as unknown as typeof fetch;
+    return calls;
+  }
+
+  async function openProjects() {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <HubMobilePage />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'Projects' }));
+    const list = await screen.findByRole('list', { name: 'Projects' });
+    await within(list).findByText('alpha');
+    return { qc, list };
+  }
+
+  beforeEach(() => {
+    useToastStore.setState({ toasts: [] });
+  });
+
+  it('lets an operator halt a project after the confirm, with a reason', async () => {
+    const calls = hubFetch('operator');
+    const { list } = await openProjects();
+    const halt = await within(list).findByRole('button', { name: 'Halt alpha' });
+    // Halted, not proxied, without the dispatch pause, and an older member
+    // that can pause but not halt: no Halt.
+    for (const name of ['beta', 'legacy', 'gamma', 'delta']) {
+      expect(within(list).queryByRole('button', { name: `Halt ${name}` })).toBeNull();
+    }
+    expect(within(list).getByTestId('hub-project-halted')).toHaveTextContent('“broken builds”');
+
+    fireEvent.click(halt);
+    const dialog = screen.getByRole('dialog', { name: 'Halt alpha?' });
+    expect(within(dialog).getByText('All 2 running agents stop now.')).toBeTruthy();
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+    fireEvent.change(within(dialog).getByLabelText('Reason (optional)'), {
+      target: { value: 'broken builds' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Halt all agents' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Halt alpha?' })).toBeNull();
+    });
+    const post = calls.find((c) => c.method === 'POST');
+    expect(post?.url).toBe('/hub/p/alpha/api/v1/halt');
+    expect(post?.body).toEqual({ reason: 'broken builds' });
+    expect(useToastStore.getState().toasts.map((t) => t.message)).toContain(
+      'Halted alpha: every agent was stopped.',
+    );
+    // The list is read again for the halted state.
+    await waitFor(() => {
+      expect(calls.filter((c) => c.url.endsWith('/hub/api/v1/projects')).length).toBe(2);
+    });
+  });
+
+  it('keeps the confirm open and says why when the project refuses the halt', async () => {
+    const calls = hubFetch('admin', 503);
+    const { list } = await openProjects();
+    fireEvent.click(await within(list).findByRole('button', { name: 'Halt alpha' }));
+    const dialog = screen.getByRole('dialog', { name: 'Halt alpha?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Halt all agents' }));
+    await waitFor(() => {
+      expect(useToastStore.getState().toasts.map((t) => t.message)).toContain(
+        'Halting alpha failed: the orchestrator did not answer; try again',
+      );
+    });
+    expect(screen.getByRole('dialog', { name: 'Halt alpha?' })).toBeTruthy();
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  });
+
+  it.each([
+    ['a viewer hub token', 'viewer'],
+    ['a token whose scope cannot be read', null],
+  ])('offers no Halt to %s', async (_name, scope) => {
+    hubFetch(scope);
+    const { qc, list } = await openProjects();
+    await waitFor(() => {
+      const state = qc.getQueryState(HUB_WHOAMI_KEY);
+      expect(state?.status === 'success' || state?.status === 'error').toBe(true);
+    });
+    expect(within(list).queryByRole('button', { name: /^Halt / })).toBeNull();
+    // The halted project still says so.
+    expect(within(list).getByTestId('hub-project-halted')).toBeTruthy();
   });
 });

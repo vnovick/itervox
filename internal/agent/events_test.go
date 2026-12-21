@@ -1,6 +1,7 @@
 package agent_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -89,4 +90,73 @@ func TestParseLineNonJSONReturnsError(t *testing.T) {
 func TestParseLineEmptyLineReturnsError(t *testing.T) {
 	_, err := agent.ParseLine([]byte(``))
 	assert.Error(t, err)
+}
+
+// TestParseLineReadsToolUseIDsAndResultIDs: a tool_use block keeps its id,
+// and a user line reports only the ids of the results it carries, never
+// their content; a plain prompt carries none.
+func TestParseLineReadsToolUseIDsAndResultIDs(t *testing.T) {
+	ev, err := agent.ParseLine([]byte(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_1","name":"Task","input":{"description":"find the callers"}}]}}`))
+	require.NoError(t, err)
+	require.Len(t, ev.ToolCalls, 1)
+	assert.Equal(t, "tu_1", ev.ToolCalls[0].ID)
+
+	ev, err = agent.ParseLine([]byte(`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_1","content":"secret output"},{"type":"text","text":"a user note"}]}}`))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tu_1"}, ev.ToolResults)
+	whole, err := json.Marshal(ev)
+	require.NoError(t, err)
+	assert.NotContains(t, string(whole), "secret output", "no field of the event holds a result's content")
+	assert.NotContains(t, string(whole), "a user note")
+
+	ev, err = agent.ParseLine([]byte(`{"type":"user","message":{"role":"user","content":"a plain prompt"}}`))
+	require.NoError(t, err)
+	assert.Nil(t, ev.ToolResults)
+}
+
+// TestApplyEventTracksOpenSubagents: a sub-agent call with an id opens it,
+// its result closes it, a repeat of the same call is one sub-agent, and an
+// earlier TurnResult keeps its own list.
+func TestApplyEventTracksOpenSubagents(t *testing.T) {
+	call := func(name, id string) agent.StreamEvent {
+		return agent.StreamEvent{Type: agent.EventAssistant, ToolCalls: []agent.ToolCall{{Name: name, ID: id}}}
+	}
+	var r agent.TurnResult
+	r = agent.ApplyEvent(r, call("Task", "tu_1"))
+	r = agent.ApplyEvent(r, agent.StreamEvent{Type: agent.EventAssistant, ToolCalls: []agent.ToolCall{
+		{Name: "Read", ID: "tu_2"}, {Name: "spawn_agent", ID: "tu_3"},
+	}})
+	assert.Equal(t, []string{"tu_1", "tu_3"}, r.OpenSubagents)
+
+	before := r
+	r = agent.ApplyEvent(r, call("Task", "tu_1"))
+	assert.Equal(t, []string{"tu_1", "tu_3"}, r.OpenSubagents, "the same call is one sub-agent")
+	r = agent.ApplyEvent(r, agent.StreamEvent{Type: "user", ToolResults: []string{"tu_2", "tu_1"}})
+	assert.Equal(t, []string{"tu_3"}, r.OpenSubagents)
+	assert.Equal(t, []string{"tu_1", "tu_3"}, before.OpenSubagents, "an earlier result keeps its own list")
+
+	// No id (Codex item events) or still in progress: not tracked.
+	r = agent.ApplyEvent(r, call("spawn_agent", ""))
+	r = agent.ApplyEvent(r, agent.StreamEvent{Type: agent.EventAssistant, InProgress: true, ToolCalls: []agent.ToolCall{{Name: "Task", ID: "tu_9"}}})
+	assert.Equal(t, []string{"tu_3"}, r.OpenSubagents)
+	r = agent.ApplyEvent(r, agent.StreamEvent{Type: "user", ToolResults: []string{"tu_3"}})
+	assert.Empty(t, r.OpenSubagents)
+
+	// Two results derived from one whose list has room to spare each keep
+	// their own list: adding to one never writes into the other's.
+	base := agent.TurnResult{OpenSubagents: append(make([]string, 0, 4), "tu_a", "tu_b", "tu_c")}
+	withD := agent.ApplyEvent(base, call("Task", "tu_d"))
+	withE := agent.ApplyEvent(base, call("Task", "tu_e"))
+	assert.Equal(t, []string{"tu_a", "tu_b", "tu_c", "tu_d"}, withD.OpenSubagents)
+	assert.Equal(t, []string{"tu_a", "tu_b", "tu_c", "tu_e"}, withE.OpenSubagents)
+	assert.Equal(t, []string{"tu_a", "tu_b", "tu_c"}, base.OpenSubagents)
+}
+
+func TestIsSubagentTool(t *testing.T) {
+	for _, name := range []string{"Task", "agent", "AGENT", "spawn_agent"} {
+		assert.True(t, agent.IsSubagentTool(name), name)
+	}
+	for _, name := range []string{"Bash", "Read", "TodoWrite", "mcp__x__task", ""} {
+		assert.False(t, agent.IsSubagentTool(name), name)
+	}
 }

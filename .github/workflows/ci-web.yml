@@ -61,3 +61,9 @@ jobs:
       # xyflow back in the Dashboard chunk, antd or react-js-cron anywhere).
       - name: Bundle budget
         run: pnpm bundle:budget
+
+      # One design package: no surface redefines an @itervox/ui token, and
+      # the desktop's copy, the favicons and the app icon match the package.
+      - name: Design package drift
+        working-directory: .
+        run: make ui-drift

@@ -165,6 +165,9 @@ func (s *planService) StartPlan(ctx context.Context, identifier, note string) (i
 	if s.orch != nil && s.orch.AdmissionClosed() {
 		return issueplan.Plan{}, server.ErrDraining
 	}
+	if s.orch != nil && s.orch.Halted() { // #375: a draft runs the planner's agent
+		return issueplan.Plan{}, server.ErrHalted
+	}
 	if s.issueHasLiveRun(identifier) {
 		return issueplan.Plan{}, issueplan.ErrRunLive
 	}
@@ -302,6 +305,7 @@ func (s *planService) runDraft(ctx context.Context, p issueplan.Plan, pl planner
 	default:
 		s.logger.Info("planner: plan drafted", "issue_identifier", p.Identifier, "revision", p.Revision,
 			"steps", len(content.Steps), "input_tokens", tokens.Input, "output_tokens", tokens.Output)
+		s.orch.NoteRelatedWorkChanged() // related work reads the plan's steps and files
 	}
 }
 
@@ -398,6 +402,7 @@ func (s *planService) DiscardPlan(identifier string) error {
 		return err
 	}
 	s.syncPlanApproval(issueplan.Plan{Identifier: identifier})
+	s.orch.NoteRelatedWorkChanged()
 	return nil
 }
 

@@ -1070,6 +1070,11 @@ func skipJSONValue(p []byte, i int) (int, bool) {
 	}
 }
 
+// ErrReadTimeout is a turn whose CLI printed nothing for read_timeout_ms
+// (#377: an after_run hook reads it as the outcome timed_out, like the hard
+// turn timeout's context.DeadlineExceeded).
+var ErrReadTimeout = errors.New("agent: read timeout")
+
 // readLines reads stream-json lines from r, accumulating a TurnResult.
 // log is used for INFO-level output (assistant messages, turn result) so that
 // Claude's live activity appears in the log stream with the caller's context.
@@ -1141,7 +1146,7 @@ func readLines(ctx context.Context, log Logger, onProgress func(TurnResult), r i
 				held = false
 				continue
 			}
-			return result, fmt.Errorf("agent: read timeout after %dms idle", readTimeoutMs)
+			return result, fmt.Errorf("%w after %dms idle", ErrReadTimeout, readTimeoutMs)
 
 		case sr := <-lineCh:
 			timer.Stop()
@@ -1172,7 +1177,7 @@ func readLines(ctx context.Context, log Logger, onProgress func(TurnResult), r i
 						// item.started: log as action_started so operators can see
 						// long-running shell/collab work immediately, not only on completion.
 						log.Info(logPrefix+": action_started", "session_id", ev.SessionID, "tool", tc.Name, "description", desc)
-					} else if nameLower == "agent" || nameLower == "task" || nameLower == "spawn_agent" {
+					} else if IsSubagentTool(tc.Name) {
 						log.Info(logPrefix+": subagent", "session_id", ev.SessionID, "tool", tc.Name, "description", desc)
 					} else {
 						log.Info(logPrefix+": action", "session_id", ev.SessionID, "tool", tc.Name, "description", desc)
@@ -1222,11 +1227,13 @@ func readLines(ctx context.Context, log Logger, onProgress func(TurnResult), r i
 			case EventError:
 				log.Warn(logPrefix+": error event", "text", ev.Message)
 			}
+			open := len(result.OpenSubagents)
 			result = ApplyEvent(result, ev)
-			// Only broadcast progress for meaningful state changes.
-			// InProgress events (item.started) just log action_started and don't
-			// advance the turn result; broadcasting them causes spurious dashboard churn.
-			if onProgress != nil && (ev.Type == "assistant" || ev.Type == "system") && !ev.InProgress {
+			// Only broadcast progress for meaningful state changes
+			// (ReportsProgress). InProgress events (item.started) just log
+			// action_started and don't advance the turn result; broadcasting
+			// them causes spurious dashboard churn.
+			if onProgress != nil && ReportsProgress(ev, open, result) {
 				onProgress(result)
 			}
 		}

@@ -1,17 +1,47 @@
 ---
-title: Guardrails
-description: How Itervox keeps the agents it starts to their issue branch, stops them merging their own pull requests, and holds deploy commands for a human approval — and what these guardrails cannot stop.
+title: Control pushes, merges and risky commands
+description: Agents push only to their own branch, never merge their own work, and ask before running the commands you list.
 sidebar:
-  order: 10
+  label: Guardrails
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideFlow from '../../../components/GuideFlow.astro';
 import GuideShot from '../../../components/GuideShot.astro';
+
+Guardrails keep every agent Itervox starts on its own issue branch. The agent
+cannot force-push, push a tag, push to `main` or merge its own pull request,
+and the deploy commands you list wait until you approve them. They are on by
+default.
+
+<GuideShot
+  name="guides/guardrails/01-approval-in-inbox"
+  eager
+  alt="Needs attention row for DEMO-4: Agent wants to run vercel --prod, opened for reply, with the text no, deploy to staging first in the reply box, and the Reply & Resume Agent and Dismiss buttons"
+  caption="An agent tried to deploy. The command waits in Needs attention until you answer: approve runs it once; anything else refuses it, and the agent reads your reply."
+/>
+
+<Aside type="tip" title="In short">
+- Nothing to install: the guardrails cover every run Itervox starts (on its own host and on SSH workers) and every tmux session started with **New session**, never a session you start by hand.
+- A held command waits in **Needs attention**. Reply `approve` to run it once; any other reply refuses it and reaches the agent as the reason.
+- They are guidance, not a sandbox. Keep branch protection on your remote.
+</Aside>
+
+<Aside type="caution" title="Guidance, not a sandbox">
+The guardrails are small programs and a git hook in the agent's own
+environment. An agent that runs git by an absolute path, rewrites its own
+`PATH` or environment, or reaches the remote another way (an HTTP API with its
+own token) is not stopped by them. **Branch protection on your remote** is
+what makes a protected-branch push impossible; keep it on. See
+[Known limits](#known-limits).
+</Aside>
+
+## What the guardrails stop
 
 Agents run with their backend's own permissions in Itervox's worktrees and in
 the tmux sessions you start with **New session**. Without limits, an agent can
 `git push --force`, push to `main`, merge its own pull request or run a deploy.
-Itervox's **guardrails** (on by default, [`guardrails:`](/configuration/#guardrails))
+Itervox's guardrails (on by default, [`guardrails:`](/configuration/#guardrails))
 refuse those operations, or hold them for a human:
 
 | The agent tries to… | What happens |
@@ -29,105 +59,89 @@ refuse those operations, or hold them for a human:
 | push a change to a [`guardrails.lanes.second_opinion`](#lanes) file | allowed; `merge_pr` then needs a reviewer on another backend |
 | anything else | runs unchanged |
 
-Every refusal tells the agent what to do instead — push with
+Every refusal tells the agent what to do instead: push with
 `git push origin HEAD:refs/heads/<issue branch>`, merge the base into the issue
-branch rather than rebasing, leave merging to Itervox's
+branch rather than rebasing, and leave merging to Itervox's
 [merge policy](/guides/agent-profiles/#what-gates-a-merge_pr-merge) or a human.
-
-## The issue branch
-
-The issue branch is the branch Itervox checked out for the issue (the
-worktree's `itervox/<issue>` branch, the issue's tracked branch, or the branch
-of its open pull request). An agent that creates a branch of its own for the
-issue may push it once it has it checked out: the first push of a **new**
-branch that is not protected is accepted, and that branch then takes the
-run's pushes (Itervox also tracks it as the issue's branch after the turn). A
-second new branch in the same run is refused.
-
-For a tmux session started with **New session**, the issue branch is the branch
-checked out in the session's folder when it starts; on `main` (or another
-protected branch) there is none, and the agent may only push a new branch it
-creates.
-
-## Read-only git commands may override the hooks path
-
-Some agents disable hooks for their own read-only git calls — Claude Code runs
-`git -c core.hooksPath=/dev/null … ls-files --error-unmatch -- …`. A git
-command that runs no hook cannot skip one, so the shim lets a `core.hooksPath`
-override (`-c core.hooksPath=…` or `--config-env core.hooksPath=…`) through
-when the git command is exactly one of these builtins:
-
-`blame`, `cat-file`, `check-attr`, `check-ignore`, `check-ref-format`,
-`cherry`, `count-objects`, `diff-files`, `diff-index`, `diff-tree`,
-`for-each-ref`, `grep`, `log`, `ls-files`, `ls-tree`, `merge-base`,
-`name-rev`, `rev-list`, `rev-parse`, `shortlog`, `show`, `show-branch`,
-`show-ref`, `var`, `version`
-
-Each reads the repository without writing the index or a ref, so git runs no
-hook for it. The read-only forms of two more builtins are allowed the same
-way: `git remote`, `git remote -v` and `git remote get-url …`, and a `git config`
-that only reads (`--get`, `--get-all`, `--get-regexp`, `--list`, the `get` and
-`list` subcommands, or one key and no value, as in `git config user.name`); a
-config or remote write is refused. An alias cannot stand in for one: git
-ignores an alias that has a builtin's name. The shim drops the override before
-it runs git, so git, and any program it starts (a pager, an external diff),
-still sees the guardrail hooks.
-
-`status`, `diff` and `describe` are allowed too, although they can run the
-`post-index-change` hook when they refresh the index: because the override is
-dropped, that hook runs as configured, so nothing is skipped. Claude Code runs
-`git status --short` this way on every turn.
-
-Everything else with a hooks-path override stays refused as `hook_bypass`:
-
-- any other git command, including `commit`, `push`, `merge`, `rebase`, `am`,
-  `checkout`, `switch`, `pull` and `fetch`, and a `config` or `remote` command
-  that writes;
-- a `-c alias.…`, `-c include.path=…` or `-c includeIf.….path=…` on the same
-  command line;
-- a global option the shim does not recognise exactly (git does not accept
-  abbreviations either), and `--exec-path`, `--help`, `--super-prefix` or
-  `--list-cmds`.
 
 ## Approving a deploy
 
 When an agent runs a command that matches `guardrails.approval_commands`, the
-command blocks and the issue shows an input request — on the dashboard, in the
-Sessions panel, in the Mac app and as a tracker comment:
+command blocks and the issue shows an input request: on the dashboard, in the
+Sessions panel, in the Mac app and as a tracker comment.
 
 > Agent wants to run: `vercel --prod`
 
-Reply `approve` (or `yes`, `ok`, `allow`) to run it **once**; any other reply
-rejects it, and the agent is told your reply as the reason (so
-`no, deploy to staging first` is useful). Dismissing the request rejects it
-too. The run keeps going while it waits — nothing is paused or resumed.
+<Tabs syncKey="answer-from">
+<TabItem label="Dashboard">
 
-<GuideFlow title="Answer an approval">
-  <GuideShot name="guides/guardrails/01-approval-in-inbox" alt="Needs attention row for DEMO-4: Agent wants to run vercel --prod, opened for reply, with the text no, deploy to staging first in the reply box" caption="The request waits in Needs attention. Reply approve to run the command once, or anything else to refuse it with a reason." />
-  <GuideShot name="guides/guardrails/02-approval-in-issue" alt="The issue's Now panel: the build passed, the last tool call is Bash vercel --prod, and Waiting for approval: Agent wants to run vercel --prod" caption="The issue's Now panel shows the command the run is waiting on." />
-</GuideFlow>
+<Steps>
+
+1. In **Needs attention**, find the row *Agent wants to run: …* and click
+   **Reply**. (**Open** shows the issue first.)
+
+2. Type `approve` to run the command once. To refuse it, type why instead,
+   for example `no, deploy to staging first`.
+
+3. Click **Reply & Resume Agent**. **Dismiss** refuses the command without a
+   reason.
+
+</Steps>
+
+</TabItem>
+<TabItem label="Terminal">
+
+```bash
+itervox approve DEMO-4                                # runs the held command once
+itervox reply DEMO-4 "no, deploy to staging first"    # refuses it, with a reason
+```
+
+`itervox watch` lists each held command with these two lines ready to copy.
+See [Work from the terminal](/guides/terminal/).
+
+</TabItem>
+<TabItem label="Tracker">
+
+Comment on the issue in your tracker, after the request's own comment:
+`approve` to run the command once, or your reason to refuse it. For strict
+approvals, prefer the dashboard (see [Known limits](#known-limits)).
+
+</TabItem>
+</Tabs>
+
+You can also answer from your phone through the [hub](/guides/hub/), and in
+Slack with the hub's [Slack app](/guides/slack/).
+
+<GuideShot name="guides/guardrails/02-approval-in-issue" alt="The issue's Now panel: the build passed, the last tool call is Bash vercel --prod, and Waiting for approval: Agent wants to run vercel --prod" caption="The issue's Now panel shows the command the run is waiting on." />
+
+**What your answer does.** A reply whose first word is `approve` (or
+`approved`, `yes`, `y`, `ok`, `okay`, `allow`) runs the command **once**. Any
+other reply rejects it, and the agent is told your reply as the reason (so
+`no, deploy to staging first` is useful). Dismissing the request rejects it
+too. The run keeps going while it waits: nothing is paused or resumed.
 
 - An agent cannot answer its own request: `itervox action provide-input` is
   ignored for it, and the guarded agent's environment has no
   `ITERVOX_API_TOKEN`.
 - If the agent's tool times out while waiting, the request stays open. When
   the agent runs the exact same command again it joins that request, and an
-  approval given in the meantime runs it then — still once.
+  approval given in the meantime runs it then, still once.
 - When the run ends, an open request is dropped and the command is refused.
 - The agent prints nothing while it waits. That silence does not count
   against `agent.read_timeout_ms` or `agent.stall_timeout_ms`, so take the
   time you need; there is no reason to raise them for approvals. Both start
   again from your answer. `agent.turn_timeout_ms` (one hour by default) still
   bounds the wait: when it runs out, the run ends and the request is dropped.
-  This applies to held pipeline pushes too (below).
+  This applies to held pipeline pushes too ([below](#a-held-push)).
 - Tmux sessions have no approval channel: matching commands are refused there,
   and the agent is told to ask you to run them.
 
-Patterns are glob tokens: the first matches the program name, the rest must
-each match an argument, in order, with other arguments allowed between them.
-`kubectl apply` matches `kubectl -n prod apply -f k8s/`; `helm upgrade *-prod`
-matches `helm upgrade api-prod ./chart`. Setting `approval_commands` replaces
-the default list.
+**Which commands wait.** Patterns are glob tokens: the first matches the
+program name, the rest must each match an argument, in order, with other
+arguments allowed between them. `kubectl apply` matches
+`kubectl -n prod apply -f k8s/`; `helm upgrade *-prod` matches
+`helm upgrade api-prod ./chart`. Setting `approval_commands` replaces the
+default list ([Settings](#settings) lists it).
 
 ### Approvals allow one request, once
 
@@ -141,8 +155,8 @@ An approval is an answer to one request, never a change of policy:
   runs the command; a second read is refused. `itervox run --approve
   "<command>"` works the same way: the command runs once in that run, and a
   second attempt is refused and named again.
-- **There is no "always allow".** No reply — `approve always`, `allow
-  everything`, a Slack click, a tracker comment — changes
+- **There is no "always allow".** No reply (`approve always`, `allow
+  everything`, a Slack click, a tracker comment) changes
   `guardrails.approval_commands`, the deny rules, a setting or a profile.
 - **No answer path writes policy.** The dashboard, the Mac app, a tracker
   reply, Slack, the hub and `itervox run --approve` only decide the request.
@@ -175,6 +189,8 @@ them changes while agents are running, Itervox does not change it quietly:
 - With [`isolation: process`](/guides/isolation/) the daemon's live policy
   files are read-only to the agent even when a writable path contains them.
 
+<GuideShot name="guides/guardrails/05-policy-changed" alt="A red banner: Policy changed while agents were running: .itervox/rules.json (active runs: run-DEMO-4, run-DEMO-2). Possibly changed by a running agent. Dismiss" caption="The dashboard's banner after a rules file changed during two runs. Dismiss hides it until the next change." />
+
 ## Environment-scoped rules
 
 A deploy command is often safe against one environment and not another:
@@ -198,7 +214,7 @@ guardrails:
 - `match` has the plain-entry syntax. The globs use `*` (anything) and `?`
   (one character); a leading `!` negates. An unset variable is the empty
   string, so `prod*` lets a command with the variable unset through, while
-  `!dev*` holds it — write the negated form when an unset variable should
+  `!dev*` holds it: write the negated form when an unset variable should
   fail closed.
 - The shim checks the environment the program is really started with, at exec
   time: `TF_WORKSPACE=prod terraform apply`, an `export` earlier in the
@@ -239,8 +255,8 @@ lane, the highest that matches:
 | `second_opinion` | `guardrails.lanes.second_opinion` (default: dependency lockfiles, below) | The push goes through; `merge_pr` refuses until a reviewer on a **different backend** than the writer's has approved, after the last such push |
 | `auto` | everything else | Unchanged |
 
-The default human lane is deliberately short — files that decide how a
-change is checked rather than what it does:
+The default human lane is deliberately short: files that decide how a
+change is checked rather than what it does.
 
 ```text
 .github/**  .gitlab-ci.yml  .circleci/**
@@ -274,22 +290,26 @@ Patterns are gitignore-style, over paths relative to the repository root:
 - `!pattern` excludes what an earlier pattern of the same lane matched;
 - matching is case-sensitive, like git paths.
 
-**Which files count.** For a branch the remote already has, the files that
-differ between the remote tip and the pushed commit — and that also differ
-from the base branch, so merging the base in (as the guardrails tell agents
-to do) does not count as changing what the base changed. For a new branch,
-the files that differ from its merge base with the issue's base branch: the
-pull request's base (the blocker's branch for a stacked PR,
-`workspace.base_branch` otherwise), then `agent.base_branch`, `origin/HEAD`,
-`origin/main` and `main`, first found wins. Renames count as a deletion and
-an addition, so moving a workflow away is caught too. When the changed files
-cannot be listed, the push is held for a human.
+### Which files count
 
-**A held push** shows as an input request labelled **Pipeline change**, on
-the dashboard, in the Mac app, on your phone and as a tracker comment, with
-the files it changes (up to ten, then "and N more"):
+For a branch the remote already has, the files that differ between the
+remote tip and the pushed commit, and that also differ from the base branch,
+so merging the base in (as the guardrails tell agents to do) does not count
+as changing what the base changed. For a new branch, the files that differ
+from its merge base with the issue's base branch: the pull request's base
+(the blocker's branch for a stacked PR, `workspace.base_branch` otherwise),
+then `agent.base_branch`, `origin/HEAD`, `origin/main` and `main`, first
+found wins. Renames count as a deletion and an addition, so moving a
+workflow away is caught too. When the changed files cannot be listed, the
+push is held for a human.
 
-> Pipeline change: the agent wants to push changes to `.github/workflows/ci.yml` (`git push origin refs/heads/itervox/eng-1`)
+### A held push
+
+A held push shows as an input request labelled **Pipeline change**, on the
+dashboard, in the Mac app, on your phone and as a tracker comment, with the
+files it changes (up to ten, then "and N more"):
+
+> Pipeline change: the agent wants to push changes to `.github/workflows/ci.yml` (`git push origin refs/heads/itervox/demo-1`)
 
 It works exactly like an approval command: reply `approve` to let that push
 through once (new commits ask again); any other reply, or dismissing it,
@@ -308,15 +328,16 @@ it in the lane. See [A held push](/guides/lanes/#a-held-push-pipeline-change).
 
 See [Your phone](/guides/phone/) to set the phone up.
 
-**Merge policy.** Pushes that the hook lets through in the `human` or
-`second_opinion` lane are recorded for the issue (kept across restarts in
-`.itervox/push_lanes.json`, dropped when the issue is done). `merge_pr`
-checks that record before anything else: an issue whose pushes changed
-human-lane files is refused with `lane_human` — even after you approved the
-push, merging it stays with a human. A second-opinion issue is refused with
-`lane_second_opinion` until a reviewer whose backend (`claude`, `codex`, …)
-is not one the writing runs used has recorded an approving verdict after the
-last second-opinion push.
+### Merge policy
+
+Pushes that the hook lets through in the `human` or `second_opinion` lane are
+recorded for the issue (kept across restarts in `.itervox/push_lanes.json`,
+dropped when the issue is done). `merge_pr` checks that record before
+anything else: an issue whose pushes changed human-lane files is refused with
+`lane_human`, even after you approved the push; merging it stays with a
+human. A second-opinion issue is refused with `lane_second_opinion` until a
+reviewer whose backend (`claude`, `codex`, …) is not one the writing runs used
+has recorded an approving verdict after the last second-opinion push.
 
 ```yaml
 guardrails:
@@ -328,13 +349,14 @@ guardrails:
     second_opinion: ["internal/auth/**", "migrations/**"]
 ```
 
-**Check the lanes with `itervox doctor`.** Its `Lanes` section prints the
-human and second-opinion globs in effect (`(default)` when a lane is not
-set, `off` for an empty list) and warns when the human lane is off. It also
-warns when a profile's [`verify`](#signed-checks) check is defined by a file
-the agent could change on its own. `make test` runs whatever the Makefile
-says, so a `Makefile` outside the human lane lets the agent change how the
-check checks:
+### Check the lanes with itervox doctor
+
+Its `Lanes` section prints the human and second-opinion globs in effect
+(`(default)` when a lane is not set, `off` for an empty list) and warns when
+the human lane is off. It also warns when a profile's
+[`verify`](#signed-checks) check is defined by a file the agent could change
+on its own. `make test` runs whatever the Makefile says, so a `Makefile`
+outside the human lane lets the agent change how the check checks:
 
 ```text
 Lanes
@@ -354,113 +376,6 @@ names that no `verify` check runs, so the agent's own evidence file is the
 only proof (`ci` is the pull request's CI checks and is never listed). None
 of this changes doctor's exit code, and `itervox config show` ends with the
 same section.
-
-## Audit
-
-Every refused or approved operation is logged (`guardrails: refused …`,
-`guardrails: approved …`; the command is redacted, never a URL with
-credentials), written to the issue's log, and every refusal is recorded in
-Recent failures (kind `guardrail`) and counted in
-`itervox_guardrail_blocks_total{kind}` — `branch`, `force_push`, `delete`,
-`tag`, `hook_bypass`, `self_merge`, `approval_rejected`,
-`approval_unavailable`, `lane_human` (a pipeline push refused with no one
-to approve it, or left unanswered), `lane_rejected` (a pipeline push a
-human rejected or dismissed) and `patch_out` (an agent of a `push: daemon`
-profile tried to push or to open or change a pull request; see
-[Patches only](/guides/safety/#patches-only-the-daemon-pushes)). An approved pipeline push and a refused
-`merge_pr` are logged and written to the issue's log.
-
-## How it works
-
-Each guarded run gets a private directory with:
-
-- **shims** — small scripts named `git`, `gh`, `glab` and the programs of
-  `approval_commands`, put first on the agent's `PATH`. A shim runs the
-  itervox binary, which inspects the arguments and either refuses, asks for an
-  approval, or replaces itself with the real program (found on `PATH` past the
-  shims), passing the same arguments, input, environment and exit status;
-- **git hooks** — `core.hooksPath` points at the directory through
-  `GIT_CONFIG_PARAMETERS`. Its `pre-push` checks every ref the push updates;
-  every hook then chains to your repository's own hooks directory (its
-  `core.hooksPath` or `.git/hooks`), so your hooks still run.
-
-Shims and hooks reach the daemon only through token-gated endpoints
-(`/api/v1/agent-actions/{issue}/guardrail/…`) with a per-run token: one
-records a refusal, one raises and reads an approval request, and one
-records the lane a let-through push reached (a push whose lane cannot be
-recorded is refused). Nothing on
-the daemon runs a command for an agent. Itervox's own git commands are not
-affected.
-
-## On SSH worker hosts
-
-A run on a worker in [`agent.ssh_hosts`](/configuration/#ssh-dispatch) gets
-the same directory, shims and hooks, on the worker:
-
-1. At run start Itervox checks the worker's `uname -s` and `uname -m`. When
-   they match the platform the daemon's itervox binary was built for, it
-   uploads that binary once (per content hash) to
-   `~/.cache/itervox/guardrails/<hash>/itervox` on the worker, and checks the
-   hash the uploaded copy reports.
-2. That binary prepares the run's directory in the worker's `/tmp`
-   (`itervox guardrail-remote install`, an internal command), so the
-   shims and the pre-push hook run the very code the daemon was built with,
-   and the worker's git resolves your repository's own hooks directory.
-3. Each turn's `ssh` reverse-forwards a fresh Unix socket in that directory
-   to the daemon's API (`-R`, with `ExitOnForwardFailure=yes`). The shims
-   reach the same token-gated endpoints through it: refusals are reported
-   and approval commands wait for you exactly as on the daemon's host. The
-   run's token and the socket path are only in the agent's environment,
-   exported by the turn's script, which reaches the worker on ssh's stdin:
-   they are never in a command line or in a file on the worker.
-4. When the run ends, its directory on the worker is removed (best effort;
-   a failure is logged). The cached binary stays for the next run.
-
-| On the worker | What happens |
-|---|---|
-| the worker is another OS or architecture than the daemon's binary, or the upload or install fails | the run does not start; the issue's log says why. With `guardrails.allow_unguarded_ssh: true` it runs **unguarded**, with a warning |
-| the worker's SSH server refuses the reverse forward (`AllowStreamLocalForwarding no`, Dropbear) | the run is guarded, but refusals are not reported and approval commands are **refused**, since no one can be asked; a warning is logged |
-| the daemon has no listener (`itervox run`) | as above, with no warning: approvals are refused, as for a local run |
-
-Requirements on the worker, besides the [usual ones](/configuration/#ssh-dispatch):
-the same OS and architecture as the daemon (a Mac daemon cannot guard a Linux
-worker), `uname`, `mkdir`, `chmod`, `mv`, write access to `~/.cache` and
-`/tmp`, and an OpenSSH server that allows Unix-socket forwarding (the
-default) for approvals. The workspace path must exist on the worker, as for
-every SSH run.
-
-## How it's tested
-
-- **End to end.** The shim and hook tests run real git against a bare
-  remote, with the test binary standing in for itervox, through the same
-  shims and hooks a run gets, including commands quoted and spaced the
-  ways a shell accepts.
-- **SSH workers.** A fake `ssh` client (the test binary again) runs each
-  remote command under `sh -c` in a separate home directory and relays the
-  reverse-forwarded socket. A real orchestrator with the real Claude runner
-  dispatches to it: on the "worker" a push to another branch (git by
-  absolute path, so only the hook can stop it) and a tag push are refused,
-  `gh pr merge` is refused, `vercel --prod` waits until a human approves and
-  then runs once, and the token is in no ssh argument. No real SSH server is
-  involved, and only the build's own platform is exercised.
-- **Fuzzing.** Go fuzz targets cover the command classifier
-  (`FuzzDecide`, `FuzzMatchApproval`), the lane matcher (`FuzzLanes`) and
-  the signed-check records (`FuzzRecordVerify`, `FuzzRecordByteFlip`).
-  They check that the classifier is deterministic, that adding arguments
-  never relaxes a refusal, that spellings git treats as the same
-  (`CORE.HOOKSPATH`, `-cKEY=VALUE`, `--config-env`, `--no-verif`) and
-  `gh`/`glab` flags placed between the words stay refused, and that the
-  glob and lane matchers agree with independent reference implementations.
-  They also check that path spellings (`./`, `//`, a trailing `/`, `\`)
-  never change a lane, and that no byte string verifies as a record the key
-  did not sign. The seeds run with every `go test`; `make fuzz` runs each
-  target for `FUZZTIME` (30s by default).
-- **Cost per call.** `scripts/guardrails-shim-latency.sh` times
-  `git rev-parse HEAD` and `git status --short` through the shim and
-  directly. On a shared 4-CPU Linux test machine under load, the shim added
-  about 8–9 ms at p50 and 10–15 ms at p95 per git call (git alone: about
-  2 ms). Most of that is starting `sh` and the itervox binary; the decision
-  itself is microseconds. Expect different numbers on your machine.
 
 ## Signed checks
 
@@ -490,6 +405,8 @@ changes the tree holds the run **input required** with the check's name and
 exit code, exactly like missing evidence; every check exiting `0` lets the run
 succeed.
 
+<GuideShot name="guides/signed-checks/03-failing-then-passing" alt="The Signed checks section with two runs: the first with test failed exit 1, the second with test and lint ok exit 0, each record verified and each run sealed on its own tree" caption="The issue panel's Signed checks section: a failed check held the run; the next run's checks passed on a new tree." />
+
 **What is recorded.** One JSON line per check in
 `.itervox/attestations/<identifier>/<run timestamp>_<profile>.jsonl` next to `WORKFLOW.md`,
 followed by a `seal` line with the tree after the last check:
@@ -500,7 +417,7 @@ followed by a `seal` line with the tree after the last check:
 | `exit_code`, `timed_out`, `error` | The process's real exit status; `-1` when it was killed or could not start. |
 | `started_at`, `duration_ms` | When it ran and for how long. |
 | `output_sha256`, `output_tail` | SHA-256 of the complete combined stdout and stderr; its last 4 KiB, redacted like log lines. |
-| `tree_hash`, `tree_excludes`, `head` | The git tree of the working tree when the check started — tracked files plus untracked files git does not ignore, committed or not, without `.itervox/handoff/` and `.itervox/evidence/` — and the HEAD commit. |
+| `tree_hash`, `tree_excludes`, `head` | The git tree of the working tree when the check started (tracked files plus untracked files git does not ignore, committed or not, without `.itervox/handoff/` and `.itervox/evidence/`) and the HEAD commit. |
 | `key_id`, `sig` | The signing key's id and an ed25519 signature over every other field. |
 
 The tree hash is computed with a private copy of the index
@@ -513,20 +430,21 @@ API reports this per record
 ([`GET /api/v1/issues/{identifier}/attestations`](/api-reference/#get-apiv1issuesidentifierattestations)),
 and the dashboard shows it in the issue panel's **Signed checks** section:
 each run's checks with their exit code, duration, short tree hash and
-whether the record and the run's seal verify;
-anyone with the public key can check a file offline, and `--tree` proves the
-records are for the code in front of them:
+whether the record and the run's seal verify. Anyone with the public key can
+check a file offline, and `--tree` proves the records are for the code in
+front of them:
 
 ```bash
-itervox attest verify .itervox/attestations/ENG-1/2026-11-14T10-00-00.000Z_implementer.jsonl --tree ../worktree
+itervox attest verify .itervox/attestations/DEMO-1/2026-11-14T10-00-00.000Z_implementer.jsonl --tree ../worktree
 ```
 
 A record copied from an earlier tree fails `--tree`; an edited exit code or
 output hash fails the signature.
 
-**The key.** The daemon (and `itervox run`) creates an ed25519 key pair the first time it starts with a profile that has `verify`:
-`.itervox/attest.key` (mode `0600`, gitignored) and `.itervox/attest.pub` (share
-it to let others verify). The private key is on the
+**The key.** The daemon (and `itervox run`) creates an ed25519 key pair the
+first time it starts with a profile that has `verify`:
+`.itervox/attest.key` (mode `0600`, gitignored) and `.itervox/attest.pub`
+(share it to let others verify). The private key is on the
 [process isolation](/guides/isolation/) deny list, and under
 `isolation: process` the checks themselves run in the agent's sandbox, so
 neither the agent nor the code it wrote can read the key to forge a record.
@@ -535,17 +453,60 @@ neither the agent nor the code it wrote can read the key to forge a record.
 this tree and saw this exit code*; it does not say the command tests the right
 thing. Keep `verify` commands in `WORKFLOW.md`, not in files the agent edits:
 `make test` runs the Makefile on the agent's branch, so keep it in the human
-lane (it is by default); [`itervox doctor`](#lanes) warns about a check whose
-definition is not.
-Without `isolation: process` an agent runs as your user and could read the
-key; the signature then proves only that the record was not edited afterwards.
+lane (it is by default); [`itervox doctor`](#check-the-lanes-with-itervox-doctor)
+warns about a check whose definition is not. Without `isolation: process` an
+agent runs as your user and could read the key; the signature then proves
+only that the record was not edited afterwards.
 
 ## Interactive sessions (itervox hook)
 
 The shims and the pre-push hook guard the agents Itervox starts. For an
-agent session you run yourself — Claude Code or Codex in your own terminal —
+agent session you run yourself (Claude Code or Codex in your own terminal),
 `itervox hook` applies the same policy, read from the project's
 `WORKFLOW.md`, as a **PreToolUse hook**. No daemon has to run.
+
+<Tabs syncKey="hook-agent">
+<TabItem label="Claude Code">
+
+<Steps>
+
+1. In the project's folder, install the hook:
+
+   ```bash
+   itervox hook install claude          # .claude/settings.json (this project)
+   ```
+
+   For every project, use `--user` (`~/.claude/settings.json`), best with
+   `--absolute`: `itervox hook install claude --user --absolute`.
+
+2. Run `itervox doctor`. It warns when the `itervox` on `PATH` is not the
+   binary the hook expects.
+
+</Steps>
+
+</TabItem>
+<TabItem label="Codex">
+
+<Steps>
+
+1. In the project's folder, install the hook:
+
+   ```bash
+   itervox hook install codex           # .codex/hooks.json
+   ```
+
+2. Open `/hooks` in Codex and trust the new hook. Codex asks you to review a
+   new or changed hook before it runs it.
+
+3. Run `itervox doctor`. It warns when the `itervox` on `PATH` is not the
+   binary the hook expects.
+
+</Steps>
+
+</TabItem>
+</Tabs>
+
+All the install forms:
 
 ```bash
 itervox hook install claude          # .claude/settings.json (this project)
@@ -554,6 +515,9 @@ itervox hook install codex           # .codex/hooks.json
 itervox hook install claude --print  # show the snippet, write nothing
 itervox hook install claude --user --absolute  # run this binary by its path
 ```
+
+`--dir DIR` names the project folder (default: the current one), and
+`--workflow` its `WORKFLOW.md`, relative to `--dir`.
 
 The entry runs `itervox` from `PATH`. If that is missing, or is another
 itervox (one older than 0.3.3 has no `itervox hook`), the hook fails, and
@@ -597,15 +561,15 @@ For each tool call the hook answers:
 | an edit (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) of a [`guardrails.lanes.human`](#lanes) file | **ask**: "pipeline file: an agent may change what CI checks, not how" |
 | anything else | no answer: the agent's own permission rules decide |
 
-Every command of a line is checked — after `&&`, `;` or `|`, inside `$(…)`,
+Every command of a line is checked: after `&&`, `;` or `|`, inside `$(…)`,
 backticks, `bash -c '…'` and `eval`, behind `sudo`, `env`, `timeout` and
 `xargs`, and by its program name when called by path. A program the shell
 only knows at run time (`$TOOL apply`) asks, and so does a scoped rule whose
 variable is set from a substitution (`TF_WORKSPACE=$(cat ws) terraform apply`).
 
-**Fail-safe.** If the hook cannot apply the policy — the named `WORKFLOW.md`
+**Fail-safe.** If the hook cannot apply the policy (the named `WORKFLOW.md`
 is missing or does not parse, a `guardrails:` entry is invalid, the hook input
-is not PreToolUse JSON — it answers **ask** with the reason, never a silent
+is not PreToolUse JSON), it answers **ask** with the reason, never a silent
 allow. Without `--workflow` (the `--user` install) the hook uses the nearest
 `WORKFLOW.md` at or above the session's directory; finding none means the
 project does not use Itervox, and the hook stays out of the way
@@ -619,7 +583,7 @@ run), so `codex-pretooluse` turns every ask into a **deny** whose reason says a
 human has to run or approve the command. Codex asks you to review a new or
 changed hook before it runs it: open `/hooks` in Codex and trust it.
 
-:::caution[A convenience layer, not enforcement]
+<Aside type="caution" title="A convenience layer, not enforcement">
 A hook sees the command string the agent wrote, **before** the shell expands
 it; the shims check the program and arguments that really run, after
 expansion. A script file the agent writes and then runs, a command assembled
@@ -629,24 +593,162 @@ server) gets past the hook, and a Bash command that writes a pipeline file
 hook of the runs Itervox starts, and **branch protection on your remote**,
 remain the enforcement; in a session you start yourself only the hook and
 the remote apply.
-:::
+</Aside>
+
+## On SSH worker hosts
+
+A run on a worker in [`agent.ssh_hosts`](/configuration/#ssh-dispatch) gets
+the same directory, shims and hooks, on the worker:
+
+1. At run start Itervox checks the worker's `uname -s` and `uname -m`. When
+   they match the platform the daemon's itervox binary was built for, it
+   uploads that binary once (per content hash) to
+   `~/.cache/itervox/guardrails/<hash>/itervox` on the worker, and checks the
+   hash the uploaded copy reports.
+2. That binary prepares the run's directory in the worker's `/tmp`
+   (`itervox guardrail-remote install`, an internal command), so the
+   shims and the pre-push hook run the very code the daemon was built with,
+   and the worker's git resolves your repository's own hooks directory.
+3. Each turn's `ssh` reverse-forwards a fresh Unix socket in that directory
+   to the daemon's API (`-R`, with `ExitOnForwardFailure=yes`). The shims
+   reach the same token-gated endpoints through it: refusals are reported
+   and approval commands wait for you exactly as on the daemon's host. The
+   run's token and the socket path are only in the agent's environment,
+   exported by the turn's script, which reaches the worker on ssh's stdin:
+   they are never in a command line or in a file on the worker.
+4. When the run ends, its directory on the worker is removed (best effort;
+   a failure is logged). The cached binary stays for the next run.
+
+| On the worker | What happens |
+|---|---|
+| the worker is another OS or architecture than the daemon's binary, or the upload or install fails | the run does not start; the issue's log says why. With `guardrails.allow_unguarded_ssh: true` it runs **unguarded**, with a warning |
+| the worker's SSH server refuses the reverse forward (`AllowStreamLocalForwarding no`, Dropbear) | the run is guarded, but refusals are not reported and approval commands are **refused**, since no one can be asked; a warning is logged |
+| the daemon has no listener (`itervox run`) | as above, with no warning: approvals are refused, as for a local run |
+
+Requirements on the worker, besides the [usual ones](/configuration/#ssh-dispatch):
+the same OS and architecture as the daemon (a Mac daemon cannot guard a Linux
+worker), `uname`, `mkdir`, `chmod`, `mv`, write access to `~/.cache` and
+`/tmp`, and an OpenSSH server that allows Unix-socket forwarding (the
+default) for approvals. The workspace path must exist on the worker, as for
+every SSH run.
+
+## How it works
+
+Each guarded run gets a private directory with:
+
+- **shims**: small scripts named `git`, `gh`, `glab` and the programs of
+  `approval_commands`, put first on the agent's `PATH`. A shim runs the
+  itervox binary, which inspects the arguments and either refuses, asks for an
+  approval, or replaces itself with the real program (found on `PATH` past the
+  shims), passing the same arguments, input, environment and exit status;
+- **git hooks**: `core.hooksPath` points at the directory through
+  `GIT_CONFIG_PARAMETERS`. Its `pre-push` checks every ref the push updates;
+  every hook then chains to your repository's own hooks directory (its
+  `core.hooksPath` or `.git/hooks`), so your hooks still run.
+
+Shims and hooks reach the daemon only through token-gated endpoints
+(`/api/v1/agent-actions/{issue}/guardrail/…`) with a per-run token: one
+records a refusal, one raises and reads an approval request, and one
+records the lane a let-through push reached (a push whose lane cannot be
+recorded is refused). Nothing on the daemon runs a command for an agent.
+Itervox's own git commands are not affected.
+
+### The issue branch
+
+The issue branch is the branch Itervox checked out for the issue (the
+worktree's `itervox/<issue>` branch, the issue's tracked branch, or the branch
+of its open pull request). An agent that creates a branch of its own for the
+issue may push it once it has it checked out: the first push of a **new**
+branch that is not protected is accepted, and that branch then takes the
+run's pushes (Itervox also tracks it as the issue's branch after the turn). A
+second new branch in the same run is refused.
+
+For a tmux session started with **New session**, the issue branch is the branch
+checked out in the session's folder when it starts; on `main` (or another
+protected branch) there is none, and the agent may only push a new branch it
+creates.
+
+### Read-only git commands may override the hooks path
+
+Some agents disable hooks for their own read-only git calls: Claude Code runs
+`git -c core.hooksPath=/dev/null … ls-files --error-unmatch -- …`. A git
+command that runs no hook cannot skip one, so the shim lets a `core.hooksPath`
+override (`-c core.hooksPath=…` or `--config-env core.hooksPath=…`) through
+when the git command is exactly one of these builtins:
+
+`blame`, `cat-file`, `check-attr`, `check-ignore`, `check-ref-format`,
+`cherry`, `count-objects`, `diff-files`, `diff-index`, `diff-tree`,
+`for-each-ref`, `grep`, `log`, `ls-files`, `ls-tree`, `merge-base`,
+`name-rev`, `rev-list`, `rev-parse`, `shortlog`, `show`, `show-branch`,
+`show-ref`, `var`, `version`
+
+Each reads the repository without writing the index or a ref, so git runs no
+hook for it. The read-only forms of two more builtins are allowed the same
+way: `git remote`, `git remote -v` and `git remote get-url …`, and a `git config`
+that only reads (`--get`, `--get-all`, `--get-regexp`, `--list`, the `get` and
+`list` subcommands, or one key and no value, as in `git config user.name`); a
+config or remote write is refused. An alias cannot stand in for one: git
+ignores an alias that has a builtin's name. The shim drops the override before
+it runs git, so git, and any program it starts (a pager, an external diff),
+still sees the guardrail hooks.
+
+`status`, `diff` and `describe` are allowed too, although they can run the
+`post-index-change` hook when they refresh the index: because the override is
+dropped, that hook runs as configured, so nothing is skipped. Claude Code runs
+`git status --short` this way on every turn.
+
+Everything else with a hooks-path override stays refused as `hook_bypass`:
+
+- any other git command, including `commit`, `push`, `merge`, `rebase`, `am`,
+  `checkout`, `switch`, `pull` and `fetch`, and a `config` or `remote` command
+  that writes;
+- a `-c alias.…`, `-c include.path=…` or `-c includeIf.….path=…` on the same
+  command line;
+- a global option the shim does not recognise exactly (git does not accept
+  abbreviations either), and `--exec-path`, `--help`, `--super-prefix` or
+  `--list-cmds`.
+
+### What is logged and counted
+
+Every refused or approved operation is logged (`guardrails: refused …`,
+`guardrails: approved …`; the command is redacted, never a URL with
+credentials), written to the issue's log, and every refusal is recorded in
+Recent failures (kind `guardrail`) and counted in
+`itervox_guardrail_blocks_total{kind}`:
+
+| `kind` | What was refused |
+|---|---|
+| `branch` | a push to a ref other than the issue branch |
+| `force_push` | a push that rewrites the issue branch's history |
+| `delete` | a push that deletes a branch |
+| `tag` | a tag push |
+| `hook_bypass` | an attempt to skip or replace the guardrail hook (`git push --no-verify`, `git -c core.hooksPath=…`) |
+| `self_merge` | `gh pr merge`, `glab mr merge`, a merge API call, or a `git merge` into the default branch |
+| `approval_rejected` | a command that needed approval, and a human rejected it |
+| `approval_unavailable` | a command that needed approval, with no approval channel (a tmux session, no daemon endpoint, or the run ended while it waited) |
+| `lane_human` | a pipeline push refused with no one to approve it, or left unanswered |
+| `lane_rejected` | a pipeline push a human rejected or dismissed |
+| `patch_out` | an agent of a `push: daemon` profile tried to push or to open or change a pull request; see [Patches only](/guides/safety/#patches-only-the-daemon-pushes) |
+
+An approved pipeline push and a refused `merge_pr` are logged and written to
+the issue's log.
 
 ## Known limits
 
-:::caution[Guidance, not a sandbox]
+<Aside type="caution" title="Guidance, not a sandbox">
 An agent that runs git by an absolute path (`/usr/bin/git push --force`),
 rewrites its own `PATH` or environment, or reaches the remote another way
 (an HTTP API with its own token) is not stopped. **Branch protection on your
 remote** is what makes a protected-branch push impossible; keep it on.
-:::
+</Aside>
 
 **Where it is enforced.** For a profile with `isolation: process`,
 `egress: allowlist` and `push: daemon`, on the daemon's own host, those
 bypasses have nowhere to go: the sandbox has no route to the repository's
 remotes (the [egress proxy](/guides/isolation/#network-egress-allowlist)
 refuses them, SSH has no network), the git credentials are hidden, and
-Itervox pushes after its checks. Everything else in this section — runs
-without isolation and egress, SSH workers, hooks, sessions started by hand —
+Itervox pushes after its checks. Everything else in this section (runs
+without isolation and egress, SSH workers, hooks, sessions started by hand)
 stays guidance.
 
 - On [SSH worker hosts](#on-ssh-worker-hosts) the same limits apply on the
@@ -679,3 +781,111 @@ stays guidance.
 - An agent with tracker write access through its own credentials could post a
   tracker reply to its own approval request; for strict approvals, answer on
   the dashboard and keep agents' tracker credentials read-only.
+
+## How it's tested
+
+- **End to end.** The shim and hook tests run real git against a bare
+  remote, with the test binary standing in for itervox, through the same
+  shims and hooks a run gets, including commands quoted and spaced the
+  ways a shell accepts.
+- **SSH workers.** A fake `ssh` client (the test binary again) runs each
+  remote command under `sh -c` in a separate home directory and relays the
+  reverse-forwarded socket. A real orchestrator with the real Claude runner
+  dispatches to it: on the "worker" a push to another branch (git by
+  absolute path, so only the hook can stop it) and a tag push are refused,
+  `gh pr merge` is refused, `vercel --prod` waits until a human approves and
+  then runs once, and the token is in no ssh argument. No real SSH server is
+  involved, and only the build's own platform is exercised.
+- **Fuzzing.** Go fuzz targets cover the command classifier
+  (`FuzzDecide`, `FuzzMatchApproval`), the lane matcher (`FuzzLanes`) and
+  the signed-check records (`FuzzRecordVerify`, `FuzzRecordByteFlip`).
+  They check that the classifier is deterministic, that adding arguments
+  never relaxes a refusal, that spellings git treats as the same
+  (`CORE.HOOKSPATH`, `-cKEY=VALUE`, `--config-env`, `--no-verif`) and
+  `gh`/`glab` flags placed between the words stay refused, and that the
+  glob and lane matchers agree with independent reference implementations.
+  They also check that path spellings (`./`, `//`, a trailing `/`, `\`)
+  never change a lane, and that no byte string verifies as a record the key
+  did not sign. The seeds run with every `go test`; `make fuzz` runs each
+  target for `FUZZTIME` (30s by default).
+- **Cost per call.** `scripts/guardrails-shim-latency.sh` times
+  `git rev-parse HEAD` and `git status --short` through the shim and
+  directly. On a shared 4-CPU Linux test machine under load, the shim added
+  about 8–9 ms at p50 and 10–15 ms at p95 per git call (git alone: about
+  2 ms). Most of that is starting `sh` and the itervox binary; the decision
+  itself is microseconds. Expect different numbers on your machine.
+
+## Settings
+
+`guardrails` is read at startup and is not a layered section: set it in the
+`WORKFLOW.md` front matter (a settings file that sets it fails the load).
+`itervox init` writes the block, and `itervox init --update` adds it, with the
+defaults, to a workflow that has none.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `guardrails.enabled` | `true` | Turns the shims and hooks on for every run Itervox starts and every **New session**. |
+| `guardrails.allow_force_push` | `false` | Lets an agent force-push (`--force`, `--force-with-lease`) and delete its own issue branch. Other branches and tags stay refused. |
+| `guardrails.allow_unguarded_ssh` | `false` | Runs a worker that cannot be guarded unguarded, with a warning, instead of not starting it. |
+| `guardrails.approval_commands` | `vercel --prod`, `fly deploy`, `kubectl apply`, `terraform apply`, `gcloud deploy`, `npm publish`, `cargo publish` | Commands that wait for a human. A list **replaces** the defaults; `[]` turns approvals off. A flag token also matches the flag with a value (`--prod` matches `--prod=true`), and `gcloud deploy` matches `gcloud run deploy`. The program must be a bare name: a path or glob in the first token cannot be intercepted (a warning is logged). |
+| `approval_commands` entry with `match` and `when_env` | none | Holds `match` only in the [environments](#environment-scoped-rules) you name. |
+| `guardrails.lanes.human` | the [default human lane](#lanes) | Pushes that change these files wait for a human; `merge_pr` never merges them. |
+| `guardrails.lanes.second_opinion` | the dependency lockfiles | Pushes go through; `merge_pr` waits for a reviewer on another backend. |
+| `guardrails.lanes.split` | `false` | Offers a mixed change as two stacked pull requests; see [Stack split](/guides/lanes/#stack-split-code-and-pipeline-as-two-pull-requests). |
+
+See the [configuration reference](/configuration/#guardrails) for the rest.
+
+## Troubleshooting
+
+### The agent's push was refused
+
+A push to anything but the issue branch, a tag push and a force push are
+refused on purpose. The refusal tells the agent to push with
+`git push origin HEAD:refs/heads/<issue branch>`. If the agent needs to
+rewrite its own branch, set `guardrails.allow_force_push: true`. With
+`push: daemon`, every push of the agent is refused (`patch_out`): Itervox
+pushes after its checks.
+
+### A held command was refused before I answered
+
+The request is dropped when the run ends, and `agent.turn_timeout_ms` (one
+hour by default) ends the run. In a tmux session there is no approval
+channel, so matching commands are refused there. An agent whose own sandbox
+blocks the network (Codex with `permission_mode: sandbox`) cannot reach the
+daemon, so its approval commands are refused once the shim gives up waiting.
+
+### Claude Code's git calls fail with `hook_bypass`
+
+Only the [read-only git commands](#read-only-git-commands-may-override-the-hooks-path)
+may override the hooks path. Any other git command with
+`-c core.hooksPath=…` is refused, as is an `alias`, `include.path` or
+unknown global option on the same command line.
+
+### My own Claude Code session ignores the PreToolUse hook
+
+The hook runs `itervox` from `PATH`. When that is missing or older than
+0.3.3, the hook fails, and the agent treats a failing hook as
+non-blocking. Run `itervox doctor`, and reinstall with `--absolute`.
+
+### Runs on an SSH worker do not start
+
+The worker must have the same OS and architecture as the daemon's binary,
+and the upload or install must succeed. The issue's log says which step
+failed. `guardrails.allow_unguarded_ssh: true` runs them unguarded instead,
+with a warning.
+
+### Approval commands on an SSH worker are always refused
+
+The worker's SSH server refused the reverse forward
+(`AllowStreamLocalForwarding no`, or Dropbear), so no one can be asked; a
+warning is logged. Allow Unix-socket forwarding in the worker's OpenSSH
+server.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Lanes" href="/guides/lanes/" description="Hold pushes that change how CI checks the work." />
+  <LinkCard title="Safety overview" href="/guides/safety/" description="Every safety layer, and where each one acts." />
+  <LinkCard title="Process isolation" href="/guides/isolation/" description="Where the guardrails become enforcement: a sandbox and a network allowlist." />
+  <LinkCard title="What needs you" href="/guides/needs-you/" description="Every question and approval in one place." />
+</CardGrid>

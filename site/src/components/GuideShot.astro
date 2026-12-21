@@ -1,7 +1,7 @@
 ---
 // A theme-paired screenshot for the docs: <name>-dark and <name>-light
 // (.webp, else .png) under public/screenshots/. Both are rendered; the
-// .only-dark / .only-light rules in glass.css hide the one that does not
+// .only-dark / .only-light rules in surfaces.css hide the one that does not
 // match the page theme (a hidden lazy image is never fetched). Sizes come
 // from the files themselves; images are taken at device scale 2, so they are
 // shown at most at half their pixel width. Each image links to the full-size
@@ -9,6 +9,11 @@
 //
 //   <GuideShot name="guides/lanes/01-needs-attention" alt="…" caption="…" />
 //   <GuideShot name="itervox-sessions" alt="…">Caption with **markdown**.</GuideShot>
+//   <GuideShot name="guides/editor/01-projects" themes="dark" alt="…" />
+//
+// `themes="dark"` (or "light") is for a capture that exists in one theme only,
+// such as an editor in its own colour theme: <name>-dark is shown in both
+// page themes.
 //
 // Inside <GuideFlow>, figures are numbered 1, 2, 3… unless `step` is set.
 // Captures: web/e2e/guide-shots/README.md.
@@ -24,8 +29,10 @@ interface Props {
   step?: number | string;
   caption?: string;
   eager?: boolean;
+  /** 'both' (default): a dark and a light capture, one per page theme. 'dark' or 'light': that capture alone, in both themes. */
+  themes?: 'both' | 'dark' | 'light';
 }
-const { name, alt, step, caption, eager = false } = Astro.props;
+const { name, alt, step, caption, eager = false, themes: which = 'both' } = Astro.props;
 
 function src(theme: 'dark' | 'light') {
   for (const ext of ['webp', 'png']) {
@@ -34,7 +41,8 @@ function src(theme: 'dark' | 'light') {
   }
   throw new Error(`GuideShot: no /screenshots/${name}-${theme}.webp or .png in site/public`);
 }
-const themes = (['dark', 'light'] as const).map((theme) => {
+const list: readonly ('dark' | 'light')[] = which === 'both' ? ['dark', 'light'] : [which];
+const themes = list.map((theme) => {
   const path = src(theme);
   const [width, height] = publicImageSize(path);
   return { theme, path, width, height };
@@ -45,7 +53,7 @@ const hasCaption = Boolean(caption) || slotted;
 ---
 <figure class="guide-shot not-content">
   {themes.map(({ theme, path, width, height }) => (
-    <a class={`guide-shot-frame only-${theme}`} href={path} style={`max-width: ${Math.round(width / 2)}px`}>
+    <a class={`guide-shot-frame${which === 'both' ? ` only-${theme}` : ''}`} href={path} style={`max-width: ${Math.round(width / 2)}px`}>
       <img src={path} alt={alt} width={width} height={height} loading={loading} decoding="async" />
     </a>
   ))}

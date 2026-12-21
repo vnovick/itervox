@@ -1,0 +1,11 @@
+# What `vsce package` leaves out of the .vsix: sources, tests and tooling.
+src/**
+contract/**
+scripts/**
+out/test/**
+node_modules/**
+tsconfig*.json
+pnpm-lock.yaml
+.gitignore
+**/*.map
+.prettierrc

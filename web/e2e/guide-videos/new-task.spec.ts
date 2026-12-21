@@ -144,7 +144,7 @@ defineGuideVideo('new-task', {
   caption:
     'Create a task from the dashboard, start it, and follow the agent in the Now panel and the Changes tab.',
   targetGuide: 'site/src/content/docs/guides/new-task.mdx',
-  targetSection: 'Where to start one',
+  targetSection: 'Start a task',
   readme: true,
   scenario: live.scenario,
   route: '/',

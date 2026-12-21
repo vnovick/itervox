@@ -1,38 +1,94 @@
 ---
-title: Issue Status History
-description: Understand the per-issue status-change timeline shown in Itervox issue details.
+title: See how an issue moved
+description: A timeline of the states an issue went through while the daemon runs, and what moved it each time.
 sidebar:
-  order: 9
+  label: Status history
 ---
 
+import { Aside, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
 
-Issue detail panels include a bounded status-change timeline so you can see how an issue moved during the current daemon session.
+Every issue's detail panel has a **Status changes** timeline: each state the
+issue moved to, newest first, and what moved it. You see at a glance whether
+you moved it from the dashboard, a worker finished, an automation fired, or
+Itervox saw the change in your tracker.
 
-## Sources
+<GuideShot
+  name="guides/status-history/01-status-changes"
+  eager
+  alt="Status changes, 4 changes, newest first: In Review to Done (tracker_observed); In Progress to In Review and Todo to In Progress (worker_lifecycle, coder, claude, local); Backlog to Todo (automation, unblock-backlog-to-todo, blockers_resolved, pm, claude)"
+  caption="The status timeline, newest first: each row's source, and the automation, trigger, profile, backend and worker host when known."
+/>
 
-Status changes can come from:
+<Aside type="tip" title="In short">
+- **Where:** an issue's detail panel, near the top of **Details**.
+- **What:** the last 50 status changes of the issue during the current daemon run.
+- **Remember:** it is a read-only view, not a durable audit log; the tracker keeps the full history.
+</Aside>
 
-- `tracker_observed` — Itervox observed a tracker state change while fetching/auditing issues
-- `dashboard` — an operator changed state through the dashboard
-- `worker_lifecycle` — a worker completion, failure, or lifecycle transition moved the issue
-- `automation` — an automation-triggered run moved the issue
-- `system` — fallback source for internal daemon changes
+## See an issue's status changes
 
-Automation rows include automation ID, trigger type, profile, backend, and worker host when available.
+<Steps>
 
-<GuideShot name="guides/status-history/01-status-changes" alt="Status changes, 4 changes, newest first: In Review to Done (tracker_observed); In Progress to In Review and Todo to In Progress (worker_lifecycle, coder, claude, local); Backlog to Todo (automation, unblock-backlog-to-todo, blockers_resolved, pm, claude)" caption="The status timeline, newest first: each row's source, and the automation, trigger, profile, backend and worker host when known." />
+1. Click the issue's card on the board to open its detail panel.
 
-## Retention
+2. Find **Status changes** near the top of the **Details** tab, before the
+   long description. It says how many changes it holds.
 
-v0.2.0 keeps the last 50 status changes per issue in memory. The timeline is session-local and is not a restart-durable audit log.
+   <GuideShot
+     name="guides/status-history/02-in-the-issue-panel"
+     alt="The issue detail of DEMO-32 with the Status changes card near the top, above signed checks, the agent profile and backend, the branch and the description"
+     caption="The timeline sits near the top of the issue panel, above the description."
+   />
 
-For durable history, rely on the tracker, PR history, and daemon logs. The status timeline is a dashboard observability aid for the current daemon run.
+3. Read each row: the state it left, the state it moved to, when, and the
+   tags that say what moved it.
 
-## Dashboard behavior
+</Steps>
 
-The timeline appears near the top of the issue detail panel, before the long description. Long state names and worker metadata wrap inside the panel for mobile readability.
+## What moved it
 
-<GuideShot name="guides/status-history/02-in-the-issue-panel" alt="The issue detail of DEMO-32 with the Status changes card near the top, above signed checks, the agent profile and backend, the branch and the description" caption="The timeline sits near the top of the issue panel, above the description." />
+Each row's first tag is its source:
 
-The timeline is read-only. It does not add controls that silently mutate tracker state.
+| Source | What moved the issue |
+|---|---|
+| `tracker_observed` | Itervox saw a tracker state change while fetching or auditing issues. |
+| `dashboard` | An operator changed the state through the dashboard. |
+| `worker_lifecycle` | A worker's completion, failure, or another lifecycle step. |
+| `automation` | A run an automation started. |
+| `system` | Any other change inside the daemon (the fallback). |
+
+Automation rows also show the automation ID, the trigger type, the profile,
+the backend and the worker host when they are known. Worker rows show the
+profile, the backend and the host.
+
+## How it works
+
+- **Bounded.** The daemon keeps the last 50 status changes per issue, in
+  memory.
+- **Session-local.** The timeline covers the current daemon run. It is not a
+  restart-durable audit log: for durable history, rely on the tracker, PR
+  history and the daemon logs.
+- **Read-only.** The timeline has no controls, so it never changes tracker
+  state.
+- **Readable on a phone.** Long state names and worker details wrap inside
+  the panel.
+
+## Settings
+
+The timeline has no settings.
+
+## Troubleshooting
+
+### The timeline is empty, or shorter than I expected
+
+It covers only the current daemon run, and at most 50 changes per issue. A
+restart starts it again. Check the tracker for the full history.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Watch a run live" description="What the issue's agent is doing now." href="/guides/now-and-changes/" />
+  <LinkCard title="Automate work with triggers and schedules" description="The automations behind automation rows." href="/guides/automations/" />
+  <LinkCard title="Run issues in the right order" description="How blockers move issues along." href="/guides/dependency-management/" />
+</CardGrid>

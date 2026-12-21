@@ -13,6 +13,14 @@ import { TemplateTile, TileMeta } from '../../itervox/TemplateTile';
 
 // node:fs is untyped under tsconfig.test.json; Vitest runs from web/.
 const css: string = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf8');
+// The dashboard's whole stylesheet: the @itervox/ui package files index.css
+// imports (tokens, the shared surface classes, the Tailwind adapter), then
+// index.css itself.
+const UI: string = resolve(process.cwd(), 'packages/ui');
+const tokensCss: string = readFileSync(resolve(UI, 'tokens.css'), 'utf8');
+const surfacesCss: string = readFileSync(resolve(UI, 'surfaces.css'), 'utf8');
+const tailwindCss: string = readFileSync(resolve(UI, 'adapters/tailwind.css'), 'utf8');
+const dashboardCss = [tokensCss, surfacesCss, tailwindCss, css].join('\n');
 
 describe('ConsoleSurface', () => {
   it('scopes the dark theme to its subtree and paints the console recipe', () => {
@@ -35,7 +43,7 @@ describe('ConsoleSurface', () => {
   it('re-reads the colour utilities inside a nested data-theme subtree', () => {
     // The @theme mappings resolve once on :root; without this block the
     // text-theme-* utilities inside the console keep the page theme.
-    const block = /\[data-theme\] \[data-theme\] \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    const block = /\[data-theme\] \[data-theme\] \{([^}]*)\}/.exec(tailwindCss)?.[1] ?? '';
     expect(block).toContain('--color-theme-text: var(--text);');
     expect(block).toContain('--color-theme-muted: var(--muted);');
     expect(css).toMatch(/\.console-surface \{[^}]*--terminal-bg: transparent;/);
@@ -159,7 +167,7 @@ describe('shared recipe classes', () => {
     // rule whose whole selector is the bare class is a base definition.
     const counts = new Map<string, number>();
     const stack: string[] = [];
-    const src = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    const src = dashboardCss.replace(/\/\*[\s\S]*?\*\//g, '');
     let prelude = '';
     for (const ch of src) {
       if (ch === '{') {

@@ -1,10 +1,17 @@
 // Shots for site/src/content/docs/guides/guardrails.mdx: an approval command
-// in the Needs-attention inbox and the issue's Now panel, then a held
-// pipeline push on the phone (the hub's list and the issue's approval card).
+// in the Needs-attention inbox and the issue's Now panel, a held pipeline
+// push on the phone (the hub's list and the issue's approval card), and the
+// banner a policy change during a run raises.
 
 import { expect, type Page } from '@playwright/test';
 import { defineGuideShots } from './shoot';
-import { DEPLOY_ISSUE, deployMocks, deployScenario, hubMocks } from './fixtures/guardrails';
+import {
+  DEPLOY_ISSUE,
+  deployMocks,
+  deployScenario,
+  hubMocks,
+  policyScenario,
+} from './fixtures/guardrails';
 import { heldScenario as laneHeldScenario } from './fixtures/lanes';
 
 const PHONE = { width: 390, height: 844 };
@@ -57,5 +64,14 @@ defineGuideShots('guardrails', [
       await expect(p.getByRole('button', { name: 'Approve' })).toBeVisible();
       await expect(p.getByTestId('pipeline-change-notice')).toBeVisible();
     },
+  },
+  {
+    slug: '05-policy-changed',
+    scenario: policyScenario,
+    mocks: deployMocks,
+    ready: (p) => expect(p.getByTestId('policy-changed-by-agent')).toBeVisible(),
+    crop: (p) => p.getByTestId('policy-changed-banner'),
+    viewport: { width: 1240, height: 700 },
+    pad: 8,
   },
 ]);

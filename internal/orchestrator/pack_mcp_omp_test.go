@@ -96,7 +96,9 @@ func TestOmpMCPLeftoverIsReplacedAndRemoved(t *testing.T) {
 	require.NoError(t, err)
 	assert.FileExists(t, target)
 	assert.FileExists(t, marker)
-	assert.True(t, worktreeMCPLeftover(worktreeMCPFiles["omp"], ws))
+	_, exists, err := repoWorktreeMCP(worktreeMCPFiles["omp"], ws, rp)
+	require.NoError(t, err)
+	assert.False(t, exists, "the file left behind is a leftover of ours, not the repository's")
 	// (simulate the failed cleanup by not calling restore)
 	_ = restore
 

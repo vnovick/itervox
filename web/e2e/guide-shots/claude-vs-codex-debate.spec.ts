@@ -1,10 +1,12 @@
 // Shots for site/src/content/docs/guides/claude-vs-codex-debate.mdx: the
-// Agents page's Planner Codex template (comment-only, on Codex), and the
-// two planners' and the moderator's comments on an issue.
+// Agents page's Planner Codex template (comment-only, on Codex), the two
+// planners' and the moderator's comments on an issue, and the Automations
+// page's Debate Moderator template in the editor.
 
 import { expect } from '@playwright/test';
 import { defineGuideShots } from './shoot';
 import { agentsMocks, agentsScenario } from './fixtures/agents';
+import { debateTemplatesScenario } from './fixtures/claude-vs-codex-debate';
 import { issueMocks, issueScenario } from './fixtures/issue-detail';
 import { makeIssue } from '../../src/test/fixtures/issues';
 
@@ -56,5 +58,25 @@ defineGuideShots('claude-vs-codex-debate', [
     ready: (p) => expect(p.getByText(/Debate decision/).first()).toBeVisible(),
     crop: (p) => p.getByTestId('issue-review-thread'),
     viewport: { width: 1440, height: 1400 },
+  },
+  {
+    slug: '03-moderator-automation',
+    scenario: debateTemplatesScenario,
+    mocks: agentsMocks,
+    route: '/automations',
+    viewport: { width: 1280, height: 1040 },
+    ready: async (p) => {
+      await p.getByRole('button', { name: /^Debate Moderator/ }).click();
+      const dialog = p.getByRole('dialog');
+      await expect(dialog.locator('#automation-trigger-select')).toHaveValue(
+        'tracker_comment_added',
+      );
+      // The editor scrolls inside the dialog: show its instructions and the
+      // label filter (the trigger is above them).
+      const labels = dialog.locator('#automation-filter-labels');
+      await labels.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await expect(dialog.getByText('planning').first()).toBeInViewport();
+    },
+    crop: (p) => p.getByRole('dialog'),
   },
 ]);

@@ -5,6 +5,7 @@ import { fmtMs, EMPTY_PROFILE_LABEL, orchStatusDotClass } from '../../utils/form
 import { backendLabel, resolveIssueBackend } from '../../lib/backends';
 import type { TrackerIssue, ProfileDef } from '../../types/schemas';
 import { WhyIdleChip } from './WhyIdleChip';
+import { CrewAvatar } from './pixel/CrewAvatar';
 
 /**
  * CORE-068: the dnd-kit keyboard activator lives on a dedicated drag handle
@@ -210,16 +211,19 @@ export default memo(function IssueCard({
       {/* Row 2: Title — wraps to two lines */}
       {/* CORE-068: a real button, so the card opens from the keyboard (Enter
           or Space) without going through the drag handle. */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onSelect(issue.identifier);
-        }}
-        className="text-theme-text line-clamp-2 block w-full cursor-pointer rounded-sm text-left text-[13px] leading-[1.35] font-medium focus-visible:underline"
-      >
-        {issue.title}
-      </button>
+      <div className="flex items-start gap-2">
+        <CrewAvatar issue={issue} />
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelect(issue.identifier);
+          }}
+          className="text-theme-text line-clamp-2 block w-full cursor-pointer rounded-sm text-left text-[13px] leading-[1.35] font-medium focus-visible:underline"
+        >
+          {issue.title}
+        </button>
+      </div>
 
       {/* Row 3: tags — profile, backend, run state and every condition badge */}
       <div className="flex flex-wrap items-center gap-[5px]">

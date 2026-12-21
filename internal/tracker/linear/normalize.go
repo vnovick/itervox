@@ -34,14 +34,15 @@ func normalizeIssue(raw map[string]any) *domain.Issue {
 	}
 
 	issue := &domain.Issue{
-		ID:         id,
-		Identifier: identifier,
-		Title:      title,
-		State:      stateName(raw),
-		Labels:     extractLabels(raw),
-		BlockedBy:  extractBlockers(raw),
-		CreatedAt:  tracker.ParseTime(raw["createdAt"]),
-		UpdatedAt:  tracker.ParseTime(raw["updatedAt"]),
+		ID:           id,
+		Identifier:   identifier,
+		Title:        title,
+		State:        stateName(raw),
+		Labels:       extractLabels(raw),
+		BlockedBy:    extractBlockers(raw),
+		DuplicatedBy: extractDuplicates(raw),
+		CreatedAt:    tracker.ParseTime(raw["createdAt"]),
+		UpdatedAt:    tracker.ParseTime(raw["updatedAt"]),
 	}
 
 	if desc, ok := raw["description"].(string); ok && desc != "" {
@@ -178,6 +179,56 @@ func extractBlockers(raw map[string]any) []domain.BlockerRef {
 	}
 
 	return result
+}
+
+// extractDuplicates reads the issues Linear marks as duplicates of this one:
+// its inverse relations of type "duplicate". A relation reads "issue
+// <type> relatedIssue" ("X blocks Y", "X duplicates Y"), and the inverse
+// list holds the relations whose related issue is this one, so each
+// "duplicate" node names an issue that duplicates it. They come from the
+// same inverseRelations the blockers do: no extra query.
+func extractDuplicates(raw map[string]any) []domain.DuplicateRef {
+	invRel, ok := raw["inverseRelations"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	nodes, ok := invRel["nodes"].([]any)
+	if !ok {
+		return nil
+	}
+	var result []domain.DuplicateRef
+	seen := make(map[string]struct{})
+	for _, n := range nodes {
+		node, ok := n.(map[string]any)
+		if !ok {
+			continue
+		}
+		relType, _ := node["type"].(string)
+		if !strings.EqualFold(strings.TrimSpace(relType), "duplicate") {
+			continue
+		}
+		dup, ok := node["issue"].(map[string]any)
+		if !ok {
+			continue
+		}
+		ref := blockerRefFromNode(dup)
+		key := blockerRefKey(ref)
+		if _, done := seen[key]; done || key == "unknown" {
+			continue
+		}
+		seen[key] = struct{}{}
+		result = append(result, domain.DuplicateRef{ID: deref(ref.ID), Identifier: deref(ref.Identifier),
+			State: deref(ref.State), URL: deref(ref.URL)})
+	}
+	return result
+}
+
+// deref is *s, or "" for nil.
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // blockerRefFromNode builds a domain.BlockerRef from a raw Linear issue node

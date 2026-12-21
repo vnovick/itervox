@@ -37,6 +37,14 @@ interface ProfilesCardProps {
   headingId?: string;
   /** Opens this profile's editor once it is listed (the palette's Edit). */
   focusProfileName?: string;
+  /**
+   * Each profile's track record over the outcomes window, by profile name
+   * (an empty list: no runs in the window). Absent: not shown (still
+   * loading, or a page that does not show records).
+   */
+  records?: Record<string, readonly { label: string; value: string }[]>;
+  /** The window the records cover, for their label ("7 days"). */
+  recordWindow?: string;
 }
 
 type ProfileModalState = {
@@ -61,6 +69,8 @@ export function ProfilesCard({
   trackerStates,
   headingId = 'profiles-card-heading',
   focusProfileName,
+  records,
+  recordWindow,
 }: ProfilesCardProps) {
   const [modalState, setModalState] = useState<ProfileModalState | null>(null);
   const [status, setStatus] = useState<ProfileStatus | null>(null);
@@ -185,6 +195,8 @@ export function ProfilesCard({
                 onToggleEnabled={handleToggleEnabled}
                 onDelete={handleDelete}
                 supportedAgentActions={supportedAgentActions}
+                record={records?.[name]}
+                recordWindow={recordWindow}
               />
             ))}
           </div>

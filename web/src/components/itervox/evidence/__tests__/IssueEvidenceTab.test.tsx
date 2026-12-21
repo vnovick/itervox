@@ -10,7 +10,14 @@ import empty from '../../../../types/fixtures/EvidenceReportEmpty.json';
 import IssueEvidenceTab from '../IssueEvidenceTab';
 import { routeFetch } from '../../changes/__tests__/fetchMock';
 import { authedFetch } from '../../../../auth/authedFetch';
-import { approvalSubject, approver, decisionPill, evidenceTime } from '../evidenceFormat';
+import {
+  approvalSubject,
+  approver,
+  countOf,
+  decisionPill,
+  evidenceTime,
+  withArticle,
+} from '../evidenceFormat';
 
 vi.mock('../../../../auth/authedFetch', () => ({ authedFetch: vi.fn() }));
 
@@ -50,7 +57,7 @@ describe('IssueEvidenceTab', () => {
 
     expect(within(screen.getByTestId('evidence-signed')).getByText('verified')).toBeInTheDocument();
     expect(screen.getByTestId('evidence-verdict')).toHaveTextContent(
-      'reviewer approve codex · 1 reasons · 2 line comments',
+      'reviewer approve codex · 1 reason · 2 line comments',
     );
     expect(screen.getByTestId('evidence-quorum')).toHaveTextContent('passed');
     expect(screen.getByTestId('evidence-guardrail-block')).toHaveTextContent('force_push');
@@ -65,7 +72,7 @@ describe('IssueEvidenceTab', () => {
     expect(approvals[1]).toHaveTextContent('4 files');
 
     expect(screen.getByTestId('evidence-pr')).toHaveTextContent('merged');
-    expect(screen.getByText(/Shown as a admin sees it/)).toBeInTheDocument();
+    expect(screen.getByText(/Shown as an admin sees it/)).toBeInTheDocument();
   });
 
   it('shows empty states for an issue with nothing recorded', async () => {
@@ -104,5 +111,15 @@ describe('evidenceFormat', () => {
     expect(decisionPill('pending')).toBe('pill-warn');
     expect(approver({ ...base, kind: 'input' })).toBe('');
     expect(approver({ ...base, kind: 'input', actor: 'tracker:Dana' })).toBe('tracker:Dana');
+  });
+
+  it('counts with the right plural and names the scope with the right article', () => {
+    expect(countOf(1, 'file')).toBe('1 file');
+    expect(countOf(4, 'file')).toBe('4 files');
+    expect(countOf(0, 'reason')).toBe('0 reasons');
+    expect(countOf(1, 'line comment')).toBe('1 line comment');
+    expect(withArticle('admin')).toBe('an admin');
+    expect(withArticle('operator')).toBe('an operator');
+    expect(withArticle('viewer')).toBe('a viewer');
   });
 });

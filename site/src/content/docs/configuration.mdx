@@ -267,7 +267,7 @@ Controls where Itervox creates per-issue working directories and how they are ma
 |---|---|---|---|
 | `root` | string | `~/.itervox/workspaces/<project>` | Directory where per-issue workspaces are created, namespaced per project by default. Supports `~` expansion and `$VAR_NAME` env var references. |
 | `auto_clear` | bool | `false` | When `true`, the workspace directory is deleted **only when the issue reaches a terminal tracker state** — `completion_state` after success, or `failed_state` after retries are exhausted. The workspace persists across retries, input-required pauses, stalls, and pipeline mid-states so chained profiles can share `.itervox/handoff/` files on the same branch. Logs live in a separate dir and are unaffected. **Compatible with `agent.auto_review`** — the clear is deferred until after the reviewer also completes (v0.2.0 breaking change from the legacy "clear after every successful run" semantics). An automation run's success clears only an issue that is terminal by then, so an `issue_entered_state` chain keeps its worktree and handoffs. |
-| `worktree` | bool | `false` | When `true`, Itervox uses `git worktree` to create per-issue branches inside a shared clone at `root` instead of making separate empty directories. Requires a git repository to already exist at `root` (or `clone_url` to be set). |
+| `worktree` | bool | `false` | When `true`, Itervox uses `git worktree` to create per-issue branches inside a shared clone at `root` instead of making separate empty directories. Requires a git repository to already exist at `root` (or `clone_url` to be set). Needed by `isolation: process`. |
 | `clone_url` | string | `""` | Git remote URL used to initialise the bare clone when `worktree: true` and the `root` directory does not yet contain a git repository. |
 | `base_branch` | string | `"main"` | Branch that new worktrees are created from when `worktree: true`. With `clone_url`, new worktrees start from `origin/<base_branch>` as last fetched. |
 | `copy_files` | string[] | `[]` | Gitignored files the project needs but does not commit (`.env`, `.env.local`, a local config), copied from the main checkout into each new worktree before `hooks.after_create` and refreshed on later runs. Paths or globs relative to the repository root; see [Workspace setup](#workspace-setup). **The agent can read these files.** |
@@ -385,7 +385,7 @@ When multiple profiles run on the same issue — for example a research profile 
 **How it works:**
 
 1. The orchestrator stamps each worker run with an ISO8601 timestamp and computes a canonical handoff path: `.itervox/handoff/<timestamp>_<profile-name>.md`. These values are appended to the worker's prompt as a `## Run Context` block (fields `run.timestamp`, `run.handoff_path` and `run.decisions_path` — the run's [decision log](/guides/playbooks/#decision-log), `<timestamp>_<profile-name>.decisions.tsv` next to the handoff).
-2. Before dispatching any worker, the orchestrator reads every existing `.md` file in that directory (including `.partial.md` files), sorts them by filename (chronological because of the ISO8601 prefix), and inlines them into the prompt as a `## Prior Agent Handoffs` block. A 30 KB token budget caps the section; if exceeded, the oldest files are dropped with a `[earlier handoffs truncated]` marker.
+2. Before dispatching any worker, the orchestrator reads every existing `.md` file in that directory (including `.partial.md` files), sorts them by filename (chronological because of the ISO8601 prefix), and inlines them into the prompt as a `## Prior Agent Handoffs` block. `agent.handoff_budget_bytes` (default 30 KB) caps the section; if exceeded, the first handoff (the design) and the newest are kept and the ones between are dropped from the oldest, with a `[N handoffs after the first truncated]` marker.
 3. The agent's INSTRUCTIONS.md "Handoff Protocol" section tells it to read the prerendered prior-handoffs block and write its own deliverable to `run.handoff_path` before exiting. The orchestrator does not call out to the agent — it relies on the agent following INSTRUCTIONS.md.
 4. If the worker exits with `TerminalFailed` or `TerminalStalled`, the orchestrator renames the most recent matching `<timestamp>_<profile>.md` to `<timestamp>_<profile>.partial.md`. Subsequent agents see partials in their handoff context and can distinguish them from clean deliverables. `TerminalInputRequired` does not mark partial — the agent intentionally paused and may resume.
 
@@ -394,12 +394,12 @@ When multiple profiles run on the same issue — for example a research profile 
 **Filenames are deterministic from `run.timestamp` and the profile name:**
 
 ```text
-.itervox/handoff/2026-05-26T14-30-45Z_researcher.md
-.itervox/handoff/2026-05-26T14-42-12Z_implementer.md
-.itervox/handoff/2026-05-26T14-58-30Z_reviewer.md
+.itervox/handoff/2026-05-26T14-30-45.120Z_researcher.md
+.itervox/handoff/2026-05-26T14-42-12.406Z_implementer.md
+.itervox/handoff/2026-05-26T14-58-30.731Z_reviewer.md
 ```
 
-Profile names with spaces are slugified (`"story writer"` → `story-writer`). An empty profile name falls back to `agent`.
+The timestamp is UTC with milliseconds, so two attempts started in the same second get different files. Profile names with spaces are slugified (`"story writer"` → `story-writer`). An empty profile name falls back to `agent`.
 
 See the [Agent Handoff guide](/guides/agent-handoff/) for a worked example chaining three profiles end-to-end.
 
@@ -431,6 +431,7 @@ Controls the agent runner: which CLI to invoke, concurrency limits, timeouts, re
 | `max_retries` | int | `5` | Maximum retry attempts before an issue is moved to `tracker.failed_state` (or paused if `failed_state` is empty). `0` means unlimited retries. When the failed turn carried a vendor limit signal, the retry waits for the vendor's reset time or retry delay (at most 6 hours) if that is longer than the normal back-off. |
 | `max_retry_backoff_ms` | int | `300000` | Cap on exponential retry back-off (5 minutes). Back-off progresses as `10s × 2^(attempt-1)`, capped at this value. `0`/negative values fall back to the default; use `max_retries` to control retry count. |
 | `max_turns` | int | `20` | Maximum number of agent turns per session. |
+| `handoff_budget_bytes` | int | `30720` | Most bytes of [prior handoffs](/guides/agent-handoff/#budget) inlined in each worker's prompt. Over it, the first handoff (cut to half the budget) and the newest are kept, and the ones between are dropped from the oldest. `0`: the default. Read at load time. |
 | `budget.tokens` | int | `0` | The most tokens (input + output) one issue may use, across every run, retry, review and automation run. When an issue reaches it, its running agent is stopped and the issue is paused with reason `budget_exceeded`; nothing starts for it while it is over budget. `0` means no limit. See [Per-issue budgets](#per-issue-budgets). |
 | `budget.cost_usd` | number | `0` | The most estimated cost (USD) one issue may use, as `budget.tokens`. Only Claude runs report a cost, so an issue run only by Codex never reaches it. `0` means no limit. |
 
@@ -505,7 +506,8 @@ Both are optional and off unless you add them.
 | `live_steering` | bool | `false` | Lets a message typed in the [Sessions panel](/guides/sessions/) reach a running local Claude Code turn mid-turn: the turn runs with `--input-format stream-json`, the prompt is the first message on its stdin and an operator message is written as a further user message; stdin closes when the turn's result arrives. A local Oh My Pi (omp) turn runs in omp's RPC mode instead (`--mode rpc --no-ui`), the prompt and each operator message sent as RPC commands ([details](/guides/backends/#oh-my-pi-omp)). Off — and always for the other backends and SSH workers — a message waits for the current turn to end and is delivered as the prompt of the next turn, which resumes the same session. Keep it off when `command` is a wrapper script that reads its stdin to the end before starting Claude. Read at startup. |
 | `resource_sampling` | bool | `true` | Samples each local run's processes every 2 seconds for CPU, memory, process count, disk I/O and network connections, shown on the issue's Now panel, in `/metrics` and in the desktop tray. See [System visibility](/guides/system-visibility/). Read at startup. |
 | `activity_audit` | string | `sampled` | Records what each run did (commands started, files written, network connections): `off`; `sampled` (what the 2-second sampler sees: may miss short-lived activity); or `precise` (Linux only, eBPF: every exec, open-for-write and connect of the run's process tree; needs `CAP_BPF` + `CAP_PERFMON` or root and a mounted tracefs, and falls back to `sampled` with the reason when unavailable). Read at startup. |
-| `isolation` | string | `"none"` | Default [process isolation](/guides/isolation/) for profiles that do not set `isolation`: `none` (no sandbox, the long-standing behaviour) or `process` (the agent runs in an OS sandbox that lets it write only to its workspace and hides credentials and other workspaces; the run does not start when no sandbox works on the machine). Any other value fails config load, as does `process` together with `agent.ssh_hosts`. Read at load time. |
+| `isolation` | string | `"none"` | Default [process isolation](/guides/isolation/) for profiles that do not set `isolation`: `none` (no sandbox, the long-standing behaviour) or `process` (the agent runs in an OS sandbox that lets it write only to its workspace and hides credentials and other workspaces; the run does not start when no sandbox works on the machine). Any other value fails config load, as does `process` together with `agent.ssh_hosts`, or in directory mode (`workspace.worktree: false`) without `isolation_allow_directory_mode`. Read at load time. |
+| `isolation_allow_directory_mode` | bool | `false` | Lets [process isolation](/guides/isolation/#isolation-process-fails-to-load-in-directory-mode) load in directory mode (`workspace.worktree: false`), where each workspace's repository is the agent's own and Itervox's own git there uses settings the sandboxed agent can change, which can run programs outside the sandbox. Honoured only in `.itervox/settings.local.jsonc`: set anywhere else it fails config load. While it is set, the startup log and `itervox doctor` say what it allows. Prefer `workspace.worktree: true`. `itervox run` never works under `workspace.root`: with a sandboxed profile it works in a worktree under `.itervox/run/worktrees/`, and this setting is needed only for `--worktree=false` (the checkout itself). It also lets a sandboxed New session start in a folder that holds a repository Itervox's own git may use, such as the project folder when it is a git checkout ([why](/guides/isolation/#a-sandbox-never-starts-next-to-itervoxs-repositories)). Live evals never need it. Read at load time. |
 | `permission_mode` | string | `""` | Default [permission mode](/guides/agent-permissions/) for runs without a profile and for profiles that do not set `permission_mode`: `bypass` (approvals skipped, the long-standing behaviour) or `sandbox` (non-interactive but confined: Claude `--permission-mode acceptEdits`, Codex `--sandbox workspace-write --ask-for-approval never`, omp `--approval-mode write`). A profile's own `permission_mode` wins. Empty: `bypass` for dispatched runs, `sandbox` for **New session** in the Sessions panel. Any other value fails config load. Read at load time; `itervox doctor` and `itervox config show` print the mode each run resolves to. |
 | `egress` | string | `"off"` | Default [network egress](/guides/isolation/#network-egress-allowlist) for profiles that do not set `egress`: `off` (the sandbox leaves the network open) or `allowlist` (the sandboxed agent has no network of its own and reaches only allowlisted hosts through a proxy Itervox runs per run; the workspace's git remotes are always refused, git credentials hidden). Needs `isolation: process` for every profile it applies to — config load fails otherwise — and bubblewrap (Linux) or sandbox-exec (macOS): Landlock cannot restrict by host, so the run does not start there. Read at load time. |
 | `egress_allow` | string[] | `[]` | Hosts every egress run may reach on top of the defaults: `host` (ports 443 and 80), `host:port`, or `*.domain` (subdomains). A URL, a bare `*` or a wildcard IP fails config load. Read at load time. |
@@ -745,11 +747,11 @@ Named profiles let you configure alternative agent commands selectable per-issue
 | `model_server_name` | string | Optional, empty by default. Names the quota pool of this profile's model server, for every profile on the same server (host and port), so `agent.backend_fallback` can refer to it as `claude/<name>` whatever port the server listens on and whichever profiles use it. Lower-case letters, digits and `-`. Config loading fails without a `model_server`, when two profiles on one server set different names, and when one name would cover two servers, or a server and a hosted profile's `pool`. Without it the pool is `model-<profile>` after the first of the server's profiles by name, which changes when an earlier-sorting profile joins the server, so set it when the chain or a `profile_map` names the pool. A profile's own `pool` still wins for that profile. Read at load time; kept as is when the profile is saved from the dashboard. |
 | `read_timeout_ms`, `turn_timeout_ms`, `stall_timeout_ms` | int | Optional. This profile's own value for the agent-level timeout of the same name, on any backend its runs use; positive milliseconds up to `2592000000` (30 days; a profile cannot turn a timeout off). When unset, a profile with a `model_server` gets at least `300000` (read), `10800000` (turn) and `900000` (stall) while its run uses the profile's own backend; a larger agent-level value is kept, and an agent-level `0` (turn or stall timeout off) stays off. Other profiles, a base-URL assignment in the command (`ANTHROPIC_BASE_URL=… claude`), and a run a per-issue or recovery switch moved to another backend use the agent-level values. Read at load time; kept as is when the profile is saved from the dashboard. |
 | `enabled` | boolean | Optional. Disabled profiles stay in config but are hidden from normal selection and dispatch. |
-| `allowed_actions` | string[] | Optional daemon-backed actions the profile may invoke: `comment`, `comment_pr`, `create_issue`, `memory_search`, `merge_pr`, `move_state`, `provide_input`. `memory_search` is read-only: the agent runs `itervox action memory-search --query TEXT [--limit N]` (`limit` 1–20, default 5) and gets the best-ranked [memory](/guides/memory/#searching-memory-mid-run) entries in its profile's scope, ranked as `memory.search` ranks them for the prompt. |
+| `allowed_actions` | string[] | Optional daemon-backed actions the profile may invoke: `comment`, `comment_pr`, `create_issue`, `memory_search`, `merge_pr`, `move_state`, `provide_input`, `research`, `suggest_input`. `suggest_input` attaches a drafted answer to the issue's waiting question for a person to send (`itervox action suggest-input --text TEXT [--source ID-or-link …]`, or `--text-file`; at most 3000 characters and 8 sources of 300); it never answers or resumes anything ([The manager](/guides/manager/)). `memory_search` is read-only: the agent runs `itervox action memory-search --query TEXT [--limit N]` (`limit` 1–20, default 5) and gets the best-ranked [memory](/guides/memory/#searching-memory-mid-run) entries in its profile's scope, ranked as `memory.search` ranks them for the prompt. `research` is read-only too: the agent runs `itervox action search-work --query TEXT [--limit N]` (`limit` 1–20, default 5) to search this project's other issues, plans, handoffs, pull requests, memory and answered questions, and `itervox action read-work --id ID` to read one in full; both print untrusted data, redacted and bounded, for that agent only. See [Research other issues mid-run](/guides/agent-profiles/#research-other-issues-mid-run). |
 | `create_issue_state` | string | Required when `allowed_actions` includes `create_issue`; the tracker state/column used for follow-up issues. |
 | `create_issue_labels` | string[] | Optional, empty by default. The labels a `create_issue` call may put on the new issue (`itervox action create-issue --label …`); any other label is refused with `agent_action_denied`, and an empty list allows none. Use it to route follow-ups to another daemon whose `tracker.filter` selects the label. Kept as is when the profile is saved from the dashboard. See [Work across two repositories](/guides/automations/#9-work-across-two-repositories). |
 | `permission_mode` | string | inherits `agent.permission_mode` (`bypass`) | Approval/sandbox flags this profile's agent turns launch with. `bypass` keeps the long-standing `--dangerously-*` flags; `sandbox` uses `--permission-mode acceptEdits` (Claude), `--sandbox workspace-write --ask-for-approval never` (Codex) or `--approval-mode write` (omp; `bypass` is `--approval-mode yolo`). Both stay non-interactive — itervox is headless, so a mode that can pause for approval hangs the turn. Unset inherits `agent.permission_mode`, else `bypass`. Unknown values warn and fall back to `agent.permission_mode` (else `bypass`). Kept as is when the profile is saved from the dashboard. See [Agent Permissions](/guides/agent-permissions/). |
-| `isolation` | string | Optional. `process` runs this profile's agent (and every process it starts) in an OS sandbox: bubblewrap or Landlock on Linux, sandbox-exec on macOS. `none` turns it off for this profile. Unset inherits `agent.isolation`. When no sandbox works the run does not start. Refused at load together with `agent.ssh_hosts`. Kept as is when the profile is saved from the dashboard. See [Process isolation](/guides/isolation/). |
+| `isolation` | string | Optional. `process` runs this profile's agent (and every process it starts) in an OS sandbox: bubblewrap or Landlock on Linux, sandbox-exec on macOS. `none` turns it off for this profile. Unset inherits `agent.isolation`. When no sandbox works the run does not start. Refused at load together with `agent.ssh_hosts`, and in directory mode (see `agent.isolation_allow_directory_mode`). Kept as is when the profile is saved from the dashboard. See [Process isolation](/guides/isolation/). |
 | `isolation_extra_write` | string[] | Optional. Absolute (or `~/`) paths a sandboxed run may also write, e.g. `~/.npm`. |
 | `isolation_extra_deny` | string[] | Optional. Absolute (or `~/`) paths a sandboxed run may not read or write, on top of the built-in deny list. |
 | `egress` | string | Optional. `allowlist` closes this profile's network but for its allowlist ([network egress](/guides/isolation/#network-egress-allowlist)); `off` keeps it open. Unset inherits `agent.egress`. Needs `isolation: process` (checked at load). Not supported for **New session** in the Sessions panel yet (refused). Kept as is when the profile is saved from the dashboard. |
@@ -1094,6 +1096,35 @@ At run time the pack's skills are written into the worktree for the run (or list
 
 ---
 
+## pr_lanes
+
+A PR lane groups the automations that work on the same pull request (#389): one run per pull request at a time, the events that arrive close together (or during a run) coalesced into one run, and rounds counted per kind and capped. `pr_lanes` is a list section of the settings files (a file sets the whole list). Read at load time.
+
+```jsonc
+// .itervox/settings.jsonc
+"pr_lanes": [{
+  "id": "pr-fix",
+  "automations": ["check-done", "review-changes", "conflict", "sweep"],
+  "coalesce_window_seconds": 60,
+  "max_rounds": { "default": 2, "per_kind": { "greptile": 2, "ci": 2 } }
+}]
+```
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `id` | string | required | The lane's name, unique. |
+| `automations` | string[] | required | The ids of the automation rules in the lane. Each must be defined in `automations` with a `pr_check_completed`, `pr_synchronized`, `pr_review_submitted`, `pr_mergeable_changed`, `cron` or `tracker_comment_added` trigger, and a rule belongs to one lane at most. |
+| `concurrency` | string | `per_pr` | The only value: at most one run per pull request across the lane. |
+| `coalesce` | bool | `true` | The events within the window, or during the lane's run, start one run with all of them. `false`: each event starts its own run, still one at a time. |
+| `coalesce_window_seconds` | int | `60` | How long the lane waits after its first event (0 to 86400). `0` starts a lone event at once; the events that arrive during a run still start one follow-up after it. Checked on each poll, so a run can start up to one `polling.interval_ms` later. |
+| `once_per_head` | bool | `true` | A run that no PR event asks for (a `cron` sweep, a `tracker_comment_added` event) is skipped on a head the lane already ran on, unless a PR event arrived after that run started. |
+| `max_rounds` | object or int | unlimited | `{"default": n, "per_kind": {"<kind>": n}}`; a number sets `default`. A round is a lane run that left a new head (the worker reads the head before the run and when it ends, whatever its outcome), counted once per kind among its events. `0` is unlimited. |
+| `on_cap` | string | `needs_person` | The only value: a kind at its cap starts no run and raises one needs-person item per issue, pull request, kind and head. |
+
+A kind is a check's name in lower case for `pr_check_completed`, `review`, `conflict` and `push` for the other PR events, and the trigger type for any other trigger. A PR event's run is on the event's pull request; any other trigger on a rule in a lane uses the issue's managed pull request, and runs as before when the issue has none. A lane that names an undefined rule, a rule already in another lane, or a rule with another trigger, fails the load; a save of the automations that would remove a rule a lane names, or give it another trigger, is refused (`409 automation_in_pr_lane`). Every head an Itervox run's exit reports (the head it left and the commits it made, whatever its outcome) is Itervox's own and never resets the counts; needs-person items come only from the round cap. The lanes' state persists in `pr_lanes.json` and the needs-person items in `needs_person.json`, in the daemon log directory. See [PR lanes](/guides/automations/#pr-lanes).
+
+---
+
 ## dependencies
 
 Controls the dependency graph: which inferred (LLM-detected) edges are trusted enough to hold dispatch, how eligible issues are ordered, and when a long-blocked issue escalates for attention.
@@ -1267,7 +1298,30 @@ Shell commands run at lifecycle points in each issue's workspace. All hooks run 
 | `before_remove` | string | `""` | Shell command run before the workspace directory is deleted (when `workspace.auto_clear: true` or on manual removal). |
 | `timeout_ms` | int | `60000` | Maximum time allowed for any single hook to complete (60 seconds). |
 
-All hooks run via `bash -lc` in the issue workspace (on Windows, Git Bash's `bash.exe` or `ITERVOX_SHELL`; without one every hook fails — see [Running on Windows](/guides/windows/#which-shell-runs-what)). Itervox does not inject any per-issue environment variables into hook processes; hooks inherit the daemon's environment as-is. `before_run` is intentionally per-attempt, not per-turn, so setup hooks do not wipe agent progress between turns. On an in-place `input_required` resume, Itervox skips `before_run`; if the workspace had to be recreated first, the normal setup hooks run again.
+All hooks run via `bash -lc` in the issue workspace (on Windows, Git Bash's `bash.exe` or `ITERVOX_SHELL`; without one every hook fails — see [Running on Windows](/guides/windows/#which-shell-runs-what)). `before_run` is intentionally per-attempt, not per-turn, so setup hooks do not wipe agent progress between turns. On an in-place `input_required` resume, Itervox skips `before_run`; if the workspace had to be recreated first, the normal setup hooks run again.
+
+### What a hook can read
+
+A hook inherits the daemon's environment (with `GIT_DIR`, `GIT_WORK_TREE` and the other repository-selecting git variables removed), plus these variables. Itervox sets each one over any value the daemon's own environment exports, and drops an exported run-context variable it does not set, so a hook never reads a stale value.
+
+| Variable | Value | Hooks |
+|---|---|---|
+| `ITERVOX_ISSUE_IDENTIFIER` | The tracker identifier, e.g. `ENG-123` (the same value an agent with `allowed_actions` gets) | all |
+| `ITERVOX_ISSUE_ID` | The tracker's internal id | every hook a run starts |
+| `ITERVOX_ISSUE_URL` | The issue's URL, when the tracker has one | every hook a run starts |
+| `ITERVOX_BRANCH` | The workspace branch: the worktree's branch in worktree mode, else the branch the workspace is on once it is not the default branch (for `before_remove`, the branch being removed) | all, when there is one |
+| `ITERVOX_RUN_ID` | The run's id, the one the dashboard and the API use (the same value an agent with `allowed_actions` gets) | every hook a run starts |
+| `ITERVOX_PROFILE` | The agent profile the run uses, when it is a named one | every hook a run starts |
+| `ITERVOX_RUN_OUTCOME` | How the turn before it ended: `succeeded`, `failed`, `input_required`, `cancelled` (the turn was interrupted while the run went on) or `timed_out` (`agent.turn_timeout_ms`, or no output for `agent.read_timeout_ms`) | `after_run` |
+| `ITERVOX_PORT` | The workspace's port from `workspace.port_range` ([Workspace setup](#workspace-setup)) | all, when it has one |
+| `ITERVOX_BIN`, `ITERVOX_API_TOKEN`, `ITERVOX_DAEMON_URL`, `ITERVOX_ACTION_TOKEN` | The daemon's own values, when its environment sets them | all |
+
+"Every hook a run starts" is `after_create`, `before_run`, `after_run`, the [stack split](/guides/lanes/)'s hooks in its temporary worktrees, and `before_remove` when a run removes its workspace; a `before_remove` from cleanup outside a run (auto-clear, `itervox clear`) reads the issue identifier and branch only. When a person stops or halts a run, its turn ends without an `after_run`.
+
+```bash
+# hooks.after_run: post each turn's outcome somewhere
+curl -s -X POST "$CHAT_WEBHOOK" --data "$ITERVOX_ISSUE_IDENTIFIER ($ITERVOX_PROFILE): $ITERVOX_RUN_OUTCOME"
+```
 
 By default `after_run` failures are logged and ignored. Set `hooks.after_run_required: true` to turn `after_run` into a per-unit completion gate: a unit whose final `after_run` hook fails does not complete, regardless of the agent's own clean exit. Use it to run `make test` (or any operator-owned verification) as part of the definition of done, complementing the CI-governed merge gate.
 
@@ -1363,8 +1417,8 @@ How much [managed memory](#memory-files) each run gets and how entries are ranke
 | `enabled` | bool | `true` | Give runs a `## Memory` block. `false`: no run gets memory; the Memory page can still edit the files. |
 | `token_budget` | int | `2000` | The most tokens (estimated at four bytes each) the memory block may take. Pinned entries are always included; the rest fill what is left, best match first, and the first that does not fit ends the block, so the lowest-ranked are dropped first. Zero or negative falls back to the default. |
 | `prompt_share_tokens` | int | `8000` | The most tokens the rules block and the memory block add to a prompt together. Memory gets what the rules leave, up to `token_budget`; rules are never cut. Pinned entries are the one exception: they are kept even past the share (a warning is logged). Zero or negative falls back to the default. |
-| `search` | `bm25` \| `hybrid` | `bm25` | How entries are ranked against the issue. `bm25`: lexical BM25 over each entry's text and tags (pure Go, no setup, no network). `hybrid`: BM25 fused with embedding similarity from `embeddings.endpoint` (reciprocal rank fusion); needs an endpoint, and falls back to BM25 whenever embeddings are unavailable. Any other value is `bm25` (logged). |
-| `embeddings.endpoint` | string | `""` | An OpenAI-compatible embeddings URL, e.g. a local Ollama, llama.cpp or LM Studio server at `http://127.0.0.1:11434/v1/embeddings`. Used only with `search: hybrid`; empty means no embeddings and no network calls. Itervox bundles no model. |
+| `search` | `bm25` \| `hybrid` | `bm25` | How entries are ranked against the issue. `bm25`: lexical BM25 over each entry's text and tags (pure Go, no setup, no network). `hybrid`: BM25 fused with embedding similarity from `embeddings.endpoint` (reciprocal rank fusion); needs an endpoint, and falls back to BM25 whenever embeddings are unavailable. Any other value is `bm25` (logged). [Related work](#related)'s text matching follows it, whether or not `enabled` is on. |
+| `embeddings.endpoint` | string | `""` | An OpenAI-compatible embeddings URL, e.g. a local Ollama, llama.cpp or LM Studio server at `http://127.0.0.1:11434/v1/embeddings`. Used only with `search: hybrid`, by memory search and related work; empty means no embeddings and no network calls. Itervox bundles no model. |
 | `embeddings.model` | string | `""` | The model name sent with each request. |
 | `embeddings.dimensions` | int | `0` | Vector size requested from servers that can shorten their vectors; `0` uses the model's own size. |
 | `embeddings.timeout_ms` | int | `2000` | Bound on one embeddings request. A slower or failing server leaves the run on BM25. Zero or negative falls back to the default; above `10000` it is capped at `10000` (logged). |
@@ -1436,6 +1490,32 @@ Zero or negative limits fall back to their defaults.
 
 ---
 
+## related
+
+[Related work](/guides/project-brief/#related-work-in-every-run): a short `## Related work` block in every run, listing the other issues that matter to the run's issue. Issues are picked without a model call, from data Itervox already holds: linked issues (blockers, parent and sub-issues, duplicates, inferred dependencies), issues that change the same files, and issues with similar text. Duplicates come from Linear (an issue marked as a duplicate of another), listed both ways; GitHub and local issues have none. The block names them by identifier, title, state and link only, never their descriptions or comments. Works with every tracker. A layered section: set it in `.itervox/settings.jsonc`. Read at startup.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `false` | Give runs the block and show a **Related** section in the dashboard's issue detail. Off, runs get nothing and their prompt digests are unchanged. |
+| `max_items` | int | `5` | The most issues a block lists (up to 20). A ceiling, not a target: most runs get none to three. |
+| `token_budget` | int | `400` | The most tokens (estimated at four bytes each) the block may take. Lines that do not fit are left out, weakest last. |
+| `max_age_days` | int | `90` | Leave out finished issues last active longer ago than this, unless they are linked to the run's issue. |
+
+Zero or negative values fall back to their defaults.
+
+```jsonc
+// .itervox/settings.jsonc
+{
+  "related": { "enabled": true }
+}
+```
+
+With Linear or GitHub, related work reads the [tracker store](#tracker) (on by default), so it can list issues in every state at no tracker request. With `tracker.store.enabled: false` it covers only the issues each poll returns: the active ones.
+
+**Similar meaning.** With [`memory.search: hybrid`](#memory) and `memory.embeddings.endpoint` set (memory itself on or not), the text matching also compares embeddings: BM25's ranking and the embeddings' ranking are fused by reciprocal rank, an issue that shares no word but means the same can be listed ("similar in meaning"), and the same bar applies (half the best fused score, at most two text matches). From 50 embedded issues on, they are compared after subtracting their mean. Each issue's title and the start of its description are embedded while the index is built, never when a run starts: at most 256 texts a build, the most recently active first, within 10 seconds, each request bounded by `memory.embeddings.timeout_ms`; finished issues older than `max_age_days` are not embedded. Vectors are cached, keyed by a hash of the embedder and the text, so an unchanged issue is never embedded again, and saved in `.itervox/runtime/related-vectors.json` (gitignored runtime state, memory's vector cache format): read once at startup, before the first index build, and written after a build that embedded or dropped vectors, at most 5000 (the most recently active issues first). A restart reuses them; another embeddings server or model reuses none; a missing or damaged file means the issues are embedded again, and a file that cannot be written is logged and listed in Recent failures once. An issue without a vector yet is matched by words alone; each such fallback, and each failed request, is counted in `itervox_related_embedding_fallbacks_total{reason}` (`not_ready`, `timeout`, `error`).
+
+---
+
 ## hub
 
 The machine's itervox hub (#228): the first daemon started on a machine serves
@@ -1450,7 +1530,7 @@ the daemon that wins the hub election uses its own values.
 | `enabled` | bool | `true` | Take part in the hub: become it (the first daemon) or join it as a member. `false` is the same as `itervox --no-hub`. |
 | `port` | int | `8089` | The hub's port when this daemon serves it. A busy port moves to the next free one (up to 10 tried), recorded in `~/.itervox/daemons/hub.lock`. `0` lets the OS pick. |
 | `bind` | string | `"127.0.0.1"` | The hub's listen address: an IP address or `localhost`. Every hub route except the health probe needs a hub token (`itervox token create --hub`), so `0.0.0.0` or a Tailscale address is safe with tokens only; the hub serves plain HTTP, so put TLS in front of it on a network you do not control. |
-| `slack` | object | — | The hub's Slack channel (#230), through your own Slack app over Socket Mode: `enabled` (default `false`), `allowed_users` (Slack user IDs that may reply, approve, reject and steer; **empty: nobody**, alerts only), `channels` (hub project name → channel ID, or a user ID for a DM) and `default_channel`. IDs are checked at load. The app and bot tokens are not settings: `itervox hub slack setup` stores them in `~/.itervox/hub/.env`. Guide: [Slack](/guides/slack/). |
+| `slack` | object | — | The hub's Slack channel (#230), through your own Slack app over Socket Mode: `enabled` (default `false`), `allowed_users` (Slack user IDs that may reply, approve, reject and steer; **empty: nobody**, alerts only), `channels` (hub project name → channel ID, or a user ID for a DM), `default_channel` and `drafts` (`thread`, the default: a drafted answer is a ready-to-send reply in the question's thread; `personal`: an unsent draft in the own message box of each allowed person who signed in with `itervox hub slack connect`, and the first thread message from an allowed person answers). IDs and `drafts` are checked at load. The app and bot tokens are not settings: `itervox hub slack setup` stores them in `~/.itervox/hub/.env`. Guide: [Slack](/guides/slack/). |
 
 ```jsonc
 // ~/.itervox/settings.jsonc
@@ -1713,7 +1793,7 @@ GITHUB_TOKEN=ghp_xxxxxxxxxxxx
 
 ## Settings files (JSONC layers)
 
-Settings in the `agent`, `automations`, `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `packs`, `polling`, `server`, `tracker` and `workspace` sections live in three JSONC files, so a default you use everywhere is set once (`tracker`, `hooks`, `dependencies` and `automations` joined the layered sections in #239; `memory`, `knowledge` and `packs` in v0.3.4). `packs[].override_permissions` and `packs[].cursor_approve_repo_mcps` are honoured only in the `local` layer; `true` in another layer stops the load with an error.
+Settings in the `agent`, `automations`, `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `packs`, `polling`, `pr_lanes`, `related`, `server`, `tracker` and `workspace` sections live in three JSONC files, so a default you use everywhere is set once (`tracker`, `hooks`, `dependencies` and `automations` joined the layered sections in #239; `memory`, `knowledge` and `packs` in v0.3.4; `pr_lanes` in #389). `packs[].override_permissions` and `packs[].cursor_approve_repo_mcps` are honoured only in the `local` layer; `true` in another layer stops the load with an error.
 
 | Layer | File | Wins over |
 |-------|------|-----------|
@@ -1884,7 +1964,7 @@ Memory is what Itervox carries from one run to the next: a correction you made o
 | `source` | no | Provenance: `kind` (`manual`, `lesson`, …), `issue`, `runIds`, `links` (PRs, comments). |
 | `created`, `updated` | no | Set by the daemon. |
 | `lastUsed`, `useCount` | no | Maintained by the daemon: each run whose prompt carried the entry bumps them. |
-| `lesson` | no | A lesson's review record, written when Itervox proposes it (#203): `trigger` (`input_reply`, `steering`, `failed_then_succeeded`, `reviewer_ask`, `reverted_pr` or `recipe`), `situation`, `wentWrong`, `worked`, `correction` (the human's words, redacted), `confidence` (0 to 1), `evidence` (times seen), `draftedBy` (`template` or `profile:<name>`) and `approvedAt`; since #217 also `verification` (a recipe's check), `rule` (`layer`, `id`, `at`: the rule it was promoted to) and `enforcement` (`kind`, `status`, `title`, `draft`, `draftedBy`, `suggestedAt`, `decidedAt`, `issue`, `issueUrl`). |
+| `lesson` | no | A lesson's review record, written when Itervox proposes it (#203): `trigger` (`input_reply`, `steering`, `failed_then_succeeded`, `reviewer_ask`, `reverted_pr`, `recipe`, `repeated_answer` or `manager_fact`), `situation`, `wentWrong`, `worked`, `correction` (the human's words, redacted), `confidence` (0 to 1), `evidence` (times seen), `draftedBy` (`template` or `profile:<name>`) and `approvedAt`; since #217 also `verification` (a recipe's check), `rule` (`layer`, `id`, `at`: the rule it was promoted to) and `enforcement` (`kind`, `status`, `title`, `draft`, `draftedBy`, `suggestedAt`, `decidedAt`, `issue`, `issueUrl`). |
 
 Lists hold at most 32 items of at most 512 bytes; a file holds at most 1000 entries. The JSON Schema is published at [`https://itervox.dev/schema/memory.schema.json`](https://itervox.dev/schema/memory.schema.json) (`site/public/schema/memory.schema.json`).
 
@@ -1912,7 +1992,7 @@ What earlier runs and the people you work with want remembered. Treat each item 
 
 ## `.itervox` project files
 
-`itervox init` creates `.itervox/.gitignore`, `.itervox/.env`, starter profile files and the task-type playbooks in `.itervox/playbooks/` (#218). Commit `.itervox/agents/**`, `.itervox/playbooks/**` and the approved project briefs in `.itervox/knowledge/` (`itervox init --update` adds the carve-outs): those files are project agent definitions. Brief proposals and refresh status live in `.itervox/runtime/knowledge/` and stay ignored. `.itervox/playbook_overrides.json` (the per-issue playbook choices) and `.itervox/issue_profiles.json` (the per-issue profile overrides) are runtime state and stay ignored. Do not commit `.itervox/.env`, `.itervox/HEARTBEAT.md`, logs, runtime queue files, or other generated daemon state.
+`itervox init` creates `.itervox/.gitignore`, `.itervox/.env`, starter profile files and the task-type playbooks in `.itervox/playbooks/` (#218). Commit `.itervox/agents/**`, `.itervox/playbooks/**` and the approved project briefs in `.itervox/knowledge/` (`itervox init --update` adds the carve-outs): those files are project agent definitions. Brief proposals and refresh status live in `.itervox/runtime/knowledge/` and stay ignored, as does related work's vector cache, `.itervox/runtime/related-vectors.json`. `.itervox/playbook_overrides.json` (the per-issue playbook choices) and `.itervox/issue_profiles.json` (the per-issue profile overrides) are runtime state and stay ignored. Do not commit `.itervox/.env`, `.itervox/HEARTBEAT.md`, logs, runtime queue files, or other generated daemon state.
 
 On startup the daemon writes `.itervox/HEARTBEAT.md` atomically with the current workflow path, schema version, dashboard URL, tracker/project, tracker sync status (`## Sync`: mode, last pull, lag, pending writes, next push, last sync error), capacity, automation queue pressure, dependency audit summary, input-required count, retry count, and last notable error. Agents can read it when they need current daemon state; it is generated runtime state, not prompt text.
 
@@ -1941,6 +2021,7 @@ The body of `WORKFLOW.md` (everything after the closing `---`) is a [Liquid](htt
 | `updated_at` | string | Issue last update timestamp (ISO 8601). |
 | `attempt` | int\|null | Current retry attempt number. `null` on the first attempt. |
 | `project` | object | The run's [project context](/guides/project-brief/) (`knowledge.enabled`): `project.context` is the whole delimited `## Project context` block, `project.brief` the approved brief, `project.goal_chain` the initiative → project → milestone → parent list, `project.slug` the issue's project. Empty strings when the run has none. Printing any of them turns off the automatic block. |
+| `related` | object | The run's [related work](/guides/project-brief/#related-work-in-every-run) (`related.enabled`): `{{ related }}` prints the whole `## Related work` block, `related.list` just its item lines, `related.ids` the identifiers it lists. Empty when the run has none. Printing any of them turns off the automatic block. |
 | `rules` | object | The run's [rules](#rules-layered-jsonc). `{{ rules }}` prints the `## Rules` block; `rules.must` and `rules.should` print one severity's list; `rules.ids` and `rules.hash` describe the set. Printing it turns off the automatic block. Also available in SOUL.md, INSTRUCTIONS.md and automation instructions. |
 
 ### Example template

@@ -34,7 +34,7 @@ defineGuideVideo('local-issues', {
   caption:
     'With the local tracker, New task writes an issue file in .itervox/issues/: it shows on the board at once, and a comment posted from the dashboard is written to the file.',
   targetGuide: 'site/src/content/docs/guides/local-issues.mdx',
-  targetSection: 'Working with the files',
+  targetSection: 'Work with the files',
   readme: false,
   scenario: live.scenario,
   route: '/',

@@ -8,6 +8,16 @@ export function evidenceTime(iso?: string): string {
   return Number.isNaN(d.getTime()) ? '—' : d.toISOString().slice(0, 16).replace('T', ' ');
 }
 
+/** A count with its noun: "1 file", "4 files". */
+export function countOf(n: number, noun: string): string {
+  return `${String(n)} ${noun}${n === 1 ? '' : 's'}`;
+}
+
+/** A word with its indefinite article: "a viewer", "an operator", "an admin". */
+export function withArticle(word: string): string {
+  return `${/^[aeiou]/i.test(word) ? 'an' : 'a'} ${word}`;
+}
+
 /** The first n characters of a digest. */
 export function shortDigest(hash: string | undefined, n = 12): string {
   return hash ? hash.slice(0, n) : '';

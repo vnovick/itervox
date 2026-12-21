@@ -44,7 +44,10 @@ defineGuideShots('github-issues', [
     scenario,
     mocks,
     route: '/settings',
-    viewport: { width: 1440, height: 1600 },
+    // One settings column, so the group builder has room (in the
+    // three-column layout a group's card is wider than its column and is
+    // cut off).
+    viewport: { width: 740, height: 2600 },
     ready: async (p) => {
       await expect(tracker(p).getByTestId('filter-summary')).toBeVisible();
       await unstick(p);

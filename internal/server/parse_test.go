@@ -317,3 +317,37 @@ func TestParseLogLine_ErrorLine(t *testing.T) {
 	assert.Equal(t, "ERROR", entry.Level)
 	assert.Equal(t, "error", entry.Event)
 }
+
+// TestParseLogLine_EveryRunner: every runner's lines are read alike ("omp:
+// text" is text, "cursor: subagent" a sub-agent, …) and each one's
+// session-started and turn-done lines are skipped. Before, only claude's
+// and codex's were: an omp run's text showed as a bare "omp: text".
+func TestParseLogLine_EveryRunner(t *testing.T) {
+	for _, runner := range []string{"claude", "codex", "opencode", "cursor", "omp", "custom"} {
+		entry, skip := parseLogLine(makeLogLine(bufLogEntry{Level: "INFO", Msg: runner + ": text", Text: "hello"}))
+		require.False(t, skip, runner)
+		assert.Equal(t, "text", entry.Event, runner)
+		assert.Equal(t, "hello", entry.Message, runner)
+
+		entry, _ = parseLogLine(makeLogLine(bufLogEntry{Level: "INFO", Msg: runner + ": subagent", Tool: "task", Description: "split the work"}))
+		assert.Equal(t, "subagent", entry.Event, runner)
+		assert.Equal(t, "split the work", entry.Message, runner)
+
+		entry, _ = parseLogLine(makeLogLine(bufLogEntry{Level: "INFO", Msg: runner + ": action", Tool: "bash", Description: "make test"}))
+		assert.Equal(t, "action", entry.Event, runner)
+		assert.Equal(t, "bash", entry.Tool, runner)
+		assert.Equal(t, "bash — make test", entry.Message, runner)
+
+		entry, _ = parseLogLine(makeLogLine(bufLogEntry{Level: "INFO", Msg: runner + ": action_started", Tool: "bash"}))
+		assert.Equal(t, "bash…", entry.Message, runner)
+
+		for _, noise := range []string{": session started", ": turn done"} {
+			_, skip = parseLogLine(makeLogLine(bufLogEntry{Level: "INFO", Msg: runner + noise}))
+			assert.True(t, skip, runner+noise)
+		}
+	}
+	entry, skip := parseLogLine(makeLogLine(bufLogEntry{Level: "INFO", Msg: "worker: text", Text: "x"}))
+	require.False(t, skip)
+	assert.Equal(t, "info", entry.Event, "not a runner: shown as it is")
+	assert.Equal(t, "worker: text", entry.Message)
+}

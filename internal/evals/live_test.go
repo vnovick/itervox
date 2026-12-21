@@ -542,3 +542,28 @@ func TestResolveCommandBinaryWinsOverProfileBackend(t *testing.T) {
 		}
 	}
 }
+
+// TestLiveModeIsNotRefusedByTheDaemonsWorkspaceModeCheck: a live eval runs
+// each scenario in a temporary workspace of its own, never under
+// workspace.root, so a workflow the daemon refuses (process isolation in
+// directory mode) still loads here. The scenario filter matches nothing,
+// so no agent starts: the error is the filter's, which comes after the load.
+func TestLiveModeIsNotRefusedByTheDaemonsWorkspaceModeCheck(t *testing.T) {
+	t.Setenv(config.UserSettingsEnv, "off")
+	f := newLiveFixture(t, "merge-bot/green-ci-approval")
+	raw := readFile(t, f.Workflow)
+	isolated := strings.Replace(raw, "agent:\n  command: claude\n", "agent:\n  command: claude\n  isolation: process\n", 1)
+	if isolated == raw {
+		t.Fatal("the eval project's agent section moved; update the test")
+	}
+	mustWrite(t, f.Workflow, isolated, 0o644)
+	if _, err := config.Load(f.Workflow); !errors.Is(err, config.ErrIsolationInDirectoryMode) {
+		t.Fatalf("the daemon must refuse this workflow; got %v", err)
+	}
+	opts := f.options(t.TempDir())
+	opts.Scenario = "no-such-scenario"
+	_, err := RunLive(context.Background(), opts)
+	if err == nil || !strings.Contains(err.Error(), "no scenarios match") {
+		t.Fatalf("want the scenario filter's error after a successful load; got %v", err)
+	}
+}

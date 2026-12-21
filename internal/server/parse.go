@@ -42,9 +42,9 @@ func skipEntry(e bufLogEntry) bool {
 	if e.Level == "DEBUG" {
 		return true
 	}
-	switch e.Msg {
-	case "claude: session started", "claude: turn done",
-		"codex: session started", "codex: turn done":
+	// Every runner's session-started and turn-done lines (domain.AgentLogKind).
+	switch kind, _ := domain.AgentLogKind(e.Msg); kind {
+	case "session started", "turn done":
 		return true
 	}
 	return false
@@ -99,25 +99,22 @@ func parseLogLine(line string) (IssueLogEntry, bool) {
 
 	entry := IssueLogEntry{Level: e.Level, Time: e.Time, SessionID: e.SessionID}
 
-	switch e.Msg {
-	case "claude: text", "codex: text":
+	// An agent's own lines, from any runner ("claude: text", "omp: subagent",
+	// …), then the worker's.
+	kind, _ := domain.AgentLogKind(e.Msg) // "" for a line no runner logged
+	switch {
+	case kind == "text":
 		entry.Event = "text"
 		entry.Message = e.Text
-	case "claude: subagent", "codex: subagent":
+	case kind == "subagent":
 		entry.Event = "subagent"
 		entry.Tool = e.Tool
-		entry.Message = e.Description
-		if entry.Message == "" {
-			entry.Message = e.Tool + " (subagent)"
-		}
-	case "claude: action_started", "codex: action_started":
+		entry.Message = domain.SubagentLogMessage(e.Tool, e.Description)
+	case kind == "action_started":
 		entry.Event = "action"
 		entry.Tool = e.Tool
-		entry.Message = e.Tool + "…"
-		if e.Description != "" {
-			entry.Message = e.Tool + " — " + e.Description + "…"
-		}
-	case "claude: action_detail", "codex: action_detail":
+		entry.Message = domain.ActionLogMessage(e.Tool, e.Description) + "…"
+	case kind == "action_detail":
 		entry.Event = "action"
 		entry.Tool = e.Tool
 		entry.Detail = buildDetailJSON(e.Status, e.ExitCode, e.OutputSize)
@@ -125,14 +122,11 @@ func parseLogLine(line string) (IssueLogEntry, bool) {
 		if e.ExitCode != "" && e.ExitCode != "0" {
 			entry.Message = e.Tool + " failed (exit:" + e.ExitCode + ")"
 		}
-	case "claude: action", "codex: action":
+	case kind == "action":
 		entry.Event = "action"
 		entry.Tool = e.Tool
-		entry.Message = e.Tool
-		if e.Description != "" {
-			entry.Message = e.Tool + " — " + e.Description
-		}
-	case "claude: todo", "codex: todo":
+		entry.Message = domain.ActionLogMessage(e.Tool, e.Description)
+	case kind == "todo":
 		entry.Event = "action"
 		entry.Tool = "TodoWrite"
 		task := e.Task
@@ -140,13 +134,13 @@ func parseLogLine(line string) (IssueLogEntry, bool) {
 			task = e.Msg
 		}
 		entry.Message = "☐ " + task
-	case "worker: pr_opened":
+	case e.Msg == "worker: pr_opened":
 		entry.Event = "pr"
 		entry.Message = "✓ PR opened: " + e.URL
-	case "worker: turn_summary":
+	case e.Msg == "worker: turn_summary":
 		entry.Event = "turn"
 		entry.Message = e.Summary
-	case "worker: turn failed":
+	case e.Msg == "worker: turn failed":
 		entry.Event = "error"
 		if e.Detail != "" {
 			entry.Message = e.Detail

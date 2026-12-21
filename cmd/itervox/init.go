@@ -156,6 +156,11 @@ func generateWorkflowWith(trackerKind, runner string, info repoInfo, workflowPat
 	// startup banner.
 	writeGuardrailsBlock(&b) // #204
 	b.WriteString("\nserver:\n  port: 0\n")
+	if plan.has(managerProfileName) {
+		// The manager's layer 1 (docs/design/manager.md §3): every run gets a
+		// short "## Related work" block, titles and links only.
+		b.WriteString("\nrelated:\n  enabled: true\n")
+	}
 
 	writeAutomations(&b, plan)
 

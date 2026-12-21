@@ -275,3 +275,18 @@ func TestDoctorWarnsWhenTheHookRunsAnotherItervox(t *testing.T) {
 	out := renderDoctorReport(DoctorReport{Workflow: filepath.Join(dir, "WORKFLOW.md"), HookPathWarnings: []string{"the itervox PreToolUse hook in " + settings + ": " + w}})
 	assert.Contains(t, out, "WARNING: the itervox PreToolUse hook in "+settings+": no `itervox` is on PATH")
 }
+
+// TestHookLoadsAsItervoxRunDoes: the hook guards agents in itervox run's
+// worktrees too, so it loads the workflow as itervox run does. A workflow
+// with process isolation in directory mode (which the daemon refuses at its
+// own start, and itervox run accepts) still gets its guardrail decisions,
+// never an "ask" carrying the daemon's load error.
+func TestHookLoadsAsItervoxRunDoes(t *testing.T) {
+	wf := writeHookWorkflow(t, strings.Replace(hookWorkflow, "tracker:\n", "agent:\n  isolation: process\ntracker:\n", 1))
+	dir := filepath.Dir(wf)
+	d, reason := hookCall(t, "claude", bashInput(dir, "gh pr merge 12 --squash"), nil, "--workflow", wf)
+	assert.Equal(t, "deny", d, reason)
+	assert.Contains(t, reason, "agents do not merge their own pull requests")
+	d, reason = hookCall(t, "claude", bashInput(dir, "go test ./..."), nil, "--workflow", wf)
+	assert.Equal(t, "", d, reason)
+}

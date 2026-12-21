@@ -1,0 +1,126 @@
+---
+// Crew mode beyond the hero's live Floor: the same crew on the Agents page,
+// at the help desk, on a phone and in the editor, and the open-source
+// package that draws it. Claims follow guides/crew-mode.mdx and
+// guides/editor.mdx. Captures are the docs' (public/screenshots/guides/).
+import { publicImageSize } from '../../lib/imageSize';
+
+const places = [
+  {
+    name: 'guides/crew-mode/08-agents-crew',
+    title: 'A face for every profile',
+    body: 'Each profile is the same person every time, named and described from its SOUL.md, with its last seven days.',
+    alt: 'The Agents page in crew mode: a card per profile with a pixel face, its bio, what it is doing now and its last seven days',
+  },
+  {
+    name: 'guides/crew-cues/c01-question',
+    title: 'Every animation is real',
+    body: 'A question walks to the help desk, a finished worker hands its page to the reviewer, a merge sets off fireworks.',
+    alt: 'An agent at the help desk holding up a question, with its first words in a bubble',
+  },
+  {
+    name: 'guides/crew-mobile/m02-floor',
+    title: 'On your phone',
+    body: 'The Floor turns portrait on a small screen, so you can check on the crew from anywhere.',
+    alt: 'The Floor on a phone, with the rooms stacked',
+    tall: true,
+  },
+  {
+    name: 'guides/editor/20-crew-bottom-panel',
+    single: 'dark' as const,
+    title: 'Beside your code',
+    body: 'In VS Code and Cursor the crew lives in a panel, and a click on someone at the help desk answers them.',
+    alt: 'VS Code with the Crew view in the bottom panel showing the Floor',
+  },
+];
+
+function pictures(name: string, single?: 'dark') {
+  const themes = single ? [single] : (['dark', 'light'] as const);
+  return themes.map((t) => {
+    const src = `/screenshots/${name}-${t}.webp`;
+    const [width, height] = publicImageSize(src);
+    return { cls: single ? '' : `only-${t}`, src, width, height };
+  });
+}
+---
+<section id="crew" class="wrap section">
+  <div class="section-head">
+    <div>
+      <h2 class="h2">Your crew goes where you go</h2>
+    </div>
+    <p class="lead">Crew mode is one switch in the dashboard's top bar, kept per viewer. Nothing about how agents run changes: the crew only draws what Itervox already knows.</p>
+  </div>
+  <div class="places">
+    {places.map((p) => (
+      <figure class={`glass-shell figure place${p.tall ? ' place-tall' : ''}`}>
+        <div class="shotbox place-shot">
+          {pictures(p.name, p.single).map((i) => (
+            <img class={`shot ${i.cls}`} src={i.src} alt={p.alt} width={i.width} height={i.height} loading="lazy" decoding="async" />
+          ))}
+        </div>
+        <figcaption>
+          <strong class="h3">{p.title}</strong>
+          <span class="body">{p.body}</span>
+        </figcaption>
+      </figure>
+    ))}
+  </div>
+  <div class="glass-card crew-oss">
+    <div>
+      <strong class="h3">Draw your own crew</strong>
+      <span class="body">The Floor is open source too: <code>@itervox/pixel-crew</code> draws it with no runtime dependencies, as a web component or with React bindings.</span>
+    </div>
+    <div class="crew-oss-links">
+      <a class="btn btn-glass" href="https://github.com/vnovick/itervox/tree/main/web/packages/pixel-crew">The package</a>
+      <a class="btn btn-glass" href="/guides/crew-mode/">Crew mode guide</a>
+    </div>
+  </div>
+</section>
+
+<style>
+  .places {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .place-shot {
+    aspect-ratio: 4 / 3;
+    background: #05060f;
+  }
+  .place-tall .place-shot :global(.shot) {
+    object-position: top center;
+  }
+  .crew-oss {
+    margin-top: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px 28px;
+    padding: 20px 24px;
+    flex-wrap: wrap;
+  }
+  .crew-oss > div:first-child {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-width: 680px;
+  }
+  .crew-oss code {
+    font-size: 0.92em;
+  }
+  .crew-oss-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  @media (max-width: 1000px) {
+    .places {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 560px) {
+    .places {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

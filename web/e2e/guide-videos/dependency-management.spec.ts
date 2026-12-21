@@ -16,7 +16,7 @@ defineGuideVideo('dependency-management', {
   caption:
     'DEMO-33 is not dispatched while its blocker DEMO-32 is in review; when DEMO-32 is observed as done, the audit marks DEMO-33 unblocked and the next tick starts it.',
   targetGuide: 'site/src/content/docs/guides/dependency-management.mdx',
-  targetSection: 'Eligibility',
+  targetSection: 'Watch an issue wait, then start',
   readme: false,
   scenario: live.scenario,
   route: '/',

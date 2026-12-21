@@ -1,39 +1,330 @@
 ---
-title: Pause all dispatch and catch up with the feed
-description: Stop every new agent run with one control, and find out what happened while a client was away.
+title: Pause everything and catch up
+description: Stop every new run with one control, halt every running agent when one misbehaves, and let a client that was away catch up on everything that happened.
+sidebar:
+  label: Pause, halt and catch up
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
 import GuideVideo from '../../../components/GuideVideo.astro';
 
-Two daemon-wide controls added in v0.2.8 (#213): a **dispatch pause** that
-stops everything new from starting, and an **event feed** with a cursor that
-lets a client which was offline — a closed Mac app window, a phone, a relay —
-catch up on what happened.
+Pause dispatch when you need the daemon to stop starting work without
+stopping it: a deploy freeze, a broken main branch, a tracker cleanup, an
+incident. Running agents finish their work; nothing new starts until you
+resume. The **event feed** lets a client that was offline (a closed app
+window, a phone, a relay) catch up on what happened meanwhile.
+
+<GuideShot
+  name="guides/pause-and-feed/02-paused"
+  eager
+  alt="The status strip while paused: a red chip reading Dispatch paused, Deploy freeze, until a time, and a Resume dispatch button"
+  caption="While dispatch is paused, the status strip says so; Resume dispatch starts it again."
+/>
+
+<Aside type="tip" title="In short">
+- **Pause:** **Pause dispatch** on the dashboard's status strip, `itervox pause`, or **Pause all agents** in the desktop app.
+- **Nothing is lost:** running agents continue, waiting work stays waiting, and the pause survives a restart.
+- **Halt:** when an agent misbehaves, **Halt all agents** on the status strip, `itervox halt`, `/itervox halt` in Slack or **Halt all agents now…** in the desktop app stops every running agent now and starts nothing until you resume.
+- **Stop one:** `itervox pause <issue> --reason "…"` (or `/itervox stop <issue>`) stops one agent and leaves the others running.
+- **Catch up:** read `GET /api/v1/feed?since=<seq>` from the last event you saw.
+</Aside>
 
 ## Pause all dispatch
 
-Pause when you need the daemon to stop starting work without stopping it:
-a deploy freeze, a broken main branch, a tracker cleanup, an incident.
+<Tabs syncKey="surface">
+<TabItem label="Dashboard">
 
-- **Dashboard:** the status strip's **Pause dispatch** button. It asks you
-  to confirm, and sets no reason and no end time: the pause lasts until you
-  resume. While paused the strip shows a red *Dispatch paused* chip, and the
-  button reads **Resume dispatch**. The chip adds the reason and the end time
-  only for a pause set with them from the terminal or the API.
-- **Mac app:** the tray's **Pause all agents** pauses every running local
-  daemon; once all of them are paused it reads **Resume all agents**. Each
-  project's line shows *dispatch paused*.
-- **Terminal:** `itervox pause [--reason r] [--for 2h]` and `itervox resume`
-  (see the [CLI reference](/cli/#pause-and-resume-all-dispatch)).
-- **API:** `POST /api/v1/dispatch/pause` and `/resume`
-  (see the [API reference](/api-reference/#dispatch-pause)).
+<Steps>
+
+1. Click **Pause dispatch** on the status strip.
+
+2. Read what a pause stops, and click **Pause dispatch** to confirm.
+
+   <GuideShot
+     name="guides/pause-and-feed/01-pause-confirm"
+     alt="The Pause all dispatch? confirmation: running agents continue, nothing new starts until you resume, with Cancel and Pause dispatch"
+     caption="Pause dispatch asks first and says what a pause stops."
+   />
+
+3. The strip shows a red *Dispatch paused* chip, and the button reads
+   **Resume dispatch**.
+
+</Steps>
+
+A pause from the dashboard sets no reason and no end time: it lasts until
+you resume. The chip adds the reason and the end time only for a pause set
+with them from the terminal or the API.
+
+</TabItem>
+<TabItem label="Terminal">
+
+<Steps>
+
+1. Pause, with an optional reason and end time:
+
+   ```console
+   $ itervox pause --reason "Deploy freeze" --for 2h
+   Paused all dispatch; running agents continue, nothing new starts until 16:05 Fri Dec 18.
+   ```
+
+   Without `--for` it reads `… nothing new starts until itervox resume.`
+
+2. Resume when you are ready:
+
+   ```console
+   $ itervox resume
+   Resumed dispatch; waiting issues start as slots allow.
+   ```
+
+</Steps>
+
+See the [CLI reference](/cli/#pause-and-resume-all-dispatch).
+
+</TabItem>
+<TabItem label="Desktop app">
+
+<Steps>
+
+1. Choose **Pause all agents** in the menu. It pauses dispatch on every
+   running local daemon whose state the app can read.
+
+2. Each paused project's line shows *dispatch paused*. Once every daemon is
+   paused, the item reads **Resume all agents**.
+
+</Steps>
+
+See [the desktop app](/guides/desktop-app/#pause-all-agents).
+
+</TabItem>
+<TabItem label="API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $ITERVOX_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"reason":"Deploy freeze","until":"2026-12-18T16:05:00Z"}' \
+  http://127.0.0.1:8090/api/v1/dispatch/pause
+curl -X POST -H "Authorization: Bearer $ITERVOX_API_TOKEN" \
+  http://127.0.0.1:8090/api/v1/dispatch/resume
+```
+
+Both fields are optional. See the
+[API reference](/api-reference/#dispatch-pause).
+
+</TabItem>
+</Tabs>
 
 <GuideVideo name="pause-and-feed/pause-and-resume" title="Pause and resume all dispatch" caption="Pause dispatch from the status strip, watch the running agents carry on, then resume." />
 
-<GuideShot name="guides/pause-and-feed/01-pause-confirm" alt="The Pause all dispatch? confirmation: running agents continue, nothing new starts until you resume, with Cancel and Pause dispatch" caption="Pause dispatch asks first and says what a pause stops." />
+## Halt: stop every agent now
 
-<GuideShot name="guides/pause-and-feed/02-paused" alt="The status strip while paused: a red chip reading Dispatch paused, Deploy freeze, until a time, and a Resume dispatch button" caption="A pause set with a reason and an end time (here from the terminal) shows both on the chip; the button resumes." />
+A pause lets running agents finish. When an agent misbehaves (it loops,
+pushes bad commits, burns tokens or floods a channel) you want it stopped
+now. A **halt** does that in one step:
+
+- every running agent is stopped at once, with no drain;
+- all dispatch pauses, as above, and stays paused until `itervox resume`:
+  it has no end time, and a restart, a reboot or a `WORKFLOW.md` reload
+  comes back halted;
+- each stopped issue keeps its workspace, branch and handoff, and stays
+  paused (reason *halted*) until you resume it on its own;
+- the daemon itself stays up, so the dashboard, logs and hub still work;
+- one `halted` event says who halted, why, and which agents stopped. The
+  hub sends it to your notification channels.
+
+<Tabs syncKey="surface">
+<TabItem label="Dashboard">
+
+<Steps>
+
+1. Click **Halt all agents** on the status strip, next to **Pause dispatch**
+   (operators only; the command palette has it too).
+
+2. The confirm says what a halt does. Add a reason if you like, and click
+   **Halt all agents**.
+
+3. The strip shows a red **Halted** banner: why, who, since when and the
+   issues the halt stopped (each opens its issue). A stopped issue's row says
+   *Stopped by the halt*.
+
+4. **Resume dispatch** on the banner ends the halt. It says the stopped
+   issues stay paused; resume each from its row.
+
+</Steps>
+
+On a phone, the hub's **Projects** page has **Halt** for each project (see
+[Your phone](/guides/phone/#answer-approve-and-steer-from-the-phone)).
+
+</TabItem>
+<TabItem label="Terminal">
+
+<Steps>
+
+1. Halt, with an optional reason:
+
+   ```console
+   $ itervox halt --reason "ENG-12 is looping"
+   Halted: stopped ENG-12, ENG-14; nothing starts until itervox resume. Workspaces and branches are kept.
+   ```
+
+2. Look at what happened. `itervox status --json` shows the halt under
+   `dispatch_paused`, read from the file the daemon keeps, so it shows
+   while the daemon restarts too.
+
+3. Resume dispatch when you are ready. The issues the halt stopped stay
+   paused, so nothing you have not looked at starts again:
+
+   ```console
+   $ itervox resume
+   Resumed dispatch; waiting issues start as slots allow.
+   The issues the halt stopped stay paused: ENG-12, ENG-14. Resume each with itervox resume <issue>.
+   $ itervox resume ENG-14
+   Resumed ENG-14.
+   ```
+
+</Steps>
+
+</TabItem>
+<TabItem label="Desktop app">
+
+Choose **Halt all agents now…** in the menu, then **Halt all agents**. It
+halts every daemon the app can reach, remote ones through their tunnel,
+and names any it cannot. **Resume all agents** ends the halt. See
+[the desktop app](/guides/desktop-app/#halt-all-agents).
+
+</TabItem>
+<TabItem label="Slack">
+
+From the hub's Slack app, if your Slack user is in
+`hub.slack.allowed_users`:
+
+```text
+/itervox halt web ENG-12 is looping
+```
+
+The first word names the project; leave it out in a project's own channel,
+or when the hub has one project. The answer lists the agents it stopped.
+A user outside `allowed_users` is refused, and every attempt is logged.
+See [Slack](/guides/slack/#stop-or-halt-agents).
+
+</TabItem>
+<TabItem label="API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $ITERVOX_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"reason":"ENG-12 is looping"}' \
+  http://127.0.0.1:8090/api/v1/halt
+```
+
+The answer is the pause with `"halt": true`, who halted (`by`) and the
+agents it stopped (`stopped`). `POST /api/v1/dispatch/resume` ends it and
+lists the issues still paused by it as `haltedIssues`. An operator token is
+enough. See the [API reference](/api-reference/#halt).
+
+</TabItem>
+</Tabs>
+
+While the daemon is halted it also starts no plan draft, no dependency
+analysis and no project brief refresh, and drafts lessons from the
+template instead of calling a model. Sessions you opened with **New
+session** are yours: the halt leaves them alone.
+
+## Stop one agent
+
+To stop one agent and leave the others running, pause its issue. The
+agent stops now; the issue stays paused until you resume it. Add a reason,
+and it is recorded on the issue with who asked, and sent to the hub as an
+`issue_stopped` notification.
+
+<Tabs syncKey="surface">
+<TabItem label="Dashboard">
+
+**Pause** on a running agent's row stops it. A paused issue's row and its
+issue panel show the reason and who stopped it, when a stop recorded them.
+On a phone, an issue's page has **Pause this issue**, which asks for a
+reason.
+
+</TabItem>
+<TabItem label="Terminal">
+
+```console
+$ itervox pause ENG-12 --reason "pushing to the wrong branch"
+Paused ENG-12; its agent was stopped.
+```
+
+</TabItem>
+<TabItem label="Slack">
+
+```text
+/itervox stop ENG-12 pushing to the wrong branch
+/itervox stop web/ENG-12
+```
+
+Name the project (`web/ENG-12`) when the same issue runs in two projects.
+Without a reason, the stop is recorded as *Stopped from Slack*.
+
+</TabItem>
+<TabItem label="Desktop app">
+
+In the **Sessions** window, click **Stop** at the end of a running agent's
+row, then confirm. See [the desktop app](/guides/desktop-app/#sessions-window).
+
+</TabItem>
+<TabItem label="API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $ITERVOX_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"reason":"pushing to the wrong branch"}' \
+  http://127.0.0.1:8090/api/v1/issues/ENG-12/cancel
+```
+
+The body is optional; without it the stop is not recorded or sent.
+
+</TabItem>
+</Tabs>
+
+## Catch up with the event feed
+
+`GET /api/v1/feed?since=<seq>` returns the notable events after a cursor:
+runs started, finished and failed, questions asked and answered, review
+verdicts, PRs opened and merged, guardrail blocks and approvals, lessons
+proposed, pauses and resumes, halts (`halted`) and stops with a reason
+(`issue_stopped`).
+
+<Steps>
+
+1. Keep the last `seq` your client has seen. Each event has a `seq` that
+   only grows.
+
+2. When the client comes back, read from it:
+
+   ```bash
+   curl -s -H "Authorization: Bearer $ITERVOX_API_TOKEN" \
+     "http://127.0.0.1:8090/api/v1/feed?since=1287" | jq -r '.events[] | [.seq, .kind, .identifier] | @tsv'
+   ```
+
+3. Read again from `nextSeq` while `hasMore` is true.
+
+4. If the answer says `truncated: true`, the client was away longer than the
+   feed keeps (the newest 5000 events, none older than 7 days). Reload
+   `GET /api/v1/state` and continue from `headSeq`.
+
+</Steps>
+
+Each event has a `seq`, a time, a kind, the issue and a small payload, never
+agent output or prompt text. A client connected to the `/api/v1/events`
+stream receives `event: feed` with the newest seq, so it reads the feed only
+when it moved.
+
+<Aside type="note">
+The dashboard has no view of the feed. Its **Recent Events** panel shows the
+daemon's log stream, not the feed. Read the feed through the API; the
+[crew Floor](/guides/crew-mode/) plays its events as animations.
+</Aside>
+
+## How it works
 
 What a pause does:
 
@@ -50,39 +341,60 @@ What a pause does:
   `until` in the API) it ends by itself; a pause whose end passed while the
   daemon was down ends on its first tick.
 
-<GuideShot name="guides/pause-and-feed/03-idle-reason" alt="The issue list: DEMO-15 running, DEMO-17 in Todo marked Dispatch paused and idle" caption="A waiting issue shows Dispatch paused as the reason it is not running." />
+<GuideShot
+  name="guides/pause-and-feed/03-idle-reason"
+  alt="The issue list: DEMO-15 running, DEMO-17 in Todo marked Dispatch paused and idle"
+  caption="A waiting issue shows Dispatch paused as the reason it is not running."
+/>
 
 The pause does not stop operator actions that do not start an agent, the
 tracker poll, reconciliation or the dependency audit. An on-demand
 dependency analysis you start yourself still runs.
 
-## Catch up with the event feed
-
-`GET /api/v1/feed?since=<seq>` returns the notable events after a cursor:
-runs started, finished and failed, questions asked and answered, review
-verdicts, PRs opened and merged, guardrail blocks and approvals, lessons
-proposed, and pauses and resumes. Each event has a `seq` that only grows,
-a time, a kind, the issue and a small payload — never agent output or
-prompt text.
-
-A client keeps the last `seq` it has seen and, when it comes back, reads
-from it:
-
-```bash
-curl -s -H "Authorization: Bearer $ITERVOX_API_TOKEN" \
-  "http://127.0.0.1:8090/api/v1/feed?since=1287" | jq '.events[] | [.seq, .kind, .identifier] | @tsv'
-```
-
-- Read again from `nextSeq` while `hasMore` is true.
-- `truncated: true` means the client was away longer than the window (the
-  newest 5000 events, none older than 7 days): reload `GET /api/v1/state`
-  and continue from `headSeq`.
-- A client connected to the `/api/v1/events` stream receives `event: feed`
-  with the newest seq, so it reads the feed only when it moved.
-
-The dashboard has no view of the feed. Its **Recent Events** panel shows the
-daemon's log stream, not the feed. Read the feed through the API.
+### Where they are kept
 
 The feed is stored in `feed.jsonl` and the pause in `dispatch_paused.json`,
 both in the daemon log directory (`~/.itervox/logs/<project>/`). They are
 runtime state: never commit them.
+
+## Settings
+
+A pause has no settings of its own. One setting can pause for you:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `workspace.disk_pause_free_gb` | `0` (never) | Pauses all dispatch when free disk on the workspace volume drops below this many GB, and resumes once there is room again. See [Cost and resources](/guides/system-visibility/#low-disk). |
+
+## Troubleshooting
+
+### The status strip says halted
+
+Someone halted the daemon: every agent was stopped and nothing starts. The
+halt event in the feed (and the hub's notification) says who and why. Run
+`itervox resume` when it is safe, then resume each stopped issue with
+`itervox resume <issue>`.
+
+### Nothing new starts
+
+Look at the status strip for *Dispatch paused*. Click **Resume dispatch**, or
+run `itervox resume`. A pause whose reason starts with `Low disk space` was
+set by the daemon itself and lifts once there is room again.
+
+### The pause ended on its own
+
+It was set with an end time (`--for`, or `until` in the API). The pause ends
+at that time, even if the daemon was down when it passed.
+
+### The feed answer says `truncated`
+
+The client was away longer than the feed keeps. Reload `GET /api/v1/state`
+and continue from `headSeq`.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Cost and resources" description="Machine status and the low-disk pause." href="/guides/system-visibility/" />
+  <LinkCard title="Work from the terminal" description="itervox pause, resume, watch and the quick actions." href="/guides/terminal/" />
+  <LinkCard title="See your agents as a pixel crew" description="The feed's events, played on the Floor." href="/guides/crew-mode/" />
+  <LinkCard title="Run every project from the desktop app" description="Pause all agents across your projects." href="/guides/desktop-app/" />
+</CardGrid>

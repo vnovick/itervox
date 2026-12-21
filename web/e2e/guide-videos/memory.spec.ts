@@ -101,7 +101,7 @@ defineGuideVideo('memory', {
   caption:
     'Search the facts, decisions and lessons your agents get in their prompts, and see where one came from and which runs used it.',
   targetGuide: 'site/src/content/docs/guides/memory.mdx',
-  targetSection: 'The Memory page',
+  targetSection: 'Find and edit an entry',
   scenario: live.scenario,
   route: '/memory',
   mocks: (api) => {

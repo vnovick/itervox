@@ -4,7 +4,7 @@ import { axeViolations } from '../../../test/axe';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import RunningSessionsTable from '../RunningSessionsTable';
-import type { RunningRow } from '../../../types/schemas';
+import type { PauseNote, RunningRow } from '../../../types/schemas';
 
 // Mock Zustand store
 vi.mock('../../../store/itervoxStore.ts', () => ({
@@ -90,6 +90,8 @@ describe('RunningSessionsTable', () => {
     running?: RunningRow[];
     paused?: string[];
     pausedWithPR?: Record<string, string>;
+    pauseReasons?: Record<string, string>;
+    pauseNotes?: Record<string, PauseNote>;
     availableProfiles?: string[];
   }) {
     mockUseItervoxStore.mockImplementation((selector: (s: any) => any) =>
@@ -98,6 +100,8 @@ describe('RunningSessionsTable', () => {
           running: snapshot.running ?? [],
           paused: snapshot.paused ?? [],
           pausedWithPR: snapshot.pausedWithPR ?? {},
+          pauseReasons: snapshot.pauseReasons,
+          pauseNotes: snapshot.pauseNotes,
           availableProfiles: snapshot.availableProfiles ?? [],
         },
         setSelectedIdentifier: mockSetSelectedIdentifier,
@@ -189,6 +193,27 @@ describe('RunningSessionsTable', () => {
     render(<RunningSessionsTable />, { wrapper: makeWrapper() });
     expect(screen.getByText('ISS-99')).toBeInTheDocument();
     expect(screen.getByText(/Paused/)).toBeInTheDocument();
+  });
+
+  // #375 — each paused row says why: the halt's issues carry its note.
+  it('says why each paused issue is paused, with the note a stop or the halt left', () => {
+    withSnapshot({
+      paused: ['ISS-98', 'ISS-99', 'ISS-100'],
+      pauseReasons: { 'ISS-98': 'halted', 'ISS-99': 'user_cancelled' },
+      pauseNotes: {
+        'ISS-98': { reason: 'broken builds', by: 'dashboard:bootstrap' },
+        'ISS-99': { reason: 'wrong approach', by: 'hub:ana' },
+      },
+    });
+    render(<RunningSessionsTable />, { wrapper: makeWrapper() });
+    const halted = within(screen.getByTestId('paused-row-ISS-98')).getByTestId('pause-note');
+    expect(halted).toHaveTextContent('Stopped by the halt');
+    expect(halted).toHaveTextContent('“broken builds”');
+    expect(halted).toHaveTextContent('by dashboard:bootstrap');
+    const stopped = within(screen.getByTestId('paused-row-ISS-99')).getByTestId('pause-note');
+    expect(stopped).toHaveTextContent('Paused by a person');
+    expect(stopped).toHaveTextContent('“wrong approach”');
+    expect(within(screen.getByTestId('paused-row-ISS-100')).queryByTestId('pause-note')).toBeNull();
   });
 
   it('shows Resume and Discard buttons for paused items', () => {
@@ -488,5 +513,67 @@ describe('RunningSessionsTable', () => {
         ).toHaveTextContent('—');
       }
     });
+  });
+
+  it('in crew mode a paused row shows its agent asleep in place of the dot', () => {
+    withSnapshot({ running: [baseRow], paused: ['ISS-99'] });
+    useUIStore.setState({ crewMode: true });
+    try {
+      render(<RunningSessionsTable />, { wrapper: makeWrapper() });
+      const row = screen.getByTestId('paused-row-ISS-99');
+      expect(within(row).getByRole('img', { name: /: paused$/ })).toBeInTheDocument();
+      expect(row.querySelector('.status-dot')).toBeNull();
+    } finally {
+      useUIStore.setState({ crewMode: false });
+    }
+  });
+
+  it('in crew mode the header stays with a Floor/List switch, even with nothing running', async () => {
+    withSnapshot({ running: [] });
+    useUIStore.setState({ crewMode: true, sessionsView: 'list' });
+    try {
+      render(<RunningSessionsTable />, { wrapper: makeWrapper() });
+      expect(screen.getByRole('heading', { name: 'Running Sessions' })).toBeInTheDocument();
+      expect(screen.getByText('No agents running')).toBeInTheDocument();
+      const group = screen.getByRole('group', { name: 'Show running sessions as' });
+      expect(within(group).getByRole('button', { name: 'List' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      await userEvent.click(within(group).getByRole('button', { name: 'Floor' }));
+      expect(useUIStore.getState().sessionsView).toBe('floor');
+    } finally {
+      useUIStore.setState({ crewMode: false, sessionsView: 'floor' });
+    }
+  });
+
+  it('outside crew mode there is no switch', () => {
+    withSnapshot({ running: [baseRow] });
+    render(<RunningSessionsTable />, { wrapper: makeWrapper() });
+    expect(screen.queryByRole('group', { name: 'Show running sessions as' })).toBeNull();
+  });
+
+  it('folds to its header; in crew mode a strip of agents opens each issue', async () => {
+    withSnapshot({ running: [baseRow], paused: ['ISS-99'] });
+    useUIStore.setState({ crewMode: true, sessionsView: 'list' });
+    try {
+      render(<RunningSessionsTable />, { wrapper: makeWrapper() });
+      await userEvent.click(screen.getByRole('button', { name: 'Collapse Running Sessions' }));
+      expect(useUIStore.getState().collapsedPanels.sessions).toBe(true);
+      expect(screen.queryByTestId('running-row-ISS-42')).toBeNull();
+      expect(screen.queryByTestId('paused-row-ISS-99')).toBeNull();
+      const strip = screen.getByTestId('crew-strip');
+      expect(within(strip).getAllByRole('img')).toHaveLength(2);
+      await userEvent.click(within(strip).getByRole('button', { name: 'Open ISS-99' }));
+      expect(mockSetSelectedIdentifier).toHaveBeenCalledWith('ISS-99');
+      await userEvent.click(screen.getByRole('button', { name: 'Expand Running Sessions' }));
+      expect(screen.getByTestId('running-row-ISS-42')).toBeInTheDocument();
+    } finally {
+      useUIStore.setState({
+        crewMode: false,
+        sessionsView: 'floor',
+        collapsedPanels: { sessions: false, issues: false },
+      });
+    }
   });
 });

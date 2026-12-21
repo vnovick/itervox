@@ -12,9 +12,13 @@
      attached to it. A session the daemon offers a live terminal for (#278
      phase 2) has "Live terminal", which navigates to
      /__itervox/open-live-terminal; the app opens (or focuses) that
-     session's own app window with the daemon's live terminal in it. The
-     "Terminal command" field (#278) edits the terminal Open in Terminal
-     uses (a JSON argv, projects.json terminal_command): Save navigates to
+     session's own app window with the daemon's live terminal in it. An
+     agent the daemon runs for an issue has "Stop" (#375), which navigates
+     to /__itervox/stop-session; the app asks for confirmation, then asks
+     the daemon to stop that run and pause the issue (its API, never the
+     agent's process). The "Terminal command" field (#278) edits the
+     terminal Open in Terminal uses (a JSON argv, projects.json
+     terminal_command): Save navigates to
      /__itervox/terminal-command?value=<text>, Reset to default sends an
      empty value; the app validates, saves and answers through
      window.__itervoxTerminalSaved. No network access of its own. -->
@@ -32,46 +36,47 @@
   body { font-size:14px; line-height:1.4; }
   header { position:sticky; top:10px; z-index:1; margin:10px 10px 0; padding:12px 18px; border-radius:var(--r-bar); }
   h1 { margin:0; font-size:16px; font-weight:700; letter-spacing:-.01em; }
-  #summary { color:var(--text2); margin-top:2px; font-size:13px; }
+  #summary { color:var(--text-secondary); margin-top:2px; font-size:13px; }
   main { padding:2px 10px 20px; }
   section { margin-top:10px; padding:14px 14px 10px; border-radius:var(--r-panel); }
   section > :last-child { margin-bottom:4px; }
   h2 { margin:0 0 8px 2px; font-size:15px; font-weight:600; }
   h2 .where { font-weight:400; font-size:13px; color:var(--muted); }
-  .error { color:var(--err); margin:4px 2px; font-size:13px; }
+  .error { color:var(--danger-text); margin:4px 2px; font-size:13px; }
   .empty { color:var(--muted); margin:4px 2px; font-size:13px; }
   button.session { display:flex; width:100%; gap:10px; align-items:center; text-align:left; cursor:pointer;
     min-height:44px; padding:8px 12px; margin:6px 0; font-size:13px; }
   button.session:hover { background:var(--card-hover); }
-  button.session:focus { outline:2px solid var(--focus); outline-offset:2px; }
+  button.session:focus { outline:2px solid var(--accent); outline-offset:2px; }
   button.session:focus:not(:focus-visible) { outline:none; }
   .id { font-family:var(--font-mono); font-weight:600; min-width:72px; }
-  .meta { color:var(--text2); flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .meta { color:var(--text-secondary); flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .badge { border-radius:var(--r-pill); padding:2px 9px; font-size:12px; font-weight:600; white-space:nowrap;
-    background:var(--warn-soft); color:var(--warn); }
+    background:var(--warning-soft); color:var(--warning-text); }
   .status { color:var(--muted); font-size:12px; white-space:nowrap; }
   button.session.external { background:var(--card-faint); border-style:dashed; border-color:var(--dashed); box-shadow:none; }
   button.session.external .id { font-weight:500; color:var(--muted); }
   .origin { color:var(--muted); font-size:12px; font-style:italic; white-space:nowrap; }
-  .tmux { border-radius:var(--r-pill); padding:1px 8px; font-size:11px; background:var(--hover);
-    font-family:var(--font-mono); color:var(--text2); white-space:nowrap; }
-  .tmux.controllable { background:var(--accent-soft); color:var(--accent-text); }
-  .tmux-warning { background:var(--warn-soft); color:var(--warn); border-radius:var(--r-row); padding:8px 12px;
+  .tmux { border-radius:var(--r-pill); padding:1px 8px; font-size:11px; background:var(--subtle);
+    font-family:var(--font-mono); color:var(--text-secondary); white-space:nowrap; }
+  .tmux.controllable { background:var(--accent-soft); color:var(--accent-strong); }
+  .tmux-warning { background:var(--warning-soft); color:var(--warning-text); border-radius:var(--r-row); padding:8px 12px;
     margin:4px 0 6px; font-size:13px; }
   .tmux-warning code { font-family:var(--font-mono); }
   button.new-session { font-size:13px; min-height:32px; padding:0 14px; margin:0 0 4px; }
   .session-row { display:flex; gap:6px; align-items:center; }
   .session-row button.session { flex:1; min-width:0; }
   button.terminal { font-size:12px; min-height:32px; padding:0 12px; white-space:nowrap; }
+  button.terminal.stop { color:var(--danger-text); }
   .terminal-note { color:var(--muted); margin:4px 2px; font-size:12px; }
   #terminal-settings { margin:0 10px 20px; }
   #terminal-settings h2 { margin-bottom:4px; }
-  #terminal-settings label { display:block; color:var(--text2); font-size:12px; margin:0 2px 6px; }
+  #terminal-settings label { display:block; color:var(--text-secondary); font-size:12px; margin:0 2px 6px; }
   #terminal-settings code { font-family:var(--font-mono); }
   #terminal-command { width:100%; box-sizing:border-box; font-family:var(--font-mono); font-size:12px;
     min-height:32px; padding:6px 10px; border-radius:var(--r-row); border:1px solid var(--dashed);
     background:var(--card-faint); color:inherit; }
-  #terminal-command:focus { outline:2px solid var(--focus); outline-offset:1px; }
+  #terminal-command:focus { outline:2px solid var(--accent); outline-offset:1px; }
   .terminal-actions { display:flex; gap:6px; margin-top:6px; }
   .terminal-actions button { font-size:12px; min-height:32px; padding:0 12px; }
 </style>
@@ -103,6 +108,7 @@
   var OPEN_TERMINAL_PATH = '/__itervox/open-terminal';
   var OPEN_LIVE_TERMINAL_PATH = '/__itervox/open-live-terminal';
   var TERMINAL_COMMAND_PATH = '/__itervox/terminal-command';
+  var STOP_SESSION_PATH = '/__itervox/stop-session';
   var groupsEl = document.getElementById('groups');
   var summaryEl = document.getElementById('summary');
   var termInput = document.getElementById('terminal-command');
@@ -169,6 +175,12 @@
     window.location.href = NEW_SESSION_PATH + '?daemon=' + encodeURIComponent(daemon);
   }
 
+  // The app asks for confirmation itself, with a native dialog.
+  function stopSession(daemon, key) {
+    window.location.href = STOP_SESSION_PATH + '?daemon=' + encodeURIComponent(daemon) +
+      '&id=' + encodeURIComponent(key);
+  }
+
   var lastView = null;
 
   function render(view) {
@@ -223,7 +235,7 @@
           : external && s.inUseReason ? 'Still running outside itervox: ' + s.inUseReason
           : 'Open ' + s.label;
         b.addEventListener('click', function () { open(g.daemon, s.key); });
-        if (s.liveTerminal || s.openTerminal) {
+        if (s.liveTerminal || s.openTerminal || s.stop) {
           var row = el('div', 'session-row');
           row.appendChild(b);
           if (s.liveTerminal) {
@@ -241,6 +253,15 @@
             term.title = 'Open a terminal attached to this tmux session (closing it leaves the session running)';
             term.addEventListener('click', function () { openTerminal(g.daemon, s.key); });
             row.appendChild(term);
+          }
+          if (s.stop) {
+            var stop = el('button', 'terminal chip stop', 'Stop');
+            stop.type = 'button';
+            stop.title = 'Stop this agent now and pause ' + s.label +
+              ' (its workspace and branch are kept). Asks first.';
+            stop.setAttribute('aria-label', 'Stop the agent on ' + s.label);
+            stop.addEventListener('click', function () { stopSession(g.daemon, s.key); });
+            row.appendChild(stop);
           }
           sec.appendChild(row);
         } else {

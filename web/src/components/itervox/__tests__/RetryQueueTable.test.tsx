@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import RetryQueueTable from '../RetryQueueTable';
 import { axeViolations } from '../../../test/axe';
 import { useItervoxStore } from '../../../store/itervoxStore';
+import { useUIStore } from '../../../store/uiStore';
 import { makeRetryRow, makeSnapshot } from '../../../test/fixtures/snapshots';
 
 const mutate = vi.fn();
@@ -91,5 +92,18 @@ describe('RetryQueueTable', () => {
     // Expanding renders the session log accordion (needs the query client),
     // covered in RunningSessionsTable; here only the collapsed state.
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('in crew mode each retrying row shows its agent', () => {
+    useItervoxStore.setState({
+      snapshot: makeSnapshot({ retrying: [makeRetryRow({ identifier: 'ENG-RETRY' })] }),
+    });
+    useUIStore.setState({ crewMode: true });
+    try {
+      render(<RetryQueueTable />);
+      expect(screen.getByRole('img', { name: /ENG-RETRY: retrying$/ })).toBeInTheDocument();
+    } finally {
+      useUIStore.setState({ crewMode: false });
+    }
   });
 });

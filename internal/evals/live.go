@@ -129,7 +129,9 @@ func RunLive(ctx context.Context, opts LiveOptions) (LiveResult, error) {
 	if !opts.Candidate && opts.OutDir == "" {
 		return LiveResult{}, errors.New("evals: live mode needs an output directory (or candidate mode)")
 	}
-	cfg, err := config.Load(opts.Workflow)
+	// Each scenario runs in a temporary workspace of its own, never under
+	// workspace.root: the daemon's workspace-mode check does not apply.
+	cfg, err := config.LoadWith(opts.Workflow, config.LoadOptions{OwnWorkspaces: true})
 	if err != nil {
 		return LiveResult{}, fmt.Errorf("evals: load %s: %w", opts.Workflow, err)
 	}

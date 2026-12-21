@@ -193,6 +193,14 @@
           "type": "boolean",
           "x-itervox-group": "Core"
         },
+        "handoff_budget_bytes": {
+          "default": 30720,
+          "description": "Most bytes of prior handoffs inlined in each run's prompt. The newest and the first (the design) are always kept; the ones between are dropped from the oldest. 0: the default.",
+          "minimum": 0,
+          "title": "Handoff block budget (bytes)",
+          "type": "integer",
+          "x-itervox-group": "Core"
+        },
         "inline_input": {
           "default": false,
           "description": "When an agent asks for input, the tracker issue is the only place to reply (the dashboard reply box is hidden).",
@@ -210,6 +218,13 @@
           ],
           "title": "Isolation",
           "type": "string",
+          "x-itervox-group": "Core"
+        },
+        "isolation_allow_directory_mode": {
+          "default": false,
+          "description": "Lets isolation: process load with workspace.worktree: false, and itervox run --worktree=false work in the checkout itself. There the workspace's repository is the agent's own, and Itervox's own git uses its settings, which can run programs outside the sandbox; prefer workspace.worktree: true. Honoured only in .itervox/settings.local.jsonc. Read at load time.",
+          "title": "Isolation in directory mode",
+          "type": "boolean",
           "x-itervox-group": "Core"
         },
         "live_steering": {
@@ -810,6 +825,17 @@
               "type": "string",
               "x-itervox-group": "Hub"
             },
+            "drafts": {
+              "default": "thread",
+              "description": "thread: a ready-to-send reply in the question's thread. personal: an unsent draft in the own message box of each allowed person who signed in with itervox hub slack connect, and the first message an allowed person writes in the question's thread is the answer (needs the app updated from the personal manifest). Read at startup.",
+              "enum": [
+                "thread",
+                "personal"
+              ],
+              "title": "Slack: where drafted answers go",
+              "type": "string",
+              "x-itervox-group": "Hub"
+            },
             "enabled": {
               "default": false,
               "description": "Post hub notifications to your own Slack app over Socket Mode and take replies, approvals and steering back (itervox hub slack setup). Needs the app and bot tokens. Read at startup.",
@@ -909,7 +935,7 @@
             },
             "endpoint": {
               "default": "",
-              "description": "OpenAI-compatible embeddings URL (e.g. a local Ollama, llama.cpp or LM Studio server at http://127.0.0.1:11434/v1/embeddings). Used only with memory.search hybrid; empty: no embeddings and no network calls. Read at load time.",
+              "description": "OpenAI-compatible embeddings URL (e.g. a local Ollama, llama.cpp or LM Studio server at http://127.0.0.1:11434/v1/embeddings). Used only with memory.search hybrid, by memory search and related work; empty: no embeddings and no network calls. Read at load time.",
               "title": "Embeddings endpoint",
               "type": "string",
               "x-itervox-group": "Memory search"
@@ -1072,7 +1098,7 @@
         },
         "search": {
           "default": "bm25",
-          "description": "How entries are ranked against the issue: bm25 (lexical, no setup) or hybrid (BM25 fused with embeddings from memory.embeddings.endpoint; falls back to BM25 on any embeddings error). Read at load time.",
+          "description": "How entries are ranked against the issue: bm25 (lexical, no setup) or hybrid (BM25 fused with embeddings from memory.embeddings.endpoint; falls back to BM25 on any embeddings error). Related work's text matching follows it. Read at load time.",
           "enum": [
             "bm25",
             "hybrid"
@@ -1132,6 +1158,56 @@
         }
       },
       "title": "Polling",
+      "type": "object"
+    },
+    "pr_lanes": {
+      "description": "Groups of automations that share a pull request (#389): one run per pull request at a time, events coalesced into one run, rounds counted per kind and capped. Each lane: id and automations (required; rules with a pr_check_completed, pr_synchronized, pr_review_submitted, pr_mergeable_changed, cron or tracker_comment_added trigger), concurrency (per_pr), coalesce (true), coalesce_window_seconds (60), once_per_head (true), max_rounds (a number, or {\"default\": n, \"per_kind\": {\"<kind>\": n}}; 0 is unlimited) and on_cap (needs_person). Read at load time.",
+      "items": {
+        "type": "object"
+      },
+      "title": "PR lanes",
+      "type": "array",
+      "x-itervox-group": "PR lanes"
+    },
+    "related": {
+      "additionalProperties": false,
+      "description": "A short list of the issues next to each run's issue (declared links and duplicates, shared files, similar text), picked without a model call (with memory.search hybrid, text matching also uses embeddings). Titles and links only. Read at startup.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Give every run a short `## Related work` block: the other issues that matter to its issue (declared links and duplicates, shared files, similar text), titles and links only. Picked without a model call; with memory.search hybrid, text matching also uses the embeddings endpoint. Read at startup.",
+          "title": "Related work",
+          "type": "boolean",
+          "x-itervox-group": "Related work"
+        },
+        "max_age_days": {
+          "default": 90,
+          "description": "Leave out finished issues last active more than this many days ago, unless they are linked to the issue (blockers, parent, sub-issues, duplicates). Read at startup.",
+          "maximum": 36500,
+          "minimum": 1,
+          "title": "Age limit (days)",
+          "type": "integer",
+          "x-itervox-group": "Related work"
+        },
+        "max_items": {
+          "default": 5,
+          "description": "The most issues a block lists: a ceiling, not a target. Linked issues always qualify; others only when their signal is strong enough. Read at startup.",
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Most items",
+          "type": "integer",
+          "x-itervox-group": "Related work"
+        },
+        "token_budget": {
+          "default": 400,
+          "description": "The most tokens a run's related-work block may take. Read at startup.",
+          "minimum": 1,
+          "title": "Prompt budget (tokens)",
+          "type": "integer",
+          "x-itervox-group": "Related work"
+        }
+      },
+      "title": "Related work",
       "type": "object"
     },
     "server": {

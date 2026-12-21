@@ -9,10 +9,24 @@ import (
 	"github.com/vnovick/itervox/internal/config"
 )
 
-// reportedFrontMatter holds the front-matter notices already logged by this
+// reportedFrontMatter holds the config notices already logged by this
 // process (#239), so a WORKFLOW.md reload does not repeat them: each
-// deprecation list and each conflict is reported once.
+// deprecation list, each conflict and each isolation directory-mode
+// warning is reported once.
 var reportedFrontMatter sync.Map
+
+// logIsolationDirectoryMode logs, once per process for each distinct
+// message, what agent.isolation_allow_directory_mode allows while it lets
+// process isolation run in directory mode.
+func logIsolationDirectoryMode(cfg *config.Config) {
+	msg := config.IsolationDirectoryModeWarning(cfg)
+	if msg == "" {
+		return
+	}
+	if _, seen := reportedFrontMatter.LoadOrStore("isolation-directory-mode\x00"+msg, struct{}{}); !seen {
+		slog.Warn("config: " + msg)
+	}
+}
 
 // logFrontMatterReport logs, once per process, the layered keys WORKFLOW.md's
 // front matter still sets (deprecated: they still apply, and move to the

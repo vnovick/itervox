@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -65,7 +66,7 @@ func (s *Server) handleAgentMemorySearch(w http.ResponseWriter, r *http.Request)
 	}
 	query := strings.TrimSpace(body.Query)
 	if query == "" || len(query) > memory.MaxSearchQueryBytes {
-		writeErrorWithField(w, http.StatusBadRequest, "bad_request", "query is required (at most 2000 bytes)", "query")
+		writeErrorWithField(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("query is required (at most %d bytes)", memory.MaxSearchQueryBytes), "query")
 		return
 	}
 	limit := body.Limit
@@ -73,7 +74,7 @@ func (s *Server) handleAgentMemorySearch(w http.ResponseWriter, r *http.Request)
 		limit = memory.DefaultSearchLimit
 	}
 	if limit < 1 || limit > memory.MaxSearchLimit {
-		writeErrorWithField(w, http.StatusBadRequest, "bad_request", "limit must be between 1 and 20", "limit")
+		writeErrorWithField(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("limit must be between 1 and %d", memory.MaxSearchLimit), "limit")
 		return
 	}
 	out := searcher.SearchMemory(r.Context(), query, grant.Profile, limit)

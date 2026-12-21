@@ -125,13 +125,14 @@ func withManifest(t *testing.T, old, new string) map[string]string {
 	return files
 }
 
-// testProject writes a minimal schema-2 WORKFLOW.md (local tracker) and
-// returns its path.
+// testProject writes a minimal schema-2 WORKFLOW.md (memory tracker,
+// worktree mode: pack profiles default to isolation: process, which
+// directory mode refuses) and returns its path.
 func testProject(t *testing.T, frontExtra string) string {
 	t.Helper()
 	dir := t.TempDir()
 	wf := filepath.Join(dir, "WORKFLOW.md")
-	require.NoError(t, os.WriteFile(wf, []byte("---\nitervox_schema_version: 2\ntracker:\n  kind: memory\n"+frontExtra+"---\nDo {{ issue.title }}\n"), 0o644))
+	require.NoError(t, os.WriteFile(wf, []byte("---\nitervox_schema_version: 2\ntracker:\n  kind: memory\nworkspace:\n  worktree: true\n"+frontExtra+"---\nDo {{ issue.title }}\n"), 0o644))
 	return wf
 }
 

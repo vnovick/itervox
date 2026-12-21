@@ -1,71 +1,99 @@
 ---
-title: Watch a run — Now and Changes
-description: See what a running agent is doing and review what it has changed, from the issue detail view or the API.
+title: Watch a run live
+description: See what an agent is doing right now, and every file it has changed so far.
+sidebar:
+  label: Watch a run live
 ---
 
+import { Aside, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
 import GuideVideo from '../../../components/GuideVideo.astro';
 
-Two views on the issue detail panel, added in v0.2.8 (#215), answer the
-questions you otherwise dig through the log stream for: *what is the agent
-doing right now?* and *what has it changed?*
+Open any issue to see what its agent is doing right now and what it has
+changed so far, without digging through the log. The **Now** panel shows the
+agent's latest step and tool call; the **Changes** tab shows its diff. The
+**issue view** puts both side by side on a page of its own.
 
-## Now
+<GuideShot
+  name="itervox-issue-view"
+  eager
+  alt="The issue view of a running issue: on the left, Now with the agent's current step, its last tool call, the counters and the Steer the run box; on the right, Changes with two files, a diff of greeting.go and the review box"
+  caption="The issue view: what the agent is doing now on the left, what it has changed on the right."
+/>
 
-The **Now** panel sits at the top of an issue's **Details** tab while the
-issue has a run (it reads **Last run** once the run has finished):
+<Aside type="tip" title="In short">
+- **Where:** an issue's **Details** tab (the **Now** panel) and its **Changes** tab, or the issue view at `/focus`.
+- **When:** while the agent runs, and after it finished as long as its worktree exists.
+- **Who:** anyone can watch; a file's diff needs an operator token.
+</Aside>
 
-- the profile, backend, turn and tokens so far;
-- the **current step** — the agent's last message, shortened;
-- the **last tool call** — its name and what it acted on (a file, a
-  command, a pattern), with the number of tool calls so far. The output of
-  a tool is never shown here, or sent by the daemon at all;
-- what is waiting on you: an input question or a guardrail approval,
-  queued steering messages, and how many operations guardrails blocked in
-  this run;
-- the workspace's port (`ITERVOX_PORT`, see
-  [Workspace setup](/configuration/#workspace-setup)), when it has one;
-- the files changed so far and the run's prior handoffs.
-- the run's resource use (CPU, memory, processes, disk I/O, the busiest
-  child commands) and its **Activity** audit (commands, files, network
-  connections) — see [System visibility](/guides/system-visibility/).
+## See what the agent is doing now
 
-Under the panel, while the issue runs, **Steer the run** sends a message or a one-click [steering phrase](/guides/playbooks/#steering-phrases) to the run. The Details tab also shows the issue's **Playbook** and a **Decisions** timeline: every run's [decision log](/guides/playbooks/#decision-log), oldest run first.
+<Steps>
 
-It refreshes every few seconds while the run is live. The daemon updates a
-run's context at most once a second, from the stream it already parses for
-the log; text is redacted with the same rules as the logs (API keys, bearer
-tokens, `NAME_TOKEN=…` assignments, URL credentials) before it leaves the
-worker.
+1. Click an issue's card on the board to open its detail panel.
 
-<GuideShot name="itervox-steer-the-run" alt="An issue panel's Details tab: the Now panel of a running issue with its last tool call and changed files, and the Steer the run box" caption="The Now panel of a running issue, with the box to steer the run." />
+2. Read the **Now** panel at the top of the **Details** tab. It shows:
+   - the profile, backend, turn and tokens so far;
+   - the **current step**: the agent's last message, shortened;
+   - the **last tool call**: its name and what it acted on (a file, a
+     command, a pattern), with the number of tool calls so far;
+   - what is waiting on you: a question or a guardrail approval, queued
+     steering messages, and how many operations guardrails blocked in this
+     run;
+   - the files changed so far and the run's prior handoffs.
 
-## Changes
+   <GuideShot
+     name="itervox-steer-the-run"
+     alt="An issue panel's Details tab: the Now panel of a running issue with its current step, its last tool call and two changed files, then the Steer the run box, the status changes and the decisions"
+     caption="The Now panel of a running issue, with the box to steer the run below it."
+   />
 
-The **Changes** tab lists every file the issue's worktree changes against
-the **merge base** with its base branch — commits, uncommitted edits and
-untracked files — with additions and deletions. Select a file to see its
-unified diff. The diff viewer loads only when you open the tab.
+3. To change course while it works, type in **Steer the run** and click
+   **Send**, or click a one-click
+   [steering phrase](/guides/playbooks/#steering-phrases).
 
-- The base is the branch the run's pull request targets: the blocker's
-  branch for a stacked dependent, otherwise `workspace.base_branch`.
-- It works while the issue runs and after it finished, as long as its
-  worktree exists (not after **auto-clear** or a manual clear).
-- A diff is cut at 256 KiB; binary files are listed but not shown.
-- **File diffs need an operator token.** An agent can commit a secret, so a
-  viewer token sees the file list only. Below admin, diffs are passed
-  through the log redaction; an admin sees them as written. See
-  [Security & access tokens](/guides/security/).
+</Steps>
 
-Diffs are computed by `git` on request, never on the orchestrator's event
-loop, under a 15-second timeout, so a large worktree cannot slow dispatch.
+The panel refreshes every few seconds while the run is live, and reads
+**Last run** once it has finished. Under it, the **Details** tab also shows
+the issue's **Playbook** and a **Decisions** timeline: every run's
+[decision log](/guides/playbooks/#decision-log), oldest run first.
+
+## See what it has changed
+
+<Steps>
+
+1. Open the issue's **Changes** tab.
+
+2. Read the file list: every file the issue's worktree changes against the
+   merge base with its base branch (commits, uncommitted edits and untracked
+   files), with additions and deletions.
+
+3. Click a file to see its diff.
+
+   <GuideShot
+     name="guides/change-review/01-read-the-diff"
+     alt="The Changes tab: Files and Lanes, PR files and Live worktree, a filter box, 1/2 viewed, the Unified and Side by side switch, two files and greeting.go's diff side by side, then Your review"
+     caption="The Changes tab: the files the agent changed and the diff of the one you picked."
+   />
+
+</Steps>
+
+To comment on lines and send a review back to the agent, see
+[Review an agent's changes](/guides/change-review/).
 
 ### Lanes view
 
 **Files | Lanes** at the top of the Changes tab switches to a diagram of the
-same changes sorted by [lanes](/guides/lanes/):
+same changes, sorted by [lanes](/guides/lanes/): which files go through on
+their own, which need a second opinion, and which need a person.
 
-<GuideVideo name="lanes/held-push-lanes-view" title="A held push in the Lanes view" caption="A push that changes CI is held for a person; the Lanes view shows each file’s lane and the finding, with file and line, that put it there." />
+<GuideVideo
+  name="lanes/held-push-lanes-view"
+  title="A held push in the Lanes view"
+  caption="A push that changes CI is held for a person; the Lanes view shows each file’s lane and the finding, with file and line, that put it there."
+/>
 
 - **Three columns**, Auto, Second opinion and Human, of file cards. Under
   each file is the pattern that put it in its lane (`matched .github/**`)
@@ -75,9 +103,11 @@ same changes sorted by [lanes](/guides/lanes/):
   test, a lowered coverage threshold, `--no-verify`, `.only`), amber for a
   test skip. They come from the same rules as `itervox referee audit`, run
   over the worktree (uncommitted edits and untracked files included).
-- **Edges into the pull request.** After a [stack split](/guides/lanes/#stack-split-code-and-pipeline-as-two-pull-requests)
+- **Edges into the pull request.** After a
+  [stack split](/guides/lanes/#stack-split-code-and-pipeline-as-two-pull-requests)
   there are two: which one goes first, the one stacked on it, and why. A
-  **Split / One PR** switch compares that with the single pull request.
+  **Split (two PRs)** / **One PR** switch compares that with the single pull
+  request.
 - **Why this needs a person** under the diagram: the same reasons a held
   push gives, findings first.
 
@@ -92,33 +122,108 @@ The diagram's library loads only when you open the view.
 The **issue view** (`/focus`) shows one issue on a page of its own: **Now**
 on the left and **Changes** on the right (stacked on a phone).
 
-- **Now** has the issue's run state and tracker state, its title, the
-  agent's latest step, the last tool call, counters (tool calls, turns, the
-  playbook), the question it waits on with the reply box, and **Steer the
-  run** while it is live.
-- **Changes** is the same file list and diff viewer as the issue detail's
-  Changes tab, with the same comment and review actions.
+<Steps>
 
-`/focus` on its own follows the issue that needs you most: an issue
-waiting for your input (the one waiting longest), else the most recently
-started running issue, else the most recently finished run. It says so
-when there is none of these. `/focus/<identifier>` shows that issue. Open
-it from an issue's detail panel with **Open full view**, from the command
-palette (**Issue view**, or <kbd>g</kbd> <kbd>i</kbd>), or the desktop
-app's **Go** menu, where a project's window opens on it (see
-[Dashboard windows](/guides/desktop-app/#embedded-dashboard)).
+1. Open it in one of these ways:
+   - **Open full view** in an issue's detail panel;
+   - the command palette: **Issue view**, or <kbd>g</kbd> <kbd>i</kbd>;
+   - the desktop app's **Go** menu, where a project's window opens on it
+     (see [Embedded dashboard](/guides/desktop-app/#embedded-dashboard)).
+
+2. Read **Now**: the issue's run state and tracker state, its title, the
+   agent's latest step, the last tool call, counters (tool calls, turns, the
+   playbook), the question it waits on with the reply box, and **Steer the
+   run** while it is live.
+
+3. Read **Changes**: the same file list and diff viewer as the issue detail's
+   Changes tab, with the same comment and review actions.
+
+</Steps>
+
+`/focus` on its own follows the issue that needs you most: an issue waiting
+for your input (the one waiting longest), else the most recently started
+running issue, else the most recently finished run. It says so when there is
+none of these. `/focus/<identifier>` shows that issue.
+
+## How it works
+
+- **The daemon watches the stream it already parses for the log.** It
+  updates a run's context at most once a second. The output of a tool is
+  never shown here, or sent by the daemon at all.
+- **Text is redacted before it leaves the worker**, with the same rules as
+  the logs: API keys, bearer tokens, `NAME_TOKEN=…` assignments and URL
+  credentials.
+- **Diffs come from `git`, on request.** They are never computed on the
+  orchestrator's event loop, and each has a 15-second timeout, so a large
+  worktree cannot slow dispatch. The diff viewer loads only when you open the
+  tab.
+- **The base** is the branch the run's pull request targets: the blocker's
+  branch for a stacked dependent, otherwise `workspace.base_branch`.
+- **After the run** the worktree diff keeps working as long as the issue's
+  worktree exists: not after **auto-clear** or a manual clear. Once the
+  issue has a GitHub pull request, the tab shows the pull request's files
+  instead (see [Review an agent's changes](/guides/change-review/#which-diff-you-see)).
+
+### What else the Now panel shows
+
+- The workspace's port (`ITERVOX_PORT`, see
+  [Workspace setup](/configuration/#workspace-setup)), when it has one.
+- The run's resource use (CPU, memory, processes, disk I/O, the busiest
+  child commands) and its **Activity** audit (commands, files, network
+  connections). See [Cost and resources](/guides/system-visibility/).
+
+### Limits and access
+
+- A diff is cut at 256 KiB; binary files are listed but not shown.
+- **File diffs need an operator token.** An agent can commit a secret, so a
+  viewer token sees the file list only. Below admin, diffs are passed
+  through the log redaction; an admin sees them as written. See
+  [Access tokens](/guides/security/).
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `workspace.base_branch` | `main` | The base branch the worktree diff compares against (a stacked dependent uses its blocker's branch instead). |
+| `workspace.auto_clear` | `false` | Deletes an issue's worktree once the issue reaches a terminal tracker state; the worktree diff is then gone. |
+
+See the [configuration reference](/configuration/) for the rest.
 
 ## From the API
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8090/api/v1/issues/ENG-12/context
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8090/api/v1/issues/ENG-12/diff
-curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8090/api/v1/issues/ENG-12/diff?file=web/src/App.tsx"
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8090/api/v1/issues/ENG-12/lanes
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8090/api/v1/issues/DEMO-12/context
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8090/api/v1/issues/DEMO-12/diff
+curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8090/api/v1/issues/DEMO-12/diff?file=web/src/App.tsx"
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8090/api/v1/issues/DEMO-12/lanes
 ```
 
 The endpoints and their fields are in the
 [API reference](/api-reference/#run-context-and-changes-215).
 
-To comment on lines, review the pull request or open a file in your editor
-from the Changes tab, see [Review changes](/guides/change-review/).
+## Troubleshooting
+
+### The Changes tab is empty after the run finished
+
+The issue's worktree was removed, by `workspace.auto_clear` or a manual
+clear, and the issue has no GitHub pull request. Without either, there is
+nothing to diff. An issue with a pull request shows the pull request's files
+instead.
+
+### I see the file list but no diff
+
+Your token is a viewer token. File diffs need an operator token.
+
+### The diff stops part way through a file
+
+A diff is cut at 256 KiB. Open the file in your editor, or on the pull
+request, to see the rest.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Review an agent's changes" description="Comment on the diff and send the review back to the agent." href="/guides/change-review/" />
+  <LinkCard title="Talk to running agents" description="Message an agent mid-run and read its transcript." href="/guides/sessions/" />
+  <LinkCard title="Cost and resources" description="CPU, memory and an activity audit for every run." href="/guides/system-visibility/" />
+  <LinkCard title="Lanes" description="Hold pipeline changes for a person." href="/guides/lanes/" />
+</CardGrid>

@@ -388,6 +388,9 @@ func deepCopyIssue(issue domain.Issue) domain.Issue {
 	if len(issue.BlockedBy) > 0 {
 		issue.BlockedBy = append([]domain.BlockerRef(nil), issue.BlockedBy...)
 	}
+	if len(issue.DuplicatedBy) > 0 {
+		issue.DuplicatedBy = append([]domain.DuplicateRef(nil), issue.DuplicatedBy...)
+	}
 	if len(issue.Comments) > 0 {
 		issue.Comments = append([]domain.Comment(nil), issue.Comments...)
 	}

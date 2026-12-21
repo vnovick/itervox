@@ -1,0 +1,56 @@
+{
+  "name": "@itervox/pixel-crew",
+  "version": "0.1.0",
+  "description": "Pixel people for agent dashboards: faces from a profile, a visor per backend, a pose and bubble per state, and an animated office floor.",
+  "license": "Apache-2.0",
+  "homepage": "https://itervox.dev/guides/crew-mode/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vnovick/itervox.git",
+    "directory": "web/packages/pixel-crew"
+  },
+  "bugs": "https://github.com/vnovick/itervox/issues",
+  "type": "module",
+  "sideEffects": [
+    "./dist/itervox-floor.js"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./react": {
+      "types": "./dist/react/index.d.ts",
+      "default": "./dist/react/index.js"
+    },
+    "./element": {
+      "types": "./dist/element.d.ts",
+      "default": "./dist/element.js"
+    },
+    "./itervox-floor.js": "./dist/itervox-floor.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "prepublishOnly": "node scripts/check-dist.mjs"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "keywords": [
+    "pixel-art",
+    "agents",
+    "canvas",
+    "avatars",
+    "react",
+    "web-component"
+  ]
+}

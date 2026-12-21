@@ -1,60 +1,90 @@
 ---
-title: Claude Code plugin
-description: Install the Itervox plugin in Claude Code to set up, run and troubleshoot Itervox by asking, with skills for each task and the itervox mcp server bundled.
+title: Add Itervox to Claude Code
+description: Set up, run and troubleshoot Itervox by asking Claude Code, with Itervox's skills and MCP server in one plugin.
+sidebar:
+  label: Claude Code plugin
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideVideo from '../../../components/GuideVideo.astro';
 
 The Itervox plugin for [Claude Code](https://code.claude.com/docs/en/plugins)
-lets you set up, run and troubleshoot Itervox without reading these docs
-first. Ask Claude Code to "set up itervox with GitHub issues", "run itervox
-doctor" or "what needs my attention?" and it loads the matching skill: a
-short, checked set of steps that names only commands, flags and settings this
-release has. The plugin also starts [`itervox mcp`](/guides/mcp/), so Claude
-Code can read the board and, if you allow it, run the fleet.
+lets you set up, run and troubleshoot Itervox by asking. Say "set up itervox
+with GitHub issues", "run itervox doctor" or "what needs my attention?" and
+Claude Code loads the matching skill: a short, checked set of steps that
+names only commands, flags and settings this release has. The plugin also
+starts [`itervox mcp`](/guides/mcp/), so Claude Code can read the board and,
+if you allow it, run the fleet.
 
-## Install
+<GuideVideo name="cli/claude-code-plugin" title="Install the Claude Code plugin" caption="From the shell: add the repository's marketplace, then install the itervox plugin." />
 
-The plugin comes from this repository's marketplace. In Claude Code:
+<Aside type="tip" title="In short">
+- **Install** from this repository's marketplace: `/plugin marketplace add vnovick/itervox`, then `/plugin install itervox@itervox`.
+- **Choose the token scope** with `/plugin configure itervox@itervox`: `viewer` (read only, the default) or `operator`.
+- **Trust the project folder** once (run `claude` there), so the MCP server starts.
+</Aside>
+
+## Install the plugin
+
+<Tabs syncKey="plugin-install">
+<TabItem label="In Claude Code">
 
 ```text
 /plugin marketplace add vnovick/itervox
 /plugin install itervox@itervox
 ```
 
-Or from your shell:
+</TabItem>
+<TabItem label="From your shell">
 
 ```bash
 claude plugin marketplace add vnovick/itervox
 claude plugin install itervox@itervox
 ```
 
-<GuideVideo name="cli/claude-code-plugin" title="Install the Claude Code plugin" caption="From the shell: add the repository's marketplace, then install the itervox plugin." />
-
-After the install, Claude Code prints
-`1 userConfig option not yet set — run /plugin configure itervox@itervox`. The option is the MCP token scope
-(`userConfig.token_scope` in `plugins/itervox/.claude-plugin/plugin.json`).
-Run `/plugin configure itervox@itervox` and set **Itervox MCP token scope** to
-`viewer` (read tools only, the default) or `operator`. See
-[The MCP server and its scopes](#the-mcp-server-and-its-scopes).
-
-The plugin's MCP server starts only in a folder Claude Code trusts. Until you
-trust the project folder, `claude mcp list` shows the server as
-``Not checked (folder not trusted; run `claude` here)``. Run `claude` in the project
-directory once and accept the trust prompt.
+</TabItem>
+</Tabs>
 
 `itervox` must be on the `PATH` Claude Code starts with: the MCP server runs
-it, and so do the skills. If it is not installed yet, ask for the
-`setup` skill; it installs it first.
+it, and so do the skills. If it is not installed yet, ask for the `setup`
+skill; it installs it first.
 
-The plugin's version is the Itervox release it was written for, and its
-skills name that release's commands. Update it with
-`/plugin marketplace update itervox` when you upgrade the daemon.
+## Choose the MCP token scope
 
-## Skills
+After the install, Claude Code prints
+`1 userConfig option not yet set — run /plugin configure itervox@itervox`.
+The option is the MCP token scope (`userConfig.token_scope` in
+`plugins/itervox/.claude-plugin/plugin.json`).
 
-Claude Code picks a skill when your request matches its description. You can
-also run one by name, for example `/itervox:doctor`.
+<Steps>
+
+1. Run `/plugin configure itervox@itervox`.
+
+2. Set **Itervox MCP token scope** to `viewer` (read tools only, the default)
+   or `operator`. See [The MCP server and its scopes](#the-mcp-server-and-its-scopes).
+
+3. Reconnect the server in `/mcp` after a change.
+
+</Steps>
+
+## Trust the project folder
+
+The plugin's MCP server starts only in a folder Claude Code trusts. Until
+you trust the project folder, `claude mcp list` shows the server as
+``Not checked (folder not trusted; run `claude` here)``.
+
+<Steps>
+
+1. Run `claude` in the project directory once.
+
+2. Accept the trust prompt.
+
+</Steps>
+
+## Ask for a skill
+
+Claude Code picks a skill when your request matches its description. You
+can also run one by name, for example `/itervox:doctor`.
 
 | Skill | Use it to |
 |---|---|
@@ -67,9 +97,11 @@ also run one by name, for example `/itervox:doctor`.
 | `automations` | Write [automations](/guides/automations/), manage [dependencies](/guides/dependency-management/) and turn on [stacked PRs](/guides/stacked-prs/) |
 | `operate` | Day-to-day work through the MCP tools: the board summary, what needs your attention, dispatch, pause and resume, replies, steering and memory |
 
+<Aside type="note">
 Every skill follows the same rules about secrets: it never reads
 `.itervox/.env`, never prints a token, and has you type each key at the
 hidden prompt of `itervox secret set` in your own terminal.
+</Aside>
 
 ## The MCP server and its scopes
 
@@ -95,9 +127,43 @@ kept in `.itervox/mcp-token.json` (mode 0600, gitignored) and never printed;
 off at once. See [Scopes](/guides/mcp/#scopes).
 
 **Guardrail approvals stay human-only** in every scope: `reply_input`
-refuses them, and the `operate` skill tells Claude Code to show you
-the command and leave the decision to you, on the dashboard or with
+refuses them, and the `operate` skill tells Claude Code to show you the
+command and leave the decision to you, on the dashboard or with
 `itervox approve`.
+
+## How it works
+
+The plugin's version is the Itervox release it was written for, and its
+skills name that release's commands. Tests in the Itervox repository check
+that every command, flag and setting a skill names exists. Update the plugin
+with `/plugin marketplace update itervox` when you upgrade the daemon.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Itervox MCP token scope** (`userConfig.token_scope`) | `viewer` | The scope of the MCP server's stored token: `viewer` (read tools) or `operator` (also the write tools). |
+
+## Troubleshooting
+
+### `claude mcp list` says "Not checked (folder not trusted…)"
+
+Run `claude` in the project directory once and accept the trust prompt.
+
+### The MCP server can't find a daemon
+
+Start `itervox` in the project directory first; the server talks to the
+daemon already running there.
+
+### `itervox` is not found
+
+It must be on the `PATH` Claude Code starts with. Ask for the `setup` skill,
+which installs it first.
+
+### A skill names a command my itervox doesn't have
+
+The plugin is older or newer than your daemon. Update it with
+`/plugin marketplace update itervox` after you upgrade Itervox.
 
 ## For contributors
 
@@ -116,3 +182,12 @@ Tests in `cmd/itervox` keep the plugin in step with the CLI:
   Itervox reads;
 - `TestPluginVersionMatchesLatestRelease`: the plugin's version, and every
   version a skill pins, is the newest release in `CHANGELOG.md`.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Use Itervox from Claude Code and Codex" href="/guides/mcp/" description="The MCP server on its own, for Claude Desktop and Codex too." />
+  <LinkCard title="Use Itervox in VS Code and Cursor" href="/guides/editor/" description="Answer agents and review their changes in your editor." />
+  <LinkCard title="Get started" href="/getting-started/" description="Install Itervox, try the demo and run your first agent." />
+  <LinkCard title="Run Itervox in GitHub Actions" href="/guides/ci/" description="What the ci skill sets up." />
+</CardGrid>

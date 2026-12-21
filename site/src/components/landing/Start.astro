@@ -11,13 +11,13 @@ const cards = [
   </div>
   <div class="grid-3 start-cards">
     {cards.map((c) => (
-      <a class="glass start-card" href={c.href}>
+      <a class="glass-shell start-card" href={c.href}>
         <span class="eyebrow">{c.eyebrow}</span>
         <code class="start-cmd">{c.cmd}</code>
         <span class="body">{c.body}</span>
       </a>
     ))}
-    <a class="glass start-card" href="/getting-started/">
+    <a class="glass-shell start-card" href="/getting-started/">
       <span class="eyebrow">Read it</span>
       <span class="start-docs">Documentation →</span>
       <span class="body">Configuration, CLI, API reference and guides for every backend and tracker.</span>

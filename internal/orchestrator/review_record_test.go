@@ -19,7 +19,7 @@ import (
 
 func writeVerdictFile(t *testing.T, ws, identifier, profile string, v ReviewVerdict) {
 	t.Helper()
-	dir := ReviewDir(ws, identifier, profile)
+	dir := filepath.Join(ws, filepath.FromSlash(ReviewRelDir(identifier, profile)))
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	body, err := json.Marshal(v)
 	require.NoError(t, err)
@@ -73,7 +73,7 @@ func TestSingleReviewerVerdictIsRecorded(t *testing.T) {
 	assert.NotContains(t, state.ReviewChainIndex, "ENG-1", "a single review is never in flight between reviewers")
 
 	// The next round wrote nothing: it is a block, and it replaces the last.
-	require.NoError(t, os.RemoveAll(ReviewDir(ws, "ENG-1", "reviewer")))
+	require.NoError(t, os.RemoveAll(filepath.Join(ws, filepath.FromSlash(ReviewRelDir("ENG-1", "reviewer")))))
 	review(nil)
 	require.Len(t, state.ReviewVerdicts["ENG-1"], 1)
 	assert.Equal(t, ReviewVerdictBlock, state.ReviewVerdicts["ENG-1"][0].Verdict)

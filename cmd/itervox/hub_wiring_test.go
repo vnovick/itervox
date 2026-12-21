@@ -65,7 +65,7 @@ func TestNoHubFlagOptsOut(t *testing.T) {
 	optedOut := func(t *testing.T) {
 		t.Helper()
 		assert.False(t, hubMembership.Load())
-		assert.False(t, newDaemonRecord(wf, "127.0.0.1:8090", t.TempDir(), "tok", false, false).HubMember)
+		assert.False(t, newDaemonRecord(wf, "127.0.0.1:8090", t.TempDir(), "", "tok", false, false).HubMember)
 		time.Sleep(1500 * time.Millisecond) // longer than an election poll
 		_, held, err := hub.ReadLockInfo(regDir)
 		require.NoError(t, err)
@@ -108,7 +108,7 @@ func TestNoHubFlagOptsOut(t *testing.T) {
 		resetHubParticipation(t)
 		maybeStartHub(ctx, enabled, wf, false)
 		assert.True(t, hubMembership.Load())
-		assert.True(t, newDaemonRecord(wf, "127.0.0.1:8090", t.TempDir(), "tok", false, false).HubMember)
+		assert.True(t, newDaemonRecord(wf, "127.0.0.1:8090", t.TempDir(), "", "tok", false, false).HubMember)
 		var info hub.LockInfo
 		require.Eventually(t, func() bool {
 			i, ok, _ := hub.ReadLockInfo(regDir)

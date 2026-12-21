@@ -4,6 +4,7 @@ import { useCancelIssue } from '../../queries/issues';
 import { SessionAccordion } from './SessionAccordion';
 import { EMPTY_RETRYING } from '../../utils/constants';
 import { QueueSearchInput } from './QueueSearchInput';
+import { CrewAvatar } from './pixel/CrewAvatar';
 
 function fmtDueAt(dueAt: string): string {
   const diff = new Date(dueAt).getTime() - Date.now();
@@ -114,6 +115,8 @@ export default function RetryQueueTable() {
                   ▶
                 </span>
               </button>
+
+              <CrewAvatar issue={{ identifier: row.identifier, orchestratorState: 'retrying' }} />
 
               {/* Identifier — opens the detail slide */}
               <button

@@ -1,93 +1,56 @@
-/* Shared look of the app's own pages (tabs.html, sessions.html, index.html):
-   every colour, surface, radius and shadow is a custom property here, light
-   and dark, plus the shared surface classes. Pages lay themselves out with
-   these tokens and classes only.
+/* Shared look of the app's own pages (tabs.html, sessions.html, welcome.html,
+   index.html). The design tokens (colours, glass surfaces, radii, shadows,
+   fonts; light and dark) are the dashboard's and the site's: the
+   @itervox/ui package. ui/tokens.css is a copy of web/packages/ui/tokens.css
+   made by `make desktop-ui`; `make ui-drift` fails when the two differ, so
+   edit the package, never the copy. theme-overrides.css holds the few package
+   values the app's own translucent backdrop needs. This file adds the tokens
+   only the app uses and the shared surface classes. Pages lay themselves out
+   with these tokens and classes only.
 
-   Light and dark follow the system appearance. Surfaces are translucent
-   with a backdrop blur where the webview supports it (WKWebView on macOS,
-   WebView2 on Windows, WebKitGTK on Linux); without blur, or when the user
-   asks for reduced transparency, they fall back to opaque colours. The
-   window is opaque unless the app puts a system material behind the page
+   Light and dark follow the system appearance (the pages set no data-theme,
+   so the package's tokens follow the system setting too). Surfaces are
+   translucent with a backdrop blur where the webview supports it (WKWebView
+   on macOS, WebView2 on Windows, WebKitGTK on Linux); without blur, or when
+   the user asks for reduced transparency, they fall back to opaque colours.
+   The window is opaque unless the app puts a system material behind the page
    (macOS Liquid Glass or vibrancy, Windows 11 Mica: src-tauri/src/
-   material.rs); then <html> carries data-material, the page is
-   transparent and the panels are only tinted, so the material shows
-   through. Otherwise the page draws its own soft colour field behind the
-   panels. The project tab strip (tabs.html) is the exception: it is
-   always opaque (--strip and the --tab-* tokens), with no blur and no
-   material, so nothing shows through it. */
+   material.rs); then <html> carries data-material, the page is transparent
+   and the panels are only tinted, so the material shows through. Otherwise
+   the page draws its own soft colour field behind the panels. The project
+   tab strip (tabs.html) is the exception: it is always opaque (--strip and
+   the --tab-* tokens), with no blur and no material, so nothing shows
+   through it. */
 
+@import url("ui/tokens.css");
+@import url("theme-overrides.css");
+
+/* Tokens only the app's pages use: light here, dark below. */
 :root {
-  color-scheme: light;
-  --font-ui: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
-
-  /* Text */
-  --text: #172033;
-  --text2: #3b465c;
-  --muted: #4b5568;
-  --accent: #1d4ed8;
-  --accent-text: #1e3a8a;
-  --accent-soft: rgba(29, 78, 216, 0.1);
-  --focus: #1d4ed8;
-  --warn: #9a3412;
-  --warn-soft: rgba(251, 146, 60, 0.18);
-  --err: #b91c1c;
+  /* The "needs you" badge on a project tab */
   --badge-solid: #c2410c;
   --on-badge: #ffffff;
 
-  /* Health dots */
-  --dot-ok: #16a34a;
-  --dot-idle: #94a3b8;
-  --dot-down: #dc2626;
-  --dot-warn: #ea580c;
+  /* Health dot of a project that is changing state (the other health dots
+     use the package's --dot-ok, --dot-warn, --dot-idle and --danger) */
   --dot-pending: #2563eb;
 
-  /* Page: base colour, a veil and three soft glows */
-  --bg: #e9edf5;
+  /* Page: a veil over the glows of the colour field */
   --veil: rgba(246, 248, 252, 0.68);
-  --glow-a: rgba(70, 110, 230, 0.55);
-  --glow-b: rgba(255, 140, 90, 0.42);
-  --glow-c: rgba(60, 200, 170, 0.36);
 
-  /* Surfaces */
-  --glass: rgba(255, 255, 255, 0.42);
-  --glass-border: rgba(255, 255, 255, 0.62);
-  --glass-highlight: rgba(255, 255, 255, 0.95);
-  --glass-lowlight: rgba(255, 255, 255, 0.28);
-  --glass-solid: #f4f6fb;
+  /* Surfaces: the panel tint over a system material, hover fills, and the
+     faint fill and dashed rim of a session started outside itervox */
   --native-tint: rgba(255, 255, 255, 0.22);
-  --chip: rgba(255, 255, 255, 0.55);
   --chip-hover: rgba(255, 255, 255, 0.82);
-  --chip-border: rgba(255, 255, 255, 0.7);
-  --card: rgba(255, 255, 255, 0.74);
   --card-hover: rgba(255, 255, 255, 0.9);
-  --card-border: rgba(255, 255, 255, 0.85);
   --card-faint: rgba(255, 255, 255, 0.3);
-  --card-solid: #ffffff;
-  --sheet: rgba(250, 251, 255, 0.84);
-  --sheet-solid: #fbfcff;
-  --hover: rgba(23, 32, 51, 0.06);
-  --hairline: rgba(23, 32, 51, 0.12);
   --dashed: rgba(23, 32, 51, 0.18);
 
-  /* The project tab strip: opaque, the dashboard's own opaque bar tones
-     (web/src/index.css --glass-solid). */
-  --strip: #f3f5f9;
+  /* The project tab strip: opaque, the package's opaque glass tone. */
+  --strip: var(--glass-solid);
   --tab-active: #ffffff;
   --tab-active-border: rgba(23, 32, 51, 0.14);
-
-  /* Shadows */
-  --shadow-glass: inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--glass-lowlight),
-    0 10px 30px rgba(28, 38, 72, 0.14);
-  --shadow-chip: inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --shadow-card: inset 0 1px 0 var(--glass-highlight), 0 4px 14px rgba(28, 38, 72, 0.08);
-  --shadow-sheet: inset 0 1px 0 var(--glass-highlight), 0 18px 50px rgba(28, 38, 72, 0.3);
   --shadow-tab: 0 1px 2px rgba(28, 38, 72, 0.14);
-
-  /* Blur */
-  --blur-glass: blur(28px) saturate(185%);
-  --blur-chip: blur(14px) saturate(170%);
-  --blur-sheet: blur(34px) saturate(200%);
 
   /* Radii */
   --r-panel: 20px;
@@ -100,66 +63,26 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    color-scheme: dark;
-    --text: #e8edf7;
-    --text2: #b4bfd3;
-    --muted: #97a3b8;
-    --accent: #7ea2ff;
-    --accent-text: #c3d4ff;
-    --accent-soft: rgba(76, 125, 255, 0.2);
-    --focus: #7ea2ff;
-    --warn: #fdba74;
-    --warn-soft: rgba(251, 146, 60, 0.18);
-    --err: #fca5a5;
-
-    --dot-ok: #22c55e;
-    --dot-idle: #7c879b;
-    --dot-down: #f87171;
-    --dot-warn: #fb923c;
     --dot-pending: #60a5fa;
 
-    --bg: #080c17;
     --veil: rgba(16, 21, 36, 0.68);
-    --glow-a: rgba(70, 110, 230, 0.46);
-    --glow-b: rgba(255, 140, 90, 0.32);
-    --glow-c: rgba(60, 200, 170, 0.22);
 
-    --glass: rgba(255, 255, 255, 0.072);
-    --glass-border: rgba(255, 255, 255, 0.11);
-    --glass-highlight: rgba(255, 255, 255, 0.16);
-    --glass-lowlight: rgba(255, 255, 255, 0.05);
-    --glass-solid: #141a2a;
     --native-tint: rgba(18, 24, 40, 0.24);
-    --chip: rgba(255, 255, 255, 0.094);
     --chip-hover: rgba(255, 255, 255, 0.14);
-    --chip-border: rgba(255, 255, 255, 0.12);
-    --card: rgba(255, 255, 255, 0.125);
     --card-hover: rgba(255, 255, 255, 0.16);
-    --card-border: rgba(255, 255, 255, 0.145);
     --card-faint: rgba(255, 255, 255, 0.05);
-    --card-solid: #1b2234;
-    --sheet: rgba(24, 30, 48, 0.86);
-    --sheet-solid: #1a2032;
-    --hover: rgba(255, 255, 255, 0.06);
-    --hairline: rgba(255, 255, 255, 0.14);
     --dashed: rgba(255, 255, 255, 0.18);
 
-    --strip: #1b1e28;
+    --strip: var(--glass-solid);
     --tab-active: #2d313d;
     --tab-active-border: rgba(255, 255, 255, 0.14);
-
-    --shadow-glass: inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--glass-lowlight),
-      0 10px 30px rgba(0, 0, 0, 0.36);
-    --shadow-chip: inset 0 1px 0 rgba(255, 255, 255, 0.15);
-    --shadow-card: inset 0 1px 0 var(--glass-highlight), 0 4px 14px rgba(0, 0, 0, 0.21);
-    --shadow-sheet: inset 0 1px 0 var(--glass-highlight), 0 18px 50px rgba(0, 0, 0, 0.6);
     --shadow-tab: 0 1px 2px rgba(0, 0, 0, 0.45);
   }
 }
 
 * { box-sizing: border-box; }
 html { background: var(--bg); }
-body { margin: 0; font-family: var(--font-ui); color: var(--text); background: transparent; }
+body { margin: 0; font-family: var(--font-sans); color: var(--text); background: transparent; }
 button { font: inherit; color: inherit; }
 
 /* The page's colour field: a fixed decorative layer behind the content. */
@@ -167,36 +90,36 @@ button { font: inherit; color: inherit; }
   content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background:
     linear-gradient(var(--veil), var(--veil)),
-    radial-gradient(520px 480px at -60px -40px, var(--glow-a), transparent 70%),
-    radial-gradient(480px 460px at 115% 40%, var(--glow-b), transparent 70%),
-    radial-gradient(520px 420px at 40% 112%, var(--glow-c), transparent 70%),
+    radial-gradient(520px 480px at -60px -40px, var(--glow-blue), transparent 70%),
+    radial-gradient(480px 460px at 115% 40%, var(--glow-peach), transparent 70%),
+    radial-gradient(520px 420px at 40% 112%, var(--glow-mint), transparent 70%),
     var(--bg);
 }
 
 /* Panels */
 .glass {
   background: var(--glass);
-  -webkit-backdrop-filter: var(--blur-glass); backdrop-filter: var(--blur-glass);
-  border: 1px solid var(--glass-border); box-shadow: var(--shadow-glass);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border); box-shadow: var(--glass-highlight), var(--glass-shadow);
 }
 /* Pill buttons on a panel */
 .chip {
   background: var(--chip);
-  -webkit-backdrop-filter: var(--blur-chip); backdrop-filter: var(--blur-chip);
-  border: 1px solid var(--chip-border); box-shadow: var(--shadow-chip);
+  -webkit-backdrop-filter: var(--chip-blur); backdrop-filter: var(--chip-blur);
+  border: 1px solid var(--chip-border); box-shadow: var(--chip-highlight);
   border-radius: var(--r-pill); color: var(--text); font-weight: 600; cursor: pointer;
 }
 .chip:hover { background: var(--chip-hover); }
 /* Items inside a panel */
 .card {
   background: var(--card); border: 1px solid var(--card-border);
-  box-shadow: var(--shadow-card); border-radius: var(--r-card);
+  box-shadow: var(--card-shadow); border-radius: var(--r-card);
 }
 /* Floating menus */
 .sheet {
   background: var(--sheet);
-  -webkit-backdrop-filter: var(--blur-sheet); backdrop-filter: var(--blur-sheet);
-  border: 1px solid var(--card-border); box-shadow: var(--shadow-sheet);
+  -webkit-backdrop-filter: var(--sheet-blur); backdrop-filter: var(--sheet-blur);
+  border: 1px solid var(--sheet-border); box-shadow: var(--sheet-shadow);
 }
 .mono { font-family: var(--font-mono); }
 
@@ -210,7 +133,7 @@ button { font: inherit; color: inherit; }
   -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;

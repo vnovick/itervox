@@ -1,6 +1,7 @@
 // Shots for site/src/content/docs/guides/stacked-prs.mdx: Settings → All
 // settings, the dependencies section's Stacked PRs switch (Dependency
-// gating). The stack itself has no dashboard view: a stacked run shows as
+// gating), and the Deps tab while a dependent runs stacked on its in-review
+// blocker. The stack itself has no view of its own: a stacked run shows as
 // the dependent's branch and pull request.
 
 import { readFileSync } from 'node:fs';
@@ -10,6 +11,7 @@ import { expect, type Page } from '@playwright/test';
 import type { MockApiHandle } from '../fixtures/mockApi';
 import { defineGuideShots } from './shoot';
 import { depsMocks, depsScenario } from './fixtures/deps';
+import { stackedScenario } from './fixtures/stacked-prs';
 import { fixed } from './fixtures/common';
 
 const SCHEMA: unknown = JSON.parse(
@@ -68,5 +70,18 @@ defineGuideShots('stacked-prs', [
       await expect(all(p).getByText('Stacked PRs').first()).toBeVisible();
     },
     crop: all,
+  },
+  {
+    slug: '02-dependent-runs-on-blocker',
+    scenario: stackedScenario(),
+    mocks: depsMocks,
+    viewport: { width: 1440, height: 1300 },
+    ready: async (p) => {
+      const issues = p.getByRole('region', { name: 'Issues' });
+      await issues.getByRole('button', { name: 'Deps', exact: true }).click();
+      await expect(p.getByTestId('deps-graph-canvas')).toBeVisible();
+      await p.waitForTimeout(800);
+    },
+    crop: (p) => p.getByRole('region', { name: 'Issues' }),
   },
 ]);

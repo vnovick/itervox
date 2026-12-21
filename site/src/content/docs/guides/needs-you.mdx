@@ -1,57 +1,264 @@
 ---
-title: Needs you
-description: One place for every issue blocked on a person — the questions agents asked, the guardrail approvals and the held pipeline pushes — oldest first, with how long each has waited, on the dashboard, in itervox watch and in the desktop app.
+title: Answer agents that are waiting on you
+description: Questions, command approvals and held pipeline pushes in one list, longest wait first, so no agent waits longer than it has to.
+sidebar:
+  label: What needs you
+  badge: { text: New, variant: tip }
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import GuideShot from '../../../components/GuideShot.astro';
 import GuideVideo from '../../../components/GuideVideo.astro';
 
-An agent that asks a question, a command held for a [guardrail approval](/guides/guardrails/) and a push held as a [pipeline change](/guides/lanes/) all wait on a person. **Needs you** lists every one of them in one place, the longest wait first, each with the single question or approval it is stuck on and how long it has waited.
+An agent that asks a question, or waits for you to approve a command or a
+push, stops until you answer. **Needs you** lists every one of them in one
+place, longest wait first, with how long each has waited. Answer from the
+dashboard, the terminal, the desktop app or your editor.
 
-## What is listed
+<GuideShot
+  name="guides/needs-you/01-lane"
+  eager
+  alt="The Needs you lane with three rows: DEMO-12, a question waiting 2h 14m, with Answer and Open; DEMO-15, an approval for pnpm db:migrate waiting 40m, with Approve, Reject and Open; DEMO-9, a pipeline change to .github/workflows/ci.yml waiting 8m, with the file, why it needs a person and Open the Lanes view"
+  caption="The Needs you lane: one row per waiting agent, longest wait first, with the answer each one needs."
+/>
+
+<Aside type="tip" title="In short">
+- **Where:** the top of the dashboard, `NEEDS YOU` in `itervox watch`, and **Needs you (N)** in the desktop app's menu. It shows only while someone waits.
+- **What you do:** **Answer** a question; **Approve** or **Reject** a held command or push.
+- **Who can:** answering needs an operator token. A viewer token sees the list without the buttons.
+</Aside>
+
+## What waits on you
 
 | Kind | What waits | How it is answered |
 |------|-----------|--------------------|
 | **Question** | An agent asked for input (`input_required`) | A reply: the agent resumes with it |
 | **Approval** | A command in `guardrails.approval_commands` | `approve` runs it once; any other reply rejects it |
 | **Pipeline change** | A push that changes `guardrails.lanes.human` files | `approve` lets it through once; any other reply rejects it |
+| **Needs a person** | A [PR lane](/guides/automations/#pr-lanes)'s fix loop reached its round cap on a head (the only source: an agent's run cannot raise one). No run waits: the issue keeps running | **Dismiss** when you have looked: it is not raised again for that head. A new head on the pull request clears it too |
 
-An answered question whose agent is only resuming waits on nobody and is not listed. Neither is an issue you paused yourself: it waits for you by your choice, and the dashboard's **Needs attention** inbox keeps its Resume and Discard.
+Each row shows how long it has waited, the issue (and its title when the
+daemon knows it), the kind, and the one line it is stuck on.
 
-Each item's wait starts when its request did. The time is the input-required entry's own (`queuedAt`), kept with the entry across a restart; a question rebuilt from the tracker after its local state was lost waits since its tracker comment was posted. Each item's line is the first line of the request, with secrets redacted, the same for every token scope.
+## Answer a question
 
-## On the dashboard
+<Tabs syncKey="surface">
+<TabItem label="Dashboard">
 
-The **Needs you** lane sits at the top of the dashboard, above the attention inbox and the board, and is hidden while nothing waits. Each row shows:
+<Steps>
 
-<GuideVideo name="needs-you/answer-and-approve" title="Needs you: answer and approve" caption="The Needs you lane lists every agent waiting on a person; answer a question and approve a held command from the dashboard." />
+1. Find the **Needs you** lane at the top of the dashboard, above the
+   attention inbox and the board. The live-ops strip's **Needs input** count
+   links to it.
 
-- how long it has waited (`2h 14m`, moving on its own between updates; hover it for the exact time);
-- the issue and, when the daemon knows it, its title;
-- the kind: **Question**, **Approval** or **Pipeline change** (with the files it changes);
-- the question or approval line;
-- the actions: **Answer** opens the reply box (or the tracker notice with `agent.inline_input`), **Approve** and **Reject** decide an approval, and **Open** opens the issue. Answering needs an operator token; a viewer sees the lane without the controls.
+2. On the question's row, click **Answer**. A reply box opens under the row.
 
-The live-ops strip's **Needs input** count links to the lane while it is shown. A row leaves the lane when the daemon's next update drops it, never optimistically.
+3. Type your answer and click **Reply & Resume Agent**. The agent resumes
+   with your reply.
 
-## In the terminal
+   <GuideShot
+     name="guides/needs-you/02-answer"
+     alt="DEMO-12's row with its reply box open: the answer After tax. Round to the cent, and show the discount as its own line. typed in, above Reply & Resume Agent and Dismiss"
+     caption="Answer opens the reply box under the row; Reply & Resume Agent sends it."
+   />
 
-[`itervox watch`](/cli/#itervox-watch--a-live-terminal-panel) lists the same requests under `NEEDS YOU`, oldest first, with the wait and the command that answers each:
+</Steps>
+
+With `agent.inline_input` on, **Answer** shows a notice instead of the box:
+you reply by commenting on the issue in your tracker.
+
+</TabItem>
+<TabItem label="Terminal">
+
+<Steps>
+
+1. Run [`itervox watch`](/cli/#itervox-watch--a-live-terminal-panel). The
+   `NEEDS YOU` block lists the same requests, oldest first, with the wait and
+   the command that answers each:
+
+   ```text
+   NEEDS YOU
+     ? DEMO-12    2h14m  question: Should the discount apply before or after tax?
+         → itervox reply DEMO-12 "<your answer>"
+   ```
+
+2. Run the command it shows, with your answer:
+
+   ```bash
+   itervox reply DEMO-12 "After tax. Round to the cent."
+   ```
+
+</Steps>
+
+</TabItem>
+<TabItem label="Desktop app">
+
+<Steps>
+
+1. Open the menu. **Needs you (N)** sits right under its header while
+   anything waits, across every project the app knows.
+
+2. Choose the item. Each reads like
+   `2h 14m · DEMO-12 · question: Which database? — web-app`.
+
+3. The project's dashboard opens at the issue. Answer it there.
+
+</Steps>
+
+The app itself never answers. See
+[Needs you in the desktop app](/guides/desktop-app/#needs-you).
+
+</TabItem>
+<TabItem label="VS Code and Cursor">
+
+<Steps>
+
+1. Watch the status bar: it reads `1 needs you · 3 working` while someone
+   waits, and a notification says who asks what.
+
+2. Click **Reply…** in the notification, type your answer and press
+   <kbd>Enter</kbd>.
+
+</Steps>
+
+See [Use Itervox in VS Code and Cursor](/guides/editor/#answer-an-agent).
+
+</TabItem>
+</Tabs>
+
+### When a drafted answer is ready
+
+With [the manager](/guides/manager/), a question can come with a drafted
+answer: the text, who drafted it and the items it relied on, under the
+question. **Send** answers with it as it is, **Edit** puts it in the reply
+box, and **Write your own** (in place of **Answer**) starts from an empty
+box. The draft never answers by itself. `itervox watch` prints it under the
+question, the desktop app's menu says `draft ready`, and your editor offers
+**Send draft…**.
+
+## Approve or reject a held command or push
+
+An **Approval** is a command listed in `guardrails.approval_commands`. A
+**Pipeline change** is a push that changes files in `guardrails.lanes.human`.
+Both wait for a yes or a no.
+
+<Tabs syncKey="surface">
+<TabItem label="Dashboard">
+
+<Steps>
+
+1. Read the row. A **Pipeline change** row also lists the files it changes
+   and why it needs a person; **Open the Lanes view** shows the whole push.
+
+2. Click **Approve** to let the command run once, or the push through once.
+   Click **Reject** to refuse it.
+
+</Steps>
+
+<GuideVideo
+  name="needs-you/answer-and-approve"
+  title="Needs you: answer and approve"
+  caption="The Needs you lane lists every agent waiting on a person; answer a question and approve a held command from the dashboard."
+/>
+
+</TabItem>
+<TabItem label="Terminal">
+
+`itervox watch` shows the command for each held request:
 
 ```text
 NEEDS YOU
-  ? ENG-12     2h14m  question: Which database should I use?
-      → itervox reply ENG-12 "<your answer>"
-  ! ENG-7      40m00s  pipeline change: Pipeline change: the agent wants to push changes to `.github/workflows/ci.yml`
-      → itervox approve ENG-7
-      to refuse it: itervox reply ENG-7 "<why not>"
+  ! DEMO-7     40m00s  pipeline change: Pipeline change: the agent wants to push changes to `.github/workflows/ci.yml`
+      → itervox approve DEMO-7
+      to refuse it: itervox reply DEMO-7 "<why not>"
 ```
 
-A held pipeline push also lists why it needs a person: up to three `why:` lines under it (a file, line and rule, or a held file and the pattern that put it in the lane); the rest are in the dashboard's [Lanes view](/guides/lanes/). With `--json`, each status line's `needsYou` rows carry `waitingSince` (RFC 3339) and, for a held push, `reasons`.
+<Steps>
 
-## In the desktop app
+1. Run `itervox approve DEMO-7` to let it through once.
 
-The [desktop app](/guides/desktop-app/#needs-you)'s tray menu has **Needs you (N)** under its header while anything waits, across every project the app knows: local daemons, projects read through the machine's [hub](/guides/hub/) and remote daemons. Each item reads `2h 14m · ENG-12 · question: Which database? — web-app`, oldest first; choosing it opens that project's dashboard at the issue, where you answer it. New items notify as before (the app's own alerts, or the hub's notifications); the menu adds no notifications of its own.
+2. Or refuse it with a reason: `itervox reply DEMO-7 "<why not>"`.
 
-## In the API
+</Steps>
 
-`GET /api/v1/state` carries the lane as `needsYou[]` and `GET /api/v1/summary` its oldest 20 rows (both viewer scope); see the [API reference](/api-reference/).
+A held pipeline push also lists why it needs a person: up to three `why:`
+lines under it (a file, line and rule, or a held file and the pattern that
+put it in the lane). The rest are in the dashboard's
+[Lanes view](/guides/now-and-changes/#lanes-view).
+
+</TabItem>
+<TabItem label="Desktop app">
+
+Choose the item under **Needs you (N)**. The dashboard opens at the issue,
+where you approve or reject it.
+
+</TabItem>
+<TabItem label="VS Code and Cursor">
+
+Click **Approve…** in the notification. A dialog shows the command again;
+choose **Approve**. **Reject** refuses it. Typed text never goes to an
+approval.
+
+</TabItem>
+</Tabs>
+
+## How it works
+
+- **One list, everywhere.** The dashboard, `itervox watch`, the desktop
+  app, the editor extension and the API show the same waiting requests.
+- **Longest wait first.** Each item's wait starts when its request did. The
+  time is the input-required entry's own (`queuedAt`), kept with the entry
+  across a restart. A question rebuilt from the tracker after its local state
+  was lost waits since its tracker comment was posted.
+- **One line per item.** Each line is the first line of the request, with
+  secrets redacted, the same for every token scope.
+- **No guessing.** A row leaves the lane when the daemon's next update drops
+  it, never optimistically. The wait moves on its own between updates; hover
+  it for the exact time.
+
+### What is not listed
+
+- An answered question whose agent is only resuming waits on nobody.
+- An issue you paused yourself waits for you by your choice. The dashboard's
+  **Needs attention** inbox keeps its **Resume** and **Discard**.
+
+### In the desktop app
+
+The tray menu's **Needs you (N)** covers local daemons, projects read
+through the machine's [hub](/guides/hub/) and remote daemons, oldest first.
+New items notify as before (the app's own alerts, or the hub's
+notifications); the menu adds no notifications of its own.
+
+### In the API
+
+`GET /api/v1/state` carries the lane as `needsYou[]`, and
+`GET /api/v1/summary` its oldest 20 rows (both viewer scope). With
+`itervox watch --json`, each status line's `needsYou` rows carry
+`waitingSince` (RFC 3339) and, for a held push, `reasons`. See the
+[API reference](/api-reference/).
+
+## Troubleshooting
+
+### I see the lane but no Answer or Approve buttons
+
+Your token is a viewer token. Answering needs an operator token. See
+[Access tokens](/guides/security/).
+
+### Answer shows a notice instead of a reply box
+
+The project has `agent.inline_input` on. Reply by commenting on the issue in
+your tracker; the agent resumes from your comment.
+
+### A row stays after I answered
+
+A row leaves only when the daemon's next update drops it. Wait a few
+seconds. If it stays, open the issue: the agent may have asked again.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Guardrails" description="Which commands wait for your approval, and why." href="/guides/guardrails/" />
+  <LinkCard title="Lanes" description="Hold pipeline changes for a person." href="/guides/lanes/" />
+  <LinkCard title="Your phone" description="Get a push notification and answer on the go." href="/guides/phone/" />
+  <LinkCard title="Slack" description="Answer questions and approvals in Slack." href="/guides/slack/" />
+</CardGrid>

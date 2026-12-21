@@ -26,6 +26,27 @@ pub struct NeedsYou {
     pub summary: String,
     /// RFC 3339; empty when unknown.
     pub waiting_since: String,
+    /// A question's drafted answer (suggest_input). The app only says one
+    /// is ready: the dashboard it opens shows the draft and sends it.
+    pub suggestion: Option<Suggestion>,
+}
+
+/// A drafted answer on a "Needs you" question (`needsYou[].suggestion`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Suggestion {
+    pub text: String,
+}
+
+impl NeedsYou {
+    /// Whether a drafted answer waits on this question.
+    pub fn has_draft(&self) -> bool {
+        self.kind == NEEDS_YOU_QUESTION
+            && self
+                .suggestion
+                .as_ref()
+                .is_some_and(|s| !s.text.trim().is_empty())
+    }
 }
 
 /// `needsYou[].kind` values.
@@ -57,6 +78,9 @@ pub struct StateSummary {
     /// All dispatch is paused (#213: `dispatchPaused` is not null): running
     /// agents continue, nothing new starts.
     pub dispatch_paused: bool,
+    /// The pause is a halt (#375: `dispatchPaused.halt`): every agent that
+    /// was running was stopped, and nothing starts until it is resumed.
+    pub halted: bool,
     /// System visibility: the live local runs' resident memory in bytes
     /// (`system.runs.rssBytes`), 0 when unknown.
     pub runs_rss_bytes: u64,
@@ -151,6 +175,7 @@ fn needs_you_of(i: &RawInput) -> NeedsYou {
         title: String::new(),
         summary,
         waiting_since: i.queued_at.clone(),
+        suggestion: None,
     }
 }
 
@@ -173,7 +198,8 @@ struct RawState {
     /// Absent on daemons older than the "Needs you" lane.
     needs_you: Option<Vec<NeedsYou>>,
     recent_failures: Option<Vec<RawFailure>>,
-    /// #213: null (or absent, on older daemons) unless paused.
+    /// #213: null (or absent, on older daemons) unless paused; #375 adds
+    /// `halt: true` for a halt.
     dispatch_paused: Option<serde_json::Value>,
     /// System visibility (absent on daemons without the run monitor).
     system: Option<RawSystem>,
@@ -217,6 +243,7 @@ pub fn parse_state(body: &[u8]) -> Result<StateSummary, String> {
         raw.running.map(|r| r.len()).unwrap_or(0)
     };
     let system = raw.system.unwrap_or_default();
+    let pause = raw.dispatch_paused.filter(serde_json::Value::is_object);
     let input = raw.input_required.unwrap_or_default();
     let needs_you = match raw.needs_you {
         Some(rows) => rows
@@ -236,7 +263,12 @@ pub fn parse_state(body: &[u8]) -> Result<StateSummary, String> {
             free_bytes: system.machine.disk.map(|d| d.free_bytes).unwrap_or(0),
             critical: system.machine.disk_critical,
         }),
-        dispatch_paused: raw.dispatch_paused.is_some_and(|v| v.is_object()),
+        halted: pause
+            .as_ref()
+            .and_then(|p| p.get("halt"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+        dispatch_paused: pause.is_some(),
         project_name: raw.project_name,
         running,
         retrying: counts.retrying,
@@ -304,7 +336,8 @@ mod tests {
         let s = parse_state(
             br#"{"needsYou": [
               {"kind": "pipeline-change", "identifier": "ENG-7", "summary": "Pipeline change: ci.yml", "waitingSince": "2026-10-14T08:00:00Z", "project": "web-app"},
-              {"kind": "question", "identifier": "ENG-1", "title": "Pick a DB", "summary": "Which DB?", "waitingSince": "2026-10-14T09:00:00Z"},
+              {"kind": "question", "identifier": "ENG-1", "title": "Pick a DB", "summary": "Which DB?", "waitingSince": "2026-10-14T09:00:00Z",
+               "suggestion": {"text": "Postgres, as on ENG-9.", "sources": ["ENG-9"], "draftedBy": "manager"}},
               {"kind": "question", "identifier": "", "summary": "no id"}
             ]}"#,
         )
@@ -313,6 +346,8 @@ mod tests {
         assert_eq!(ids, vec!["ENG-7", "ENG-1"]);
         assert_eq!(s.needs_you[1].title, "Pick a DB");
         assert_eq!(s.needs_you[0].waiting_since, "2026-10-14T08:00:00Z");
+        assert!(s.needs_you[1].has_draft(), "a question's draft is noticed");
+        assert!(!s.needs_you[0].has_draft());
 
         let old = parse_state(
             br#"{"inputRequired": [
@@ -358,6 +393,27 @@ mod tests {
             !parse_state(b"{}").unwrap().dispatch_paused,
             "an older daemon is not paused"
         );
+        assert!(!paused.halted, "a plain pause is not a halt");
+    }
+
+    /// #375: a halt is the pause with `halt: true`; it is paused too.
+    #[test]
+    fn reads_the_halt() {
+        let halted = parse_state(
+            br#"{"dispatchPaused": {"reason": "Halted from the Itervox app", "pausedAt": "t", "halt": true, "by": "token:me", "stopped": ["ENG-1"]}}"#,
+        )
+        .unwrap();
+        assert!(halted.dispatch_paused && halted.halted);
+        for body in [
+            br#"{"dispatchPaused": {"pausedAt": "t", "halt": false}}"#.as_slice(),
+            br#"{"dispatchPaused": {"pausedAt": "t", "halt": "yes"}}"#,
+            br#"{"dispatchPaused": null}"#,
+            br#"{"dispatchPaused": true}"#,
+            b"{}",
+        ] {
+            let s = parse_state(body).unwrap();
+            assert!(!s.halted, "{}", String::from_utf8_lossy(body));
+        }
     }
 
     /// System visibility: the live runs' memory and the low-disk warning;

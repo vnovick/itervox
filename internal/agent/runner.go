@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"slices"
 	"strings"
 )
 
@@ -50,6 +51,10 @@ type TurnResult struct {
 	LastToolTarget string
 	// ToolCalls counts the turn's completed tool calls (#215).
 	ToolCalls int
+	// OpenSubagents are the tool_use ids of the sub-agents this turn started
+	// (IsSubagentTool) whose results have not come back yet. Only streams
+	// that carry tool_use ids (Claude) fill it.
+	OpenSubagents []string
 }
 
 // Logger is a minimal structured logging interface, satisfied by *slog.Logger.
@@ -66,8 +71,9 @@ type Logger interface {
 // workerHost: if non-empty, the command is executed on that SSH host.
 // logDir: if non-empty, the CLAUDE_CODE_LOG_DIR env var is set to this path so
 // the agent writes full session logs (including sub-agents) to disk.
-// onProgress, if non-nil, is called after each assistant event with the partial
-// TurnResult so callers can stream live token/message updates to the dashboard.
+// onProgress, if non-nil, is called after each event ReportsProgress accepts
+// with the partial TurnResult so callers can stream live token/message
+// updates to the dashboard.
 type Runner interface {
 	RunTurn(ctx context.Context, log Logger, onProgress func(TurnResult), sessionID *string, prompt, workspacePath, command, workerHost, logDir string, readTimeoutMs, turnTimeoutMs int, permissionMode PermissionMode) (TurnResult, error)
 }
@@ -108,6 +114,19 @@ func FinalizeResult(r TurnResult) TurnResult {
 	return r
 }
 
+// ReportsProgress reports whether the stream reader hands the partial result
+// to onProgress once ev is folded into after: a completed assistant event, a
+// system event, and any line that changed how many sub-agents are open — a
+// sub-agent comes back on a Claude "user" line, and the run context sends
+// that at once. Other lines (tool results, an item starting) would only
+// churn the dashboard. openBefore is len(OpenSubagents) before ev.
+func ReportsProgress(ev StreamEvent, openBefore int, after TurnResult) bool {
+	if len(after.OpenSubagents) != openBefore {
+		return true
+	}
+	return (ev.Type == EventAssistant || ev.Type == EventSystem) && !ev.InProgress
+}
+
 // ApplyEvent merges a StreamEvent into the accumulated TurnResult.
 func ApplyEvent(r TurnResult, ev StreamEvent) TurnResult {
 	// CORE-050: every event type may carry a limit signal (rate_limit_event,
@@ -123,6 +142,21 @@ func ApplyEvent(r TurnResult, ev StreamEvent) TurnResult {
 		if !ev.InProgress {
 			r.ToolCalls += len(ev.ToolCalls)
 		}
+	}
+	// The sub-agents the turn started and has not heard back from yet.
+	// Clone or clip before changing the list: an earlier TurnResult value
+	// keeps its own.
+	if ev.Type == EventAssistant && !ev.InProgress {
+		for _, tc := range ev.ToolCalls {
+			if tc.ID != "" && IsSubagentTool(tc.Name) && !slices.Contains(r.OpenSubagents, tc.ID) {
+				r.OpenSubagents = append(slices.Clip(r.OpenSubagents), tc.ID)
+			}
+		}
+	}
+	if len(ev.ToolResults) > 0 && len(r.OpenSubagents) > 0 {
+		r.OpenSubagents = slices.DeleteFunc(slices.Clone(r.OpenSubagents), func(id string) bool {
+			return slices.Contains(ev.ToolResults, id)
+		})
 	}
 	switch ev.Type {
 	case EventSystem:
