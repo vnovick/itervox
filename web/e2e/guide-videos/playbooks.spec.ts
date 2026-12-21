@@ -122,7 +122,7 @@ defineGuideVideo('playbooks', {
   caption:
     'The bug-fix playbook is chosen from the issue’s title, pinned in the issue detail, and the run that starts with it logs its decisions and takes a steering chip.',
   targetGuide: 'site/src/content/docs/guides/playbooks.mdx',
-  targetSection: 'How a playbook is chosen',
+  targetSection: 'Pick a playbook for an issue',
   readme: false,
   scenario: live.scenario,
   route: `/?issue=${ID}`,

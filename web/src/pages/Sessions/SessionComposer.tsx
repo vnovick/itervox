@@ -10,6 +10,8 @@ import { ExternalStopHint } from './SessionStopControls';
 import { TmuxMissingComposer } from './TmuxNotice';
 import { RequireScope } from '../../components/itervox/RequireScope';
 import { SteeringChips } from '../../components/itervox/SteeringChips';
+import { SuggestedAnswer } from '../../components/itervox/SuggestedAnswer';
+import { useInputSuggestion } from '../../hooks/useInputSuggestion';
 
 export interface SessionComposerProps {
   session: SessionRow;
@@ -53,6 +55,7 @@ export function SessionComposer({ session, inlineInput, tmux }: SessionComposerP
   const provideInput = useProvideInput();
   const dismissInput = useDismissInput();
   const send = useSendSessionMessage();
+  const suggestion = useInputSuggestion(session.identifier);
 
   const tmuxSession = tmuxCanControl(session);
   if (tmuxSession && tmux && !tmux.available) {
@@ -92,6 +95,20 @@ export function SessionComposer({ session, inlineInput, tmux }: SessionComposerP
           scope="operator"
           fallback={<p className="text-theme-muted text-xs">Replying needs an operator token.</p>}
         >
+          {suggestion && (
+            <SuggestedAnswer
+              identifier={session.identifier}
+              suggestion={suggestion}
+              inlineInput={inlineInput}
+              sending={provideInput.isPending}
+              onSend={() => {
+                provideInput.mutate({ identifier: session.identifier, message: suggestion.text });
+              }}
+              onEdit={() => {
+                if (draft.trim() === '') setDraft(suggestion.text);
+              }}
+            />
+          )}
           <InputReplyBox
             identifier={session.identifier}
             inlineInput={inlineInput}

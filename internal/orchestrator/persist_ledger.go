@@ -72,6 +72,9 @@ const (
 	ledgerIssueProfiles
 	ledgerPROutcomes
 	ledgerStackSplits
+	ledgerPRLanes
+	ledgerNeedsPerson
+	ledgerPauseNotes
 	numLedgers
 )
 
@@ -97,6 +100,9 @@ var ledgerNames = [numLedgers]string{
 	ledgerIssueProfiles:       "issue_profiles",
 	ledgerPROutcomes:          "pr_outcomes",
 	ledgerStackSplits:         "stack_splits",
+	ledgerPRLanes:             "pr_lanes",
+	ledgerNeedsPerson:         "needs_person",
+	ledgerPauseNotes:          "pause_notes",
 }
 
 // ledgerOp is one full version of a ledger: write data to path, or remove it.

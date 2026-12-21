@@ -1,181 +1,368 @@
 ---
-title: Getting Started
-description: Install Itervox, configure your first WORKFLOW.md, and start resolving issues autonomously.
+title: Get started
+description: Install Itervox, try the demo with no accounts, then point it at your own repository and tracker.
 sidebar:
-  order: 1
+  label: Get started
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import Downloads from '../../components/Downloads.astro';
+import GuideShot from '../../components/GuideShot.astro';
 import GuideVideo from '../../components/GuideVideo.astro';
+
+Itervox picks up your issues, runs a coding agent on each one in its own git
+worktree, and shows every run on a live dashboard. In about five minutes you
+can install it, watch a demo board, and run a first agent on your own
+repository.
+
+<GuideShot name="guides/getting-started/01-demo-dashboard" eager alt="The dashboard of itervox demo: a Demo mode badge in the header, 2 running and 1 needs input; Needs attention lists DEMO-2 asking whether the invoice total should round per line or once at the end with Reply and Open, DEMO-1 ready for review and DEMO-4 retrying; below, the status chips and the counters" caption="What itervox demo shows after a minute: agents running, one asking you a question, one in review and one retrying. No account or key needed." />
+
+<Aside type="tip" title="In short">
+- **Try it first:** `itervox demo` needs no tracker account, no API key and no agent CLI.
+- **Then your repository:** `itervox quickstart` shows what it found and what it will write, and changes nothing until you say yes.
+- **For real runs** you need Claude Code (`claude`) or Codex (`codex`), logged in, and a git repository. A tracker account is optional: issues can be Markdown files.
+</Aside>
 
 ## Install
 
-Itervox is a single Go binary. Install it with Homebrew:
+Itervox is a single program, `itervox`: the daemon, the dashboard it serves,
+and every command. Pick one way to install it.
 
-```bash
-brew install vnovick/tap/itervox
-```
+<Tabs syncKey="install">
+<TabItem label="Homebrew">
 
-Or download the latest release from [GitHub Releases](https://github.com/vnovick/itervox/releases).
+For macOS and Linux.
 
-Check the install with `itervox --version`; `itervox --help` lists every command.
+<Steps>
+
+1. Install the formula:
+
+   ```bash
+   brew install vnovick/tap/itervox
+   ```
+
+2. Check it with `itervox --version`. `itervox --help` lists every command.
+
+</Steps>
 
 <GuideVideo name="cli/install" title="Install the itervox CLI" caption={'brew install vnovick/tap/itervox, then itervox --version and itervox --help to check it.'} />
 
-On Windows, download `itervox_windows_amd64.zip` (or `_arm64`) from the release, put `itervox.exe` on your PATH and install Git for Windows: see [Running on Windows](/guides/windows/).
+</TabItem>
+<TabItem label="Desktop app">
 
-On a Mac, the [menu bar app](/guides/desktop-app/#install) is the other option: its disk image from the release, or `brew install --cask vnovick/tap/itervox-app` once a signed release has published the cask. It carries its own `itervox` daemon, so install one or the other, not both.
+The [desktop app](/guides/desktop-app/) lives in the macOS menu bar or the
+Linux and Windows system tray. It starts and stops your projects and opens
+each dashboard, with no terminal needed.
 
-The [desktop app](/guides/desktop-app/) also runs on Linux and Windows, from the same release page:
+<Downloads />
 
-| Platform | Download | Guide |
+<Aside type="note">
+The app carries its own `itervox` daemon, so install the app or the Homebrew
+formula, not both. On a Mac and on Linux, its **Install Command-Line Tool…**
+menu item puts that daemon on your PATH.
+</Aside>
+
+The files on the release page:
+
+| Platform | Files | Guide |
 |---|---|---|
-| macOS (Apple silicon and Intel) | `Itervox_<version>_universal.dmg` (or `brew install --cask vnovick/tap/itervox-app` once a signed release has published the cask) | [Install](/guides/desktop-app/#install) |
+| macOS (Apple silicon and Intel) | `Itervox_<version>_universal.dmg` | [Install](/guides/desktop-app/#install) |
 | Linux x86_64 / arm64 | `Itervox_<version>_amd64.AppImage` / `_aarch64.AppImage`, or `Itervox_<version>_amd64.deb` / `_arm64.deb` | [Install on Linux](/guides/desktop-app/#install-on-linux) |
-| Windows x86_64 | `Itervox_<version>_x64_en-US.msi` or `Itervox_<version>_x64-setup.exe` | [Windows](/guides/desktop-app/#windows) — local projects need WSL or a remote daemon for now |
+| Windows x86_64 | `Itervox_<version>_x64_en-US.msi` or `Itervox_<version>_x64-setup.exe` | [Windows](/guides/desktop-app/#windows) |
 
+On a Mac, `brew install --cask vnovick/tap/itervox-app` works too, once a
+signed release has published the cask. On Windows, the app's local projects
+need WSL or a remote daemon for now.
 
-## Five minutes to a first run
+</TabItem>
+<TabItem label="Download a binary">
 
-You need Itervox (above), an agent CLI — [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`) or [Codex](https://github.com/openai/codex) (`codex`), logged in — and a git repository. No tracker account: without one, issues are Markdown files in the repository ([local tracker](/guides/local-issues/)).
+<Steps>
 
-<GuideVideo name="cli/quickstart" title="itervox quickstart" caption="From a fresh repository to a first run: quickstart shows what it found and what it will write, asks once, then prints the first-run command." />
+1. Download your platform's archive from the
+   [latest release](https://github.com/vnovick/itervox/releases/latest).
+   On Windows that is `itervox_windows_amd64.zip` (or `_arm64`).
 
-**1. In your repository, run quickstart.**
+2. Put `itervox` (`itervox.exe` on Windows) in a folder on your PATH.
 
-```bash
-itervox quickstart
-```
+3. On Windows, also install Git for Windows: Itervox needs `git`, and Git
+   Bash for hooks. [Run Itervox on Windows](/guides/windows/) has the details.
 
-It looks around first and changes nothing until you say yes:
+4. Check it with `itervox --version`.
 
-```text
-Here's what I found:
-  tracker        local — no origin remote and LINEAR_API_KEY is not set; issues are files in .itervox/issues/ (…)
-  agent CLI      claude: /usr/local/bin/claude (the default agent)
-  agent CLI      codex: not found
-  agent CLI      opencode: not found
-  agent CLI      cursor-agent: not found
-  model server   none answering on the usual local ports
-  CI             GitHub Actions (.github/workflows) — `itervox referee` can hold agent changes to CI for a human: …
-  test/lint      test: make test (Makefile)
+</Steps>
 
-Here's what I'll write:
-  ./WORKFLOW.md — schema 2, tracker local, agent claude, the prompt and the profiles
-  ./.itervox/settings.jsonc — tracker, agent, workspace and server settings
-  ./.itervox/agents/ — the implementer, reviewer and other profiles' SOUL.md and INSTRUCTIONS.md
-  ./.itervox/.env — placeholders for credentials (gitignored)
-  ./.itervox/issues/ITX-1.md — an example issue (Backlog)
-  ./.itervox/issues/DEMO-1.md — a demo task (Todo): "Add a README section on how to run the tests"
+</TabItem>
+</Tabs>
 
-Suggested verify checks (not written: …):
-      verify:
-        - { name: test, run: "make test" }
+## Try the demo
 
-Write this setup? [Y/n]
-```
+`itervox demo` runs a throwaway board: ten fake `DEMO-n` issues and a
+scripted agent. It needs no tracker account, no API key and no `claude` or
+`codex`, and nothing is written outside a temporary directory.
 
-Press Enter. Quickstart writes the files, runs the `itervox doctor` checks in-process and prints only what fails, each with its fix (`itervox doctor` shows the full report).
+<Steps>
 
-**2. Run the demo issue.**
+1. Run it from any directory:
 
-```bash
-itervox run --issue DEMO-1 --worktree
-```
+   ```bash
+   itervox demo
+   ```
 
-The agent adds one "Running the tests" section to `README.md` and changes nothing else, in a git worktree under `.itervox/run/worktrees/`, so your checkout is untouched. [`itervox run`](/cli/) prints a summary when it is done.
+2. The dashboard opens in your browser, with a **Demo mode** badge in the
+   header. (With `--no-open` it does not; the URL is in
+   `<dir>/.itervox/dashboard_url`.)
 
-**3. Open the board.**
+3. Watch for about a minute. Issues run with live agent activity, ask for
+   input (DEMO-2 and DEMO-7, which the demo answers itself after a few
+   seconds), fail and retry (DEMO-4 and DEMO-9), go to **In Review** and
+   finish in **Done**.
 
-```bash
-itervox quickstart   # now starts the daemon in the background
-itervox open         # opens the dashboard, logged in
-```
+4. Optional: follow the same board in a terminal. The demo prints its
+   directory when it starts; in another terminal run
+   `itervox watch --workflow <dir>/WORKFLOW.md`.
 
-From here, write issues as Markdown files in `.itervox/issues/` (or on the dashboard) and set `state: Todo` when an agent should pick one up.
+5. Press `Ctrl-C` to stop the demo, then delete its directory if you like.
 
-### What quickstart detects
-
-Detection only reads files, looks names up on your `PATH` and probes local model server ports on loopback. It never runs an agent CLI, and it reports a credential by its presence only, never its value.
-
-| What | How | What it changes |
-|---|---|---|
-| Tracker | `LINEAR_API_KEY` set → Linear. Otherwise an `origin` on github.com with `GITHUB_TOKEN` set or `gh auth status` succeeding → GitHub Issues. Otherwise the local tracker, so the first run never waits on a credential. | `tracker.kind`; override with `--tracker github\|linear\|local` |
-| Agent CLIs | `claude`, `codex`, `opencode` and `cursor-agent` on `PATH` (looked up, not run) | the default agent: `claude`, else `codex`; override with `--runner` |
-| Local model servers | Ollama, LM Studio, llama.cpp server and vLLM on their usual ports at `127.0.0.1` and `[::1]` | offered after the checks as a `local` profile ([Local models](/guides/local-models/)); `--no-local-model` skips |
-| CI | `.github/workflows`, `.gitlab-ci.yml`, `.circleci`, `.buildkite` | nothing; points at [`itervox referee`](/guides/referee/) |
-| Deploy tools | the [referee adapters](/guides/referee/#referee-envcheck) (Convex, Vercel) from `package.json` or their config files | nothing; points at `itervox referee envcheck` |
-| Test and lint commands | `Makefile` targets, `package.json` scripts (with the lockfile's package manager), `go.mod` | nothing; suggests [`verify`](/guides/signed-checks/) checks to add to a profile, and names the test command in the demo issue |
-
-### With Linear or GitHub Issues
-
-Quickstart creates nothing on the service. For GitHub without `GITHUB_TOKEN` it offers your `gh` CLI's token (`gh auth token`) and saves it to the gitignored `.itervox/.env` if you agree; for Linear, put `LINEAR_API_KEY` in `.itervox/.env` first. It creates missing GitHub state labels after asking (the same step as `itervox doctor --fix`), starts the daemon in the background, waits for `/api/v1/ready`, prints the dashboard URL and the file that holds the API token, and then how to hand an issue to the agent: on GitHub, `gh issue edit 42 --add-label todo`; on Linear, move an issue to Todo. The daemon picks it up on its next poll. Its output goes to `.itervox/logs/quickstart-daemon.log`; stop it with `itervox stop`.
-
-### Flags and re-runs
-
-- `--yes` (`-y`) accepts the plan and every prompt (for scripts). Without a terminal and without `--yes`, quickstart prints the plan, writes nothing and exits 1.
-- `--no-demo` writes no `DEMO-1`; quickstart then starts the daemon, as it does for Linear and GitHub.
-- `--no-start` stops after the checks. `--tracker` / `--runner` change a detected choice. `--model-server URL` adds the `local` profile without asking.
-- Re-running is safe: an existing schema-2 workflow is used as it is (an older one is migrated with `itervox init --update` only after you confirm), nothing is overwritten without asking, and if the daemon is already running quickstart prints its URL instead of starting another.
-
-## Try it without a repository: `itervox demo`
-
-```bash
-itervox demo
-```
-
-Opens a throwaway board with fake issues and a scripted agent: no tracker account, API keys or agent CLI needed, and nothing is written outside a temporary directory. Within about a minute you see issues run, ask for input, fail and retry, go to review and finish. See [`itervox demo`](/cli/#itervox-demo--try-it-in-30-seconds).
+</Steps>
 
 <GuideVideo name="cli/demo-watch" title="itervox demo and itervox watch" caption={'The demo board in the background, its issues in the live terminal panel (itervox watch), and answering the agent that asked with itervox reply.'} />
 
-The steps below do what quickstart does, by hand.
+The [CLI reference](/cli/#itervox-demo--try-it-in-30-seconds) lists the
+demo's flags: `--dir` for a directory of your choice, and `--tracker local`
+for demo issues kept as [Markdown files](/guides/local-issues/).
 
-## Manual setup
+## Five minutes to a first run
+
+You need Itervox (above), an agent CLI — [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`) or [Codex](https://github.com/openai/codex) (`codex`), logged in — and a git repository. No tracker account: without one, issues are Markdown files in the repository ([Markdown issues](/guides/local-issues/)).
+
+<GuideVideo name="cli/quickstart" title="itervox quickstart" caption="From a fresh repository to a first run: quickstart shows what it found and what it will write, asks once, then prints the first-run command." />
+
+<Steps>
+
+1. **Run quickstart in your repository.**
+
+   ```bash
+   itervox quickstart
+   ```
+
+   It looks around first and changes nothing until you say yes:
+
+   ```text
+   Here's what I found:
+     tracker        local — no origin remote and LINEAR_API_KEY is not set; issues are files in .itervox/issues/ (…)
+     agent CLI      claude: /usr/local/bin/claude (the default agent)
+     agent CLI      codex: not found
+     agent CLI      opencode: not found
+     agent CLI      cursor-agent: not found
+     model server   none answering on the usual local ports
+     CI             GitHub Actions (.github/workflows) — `itervox referee` can hold agent changes to CI for a human: …
+     test/lint      test: make test (Makefile)
+
+   Here's what I'll write:
+     ./WORKFLOW.md — schema 2, tracker local, agent claude, the prompt and the profiles
+     ./.itervox/settings.jsonc — tracker, agent, workspace and server settings
+     ./.itervox/agents/ — the implementer, reviewer and other profiles' SOUL.md and INSTRUCTIONS.md
+     ./.itervox/.env — placeholders for credentials (gitignored)
+     ./.itervox/issues/ITX-1.md — an example issue (Backlog)
+     ./.itervox/issues/DEMO-1.md — a demo task (Todo): "Add a README section on how to run the tests"
+
+   Suggested verify checks (not written: …):
+         verify:
+           - { name: test, run: "make test" }
+
+   Write this setup? [Y/n]
+   ```
+
+2. **Press Enter.** Quickstart writes the files, runs the `itervox doctor`
+   checks in-process and prints only what fails, each with its fix
+   (`itervox doctor` shows the full report).
+
+3. **Run the demo issue.**
+
+   ```bash
+   itervox run --issue DEMO-1 --worktree
+   ```
+
+   The agent adds one "Running the tests" section to `README.md` and changes
+   nothing else. It works in a git worktree under `.itervox/run/worktrees/`,
+   so your checkout is untouched. [`itervox run`](/cli/) prints a summary
+   when it is done.
+
+4. **Start the board and open it.**
+
+   ```bash
+   itervox quickstart   # now starts the daemon in the background
+   itervox open         # opens the dashboard, logged in
+   ```
+
+5. **Hand the agents more work.** Write issues as Markdown files in
+   `.itervox/issues/` (or with **+ New task** on the dashboard) and set
+   `state: Todo` when an agent should pick one up.
+
+</Steps>
+
+<GuideShot name="guides/local-issues/01-board" alt="The board over issue files: Backlog ITX-1 and ITX-7, Todo ITX-4, In Progress ITX-5 and ITX-6 running, In Review ITX-3, Done ITX-2" caption="Your board after a few issues: one card per issue file, in the column of its state." />
+
+## Connect Linear or GitHub Issues
+
+Quickstart picks your tracker from what it finds: `LINEAR_API_KEY` means
+Linear; an `origin` on github.com that you can reach means GitHub Issues;
+anything else means Markdown files. Give it the credential first, then run it.
+
+<Tabs syncKey="tracker">
+<TabItem label="Linear">
+
+<Steps>
+
+1. Create a Linear API key ([Connect Linear](/guides/linear-setup/#get-a-linear-api-key)).
+
+2. Save it in the repository's gitignored `.itervox/.env`. The command asks
+   for the value without echoing it:
+
+   ```bash
+   itervox secret set LINEAR_API_KEY
+   ```
+
+3. Run `itervox quickstart`. It detects Linear, starts the daemon in the
+   background and prints the dashboard URL.
+
+4. Move a small issue to **Todo** in Linear. The daemon picks it up on its
+   next poll.
+
+</Steps>
+
+To choose which projects, assignee and labels Itervox reads, see
+[Choose which issues Itervox reads](#choose-which-linear-issues-itervox-reads)
+below.
+
+</TabItem>
+<TabItem label="GitHub Issues">
+
+<Steps>
+
+1. Sign in the GitHub CLI: `gh auth login`.
+
+2. Run `itervox quickstart` in a clone whose `origin` is on github.com.
+   Without `GITHUB_TOKEN` it offers your `gh` CLI's token (`gh auth token`)
+   and saves it to the gitignored `.itervox/.env` if you agree.
+
+3. Say yes when it offers to create the missing state labels.
+
+4. Give a small issue the `todo` label:
+
+   ```bash
+   gh issue edit 42 --add-label todo
+   ```
+
+   The daemon picks it up on its next poll.
+
+</Steps>
+
+On GitHub, states are labels. [Connect GitHub Issues](/guides/github-issues/)
+covers labels, `p0`–`p3` priority labels, blocker phrases, `#42` identifiers
+and `gh auth`.
+
+</TabItem>
+<TabItem label="Markdown files">
+
+Nothing to connect: this is what quickstart sets up when it finds no
+tracker. Issues are files in `.itervox/issues/`. To pick it on purpose, run
+`itervox quickstart --tracker local`. See
+[Use Markdown files as issues](/guides/local-issues/).
+
+</TabItem>
+</Tabs>
+
+With Linear or GitHub, quickstart creates nothing on the service. It creates
+missing GitHub state labels after asking (the same step as
+`itervox doctor --fix`), starts the daemon in the background, waits for
+`/api/v1/ready`, prints the dashboard URL and the file that holds the API
+token, and then how to hand an issue to the agent: on GitHub,
+`gh issue edit 42 --add-label todo`; on Linear, move an issue to Todo. The
+daemon picks it up on its next poll. Its output goes to
+`.itervox/logs/quickstart-daemon.log`; stop it with `itervox stop`.
+
+## Set it up by hand
+
+The steps below do what quickstart does, by hand.
 
 <GuideVideo name="cli/manual-setup" title="Manual setup" caption={'itervox init for Linear, a placeholder key in .itervox/.env, then itervox: the first log lines, and Ctrl-C to stop.'} />
 
-### 1. Initialize WORKFLOW.md
+<Steps>
 
-Navigate to your project repo and run:
+1. **Create `WORKFLOW.md`.** In your repository, run:
 
-```bash
-itervox init --tracker linear --runner claude
-```
+   ```bash
+   itervox init --tracker linear --runner claude
+   ```
 
-This scans your repository, detects the tech stack, and generates a schema `2` `WORKFLOW.md` starter plus `.itervox/agents/implementer`, `.itervox/agents/reviewer`, and `.itervox/agents/input-responder` profile files.
+   It scans the repository, detects the tech stack, and writes a schema `2`
+   `WORKFLOW.md` starter plus the `.itervox/agents/implementer`,
+   `.itervox/agents/reviewer` and `.itervox/agents/input-responder` profile
+   files. For GitHub Issues use `--tracker github`; for Markdown files,
+   `--tracker local`.
 
-For GitHub Issues:
+2. **Add your secrets.** `itervox init` writes `.itervox/.env` (gitignored)
+   with a placeholder for the tracker's key. Put your keys in it (or use
+   `itervox secret set KEY`):
 
-```bash
-itervox init --tracker github --runner claude
-```
+   ```bash
+   # For Linear
+   LINEAR_API_KEY=lin_api_xxxxx
 
-GitHub tracks states as **labels**, so create them before the first run (`itervox doctor --fix` does it for you), and authenticate the `gh` CLI. The [GitHub Issues guide](/guides/github-issues/) covers labels, `p0`–`p3` priority labels, blocker phrases, `#42` identifiers and `gh auth`.
+   # For GitHub (use a personal access token with repo scope)
+   GITHUB_TOKEN=ghp_xxxxx
+   ```
 
-### 2. Configure secrets
+   Settings refer to them as `$LINEAR_API_KEY` or `$GITHUB_TOKEN`.
 
-`itervox init` writes `.itervox/.env` (gitignored) with a placeholder for the tracker's key. Put your API keys in it:
+3. **On GitHub, create the state labels** and authenticate the `gh` CLI:
+   GitHub tracks states as **labels**, and `itervox doctor --fix` creates
+   them for you.
 
-```bash
-# For Linear
-LINEAR_API_KEY=lin_api_xxxxx
+4. **Start the daemon.**
 
-# For GitHub (use a personal access token with repo scope)
-GITHUB_TOKEN=ghp_xxxxx
-```
+   ```bash
+   itervox
+   ```
 
-Reference them in WORKFLOW.md as `$LINEAR_API_KEY` or `$GITHUB_TOKEN`.
+   Itervox starts polling your tracker, spawning agents for active issues,
+   streaming logs to the terminal, and writing `.itervox/HEARTBEAT.md` with
+   the daemon's current state. It loads `WORKFLOW.md` from the current
+   directory; pass `-workflow <path>` only if it lives elsewhere. For
+   DEBUG-level logging, including agent output, start it with
+   `itervox -verbose`.
 
-#### Linear: choose what Itervox reads
+5. **Open the dashboard.** From another terminal in the project:
 
-A Linear tracker's scope is the **AND** of three optional filters. Leave them all out to read every project.
+   ```bash
+   itervox open
+   ```
 
-```yaml
-tracker:
-  kind: linear
-  api_key: $LINEAR_API_KEY
-  project_slug: ENG          # only this project (omit: every project)
-  assignee: me               # only issues assigned to this user: me, a user id or an email (omit: anyone)
-  labels: ["agent"]          # only issues carrying ANY of these labels (omit: no label filter)
+   It opens the running daemon's dashboard in your browser, already logged
+   in (`open` on macOS, `xdg-open` on Linux, `rundll32` on Windows).
+
+</Steps>
+
+Commit `.itervox/agents/**`: those files define your project's agent
+profiles. Do not commit `.itervox/.env`, `.itervox/HEARTBEAT.md`, logs or
+runtime queue files.
+
+### Choose which Linear issues Itervox reads
+
+A Linear tracker's scope is the **AND** of three optional filters in the
+`tracker` section of `.itervox/settings.jsonc`. Leave them all out to read
+every project.
+
+```jsonc
+"tracker": {
+  "kind": "linear",
+  "api_key": "$LINEAR_API_KEY",
+  "project_slug": "my-project", // only this project (omit: every project)
+  "assignee": "me",             // only issues assigned to this user: me, a user id or an email (omit: anyone)
+  "labels": ["agent"]           // only issues carrying ANY of these labels (omit: no label filter)
+}
 ```
 
 | Set | Itervox reads |
@@ -186,51 +373,22 @@ tracker:
 | `project_slug` + `assignee` | that user's issues inside the project |
 | `labels` with any of the above | only the issues among them carrying at least one of the labels |
 
-With `assignee: me` a dedicated "Itervox" Linear user can own the agent lane: assign a ticket to it to hand it to the agents, reassign it to take it back. Itervox never changes an issue's assignee or labels itself, so a run never moves its own issue out of scope. Change the scope at runtime in the dashboard's **Settings → Tracker Scope**. `itervox doctor` checks that the assignee resolves and its issues are readable. See [Linear setup → Scope](/guides/linear-setup/#scope-project-assignee-labels).
+With `assignee: me` a dedicated "Itervox" Linear user can own the agent lane: assign a ticket to it to hand it to the agents, reassign it to take it back. Itervox never changes an issue's assignee or labels itself, so a run never moves its own issue out of scope. Change the scope at runtime in the dashboard's **Settings → Tracker Scope**. `itervox doctor` checks that the assignee resolves and its issues are readable. See [Connect Linear → Scope](/guides/linear-setup/#scope-project-assignee-labels).
 
 Need OR, exclusions or more fields? Replace those keys with `tracker.filter`, a list of groups: every condition in a group must match, any group matching reads the issue (Linear and GitHub):
 
-```yaml
-tracker:
-  filter:
-    - projects: [ENG]
-      labels_any: [agent, ai]
-      labels_none: [blocked]
-    - assignee: me
-      labels_all: [urgent]
+```jsonc
+"tracker": {
+  "filter": [
+    { "projects": ["my-project"], "labels_any": ["agent", "ai"], "labels_none": ["blocked"] },
+    { "assignee": "me", "labels_all": ["urgent"] }
+  ]
+}
 ```
 
-See [Tracker filter](/configuration/#tracker-filter); Settings → Tracker Scope builds it with a live match count, and `itervox doctor` prints how many issues it matches.
+See [Tracker filter](/configuration/#tracker-filter); **Settings → Tracker Scope** builds it with a live match count, and `itervox doctor` prints how many issues it matches.
 
-Commit `.itervox/agents/**`; those files define your project agent profiles. Do not commit `.itervox/.env`, `.itervox/HEARTBEAT.md`, logs, or runtime queue files.
-
-### 3. Run
-
-```bash
-itervox
-```
-
-Itervox starts polling your tracker, spawning agents for active issues, streaming logs to the terminal, and writing `.itervox/HEARTBEAT.md` with current daemon state. By default it loads `WORKFLOW.md` from the current directory; pass `-workflow <path>` only if it lives elsewhere.
-
-Open the dashboard to see the Kanban board. From another terminal in the project, run:
-
-```bash
-itervox open
-```
-
-It opens the running daemon's dashboard in your browser, already logged in (`open` on macOS, `xdg-open` on Linux, `rundll32` on Windows). `itervox open --print` prints that URL instead; it carries the API token as `?token=`, so treat it as a password — the dashboard stores the token and removes it from the address bar.
-
-If you omitted `server.port` from `WORKFLOW.md`, it defaults to `http://localhost:8090` — but `itervox init` scaffolds `server.port: 0` (OS-assigned), so don't assume 8090 blindly. `.itervox/dashboard_url` and the `dashboard URL:` line of `itervox doctor` give the **token-free** URL (no bearer token is stored there), which lands on the login screen; `itervox doctor`'s `API token:` line says where the token is. The dashboard needs the bearer token, which comes from one of: the tokenised URL printed once on the startup terminal's stderr (only when stderr is a terminal), `<logs-dir>/api-token` for an auto-generated token (mode 0600; `<logs-dir>` defaults to `~/.itervox/logs/<kind>/<slug>-<project>/`), or the value you pinned as `ITERVOX_API_TOKEN` in `.itervox/.env`. See [Remote access → The API token](/guides/remote-access/#the-api-token).
-
-### 4. (Optional) Verbose mode
-
-```bash
-itervox -verbose
-```
-
-Enables DEBUG-level logging including agent output.
-
-## Workspace setup
+## Get each worktree ready
 
 Each issue runs in its own git worktree, which holds only what git tracks.
 Two `workspace` settings get it ready for the agent:
@@ -243,8 +401,7 @@ Two `workspace` settings get it ready for the agent:
   unignored match is skipped with a warning, so a copied file can never be
   committed from the worktree. `itervox init` suggests `.env` and
   `.env.local` when they exist and are gitignored. Values from a copied
-  dotenv file are masked in Itervox's logs, but **the agent can read every
-  copied file** — copy only what you would hand it.
+  dotenv file are masked in Itervox's logs.
 - **A port per workspace.** Each issue's workspace gets its own TCP port
   from `workspace.port_range` (default `41000-41999`) as `ITERVOX_PORT`, in
   the agent's environment and every hook's, so several agents can run dev
@@ -252,11 +409,17 @@ Two `workspace` settings get it ready for the agent:
   panel shows it. The port stays with the issue while its worktree exists,
   survives a daemon restart, and is released when the worktree is cleared.
 
-```yaml
-workspace:
-  worktree: true
-  copy_files: [".env", ".env.local"]
-  port_range: "41000-41999"
+<Aside type="caution">
+**The agent can read every copied file.** Copy only what you would hand it.
+</Aside>
+
+```jsonc
+// .itervox/settings.jsonc
+"workspace": {
+  "worktree": true,
+  "copy_files": [".env", ".env.local"],
+  "port_range": "41000-41999"
+}
 ```
 
 ```bash
@@ -272,33 +435,111 @@ With SSH workers nothing is copied over: the agent runs in the same
 workspace path on the worker host, which must be shared with this machine.
 See [Workspace setup](/configuration/#workspace-setup) for the full rules.
 
-## What happens next
+## How it works
 
-1. Itervox polls your tracker for issues in active states (default: "Todo", "In Progress")
-2. For each issue, it creates an isolated workspace (clone or worktree)
-3. An AI agent is spawned with your `WORKFLOW.md` prompt template plus the selected profile's `SOUL.md` and `INSTRUCTIONS.md`
-4. The agent works on the issue, creates a branch, and submits a PR
-5. If the agent needs a human decision, Itervox pauses the issue in `input_required` and lets you reply from the dashboard or tracker
-6. Otherwise Itervox transitions the issue state on success
+1. Itervox polls your tracker for issues in active states (default: "Todo", "In Progress").
+2. For each issue, it creates an isolated workspace (clone or worktree).
+3. It starts an agent with your `WORKFLOW.md` prompt template plus the selected profile's `SOUL.md` and `INSTRUCTIONS.md`.
+4. The agent works on the issue, creates a branch, and submits a pull request.
+5. If the agent needs a human decision, Itervox pauses the issue in `input_required` and lets you reply from the dashboard or the tracker.
+6. Otherwise Itervox moves the issue to its next state on success.
 
 <GuideVideo name="new-task/create-a-task-and-watch-it-run" title="Create a task and watch it run" caption={'Create a task from the dashboard, start it, and follow the agent in the Now panel and the Changes tab.'} />
 
-All of this is visible in real time via the web dashboard, or from a terminal with `itervox watch` and `itervox logs -f <issue>`.
+You can follow all of it live on the dashboard, or from a terminal with
+`itervox watch` and `itervox logs -f <issue>` ([Work from the terminal](/guides/terminal/)).
 
-## The spec behind Itervox
+## Settings
+
+The settings you are most likely to touch first. They live in
+`.itervox/settings.jsonc` (quickstart and `itervox init` write it);
+`itervox config show` lists every value and the file it came from.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `tracker.kind` | detected | `linear`, `github` or `local` (Markdown files). |
+| `tracker.active_states` | `["Todo", "In Progress"]` | Issues in these states are given to agents. |
+| `server.port` | `8090` when unset; `itervox init` writes `0` (any free port) | Where the dashboard listens. `itervox open` always finds it. |
+| `workspace.copy_files` | none | Gitignored files copied into each worktree. |
+| `workspace.port_range` | `41000-41999` | The range `ITERVOX_PORT` comes from. |
+
+The [configuration reference](/configuration/) has the rest.
+
+## Troubleshooting
+
+### The dashboard asks me for a token
+
+Use `itervox open`: it opens the dashboard already logged in.
+`itervox open --print` prints that URL instead; it carries the API token as
+`?token=`, so treat it as a password. The dashboard stores the token and
+removes it from the address bar.
+
+The dashboard needs the bearer token, which comes from one of: the
+tokenised URL printed once on the startup terminal's stderr (only when
+stderr is a terminal), `<logs-dir>/api-token` for an auto-generated token
+(mode 0600; `<logs-dir>` defaults to
+`~/.itervox/logs/<kind>/<slug>-<project>/`), or the value you pinned as
+`ITERVOX_API_TOKEN` in `.itervox/.env`. `itervox doctor`'s `API token:`
+line says where the token is. See
+[Remote access → The API token](/guides/remote-access/#the-api-token).
+
+### The dashboard is not at localhost:8090
+
+If you omitted `server.port`, it defaults to `http://localhost:8090`, but
+`itervox init` scaffolds `server.port: 0` (OS-assigned), so don't assume
+8090. `.itervox/dashboard_url` and the `dashboard URL:` line of
+`itervox doctor` give the **token-free** URL (no bearer token is stored
+there), which lands on the login screen.
+
+### quickstart prints its plan and exits with 1
+
+Without a terminal and without `--yes`, quickstart prints the plan, writes
+nothing and exits 1. Run it in a terminal, or add `--yes` in scripts.
+
+### quickstart says neither claude nor codex is on PATH
+
+Install Claude Code or Codex, log in, and re-run quickstart. It looks for
+`claude` first, then `codex`.
+
+## Reference
+
+### What quickstart detects
+
+Detection only reads files, looks names up on your `PATH` and probes local model server ports on loopback. It never runs an agent CLI, and it reports a credential by its presence only, never its value.
+
+| What | How | What it changes |
+|---|---|---|
+| Tracker | `LINEAR_API_KEY` set → Linear. Otherwise an `origin` on github.com with `GITHUB_TOKEN` set or `gh auth status` succeeding → GitHub Issues. Otherwise the local tracker, so the first run never waits on a credential. | `tracker.kind`; override with `--tracker github\|linear\|local` |
+| Agent CLIs | `claude`, `codex`, `opencode` and `cursor-agent` on `PATH` (looked up, not run) | the default agent: `claude`, else `codex`; override with `--runner` |
+| Local model servers | Ollama, LM Studio, llama.cpp server and vLLM on their usual ports at `127.0.0.1` and `[::1]` | offered after the checks as a `local` profile ([Local models](/guides/local-models/)); `--no-local-model` skips |
+| CI | `.github/workflows`, `.gitlab-ci.yml`, `.circleci`, `.buildkite` | nothing; points at [`itervox referee`](/guides/referee/) |
+| Deploy tools | the [referee adapters](/guides/referee/#referee-envcheck) (Convex, Vercel) from `package.json` or their config files | nothing; points at `itervox referee envcheck` |
+| Test and lint commands | `Makefile` targets, `package.json` scripts (with the lockfile's package manager), `go.mod` | nothing; suggests [`verify`](/guides/signed-checks/) checks to add to a profile, and names the test command in the demo issue |
+
+### Quickstart flags and re-runs
+
+- `--yes` (`-y`) accepts the plan and every prompt (for scripts). Without a terminal and without `--yes`, quickstart prints the plan, writes nothing and exits 1.
+- `--no-demo` writes no `DEMO-1`; quickstart then starts the daemon, as it does for Linear and GitHub.
+- `--no-start` stops after the checks. `--tracker` / `--runner` change a detected choice. `--model-server URL` adds the `local` profile without asking.
+- Re-running is safe: an existing schema-2 workflow is used as it is (an older one is migrated with `itervox init --update` only after you confirm), nothing is overwritten without asking, and if the daemon is already running quickstart prints its URL instead of starting another.
+
+### The spec behind Itervox
 
 Itervox is the reference implementation of the [**Orchestrated Coding** spec](https://github.com/vnovick/orchestrated-coding) — a vendor-neutral system spec for running fleets of coding agents reliably (one orchestrator owning dispatch, isolated worktrees, durable handoffs, deterministic merge gates). Itervox **conforms at L3**, the spec's highest level, with evidence-linked verification. See [The Orchestrated Coding Spec](/guides/orchestrated-coding/) for the full mapping and the conformance story.
 
-## Next steps
+## Where next
 
-- [The Orchestrated Coding Spec](/guides/orchestrated-coding/) — The system spec Itervox implements, and the L3 conformance evidence
-- [What's New in v0.3.4](/guides/whats-new-v034/) — Oh My Pi, packs, memory search, the project brief, Needs you, the evidence report, network egress, and upgrading from v0.3.3
-- [What's New in v0.3.3](/guides/whats-new-v033/) — Signed checks, lanes, safer CI mode, `itervox referee`, and upgrading from v0.3.1
-- [What's New in v0.2.0](/guides/whats-new-v020/) — Automations, daemon actions, skills inventory, and more
-- [Configuration Reference](/configuration/) — Full WORKFLOW.md format
-- [CLI Reference](/cli/) — All flags and commands
-- [Agent Profiles](/guides/agent-profiles/) — Profiles, SOUL/INSTRUCTIONS files, daemon actions, and SSH
-- [Automations](/guides/automations/) — Triggers, filters, cron, and event-driven dispatch
-- [Claude vs Codex Debate](/guides/claude-vs-codex-debate/) — Experimental comment-only planning debate pattern
-- [Linear Setup Guide](/guides/linear-setup/) — Detailed Linear integration
-- [GitHub Issues Guide](/guides/github-issues/) — GitHub-specific setup
+<CardGrid>
+  <LinkCard title="Plan an issue before an agent starts" href="/guides/plan-and-review/" description="A planner drafts the steps and the checks; you approve the plan, then review the result against it." />
+  <LinkCard title="Review an agent's changes" href="/guides/change-review/" description="Comment on the diff, send the whole review back to the agent, and check what it changed in reply." />
+  <LinkCard title="See your agents as a pixel crew" href="/guides/crew-mode/" description="Turn the dashboard into an office where every agent is a pixel person, and read the whole fleet at a glance." />
+  <LinkCard title="Use Itervox in VS Code and Cursor" href="/guides/editor/" description="Answer agents, review their changes in your editor or in their worktree, and watch the crew beside your code." />
+  <LinkCard title="Control pushes, merges and risky commands" href="/guides/guardrails/" description="Agents push only to their own branch, never merge their own work, and ask before running the commands you list." />
+  <LinkCard title="Answer agents that are waiting on you" href="/guides/needs-you/" description="Questions, approvals and reviews in one place, so no agent waits longer than it has to." />
+</CardGrid>
+
+More: the [configuration reference](/configuration/), the [CLI reference](/cli/),
+[agent profiles](/guides/agent-profiles/), [automations](/guides/automations/),
+the [Claude vs Codex debate](/guides/claude-vs-codex-debate/), and what changed
+in [0.3.4](/guides/whats-new-v034/), [0.3.3](/guides/whats-new-v033/) and
+[0.2](/guides/whats-new-v020/).

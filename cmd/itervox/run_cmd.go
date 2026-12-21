@@ -47,6 +47,9 @@ Flags:
   --workflow PATH    path to WORKFLOW.md (default: WORKFLOW.md)
   --worktree         work in a git worktree under .itervox/run/worktrees/
                      instead of switching the checkout to the issue branch
+                     (the default when a profile runs with isolation:
+                     process; --worktree=false then needs
+                     agent.isolation_allow_directory_mode)
   --answer TEXT      continue a run that asked a question (exit 3) with this
                      answer; @FILE reads the answer from a file
   --approve CMD      allow this guardrail approval command for this run only
@@ -72,6 +75,9 @@ type runOptions struct {
 	asJSON   bool
 	verbose  bool
 	timeout  time.Duration
+
+	// worktreeSet: --worktree was given, true or false.
+	worktreeSet bool
 }
 
 // issueRunDeps are the seams of `itervox run`: production builds the tracker and
@@ -166,6 +172,11 @@ func parseRunFlags(args []string, stderr io.Writer) (runOptions, error) {
 	if fs.NArg() > 0 {
 		return fail(fmt.Errorf("unexpected argument %q", fs.Arg(0)))
 	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "worktree" {
+			opts.worktreeSet = true
+		}
+	})
 	opts.issue = strings.TrimSpace(opts.issue)
 	if opts.issue == "" {
 		return fail(errors.New("--issue is required"))

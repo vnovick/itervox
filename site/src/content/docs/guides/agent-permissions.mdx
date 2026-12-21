@@ -1,12 +1,33 @@
 ---
-title: Agent Permissions & Repo Rules
-description: How Itervox runs Claude Code, Codex and the other agent backends, why it bypasses approval prompts, and how to enforce your repository's rules with PreToolUse hooks and branch protection.
+title: Set what agents may do in a repository
+description: Permission modes, the hooks that enforce your repository's rules, and what each agent backend does in each mode.
 sidebar:
-  order: 10
+  label: Permissions and rules
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
 import GuideVideo from '../../../components/GuideVideo.astro';
+
+Itervox runs agents with nobody at the keyboard, so it starts them with
+approval prompts turned off. This guide shows what that really changes, how to
+make agents follow your repository's rules anyway, and how to narrow what each
+backend may do on its own.
+
+<GuideShot
+  name="guides/agent-permissions/02-permission-mode-setting"
+  eager
+  alt="Settings, All settings, the Project layer filtered to permission: the Permission mode field (agent.permission_mode) set to sandbox in this layer, applies after a restart, with its description and the Save to Project button"
+  caption="The project-wide permission mode on the Settings page. A profile's own permission_mode wins over it."
+/>
+
+<Aside type="tip" title="In short">
+- An approval flag only decides whether an agent stops to ask. Headless runs cannot ask, so the default mode is `bypass`.
+- Put what must hold in a `PreToolUse` hook in your repository and in branch protection on your remote. `CLAUDE.md` only steers.
+- `permission_mode: sandbox` narrows what some backends do without asking. Only `isolation: process` confines the process itself.
+</Aside>
+
+## What the flag actually changes
 
 Itervox runs agents **non-interactively**. There is no human at the keyboard to
 answer an approval prompt, so by default every turn is dispatched with approvals
@@ -18,18 +39,14 @@ bypassed:
 | Codex | `exec --json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check` |
 
 The other [backends](/guides/backends/) (OpenCode, the Cursor CLI, Oh My Pi
-and custom commands) get their own equivalents; the table under
-[If you want a real sandbox](#if-you-want-a-real-sandbox) lists them.
-
-That reads alarming, and it is worth being precise about what it does and does
-not mean.
-
-## What the flag actually changes
+and custom commands) get their own equivalents; the tables under
+[What each mode does on each backend](#what-each-mode-does-on-each-backend)
+list them.
 
 An approval flag controls one thing: **whether the agent stops to ask a human.**
 It does not decide whether the agent follows your repository's conventions.
 
-Removing it would not make agents honor your rules — it would make a headless
+Removing it would not make agents honor your rules. It would make a headless
 run **hang** on the first tool call that needs approval, until the turn timeout
 kills it and the issue fails. Nothing is listening to say yes.
 
@@ -39,59 +56,71 @@ today without touching the first.
 
 ## What enforces, and what only suggests
 
-:::caution[`CLAUDE.md` is not a control]
+<Aside type="caution" title="CLAUDE.md is not a control">
 Instructions in `CLAUDE.md` or `AGENTS.md` steer a model. They do not constrain
 it, in any permission mode. Treat them as documentation, and put anything that
 *must* hold into one of the layers below.
-:::
+</Aside>
 
-In descending order of strength:
+From strongest to weakest:
 
-**1. `PreToolUse` hooks — not bypassed.** This is the important one. A deny
-**hook**, unlike a deny **rule** in `settings.json`, is *not* bypassed by
-`--dangerously-skip-permissions`. A hook that exits non-zero blocks the tool
-call outright. This is where "never force-push", "never touch `infra/` without
-a plan", "no `rm -rf`" belong.
+1. **`PreToolUse` hooks: not bypassed.** This is the important one. A deny
+   **hook**, unlike a deny **rule** in `settings.json`, is *not* bypassed by
+   `--dangerously-skip-permissions`. A hook that exits non-zero blocks the tool
+   call outright. This is where "never force-push", "never touch `infra/`
+   without a plan" and "no `rm -rf`" belong.
+2. **Branch protection on your remote.** The only layer that makes a bad push
+   genuinely impossible rather than merely difficult.
+3. **Your gates.** `make verify`, lefthook, CI. An agent can talk itself past a
+   convention; it cannot talk itself past a red build. Set
+   `hooks.after_run_required: true` so a failing `after_run` fails the unit
+   instead of being logged and ignored.
+4. **`CLAUDE.md`.** Useful for steering. Not a fence. Itervox's own
+   [rules](/configuration/#rules-layered-jsonc) (`.itervox/rules.json`, the
+   dashboard's **Rules** page) reach every run's prompt as a `## Rules` block:
+   they steer the same way.
 
-**2. Branch protection on your remote.** The only layer that makes a bad push
-genuinely impossible rather than merely difficult.
-
-**3. Your gates.** `make verify`, lefthook, CI. An agent can talk itself past a
-convention; it cannot talk itself past a red build. Set
-`hooks.after_run_required: true` so a failing `after_run` fails the unit
-instead of being logged and ignored.
-
-**4. `CLAUDE.md`.** Useful for steering. Not a fence.
-
-:::note[Itervox's own guardrails]
+<Aside type="note" title="Itervox's own guardrails">
 On top of these, Itervox's [guardrails](/guides/guardrails/) (on by default)
 keep the agents it starts to their issue branch, stop them merging their own
 pull requests, and hold deploy commands for a human approval. Like a
 `PreToolUse` hook they are not bypassed by the approval flags; like any
-client-side check they are guidance, not a sandbox — branch protection is
+client-side check they are guidance, not a sandbox. Branch protection is
 still what makes a push impossible.
-:::
+</Aside>
 
-## Where the rules live: your repo, not Itervox
+## Enforce your repository's rules with a hook
 
 Hooks belong in the **repository Itervox is working on**, not in Itervox
-itself — they encode your policy about your code, and Itervox has no business
-shipping them. Concretely, in the target repo:
+itself: they encode your policy about your code, and Itervox has no business
+shipping them. Itervox's side of the contract is one environment variable.
 
-- `.claude/hooks/<your-hook>.mjs`
-- registered in `.claude/settings.json` under `hooks.PreToolUse`
+<Steps>
 
-Itervox's side of the contract is one environment variable.
+1. Copy Itervox's worked example,
+   [`docs/examples/git-write-guard.example.mjs`](https://github.com/vnovick/itervox/blob/main/docs/examples/git-write-guard.example.mjs),
+   into your repository as `.claude/hooks/<your-hook>.mjs`, and adapt it.
+
+2. Register it in the repository's `.claude/settings.json`, under
+   `hooks.PreToolUse`.
+
+3. Check the rules that hold for everyone first, and only then the
+   `ITERVOX_AGENT` marker (below).
+
+4. Commit both files, so every Itervox run and every person working in the
+   repository gets the hook.
+
+</Steps>
 
 ### Telling an Itervox run apart from a human
 
 Itervox exports `ITERVOX_AGENT=1` into **every** agent turn. That exists for a
-specific problem: a repo that denies `git commit` and `git push` by default
-would otherwise block the daemon's own workers, whose entire job is to commit a
-branch and open a PR.
+specific problem: a repository that denies `git commit` and `git push` by
+default would otherwise block the daemon's own workers, whose entire job is to
+commit a branch and open a pull request.
 
-So a hook can apply different policy to each. Note the ordering — the rules
-that must hold for *everyone* are checked **before** the marker is consulted:
+So a hook can apply different policy to each. Note the ordering: the rules
+that must hold for *everyone* are checked **before** the marker is consulted.
 
 ```js
 // 1. Unconditional. These apply to humans and agents alike.
@@ -113,22 +142,18 @@ Putting the unconditional rules first is the whole point. If you check the
 marker at the top and exit early, you have written a hook that trusts an
 environment variable any process can set.
 
-:::danger[The marker is not authentication]
+<Aside type="caution" title="The marker is not authentication">
 `ITERVOX_AGENT=1` is a **convenience marker**. Any process can set it. It lets a
-repo owner express *"I trust Itervox runs"* — it proves nothing on its own.
-Branch protection on the remote is what actually stops a forced or
+repository owner express *"I trust Itervox runs"*; it proves nothing on its
+own. Branch protection on the remote is what actually stops a forced or
 protected-branch push.
-:::
+</Aside>
 
-### A worked example to copy
+### Know the example's limits
 
-Itervox ships one at
-[`docs/examples/git-write-guard.example.mjs`](https://github.com/vnovick/itervox/blob/main/docs/examples/git-write-guard.example.mjs).
-Copy it into your repo's `.claude/hooks/` and adapt it.
-
-Read its header comments before relying on it. It is deliberately honest about
-its own limits — the matchers are simple string tests, not a shell parser, and
-they miss spellings that still reach git:
+Read the example's header comments before relying on it. It is deliberately
+honest about its own limits: the matchers are simple string tests, not a shell
+parser, and they miss spellings that still reach git:
 
 ```bash
 git -C /repo push          # path flag before the subcommand
@@ -139,21 +164,38 @@ bash -c "git push"         # git invoked from a nested shell
 It is a guardrail, not a sandbox. Use it to stop accidents, and rely on branch
 protection to stop anything determined.
 
-## If you want a real sandbox
+## Choose a permission mode
 
-Hooks constrain *what an agent may call*. They do not confine what a process
-does once it is running. If you need containment rather than guardrails:
+Hooks constrain *what an agent may call*. A permission mode decides how much
+the agent's own CLI does without asking. Both modes stay non-interactive.
 
-- **Codex** supports it directly. Swapping
-  `--dangerously-bypass-approvals-and-sandbox` for
-  `--sandbox workspace-write --ask-for-approval never` keeps the run
-  non-interactive while confining filesystem writes to the workspace.
-- **Claude Code** would need `--permission-mode acceptEdits` plus an explicit
-  `--allowedTools` list. Workable, but you must enumerate every tool your agents
-  need, and anything missing fails the run rather than prompting.
+<Tabs syncKey="config-place">
+<TabItem label="Settings page">
 
-This is configurable per profile via `permission_mode`, with
-`agent.permission_mode` as the project-wide default:
+<Steps>
+
+1. Open **Settings** and scroll to **All settings**. Changing settings needs
+   an admin token.
+
+2. Pick the layer to write: **Project** (`.itervox/settings.jsonc`, committed)
+   or **Project local** (`.itervox/settings.local.jsonc`, gitignored).
+
+3. Type `permission` in the filter, and set **Permission mode** to `sandbox`
+   (or `bypass`).
+
+4. Click **Save to Project** (**Save to Project local** on that layer), then
+   restart the daemon: the field says **applies after a restart**.
+
+</Steps>
+
+This sets the project-wide default, `agent.permission_mode`. A profile's own
+`permission_mode` has no dashboard control: set it in the configuration file.
+
+</TabItem>
+<TabItem label="Configuration file">
+
+Set it per profile with `permission_mode`, with `agent.permission_mode` as the
+project-wide default:
 
 ```yaml
 agent:
@@ -167,18 +209,42 @@ agent:
       permission_mode: bypass    # a profile's own mode wins
 ```
 
-The order is: the profile's `permission_mode`, else `agent.permission_mode`,
-else `bypass`. `agent.permission_mode` is a layered setting, so it can also go
-in `.itervox/settings.jsonc` (`{"agent": {"permission_mode": "sandbox"}}`);
-it is read at load time. `itervox doctor` (Permissions) and
-`itervox config show` print the mode each run resolves to.
+`agent.permission_mode` is a layered setting, so it can also go in
+`.itervox/settings.jsonc` (`{"agent": {"permission_mode": "sandbox"}}`). It is
+read at load time.
+
+</TabItem>
+</Tabs>
+
+**Which mode a run gets.** The profile's `permission_mode`, else
+`agent.permission_mode`, else `bypass`. A tmux session you start with
+**New session** in the [Sessions panel](/guides/sessions/) resolves the same
+way but falls back to `sandbox`, not `bypass`, when neither is set.
+`itervox doctor` (Permissions) and `itervox config show` print the mode each
+run resolves to.
 
 <GuideVideo name="cli/doctor" title={'itervox doctor: permissions'} caption={'The Permissions section of itervox doctor lists the mode each profile resolves to and which run with full permissions.'} />
+
+### What each mode does on each backend
 
 | Mode | Claude | Codex |
 |---|---|---|
 | `bypass` *(default)* | `--dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` |
 | `sandbox` | `--permission-mode acceptEdits` | `--sandbox workspace-write --ask-for-approval never` |
+
+- **Codex** supports a sandbox directly. Swapping
+  `--dangerously-bypass-approvals-and-sandbox` for
+  `--sandbox workspace-write --ask-for-approval never` keeps the run
+  non-interactive while confining filesystem writes to the workspace.
+- **Claude Code** would need `--permission-mode acceptEdits` plus an explicit
+  `--allowedTools` list. Workable, but you must enumerate every tool your
+  agents need, and anything missing fails the run rather than prompting.
+  Itervox's `sandbox` mode passes `--permission-mode acceptEdits`.
+
+In a **New session** tmux session, an operator watches and can answer prompts:
+`sandbox` gives Claude `--permission-mode acceptEdits` and Codex
+`--sandbox workspace-write`, without `--ask-for-approval never`, so Codex may
+still ask.
 
 The other backends map the two modes like this (details in
 [Agent backends](/guides/backends/)):
@@ -194,16 +260,16 @@ Without `isolation: process`, `itervox doctor` and `itervox config show`
 report Cursor and custom runs as full permissions in either mode, since
 sandbox does not confine them.
 
-Both modes stay non-interactive — that is not optional, since a run that pauses
-for approval hangs until the turn timeout. An unrecognised profile value warns
+Both modes stay non-interactive. That is not optional: a run that pauses for
+approval hangs until the turn timeout. An unrecognised profile value warns
 and falls back to `agent.permission_mode` (else `bypass`), which is what the
 profile was already running. An unrecognised `agent.permission_mode` fails
 config load: falling back to `bypass` would run every unprofiled issue less
 confined than asked.
 
-:::caution[`sandbox` means different things to each backend]
+<Aside type="caution" title="sandbox means different things to each backend">
 Codex genuinely confines filesystem writes to the workspace. Claude has no
-equivalent sandbox — `acceptEdits` bounds what the agent is asked to confirm,
+equivalent sandbox: `acceptEdits` bounds what the agent is asked to confirm,
 not what the process can reach. The same is true of OpenCode and omp: their
 sandbox mode limits which tool calls run, not which files the process can
 reach.
@@ -212,9 +278,9 @@ If you need real containment on those backends, use
 [process isolation](/guides/isolation/) (`isolation: process`), or run the
 daemon itself in a container. The mode name should not be read as promising
 more than the backend delivers.
-:::
+</Aside>
 
-### Process isolation
+## Confine the process instead
 
 `permission_mode` changes the flags the CLI gets; it does not confine the
 process. `isolation: process` on a profile does: the agent CLI and every
@@ -230,14 +296,67 @@ See [Process isolation](/guides/isolation/).
 
 ## Recommended setup
 
-1. Add a `PreToolUse` hook to the target repo for the handful of things that
-   must never happen. Start from the example above.
+<Steps>
+
+1. Add a `PreToolUse` hook to the target repository for the handful of things
+   that must never happen. Start from the example above.
+
 2. Turn on branch protection for your default branch. This is the only
    non-negotiable one.
+
 3. Set `hooks.after_run_required: true` so a failing verification gate fails
    the unit.
-4. Put conventions in `CLAUDE.md` — and assume they are advisory.
+
+4. Put conventions in `CLAUDE.md`, and assume they are advisory.
+
+</Steps>
 
 Steps 2 and 3 are worth more than any flag change. A protected branch and a
 gate that fails loudly constrain outcomes; an approval prompt with nobody to
 answer it only constrains progress.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `agent.permission_mode` | unset: `bypass` for dispatched runs, `sandbox` for **New session** | The mode for runs without a profile and for profiles that set none. Layered; read at load time. |
+| a profile's `permission_mode` | unset (inherits) | `bypass` or `sandbox` for that profile; wins over `agent.permission_mode`. |
+| `hooks.after_run_required` | `false` | A failing final `after_run` hook fails the unit instead of being logged and ignored. |
+| `agent.isolation`, a profile's `isolation` | `none` | `process` runs the agent in an operating-system sandbox. |
+
+See the [configuration reference](/configuration/) for the rest.
+
+## Troubleshooting
+
+### The configuration fails to load after I set `agent.permission_mode`
+
+Only `bypass` and `sandbox` are accepted there, and an unknown value is a load
+error rather than a silent fallback to `bypass`. (An unknown value on a profile
+only warns, and falls back to `agent.permission_mode`.)
+
+### doctor still says a Cursor or custom profile has full permissions
+
+Sandbox mode changes nothing for them: Cursor gets `--force --trust` in both
+modes, and a custom command only sees `ITERVOX_PERMISSION_MODE`. Add
+`isolation: process` to confine them.
+
+### My hook blocks the daemon's own commits
+
+The hook denies `git commit` or `git push` before it reads the marker. Keep the
+rules for everyone first, then let `ITERVOX_AGENT=1` through for the rest, as
+in the example above.
+
+### A custom backend's run hangs until the turn timeout
+
+Its wrapper started the agent in a mode that stops to ask, and nothing answers
+a headless run. Map `ITERVOX_PERMISSION_MODE` to a non-interactive mode of
+that agent: both Itervox modes are non-interactive.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Guardrails" href="/guides/guardrails/" description="Pushes only to the issue branch, no self-merge, approvals for risky commands." />
+  <LinkCard title="Process isolation" href="/guides/isolation/" description="Confine the agent's process: files it may write, hosts it may reach." />
+  <LinkCard title="Agent backends" href="/guides/backends/" description="Claude, Codex, OpenCode, Cursor, omp and custom commands." />
+  <LinkCard title="Safety overview" href="/guides/safety/" description="Every safety layer, and where each one acts." />
+</CardGrid>

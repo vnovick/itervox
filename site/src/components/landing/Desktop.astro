@@ -25,11 +25,11 @@ const videos: TourItem[] = [
 ];
 ---
 <section id="desktop" class="wrap section">
-  <div class="glass desktop">
+  <div class="glass-shell desktop">
     <div class="copy">
       <h2 class="h2 desktop-title">Your fleet, one click from the menu bar</h2>
       <p class="lead">Lists every project's daemon, starts, stops and restarts them, tells you when an agent needs you or a run fails, and opens each dashboard in its own window. No terminal needed: the daemon ships inside the app.</p>
-      <div class="chips">{platforms.map((p) => <span class="pill">{p}</span>)}</div>
+      <div class="chips">{platforms.map((p) => <span class="pill pill-neutral">{p}</span>)}</div>
       <Downloads />
       <div><a class="btn btn-glass" href="/guides/desktop-app/">Desktop app guide</a></div>
     </div>

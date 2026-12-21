@@ -241,6 +241,19 @@ func checkProfileSetLoads(cfg *config.Config, profiles map[string]config.AgentPr
 	if err := config.ValidateBackendFallback(cfg.Agent.BackendFallback, profiles, cfg.Agent.Command); err != nil {
 		return fmt.Errorf("profile save refused: the next start would reject the config: %w; change agent.backend_fallback first", err)
 	}
+	// The daemon's workspace-mode check (config.ValidateIsolationWorkspace,
+	// at load): enabling a profile under isolation: process in directory
+	// mode would run it sandboxed in directory mode now and stop the next
+	// start. A probe of the load-time fields it reads, so the cfgMu-guarded
+	// ones are not copied.
+	probe := &config.Config{}
+	probe.Workspace.Worktree = cfg.Workspace.Worktree
+	probe.Agent.Isolation = cfg.Agent.Isolation
+	probe.Agent.IsolationAllowDirectoryMode = cfg.Agent.IsolationAllowDirectoryMode
+	probe.Agent.Profiles = profiles
+	if err := config.ValidateIsolationWorkspace(probe); err != nil {
+		return fmt.Errorf("profile save refused: the next start would reject the config: %w", err)
+	}
 	return nil
 }
 

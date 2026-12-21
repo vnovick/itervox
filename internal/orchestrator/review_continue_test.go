@@ -124,11 +124,16 @@ func TestReviewContinueInPlaceRunsWithoutTrackerMove(t *testing.T) {
 	files := operatorReviewFiles(t, filepath.Join(root, "ENG-1"))
 	require.Len(t, files, 1, "the review is a handoff file in the issue's workspace")
 
+	// Snapshot is the published state, which the loop stores after the
+	// iteration that started the run, so the runner can be called before
+	// the run is visible there: wait for it.
 	var live *RunEntry
-	for _, r := range o.Snapshot().Running {
-		live = r
-	}
-	require.NotNil(t, live)
+	require.Eventually(t, func() bool {
+		for _, r := range o.Snapshot().Running {
+			live = r
+		}
+		return live != nil
+	}, 5*time.Second, 5*time.Millisecond, "the run is published")
 	assert.True(t, live.ContinuedFromReview)
 	assert.True(t, live.NoTrackerMove)
 	assert.Equal(t, 2, live.ReviewComments)

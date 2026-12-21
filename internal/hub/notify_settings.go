@@ -33,25 +33,50 @@ const notificationsVersion = 1
 const (
 	KindInputRequired     = "input_required"
 	KindGuardrailApproval = "guardrail_approval"
-	KindRunFailed         = "run_failed"
-	KindReviewVerdict     = "review_verdict"
-	KindPRMerged          = "pr_merged"
-	KindLessonProposed    = "lesson_proposed"
-	KindDispatchPaused    = "dispatch_paused"
+	// KindInputSuggested is a drafted answer on a waiting question
+	// (suggest_input, docs/design/manager.md §4.5): Slack posts it in the
+	// question's thread, ready to send.
+	KindInputSuggested = "input_suggested"
+	KindRunFailed      = "run_failed"
+	KindReviewVerdict  = "review_verdict"
+	KindPRMerged       = "pr_merged"
+	KindLessonProposed = "lesson_proposed"
+	// KindBriefProposed is a project brief proposal waiting for review: an
+	// answer the manager keeps using was proposed for the brief
+	// (docs/design/manager.md §5). Like a lesson, off by default and
+	// batched.
+	KindBriefProposed  = "brief_proposed"
+	KindDispatchPaused = "dispatch_paused"
+	// KindNeedsPerson is a needs-person item (#389): something a person
+	// should look at while the issue keeps running (only a PR lane's round
+	// cap raises one). On by default, never urgent (batched into a digest).
+	KindNeedsPerson = "needs_person"
+	// KindHalted is a daemon's halt (#375): who halted it, why and which
+	// workers it stopped. Urgent, on by default.
+	KindHalted = "halted"
+	// KindIssueStopped is a person's stop of one issue with a reason (#375):
+	// who and why. On by default.
+	KindIssueStopped = "issue_stopped"
 )
 
 // NotificationKinds lists every notification kind, in display order.
 var NotificationKinds = []string{
-	KindInputRequired, KindGuardrailApproval, KindRunFailed, KindReviewVerdict,
-	KindPRMerged, KindLessonProposed, KindDispatchPaused,
+	KindInputRequired, KindGuardrailApproval, KindInputSuggested, KindNeedsPerson, KindRunFailed, KindReviewVerdict,
+	KindPRMerged, KindLessonProposed, KindBriefProposed, KindDispatchPaused, KindHalted, KindIssueStopped,
 }
 
 // urgentKinds are delivered at once and never batched into a digest.
-var urgentKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true}
+var urgentKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindInputSuggested: true, KindHalted: true}
+
+// defaultRoutes are kinds whose built-in route is a few channels, not all
+// or none: a drafted answer goes to Slack, where it arrives ready to send;
+// the question itself already reached every channel.
+var defaultRoutes = map[string][]string{KindInputSuggested: {ChannelSlack}}
 
 // defaultOnKinds go to every enabled channel unless a project says
 // otherwise; every other kind is off by default.
-var defaultOnKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindRunFailed: true}
+var defaultOnKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindNeedsPerson: true, KindRunFailed: true,
+	KindHalted: true, KindIssueStopped: true}
 
 // IsUrgentKind reports whether kind is delivered at once, never batched.
 func IsUrgentKind(kind string) bool { return urgentKinds[kind] }
@@ -107,8 +132,8 @@ type ProjectNotificationSettings struct {
 }
 
 // DefaultNotificationSettings is the built-in configuration: input
-// required, guardrail approval and run failed go to every channel; the
-// other kinds are off.
+// required, guardrail approval, needs person and run failed go to every
+// channel, a drafted answer to Slack; the other kinds are off.
 func DefaultNotificationSettings() NotificationSettings {
 	s := NotificationSettings{}
 	s.normalize()
@@ -139,6 +164,9 @@ func (s *NotificationSettings) normalize() {
 			s.Defaults[k] = []string{}
 			if defaultOnKinds[k] {
 				s.Defaults[k] = slices.Clone(ChannelNames)
+			}
+			if chs, ok := defaultRoutes[k]; ok {
+				s.Defaults[k] = slices.Clone(chs)
 			}
 		}
 	}
@@ -299,6 +327,8 @@ func NotificationKindOf(ev Event) string {
 			return KindGuardrailApproval
 		}
 		return KindInputRequired
+	case "input_suggested":
+		return KindInputSuggested
 	case "run_failed":
 		return KindRunFailed
 	case "review_verdict":
@@ -307,8 +337,16 @@ func NotificationKindOf(ev Event) string {
 		return KindPRMerged
 	case "lesson_proposed":
 		return KindLessonProposed
+	case "brief_proposed":
+		return KindBriefProposed
 	case "dispatch_paused":
 		return KindDispatchPaused
+	case "needs_person":
+		return KindNeedsPerson
+	case "halted":
+		return KindHalted
+	case "issue_stopped":
+		return KindIssueStopped
 	}
 	return ""
 }

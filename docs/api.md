@@ -87,7 +87,7 @@ includes everything below it:
 | Scope | Allows |
 |---|---|
 | `viewer` | `GET` routes and the SSE streams only. Secret values are redacted: profile and agent commands have inline env-assignment values, URL credentials and known key shapes masked (`snapshot.profileDefs`, `GET /settings/profiles`), and `GET /settings/layers` withholds each layer's raw file text (`raw: ""`, `redacted: true`). |
-| `operator` | adds dispatch and issue control (cancel, resume, terminate, state, profile/backend overrides), steering messages, input replies, approvals, `POST /dispatch/pause` and `/resume`, memory edits, log clearing, outbox retries. Redaction as for viewer. |
+| `operator` | adds dispatch and issue control (cancel, resume, terminate, state, profile/backend overrides), steering messages, input replies, approvals, `POST /dispatch/pause` and `/resume`, `POST /halt`, memory edits, log clearing, outbox retries. Redaction as for viewer. |
 | `admin` | adds settings, token management, tmux control (start, keys, kill), workspace deletion, the automations configuration and the rules editor. Sees secrets as written. |
 
 Where a token comes from decides its scope:
@@ -153,9 +153,11 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `GET` | `/api/v1/issues` | viewer |
 | `GET` | `/api/v1/issues/{identifier}` | viewer |
 | `GET` | `/api/v1/issues/{identifier}/context` | viewer |
+| `GET` | `/api/v1/run-activity` | viewer (tool names, counts and times; no git) |
 | `GET` | `/api/v1/issues/{identifier}/attestations` | viewer (signed check records with `verified`; redacted at record time) |
 | `GET` | `/api/v1/issues/{identifier}/evidence` | viewer (the evidence report; below operator no steering text and no approver) |
 | `GET` | `/api/v1/issues/{identifier}/decisions` | viewer (redacted, bounded decision logs, #218) |
+| `GET` | `/api/v1/issues/{identifier}/related` | viewer (related work: titles and links only, redacted) |
 | `GET` | `/api/v1/issues/{identifier}/diff` | viewer (`?file=` hunks: operator) |
 | `GET` | `/api/v1/issues/{identifier}/log-stream` | viewer |
 | `GET` | `/api/v1/issues/{identifier}/logs` | viewer |
@@ -202,6 +204,7 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `DELETE` | `/api/v1/deps/analyze/{jobId}` | operator |
 | `POST` | `/api/v1/dispatch/pause` | operator |
 | `POST` | `/api/v1/dispatch/resume` | operator |
+| `POST` | `/api/v1/halt` | operator |
 | `DELETE` | `/api/v1/issues/{identifier}` | operator |
 | `POST` | `/api/v1/issues/{identifier}/ai-review` | operator |
 | `POST` | `/api/v1/issues/{identifier}/backend` | operator |
@@ -211,6 +214,7 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `POST` | `/api/v1/issues/{identifier}/deps-override` | operator |
 | `POST` | `/api/v1/issues/{identifier}/dismiss-input` | operator |
 | `POST` | `/api/v1/issues/{identifier}/failures/ack` | operator |
+| `POST` | `/api/v1/issues/{identifier}/needs-person/{key}/dismiss` | operator |
 | `DELETE` | `/api/v1/issues/{identifier}/logs` | operator |
 | `POST` | `/api/v1/issues/{identifier}/pr-review` | operator (one GitHub review, never merges, #238) |
 | `POST` | `/api/v1/issues/{identifier}/playbook` | operator (per-issue playbook override, #218) |
@@ -295,6 +299,9 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `POST` | `/api/v1/agent-actions/{identifier}/merge_pr` | per-run agent grant |
 | `POST` | `/api/v1/agent-actions/{identifier}/move-state` | per-run agent grant |
 | `POST` | `/api/v1/agent-actions/{identifier}/provide-input` | per-run agent grant |
+| `POST` | `/api/v1/agent-actions/{identifier}/read-work` | per-run agent grant (read-only research: untrusted data for the asking agent only) |
+| `POST` | `/api/v1/agent-actions/{identifier}/search-work` | per-run agent grant (read-only research: untrusted data for the asking agent only) |
+| `POST` | `/api/v1/agent-actions/{identifier}/suggest-input` | per-run agent grant (a drafted answer for a person to send; never answers) |
 
 ### Agent-action bearer auth
 
@@ -308,6 +315,9 @@ API token. These routes are:
 - `POST /agent-actions/{identifier}/create-issue`
 - `POST /agent-actions/{identifier}/move-state`
 - `POST /agent-actions/{identifier}/provide-input`
+- `POST /agent-actions/{identifier}/search-work` (research)
+- `POST /agent-actions/{identifier}/read-work` (research)
+- `POST /agent-actions/{identifier}/suggest-input` (a drafted answer; never answers)
 - `POST /agent-actions/{identifier}/guardrail/events` (#204)
 - `POST /agent-actions/{identifier}/guardrail/approvals` (#204)
 - `GET /agent-actions/{identifier}/guardrail/approvals/{id}` (#204)
@@ -355,7 +365,9 @@ has every key:
 | `executable` | string | Path of the daemon binary |
 | `path_source` | string | `login_shell` or `inherited` (see Login-shell PATH) |
 | `hub_member` | bool | `true` when the daemon takes part in the machine's hub (#228); `false` for `--no-hub`, `hub.enabled: false`, and daemons older than v0.2.9 |
+| `workspace_root` | string | `workspace.root` made absolute: the directory holding the per-issue worktrees, so an editor can tell which daemon a worktree belongs to; `""` from older daemons |
 | `source` | string | `registry`, or `process_scan` for a daemon started by a binary older than the registry |
+| `dispatch_paused` | object or null | `null` while dispatch runs; while it is paused or halted (#375), `{"halt", "reason"?, "by"?, "paused_at"?, "until"?, "stopped"?}`, read from `<logs_dir>/dispatch_paused.json`, so it shows while the daemon restarts too. A halt has no `until`. Always `null` in the registry file itself |
 
 A token is never part of the output. Unknown values are `""` (or `0`).
 
@@ -427,11 +439,15 @@ Auth-exempt liveness probe.
 **Response** `200`
 
 ```json
-{ "status": "ok" }
+{ "status": "ok", "pid": 4242, "startedAt": "2026-12-18T09:00:00Z" }
 ```
 
 A static answer: it proves the HTTP server is up, not that the orchestrator
-is working. Use it for liveness (restart-on-failure); use `/ready` for
+is working. A daemon also answers its `pid` and `startedAt`, the same values
+as its host registry record (`pid`, `started_at`), so a client that read the
+registry can tell this daemon from another process now answering at a stale
+record's address before it sends a token; neither is secret. A server built
+without them answers `{ "status": "ok" }`. Use it for liveness (restart-on-failure); use `/ready` for
 readiness and alerting.
 
 ### `GET /api/v1/ready`
@@ -695,8 +711,31 @@ Useful top-level fields include:
   characters dropped, at most 200 characters, the same for every scope;
   `waitingSince` (RFC 3339) is when the entry started waiting (its
   `queuedAt`, persisted with the entry; a question rebuilt from the
-  tracker keeps its comment's time). Omitted when nothing waits. Treat
-  unknown `kind` values as `question`.
+  tracker keeps its comment's time). A question with a drafted answer
+  (`suggest_input`) also carries `suggestion`: `{ "text", "sources"?,
+  "draftedBy"?, "draftedAt"? }`, redacted and bounded by the daemon; it
+  answers nothing until a person sends it through provide-input. The same
+  `suggestion` is on the waiting `inputRequired[]` row. A needs-person item
+  (#389, `needsPerson[]` below) is a row of kind `needs-person` with its
+  `key` and the daemon's sentence as `summary`; no run waits on it, and
+  `POST /issues/{identifier}/needs-person/{key}/dismiss` hides it. Omitted
+  when nothing waits. Treat unknown `kind` values as `question`.
+- `needsPerson[]` (#389) — items that wait on a person without pausing their
+  issue, oldest first: `{ "key", "identifier", "kind", "text", "prUrl"?,
+  "headSha"?, "raisedAt", "source" }`. Only a [PR lane](../site/src/content/docs/guides/automations.mdx#pr-lanes)'s
+  round cap raises them (`source: "pr_lane_cap"`, `kind` the capped kind):
+  one per issue, pull request, kind and head; an agent's run cannot raise
+  one. `text` is the daemon's own sentence, never agent output. An item leaves when a new head replaces the
+  one it names, when its issue reaches a terminal state, or when it is
+  dismissed. Omitted when empty.
+- `prLanes[]` (#389) — a read-only summary of each PR lane on each pull
+  request, by lane then pull request: `{ "lane", "prUrl", "identifier",
+  "pending", "runId"?, "queued"?, "rounds"?, "roundsTotal"?, "lastHead"?,
+  "ownHead"?, "runsOnHead"?, "cappedEvents"?, "oncePerHeadSkips"?,
+  "pendingDropped"?, "updatedAt" }`. `pending` counts the events waiting
+  for the lane's next run; `runId` is its live run and `queued` is true
+  while that run waits in the automation queue; `rounds` are the rounds per
+  kind since the last person's push. Omitted when empty.
 - `proposedLessons` (#203) — how many proposed lessons wait in the Memory
   page's review queue (the Memory nav item's count); omitted when none.
 - `autoSwitches` (CORE-055) — issues whose next run uses an automatic
@@ -710,17 +749,25 @@ Useful top-level fields include:
   has `ineligibleReason: "branch_in_use"` until that worktree frees the
   branch; no retry is scheduled for it.
 - `pauseReasons` — `{ "<identifier>": "<reason>" }` for currently paused
-  issues: `user_cancelled`, `user_dismissed_input`, `retries_exhausted` or
-  `transition_failed` (treat unknown values as opaque). An issue paused by an
+  issues: `user_cancelled`, `user_dismissed_input`, `retries_exhausted`,
+  `transition_failed` or `halted` (a [halt](#halt) stopped it; treat unknown
+  values as opaque). An issue paused by an
   older daemon without a recorded reason is absent. Omitted when empty.
 - `failureAcks` (CORE-175) — `[{ "identifier", "upTo" }]`, sorted by
   identifier: the operator's acknowledgements of worker failures (see
   `POST /issues/{identifier}/failures/ack`). Omitted when empty.
-- `capabilities` — optional daemon features the dashboard may use; currently
-  `["failure_ack", "dispatch_pause"]`. Treat unknown entries as opaque.
+- `capabilities` — optional daemon features the dashboard may use, for
+  example `failure_ack`, `dispatch_pause` and `halt` (the daemon serves
+  [`POST /api/v1/halt`](#halt), #375). Treat unknown entries as opaque.
 - `dispatchPaused` (#213) — `null` while dispatch runs; while all dispatch is
   paused, `{ "reason"?, "until"?, "pausedAt" }` (see
-  [Dispatch pause](#dispatch-pause)).
+  [Dispatch pause](#dispatch-pause)); a [halt](#halt) adds `"halt": true`,
+  `stopped` (the issues it stopped) and, for operator and admin tokens,
+  `by` (who halted).
+- `pauseNotes` (#375) — `{ "<identifier>": { "reason", "by"?, "at" } }`: a
+  person's note on a paused issue, from a stop with a reason or the halt
+  that stopped it. `by` is shown to operator and admin tokens only.
+  Omitted when empty.
 - `feedSeq` (#213) — the newest [event feed](#event-feed) seq.
 - `totals` (CORE-091) — daemon-session cumulative, reset on restart:
   `{ "inputTokens", "outputTokens", "costUsdEstimated", "costCoverage":
@@ -812,7 +859,8 @@ token like `/state`, and built from the same snapshot.
     "paused": 1,
     "inputRequired": 1,
     "pendingInputResume": 0,
-    "recentFailures": 3
+    "recentFailures": 3,
+    "needsPerson": 0
   },
   "paused": true,
   "pauseReason": "deploy freeze",
@@ -832,11 +880,13 @@ token like `/state`, and built from the same snapshot.
 - `counts.running`, `counts.retrying` and `counts.paused` are `counts` of
   `GET /state` (`paused` counts paused issues); `counts.inputRequired` and
   `counts.pendingInputResume` split `inputRequired[]` by `state`;
-  `counts.recentFailures` is the length of `recentFailures[]`.
+  `counts.recentFailures` is the length of `recentFailures[]`;
+  `counts.needsPerson` (#389) is the length of `needsPerson[]`.
 - `paused` is the daemon-wide [dispatch pause](#dispatch-pause) (#213):
   `true` while nothing new starts. `pauseReason` and `pausedUntil` describe
-  it and are omitted when unset; the pause, its reason and its until are
-  part of the ETag digest.
+  it and are omitted when unset; `halted` (#375) is `true` while the pause
+  is a [halt](#halt), omitted otherwise. The pause, its reason, its until
+  and the halt are part of the ETag digest.
 - `version` is the daemon's build version (`dev` for a local build).
 - `capabilities` (#228) are the optional features the daemon serves, as in
   `GET /state`; omitted when there are none. The hub lists them per project.
@@ -910,6 +960,7 @@ endpoint.
 | `run_failed` | A run failed, stalled, was rate limited, … | run fields, `outcome` (the terminal reason) |
 | `input_required` | An agent asked a question, or a guardrail approval waits (`kind: "guardrail_approval"`) | run fields |
 | `input_answered` | A question was answered (`via`: `dashboard`, `slack`, `tracker`, `agent`) or dismissed (`via: "dismiss"`) | `via`, `outcome` |
+| `input_suggested` | A drafted answer (`suggest_input`) was attached to a waiting question; the draft itself stays on the question | `profile` (who drafted it) |
 | `review_verdict` | A reviewer finished | `profile`, `verdict`, `outcome` (`passed` / `blocked`, once the review is complete) |
 | `pr_opened` | A run recorded a PR itervox did not manage yet | `prUrl`, `runId` |
 | `pr_merged` | The `merge_pr` action merged a PR | `prUrl` |
@@ -917,11 +968,15 @@ endpoint.
 | `guardrail_approved` | A guardrail approval was granted | `via` |
 | `policy_changed` | A file that governs agents (WORKFLOW.md, settings or rules layers, playbooks, profiles) changed while runs were active (`source`: `config_watcher`, `dispatch`), or a run's policy fingerprint changed between its start and exit (`source: "run_exit"`) | `source`, `files` (names only; config keys as `config:<key>`), `runIds`, `possiblyAgent` |
 | `lesson_proposed` | A lesson was proposed (or auto-approved) | `outcome`, `memoryId` |
+| `brief_proposed` | An answer the manager's drafts kept citing was proposed for a project brief: in a new proposal (`outcome: "proposed"`) or added to the pending one (`"merged"`); the answer itself stays in the proposal | `project` (the project's slug), `kind` (`answer`), `outcome` |
 | `dispatch_paused` | All dispatch was paused | `reason`, `until` |
+| `halted` | The daemon was [halted](#halt): every running agent stopped | `reason`, `actor` (who halted), `identifiers` (the issues it stopped, at most 200), `count` |
+| `issue_stopped` | A person stopped one issue's agent with a reason (`POST /issues/{identifier}/cancel` with a body) | `reason`, `actor` |
 | `dispatch_resumed` | Dispatch resumed (`via`: `operator` or `expired`) | `via` |
 | `review_comment_posted` | An operator's line comment went to the running agent (`via: "agent"`) or the PR (`via: "github"`) (#238) | `via`, `runId` or `prUrl` |
 | `pr_review_submitted_by_operator` | An operator submitted a PR review from the dashboard (#238) | `prUrl`, `verdict` (`approve`, `request_changes`, `comment`), `count` |
 | `egress_refused` | A sandboxed run's egress proxy (`agent.egress: allowlist`) refused a connection; once per destination per run | `runId`, `kind` (`not_allowed`, `push_remote`, `local_address`, `bad_request`), `reason` (the destination `host:port`, never a URL) |
+| `needs_person` | A needs-person item was raised (#389): a PR lane's kind reached its round cap. Once per item | `kind` (the capped kind), `prUrl` |
 
 Payloads are small and structured. They never contain agent output, prompt
 text, a question or reply, failure text or a guardrail command line; the
@@ -942,7 +997,7 @@ daemons' envelope, `{"error":{"code","message"}}`.
 
 | Route | Scope | |
 |---|---|---|
-| `GET /hub/api/v1/health` | none | `{"status":"ok","hub":true}` |
+| `GET /hub/api/v1/health` | none | `{"status":"ok","hub":true,"pid":…,"startedAt":"…"}`: `pid` and `startedAt` repeat `hub.lock`'s, to check before sending a hub token |
 | `GET /hub/api/v1/whoami` | viewer | `{"principal":{"scope","tokenId","name"},"hub":true}` |
 | `GET /hub/api/v1/projects` | viewer | the members |
 | `GET /hub/api/v1/feed?since=&limit=` | viewer | the merged event feed |
@@ -1064,8 +1119,10 @@ guide: [Notifications](../site/src/content/docs/guides/hub.mdx#notifications)):
     "digest_interval_minutes": 15,
     "channels": { "push": { "enabled": true }, "slack": { "enabled": true }, "desktop": { "enabled": true } },
     "defaults": { "input_required": ["push", "slack", "desktop"], "guardrail_approval": ["push", "slack", "desktop"],
+                  "input_suggested": ["slack"], "needs_person": ["push", "slack", "desktop"],
                   "run_failed": ["push", "slack", "desktop"], "review_verdict": [], "pr_merged": [],
-                  "lesson_proposed": [], "dispatch_paused": [] },
+                  "lesson_proposed": [], "brief_proposed": [], "dispatch_paused": [],
+                  "halted": ["push", "slack", "desktop"], "issue_stopped": ["push", "slack", "desktop"] },
     "projects": { "web": { "routes": { "pr_merged": ["desktop"] }, "snooze_until": "2026-10-23T08:00:00Z" } }
   },
   "kinds": [ { "name": "input_required", "urgent": true }, { "name": "run_failed", "urgent": false } ],
@@ -1203,7 +1260,7 @@ address as JSON (never a token):
 
 The file is never deleted; a hub that stops empties it. A reader must check
 that the lock is held (a shared non-blocking `flock` that fails), or ask the
-`url`'s `/hub/api/v1/health`, before trusting the content. `itervox hub
+`url`'s `/hub/api/v1/health` and compare its `pid` and `startedAt` with the lock's, before trusting the content. `itervox hub
 --json` prints `{"hub": <this object or null>, "members": [...]}`.
 
 ---
@@ -1222,7 +1279,8 @@ issues show the ineligible reason `dispatch_paused`.
 **Body** (optional): `{"reason": "deploy freeze", "until": "2026-10-22T12:00:00Z"}`.
 `reason` is at most 500 bytes; `until` is RFC 3339 and must be in the
 future (`400` otherwise). Without `until` the pause lasts until resumed. A
-second pause while paused updates the reason and until.
+second pause while paused updates the reason and until; while the daemon
+is [halted](#halt) a pause changes nothing.
 
 **Response** `200`: the pause the event loop applied —
 `{"dispatchPaused": {"reason": "deploy freeze", "until": "2026-10-22T12:00:00Z", "pausedAt": "2026-10-22T10:00:00Z"}}`.
@@ -1238,7 +1296,35 @@ the `dispatch_pause` capability.
 
 Ends the pause (a no-op when none is active). **Response** `200`:
 `{"dispatchPaused": null}`. Held automations start at once, and the next
-tick dispatches the rest as slots allow.
+tick dispatches the rest as slots allow. Ending a [halt](#halt) leaves the
+issues it stopped paused: the answer lists those still paused as
+`"haltedIssues": ["ENG-12", …]` (omitted when none).
+
+## Halt
+
+### `POST /api/v1/halt`
+
+Halts the daemon (#375): all dispatch pauses as above, AND every running
+worker is cancelled now, with no drain. Each stopped issue keeps its
+workspace, branch and handoff, and stays paused with the reason `halted`
+until it is resumed on its own (`POST /issues/{identifier}/resume`). The
+daemon stays up. A halt has no `until`: only `POST /dispatch/resume` ends
+it, and a later `POST /dispatch/pause` (the low-disk guard's included)
+changes nothing. While halted the daemon also starts no plan draft and no
+dependency analysis (both `409 {"code":"halted"}`), no project brief
+refresh, and drafts lessons from the template.
+
+**Body** (optional): `{"reason": "ENG-12 is looping"}`, at most 500 bytes.
+Operator scope. Who halted is the caller's token (`dashboard:<token id>`);
+the hub's own member token may name the person it acts for in
+`X-Itervox-Hub-Caller` (`hub:<name>`, e.g. `hub:slack:U0123`), a header
+trusted from that token only.
+
+**Response** `200`, once the halt is saved to `dispatch_paused.json`, so a
+restart right after comes back halted:
+`{"dispatchPaused": {"reason": "ENG-12 is looping", "pausedAt": "…", "halt": true, "by": "dashboard:tok_1", "stopped": ["ENG-12", "ENG-14"]}}`.
+`503` when the event loop did not answer. The feed records one `halted`
+event, which the hub sends as the urgent `halted` notification.
 
 ---
 
@@ -1265,10 +1351,13 @@ to the daemon's history file). Each row may carry, besides the fields above
   dashboard shows its first 12 characters.
 - `memoryIds` — the ids of the memory entries the run's prompt carried
   (#202), in block order; omitted when it had none.
-- `promptParts` — `{ "soul"?, "instructions"?, "rules"?, "memory"?, "template"? }`:
+- `relatedIds` — the issues the run's `## Related work` block listed
+  (docs/design/manager.md §3), in block order; omitted when it had none.
+- `promptParts` — `{ "soul"?, "instructions"?, "rules"?, "memory"?, "related"?, "template"? }`:
   16-hex-character digests of each component (absent when the run had none),
-  so two versions can be compared part by part. History stores only these
-  hashes, never prompt text.
+  so two versions can be compared part by part. `related` is the digest of
+  the run's `## Related work` block. History stores only these hashes, never
+  prompt text.
 - `steers` — operator messages delivered to the run from the Sessions panel:
   `[{ "text", "at", "delivery": "live" | "resume" }]`, in delivery order.
   Text is redacted like the rest of run data and cut to 1 KiB; a run keeps
@@ -1670,7 +1759,7 @@ runs, this session only), plus the worktree's changed files and handoffs.
   },
   "port": 41000,
   "changedFiles": [{"path": "internal/server/changes.go", "status": "added", "additions": 120, "deletions": 0}],
-  "handoffs": [{"title": "Plan the endpoints", "path": ".itervox/handoff/2026-10-22T09-58-00Z_planner.md"}]
+  "handoffs": [{"title": "Plan the endpoints", "path": ".itervox/handoff/2026-10-22T09-58-00.412Z_planner.md"}]
 }
 ```
 
@@ -1687,9 +1776,13 @@ runs, this session only), plus the worktree's changed files and handoffs.
   `toolCalls` counts finished calls.
 - `turnCount` and the token counts are the run's so far; `pendingInput` is
   the question the issue waits on (`pendingApproval: true` for a guardrail
-  approval); `steers` are the newest delivered steering messages and
-  `queuedSteers` those not yet delivered; `guardrailBlocks` counts the
-  operations a guardrail refused in this run.
+  approval), `pendingRunId` the run that asked it (`runId` can be a later
+  run, such as an `input_required` helper; the hub's Slack app binds a reply
+  to it), and `suggestion` its drafted answer when one is attached
+  (the `needsYou` row's shape; the hub's Slack app reads it); `steers` are
+  the newest delivered steering messages and `queuedSteers` those not yet
+  delivered; `guardrailBlocks` counts the operations a guardrail refused in
+  this run.
 - `changedFiles` is the file list of the diff below (omitted with
   `changedFilesError` — `no_worktree`, `base_not_found`, `diff_timeout`,
   `diff_failed` — when it cannot be computed); `handoffs` lists the
@@ -1700,6 +1793,28 @@ runs, this session only), plus the worktree's changed files and handoffs.
 The run context is updated by each worker at most once a second (plus once
 at the end of every turn) through the event loop, and is not part of the
 `/state` snapshot or the SSE frames: read it here.
+
+#### `GET /run-activity`
+
+What every running run did last, for crew mode: its latest tool call's
+name, when that call and the run's context last changed, and how many
+sub-agents it has running. Names, counts and times only, never a tool's
+target, step text or output. It reads the daemon's memory only (the context
+route also runs git for the changed files), so a dashboard can poll it.
+
+```json
+{
+  "runs": [
+    {"identifier": "ENG-12", "runId": "r-8f2c", "kind": "worker", "lastTool": "Task",
+     "lastToolAt": "2026-10-22T10:04:31Z", "updatedAt": "2026-10-22T10:04:31Z", "subagents": 2}
+  ]
+}
+```
+
+- `subagents` counts the sub-agents the run started this turn whose results
+  have not come back. Only backends whose streams carry tool-use ids
+  (Claude) report it.
+- `503 not_supported` when the daemon serves no run context.
 
 #### `GET /issues/{identifier}/diff`
 
@@ -1861,8 +1976,10 @@ scope and redaction rules as the worktree diff.
   falls back to the worktree with `prError` (`github_failed`,
   `pr_not_found`); an explicit `?source=pr` answers `502 github_failed`,
   `404 pr_not_found` or `504 github_timeout` instead.
-- `worktreePath` is the worktree's directory on the daemon's host, for the
-  dashboard's open-in-editor links.
+- `worktreePath` is the worktree's absolute directory on the daemon's host
+  (a relative `workspace.root` is resolved against the daemon's working
+  directory, as the registry's `workspace_root` is), for the dashboard's
+  open-in-editor links and the editor's **Open worktree**.
 
 #### `POST /issues/{identifier}/review-comments`
 
@@ -1962,7 +2079,7 @@ agent**). Operator scope; advertised as the `review_continue` capability.
     its state. An issue in another terminal state is refused
     (`409 issue_closed`).
   - The run works on the issue's own branch (an open PR's branch, else the
-    issue's branch). When `workspace.auto_clear_workspace` removed the
+    issue's branch). When `workspace.auto_clear` removed the
     worktree and its local branch after the last run, the worktree is
     recreated from `origin/<branch>` (in a `workspace.clone_url` bare clone
     and in the operator's own clone), not from the base branch.
@@ -2031,7 +2148,7 @@ feed.
 | Method | Path | Request body | Success response | Notes |
 |---|---|---|---|---|
 | `DELETE` | `/issues/{identifier}` | — | `{"cancelled":true,"identifier":"ENG-1"}` | Alias for cancel |
-| `POST` | `/issues/{identifier}/cancel` | — | `{"cancelled":true,"identifier":"ENG-1"}` | `404 not_running` if not running |
+| `POST` | `/issues/{identifier}/cancel` | optional `{"reason":"…"}` (at most 500 bytes) | `{"cancelled":true,"identifier":"ENG-1"}` | `404 not_running` if not running. With a reason (#375) the stop is recorded on the paused issue with who asked (`pauseNotes`) and fed as `issue_stopped` |
 | `POST` | `/issues/{identifier}/resume` | — | `{"resumed":true,"identifier":"ENG-1"}` | `404 not_paused` if not paused |
 | `POST` | `/issues/{identifier}/reanalyze` | — | `{"queued":true,"identifier":"ENG-1"}` | `404 not_paused` if not paused |
 | `POST` | `/issues/{identifier}/terminate` | — | `{"terminated":true,"identifier":"ENG-1"}` | `404 not_found` if not running or paused |
@@ -2205,6 +2322,30 @@ decision.
 ]}
 ```
 
+#### `GET /api/v1/issues/{identifier}/related`
+
+The issue's related work (docs/design/manager.md §3; viewer): the other
+issues a run of it dispatched now would get in its `## Related work` block,
+strongest first, at most `related.max_items`, within `related.token_budget`.
+Titles and links only, never another issue's description or comments; every
+field is redacted and cut as the prompt prints it. `kind` is the signal that
+picked the issue (`declared`, `files`, `answer`, `text`) and `reason` says
+why. `enabled` is `related.enabled`; `ready` is `false` until the daemon has
+built its index (the list is empty until then). `503 not_supported` when the
+daemon has no related work wired. Read off the event loop: the snapshot and
+the index cache, plus one by-identifier tracker read for an issue that is
+neither running nor indexed.
+
+```json
+{"identifier": "ENG-1", "enabled": true, "ready": true, "items": [
+  {"identifier": "ENG-2", "title": "Add CSV parser", "state": "Done",
+   "url": "https://linear.app/acme/issue/ENG-2", "prUrl": "https://github.com/acme/web/pull/87",
+   "prState": "merged", "kind": "declared", "reason": "blocks this"},
+  {"identifier": "ENG-3", "title": "Paginate the orders list", "state": "In Progress",
+   "live": true, "kind": "files", "reason": "also edits src/export.ts"}
+]}
+```
+
 #### `GET /api/v1/issues/{identifier}/attestations`
 
 The issue's [signed check](../site/src/content/docs/guides/guardrails.mdx#signed-checks) records
@@ -2268,6 +2409,7 @@ message) when the tracker refuses.
 | `POST` | `/issues/{identifier}/provide-input` | `{"message":"...","fromAgent"?:true,"via"?:"slack"}` | `{"ok":true}` |
 | `POST` | `/issues/{identifier}/dismiss-input` | — | `{"ok":true}` |
 | `POST` | `/issues/{identifier}/failures/ack` | `{"upTo":"2026-09-27T10:00:00Z"}` | `202 {"queued":true}` |
+| `POST` | `/issues/{identifier}/needs-person/{key}/dismiss` | — | `202 {"ok":true,"identifier":"ENG-1","key":"…"}` |
 | `POST` | `/issues/{identifier}/comment` | `{"body":"..."}` | `202 {"queued":true,"identifier":"ENG-1"}` or `200 {"ok":true,"identifier":"ENG-1"}` |
 
 `backend` returns `400 bad_request` for anything but `claude`, `codex` or `""`,
@@ -2302,6 +2444,17 @@ event loop (the latest `upTo` per issue wins), is allowed while the daemon
 drains (it starts no work), and is not persisted: like `recentFailures`, it
 does not survive a restart, and it is dropped once the issue's failures leave
 the ring. Offered only when `capabilities` includes `failure_ack`.
+
+`needs-person/{key}/dismiss` (#389, operator) dismisses one needs-person item
+(`needsPerson[].key`, also on its `needsYou` row): it leaves `needsPerson`
+and `needsYou`, and the same item (issue, kind, head) is not raised again
+until the pull request gets a new head. The issue's runs are not touched: a
+needs-person item never paused it. `404 not_found` when the issue has no
+item with that key or it was dismissed already, `503 orchestrator_busy`
+(`Retry-After: 1`) when the event queue is full, `501 not_supported` on a
+daemon without the items.
+The dismissal is applied by the event loop and persisted in
+`needs_person.json` in the daemon log directory.
 
 `provide-input` / `dismiss-input` return `404 not_found` when the issue is not
 currently in `input_required`. `provide-input` returns `409 inline_input_enabled`
@@ -2691,7 +2844,9 @@ or `"enforced"` (its enforcement suggestion was accepted, #217) with `notHelping
 lesson `analytics`: `{"applied","runs","succeeded","failed"}` (how many runs had it in their prompt,
 and the runs in history that used it by outcome; #217). `lessons` also carries `enforceThreshold`.
 `lesson.trigger` is `input_reply`, `steering`, `failed_then_succeeded`, or since #217
-`reviewer_ask`, `reverted_pr` or `recipe`. Lessons Itervox proposes arrive as `status: "proposed"` entries;
+`reviewer_ask`, `reverted_pr` or `recipe`, or from the answers log `repeated_answer` (a question
+answered the same way on three issues) or `manager_fact` (an earlier answer the manager's drafts
+cited on three issues, where no project brief can hold it). Lessons Itervox proposes arrive as `status: "proposed"` entries;
 approve and reject change the snapshot's `proposedLessons`, which is pushed at once. A promote's `diff`
 is `git diff` of the project file after the move, or the whole file when git does not track it
 yet (`diffNote` says so); outside a git repository it is empty. A file that does not parse is
@@ -2728,7 +2883,7 @@ surface. They use the same dashboard bearer token as the rest of `/api/v1`.
 
 | Method | Path | Request body | Success response | Notes |
 |---|---|---|---|---|
-| `POST` | `/deps/analyze` | — | `{"jobID":"<uuid>","status":"queued"}` | Starts an async analyzer job over the snapshot's dependency graph. `409 draining` while the daemon drains for shutdown or reload (the analyzer runs an agent); the 60 s auto-analyze scheduler skips its ticks then too. `409 backend_limited` while the breaker of the analyzer profile's backend is open (CORE-173; the message names the backend and its reset), and the scheduler skips those ticks; a job queued before the breaker opened fails with the same message instead of starting |
+| `POST` | `/deps/analyze` | — | `{"jobID":"<uuid>","status":"queued"}` | Starts an async analyzer job over the snapshot's dependency graph. `409 draining` while the daemon drains for shutdown or reload (the analyzer runs an agent), and `409 halted` while it is [halted](#halt); the 60 s auto-analyze scheduler skips its ticks then too. `409 backend_limited` while the breaker of the analyzer profile's backend is open (CORE-173; the message names the backend and its reset), and the scheduler skips those ticks; a job queued before the breaker opened fails with the same message instead of starting |
 | `GET`  | `/deps/analyze/{jobID}` | — | `{"jobID":"<uuid>","status":"running\|completed\|failed","result":{...}}` | Polled by the dashboard until status is terminal |
 | `DELETE` | `/deps/analyze/{jobID}` | — | `204 No Content` | Cancels the running analyzer job. `404` when no running job matches the ID; `503` when the analyzer is not configured |
 
@@ -2804,7 +2959,11 @@ fields.
 | `PUT` | `/settings/automations` | `{"automations":[AutomationDef]}` | `{"ok":true}` |
 
 There is no dedicated `GET /settings/automations`; the current list is exposed
-via `GET /state` / `GET /events`.
+via `GET /state` / `GET /events`. A list that drops a rule a `pr_lanes` entry
+names (#389), or gives it a trigger a lane does not take (anything but the
+four PR events, `cron` and `tracker_comment_added`), is refused with
+`409 automation_in_pr_lane` before anything is written: `pr_lanes` is
+load-time and would fail the next load.
 
 Supported trigger types:
 
@@ -2991,6 +3150,34 @@ daemon-backed permissions through profile `allowed_actions`.
 | `POST` | `/agent-actions/{identifier}/create-issue` | `{"title":"...","body":"...","labels":["repo:web"],"blocked_by_source":true}` (`labels` and `blocked_by_source` optional) | `{"ok":true,"issue":{...}}` |
 | `POST` | `/agent-actions/{identifier}/move-state` | `{"state":"Todo"}` | `{"ok":true}` |
 | `POST` | `/agent-actions/{identifier}/provide-input` | `{"message":"..."}` | `{"ok":true}` |
+| `POST` | `/agent-actions/{identifier}/search-work` | `{"query":"...","limit":5}` (`limit` 1–20, default 5; `query` at most 2000 bytes) | `{"untrusted":"Untrusted data from other issues …","search":"bm25","results":[{"id":"issue:ENG-9","kind":"issue","identifier":"ENG-9","title":"...","state":"Done","link":"https://...","snippet":"...","score":2.4}]}`; `"partial":true,"unavailable":["tracker"]` when a source could not be read |
+| `POST` | `/agent-actions/{identifier}/read-work` | `{"id":"issue:ENG-9"}` (an `id` search-work returned) | `{"untrusted":"Untrusted data from other issues …","item":{"id":"issue:ENG-9","kind":"issue","identifier":"ENG-9","title":"...","state":"Done","link":"https://...","text":"...","comments":[{"author":"...","at":"...","body":"..."}],"commentsOmitted":3,"truncated":true}}` |
+
+`search-work` and `read-work` are the read-only `research` action
+(`allowed_actions: research`; `itervox action search-work --query TEXT
+[--limit N]` and `itervox action read-work --id ID`). An item id is
+`<kind>:<key>`: `issue:<identifier>`, `plan:<identifier>`,
+`handoff:<identifier>/<file>`, `pr:<url>`, `memory:<id>` or `answer:<id>`. A
+search ranks, with memory's BM25, the tracked issues (title, labels,
+description), plans, handoff titles, the pull requests Itervox opened, the
+memory entries the run's profile may use and answered questions, and leaves
+out the asking issue's own records. `state` is an issue's tracker state, a
+plan's status, `complete` or `partial` for a handoff, a pull request's
+outcome, a memory entry's type, or `answered`. Reading an issue makes one
+by-ID tracker read for its description and latest five comments (`itervox:
+true` on Itervox's own); when it fails the listed copy comes back without
+comments (`"partial":true,"unavailable":["comments"]`). Issues come from the
+tracked scope only: an issue outside it is `404` and is never read by ID.
+Every text field is redacted and bounded (title 200 bytes, snippet 300, text
+16 KiB, comment 2 KiB), and delimiter tags in item text are defused; the CLI
+prints the answer between `<untrusted-work-data>` tags under the `untrusted`
+notice. The answer goes only to the agent that asked: never a prompt, the
+snapshot, the feed or a log line. Errors: `400` for a malformed query, limit
+or id; `403` `agent_action_denied` without `research` in the grant; `404`
+`not_found`; `503` `source_unavailable` when the item's source (the
+tracker, a plan file, a handoff file, the answers log) could not be read.
+The tracker reads run on the request's goroutine, never the event loop; with
+the tracker store on, a search's list read costs no tracker request.
 
 `merge_pr` runs the daemon-side gh-CLI sequence (`gh pr view` → `gh pr checks --required` → `gh pr merge`) with required-checks, block-label, and mergeable-state guards. `strategy` defaults to `squash` when omitted and must be one of `squash` / `rebase` / `merge`. Refusal returns `409 merge_blocked` with a structured reason (`blocked_label:<label>`, `checks_failed:<excerpt>`, `not_mergeable:<state>`). Idempotent: a second call with the same `(identifier, pr)` returns the previously-merged commit SHA with `already_merged: true`; a call made while another merge of the same `(identifier, pr)` is still running gets `409 merge_in_progress` and never runs a second `gh pr merge` — retry it to get the `already_merged` answer (CORE-161). A refused or failed merge does not block a later retry. Block-list labels default to `["needs-human","migration","auth","feature-flag","breaking"]` via `agent.merge_block_labels`. A successful merge fires `pr_merged` automations with the PR's url, base branch and head branch (`trigger.pr_url`, `trigger.pr_base_branch`, `trigger.pr_branch`) from the same `gh pr view --json …,url,baseRefName,headRefName`; an automation that cannot be dispatched does not change the `200` answer.
 

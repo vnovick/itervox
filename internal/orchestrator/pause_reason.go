@@ -24,6 +24,7 @@ func clearPauseReason(state *State, identifier string) {
 		return
 	}
 	delete(state.PauseReasons, identifier)
+	delete(state.PauseNotes, identifier)
 }
 
 // transitionFailedIDs marks identifiers whose completion-state write failed,

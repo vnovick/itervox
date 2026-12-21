@@ -1,9 +1,12 @@
-// Shot for site/src/content/docs/guides/cross-review.mdx: the issue
-// detail's Review section after the Codex and the Claude reviewer ran.
+// Shots for site/src/content/docs/guides/cross-review.mdx: the issue
+// detail's Review section after the Codex and the Claude reviewer ran, and
+// the Agents page's Code Review Agent card (reviewer profile, auto-review).
 
 import { expect } from '@playwright/test';
 import { defineGuideShots } from './shoot';
 import { issueMocks, issueScenario } from './fixtures/issue-detail';
+import { agentsMocks } from './fixtures/agents';
+import { crossReviewAgentsScenario } from './fixtures/cross-review';
 import { makeIssue } from '../../src/test/fixtures/issues';
 
 const ID = 'DEMO-7';
@@ -61,5 +64,17 @@ defineGuideShots('cross-review', [
     route: `/?issue=${ID}`,
     ready: (p) => expect(p.getByText(/Blocked — 1 approve/)).toBeVisible(),
     crop: (p) => p.getByRole('region', { name: 'Review' }),
+  },
+  {
+    slug: '02-code-review-agent',
+    scenario: crossReviewAgentsScenario,
+    mocks: agentsMocks,
+    route: '/agents',
+    viewport: { width: 1440, height: 1100 },
+    ready: async (p) => {
+      await expect(p.locator('#reviewer-profile-select')).toHaveValue('reviewer-codex');
+      await expect(p.getByText('Auto-review after agent succeeds')).toBeVisible();
+    },
+    crop: (p) => p.locator('section[aria-labelledby="section-reviewer"]'),
   },
 ]);

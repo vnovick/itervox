@@ -5,6 +5,10 @@ import { ModelsCard } from '../Settings/ModelsCard';
 import { ProfilesCard } from '../Settings/ProfilesCard';
 import { ReviewerCard } from '../Settings/ReviewerCard';
 import { useSettingsPageData } from '../Settings/useSettingsPageData';
+import { CrewRoster } from './crew/CrewRoster';
+import { useOutcomes } from '../../queries/outcomes';
+import { recordFor, trackRecord } from './trackRecord';
+import { useMemo } from 'react';
 
 export default function Agents() {
   const {
@@ -24,6 +28,15 @@ export default function Agents() {
   // row, ?editProfile=<name> opens its editor.
   const [searchParams] = useSearchParams();
   const editProfile = searchParams.get('editProfile') ?? undefined;
+  // Every profile's last 7 days, in every mode (crew mode's cards share it).
+  const { data: outcomes } = useOutcomes('7d');
+  const records = useMemo(() => {
+    if (!outcomes) return undefined;
+    const rows = outcomes.profiles ?? [];
+    return Object.fromEntries(
+      Object.keys(profileDefs).map((name) => [name, trackRecord(recordFor(name, rows))]),
+    );
+  }, [outcomes, profileDefs]);
   useHashScroll(Object.keys(profileDefs).length);
 
   return (
@@ -41,6 +54,8 @@ export default function Agents() {
           </p>
         </div>
 
+        <CrewRoster profileDefs={profileDefs} />
+
         <ProfilesCard
           headingId="section-profiles"
           profileDefs={profileDefs}
@@ -50,6 +65,8 @@ export default function Agents() {
           supportedAgentActions={supportedAgentActions}
           trackerStates={trackerStateOptions}
           focusProfileName={editProfile}
+          records={records}
+          recordWindow="7 days"
         />
 
         <div className="grid gap-4 lg:grid-cols-2">

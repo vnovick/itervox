@@ -1,88 +1,64 @@
 ---
-title: The itervox hub (one URL for every project)
-description: The first daemon on a machine serves one dashboard, one scoped API proxy and one merged event feed for every project on it.
+title: See every project in one place
+description: One address for every Itervox project on your machine, with one sign-in and one list of what needs you.
+sidebar:
+  label: The hub
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
 
 Every project runs its own daemon, with its own port and token. The **hub**
-(v0.2.9, #228) gives you one place for all of them: one URL for your browser
-or phone, one token, one merged event feed. It is free and open source and
-runs on your own machine; nothing in it phones home.
+gives you one place for all of them: one address for your browser or phone,
+one token, one merged event feed and one set of notifications. It runs on
+your own machine, and nothing in it phones home.
 
-There is nothing to install. **The first daemon started on a machine becomes
-the hub**; every daemon started after it registers with it. When the hub's
-daemon stops, the next live daemon takes over within a few seconds.
+<GuideShot name="guides/hub/01-projects" eager alt="The hub page: three projects (acme-shop, acme-api, acme-docs), each with its path, version, running and needs-input counts and an Open dashboard button; tabs Projects, Notifications and Phones" caption="The hub lists every project on the machine, with what each one needs from you." />
 
-<GuideShot name="itervox-hub" alt="The hub page: three projects (acme-backend, acme-web, acme-docs), each with its version, running and needs-input counts and an Open dashboard button" caption="The hub lists every project on the machine, with what each one needs from you." />
+<Aside type="tip" title="In short">
+- **Nothing to install:** the first daemon started on a machine becomes the hub; the others join it. When it stops, the next live daemon takes over within a few seconds.
+- **Sign in once** with a hub token: `itervox token create --hub --name laptop --scope operator`.
+- **Open it** at `http://127.0.0.1:8089/hub/` (`itervox hub` prints the address).
+</Aside>
 
-## Quick start
+## Open the hub
 
-```bash
-# Start your projects as usual, in each project directory:
-itervox
+<Steps>
 
-# See the hub and its members:
-itervox hub
-# hub: http://127.0.0.1:8089/hub/ (pid 4182, itervox v0.2.9)
-# members (2):
-#   api   http://127.0.0.1:8090/  ~/code/api/WORKFLOW.md
-#   web   http://127.0.0.1:8091/  ~/code/web/WORKFLOW.md
+1. Start your projects as usual, each in its own directory:
 
-# Create a hub token (shown once):
-itervox token create --hub --name laptop --scope operator
-```
+   ```bash
+   itervox
+   ```
 
-Open `http://127.0.0.1:8089/hub/`, paste the hub token, and pick a project.
+2. See the hub and its members:
+
+   ```bash
+   itervox hub
+   # hub: http://127.0.0.1:8089/hub/ (pid 4182, itervox v0.2.9)
+   # members (2):
+   #   api   http://127.0.0.1:8090/  ~/code/api/WORKFLOW.md
+   #   web   http://127.0.0.1:8091/  ~/code/web/WORKFLOW.md
+   ```
+
+3. Create a hub token. It is shown once:
+
+   ```bash
+   itervox token create --hub --name laptop --scope operator
+   ```
+
+4. Open `http://127.0.0.1:8089/hub/`, paste the hub token, and pick a
+   project with **Open dashboard**.
+
+</Steps>
+
 Each project opens its usual dashboard at `/hub/p/<project>/`; a selector in
 the header switches projects or returns to the list.
 
 <GuideShot name="guides/hub/02-project-through-the-hub" alt="acme-shop's dashboard opened through the hub, with the project selector in the top bar next to the project name" caption={'A project\'s usual dashboard through the hub; the selector in the top bar switches projects.'} />
 
-## Who is the hub
-
-- Each daemon that takes part tries to take an exclusive lock on
-  `~/.itervox/daemons/hub.lock`, the directory `itervox status --all --json`
-  reads. The one that holds it is the hub.
-- The lock is a kernel `flock`: it is released the moment the hub's process
-  ends, `SIGKILL` included. The other daemons watch the lock file (fsnotify)
-  and retry it every second, so one of them takes over within about a second
-  of a crash and at once after a clean stop.
-- While it serves, the hub writes its address into `hub.lock` as JSON
-  (`pid`, `url`, `host`, `port`, `version`, `workflow`, `started_at`), which
-  is how `itervox hub` and the desktop app find it. It never holds a token.
-- The hub listens on `hub.bind:hub.port` (`127.0.0.1:8089`). If the port is
-  busy it takes the next free one and records it in `hub.lock`.
-
-**Members** are the live records in the daemon registry from daemons that
-take part. The hub refreshes them on every registry change and every 10 s.
-For each member it reads `GET /api/v1/summary` (health, version, counts,
-capabilities) and `GET /api/v1/route-scopes` (the member's route scope
-table).
-
-Project names are the project directory's name, lowercased (`My App` →
-`my-app`). Two projects with the same directory name both get a short suffix
-from their `WORKFLOW.md` path (`web-3fa1c2`), which never changes when other
-projects come and go.
-
-### Opting out
-
-- `itervox --no-hub` keeps a daemon out of the hub: it never becomes the hub
-  and is not listed. `hub.enabled: false` does the same from settings.
-- A daemon older than v0.2.9 does not register (its registry record has no
-  `hub_member`).
-- `itervox demo` never takes part.
-
-Hub settings are read at startup. Because the hub is machine-wide, put them
-in your user settings file, `~/.itervox/settings.jsonc`:
-
-```jsonc
-{
-  "hub": { "port": 8089, "bind": "127.0.0.1" }
-}
-```
-
-The daemon that wins the election uses its own values.
+The hub page opens on a given view with `?view=projects`,
+`?view=notifications` or `?view=phones`.
 
 ## Tokens and scopes
 
@@ -120,33 +96,102 @@ There is no bootstrap token and no unauthenticated mode: every hub route
 except `/hub/api/v1/health` and the dashboard's static files needs a hub
 token.
 
-## The proxy
+## Notifications
 
-`/hub/p/<project>/api/v1/...` is that project's API. For every request the
-hub:
+The hub turns the merged feed into notifications you control, per project:
+on your phone (`push`), in [Slack](/guides/slack/) (`slack`) and from the
+desktop app (`desktop`).
 
-1. authenticates the hub token (401 otherwise);
-2. looks the method and path up in the member's own route scope table;
-   a route the member does not declare is 404, and a path with encoded
-   slashes or dot segments is 400;
-3. refuses what is never proxied: agent-action and guardrail grant routes,
-   tracker webhooks (403 `not_proxied`), and member admin routes (403
-   `admin_route_not_proxied`);
-4. checks the hub token's scope against the route's (403
-   `insufficient_scope`, naming the scope in `X-Itervox-Required-Scope`);
-5. removes the caller's `Authorization`, `Cookie`, `Origin` and `Referer`
-   headers and adds its member token.
+<Steps>
 
-Server-sent event streams (`/events`, log streams) pass through as they
-happen. If a member refuses the hub's token, the hub answers 502 (never 401,
-which would sign your dashboard out) and gets a new token.
+1. Open **Hub → Notifications** with an admin hub token.
 
-A member running with `server.allow_unauthenticated: true` is listed and its
-events are merged, but it is not proxied: the hub could not cap a caller's
-scope on it. Open its own dashboard.
+2. For each project, switch each kind of event on or off per channel.
 
-WebSocket upgrades are not proxied (403 `terminal_not_proxied`), with one
-exception: the read-only live terminal below.
+3. Set the **Digest interval (minutes)**, and **Snooze…** a project if you
+   need quiet.
+
+4. Click **Save**, then **Send test** for a channel to check it.
+
+</Steps>
+
+<GuideShot name="guides/hub/03-notifications" alt="Hub Notifications: the digest interval, Send test buttons for Push, Slack and Desktop, and acme-api's matrix of event kinds against the Push, Slack and Desktop channels with a Snooze menu" caption="Hub → Notifications: the digest interval, a Send test per channel, and one routing matrix per project." />
+
+Or edit `~/.itervox/hub/notifications.json` (`0600`, schema
+[`notifications.schema.json`](https://itervox.dev/schema/notifications.schema.json))
+and restart the hub.
+
+**Kinds.** Each kind comes from a feed event:
+
+| Kind | Feed event | Default | Batched |
+|---|---|---|---|
+| `input_required` | `input_required` | every channel | never |
+| `guardrail_approval` | `input_required` with payload `kind: guardrail_approval` | every channel | never |
+| `input_suggested` | `input_suggested` (a drafted answer on a waiting question; with `hub.slack.drafts: personal`, Slack puts it in signed-in people's own message boxes) | `slack` | never |
+| `needs_person` | `needs_person` (a [PR lane](/guides/automations/#pr-lanes)'s kind reached its round cap: "ENG-12 needs a person (ci)"; the issue keeps running) | every channel | yes |
+| `run_failed` | `run_failed` | every channel | yes |
+| `review_verdict` | `review_verdict` | off | yes |
+| `pr_merged` | `pr_merged` | off | yes |
+| `lesson_proposed` | `lesson_proposed` | off | yes |
+| `brief_proposed` | `brief_proposed` (an answer the [manager](/guides/manager/) keeps using was proposed for a project brief: "web has a brief proposal to review") | off | yes |
+| `dispatch_paused` | `dispatch_paused` | off | yes |
+| `halted` | `halted` (a daemon was [halted](/guides/pause-and-feed/#halt-stop-every-agent-now): who, why and which agents stopped) | every channel | never |
+| `issue_stopped` | `issue_stopped` (one agent was stopped with a reason: who and why) | every channel | yes |
+
+There is no budget kind yet: an issue paused by its budget emits no feed
+event.
+
+**Channels.** `push` (Web Push to your phones: see
+[Your phone](/guides/phone/)), `slack` (your own Slack app: see
+[Slack](/guides/slack/)) and `desktop` (the desktop app). `push` and
+`desktop` are built in. A channel that is not set up yet shows as
+unavailable and receives nothing; `channels.<name>.enabled: false` switches
+one off for every project.
+
+**Routing.** For each project and kind the matrix picks the channels; a
+project without its own route for a kind uses `defaults`. Every channel
+calls the same decision (`NotificationSettings.Route` in `internal/hub`), so
+Slack, push and desktop always agree.
+
+**Snooze.** A project can be snoozed until a time (1 hour, 4 hours, a day, a
+week from the dashboard): its notifications are dropped, not delayed, until
+then.
+
+**Digests.** Urgent kinds (input required, guardrail approval, a drafted
+answer, a halt) are sent at once. The others wait: the first one opens a window of
+`digest_interval_minutes` (default 15), and when it closes everything that
+arrived goes out as one digest per channel ("3 updates across 2 projects"),
+or as itself when it was alone. Digests are hub memory: a hub that stops
+drops the pending one.
+
+```json
+{
+  "$schema": "https://itervox.dev/schema/notifications.schema.json",
+  "version": 1,
+  "digest_interval_minutes": 15,
+  "channels": { "push": { "enabled": true }, "slack": { "enabled": true }, "desktop": { "enabled": true } },
+  "defaults": { "input_required": ["push", "slack", "desktop"], "pr_merged": [] },
+  "projects": {
+    "web": { "routes": { "pr_merged": ["desktop"], "run_failed": ["slack"] }, "snooze_until": "2026-10-23T08:00:00Z" }
+  }
+}
+```
+
+**Test.** Each channel has a **Send test** button
+(`POST /hub/api/v1/notifications/test`, operator).
+
+**Desktop.** The desktop app holds one `GET /hub/api/v1/events` stream to the
+local hub, with a viewer hub token it creates for itself
+(`itervox token create --hub --name itervox-desktop --scope viewer`, kept in
+the Keychain), and shows every `event: notification` frame as a native
+notification; clicking one opens the hub dashboard at that issue. The hub
+has already applied the routes, snoozes and digests, so the app routes
+nothing itself, and while the stream is up it stops raising its own
+per-daemon alerts for local projects. Without a hub it falls back to them.
+The app's **Notification Settings…** menu item opens this view in the hub
+window.
+
+Quiet hours, escalation and role-based routing are not part of the hub.
 
 ## The live terminal
 
@@ -233,7 +278,108 @@ when:
 At most 16 terminals are open through one hub at a time (and 16 per
 project daemon).
 
-## Merged feed
+## Reaching the hub from another device
+
+For a phone — the installable web app, QR pairing and push notifications —
+follow [Use Itervox on your phone](/guides/phone/). For anything else:
+
+The hub binds to loopback by default. Every route needs a hub token, so
+exposing it is safe with tokens only:
+
+<Tabs syncKey="hub-route">
+<TabItem label="Tailscale">
+
+Set `"hub": {"bind": "100.x.y.z"}` (your machine's Tailscale address) in
+`~/.itervox/settings.jsonc`, restart the daemons, and open
+`http://100.x.y.z:8089/hub/` with a viewer or operator hub token.
+
+</TabItem>
+<TabItem label="LAN">
+
+`"bind": "0.0.0.0"` listens on every interface. Use it only on a network
+you trust, and prefer short-lived tokens:
+
+```bash
+itervox token create --hub --name phone --scope viewer --expires 30d
+```
+
+</TabItem>
+<TabItem label="SSH tunnel">
+
+`ssh -L 8089:127.0.0.1:8089 you@host`, then open
+`http://127.0.0.1:8089/hub/` locally. Nothing changes on the host.
+
+</TabItem>
+</Tabs>
+
+The hub serves plain HTTP; put TLS in front of it (Tailscale, a reverse
+proxy) when the network is not yours.
+
+## Opting out
+
+- `itervox --no-hub` keeps a daemon out of the hub: it never becomes the hub
+  and is not listed. `hub.enabled: false` does the same from settings.
+- A daemon older than v0.2.9 does not register (its registry record has no
+  `hub_member`).
+- `itervox demo` never takes part.
+
+## How it works
+
+### Who is the hub
+
+- Each daemon that takes part tries to take an exclusive lock on
+  `~/.itervox/daemons/hub.lock`, the directory `itervox status --all --json`
+  reads. The one that holds it is the hub.
+- The lock is a kernel `flock`: it is released the moment the hub's process
+  ends, `SIGKILL` included. The other daemons watch the lock file (fsnotify)
+  and retry it every second, so one of them takes over within about a second
+  of a crash and at once after a clean stop.
+- While it serves, the hub writes its address into `hub.lock` as JSON
+  (`pid`, `url`, `host`, `port`, `version`, `workflow`, `started_at`), which
+  is how `itervox hub` and the desktop app find it. It never holds a token.
+- The hub listens on `hub.bind:hub.port` (`127.0.0.1:8089`). If the port is
+  busy it takes the next free one and records it in `hub.lock`.
+
+**Members** are the live records in the daemon registry from daemons that
+take part. The hub refreshes them on every registry change and every 10 s.
+For each member it reads `GET /api/v1/summary` (health, version, counts,
+capabilities) and `GET /api/v1/route-scopes` (the member's route scope
+table).
+
+Project names are the project directory's name, lowercased (`My App` →
+`my-app`). Two projects with the same directory name both get a short suffix
+from their `WORKFLOW.md` path (`web-3fa1c2`), which never changes when other
+projects come and go.
+
+### The proxy
+
+`/hub/p/<project>/api/v1/...` is that project's API. For every request the
+hub:
+
+1. authenticates the hub token (401 otherwise);
+2. looks the method and path up in the member's own route scope table;
+   a route the member does not declare is 404, and a path with encoded
+   slashes or dot segments is 400;
+3. refuses what is never proxied: agent-action and guardrail grant routes,
+   tracker webhooks (403 `not_proxied`), and member admin routes (403
+   `admin_route_not_proxied`);
+4. checks the hub token's scope against the route's (403
+   `insufficient_scope`, naming the scope in `X-Itervox-Required-Scope`);
+5. removes the caller's `Authorization`, `Cookie`, `Origin` and `Referer`
+   headers and adds its member token.
+
+Server-sent event streams (`/events`, log streams) pass through as they
+happen. If a member refuses the hub's token, the hub answers 502 (never 401,
+which would sign your dashboard out) and gets a new token.
+
+A member running with `server.allow_unauthenticated: true` is listed and its
+events are merged, but it is not proxied: the hub could not cap a caller's
+scope on it. Open its own dashboard.
+
+WebSocket upgrades are not proxied (403 `terminal_not_proxied`), with one
+exception: the read-only [live terminal](#the-live-terminal).
+
+### Merged feed
 
 `GET /hub/api/v1/feed?since=<seq>` merges every member's event feed
 ([Pause dispatch & event feed](/guides/pause-and-feed/)) into one sequence.
@@ -249,7 +395,7 @@ those cursors: nothing is missed or repeated. A project the hub has never
 seen starts with the events of its current daemon process; older history is
 not replayed.
 
-## Notifiers
+### Notifiers
 
 Merged events go to every enabled **notifier**, the seam that desktop, Slack
 and Web Push notifications plug into. A notifier is a Go interface:
@@ -265,90 +411,14 @@ type Notifier interface {
 Delivery is at least once: a failed `Notify` is retried with backoff (from 1
 s, doubling to a minute) until it succeeds, and each notifier's cursor is
 persisted only after a success, so an event in flight when the hub stops is
-delivered by the next one. v0.2.9 ships the `log` notifier, which logs each
-event at debug level (`itervox --verbose`), and one notifier per
-notification channel (below).
+delivered by the next one. The `log` notifier logs each event at debug
+level (`itervox --verbose`), and there is one notifier per notification
+channel ([Notifications](#notifications)).
 
-## Notifications
+### The desktop app
 
-The hub turns the merged feed into notifications you control, per project.
-Open **Hub → Notifications** in the dashboard (an admin hub token), or edit
-`~/.itervox/hub/notifications.json` (`0600`, schema
-[`notifications.schema.json`](https://itervox.dev/schema/notifications.schema.json))
-and restart the hub.
-
-<GuideShot name="guides/hub/03-notifications" alt="Hub Notifications: the digest interval, Send test buttons for Push, Slack and Desktop, and acme-api's matrix of event kinds against the Push, Slack and Desktop channels with a Snooze menu" caption="Hub → Notifications: the digest interval, a Send test per channel, and one routing matrix per project." />
-
-**Kinds.** Each kind comes from a feed event:
-
-| Kind | Feed event | Default | Batched |
-|---|---|---|---|
-| `input_required` | `input_required` | every channel | never |
-| `guardrail_approval` | `input_required` with payload `kind: guardrail_approval` | every channel | never |
-| `run_failed` | `run_failed` | every channel | yes |
-| `review_verdict` | `review_verdict` | off | yes |
-| `pr_merged` | `pr_merged` | off | yes |
-| `lesson_proposed` | `lesson_proposed` | off | yes |
-| `dispatch_paused` | `dispatch_paused` | off | yes |
-
-There is no budget kind yet: an issue paused by its budget emits no feed
-event.
-
-**Channels.** `push` (Web Push to your phones, #231: see
-[Your phone](/guides/phone/)), `slack` (your own Slack app, #230:
-see [Slack](/guides/slack/)) and `desktop` (the desktop app). `push` and
-`desktop` are built in. A channel that is not set up yet shows as unavailable and receives
-nothing; `channels.<name>.enabled: false` switches one off for every project.
-
-**Routing.** For each project and kind the matrix picks the channels; a
-project without its own route for a kind uses `defaults`. Every channel
-calls the same decision (`NotificationSettings.Route` in `internal/hub`), so
-Slack, push and desktop always agree.
-
-**Snooze.** A project can be snoozed until a time (1 hour, 4 hours, a day, a
-week from the dashboard): its notifications are dropped, not delayed, until
-then.
-
-**Digests.** Urgent kinds (input required, guardrail approval) are sent at
-once. The others wait: the first one opens a window of
-`digest_interval_minutes` (default 15), and when it closes everything that
-arrived goes out as one digest per channel ("3 updates across 2 projects"),
-or as itself when it was alone. Digests are hub memory: a hub that stops
-drops the pending one.
-
-```json
-{
-  "$schema": "https://itervox.dev/schema/notifications.schema.json",
-  "version": 1,
-  "digest_interval_minutes": 15,
-  "channels": { "push": { "enabled": true }, "slack": { "enabled": true }, "desktop": { "enabled": true } },
-  "defaults": { "input_required": ["push", "slack", "desktop"], "pr_merged": [] },
-  "projects": {
-    "web": { "routes": { "pr_merged": ["desktop"], "run_failed": ["slack"] }, "snooze_until": "2026-10-23T08:00:00Z" }
-  }
-}
-```
-
-**Test.** Each channel has a **Send test** button
-(`POST /hub/api/v1/notifications/test`, operator).
-
-**Desktop.** The desktop app holds one `GET /hub/api/v1/events` stream to the
-local hub, with a viewer hub token it creates for itself
-(`itervox token create --hub --name itervox-desktop --scope viewer`, kept in
-the Keychain), and shows every `event: notification` frame as a native
-notification; clicking one opens the hub dashboard at that issue. The hub
-has already applied the routes, snoozes and digests, so the app routes
-nothing itself, and while the stream is up it stops raising its own
-per-daemon alerts for local projects. Without a hub it falls back to them.
-The app's **Notification Settings…** menu item opens this view in the hub
-window.
-
-Quiet hours, escalation and role-based routing are not part of the hub.
-
-## The desktop app
-
-The [desktop app](/guides/desktop-app/#with-a-hub-v029) uses the hub when one runs
-on the machine (v0.2.9, #232):
+The [desktop app](/guides/desktop-app/#with-a-hub) uses the hub when
+one runs on the machine:
 
 - it holds **one** `GET /hub/api/v1/events` stream for every local project
   (viewer token `itervox-desktop`) and reads all members with one
@@ -372,34 +442,56 @@ on the machine (v0.2.9, #232):
   --name itervox-desktop --scope operator`) and reads and opens every member
   through `/hub/p/{project}/`.
 
-The hub page opens on a given view with `?view=projects`, `?view=notifications`
-or `?view=phones`.
-
-## Reaching the hub from another device
-
-For a phone — the installable web app, QR pairing and push notifications —
-follow [Your phone](/guides/phone/). For anything else:
-
-The hub binds to loopback by default. Every route needs a hub token, so
-exposing it is safe with tokens only:
-
-- **Tailscale:** set `"hub": {"bind": "100.x.y.z"}` (your machine's Tailscale
-  address) in `~/.itervox/settings.jsonc`, restart the daemons, and open
-  `http://100.x.y.z:8089/hub/` with a viewer or operator hub token.
-- **LAN:** `"bind": "0.0.0.0"` listens on every interface. Use it only on a
-  network you trust, and prefer short-lived tokens
-  (`itervox token create --hub --name phone --scope viewer --expires 30d`).
-- **SSH tunnel:** `ssh -L 8089:127.0.0.1:8089 you@host`, then open
-  `http://127.0.0.1:8089/hub/` locally. Nothing changes on the host.
-
-The hub serves plain HTTP; put TLS in front of it (Tailscale, a reverse proxy)
-when the network is not yours.
-
-## Event-loop rule
+### Event-loop rule
 
 The hub runs inside a daemon process but outside its orchestrator event
 loop. It never touches the hosting project's state except through that
 project's HTTP API, exactly like every other member.
+
+## Settings
+
+Hub settings are read at startup. Because the hub is machine-wide, put them
+in your user settings file, `~/.itervox/settings.jsonc`; the daemon that
+wins the election uses its own values.
+
+```jsonc
+{
+  "hub": { "port": 8089, "bind": "127.0.0.1" }
+}
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `hub.enabled` | `true` | `false` keeps this daemon out of the hub, like `--no-hub`. |
+| `hub.bind` | `127.0.0.1` | The address the hub listens on. |
+| `hub.port` | `8089` | The hub's port; a busy port moves to the next free one. |
+| `hub.slack.*` | off | The Slack channel ([Slack](/guides/slack/)); `hub.slack.drafts: personal` puts drafted answers in people's own message boxes. |
+
+Every key is in the [configuration reference](/configuration/#hub).
+
+## Troubleshooting
+
+### A request through the hub answers 502
+
+The member refused the hub's own token (for example, you revoked
+`hub-operator` in the project). That is safe: the hub creates a new token
+for the next request. The hub answers 502, never 401, so your dashboard does
+not sign you out.
+
+### A project is listed but its dashboard does not open through the hub
+
+It runs with `server.allow_unauthenticated: true`, so the hub cannot cap a
+caller's scope on it and does not proxy it. Open its own dashboard.
+
+### Settings, tokens or tmux control are missing through the hub
+
+Project administration is not reachable through the hub: the hub never holds
+an admin token on a member. Open the project's own dashboard.
+
+### A project is missing from the hub
+
+It was started with `--no-hub` or `hub.enabled: false`, runs a release older
+than v0.2.9, or is `itervox demo`, which never takes part.
 
 ## Reference
 
@@ -408,3 +500,14 @@ project's HTTP API, exactly like every other member.
 - Slack alerts, replies, approvals and steering: [Slack](/guides/slack/)
 - The phone web app, pairing and Web Push: [Your phone](/guides/phone/)
 - `/hub/api/v1/*`, `/hub/p/{project}/api/v1/*`, `GET /api/v1/route-scopes`: [API reference](/api-reference/#hub)
+
+Available since 0.2.9.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Use Itervox on your phone" href="/guides/phone/" description="The hub as a phone app, with QR pairing and push notifications." />
+  <LinkCard title="Answer agents from Slack" href="/guides/slack/" description="The hub's Slack channel: questions, approvals and steering." />
+  <LinkCard title="Run every project from the desktop app" href="/guides/desktop-app/" description="The tray app reads every project through the hub." />
+  <LinkCard title="Control access with tokens" href="/guides/security/" description="Scopes for people and tools, and how to rotate and revoke them." />
+</CardGrid>

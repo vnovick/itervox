@@ -1,36 +1,65 @@
 ---
-title: Signed checks
-description: The writer is never the judge. With a profile's verify list the daemon runs your checks itself on the tree the agent left, signs what it saw with ed25519, and holds the run when a check fails. Verify the records offline with itervox attest verify, and sign CI checks with itervox referee run.
+title: Prove the checks really ran
+description: Itervox runs your checks itself after the agent finishes and signs the result, so an agent can't claim tests it never ran.
 sidebar:
-  order: 12
+  label: Signed checks
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideFlow from '../../../components/GuideFlow.astro';
 import GuideShot from '../../../components/GuideShot.astro';
 
-An agent saying "done" is a claim. With
-[`require_evidence`](/configuration/#done-needs-evidence), the agent that
-wrote the fix also writes the proof. With **signed checks**, the daemon runs
-the checks itself and signs what it saw:
+An agent saying "done" is a claim. With signed checks, Itervox runs your
+checks itself on the tree the agent left, signs what it saw, and holds the run
+when a check fails. Anyone with the public key can verify the records later,
+offline.
+
+<GuideShot
+  name="guides/signed-checks/03-failing-then-passing"
+  eager
+  alt="The Signed checks section with two runs: the first with test failed exit 1, the second with test and lint ok exit 0, each record verified and each run sealed on its own tree"
+  caption="The issue panel's Signed checks section: the first run's test failed and held the run; the next run's checks passed on a new tree, each record signed and verified."
+/>
+
+<Aside type="tip" title="In short">
+- Add a `verify` list to a profile. Itervox creates its signing key the first time it starts with one.
+- A failing check holds the run as **input required**. Reply to resume the agent; the checks run again when that run ends.
+- Verify records offline with `itervox attest verify`, and sign CI checks with `itervox referee run`.
+</Aside>
+
+With [`require_evidence`](/configuration/#done-needs-evidence), the agent that
+wrote the fix also writes the proof. With signed checks, the daemon runs the
+checks itself and signs what it saw:
 
 > Done is a claim. A signed run on the same tree is proof.
 
 ## Configure
 
-Add a `verify` list to a profile:
+<Steps>
 
-```yaml
-agent:
-  profiles:
-    implementer:
-      require_evidence: [test]
-      verify:
-        - name: test
-          run: make test
-        - name: lint
-          run: golangci-lint run
-          timeout_ms: 300000
-```
+1. Add a `verify` list to the profile whose work you want checked:
+
+   ```yaml
+   agent:
+     profiles:
+       implementer:
+         require_evidence: [test]
+         verify:
+           - name: test
+             run: make test
+           - name: lint
+             run: golangci-lint run
+             timeout_ms: 300000
+   ```
+
+2. Keep the files that define the checks (here the `Makefile`) in the
+   [human lane](/guides/lanes/), so the agent cannot change how a check
+   checks. It is by default.
+
+3. Run `itervox doctor`. Its **Lanes** section warns about a check whose
+   definition the agent could change on its own.
+
+</Steps>
 
 | Key | Required | Meaning |
 |---|---|---|
@@ -41,23 +70,6 @@ agent:
 An unknown key, a bad name or an empty `run` is a config error, never
 dropped. A check silently ignored would let unverified work through. See the
 [`verify` reference](/configuration/#signed-checks).
-
-## What happens after the agent's run
-
-After the agent's last turn, before the run counts as succeeded, the worker:
-
-1. runs each check in order, in the worktree, on the files as the agent left
-   them (committed or not), and stops at the first failure;
-2. records each check and **seals** the run with the tree after the last one;
-3. signs every record and appends it to the run's record file.
-
-This happens after `hooks.after_run_required` and before every success side
-effect: the handoff, the pull request push and the completion move. Under
-[`isolation: process`](/guides/isolation/) the checks run inside the agent's
-sandbox, so the code under test cannot read the signing key.
-
-The agent's prompt names the checks Itervox will run, so it does not spend
-turns recording them.
 
 ## When a check fails, the run is held
 
@@ -71,75 +83,47 @@ Signed checks failed (verify): Itervox ran them itself in the worktree after the
 - `test` exited with code 1 (`make test`)
 ```
 
-Reply to resume the agent, for example "fix the bug in cart.go, leave the
-test as it is". The checks run again when that run ends. Every check exiting
-`0` lets the run succeed.
+<Steps>
+
+1. Open the issue. Its **Agent needs your input** card shows the failing
+   check, its exit code, its command and the end of its output.
+
+2. Reply with what the agent should do, for example "fix the bug in cart.go,
+   leave the test as it is", and send it with **Reply & Resume Agent**.
+
+3. The agent resumes. When that run ends, the checks run again.
+
+</Steps>
+
+Every check exiting `0` lets the run succeed.
 
 <GuideFlow title="A failing check, a reply, a passing run">
   <GuideShot name="guides/signed-checks/01-run-held" alt="The issue panel's Agent needs your input card: Signed checks failed (verify), test exited with code 1 (make test), the failing test output, and a reply asking the agent to fix the bug in cart.go and leave CI alone" caption="The run is held with the check's name, exit code, command and output. Your reply resumes the agent." />
   <GuideShot name="guides/signed-checks/02-failing-run" alt="The Signed checks section with one run by the implementer profile: test failed, exit 1, 4s, its tree, verified; the run is sealed and verified" caption="The issue panel's Signed checks section records the failure, signed and sealed." />
-  <GuideShot name="guides/signed-checks/03-failing-then-passing" alt="The Signed checks section with two runs: the first with test failed exit 1, the second with test and lint ok exit 0, each record verified and each run sealed on its own tree" caption="The next run's checks pass on a new tree, and the run succeeds." />
 </GuideFlow>
-
-## The evidence gate
-
-`verify` and `require_evidence` share one gate:
-
-- a `require_evidence` name that is also a `verify` name is proven by the
-  daemon's signed run only. The agent's own evidence file is **not read** for
-  it, so the writer is never the judge;
-- other `require_evidence` names still need the agent's evidence file, and
-  `ci` still needs the pull request's checks;
-- `itervox doctor` lists `require_evidence` names that no `verify` check runs
-  as agent-reported, not daemon-run.
-
-## What a record contains
-
-One JSON line per check in
-`.itervox/attestations/<identifier>/<run timestamp>_<profile>.jsonl` next to
-`WORKFLOW.md`, then a `seal` line with the tree after the last check.
-
-| Field | Meaning |
-|---|---|
-| `command`, `argv`, `pipefail` | The configured command (redacted) and how it ran. With `pipefail`, `make test \| tail` records make's status, not tail's. |
-| `exit_code`, `timed_out`, `error` | The real exit status; `-1` when the check was killed or could not start. |
-| `started_at`, `duration_ms` | When it ran and for how long. |
-| `output_sha256`, `output_tail` | SHA-256 of the complete stdout and stderr; their last 4 KiB, redacted like log lines. |
-| `tree_hash`, `tree_excludes`, `head` | The git tree of the working tree when the check started (tracked plus untracked, non-ignored files, without `.itervox/handoff/` and `.itervox/evidence/`) and the HEAD commit. |
-| `key_id`, `sig` | The signing key's id and an ed25519 signature over every other field. |
-
-The tree hash is computed through a private index (`GIT_INDEX_FILE` in a
-temporary directory), so your index, staged changes and `git status` are
-untouched.
-
-## The signing key
-
-The daemon (and `itervox run`) creates an ed25519 key pair the first time it
-starts with a profile that has `verify`:
-
-| File | |
-|---|---|
-| `.itervox/attest.key` | The private key, mode `0600`. Gitignored, and on the [isolation](/guides/isolation/) deny list. |
-| `.itervox/attest.pub` | The public key. Share it so others can verify records. |
-
-A project without `verify` gets no key files. If the key cannot be loaded,
-the checks still run and still gate the run, but their records are neither
-signed nor stored, and the daemon logs a warning.
 
 ## Verify the records
 
-The dashboard API lists an issue's records with `verified` and a reason
-([`GET /api/v1/issues/{identifier}/attestations`](/api-reference/#get-apiv1issuesidentifierattestations),
-viewer scope), and the issue panel's **Signed checks** section shows the
-same result. A record that does not verify is marked **not verified** with
-the reason:
+A record is *verified* when its signature is valid for the daemon's key and
+its tree is the run's final tree (the seal's).
+
+<Tabs syncKey="answer-from">
+<TabItem label="Dashboard">
+
+Open the issue: its **Signed checks** section lists each run's checks with
+their exit code, duration and short tree hash, and whether each record and the
+run's seal verify. A record that does not verify is marked **not verified**,
+with the reason.
 
 <GuideShot name="guides/signed-checks/04-not-verified" alt="The Signed checks section: the test record is marked not verified with the reason attest: signature does not verify, while lint and the seal are verified" caption="A record edited after it was signed." />
 
-Offline, anyone with the public key can check a file:
+</TabItem>
+<TabItem label="Terminal">
+
+Anyone with the public key can check a file offline:
 
 ```bash
-itervox attest verify .itervox/attestations/ENG-1/2026-11-14T10-00-00.000Z_implementer.jsonl --tree ../worktree
+itervox attest verify .itervox/attestations/DEMO-1/2026-11-14T10-00-00.000Z_implementer.jsonl --tree ../worktree
 ```
 
 ```text
@@ -147,6 +131,17 @@ itervox attest verify .itervox/attestations/ENG-1/2026-11-14T10-00-00.000Z_imple
   ok   seal           tree=687d457a30e7 head=7b08300e2e83
   all 2 records verify (key 45ad02a488567497)
 ```
+
+</TabItem>
+<TabItem label="API">
+
+[`GET /api/v1/issues/{identifier}/attestations`](/api-reference/#get-apiv1issuesidentifierattestations)
+(viewer scope) lists an issue's records with `verified` and a reason.
+
+</TabItem>
+</Tabs>
+
+What `itervox attest verify` checks:
 
 - Every signature must be valid for the public key: `--pubkey PATH`, or by
   default `.itervox/attest.pub` next to `--workflow`.
@@ -182,24 +177,144 @@ itervox referee verify checks.jsonl --pubkey "$RUNNER_TEMP/keys/attest.pub" --tr
   record, and `verify --base/--head/--expect-referee-commit/--expect-ruleset/--expect-exit`
   checks which build judged which commits, and with what exit code.
 
+<Aside type="caution" title="Keep the signing key away from the agent">
 Keep the private key in a CI secret available only to the job that runs the
-checks, not to the job the agent runs in. See [referee](/guides/referee/#referee-run-keygen-and-verify).
+checks, not to the job the agent runs in. See
+[referee](/guides/referee/#referee-run-keygen-and-verify).
+</Aside>
 
-## Patches only
+## How it works
+
+After the agent's last turn, before the run counts as succeeded, the worker:
+
+1. runs each check in order, in the worktree, on the files as the agent left
+   them (committed or not), and stops at the first failure;
+2. records each check and **seals** the run with the tree after the last one;
+3. signs every record and appends it to the run's record file.
+
+This happens after `hooks.after_run_required` and before every success side
+effect: the handoff, the pull request push and the completion move. Under
+[`isolation: process`](/guides/isolation/) the checks run inside the agent's
+sandbox, so the code under test cannot read the signing key.
+
+The agent's prompt names the checks Itervox will run, so it does not spend
+turns recording them.
+
+### The evidence gate
+
+`verify` and `require_evidence` share one gate:
+
+- a `require_evidence` name that is also a `verify` name is proven by the
+  daemon's signed run only. The agent's own evidence file is **not read** for
+  it, so the writer is never the judge;
+- other `require_evidence` names still need the agent's evidence file, and
+  `ci` still needs the pull request's checks;
+- `itervox doctor` lists `require_evidence` names that no `verify` check runs
+  as agent-reported, not daemon-run.
+
+### Patches only
 
 With [`push: daemon`](/guides/safety/#patches-only-the-daemon-pushes), the
 daemon pushes the agent's commit itself after the gates. With `verify`, only
 the tree the signed checks ran on is pushed.
 
-## What it does not prove
+### What a record contains
 
+One JSON line per check in
+`.itervox/attestations/<identifier>/<run timestamp>_<profile>.jsonl` next to
+`WORKFLOW.md`, then a `seal` line with the tree after the last check.
+
+| Field | Meaning |
+|---|---|
+| `command`, `argv`, `pipefail` | The configured command (redacted) and how it ran. With `pipefail`, `make test \| tail` records make's status, not tail's. |
+| `exit_code`, `timed_out`, `error` | The real exit status; `-1` when the check was killed or could not start. |
+| `started_at`, `duration_ms` | When it ran and for how long. |
+| `output_sha256`, `output_tail` | SHA-256 of the complete stdout and stderr; their last 4 KiB, redacted like log lines. |
+| `tree_hash`, `tree_excludes`, `head` | The git tree of the working tree when the check started (tracked plus untracked, non-ignored files, without `.itervox/handoff/` and `.itervox/evidence/`) and the HEAD commit. |
+| `key_id`, `sig` | The signing key's id and an ed25519 signature over every other field. |
+
+The tree hash is computed through a private index (`GIT_INDEX_FILE` in a
+temporary directory), so your index, staged changes and `git status` are
+untouched.
+
+### The signing key
+
+The daemon (and `itervox run`) creates an ed25519 key pair the first time it
+starts with a profile that has `verify`:
+
+| File | |
+|---|---|
+| `.itervox/attest.key` | The private key, mode `0600`. Gitignored, and on the [isolation](/guides/isolation/#what-a-sandboxed-run-may-do) deny list. |
+| `.itervox/attest.pub` | The public key. Share it so others can verify records. |
+
+A project without `verify` gets no key files. If the key cannot be loaded,
+the checks still run and still gate the run, but their records are neither
+signed nor stored, and the daemon logs a warning.
+
+### What it does not prove
+
+<Aside type="caution" title="A signature proves the run, not the test">
 A signature says *this daemon ran this command on this tree and saw this exit
-code*. It does not say the command tests the right thing.
+code*. It does not say the command tests the right thing. Without
+`isolation: process` an agent runs as your user and could read the key: the
+signature then proves only that the record was not edited afterwards.
+</Aside>
 
 - Keep `verify` commands in `WORKFLOW.md`, not in files the agent edits.
   `make test` runs the `Makefile` on the agent's branch, so keep the
   `Makefile` in the [human lane](/guides/lanes/) (it is by default).
   `itervox doctor` warns about a check whose definition is outside it.
-- Without `isolation: process` an agent runs as your user and could read the
-  key. The signature then proves only that the record was not edited
-  afterwards.
+- Run the profile with `isolation: process`, so neither the agent nor the
+  code it wrote can read the key to forge a record.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| a profile's `verify` | none | The checks Itervox runs, in order, after the agent's last turn: `name`, `run` and an optional `timeout_ms` (default `600000`). |
+| a profile's `require_evidence` | none | The checks a run must prove. A name in `verify` is proven by the signed run only; `ci` needs the pull request's CI checks. |
+| `hooks.after_run_required` | `false` | Runs before the signed checks; a failing `after_run` fails the unit. |
+
+See [Done needs evidence](/configuration/#done-needs-evidence) and
+[Signed checks](/configuration/#signed-checks) in the configuration reference.
+
+## Troubleshooting
+
+### The run is held with "Signed checks failed (verify)"
+
+A check exited non-zero, timed out, could not start or changed the working
+tree. The card shows its exit code, command and the end of its output. Reply
+with what the agent should fix; the checks run again when that run ends.
+
+### A check that passes on my machine fails here
+
+The check runs with `bash -lc` and `set -o pipefail` in the issue's worktree,
+on the files as the agent left them, and under `isolation: process` inside the
+agent's sandbox. A check that writes to tracked files fails, because its tree
+then differs from the seal. A slow one is killed after `timeout_ms`.
+
+### The issue shows no signed checks
+
+The profile has no `verify` list, or the key could not be loaded: then the
+checks still run and gate the run, but their records are neither signed nor
+stored, and the daemon logs a warning.
+
+### A record says "not verified"
+
+Its signature does not match the daemon's key (the record was edited), or its
+tree is not the run's final tree. The reason is shown next to the record.
+
+### `itervox attest verify` exits with 2
+
+A usage or read error, or a file with no records. Check the path, and
+`--pubkey` when the public key is not `.itervox/attest.pub` next to
+`--workflow`.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Evidence report" href="/guides/evidence/" description="What ran, what was checked and who approved, for each issue." />
+  <LinkCard title="Lanes" href="/guides/lanes/" description="Keep the files that define your checks out of the agent's reach." />
+  <LinkCard title="Check agent pull requests in CI" href="/guides/referee/" description="Sign and verify CI checks for any agent harness." />
+  <LinkCard title="Guardrails" href="/guides/guardrails/" description="Pushes only to the issue branch, no self-merge, approvals for risky commands." />
+</CardGrid>

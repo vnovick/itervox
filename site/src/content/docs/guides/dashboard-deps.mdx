@@ -1,70 +1,183 @@
 ---
-title: Dashboard Deps Tab
-description: Read the dependency graph in the Itervox dashboard, run dependency analysis, and dismiss inferred blockers.
+title: See what blocks what
+description: A graph of every blocker and dependent issue, with a switch to override a guess.
 sidebar:
-  order: 8
+  label: Dependency graph
 ---
 
+import { Aside, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
 
-The Dashboard **Deps** tab visualizes blocker relationships from dependency audit data. It uses React Flow to draw the graph. You cannot drag nodes or draw edges. The graph code is downloaded the first time you open the tab (you see "Loading dependency graph…" for a moment), so the board, list and other views do not load it.
+The dashboard's **Deps** tab draws every blocker as a graph: which issue waits
+for which, which edges come from your tracker and which the analyzer guessed.
+From there you run the dependency analysis and dismiss a guess you disagree
+with.
 
-<GuideShot name="itervox-dependency-graph" alt="The Deps tab: a dependency graph of six issues with blocking, inferred and resolved edges and each issue's state and gating badges" caption="The Deps tab draws blockers and blocked issues as a graph." />
+<GuideShot name="guides/dashboard-deps/01-graph" eager alt="The Deps tab: Analyze dependencies with the reviewer profile and Last analyzed 25m ago; DEMO-31 (Done) to DEMO-33 resolved, DEMO-32 (In Review) to DEMO-33 blocking, DEMO-33 to DEMO-34 blocking, and an inferred edge from DEMO-32 to DEMO-35 with its evidence" caption="Edges run from blocker to blocked: DEMO-31 is resolved, DEMO-32 still blocks DEMO-33, and the dashed edge is an inferred blocker with its evidence." />
 
-## Toolbar
+<Aside type="tip" title="In short">
+- **Find it** on the **Dashboard**: the **Deps** tab of the issues panel.
+- **Read edges from blocker to blocked.** Solid is a tracker blocker, dashed is inferred, thick red is part of a cycle.
+- **Remember:** dismissing an issue's inferred blockers is the only change the tab makes. It never edits your tracker.
+</Aside>
 
-A bar above the graph runs dependency analysis:
+## Open the graph
 
-- **Analyze dependencies** starts an analyzer pass. While it runs the button reads **Analyzing…**, and a **Cancel** button stops the pass. A pass of more than one chunk shows `chunk N / M`; every pass shows its last activity.
-- **Profile** picks the agent profile for this pass. It defaults to `agent.deps_analyzer_profile`. Picking another profile here does not change the config.
-- The button is disabled when no analyzer profile is set, when the profile is unknown or disabled, or while a pass already runs. Hover it to see why.
-- A **manual** chip means `dependencies.analysis_mode: manual`: the scheduler never starts a pass, so use the button. An **auto** badge means the running pass was started by the scheduler.
-- **Last analyzed** shows how long ago the last pass ran, or **Never**.
+<Steps>
 
-## Edge direction
+1. Open the **Dashboard**.
+
+2. In the issues panel, click **Deps**. The first time, you see "Loading
+   dependency graph…" for a moment: the graph code is downloaded only when you
+   open the tab, so the board, list and other views do not load it.
+
+3. Click an issue in the graph to open the same issue panel the board and
+   list use, with why it is not dispatched and its blockers.
+
+   <GuideShot name="guides/dashboard-deps/02-node-opens-the-issue" alt="The issue detail panel of DEMO-33 open over the Deps tab: Not dispatchable, Blocked by DEMO-32, and Blocked by DEMO-31 Done and DEMO-32 In Review" caption="Clicking DEMO-33 in the graph opens its issue panel, with why it is not dispatched and its blockers." />
+
+</Steps>
+
+## Read the graph
 
 Edges point from blocker to blocked issue:
 
 ```text
-ENG-10 -> ENG-42
+DEMO-32 -> DEMO-33
 ```
 
-This means `ENG-42` is blocked by `ENG-10`.
+means `DEMO-33` is blocked by `DEMO-32`.
 
-Nodes are included for both sides of each edge, even when the blocker issue is not visible in the current board columns. Missing or unknown blocker state is shown explicitly instead of being treated as resolved.
+- **Both ends are drawn**, even when the blocker is not visible in the
+  current board columns.
+- **Edge styles:** a solid line is a tracker blocker, a dashed line is an
+  inferred blocker, and a thick red line is part of a cycle. The legend in the
+  corner of the graph shows all three. An edge is labelled **blocking** or
+  **resolved**, and an inferred edge shows its evidence.
+- **Node badges** come from real snapshot data: the tracker state, a running
+  worker, the automation queue, a terminal state, and the dependency status
+  (blocked, unblocked or unknown).
+- **Unknown stays blocking.** A missing or unknown blocker state is shown as
+  such instead of being treated as resolved. Fix the tracker relation or
+  reference, or wait for fresh tracker data, before you expect the dependent
+  to run.
 
-<GuideShot name="guides/dashboard-deps/01-graph" alt="The Deps tab: Analyze dependencies with the reviewer profile and Last analyzed 25m ago; DEMO-31 (Done) to DEMO-33 resolved, DEMO-32 (In Review) to DEMO-33 blocking, DEMO-33 to DEMO-34 blocking, and an inferred edge from DEMO-32 to DEMO-35 with its evidence" caption="Edges run from blocker to blocked: DEMO-31 is resolved, DEMO-32 still blocks DEMO-33, and the dashed edge is an inferred blocker with its evidence." />
+## Run the dependency analysis
 
-Edge styles: a solid line is a tracker blocker, a dashed line is an inferred blocker, and a thick red line is part of a cycle. The legend in the corner of the graph shows all three.
+The bar above the graph runs the analyzer, which looks for blockers nobody
+declared.
 
-## Cycles
+<Steps>
 
-When issues block each other in a loop, a red banner above the graph lists each cycle: its kind and its members, e.g. `ENG-1 → ENG-2`. For an inferred cycle the banner adds that it is likely an analyzer artifact. Dismiss the inferred blockers on one of its issues, or run the analysis again. Each edge in the cycle is drawn red with a `cycle` badge.
+1. Pick the **Profile** for this pass. It defaults to
+   `agent.deps_analyzer_profile`; picking another one here does not change the
+   config.
 
-## Badges
+2. Click **Analyze dependencies**. While it runs, the button reads
+   **Analyzing…** and every pass shows its last activity; a pass of more than
+   one chunk also shows `chunk N / M`.
 
-Node badges come from real snapshot data:
+3. To stop it, click **Cancel**.
 
-- tracker state
-- running worker state
-- automation queue state
-- terminal state
-- blocked, unblocked, or unknown dependency status
+4. When it is done, **Last analyzed** shows how long ago the pass ran (or
+   **Never**), and new inferred edges appear dashed.
 
-Unknown state remains blocking. Fix the tracker relation/reference or wait for fresh tracker data before expecting dependent work to run.
+</Steps>
 
-## Details panel
-
-Click an issue node to open the same issue detail panel used by the board and list views. The Deps graph does not duplicate issue-detail behavior.
-
-<GuideShot name="guides/dashboard-deps/02-node-opens-the-issue" alt="The issue detail panel of DEMO-33 open over the Deps tab: Not dispatchable, Blocked by DEMO-32, and Blocked by DEMO-31 Done and DEMO-32 In Review" caption="Clicking DEMO-33 in the graph opens its issue panel, with why it is not dispatched and its blockers." />
+The button is disabled when no analyzer profile is set, when the profile is
+unknown or disabled, or while a pass already runs; hover it to see why. A
+**manual** chip means `dependencies.analysis_mode: manual`: the scheduler
+never starts a pass, so use the button. An **auto** badge means the running
+pass was started by the scheduler.
 
 ## Dismiss inferred blockers
 
-Clicking a node also selects it in the graph. When the selected issue has inferred blockers that hold it back, a panel below the graph shows them with `gating`, `stale` or `overridden` badges and a **Dismiss inferred blockers** button.
+Dismissing lets an issue dispatch without waiting for its inferred blockers.
+Its tracker blockers still hold it.
 
-Dismiss lets the issue dispatch without waiting on its inferred blockers. Tracker blockers still hold it. The button then reads **Restore inferred blockers**, which undoes it. The dismissal is saved in `.itervox/deps_overrides.json`, so it survives a restart.
+<Steps>
 
-## Boundary
+1. Click the issue in the graph. That also selects it in the graph; close the
+   issue panel that opens.
 
-Dismissing inferred blockers is the only edit the Deps tab makes. It does not edit tracker relations and does not move Linear or GitHub statuses.
+2. Below the graph, a panel lists the issue's inferred blockers with a
+   **gating**, **stale** or **overridden** badge. It appears only when an
+   inferred blocker holds the issue, or was dismissed.
+
+3. Click **Dismiss inferred blockers**.
+
+   <GuideShot name="guides/dashboard-deps/03-dismiss-inferred" alt={'The Deps tab with DEMO-35 selected: the dashed inferred edge from DEMO-32 marked gating, and below the graph the panel Inferred blockers for DEMO-35, gating, with the Dismiss inferred blockers button'} caption={'DEMO-35 waits only for an inferred blocker: dismiss it and DEMO-35 can start.'} />
+
+4. To undo it, click **Restore inferred blockers**.
+
+</Steps>
+
+The dismissal is saved in `.itervox/deps_overrides.json`, so it survives a
+restart.
+
+## Fix a cycle
+
+When issues block each other in a loop, a red banner above the graph lists
+each cycle: its kind and its members, such as `DEMO-34 → DEMO-35`. Each edge in
+the cycle is drawn red with a `cycle` badge.
+
+<GuideShot name="guides/dashboard-deps/04-inferred-cycle" alt={'The Deps tab with a red banner: INFERRED CYCLE DEMO-34 → DEMO-35, likely an analyzer artifact; consider a per-issue override or re-running dependency analysis; the edges between DEMO-34 and DEMO-35 drawn red'} caption={'An inferred cycle: the banner suggests the fix, and the loop’s edges are red.'} />
+
+- **An inferred cycle** is likely an analyzer artifact, and the banner says
+  so. Dismiss the inferred blockers on one of its issues, or run the analysis
+  again.
+- **A tracker cycle** is in your tracker's data: remove one of the relations
+  there.
+
+## How it works
+
+- The graph is drawn with React Flow and is display-only: you cannot drag
+  nodes or draw edges.
+- It is built from the daemon's dependency graph rows: the tracker blockers
+  from the dependency audit, plus the inferred blockers the analyzer found.
+  The tab keeps no dependency data of its own.
+- The tab's only change is the per-issue override, through
+  `POST` and `DELETE /api/v1/issues/{identifier}/deps-override` (operator).
+  It does not edit tracker relations and does not move Linear or GitHub
+  statuses.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `agent.deps_analyzer_profile` | empty | The profile **Analyze dependencies** runs. Empty disables the button. |
+| `dependencies.analysis_mode` | `auto` | `auto`: the analyzer runs on its own when issues change; `manual`: only from the button. |
+| `dependencies.inferred_gating` | `true` | Let inferred blockers hold an issue back. |
+| `dependencies.confidence_threshold` | `0.7` | Inferred blockers below this confidence do not hold dispatch. |
+| `dependencies.staleness_hours` | `168` | Inferred blockers older than this stop holding dispatch (they show **stale**). |
+
+The rest is in the [configuration reference](/configuration/#dependencies).
+
+## Troubleshooting
+
+### Analyze dependencies is greyed out
+
+Hover it for the reason. Set `agent.deps_analyzer_profile`, make sure that
+profile exists and is enabled, or wait for the running pass to finish.
+
+### An issue is blocked by a blocker in an unknown state
+
+Unknown stays blocking. Fix the relation or reference in the tracker, or wait
+for fresh tracker data.
+
+### The Dismiss button does not appear
+
+The panel shows only for an issue that an inferred blocker holds back (or that
+you already dismissed). A tracker blocker cannot be dismissed here.
+
+### The tab says "No dependency edges found."
+
+No issue on the board declares or has an inferred blocker yet.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Run issues in the right order" href="/guides/dependency-management/" description="Where blockers come from, and when a held issue starts." />
+  <LinkCard title="Stack pull requests on each other" href="/guides/stacked-prs/" description="Start a dependent while its blocker is in review." />
+  <LinkCard title="See why an automation is waiting" href="/guides/automation-queue/" description="Queued automations held by a blocker." />
+</CardGrid>

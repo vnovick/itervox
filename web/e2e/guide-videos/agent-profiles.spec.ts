@@ -16,7 +16,7 @@ defineGuideVideo('agent-profiles', {
   caption:
     'Add a profile on the Agents page: backend, model, the daemon actions it may use, and its SOUL.md and INSTRUCTIONS.md.',
   targetGuide: 'site/src/content/docs/guides/agent-profiles.mdx',
-  targetSection: 'Dashboard',
+  targetSection: 'Create a profile',
   scenario: live.scenario,
   route: '/agents',
   mocks: (api) => {

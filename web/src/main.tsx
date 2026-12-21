@@ -14,6 +14,7 @@ import { UnauthorizedError } from './auth/UnauthorizedError';
 import { StateSnapshotSchema } from './types/schemas';
 import { installGlobalErrorReporting } from './lib/clientErrorReporter';
 import { installHubWebApp } from './lib/pwa';
+import { CrewActivityProvider } from './components/itervox/pixel/CrewActivityProvider';
 
 declare global {
   interface Window {
@@ -56,7 +57,9 @@ createRoot(document.getElementById('root')!).render(
         <ThemeProvider>
           <AppWrapper>
             <AuthGate>
-              <App />
+              <CrewActivityProvider>
+                <App />
+              </CrewActivityProvider>
             </AuthGate>
           </AppWrapper>
         </ThemeProvider>

@@ -79,6 +79,8 @@ var sectionInfo = map[string][2]string{
 	"memory":       {"Memory", "Managed memory: the `## Memory` block, how entries are ranked (BM25, optional embeddings) and lesson proposals (#202, #203). Read at load time."},
 	"packs":        {"Packs", "The installed packs this project enables (itervox pack enable): profiles, playbooks and rules with a permissions envelope."},
 	"polling":      {"Polling", "How often the tracker is polled."},
+	"pr_lanes":     {"PR lanes", "Groups of automations that share a pull request (#389): one run per pull request at a time, events coalesced into one run, rounds counted per kind and capped. Each lane: id and automations (required; rules with a pr_check_completed, pr_synchronized, pr_review_submitted, pr_mergeable_changed, cron or tracker_comment_added trigger), concurrency (per_pr), coalesce (true), coalesce_window_seconds (60), once_per_head (true), max_rounds (a number, or {\"default\": n, \"per_kind\": {\"<kind>\": n}}; 0 is unlimited) and on_cap (needs_person). Read at load time."},
+	"related":      {"Related work", "A short list of the issues next to each run's issue (declared links and duplicates, shared files, similar text), picked without a model call (with memory.search hybrid, text matching also uses embeddings). Titles and links only. Read at startup."},
 	"server":       {"Server", "The dashboard and API server."},
 	"tracker":      {"Tracker", "The issue tracker: connection, states, scope, store and webhooks (#239). Secrets are $VAR references only."},
 	"workspace":    {"Workspace", "Per-issue working directories."},

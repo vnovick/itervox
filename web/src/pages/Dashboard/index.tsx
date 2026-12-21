@@ -3,6 +3,7 @@ import { useConnectionState } from '../../hooks/useConnectionState';
 import { useShallow } from 'zustand/react/shallow';
 import PageMeta from '../../components/common/PageMeta';
 import RunningSessionsTable from '../../components/itervox/RunningSessionsTable';
+import { useUIStore } from '../../store/uiStore';
 import RetryQueueTable from '../../components/itervox/RetryQueueTable';
 import { PendingResumePanel } from '../../components/itervox/PendingResumePanel';
 import { ReviewQueueSection } from '../../components/itervox/ReviewQueueSection';
@@ -52,6 +53,10 @@ const EMPTY_ISSUES: TrackerIssue[] = [];
 
 // The "Needs you" lane is its own chunk, loaded only once something waits on
 // a person (the daemon omits an empty lane).
+// Crew mode's Floor: the scene engine loads only when the Floor is shown.
+const FloorPanel = lazy(() =>
+  import('./components/FloorPanel').then((m) => ({ default: m.FloorPanel })),
+);
 const NeedsYouLane = lazy(() =>
   import('./components/NeedsYouLane').then((m) => ({ default: m.NeedsYouLane })),
 );
@@ -198,6 +203,8 @@ export default function Dashboard() {
     [updateIssueState],
   );
 
+  const showFloor = useUIStore((s) => s.crewMode && s.sessionsView === 'floor');
+
   const handleProfileChange = useCallback(
     (identifier: string, profile: string) => {
       setIssueProfile({ identifier, profile });
@@ -247,14 +254,30 @@ export default function Dashboard() {
           <HeroStats />
         </section>
 
+        {/* Crew mode's Floor shows the running sessions as the office, on a
+            row of its own so the board below stays in view with it. */}
+        {showFloor && (
+          <Suspense fallback={<div id="running-sessions" className="glass-panel min-h-[240px]" />}>
+            <FloorPanel issues={issues} onSelect={handleIssueSelect} />
+          </Suspense>
+        )}
+
         {/* Wide screens: Running Sessions beside the Automation Queue and
             the Host pool; a section that renders nothing frees its column
             (empty:hidden), and narrow screens stack as before. */}
         <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
-          <div className="min-w-0 empty:hidden xl:flex-1">
-            <RunningSessionsTable />
-          </div>
-          <div className="flex min-w-0 flex-col gap-4 empty:hidden xl:flex-1">
+          {!showFloor && (
+            <div className="min-w-0 empty:hidden xl:flex-1">
+              <RunningSessionsTable />
+            </div>
+          )}
+          {/* With the Floor on its own row this column has the whole width:
+              the queue and the host pool sit side by side, not stacked. */}
+          <div
+            className={`flex min-w-0 flex-col gap-4 empty:hidden xl:flex-1 ${
+              showFloor ? 'xl:flex-row xl:items-start xl:*:min-w-0 xl:*:flex-1' : ''
+            }`}
+          >
             <AutomationQueueList
               queue={automationQueue}
               running={running}

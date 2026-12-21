@@ -1,7 +1,6 @@
 package orchestrator
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vnovick/itervox/internal/atomicfs"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/tracker"
@@ -83,6 +81,10 @@ type ReviewContinuation struct {
 	// the run writes it as <ISO8601>_plan.md ahead of the review file. A
 	// continuation may carry a plan alone.
 	Plan string `json:"plan,omitempty"`
+	// PlanChecks are the approved plan's checks ("done means"). With a
+	// Plan, the run records them as PlanChecksRelPath, and every later
+	// worker run of the issue requires them as evidence (plan-1, …).
+	PlanChecks []string `json:"plan_checks,omitempty"`
 	// MoveToActive records that the issue was moved to the first active
 	// state for this review; false means the run starts without a tracker
 	// write.
@@ -96,6 +98,7 @@ type ReviewContinuation struct {
 
 func (rc ReviewContinuation) clone() ReviewContinuation {
 	rc.Comments = slices.Clone(rc.Comments)
+	rc.PlanChecks = slices.Clone(rc.PlanChecks)
 	return rc
 }
 
@@ -204,7 +207,9 @@ func (o *Orchestrator) handleReviewContinue(state *State, req *reviewContinueReq
 		rc.Comments = append(slices.Clone(cur.Comments), rc.Comments...)
 		rc.Note = strings.TrimSpace(strings.Join([]string{cur.Note, rc.Note}, "\n\n"))
 		// A newer plan replaces the queued one; a review keeps it.
-		rc.Plan = cmp.Or(rc.Plan, cur.Plan)
+		if strings.TrimSpace(rc.Plan) == "" {
+			rc.Plan, rc.PlanChecks = cur.Plan, cur.PlanChecks
+		}
 		rc.QueuedAt = cur.QueuedAt
 	}
 	state.ReviewContinuations[rc.Identifier] = rc
@@ -324,6 +329,14 @@ func (o *Orchestrator) deliverReviewContinuation(ctx context.Context, rc *Review
 			return
 		}
 		files = append(files, rel)
+		// The plan's checks replace an earlier plan's, even with none.
+		if err := writePlanChecks(wsPath, rc.PlanChecks); err != nil {
+			slog.Warn("worker: cannot record the approved plan's checks", "identifier", rc.Identifier, "error", err)
+			return
+		}
+		if len(rc.PlanChecks) > 0 {
+			files = append(files, PlanChecksRelPath)
+		}
 	}
 	if strings.TrimSpace(rc.Note) != "" || len(rc.Comments) > 0 {
 		rel, ok := writeContinuationFile(wsPath, runStart.Add(-time.Millisecond), OperatorReviewRole, RenderOperatorReview(*rc), rc.Identifier)
@@ -349,16 +362,12 @@ func (o *Orchestrator) deliverReviewContinuation(ctx context.Context, rc *Review
 const PlanHandoffRole = "plan"
 
 // writeContinuationFile writes one handoff file of a continuation at the
-// given time and returns its path relative to the workspace. Worker
-// goroutine.
+// given time and returns its path relative to the workspace: through the
+// worktree's root (writeWorktreeFile), so a handoff directory the agent
+// pointed elsewhere is refused, never written into. Worker goroutine.
 func writeContinuationFile(wsPath string, at time.Time, role, body, identifier string) (string, bool) {
 	rel := handoffPathFor(handoffRunTimestamp(at), role)
-	abs := filepath.Join(wsPath, rel)
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-		slog.Warn("worker: cannot create the handoff dir for the "+role+" handoff", "identifier", identifier, "error", err)
-		return "", false
-	}
-	if err := atomicfs.WriteFile(abs, []byte(body), 0o644); err != nil {
+	if err := writeWorktreeFile(wsPath, filepath.ToSlash(rel), []byte(body), 0o644); err != nil {
 		slog.Warn("worker: cannot write the "+role+" handoff", "identifier", identifier, "error", err)
 		return "", false
 	}

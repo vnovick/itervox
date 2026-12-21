@@ -1,5 +1,6 @@
-// The prompt editor's theme (#122). Every colour is a dashboard token
-// (src/index.css), so light and dark follow [data-theme] with no second theme.
+// The prompt editor's theme (#122). Every colour is a design token
+// (@itervox/ui tokens.css), so light and dark follow [data-theme] with no
+// second theme.
 
 import { EditorView } from '@codemirror/view';
 

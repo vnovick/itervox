@@ -501,3 +501,23 @@ func TestRuleCovers(t *testing.T) {
 		assert.Equal(t, tc.want, ruleCovers(rule(tc.ceiling), rule(tc.r)), "%s covers %s", tc.ceiling, tc.r)
 	}
 }
+
+// TestPackIsolationRefusedInDirectoryMode: a pack whose envelope runs its
+// profiles with isolation: process does not load in directory mode
+// (workspace.worktree: false), and the error names its profiles; the
+// local opt-out lets it load, and the warning names them too.
+func TestPackIsolationRefusedInDirectoryMode(t *testing.T) {
+	t.Setenv(config.UserSettingsEnv, "off")
+	wf := testProject(t, guardrailsOn)
+	raw, err := os.ReadFile(wf)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(wf, []byte(strings.Replace(string(raw), "workspace:\n  worktree: true\n", "", 1)), 0o644))
+	installFixture(t, wf, designPackFiles())
+	_, err = loadWith(t, wf, enableSecfix, "")
+	require.ErrorIs(t, err, config.ErrIsolationInDirectoryMode)
+	assert.Contains(t, err.Error(), "secfix.fixer")
+
+	cfg, err := loadWith(t, wf, enableSecfix, `{"agent": {"isolation_allow_directory_mode": true}}`)
+	require.NoError(t, err)
+	assert.Contains(t, config.IsolationDirectoryModeWarning(cfg), "secfix.fixer")
+}

@@ -95,7 +95,7 @@ defineGuideVideo('automation-queue', {
   caption:
     'Triggered automations wait for a free worker or a finished blocker; as runs end, the queue drains into Running, and the blocked entry starts once its blocker is done.',
   targetGuide: 'site/src/content/docs/guides/automation-queue.mdx',
-  targetSection: 'Dashboard queue panels',
+  targetSection: 'Find out why an automation waits',
   readme: false,
   scenario: live.scenario,
   route: '/',

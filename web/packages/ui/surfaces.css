@@ -1,0 +1,191 @@
+/* @itervox/ui — the shared surface classes, plain CSS over tokens.css. The
+   dashboard imports this file into Tailwind's components layer (so a utility
+   on the same element still wins); the site imports it as is.
+
+     .glass-panel   top-level section / bar: glass + blur, radius 24
+     .glass-shell   the glass panel at radius 28 (the dashboard's sidebar)
+     .glass-card    an item inside a panel (row, tile, list item), radius 16
+     .glass-chip    floating pill / toolbar button (radius 999)
+     .glass-sheet   modal, slide-over, drawer surface, radius 28
+     .pill          a status pill; tone with .pill-ok / -warn / -danger /
+                    -accent / -neutral
+     .segmented     a pill-shaped segmented control; its direct children
+                    (buttons, links, tabs) light up when aria-selected,
+                    aria-pressed, aria-checked, aria-current or data-active
+                    is set. .segmented-plain drops the control's own chip
+                    surface and raises the selected child as a chip instead.
+     .status-dot    an 8px dot; colour with .dot-ok / -warn / -danger / -idle
+   Translucent surfaces fall back to opaque twins without backdrop-filter or
+   under prefers-reduced-transparency (see tokens.css). */
+
+/* The blur sits on a ::before layer, not on the surface itself: a
+   backdrop-filter on an element makes it the containing block of every
+   position:fixed descendant, which would trap modals, slide-overs and
+   dnd-kit's drag coordinates inside the panel. */
+.glass-panel,
+.glass-shell,
+.glass-sheet {
+  position: relative;
+  isolation: isolate;
+}
+.glass-panel::before,
+.glass-shell::before,
+.glass-sheet::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+.glass-sheet::before {
+  -webkit-backdrop-filter: var(--sheet-blur);
+  backdrop-filter: var(--sheet-blur);
+}
+.glass-panel,
+.glass-shell {
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
+}
+.glass-shell {
+  border-radius: var(--radius-shell);
+}
+.glass-card {
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--card-shadow);
+}
+.glass-chip {
+  background: var(--chip);
+  border: 1px solid var(--chip-border);
+  border-radius: var(--radius-full);
+  box-shadow: var(--chip-highlight);
+  -webkit-backdrop-filter: var(--chip-blur);
+  backdrop-filter: var(--chip-blur);
+}
+.glass-sheet {
+  background: var(--sheet);
+  border: 1px solid var(--sheet-border);
+  border-radius: var(--radius-shell);
+  box-shadow: var(--sheet-shadow);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-full);
+  padding: 3px 10px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.pill-ok {
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+.pill-warn {
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+.pill-danger {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+.pill-accent {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.pill-neutral {
+  background: var(--subtle);
+  color: var(--text-secondary);
+}
+
+.segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-full);
+  background: var(--chip);
+  border: 1px solid var(--chip-border);
+  box-shadow: var(--chip-highlight);
+  /* Narrow screens: the row scrolls sideways instead of wrapping a label
+     inside its pill. */
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.segmented::-webkit-scrollbar {
+  display: none;
+}
+.segmented > * {
+  flex-shrink: 0;
+  white-space: nowrap;
+  border-radius: var(--radius-full);
+  padding: 6px 14px;
+  color: var(--text-secondary);
+  font-weight: 500;
+  transition: background-color var(--duration-fast) ease;
+}
+.segmented > :hover {
+  color: var(--text);
+}
+/* The row clips overflow (it scrolls), so focus rings draw inside. */
+.segmented > :focus-visible {
+  outline-offset: -2px;
+}
+.segmented
+  > :is(
+    [aria-selected='true'],
+    [aria-pressed='true'],
+    [aria-checked='true'],
+    [aria-current],
+    [data-active='true']
+  ) {
+  background: var(--seg-on);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: var(--card-shadow);
+}
+
+.segmented.segmented-plain {
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+.segmented-plain
+  > :is([aria-selected='true'], [aria-pressed='true'], [aria-current], [data-active='true']) {
+  background: var(--chip);
+  box-shadow:
+    inset 0 0 0 1px var(--chip-border),
+    var(--chip-highlight);
+}
+
+.status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  background: var(--dot-idle);
+}
+.dot-ok {
+  background: var(--dot-ok);
+}
+.dot-warn {
+  background: var(--dot-warn);
+}
+.dot-danger {
+  background: var(--danger);
+}
+.dot-idle {
+  background: var(--dot-idle);
+}

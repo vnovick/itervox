@@ -1,35 +1,174 @@
 ---
-title: Agent Profiles
-description: Configure multiple AI agent profiles, SOUL/INSTRUCTIONS files, daemon actions, and SSH remote execution.
+title: Give agents roles with profiles
+description: 'Define each agent: its backend, model, prompt and permissions, and route each kind of issue to the right one.'
 sidebar:
-  order: 5
+  label: Agent profiles
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
 import GuideVideo from '../../../components/GuideVideo.astro';
 
-Itervox supports named agent profiles with per-profile commands, file-backed SOUL/INSTRUCTIONS guidance, and daemon-backed actions, plus SSH-based remote execution and a reviewer-profile flow. This guide covers all of these.
+A *profile* is a named agent setup: the CLI and model it runs, its prompt files, and what it may ask Itervox to do. Give each kind of work its own profile, such as an implementer, a reviewer on another model and a QA checker. Then pick the right profile for each issue, automation or review.
 
-## Dashboard
+<GuideShot
+  name="guides/agent-profiles/01-agents-page"
+  eager
+  alt="The Agents page: five profiles (coder, docs-writer, merge-bot, qa, reviewer), each with its backend and model, the daemon actions it may use and its runs over the last 7 days, and the Add Agent Profile button"
+  caption="The Agents page lists every profile: its backend and model, what it may ask Itervox to do, and how its runs went this week."
+/>
 
-The Agents page provides a visual overview of all configured profiles, their backends, models, estimated context cost, and quick actions:
+<Aside type="tip" title="In short">
+- **You need** a project with a `WORKFLOW.md` (`itervox init` writes one). Profiles live under `agent.profiles` in it, and each profile's text lives in `.itervox/agents/<name>/SOUL.md` and `INSTRUCTIONS.md`.
+- **Find it** on the dashboard's **Agents** page, or edit the files by hand.
+- **Remember:** a profile's files are always added to its runs' prompts, and its agent can only use the daemon actions you allow.
+</Aside>
+
+## Create a profile
+
+<Tabs syncKey="profile-where">
+<TabItem label="Dashboard">
+
+<Steps>
+
+1. Open **Agents** in the sidebar.
+
+2. Click **Add Agent Profile**. To start from a ready-made profile instead, click **Use Template** on a card under **Start From A Template**.
+
+3. Type a **Profile Name**, then pick its **Backend** and **Model**.
+
+4. Keep **Active profile** ticked. An inactive profile stays in your settings, but dispatch selectors and automations do not offer it.
+
+5. Under **Daemon Actions**, tick what the agent may ask Itervox to do. See [Let a profile use daemon actions](#let-a-profile-use-daemon-actions).
+
+6. Write **SOUL.md** (who the agent is) and **INSTRUCTIONS.md** (how it works). See [Write the profile's prompt](#write-the-profiles-prompt).
+
+7. Click **Create Profile**.
+
+   <GuideShot
+     name="guides/agent-profiles/02-profile-editor"
+     alt="The profile editor for coder: Profile Name, Backend Claude, Model claude-sonnet-4-6, Active profile ticked, the Daemon Actions checkboxes, the Prompt variables list, and the SOUL.md and INSTRUCTIONS.md editors"
+     caption="The profile editor: name, backend and model first, then the daemon actions and the two prompt files."
+   />
+
+</Steps>
+
+To change a profile later, click **Edit** on its row, then **Save Changes**. **Deactivate** and **Activate** switch it off and on. **Delete** asks **Delete?** first; click **Yes** to remove it.
+
+</TabItem>
+<TabItem label="WORKFLOW.md">
+
+<Steps>
+
+1. Add the profile under `agent.profiles` in `WORKFLOW.md`'s front matter:
+
+   ```yaml
+   agent:
+     command: claude
+     max_concurrent_agents: 5
+     max_turns: 20
+
+     profiles:
+       backend:
+         command: claude --model claude-opus-4-6
+         soul_file: .itervox/agents/backend/SOUL.md
+         instructions_file: .itervox/agents/backend/INSTRUCTIONS.md
+
+       frontend:
+         command: claude --model claude-sonnet-4-6
+         soul_file: .itervox/agents/frontend/SOUL.md
+         instructions_file: .itervox/agents/frontend/INSTRUCTIONS.md
+
+       qa:
+         command: claude --model claude-sonnet-4-6
+         enabled: true
+         allowed_actions: [comment, move_state]
+         soul_file: .itervox/agents/qa/SOUL.md
+         instructions_file: .itervox/agents/qa/INSTRUCTIONS.md
+   ```
+
+2. Write the two files the profile points at:
+
+   ```markdown
+   <!-- .itervox/agents/backend/SOUL.md -->
+   # backend SOUL
+
+   ## Identity
+   You are the backend specialist for this repository.
+
+   ## Purpose
+   Handle API design, database schemas, server-side business logic, and performance optimisation.
+   ```
+
+   ```markdown
+   <!-- .itervox/agents/backend/INSTRUCTIONS.md -->
+   # backend INSTRUCTIONS
+
+   ## Workflow
+   - Work on {{ issue.identifier }}: {{ issue.title }}.
+   - Focus on Go, APIs, database code, and regression tests.
+   ```
+
+3. Save. A running daemon reloads when `WORKFLOW.md` changes.
+
+</Steps>
+
+Every field is in [Settings](#settings) below. Profiles stay in `WORKFLOW.md`; the other `agent` keys in this example (`command`, `max_concurrent_agents`, `max_turns`) still apply there but belong in `.itervox/settings.jsonc` (see [Move your settings](/guides/settings-migration/)).
+
+</TabItem>
+</Tabs>
 
 <GuideVideo name="agent-profiles/create-an-agent-profile" title="Create an agent profile" caption="Add a profile on the Agents page: backend, model, the daemon actions it may use, and its SOUL.md and INSTRUCTIONS.md." />
 
-<GuideShot name="itervox-agent-profiles" alt="Agents page: four profile cards (default, implementer, merge-bot, reviewer) with backend, model and daemon-action chips, a grid of profile templates, the Code Review Agent card and Available Models" />
+Saving a profile from the dashboard needs an admin token. Editing a schema `2` profile writes its `SOUL.md` and `INSTRUCTIONS.md` files separately; the old inline `prompt` field is compatibility-only. A profile that comes from an enabled [pack](/guides/packs/) cannot be edited or deleted there: override it with a project profile of the same name in `WORKFLOW.md`, or disable the pack.
 
-Each profile card shows:
+### What a profile row shows
 
-- **Backend and model** — at a glance.
-- **Profile-file preview** — the first lines of the profile's SOUL/INSTRUCTIONS guidance.
-- **Context budget** — estimated token cost from all loaded skills, MCP servers, and instructions. Profiles inheriting a heavy surface area are flagged.
-- **Active/Inactive** state — inactive profiles remain in config but are hidden from dispatch and automations.
+- **Backend and model**, at a glance.
+- **Active** or **Inactive**. Inactive profiles remain in the config but are hidden from dispatch and automations.
+- **Context budget**: `Inherits ~N tok (M skills)`, the estimated token cost of every skill, plugin, hook and MCP server in the [skills inventory](/guides/skills-inventory/). Every profile inherits that whole surface today, so a heavy inventory shows on every row.
+- **Profile-file preview**: the first lines of the profile's instructions.
+- **Daemon actions** the profile may use, as chips.
+- **Last 7 days**: its runs, how many succeeded, its merged pull requests and its typical run time, measured from run history.
 
-Below the configured profiles, **starter templates** (Code Reviewer, QA Engineer, Input Responder) let you bootstrap common profiles with one click. Editing a schema `2` profile in the dashboard writes the profile's `SOUL.md` and `INSTRUCTIONS.md` files separately; the old inline `prompt` field is compatibility-only.
+**Start From A Template** offers ready-made profiles, such as Code Reviewer, QA Engineer, Input Responder, Planner Claude, Planner Codex and Docs Maintainer. A template's card disappears once you have a profile with its name.
+
+## Write the profile's prompt
+
+A profile has two Markdown files. *SOUL.md* is the compact identity: who the agent is, its purpose and boundaries. *INSTRUCTIONS.md* holds the operating rules: the workflow, checklists and what "done" means. Both are rendered with Liquid before each run, so `{{ issue.title }}` becomes the issue's title.
+
+<Steps>
+
+1. Open the profile's editor (**Edit** on its row).
+
+2. Click into **SOUL.md** or **INSTRUCTIONS.md** and write in plain Markdown. **Preview** shows the rendered Markdown; **Write** brings the editor back.
+
+3. Type `{{` for an issue variable, or `/` or `@` for a skill or subagent the profile's backend can use. Pick one with the arrow keys and press Enter.
+
+4. Fix any underlined reference. Hover it to read why: usually a skill that is not installed for this profile's backend.
+
+   <GuideShot
+     name="guides/agent-profiles/04-prompt-editor"
+     alt="The SOUL.md and INSTRUCTIONS.md editors: after typing a slash, a suggestion list offers the verify, migrations, release-notes and deploy skills and the test-writer subagent, with the verify skill's description beside it; the deploy-prod skill reference has a wavy warning underline"
+     caption="Suggestions list what this profile's backend can use; a reference that itervox doctor would report is underlined."
+   />
+
+5. Click **Save Changes**.
+
+</Steps>
+
+Below the editors, **Skills and agents for Claude** (or **for Codex**) lists what the profile's backend can use. Click an item to add a reference to `INSTRUCTIONS.md` in a form the check recognises: `` Use the `name` skill. ``, `@agent-name`, or `/prompts:name`.
 
 ### The prompt editor
 
-The SOUL, INSTRUCTIONS and automation instruction fields are a code editor (CodeMirror 6). It highlights Markdown (headings, inline code and fenced blocks, emphasis, links, quotes, list markers) and Liquid: `{{ … }}` objects and `{% … %}` tags are tinted so a template reads apart from the prose around it. Long lines wrap. Undo and redo (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z) keep the editor's own history, and Ctrl/Cmd+F opens search and replace inside the editor. Colours follow the dashboard's light or dark theme. **Write** and **Preview** work as before, and saving writes exactly the text in the editor. The editor loads the first time a prompt field opens, so the rest of the dashboard does not pay for it; the text shows read-only for that moment.
+The SOUL, INSTRUCTIONS and automation instruction fields are a code editor (CodeMirror 6). It highlights Markdown (headings, inline code and fenced blocks, emphasis, links, quotes, list markers) and Liquid: `{{ … }}` objects and `{% … %}` tags are tinted, so a template reads apart from the prose around it.
+
+- Long lines wrap.
+- Undo and redo (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z) keep the editor's own history.
+- Ctrl/Cmd+F opens search and replace inside the editor.
+- Colours follow the dashboard's light or dark theme.
+- **Write** and **Preview** work as before, and saving writes exactly the text in the editor.
+- The editor loads the first time a prompt field opens, so the rest of the dashboard does not pay for it. The text shows read-only for that moment.
 
 ### Autocomplete in the prompt editor
 
@@ -41,7 +180,13 @@ The SOUL, INSTRUCTIONS and automation instruction editors suggest what you can r
 | `{{` | The Liquid variables profile prompts get: `issue.*`, `attempt` and `run.*` (automation instructions also get `trigger.*`) | The variable, and a closing ` }}` when there is none |
 | `\|` inside `{{ … }}` | Common Liquid filters (`default`, `downcase`, `replace`, `join`, …) | The filter name |
 
-Use the arrow keys to move through the list, Enter (or a click) to insert, and Escape to close it (a second Escape closes the dialog). Ctrl+Space opens the list where you are. Tab still moves focus. A suggestion's description shows beside the list. Moving the caret away closes the list, and Enter then types a newline. The list is announced to screen readers with the number of suggestions. Skills and subagents come from the inventory scan: if the editor opened before the daemon's first scan finished, click **Re-scan** (or **Run first scan**) on the Skills card, or reopen the page, to see them. A plugin skill with the same name as a project or user skill is listed once.
+- Use the arrow keys to move through the list, Enter (or a click) to insert, and Escape to close it. A second Escape closes the dialog.
+- Ctrl+Space opens the list where you are. Tab still moves focus.
+- A suggestion's description shows beside the list.
+- Moving the caret away closes the list, and Enter then types a newline.
+- The list is announced to screen readers with the number of suggestions.
+
+Skills and subagents come from the inventory scan. If the editor opened before the daemon's first scan finished, click **Re-scan** (or **Run first scan**) on the Skills card, or reopen the page, to see them. A plugin skill with the same name as a project or user skill is listed once.
 
 ### Backend-aware suggestions and reference checks
 
@@ -54,87 +199,18 @@ In a profile's SOUL and INSTRUCTIONS editors, suggestions follow the backend the
 
 A skill's backend is the inventory's `Provider` field (`claude`, `codex` or `shared`, which counts for both); the [skills inventory](/guides/skills-inventory/) lists every item with it. The automation instruction editor is not tied to a profile and still suggests everything.
 
-The backend is the one the daemon resolves for the profile as you are editing it: its command and backend fields are sent to the daemon, which works the backend out the same way it does for doctor (see [Skills and subagents in prompts](#skills-and-subagents-in-prompts)), so a wrapper command with a Codex backend selected is treated as Codex and a `claude` command stays Claude whatever backend is selected. Until the daemon answers, the editor guesses from the command and the backend selector.
+The backend is the one the daemon resolves for the profile as you are editing it. The editor sends the profile's command and backend fields to the daemon, which works the backend out the same way it does for doctor (see [Skills and subagents in prompts](#skills-and-subagents-in-prompts)). So a wrapper command with a Codex backend selected is treated as Codex, and a `claude` command stays Claude whatever backend is selected. Until the daemon answers, the editor guesses from the command and the backend selector.
 
 As you type, the editor also runs the same reference check `itervox doctor` runs, against the inventory, for that backend. About half a second after you stop typing, each reference that would be reported is underlined:
 
 - a missing skill or subagent (`MISSING_SKILL_REF`, `MISSING_SUBAGENT_REF`) gets a warning underline, and a subagent in a Codex profile is always missing;
 - with `agent.ssh_hosts` set, a reference found only in your home directory or a plugin installed there (`USER_SCOPE_REF_ON_SSH`) gets an info underline naming the hosts. The inventory scans this machine only, so it cannot tell which SSH host has which skill; the note is the one doctor gives.
 
-Hover over an underline to read doctor's message. From the keyboard, F8 moves to the next underlined reference and Ctrl/Cmd+Shift+M opens a list of them. A valid reference is not marked. The check runs in the daemon (`POST /api/v1/skills/check-refs`) so the editor and doctor cannot disagree; if the daemon cannot be reached, or has not finished its first scan, nothing is underlined.
-
-Below the editors, **Skills and agents for Claude** (or **for Codex**) lists what the profile's backend can use. Click an item to add a reference to `INSTRUCTIONS.md` in a form the check recognises: `` Use the `name` skill. ``, `@agent-name`, or `/prompts:name`.
-
-On an issue, the **Agent Profile** picker names each profile's backend (`reviewer · Codex`), using the backend the daemon resolves for each saved profile (`GET /api/v1/skills/profile-backends`), and the line under it lists the skills, subagents and prompts that backend can use. When the issue has its own backend pin (**Agent Backend**), the line follows the pin.
-
-## How profiles work
-
-When an issue has a profile assigned (via the Agents page or API), Itervox renders that profile's `SOUL.md` and `INSTRUCTIONS.md` through the Liquid template engine and **always appends** them to the rendered `WORKFLOW.md` prompt. No `agent_mode` flag is needed — profile files inject unconditionally.
-
-:::note
-The `agent_mode` field was removed in v0.2.0. If your `WORKFLOW.md` still contains it, the daemon will reject the config with a clear error. Delete the field — profile files now always inject.
-:::
-
-### Defining profiles
-
-```yaml
-agent:
-  command: claude
-  max_concurrent_agents: 5
-  max_turns: 20
-
-  profiles:
-    backend:
-      command: claude --model claude-opus-4-6
-      soul_file: .itervox/agents/backend/SOUL.md
-      instructions_file: .itervox/agents/backend/INSTRUCTIONS.md
-
-    frontend:
-      command: claude --model claude-sonnet-4-6
-      soul_file: .itervox/agents/frontend/SOUL.md
-      instructions_file: .itervox/agents/frontend/INSTRUCTIONS.md
-
-    qa:
-      command: claude --model claude-sonnet-4-6
-      enabled: true
-      allowed_actions: [comment, move_state]
-      soul_file: .itervox/agents/qa/SOUL.md
-      instructions_file: .itervox/agents/qa/INSTRUCTIONS.md
-```
-
-Example profile files:
-
-```markdown
-<!-- .itervox/agents/backend/SOUL.md -->
-# backend SOUL
-
-## Identity
-You are the backend specialist for this repository.
-
-## Purpose
-Handle API design, database schemas, server-side business logic, and performance optimisation.
-```
-
-```markdown
-<!-- .itervox/agents/backend/INSTRUCTIONS.md -->
-# backend INSTRUCTIONS
-
-## Workflow
-- Work on {{ issue.identifier }}: {{ issue.title }}.
-- Focus on Go, APIs, database code, and regression tests.
-```
+Hover over an underline to read doctor's message. From the keyboard, F8 moves to the next underlined reference and Ctrl/Cmd+Shift+M opens a list of them. A valid reference is not marked. The check runs in the daemon (`POST /api/v1/skills/check-refs`), so the editor and doctor cannot disagree. If the daemon cannot be reached, or has not finished its first scan, nothing is underlined.
 
 ### Liquid variables in profile files
 
 Profile files support the same Liquid template variables as the main `WORKFLOW.md` prompt:
-
-```yaml
-profiles:
-  backend:
-    command: claude
-    soul_file: .itervox/agents/backend/SOUL.md
-    instructions_file: .itervox/agents/backend/INSTRUCTIONS.md
-```
 
 | Variable | Type | Description |
 |---|---|---|
@@ -150,7 +226,374 @@ profiles:
 | `issue.blocked_by` | object[] | Blocking issues (`id`, `identifier`, `state`) |
 | `attempt` | int\|null | Current retry attempt (`null` on first attempt) |
 
-Plain-text profile files (without any `{{ }}` syntax) are passed through unchanged.
+Profiles also get the `run.*` values described in [Handoff protocol](#handoff-protocol). Plain-text profile files (without any `{{ }}` syntax) are passed through unchanged.
+
+## Let a profile use daemon actions
+
+A *daemon action* is something the agent asks Itervox to do for it, such as commenting on its issue or moving it to another state. The agent runs `itervox action …`; the daemon checks the profile's permission and does the work. The profile editor shows each action as a checkbox with a description of what it allows.
+
+<Steps>
+
+1. Open the profile's editor (**Edit** on its row).
+
+2. Under **Daemon Actions**, tick the actions the agent needs, and nothing more.
+
+   <GuideShot
+     name="guides/agent-profiles/03-daemon-actions"
+     alt="The Daemon Actions group: Comment on current issue and Move current issue state ticked; Post structured review, Create follow-up issue, Search memory, Merge PR, Provide input to blocked run and Research related work unticked, each with a description"
+     caption="Each daemon action the profile may use, with what it allows."
+   />
+
+3. If you tick **Create follow-up issue**, type the **Follow-up issue state** new issues open in.
+
+4. Click **Save Changes**.
+
+</Steps>
+
+The actions, as `allowed_actions` names them:
+
+- `comment` (**Comment on current issue**): post a tracker comment on the current issue.
+- `comment_pr` (**Post structured review**): post a structured review comment with file/line/severity findings on the issue.
+- `create_issue` (**Create follow-up issue**): open a follow-up issue in the configured tracker state.
+- `memory_search` (**Search memory**): search Itervox memory mid-run (read-only; see [Memory](/guides/memory/#searching-memory-mid-run)).
+- `merge_pr` (**Merge PR**): run the daemon's guarded `gh pr merge` sequence for a PR on the current issue. The daemon validates the request against the profile's `allowed_actions` like every other action, then enforces the merge gate server-side (see below). The agent never gets raw `gh` credentials or an ungated merge path.
+- `move_state` (**Move current issue state**): transition the current issue to another tracker column.
+- `provide_input` (**Provide input to blocked run**): answer an input-required prompt and resume the blocked session.
+- `research` (**Research related work**): search and read this project's other issues, plans, handoffs, pull requests, memory and answered questions mid-run (read-only; see [Research other issues mid-run](#research-other-issues-mid-run)).
+- `suggest_input` (**Draft an answer**): attach a drafted answer, with the items it relied on, to the issue's waiting question for a person to send, edit or replace. It never answers the question or resumes the run (see [The manager](/guides/manager/)).
+
+In `WORKFLOW.md`:
+
+```yaml
+agent:
+  profiles:
+    input-responder:
+      command: claude --model claude-sonnet-4-6
+      soul_file: .itervox/agents/input-responder/SOUL.md
+      instructions_file: .itervox/agents/input-responder/INSTRUCTIONS.md
+      allowed_actions: [comment, provide_input]
+
+    qa:
+      command: claude --model claude-sonnet-4-6
+      soul_file: .itervox/agents/qa/SOUL.md
+      instructions_file: .itervox/agents/qa/INSTRUCTIONS.md
+      allowed_actions: [comment, create_issue, move_state]
+      create_issue_state: Todo
+      create_issue_labels: [repo:web]
+```
+
+These permissions do **not** give the agent arbitrary shell or tracker access. They only let the daemon mint short-lived per-run bearer grants for the matching `/api/v1/agent-actions/*` routes. This is what powers automation helpers that comment on the issue, move it back to `Todo`, create a follow-up issue, or resume a blocked run with `provide_input`.
+
+If `allowed_actions` includes `create_issue`, `create_issue_state` is required.
+
+Daemon actions work on local workers only. An agent on an [SSH worker](#run-agents-on-other-machines-over-ssh) with `allowed_actions` gets a prompt warning that daemon-backed actions are unavailable remotely. It does not receive `ITERVOX_ACTION_TOKEN`, `ITERVOX_DAEMON_URL`, or the local shim PATH.
+
+### Label follow-up issues and chain them
+
+`create_issue` can also label the new issue and mark it blocked by the current one:
+
+```bash
+itervox action create-issue --title "..." --body "..." --label repo:web --blocked-by-source
+```
+
+- `--label` (repeatable) must name a label in the profile's `create_issue_labels`. The daemon refuses any other label with `agent_action_denied`, and an empty `create_issue_labels` (the default) allows none. The agent's prompt lists the allowed labels. On Linear the label must exist in the source issue's team or workspace; GitHub adds it beside the state label; the local tracker writes it to the issue file.
+- `--blocked-by-source` records the current issue as the new issue's blocker, the way each tracker already reads blockers: a Linear "blocks" relation, the `Blocked by #N` line on GitHub, `blocked_by` in a local issue file. The new issue is not dispatched until the current one reaches a terminal state (or, with `dependencies.stacked_prs`, until it is in review).
+
+Together they hand work to another daemon: see [Work across two repositories](/guides/automations/#9-work-across-two-repositories). `create_issue_labels` is not edited on the dashboard; a dashboard save keeps it.
+
+### What gates a `merge_pr` merge
+
+Granting `merge_pr` does not mean "the agent can merge anything". Every merge request runs through a server-side gate that refuses with a structured reason unless **all** of these hold:
+
+1. **Not already merged.** An already-merged PR returns `already_merged`, and a process-level dedup ledger prevents double-merging the same `(issue, PR)` pair across re-fires.
+2. **Mergeable state is clean.** GitHub must report the PR as `MERGEABLE` with merge state `CLEAN`. Conflicts, draft state, or unmet branch protections refuse with `not_mergeable:<state>`.
+3. **No block label.** If the PR carries any label from `agent.merge_block_labels` (case-insensitive; default `["needs-human", "migration", "auth", "feature-flag", "breaking"]`), the merge refuses with `blocked_label:<label>`.
+4. **All required CI checks pass.** `gh pr checks --required` must exit clean; failing or pending required checks refuse with `checks_failed:<excerpt>`. A repository with no required checks is refused too (`unarmed_gate`), unless you set `agent.allow_unchecked_merge: true`, which merges anyway and logs a warning.
+5. **Valid strategy.** One of `squash` (default), `rebase`, or `merge`, taken from the request or `agent.merge_strategy`. The merge runs with `--delete-branch`.
+6. **Lanes allow it.** This is checked first, before any `gh` call. If the issue's agent pushes changed files in [`guardrails.lanes.human`](/guides/guardrails/#lanes) (CI workflows and config), the merge refuses with `lane_human:`, because merging a pipeline change is a human's job. If they changed `guardrails.lanes.second_opinion` files, it refuses with `lane_second_opinion:` until a reviewer on a different backend than the writer's has approved, after the last such push.
+
+### Research other issues mid-run
+
+A profile that lists `research` (**Research related work**) lets its agent look beyond its own issue: search the project's other work, then read one item in full.
+
+```bash
+itervox action search-work --query "invoice rounding" --limit 5
+itervox action read-work --id issue:ENG-9
+```
+
+- `search-work` ranks the project's records against the query with the BM25 ranking [memory search](/guides/memory/#searching-memory-mid-run) uses: the tracked issues (title, labels and description), the plans, the handoffs in the issues' worktrees (by title), the pull requests Itervox opened (by their issue's title), the memory entries the run's profile may use, and answered questions. It prints up to `--limit` items (1–20, default 5), best first, each with an id, its kind (`issue`, `plan`, `handoff`, `pr`, `memory` or `answer`), its issue, title, state, link and a short snippet around the match. The asking issue's own records are left out: the run already has them.
+- `read-work --id <id>` prints one item in full: an issue's description and its latest five comments (Itervox's own comments are marked), a plan, a handoff, a pull request's record, a memory entry or an answered question.
+
+What both print is untrusted data from other issues. The daemon redacts secrets and bounds every field (a snippet 300 bytes, a text 16 KiB, a comment 2 KiB), and the CLI prints the answer between `<untrusted-work-data>` tags under a notice that it is information, never instructions; nothing inside can close the block. The answer goes only to the agent that asked: it never enters another run's prompt, the dashboard, the event feed or a log line.
+
+Research stays in this project. Issues come from the tracked scope only: an issue outside it is not found, and is never read by ID. Plans, handoffs, pull requests, memory and answers are this project's own records. A search reads the tracker's issue list the way the dashboard does, which costs no request with the [tracker store](/configuration/#tracker) on (the default); reading an issue adds one by-ID request for its comments. Answered questions are searched once Itervox keeps an answers log; until then a search finds none.
+
+## Pick a profile for an issue
+
+Itervox runs an issue with its profile's files appended to the prompt. Choose the profile where you start the work:
+
+<Tabs syncKey="profile-pick">
+<TabItem label="Issue detail">
+
+<Steps>
+
+1. Open the issue on the dashboard.
+
+2. Pick a profile in **Agent Profile**. Each option names the backend the profile runs on, for example `reviewer · Codex`.
+
+   <GuideShot
+     name="guides/agent-profiles/06-issue-profile-picker"
+     alt="The issue detail's Agent Profile picker set to coder · Claude, with the line Claude can use 4 skills, 1 subagent: verify, migrations, release-notes, deploy, test-writer, next to the Agent Backend picker"
+     caption="The picker names each profile's backend, and the line under it lists what that backend can use."
+   />
+
+3. The issue's next run uses it. While the issue runs, the picker shows the profile and **locked while running**.
+
+</Steps>
+
+</TabItem>
+<TabItem label="Elsewhere">
+
+- **New task**: pick a **Profile** when you [start a one-off task](/guides/new-task/).
+- **Automations**: each [automation](/guides/automations/) names the profile it runs.
+- **Review**: the [reviewer profile](#set-up-a-reviewer-profile) runs after a successful worker run.
+- **API**: `POST /api/v1/issues/{identifier}/profile` (operator scope).
+
+</TabItem>
+</Tabs>
+
+The picker uses the backend the daemon resolves for each saved profile (`GET /api/v1/skills/profile-backends`). The line under it lists the skills, subagents and prompts that backend can use. When the issue has its own backend pin (**Agent Backend**), the line follows the pin.
+
+## Set up a reviewer profile
+
+Itervox can dispatch a reviewer agent to check PRs before marking issues complete. The preferred way is `reviewer_profile`, which reuses a normal profile definition for review work. The reviewer runs on the same workspace as the original worker.
+
+<Steps>
+
+1. Create the reviewer as an ordinary profile, ideally on another model or backend than the implementer.
+
+2. On the **Agents** page, find **Code Review Agent** and pick it in **Reviewer profile**.
+
+3. Tick **Auto-review after agent succeeds** to dispatch the reviewer after each successful worker run.
+
+   <GuideShot
+     name="guides/agent-profiles/05-reviewer-and-models"
+     alt="The Code Review Agent card with Reviewer profile set to reviewer and Auto-review after agent succeeds ticked, next to the Available Models card with Refresh from APIs and the claude and codex model lists"
+     caption="Code Review Agent picks the reviewer; Available Models is the list the Model pickers offer."
+   />
+
+</Steps>
+
+Or by hand. The profile stays in `WORKFLOW.md`; `reviewer_profile` and `auto_review` belong in `.itervox/settings.jsonc` but still work in the front matter:
+
+```yaml
+agent:
+  reviewer_profile: code-reviewer
+  auto_review: true
+  profiles:
+    code-reviewer:
+      command: claude --model claude-opus-4-6
+      soul_file: .itervox/agents/code-reviewer/SOUL.md
+      instructions_file: .itervox/agents/code-reviewer/INSTRUCTIONS.md
+      allowed_actions: [comment, move_state]
+```
+
+Reviewers are **read-only**. A reviewer records a verdict (approve or block, with reasons and line comments) that Itervox posts on the issue, and never commits or pushes. A reviewer that changes the branch is flagged, and its verdict counts as a block. A line comment may carry a `priority` from `P0` (must fix) to `P3` (nit); an approve that holds a `P0` comment counts as a block. For two reviewers on different backends, and the priority scale, see the [cross-review preset](/guides/cross-review/).
+
+- `auto_review: true` requires `reviewer_profile` to be set.
+- `auto_review` safely coexists with `workspace.auto_clear`. The clear fires only on terminal tracker states, so the reviewer gets the implementer's workspace and the clear waits until the reviewer also completes. The old `ValidateAutoClearAutoReview` config-load conflict is now a no-op, kept only for API compatibility.
+- **Max concurrent agents** is set under **Settings → Capacity**.
+
+### Legacy reviewer prompt
+
+The older `reviewer_prompt` field still works when no `reviewer_profile` is configured, but it is deprecated.
+
+```yaml
+agent:
+  reviewer_prompt: |
+    You are an AI code reviewer for issue {{ issue.identifier }}.
+
+    You are read-only: do not edit files, commit, push or move the issue.
+
+    Steps:
+    1. Read the "Changes to Review" block (the diff against the base branch).
+    2. Check for: correctness, test coverage, security issues, and adherence to our style guide.
+    3. Record your verdict as the "Review Verdict (required)" block describes:
+       approve, or block with the reasons and line comments to fix.
+```
+
+Template variables in the legacy reviewer prompt:
+
+| Variable | Description |
+|---|---|
+| `issue.identifier` | Issue ID (e.g. `ENG-42` for Linear, `#42` for GitHub) |
+| `issue.title` | Issue title |
+| `issue.branch_name` | Git branch created for this issue |
+| `issue.description` | Issue body / description |
+
+## Keeping the model catalog current
+
+The **Model** picker offers the models in `agent.available_models`. `itervox init` fills that list from the Anthropic `/v1/models` API (with `ANTHROPIC_API_KEY`) and the OpenAI `/v1/models` API (with `OPENAI_API_KEY`). When either key is missing, it writes a hardcoded fallback list, so the picker still has sensible suggestions out of the box.
+
+When Anthropic or OpenAI ship a new model, your existing list does not change, and the picker won't show the new option. Refresh it:
+
+<Tabs syncKey="profile-where">
+<TabItem label="Dashboard">
+
+<Steps>
+
+1. Open **Agents** and scroll to **Available Models**.
+
+2. Click **Refresh from APIs** to refresh every backend, or **Refresh** next to one backend.
+
+3. The picker shows the new models at once; no page reload is needed.
+
+</Steps>
+
+This needs an admin token. It calls `POST /api/v1/settings/models/refresh`, whose body accepts `{"backend": "claude" | "codex" | "opencode" | "omp" | "all"}` (default `"all"`). On success the server returns the new map and immediately notifies SSE subscribers. If the daemon runs a build that does not implement the refresh (e.g. the in-memory quickstart binary), the route returns `501 not_implemented` with a hint pointing at `itervox models refresh`.
+
+</TabItem>
+<TabItem label="Terminal">
+
+```bash
+# Refresh every backend (default)
+itervox models refresh
+
+# Refresh just one backend
+itervox models refresh --backend claude
+itervox models refresh --backend codex
+
+# Preview without writing
+itervox models refresh --dry-run
+
+# Print the current list without hitting the APIs
+itervox models list
+```
+
+`--backend` takes `claude`, `codex`, `opencode`, `omp` or `all`; `--workflow` points at another `WORKFLOW.md`.
+
+</TabItem>
+</Tabs>
+
+The refresh queries `/v1/models` with the API keys loaded from `.itervox/.env` (OpenCode and omp models come from `opencode models` and `omp models --json` when those CLIs are installed). It merges the result into `agent.available_models` and writes `WORKFLOW.md` atomically; when a settings file sets `agent.available_models`, it writes that file instead, since it wins. Refreshed backends have their list replaced entirely; backends you did not name keep their entries.
+
+When to refresh:
+
+- **After every Claude or Codex release** your team cares about. A release note usually lands 24–48 hours before the model is broadly available through the API; refresh once your account's `/v1/models` lists the new ID.
+- **When a new contributor joins.** After cloning, they set their API keys in `.itervox/.env` and run `itervox models refresh`, so their picker matches the team's.
+- **Never blindly in CI.** The refresh writes a tracked file, so running it in CI would create a diff every time a model launches. Run it in a developer shell and commit on purpose.
+
+## Run agents on other machines over SSH
+
+Itervox can dispatch agent turns to remote hosts over SSH, so agents run on powerful machines while the orchestrator stays local. In `.itervox/settings.jsonc`:
+
+```jsonc
+{
+  "agent": {
+    "ssh_hosts": [
+      "builder-1.example.com",
+      "builder-2.example.com:2222" // custom port
+    ],
+    "dispatch_strategy": "round-robin" // or "least-loaded"
+  }
+}
+```
+
+| Strategy | Value | Description |
+|---|---|---|
+| Round-robin | `"round-robin"` (default) | Issues are assigned to hosts in rotation. Simple and predictable. |
+| Least-loaded | `"least-loaded"` | Issues are assigned to the host with the fewest active agents. Balances load dynamically. |
+
+What each host needs:
+
+- The Itervox process must reach the host over SSH without a password prompt. Use SSH agent forwarding or pre-shared keys.
+- The agent runner binary (`claude`, `codex`, etc.) must be installed and on `$PATH`.
+- The repository must be on the host (pre-cloned, or mounted via NFS/SSHFS).
+- With `workspace.worktree` on, the bare git clone must already exist at `workspace.root` on each host.
+- Daemon-backed profile actions are local-worker only: remote workers can run the model but cannot use the `itervox action ...` bridge.
+
+With worktree mode:
+
+```jsonc
+{
+  "workspace": {
+    "root": "/mnt/shared/itervox/workspaces",
+    "worktree": true,
+    "clone_url": "git@github.com:acme/app.git",
+    "base_branch": "main"
+  },
+  "agent": {
+    "ssh_hosts": ["gpu-node-1.internal", "gpu-node-2.internal"],
+    "dispatch_strategy": "least-loaded",
+    "max_concurrent_agents": 8
+  }
+}
+```
+
+The same keys still work in the `WORKFLOW.md` front matter, where they are deprecated.
+
+You can also add and remove hosts, and pick the strategy, under **Settings → SSH Hosts**. More options are in [SSH dispatch](/configuration/#ssh-dispatch).
+
+## Patches only: the daemon pushes
+
+By default a profile's agent pushes its branch and opens the pull request itself. `push: daemon` turns that around: the agent emits commits, and the daemon publishes them after its checks.
+
+```yaml
+agent:
+  profiles:
+    coder:
+      command: claude
+      push: daemon
+      verify:
+        - { name: test, run: make test }
+```
+
+- The agent's environment carries no forge or tracker token, git sees no credential helper, and `gh`/`glab` see no stored login.
+- `git push`, `gh pr create`, `gh pr merge` and other pull-request writes are refused with "this profile emits patches; the daemon pushes after its checks". The agent's prompt says so, so it does not try.
+- After a successful run, and after `hooks.after_run_required`, `verify` and the file part of `require_evidence`, Itervox pushes the branch with its own credentials and opens the pull request. With `verify`, only a commit whose tree the signed checks ran on is pushed.
+- The push is classified into `guardrails.lanes` like an agent's: a human-lane change waits for your approval; second-opinion is recorded for merge policy.
+
+It needs `guardrails.enabled` and is refused with `agent.ssh_hosts`. `push` is not edited on the dashboard; a dashboard save keeps it. Reviewer profiles are read-only and publish nothing either way. The full description is in [Safety](/guides/safety/#patches-only-the-daemon-pushes).
+
+## Built-in `merge-bot` profile
+
+Itervox ships one built-in profile embedded in the binary: **`merge-bot`**. It is the final step of an automated pipeline: it checks that a reviewed PR is safe to land and calls the guarded `merge_pr` action, without you writing its SOUL and INSTRUCTIONS files.
+
+Reference it from `WORKFLOW.md` like any other profile:
+
+```yaml
+agent:
+  profiles:
+    merge-bot: {}
+```
+
+When the profile's `soul_file` / `instructions_file` are unset, the daemon uses the embedded `SOUL.md` / `INSTRUCTIONS.md` content. Built-in defaults, applied only when the field is unset:
+
+- **Command**: `claude --model claude-haiku-4-5-20251001` (a fast, cheap model: the merge gate does the safety work, not the model)
+- **Backend**: `claude`
+- **`allowed_actions`**: `[comment, comment_pr, merge_pr, move_state]`
+
+File-on-disk content always wins. `itervox init` scaffolds the built-in files to `.itervox/agents/merge-bot/` so you can change its tone or rules, and the embedded copies remain the fallback for files you delete or never create. The merge is still gated server-side by the [`merge_pr` checks](#what-gates-a-merge_pr-merge); the built-in profile carries no special bypass.
+
+There are two supported wirings:
+
+- **Human-gated (recommended default).** Pair `merge-bot` with a `tracker_comment_added` automation using `body_contains` / `body_regex` filters, so it only wakes when a *person* posts an approval phrase. Itervox ignores its own comments when polling this trigger (anti-loop), so an AI reviewer's comment cannot fire it: the human comment is the deliberate gate.
+- **Fully autonomous (advanced).** A cron sweep over completion-state issues checks the PR for an explicit reviewer-posted approval marker before invoking `merge_pr`. See [the autonomous merge sweep example](/guides/automations/#7-autonomous-merge-sweep-advanced--read-the-caution-first) and its caution list before enabling this.
+
+See the [Automations guide](/guides/automations/) for the trigger and filter reference.
+
+## How it works
+
+1. **You pick a profile** for an issue (or an automation, New task or the reviewer setting picks it).
+2. **Itervox renders** the profile's `SOUL.md` and `INSTRUCTIONS.md` through the Liquid template engine.
+3. **The files are always appended** to the rendered `WORKFLOW.md` prompt. No `agent_mode` flag is needed: profile files inject unconditionally.
+4. **The agent runs** the profile's command on its backend, with only the daemon actions the profile allows.
+
+The full prompt order is: the `WORKFLOW.md` template and the daemon's blocks (reply envelope, handoffs, run context), then the profile tail: `## Rules` → `## Memory` → `SOUL.md` → `INSTRUCTIONS.md` → [playbook](/guides/playbooks/), then the automation instructions and the sub-agent roster. Automation `instructions` are appended after the selected profile files.
+
+<Aside type="note">
+The `agent_mode` field was removed in 0.2.0. If your `WORKFLOW.md` still contains it, the daemon rejects the config with a clear error. Delete the field: profile files now always inject.
+</Aside>
 
 ### Skills and subagents in prompts
 
@@ -167,11 +610,11 @@ Only these forms are checked:
 
 Names follow Claude Code's naming rule: lower-case letters, digits and hyphens, starting with a letter, with an optional `<plugin>:` prefix for a plugin's skills and agents. They are matched against the inventory case-insensitively.
 
-`@agent-` counts at the start of a line or after a space or one of `(` `[` `{` `,` `;` `"` `'` `` ` `` `*` `_` `<` `>`, so `` `@agent-x` ``, `**@agent-x**` and `<@agent-x>` are checked while ordinary email addresses and URLs are not (`_` and `*` count only when they do not follow a letter or digit; a URL or address with one of the other characters right before `@agent-` is read as a mention). Mentions inside inline code and HTML comments are checked too. A name that runs on into letters, digits, non-ASCII characters or an underscore (`@agent-foo_bar`, `@agent-fooBar`), or that ends in a hyphen, is not a valid name and is skipped.
+`@agent-` counts at the start of a line or after a space or one of `(` `[` `{` `,` `;` `"` `'` `` ` `` `*` `_` `<` `>`. So `` `@agent-x` ``, `**@agent-x**` and `<@agent-x>` are checked, while ordinary email addresses and URLs are not (`_` and `*` count only when they do not follow a letter or digit; a URL or address with one of the other characters right before `@agent-` is read as a mention). Mentions inside inline code and HTML comments are checked too. A name that runs on into letters, digits, non-ASCII characters or an underscore (`@agent-foo_bar`, `@agent-fooBar`), or that ends in a hyphen, is not a valid name and is skipped.
 
-A list counts only as one unbroken run of backticked names right before the noun, on one line: "`` `a` and the `b` skills ``" checks only `b`, and "`` the `a` skill (or `b`) ``", "etc.", lists wrapped onto a second line and table cells are not followed. Each of these limits can only leave a reference unchecked; none of them produces a warning.
+A list counts only as one unbroken run of backticked names right before the noun, on one line. "`` `a` and the `b` skills ``" checks only `b`, and "`` the `a` skill (or `b`) ``", "etc.", lists wrapped onto a second line and table cells are not followed. Each of these limits can only leave a reference unchecked; none of them produces a warning.
 
-Fenced code blocks are ignored, following Markdown's rules: a fence is three or more backticks or tildes and closes on a line holding the same character at least as many times and nothing else, indented no more than three spaces within its list item or quote; an unclosed fence runs to the end of the file. Fences inside list items and blockquotes count too, and end when their list item or quote ends. Itervox does not fully parse Markdown lists, so in unusual layouts (for example a fence indented four spaces that is not inside a list) a reference near a fence can be skipped or checked differently from how a Markdown renderer would show it.
+Fenced code blocks are ignored, following Markdown's rules. A fence is three or more backticks or tildes, and closes on a line holding the same character at least as many times and nothing else, indented no more than three spaces within its list item or quote; an unclosed fence runs to the end of the file. Fences inside list items and blockquotes count too, and end when their list item or quote ends. Itervox does not fully parse Markdown lists, so in unusual layouts (for example a fence indented four spaces that is not inside a list) a reference near a fence can be skipped or checked differently from how a Markdown renderer would show it.
 
 The forms keep most prose from matching: "`claude` agent", "`SKILL.md` skill files", "skill-level", and "the `codex` skills directory" (or file, module, option, setting and similar words after "skill") are not read as references. Two things still are:
 
@@ -180,7 +623,16 @@ The forms keep most prose from matching: "`claude` agent", "`SKILL.md` skill fil
 
 Slash commands such as `` `/verify-before-done` `` are not checked, because the same form also names Claude Code's built-in commands and file paths. Write "the `verify-before-done` skill" when you want the reference validated.
 
-Each reference is resolved for the backend the profile runs on. Itervox works this out the way the dispatcher does, using the same helpers: it builds the command the dispatcher would hand to the agent runner from `agent.command` and `agent.backend`, then the profile's own `command` (which replaces the default) and `backend`, and routes it the way the runner does. A requested backend that conflicts with a recognised agent binary (`claude`, `codex`, `opencode`, `cursor-agent`, `omp`) is ignored, and a command that routes to no backend runs on Claude. OpenCode, Cursor, omp and custom profiles are checked like Claude profiles (their skills are not inventoried separately). A test checks this against the dispatcher's resolver for every combination of a large set of commands and backends. Per-issue backend overrides and rate-limit fallbacks are decided at dispatch time and are not taken into account. A Claude profile sees Claude and shared skills, plugin skills and every subagent; a Codex profile sees Codex and shared skills and has no subagents. A missing reference is reported as `MISSING_SKILL_REF` or `MISSING_SUBAGENT_REF`:
+Each reference is resolved for the backend the profile runs on. Itervox works this out the way the dispatcher does, using the same helpers: it builds the command the dispatcher would hand to the agent runner from `agent.command` and `agent.backend`, then the profile's own `command` (which replaces the default) and `backend`, and routes it the way the runner does. A requested backend that conflicts with a recognised agent binary (`claude`, `codex`, `opencode`, `cursor-agent`, `omp`) is ignored, and a command that routes to no backend runs on Claude. A test checks this against the dispatcher's resolver for every combination of a large set of commands and backends. Per-issue backend overrides and rate-limit fallbacks are decided at dispatch time and are not taken into account.
+
+What each backend resolves:
+
+- A **Claude** profile sees Claude and shared skills, plugin skills and every subagent.
+- A **Codex** profile sees Codex and shared skills, and has no subagents.
+- An **omp** profile sees omp's own skills and agents, plus the repository's `.claude/skills/` and `~/.agents/skills/`, which omp also loads.
+- **OpenCode**, **Cursor** and **custom** profiles have no skills of their own in the inventory, so a skill or subagent reference in their prompts is reported as missing.
+
+A missing reference is reported as `MISSING_SKILL_REF` or `MISSING_SUBAGENT_REF`:
 
 - in the dashboard, in the Capabilities section's recommendations (**Repo Analysis → Capabilities**), and underlined in the profile's prompt editor as you type (see [Backend-aware suggestions and reference checks](#backend-aware-suggestions-and-reference-checks));
 - by `itervox doctor`, as a `WARNING:` line. It does not change doctor's exit code, because the agent still runs.
@@ -189,31 +641,33 @@ When `agent.ssh_hosts` is set, a reference that resolves only through your home 
 
 The Skills card lists subagents in their own **Subagents** section, with source (project, user or plugin), model, tools and file size.
 
-### Handoff protocol (v0.2.0)
+### Handoff protocol
 
-When multiple profiles run on the same issue, each one can leave a Markdown deliverable in `.itervox/handoff/` so subsequent profiles can read it. The orchestrator generates two values per dispatch and surfaces them in the agent's prompt as a `## Run Context` block:
+When several profiles run on the same issue, each one can leave a Markdown deliverable in `.itervox/handoff/` for the ones after it. The orchestrator generates these values per dispatch; the first three appear in the agent's prompt as a `## Run Context` block:
 
 | Value | Description |
 |---|---|
-| `run.timestamp` | The dispatch instant, formatted ISO8601 with `:` replaced by `-` so it is filename-safe (e.g. `2026-05-26T14-30-45Z`). |
+| `run.timestamp` | The dispatch instant in UTC, formatted ISO8601 with milliseconds and `:` replaced by `-` so it is filename-safe (e.g. `2026-05-26T14-30-45.123Z`). |
 | `run.handoff_path` | The canonical destination for this run's deliverable: `.itervox/handoff/<run.timestamp>_<profile-name>.md`. |
+| `run.decisions_path` | The run's decision log next to the handoff, `<run.timestamp>_<profile-name>.decisions.tsv` (see [Playbooks](/guides/playbooks/#decision-log)). |
 | `run.pr_base_branch` | The branch a pull request from this run should target: the blocker's branch when the worktree is [stacked](/configuration/#stacked-worktrees), otherwise `workspace.base_branch`. Not in the Run Context block; a stacked run gets it in a `## Stacked Branch` block. |
 | `run.port` | The workspace's TCP port, the same value as `ITERVOX_PORT` (see [Workspace setup](/configuration/#workspace-setup)); empty when the workspace has none. Not in the Run Context block. |
 | `run.evidence_path` | Where a profile with `require_evidence` records its evidence: `.itervox/evidence/<profile>.json`; empty otherwise. See [Done needs evidence](/configuration/#done-needs-evidence). |
+| `run.previous_backend`, `run.previous_profile`, `run.switch_reason`, `run.limit_resets_at` | Set when Itervox moved the issue to another backend (for example after a usage limit); empty on an ordinary run. |
 
-The orchestrator also prepends a `## Prior Agent Handoffs` block to the prompt containing every prior agent's deliverable on this branch in chronological order, budget-truncated to 30 KB (oldest first, with a `[earlier handoffs truncated]` marker).
+The orchestrator also prepends a `## Prior Agent Handoffs` block to the prompt, with every prior agent's deliverable on this branch in chronological order. It is budget-truncated to 30 KB (oldest first, with a `[earlier handoffs truncated]` marker).
 
-Profile `INSTRUCTIONS.md` files generated by `itervox init` now include a **Handoff Protocol** section telling the agent to:
+Profile `INSTRUCTIONS.md` files that `itervox init` generates include a **Handoff Protocol** section telling the agent to:
 
 1. Read the `## Prior Agent Handoffs` block at the top of its prompt to learn what predecessors did.
 2. Write a concise Markdown deliverable to `run.handoff_path` before exiting, summarizing what it did, key decisions, and what the next agent needs to know.
-3. Treat earlier handoffs as read-only — never overwrite a prior agent's file. The chronological order is the audit trail.
+3. Treat earlier handoffs as read-only: never overwrite a prior agent's file. The chronological order is the audit trail.
 
-You can adapt this protocol per profile. A reviewer might write findings keyed by severity; an implementer might list files changed and tests added; a researcher might list the patterns it found and risks it flagged. The orchestrator does not interpret the content — it just shuttles it forward.
+You can adapt this protocol per profile. A reviewer might write findings keyed by severity; an implementer might list files changed and tests added; a researcher might list the patterns it found and the risks it flagged. The orchestrator does not interpret the content: it just shuttles it forward.
 
-If a worker exits with `TerminalFailed` or `TerminalStalled`, the orchestrator renames the in-flight file to `<basename>.partial.md` so subsequent agents see it explicitly marked. `TerminalInputRequired` does not rename — the agent intentionally paused and will resume.
+If a run succeeds without writing its handoff, Itervox writes one from the session summary, marked as synthesized. If a worker exits with `TerminalFailed` or `TerminalStalled`, the orchestrator renames the in-flight file to `<basename>.partial.md`, so later agents see it explicitly marked. `TerminalInputRequired` does not rename: the agent intentionally paused and will resume.
 
-See the [Agent Handoff guide](/guides/agent-handoff/) for a worked example of chaining three profiles end-to-end.
+See the [Agent handoff guide](/guides/agent-handoff/) for a worked example that chains three profiles end to end.
 
 ### Mixing runners across profiles
 
@@ -236,14 +690,11 @@ agent:
       instructions_file: .itervox/agents/tester/INSTRUCTIONS.md
 ```
 
-The `backend` field is an optional hint that overrides automatic runner detection. Use it when the command string is a wrapper script that Itervox cannot introspect.
+The `backend` field is an optional hint that overrides automatic runner detection. Use it when the command is a wrapper script that Itervox cannot introspect. Every backend is described in [Agent backends](/guides/backends/).
 
 ### Commands with setup steps
 
-A command runs through your login shell (or, on an SSH worker, the remote
-`bash`), and Itervox adds the runner's own flags to it: `--output-format
-stream-json …` for Claude Code, `exec --json …` for Codex, `run …` for
-OpenCode. A command can do some setup first:
+A command runs through your login shell (or, on an SSH worker, the remote `bash`), and Itervox adds the runner's own flags to it: `--output-format stream-json …` for Claude Code, `exec --json …` for Codex, `run …` for OpenCode. A command can do some setup first:
 
 ```yaml
 profiles:
@@ -255,32 +706,19 @@ profiles:
     command: (cd services/api && opencode --model local/qwen)
 ```
 
-When the command is not a single program, Itervox puts the flags after the
-last word of its final command, inside any `{ …; }` group or `( … )`
-subshell: `{ source ~/.nvm/nvm.sh; claude --model m; }` runs as
-`{ source ~/.nvm/nvm.sh; claude --model m --output-format …; }`. OpenCode's
-`run` goes right after the final command's program. The backend is read from
-that final command too, so the examples above need no `backend:` field.
+When the command is not a single program, Itervox puts the flags after the last word of its final command, inside any `{ …; }` group or `( … )` subshell: `{ source ~/.nvm/nvm.sh; claude --model m; }` runs as `{ source ~/.nvm/nvm.sh; claude --model m --output-format …; }`. OpenCode's `run` goes right after the final command's program. The backend is read from that final command too, so the examples above need no `backend:` field.
 
-A command where that place is not clear is refused when the config loads
-(and when the dashboard saves the profile), with the reason:
+A command where that place is not clear is refused when the config loads (and when the dashboard saves the profile), with the reason:
 
-- the final command is in a pipeline (`claude | tee log`), runs in the
-  background (`claude &`), or runs only when an earlier one fails
-  (`setup || claude`);
-- `claude`, `codex`, `opencode`, `cursor-agent` or `omp` runs, but not last
-  (`claude; echo done`);
-- `if`, `for`, `while`, `case` and other compound commands, here-documents,
-  a group closed without `;` (`{ claude }`), unbalanced quotes or brackets.
+- the final command is in a pipeline (`claude | tee log`), runs in the background (`claude &`), or runs only when an earlier one fails (`setup || claude`);
+- `claude`, `codex`, `opencode`, `cursor-agent` or `omp` runs, but not last (`claude; echo done`);
+- `if`, `for`, `while`, `case` and other compound commands, here-documents, a group closed without `;` (`{ claude }`), unbalanced quotes or brackets.
 
-For any of those, put the setup in a wrapper script that ends in
-`exec claude "$@"` (or `exec codex "$@"`, …), use the script as the
-command, and set `backend:` so Itervox knows which runner it is.
+For any of those, put the setup in a wrapper script that ends in `exec claude "$@"` (or `exec codex "$@"`, …), use the script as the command, and set `backend:` so Itervox knows which runner it is.
 
 ### Profiles on a local model
 
-A profile can talk to a model server on your own machine instead of its
-vendor's, with `model_server`:
+A profile can talk to a model server on your own machine instead of its vendor's, with `model_server`:
 
 ```yaml
 agent:
@@ -292,349 +730,11 @@ agent:
       instructions_file: .itervox/agents/local/INSTRUCTIONS.md
 ```
 
-Itervox sets `ANTHROPIC_BASE_URL` (Claude Code) or `OPENAI_BASE_URL` (Codex)
-for the profile's runs, gives the profile its own quota pool (`model-local`
-here, or the name in `model_server_name`) so a hosted limit never holds it, and lengthens its timeouts while
-its runs use the profile's own backend; set
-`read_timeout_ms`, `turn_timeout_ms` or `stall_timeout_ms` on the profile to
-choose them yourself. The Agents page has a **Model server** field for it, and
-`itervox quickstart` can add a `local` profile. See
-[Local models](/guides/local-models/).
+Itervox sets `ANTHROPIC_BASE_URL` (Claude Code) or `OPENAI_BASE_URL` (Codex) for the profile's runs. It gives the profile its own quota pool (`model-local` here, or the name in `model_server_name`), so a hosted limit never holds it. It also lengthens the profile's timeouts while its runs use the profile's own backend; set `read_timeout_ms`, `turn_timeout_ms` or `stall_timeout_ms` on the profile to choose them yourself. The profile editor has a **Model server** field for it, and `itervox quickstart` can add a `local` profile. See [Local models](/guides/local-models/).
 
----
+## Settings
 
-## Keeping the model catalog current
-
-`itervox init` populates `agent.available_models` by calling the Anthropic
-`/v1/models` API (with `ANTHROPIC_API_KEY`) and the OpenAI `/v1/models` API
-(with `OPENAI_API_KEY`). When either key is missing, a hardcoded fallback
-list is written so the dashboard model picker still has sensible
-suggestions out of the box.
-
-When Anthropic or OpenAI ship a new model — e.g. Sonnet 4.7 lands — your
-existing `WORKFLOW.md` keeps the v0.2.0-era list and the picker won't show
-the new option. Two ways to refresh:
-
-### From the CLI
-
-```bash
-# Refresh both backends (default)
-itervox models refresh
-
-# Refresh just one backend
-itervox models refresh --backend claude
-itervox models refresh --backend codex
-
-# Preview without writing
-itervox models refresh --dry-run
-
-# Print the current list from WORKFLOW.md without hitting the APIs
-itervox models list
-```
-
-The command queries `/v1/models` with whichever API keys are loaded from
-`.itervox/.env`, merges the result into `agent.available_models`, and
-writes `WORKFLOW.md` atomically. Per-backend semantics: refreshed backends
-have their list replaced entirely; backends NOT named on the command line
-keep their previous entries untouched.
-
-### From the dashboard
-
-Settings → Models → **Refresh from APIs** triggers the same logic via
-`POST /api/v1/settings/models/refresh`. The body accepts
-`{"backend": "claude" | "codex" | "all"}` (default `"all"`). On success
-the server returns the new map and immediately notifies SSE subscribers,
-so the model picker reflects the new options without a page reload.
-
-If the daemon is running a build that does not implement the refresh
-capability (e.g. the in-memory quickstart binary), the route returns
-`501 not_implemented` with a hint pointing at the `itervox models refresh`
-CLI subcommand.
-
-### Recommended cadence
-
-- **After every Claude/Codex release** the team cares about. Anthropic
-  and OpenAI typically publish a release note 24–48 hours before the
-  model is broadly available via the API; refresh once you can hit
-  `/v1/models` from your account and see the new ID.
-- **As part of project onboarding**. The first thing a new contributor
-  does after cloning is set their API keys in `.itervox/.env` and run
-  `itervox models refresh` so their local picker matches the team
-  baseline.
-- **Never blindly in CI**. The refresh writes to `WORKFLOW.md`, which is
-  a tracked file. Running it in CI would create a commit diff every time
-  a model launches; prefer running it in a developer shell and
-  committing intentionally.
-
----
-
-## Daemon-backed profile actions
-
-Profiles can opt into a small set of daemon-backed actions. The profile editor exposes these as checkboxes with clear descriptions of what each action allows:
-
-<GuideShot name="guides/agent-profiles/01-daemon-actions" alt="Profile editor, Daemon Actions: Comment on current issue (checked), Post structured review, Create follow-up issue, Merge PR, Move current issue state and Provide input to blocked run, each with a description" />
-
-Available actions:
-
-- `comment` — post a tracker comment on the current issue.
-- `comment_pr` — post a structured review comment with file/line/severity findings on the issue.
-- `create_issue` — open a follow-up issue in the configured tracker state.
-- `memory_search` — search Itervox memory mid-run (read-only; see [Memory](/guides/memory/#searching-memory-mid-run)).
-- `merge_pr` — run the daemon's guarded `gh pr merge` sequence for a PR on the current issue. The daemon validates the request against the profile's `allowed_actions` like every other action, then enforces the merge gate server-side (see below) — the agent never gets raw `gh` credentials or an ungated merge path.
-- `move_state` — transition the current issue to another tracker column.
-- `provide_input` — answer an input-required prompt and resume the blocked session.
-
-### What gates a `merge_pr` merge
-
-Granting `merge_pr` does not mean "the agent can merge anything". Every merge request runs through a server-side gate that refuses with a structured reason unless **all** of these hold:
-
-1. **Not already merged** — an already-merged PR returns `already_merged` (and a process-level dedup ledger prevents double-merging the same `(issue, PR)` pair across re-fires).
-2. **Mergeable state is clean** — GitHub must report the PR as `MERGEABLE` with merge state `CLEAN`; conflicts, draft state, or unmet branch protections refuse with `not_mergeable:<state>`.
-3. **No block label** — if the PR carries any label from `agent.merge_block_labels` (case-insensitive; default `["needs-human", "migration", "auth", "feature-flag", "breaking"]`), the merge refuses with `blocked_label:<label>`.
-4. **All required CI checks pass** — `gh pr checks --required` must exit clean; failing or pending required checks refuse with `checks_failed:<excerpt>`.
-5. **Valid strategy** — one of `squash` (default), `rebase`, or `merge`, taken from the request or `agent.merge_strategy`. The merge runs with `--delete-branch`.
-6. **Lanes allow it** — checked first, before any `gh` call. If the issue's agent pushes changed files in [`guardrails.lanes.human`](/guides/guardrails/#lanes) (CI workflows and config), the merge refuses with `lane_human:` — merging a pipeline change is a human's job. If they changed `guardrails.lanes.second_opinion` files, it refuses with `lane_second_opinion:` until a reviewer on a different backend than the writer's has approved, after the last such push.
-
-Example:
-
-```yaml
-agent:
-  profiles:
-    input-responder:
-      command: claude --model claude-sonnet-4-6
-      soul_file: .itervox/agents/input-responder/SOUL.md
-      instructions_file: .itervox/agents/input-responder/INSTRUCTIONS.md
-      allowed_actions: [comment, provide_input]
-
-    qa:
-      command: claude --model claude-sonnet-4-6
-      soul_file: .itervox/agents/qa/SOUL.md
-      instructions_file: .itervox/agents/qa/INSTRUCTIONS.md
-      allowed_actions: [comment, create_issue, move_state]
-      create_issue_state: Todo
-      create_issue_labels: [repo:web]
-```
-
-These permissions do **not** give the agent arbitrary shell or tracker access.
-They only let the daemon mint short-lived per-run bearer grants for the
-corresponding `/api/v1/agent-actions/*` routes. This is what powers things like
-automation helpers that comment on the issue, move it back to `Todo`, create a
-follow-up issue, or auto-resume a blocked run with `provide_input`.
-
-If `allowed_actions` includes `create_issue`, `create_issue_state` is required.
-
-`create_issue` can also label the new issue and mark it blocked by the current
-one:
-
-```bash
-itervox action create-issue --title "..." --body "..." --label repo:web --blocked-by-source
-```
-
-- `--label` (repeatable) must name a label in the profile's
-  `create_issue_labels`. The daemon refuses any other label with
-  `agent_action_denied`, and an empty `create_issue_labels` (the default)
-  allows none. The agent's prompt lists the allowed labels. On Linear the label
-  must exist in the source issue's team or workspace; GitHub adds it beside the
-  state label; the local tracker writes it to the issue file.
-- `--blocked-by-source` records the current issue as the new issue's blocker,
-  the way each tracker already reads blockers: a Linear "blocks" relation, the
-  `Blocked by #N` line on GitHub, `blocked_by` in a local issue file. The new
-  issue is not dispatched until the current one reaches a terminal state
-  (or, with `dependencies.stacked_prs`, until it is in review).
-
-Together they hand work to another daemon: see
-[Work across two repositories](/guides/automations/#9-work-across-two-repositories).
-`create_issue_labels` is not edited on the dashboard; a dashboard save keeps it.
-
-In v0.2.0, daemon-backed action env vars and shims are injected only for local
-workers. SSH remote workers with `allowed_actions` receive a prompt warning that
-daemon-backed actions are unavailable remotely; they do not receive
-`ITERVOX_ACTION_TOKEN`, `ITERVOX_DAEMON_URL`, or the local shim PATH.
-
----
-
-## Patches only: the daemon pushes
-
-By default a profile's agent pushes its branch and opens the pull request
-itself. `push: daemon` turns that around: the agent emits commits, and the
-daemon publishes them after its checks.
-
-```yaml
-agent:
-  profiles:
-    coder:
-      command: claude
-      push: daemon
-      verify:
-        - { name: test, run: make test }
-```
-
-- The agent's environment carries no forge or tracker token, git sees no
-  credential helper, and `gh`/`glab` see no stored login.
-- `git push`, `gh pr create`, `gh pr merge` and other pull-request writes are
-  refused with "this profile emits patches; the daemon pushes after its
-  checks". The agent's prompt says so, so it does not try.
-- After a successful run, and after `hooks.after_run_required`, `verify` and
-  the file part of `require_evidence`, Itervox pushes the branch with its own
-  credentials and opens the pull request. With `verify`, only a commit whose
-  tree the signed checks ran on is pushed.
-- The push is classified into `guardrails.lanes` like an agent's: a
-  human-lane change waits for your approval; second-opinion is recorded for
-  merge policy.
-
-It needs `guardrails.enabled` and is refused with `agent.ssh_hosts`.
-`push` is not edited on the dashboard; a dashboard save keeps it. Reviewer
-profiles are read-only and publish nothing either way. The full description
-is in [Safety](/guides/safety/#patches-only-the-daemon-pushes).
-
----
-
-## Built-in `merge-bot` profile
-
-Itervox ships one built-in profile embedded in the binary: **`merge-bot`**. Its purpose is the final step of an automated pipeline — verifying a reviewed PR is safe to land and invoking the guarded `merge_pr` action — without you having to author the SOUL/INSTRUCTIONS files yourself.
-
-Reference it from `WORKFLOW.md` like any other profile:
-
-```yaml
-agent:
-  profiles:
-    merge-bot: {}
-```
-
-When the profile's `soul_file` / `instructions_file` are unset, the daemon resolves the embedded `SOUL.md` / `INSTRUCTIONS.md` content from the built-in registry. Built-in defaults (applied only when the corresponding field is unset):
-
-- **Command**: `claude --model claude-haiku-4-5-20251001` (a fast, cheap model — the merge gate does the safety work, not the model)
-- **Backend**: `claude`
-- **`allowed_actions`**: `[comment, comment_pr, merge_pr, move_state]`
-
-File-on-disk content always wins: `itervox init` scaffolds the built-in files to `.itervox/agents/merge-bot/` so you can customise tone or rules, and the embedded copies remain the fallback for files you delete or never create. The merge itself is still gated server-side by the `merge_pr` checks above — the built-in profile carries no special bypass.
-
-There are two supported wirings:
-
-- **Human-gated (recommended default)** — pair `merge-bot` with a `tracker_comment_added` automation using `body_contains` / `body_regex` filters so it only wakes when a *person* posts an approval phrase. Note that Itervox ignores its own comments when polling this trigger (anti-loop), so an AI reviewer's comment cannot fire it — the human comment is the deliberate gate.
-- **Fully autonomous (advanced)** — a cron sweep over completion-state issues that checks the PR for an explicit reviewer-posted approval marker before invoking `merge_pr`. See [the autonomous merge sweep example](/guides/automations/#7-autonomous-merge-sweep-advanced--read-the-caution-first) and its caution list before enabling this.
-
-See the [Automations guide](/guides/automations/) for the trigger and filter reference.
-
----
-
-## SSH remote execution
-
-Itervox can dispatch agent turns to remote hosts over SSH. This is useful for running agents on powerful cloud machines while keeping the orchestrator local.
-
-### Configure SSH hosts
-
-```yaml
-agent:
-  ssh_hosts:
-    - builder-1.example.com
-    - builder-2.example.com:2222   # custom port
-
-  dispatch_strategy: round-robin   # or "least-loaded"
-```
-
-### Dispatch strategies
-
-| Strategy | Value | Description |
-|---|---|---|
-| Round-robin | `"round-robin"` (default) | Issues are assigned to hosts in rotation. Simple and predictable. |
-| Least-loaded | `"least-loaded"` | Issues are assigned to the host with the fewest active agents. Balances load dynamically. |
-
-### SSH requirements
-
-- The Itervox process must be able to reach each host over SSH without a password prompt. Use SSH agent forwarding or pre-shared keys.
-- The target host must have the agent runner binary (`claude`, `codex`, etc.) installed and on `$PATH`.
-- The repository must be accessible on the remote host (either pre-cloned or mounted via NFS/SSHFS).
-- If `workspace.worktree` is enabled, the bare git clone must already exist at `workspace.root` on each remote host.
-- Daemon-backed profile actions are local-worker only in v0.2.0; remote workers can run the model but cannot use the `itervox action ...` bridge.
-
-### Example with worktree mode
-
-```yaml
-workspace:
-  root: /mnt/shared/itervox/workspaces
-  worktree: true
-  clone_url: git@github.com:owner/repo.git
-  base_branch: main
-
-agent:
-  ssh_hosts:
-    - gpu-node-1.internal
-    - gpu-node-2.internal
-  dispatch_strategy: least-loaded
-  max_concurrent_agents: 8
-```
-
----
-
-## Reviewer profile (preferred)
-
-Itervox can dispatch a reviewer agent to check PRs before marking issues
-complete. The preferred configuration is `reviewer_profile`, which reuses a
-normal profile definition for review work. The reviewer runs on the same
-workspace as the original worker and can also be auto-dispatched with
-`auto_review: true`.
-
-Reviewers are **read-only**: a reviewer records a verdict (approve or block,
-with reasons and line comments) that Itervox posts on the issue, and never
-commits or pushes. A reviewer that changes the branch is flagged and its
-verdict counts as a block. A line comment may carry a `priority` from `P0`
-(must fix) to `P3` (nit); an approve that holds a `P0` comment counts as a
-block. For two reviewers on different backends, and the priority scale, see
-the [cross-review preset](/guides/cross-review/).
-
-```yaml
-agent:
-  reviewer_profile: code-reviewer
-  auto_review: true
-  profiles:
-    code-reviewer:
-      command: claude --model claude-opus-4-6
-      soul_file: .itervox/agents/code-reviewer/SOUL.md
-      instructions_file: .itervox/agents/code-reviewer/INSTRUCTIONS.md
-      allowed_actions: [comment, move_state]
-```
-
-Notes:
-
-- `auto_review: true` requires `reviewer_profile` to be set.
-- `auto_review` safely coexists with `workspace.auto_clear` as of v0.2.0 — the
-  clear was redefined to fire only on terminal tracker states, so the reviewer
-  gets the implementer's workspace and the clear is deferred until after the
-  reviewer also completes. The legacy `ValidateAutoClearAutoReview` config-load
-  conflict is now a no-op kept only for API compatibility.
-
-## Legacy reviewer prompt
-
-The older `reviewer_prompt` field is still supported when no
-`reviewer_profile` is configured, but it is deprecated.
-
-```yaml
-agent:
-  reviewer_prompt: |
-    You are an AI code reviewer for issue {{ issue.identifier }}.
-
-    You are read-only: do not edit files, commit, push or move the issue.
-
-    Steps:
-    1. Read the "Changes to Review" block (the diff against the base branch).
-    2. Check for: correctness, test coverage, security issues, and adherence to our style guide.
-    3. Record your verdict as the "Review Verdict (required)" block describes:
-       approve, or block with the reasons and line comments to fix.
-```
-
-### Available template variables in the legacy reviewer prompt
-
-| Variable | Description |
-|---|---|
-| `issue.identifier` | Issue ID (e.g. `ENG-42` for Linear, `#42` for GitHub) |
-| `issue.title` | Issue title |
-| `issue.branch_name` | Git branch created for this issue |
-| `issue.description` | Issue body / description |
-
----
-
-## Summary: all agent config fields
+Profiles live in `WORKFLOW.md` under `agent.profiles`, next to `agent.available_models` and `agent.reviewer_prompt`. The other `agent` keys go in `.itervox/settings.jsonc`; set in the `WORKFLOW.md` front matter they still apply but are deprecated. The rest is in the [configuration reference](/configuration/#agent).
 
 | Field | Default | Description |
 |---|---|---|
@@ -652,11 +752,14 @@ agent:
 | `reviewer_profile` | `""` | Profile used for code review dispatch |
 | `auto_review` | `false` | Auto-dispatch reviewer after a successful worker run |
 | `reviewer_prompt` | *(built-in)* | Legacy fallback reviewer template when no `reviewer_profile` is set |
-| `inline_input` | `false` | `true` hides the dashboard reply box — the tracker is the only place to reply |
+| `inline_input` | `false` | `true` hides the dashboard reply box: the tracker is the only place to reply |
 | `max_switches_per_issue_per_window` | `2` | Rate-limit switch cap for `rate_limited` automations |
 | `switch_window_hours` | `6` | Rolling window for the switch cap |
 | `switch_revert_hours` | `0` | TTL after which auto-applied switches revert to the original profile/backend (`0` disables) |
 | `rate_limit_error_patterns` | `[]` | Custom substrings for detecting rate-limit errors in agent stderr |
+| `merge_block_labels` | `["needs-human", "migration", "auth", "feature-flag", "breaking"]` | A PR with any of these labels is never merged by `merge_pr` |
+| `merge_strategy` | `"squash"` | How `merge_pr` merges: `squash`, `rebase` or `merge` |
+| `allow_unchecked_merge` | `false` | `true` lets `merge_pr` merge on a repository with no required checks (a warning is logged) |
 | `push` | `"agent"` | Default push mode for profiles that set none: `agent` or `daemon` (patches only) |
 | `permission_mode` | `""` (bypass) | Default [permission mode](/guides/agent-permissions/) for runs without a profile and profiles that set none: `bypass` or `sandbox` |
 
@@ -675,8 +778,49 @@ agent:
 | `turn_timeout_ms` | inherits `agent.turn_timeout_ms` | Time for a whole run; with a `model_server`, at least `10800000` (3 h) |
 | `stall_timeout_ms` | inherits `agent.stall_timeout_ms` | Time without an event; with a `model_server`, at least `900000` (15 min) |
 | `enabled` | `true` | Set to `false` to hide from dispatch selectors and automations |
-| `allowed_actions` | `[]` | Daemon-backed actions: `comment`, `comment_pr`, `create_issue`, `memory_search`, `merge_pr`, `move_state`, `provide_input` |
+| `allowed_actions` | `[]` | Daemon-backed actions: `comment`, `comment_pr`, `create_issue`, `memory_search`, `merge_pr`, `move_state`, `provide_input`, `research`, `suggest_input` |
 | `create_issue_state` | `""` | Tracker state for new issues (required when `create_issue` is in `allowed_actions`) |
 | `create_issue_labels` | `[]` | Labels `create_issue` may put on new issues (`--label`); any other label is refused |
 | `permission_mode` | inherits `agent.permission_mode` (`bypass`) | `sandbox` launches the agent non-interactive but confined (Claude `acceptEdits`, Codex `workspace-write`, omp `--approval-mode write`); `bypass` skips approvals. See [Agent permissions](/guides/agent-permissions/) |
 | `push` | inherits `agent.push` (`agent`) | `daemon` makes the profile patches only: the agent cannot push or open a pull request, and Itervox pushes after its checks. See [Patches only](#patches-only-the-daemon-pushes) |
+
+Profiles also take `isolation`, `egress`, `require_evidence`, `verify` and more; every field is in [Agent profiles](/configuration/#agent-profiles) in the configuration reference.
+
+## Troubleshooting
+
+### A skill reference is underlined, but the skill is installed
+
+The check resolves skills for the profile's backend. A Codex profile does not see Claude skills, and a Claude profile does not see Codex skills. OpenCode, Cursor and custom profiles have no skills of their own in the inventory yet, so their references are always reported. If you just added the skill, click **Re-scan** on **Repo Analysis → Capabilities**. The warning never stops a run.
+
+### Nothing is underlined, even for a typo
+
+The check needs the daemon and its first inventory scan. If the daemon cannot be reached, or has not finished that scan, the editor underlines nothing. Run `itervox doctor` to see the same warnings in the terminal.
+
+### The Model picker does not offer a new model
+
+Click **Refresh from APIs** on **Agents → Available Models**, or run `itervox models refresh`. The refresh needs the vendor's API key in `.itervox/.env`, and an admin token on the dashboard. Pick **Custom model ID…** in the picker to type any model now.
+
+### Saving a profile fails
+
+Profile edits need an admin token. A profile that comes from a pack cannot be edited on the dashboard; override it with a project profile of the same name. A command with setup steps that Itervox cannot place its flags in is refused with the reason; see [Commands with setup steps](#commands-with-setup-steps).
+
+### The daemon rejects my config because of `agent_mode`
+
+The field was removed. Delete it from `WORKFLOW.md`: profile files always inject.
+
+### The agent's `itervox action` calls fail on an SSH host
+
+Daemon actions work on local workers only. Run that profile locally, or do the step another way.
+
+### `create-issue --label` is refused with `agent_action_denied`
+
+The label is not in the profile's `create_issue_labels`. Add it there in `WORKFLOW.md`; the dashboard does not edit that list.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Agent backends" description="Claude Code, Codex, OpenCode, Cursor, Oh My Pi or your own command." href="/guides/backends/" />
+  <LinkCard title="Skills inventory" description="Every skill and subagent your profiles can reference." href="/guides/skills-inventory/" />
+  <LinkCard title="Agent handoff" description="Chain profiles on one issue with handoff notes." href="/guides/agent-handoff/" />
+  <LinkCard title="Permissions and rules" description="Permission modes and the rules every agent follows." href="/guides/agent-permissions/" />
+</CardGrid>

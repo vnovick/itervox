@@ -32,15 +32,8 @@ func RenderHandoff(p Plan, hotspots map[string][]HotspotMatch) string {
 		b.WriteString("\n## Steps\n")
 		for i, s := range p.Steps {
 			fmt.Fprintf(&b, "\n%d. **%s**", i+1, s.Title)
-			var tags []string
-			if s.Size != "" {
-				tags = append(tags, "size "+s.Size)
-			}
-			if s.Shared {
-				tags = append(tags, "changes shared code")
-			}
-			if len(tags) > 0 {
-				b.WriteString(" (" + strings.Join(tags, ", ") + ")")
+			if tags := StepTags(s); tags != "" {
+				b.WriteString(" (" + tags + ")")
 			}
 			b.WriteString("\n")
 			if d := strings.TrimSpace(s.Detail); d != "" {
@@ -52,30 +45,16 @@ func RenderHandoff(p Plan, hotspots map[string][]HotspotMatch) string {
 			writeHotspotNote(&b, hotspots[s.ID])
 		}
 	}
-	if p.Flow != nil && len(p.Flow.Edges) > 0 {
-		labels := map[string]FlowNode{}
-		for _, n := range p.Flow.Nodes {
-			labels[n.ID] = n
-		}
+	if lines := FlowLines(p); len(lines) > 0 {
 		b.WriteString("\n## Flow\n\n")
-		for _, e := range p.Flow.Edges {
-			line := fmt.Sprintf("- %s → %s", nodeLabel(labels[e.From]), nodeLabel(labels[e.To]))
-			if e.Label != "" {
-				line += " (" + e.Label + ")"
-			}
-			if e.New {
-				line += " [new]"
-			}
-			b.WriteString(line + "\n")
+		for _, line := range lines {
+			b.WriteString("- " + line + "\n")
 		}
 	}
 	if len(p.Questions) > 0 {
 		b.WriteString("\n## Decisions\n")
 		for _, q := range p.Questions {
-			ans := strings.TrimSpace(p.Answers[q.ID])
-			if ans == "" && q.Recommended != nil && *q.Recommended >= 0 && *q.Recommended < len(q.Options) {
-				ans = q.Options[*q.Recommended] + " (the planner's recommendation; the operator did not choose)"
-			}
+			ans := Decision(p, q)
 			if ans == "" {
 				ans = "not decided: choose the safest option and say which in your handoff"
 			}
@@ -98,6 +77,58 @@ func RenderHandoff(p Plan, hotspots map[string][]HotspotMatch) string {
 		out = Cut(out, maxHandoffBytes) + "\n\n… (plan cut)\n"
 	}
 	return out
+}
+
+// The parts of a plan every view of it shows alike (the approved plan's
+// handoff, research's read of a plan), each view keeping its own framing.
+
+// StepTags are a step's tags: "size S, changes shared code"; "" when it
+// has none.
+func StepTags(s Step) string {
+	var tags []string
+	if s.Size != "" {
+		tags = append(tags, "size "+s.Size)
+	}
+	if s.Shared {
+		tags = append(tags, "changes shared code")
+	}
+	return strings.Join(tags, ", ")
+}
+
+// FlowLines are the plan's flow, one line per edge: "Outbox (changed) →
+// Tracker (post) [new]". Nil when it has no edges.
+func FlowLines(p Plan) []string {
+	if p.Flow == nil || len(p.Flow.Edges) == 0 {
+		return nil
+	}
+	labels := map[string]FlowNode{}
+	for _, n := range p.Flow.Nodes {
+		labels[n.ID] = n
+	}
+	lines := make([]string, 0, len(p.Flow.Edges))
+	for _, e := range p.Flow.Edges {
+		line := fmt.Sprintf("%s → %s", nodeLabel(labels[e.From]), nodeLabel(labels[e.To]))
+		if e.Label != "" {
+			line += " (" + e.Label + ")"
+		}
+		if e.New {
+			line += " [new]"
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// Decision is what was decided on q: the operator's answer, else the
+// planner's recommendation, marked as one; "" when neither.
+func Decision(p Plan, q Question) string {
+	if ans := strings.TrimSpace(p.Answers[q.ID]); ans != "" {
+		return ans
+	}
+	if q.Recommended != nil && *q.Recommended >= 0 && *q.Recommended < len(q.Options) {
+		return q.Options[*q.Recommended] + " (the planner's recommendation; the operator did not choose)"
+	}
+	return ""
 }
 
 func nodeLabel(n FlowNode) string {

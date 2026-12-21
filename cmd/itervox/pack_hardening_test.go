@@ -148,7 +148,7 @@ func TestPackDisableLocalOfTheLastPackDisablesIt(t *testing.T) {
 // is reported as such, never as "not made".
 func TestPackEnableReportsAFailedRestore(t *testing.T) {
 	wf := packCLITest(t)
-	require.NoError(t, os.WriteFile(wf, []byte("---\nitervox_schema_version: 2\ntracker:\n  kind: memory\nguardrails:\n  enabled: false\n---\nDo it\n"), 0o644))
+	require.NoError(t, os.WriteFile(wf, []byte("---\nitervox_schema_version: 2\ntracker:\n  kind: memory\nworkspace:\n  worktree: true\nguardrails:\n  enabled: false\n---\nDo it\n"), 0o644))
 	installSource(t, wf, starterSource(t, "acme/one", "0.1.0"))
 	prev := packRestoreSettings
 	t.Cleanup(func() { packRestoreSettings = prev })
@@ -203,7 +203,7 @@ func TestPackEnableDisableReadTrimmedNames(t *testing.T) {
 func TestDoctorPackBackendIsTheDispatchResolvers(t *testing.T) {
 	wf := packCLITest(t)
 	front := func(agent string) {
-		require.NoError(t, os.WriteFile(wf, []byte("---\nitervox_schema_version: 2\ntracker:\n  kind: memory\nagent:\n"+agent+"  profiles:\n    one.worker:\n__PROFILE__      soul_file: s.md\n      instructions_file: i.md\n---\nDo it\n"), 0o644))
+		require.NoError(t, os.WriteFile(wf, []byte("---\nitervox_schema_version: 2\ntracker:\n  kind: memory\nworkspace:\n  worktree: true\nagent:\n"+agent+"  profiles:\n    one.worker:\n__PROFILE__      soul_file: s.md\n      instructions_file: i.md\n---\nDo it\n"), 0o644))
 	}
 	for _, f := range []string{"s.md", "i.md"} {
 		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(wf), f), []byte("x"), 0o644))

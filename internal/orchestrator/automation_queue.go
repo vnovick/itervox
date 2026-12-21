@@ -72,15 +72,18 @@ type AutomationQueueEntry struct {
 	AutoResume        bool
 	MoveToState       string
 	UseIssueLifecycle bool
-	Status            AutomationQueueStatus
-	Reason            AutomationQueueReason
-	ReasonDetail      string
-	QueuedAt          time.Time
-	FiredAt           time.Time
-	LastFiredAt       time.Time
-	LastAttemptAt     time.Time
-	AttemptCount      int
-	LastError         string
+	// PRLane is the dispatch's PR lane (#389): the queued run is that
+	// lane's, which waits for it to start.
+	PRLane        string
+	Status        AutomationQueueStatus
+	Reason        AutomationQueueReason
+	ReasonDetail  string
+	QueuedAt      time.Time
+	FiredAt       time.Time
+	LastFiredAt   time.Time
+	LastAttemptAt time.Time
+	AttemptCount  int
+	LastError     string
 }
 
 // AutomationQueueBackpressure records queue-cap saturation and rejected triggers.
@@ -221,6 +224,7 @@ func enqueueAutomation(state *State, issue domain.Issue, dispatch AutomationDisp
 		existing.AutoResume = dispatch.AutoResume
 		existing.MoveToState = dispatch.MoveToState
 		existing.UseIssueLifecycle = dispatch.UseIssueLifecycle
+		existing.PRLane = dispatch.PRLane
 		existing.Status = automationQueueStatusForReason(queueReason)
 		existing.Reason = queueReason
 		existing.ReasonDetail = detail
@@ -247,6 +251,7 @@ func enqueueAutomation(state *State, issue domain.Issue, dispatch AutomationDisp
 		AutoResume:        dispatch.AutoResume,
 		MoveToState:       dispatch.MoveToState,
 		UseIssueLifecycle: dispatch.UseIssueLifecycle,
+		PRLane:            dispatch.PRLane,
 		Status:            automationQueueStatusForReason(queueReason),
 		Reason:            queueReason,
 		ReasonDetail:      detail,
@@ -273,6 +278,7 @@ func automationDispatchFromQueueEntry(entry *AutomationQueueEntry) AutomationDis
 		AutoResume:        entry.AutoResume,
 		MoveToState:       entry.MoveToState,
 		UseIssueLifecycle: entry.UseIssueLifecycle,
+		PRLane:            entry.PRLane,
 	}
 }
 
@@ -520,6 +526,33 @@ func (o *Orchestrator) dispatchOrQueueAutomation(
 	if !claimed {
 		return false
 	}
+	// #389: a lane automation's dispatch waits in its lane, which starts
+	// one run per pull request at a time with every event it coalesced
+	// (through admitAutomation below). Automations in no lane, and a
+	// trigger the lane does not take, go on as before.
+	if lane, key, prURL, laned := o.prLaneFor(*state, issue, dispatch); laned &&
+		o.notePRLaneEvent(ctx, state, issue, dispatch, lane, key, prURL, now) {
+		return true
+	}
+	return o.admitAutomation(ctx, state, issue, dispatch, now)
+}
+
+// admitAutomation is the admission path of an automation dispatch whose
+// dedup claims passed: the profile and redraft checks, the input-required
+// hold, the eligibility gates (queued when the reason is one to wait out)
+// and the start, or a hold in the queue. It reports whether the dispatch
+// started or was queued. A PR lane's run (#389) enters here, past its
+// lane. Event loop only.
+func (o *Orchestrator) admitAutomation(
+	ctx context.Context,
+	state *State,
+	issue domain.Issue,
+	dispatch AutomationDispatch,
+	now time.Time,
+) bool {
+	if o.redraftSkipped(state, issue.Identifier, dispatch) {
+		return false
+	}
 	if reason := o.automationProfileUnavailableReason(dispatch); reason != "" {
 		slog.Warn("orchestrator: dropping automation dispatch with invalid profile",
 			"identifier", issue.Identifier,
@@ -609,6 +642,10 @@ func (o *Orchestrator) drainAutomationQueueWithCandidates(
 				"automation", entry.AutomationID,
 				"profile", entry.ProfileName,
 				"reason", reason)
+			removeAutomationQueueEntry(state, entry.ID)
+			continue
+		}
+		if o.redraftSkipped(state, entry.Issue.Identifier, dispatch) {
 			removeAutomationQueueEntry(state, entry.ID)
 			continue
 		}

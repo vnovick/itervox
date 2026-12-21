@@ -57,6 +57,12 @@ type Issue struct {
 	URL         *string
 	Labels      []string
 	BlockedBy   []BlockerRef
+	// DuplicatedBy are the issues the tracker marks as duplicates of this
+	// one. Only Linear reports them (its "duplicate" relations, read from
+	// the inverse relations the blockers come from); empty for the other
+	// trackers. Related work lists them both ways (docs/design/manager.md
+	// §3.2).
+	DuplicatedBy []DuplicateRef
 	// Comments MUST be returned by tracker adapters in ascending CreatedAt order
 	// (oldest first). Downstream consumers — notably latestAutomationComment in
 	// cmd/itervox — take the last element as the newest. Linear enforces this via
@@ -107,6 +113,16 @@ type BlockerRef struct {
 	// (Linear's branchName). Stacked PRs (#73, #103) stack on it; without
 	// it the branch is derived from the identifier.
 	BranchName *string
+}
+
+// DuplicateRef is an issue the tracker marks as a duplicate of the issue
+// that lists it (Issue.DuplicatedBy): a lightweight reference, like
+// BlockerRef.
+type DuplicateRef struct {
+	ID         string
+	Identifier string
+	State      string
+	URL        string
 }
 
 // BlockerOriginSubIssue is the BlockerRef.Origin value for refs derived from

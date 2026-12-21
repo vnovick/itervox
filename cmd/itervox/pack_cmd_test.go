@@ -15,11 +15,13 @@ import (
 	"github.com/vnovick/itervox/internal/packs"
 )
 
+// packTestProject writes a minimal project in worktree mode: pack
+// profiles default to isolation: process, which directory mode refuses.
 func packTestProject(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	wf := filepath.Join(dir, "WORKFLOW.md")
-	require.NoError(t, os.WriteFile(wf, []byte("---\nitervox_schema_version: 2\ntracker:\n  kind: memory\n---\nDo {{ issue.title }}\n"), 0o644))
+	require.NoError(t, os.WriteFile(wf, []byte("---\nitervox_schema_version: 2\ntracker:\n  kind: memory\nworkspace:\n  worktree: true\n---\nDo {{ issue.title }}\n"), 0o644))
 	return wf
 }
 
@@ -121,7 +123,7 @@ func TestPackEnableIsUndoneWhenTheWorkflowDoesNotLoad(t *testing.T) {
 	t.Cleanup(func() { packStdinIsTerminal = prevTTY })
 	packStdinIsTerminal = func() bool { return false }
 	wf := packTestProject(t)
-	require.NoError(t, os.WriteFile(wf, []byte("---\nitervox_schema_version: 2\ntracker:\n  kind: memory\nguardrails:\n  enabled: false\n---\nDo it\n"), 0o644))
+	require.NoError(t, os.WriteFile(wf, []byte("---\nitervox_schema_version: 2\ntracker:\n  kind: memory\nworkspace:\n  worktree: true\nguardrails:\n  enabled: false\n---\nDo it\n"), 0o644))
 	src := filepath.Join(t.TempDir(), "p")
 	require.NoError(t, packs.New(src, "acme/starter"))
 	code, _, errOut := runPackCmd(t, "", "install", src, "--yes", "--workflow", wf)

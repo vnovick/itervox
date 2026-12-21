@@ -350,19 +350,19 @@ func streamLineToEntriesWith(line []byte, parseFn func([]byte) (StreamEvent, err
 			})
 		}
 		for _, tc := range ev.ToolCalls {
-			name := tc.Name
-			desc := toolDescription(name, tc.Input)
-			msg := name
-			if desc != "" {
-				msg = name + " — " + desc
-			}
-			entries = append(entries, domain.IssueLogEntry{
+			desc := toolDescription(tc.Name, tc.Input)
+			entry := domain.IssueLogEntry{
 				Level:     "INFO",
 				Event:     "action",
-				Message:   msg,
-				Tool:      name,
+				Message:   domain.ActionLogMessage(tc.Name, desc),
+				Tool:      tc.Name,
 				SessionID: sessionID,
-			})
+			}
+			if IsSubagentTool(tc.Name) {
+				// As the live log shows it: readLines logs "<runner>: subagent".
+				entry.Event, entry.Message = "subagent", domain.SubagentLogMessage(tc.Name, desc)
+			}
+			entries = append(entries, entry)
 		}
 		return entries
 

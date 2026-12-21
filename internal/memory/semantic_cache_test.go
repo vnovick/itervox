@@ -112,7 +112,7 @@ func TestMemoryCorruptVectorCacheWarnedAndRepaired(t *testing.T) {
 
 	emb.fail.Store(false)
 	require.NoError(t, sem.WarmEntries(ctx))
-	got, err := readVectorCache(cache, emb.Name())
+	got, err := ReadVectorCache(cache, emb.Name())
 	require.NoError(t, err, "repaired")
 	assert.Len(t, got, 1)
 
@@ -122,7 +122,7 @@ func TestMemoryCorruptVectorCacheWarnedAndRepaired(t *testing.T) {
 	cache2 := VectorCachePath(wf2, ScopeProject)
 	require.NoError(t, os.WriteFile(cache2, corrupt, 0o644))
 	require.NoError(t, NewSemantic(wf2, &gateEmbedder{}, time.Second).WarmEntries(ctx))
-	_, err = readVectorCache(cache2, emb.Name())
+	_, err = ReadVectorCache(cache2, emb.Name())
 	assert.NoError(t, err, "the corrupt file of an empty scope is repaired")
 }
 

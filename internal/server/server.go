@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,6 +45,11 @@ var ErrBusy = errors.New("server: orchestrator event queue is full")
 // a WORKFLOW.md reload and admits no new work. Handlers map it to 409
 // {"code":"draining"}; the operator retries once the daemon is back.
 var ErrDraining = errors.New("server: daemon is draining; not admitting new work")
+
+// ErrHalted is returned by work that would start an agent (a plan draft,
+// a dependency analysis) while the daemon is halted (#375): nothing starts
+// until itervox resume. Handlers map it to 409 {"code":"halted"}.
+var ErrHalted = errors.New("server: daemon is halted; resume it first")
 
 // ErrBackendLimited is returned by a DepsAnalyzer enqueue while the analyzer
 // profile's backend breaker is open (CORE-173 a); the handler answers
@@ -133,6 +139,9 @@ type HistoryRow struct {
 	RuleIDs   []string `json:"ruleIds,omitempty"`
 	// MemoryIDs are the memory entries the run's prompt carried (#202).
 	MemoryIDs []string `json:"memoryIds,omitempty"`
+	// RelatedIDs are the issues the run's related-work block listed
+	// (docs/design/manager.md §3).
+	RelatedIDs []string `json:"relatedIds,omitempty"`
 	// RunID names the run (#125, #186); empty for runs recorded before it was kept.
 	RunID string `json:"runId,omitempty"`
 	// PromptDigest identifies the prompt version the run was dispatched with
@@ -209,7 +218,9 @@ type HistoryPromptParts struct {
 	Skills string `json:"skills,omitempty"`
 	// Knowledge is the digest of the run's approved project brief.
 	Knowledge string `json:"knowledge,omitempty"`
-	Template  string `json:"template,omitempty"`
+	// Related is the digest of the run's related-work block.
+	Related  string `json:"related,omitempty"`
+	Template string `json:"template,omitempty"`
 }
 
 // HistorySteer is one operator message delivered to a run (#178, #186).
@@ -849,6 +860,10 @@ type StateSnapshot struct {
 	// opaque). An issue paused without a recorded reason (legacy pause file)
 	// is absent. Omitted when nothing is listed.
 	PauseReasons map[string]string `json:"pauseReasons,omitempty"`
+	// PauseNotes maps a paused issue to the note a person's stop or the
+	// daemon's halt left on it (#375): the reason, who asked (operator and
+	// admin only) and when. Omitted when nothing is listed.
+	PauseNotes map[string]PauseNoteRow `json:"pauseNotes,omitempty"`
 	// PollIntervalMs is the configured tracker poll interval in milliseconds.
 	// The TUI uses this to derive a safe background refresh rate.
 	PollIntervalMs int `json:"pollIntervalMs,omitempty"`
@@ -881,8 +896,15 @@ type StateSnapshot struct {
 	// or has already received a reply that is pending resume.
 	InputRequired []InputRequiredRow `json:"inputRequired,omitempty"`
 	// NeedsYou is the "Needs you" lane (needs_you.go): the input-required
-	// rows that wait on a person, oldest first, one summary line each.
-	NeedsYou        []NeedsYouRow        `json:"needsYou,omitempty"`
+	// rows that wait on a person and the needs-person items, oldest first,
+	// one summary line each.
+	NeedsYou []NeedsYouRow `json:"needsYou,omitempty"`
+	// NeedsPerson are the needs-person items (#389): what waits on a person
+	// without pausing its issue, oldest first.
+	NeedsPerson []NeedsPersonRow `json:"needsPerson,omitempty"`
+	// PRLanes is a read-only summary of each PR lane on each pull request
+	// (#389), by lane then pull request.
+	PRLanes         []PRLaneRow          `json:"prLanes,omitempty"`
 	AutomationQueue []AutomationQueueRow `json:"automationQueue,omitempty"`
 	// AutomationQueueBackpressure reports queue saturation so the dashboard can
 	// warn when automation producers are paused by the bounded durable queue.
@@ -1404,6 +1426,9 @@ type InputRequiredRow struct {
 	// held push's reasons from the worktree (it never shows the hook's);
 	// only the paths are known.
 	GuardrailLaneReasonsUnavailable bool `json:"guardrailLaneReasonsUnavailable,omitempty"`
+	// Suggestion is the question's drafted answer (suggest_input), for a
+	// person to send as it is or edit; never on a guardrail approval.
+	Suggestion *InputSuggestionView `json:"suggestion,omitempty"`
 }
 
 // SSHHostInfo is one entry in the configured SSH host pool.
@@ -1597,6 +1622,12 @@ type Config struct {
 	// /api/ routes except /api/v1/health. Requests must include the header
 	// "Authorization: Bearer <token>".
 	APIToken string
+	// StartedAt is when this daemon process started, as its host registry
+	// record says (RFC 3339). When set, GET /api/v1/health also answers the
+	// pid and this time, so a client that read the registry can tell this
+	// daemon from another process now answering at a stale record's address
+	// before it sends a token. Neither is secret.
+	StartedAt string
 	// Tokens is the stored-token index (.itervox/tokens.json, #214): named
 	// viewer / operator / admin tokens accepted alongside APIToken, which
 	// stays admin. Consulted only in token mode (APIToken set); nil means
@@ -1622,6 +1653,9 @@ type Config struct {
 	// Plans backs the /api/v1/issues/{identifier}/plan routes
 	// (internal/issueplan). Nil makes them return 503.
 	Plans PlanService
+	// Research backs the research agent action's search-work and read-work
+	// routes (allowed_actions: research). Nil answers 503.
+	Research WorkResearcher
 	// MergeStrategy is the operator-configured default strategy for the
 	// merge_pr agent action (agent.merge_strategy). Used when a request omits
 	// its own strategy; empty falls back to "squash". Read-only after startup
@@ -1714,6 +1748,9 @@ type Config struct {
 	Playbooks PlaybooksClient
 	// Knowledge backs the project brief endpoints. Nil answers 503.
 	Knowledge KnowledgeClient
+	// Related backs GET /api/v1/issues/{identifier}/related (related work,
+	// docs/design/manager.md §3). Nil answers 503.
+	Related RelatedClient
 	// Attestations backs GET /api/v1/issues/{identifier}/attestations
 	// (signed checks). Nil answers 503.
 	Attestations AttestationsClient
@@ -1734,6 +1771,7 @@ type Config struct {
 // Server is an HTTP server exposing orchestrator state.
 type Server struct {
 	router         *chi.Mux
+	startedAt      string // Config.StartedAt: echoed by /api/v1/health with the pid
 	snapshot       func() StateSnapshot
 	refreshChan    chan struct{}
 	logFile        string
@@ -1763,6 +1801,8 @@ type Server struct {
 	settingsLayers SettingsLayersClient
 	depsAnalyzer   DepsAnalyzer
 	plans          PlanService
+	// research mirrors Config.Research (the research agent action).
+	research WorkResearcher
 	// mergeStrategy / mergeBlockLabels mirror Config.MergeStrategy /
 	// Config.MergeBlockLabels — startup-fixed merge_pr policy. gaps_11 G-3.
 	mergeStrategy    string
@@ -1819,6 +1859,8 @@ type Server struct {
 	steeringPhrases []config.SteeringPhrase
 	// knowledge mirrors Config.Knowledge (the project brief).
 	knowledge KnowledgeClient
+	// related mirrors Config.Related (related work).
+	related RelatedClient
 	// attestations mirrors Config.Attestations (signed checks).
 	attestations AttestationsClient
 	// evidence mirrors Config.Evidence (the per-issue evidence report).
@@ -1843,6 +1885,7 @@ func New(cfg Config) *Server {
 	}
 	s := &Server{
 		router:         chi.NewRouter(),
+		startedAt:      cfg.StartedAt,
 		snapshot:       cfg.Snapshot,
 		refreshChan:    cfg.RefreshChan,
 		logFile:        cfg.LogFile,
@@ -1862,6 +1905,7 @@ func New(cfg Config) *Server {
 		settingsLayers: cfg.SettingsLayers,
 		depsAnalyzer:   cfg.DepsAnalyzer,
 		plans:          cfg.Plans,
+		research:       cfg.Research,
 
 		mergeStrategy:       cfg.MergeStrategy,
 		mergeBlockLabels:    cfg.MergeBlockLabels,
@@ -1887,6 +1931,7 @@ func New(cfg Config) *Server {
 		github:              cfg.GitHubPRs,
 		playbooks:           cfg.Playbooks,
 		knowledge:           cfg.Knowledge,
+		related:             cfg.Related,
 		attestations:        cfg.Attestations,
 		evidence:            cfg.Evidence,
 		steeringPhrases:     cfg.SteeringPhrases,
@@ -1996,6 +2041,9 @@ func (s *Server) routes() {
 		r.Post("/agent-actions/{identifier}/move-state", s.handleAgentMoveState)
 		r.Post("/agent-actions/{identifier}/provide-input", s.handleAgentProvideInput)
 		r.Post("/agent-actions/{identifier}/memory-search", s.handleAgentMemorySearch)
+		r.Post("/agent-actions/{identifier}/suggest-input", s.handleAgentSuggestInput)
+		r.Post("/agent-actions/{identifier}/search-work", s.handleAgentSearchWork) // research (read-only)
+		r.Post("/agent-actions/{identifier}/read-work", s.handleAgentReadWork)     // research (read-only)
 		// #204: guardrail shims and hooks, gated by the run's guardrail token.
 		r.Post("/agent-actions/{identifier}/guardrail/events", s.handleGuardrailEvent)
 		r.Post("/agent-actions/{identifier}/guardrail/approvals", s.handleGuardrailApprovalRequest)
@@ -2027,6 +2075,7 @@ func (s *Server) routes() {
 			r.Get("/feed", s.handleFeed)                                           // #213: the event feed, by cursor
 			r.Post("/dispatch/pause", s.handlePauseDispatch)                       // #213
 			r.Post("/dispatch/resume", s.handleResumeDispatch)                     // #213
+			r.Post("/halt", s.handleHalt)                                          // #375
 			r.Get("/history", s.handleHistory)                                     // #186
 			r.Get("/history/prompt-versions", s.handleHistoryPromptVersions)       // #186
 			r.Get("/outcomes", s.handleOutcomes)                                   // cost and outcome visibility
@@ -2063,6 +2112,7 @@ func (s *Server) routes() {
 			r.Get("/issues/{identifier}/sublogs", s.handleSubLogs)
 			r.Get("/issues/{identifier}/sublog-stream", s.handleSubLogStream)
 			r.Get("/issues/{identifier}/context", s.handleIssueContext)           // #215
+			r.Get("/run-activity", s.handleRunActivity)                           // crew mode: names and counts, no git
 			r.Get("/issues/{identifier}/activity", s.handleIssueActivity)         // system visibility: operator
 			r.Get("/issues/{identifier}/diff", s.handleIssueDiff)                 // #215: hunks need operator
 			r.Get("/issues/{identifier}/lanes", s.handleIssueLanes)               // guardrails.lanes: the Lanes view
@@ -2075,6 +2125,7 @@ func (s *Server) routes() {
 			r.Delete("/issues/{identifier}/plan", s.handleDiscardPlan)
 			r.Post("/issues/{identifier}/pr-review", s.handlePRReview)            // #238: never merges
 			r.Get("/issues/{identifier}/decisions", s.handleIssueDecisions)       // #218
+			r.Get("/issues/{identifier}/related", s.handleIssueRelated)           // related work: titles and links only
 			r.Get("/issues/{identifier}/attestations", s.handleIssueAttestations) // signed checks
 			r.Get("/issues/{identifier}/evidence", s.handleIssueEvidence)         // what ran, what was checked, who approved
 			r.Post("/issues/{identifier}/playbook", s.handleSetIssuePlaybook)     // #218
@@ -2097,6 +2148,7 @@ func (s *Server) routes() {
 			r.Post("/issues/{identifier}/comment", s.handleIssueComment)
 			r.Post("/issues/{identifier}/deps-override", s.handleSetDepsOverride)
 			r.Post("/issues/{identifier}/failures/ack", s.handleAckFailures)
+			r.Post("/issues/{identifier}/needs-person/{key}/dismiss", s.handleDismissNeedsPerson) // #389
 			r.Delete("/issues/{identifier}/deps-override", s.handleClearDepsOverride)
 			// M3-close V1: operator clear of an agent-backend breaker.
 			r.Post("/backend-health/clear", s.handleClearBackendBreaker)
@@ -2224,7 +2276,13 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	s.metrics.ServeHTTP(w, r)
 }
 
-// handleHealth returns a lightweight 200 OK for load balancer probes.
+// handleHealth returns a lightweight 200 OK for load balancer probes. A
+// daemon that knows its start time (Config.StartedAt) adds its pid and that
+// time, which match its host registry record.
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	if s.startedAt == "" {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "pid": os.Getpid(), "startedAt": s.startedAt})
 }

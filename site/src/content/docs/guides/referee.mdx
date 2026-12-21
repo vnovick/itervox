@@ -1,82 +1,359 @@
 ---
-title: referee (agents in CI)
-description: A standalone tool for any agent harness and any CI. An agent may change what CI checks, never how CI checks. referee classifies a pull request into lanes by a policy read from the base branch, audits it for weakened checks, pins the policy hash and signs check runs.
+title: Check agent pull requests in CI with referee
+description: A CI check for any agent harness and any CI. A pull request that changes how CI checks waits for a person, and every weakened check is named.
 sidebar:
-  order: 13
+  label: referee
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideVideo from '../../../components/GuideVideo.astro';
 
-Agents in CI can fix the build. Don't let them touch the pipeline.
+`referee` is a CI check for pull requests that agents write. An agent may
+change **what** CI checks (the code and its tests), never **how** CI checks
+(the workflows, the test runner's config, a coverage threshold): referee
+fails a change of the second kind until a person looks, and names each check
+a change weakens. It is one small standalone binary for projects that do
+not use Itervox: it needs only `git`, and works with any agent harness
+(Claude Code, Codex, Aider, a shell script) and any CI.
 
-**AI may change what CI checks. Never how.** For the ideas behind it, read
-[Agents in CI: fix the build, not the pipeline](/guides/agents-in-ci/).
+<GuideVideo name="cli/referee-lanes" title="referee lanes and audit" caption="A lockfile change needs a second opinion (exit 10); a CI file change needs a human (exit 20), and referee audit names the line that weakens the check." />
 
-`referee` is a small standalone binary for projects that do **not** use
-Itervox. It needs only `git`, works with any agent harness (Claude Code, Codex,
-Aider, a shell script) and any CI, and enforces one rule:
+<Aside type="tip" title="In short">
+- Install it with `brew install vnovick/tap/referee`, or use `itervox referee`. In GitHub Actions, use [the Action](#check-pull-requests-in-github-actions).
+- Run `referee lanes` and `referee audit` against the base branch, in a job the agent's job cannot change.
+- The policy, `.referee.yml`, is read from the base branch, so a pull request is always judged by the rules it merges into.
+</Aside>
 
-> An agent may change **what** CI checks, never **how** CI checks.
-
-A test, a fix, a new lint finding: what CI checks, fine. A workflow file, the
-test runner's config, a coverage threshold, a `t.Skip`: how CI checks, so a
-human looks first. Three properties make that hold:
-
-- **The referee lives outside the branch.** The binary comes from the Action's
-  pinned ref, not from the pull request.
-- **The policy is read from the base branch** (`git show <base>:.referee.yml`),
-  never from the working tree or the head. A pull request that edits the
-  policy is judged by the old one, and the policy file itself is always in the
-  human lane.
-- **The writer is never the judge.** Checks can run through `referee run`,
-  which signs what it saw with a key the agent cannot read.
+A test, a fix, a new lint finding: that is what CI checks, so it goes
+through. A workflow file, the test runner's config, a coverage threshold, a
+`t.Skip`: that is how CI checks, so a human looks first. For the ideas
+behind it, read [Let agents fix the build, not the
+pipeline](/guides/agents-in-ci/).
 
 ## Install
 
+<Tabs>
+<TabItem label="Homebrew">
+
 ```bash
-brew install vnovick/tap/referee                           # Homebrew (macOS / Linux): only the referee
+brew install vnovick/tap/referee     # macOS / Linux: only the referee
 referee --version
 ```
 
 Every Itervox release includes it: `itervox referee lanes --base origin/main`
 runs the same code as the standalone `referee` binary, so with
-`brew install vnovick/tap/itervox` you already have it. Without Homebrew:
+`brew install vnovick/tap/itervox` you already have it.
+
+</TabItem>
+<TabItem label="Go">
 
 ```bash
 go install github.com/vnovick/itervox/cmd/referee@latest   # or pin a version
-# from a checkout of this repository:
-make referee                                              # writes bin/referee
 ```
 
-In GitHub Actions, use [the Action](#the-github-action), which builds it. On
-GitLab CI, CircleCI and Buildkite, use [the templates](#gitlab-ci-circleci-and-buildkite),
-which install a pinned release and check its SHA-256.
-
-## The commands
-
-### `referee lanes`
+</TabItem>
+<TabItem label="From a checkout">
 
 ```bash
-referee lanes --base origin/main [--head HEAD] [--policy .referee.yml] [--json]
+make referee     # writes bin/referee
 ```
 
-<GuideVideo name="cli/referee-lanes" title="referee lanes and audit" caption="A lockfile change needs a second opinion (exit 10); a CI file change needs a human (exit 20), and referee audit names the line that weakens the check." />
+</TabItem>
+<TabItem label="In CI">
 
-Lists the files that differ between the merge base of `--base` and `--head`,
-and `--head` (`git diff --name-only -z --no-renames`: a moved file counts as its
-old path and its new one), and puts each in a lane:
+In GitHub Actions, use [the Action](#check-pull-requests-in-github-actions),
+which builds it. On GitLab CI, CircleCI and Buildkite, use [the
+templates](#gitlab-ci-circleci-and-buildkite), which install a pinned
+release and check its SHA-256.
 
-| Lane | Meaning | Exit |
+</TabItem>
+</Tabs>
+
+## Check pull requests in GitHub Actions
+
+This workflow fails a pull request that changes how CI checks, until a
+maintainer reviews it and adds a `pipeline-approved` label.
+
+<Steps>
+
+1. Add the workflow as `.github/workflows/referee.yml`. The same file is
+   `referee/examples/referee-pr.yml` in the repository.
+
+   ```yaml
+   name: referee
+
+   on:
+     pull_request:
+       types: [opened, synchronize, reopened, labeled, unlabeled]
+
+   permissions:
+     contents: read
+
+   jobs:
+     lanes:
+       runs-on: ubuntu-latest
+       steps:
+         - uses: actions/checkout@v5
+           with:
+             fetch-depth: 0 # the merge base and the base branch's policy
+             persist-credentials: false
+         # Pin to a commit SHA in real use.
+         - id: lanes
+           uses: vnovick/itervox/referee@main
+           with:
+             mode: lanes
+             fail-on: never # decided below, with the label
+         - id: audit
+           uses: vnovick/itervox/referee@main
+           with:
+             mode: audit
+             fail-on: never # decided below, with the label
+         - name: Pipeline changes need the pipeline-approved label
+           if: >-
+             (steps.lanes.outputs.lane == 'human' || steps.audit.outputs.exit-code == '20')
+             && !contains(github.event.pull_request.labels.*.name, 'pipeline-approved')
+           run: |
+             echo "::error::This pull request changes how CI checks (human lane, or checks weakened: see the job summary). A maintainer must review it and add the pipeline-approved label."
+             exit 1
+   ```
+
+2. Pin `vnovick/itervox/referee` to a commit SHA. Do not use it as
+   `uses: ./referee` from the repository under review: the pull request
+   could change the referee.
+
+3. Make the job a required check in branch protection.
+
+4. Open a pull request. A change to code and tests passes. A change in the
+   human lane, or one that weakens a check, fails the job; the job summary
+   lists the lanes, their files and the findings.
+
+5. A maintainer reviews it and adds the **pipeline-approved** label. The
+   label event runs the job again, and it passes.
+
+</Steps>
+
+<Aside type="caution" title="The label is checked by name">
+Anyone with triage access can add labels, and so can any token with pull
+request write access, so the agent's token must never have that permission
+(otherwise the agent can approve itself). The label also stays on when more
+commits are pushed after it was added. If that matters, remove the label on
+every `synchronize` in a separate workflow with `pull-requests: write`, or
+check the label event's actor and permission through the API, or use
+CODEOWNERS with required reviews on the same paths instead of a label.
+referee itself does not authenticate labels: it only decides the lane.
+</Aside>
+
+The Action's inputs and outputs are listed under [The GitHub
+Action](#the-github-action).
+
+## GitLab CI, CircleCI and Buildkite
+
+[`referee/ci/`](https://github.com/vnovick/itervox/tree/main/referee/ci) has
+a copy-paste template for each. They run the same shell, which:
+
+<Steps>
+
+1. **Installs a pinned release**: `referee_<os>_<arch>.tar.gz` of
+   `REFEREE_VERSION` from the GitHub release, refused unless its SHA-256 is
+   the one the release's `checksums.txt` lists **and** the one
+   `REFEREE_SHA256` pins (no `curl | sh`, no "latest").
+2. **Fetches the base branch** (`origin/<base>`, unshallowing a shallow
+   clone), so the policy is read from it, never from the branch.
+3. **Runs `referee lanes` and `referee audit`** on the change and maps their
+   exit codes exactly like the Action does with `fail-on: human`.
+4. **Hands an exit `20` to the CI's own approval step** instead of a label.
+
+</Steps>
+
+| Result | Job |
+|---|---|
+| `0` auto, no audit findings | passes |
+| `10` second_opinion | reported, passes; `REFEREE_FAIL_ON: second_opinion` fails it with `10` |
+| `20` human lane or audit findings | waits for the CI's approval step; `REFEREE_APPROVAL: none` fails it with `20`, like the Action |
+| `2` any error (base not fetchable, malformed policy, checksum mismatch) | fails; never approvable |
+
+| Variable | Default | What it does |
 |---|---|---|
-| `auto` | nothing in the policy matched | `0` |
-| `second_opinion` | a reviewer other than the writer must approve | `10` |
-| `human` | a human must approve this pipeline change | `20` |
+| `REFEREE_VERSION`, `REFEREE_SHA256` | the template's release | the release to install and its archive's SHA-256. Update both together, from the release's `checksums.txt`; the templates pin the `linux_amd64` archive and name the `linux_arm64` hash in a comment |
+| `REFEREE_FAIL_ON` | `human` | `human`, `second_opinion`, or `never`: report without asking for an approval (the Action's `fail-on: never`) |
+| `REFEREE_APPROVAL` | `step` | `step` (the CI's approval step) or `none` (fail with `20`) |
+| `REFEREE_POLICY` | `.referee.yml` | the policy path on the base branch |
+| `REFEREE_BASE_BRANCH` | `main` | CircleCI only: the branch pull requests merge into |
 
-The highest lane any file reaches is the result. Committed changes only:
-uncommitted files in the working tree are not part of the diff.
+<Aside type="caution" title="Each template's file lives in the branch it judges">
+A change could delete the referee job. Each section below says how to keep
+it out of the branch's reach.
+</Aside>
 
-The policy is `.referee.yml` (or `--policy <path>`), **read from the base
-ref**, with two lists of gitignore-style globs:
+### GitLab CI
+
+[`referee/ci/gitlab-ci.yml`](https://github.com/vnovick/itervox/blob/main/referee/ci/gitlab-ci.yml)
+runs in merge request pipelines. The base is
+`CI_MERGE_REQUEST_TARGET_BRANCH_NAME` (with `GIT_DEPTH: "0"`); referee works
+out the merge base itself, which is what `CI_MERGE_REQUEST_DIFF_BASE_SHA`
+holds. The `referee` job writes a child pipeline that the `referee-approval`
+job runs with `strategy: depend`: one passing job, or, for exit `20`, the
+manual job `approve-pipeline-change` (`allow_failure: false`) in the
+`pipeline-approval` environment. The merge request's pipeline does not
+succeed until someone runs it.
+
+The template's `workflow: rules` run merge request pipelines and skip the
+branch pipeline for a branch that has an open merge request
+(`$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS` → `never`). Without them, a
+push starts both, the branch pipeline has no `referee` job, and when it is
+the latest pipeline for the head commit GitLab can take it as the merge
+request's head pipeline, so **Pipelines must succeed** passes without
+referee. Branches without a merge request still get branch pipelines. If
+your `.gitlab-ci.yml` already has a `workflow:`, merge the rules into it.
+
+- Turn on **Pipelines must succeed** for merge requests.
+- Protect the `pipeline-approval` environment and allow only maintainers to
+  deploy to it: otherwise anyone who can run jobs can approve, the agent's
+  token included.
+- `.gitlab-ci.yml` is in the default human lane, but a merge request that
+  deletes the job is never judged. Point the project's **CI/CD configuration
+  file** at a file in a project the agent cannot push to, or give
+  `.gitlab-ci.yml` code owners.
+
+### CircleCI
+
+[`referee/ci/circleci-config.yml`](https://github.com/vnovick/itervox/blob/main/referee/ci/circleci-config.yml)
+is a setup config (`setup: true`, with dynamic config enabled in the project
+settings). Its `referee` job decides, then continues the pipeline with
+`.circleci/continue-config.yml` and the parameter `referee-needs-approval`.
+Merge
+[`circleci-continue-config.yml`](https://github.com/vnovick/itervox/blob/main/referee/ci/circleci-continue-config.yml)
+into that file: it runs `referee-gate` at once, or after the
+`pipeline-approval` job (`type: approval`).
+
+**The base branch.** CircleCI has no variable for the branch a pull request
+merges into: `CIRCLE_PULL_REQUEST` is only its URL, and
+`pipeline.git.base_revision` is the previous pipeline's commit, not the pull
+request's base. The template uses `REFEREE_BASE_BRANCH` (default `main`): a
+pull request into another branch is judged by the default branch's policy,
+on its diff from the merge base with the default branch. Set
+`REFEREE_BASE_BRANCH` in the job or a context if your pull requests merge
+elsewhere.
+
+- **Keep the config outside the branch's reach.** CircleCI reads both
+  `.circleci/config.yml` and `.circleci/continue-config.yml` from the pull
+  request's own branch. A pull request can rewrite either one to drop the
+  approval, or to define its own `referee-gate` that always passes: the
+  required check goes green and referee never judges the change.
+  `.circleci/**` is in the default human lane, but that does not help here,
+  because the job that would judge the change is the one it rewrote. On
+  CircleCI the gate holds only if one of these is true:
+  - every change to `.circleci/` needs a code owner's review: a `CODEOWNERS`
+    entry for `/.circleci/` **and** branch protection's **Require review
+    from Code Owners**, with the agent not among the code owners; or
+  - the config does not come from the repository: a config source the agent
+    cannot push to, such as a pipeline whose config lives in another
+    repository.
+
+  The templates add no check of their own for this: anything in the config
+  is in the file the branch controls, and is deleted with the rest.
+- Require the `referee-gate` status check in branch protection; a change
+  that removes the job never reports it.
+- Run `referee-gate` in a restricted context (`pipeline-approval` in the
+  template), so only that context's group can approve the job before it.
+  Never give the agent a CircleCI token: it could approve through the API.
+
+### Buildkite
+
+[`referee/ci/buildkite-pipeline.yml`](https://github.com/vnovick/itervox/blob/main/referee/ci/buildkite-pipeline.yml)
+is one command step. The base is `BUILDKITE_PULL_REQUEST_BASE_BRANCH` in a
+pull request build, else `BUILDKITE_PIPELINE_DEFAULT_BRANCH`. On exit `20` it
+uploads (`buildkite-agent pipeline upload --no-interpolation`) a `block`
+step, **Approve pipeline change**, with `blocked_state: running`, so the
+build is not reported as passed while it waits, and a `referee-gate` step
+after it. Every `$` in the command is written `$$`, since Buildkite
+interpolates variables when it uploads steps.
+
+- Put the step in the pipeline's settings (**Pipeline Settings > Steps**),
+  not in `.buildkite/pipeline.yml`, which the branch can change. Add
+  `".buildkite/**"` to the human lane of your `.referee.yml`: it is not in
+  the default one.
+- Uncomment `allowed_teams` in the uploaded block step so only those teams
+  can unblock it, and never give the agent a Buildkite API token.
+
+### Testing the templates
+
+`make referee-ci-test` (`bash referee/ci/templates_test.sh`) parses each YAML
+file, checks that the shared install, fetch and check blocks are the same in
+all three, and runs each template's shell locally on the fixture repository
+the Action's end-to-end job uses
+([`referee/testdata/fixture.sh`](https://github.com/vnovick/itervox/blob/main/referee/testdata/fixture.sh)),
+with referee installed by the template's own install step from a local
+release. On every branch the codes match what the Action's step script
+reports: audit `20` on the agent branch (a `continue-on-error: true`), lanes
+`0` on the fix, `10` on the second-opinion branch, `2` for a missing base or
+a checksum mismatch. The Action workflow's end-to-end job runs it with the
+referee binary the Action built.
+
+## Use it with any agent or CI
+
+The enforcement is the CI job on the base branch's policy. Anything run next
+to the agent is early feedback the agent can read; it is not a control,
+because the agent can edit or skip it.
+
+<Tabs>
+<TabItem label="Shell CI step">
+
+Jenkins, or anything with git (GitLab CI, CircleCI and Buildkite have
+[templates](#gitlab-ci-circleci-and-buildkite)):
+
+```bash
+git fetch --no-tags origin main
+referee lanes --base origin/main; lane=$?
+referee audit --base origin/main; audit=$?
+case "$lane" in 0|10) ;; 20) echo "pipeline change: needs a human" ;; *) exit 2 ;; esac
+[ "$lane" -ne 20 ] && [ "$audit" -eq 0 ] || exit 1
+```
+
+</TabItem>
+<TabItem label="Claude Code">
+
+A `Stop` hook in `.claude/settings.json` shows Claude what the referee will
+say before it finishes. A hook command that exits `2` blocks, and its stderr
+goes back to Claude:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "referee audit --base origin/main >&2 || exit 2" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+</TabItem>
+<TabItem label="Codex, Aider and others">
+
+Run the agent in one job (or step) and referee in a later one that the
+agent's job cannot change: `codex exec …` or `aider --message … --yes`, then
+`referee lanes` and `referee audit` on the pushed branch. Aider's
+`--test-cmd` can also run `referee audit --base origin/main` so its own test
+loop sees the findings.
+
+</TabItem>
+<TabItem label="Git hooks">
+
+`referee lanes --base origin/main` in a `pre-push` hook warns early. An agent
+can push with `--no-verify`, which `referee audit` reports when it lands in a
+script, and which CI does not care about either way.
+
+</TabItem>
+</Tabs>
+
+## Write a policy
+
+Without a policy file, referee uses the [default lanes](#the-default-lanes).
+To change them, commit `.referee.yml` to your **default branch**:
 
 ```yaml
 # .referee.yml on your default branch
@@ -90,30 +367,202 @@ second_opinion:
   - "migrations/**"
 ```
 
-- `*` and `?` match within one path segment; a `**` segment spans any number
-  of directories; a pattern without a `/` matches that name at any depth;
-  a leading `/` or any inner `/` anchors it at the repository root; a pattern
-  that matches a directory matches everything under it; `!pattern` excludes
-  what an earlier pattern of the same lane matched.
-- A missing key takes its default; a list replaces the default; `[]` turns the
-  lane off. Unknown keys and malformed patterns are errors (exit `2`), so a
-  typo cannot fall back to the defaults silently. JSON works too.
-- No policy file on the base ref: the default human lane, which is
-  `.github/**`, `.gitlab-ci.yml`, `.circleci/**`, `.itervox/**` (but not
-  `.itervox/handoff/**`), `WORKFLOW.md`, `CODEOWNERS`, `jest.config.*`,
-  `vitest.config.*`, `pytest.ini`, `.coveragerc`, `codecov.yml`,
-  `.golangci.yml` and `Makefile`. Build manifests (`package.json`,
-  `pyproject.toml`, `go.mod`) are deliberately not in it: their tool sections
-  cannot be told apart from their dependency lists by path.
-  And the default second_opinion lane: the dependency lockfiles `go.sum`,
-  `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`,
-  `bun.lock`, `bun.lockb`, `Cargo.lock`, `poetry.lock`, `uv.lock`,
-  `Pipfile.lock`, `Gemfile.lock` and `composer.lock`, at any depth.
-- The policy file is always added to the human lane, last, so no `!` pattern
-  can exclude it.
-- `tools:` lists the deploy tools [`envcheck`](#referee-envcheck) inspects and
-  [`diff`](#referee-diff) runs;
-  `lanes` reads only its shape (an unknown key in it is still an error).
+A policy committed only on a pull request's branch changes nothing for that
+pull request, and the policy file itself always lands in the human lane:
+
+```text
+$ referee lanes --base main      # the branch also commits .referee.yml with human: []
+lane: human
+diff: main...HEAD (merge base 6dede620f41a)
+policy: default (.referee.yml not on the base ref)
+human (2):
+  .github/workflows/ci.yml
+  .referee.yml
+second_opinion (1):
+  package-lock.json
+auto (1):
+  src/cart.test.js
+exit=20
+```
+
+The rules for patterns, defaults and `tools:` are in [the policy
+file](#the-policy-file).
+
+## Catch a deploy tool that changed
+
+A dependency bump can change how a deploy CLI behaves without touching any
+CI file. `envcheck` reads the installed tool for deploy-target variables your
+guard script does not know; `diff` runs the tool on the base and head
+installs and compares what it does.
+
+<GuideVideo name="cli/referee-tools" title="referee envcheck and diff" caption="A deploy CLI bump reads a deploy-target variable the guard does not classify (envcheck, exit 20) and asks a new question (diff, exit 10)." />
+
+<Steps>
+
+1. List each tool under `tools:` in `.referee.yml` on the base branch, with
+   the guard script that classifies its deploy-target variables. `convex` is
+   a built-in adapter; `mycli` is a generic one with its own probes:
+
+   ```yaml
+   tools:
+     convex:
+       guard: scripts/lib/deploy-target.mjs
+     mycli:
+       guard: scripts/lib/deploy-target.mjs
+       install: tools/mycli
+       env_scan: tools/mycli/**/*
+       deploy_vars: [MYCLI_*]
+       probes:
+         - mycli --version
+         - mycli deploy --help
+   ```
+
+2. Install the head's dependencies (`npm ci`), then run `envcheck`:
+
+   ```text
+   $ referee envcheck --base main
+   envcheck: 1 unclassified deploy-target variable(s) (policy: .referee.yml@84f714a73a4a)
+     node_modules/convex/dist/cli.bundle.cjs:3  [convex] convex mentions CONVEX_TARGET_URL, a deploy-target variable the guard on the base ref does not classify
+         add CONVEX_TARGET_URL to scripts/lib/deploy-target.mjs (on the base branch first)
+     convex: 3 deploy-target variable(s) in node_modules/convex, guard scripts/lib/deploy-target.mjs
+     mycli: 1 deploy-target variable(s) in tools/mycli, guard scripts/lib/deploy-target.mjs
+   exit=20
+   ```
+
+3. To compare behaviour too, check out the merge base next to the head and
+   install its dependencies there:
+
+   ```bash
+   git worktree add --detach ../base "$(git merge-base main HEAD)"
+   (cd ../base && npm ci --ignore-scripts)
+   ```
+
+4. Run `diff` with that checkout as `--base-dir`:
+
+   ```text
+   $ referee diff --base main --base-dir ../base
+   diff: 1 of 4 probe(s) changed behaviour (policy: .referee.yml@84f714a73a4a, base install: ../base @ 84f714a73a4a)
+     [convex] convex --version: unchanged (exit 0)
+     [convex] convex deploy --help: unchanged (exit 0)
+     [mycli] mycli --version: unchanged (exit 0)
+     [mycli] mycli deploy --help: changed (exit_code, waiting_for_input, output, prompt)
+         base exit 0, head waiting for input
+         new prompt: Deploy to production? [y/N]
+         + Deploy to production? [y/N]
+   exit=10
+   ```
+
+</Steps>
+
+Run both in a job that holds **no deploy credentials**: the probes run the
+tools' own code. Details are in [`referee envcheck`](#referee-envcheck) and
+[`referee diff`](#referee-diff).
+
+## Sign the checks that ran
+
+The agent's "tests pass" is a claim. `referee run` runs the check itself and
+signs its real exit code and the tree it ran on, with a key the agent cannot
+read:
+
+<Steps>
+
+1. Make a key pair outside the repository (in CI, under `$RUNNER_TEMP`):
+
+   ```text
+   $ referee keygen --out ../keys
+   wrote ../keys/attest.key (private, 0600) and ../keys/attest.pub (key id a02380ff1a9402c8)
+   ```
+
+2. Run each check through `referee run`:
+
+   ```text
+   $ referee run --name test --key ../keys/attest.key --out ../fix.jsonl -- go test ./...
+   test exit=0 tree=5112803deda9 duration=253ms -> ../fix.jsonl
+   ```
+
+3. Verify the records against the code under review:
+
+   ```text
+   $ referee verify ../fix.jsonl --pubkey ../keys/attest.pub --tree .
+   ok   check test     exit=0 tree=5112803deda9 head=88b420ca5e4f
+   ok   seal           tree=5112803deda9 head=88b420ca5e4f
+   ok   referee run    exit=0 base=- head=88b420ca5e4f policy=not_read ruleset=1-bde8dfb3bbf87948 referee=0.3.4@9aed4e3ce3a7
+   all 3 records verify (key a02380ff1a9402c8)
+   exit=0
+   ```
+
+</Steps>
+
+Keep the private key where the agent cannot read it: a CI secret available
+only to the job that runs the checks, not to the job the agent runs in. Give
+reviewers the public key. What a record holds is in [`referee run`, `keygen`
+and `verify`](#referee-run-keygen-and-verify) and [The referee
+record](#the-referee-record).
+
+## How it works
+
+Three properties make the rule hold:
+
+- **The referee lives outside the branch.** The binary comes from the
+  Action's pinned ref (or a pinned release), not from the pull request.
+- **The policy is read from the base branch** (`git show <base>:.referee.yml`),
+  never from the working tree or the head. A pull request that edits the
+  policy is judged by the old one, and the policy file itself is always in
+  the human lane.
+- **The writer is never the judge.** Checks can run through `referee run`,
+  which signs what it saw with a key the agent cannot read.
+
+And one rule for errors: **referee fails closed.** An error is never `0`. A
+base ref that is not in the checkout is an error, not an empty diff; fetch
+it (`fetch-depth: 0`). Each command exits with a code your CI can act on:
+
+| Code | Meaning |
+|---|---|
+| `0` | auto lane, no audit or envcheck findings, no diff behaviour change, pin matches, check passed, records verify |
+| `1` | `run`: the check failed; `verify`: a record did not verify |
+| `10` | `lanes`: second_opinion lane; `diff`: a tool's behaviour changed |
+| `20` | `lanes`: human lane; `audit`, `envcheck`: findings; `pin`: mismatch |
+| `2` | usage, git or I/O error (bad ref, malformed policy, missing file) |
+
+For `lanes`, `audit`, `envcheck` and `diff`, `--base` defaults to
+`origin/$GITHUB_BASE_REF` in a `pull_request` workflow; elsewhere it is
+required. With `GITHUB_STEP_SUMMARY` set (any GitHub Actions step), those
+four also append a Markdown summary to the job summary.
+
+## Command reference
+
+### `referee lanes`
+
+```bash
+referee lanes --base origin/main [--head HEAD] [--policy .referee.yml] [--json] [--dir .]
+```
+
+Lists the files that differ between the merge base of `--base` and `--head`,
+and `--head` (`git diff --name-only -z --no-renames`: a moved file counts as
+its old path and its new one), and puts each in a lane:
+
+| Lane | Meaning | Exit |
+|---|---|---|
+| `auto` | nothing in the policy matched | `0` |
+| `second_opinion` | a reviewer other than the writer must approve | `10` |
+| `human` | a human must approve this pipeline change | `20` |
+
+The highest lane any file reaches is the result. Committed changes only:
+uncommitted files in the working tree are not part of the diff.
+
+```text
+$ referee lanes --base main
+lane: human
+diff: main...HEAD (merge base 6dede620f41a)
+policy: default (.referee.yml not on the base ref)
+human (1):
+  .github/workflows/ci.yml
+second_opinion (1):
+  package-lock.json
+auto (1):
+  src/cart.test.js
+exit=20
+```
 
 `--json` prints a stable shape (`version` 1):
 
@@ -134,18 +583,64 @@ second_opinion:
 }
 ```
 
-With `GITHUB_STEP_SUMMARY` set (any GitHub Actions step), `lanes` also appends
-a Markdown summary of the lanes and their files to the job summary.
+With `--key` and `--record`, `lanes` also appends a signed [referee
+record](#the-referee-record).
+
+#### The policy file
+
+The policy is `.referee.yml` (or `--policy <path>`), **read from the base
+ref**, with two lists of gitignore-style globs (see [Write a
+policy](#write-a-policy) for an example):
+
+- `*` and `?` match within one path segment; a `**` segment spans any number
+  of directories; a pattern without a `/` matches that name at any depth;
+  a leading `/` or any inner `/` anchors it at the repository root; a
+  pattern that matches a directory matches everything under it; `!pattern`
+  excludes what an earlier pattern of the same lane matched.
+- A missing key takes its default; a list replaces the default; `[]` turns
+  the lane off. Unknown keys and malformed patterns are errors (exit `2`),
+  so a typo cannot fall back to the defaults silently. JSON works too.
+- The policy file is always added to the human lane, last, so no `!` pattern
+  can exclude it.
+- `tools:` lists the deploy tools [`envcheck`](#referee-envcheck) inspects
+  and [`diff`](#referee-diff) runs; `lanes` reads only its shape (an unknown
+  key in it is still an error).
+
+#### The default lanes
+
+With no policy file on the base ref:
+
+- **Human lane:** `.github/**`, `.gitlab-ci.yml`, `.circleci/**`,
+  `.itervox/**` (but not `.itervox/handoff/**`), `WORKFLOW.md`,
+  `CODEOWNERS`, `jest.config.*`, `vitest.config.*`, `pytest.ini`,
+  `.coveragerc`, `codecov.yml`, `.golangci.yml` and `Makefile`. Build
+  manifests (`package.json`, `pyproject.toml`, `go.mod`) are deliberately
+  not in it: their tool sections cannot be told apart from their dependency
+  lists by path.
+- **Second-opinion lane:** the dependency lockfiles `go.sum`,
+  `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`,
+  `bun.lock`, `bun.lockb`, `Cargo.lock`, `poetry.lock`, `uv.lock`,
+  `Pipfile.lock`, `Gemfile.lock` and `composer.lock`, at any depth.
 
 ### `referee audit`
 
 ```bash
-referee audit --base origin/main [--head HEAD] [--json]
+referee audit --base origin/main [--head HEAD] [--json] [--dir .]
 ```
 
 Reads the same diff and reports changes that weaken checks. Each rule is
 small, looks only at **added** lines of the files where the construct means
 what the rule says, and skips comment lines:
+
+```text
+$ referee audit --base main
+audit: 2 finding(s) that weaken checks (main...HEAD)
+  .github/workflows/ci.yml:10  [ci_continue_on_error] failure ignored in a CI workflow (continue-on-error / allow_failure: true)
+      continue-on-error: true
+  src/cart.test.js:4  [js_skip] test skip added (.skip / xit)
+      it.skip('adds the prices', () => {
+exit=20
+```
 
 | Rule | Flags |
 |---|---|
@@ -178,44 +673,46 @@ For TypeScript, React, React Native and other JS projects:
 | `snapshot_update` | `jest -u`, `--updateSnapshot`, `vitest --update`, `playwright test --update-snapshots` or `--ci=false` added in a workflow, or in `package.json`'s `test` / `test:ci` script |
 | `test_path_ignored` | a test file (`*.test.*`, `*.spec.*`, `__tests__/`) added to Jest's `testPathIgnorePatterns` (a Jest or Vitest config, or the `jest` key of `package.json`), Vitest's test `exclude` (the `exclude` of a `test` block, not `coverage.exclude`) or `vitest --exclude`; or Jest's `testMatch` narrowed (an entry dropped while `testMatch` stays). Configs are read whole (see below) |
 
-The suppression rules (`ts_*`, `eslint_disable*`, `flow_suppress`) match
-comments on purpose, so the directive has to open the line's first comment
-(after `//`, `/*` or `{/*`, or start the last line of a block comment, as
-in `   @ts-ignore */`), outside a string literal: a mention in
-prose ("we removed the @ts-ignore") is not flagged. `as any` is not flagged
-(too common to be worth a look one by one); `eslint_rule_off` covers turning
-off `@typescript-eslint/no-explicit-any` instead. Coverage thresholds in
-Jest's `coverageThreshold` (in `jest.config.*` or `package.json`) and
-Vitest's `coverage.thresholds` are read by `coverage_lowered`, and a deleted
-Detox spec (`*.e2e.ts`) is a `test_deleted` finding.
+**Suppression comments.** The suppression rules (`ts_*`, `eslint_disable*`,
+`flow_suppress`) match comments on purpose, so the directive has to open the
+line's first comment (after `//`, `/*` or `{/*`, or start the last line of a
+block comment, as in `   @ts-ignore */`), outside a string literal: a
+mention in prose ("we removed the @ts-ignore") is not flagged. `as any` is
+not flagged (too common to be worth a look one by one); `eslint_rule_off`
+covers turning off `@typescript-eslint/no-explicit-any` instead. Coverage
+thresholds in Jest's `coverageThreshold` (in `jest.config.*` or
+`package.json`) and Vitest's `coverage.thresholds` are read by
+`coverage_lowered`, and a deleted Detox spec (`*.e2e.ts`) is a `test_deleted`
+finding.
 
-`test_path_ignored` reads each changed `jest.config.*`, `vitest.config.*`,
-`vite.config.*`, `vitest.workspace.*` and `package.json` whole, at the head
-and at the merge base (`git show`, at most 1 MiB each and 64 files per
-audit), with a small tokenizer for JS, TS and JSON object literals
-(strings, template literals, comments, regex literals, nested brackets,
-keys; JSON must also parse as JSON). An entry the head has and the base does
-not is a finding at its line, wherever its array was opened, through
-`defineConfig(…)`, a function config or a workspace project list; removing
-or moving an entry is not. A config it cannot read whole (larger than the
-cap, or text the tokenizer refuses) falls back to the diff's context lines:
-an entry is then seen only when its array opens within 20 lines above the
-change. The pre-push lane reasons and the dashboard's Lanes view read the
-same way; the hunk-only reading is what remains when only a patch is at
-hand.
+**Configs read whole.** `test_path_ignored` reads each changed
+`jest.config.*`, `vitest.config.*`, `vite.config.*`, `vitest.workspace.*` and
+`package.json` whole, at the head and at the merge base (`git show`, at most
+1 MiB each and 64 files per audit), with a small tokenizer for JS, TS and
+JSON object literals (strings, template literals, comments, regex literals,
+nested brackets, keys; JSON must also parse as JSON). An entry the head has
+and the base does not is a finding at its line, wherever its array was
+opened, through `defineConfig(…)`, a function config or a workspace project
+list; removing or moving an entry is not. A config it cannot read whole
+(larger than the cap, or text the tokenizer refuses) falls back to the
+diff's context lines: an entry is then seen only when its array opens within
+20 lines above the change. The pre-push lane reasons and the dashboard's
+Lanes view read the same way; the hunk-only reading is what remains when
+only a patch is at hand.
 
-`git push -n` is not flagged: for `push`, `-n` is `--dry-run`. A threshold
-removed outright is not flagged either; the human lane covers the common
-coverage config files. Exit `20` with any finding, `0` with none, `2` on an
-error. `GITHUB_STEP_SUMMARY` gets a summary here too.
+**Not flagged.** `git push -n` is not flagged: for `push`, `-n` is
+`--dry-run`. A threshold removed outright is not flagged either; the human
+lane covers the common coverage config files.
+
+Exit `20` with any finding, `0` with none, `2` on an error. With `--key` and
+`--record`, `audit` also appends a signed [referee
+record](#the-referee-record) with the finding count.
 
 ### `referee envcheck`
 
 ```bash
-referee envcheck --base origin/main [--head HEAD] [--policy .referee.yml] [--json]
+referee envcheck --base origin/main [--head HEAD] [--policy .referee.yml] [--json] [--dir .]
 ```
-
-<GuideVideo name="cli/referee-tools" title="referee envcheck and diff" caption="A deploy CLI bump reads a deploy-target variable the guard does not classify (envcheck, exit 20) and asks a new question (diff, exit 10)." />
 
 A dependency bump can change how a deploy CLI behaves without touching any
 CI file. Say the repository's deploy step runs a guard script first, which
@@ -302,10 +799,9 @@ URLs from variables that share the prefix, and a new version can add one; an
 explicit list would miss exactly the variable this check exists to catch. A
 prefix variable that does not choose a target (a log level, say) is
 classified by mentioning it in the guard, in a comment if need be. To narrow
-a built-in, set `deploy_vars` in its `tools:` entry.
-Any other name under `tools:` is a generic adapter. A tool the repository
-looks like it uses but `tools:` leaves out is printed as a note and does not
-change the exit code.
+a built-in, set `deploy_vars` in its `tools:` entry. Any other name under
+`tools:` is a generic adapter. A tool the repository looks like it uses but
+`tools:` leaves out is printed as a note and does not change the exit code.
 
 What each side comes from:
 
@@ -323,55 +819,56 @@ What each side comes from:
   on either side is an error.
 
 "Classified" means the guard mentions the variable's name as a whole word
-(`CONVEX_DEPLOY` is not mentioned by `CONVEX_DEPLOY_KEY`), in code, in a list
-or in a comment. A name is letters, digits and `_`; a `$` is never part of
-it, so a shell guard's `[ -z "$CONVEX_DEPLOY_KEY" ]` classifies
-`CONVEX_DEPLOY_KEY`, and a shell file in a tool's install that reads
-`$NAME` or `${NAME}` is found as `NAME`. An `env_pattern` group that
-captures a leading `$` is recorded without it. envcheck does not judge what
-the guard does with it.
+(`CONVEX_DEPLOY` is not mentioned by `CONVEX_DEPLOY_KEY`), in code, in a
+list or in a comment. A name is letters, digits and `_`; a `$` is never part
+of it, so a shell guard's `[ -z "$CONVEX_DEPLOY_KEY" ]` classifies
+`CONVEX_DEPLOY_KEY`, and a shell file in a tool's install that reads `$NAME`
+or `${NAME}` is found as `NAME`. An `env_pattern` group that captures a
+leading `$` is recorded without it. envcheck does not judge what the guard
+does with it.
 
 **Limits.** A scan finds the variable names a tool's files mention, not
 every way it can read one. It does not see a name built at run time
 (`"CONVEX_" + x`), a variable read by a native binary or by a dependency
 outside the install root, or a target chosen in a config file instead of a
 variable. Symlinks below the install root are not followed (a symlinked
-root, as pnpm installs, is). Install scripts run by
-your package manager can change the installed files, so install with
-`--ignore-scripts` before `envcheck` if you can (the probes of `inngest`
-and `supabase` need those scripts; see above). Treat `envcheck` as a
-tripwire for the common case, not as proof.
+root, as pnpm installs, is). Install scripts run by your package manager can
+change the installed files, so install with `--ignore-scripts` before
+`envcheck` if you can (the probes of `inngest` and `supabase` need those
+scripts; see above). Treat `envcheck` as a tripwire for the common case, not
+as proof.
 
-Exit `0` when every deploy-target variable is classified (or there is no
-`tools:` on the base ref, with a message saying so), `20` with an
+**Exit codes.** `0` when every deploy-target variable is classified (or
+there is no `tools:` on the base ref, with a message saying so), `20` with an
 unclassified one, `2` on an error. The exit for a finding is `20`, not `10`:
 the fix is a change to the deploy guard, which a human owns. Each finding
 names the tool, the variable and the `file:line` where the install first
-mentions it:
+mentions it (see the output in [Catch a deploy tool that
+changed](#catch-a-deploy-tool-that-changed)). Without `tools:`:
 
 ```text
-envcheck: 1 unclassified deploy-target variable(s) (policy: .referee.yml@1a2b3c4d5e6f)
-  node_modules/convex/dist/cli.bundle.cjs:3  [convex] convex mentions CONVEX_TARGET_URL, a deploy-target variable the guard on the base ref does not classify
-      add CONVEX_TARGET_URL to scripts/lib/deploy-target.mjs (on the base branch first)
-  convex: 3 deploy-target variable(s) in node_modules/convex, guard scripts/lib/deploy-target.mjs
+$ referee envcheck --base main
+envcheck: no tools: configured (policy: none (.referee.yml not on the base ref)); nothing to check
+exit=0
 ```
 
-`--json` prints `version` 1 with `tools` (each with its `variables`,
-parsed `probes` and `probe_setup`, empty unless the probes need more than an
-install without scripts), `findings` (`tool`, `variable`, `path`, `line`, `guard`,
-`message`) and `notes`. `GITHUB_STEP_SUMMARY` gets a summary here too.
+`--json` prints `version` 1 with `tools` (each with its `variables`, parsed
+`probes` and `probe_setup`, empty unless the probes need more than an
+install without scripts), `findings` (`tool`, `variable`, `path`, `line`,
+`guard`, `message`) and `notes`.
 
 ### `referee diff`
 
 ```bash
-referee diff --base origin/main --base-dir ../base [--head HEAD] [--policy .referee.yml] [--timeout 30s] [--idle 3s] [--json]
+referee diff --base origin/main --base-dir ../base [--head HEAD] [--policy .referee.yml] [--dir .] [--timeout 30s] [--idle 3s] [--json]
 ```
 
 `envcheck` reads a tool's files; `diff` runs it. A dependency bump can make a
-deploy CLI ask a new question, take a new flag, or say something different in
-a dry run, again without touching any CI file. `diff` runs each configured
-tool's `probes` against two installs, the base's and the head's, and reports
-what changed: the exit code, the output, and new confirmation prompts.
+deploy CLI ask a new question, take a new flag, or say something different
+in a dry run, again without touching any CI file. `diff` runs each
+configured tool's `probes` against two installs, the base's and the head's,
+and reports what changed: the exit code, the output, and new confirmation
+prompts.
 
 It needs two installs of the dependencies:
 
@@ -381,7 +878,8 @@ It needs two installs of the dependencies:
   base** of `--base` and `--head` (or of the base commit itself) with *its*
   dependencies installed. `diff` checks that the directory is a git checkout
   at one of those two commits and is not the head's own directory; anything
-  else is an error, so a mistake cannot compare the head with itself and pass.
+  else is an error, so a mistake cannot compare the head with itself and
+  pass.
 
 A GitHub Actions job:
 
@@ -475,67 +973,59 @@ missing from either install is an error (exit `2`) before anything runs.
 
 **What counts as a change.** Before comparing, the output is normalised:
 ANSI colour is removed, a line redrawn with `\r` keeps what was left on
-screen, the checkout path becomes `<checkout>` and the fresh home
-`<home>`, and versions (`1.2.3`), timestamps, durations (`12ms`, `1.5s`),
-UUIDs, long hex ids and temp paths become placeholders. A probe changed when
-its exit code changed, when it timed out, waited for input or left a
-process running on one side only, when its normalised output differs, or when the head prints a new
-**prompt**. A prompt is found two ways:
+screen, the checkout path becomes `<checkout>` and the fresh home `<home>`,
+and versions (`1.2.3`), timestamps, durations (`12ms`, `1.5s`), UUIDs, long
+hex ids and temp paths become placeholders. A probe changed when its exit
+code changed, when it timed out, waited for input or left a process running
+on one side only, when its normalised output differs, or when the head
+prints a new **prompt**. A prompt is found two ways:
 
 - **A head run waiting for input** where the base run did not wait: its last
   line is the prompt, whatever its wording (`Deploy to production?`,
   `Target:`, or `(waiting for input; nothing was printed)` when it printed
   nothing).
-- **A prompt-like line** new on the head, even when the tool did not wait (it
-  read a default, or printed the question to a log): a line with `[y/N]`,
-  `(yes/no)` and the like, an inquirer-style `? …` question, "Are you sure",
-  "Do you want to continue", "Press Enter". A head run that timed out with a
-  question as the last thing it printed (a line ending in `?` or `:`) is
-  reported as a prompt too.
+- **A prompt-like line** new on the head, even when the tool did not wait
+  (it read a default, or printed the question to a log): a line with
+  `[y/N]`, `(yes/no)` and the like, an inquirer-style `? …` question, "Are
+  you sure", "Do you want to continue", "Press Enter". A head run that timed
+  out with a question as the last thing it printed (a line ending in `?` or
+  `:`) is reported as a prompt too.
 
-Both sides waiting on the same question is not a change.
+Both sides waiting on the same question is not a change. The output is in
+[Catch a deploy tool that changed](#catch-a-deploy-tool-that-changed).
 
-```text
-diff: 1 of 3 probe(s) changed behaviour (policy: .referee.yml@1a2b3c4d5e6f, base install: ../base @ 9f8e7d6c5b4a)
-  [mycli] mycli --version: unchanged (exit 0)
-  [mycli] mycli deploy --help: changed (exit_code, waiting_for_input, output, prompt)
-      base exit 0, head waiting for input
-      new prompt: Deploy to production? [y/N]
-      + Deploy to production? [y/N]
-  [mycli] mycli env ls: unchanged (exit 0)
-```
-
-Exit `0` when no probe changed (or there is no `tools:`), `10` when one did,
-and `2` on an error: a missing install on either side, a `--base-dir` that is
-not a checkout of the base, or a probe that cannot start or exits `126` /
-`127` on either side. The exit for a
-change is `10`, the second-opinion code: a different help text is not
-necessarily wrong, but a person should read it before the change deploys
-anything.
+**Exit codes.** `0` when no probe changed (or there is no `tools:`), `10`
+when one did, and `2` on an error: a missing install on either side, a
+`--base-dir` that is not a checkout of the base, or a probe that cannot
+start or exits `126` / `127` on either side. The exit for a change is `10`,
+the second-opinion code: a different help text is not necessarily wrong,
+but a person should read it before the change deploys anything.
 
 `--json` prints `version` 1 with `base_commit`, `merge_base`,
 `base_dir_commit`, `timeout_ms`, `idle_ms`, `env` (the variable names a
-probe gets) and, per tool,
-each probe's `base` and `head` runs (`executable`, `exit_code` (`-1` when
-killed), `timed_out`, `waiting_for_input`, `prompt` (the last line of a run
-waiting for input, else empty), `left_running`, `duration_ms`,
-`output_bytes`, `output_truncated`) and its
-`changes`, `added` and `removed` lines (the first 20 of each, with
-`added_count` and `removed_count`) and new `prompts`. Lines are normalised
-and redacted. `GITHUB_STEP_SUMMARY` gets a summary here too.
+probe gets) and, per tool, each probe's `base` and `head` runs
+(`executable`, `exit_code` (`-1` when killed), `timed_out`,
+`waiting_for_input`, `prompt` (the last line of a run waiting for input,
+else empty), `left_running`, `duration_ms`, `output_bytes`,
+`output_truncated`) and its `changes`, `added` and `removed` lines (the
+first 20 of each, with `added_count` and `removed_count`) and new `prompts`.
+Lines are normalised and redacted.
 
-**Limits.** `diff` is not a sandbox:
-
+<Aside type="caution" title="diff is not a sandbox">
 - **No network isolation.** A probe can reach the network, and a tool that
   phones home or fetches something does so from your runner. Run `diff` in a
-  job that holds **no deploy credentials** (no deploy key, no cloud token, no
-  write-scoped `GITHUB_TOKEN`), as in the job above. The scrubbed environment
-  keeps credentials out of the probe's variables, not out of files the job
-  leaves readable.
+  job that holds **no deploy credentials** (no deploy key, no cloud token,
+  no write-scoped `GITHUB_TOKEN`), as in the job above. The scrubbed
+  environment keeps credentials out of the probe's variables, not out of
+  files the job leaves readable.
 - **Probes are only as safe as you write them.** They run the installed
   code of both versions. Use read-only commands: `--version`, `--help`,
   `deploy --help`, a `--dry-run` you trust. A probe may write files in its
   checkout.
+</Aside>
+
+**Limits.**
+
 - **What it sees is what the probes show.** A change behind a flag no probe
   passes, or one that only happens with real credentials, is not seen.
 - **Normalising can hide a change** that only differs in a version-like or
@@ -550,11 +1040,19 @@ referee pin --print [--file .referee.yml]
 referee pin --policy-sha256 <hex> [--file .referee.yml]
 ```
 
-Fails (exit `20`) when the file's sha256 is not the pinned one, and prints the
-actual hash. Put the hash in the workflow file, which is itself human lane:
-then the policy cannot change without a reviewed workflow change, even on a
-repository where the base branch is not protected. Works for any file
+Fails (exit `20`) when the file's sha256 is not the pinned one, and prints
+the actual hash. Put the hash in the workflow file, which is itself human
+lane: then the policy cannot change without a reviewed workflow change, even
+on a repository where the base branch is not protected. Works for any file
 (`WORKFLOW.md`, `CODEOWNERS`).
+
+```text
+$ referee pin --policy-sha256 0000000000000000000000000000000000000000000000000000000000000000 --file .github/workflows/ci.yml
+pin: .github/workflows/ci.yml does not match the pinned sha256
+  pinned: 0000000000000000000000000000000000000000000000000000000000000000
+  actual: 48d54e90e4732a88f18e19fbb9484440d9ee26dd29c7f73003f47c1eb4dcbcf6
+exit=20
+```
 
 ### `referee run`, `keygen` and `verify`
 
@@ -565,39 +1063,73 @@ referee run --name lint --key "$RUNNER_TEMP/keys/attest.key" --out checks.jsonl 
 referee verify checks.jsonl --pubkey attest.pub --tree .
 ```
 
-`run` runs one check and appends three signed records (ed25519): the check (its
-real exit code, duration, the SHA-256 of its output and a redacted tail, the
-git tree hash of the working tree it ran on, tracked plus untracked
-non-ignored files, and `HEAD`), a seal (the tree after it) and the [referee record](#the-referee-record) (with `run --base <ref>`, also the base commit and the policy hash there). One argument
-after `--` is a shell command line, run by bash with `pipefail`, so a failing
-command piped into `tee` or `tail` still fails; more arguments run directly
-with no shell. It exits with the check's own exit code (`1` when the check was
-killed, timed out or did not start) and `2` when it cannot sign or write the
-record. It refuses a key inside the working tree: whatever the check runs
-could read it.
+**`keygen`** writes an ed25519 key pair, `attest.key` (private, mode `0600`)
+and `attest.pub`, and never overwrites an existing key.
 
-`verify` checks every signature and that each check ran on the final tree;
-`--tree DIR` also requires that tree to be `DIR`'s tree now, so "the tests
-passed" is about this code, not some earlier version of it. Exit `0` when every
-record verifies, `1` when one does not, `2` on an error.
+**`run`** runs one check and appends three signed records (ed25519):
 
-See [Signed checks](/guides/signed-checks/) for what a record contains.
+- **the check**: its real exit code, duration, the SHA-256 of its output and
+  a redacted tail, the git tree hash of the working tree it ran on (tracked
+  plus untracked non-ignored files), and `HEAD`;
+- **a seal**: the tree after it;
+- **the [referee record](#the-referee-record)**: with `run --base <ref>`
+  (and `--policy`), also the base commit and the policy hash there.
 
-Keep the private key where the agent cannot read it (a CI secret available only
+One argument after `--` is a shell command line, run by bash with
+`pipefail`, so a failing command piped into `tee` or `tail` still fails;
+more arguments run directly with no shell. `--timeout` (default `10m`)
+bounds the check. `run` exits with the check's own exit code (`1` when the
+check was killed, timed out or did not start) and `2` when it cannot sign or
+write the record. It refuses a key inside the working tree: whatever the
+check runs could read it.
+
+**`verify`** checks every signature and that each check ran on the final
+tree; `--tree DIR` also requires that tree to be `DIR`'s tree now, so "the
+tests passed" is about this code, not some earlier version of it. Exit `0`
+when every record verifies, `1` when one does not, `2` on an error. Edit a
+record, or change the code after the run, and it fails:
+
+```text
+# 1) rewrite main's failed record: exit 1 -> 0
+$ referee verify ../main.jsonl --pubkey ../keys/attest.pub
+FAIL check test     exit=0 tree=d035f7bcc176 head=df0f70d15d40  (attest: signature does not verify)
+ok   seal           tree=d035f7bcc176 head=df0f70d15d40
+FAIL referee run    exit=0 base=- head=df0f70d15d40 policy=not_read ruleset=1-bde8dfb3bbf87948 referee=0.3.4@9aed4e3ce3a7  (attest: signature does not verify)
+2 of 3 records did not verify
+exit=1
+# 2) change the code after the signed run
+$ referee verify ../fix.jsonl --pubkey ../keys/attest.pub --tree .
+FAIL check test     exit=0 tree=5112803deda9 head=88b420ca5e4f  (attest: record is for a different tree: record tree 5112803deda9853d7445b932dbd8882285bbc3ce, current tree d98bae0db54094604d113b013e4b170d7b5a7250)
+ok   seal           tree=5112803deda9 head=88b420ca5e4f
+ok   referee run    exit=0 base=- head=88b420ca5e4f policy=not_read ruleset=1-bde8dfb3bbf87948 referee=0.3.4@9aed4e3ce3a7
+1 of 3 records did not verify
+exit=1
+```
+
+See [Signed checks](/guides/signed-checks/) for what a record contains. Keep
+the private key where the agent cannot read it (a CI secret available only
 to the job that runs the checks, not to the job the agent runs in), and give
 reviewers the public key.
 
 ### The referee record
 
-`lanes` and `audit` with `--key <private key> --record <file.jsonl>`, and every
-`run`, also append a signed record of the referee itself (`"kind": "referee"`,
-the same ed25519 format and key as the check records):
+`lanes` and `audit` with `--key <private key> --record <file.jsonl>`, and
+every `run`, also append a signed record of the referee itself
+(`"kind": "referee"`, the same ed25519 format and key as the check records):
 
 ```bash
 referee lanes --base origin/main --key "$RUNNER_TEMP/keys/attest.key" --record referee.jsonl
 referee audit --base origin/main --key "$RUNNER_TEMP/keys/attest.key" --record referee.jsonl
 referee verify referee.jsonl --pubkey attest.pub --base origin/main --head HEAD \
   --expect-referee-commit 1a2b3c4 --expect-ruleset 1-0f3c… --expect-exit 0
+```
+
+```text
+$ referee verify ../referee.jsonl --pubkey ../keys/attest.pub --base main --head HEAD --expect-exit 20 --require-referee
+ok   referee lanes  exit=20 base=6dede620f41a head=42536e5c93c7 policy=absent ruleset=1-bde8dfb3bbf87948 referee=0.3.4@9aed4e3ce3a7
+ok   referee audit  exit=20 base=6dede620f41a head=42536e5c93c7 policy=absent ruleset=1-bde8dfb3bbf87948 referee=0.3.4@9aed4e3ce3a7
+all 2 records verify (key 402fa2bd355429d7)
+exit=0
 ```
 
 | Field | |
@@ -610,56 +1142,50 @@ referee verify referee.jsonl --pubkey attest.pub --base origin/main --head HEAD 
 | `referee.lane`, `findings`, `check`, `check_sig` | what it decided: the lane, the audit's finding count, or the check record a `run` wrote (bound by that record's signature) |
 | `exit_code`, `started_at`, `duration_ms` | the exit code the referee returned, when and for how long it ran |
 
-It holds hashes, commit ids, a path and counts: never file contents, command
-output or environment values. A run that fails (exit `2`) is still recorded,
-with its exit code. A record that was asked for and cannot be written (a
-missing key, a key inside the repository, a directory that does not exist)
-makes the command exit `2`, whatever it decided: referee fails closed.
+It holds hashes, commit ids, a path and counts: never file contents,
+command output or environment values. A run that fails (exit `2`) is still
+recorded, with its exit code. A record that was asked for and cannot be
+written (a missing key, a key inside the repository, a directory that does
+not exist) makes the command exit `2`, whatever it decided: referee fails
+closed.
 
-`verify` checks every referee record in the file: its signature, and that its
-exit code is the one its lane, its finding count or its check record gives.
-`--base REF` (resolved in `--dir`, default `.`) also requires each record to be
-for `REF`'s commit and its policy `sha256` to be the policy file's at that
-commit; `--head REF` the same for the head; `--expect-referee-commit` (7 or
-more hex digits; never matches a `-dirty` build) and `--expect-ruleset` the
-build and rules you expect; `--expect-exit N` the last referee record's exit
-code. Any of these, or `--require-referee`, fails a file with no referee
-record. Changing any byte of a record's content fails its signature.
+`verify` checks every referee record in the file: its signature, and that
+its exit code is the one its lane, its finding count or its check record
+gives.
+
+- `--base REF` (resolved in `--dir`, default `.`) also requires each record
+  to be for `REF`'s commit and its policy `sha256` to be the policy file's at
+  that commit; `--head REF` the same for the head.
+- `--expect-referee-commit` (7 or more hex digits; never matches a `-dirty`
+  build) and `--expect-ruleset`: the build and rules you expect.
+- `--expect-exit N`: the last referee record's exit code.
+- Any of these, or `--require-referee`, fails a file with no referee record.
+- Changing any byte of a record's content fails its signature.
 
 **What it proves, and what it does not.** A record that verifies with your
 public key proves that a referee holding the private key wrote it: which
-referee build, ruleset and policy (by hash) judged which base and head, and the
-exit code it returned. It does not prove that the build is a trustworthy one
-(compare `--expect-referee-commit` with the commit you pinned), that CI ran it
-on the pull request you care about unless verify checks `--base` and `--head`
-against that pull request's commits, or that the step's exit code was acted on:
-a record of exit `20` says the referee failed the step, not that the workflow
-honoured it (`--expect-exit` with the code the step returned catches a record
-from a different run). Anyone who can read the private key can write records,
-so keep it out of the agent's job. A referee older than this record format
-reads a referee record without its `referee` section, and so fails its
-signature: it never passes one it cannot check.
-
-## Exit codes
-
-| Code | Meaning |
-|---|---|
-| `0` | auto lane, no audit or envcheck findings, no diff behaviour change, pin matches, check passed, records verify |
-| `1` | `run`: the check failed; `verify`: a record did not verify |
-| `10` | `lanes`: second_opinion lane; `diff`: a tool's behaviour changed |
-| `20` | `lanes`: human lane; `audit`, `envcheck`: findings; `pin`: mismatch |
-| `2` | usage, git or I/O error (bad ref, malformed policy, missing file) |
-
-referee fails closed: an error is never `0`. A base ref that is not in the
-checkout is an error, not an empty diff; fetch it (`fetch-depth: 0`).
+referee build, ruleset and policy (by hash) judged which base and head, and
+the exit code it returned. It does not prove that the build is a
+trustworthy one (compare `--expect-referee-commit` with the commit you
+pinned), that CI ran it on the pull request you care about unless verify
+checks `--base` and `--head` against that pull request's commits, or that
+the step's exit code was acted on: a record of exit `20` says the referee
+failed the step, not that the workflow honoured it (`--expect-exit` with the
+code the step returned catches a record from a different run). Anyone who
+can read the private key can write records, so keep it out of the agent's
+job. A referee older than this record format reads a referee record without
+its `referee` section, and so fails its signature: it never passes one it
+cannot check.
 
 ## The GitHub Action
 
 `vnovick/itervox/referee` is a composite Action: it installs Go with
 `actions/setup-go`, builds `referee` from the Action's own ref with
-`go install ./cmd/referee`, and runs one mode.
+`go install ./cmd/referee`, and runs one mode. The Action builds referee
+with its own ref as the version, and as the commit when you pin it to a
+commit SHA (as you should), so the record names the referee you pinned.
 
-| Input | Default | |
+| Input | Default | What it does |
 |---|---|---|
 | `mode` | (required) | `lanes`, `audit`, `envcheck`, `diff`, `pin` or `verify` |
 | `base` | `origin/<base branch>` | the ref the pull request merges into |
@@ -668,260 +1194,69 @@ checkout is an error, not an empty diff; fetch it (`fetch-depth: 0`).
 | `policy-sha256` | | pin: the pinned hash |
 | `fail-on` | `human` | lanes: `human`, `second_opinion` or `never`; audit, envcheck: `never` reports without failing; diff: `second_opinion` fails on a behaviour change (otherwise a warning) |
 | `base-dir` | | diff: the checkout of the merge base with its dependencies installed |
-| `idle` | `3s` | diff: how long a probe that printed something may then print nothing before it counts as waiting for input (`--idle`) |
+| `idle` | `3s` (referee's default) | diff: how long a probe that printed something may then print nothing before it counts as waiting for input (`--idle`) |
 | `records`, `pubkey`, `tree` | | verify |
 | `key`, `record` | `record`: `$RUNNER_TEMP/referee.jsonl` | lanes, audit: append a signed [referee record](#the-referee-record) |
 | `require-referee`, `expect-referee-commit`, `expect-ruleset`, `expect-exit` | | verify: check the referee records; with `base`, also `--base <base> --head <head>` |
 
-Outputs: `lane` (lanes), `exit-code` and `record` (the referee record file, to
-upload with `actions/upload-artifact`). An error fails the step whatever
-`fail-on` says. The Action builds referee with its own ref as the version, and
-as the commit when you pin it to a commit SHA (as you should), so the record
-names the referee you pinned.
+**Outputs:** `lane` (lanes), `exit-code` and `record` (the referee record
+file, to upload with `actions/upload-artifact`). An error fails the step
+whatever `fail-on` says.
 
 Pin the Action to a commit SHA. Do not use it as `uses: ./referee` from the
 repository under review: the pull request could change the referee.
 
-### Example: human-lane pull requests need a label
+## Troubleshooting
 
-```yaml
-name: referee
+### Every run exits 2 with a bad ref
 
-on:
-  pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+The base ref is not in the checkout. referee treats that as an error, not an
+empty diff. Check out with `fetch-depth: 0`, or fetch the base branch first
+(`git fetch --no-tags origin main`).
 
-permissions:
-  contents: read
+### My new policy does nothing on this pull request
 
-jobs:
-  lanes:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0 # the merge base and the base branch's policy
-          persist-credentials: false
-      # Pin to a commit SHA in real use.
-      - id: lanes
-        uses: vnovick/itervox/referee@main
-        with:
-          mode: lanes
-          fail-on: never # decided below, with the label
-      - id: audit
-        uses: vnovick/itervox/referee@main
-        with:
-          mode: audit
-          fail-on: never # decided below, with the label
-      - name: Pipeline changes need the pipeline-approved label
-        if: >-
-          (steps.lanes.outputs.lane == 'human' || steps.audit.outputs.exit-code == '20')
-          && !contains(github.event.pull_request.labels.*.name, 'pipeline-approved')
-        run: |
-          echo "::error::This pull request changes how CI checks (human lane, or checks weakened: see the job summary). A maintainer must review it and add the pipeline-approved label."
-          exit 1
-```
+That is by design: the policy is read from the base branch. Merge the
+`.referee.yml` change first (it is in the human lane, so a person reviews
+it); later pull requests use it.
 
-Make the job a required check in branch protection. The same file is
-`referee/examples/referee-pr.yml` in the repository.
+### A typo in `.referee.yml` fails every pull request
 
-**The trade-off.** The workflow checks the label by name, not who added it.
-Anyone with triage access can add labels, and so can any token with pull
-request write access, so the agent's token must never have that permission
-(otherwise the agent can approve itself). The label also stays on when more
-commits are pushed after it was added. If that matters, remove the label on
-every `synchronize` in a separate workflow with `pull-requests: write`, or
-check the label event's actor and permission through the API, or use
-CODEOWNERS with required reviews on the same paths instead of a label. referee
-itself does not authenticate labels: it only decides the lane.
+Unknown keys and malformed patterns are errors (exit `2`), so a typo cannot
+fall back to the defaults. Fix the policy on the base branch.
 
-## GitLab CI, CircleCI and Buildkite
+### `envcheck` fails on a variable the guard handles
 
-[`referee/ci/`](https://github.com/vnovick/itervox/tree/main/referee/ci) has a
-copy-paste template for each. They run the same shell, which:
+The guard must mention the variable on the base ref **and** on the head. A
+pull request that starts reading a variable and classifies it in the same
+change still fails: land the guard change on the base branch first.
 
-1. **installs a pinned release**: `referee_<os>_<arch>.tar.gz` of
-   `REFEREE_VERSION` from the GitHub release, refused unless its SHA-256 is
-   the one the release's `checksums.txt` lists **and** the one
-   `REFEREE_SHA256` pins (no `curl | sh`, no "latest");
-2. **fetches the base branch** (`origin/<base>`, unshallowing a shallow
-   clone), so the policy is read from it, never from the branch;
-3. runs `referee lanes` and `referee audit` on the change and maps their
-   exit codes exactly like the Action does with `fail-on: human`;
-4. hands an exit `20` to **the CI's own approval step** instead of a label.
+### `diff` fails with exit 2 before any probe runs
 
-| Result | Job |
-|---|---|
-| `0` auto, no audit findings | passes |
-| `10` second_opinion | reported, passes; `REFEREE_FAIL_ON: second_opinion` fails it with `10` |
-| `20` human lane or audit findings | waits for the CI's approval step; `REFEREE_APPROVAL: none` fails it with `20`, like the Action |
-| `2` any error (base not fetchable, malformed policy, checksum mismatch) | fails; never approvable |
+A tool's install is missing on one side, `--base-dir` is not a checkout of
+the merge base (or the base commit), or a probe's command exits `126` /
+`127`. Install the dependencies in both checkouts; for `inngest` and
+`supabase`, keep their install scripts in the job that runs the probes.
 
-`REFEREE_FAIL_ON: never` reports without asking for an approval (the Action's
-`fail-on: never`). Update `REFEREE_VERSION` and `REFEREE_SHA256` together,
-both from the release's `checksums.txt`; the templates pin the
-`linux_amd64` archive and name the `linux_arm64` hash in a comment.
+### `verify` fails with "record is for a different tree"
 
-Each template's file is also part of how CI checks, and it lives in the branch
-it judges: a change could delete the referee job. Each section below says how
-to keep it out of the branch's reach.
-
-### GitLab CI
-
-[`referee/ci/gitlab-ci.yml`](https://github.com/vnovick/itervox/blob/main/referee/ci/gitlab-ci.yml)
-runs in merge request pipelines. The base is
-`CI_MERGE_REQUEST_TARGET_BRANCH_NAME` (with `GIT_DEPTH: "0"`); referee works
-out the merge base itself, which is what `CI_MERGE_REQUEST_DIFF_BASE_SHA`
-holds. The `referee` job writes a child pipeline that the `referee-approval`
-job runs with `strategy: depend`: one passing job, or, for exit `20`, the
-manual job `approve-pipeline-change` (`allow_failure: false`) in the
-`pipeline-approval` environment. The merge request's pipeline does not
-succeed until someone runs it.
-
-The template's `workflow: rules` run merge request pipelines and skip the
-branch pipeline for a branch that has an open merge request
-(`$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS` → `never`). Without them, a
-push starts both, the branch pipeline has no `referee` job, and when it is
-the latest pipeline for the head commit GitLab can take it as the merge
-request's head pipeline, so **Pipelines must succeed** passes without
-referee. Branches without a merge request still get branch pipelines. If
-your `.gitlab-ci.yml` already has a `workflow:`, merge the rules into it.
-
-- Turn on **Pipelines must succeed** for merge requests.
-- Protect the `pipeline-approval` environment and allow only maintainers to
-  deploy to it: otherwise anyone who can run jobs can approve, the agent's
-  token included.
-- `.gitlab-ci.yml` is in the default human lane, but a merge request that
-  deletes the job is never judged. Point the project's **CI/CD configuration
-  file** at a file in a project the agent cannot push to, or give
-  `.gitlab-ci.yml` code owners.
-
-### CircleCI
-
-[`referee/ci/circleci-config.yml`](https://github.com/vnovick/itervox/blob/main/referee/ci/circleci-config.yml)
-is a setup config (`setup: true`, with dynamic config enabled in the project
-settings). Its `referee` job decides, then continues the pipeline with
-`.circleci/continue-config.yml` and the parameter `referee-needs-approval`.
-Merge
-[`circleci-continue-config.yml`](https://github.com/vnovick/itervox/blob/main/referee/ci/circleci-continue-config.yml)
-into that file: it runs `referee-gate` at once, or after the
-`pipeline-approval` job (`type: approval`).
-
-**The base branch.** CircleCI has no variable for the branch a pull request
-merges into: `CIRCLE_PULL_REQUEST` is only its URL, and
-`pipeline.git.base_revision` is the previous pipeline's commit, not the pull
-request's base. The template uses `REFEREE_BASE_BRANCH` (default `main`): a
-pull request into another branch is judged by the default branch's policy,
-on its diff from the merge base with the default branch. Set
-`REFEREE_BASE_BRANCH` in the job or a context if your pull requests merge
-elsewhere.
-
-- **Keep the config outside the branch's reach.** CircleCI reads both
-  `.circleci/config.yml` and `.circleci/continue-config.yml` from the pull
-  request's own branch. A pull request can rewrite either one to drop the
-  approval, or to define its own `referee-gate` that always passes: the
-  required check goes green and referee never judges the change.
-  `.circleci/**` is in the default human lane, but that does not help here,
-  because the job that would judge the change is the one it rewrote. On
-  CircleCI the gate holds only if one of these is true:
-  - every change to `.circleci/` needs a code owner's review: a `CODEOWNERS`
-    entry for `/.circleci/` **and** branch protection's **Require review from
-    Code Owners**, with the agent not among the code owners; or
-  - the config does not come from the repository: a config source the agent
-    cannot push to, such as a pipeline whose config lives in another
-    repository.
-
-  The templates add no check of their own for this: anything in the config
-  is in the file the branch controls, and is deleted with the rest.
-- Require the `referee-gate` status check in branch protection; a change that
-  removes the job never reports it.
-- Run `referee-gate` in a restricted context (`pipeline-approval` in the
-  template), so only that context's group can approve the job before it. Never
-  give the agent a CircleCI token: it could approve through the API.
-
-### Buildkite
-
-[`referee/ci/buildkite-pipeline.yml`](https://github.com/vnovick/itervox/blob/main/referee/ci/buildkite-pipeline.yml)
-is one command step. The base is `BUILDKITE_PULL_REQUEST_BASE_BRANCH` in a
-pull request build, else `BUILDKITE_PIPELINE_DEFAULT_BRANCH`. On exit `20` it
-uploads (`buildkite-agent pipeline upload --no-interpolation`) a `block` step,
-**Approve pipeline change**, with `blocked_state: running`, so the build is
-not reported as passed while it waits, and a `referee-gate` step after it.
-Every `$` in the command is written `$$`, since Buildkite interpolates
-variables when it uploads steps.
-
-- Put the step in the pipeline's settings (**Pipeline Settings > Steps**),
-  not in `.buildkite/pipeline.yml`, which the branch can change. Add
-  `".buildkite/**"` to the human lane of your `.referee.yml`: it is not in the
-  default one.
-- Uncomment `allowed_teams` in the uploaded block step so only those teams
-  can unblock it, and never give the agent a Buildkite API token.
-
-### Testing the templates
-
-`make referee-ci-test` (`bash referee/ci/templates_test.sh`) parses each
-YAML file, checks that the shared install, fetch and check blocks are the same
-in all three, and runs each template's shell locally on the fixture repository
-the Action's end-to-end job uses
-([`referee/testdata/fixture.sh`](https://github.com/vnovick/itervox/blob/main/referee/testdata/fixture.sh)),
-with referee installed by the template's own install step from a local
-release. On every branch the codes match what the Action's step script
-reports: audit `20` on the agent branch (a `continue-on-error: true`), lanes
-`0` on the fix, `10` on the second-opinion branch, `2` for a missing base or a
-checksum mismatch. The Action workflow's end-to-end job runs it with the
-referee binary the Action built.
-
-## With any harness
-
-The enforcement is the CI job on the base branch's policy. Anything run next
-to the agent is early feedback the agent can read; it is not a control,
-because the agent can edit or skip it.
-
-**A plain shell CI step** (Jenkins, or anything with git; GitLab CI, CircleCI
-and Buildkite have [templates](#gitlab-ci-circleci-and-buildkite)):
-
-```bash
-git fetch --no-tags origin main
-referee lanes --base origin/main; lane=$?
-referee audit --base origin/main; audit=$?
-case "$lane" in 0|10) ;; 20) echo "pipeline change: needs a human" ;; *) exit 2 ;; esac
-[ "$lane" -ne 20 ] && [ "$audit" -eq 0 ] || exit 1
-```
-
-**Claude Code.** A `Stop` hook in `.claude/settings.json` shows Claude what
-the referee will say before it finishes. A hook command that exits `2` blocks
-and its stderr goes back to Claude:
-
-```json
-{
-  "hooks": {
-    "Stop": [
-      {
-        "hooks": [
-          { "type": "command", "command": "referee audit --base origin/main >&2 || exit 2" }
-        ]
-      }
-    ]
-  }
-}
-```
-
-**Codex, Aider and others.** Run the agent in one job (or step) and referee in
-a later one that the agent's job cannot change: `codex exec …` or
-`aider --message … --yes` then `referee lanes` and `referee audit` on the
-pushed branch. Aider's `--test-cmd` can also run `referee audit --base
-origin/main` so its own test loop sees the findings.
-
-**Git hooks.** `referee lanes --base origin/main` in a `pre-push` hook warns
-early. An agent can push with `--no-verify`, which `referee audit` reports
-when it lands in a script, and which CI does not care about either way.
+The code changed after the check ran, or untracked files were added. Run the
+check again on the final tree.
 
 ## Using Itervox?
 
-Itervox has the same rule built in: [guardrails lanes](/guides/guardrails/)
-hold a push that changes human-lane files for an approval, and signed checks
-(`agent.profiles.<name>.verify`, `itervox attest verify`) use the same record
-format as `referee run`. See [Lanes](/guides/lanes/),
-[Signed checks](/guides/signed-checks/) and the
-[pipeline-guard demo](/guides/pipeline-guard-demo/), which runs
-`referee lanes` and `referee verify` with `--referee`.
+Itervox has the same rule built in: [lanes](/guides/lanes/) hold a push that
+changes human-lane files for an approval, and signed checks
+(`agent.profiles.<name>.verify`, `itervox attest verify`) use the same
+record format as `referee run`. The [pipeline-guard
+demo](/guides/pipeline-guard-demo/) runs `referee lanes` and
+`referee verify` with `--referee`.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Let agents fix the build, not the pipeline" href="/guides/agents-in-ci/" description="The four ideas behind referee and the lanes." />
+  <LinkCard title="Run Itervox in GitHub Actions" href="/guides/ci/" description="One issue per CI job, with Safer CI mode." />
+  <LinkCard title="Prove the checks really ran" href="/guides/signed-checks/" description="Signed check records in Itervox, in the same format." />
+  <LinkCard title="Try the pipeline guard demo" href="/guides/pipeline-guard-demo/" description="An agent stopped from editing the pipeline it was asked to fix." />
+</CardGrid>

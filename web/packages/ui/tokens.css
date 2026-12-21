@@ -1,0 +1,367 @@
+/* @itervox/ui — the Itervox design tokens: colours, translucent "glass"
+   surfaces over a soft glow, radii, shadows and fonts, light and dark. The
+   dashboard (web/), the site (site/) and the desktop app's own pages
+   (desktop/dist/) all read these; none of them defines a token of its own
+   with the same name (`make ui-drift`).
+
+   Theme. Dark is the default. [data-theme='light'] or [data-theme='dark'] on
+   <html> picks one (the dashboard and the site always set it), and on any
+   element it scopes that theme to the subtree (the dashboard's console is
+   dark in both themes). A page that sets no data-theme follows the system
+   setting (the desktop app).
+
+   Surface model (both themes):
+     --bg            the page colour, painted under the fixed glow layer
+     --glass         top-level panels (sidebar, top bar, sections), blurred
+     --card          items inside a panel (rows, tiles, list items)
+     --chip          small floating pills and toolbar buttons
+     --sheet         modals, slide-overs and the mobile drawer
+     --subtle        inset fills (tags inside cards, wells, code)
+   The legacy semantic tokens map onto these: --bg-elevated = glass,
+   --panel = card, --bg-soft = subtle. Each translucent surface has an opaque
+   `-solid` twin, used when backdrop-filter is unsupported or transparency is
+   reduced (the fallbacks at the end of this file).
+   Contrast is enforced by web/src/__tests__/tokens.contrast.test.ts, which
+   composites every surface over the page before measuring. */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Page + glow layer */
+  --bg: #080c17;
+  --glow-blue: rgba(96, 140, 255, 0.4);
+  --glow-peach: rgba(255, 150, 110, 0.32);
+  --glow-mint: rgba(70, 200, 170, 0.27);
+
+  /* Glass surfaces (white at ~17% of the light-theme alpha) */
+  --glass: rgba(255, 255, 255, 0.075);
+  --glass-solid: #1b1e28;
+  /* Pinned bars (.glass-bar): the opaque glass tone at 90%, so content
+     scrolling beneath cannot pull their text below AA. */
+  --glass-bar: rgba(27, 30, 40, 0.9);
+  --glass-border: rgba(255, 255, 255, 0.11);
+  --glass-highlight:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+  --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.31);
+  --glass-blur: blur(26px) saturate(180%);
+  --card: rgba(255, 255, 255, 0.12);
+  --card-solid: #363942;
+  --card-border: rgba(255, 255, 255, 0.145);
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.17), 0 4px 14px rgba(0, 0, 0, 0.21);
+  --chip: rgba(255, 255, 255, 0.09);
+  --chip-solid: #1e222c;
+  --chip-border: rgba(255, 255, 255, 0.12);
+  --chip-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  --chip-blur: blur(14px);
+  /* Neutral near-black glass (a navy base read as a saturated blue slab
+     once the blur pulled the page's blue glow through it). */
+  --sheet: rgba(24, 27, 34, 0.86);
+  --sheet-solid: #16191f;
+  --sheet-border: rgba(255, 255, 255, 0.14);
+  --sheet-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+  --sheet-blur: blur(40px) saturate(120%);
+  --scrim: rgba(0, 0, 0, 0.5);
+  --subtle: rgba(255, 255, 255, 0.06);
+  --hairline: rgba(255, 255, 255, 0.14);
+  /* Selected segment / active nav item */
+  --seg-on: rgba(255, 255, 255, 0.16);
+  /* Opaque surface for content that floats over arbitrary content (toasts). */
+  --surface: #121827;
+
+  /* Legacy surfaces, mapped onto the glass model */
+  --bg-soft: var(--subtle);
+  --bg-elevated: var(--glass);
+  --panel: var(--card);
+  --panel-strong: rgba(255, 255, 255, 0.14);
+  --panel-dark: rgba(0, 0, 0, 0.25);
+
+  /* Text */
+  --text: #e8edf7;
+  --text-secondary: #b4bfd3;
+  /* AA on page, glass, card and subtle-over-glass (tokens.contrast.test.ts). */
+  --muted: #a3aec2;
+
+  /* Borders */
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: var(--hairline);
+
+  /* Accent — #4c7dff gives white text 3.7:1; #3b6cf0 is AA (4.58:1). */
+  --accent: #3b6cf0;
+  --accent-soft: rgba(76, 125, 255, 0.2);
+  --accent-strong: #c3d4ff;
+  /* Accent-coloured TEXT on panels (links, identifiers): AA on every surface. */
+  --accent-text: #a8c0ff;
+  --teal: #2dd4bf;
+  --purple: #c084fc;
+  --gradient-accent: linear-gradient(135deg, var(--accent), var(--teal));
+
+  /* Signal — base tokens are fills, borders and dots */
+  --success: #22c55e;
+  --success-soft: rgba(34, 197, 94, 0.16);
+  --success-strong: #4ade80;
+  --warning: #fb923c;
+  --warning-soft: rgba(251, 146, 60, 0.18);
+  /* white text on red-500 is 3.76:1; red-600 keeps destructive buttons AA. */
+  --danger: #dc2626;
+  --danger-soft: rgba(239, 68, 68, 0.18);
+  /* Signal colours for TEXT: AA on every surface and on their own -soft tint. */
+  --success-text: #86efac;
+  --warning-text: #fdba74;
+  --danger-text: #fca5a5;
+  /* Status dots */
+  --dot-ok: #22c55e;
+  --dot-warn: #fb923c;
+  --dot-idle: #64748b;
+
+  /* Extended palette */
+  --teal-soft: rgba(45, 212, 191, 0.16);
+  --purple-soft: rgba(192, 132, 252, 0.16);
+  --purple-text: #d8b4fe;
+
+  /* Radius — inputs/buttons 12, cards 16, panels 24, shell 28 */
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-shell: 28px;
+  --radius-full: 9999px;
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.21);
+  --shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.31);
+  --accent-glow: rgba(76, 125, 255, 0.4);
+  --shadow-glow: 0 0 40px -10px var(--accent-glow);
+
+  /* Gradients */
+  --gradient-hero: linear-gradient(180deg, rgba(76, 125, 255, 0.08) 0%, transparent 50%);
+  --gradient-border: linear-gradient(135deg, rgba(76, 125, 255, 0.3), rgba(45, 212, 191, 0.3));
+
+  /* Animation durations */
+  --duration-fast: 150ms;
+  --duration-normal: 300ms;
+
+  /* Data series (bars, legends): 3:1 against a --subtle track as non-text
+     graphics. 1 claude, 2 shared, 3 codex; 4-6 extend the set. */
+  --series-1: #5b8cff;
+  --series-2: #2dd4bf;
+  --series-3: #fb923c;
+  --series-4: #c084fc;
+  --series-5: #f472b6;
+  --series-6: #94a3b8;
+
+  /* Code wells (prompt blocks, shell snippets) stay dark in both themes;
+     --switch-off is the track of an off switch. */
+  --code-bg: rgba(0, 0, 0, 0.38);
+  --code-text: #dfe6f3;
+  --switch-off: rgba(255, 255, 255, 0.18);
+
+  /* Fonts. The dashboard self-hosts Inter and IBM Plex Mono and the site
+     loads them; the rest of each stack is what a surface without them
+     (the desktop app) falls back to. */
+  --font-sans:
+    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
+  --font-mono:
+    'IBM Plex Mono', 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas,
+    monospace;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #e9edf5;
+  --glow-blue: rgba(96, 140, 255, 0.55);
+  --glow-peach: rgba(255, 150, 110, 0.45);
+  --glow-mint: rgba(70, 200, 170, 0.38);
+
+  --glass: rgba(255, 255, 255, 0.44);
+  --glass-solid: #f3f5f9;
+  --glass-bar: rgba(243, 245, 249, 0.9);
+  --glass-border: rgba(255, 255, 255, 0.65);
+  --glass-highlight:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(255, 255, 255, 0.3);
+  --glass-shadow: 0 10px 30px rgba(28, 38, 72, 0.12);
+  --card: rgba(255, 255, 255, 0.72);
+  --card-solid: #fcfcfd;
+  --card-border: rgba(255, 255, 255, 0.85);
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), 0 4px 14px rgba(28, 38, 72, 0.08);
+  --chip: rgba(255, 255, 255, 0.55);
+  --chip-solid: #f7f8fb;
+  --chip-border: rgba(255, 255, 255, 0.7);
+  --chip-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --sheet: rgba(255, 255, 255, 0.8);
+  --sheet-solid: #fbfbfd;
+  --sheet-border: rgba(255, 255, 255, 0.8);
+  --sheet-shadow: 0 30px 80px rgba(28, 38, 72, 0.28);
+  --scrim: rgba(20, 28, 50, 0.2);
+  --subtle: rgba(23, 32, 51, 0.06);
+  --hairline: rgba(23, 32, 51, 0.12);
+  --seg-on: #ffffff;
+  --surface: #fbfbfd;
+
+  --panel-strong: rgba(255, 255, 255, 0.85);
+  --panel-dark: rgba(23, 32, 51, 0.04);
+
+  --text: #172033;
+  --text-secondary: #3b465c;
+  --muted: #4b5568;
+  --line: rgba(23, 32, 51, 0.08);
+
+  --accent: #1d4ed8;
+  --accent-soft: rgba(29, 78, 216, 0.1);
+  --accent-strong: #1e3a8a;
+  --accent-text: #1d4ed8;
+  --teal: #0f766e;
+  --purple: #7e22ce;
+  --gradient-border: linear-gradient(135deg, rgba(29, 78, 216, 0.25), rgba(15, 118, 110, 0.25));
+
+  --success: #16a34a;
+  --success-soft: rgba(22, 163, 74, 0.14);
+  --success-strong: #15803d;
+  --warning: #ea580c;
+  --warning-soft: rgba(251, 146, 60, 0.18);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.12);
+  --success-text: #166534;
+  --warning-text: #9a3412;
+  --danger-text: #ab1a1a;
+  --dot-ok: #16a34a;
+  --dot-warn: #ea580c;
+  --dot-idle: #94a3b8;
+  --teal-soft: rgba(15, 118, 110, 0.12);
+  --purple-soft: rgba(126, 34, 206, 0.1);
+  --purple-text: #6b21a8;
+
+  --accent-glow: rgba(29, 78, 216, 0.25);
+  --shadow-glow: 0 0 40px -10px var(--accent-glow);
+  --gradient-hero: linear-gradient(180deg, rgba(29, 78, 216, 0.05) 0%, transparent 50%);
+  --shadow-sm: 0 1px 2px rgba(28, 38, 72, 0.06);
+  --shadow-md: 0 4px 14px rgba(28, 38, 72, 0.08);
+  --shadow-lg: 0 10px 30px rgba(28, 38, 72, 0.12);
+
+  --series-1: #1d4ed8;
+  --series-2: #0f766e;
+  --series-3: #c2410c;
+  --series-4: #7e22ce;
+  --series-5: #be185d;
+  --series-6: #64748b;
+
+  --code-bg: rgba(23, 32, 51, 0.88);
+  --code-text: #dfe6f3;
+  --switch-off: rgba(23, 32, 51, 0.18);
+}
+
+/* No data-theme anywhere up the tree: follow the system setting (the desktop
+   app's pages). This block is a copy of the [data-theme='light'] block
+   above; `make ui-drift` fails when the two differ. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --bg: #e9edf5;
+    --glow-blue: rgba(96, 140, 255, 0.55);
+    --glow-peach: rgba(255, 150, 110, 0.45);
+    --glow-mint: rgba(70, 200, 170, 0.38);
+
+    --glass: rgba(255, 255, 255, 0.44);
+    --glass-solid: #f3f5f9;
+    --glass-bar: rgba(243, 245, 249, 0.9);
+    --glass-border: rgba(255, 255, 255, 0.65);
+    --glass-highlight:
+      inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(255, 255, 255, 0.3);
+    --glass-shadow: 0 10px 30px rgba(28, 38, 72, 0.12);
+    --card: rgba(255, 255, 255, 0.72);
+    --card-solid: #fcfcfd;
+    --card-border: rgba(255, 255, 255, 0.85);
+    --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), 0 4px 14px rgba(28, 38, 72, 0.08);
+    --chip: rgba(255, 255, 255, 0.55);
+    --chip-solid: #f7f8fb;
+    --chip-border: rgba(255, 255, 255, 0.7);
+    --chip-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    --sheet: rgba(255, 255, 255, 0.8);
+    --sheet-solid: #fbfbfd;
+    --sheet-border: rgba(255, 255, 255, 0.8);
+    --sheet-shadow: 0 30px 80px rgba(28, 38, 72, 0.28);
+    --scrim: rgba(20, 28, 50, 0.2);
+    --subtle: rgba(23, 32, 51, 0.06);
+    --hairline: rgba(23, 32, 51, 0.12);
+    --seg-on: #ffffff;
+    --surface: #fbfbfd;
+
+    --panel-strong: rgba(255, 255, 255, 0.85);
+    --panel-dark: rgba(23, 32, 51, 0.04);
+
+    --text: #172033;
+    --text-secondary: #3b465c;
+    --muted: #4b5568;
+    --line: rgba(23, 32, 51, 0.08);
+
+    --accent: #1d4ed8;
+    --accent-soft: rgba(29, 78, 216, 0.1);
+    --accent-strong: #1e3a8a;
+    --accent-text: #1d4ed8;
+    --teal: #0f766e;
+    --purple: #7e22ce;
+    --gradient-border: linear-gradient(135deg, rgba(29, 78, 216, 0.25), rgba(15, 118, 110, 0.25));
+
+    --success: #16a34a;
+    --success-soft: rgba(22, 163, 74, 0.14);
+    --success-strong: #15803d;
+    --warning: #ea580c;
+    --warning-soft: rgba(251, 146, 60, 0.18);
+    --danger: #dc2626;
+    --danger-soft: rgba(220, 38, 38, 0.12);
+    --success-text: #166534;
+    --warning-text: #9a3412;
+    --danger-text: #ab1a1a;
+    --dot-ok: #16a34a;
+    --dot-warn: #ea580c;
+    --dot-idle: #94a3b8;
+    --teal-soft: rgba(15, 118, 110, 0.12);
+    --purple-soft: rgba(126, 34, 206, 0.1);
+    --purple-text: #6b21a8;
+
+    --accent-glow: rgba(29, 78, 216, 0.25);
+    --shadow-glow: 0 0 40px -10px var(--accent-glow);
+    --gradient-hero: linear-gradient(180deg, rgba(29, 78, 216, 0.05) 0%, transparent 50%);
+    --shadow-sm: 0 1px 2px rgba(28, 38, 72, 0.06);
+    --shadow-md: 0 4px 14px rgba(28, 38, 72, 0.08);
+    --shadow-lg: 0 10px 30px rgba(28, 38, 72, 0.12);
+
+    --series-1: #1d4ed8;
+    --series-2: #0f766e;
+    --series-3: #c2410c;
+    --series-4: #7e22ce;
+    --series-5: #be185d;
+    --series-6: #64748b;
+
+    --code-bg: rgba(23, 32, 51, 0.88);
+    --code-text: #dfe6f3;
+    --switch-off: rgba(23, 32, 51, 0.18);
+  }
+}
+
+/* No backdrop-filter, or the viewer asked for less transparency: every
+   translucent surface falls back to its opaque twin. These come after the
+   theme blocks and match with the same or a higher specificity, so they win
+   on <html> and on any themed subtree (the dashboard's console). */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root:not([data-theme]),
+  [data-theme] {
+    --glass: var(--glass-solid);
+    --glass-bar: var(--glass-solid);
+    --card: var(--card-solid);
+    --chip: var(--chip-solid);
+    --sheet: var(--sheet-solid);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root:not([data-theme]),
+  [data-theme] {
+    --glass: var(--glass-solid);
+    --glass-bar: var(--glass-solid);
+    --card: var(--card-solid);
+    --chip: var(--chip-solid);
+    --sheet: var(--sheet-solid);
+    --glass-blur: none;
+    --chip-blur: none;
+    --sheet-blur: none;
+  }
+}

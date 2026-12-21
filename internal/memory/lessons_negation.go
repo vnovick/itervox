@@ -77,7 +77,7 @@ func signedWords(s string) map[string]bool {
 		default:
 			// Split at apostrophes as words does ("user's" is "user").
 			for _, w := range strings.Split(tok, "'") {
-				if len(w) < 3 || stopWords[w] {
+				if !rankingWord(w) {
 					continue
 				}
 				if negated {

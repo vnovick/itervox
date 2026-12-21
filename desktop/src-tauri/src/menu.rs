@@ -47,10 +47,15 @@ pub enum MenuAction {
     /// navigated to [`NEW_TASK_PATH`] in place through the embedded
     /// dashboard's navigate hook (the Go menu's mechanism).
     NewTask(String),
-    /// Pause / resume ALL dispatch on every reachable local daemon (#213).
-    /// Running agents continue; nothing new starts until resumed.
+    /// Pause / resume ALL dispatch on every daemon the app reaches, local
+    /// and remote (#213). Running agents continue; nothing new starts until
+    /// resumed. A resume also ends a halt (#375).
     PauseAll,
     ResumeAll,
+    /// Halt every daemon the app reaches, local and remote, after a
+    /// confirmation (#375): all dispatch pauses and every running agent
+    /// stops now; the daemons stay up.
+    HaltAll,
     RefreshNow,
     /// Open a view of the machine's hub (#232): its dashboard, the Phones
     /// view with the pairing QR code, or the notification settings.
@@ -131,6 +136,12 @@ pub const NEW_TASK_PATH: &str = "/?newTask=1";
 /// The label of the item that opens a project's dashboard in the default
 /// browser, next to "Open Dashboard".
 pub const OPEN_IN_BROWSER_LABEL: &str = "Open in Browser";
+
+/// The tray's halt item (#375), next to "Pause all agents"; it asks first.
+pub const HALT_ALL_LABEL: &str = "Halt all agents now…";
+
+/// The halt item while every daemon the app reads is halted (disabled).
+pub const ALL_HALTED_LABEL: &str = "All agents halted";
 
 /// The Quit item's label: quitting the app leaves the daemons running.
 pub const QUIT_LABEL: &str = "Quit Itervox (daemons keep running)";
@@ -324,7 +335,9 @@ pub fn build_menu<'a>(
     }
 
     entries.push(MenuEntry::Separator);
-    entries.push(pause_all_item(&mut b, views));
+    let reached = reached_daemons(views, remotes);
+    entries.push(pause_all_item(&mut b, &reached));
+    entries.push(halt_all_item(&mut b, &reached));
     entries.push(b.item(
         if waiting > 0 {
             format!("Sessions… ({waiting} waiting)")
@@ -360,20 +373,56 @@ pub fn build_menu<'a>(
     }
 }
 
-/// The "Pause all agents" item (#213): it pauses every reachable local
-/// daemon, and becomes "Resume all agents" once all of them are paused.
-/// Disabled when no daemon can be reached.
-fn pause_all_item(b: &mut Builder, views: &[ProjectView]) -> MenuEntry {
-    let reachable: Vec<&ProjectView> = views.iter().filter(|v| v.reachable()).collect();
-    let all_paused = !reachable.is_empty() && reachable.iter().all(|v| v.dispatch_paused());
+/// What the daemon-wide items know of one daemon whose state was read.
+struct Reached {
+    paused: bool,
+    halted: bool,
+}
+
+/// The daemons whose state was read: the running local ones and the
+/// remote ones read through their tunnel or their host's hub.
+fn reached_daemons(views: &[ProjectView], remotes: &[ConnectionView]) -> Vec<Reached> {
+    let local = views.iter().filter(|v| v.reachable()).map(|v| Reached {
+        paused: v.dispatch_paused(),
+        halted: v.halted(),
+    });
+    let remote = remotes
+        .iter()
+        .flat_map(|c| c.daemons.iter())
+        .filter(|d| d.reachable())
+        .map(|d| Reached {
+            paused: d.dispatch_paused(),
+            halted: d.halted(),
+        });
+    local.chain(remote).collect()
+}
+
+/// The "Pause all agents" item (#213): it pauses every daemon the app
+/// reaches, local and remote, and becomes "Resume all agents" once all of
+/// them are paused (a halt counts as paused). Disabled when no daemon can
+/// be reached.
+fn pause_all_item(b: &mut Builder, reached: &[Reached]) -> MenuEntry {
+    let all_paused = !reached.is_empty() && reached.iter().all(|d| d.paused);
     if all_paused {
         b.item("Resume all agents", true, MenuAction::ResumeAll)
     } else {
         b.item(
             "Pause all agents",
-            !reachable.is_empty(),
+            !reached.is_empty(),
             MenuAction::PauseAll,
         )
+    }
+}
+
+/// The "Halt all agents now…" item (#375), right after "Pause all
+/// agents": it halts every daemon the app reaches once the person confirms.
+/// Disabled when no daemon can be reached; a disabled "All agents halted"
+/// once every one is halted ("Resume all agents" ends the halts).
+fn halt_all_item(b: &mut Builder, reached: &[Reached]) -> MenuEntry {
+    if !reached.is_empty() && reached.iter().all(|d| d.halted) {
+        b.item(ALL_HALTED_LABEL, false, MenuAction::HaltAll)
+    } else {
+        b.item(HALT_ALL_LABEL, !reached.is_empty(), MenuAction::HaltAll)
     }
 }
 
@@ -1232,6 +1281,200 @@ mod tests {
         assert!(paused("/a", true)
             .status_line()
             .ends_with("dispatch paused"));
+    }
+
+    /// A local daemon whose state reads `st`.
+    fn local(key: &str, st: StateSummary) -> ProjectView {
+        let mut v = view(key, true);
+        v.health = Health::Ok(st);
+        v
+    }
+
+    /// One remote connection with one daemon, its tunnel up or not, read
+    /// as `st` (directly, or through its host's hub with `hub`).
+    fn remote(name: &str, up: bool, hub: bool, st: StateSummary) -> ConnectionView {
+        use crate::remote_model::RemoteDaemonView;
+        use crate::tunnel::{TunnelPhase, TunnelStatus};
+        ConnectionView {
+            id: name.into(),
+            name: name.to_uppercase(),
+            transport: format!("ssh me@{name}"),
+            daemons: vec![RemoteDaemonView {
+                key: format!("remote/{name}//srv/app/WORKFLOW.md"),
+                workflow: "/srv/app/WORKFLOW.md".into(),
+                name: format!("{name}-app"),
+                tunnel: Some(TunnelStatus {
+                    id: name.into(),
+                    local_port: 50001,
+                    phase: if up {
+                        TunnelPhase::Up
+                    } else {
+                        TunnelPhase::Connecting
+                    },
+                    pid: Some(9),
+                    starts: 1,
+                    last_error: None,
+                }),
+                health: if up { Health::Ok(st) } else { Health::Stopped },
+                has_token: true,
+                hub_path: hub.then(|| "hub/p/app/".to_string()),
+            }],
+            error: None,
+            hub: None,
+        }
+    }
+
+    fn halted() -> StateSummary {
+        StateSummary {
+            dispatch_paused: true,
+            halted: true,
+            ..Default::default()
+        }
+    }
+
+    fn paused_only() -> StateSummary {
+        StateSummary {
+            dispatch_paused: true,
+            ..Default::default()
+        }
+    }
+
+    /// The top-level items: (label, enabled, action).
+    fn top_items(spec: &MenuSpec) -> Vec<(String, bool, Option<MenuAction>)> {
+        spec.entries
+            .iter()
+            .filter_map(|e| match e {
+                MenuEntry::Item {
+                    id, label, enabled, ..
+                } => Some((label.clone(), *enabled, spec.actions.get(id).cloned())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The pause item and the halt item, which must follow it.
+    fn pause_and_halt(spec: &MenuSpec) -> ((String, bool), (String, bool)) {
+        let items = top_items(spec);
+        let at = items
+            .iter()
+            .position(|(.., a)| matches!(a, Some(MenuAction::PauseAll | MenuAction::ResumeAll)))
+            .expect("a pause item");
+        let (pl, pe, _) = items[at].clone();
+        let (hl, he, ha) = items[at + 1].clone();
+        assert_eq!(ha, Some(MenuAction::HaltAll), "the halt item follows");
+        ((pl, pe), (hl, he))
+    }
+
+    /// #375: "Halt all agents now…" sits right after "Pause all agents"
+    /// and routes to HaltAll; it is disabled while no daemon (local or
+    /// remote) can be reached, counts remote daemons — through their own
+    /// tunnel or their host's hub — and turns into a disabled "All agents
+    /// halted" once every daemon reached is halted, while the pause item
+    /// offers "Resume all agents".
+    #[test]
+    fn halt_all_item_follows_pause_all_and_the_daemons() {
+        let halt = |label: &str, on: bool| (label.to_string(), on);
+        let pause = |label: &str, on: bool| (label.to_string(), on);
+        let menu = |views: &[ProjectView], remotes: &[ConnectionView]| {
+            pause_and_halt(&build_menu(views, remotes, [].iter(), None))
+        };
+
+        // Nothing reachable: both off.
+        assert_eq!(
+            menu(&[], &[]),
+            (
+                pause("Pause all agents", false),
+                halt(HALT_ALL_LABEL, false)
+            )
+        );
+        assert_eq!(
+            menu(
+                &[view("/down", false)],
+                &[remote("eu", false, false, Default::default())]
+            ),
+            (
+                pause("Pause all agents", false),
+                halt(HALT_ALL_LABEL, false)
+            ),
+            "a stopped daemon and a tunnel not up reach nothing"
+        );
+        // One local daemon running.
+        assert_eq!(
+            menu(&[local("/a", Default::default())], &[]),
+            (pause("Pause all agents", true), halt(HALT_ALL_LABEL, true))
+        );
+        // Only a remote daemon, on its own tunnel or through its hub.
+        for hub in [false, true] {
+            assert_eq!(
+                menu(&[], &[remote("eu", true, hub, Default::default())]),
+                (pause("Pause all agents", true), halt(HALT_ALL_LABEL, true)),
+                "hub: {hub}"
+            );
+        }
+        // One halted, one still dispatching.
+        assert_eq!(
+            menu(
+                &[local("/a", halted()), local("/b", Default::default())],
+                &[]
+            ),
+            (pause("Pause all agents", true), halt(HALT_ALL_LABEL, true))
+        );
+        // A plain pause is not a halt.
+        assert_eq!(
+            menu(
+                &[local("/a", halted())],
+                &[remote("eu", true, true, paused_only())]
+            ),
+            (pause("Resume all agents", true), halt(HALT_ALL_LABEL, true))
+        );
+        // A remote daemon still dispatching keeps both levers.
+        assert_eq!(
+            menu(
+                &[local("/a", halted())],
+                &[remote("eu", true, false, Default::default())]
+            ),
+            (pause("Pause all agents", true), halt(HALT_ALL_LABEL, true))
+        );
+        // Everything reached is halted.
+        let all = build_menu(
+            &[local("/a", halted()), view("/down", false)],
+            &[
+                remote("eu", true, true, halted()),
+                remote("us", false, false, Default::default()),
+            ],
+            [].iter(),
+            None,
+        );
+        assert_eq!(
+            pause_and_halt(&all),
+            (
+                pause("Resume all agents", true),
+                halt(ALL_HALTED_LABEL, false)
+            )
+        );
+        assert_eq!(HALT_ALL_LABEL, "Halt all agents now…");
+        assert_eq!(ALL_HALTED_LABEL, "All agents halted");
+
+        // The rows say "halted" where a pause says "dispatch paused".
+        assert!(local("/a", halted()).status_line().ends_with("· halted"));
+        let r = remote("eu", true, true, halted());
+        assert_eq!(
+            r.daemons[0].status_line(),
+            "0 agents · halted · via hub · localhost:50001"
+        );
+        let r = remote("eu", true, false, paused_only());
+        assert_eq!(
+            r.daemons[0].status_line(),
+            "0 agents · dispatch paused · localhost:50001"
+        );
+        // The halt item stays in the top-level menu, next to the pause item,
+        // above Sessions….
+        let items = top_items(&all);
+        let at = items
+            .iter()
+            .position(|(.., a)| *a == Some(MenuAction::HaltAll))
+            .unwrap();
+        assert_eq!(items[at + 1].2, Some(MenuAction::OpenSessions));
     }
 
     /// The header summarises the projects, the running daemons and, when

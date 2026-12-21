@@ -208,16 +208,6 @@ func (s *Server) handleResumeIssue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"resumed": true, "identifier": identifier})
 }
 
-// handleCancelIssue cancels the running worker for the given issue identifier.
-func (s *Server) handleCancelIssue(w http.ResponseWriter, r *http.Request) {
-	identifier := chi.URLParam(r, "identifier")
-	if err := s.client.CancelIssue(identifier); err != nil {
-		writeBusyOr404(w, err, "not_running", "issue "+identifier+" is not running")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"cancelled": true, "identifier": identifier})
-}
-
 // handleTerminateIssue hard-stops a running or paused issue without adding it to PausedIdentifiers.
 func (s *Server) handleTerminateIssue(w http.ResponseWriter, r *http.Request) {
 	identifier := chi.URLParam(r, "identifier")

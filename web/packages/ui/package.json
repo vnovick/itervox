@@ -1,0 +1,33 @@
+{
+  "name": "@itervox/ui",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The Itervox look as CSS: design tokens (colours, glass surfaces, radii, shadows, fonts; light and dark), the shared surface classes, a Tailwind v4 theme, a Starlight colour map, and the logo and app icon.",
+  "license": "Apache-2.0",
+  "sideEffects": [
+    "*.css"
+  ],
+  "exports": {
+    "./tokens.css": "./tokens.css",
+    "./surfaces.css": "./surfaces.css",
+    "./adapters/tailwind.css": "./adapters/tailwind.css",
+    "./adapters/starlight.css": "./adapters/starlight.css",
+    "./brand/mark.svg": "./brand/mark.svg",
+    "./brand/app-icon.svg": "./brand/app-icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "tokens.css",
+    "surfaces.css",
+    "adapters",
+    "brand",
+    "README.md"
+  ],
+  "keywords": [
+    "design-tokens",
+    "css",
+    "tailwind",
+    "starlight",
+    "glass"
+  ]
+}

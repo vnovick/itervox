@@ -1,0 +1,729 @@
+---
+title: Use Itervox in VS Code and Cursor
+description: Answer agents, review their changes in your editor or in their worktree, and watch the crew beside your code.
+sidebar:
+  label: VS Code and Cursor
+  badge: { text: New, variant: tip }
+---
+
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import GuideShot from '../../../components/GuideShot.astro';
+
+The **Itervox Crew** extension brings your agents into VS Code and Cursor. It
+finds the Itervox daemons on your machine and connects on its own. The status
+bar shows who is working and who waits on you, and you answer them from a
+notification. Finished work opens as diffs you comment on and send back to
+the agent, and the crew Floor plays beside your code.
+
+<GuideShot
+  name="guides/editor/10-crew-panel"
+  themes="dark"
+  eager
+  alt="VS Code with the Itervox side bar (Ready for review with DEMO-5's changed files, Waiting on you with four issues), an open file, the Itervox Crew panel showing the Floor with four agents at the help desk, and the status bar reading 4 need you · 6 to review · 0 working"
+  caption="The Itervox side bar, the Floor beside your code, and who needs you in the status bar."
+/>
+
+<Aside type="tip" title="In short">
+- **Install** the `.vsix` (it is not on a marketplace yet), start `itervox` in your project and open the project folder: the extension connects on its own.
+- **Answer** agents from a notification, the status bar or the **Waiting on you** view; **review** finished work from **Ready for review** in the **Itervox** side bar.
+- **Who can:** a viewer token watches and reads diffs; replying, approving, rejecting and sending a review need an operator token. The token a daemon generated for itself can do all of it.
+</Aside>
+
+## Install the extension
+
+There is no Marketplace or Open VSX release yet: build a `.vsix` from the
+repository and install it.
+
+<Steps>
+
+1. Build the `.vsix`. The panel draws with `<itervox-floor>` from
+   `web/packages/pixel-crew`, so build that first:
+
+   ```bash
+   cd web && pnpm install --frozen-lockfile && pnpm build:pixel-crew
+   cd ../editors/vscode && pnpm install --frozen-lockfile && pnpm build
+   npx @vscode/vsce package --no-dependencies
+   ```
+
+   CI builds it too (`.github/workflows/vscode-extension.yml`) and keeps the
+   `.vsix` as the run's artifact.
+
+2. Install it:
+
+   <Tabs syncKey="editor">
+   <TabItem label="VS Code">
+
+   ```bash
+   code --install-extension itervox-crew-0.1.0.vsix
+   ```
+
+   Or run **Extensions: Install from VSIX...** from the command palette.
+
+   </TabItem>
+   <TabItem label="Cursor">
+
+   Run **Extensions: Install from VSIX...** from the command palette and pick
+   the same file.
+
+   </TabItem>
+   </Tabs>
+
+3. Trust the workspace when the editor asks. The extension runs only in a
+   trusted workspace: it sends your token to the daemon, runs git in the
+   workspace, and runs `itervox` to make a hub token when you ask it to.
+
+</Steps>
+
+## Connect to your project
+
+<Steps>
+
+1. Start `itervox` in your project: the folder that holds `WORKFLOW.md`.
+
+2. Open that folder, or a folder inside it, in VS Code or Cursor. Or pick the
+   project in the **Projects** view (below).
+
+3. Look at the status bar. Once the daemon answers, it reads, for example,
+   `3 working`. Hover it to see which project the window is connected to and
+   where its token came from (never the token itself).
+
+</Steps>
+
+There is nothing to paste for a daemon you started yourself: the extension
+reads the token that daemon generated. In a window on something that is not
+an Itervox project, the status bar item stays away.
+
+### How it finds the daemon
+
+Every `itervox` daemon lists itself in `~/.itervox/daemons/` while it runs
+(the registry `itervox status` reads). The extension takes the daemon for the
+folder you have open: the one whose project folder (the folder that holds
+`WORKFLOW.md`) is your folder or holds it, else the one whose
+`workspace.root` holds it, when your folder is an issue's worktree. A folder
+with `.itervox/dashboard_url` works as before. The extension uses the first
+workspace folder that has a daemon.
+
+Before it sends a token, it checks the daemon is who its entry says:
+
+- An entry counts only while its process runs as you, and only once the
+  daemon answers its health check as that process: itervox answers with its
+  pid and start time, which must be the entry's.
+- An entry left behind by a daemon that was killed is skipped, and nothing
+  (no token above all) is sent to another program that listens at its
+  address since.
+- The hub (`hub.lock`) is checked the same way before the hub token goes to
+  it.
+- A daemon older than that answer is taken on its process alone; one whose
+  entry names a `workspace_root` is not that old, so a health answer without
+  its pid and start time is not taken from it.
+
+The token comes from, in order:
+
+1. the one stored for the folder with **Itervox: Set access token**;
+2. where the daemon's own token comes from: one it generated is read from the
+   file it wrote it to (`<logs folder>/api-token`, only when that is a small
+   file of yours in the daemon's logs folder); one it was started with
+   (`ITERVOX_API_TOKEN`) is taken from the editor's environment, then from
+   the project's `.itervox/.env`;
+3. the hub, once you connected the editor to it: the project is then reached
+   through the hub;
+4. none, for a daemon that needs none (`server.allow_unauthenticated`).
+
+A token read from a file goes only to the daemon of the registry entry (or
+the folder) it was found for.
+
+### When the editor cannot read the token
+
+A daemon started by the Itervox app keeps its token to itself. A daemon
+started with an `ITERVOX_API_TOKEN` the editor cannot see (not in the
+editor's environment, nor in the project's `.itervox/.env`) needs a token
+too. The side bar then says so and offers a way in: **Connect to the hub**
+and **Set access token** for the first, **Set access token** for the
+second.
+
+<Steps>
+
+1. Open the **Itervox** side bar (the person in the activity bar). It says
+   *The daemon keeps its access token where the editor cannot read it (the
+   Itervox app started it)*, with **Connect to the hub** and **Set access
+   token**.
+
+   <GuideShot
+     name="guides/editor/08-token-welcome"
+     themes="dark"
+     alt="The Itervox side bar in project beta: Projects lists Connect to the hub, alpha and beta, which needs an access token; Ready for review and Waiting on you both say the daemon keeps its access token where the editor cannot read it, with Connect to the hub and Set access token buttons"
+     caption="A daemon the Itervox app started: connect to the hub, or set a token of your own."
+   />
+
+2. Click **Connect to the hub** to reach the project through the hub (see
+   [Connect to the hub](#connect-to-the-hub)). The views fill in once it is
+   connected.
+
+   <GuideShot
+     name="guides/editor/09-connected-from-welcome"
+     themes="dark"
+     alt="The same window after connecting to the hub: Projects lists alpha and beta, both 1 running · 1 needs you, Ready for review lists eight issues, Waiting on you lists DEMO-3, and a notification says DEMO-3 asks whether the export should keep the old JSON format, with Reply… and Open"
+     caption="Connected through the hub: the lists fill in, and the waiting question arrives as a notification."
+   />
+
+3. Or click **Set access token** and paste a token you created in the
+   project folder:
+
+   ```bash
+   itervox token create --name vscode --scope viewer     # watch, and read the diffs
+   itervox token create --name vscode --scope operator   # also reply, approve, reject and send reviews
+   ```
+
+</Steps>
+
+The token is printed once. It is kept in the editor's secret storage, one
+per workspace folder; set an empty value to remove it. It goes to the daemon
+only, in the `Authorization` header; the panel's page never sees it, and it
+is never logged or shown.
+
+## See every project
+
+The **Projects** view, at the top of the **Itervox** side bar, lists every
+project running on this machine, as the hub's project switcher does.
+
+<Steps>
+
+1. Open the **Itervox** side bar.
+
+2. Read **Projects**: each project's name, how its agents are
+   (`2 running · 1 needs you`), and **this window** on the one this window is
+   on. Hover a row for its folder and address.
+
+   <GuideShot
+     name="guides/editor/01-projects"
+     themes="dark"
+     alt="The Itervox side bar: Projects lists Connect to the hub (one place for every project), alpha with 1 running · 1 needs you · this window, and beta with needs an access token; below, Ready for review and Waiting on you"
+     caption="Projects: every project on the machine, and which one this window is on."
+   />
+
+3. Click **Open project** on a row to open its folder in a new window, already
+   connected to its daemon with no prompt. **Open dashboard** opens its
+   dashboard in the browser.
+
+</Steps>
+
+VS Code brings forward a window already on the project; the
+`itervox.crew.openProjectIn` setting opens it in this window instead.
+**Refresh** reads the list again; while the view is visible it is read every
+10 seconds, and never while it is hidden. With no daemon running, the view
+says how to start one.
+
+### Connect to the hub
+
+While a [hub](/guides/hub/) serves on the machine, the first row of
+**Projects** offers **Connect to the hub**. Connected, the list comes from the
+hub, and a project whose token the editor cannot read is reached through it.
+
+<Steps>
+
+1. Click **Connect to the hub** (the first row, the plug button in the view's
+   title bar, or **Itervox: Connect to the hub**).
+
+2. Read the dialog. It shows the exact command it runs,
+   `itervox token create --hub --name itervox-vscode --scope operator`, and
+   what the token does. Click **Create hub token**.
+
+   <GuideShot
+     name="guides/editor/02-connect-to-hub"
+     themes="dark"
+     alt="The Connect Itervox Crew to the hub? dialog: the itervox token create --hub --name itervox-vscode --scope operator command it runs, that the editor keeps the operator token and sends it only to the hub, how to take it back, and Cancel and Create hub token"
+     caption="Nothing runs without your yes: the dialog shows the command first."
+   />
+
+3. The notification says the editor is connected to the hub, and
+   **Projects** lists every project on the machine.
+
+   <GuideShot
+     name="guides/editor/03-connected-to-hub"
+     themes="dark"
+     alt="Projects now lists alpha and beta, both 1 running · 1 needs you, and a notification says Itervox is connected to the hub"
+     caption="Connected: the list comes from the hub."
+   />
+
+4. Open a project whose token the editor could not read: it now works through
+   the hub. Hover the status bar to check: the token is *the hub token,
+   through the hub*.
+
+   <GuideShot
+     name="guides/editor/04-project-through-hub"
+     themes="dark"
+     alt="A window on project beta with the status bar's tooltip: who waits on you, the issues ready for review, and that beta's daemon is reached with the hub token, through the hub"
+     caption="A project reached through the hub: the status bar's tooltip says where the token came from."
+   />
+
+</Steps>
+
+The extension runs the `itervox` binary of the daemon that serves the hub,
+else the `itervox.crew.itervoxPath` setting, else `itervox` on your `PATH`,
+with `execFile` (never a shell). It checks that the hub takes the new token,
+keeps it in the editor's secret storage and sends it to the hub only. Nothing
+runs without your yes.
+
+To disconnect, run **Itervox: Disconnect from the hub** and choose
+**Forget**: the editor forgets the token. The token stays in the hub's store
+until you revoke it with `itervox token list --hub` and
+`itervox token revoke --hub <id>`.
+
+## Answer an agent
+
+<Steps>
+
+1. Watch the status bar. While nobody waits it reads `3 working`; when
+   someone does, it turns to the warning colour and reads
+   `1 needs you · 3 working`. Hover it to see who and on what.
+
+2. Read the notification. A question reads, for example,
+   `DEMO-3 asks: Should the export keep the old JSON format, or switch to YAML?`,
+   with **Reply…** and **Open**.
+
+   <GuideShot
+     name="guides/editor/11-question"
+     themes="dark"
+     alt="A review diff open in the editor, with a notification in the corner: DEMO-3 asks: Which export format should DEMO-3 keep, JSON or YAML?, with Reply… and Open"
+     caption="A question arrives as a notification, wherever you are in the editor."
+   />
+
+3. Click **Reply…**, type your answer and press <kbd>Enter</kbd>. The agent
+   resumes with it.
+
+   <GuideShot
+     name="guides/editor/12-reply"
+     themes="dark"
+     alt="The Reply to DEMO-3 box at the top of the editor with the answer Keep JSON; YAML later. typed in, and the question under it"
+     caption="Reply… opens a box for your answer; Enter sends it."
+   />
+
+</Steps>
+
+An approval (a guardrail command such as `terraform apply`) or a push held
+because it changes pipeline files gets **Approve…**, **Reject** and **Open**
+instead:
+
+<Steps>
+
+1. Click **Approve…**. A dialog shows the command again.
+
+2. Click **Approve**. The held command runs once, or the held push goes
+   through (its pull request stays yours to merge). **Reject** refuses it.
+
+   <GuideShot
+     name="guides/editor/13-approve"
+     themes="dark"
+     alt="The Approve DEMO-2? dialog: Agent wants to run: terraform apply -auto-approve. The held command runs once. With Cancel and Approve"
+     caption="Approve… asks again and shows the command before it runs once."
+   />
+
+</Steps>
+
+Missed one? Click the status bar item, or run **Itervox: Show who needs
+you**: it lists every waiting request. Pick one, then its answer. The side
+bar's **Waiting on you** view lists them too; click one to answer.
+
+<GuideShot
+  name="guides/editor/14-needs-you"
+  themes="dark"
+  alt="The Waiting on you quick pick, Pick one to answer: DEMO-1, a question waiting 3m, and DEMO-2, an approval for terraform apply -auto-approve"
+  caption="Show who needs you: every waiting request, with how long it has waited."
+/>
+
+- **Each new request gets a notification**, and so does what was already
+  waiting when the editor opened. More than three at once get one
+  notification together (`5 agents need you.`, with **Show**).
+- **Open** shows the issue on the dashboard. Clicking a person at the help
+  desk on the Floor offers the same answers.
+- **Answers are the dashboard's own**
+  (`POST /api/v1/issues/{identifier}/provide-input`), with two safeguards:
+  before an answer is sent, the extension reads the daemon's list again and
+  sends it only if the issue still waits on the same request, so a reply
+  typed for a question never reaches an approval that took its place; and
+  typed text never goes to an approval (the daemon approves a reply whose
+  first word is `ok`, `yes` or `approve`), so approvals get only the Approve
+  and Reject buttons.
+- **Answering needs an operator token.** With a viewer token, the alerts show
+  with **Open** only.
+- Text from agents and the tracker is shown as plain text, never as a link.
+
+## Review finished work in the editor
+
+The **Ready for review** view lists the issues whose agent is done, newest
+first. Their diffs come from git in your own checkout.
+
+<Steps>
+
+1. Open **Ready for review** in the **Itervox** side bar. Each issue shows
+   its size (`+120 −8`) and the comments in your draft.
+
+2. Expand an issue for the files its branch changes: A, M, D or R, the path,
+   the lines added and removed.
+
+   <GuideShot
+     name="guides/editor/15-ready-files"
+     themes="dark"
+     alt="Ready for review with DEMO-5 expanded: assets/logo.png M binary, docs/release notes.md R +1 −0 from an old path, src/button.tsx M +1 −1, src/csv writer.ts A +5 −0, src/export.ts M +6 −1 and src/legacy.ts D +0 −4; DEMO-6 below"
+     caption="An issue's changed files, with their status and line counts."
+   />
+
+3. Click a file to open it side by side: the base on the left, the branch on
+   the right.
+
+   <GuideShot
+     name="guides/editor/16-diff"
+     themes="dark"
+     alt="export.ts (DEMO-5) side by side: line 5 changed from 'json' | 'yaml' to 'json' | 'yaml' | 'csv', and a new toCSV function added at lines 30 to 34"
+     caption="The diff opens side by side, base on the left."
+   />
+
+4. Comment on a changed line, or one of the three around it: click **+** in
+   the gutter, type in **Comment for the agent** and click **Add to review**.
+
+   <GuideShot
+     name="guides/editor/17-comment"
+     themes="dark"
+     alt="Two draft comments in the diff, one on each side of line 5, each in a Review of DEMO-5 thread marked Draft, and the Comments panel listing both"
+     caption="Your comments are kept as a draft per issue until you send or discard them."
+   />
+
+5. Click **Send review to agent** (on the issue in the list, or in the diff's
+   title bar). Check the comments to send, type an overall note, and choose
+   **Move to** *first active state* and **Also post on the PR** if you like.
+   Press **OK**.
+
+   <GuideShot
+     name="guides/editor/18-send-review"
+     themes="dark"
+     alt="The Send review to agent: DEMO-5 picker: an Overall note box, three comments on src/export.ts all checked, and, under when it is sent, Move to Todo and Also post on the PR, both checked"
+     caption="Send review to agent: the draft's comments, an overall note, and what happens when it is sent."
+   />
+
+6. Read the notification. It says what happens next, for example
+   `Sent to DEMO-5: it moves to Todo, and a new run continues with your review.`
+
+   <GuideShot
+     name="guides/editor/19-review-sent"
+     themes="dark"
+     alt="Notifications after sending: Sent to DEMO-5: it moves to Todo, and a new run continues with your review, with Open pull request and Show the crew; a warning that the review was not posted on the pull request; and Sending your review to DEMO-5"
+     caption="The review is sent; the notification says what the agent does with it."
+   />
+
+</Steps>
+
+Sending is the dashboard's own review draft
+(`POST /api/v1/issues/{identifier}/review-continue`): a live run gets the
+review as one message; otherwise a new run continues on the issue's branch
+with your review. The comments sent leave the draft; the ones you unchecked
+stay. **Move to** shows only when no run is live and the issue is not in an
+active state, **Also post on the PR** only when there is one; both start
+checked. Sending needs an operator token: with a viewer token the lists and
+the diffs work, and **Send** says which token it needs. **Discard review**
+removes the draft; **Open pull request** opens it in the browser. See
+[Review an agent's changes](/guides/change-review/) for what the agent does
+with a review.
+
+### Which issues are ready
+
+An issue is **ready for review** when no agent is on it (no run is live, and
+it is not waiting to retry, waiting on you or resuming; a paused issue
+counts), its newest pull request, when the daemon knows one, is not merged,
+closed or reverted, and either:
+
+- it is in the tracker's completion state (`tracker.completion_state`, the
+  dashboard's "Ready for review"), or
+- its newest run left a pull request that is still open, and the issue is in
+  no other terminal state.
+
+There are four ways in:
+
+- **Itervox: Review an issue**: pick one; its files show and its first diff
+  opens.
+- A link: `vscode://itervox.itervox-crew/review?issue=<identifier>`
+  (`cursor://` in Cursor) opens that issue's review, ready or not.
+- A notification when an issue becomes ready, once per change:
+  `DEMO-42 is ready for your review: Add CSV export · 3 files, +120 −8`, with
+  **Review** and **Open pull request**. What was ready when the editor opened
+  is listed, not announced.
+- The Floor: whoever has work waiting for your review stands at the help desk
+  holding a page (see [Watch the crew](#watch-the-crew-beside-your-code)).
+
+### Where the diffs come from
+
+The diffs come from git in your own checkout, the folder that holds
+`.itervox/dashboard_url`. The extension fetches the issue's branch from the
+remote (`origin`, else the checkout's only remote). That is the branch the
+daemon's worker uses: the tracker's branch name, else
+`itervox/<identifier>`. It compares the branch with where it left its base:
+the base the daemon diffs the issue against (the pull request's base, a
+stacked issue's blocker branch), else the remote's default branch. So the
+branch must be pushed. One that is not on the remote yet says so;
+[Open worktree](#review-in-the-agents-worktree) reviews it where its agent
+worked when that worktree is on this machine, and the app's or the
+dashboard's review window shows it otherwise.
+
+You can comment on the lines the diff shows: the changed lines and the three
+around them, on either side, as on GitHub. The comments are kept as a draft
+per issue in the workspace until you send or discard them, and they show
+again when the diff opens.
+
+### Check out the branch
+
+<Steps>
+
+1. Click **Check out branch** on the issue (or in the Floor's menu for it).
+
+2. The extension fetches the branch and switches to it, as a local branch
+   that tracks the remote one (brought up to the remote's commit when it is
+   behind and has nothing of its own).
+
+</Steps>
+
+With uncommitted changes to tracked files it does nothing and says so: it
+never stashes, resets or discards anything. **Check out branch** is there
+when the issue has no worktree on this machine (cleared, or run on an SSH
+worker).
+
+<GuideShot
+  name="guides/editor/22-checkout-refused"
+  themes="dark"
+  alt="README.md with an uncommitted local edit, the Floor beside it, and a warning that your checkout has uncommitted changes, so itervox/demo-2 was not checked out"
+  caption="With uncommitted changes, Check out branch refuses and changes nothing."
+/>
+
+## Review in the agent's worktree
+
+**Open worktree** opens the folder the issue's agent worked in, when the
+daemon names one on this machine. There the right side of each diff is the
+file itself, so you can fix a line before you send the review.
+
+<Steps>
+
+1. Click **Open worktree** on the issue (the folder icon in **Ready for
+   review**). While an agent still works on the issue, a dialog asks first.
+
+2. A new window opens on the worktree, already connected to the same daemon,
+   and opens the issue's review at once.
+
+   <GuideShot
+     name="guides/editor/05-worktree-review"
+     themes="dark"
+     alt="A window on DEMO-9's worktree with export.ts open side by side: the right side is the file itself, with 'csv' added to Format and a new toCSV function"
+     caption="In the worktree window, the right side of each diff is the file itself."
+   />
+
+3. Edit the file if you like, comment on the changed lines, and send the
+   review as usual. Hover the status bar: the window knows which issue's
+   worktree it is.
+
+   <GuideShot
+     name="guides/editor/06-worktree-status"
+     themes="dark"
+     alt="The worktree window's status bar tooltip: who waits on you, the issues ready for review, and that this window is DEMO-9's worktree, with the token the daemon wrote to its logs folder"
+     caption="The window is connected, and knows it is DEMO-9's worktree."
+   />
+
+</Steps>
+
+An issue whose branch is not pushed yet, but whose worktree is on this
+machine, says so in the list and offers the worktree:
+
+<GuideShot
+  name="guides/editor/07-not-pushed"
+  themes="dark"
+  alt="Ready for review with DEMO-8 expanded: its branch is not on origin yet, with a note to open its worktree to review it, and the folder icon to open the worktree"
+  caption="A branch that is not pushed yet: review it in its worktree."
+/>
+
+What the worktree window does:
+
+- **It reads the worktree itself.** The changes are the working tree against
+  its merge base, uncommitted and new files included, nothing fetched. The
+  right side of each diff is the file itself, which you can edit, and its
+  changed lines take comments in any editor.
+- **New files are read as the daemon reads them.** A link, a FIFO or another
+  special file is listed but never read or opened, a file over 1 MiB is not
+  counted, and only the first 200 new files are listed (the list says how
+  many more there are).
+- **It checks out no branch:** not in its worktree, and not in the project
+  folder, which may be open in another window with unsaved work. It says
+  which folder, and offers the issue's worktree or the project instead.
+- **Posting on the pull request is off by default.** In a worktree window,
+  **Also post on the PR** starts unchecked. The daemon posts the comments at
+  the pull request's head commit, so a comment written in a worktree goes
+  there only when its file had no lines that were not committed and that
+  commit is the pull request's head; one on a new file git does not track
+  never does. Such a comment is marked *agent only* with the reason, and the
+  review is not sent with it and **Also post on the PR** both checked.
+
+How it opens:
+
+- In a new window by default, or in this one with the
+  `itervox.crew.openWorktreeIn` setting.
+- The folder must be a git checkout, and neither the project folder, your
+  home folder nor the root of the disk.
+- When the daemon does not answer (a timeout, say), it says so and opens
+  nothing; what it knew of the worktree stays.
+- The new window connects with no prompt: the window that opened it hands
+  over the daemon's project and the folder whose stored token it uses, which
+  may go to that project's daemon only, at whatever address it has (never
+  the token). The handoff is kept a week at most, and dropped once the new
+  window finds its daemon on its own.
+- When a window is already open on the worktree, VS Code brings it forward
+  and the review opens there (the handoff may reach that window a moment
+  after the focus does: it looks for it for a few seconds).
+
+<Aside type="caution">
+Itervox may remove the worktree when the issue is done
+(`workspace.auto_clear`). Commit and push what you want to keep.
+</Aside>
+
+## Watch the crew beside your code
+
+<Steps>
+
+1. Run **Itervox: Show the crew** from the command palette. The Floor of the
+   dashboard's [crew mode](/guides/crew-mode/) opens in a panel beside the
+   editor. **Open dashboard** above it opens the dashboard.
+
+2. Or open the **Crew** view in the bottom panel, next to the terminal: the
+   same page, read only while it can be seen.
+
+   <GuideShot
+     name="guides/editor/20-crew-bottom-panel"
+     themes="dark"
+     alt="The Itervox Crew panel beside the editor and the Crew view in the bottom panel, both showing the Floor: four agents at desks, six at the help desk, and the lobby"
+     caption="The Floor in a panel, and the same Floor in the bottom panel's Crew view."
+   />
+
+3. Click a person to open their issue on the dashboard in your browser
+   (`<dashboard>/?issue=<identifier>`). At the help desk, click to answer
+   them; holding a page, for their review: **Review changes**, **Open pull
+   request**, **Open worktree** (when it has one here), **Check out branch**
+   (not in a worktree window) and **Open on the dashboard**.
+
+   <GuideShot
+     name="guides/editor/21-floor-click"
+     themes="dark"
+     alt="After clicking DEMO-5 at the help desk: a picker titled DEMO-5 · Refactor button component to use CVA, Ready for review: 6 files, +13 −6, with Review changes, Open pull request, Check out branch itervox/demo-5 and Open on the dashboard"
+     caption="Someone holding a page has work for your review: click them to start."
+   />
+
+</Steps>
+
+| Room | Who is there |
+| --- | --- |
+| **Local** | Runs on this machine, a desk per slot. |
+| **Remote // host** | Runs on an SSH worker host, a room per host (up to three). |
+| **Help desk** | Agents waiting on you: a question, or a held guardrail approval (the agent holds a ticket). Beside them, holding a page, whoever has work that waits for your review. |
+| **Lobby** | Issues waiting to retry (holding a striped page when the last run failed) and paused issues. |
+
+A worker and the reviewer after it are two people. When something happens,
+the Floor plays it once: sparks and a "!" for a failed run, a stamp for a
+review verdict, fireworks over the city for a merged pull request, a "?" for
+a question, a ticket for a held approval, and the baton, where a finished
+worker hands its page to the reviewer coming in. Events older than ten
+seconds play nothing, and opening the panel replays nothing. The Floor's
+bubbles are icons only.
+
+## How it works
+
+- **Light in the background.** The extension reads the daemon's summary
+  (`GET /api/v1/summary`, a few hundred bytes) every 5 seconds; an idle
+  daemon answers that it has not changed. For the review list it reads the
+  state (`GET /api/v1/state`) when the summary changes and once a minute, and
+  the issue list (`GET /api/v1/issues`, which asks the tracker) only when a
+  run starts or stops, retries, waits or leaves a pull request, or every five
+  minutes.
+- **The panel reads only while you see it.** It reads the daemon every 2
+  seconds while it is visible, and nothing while it is hidden. With the
+  status bar and the notifications both off, nothing is read in the
+  background, except while the side bar's views or a Floor are open.
+- **Git, safely.** Git runs in your checkout with an argument list, never a
+  shell, with the variables that point git at another repository removed
+  and no terminal prompts.
+- **Problems are said, not hidden.** When there is no daemon, or the daemon
+  refuses the token, the status bar, the views and the panel say so and what
+  to do.
+
+## Settings
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `itervox.crew.statusBar` | on | The status bar item: `1 needs you · 2 to review · 3 working` (`2 to review · 3 working` while only reviews wait), drawn as a warning while someone waits on you. |
+| `itervox.crew.notifications` | on | A notification for each new question or approval, and for each issue that becomes ready for review. |
+| `itervox.crew.openProjectIn` | `newWindow` | Where **Open project** opens a project: a new window, or `currentWindow`. |
+| `itervox.crew.openWorktreeIn` | `newWindow` | Where **Open worktree** opens an issue's worktree: a new window, or `currentWindow`. |
+| `itervox.crew.itervoxPath` | empty | The `itervox` binary **Connect to the hub** runs when the hub's daemon does not say where its own is (empty: `itervox` on `PATH`). Machine setting: a workspace cannot set it. |
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| **Itervox: Show the crew** | The Floor in a panel beside the editor. |
+| **Itervox: Show who needs you** | Every request waiting on you; pick one to answer it. |
+| **Itervox: Review an issue** | Pick an issue ready for review: its files show and its first diff opens. |
+| **Itervox: Send review to agent** | The draft's comments and a note to the issue's agent (operator token). |
+| **Itervox: Open worktree** | The folder the issue's agent worked in, in a window that opens its review. |
+| **Itervox: Check out branch** | The issue's branch as a local branch tracking the remote one; never with uncommitted changes. |
+| **Itervox: Discard review** | Removes the issue's draft; nothing is sent. |
+| **Itervox: Open pull request** | The issue's pull request in the browser. |
+| **Itervox: Refresh the review list** | Reads the list again, and each branch when it is next looked at. |
+| **Itervox: Set access token** | Stores the token for the workspace folder (empty: removes it). |
+| **Itervox: Connect to the hub** | After a dialog, makes the editor's own hub token with the itervox CLI and keeps it. |
+| **Itervox: Disconnect from the hub** | Forgets the editor's hub token. |
+| **Itervox: Refresh the projects** | Reads the Projects view again. |
+
+The issue commands act on the issue they are run from (the Ready for review
+view, the diff's title bar); from the command palette they ask which.
+
+## Troubleshooting
+
+### The status bar says no daemon was found
+
+No running Itervox daemon matches the folder. Start `itervox` in the folder
+that holds `WORKFLOW.md`: the extension finds it on its own. The **Projects**
+view lists the daemons running on this machine.
+
+### Notifications show only Open
+
+Your token is a viewer token. Answering from the editor needs an operator
+token: create one with
+`itervox token create --name vscode --scope operator`, then run **Itervox:
+Set access token**.
+
+### A reply says the project answers agents in the tracker
+
+The project has `agent.inline_input` on, so nothing was sent. Reply on the
+issue in your tracker.
+
+### An issue says not pushed
+
+Its branch is not on the remote yet, so there is nothing to fetch and diff.
+Click **Open worktree** to review it where its agent worked, when that
+worktree is on this machine.
+
+### Check out branch says my checkout has uncommitted changes
+
+It never stashes, resets or discards anything. Commit your changes or set
+them aside first, then check out again.
+
+### Connect to the hub says no hub serves on this machine
+
+The first `itervox` daemon started without `--no-hub` serves the hub. Start
+one, then connect.
+
+### Connect to the hub could not run itervox
+
+Set `itervox.crew.itervoxPath` to your `itervox` binary (the warning offers
+**Open settings**), then connect again.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Answer agents that are waiting on you" description="The same list on the dashboard, the terminal and the desktop app." href="/guides/needs-you/" />
+  <LinkCard title="Review an agent's changes" description="The dashboard's Changes tab and what a review does." href="/guides/change-review/" />
+  <LinkCard title="See your agents as a pixel crew" description="The Floor and what its animations mean." href="/guides/crew-mode/" />
+  <LinkCard title="See every project in one place" description="The hub the editor can connect to." href="/guides/hub/" />
+</CardGrid>

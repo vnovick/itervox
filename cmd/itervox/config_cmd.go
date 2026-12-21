@@ -171,6 +171,26 @@ func renderRunModes(modes []profileRunMode) string {
 	return b.String()
 }
 
+// isolationAlreadyRefused reports whether workflow, as it is now, is refused
+// for process isolation in directory mode (config.ErrIsolationInDirectoryMode).
+func isolationAlreadyRefused(workflow string) bool {
+	_, err := config.Load(workflow)
+	return errors.Is(err, config.ErrIsolationInDirectoryMode)
+}
+
+// loadAfterChange loads workflow as the daemon does, after a settings
+// change. A refusal of process isolation in directory mode the workflow
+// already had before the change (alreadyRefused) is not the change's
+// doing, so the rest of the load decides: a project only itervox run uses
+// may work that way, and the daemon refuses it at its own start.
+func loadAfterChange(workflow string, alreadyRefused bool) (*config.Config, error) {
+	cfg, err := config.Load(workflow)
+	if alreadyRefused && errors.Is(err, config.ErrIsolationInDirectoryMode) {
+		return config.LoadWith(workflow, config.LoadOptions{OwnWorkspaces: true})
+	}
+	return cfg, err
+}
+
 // configSet sets (value != nil) or removes a key in a settings file, then
 // loads the workflow with it; a change the workflow does not load with is
 // undone.
@@ -189,6 +209,7 @@ func configSet(workflow, layer string, key string, value any, out, errOut io.Wri
 		_, _ = fmt.Fprintf(errOut, "itervox config %s: %v\n", verb, readErr)
 		return 1
 	}
+	alreadyRefused := isolationAlreadyRefused(workflow)
 	if err := config.SetSetting(path, key, value); err != nil {
 		_, _ = fmt.Fprintf(errOut, "itervox config %s: %v\n", verb, err)
 		return 1
@@ -196,7 +217,7 @@ func configSet(workflow, layer string, key string, value any, out, errOut io.Wri
 	var effective *config.Setting
 	var shadowsFront bool
 	if _, statErr := os.Stat(workflow); statErr == nil {
-		cfg, err := config.Load(workflow)
+		cfg, err := loadAfterChange(workflow, alreadyRefused)
 		if err != nil {
 			if rerr := restoreSettingsFile(path, before, readErr == nil); rerr != nil {
 				_, _ = fmt.Fprintf(errOut, "itervox config %s: %s does not load with this change (%v), and restoring %s failed: %v; the file still holds the change\n", verb, workflow, err, path, rerr)

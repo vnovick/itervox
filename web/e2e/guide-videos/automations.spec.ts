@@ -57,7 +57,7 @@ defineGuideVideo('automations', {
   caption:
     'Add a cron automation that runs the qa profile on issues in Ready for QA, save it, and watch it fire.',
   targetGuide: 'site/src/content/docs/guides/automations.mdx',
-  targetSection: 'Dashboard',
+  targetSection: 'Add an automation',
   readme: true,
   scenario: live.scenario,
   route: '/',

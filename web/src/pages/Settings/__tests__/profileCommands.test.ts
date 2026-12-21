@@ -124,4 +124,18 @@ describe('FE-3: agent-action options track the canonical schema', () => {
     const result = normalizeAllowedActions(['comment', 'merge_pr'], ['comment', 'merge_pr']);
     expect(result).toContain('merge_pr');
   });
+
+  it('offers the read-only research action and keeps it on save', () => {
+    expect(AllowedAgentActionSchema.options).toContain('research');
+    const option = AGENT_ACTION_OPTIONS.find((o) => o.id === 'research');
+    expect(option?.label).toBe('Research related work');
+    expect(option?.description).toContain('read-only');
+    expect(option?.description).toContain('untrusted data');
+    expect(normalizeAllowedActions(['research', 'comment'], ['comment', 'research'])).toEqual([
+      'comment',
+      'research',
+    ]);
+    // A daemon that does not support it yet: not offered, not saved.
+    expect(normalizeAllowedActions(['research'], ['comment'])).toEqual([]);
+  });
 });

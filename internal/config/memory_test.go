@@ -64,9 +64,12 @@ func TestMemoryConfigRoundTrip(t *testing.T) {
 	off := hy
 	off.Enabled = false
 	assert.False(t, off.HybridSearch())
+	assert.True(t, off.HybridConfigured(), "related work's embeddings do not need memory on")
 	bm := hy
 	bm.Search = "bm25"
 	assert.False(t, bm.HybridSearch(), "an endpoint alone does not turn embeddings on")
+	assert.False(t, bm.HybridConfigured())
+	assert.False(t, noEndpoint.HybridConfigured())
 }
 
 // TestMemorySettingsLayered (memory search): memory is a layered section, so

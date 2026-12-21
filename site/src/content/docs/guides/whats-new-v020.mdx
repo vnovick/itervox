@@ -1,15 +1,65 @@
 ---
-title: What's New in v0.2.0
+title: What's new in 0.2
 description: Automations, agent profiles, daemon actions, skills inventory, retry controls, and recommendations dashboard — everything new in Itervox v0.2.0.
 sidebar:
-  order: 1
+  label: What's new in 0.2
 ---
 
 import { Image } from 'astro:assets';
+import { Steps } from '@astrojs/starlight/components';
 
-Itervox v0.2.0 is the biggest release since launch. It adds event-driven automations, a richer agent profile system with daemon-backed actions, a capabilities and skills inventory dashboard, and retry/rate-limit controls — all manageable from the web UI without editing YAML.
+Itervox 0.2.0 is the biggest release since launch. It adds event-driven automations, a richer agent profile system with daemon-backed actions, a capabilities and skills inventory dashboard, and retry/rate-limit controls — all manageable from the web UI without editing YAML. This page is a record of that release; screenshots show the dashboard as it looked then.
 
-## TL;DR — what shipped
+## At a glance
+
+- **Automations.** Run an agent profile on a schedule or when something happens.
+  → [Automate work with triggers and schedules](/guides/automations/)
+- **Agent profiles with daemon actions.** Profiles get file-backed `SOUL.md` and
+  `INSTRUCTIONS.md`, and narrow actions such as commenting or moving an issue.
+  → [Give agents roles with profiles](/guides/agent-profiles/)
+- **Workflow schema 2.** Profile prompts move out of `WORKFLOW.md`.
+  → [Upgrade from 0.1 to 0.2](/guides/migration-v01-to-v02/)
+- **Agent handoff.** Each run leaves a note for the next agent.
+  → [Pass work from one agent to the next](/guides/agent-handoff/)
+- **Skills inventory and recommendations.**
+  → [See what your agents can do](/guides/skills-inventory/)
+- **The automation queue, the Deps tab and status history** on the dashboard.
+  → [See why an automation is waiting](/guides/automation-queue/),
+  [See what blocks what](/guides/dashboard-deps/),
+  [See how an issue moved](/guides/status-history/)
+- **A built-in merge bot** with a guarded `merge_pr` action.
+  → [The built-in merge-bot profile](/guides/agent-profiles/#built-in-merge-bot-profile)
+- **Several daemons side by side,** and `itervox doctor` to check a setup.
+  → [Running two daemons](#running-two-itervox-daemons-in-parallel-multi-repo-workflows)
+
+Upgrading from 0.1 needs the schema 2 migration, and `workspace.auto_clear`
+changed meaning. See the [upgrade steps](#upgrade-steps).
+
+## Upgrade steps
+
+<Steps>
+
+1. **Install the new version.**
+
+2. **Move to workflow schema 2.** The daemon refuses to start a 0.1
+   `WORKFLOW.md`. Run `itervox init --update --workflow WORKFLOW.md`; it
+   writes `WORKFLOW.md.bak`, moves each inline profile prompt into
+   `INSTRUCTIONS.md` and writes a starter `SOUL.md`.
+   → [Upgrade from 0.1 to 0.2](/guides/migration-v01-to-v02/)
+
+3. **Check `workspace.auto_clear`.** It now clears a workspace only when the
+   issue reaches a terminal state, not after every successful run.
+   → [Workspace clear is now terminal-state-only](#workspace-clear-is-now-terminal-state-only-breaking)
+
+4. **Optional: let the OS pick the port.** `itervox init --update --server-port 0`
+   moves an existing project to the new `server.port: 0` default, so several
+   daemons can run side by side.
+
+5. **Run `itervox doctor`** to check the workflow before you start the daemon.
+
+</Steps>
+
+## Everything that shipped
 
 - **10 automation triggers** including new `pr_merged` (fires after a successful daemon-side `merge_pr` action) and `body_contains` / `body_regex` filters on `tracker_comment_added`.
 - **Built-in `merge-bot` profile + `merge_pr` agent action** — embedded in the binary; `gh pr merge` with required-check, block-label, and mergeable-state guards.
@@ -18,7 +68,7 @@ Itervox v0.2.0 is the biggest release since launch. It adds event-driven automat
 - **Pidfile + HEARTBEAT.md cleanup on shutdown**; refuse-to-start when a previous daemon is alive.
 - **`itervox doctor`** preflight subcommand with port-collision, stale-heartbeat, dashboard reachability, binary-drift, and built-in profile-list checks. `--clear-startup-error` flag for the "I already fixed it" workflow.
 - **`itervox init --update --server-port <n>`** migration flag.
-- **Profile evals suite foundation (P1.a)** — `internal/evals` + `make evals-fast` chained into `make verify` so prompt regressions break the build.
+- **Profile evals suite foundation** — `internal/evals` + `make evals-fast` chained into `make verify` so prompt regressions break the build.
 - **`pause_dispatch_when_any_in_state`** + **`prefer_high_outdegree`** dispatch knobs.
 - **Transport-error classifier** (`agent.transport_error_patterns`).
 - **Queue persistence v2 envelope** (`schema_version` + `daemon_instance_id` + `payload_sha256`; corruption goes to `.quarantine`).
@@ -118,7 +168,7 @@ for the full rules and a cron example.
 
 ### Automation release boundary
 
-v0.2.0 automations are single-profile helper runs. They are not advertised as deterministic downstream workflow orchestration. In particular, v0.2.0 does not ship fatal post-change gates, automation skip-decision logs, schedule run-now/next-fire operations, label-to-profile routing, reserved automation slots, generic/editable blocker predicates, full DAG scheduling, structured gate artifacts, PR-check triggers, cost caps, or native multi-step planner/debate workflow execution. Use the documented examples as starter automation patterns, not as production MindWar/Stories-style autonomy templates.
+v0.2.0 automations are single-profile helper runs. They are not advertised as deterministic downstream workflow orchestration. In particular, v0.2.0 does not ship fatal post-change gates, automation skip-decision logs, schedule run-now/next-fire operations, label-to-profile routing, reserved automation slots, generic/editable blocker predicates, full DAG scheduling, structured gate artifacts, PR-check triggers, cost caps, or native multi-step planner/debate workflow execution. Use the documented examples as starter automation patterns, not as production autonomy templates. (Several of these have shipped since; see the [Automations guide](/guides/automations/#what-automations-dont-do-yet) for what automations do today.)
 
 See the [Automations guide](/guides/automations/) for the full configuration reference, filter syntax, and prompt variables. Runtime guides are also available for the [Automation Queue](/guides/automation-queue/), [Dependency Management](/guides/dependency-management/), [Dashboard Deps](/guides/dashboard-deps/), and [Issue Status History](/guides/status-history/).
 
@@ -291,7 +341,7 @@ running side by side. v0.2.0 changes the defaults so this just works:
   strings is now `info:` (informational); only the "dev binary vs stable
   release" case is treated as ERROR. Setting `$ITERVOX_BIN` to the
   running binary downgrades drift to `info:` because hooks (via the
-  workspace allowlist, P0-F) inherit the env var and ignore PATH.
+  workspace allowlist) inherit the env var and ignore PATH.
 - **`itervox doctor --clear-startup-error`** removes
   `.itervox/STARTUP_ERROR.md` for the "I already fixed the root cause"
   workflow.
@@ -353,7 +403,7 @@ When ANY tracked issue is in one of the listed states (case-insensitive), no new
 
 Automation queue writes are now wrapped in a versioned envelope (`schema_version`, `daemon_instance_id`, `payload`, `payload_sha256`). Mismatched envelopes move to `automation_queue.json.quarantine` instead of being silently consumed. Legacy v1 raw payloads are still read via fallback.
 
-### Profile evals suite (P1.a foundation)
+### Profile evals suite (foundation)
 
 A new `internal/evals` package + `make evals-fast` target gates merge-bot prompt regressions on every `make verify`. Six merge-bot scenarios live under `internal/evals/fixtures/merge-bot/` — the green-CI happy path plus the five refusal/selection edges (red CI with approval, block label, wrong marker phrase, multiple matching PRs, no matching PR) — and a two-scenario `reviewer` suite locks the producer side of the merge handshake (the `/ai-approved` marker on approve, numbered failures + `move_state` on reject). Each scenario is an `input.yaml` / `expected.yaml` / `recording.jsonl` triple. The recordings are hand-authored behavioral contracts for now; live mode (real Claude/Codex API calls to record and refresh transcripts, plus phrase-absence assertions) is follow-up work, and the report flags any recording older than its sources as stale.
 

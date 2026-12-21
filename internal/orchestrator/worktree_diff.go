@@ -6,9 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -143,42 +141,37 @@ type HandoffRef struct {
 }
 
 // Handoffs lists the handoffs in identifier's worktree, oldest first (the
-// ISO8601 file-name prefix orders them). Nil when there is no worktree.
+// ISO8601 file-name prefix orders them). Nil when there is no worktree, or
+// its handoff directory is not a directory inside it (handoff_open.go).
 // Reads files only; off the event loop.
 func (o *Orchestrator) Handoffs(identifier string) []HandoffRef {
 	path, err := o.worktreePath(identifier)
 	if err != nil {
 		return nil
 	}
-	dir := filepath.Join(path, HandoffDirRelPath)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+	root, names := listHandoffs(path, func(n string) bool { return strings.HasSuffix(n, ".md") })
+	if root == nil {
 		return nil
 	}
-	var names []string
-	for _, e := range entries {
-		if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".md") {
-			names = append(names, e.Name())
-		}
-	}
-	sort.Strings(names)
+	defer func() { _ = root.Close() }()
 	names = names[max(0, len(names)-maxHandoffRefs):]
 	refs := make([]HandoffRef, 0, len(names))
 	for _, n := range names {
 		refs = append(refs, HandoffRef{
 			Path:    HandoffDirRelPath + "/" + n,
-			Title:   handoffTitle(filepath.Join(dir, n), n),
+			Title:   handoffTitle(root, n),
 			Partial: strings.HasSuffix(n, ".partial.md"),
 		})
 	}
 	return refs
 }
 
-// handoffTitle returns the first Markdown heading of the file's head.
-func handoffTitle(path, fallback string) string {
-	f, err := os.Open(path)
+// handoffTitle returns the first Markdown heading of the head of the
+// handoff name (read through root, as openInRoot reads), else name.
+func handoffTitle(root *os.Root, name string) string {
+	f, err := openInRoot(root, HandoffDirRelPath+"/"+name, false)
 	if err != nil {
-		return fallback
+		return name
 	}
 	defer func() { _ = f.Close() }()
 	sc := bufio.NewScanner(io.LimitReader(f, handoffTitleScanBytes))
@@ -190,5 +183,5 @@ func handoffTitle(path, fallback string) string {
 			}
 		}
 	}
-	return fallback
+	return name
 }

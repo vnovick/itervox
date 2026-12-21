@@ -135,7 +135,13 @@ func (h *Hub) routes() chi.Router {
 		http.Redirect(w, r, "/hub/", http.StatusFound)
 	})
 	r.Get("/hub/api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "hub": true})
+		// pid and startedAt repeat hub.lock's, so a client that read the lock
+		// can tell this hub from another process now answering at the lock's
+		// address (a hub killed before it emptied the lock) before it sends
+		// a token. Neither is secret.
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status": "ok", "hub": true, "pid": h.self.PID, "startedAt": h.self.StartedAt,
+		})
 	})
 	r.Post("/hub/api/v1/pairing/exchange", h.handlePairingExchange)
 	// The read-only live terminal's socket (terminal.go): no bearer (a

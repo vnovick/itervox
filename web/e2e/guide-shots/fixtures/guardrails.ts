@@ -54,6 +54,26 @@ export const deployScenario: Scenario = {
   logs: {},
 };
 
+/**
+ * A rules file changed while two agents ran: the dashboard's policy-change
+ * banner (operators and admins), with the possibly-an-agent warning.
+ */
+export const policyScenario: Scenario = {
+  ...deployScenario,
+  snapshot: makeSnapshot({
+    capabilities: ['run_context'],
+    maxConcurrentAgents: 3,
+    running: deployScenario.snapshot.running,
+    policyChanged: {
+      at: T,
+      source: 'config_watcher',
+      files: ['.itervox/rules.json'],
+      runIds: ['run-DEMO-4', 'run-DEMO-2'],
+      possiblyAgent: true,
+    },
+  }),
+};
+
 export function deployMocks(api: MockApiHandle): void {
   quietIssuePanels(api);
   fixed(

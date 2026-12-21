@@ -103,6 +103,19 @@ func TestLegacyRejectionStillSuppressesBothWays(t *testing.T) {
 	res, err := s.ProposeLesson(NewLessonEntry(opposite, TemplateDraft(opposite)), ProposeOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, LessonSuppressed, res.Outcome)
+
+	// A rewording has other words, so another fingerprint: only the
+	// near-duplicate match catches it, both ways, and auto-approval never
+	// brings it back.
+	approve := ProposeOptions{Scope: ScopeProject, AutoApprove: map[Scope]bool{ScopeProject: true, ScopePrivate: true}}
+	for _, reworded := range []string{"Do not round the totals to the nearest cent.", "Round the totals to the nearest cent."} {
+		require.NotEqual(t, LessonFingerprint(corr), LessonFingerprint(reworded), reworded)
+		assert.Equal(t, LessonSuppressed, precheck(t, s, reworded), reworded)
+		c := lessonCandidate(reworded)
+		res, err := s.ProposeLesson(NewLessonEntry(c, TemplateDraft(c)), approve)
+		require.NoError(t, err)
+		assert.Equal(t, LessonSuppressed, res.Outcome, reworded)
+	}
 }
 
 // TestContradictingCorrectionIsANewLesson: a correction that contradicts

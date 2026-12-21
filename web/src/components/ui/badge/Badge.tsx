@@ -12,7 +12,7 @@ interface BadgeProps {
   children: React.ReactNode;
 }
 
-// Soft tints reuse the `.pill-*` tone classes from index.css.
+// Soft tints reuse the `.pill-*` tone classes (@itervox/ui surfaces.css).
 const LIGHT_CLASS: Record<BadgeColor, string> = {
   primary: 'pill-accent',
   success: 'pill-ok',

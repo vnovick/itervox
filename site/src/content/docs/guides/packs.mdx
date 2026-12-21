@@ -1,30 +1,84 @@
 ---
-title: Packs
-description: Install a ready-made agent crew (profiles, playbooks, rules, skills and MCP servers) into a project, bounded by a permissions envelope, on every backend.
+title: Share agent setups as packs
+description: Install profiles, skills, playbooks, rules and MCP servers as one versioned, checked pack.
 sidebar:
-  order: 12
+  label: Packs
+  badge: { text: New, variant: tip }
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideVideo from '../../../components/GuideVideo.astro';
 
-A **pack** is a directory, or a zip of one, with an `itervox-pack.jsonc` manifest. It adds profiles, playbooks, rules, skills and MCP servers to a project, and a **permissions envelope** the daemon enforces around the pack's agents. One pack runs on Claude Code, Codex, Cursor CLI, OpenCode and omp: Itervox delivers each part the way each CLI reads it. The format is in the [pack design](https://github.com/vnovick/itervox/blob/main/docs/design/packs.md) and the [manifest schema](https://itervox.dev/schema/pack.schema.json).
-
-## Install and enable
-
-```bash
-itervox pack validate ./acme-secfix          # or a .zip
-itervox pack install ./acme-secfix           # shows the envelope, verify commands, MCP servers and tools, then asks
-itervox pack enable acme/secfix@^1.2         # adds it to .itervox/settings.jsonc
-itervox pack list                            # --json for scripts
-```
+A *pack* is a ready-made agent setup in one directory, or a zip of one: profiles, playbooks, rules, skills and MCP servers. It also carries a *permissions envelope*, the limits the daemon enforces around the pack's agents. One pack runs on Claude Code, Codex, Cursor CLI, OpenCode and omp: Itervox delivers each part the way each CLI reads it.
 
 <GuideVideo name="cli/packs" title="Install a pack" caption="itervox pack validate, install (the permissions envelope and verify commands are shown before you say yes), enable, list, and the lock file." />
 
-`install` asks before it writes anything; without a terminal pass `--yes`. `enable` takes `--profiles fixer,reviewer` to enable only some of the pack's profiles (all by default) and `--local` to write `.itervox/settings.local.jsonc` instead. `itervox pack disable acme/secfix` takes the entry out again; the installed files stay until `itervox pack remove acme/secfix@1.2.0`.
+<Aside type="tip" title="In short">
+- **You need** a pack directory or zip with an `itervox-pack.jsonc` manifest, or make one with `itervox pack new`.
+- **Find it** in the terminal: `itervox pack`. Enabled packs are the `packs` list in `.itervox/settings.jsonc`.
+- **Remember:** commit `.itervox/packs/` and `.itervox/packs.lock.json`, so the whole team runs the same checked bytes.
+</Aside>
 
-`install` copies the pack to `.itervox/packs/<publisher>/<name>/<version>/` and records the SHA-256 of every file in `.itervox/packs.lock.json`. Commit both, so the whole team runs the same bytes. The daemon refuses a pack whose files no longer match the lock, and runs only use the bytes it checked when it loaded the configuration.
+The format is in the [pack design](https://github.com/vnovick/itervox/blob/main/docs/design/packs.md) and the [manifest schema](https://itervox.dev/schema/pack.schema.json).
+
+## Install and enable a pack
+
+<Steps>
+
+1. Check the pack:
+
+   ```bash
+   itervox pack validate ./acme-secfix          # or a .zip
+   ```
+
+2. Install it. Itervox shows the envelope, the exact verify commands, the MCP servers and the tools the pack needs, then asks before it writes anything:
+
+   ```bash
+   itervox pack install ./acme-secfix
+   ```
+
+   Without a terminal, pass `--yes`.
+
+3. Enable it, with the versions you accept:
+
+   ```bash
+   itervox pack enable acme/secfix@^1.2
+   ```
+
+   ```text
+   Enabled acme/secfix (^1.2) in .itervox/settings.jsonc.
+   A running daemon reloads it within a few seconds (it watches the settings files).
+   ```
+
+4. List what is installed and enabled (`--json` for scripts):
+
+   ```bash
+   itervox pack list
+   ```
+
+5. Commit `.itervox/packs/` and `.itervox/packs.lock.json`.
+
+</Steps>
+
+- `enable` takes `--profiles fixer,reviewer` to enable only some of the pack's profiles (all by default), and `--local` to write `.itervox/settings.local.jsonc` instead.
+- `install` copies the pack to `.itervox/packs/<publisher>/<name>/<version>/` and records the SHA-256 of every file in `.itervox/packs.lock.json`.
+- The daemon refuses a pack whose files no longer match the lock, and runs only use the bytes it checked when it loaded the configuration.
 
 The pack's profiles appear as `<packname>.<profile>` (`secfix.fixer`), its playbooks as `<packname>.<name>`, and its rule ids get the `<packname>.` prefix. A project profile, playbook or rule with the same full name wins. See [`packs` in the configuration reference](/configuration/#packs) for the entry fields.
+
+## Use a pack's profiles
+
+<Steps>
+
+1. Open an issue on the dashboard.
+
+2. Pick the pack's profile, such as `secfix.fixer`, in **Agent Profile**. Automations and New task offer it too.
+
+3. The issue's next run uses it. Itervox delivers the pack's skills and MCP servers to that run (see [How it works](#how-it-works)).
+
+</Steps>
+
+The dashboard cannot edit or delete a pack's profile: its files live in the installed pack, which the lock pins. To change one, add a project profile with the same name in `WORKFLOW.md` (it wins), or disable the pack.
 
 ## Write a pack
 
@@ -36,17 +90,84 @@ itervox pack schema > pack.schema.json              # the manifest JSON Schema
 
 `new` writes into a directory that does not exist yet or is empty, and its output passes `validate`. The manifest's `$schema` points at the [published schema](https://itervox.dev/schema/pack.schema.json), so an editor completes and checks the keys.
 
-## Permissions envelope
+## Import an existing plugin or rules
 
-The manifest's `permissions` block (`isolation`, `egress`, `egress_allow`, `egress_defaults`, `push`, `permission_mode`, `allowed_actions`, `lanes`) is the default for the pack's profiles and a ceiling. Project settings that would loosen it, such as `isolation: none`, `push: agent` or `permission_mode: bypass` on a pack profile, fail the load with an error that names the pack and the key. The full list is in the [configuration reference](/configuration/#packs).
+```bash
+itervox pack import ./my-claude-plugin --out ./my-pack --name acme/helper
+itervox pack import ./repo --out ./repo-pack --agents-md rules
+itervox pack import ./plugin.zip --dry-run
+```
 
-To loosen it on purpose, set `override_permissions: true` on the pack's entry in `.itervox/settings.local.jsonc`. Set to `true` in any other settings file it is a load error, so a committed file cannot turn it on for the team (the same holds for `cursor_approve_repo_mcps`). `itervox doctor` shows it, and each run it applies to is marked in run history.
+`--version X.Y.Z` sets the pack's version (default: the source's, else `0.1.0`). `import` detects and converts:
 
-## Where a run came from
+| Source | Becomes |
+|---|---|
+| Claude Code plugin (`.claude-plugin/plugin.json`) | manifest name, version, description, author, license |
+| `agents/*.md` (Claude Code, OpenCode) | a profile each: body → `INSTRUCTIONS.md`, description → a generated `SOUL.md`, model → `models.<backend>` |
+| `skills/*/SKILL.md`, `.agents/skills`, `.codex/skills`, `.opencode/skills` | skills |
+| `commands/*.md`, `.opencode/commands` | playbooks |
+| `.mcp.json`, `opencode.json` `mcp` (local servers) | `mcp.jsonc`, variable names kept, values dropped |
+| `.cursor/rules/**/*.mdc` | `rules.json` entries |
+| `AGENTS.md` | `INSTRUCTIONS.md` text (default) or `rules.json` entries (`--agents-md rules`) |
+| hooks, plugins, remote MCP servers, Codex `.toml` agents and config | not imported; listed in the report |
 
-Each run of a pack profile records the pack (`pack`, as `name@version`) and the lock hash of its files (`packLockHash`) in run history, plus `packOverridePermissions` when the local layer loosened the envelope. The pack is also part of the run's [prompt version](/guides/repo-analysis/#prompt-versions).
+The pack gets a conservative envelope (`isolation: process`, `push: daemon`, `permission_mode: sandbox`, `egress: allowlist` with the defaults only). Anything that looks like a credential is redacted, and the report lists what was imported, what was dropped and what to review. The output is validated before it is written; `--dry-run` writes nothing. Then review it, `itervox pack validate` it and `itervox pack install` it.
 
-## Skills
+## Update a pack
+
+<Steps>
+
+1. Read the pack again from its source:
+
+   ```bash
+   itervox pack update acme/secfix
+   ```
+
+2. Review the newer version it shows, and say yes (or pass `--yes`).
+
+3. Once the old version is no longer needed, remove it: `itervox pack remove acme/secfix@1.2.0`.
+
+</Steps>
+
+`update` reads the pack from the source the lock recorded for its newest installed version. A newer version inside the range the project enables is installed next to the old one (the lock is rewritten atomically); the range then picks it on the next reload. A newer version outside the range is refused: widen the range first with `itervox pack enable acme/secfix@^2`.
+
+## Disable or remove a pack
+
+- `itervox pack disable acme/secfix` takes the entry out of the settings file (`--local` for `.itervox/settings.local.jsonc`). The installed files stay.
+- `itervox pack remove acme/secfix@1.2.0` removes that installed version. It refuses the version an enabled range selects: disable the pack first.
+
+Installed versions are immutable: installing a version that is already installed with other files is refused, so remove it first.
+
+## Loosen a pack's envelope
+
+The manifest's `permissions` block (`isolation`, `egress`, `egress_allow`, `egress_defaults`, `push`, `permission_mode`, `allowed_actions`, `lanes`) is the default for the pack's profiles **and a ceiling**. Project settings that would loosen it, such as `isolation: none`, `push: agent` or `permission_mode: bypass` on a pack profile, fail the load with an error that names the pack and the key. The full list is in the [configuration reference](/configuration/#packs). A pack whose envelope sets `isolation: process` needs worktree mode (`workspace.worktree: true`), like any sandboxed profile: in directory mode the load fails (see [Process isolation](/guides/isolation/#isolation-process-fails-to-load-in-directory-mode)).
+
+<Aside type="caution">
+To loosen it on purpose, set `override_permissions: true` on the pack's entry in `.itervox/settings.local.jsonc`. The pack's agents then run with fewer limits than its author set. Set to `true` in any other settings file it is a load error, so a committed file cannot turn it on for the team (the same holds for `cursor_approve_repo_mcps`). `itervox doctor` shows it, and each run it applies to is marked in run history.
+</Aside>
+
+## Check packs with doctor
+
+`itervox doctor` has a **Packs** section for every enabled pack. It reports:
+
+- no installed version in the enabled range;
+- files that no longer match the lock;
+- a daemon version outside the pack's `itervox` range;
+- required tools not on `PATH`, and required variables not set;
+- a tracker the pack does not work with;
+- a pack profile on a backend the pack does not list;
+- MCP delivery problems (below);
+- `override_permissions` or `cursor_approve_repo_mcps` when the local layer turns them on.
+
+A pack the daemon would refuse (no matching version, a lock mismatch, an incompatible daemon version) makes `doctor` exit 1.
+
+## How it works
+
+1. **Install** copies the pack and locks every file's hash. Nothing from the pack runs.
+2. **Load**: the daemon checks the installed files against the lock, adds the pack's profiles, playbooks and rules, and applies the envelope.
+3. **Run**: before a run of a pack profile, the worker delivers its skills and MCP servers the way the run's CLI reads them, and removes them when the run ends.
+
+### Skills
 
 A pack keeps one copy of each skill (`skills/<name>/SKILL.md`). Before a run of one of the pack's profiles, the worker writes the profile's skills into the issue's worktree as `<packname>.<skill>`, under both `.agents/skills/` (Codex, Cursor CLI, OpenCode) and `.claude/skills/` (Claude Code, Cursor CLI, OpenCode). It adds those paths to the repository's `info/exclude`, so they are never committed, and removes them when the run ends, also after a failure, a stall or a stop.
 
@@ -54,7 +175,7 @@ A skill never overwrites one of the project's own: if the worktree already has `
 
 A backend the manifest lists as `inlined` gets no files. Instead the prompt gets a `## Skills` block with each skill's name, description and the path of its `SKILL.md` in the installed pack, which the agent reads when it needs it. The block is part of the run's prompt digest; runs without it keep the digest they had.
 
-## MCP servers
+### MCP servers
 
 `mcp.jsonc` holds neutral definitions. `env` lists variable names only, and a trailing `?` marks one optional:
 
@@ -72,53 +193,72 @@ Each server is named `<packname>_<server>` (`secfix_osv`), which every backend a
 | Codex | `-c mcp_servers.<name>.command=…`, `.args=…` and `.env_vars=[…]` (variables forwarded by name). |
 | OpenCode | `OPENCODE_CONFIG_CONTENT` in the agent's environment: `mcp.servers.<name>` with `type: local`, the command as an array and `environment` values as `{env:NAME}`. A value the daemon's environment already sets is kept and extended. |
 | Cursor CLI | The worktree's `.cursor/mcp.json` (values as `${env:NAME}`), kept out of commits and removed after the run, plus `--approve-mcps`. |
-| omp | The worktree's `.omp/mcp.json` (`mcpServers`, values as `${NAME}`), kept out of commits and removed after the run. omp loads its project MCP file without asking, so no flag is passed; when the repository has its own `.omp/mcp.json`, the pack's servers are merged into a copy of it (hidden from `git add`) and the repository's file is restored afterwards: omp would start the repository's servers anyway. |
+| omp | The worktree's `.omp/mcp.json` (`mcpServers`, values as `${NAME}`), kept out of commits and removed after the run. omp loads its project MCP file without asking, so no flag is passed. When the repository has its own `.omp/mcp.json`, the pack's servers are merged into a copy of it (hidden from `git add`) and the repository's file is restored afterwards: omp would start the repository's servers anyway. |
 
 No variable value is written into a file or onto a command line: each CLI reads it from its own environment, which it inherits from the daemon. A run is refused before the agent starts when a required (no `?`) variable is missing from the daemon's environment, or when `push: daemon` removes it. MCP servers are delivered to local runs only; on an SSH worker host the run is refused.
 
-**Cursor CLI and the repository's own servers.** `--approve-mcps` approves every server in `.cursor/mcp.json`. If the repository has its own file, approving would also start the repository's servers in an unattended run, so a pack profile that needs MCP servers is refused on Cursor CLI. A project that trusts its own servers can set `cursor_approve_repo_mcps: true` on the pack's entry in `.itervox/settings.local.jsonc`; the run then merges the pack's servers into a copy of the file (hidden from `git add`) and restores the repository's file afterwards.
+**Cursor CLI and the repository's own servers.** `--approve-mcps` approves every server in `.cursor/mcp.json`. If the repository has its own file, approving would also start the repository's servers in an unattended run, so a pack profile that needs MCP servers is refused on Cursor CLI. A project that trusts its own servers can set `cursor_approve_repo_mcps: true` on the pack's entry in `.itervox/settings.local.jsonc`. The run then merges the pack's servers into a copy of the file (hidden from `git add`) and restores the repository's file afterwards.
 
 `itervox doctor` lists each of these refusals before any run: a listed backend with no route, the Cursor case, SSH workers, and missing variables.
 
-## Doctor
-
-`itervox doctor` has a **Packs** section for every enabled pack: no installed version in the enabled range, files that no longer match the lock, a daemon version outside the pack's `itervox` range, required tools not on `PATH` and required variables not set, a tracker the pack does not work with, a pack profile on a backend the pack does not list, MCP delivery problems, and `override_permissions` or `cursor_approve_repo_mcps` when the local layer turns them on. A pack the daemon would refuse (no matching version, a lock mismatch, an incompatible daemon version) makes `doctor` exit 1.
-
-## Models and flags per backend
+### Models and flags per backend
 
 A pack profile's `models.<backend>` and `args.<backend>` build its command on every backend the pack lists. When the issue's backend changes (you pin another backend, `rate_limited` switches it, or [`agent.backend_fallback`](/guides/backend-health/) reroutes it), the run uses the pack's command for that backend, with its model and flags. A backend the pack does not list is refused as for any profile.
 
-## Import an existing plugin or rules
+### Where a run came from
 
-```bash
-itervox pack import ./my-claude-plugin --out ./my-pack --name acme/helper
-itervox pack import ./repo --out ./repo-pack --agents-md rules
-itervox pack import ./plugin.zip --dry-run
+Each run of a pack profile records the pack (`pack`, as `name@version`) and the lock hash of its files (`packLockHash`) in run history, plus `packOverridePermissions` when the local layer loosened the envelope. The pack is also part of the run's [prompt version](/guides/repo-analysis/#prompt-versions).
+
+## Settings
+
+Enabled packs are the `packs` list in the settings files (a file sets the whole list); `itervox pack enable` and `disable` edit it:
+
+```jsonc
+// .itervox/settings.jsonc
+"packs": [{ "name": "acme/secfix", "version": "^1.2", "profiles": ["fixer", "reviewer"] }]
 ```
 
-`import` detects and converts:
+| Field | Default | What it does |
+|---|---|---|
+| `name` | *(required)* | `publisher/name` of an installed pack |
+| `version` | *(required)* | A semver range (`^1.2`, `~1.2.3`, `>=1.0 <2`, `1.2.0`); the highest installed version in it is used |
+| `profiles` | all | The pack profiles to enable |
+| `override_permissions` | `false` | Lets project settings loosen the envelope; only in `.itervox/settings.local.jsonc` |
+| `cursor_approve_repo_mcps` | `false` | Lets a pack's MCP servers reach Cursor CLI when the repository has its own `.cursor/mcp.json`; only in `.itervox/settings.local.jsonc` |
 
-| Source | Becomes |
-|---|---|
-| Claude Code plugin (`.claude-plugin/plugin.json`) | manifest name, version, description, author, license |
-| `agents/*.md` (Claude Code, OpenCode) | a profile each: body → `INSTRUCTIONS.md`, description → a generated `SOUL.md`, model → `models.<backend>` |
-| `skills/*/SKILL.md`, `.agents/skills`, `.codex/skills`, `.opencode/skills` | skills |
-| `commands/*.md`, `.opencode/commands` | playbooks |
-| `.mcp.json`, `opencode.json` `mcp` (local servers) | `mcp.jsonc`, variable names kept, values dropped |
-| `.cursor/rules/**/*.mdc` | `rules.json` entries |
-| `AGENTS.md` | `INSTRUCTIONS.md` text (default) or `rules.json` entries (`--agents-md rules`) |
-| hooks, plugins, remote MCP servers, Codex `.toml` agents and config | not imported; listed in the report |
+See [`packs`](/configuration/#packs) in the configuration reference.
 
-The pack gets a conservative envelope (`isolation: process`, `push: daemon`, `permission_mode: sandbox`, `egress: allowlist` with the defaults only). Anything that looks like a credential is redacted, and the report lists what was imported, what was dropped and what to review. The output is validated before it is written; `--dry-run` writes nothing. Then review it, `itervox pack validate` it and `itervox pack install` it.
+## Troubleshooting
 
-## Update
+### The daemon refuses the pack after I edited a file in it
 
-```bash
-itervox pack update acme/secfix
-```
+The installed files no longer match `.itervox/packs.lock.json`. Restore them from git. To change a pack, change its source, give it a new version and install that: a version is never installed again over different files.
 
-`update` reads the pack again from the source the lock recorded for its newest installed version. A newer version inside the range the project enables is shown for review and installed next to the old one (the lock is rewritten atomically); the range then picks it on the next reload. A newer version outside the range is refused: widen it with `itervox pack enable acme/secfix@^2` first. `itervox pack remove acme/secfix@1.2.0` drops the old version.
+### The config fails to load with an error naming the pack and a key
+
+A project setting loosens the pack's envelope. Remove the setting, or set `override_permissions: true` on the pack's entry in `.itervox/settings.local.jsonc` if you mean it.
+
+### A pack profile's run is refused before the agent starts
+
+Run `itervox doctor` and read the **Packs** section. Common causes: a required variable is not set in the daemon's environment, the run is on an SSH worker, the backend has no MCP route, a project skill has the same name, or Cursor CLI with the repository's own `.cursor/mcp.json`.
+
+### `pack update` refuses the new version
+
+It is outside the range you enabled. Widen it with `itervox pack enable acme/secfix@^2`, then update.
+
+### I cannot edit a pack profile on the dashboard
+
+That is by design. Add a project profile with the same name in `WORKFLOW.md`, or disable the pack.
 
 ## Not yet
 
 Signatures and a registry, licence checks, a project-wide `permission_mode`, and a pack's `automations.jsonc` and `evals/` (validated and recorded, not wired in) come later.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Agent profiles" description="What a pack's profiles are made of." href="/guides/agent-profiles/" />
+  <LinkCard title="Playbooks and steering" description="The playbooks a pack can bring." href="/guides/playbooks/" />
+  <LinkCard title="Process isolation" description="The isolation and egress limits an envelope sets." href="/guides/isolation/" />
+  <LinkCard title="Permissions and rules" description="Permission modes and the rules a pack can add." href="/guides/agent-permissions/" />
+</CardGrid>

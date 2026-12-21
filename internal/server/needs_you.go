@@ -11,7 +11,9 @@ import (
 // a person, oldest first, each with the one question or approval it waits
 // on and since when. It is derived from the snapshot's input-required rows
 // (no event-loop state of its own): a waiting question, a guardrail
-// approval and a held pipeline push (guardrails.lanes.human). Answered
+// approval and a held pipeline push (guardrails.lanes.human); and from its
+// needs-person items (#389): something a person should look at while the
+// issue stays eligible to run (only a PR lane's round cap raises one). Answered
 // questions that are only resuming (pending_input_resume) wait on nobody
 // and are left out. The dashboard lane, `itervox watch` and the desktop app
 // (directly or through the hub's copy of GET /api/v1/summary) all read it.
@@ -21,6 +23,10 @@ const (
 	NeedsYouQuestion       = "question"
 	NeedsYouApproval       = "approval"
 	NeedsYouPipelineChange = "pipeline-change"
+	// NeedsYouNeedsPerson is a needs-person item (#389): no run waits on
+	// it; a person reads it and dismisses it
+	// (POST /api/v1/issues/{identifier}/needs-person/{key}/dismiss).
+	NeedsYouNeedsPerson = "needs-person"
 )
 
 // needsYouSummaryRunes caps a row's one-line summary.
@@ -36,7 +42,7 @@ const needsYouSentinel = "<!-- itervox:needs-input -->"
 
 // NeedsYouRow is one item of the "Needs you" lane.
 type NeedsYouRow struct {
-	// Kind is question, approval or pipeline-change.
+	// Kind is question, approval, pipeline-change or needs-person.
 	Kind       string `json:"kind"`
 	Identifier string `json:"identifier"`
 	// Title is the issue's title when the daemon knows it (a running issue
@@ -53,17 +59,39 @@ type NeedsYouRow struct {
 	// input-required entry's queued time, persisted with the entry). Empty
 	// when unknown; such rows sort last.
 	WaitingSince string `json:"waitingSince,omitempty"`
+	// Suggestion is a question's drafted answer, ready to send or edit.
+	Suggestion *InputSuggestionView `json:"suggestion,omitempty"`
+	// Key is a needs-person item's key (#389), the handle its dismiss route
+	// takes; empty for the other kinds.
+	Key string `json:"key,omitempty"`
 }
 
 // BuildNeedsYou derives the lane from the snapshot's input-required rows,
 // oldest first (ties by identifier). titles maps an identifier to its issue
 // title; project is the daemon's project name.
 func BuildNeedsYou(rows []InputRequiredRow, titles map[string]string, project string) []NeedsYouRow {
+	return BuildNeedsYouLane(rows, nil, titles, project)
+}
+
+// BuildNeedsYouLane is BuildNeedsYou with the snapshot's needs-person items
+// too (#389): each is a needs-person row, waiting since it was raised, its
+// summary the daemon's sentence.
+func BuildNeedsYouLane(rows []InputRequiredRow, people []NeedsPersonRow, titles map[string]string, project string) []NeedsYouRow {
 	type keyed struct {
 		row NeedsYouRow
 		at  time.Time
 	}
-	items := make([]keyed, 0, len(rows))
+	items := make([]keyed, 0, len(rows)+len(people))
+	for _, p := range people {
+		at, since := p.RaisedAt, p.RaisedAt.UTC().Format(time.RFC3339)
+		if at.IsZero() || at.Year() <= 1 {
+			at, since = time.Time{}, ""
+		}
+		items = append(items, keyed{at: at, row: NeedsYouRow{
+			Kind: NeedsYouNeedsPerson, Identifier: p.Identifier, Title: needsYouLine(titles[p.Identifier], needsYouSummaryRunes),
+			Project: project, Summary: needsYouLine(p.Text, needsYouSummaryRunes), WaitingSince: since, Key: p.Key,
+		}})
+	}
 	for _, r := range rows {
 		if r.State != "" && r.State != inputStateWaiting {
 			continue
@@ -83,6 +111,7 @@ func BuildNeedsYou(rows []InputRequiredRow, titles map[string]string, project st
 		items = append(items, keyed{at: at, row: NeedsYouRow{
 			Kind: kind, Identifier: r.Identifier, Title: needsYouLine(titles[r.Identifier], needsYouSummaryRunes),
 			Project: project, SessionID: r.SessionID, Summary: needsYouSummary(r.Context), WaitingSince: since,
+			Suggestion: questionSuggestion(kind, r.Suggestion),
 		}})
 	}
 	sort.SliceStable(items, func(i, j int) bool {
@@ -93,7 +122,10 @@ func BuildNeedsYou(rows []InputRequiredRow, titles map[string]string, project st
 		if !a.at.Equal(b.at) {
 			return a.at.Before(b.at)
 		}
-		return a.row.Identifier < b.row.Identifier
+		if a.row.Identifier != b.row.Identifier {
+			return a.row.Identifier < b.row.Identifier
+		}
+		return a.row.Key < b.row.Key
 	})
 	out := make([]NeedsYouRow, len(items))
 	for i, it := range items {
@@ -130,4 +162,15 @@ func needsYouLine(s string, n int) string {
 		return s
 	}
 	return string([]rune(s)[:n-1]) + "…"
+}
+
+// questionSuggestion is a row's drafted answer: questions only, copied so
+// the lane never shares the snapshot row's slice.
+func questionSuggestion(kind string, s *InputSuggestionView) *InputSuggestionView {
+	if s == nil || kind != NeedsYouQuestion {
+		return nil
+	}
+	c := *s
+	c.Sources = append([]string(nil), s.Sources...)
+	return &c
 }

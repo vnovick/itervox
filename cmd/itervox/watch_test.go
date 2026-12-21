@@ -229,6 +229,7 @@ func TestWatchHighlightsInputAndApprovalWithReplyCommand(t *testing.T) {
 	feed := &fakeFeed{}
 	feed.add("input_required", "ENG-3", server.FeedPayload{Profile: "coder", Backend: "claude"})
 	feed.add("input_required", "ENG-4", server.FeedPayload{Kind: "guardrail_approval"})
+	feed.add("input_suggested", "ENG-3", server.FeedPayload{Profile: "manager"})
 	d := newFakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/state":
@@ -254,6 +255,8 @@ func TestWatchHighlightsInputAndApprovalWithReplyCommand(t *testing.T) {
 		// the feed events carry the same commands
 		"ENG-3      is waiting for your input (coder · claude)  → itervox reply --url " + url + ` ENG-3 "<your answer>"`,
 		"ENG-4      wants approval to run a held command  → itervox approve --url " + url + " ENG-4",
+		// a drafted answer (suggest_input) is named, never printed in the event line
+		"ENG-3      has a drafted answer for its question (manager)",
 	} {
 		assert.Contains(t, out, want)
 	}

@@ -41,7 +41,7 @@ func clientCommand(ctx context.Context, name string, args []string, out, errOut 
 	var wf watchFlags
 	wf.register(fs)
 	follow := fs.Bool("f", false, "logs: keep following new lines")
-	reason := fs.String("reason", "", "pause (all dispatch): why, shown on the dashboard")
+	reason := fs.String("reason", "", "pause, halt, or pause <issue>: why, shown on the dashboard")
 	pauseFor := fs.Duration("for", 0, "pause (all dispatch): resume by itself after this long, e.g. 2h")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
@@ -86,18 +86,27 @@ func clientCommand(ctx context.Context, name string, args []string, out, errOut 
 	defer cancel()
 	issuePath := func() string { return "/issues/" + url.PathEscape(pos[0]) }
 	switch name {
+	case "halt": // #375
+		if len(pos) != 0 || *pauseFor != 0 {
+			return usage("usage: itervox halt [--reason r]")
+		}
+		return haltCommand(rctx, c, *reason, out, fail)
 	case "pause", "resume":
 		if len(pos) == 0 { // #213: all dispatch
 			return dispatchPauseCommand(rctx, c, name, *reason, *pauseFor, out, fail, usage)
 		}
-		if len(pos) != 1 || *reason != "" || *pauseFor != 0 {
-			return usage("usage: itervox " + name + " <issue> | itervox pause [--reason r] [--for 2h] | itervox resume")
+		if len(pos) != 1 || *pauseFor != 0 || (name == "resume" && *reason != "") {
+			return usage("usage: itervox " + name + " <issue> | itervox pause <issue> [--reason r] | itervox pause [--reason r] [--for 2h] | itervox resume")
 		}
 		endpoint, done := "/cancel", "Paused %s; its agent was stopped.\n"
 		if name == "resume" {
 			endpoint, done = "/resume", "Resumed %s.\n"
 		}
-		if err := c.request(rctx, http.MethodPost, issuePath()+endpoint, nil, nil); err != nil {
+		var body any
+		if *reason != "" { // #375: recorded on the paused issue with who asked
+			body = map[string]string{"reason": *reason}
+		}
+		if err := c.request(rctx, http.MethodPost, issuePath()+endpoint, body, nil); err != nil {
 			return fail(err)
 		}
 		_, _ = fmt.Fprintf(out, done, pos[0])

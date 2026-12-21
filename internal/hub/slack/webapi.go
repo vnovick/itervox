@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 )
 
 // Web API calls (chat.postMessage, chat.update, apps.connections.open) and
@@ -52,17 +53,22 @@ func permanent(err error) bool {
 // call POSTs body as JSON to the Web API method with token and decodes
 // the answer into out (may be nil). ok: false is an *apiError.
 func (c *Channel) call(ctx context.Context, method string, token Secret, body, out any) error {
+	return apiCall(ctx, c.http, c.apiBase, method, token, body, out)
+}
+
+// apiCall is call without a Channel (the sign-in helpers, oauth.go).
+func apiCall(ctx context.Context, hc *http.Client, base *url.URL, method string, token Secret, body, out any) error {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("slack: %s: %w", method, err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiBase.String()+method, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base.String()+method, bytes.NewReader(data))
 	if err != nil {
 		return fmt.Errorf("slack: %s: %w", method, err)
 	}
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	req.Header.Set("Authorization", "Bearer "+token.reveal())
-	resp, err := c.http.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return fmt.Errorf("slack: %s: %w", method, scrubURLError(err))
 	}
@@ -91,6 +97,18 @@ func (c *Channel) call(ctx context.Context, method string, token Secret, body, o
 		}
 	}
 	return nil
+}
+
+// apiBaseURL parses a Web API base (DefaultAPIBase, or a test server).
+func apiBaseURL(apiBase string) (*url.URL, error) {
+	if !strings.HasSuffix(apiBase, "/") {
+		apiBase += "/"
+	}
+	u, err := url.Parse(apiBase)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return nil, errors.New("slack: the Web API base is not an http(s) URL")
+	}
+	return u, nil
 }
 
 // safeCode keeps a Web API error code to its documented shape (lowercase
@@ -129,6 +147,9 @@ func (c *Channel) postMessage(ctx context.Context, channel string, msg message) 
 	body := map[string]any{"channel": channel, "text": msg.Text, "unfurl_links": false, "unfurl_media": false}
 	if len(msg.Blocks) > 0 {
 		body["blocks"] = msg.Blocks
+	}
+	if msg.ThreadTS != "" {
+		body["thread_ts"] = msg.ThreadTS
 	}
 	err := c.call(ctx, "chat.postMessage", c.cfg.BotToken, body, &out)
 	return out, err

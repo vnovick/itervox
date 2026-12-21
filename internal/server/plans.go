@@ -34,7 +34,7 @@ type PlanService interface {
 	Plan(identifier string) (issueplan.Plan, bool, error)
 	// StartPlan saves a drafting plan and starts the planner. It returns
 	// issueplan.ErrDrafting, issueplan.ErrRunLive, issueplan.ErrNoPlanner,
-	// issueplan.ErrIssueNotFound, ErrDraining or ErrBackendLimited.
+	// issueplan.ErrIssueNotFound, ErrDraining, ErrHalted or ErrBackendLimited.
 	StartPlan(ctx context.Context, identifier, note string) (issueplan.Plan, error)
 	// ApprovePlan marks the draft approved with the operator's answers
 	// (issueplan.ErrNotDraft, issueplan.ErrNoPlan).
@@ -174,7 +174,7 @@ func (s *Server) handleApprovePlan(w http.ResponseWriter, r *http.Request) {
 	moveToActive := req.MoveToActive == nil || *req.MoveToActive
 	matches, hotspots := s.planHotspotMatches(r.Context(), p)
 	out, err := cont.ContinueFromReview(r.Context(), id, ReviewContinueInput{
-		Plan: issueplan.RenderHandoff(p, matches), MoveToActive: moveToActive})
+		Plan: issueplan.RenderHandoff(p, matches), PlanChecks: p.Checks, MoveToActive: moveToActive})
 	if err != nil {
 		if rerr := s.plans.RevertApproval(id, p.Revision); rerr != nil {
 			slog.Warn("plans: could not give the plan back its draft status", "identifier", id, "error", rerr)
@@ -286,6 +286,8 @@ func writePlanError(w http.ResponseWriter, id string, err error) {
 		writeError(w, http.StatusConflict, "parent_active", "the issue is in an active state and tracker.backlog_states is empty: move it out of the active states first")
 	case errors.Is(err, ErrDraining):
 		writeError(w, http.StatusConflict, "draining", "the daemon is shutting down")
+	case errors.Is(err, ErrHalted):
+		writeError(w, http.StatusConflict, "halted", haltedMessage)
 	case errors.Is(err, ErrBackendLimited):
 		writeError(w, http.StatusServiceUnavailable, "backend_limited", err.Error())
 	default:

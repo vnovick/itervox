@@ -34,6 +34,9 @@ pub struct NeedsYouItem {
     /// The dashboard deep link that opens the issue; empty when the
     /// daemon's dashboard address is unknown (the item is shown disabled).
     pub url: String,
+    /// A drafted answer is ready for this question (suggest_input): the
+    /// dashboard the item opens shows it with Send.
+    pub drafted: bool,
 }
 
 fn item(project: &str, name: &str, base_url: Option<&str>, n: &NeedsYou) -> NeedsYouItem {
@@ -49,6 +52,7 @@ fn item(project: &str, name: &str, base_url: Option<&str>, n: &NeedsYou) -> Need
             .filter(|b| !b.is_empty())
             .map(|b| issue_deep_link(b, &n.identifier))
             .unwrap_or_default(),
+        drafted: n.has_draft(),
     }
 }
 
@@ -129,13 +133,17 @@ fn clip(s: &str, n: usize) -> String {
 }
 
 /// The menu label of `it` at `now` (Unix seconds), e.g.
-/// "2h 14m · ENG-12 · question: Which database? — web-app".
+/// "2h 14m · ENG-12 · question: Which database? — web-app", with
+/// "question, draft ready" when a drafted answer waits.
 pub fn menu_label(it: &NeedsYouItem, now: i64) -> String {
     let wait = it
         .since
         .map(|s| wait_label(now - s))
         .unwrap_or_else(|| "—".into());
     let mut label = format!("{wait} · {} · {}", it.identifier, kind_label(&it.kind));
+    if it.drafted {
+        label.push_str(", draft ready");
+    }
     if !it.summary.is_empty() {
         label.push_str(": ");
         label.push_str(&clip(&it.summary, MAX_SUMMARY_CHARS));
@@ -164,6 +172,7 @@ mod tests {
             title: String::new(),
             summary: format!("about {id}"),
             waiting_since: since.into(),
+            suggestion: None,
         }
     }
 
@@ -246,10 +255,19 @@ mod tests {
             summary: "Which database?".into(),
             since: Some(since),
             url: String::new(),
+            drafted: false,
         };
         assert_eq!(
             menu_label(&it, since + (2 * 60 + 14) * 60),
             "2h 14m · ENG-12 · question: Which database? — web-app"
+        );
+        let drafted = NeedsYouItem {
+            drafted: true,
+            ..it.clone()
+        };
+        assert_eq!(
+            menu_label(&drafted, since + (2 * 60 + 14) * 60),
+            "2h 14m · ENG-12 · question, draft ready: Which database? — web-app"
         );
         let pipeline = NeedsYouItem {
             kind: NEEDS_YOU_PIPELINE_CHANGE.into(),
