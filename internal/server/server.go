@@ -46,6 +46,11 @@ var ErrBusy = errors.New("server: orchestrator event queue is full")
 // {"code":"draining"}; the operator retries once the daemon is back.
 var ErrDraining = errors.New("server: daemon is draining; not admitting new work")
 
+// ErrHalted is returned by work that would start an agent (a plan draft,
+// a dependency analysis) while the daemon is halted (#375): nothing starts
+// until itervox resume. Handlers map it to 409 {"code":"halted"}.
+var ErrHalted = errors.New("server: daemon is halted; resume it first")
+
 // ErrBackendLimited is returned by a DepsAnalyzer enqueue while the analyzer
 // profile's backend breaker is open (CORE-173 a); the handler answers
 // 409 backend_limited.
@@ -855,6 +860,10 @@ type StateSnapshot struct {
 	// opaque). An issue paused without a recorded reason (legacy pause file)
 	// is absent. Omitted when nothing is listed.
 	PauseReasons map[string]string `json:"pauseReasons,omitempty"`
+	// PauseNotes maps a paused issue to the note a person's stop or the
+	// daemon's halt left on it (#375): the reason, who asked (operator and
+	// admin only) and when. Omitted when nothing is listed.
+	PauseNotes map[string]PauseNoteRow `json:"pauseNotes,omitempty"`
 	// PollIntervalMs is the configured tracker poll interval in milliseconds.
 	// The TUI uses this to derive a safe background refresh rate.
 	PollIntervalMs int `json:"pollIntervalMs,omitempty"`
@@ -887,8 +896,15 @@ type StateSnapshot struct {
 	// or has already received a reply that is pending resume.
 	InputRequired []InputRequiredRow `json:"inputRequired,omitempty"`
 	// NeedsYou is the "Needs you" lane (needs_you.go): the input-required
-	// rows that wait on a person, oldest first, one summary line each.
-	NeedsYou        []NeedsYouRow        `json:"needsYou,omitempty"`
+	// rows that wait on a person and the needs-person items, oldest first,
+	// one summary line each.
+	NeedsYou []NeedsYouRow `json:"needsYou,omitempty"`
+	// NeedsPerson are the needs-person items (#389): what waits on a person
+	// without pausing its issue, oldest first.
+	NeedsPerson []NeedsPersonRow `json:"needsPerson,omitempty"`
+	// PRLanes is a read-only summary of each PR lane on each pull request
+	// (#389), by lane then pull request.
+	PRLanes         []PRLaneRow          `json:"prLanes,omitempty"`
 	AutomationQueue []AutomationQueueRow `json:"automationQueue,omitempty"`
 	// AutomationQueueBackpressure reports queue saturation so the dashboard can
 	// warn when automation producers are paused by the bounded durable queue.
@@ -2058,6 +2074,7 @@ func (s *Server) routes() {
 			r.Get("/feed", s.handleFeed)                                           // #213: the event feed, by cursor
 			r.Post("/dispatch/pause", s.handlePauseDispatch)                       // #213
 			r.Post("/dispatch/resume", s.handleResumeDispatch)                     // #213
+			r.Post("/halt", s.handleHalt)                                          // #375
 			r.Get("/history", s.handleHistory)                                     // #186
 			r.Get("/history/prompt-versions", s.handleHistoryPromptVersions)       // #186
 			r.Get("/outcomes", s.handleOutcomes)                                   // cost and outcome visibility
@@ -2130,6 +2147,7 @@ func (s *Server) routes() {
 			r.Post("/issues/{identifier}/comment", s.handleIssueComment)
 			r.Post("/issues/{identifier}/deps-override", s.handleSetDepsOverride)
 			r.Post("/issues/{identifier}/failures/ack", s.handleAckFailures)
+			r.Post("/issues/{identifier}/needs-person/{key}/dismiss", s.handleDismissNeedsPerson) // #389
 			r.Delete("/issues/{identifier}/deps-override", s.handleClearDepsOverride)
 			// M3-close V1: operator clear of an agent-backend breaker.
 			r.Post("/backend-health/clear", s.handleClearBackendBreaker)

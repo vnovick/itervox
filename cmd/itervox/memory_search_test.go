@@ -230,6 +230,14 @@ func TestMemorySearchActionArgs(t *testing.T) {
 	assert.Equal(t, memory.MaxSearchLimit, n)
 	_, _, err = memorySearchActionArgs([]string{"--query", strings.Repeat("q", memory.MaxSearchQueryBytes+1)}, &stderr)
 	assert.ErrorContains(t, err, "--query must be at most", "refused before the request, like the server")
+	// An unquoted query is refused, as search-work refuses it: Go's flag
+	// parsing stops at "export", so the search would otherwise run for
+	// "csv" alone and ignore --limit.
+	_, _, err = memorySearchActionArgs([]string{"--query", "csv", "export", "--limit", "3"}, &stderr)
+	assert.ErrorContains(t, err, `unexpected argument "export"`)
+	q, _, err = memorySearchActionArgs([]string{"--query", "  csv export  "}, &stderr)
+	require.NoError(t, err)
+	assert.Equal(t, "csv export", q, "the query is trimmed, as search-work's is")
 }
 
 // TestMemorySearchReportsUnreadableMemoryFile: a memory file that does not

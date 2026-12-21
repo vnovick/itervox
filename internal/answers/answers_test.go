@@ -49,6 +49,34 @@ func TestAppendRedactsAndBounds(t *testing.T) {
 	}
 }
 
+// TestAppendKeepsADraftsSourcesBounded: a draft's sources are stored
+// redacted, trimmed, once each and at most MaxSources, each bounded; an
+// entry without a draft has none; the issue's project is kept.
+func TestAppendKeepsADraftsSourcesBounded(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	l := testLog(t, now)
+	token := "ghp_abcdefghijklmnopqrstuvwxyz0123456789AB"
+	sources := []string{" answer:3f2a9c1b7d4e ", "issue:DEMO-9", "answer:3f2a9c1b7d4e", "", "see " + token, strings.Repeat("s", MaxSourceBytes+10)}
+	for i := range MaxSources {
+		sources = append(sources, "issue:DEMO-1"+strings.Repeat("0", i))
+	}
+	stored, err := l.Append(Entry{Identifier: "DEMO-12", Question: "Round?", Answer: "Yes.", Via: "dashboard",
+		Draft: DraftAsIs, DraftedBy: "manager", Sources: sources, Project: " checkout "})
+	require.NoError(t, err)
+	require.NoError(t, appendOne(l, Entry{Identifier: "DEMO-13", Question: "Port?", Answer: "8080", Via: "dashboard"}))
+	got, err := l.Read()
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, stored.Sources, got[0].Sources)
+	require.Len(t, got[0].Sources, MaxSources)
+	assert.Equal(t, []string{"answer:3f2a9c1b7d4e", "issue:DEMO-9"}, got[0].Sources[:2], "trimmed, each once, empty ones dropped")
+	assert.NotContains(t, got[0].Sources[2], token)
+	assert.LessOrEqual(t, len(got[0].Sources[3]), MaxSourceBytes)
+	assert.Equal(t, "checkout", got[0].Project)
+	assert.Nil(t, got[1].Sources, "no draft, no sources")
+	assert.Empty(t, got[1].Project)
+}
+
 // TestLogIsBoundedByCountAndAge: the oldest entries go first past
 // MaxEntries, and entries older than MaxAge are dropped from the file and
 // from Recent by the next append, well below MaxEntries too: after a
@@ -213,6 +241,33 @@ func TestDraftOutcome(t *testing.T) {
 	}
 	assert.Equal(t, DraftEdited, DraftOutcome("Don't deploy on Friday\nUse the staging DB for the migration",
 		"Don't deploy on Friday Use the staging DB for the big migration"))
+}
+
+// TestEntryIDIsStableAndCitable: an answer's id depends only on its time,
+// issue and answer (12 hex digits, the same after a write and a read), and
+// a draft cites it as answer:<id>.
+func TestEntryIDIsStableAndCitable(t *testing.T) {
+	at := time.Date(2026, 12, 18, 12, 0, 0, 123456789, time.FixedZone("x", 3600))
+	l := testLog(t, at)
+	stored, err := l.Append(Entry{At: at, Identifier: "DEMO-9", Question: "Round totals?", Answer: "Half-up to the cent.", Via: "dashboard"})
+	require.NoError(t, err)
+	read, err := l.Read()
+	require.NoError(t, err)
+	require.Len(t, read, 1)
+	id := EntryID(stored)
+	assert.Len(t, id, 12)
+	assert.Equal(t, id, EntryID(read[0]), "the same id after the entry was read back")
+	other := stored
+	other.Answer = "Half-even."
+	assert.NotEqual(t, id, EntryID(other))
+
+	got, ok := CitedAnswer(" " + SourcePrefix + strings.ToUpper(id) + " ")
+	assert.True(t, ok)
+	assert.Equal(t, id, got)
+	for _, src := range []string{"DEMO-9", "issue:DEMO-9", "answer:", "https://example.com/answer:1"} {
+		_, ok := CitedAnswer(src)
+		assert.False(t, ok, src)
+	}
 }
 
 // appendOne is Append without the stored entry.

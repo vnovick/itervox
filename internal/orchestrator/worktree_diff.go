@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -150,23 +149,11 @@ func (o *Orchestrator) Handoffs(identifier string) []HandoffRef {
 	if err != nil {
 		return nil
 	}
-	root, dir, err := openHandoffDir(path)
-	if err != nil {
+	root, names := listHandoffs(path, func(n string) bool { return strings.HasSuffix(n, ".md") })
+	if root == nil {
 		return nil
 	}
 	defer func() { _ = root.Close() }()
-	entries, err := dir.ReadDir(-1)
-	_ = dir.Close()
-	if err != nil {
-		return nil
-	}
-	var names []string
-	for _, e := range entries {
-		if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".md") {
-			names = append(names, e.Name())
-		}
-	}
-	sort.Strings(names)
 	names = names[max(0, len(names)-maxHandoffRefs):]
 	refs := make([]HandoffRef, 0, len(names))
 	for _, n := range names {

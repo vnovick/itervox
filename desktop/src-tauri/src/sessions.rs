@@ -16,6 +16,13 @@
 //! Nothing here writes to an agent: replies and messages go through the
 //! dashboard, which talks only to sessions its daemon started.
 //!
+//! "Stop" (#375) stops the agent of a running issue run: the page navigates
+//! to [`STOP_SESSION_PATH`] with the session's key, the app resolves the
+//! issue only against the view it last pushed ([`stop_target`]), asks for
+//! confirmation and asks the daemon (`POST /api/v1/issues/{id}/cancel`,
+//! [`crate::control::stop`]), which stops the run and pauses the issue.
+//! Through the daemon's API only, never the agent's process.
+//!
 //! Sessions started by hand on a daemon's host (#178 step 3) are listed
 //! too, after the daemon's own, marked "started outside itervox": they are
 //! read-only, shown as running (with why) or exited.
@@ -43,8 +50,14 @@ use crate::terminal::{attach_name, AttachFacts, AttachHost};
 
 /// `status` of a session waiting for a human answer.
 pub const STATUS_INPUT_REQUIRED: &str = "input_required";
+/// `status` of a session whose agent is running.
+pub const STATUS_RUNNING: &str = "running";
 /// `owner` of a session started by hand, outside itervox.
 pub const OWNER_EXTERNAL: &str = "external";
+/// `owner` of a daemon's own runs.
+pub const OWNER_ITERVOX: &str = "itervox";
+/// `kind` of a tmux session itervox started ("New session").
+pub const KIND_TMUX: &str = "tmux";
 
 /// One agent session as the window shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -98,11 +111,25 @@ pub struct Session {
     /// That live terminal goes through the host's hub, so it is read-only
     /// ("Live terminal (read-only)").
     pub live_terminal_read_only: bool,
+    /// The window offers "Stop" (#375): an agent itervox runs for an issue
+    /// ([`Session::stoppable`]).
+    pub stop: bool,
 }
 
 impl Session {
     pub fn waiting(&self) -> bool {
         self.status == STATUS_INPUT_REQUIRED
+    }
+
+    /// An agent the daemon runs for an issue right now (#375): its own
+    /// run (not a session started by hand, nor a tmux session itervox
+    /// started without an issue), with status `running`. Waiting or
+    /// resuming sessions have no agent to stop.
+    pub fn stoppable(&self) -> bool {
+        self.owner == OWNER_ITERVOX
+            && !self.identifier.is_empty()
+            && self.status == STATUS_RUNNING
+            && self.kind != KIND_TMUX
     }
 
     /// Started by hand, outside itervox: read-only.
@@ -222,7 +249,7 @@ fn sessions_of(raw: RawSessions) -> Vec<Session> {
                 r.id.clone()
             };
             let named = !r.identifier.is_empty() || r.owner == OWNER_EXTERNAL || !r.cwd.is_empty();
-            let tmux = r.tmux_pane.is_some() || r.kind == "tmux";
+            let tmux = r.tmux_pane.is_some() || r.kind == KIND_TMUX;
             let attach = attach_name(&AttachFacts {
                 id: &r.id,
                 owner: &r.owner,
@@ -257,7 +284,12 @@ fn sessions_of(raw: RawSessions) -> Vec<Session> {
                 open_terminal: false,
                 live_terminal: false,
                 live_terminal_read_only: false,
+                stop: false,
             })
+        })
+        .map(|mut s| {
+            s.stop = s.stoppable();
+            s
         })
         .collect()
 }
@@ -532,6 +564,8 @@ pub const OPEN_LIVE_TERMINAL_PATH: &str = "/__itervox/open-live-terminal";
 /// The path the page navigates to to save the terminal command
 /// (`?value=<JSON text>`; an empty value resets it to the default).
 pub const TERMINAL_COMMAND_PATH: &str = "/__itervox/terminal-command";
+/// The path the page navigates to for "Stop" (#375).
+pub const STOP_SESSION_PATH: &str = "/__itervox/stop-session";
 
 /// What a navigation of the Sessions page asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -546,6 +580,8 @@ pub enum PageAction {
     OpenTerminal { daemon: String, session: String },
     /// Open the live terminal window of `session` (its key) of `daemon`.
     OpenLiveTerminal { daemon: String, session: String },
+    /// Stop the agent of `session` (its key) of `daemon`, once confirmed.
+    StopSession { daemon: String, session: String },
     /// Save `value` (JSON text) as the terminal command; empty resets it.
     SetTerminalCommand { value: String },
 }
@@ -573,7 +609,7 @@ pub fn page_action(url: &str) -> Option<PageAction> {
                 .unwrap_or("");
             percent_decode(raw).map(|value| PageAction::SetTerminalCommand { value })
         }
-        OPEN_PATH | OPEN_TERMINAL_PATH | OPEN_LIVE_TERMINAL_PATH => {
+        OPEN_PATH | OPEN_TERMINAL_PATH | OPEN_LIVE_TERMINAL_PATH | STOP_SESSION_PATH => {
             let mut daemon = None;
             let mut session = None;
             for pair in query.split('&') {
@@ -591,6 +627,10 @@ pub fn page_action(url: &str) -> Option<PageAction> {
                         session: s,
                     },
                     OPEN_TERMINAL_PATH => PageAction::OpenTerminal {
+                        daemon: d,
+                        session: s,
+                    },
+                    STOP_SESSION_PATH => PageAction::StopSession {
                         daemon: d,
                         session: s,
                     },
@@ -620,6 +660,30 @@ pub fn terminal_target(
         .iter()
         .find(|s| s.key == session && s.open_terminal)?;
     Some((g.attach_host.clone()?, s.attach.clone()))
+}
+
+/// What "Stop" stops (#375): the issue whose agent runs, and how the
+/// confirmation names its project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StopTarget {
+    pub identifier: String,
+    /// The group's name, with a remote daemon's connection in parentheses.
+    pub project: String,
+}
+
+/// What "Stop" stops for `session` (its key) of `daemon`: the issue of a
+/// session `view`, the view the window last showed, offered Stop for;
+/// else `None`. The page's word is never taken for the issue.
+pub fn stop_target(view: &SessionsView, daemon: &str, session: &str) -> Option<StopTarget> {
+    let g = view.groups.iter().find(|g| g.daemon == daemon)?;
+    let s = g.sessions.iter().find(|s| s.key == session && s.stop)?;
+    Some(StopTarget {
+        identifier: s.identifier.clone(),
+        project: match g.remote.as_deref() {
+            Some(c) if !c.is_empty() => format!("{} ({c})", g.name),
+            _ => g.name.clone(),
+        },
+    })
 }
 
 /// What "Live terminal" opens for `session` (its key) of `daemon`.
@@ -752,7 +816,113 @@ mod tests {
             open_terminal: false,
             live_terminal: false,
             live_terminal_read_only: false,
+            stop: false,
         }
+    }
+
+    /// #375: "Stop" is offered for an agent itervox runs for an issue —
+    /// never for a session waiting for input or resuming, one started by
+    /// hand, or a tmux session without an issue — including through a
+    /// host's hub; the app stops only a session it offered Stop for, and
+    /// for the issue its own view names.
+    #[test]
+    fn stop_offered_only_for_running_issue_runs() {
+        let body = br#"{"generatedAt":"x","sessions":[
+          {"id":"sess-1","owner":"itervox","identifier":"ENG-1","status":"running","backend":"claude"},
+          {"id":"","runId":"run-2","owner":"itervox","identifier":"ENG-2","kind":"reviewer","status":"running"},
+          {"id":"sess-3","owner":"itervox","identifier":"ENG-3","status":"input_required"},
+          {"id":"sess-4","owner":"itervox","identifier":"ENG-4","status":"pending_input_resume"},
+          {"id":"itervox-abc123","owner":"itervox","kind":"tmux","identifier":"","status":"running","cwd":"/w","controllable":true},
+          {"id":"hand-1","owner":"external","identifier":"","status":"running","cwd":"/w","inUseReason":"pid 4"}
+        ]}"#;
+        let read = parse_read(body).unwrap();
+        let offered: Vec<_> = read
+            .sessions
+            .iter()
+            .filter(|s| s.stop)
+            .map(|s| s.key.as_str())
+            .collect();
+        assert_eq!(offered, vec!["sess-1", "run-2"]);
+
+        let key = "remote/prod//srv/app/WORKFLOW.md";
+        let view = aggregate(vec![DaemonSessions {
+            key: key.into(),
+            name: "app".into(),
+            remote: Some("Prod".into()),
+            result: Ok(read.sessions.clone()),
+            tmux: read.tmux.clone(),
+            terminal: Ok(AttachHost::Local),
+            hub: Some(HubRoute {
+                member: "app".into(),
+                terminal: false,
+            }),
+        }]);
+        let js = push_script(&view);
+        assert!(js.contains(r#""stop":true"#) && js.contains(r#""stop":false"#));
+        assert_eq!(
+            stop_target(&view, key, "sess-1"),
+            Some(StopTarget {
+                identifier: "ENG-1".into(),
+                project: "app (Prod)".into()
+            })
+        );
+        assert_eq!(
+            stop_target(&view, key, "run-2").map(|t| t.identifier),
+            Some("ENG-2".into())
+        );
+        for not_offered in ["sess-3", "sess-4", "itervox-abc123", "hand-1", "ENG-1", ""] {
+            assert_eq!(stop_target(&view, key, not_offered), None, "{not_offered}");
+        }
+        assert_eq!(stop_target(&view, "/other/WORKFLOW.md", "sess-1"), None);
+
+        let local = aggregate(vec![DaemonSessions {
+            key: "/w/WORKFLOW.md".into(),
+            name: "web".into(),
+            remote: None,
+            result: Ok(read.sessions),
+            tmux: None,
+            terminal: Ok(AttachHost::Local),
+            hub: None,
+        }]);
+        assert_eq!(
+            stop_target(&local, "/w/WORKFLOW.md", "sess-1"),
+            Some(StopTarget {
+                identifier: "ENG-1".into(),
+                project: "web".into()
+            })
+        );
+
+        assert_eq!(
+            page_action(
+                "tauri://localhost/__itervox/stop-session?daemon=%2Fw%2FWORKFLOW.md&id=sess-1"
+            ),
+            Some(PageAction::StopSession {
+                daemon: "/w/WORKFLOW.md".into(),
+                session: "sess-1".into()
+            })
+        );
+        assert_eq!(
+            page_action("tauri://localhost/__itervox/stop-session?daemon=%2Fw%2FWORKFLOW.md"),
+            None
+        );
+        assert_eq!(
+            page_action("tauri://localhost/__itervox/stop-session?id=sess-1"),
+            None
+        );
+
+        let html = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../dist/sessions.html"
+        ))
+        .expect("desktop/dist/sessions.html");
+        assert!(html.contains(STOP_SESSION_PATH));
+        assert!(html.contains("if (s.stop)"));
+        assert!(html.contains("el('button', 'terminal chip stop', 'Stop')"));
+        assert!(html.contains("stopSession(g.daemon, s.key)"));
+        assert!(
+            !html.contains("confirm("),
+            "the app asks with a native dialog, not the page"
+        );
     }
 
     #[test]

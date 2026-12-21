@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,11 @@ import (
 // CapabilityDispatchPause is advertised in StateSnapshot.Capabilities when
 // the daemon serves the dispatch pause endpoints and the feed (#213).
 const CapabilityDispatchPause = "dispatch_pause"
+
+// CapabilityHalt is advertised when the daemon serves POST /api/v1/halt
+// (#375), so a client (the dashboard, the hub's phone page) offers Halt
+// only to a daemon that can do it.
+const CapabilityHalt = "halt"
 
 // ErrPauseUntilPast is the DispatchClient counterpart of the orchestrator's
 // error for an until that is not in the future (answered 400).
@@ -47,12 +53,17 @@ type FeedPayload struct {
 	Via     string `json:"via,omitempty"`
 	// Actor names who answered an input or approval (operator and admin
 	// only: GET /api/v1/feed leaves it out below operator).
-	Actor    string    `json:"actor,omitempty"`
-	MemoryID string    `json:"memoryId,omitempty"`
-	Reason   string    `json:"reason,omitempty"`
-	Until    time.Time `json:"until,omitzero"`
+	Actor    string `json:"actor,omitempty"`
+	MemoryID string `json:"memoryId,omitempty"`
+	// Project is the tracker project a brief proposal is for
+	// (brief_proposed).
+	Project string    `json:"project,omitempty"`
+	Reason  string    `json:"reason,omitempty"`
+	Until   time.Time `json:"until,omitzero"`
 	// Count is the line comments of an operator PR review (#238).
 	Count int `json:"count,omitempty"`
+	// Identifiers are the issues a halt stopped (halted, #375).
+	Identifiers []string `json:"identifiers,omitempty"`
 	// Source, Files, RunIDs and PossiblyAgent describe a policy_changed
 	// event: who saw it, the governing files and config keys (names
 	// only), the runs active, and whether a running unsandboxed agent
@@ -88,6 +99,33 @@ type DispatchPauseRow struct {
 	Reason   string     `json:"reason,omitempty"`
 	Until    *time.Time `json:"until,omitempty"`
 	PausedAt time.Time  `json:"pausedAt"`
+	// Halt marks a halt (#375): every running worker was cancelled, and
+	// only a resume ends it. By names who halted (operator and admin only);
+	// Stopped lists the issues it stopped.
+	Halt    bool     `json:"halt,omitempty"`
+	By      string   `json:"by,omitempty"`
+	Stopped []string `json:"stopped,omitempty"`
+}
+
+// PauseNoteRow is a person's note on a paused issue (#375).
+type PauseNoteRow struct {
+	Reason string    `json:"reason,omitempty"`
+	By     string    `json:"by,omitempty"`
+	At     time.Time `json:"at,omitzero"`
+}
+
+// HaltClient is the optional DispatchClient half of the halt (#375):
+// Halt pauses all dispatch and cancels every running worker, recording
+// reason and by. Errors as for PauseDispatch.
+type HaltClient interface {
+	Halt(ctx context.Context, reason, by string) (*DispatchPauseRow, error)
+}
+
+// IssueStopper is the optional Client half of a stop with a reason
+// (#375): CancelIssue, plus reason and who asked recorded on the paused
+// issue. Errors as for CancelIssue.
+type IssueStopper interface {
+	StopIssue(identifier, reason, by string) error
 }
 
 // DispatchClient backs the feed and the dispatch pause (#213). cmd/itervox
@@ -195,14 +233,40 @@ func (s *Server) handlePauseDispatch(w http.ResponseWriter, r *http.Request) {
 	s.writePauseResult(w, row, err)
 }
 
-// handleResumeDispatch serves POST /api/v1/dispatch/resume.
+// handleResumeDispatch serves POST /api/v1/dispatch/resume. Ending a halt
+// (#375) does not resume the issues it stopped: the answer lists those
+// still paused as "haltedIssues", so the caller can say so.
 func (s *Server) handleResumeDispatch(w http.ResponseWriter, r *http.Request) {
 	if s.dispatch == nil {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "dispatch pause is not available")
 		return
 	}
 	row, err := s.dispatch.ResumeDispatch(r.Context())
-	s.writePauseResult(w, row, err)
+	if err != nil {
+		s.writePauseResult(w, row, err)
+		return
+	}
+	resp := map[string]any{"dispatchPaused": row}
+	if ids := haltedIssues(s.snapshot().PauseReasons); len(ids) > 0 {
+		resp["haltedIssues"] = ids
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// pauseReasonHalted is orchestrator.PauseReasonHalted (server does not
+// import the orchestrator).
+const pauseReasonHalted = "halted"
+
+// haltedIssues returns, sorted, the paused issues a halt stopped.
+func haltedIssues(reasons map[string]string) []string {
+	var ids []string
+	for id, reason := range reasons {
+		if reason == pauseReasonHalted {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 func (s *Server) writePauseResult(w http.ResponseWriter, row *DispatchPauseRow, err error) {

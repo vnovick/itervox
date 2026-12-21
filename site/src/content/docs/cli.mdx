@@ -77,7 +77,7 @@ created (or continued from `origin`) in place. When the checkout has an `origin`
 |------|-------------|
 | `--issue ID` | The issue to run (required). On GitHub `12` and `#12` both work |
 | `--workflow PATH` | Path to `WORKFLOW.md` (default `WORKFLOW.md`); its git checkout is the workspace |
-| `--worktree` | Work in a git worktree under `.itervox/run/worktrees/` instead of switching the checkout's branch |
+| `--worktree` | Work in a git worktree under `.itervox/run/worktrees/` instead of switching the checkout's branch. The default when a profile runs with `isolation: process`; `--worktree=false` with such a profile is a configuration error (exit `5`) unless `agent.isolation_allow_directory_mode` is set in `.itervox/settings.local.jsonc` |
 | `--answer TEXT` | Continue a run that exited `3` with a question: the new run continues from the handoffs committed on the issue branch, told the question and this answer. `@FILE` reads the answer from a file |
 | `--approve CMD` | Allow this [guardrail approval command](/guides/guardrails/) for this run only (the command an earlier run named when it exited `3`): it runs once, a second attempt in the same run is refused, and every other approval command is still refused. It changes no policy file |
 | `--timeout DUR` | Cap the whole run; the agent turn timeout is lowered below it. Default: no cap |
@@ -351,7 +351,7 @@ repo readiness:
 
 The section summarises; it does not change the exit code on its own (the checks above it that already fail doctor, such as a schema error or a failing bare-clone fetch, still do). The tracker probe is bounded to 8 seconds.
 
-After it, an `Isolation` section (#258) lists each sandbox mechanism this machine has (bubblewrap and Landlock on Linux, sandbox-exec on macOS) with why it is unavailable when it is, the profiles that ask for `isolation: process`, the mechanism their runs would use and the writable and unreadable lists. A profile asking for process isolation on a machine where no mechanism works is an `ERROR:` and exits `1`: every run of that profile would be refused. See [Process isolation](/guides/isolation/).
+After it, an `Isolation` section (#258) lists each sandbox mechanism this machine has (bubblewrap and Landlock on Linux, sandbox-exec on macOS) with why it is unavailable when it is, the profiles that ask for `isolation: process`, the mechanism their runs would use and the writable and unreadable lists. A profile asking for process isolation on a machine where no mechanism works is an `ERROR:` and exits `1`: every run of that profile would be refused. While `agent.isolation_allow_directory_mode` lets those profiles run in directory mode, a `WARNING:` says what that allows (the exit code does not change). See [Process isolation](/guides/isolation/).
 
 Then a `Permissions` section lists `agent.command` as `(default)` and every enabled profile, each with its backend, its permission mode and its isolation. A run is *full permissions* when no operating-system sandbox wraps it and its permission mode does not confine its backend: `bypass`, or any mode on Cursor or a custom backend. When any run has full permissions, doctor prints a `WARNING:` naming them, with what that lets an agent do (on this machine, or on the SSH worker hosts) and how to confine it. The warning does not change the exit code. See [Safety](/guides/safety/).
 
@@ -359,7 +359,7 @@ When a profile sets `model_server`, or its command sets `ANTHROPIC_BASE_URL`, `O
 
 A `Lanes` section prints the `guardrails.lanes` globs in effect, `human` and `second_opinion`, each marked `(default)` when not set (`second_opinion` defaults to the dependency lockfiles) and `off` for `[]`. It prints a `WARNING:` when the human lane or the guardrails are off. It also warns, per profile, about a `verify` check whose command is defined by a file outside the human lane, such as `make` with a `Makefile` or `pnpm` with a `package.json` the lane does not match. Last, it lists `require_evidence` names that no `verify` check runs as *agent-reported, not daemon-run*. None of it changes the exit code. `itervox config show` prints the same section after "How agents run". See [Lanes](/guides/guardrails/#lanes).
 
-With [packs](/guides/packs/) enabled, a `Packs` section lists them (`name@version`, marked `(override_permissions)` when the local layer sets it) and reports, per pack, missing tools, a lock mismatch, a loosened envelope, a pack profile on a backend the pack does not list, MCP servers a run could not get, and a daemon version the pack does not support. An `ERROR:` there (a pack the daemon refuses) makes doctor exit `1`. Doctor also prints a `WARNING:` for `sessions.terminal_write` on Windows (no live terminal there), for a `memory.embeddings.api_key` that names an unset variable, and for each [project brief](/guides/project-brief/) the last refresh found stale; none of these changes the exit code.
+With [packs](/guides/packs/) enabled, a `Packs` section lists them (`name@version`, marked `(override_permissions)` when the local layer sets it) and reports, per pack, missing tools, a lock mismatch, a loosened envelope, a pack profile on a backend the pack does not list, MCP servers a run could not get, and a daemon version the pack does not support. An `ERROR:` there (a pack the daemon refuses) makes doctor exit `1`. Doctor also prints a `WARNING:` for `sessions.terminal_write` on Windows (no live terminal there), for a `memory.embeddings.api_key` that names an unset variable (when memory search or related work uses it), for [related work](/guides/project-brief/#related-work-in-every-run) on with `memory.search: hybrid` but no `memory.embeddings.endpoint` (it then matches by words alone), and for each [project brief](/guides/project-brief/) the last refresh found stale; none of these changes the exit code.
 
 ```
 Isolation
@@ -425,7 +425,7 @@ itervox secret list [--workflow WORKFLOW.md | --hub]
 
 `list` prints each variable the daemon would load, in file order, as `set`, `placeholder` or `empty`, never its value; names come from the parsed file, so the lines of a multi-line value are never shown. The [deploy skill](/guides/deployment/#guided-deployment-with-the-deploy-skill) uses both.
 
-`--hub` (#230) works on the hub's own secrets file, `~/.itervox/hub/.env` (directory `0700`), instead of a project's: the [Slack](/guides/slack/) tokens `ITERVOX_SLACK_APP_TOKEN` and `ITERVOX_SLACK_BOT_TOKEN` live there. The daemon that serves the hub reads it when the hub starts.
+`--hub` (#230) works on the hub's own secrets file, `~/.itervox/hub/.env` (directory `0700`), instead of a project's: the [Slack](/guides/slack/) tokens `ITERVOX_SLACK_APP_TOKEN` and `ITERVOX_SLACK_BOT_TOKEN` live there, and, for [personal drafts](/guides/slack/#drafts-in-your-own-message-box-opt-in), the app's `ITERVOX_SLACK_CLIENT_ID` and `ITERVOX_SLACK_CLIENT_SECRET` and each person's `ITERVOX_SLACK_USER_TOKEN_<user ID>` (written by `itervox hub slack connect`). The daemon that serves the hub reads the app and bot tokens when the hub starts, and the user tokens for each drafted answer.
 
 ---
 
@@ -731,7 +731,7 @@ Prints the issue's [evidence report](/guides/evidence/) in four parts:
 ## Quick actions: pause, resume, dispatch, workers, reply, approve
 
 ```bash
-itervox pause <issue>          # stop the issue's agent and pause the issue
+itervox pause <issue> [--reason r]  # stop the issue's agent and pause the issue
 itervox resume <issue>         # resume a paused issue
 itervox dispatch <issue>       # move the issue to the first active state; it starts when a slot is free
 itervox workers <n>            # set max_concurrent_agents (saved to WORKFLOW.md)
@@ -739,7 +739,7 @@ itervox reply <issue> <text>   # answer an agent's question; queued, applied if 
 itervox approve <issue>        # approve the command a guardrail is holding for the issue; it runs once
 ```
 
-The same actions as the dashboard, through the API. `approve` answers a [guardrail approval](/guides/guardrails/) with `approve`, and refuses (exit `1`, nothing sent) when the issue is waiting for an ordinary answer instead; to refuse a held command, `itervox reply <issue> <reason>`. Each prints what it did, or the daemon's reason for refusing (for example `issue ENG-1 is not running (404)`).
+The same actions as the dashboard, through the API. `pause <issue> --reason` (#375) records the reason on the paused issue with who asked, and the hub sends it as an `issue_stopped` notification. `approve` answers a [guardrail approval](/guides/guardrails/) with `approve`, and refuses (exit `1`, nothing sent) when the issue is waiting for an ordinary answer instead; to refuse a held command, `itervox reply <issue> <reason>`. Each prints what it did, or the daemon's reason for refusing (for example `issue ENG-1 is not running (404)`).
 
 ### New task
 
@@ -777,19 +777,33 @@ itervox resume                             # resume all dispatch
 
 Without an issue, `pause` and `resume` act on the whole daemon (#213): running agents continue, and nothing new starts — no dispatch, retries, reviewers, automations or input resumes — until you resume or the `--for` window ends. The work is held, not dropped, and starts again as slots allow. The pause survives a restart. `itervox watch` shows `ALL DISPATCH PAUSED` while it lasts; the dashboard's status strip and the Mac app's "Pause all agents" tray item do the same through `POST /api/v1/dispatch/pause` and `/resume`.
 
+### Halt: stop every agent now
+
+```bash
+itervox halt                       # stop every running agent now; nothing starts until itervox resume
+itervox halt --reason "ENG-12 is looping"
+itervox resume                     # end the halt; names the issues it stopped, which stay paused
+```
+
+`halt` (#375, `POST /api/v1/halt`) pauses all dispatch as above AND stops every running agent at once, with no drain. It prints the agents it stopped. Each stopped issue keeps its workspace, branch and handoff, and stays paused until `itervox resume <issue>`. The halt has no end time, survives a restart, and a later `itervox pause` does not change it; only `itervox resume` ends it. While halted the daemon also starts no plan draft, dependency analysis or project brief refresh. `itervox watch` shows `HALTED` and the `halted` event, and `itervox status --json` the halt under `dispatch_paused`. See [Pause, halt and catch up](/guides/pause-and-feed/#halt-stop-every-agent-now).
+
 ---
 
 ## `itervox hub` — The machine's hub and its members
 
 ```bash
 itervox hub [--json]
-itervox hub slack setup [--json] [--manifest-only]
+itervox hub slack setup [--json] [--manifest-only] [--drafts thread|personal]
 itervox hub slack status [--json]
+itervox hub slack connect [--redirect-url URL] [--scopes LIST] [--no-browser]
+itervox hub slack disconnect [--user U...]
 ```
 
 Prints the URL of the machine's [hub](/guides/hub/) (#228) — the first daemon started on the machine, serving one dashboard, a scoped API proxy and a merged event feed for every project — and its member projects with the names the hub gives them (`/hub/p/<name>/`). It reads `~/.itervox/daemons/hub.lock` and the daemon registry directly, so it needs no token and prints none. `--json` prints `{"hub": <the hub.lock record, or null when no hub runs>, "members": [{"name","workflow","url","pid","version"}]}`. Exit code `0`, or `2` on a usage error. Open the hub with a hub token: `itervox token create --hub --name NAME --scope viewer|operator|admin`.
 
-`itervox hub slack setup` (#230) prints the [Slack](/guides/slack/) app manifest (YAML, or JSON with `--json`; `--manifest-only` prints nothing else) and the steps to create the app, then reads the app-level token (`xapp-…`) and the bot token (`xoxb-…`) with echo off (or one line each from stdin) into `~/.itervox/hub/.env` (`0600`, the `itervox secret` code path; values never shown), and asks for the Slack user IDs that may act, a default channel and a channel per hub project, written as `hub.slack.*` to `~/.itervox/settings.jsonc`. A token of the wrong kind or an ID that is not a Slack ID is refused. `itervox hub slack status` prints whether each token is `set` or `missing` (never its value), the user layer's `hub.slack` settings, the hub URL and the channel each member project posts to; `--json` prints `{"appToken","botToken","settingsFile","enabled","allowedUsers","defaultChannel","channels","hubUrl","projects"}`.
+`itervox hub slack setup` (#230) prints the [Slack](/guides/slack/) app manifest (YAML, or JSON with `--json`; `--manifest-only` prints nothing else) and the steps to create the app, then reads the app-level token (`xapp-…`) and the bot token (`xoxb-…`) with echo off (or one line each from stdin) into `~/.itervox/hub/.env` (`0600`, the `itervox secret` code path; values never shown), and asks for the Slack user IDs that may act, a default channel and a channel per hub project, written as `hub.slack.*` to `~/.itervox/settings.jsonc`. A token of the wrong kind or an ID that is not a Slack ID is refused. `--drafts personal` prints the [personal-drafts manifest](/guides/slack/#the-personal-drafts-manifest) and its extra steps instead, and sets `hub.slack.drafts` to `personal`. `itervox hub slack status` prints whether each token is `set` or `missing` (never its value), the user layer's `hub.slack` settings, the hub URL and the channel each member project posts to, and for personal drafts whether the app's client ID and secret are set and who signed in; `--json` prints `{"appToken","botToken","settingsFile","enabled","allowedUsers","defaultChannel","channels","hubUrl","projects","drafts","clientId","clientSecret","signedIn"}`.
+
+`itervox hub slack connect` signs one person in with their own Slack account, for [drafts in their own message box](/guides/slack/#drafts-in-your-own-message-box-opt-in). The first time it asks for the app's client ID and secret (the secret with echo off, or one line each from stdin). It reads the OAuth endpoints from the metadata of Slack's MCP server (they must be on `slack.com`), opens the sign-in in the browser (`--no-browser` prints the address only) with PKCE and the user scopes in `--scopes` (default `chat:write`), and takes the answer on a loopback callback at `--redirect-url` (default `http://localhost:53147/slack/callback`; the Slack app must list it under **OAuth & Permissions > Redirect URLs**). For an `https` or non-loopback redirect URL it asks you to paste the address the browser went to. A Slack user outside `hub.slack.allowed_users` is refused and the sign-in revoked; an allowed user's token is saved as `ITERVOX_SLACK_USER_TOKEN_<user ID>` in `~/.itervox/hub/.env` (`0600`, never printed), and connect says whether Slack's MCP server offers the draft tool to that sign-in. `itervox hub slack disconnect` removes a sign-in (`--user` when several people signed in) and revokes it with Slack. Both exit `0` on success, `1` on a refusal or error and `2` on a usage error.
 
 ## `itervox mcp` — A local MCP server for the board and memory
 
@@ -869,12 +883,13 @@ Lists the daemons of this project (the directory of `--workflow`, default `WORKF
     "executable": "/Applications/Itervox.app/Contents/MacOS/itervox",
     "path_source": "login_shell",
     "hub_member": true,
-    "source": "registry"
+    "source": "registry",
+    "dispatch_paused": null
   }
 ]
 ```
 
-Every object carries every key. `token_source` is `supervisor`, `env` (`ITERVOX_API_TOKEN`), `generated` (the token is in `token_file`), `none` (`server.allow_unauthenticated: true`) or `unknown`; no token value is ever printed. `hub_member` (#228) is `true` for a daemon that takes part in the machine's [hub](/guides/hub/) (`false` with `--no-hub`, and for older daemons). The data comes from the host registry: each daemon writes `~/.itervox/daemons/<pid>.json` (mode `0600`) once its port is bound and removes it on shutdown; a record whose daemon is gone (killed with `SIGKILL`) is skipped and deleted, even when its pid now belongs to another process: the daemon's pid lock must still be held. Paths in the output (`logs_dir`, `token_file`, …) are absolute, a relative `--logs-dir` resolved against the daemon's working directory. Daemons started by an older binary, which write no record, are found by process scan (`source: "process_scan"`, with `version`, `commit` and `started_at` empty). The format is versioned by `schema_version`: keys may be added, never renamed or removed within a version. Full reference: the supervisor contract in [`docs/api.md`](https://github.com/vnovick/itervox/blob/main/docs/api.md#supervisor-contract).
+Every object carries every key. `token_source` is `supervisor`, `env` (`ITERVOX_API_TOKEN`), `generated` (the token is in `token_file`), `none` (`server.allow_unauthenticated: true`) or `unknown`; no token value is ever printed. `hub_member` (#228) is `true` for a daemon that takes part in the machine's [hub](/guides/hub/) (`false` with `--no-hub`, and for older daemons). `dispatch_paused` (#375) is `null` while dispatch runs; while it is paused or [halted](/guides/pause-and-feed/#halt-stop-every-agent-now), `{"halt", "reason"?, "by"?, "paused_at"?, "until"?, "stopped"?}`, read from the pause file in `logs_dir`, so it shows while the daemon restarts too (`until` never for a halt). The data comes from the host registry: each daemon writes `~/.itervox/daemons/<pid>.json` (mode `0600`) once its port is bound and removes it on shutdown; a record whose daemon is gone (killed with `SIGKILL`) is skipped and deleted, even when its pid now belongs to another process: the daemon's pid lock must still be held. Paths in the output (`logs_dir`, `token_file`, …) are absolute, a relative `--logs-dir` resolved against the daemon's working directory. Daemons started by an older binary, which write no record, are found by process scan (`source: "process_scan"`, with `version`, `commit` and `started_at` empty). The format is versioned by `schema_version`: keys may be added, never renamed or removed within a version. Full reference: the supervisor contract in [`docs/api.md`](https://github.com/vnovick/itervox/blob/main/docs/api.md#supervisor-contract).
 
 ### Running under a supervisor
 

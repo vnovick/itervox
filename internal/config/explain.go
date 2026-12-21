@@ -114,6 +114,9 @@ func Explain(workflowPath string) ([]Setting, error) {
 		return nil, err
 	}
 	packLayer := packsLayer(wf.Config, layers)
+	if err := checkLocalOnlyAgentKeys(wf.Config, layers); err != nil {
+		return nil, err
+	}
 	merged, sources := mergeLayers(wf.Config, layers)
 	wf.Config = merged
 
@@ -123,6 +126,9 @@ func Explain(workflowPath string) ([]Setting, error) {
 	cfg, err := fromWorkflow(wf, workflowPath, packLayer)
 	explaining.Store(nil)
 	explainMu.Unlock()
+	if err == nil {
+		err = ValidateIsolationWorkspace(cfg)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -203,6 +209,7 @@ var readByHand = []string{
 	"agent.backend_fallback",
 	"automations",
 	"packs",
+	"pr_lanes",
 	"tracker.filter",
 	"tracker.sync",
 	"server.allow_unauthenticated_lan",

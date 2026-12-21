@@ -109,9 +109,15 @@ impl ProjectView {
         self.running() && matches!(self.health, Health::Ok(_))
     }
 
-    /// All dispatch is paused on this daemon (#213).
+    /// All dispatch is paused on this daemon (#213); a halt is a pause too.
     pub fn dispatch_paused(&self) -> bool {
         matches!(&self.health, Health::Ok(s) if s.dispatch_paused)
+    }
+
+    /// The daemon is halted (#375): its running agents were stopped and
+    /// nothing starts until it is resumed.
+    pub fn halted(&self) -> bool {
+        matches!(&self.health, Health::Ok(s) if s.halted)
     }
 
     /// The tray's low-disk line for this project (system visibility), e.g.
@@ -166,8 +172,8 @@ impl ProjectView {
                 if st.retrying > 0 {
                     parts.push(format!("{} retrying", st.retrying));
                 }
-                if st.dispatch_paused {
-                    parts.push("dispatch paused".to_string());
+                if let Some(p) = pause_word(st) {
+                    parts.push(p.to_string());
                 }
                 parts.join(" · ")
             }
@@ -177,6 +183,18 @@ impl ProjectView {
             s.push_str(e);
         }
         s
+    }
+}
+
+/// How a status line names the daemon-wide pause: "halted" for a halt
+/// (#375), "dispatch paused" for a plain pause (#213), nothing otherwise.
+pub fn pause_word(st: &StateSummary) -> Option<&'static str> {
+    if st.halted {
+        Some("halted")
+    } else if st.dispatch_paused {
+        Some("dispatch paused")
+    } else {
+        None
     }
 }
 
@@ -934,6 +952,42 @@ mod tests {
             ]
         );
         assert!(core.fetch_jobs(&recs, &tokens, &no_file).len() == 2);
+    }
+
+    /// #375: a halted daemon's row says "halted" where a paused one says
+    /// "dispatch paused"; a halt counts as paused, and changing the row
+    /// rebuilds the menu.
+    #[test]
+    fn a_halt_shows_in_the_status_line() {
+        let mut core = Core::new(SavedProjects::default());
+        let r = rec("/a/WORKFLOW.md", 1, "supervisor");
+        let poll = |core: &mut Core, s: StateSummary| {
+            let mut m = HashMap::new();
+            m.insert("/a/WORKFLOW.md".to_string(), Ok(s));
+            core.apply(Ok(vec![r.clone()]), m, Instant::now())
+        };
+        poll(
+            &mut core,
+            StateSummary {
+                dispatch_paused: true,
+                ..Default::default()
+            },
+        );
+        let v = core.view("/a/WORKFLOW.md").unwrap();
+        assert_eq!(v.status_line(), "running · 0 agents · dispatch paused");
+        assert!(v.dispatch_paused() && !v.halted());
+        let out = poll(
+            &mut core,
+            StateSummary {
+                dispatch_paused: true,
+                halted: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(out.diff.changed, vec!["/a/WORKFLOW.md".to_string()]);
+        let v = core.view("/a/WORKFLOW.md").unwrap();
+        assert_eq!(v.status_line(), "running · 0 agents · halted");
+        assert!(v.dispatch_paused() && v.halted());
     }
 
     #[test]

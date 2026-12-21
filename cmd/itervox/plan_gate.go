@@ -45,6 +45,25 @@ func seedPlanGate(orch *orchestrator.Orchestrator, labels []string, store *issue
 	slog.Info("planner: plan gate on", "labels", labels, "approved", len(ids))
 }
 
+// planChecksSource is the orchestrator's plan-checks source
+// (Orchestrator.SetPlanChecksSource): the checks of identifier's approved
+// plan in store, nil when its plan is not approved (a draft, a split, none)
+// or cannot be read. Read here, never from the worktree's plan-checks.json,
+// which the agent can delete or edit.
+func planChecksSource(store *issueplan.Store) func(identifier string) []string {
+	return func(identifier string) []string {
+		p, ok, err := store.Load(identifier)
+		if err != nil {
+			slog.Warn("planner: the approved plan's checks could not be read", "identifier", identifier, "error", err)
+			return nil
+		}
+		if !ok || p.Status != issueplan.StatusApproved {
+			return nil
+		}
+		return p.Checks
+	}
+}
+
 // syncPlanApproval tells the plan gate what p approves now: the issue
 // (and a split's sub-issues), or nothing, which takes the issue's
 // approval back.

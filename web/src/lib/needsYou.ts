@@ -33,6 +33,7 @@ export const NEEDS_YOU_KIND_LABEL: Record<NeedsYouRow['kind'], string> = {
   question: 'Question',
   approval: 'Approval',
   'pipeline-change': 'Pipeline change',
+  'needs-person': 'Needs a person',
 };
 
 /** Whether the item is decided with Approve / Reject (not a free reply). */

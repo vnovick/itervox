@@ -370,6 +370,10 @@ func runDepsAutoAnalyzeTick(
 		slog.Debug("deps auto-analyze: skipped, daemon is draining")
 		return
 	}
+	if errors.Is(err, server.ErrHalted) { // #375
+		slog.Debug("deps auto-analyze: skipped, daemon is halted")
+		return
+	}
 	if errors.Is(err, server.ErrBackendLimited) { // CORE-173 a
 		slog.Debug("deps auto-analyze: skipped, analyzer backend is limited", "profile", profile, "error", err)
 		return

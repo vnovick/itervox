@@ -82,6 +82,9 @@ func mergeFresh(local, fresh domain.Issue) domain.Issue {
 	if fresh.BlockedBy != nil {
 		out.BlockedBy = fresh.BlockedBy
 	}
+	if fresh.DuplicatedBy != nil {
+		out.DuplicatedBy = fresh.DuplicatedBy
+	}
 	return out
 }
 

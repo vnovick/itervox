@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vnovick/itervox/internal/apitokens"
+	"github.com/vnovick/itervox/internal/gitexec"
 )
 
 // fakeChanges is a ChangesClient over fixed data.
@@ -192,4 +195,18 @@ func TestRunActivityRouteServesNamesCountsAndTimes(t *testing.T) {
 	srv, secrets = newChangesServer(t, nil)
 	rec = doReq(t, srv, http.MethodGet, "/api/v1/run-activity", secrets[apitokens.ScopeViewer])
 	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}
+
+// TestDiffEndpointSaysWhenGitIsRefused: a worktree the daemon does not run
+// git in is there, so the Changes tab says why (409 git_refused, a reason
+// with no paths) instead of "no worktree".
+func TestDiffEndpointSaysWhenGitIsRefused(t *testing.T) {
+	ch := &fakeChanges{diffErr: fmt.Errorf("worktree diff: %w",
+		&gitexec.RefusedError{Err: errors.New("gitexec: /srv/secret-root/worktrees/ENG-1 is not a worktree of /srv/secret-root/.bare")})}
+	srv, secrets := newChangesServer(t, ch)
+	rec := doReq(t, srv, http.MethodGet, "/api/v1/issues/ENG-1/diff", secrets[apitokens.ScopeViewer])
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Contains(t, rec.Body.String(), "git_refused")
+	assert.Contains(t, rec.Body.String(), "Itervox does not run git in this worktree")
+	assert.NotContains(t, rec.Body.String(), "secret-root", "no paths in the answer")
 }

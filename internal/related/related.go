@@ -6,16 +6,18 @@
 // project brief).
 //
 // Signals, strongest first: declared links (tracker blockers, parent and
-// sub-issues, inferred dependency edges above their confidence threshold),
+// sub-issues, duplicates, inferred dependency edges above their confidence
+// threshold),
 // file overlap (the files this issue's plan names, or its own diff on a
 // retry, against the diffs of other live runs and the files in recent
 // plans), answered questions (an AnswerSource over the answers log) and text
 // similarity (BM25 over what work changes first, then over issue titles and
-// descriptions).
+// descriptions; fused with the issues' embeddings by reciprocal rank when
+// the index was given vectors, embed.go).
 //
 // An Index is built off the event loop from a Corpus and never changed
-// afterwards, so Select is safe from any goroutine. Nothing here reads a
-// tracker, a file or the network.
+// afterwards (WithVectors returns a new one), so Select is safe from any
+// goroutine. Nothing here reads a tracker, a file or the network.
 package related
 
 import (
@@ -24,6 +26,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/vnovick/itervox/internal/memory"
 )
 
 // Kinds of signal an item was picked by, strongest first.
@@ -43,6 +47,11 @@ const (
 	ReasonSubIssueOfThis    = "sub-issue of this"
 	ReasonInferredBlocks    = "may block this (inferred)"
 	ReasonInferredBlockedBy = "may be blocked by this (inferred)"
+	// ReasonDuplicateOfThis: the tracker marks the item a duplicate of this
+	// issue; ReasonThisIsDuplicate: it marks this issue a duplicate of the
+	// item.
+	ReasonDuplicateOfThis = "duplicate of this"
+	ReasonThisIsDuplicate = "this is a duplicate of it"
 )
 
 // Bounds of what the index keeps per issue.
@@ -61,6 +70,14 @@ type Blocker struct {
 	// SubIssue marks a blocker the tracker derived from a sub-issue: the
 	// blocked issue is its parent.
 	SubIssue bool
+}
+
+// Duplicate is an issue the tracker marks as a duplicate of another one.
+type Duplicate struct {
+	Identifier string
+	// State and URL describe it when the index does not hold it.
+	State string
+	URL   string
 }
 
 // ReverseLink is the declared link a tracker blocker gives the blocker's
@@ -91,6 +108,9 @@ type Issue struct {
 	Terminal  bool
 	UpdatedAt time.Time
 	BlockedBy []Blocker
+	// DuplicatedBy are the issues the tracker marks as duplicates of this
+	// one.
+	DuplicatedBy []Duplicate
 }
 
 // Plan is an issue's plan as the index reads it.
@@ -148,9 +168,15 @@ type Index struct {
 	// avgChange / avgDesc are the mean term counts of the change texts
 	// (over the issues that have one) and of the descriptions.
 	avgChange, avgDesc float64
-	// reverse lists, per identifier, the issues whose tracker blockers name
-	// it.
+	// reverse lists, per identifier, the issues whose tracker blockers or
+	// duplicates name it.
 	reverse map[string][]Link
+	// hybrid: the selections fuse embeddings into the text matches
+	// (WithVectors). vectors is how many entries have one, and centered
+	// whether they are stored less their mean (embed.go).
+	hybrid   bool
+	vectors  int
+	centered bool
 }
 
 // entry is one indexed issue.
@@ -169,6 +195,10 @@ type entry struct {
 	// diff is the files the issue's worktree changes.
 	diff fileSet
 	pr   *PR
+	// vec is the embedding of the issue's EmbedText, centered when the
+	// index is (hasVec: it has one).
+	vec    memory.Vector
+	hasVec bool
 }
 
 // BuiltAt is when the index was built.
@@ -251,6 +281,9 @@ func Build(c Corpus) *Index {
 		descTotal += e.desc.n
 		for _, b := range e.BlockedBy {
 			x.reverse[b.Identifier] = append(x.reverse[b.Identifier], ReverseLink(e.Identifier, b))
+		}
+		for _, d := range e.DuplicatedBy {
+			x.reverse[d.Identifier] = append(x.reverse[d.Identifier], Link{Identifier: e.Identifier, Reason: ReasonThisIsDuplicate})
 		}
 	}
 	if changeDocs > 0 {

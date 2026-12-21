@@ -3,8 +3,8 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -154,17 +154,26 @@ func checkEvidence(
 }
 
 // readEvidenceFile returns the passing check names in the evidence file, or
-// a reason the whole file does not count.
+// a reason the whole file does not count. The agent wrote it, so it is read
+// through the worktree's root (readWorktreeFile): a symlink or a FIFO is no
+// evidence file, never followed or waited on.
 func readEvidenceFile(ctx context.Context, wsPath, relPath string) (map[string]bool, string) {
-	raw, err := os.ReadFile(filepath.Join(wsPath, relPath))
+	raw, truncated, err := readWorktreeFile(wsPath, filepath.ToSlash(relPath), maxEvidenceFileBytes)
 	if err != nil {
 		return nil, fmt.Sprintf("no evidence file at `%s`", relPath)
+	}
+	if truncated {
+		return nil, fmt.Sprintf("`%s` is larger than %d bytes", relPath, maxEvidenceFileBytes)
 	}
 	var ev evidenceFile
 	if err := json.Unmarshal(raw, &ev); err != nil {
 		return nil, fmt.Sprintf("`%s` is not valid JSON (%v)", relPath, err)
 	}
-	if head := worktreeHEAD(ctx, wsPath); head != "" {
+	head, err := worktreeHEAD(ctx, wsPath)
+	if err != nil {
+		return nil, fmt.Sprintf("the evidence in `%s` cannot be checked against the worktree (%v)", relPath, err)
+	}
+	if head != "" {
 		commit := strings.ToLower(strings.TrimSpace(ev.Commit))
 		if len(commit) < 7 || !evidenceCoversHEAD(ctx, wsPath, commit, head) {
 			return nil, fmt.Sprintf("the evidence in `%s` is for commit %q, not the current %s", relPath, ev.Commit, head[:12])
@@ -251,14 +260,33 @@ func isEvidenceBookkeeping(f string) bool {
 // abbreviated or full hex commit id, lower-cased by the caller.
 var evidenceCommitRe = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
-// worktreeHEAD is the full HEAD commit of wsPath, or "" outside a git work
-// tree (directory workspaces), where the commit stamp cannot be checked.
-func worktreeHEAD(ctx context.Context, wsPath string) string {
-	out, err := gitexec.Command(ctx, wsPath, "rev-parse", "HEAD").Output()
-	if err != nil {
-		return ""
+// gitRefusedHoldContext is the hold context of a run whose worktree the
+// daemon no longer runs git in (gitexec.Refused). It names the reason
+// without paths: it becomes a tracker comment.
+func gitRefusedHoldContext(err error) string {
+	reason := "the worktree could not be checked"
+	var r *gitexec.RefusedError
+	if errors.As(err, &r) {
+		reason = r.Reason()
 	}
-	return strings.ToLower(strings.TrimSpace(string(out)))
+	return "Itervox no longer runs git in this issue's worktree (" + reason + "), so nothing after the run can be checked there: its checks, its evidence or its pull request. " +
+		"Restore the worktree's .git, or turn off extensions.worktreeConfig in the repository, then reply to resume."
+}
+
+// worktreeHEAD is the full HEAD commit of wsPath, or "" outside a git work
+// tree (directory workspaces), where the commit stamp cannot be checked. A
+// worktree the daemon does not run git in (gitexec.Refused: its .git was
+// changed, or the repository turns on per-worktree settings) is an error:
+// the stamp cannot be checked there either, so the evidence must not count.
+func worktreeHEAD(ctx context.Context, wsPath string) (string, error) {
+	out, err := gitexec.Command(ctx, wsPath, "rev-parse", "HEAD").Output()
+	if gitexec.Refused(err) {
+		return "", err
+	}
+	if err != nil {
+		return "", nil
+	}
+	return strings.ToLower(strings.TrimSpace(string(out))), nil
 }
 
 func containsString(list []string, s string) bool {

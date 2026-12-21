@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -56,6 +57,54 @@ func TestRelatedConfigDefaultsAndSettingsLayer(t *testing.T) {
 		f, ok := config.SettingFieldFor(key)
 		require.True(t, ok, key)
 		assert.Equal(t, want, f.Default, key)
+	}
+}
+
+// TestEmbeddingsWarningCoversRelatedWork: with related work on and
+// memory.search hybrid, itervox doctor's embeddings line warns when no
+// endpoint is set (related work matches by words alone) and when the
+// api_key names an unset variable, memory on or not; it is one line when
+// both features are on, memory's own line when only memory is on, and
+// nothing with search bm25, with neither feature on, or with a key that
+// resolved.
+func TestEmbeddingsWarningCoversRelatedWork(t *testing.T) {
+	hybrid := func(memoryOn, relatedOn bool, endpoint, unsetVar string) *config.Config {
+		cfg := &config.Config{}
+		cfg.Memory.Enabled = memoryOn
+		cfg.Memory.Search = config.MemorySearchHybrid
+		cfg.Memory.Embeddings.Endpoint = endpoint
+		cfg.Memory.Embeddings.APIKeyUnsetVar = unsetVar
+		cfg.Related.Enabled = relatedOn
+		return cfg
+	}
+	const endpoint = "http://127.0.0.1:1/v1/embeddings"
+	const noEndpoint = "memory.search is hybrid but memory.embeddings.endpoint is not set: "
+	const unsetKey = "memory.embeddings.api_key names $DEMO_EMBED_KEY, which is not set: embeddings requests carry no key, and "
+
+	assert.Equal(t, noEndpoint+"related work matches issues by words alone",
+		hybrid(false, true, "", "").EmbeddingsWarning())
+	assert.Equal(t, noEndpoint+"related work and memory search match by words alone",
+		hybrid(true, true, "", "DEMO_EMBED_KEY").EmbeddingsWarning(), "one line; without an endpoint the key does not matter")
+	assert.Equal(t, unsetKey+"related work falls back to words alone if the server needs one",
+		hybrid(false, true, endpoint, "DEMO_EMBED_KEY").EmbeddingsWarning())
+	both := hybrid(true, true, endpoint, "DEMO_EMBED_KEY")
+	assert.Equal(t, unsetKey+"memory search and related work fall back to words alone if the server needs one",
+		both.EmbeddingsWarning(), "one line for both features")
+	assert.Equal(t, 1, strings.Count(both.EmbeddingsWarning(), "$DEMO_EMBED_KEY"))
+	memoryOnly := hybrid(true, false, endpoint, "DEMO_EMBED_KEY")
+	assert.Equal(t, memoryOnly.Memory.EmbeddingsKeyWarning(), memoryOnly.EmbeddingsWarning(), "memory alone: its own line")
+	assert.NotEmpty(t, memoryOnly.EmbeddingsWarning())
+
+	for name, cfg := range map[string]*config.Config{
+		"related work off, no endpoint": hybrid(true, false, "", ""),
+		"neither feature on":            hybrid(false, false, endpoint, "DEMO_EMBED_KEY"),
+		"the key resolved":              hybrid(true, true, endpoint, ""),
+	} {
+		assert.Empty(t, cfg.EmbeddingsWarning(), name)
+	}
+	for _, cfg := range []*config.Config{hybrid(true, true, "", ""), hybrid(true, true, endpoint, "DEMO_EMBED_KEY")} {
+		cfg.Memory.Search = config.MemorySearchBM25
+		assert.Empty(t, cfg.EmbeddingsWarning(), "bm25 uses no embeddings")
 	}
 }
 

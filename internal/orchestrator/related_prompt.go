@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"cmp"
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/related"
+	"github.com/vnovick/itervox/internal/tracker"
 )
 
 // Related work in a run's prompt (docs/design/manager.md §3.1): startRun
@@ -30,10 +32,11 @@ var relatedLinkRank = map[string]int{
 	related.ReasonSubIssueOfThis: 3, related.ReasonInferredBlocks: 4, related.ReasonInferredBlockedBy: 5,
 }
 
-// relatedBaseQuery is the query part an issue gives itself: its text and
-// its tracker blockers.
+// relatedBaseQuery is the query part an issue gives itself: its text, its
+// tracker blockers and its duplicates.
 func relatedBaseQuery(issue domain.Issue) related.Query {
-	q := related.Query{Identifier: issue.Identifier, Title: issue.Title, BlockedBy: relatedBlockers(issue.BlockedBy)}
+	q := related.Query{Identifier: issue.Identifier, Title: issue.Title, BlockedBy: relatedBlockers(issue.BlockedBy),
+		DuplicatedBy: relatedDuplicates(issue.DuplicatedBy)}
 	if issue.Description != nil {
 		q.Description = *issue.Description
 	}
@@ -141,14 +144,22 @@ type RelatedWorkResult struct {
 	Ready bool
 	// Items are what a run of the issue dispatched now would get.
 	Items []related.Item
+	// Unavailable is set when the issue is neither running nor indexed and
+	// the tracker did not answer for it (a rate limit, a timeout): Items
+	// then hold only what is known locally, the declared links of the index
+	// and the dependency state, not what the issue's own text and links
+	// would add.
+	Unavailable bool
 }
 
 // RelatedWork picks identifier's related work the way a run dispatched now
 // would get it: the same index, query, relevance bar, item ceiling and
 // budget. Off the event loop (an HTTP goroutine): it reads the snapshot and
 // the index cache; an issue neither running nor indexed is read from the
-// tracker by identifier (bounded). An issue that cannot be read has no
-// items.
+// tracker by identifier (bounded). An issue the tracker does not know has
+// no items. When the tracker does not answer, the result keeps the links
+// known locally and is marked Unavailable, never an empty "nothing
+// related"; a warning is logged (once a minute per issue).
 func (o *Orchestrator) RelatedWork(ctx context.Context, identifier string) RelatedWorkResult {
 	if !o.relatedOn() {
 		return RelatedWorkResult{}
@@ -162,19 +173,27 @@ func (o *Orchestrator) RelatedWork(ctx context.Context, identifier string) Relat
 	if !ok {
 		if is, found := idx.Lookup(identifier); found {
 			issueID, ok = is.ID, true
-			base = related.Query{Identifier: is.Identifier, Title: is.Title, Description: is.Description, BlockedBy: is.BlockedBy}
+			base = related.Query{Identifier: is.Identifier, Title: is.Title, Description: is.Description,
+				BlockedBy: is.BlockedBy, DuplicatedBy: is.DuplicatedBy}
 		}
 	}
+	unavailable := false
 	if !ok && o.tracker != nil {
 		rctx, cancel := context.WithTimeout(ctx, relatedReadIssueTimeout)
 		is, err := o.tracker.FetchIssueByIdentifier(rctx, identifier)
 		cancel()
-		if err != nil {
-			slog.Debug("orchestrator: related work: issue not read", "identifier", identifier,
-				"error", logging.RedactString(err.Error()))
-		}
-		if err == nil && is != nil {
+		switch {
+		case err == nil && is != nil:
 			issueID, base, ok = is.ID, relatedBaseQuery(*is), true
+		case err != nil && !errors.Is(err, tracker.ErrNotFound):
+			// The tracker did not answer: what is known locally (the
+			// index's and the dependency state's declared links) is still
+			// served, and the answer says the issue was not read.
+			o.relatedIdx.warnUnread(identifier, err, time.Now())
+			base, ok, unavailable = related.Query{Identifier: identifier}, true, true
+		case err != nil:
+			slog.Debug("orchestrator: related work: the tracker does not know the issue", "identifier", identifier,
+				"error", logging.RedactString(err.Error()))
 		}
 	}
 	if !ok {
@@ -182,7 +201,7 @@ func (o *Orchestrator) RelatedWork(ctx context.Context, identifier string) Relat
 	}
 	q := o.relatedQueryFor(snap, issueID, base, time.Now())
 	b := related.NewBlock(idx.Select(q, o.cfg.Related.MaxItems), o.cfg.Related.TokenBudget)
-	return RelatedWorkResult{Enabled: true, Ready: true, Items: b.Items}
+	return RelatedWorkResult{Enabled: true, Ready: true, Items: b.Items, Unavailable: unavailable}
 }
 
 // relatedRunningBase is the query base of identifier's running entry, if

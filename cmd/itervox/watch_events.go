@@ -76,6 +76,13 @@ func (w *watcher) eventText(ev server.FeedEvent) (line, command string) {
 		if pl.MemoryID != "" {
 			what += " (" + pl.MemoryID + ")"
 		}
+	case "brief_proposed":
+		// An answer the manager keeps using (manager.md §5): never its text.
+		project := cmpStr(pl.Project, "project")
+		what = "proposed an answer for the " + project + " brief: itervox knowledge show " + project + " --proposal"
+		if pl.Outcome == "merged" {
+			what = "added an answer to the " + project + " brief proposal: itervox knowledge show " + project + " --proposal"
+		}
 	case "dispatch_paused":
 		what, colour = "all dispatch paused", sgrMagenta
 		if pl.Reason != "" {
@@ -83,6 +90,19 @@ func (w *watcher) eventText(ev server.FeedEvent) (line, command string) {
 		}
 	case "dispatch_resumed":
 		what = "dispatch resumed"
+	case "halted": // #375
+		what, colour = "HALTED", sgrRed
+		if pl.Reason != "" {
+			what += ": " + pl.Reason
+		}
+		if len(pl.Identifiers) > 0 {
+			what += "; stopped " + strings.Join(pl.Identifiers, ", ")
+		}
+	case "issue_stopped": // #375
+		what, colour = "stopped", sgrYellow
+		if pl.Reason != "" {
+			what += ": " + pl.Reason
+		}
 	case "stack_split": // guardrails.lanes.split
 		what = "stack split: " + strings.ReplaceAll(cmpStr(pl.Outcome, "?"), "_", " ")
 		if pl.Reason != "" {
@@ -110,7 +130,7 @@ func (w *watcher) eventText(ev server.FeedEvent) (line, command string) {
 		}
 	}
 	what = redactLine(what)
-	if who != "" && ev.Kind != "dispatch_paused" && ev.Kind != "dispatch_resumed" {
+	if who != "" && ev.Kind != "dispatch_paused" && ev.Kind != "dispatch_resumed" && ev.Kind != "halted" {
 		what += p.c(sgrDim, " ("+who+")")
 	}
 	id := ev.Identifier

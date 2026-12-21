@@ -15,18 +15,19 @@ import (
 // `itervox init` and the CLI commands create inside a project, relative to
 // the directory of WORKFLOW.md. None of them may be picked up by `git add .`.
 var runtimeFilesThatMustBeIgnored = []string{
-	".WORKFLOW.md.lock",                // workflow.WithEditLock (CORE-149)
-	"WORKFLOW.md.bak",                  // init --update backup
-	".itervox/tokens.json.lock",        // apitokens store lock (#214)
-	".itervox/packs.lock.json.lock",    // packs lock flock sidecar
-	".itervox/tokens.json",             // API token hashes
-	".itervox/daemon.pid",              // pid file
-	".itervox/runtime/daemon.pid.lock", // pid lock (CORE-039)
-	".itervox/dashboard_url",           // dashboard address
-	".itervox/HEARTBEAT.md",            // liveness file
-	".itervox/run/issue-ENG-1.lock",    // itervox run's per-issue lock
-	".itervox/settings.local.jsonc",    // local settings layer
-	".itervox/.env",                    // secrets
+	".WORKFLOW.md.lock",                     // workflow.WithEditLock (CORE-149)
+	"WORKFLOW.md.bak",                       // init --update backup
+	".itervox/tokens.json.lock",             // apitokens store lock (#214)
+	".itervox/packs.lock.json.lock",         // packs lock flock sidecar
+	".itervox/tokens.json",                  // API token hashes
+	".itervox/daemon.pid",                   // pid file
+	".itervox/runtime/daemon.pid.lock",      // pid lock (CORE-039)
+	".itervox/runtime/related-vectors.json", // related work's vector cache
+	".itervox/dashboard_url",                // dashboard address
+	".itervox/HEARTBEAT.md",                 // liveness file
+	".itervox/run/issue-ENG-1.lock",         // itervox run's per-issue lock
+	".itervox/settings.local.jsonc",         // local settings layer
+	".itervox/.env",                         // secrets
 }
 
 // TestInitIgnoresRuntimeFilesWithoutARootGitignore: in a repository with no

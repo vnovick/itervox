@@ -55,6 +55,11 @@ func automationTriggerBindings(automation *AutomationDispatch) map[string]any {
 			"dependency_audit_version": trigger.DependencyAuditVersion,
 			"dependency_unblocked_at":  formatOptionalTriggerTime(trigger.DependencyUnblockedAt),
 			"move_to_state":            trigger.MoveToState,
+			// #389: a PR lane's run; empty or zero for any other run.
+			"events":                prLaneEventBindings(trigger.Events),
+			"round":                 trigger.Round,
+			"rounds_by_kind":        prLaneRoundBindings(trigger.RoundsByKind),
+			"previous_runs_on_head": trigger.PreviousRunsOnHead,
 			"comment": map[string]any{
 				"id":          trigger.CommentID,
 				"body":        trigger.CommentBody,
@@ -71,4 +76,35 @@ func formatOptionalTriggerTime(value time.Time) string {
 		return ""
 	}
 	return value.Format(time.RFC3339)
+}
+
+// prLaneEventBindings is trigger.events (#389): one map per event a PR lane
+// coalesced into the run, oldest first; empty for any other run.
+func prLaneEventBindings(events []PRLaneEvent) []map[string]any {
+	out := make([]map[string]any, 0, len(events))
+	for _, e := range events {
+		out = append(out, map[string]any{
+			"type":             e.Type,
+			"kind":             e.Kind,
+			"automation_id":    e.AutomationID,
+			"check_name":       e.CheckName,
+			"check_conclusion": e.CheckConclusion,
+			"head_sha":         e.HeadSHA,
+			"review_state":     e.ReviewState,
+			"review_author":    e.ReviewAuthor,
+			"mergeable_state":  e.MergeableState,
+			"fired_at":         formatOptionalTriggerTime(e.FiredAt),
+		})
+	}
+	return out
+}
+
+// prLaneRoundBindings is trigger.rounds_by_kind (#389): the PR lane's
+// rounds per kind before the run; empty for any other run.
+func prLaneRoundBindings(rounds map[string]int) map[string]any {
+	out := make(map[string]any, len(rounds))
+	for kind, n := range rounds {
+		out[kind] = n
+	}
+	return out
 }

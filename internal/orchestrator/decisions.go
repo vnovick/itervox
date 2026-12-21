@@ -3,9 +3,6 @@ package orchestrator
 import (
 	"bufio"
 	"io"
-	"os"
-	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -130,29 +127,25 @@ func (o *Orchestrator) Decisions(identifier string) []DecisionRun {
 	if err != nil {
 		return nil
 	}
-	return readDecisionRuns(filepath.Join(path, HandoffDirRelPath))
+	return readDecisionRuns(path)
 }
 
-// readDecisionRuns parses every *.decisions.tsv in dir.
-func readDecisionRuns(dir string) []DecisionRun {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+// readDecisionRuns parses every *.decisions.tsv in worktree's handoff
+// directory, read as handoff_open.go reads: regular files inside the
+// worktree only, never blocking.
+func readDecisionRuns(worktree string) []DecisionRun {
+	root, names := listHandoffs(worktree, func(n string) bool { return strings.HasSuffix(n, DecisionsFileSuffix) })
+	if root == nil {
 		return nil
 	}
-	var names []string
-	for _, e := range entries {
-		if e.Type().IsRegular() && strings.HasSuffix(e.Name(), DecisionsFileSuffix) {
-			names = append(names, e.Name())
-		}
-	}
-	sort.Strings(names)
+	defer func() { _ = root.Close() }()
 	names = names[max(0, len(names)-maxDecisionRuns):]
 	runs := make([]DecisionRun, 0, len(names))
 	for _, n := range names {
 		run := DecisionRun{Path: HandoffDirRelPath + "/" + n}
 		stem := strings.TrimSuffix(n, DecisionsFileSuffix)
 		run.RunTimestamp, run.Role, _ = strings.Cut(stem, "_")
-		f, err := os.Open(filepath.Join(dir, n))
+		f, err := openInRoot(root, HandoffDirRelPath+"/"+n, false)
 		if err != nil {
 			continue
 		}

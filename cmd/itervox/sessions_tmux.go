@@ -68,6 +68,10 @@ type tmuxSessions struct {
 	// the sandbox mechanism, nil meaning agent.DetectIsolation.
 	isolation       string
 	isolationDetect func() (agent.IsolationMechanism, error)
+	// allowWritableRepository is agent.isolation_allow_directory_mode: a
+	// sandboxed session may start in a folder that holds a git repository
+	// Itervox's own git may use (otherwise agent.PrepareIsolation refuses).
+	allowWritableRepository bool
 	// permissionMode is agent.permission_mode, the mode for a session
 	// whose profile sets none when it is set; empty keeps the interactive
 	// default (sandbox).
@@ -352,7 +356,9 @@ func (t *tmuxSessions) sessionIsolation(profile config.AgentProfile, cwd string)
 		return nil, fmt.Errorf("%w: egress: allowlist is not supported for New session yet; use a profile with egress: off",
 			agent.ErrIsolationUnavailable)
 	}
-	return agent.PrepareIsolation(mode, agent.RunIsolationInputs(cwd, t.workspaceRoot, t.projectRoot, profile), t.isolationDetect)
+	in := agent.RunIsolationInputs(cwd, t.workspaceRoot, t.projectRoot, profile)
+	in.AllowWritableRepository = t.allowWritableRepository
+	return agent.PrepareIsolation(mode, in, t.isolationDetect)
 }
 
 // kill kills one of itervox's tmux sessions at once (DELETE, the same as

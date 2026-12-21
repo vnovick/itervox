@@ -79,6 +79,7 @@ export const TRIGGER_LABELS: Record<string, string> = {
   reverted_pr: 'A merged agent PR that was reverted',
   recipe: 'A hard-won success (recipe)',
   repeated_answer: 'A question answered the same way on three issues',
+  manager_fact: "An earlier answer the manager's drafts cited on three issues",
 };
 
 /** #217 — enforcement kinds, strongest first, in words. */

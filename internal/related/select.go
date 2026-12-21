@@ -34,6 +34,8 @@ type Query struct {
 	Description string
 	// BlockedBy are the issue's own tracker blockers.
 	BlockedBy []Blocker
+	// DuplicatedBy are the issues the tracker marks as duplicates of it.
+	DuplicatedBy []Duplicate
 	// Links are declared links the caller knows beyond the tracker blockers
 	// (inferred dependency edges, the goal chain's parent), strongest first.
 	Links []Link
@@ -148,10 +150,11 @@ func byStrength(a, b candidate) int {
 	)
 }
 
-// declared is q's declared links: its own blockers, the issues whose
-// blockers name it, then the caller's links. Stale terminal issues stay:
-// a declared link always qualifies. An identifier the index does not hold
-// is kept with what the link says about it.
+// declared is q's declared links: its own blockers, its duplicates, the
+// issues whose blockers or duplicates name it, then the caller's links.
+// Stale terminal issues stay: a declared link always qualifies. An
+// identifier the index does not hold is kept with what the link says about
+// it.
 func (x *Index) declared(q Query) []candidate {
 	var links []Link
 	for _, b := range q.BlockedBy {
@@ -160,6 +163,9 @@ func (x *Index) declared(q Query) []candidate {
 			reason = ReasonSubIssueOfThis
 		}
 		links = append(links, Link{Identifier: b.Identifier, Reason: reason})
+	}
+	for _, d := range q.DuplicatedBy {
+		links = append(links, Link{Identifier: d.Identifier, Reason: ReasonDuplicateOfThis, State: d.State, URL: d.URL})
 	}
 	links = append(links, x.reverse[q.Identifier]...)
 	links = append(links, q.Links...)

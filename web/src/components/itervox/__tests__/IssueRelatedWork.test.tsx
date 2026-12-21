@@ -108,6 +108,33 @@ describe('IssueRelatedWork', () => {
     expect(screen.queryByTestId('issue-related')).not.toBeInTheDocument();
   });
 
+  it('says the list may be incomplete when the tracker did not answer', async () => {
+    const linked = { ...related.items[0], identifier: 'ENG-9', reason: 'blocked by this' };
+    routeFetch(mockFetch, {
+      [RELATED_URL]: { body: { ...related, unavailable: true, items: [linked] } },
+    });
+    render(<IssueRelatedWork identifier="ENG-1" />);
+    const section = await screen.findByTestId('issue-related');
+    expect(within(section).getByTestId('issue-related-unavailable')).toHaveTextContent(
+      "Couldn't read this issue from the tracker, so only its linked issues are shown.",
+    );
+    const rows = within(section).getAllByRole('listitem');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent('Linked: blocked by this');
+  });
+
+  it('says so even when no linked issue is known', async () => {
+    routeFetch(mockFetch, {
+      [RELATED_URL]: { body: { ...related, unavailable: true, items: [] } },
+    });
+    render(<IssueRelatedWork identifier="ENG-1" />);
+    const section = await screen.findByTestId('issue-related');
+    expect(within(section).getByTestId('issue-related-unavailable')).toHaveTextContent(
+      "Couldn't read this issue from the tracker, and no linked issues are known.",
+    );
+    expect(within(section).queryAllByRole('listitem')).toHaveLength(0);
+  });
+
   it('renders nothing when the request fails', async () => {
     routeFetch(mockFetch, {
       [RELATED_URL]: { status: 503, body: { error: { code: 'not_supported' } } },

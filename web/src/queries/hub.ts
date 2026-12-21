@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../auth/apiRequest';
 import { HUB_API_BASE } from '../auth/apiBase';
+import { normalizeScope, type Scope } from '../auth/scope';
 import {
   HubNotificationsResponseSchema,
   HubProjectsResponseSchema,
+  HubWhoamiSchema,
   type HubNotificationSettings,
   type HubNotificationsResponse,
   type HubProjectsResponse,
@@ -30,6 +32,28 @@ export function useHubProjects(enabled = true) {
 /** The dashboard URL of a hub project. */
 export function hubProjectHref(name: string): string {
   return `/hub/p/${encodeURIComponent(name)}/`;
+}
+
+// #375 — the hub token's principal (GET /hub/api/v1/whoami).
+export const HUB_WHOAMI_KEY = ['hub', 'whoami'] as const;
+
+/**
+ * The hub token's scope, or null until it is known or when it cannot be
+ * read: the hub pages then offer nothing that needs a scope (the hub and the
+ * member enforce it regardless).
+ */
+export function useHubCallerScope(): Scope | null {
+  const { data } = useQuery({
+    queryKey: HUB_WHOAMI_KEY,
+    queryFn: async () => {
+      const { data: body } = await apiRequest(`${HUB_API_BASE}/whoami`, {
+        op: 'read the hub token',
+      });
+      return HubWhoamiSchema.parse(body);
+    },
+    staleTime: 60_000,
+  });
+  return data?.principal ? normalizeScope(data.principal.scope) : null;
 }
 
 // #229 — the hub's notification settings (admin) and the per-channel test

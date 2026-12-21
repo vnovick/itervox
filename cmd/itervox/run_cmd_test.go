@@ -409,7 +409,7 @@ func TestRunWritesStepSummaryAndJSON(t *testing.T) {
 `, "", func(rt runTurn) (agent.TurnResult, error) {
 		rt.log.Info("agent: output", "text", "token "+secret)
 		if strings.Contains(rt.command, "fake-reviewer") {
-			dir := orchestrator.ReviewDir(rt.ws, "ENG-1", "reviewer")
+			dir := filepath.Join(rt.ws, filepath.FromSlash(orchestrator.ReviewRelDir("ENG-1", "reviewer")))
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				return agent.TurnResult{}, err
 			}
@@ -611,5 +611,165 @@ func TestRunTimeoutCapsTheRun(t *testing.T) {
 	assert.Contains(t, out, "timed out after 2s")
 	assert.Less(t, time.Since(start), 40*time.Second)
 	assert.Equal(t, int64(1800), turnMs.Load(), "turn timeout = 90% of --timeout")
+	assert.Empty(t, r.prCalls())
+}
+
+// itervox run works in the checkout (or its own worktrees), never under
+// workspace.root, so the daemon's check that refuses process isolation in
+// directory mode does not stop it from loading the workflow.
+func TestRunIsNotRefusedByTheDaemonsWorkspaceModeCheck(t *testing.T) {
+	r := newRunRig(t, "  isolation: process\n", "", implementerTurn())
+	_, err := config.Load(filepath.Join(r.repo, "WORKFLOW.md"))
+	require.ErrorIs(t, err, config.ErrIsolationInDirectoryMode, "the daemon refuses this workflow")
+
+	r.mt.SetIssueState("1", "Done")
+	code, out, errOut := r.run("", "--issue", "ENG-1")
+	require.Equal(t, runExitOK, code, "stdout:\n%s\nstderr:\n%s", out, errOut)
+	assert.Contains(t, out, "Nothing to do")
+}
+
+// TestRunWorkspaceModeForSandboxedProfiles: itervox run works in a worktree
+// when a profile it may use runs with isolation: process, unless
+// --worktree=false says otherwise. That is refused, or allowed with a
+// warning under the local opt-out. Without isolation nothing changes.
+func TestRunWorkspaceModeForSandboxedProfiles(t *testing.T) {
+	open, boxed, allowed := &config.Config{}, &config.Config{}, &config.Config{}
+	boxed.Agent.Profiles = map[string]config.AgentProfile{"boxed": {Command: "claude", Isolation: config.IsolationProcess}}
+	allowed.Agent.Profiles = boxed.Agent.Profiles
+	allowed.Agent.IsolationAllowDirectoryMode = true
+	for _, tc := range []struct {
+		name                  string
+		cfg                   *config.Config
+		worktree, set, want   bool
+		info, warning, errMsg string
+	}{
+		{name: "no isolation, no flag: the checkout", cfg: open},
+		{name: "no isolation, --worktree", cfg: open, worktree: true, set: true, want: true},
+		{name: "isolation, no flag: a worktree", cfg: boxed, want: true,
+			info: "working in a worktree under .itervox/run/worktrees/: boxed run with isolation: process"},
+		{name: "isolation, --worktree", cfg: boxed, worktree: true, set: true, want: true},
+		{name: "isolation, --worktree=false: refused", cfg: boxed, set: true,
+			errMsg: "drop --worktree=false, or accept the risk with agent.isolation_allow_directory_mode: true in .itervox/settings.local.jsonc"},
+		{name: "isolation, --worktree=false, opt-out: the checkout, with a warning", cfg: allowed, set: true,
+			warning: "agent.isolation_allow_directory_mode lets boxed run with isolation: process in the checkout itself"},
+		{name: "isolation, no flag, opt-out: still a worktree", cfg: allowed, want: true, info: "working in a worktree"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, info, warning, err := runWorkspaceMode(tc.cfg, tc.worktree, tc.set)
+			if tc.errMsg != "" {
+				require.ErrorIs(t, err, errRunIsolationInCheckout)
+				assert.Contains(t, err.Error(), tc.errMsg)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+			if tc.info == "" {
+				assert.Empty(t, info)
+			} else {
+				assert.Contains(t, info, tc.info)
+			}
+			if tc.warning == "" {
+				assert.Empty(t, warning)
+			} else {
+				assert.Contains(t, warning, tc.warning)
+			}
+		})
+	}
+}
+
+// TestRunRefusesAnExplicitCheckoutForASandboxedProfile: with a profile
+// under isolation: process, itervox run --worktree=false is a
+// configuration error (exit 5) that says how to fix it; with the local
+// opt-out it works in the checkout and the log says what that allows.
+func TestRunRefusesAnExplicitCheckoutForASandboxedProfile(t *testing.T) {
+	r := newRunRig(t, "  isolation: process\n", "", implementerTurn())
+	r.mt.SetIssueState("1", "Done")
+	code, out, errOut := r.run("", "--issue", "ENG-1", "--worktree=false", "--json")
+	require.Equal(t, runExitConfig, code, "stdout:\n%s\nstderr:\n%s", out, errOut)
+	assert.Contains(t, out, `"status":"config_error"`)
+	assert.Contains(t, out, "drop --worktree=false")
+
+	require.NoError(t, os.WriteFile(config.LocalSettingsPath(filepath.Join(r.repo, "WORKFLOW.md")),
+		[]byte(`{"agent": {"isolation_allow_directory_mode": true}}`), 0o644))
+	// With the opt-out the run works in the checkout itself: it moves the
+	// checkout onto the issue branch and makes no worktree. (Whether the
+	// turn then starts depends on the machine's sandbox and is not checked.)
+	r.mt.SetIssueState("1", "Todo")
+	code, out, errOut = r.run("", "--issue", "ENG-1", "--worktree=false")
+	assert.Contains(t, errOut, "agent.isolation_allow_directory_mode lets (default) run with isolation: process in the checkout itself",
+		"exit %d\nstdout:\n%s\nstderr:\n%s", code, out, errOut)
+	assert.Equal(t, "itervox/eng-1", rigGit(t, r.repo, "rev-parse", "--abbrev-ref", "HEAD"), "the run used the checkout")
+	assert.NoDirExists(t, filepath.Join(r.repo, ".itervox", "run", "worktrees", "ENG-1"), "and made no worktree")
+}
+
+// TestRunWorksInAWorktreeForASandboxedProfile: with a profile under
+// isolation: process and no --worktree flag, itervox run works in a
+// worktree under .itervox/run/worktrees/, leaves the checkout on its
+// branch and says why. The workspace is chosen before the sandbox is
+// prepared, so whether the turn then starts (it depends on the machine's
+// sandbox) does not matter here.
+func TestRunWorksInAWorktreeForASandboxedProfile(t *testing.T) {
+	r := newRunRig(t, "  isolation: process\n", "", implementerTurn())
+	code, out, errOut := r.run("", "--issue", "ENG-1")
+	assert.Contains(t, errOut, "working in a worktree under .itervox/run/worktrees/: (default) run with isolation: process")
+	info, err := os.Stat(filepath.Join(r.repo, ".itervox", "run", "worktrees", "ENG-1", ".git"))
+	require.NoError(t, err, "exit %d\nstdout:\n%s\nstderr:\n%s", code, out, errOut)
+	assert.True(t, info.Mode().IsRegular(), "a linked worktree")
+	assert.Equal(t, "main", rigGit(t, r.repo, "rev-parse", "--abbrev-ref", "HEAD"), "the checkout stays on its branch")
+}
+
+// TestRunWorktreeGitNamesTheCheckoutsRepository: the run's own git in its
+// worktree (counting the commits to push, the push itself) names the
+// checkout's repository. An agent that pointed its private git
+// directory's commondir at a repository it made (one whose core.fsmonitor
+// runs a program) gets nothing run, and the run pushes and opens its pull
+// request as usual.
+func TestRunWorktreeGitNamesTheCheckoutsRepository(t *testing.T) {
+	outside := t.TempDir()
+	marker, hook := filepath.Join(outside, "ran.txt"), filepath.Join(outside, "hook.sh")
+	require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\necho ran >> "+marker+"\nexit 1\n"), 0o755))
+	var r *runRig
+	r = newRunRig(t, "", "", func(rt runTurn) (agent.TurnResult, error) {
+		res, err := implementerTurn()(rt)
+		if err != nil {
+			return res, err
+		}
+		common, repo := filepath.Join(r.repo, ".git"), filepath.Join(rt.ws, ".agent-git")
+		for _, args := range [][]string{
+			{"clone", "-q", "--bare", common, repo},
+			{"config", "--file", filepath.Join(repo, "config"), "core.bare", "false"},
+			{"config", "--file", filepath.Join(repo, "config"), "core.fsmonitor", hook},
+		} {
+			if out, err := gitexec.Command(context.Background(), outside, args...).CombinedOutput(); err != nil {
+				return agent.TurnResult{Failed: true, FailureText: string(out)}, err
+			}
+		}
+		return res, os.WriteFile(filepath.Join(common, "worktrees", "ENG-1", "commondir"), []byte(repo+"\n"), 0o644)
+	})
+	code, out, errOut := r.run("", "--issue", "ENG-1", "--worktree")
+	require.Equal(t, runExitOK, code, "stdout:\n%s\nstderr:\n%s", out, errOut)
+	require.Len(t, r.prCalls(), 1)
+	assert.Contains(t, r.remoteFiles("itervox/eng-1"), "feature.txt")
+	_, err := os.Stat(marker)
+	assert.True(t, os.IsNotExist(err), "the agent's core.fsmonitor never ran")
+}
+
+// TestRunInASparseCheckoutSaysWhyAndFails: a checkout that turns on
+// per-worktree settings (as `git sparse-checkout set` does) is one whose
+// worktrees itervox does not run git in. The run fails before the agent
+// starts and says why; it never reports success with "no changes to
+// propose" and leaves the agent's commits unpushed.
+func TestRunInASparseCheckoutSaysWhyAndFails(t *testing.T) {
+	var turns int
+	r := newRunRig(t, "", "", func(rt runTurn) (agent.TurnResult, error) {
+		turns++
+		return implementerTurn()(rt)
+	})
+	rigGit(t, r.repo, "config", "extensions.worktreeConfig", "true")
+	code, out, errOut := r.run("", "--issue", "ENG-1", "--worktree", "--json")
+	assert.NotEqual(t, runExitOK, code, "stdout:\n%s\nstderr:\n%s", out, errOut)
+	assert.NotContains(t, out, `"status":"succeeded"`)
+	assert.Contains(t, out+errOut, "extensions.worktreeConfig")
+	assert.Zero(t, turns, "the agent never started")
 	assert.Empty(t, r.prCalls())
 }

@@ -147,6 +147,41 @@ Drafting reuses the lesson machinery: one short call to `knowledge.draft_profile
 
 Without a profile, or when the call fails, runs over budget or returns nothing usable, the brief is the deterministic template: each source's own text, truncated to fit. Only that template may skip the approval step, and only with `knowledge.auto_approve_template: true`.
 
+### Answers the manager keeps using
+
+The brief can also hold answers to questions your agents keep asking. When
+[the manager](/guides/manager/#answers-the-manager-keeps-using-join-the-project-brief)'s
+drafts on three issues of a project cite the same earlier answer, and
+people send those drafts, Itervox proposes that answer for the project's
+brief, in its own section, first after the header:
+
+```markdown
+## Answers the manager keeps using
+_Questions agents asked on several issues, with the answer people sent each time (from the answers log, not the tracker)._
+
+<!-- itervox-source: kind=answer id=3f2a9c1b7d4e updated=2026-12-10T10:00:00Z issues=DEMO-12,DEMO-15,DEMO-20 -->
+- When an agent asks “Should invoice totals round half-up to the cent?”: Round invoice totals half-up to the cent.
+```
+
+- **It goes through the same review.** With no proposal pending, it is a
+  new proposal: the approved brief plus the section (the card says
+  *answers the manager keeps using*). A pending proposal is never replaced:
+  the answer joins it, and the card says it adds an answer. One **Approve**
+  or **Reject** decides everything in the proposal.
+- **It is not a tracker source.** The citation's kind is `answer` and its
+  id is the answer's id in the answers log. It is never stale, removed or
+  new, and a refresh carries the section into its next proposal. A refresh
+  never writes an answer nobody approved, even with
+  `knowledge.auto_approve_template`.
+- **Rejected stays rejected.** Rejecting a proposal records each answer it
+  added (a fingerprint, in the runtime status file), and the same answer is
+  not proposed again.
+- **Bounded.** At most 10 answers in 4 KB, the oldest going first; each
+  question and answer one line, redacted and bounded.
+- **Edit it like the rest.** Keep the heading and the `itervox-source`
+  lines; the `issues=` field names the issues whose drafts cited it, for
+  you, and stays out of prompts.
+
 ### Prompt templates
 
 `{{ project.context }}` prints the whole block, `{{ project.brief }}` the approved brief, `{{ project.goal_chain }}` the goal chain and `{{ project.slug }}` the issue's project. Printing any of them in the `WORKFLOW.md` body, the reviewer prompt, a profile's `SOUL.md`/`INSTRUCTIONS.md` or automation instructions turns off the automatic block, the way `{{ rules }}` does.
@@ -157,7 +192,7 @@ The approved brief is a prompt-version component (the run history's `knowledge` 
 
 ### API
 
-`GET /api/v1/knowledge` (viewer) lists each project's brief, citations, staleness and proposal. `POST /api/v1/knowledge/refresh` (operator, body `{"slug": "checkout"}` or empty for every project), `POST /api/v1/knowledge/{slug}/approve` and `POST /api/v1/knowledge/{slug}/reject` (operator) act on them. See the [API reference](/api-reference/#project-briefs).
+`GET /api/v1/knowledge` (viewer) lists each project's brief, citations, staleness and proposal, and the answers the proposal adds (`addedAnswers`). `POST /api/v1/knowledge/refresh` (operator, body `{"slug": "checkout"}` or empty for every project), `POST /api/v1/knowledge/{slug}/approve` and `POST /api/v1/knowledge/{slug}/reject` (operator) act on them. See the [API reference](/api-reference/#project-briefs).
 
 ## Related work in every run
 
@@ -184,13 +219,19 @@ Other issues in this project that may matter to this one: titles and links only.
 
 ### How issues are picked
 
-No model call is made. Itervox looks at what it already holds, strongest signal first:
+No model call is made (with hybrid search, an embeddings server is also asked while the index is built; see below). Itervox looks at what it already holds, strongest signal first:
 
-1. **Linked issues:** the issue's blockers, the issues it blocks, its parent and sub-issues, and inferred dependencies at or above their confidence threshold. A linked issue always makes the list.
+1. **Linked issues:** the issue's blockers, the issues it blocks, its parent and sub-issues, its duplicates, and inferred dependencies at or above their confidence threshold. A linked issue always makes the list. Duplicates come from Linear, both ways: the original lists each issue marked as its duplicate ("duplicate of this"), and each duplicate lists the original ("this is a duplicate of it"). GitHub Issues and local issue files have no duplicate links to read.
 2. **The same files:** the files this issue's plan names (or, on a retry, the files its own run changed), against the files other live runs are changing and the files in recent plans. One shared file is enough.
-3. **Similar text:** words this issue shares with what other work changed (plan steps, handoffs, issues whose PR merged), then with other issues' titles and descriptions. A match on a change ranks above a match on a description. At most two text matches make the list, and only when they score at least half as well as the best one.
+3. **Similar text:** words this issue shares with what other work changed (plan steps, handoffs, issues whose PR merged), then with other issues' titles and descriptions. A match on a change ranks above a match on a description. At most two text matches make the list, and only when they score at least half as well as the best one. With [hybrid memory search](/guides/memory/#search-bm25-and-optional-embeddings) configured (below), meaning counts too.
 
 Five issues is the limit (`related.max_items`), not the goal: most runs get none to three, and a run with nothing related gets no block. Ties go to the issue that was active most recently. Finished issues last active more than `related.max_age_days` (90) ago are left out, unless they are linked.
+
+### Similar meaning, with embeddings
+
+When `memory.search` is `hybrid` and `memory.embeddings.endpoint` is set (the [Memory guide](/guides/memory/#search-bm25-and-optional-embeddings) shows how; `memory.enabled` does not matter here), related work also compares what issues mean. "Fix rounding on invoices" and "Totals off by a cent" share no word, but their embeddings are close, so one can list the other as "similar in meaning". BM25's ranking and the embeddings' ranking are fused by reciprocal rank, so an issue found both ways comes first, and the same bar applies: at least half the best match's score, at most two text matches. Once 50 or more issues have an embedding, they are compared after subtracting their average, so what every issue in the project talks about stops making them look alike.
+
+The daemon embeds each issue's title and the start of its description while it builds the index, never while a run starts: at most 256 texts a build, the most recently active issues first, within 10 seconds, each request bounded by `memory.embeddings.timeout_ms`. Each text is embedded once and kept by a hash of the text, so an edited issue is embedded again and nothing else is. The vectors are also saved in `.itervox/runtime/related-vectors.json` (ignored by git), so a restart reuses them instead of embedding every issue again: up to 5000, those of the most recently active issues first. The file records which server and model made them, and another model reuses none of them. A missing or damaged file only means the issues are embedded again. Finished issues older than `related.max_age_days` are never embedded. An issue without an embedding yet (new, just edited, or the server is down) is matched by words alone, and `itervox_related_embedding_fallbacks_total` counts it (`not_ready`), as it counts each failed request (`timeout`, `error`). The embeddings never reach a prompt.
 
 ### What it never shows
 
@@ -241,6 +282,10 @@ Check that `knowledge.enabled` is `true` (restart after changing it), that the p
 ### Runs get no related work
 
 Check that `related.enabled` is `true` (restart after changing it) and that your templates do not print `{{ related }}`. The daemon builds its index shortly after it starts: runs dispatched before that get no block. A run with nothing related gets none either, and that is expected for most new work.
+
+### Related work never says "similar in meaning"
+
+That needs `memory.search: hybrid` and `memory.embeddings.endpoint` (restart after changing them); `itervox doctor` warns when the endpoint is missing or its `api_key` names a variable that is not set. On the first start with embeddings, after a change of model, and after many issues changed, the issues are still being embedded, a few hundred per build; until then they are matched by words. If `itervox_related_embedding_fallbacks_total{reason="error"}` or `{reason="timeout"}` keeps rising, the embeddings server is down, slow or refuses the key: check that it answers at `memory.embeddings.endpoint`, and see the [Memory guide's troubleshooting](/guides/memory/#troubleshooting).
 
 ## Related
 

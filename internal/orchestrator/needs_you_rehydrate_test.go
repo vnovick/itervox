@@ -17,13 +17,14 @@ import (
 // now.
 func TestRehydratedQuestionKeepsItsCommentTime(t *testing.T) {
 	posted := time.Now().Add(-3 * time.Hour).UTC().Truncate(time.Second)
-	issue := domain.Issue{ID: "id-1", Identifier: "ENG-1"}
+	issue := domain.Issue{ID: "id-1", Identifier: "ENG-1", ProjectSlug: "checkout"}
 	detailed := &domain.Issue{ID: "id-1", Identifier: "ENG-1", Comments: []domain.Comment{
 		{ID: "c1", Body: itervoxCommentPrefix + "\n\nWhich database?", CreatedAt: &posted, AuthorID: "bot"},
 	}}
 	entry := recoverInputRequired(issue, detailed, nil)
 	require.NotNil(t, entry)
 	assert.True(t, entry.QueuedAt.Equal(posted), "waits since the question comment: %v", entry.QueuedAt)
+	assert.Equal(t, "checkout", entry.ProjectSlug, "the issue's project, for the answers log")
 
 	now := time.Now()
 	assert.Equal(t, now, rehydratedQueuedAt(domain.Comment{}, now), "no comment time: now")

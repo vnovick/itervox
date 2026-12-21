@@ -93,6 +93,33 @@ type relatedCache struct {
 	// before the build coalesce.
 	nudgeOnce sync.Once
 	nudge     chan struct{}
+	// unreadWarned is when the related route last warned that the tracker
+	// did not answer for an issue (warnUnread).
+	warnMu       sync.Mutex
+	unreadWarned map[string]time.Time
+}
+
+// relatedUnreadWarnEvery is how often, per issue, the related route warns
+// that the tracker did not answer for it: a dashboard asking about the
+// issue during a tracker outage logs once a minute, not on every request.
+const relatedUnreadWarnEvery = time.Minute
+
+// warnUnread logs that the tracker did not answer for identifier, at most
+// once per relatedUnreadWarnEvery per issue (the record starts over past
+// 256 issues).
+func (c *relatedCache) warnUnread(identifier string, err error, now time.Time) {
+	c.warnMu.Lock()
+	if last, ok := c.unreadWarned[identifier]; ok && now.Sub(last) < relatedUnreadWarnEvery {
+		c.warnMu.Unlock()
+		return
+	}
+	if c.unreadWarned == nil || len(c.unreadWarned) >= 256 {
+		c.unreadWarned = map[string]time.Time{}
+	}
+	c.unreadWarned[identifier] = now
+	c.warnMu.Unlock()
+	slog.Warn("orchestrator: related work: the tracker did not answer for the issue; serving the links known locally",
+		"identifier", identifier, "error", logging.RedactString(err.Error()))
 }
 
 // nudgeCh is the build-request channel, made on first use.
@@ -206,9 +233,17 @@ func (o *Orchestrator) runRelatedIndex(ctx context.Context) {
 // buildRelatedIndexOnce builds and publishes the index; a panic is
 // recovered and logged, and the goroutine keeps serving nudges. A build
 // whose issue listing fails publishes nothing: the last index stays (none
-// before the first build) until a build lists again.
+// before the first build) until a build lists again. With embeddings
+// (related_embed.go) the first build reads the vector cache file; every
+// build publishes the index with the vectors already cached, then embeds
+// what they miss, publishes again, and writes the file when the cache
+// changed.
 func (o *Orchestrator) buildRelatedIndexOnce(ctx context.Context) {
 	defer RecoverGoroutine("related-index-build", "", nil)
+	r := o.relatedEmb
+	if r != nil {
+		r.load.Do(r.loadFile)
+	}
 	started := time.Now()
 	c, err := o.relatedCorpus(ctx, started)
 	if ctx.Err() != nil {
@@ -220,8 +255,24 @@ func (o *Orchestrator) buildRelatedIndexOnce(ctx context.Context) {
 		return
 	}
 	idx := related.Build(c)
-	o.relatedIdx.set(idx)
-	slog.Debug("orchestrator: related-work index built", "issues", idx.Len(), "took", time.Since(started).String())
+	if r == nil {
+		o.relatedIdx.set(idx)
+		logRelatedBuild(idx, started)
+		return
+	}
+	o.relatedIdx.set(idx.WithVectors(r.lookup))
+	if r.embedMissing(ctx, idx.Embeddable()) && ctx.Err() == nil {
+		o.relatedIdx.set(idx.WithVectors(r.lookup))
+	}
+	logRelatedBuild(o.relatedIdx.index(), started)
+	r.saveFile()
+}
+
+// logRelatedBuild logs a published build at debug level.
+func logRelatedBuild(idx *related.Index, started time.Time) {
+	vectors, centered := idx.Vectors()
+	slog.Debug("orchestrator: related-work index built", "issues", idx.Len(), "vectors", vectors,
+		"centered", centered, "took", time.Since(started).String())
 }
 
 // relatedCorpus gathers what the index is built from. Off the loop: reads
@@ -334,6 +385,18 @@ func relatedIssue(is domain.Issue, terminal []string) related.Issue {
 		out.UpdatedAt = *is.CreatedAt
 	}
 	out.BlockedBy = relatedBlockers(is.BlockedBy)
+	out.DuplicatedBy = relatedDuplicates(is.DuplicatedBy)
+	return out
+}
+
+// relatedDuplicates are the tracker's duplicates of an issue that name one.
+func relatedDuplicates(refs []domain.DuplicateRef) []related.Duplicate {
+	var out []related.Duplicate
+	for _, d := range refs {
+		if d.Identifier != "" {
+			out = append(out, related.Duplicate{Identifier: d.Identifier, State: d.State, URL: d.URL})
+		}
+	}
 	return out
 }
 

@@ -40,6 +40,7 @@ import { inputRequiredRowState } from './utils/inputRequired';
 
 import { PageLoader } from './components/common/PageLoader';
 import { CommandPaletteHost } from './components/itervox/CommandPaletteHost';
+import { HaltDialogHost } from './components/itervox/halt/HaltDialogHost';
 import { AttentionNotifier } from './components/itervox/AttentionNotifier';
 import { getApiContext, routerBasename } from './auth/apiBase';
 import { isEmbeddedLanding, useEmbedded, useEmbeddedNavigateHook } from './hooks/useEmbeddedShell';
@@ -416,6 +417,8 @@ function AppWithSSE() {
       <AppRouteTable />
       <IssueDetailSlide />
       <CommandPaletteHost />
+      {/* #375 — the halt confirm, opened from the strip, the phone view or the palette. */}
+      <HaltDialogHost />
       <AttentionNotifier />
       <Toast />
     </>

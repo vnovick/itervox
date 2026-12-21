@@ -213,6 +213,8 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		// after_create.
 		wsPort = ws.Port
 		ctx = workspace.WithHookEnv(ctx, workspace.PortEnv(wsPort)...)
+		// #377: every hook of this run knows its issue, run and profile.
+		ctx = workspace.WithHookEnv(ctx, o.hookRunContext(ctx, issue, runLogID, profileName, wsPath, branchName)...)
 		o.reportCopyFiles(issue.Identifier, runLogID, ws)
 		if taskSpec.BaseBranch != "" {
 			// The start point was the task's base branch, not a blocker's.
@@ -608,6 +610,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// handoff dir before the first prompt, so the Prior Agent Handoffs
 	// block carries it.
 	o.deliverReviewContinuation(ctx, runReviewContinuation(ctx), wsPath, startedAt, runLogID)
+	// #389: the run's branch before the first turn, for the PR lanes;
+	// every exit measures it again (run_pr_heads.go).
+	o.recordRunPRStart(ctx, detectedPRURL, wsPath, activeBranchName)
 	// CORE-101: the Liquid `run` object for the WORKFLOW.md body, profile
 	// SOUL/INSTRUCTIONS and automation instructions.
 	// #218: the task-type playbook this run was dispatched with; its
@@ -615,14 +620,12 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	pb := runPlaybook(ctx)
 	_, taskBlock := runTask(ctx) // #251
 	requiredEvidence := runEvidenceChecks(profilesSnap[profileName].RequireEvidence, pb)
-	// An approved plan's checks (written by the plan's delivery above or an
-	// earlier run) are required too, for worker runs that move the issue.
+	// An approved plan's checks are required too, for worker runs that move
+	// the issue: from the plan store, never from the worktree's
+	// plan-checks.json, which the agent could delete or edit.
 	var planChecks []string
 	if !automationRun && !readOnlyReviewer {
-		var perr error
-		if planChecks, perr = readPlanChecks(wsPath); perr != nil {
-			slog.Warn("worker: ignoring the approved plan's checks", "issue_identifier", issue.Identifier, "error", perr)
-		}
+		planChecks = o.approvedPlanChecks(issue.Identifier)
 		requiredEvidence = config.NormalizeEvidenceChecks(append(requiredEvidence, planEvidenceNames(planChecks)...))
 	}
 	// Signed checks: the daemon runs these itself after the run; a
@@ -709,13 +712,8 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			attemptPtr = &a
 		}
 		o.cfgMu.RLock()
-		reviewerTmpl := o.cfg.Agent.ReviewerPrompt
+		promptTemplate := runBaseTemplate(o.cfg, profileName, readOnlyReviewer)
 		o.cfgMu.RUnlock()
-
-		promptTemplate := o.cfg.PromptTemplate
-		if readOnlyReviewer && reviewerTmpl != "" {
-			promptTemplate = reviewerTmpl
-		}
 		renderedPrompt, err := prompt.RenderWith(promptTemplate, issue, attemptPtr, runVars)
 		if err != nil {
 			slog.Warn("worker: prompt render failed",
@@ -729,7 +727,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			// a loop — defer would not fire until runWorker returns (GO-R10-2).
 			if wsPath != "" {
 				hookCtx, hookCancel := context.WithTimeout(context.Background(), hookFallbackTimeout)
-				hookCtx = workspace.WithHookEnv(hookCtx, workspace.PortEnv(wsPort)...) // #250
+				// #250 / #377: the run's port and context, and how it ended.
+				hookCtx = workspace.WithHookEnv(hookCtx, workspace.HookEnvFrom(ctx)...)
+				hookCtx = workspace.WithHookEnv(hookCtx, workspace.OutcomeHookEnv(workspace.OutcomeFailed)...)
 				if hookErr := workspace.RunHook(hookCtx, afterRunHook, wsPath, hookTimeoutMs, o.hookLogFn(issue.Identifier, runLogID)); hookErr != nil {
 					slog.Warn("worker: after_run hook failed (ignored)", "issue_id", issue.ID, "error", hookErr)
 				}
@@ -766,7 +766,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			if reviewDiffBlock != "" {
 				renderedPrompt += "\n\n" + reviewDiffBlock
 			}
-		} else if priorHandoffs := buildHandoffContextBlock(wsPath, DefaultHandoffBudgetBytes); priorHandoffs != "" {
+		} else if priorHandoffs := buildHandoffContextBlock(wsPath, o.cfg.Agent.HandoffBudgetBytes); priorHandoffs != "" { // #369, load-time
 			renderedPrompt += "\n\n" + priorHandoffs
 		}
 		renderedPrompt += "\n\n" + buildRunContextBlock(runTimestamp, runHandoffRelPath)
@@ -965,7 +965,8 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 
 		// after_run hook. Best-effort by default; the final turn's result
 		// becomes the per-unit gate when hooks.after_run_required is set.
-		lastAfterRunErr = o.runAfterHook(ctx, afterRunHook, hookTimeoutMs, wsPath, issue.ID, issue.Identifier, runLogID)
+		lastAfterRunErr = o.runAfterHook(ctx, afterRunHook, hookTimeoutMs, wsPath, issue.ID, issue.Identifier, runLogID,
+			hookTurnOutcome(result, runErr), branchName)
 
 		// Track the current git branch after each turn so retried workers can
 		// resume from the same branch. Only fires when the agent has switched to
@@ -1279,6 +1280,28 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		return
 	}
 
+	// A worktree the daemon no longer runs git in (the agent changed its
+	// .git during the run, or the repository turned on per-worktree
+	// settings): nothing after the run can be checked there (the signed
+	// checks' seal, the evidence stamp, the reviewer's branch, the pull
+	// request), so the run is held with the reason, before any success
+	// side effect, instead of going on as if the workspace had no git.
+	if wsPath != "" && ctx.Err() == nil {
+		if _, gerr := gitexec.EnvironFor(wsPath); gerr != nil {
+			slog.Warn("worker: holding issue: git is not run in its worktree",
+				"issue_id", issue.ID, "issue_identifier", issue.Identifier, "error", gerr)
+			if o.logBuf != nil {
+				o.logBuf.Add(issue.Identifier, makeBufLineWithSession("WARN",
+					"worker: git is not run in this worktree: "+gerr.Error(), runLogID))
+			}
+			o.queueInputRequiredEntry(ctx, issue, attempt, runLogID, claudeSessionID, backend, agentCommand,
+				workerHost, profileName, activeBranchName, gitRefusedHoldContext(gerr), "",
+				buildInputRequiredExitRunEntry(issue, attempt, startedAt, turn, runLogID, workerHost, backend,
+					cumulativeInput, cumulativeCached, cumulativeOutput, agent.TurnResult{}))
+			return
+		}
+	}
+
 	// Signed checks: the writer is never the judge. With a verify list the
 	// daemon runs each check itself in the worktree, signs what it saw and
 	// gates the run on it, before any success side effect (handoff, PR,
@@ -1457,8 +1480,13 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		reviewCtx, reviewCancel := context.WithTimeout(context.Background(), postRunTimeout)
 		defer reviewCancel()
 		var changes []string
+		var afterErr error
 		if reviewerTracked {
-			if after, ok := captureReviewerBranchState(reviewCtx, wsPath); ok {
+			after, ok, err := captureReviewerBranchState(reviewCtx, wsPath)
+			switch {
+			case err != nil:
+				afterErr = err
+			case ok:
 				changes = reviewerChanges(reviewCtx, wsPath, reviewerBefore, after)
 			}
 		}
@@ -1476,6 +1504,14 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			}
 		case reviewerBaselineErr != nil:
 			blockReason = reviewerBaselineUnknownReason(reviewerBaselineErr)
+			if o.logBuf != nil {
+				o.logBuf.Add(issue.Identifier, makeBufLineWithSession("WARN",
+					"worker: "+blockReason+"; verdict recorded as block", runLogID))
+			}
+		case afterErr != nil:
+			blockReason = reviewerAfterUnknownReason(afterErr)
+			slog.Warn("worker: cannot read the branch after a read-only review; its verdict counts as a block",
+				"issue_identifier", issue.Identifier, "profile", profileName, "error", afterErr)
 			if o.logBuf != nil {
 				o.logBuf.Add(issue.Identifier, makeBufLineWithSession("WARN",
 					"worker: "+blockReason+"; verdict recorded as block", runLogID))
@@ -1544,7 +1580,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		// A read-only reviewer's run never commits (#79): its handoff stays in
 		// the working tree for the next implementer run to commit.
 		if !readOnlyReviewer {
-			if staged, err := workspace.CommitPathOnly(ctx, wsPath, HandoffDirRelPath, "chore(itervox): record agent handoff"); staged && err != nil {
+			if _, err := workspace.CommitPathOnly(ctx, wsPath, HandoffDirRelPath, "chore(itervox): record agent handoff"); err != nil {
 				slog.Warn("worker: handoff commit failed (file remains uncommitted)",
 					"issue_identifier", issue.Identifier, "error", err)
 			}
@@ -1937,6 +1973,7 @@ func (o *Orchestrator) queueInputRequiredEntry(
 		WorkerHost:  workerHost,
 		ProfileName: profileName,
 		Reviewer:    runIsReviewer(ctx),
+		ProjectSlug: issue.ProjectSlug,
 		QueuedAt:    time.Now(),
 	})
 }
@@ -1972,9 +2009,15 @@ func buildInputRequiredExitRunEntry(
 // runAfterHook executes the after_run hook and returns its error. Callers on
 // the best-effort path log and ignore the result; when hooks.after_run_required
 // is set, the success path uses the final turn's result as a per-unit gate.
-func (o *Orchestrator) runAfterHook(ctx context.Context, hook string, timeoutMs int, wsPath, issueID, identifier, sessionID string) error {
-	if wsPath == "" {
+// The hook reads how the turn ended (ITERVOX_RUN_OUTCOME) and, in directory
+// mode, the branch the agent is on now (#377).
+func (o *Orchestrator) runAfterHook(ctx context.Context, hook string, timeoutMs int, wsPath, issueID, identifier, sessionID, outcome, worktreeBranch string) error {
+	if wsPath == "" || strings.TrimSpace(hook) == "" {
 		return nil
+	}
+	ctx = workspace.WithHookEnv(ctx, workspace.OutcomeHookEnv(outcome)...)
+	if branch := o.hookBranch(ctx, wsPath, worktreeBranch); branch != "" {
+		ctx = workspace.WithHookEnv(ctx, workspace.HookEnvBranch+"="+branch)
 	}
 	if err := workspace.RunHook(ctx, hook, wsPath, timeoutMs, o.hookLogFn(identifier, sessionID)); err != nil {
 		slog.Warn("worker: after_run hook failed", "issue_id", issueID, "error", err)
@@ -2268,7 +2311,8 @@ func (o *Orchestrator) deliverExit(ctx context.Context, issue domain.Issue, ev O
 	runBeforeExit(ctx)
 	ev.RunID = runIDFrom(ctx)
 	settleRunUsage(ctx, ev.RunEntry) // #136: the run's final usage
-	if ev.RunEntry != nil {          // what governs the run, compared with its start (off the loop)
+	measureRunPRExit(ctx, ev.RunEntry)
+	if ev.RunEntry != nil { // what governs the run, compared with its start (off the loop)
 		ev.RunEntry.PolicyChanged = o.runPolicyChanged(runFrom(ctx))
 		ev.RunEntry.ReviewerBlockReason = reviewerBlockFrom(ctx)
 	}

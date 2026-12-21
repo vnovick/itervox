@@ -12,9 +12,13 @@
      attached to it. A session the daemon offers a live terminal for (#278
      phase 2) has "Live terminal", which navigates to
      /__itervox/open-live-terminal; the app opens (or focuses) that
-     session's own app window with the daemon's live terminal in it. The
-     "Terminal command" field (#278) edits the terminal Open in Terminal
-     uses (a JSON argv, projects.json terminal_command): Save navigates to
+     session's own app window with the daemon's live terminal in it. An
+     agent the daemon runs for an issue has "Stop" (#375), which navigates
+     to /__itervox/stop-session; the app asks for confirmation, then asks
+     the daemon to stop that run and pause the issue (its API, never the
+     agent's process). The "Terminal command" field (#278) edits the
+     terminal Open in Terminal uses (a JSON argv, projects.json
+     terminal_command): Save navigates to
      /__itervox/terminal-command?value=<text>, Reset to default sends an
      empty value; the app validates, saves and answers through
      window.__itervoxTerminalSaved. No network access of its own. -->
@@ -63,6 +67,7 @@
   .session-row { display:flex; gap:6px; align-items:center; }
   .session-row button.session { flex:1; min-width:0; }
   button.terminal { font-size:12px; min-height:32px; padding:0 12px; white-space:nowrap; }
+  button.terminal.stop { color:var(--danger-text); }
   .terminal-note { color:var(--muted); margin:4px 2px; font-size:12px; }
   #terminal-settings { margin:0 10px 20px; }
   #terminal-settings h2 { margin-bottom:4px; }
@@ -103,6 +108,7 @@
   var OPEN_TERMINAL_PATH = '/__itervox/open-terminal';
   var OPEN_LIVE_TERMINAL_PATH = '/__itervox/open-live-terminal';
   var TERMINAL_COMMAND_PATH = '/__itervox/terminal-command';
+  var STOP_SESSION_PATH = '/__itervox/stop-session';
   var groupsEl = document.getElementById('groups');
   var summaryEl = document.getElementById('summary');
   var termInput = document.getElementById('terminal-command');
@@ -169,6 +175,12 @@
     window.location.href = NEW_SESSION_PATH + '?daemon=' + encodeURIComponent(daemon);
   }
 
+  // The app asks for confirmation itself, with a native dialog.
+  function stopSession(daemon, key) {
+    window.location.href = STOP_SESSION_PATH + '?daemon=' + encodeURIComponent(daemon) +
+      '&id=' + encodeURIComponent(key);
+  }
+
   var lastView = null;
 
   function render(view) {
@@ -223,7 +235,7 @@
           : external && s.inUseReason ? 'Still running outside itervox: ' + s.inUseReason
           : 'Open ' + s.label;
         b.addEventListener('click', function () { open(g.daemon, s.key); });
-        if (s.liveTerminal || s.openTerminal) {
+        if (s.liveTerminal || s.openTerminal || s.stop) {
           var row = el('div', 'session-row');
           row.appendChild(b);
           if (s.liveTerminal) {
@@ -241,6 +253,15 @@
             term.title = 'Open a terminal attached to this tmux session (closing it leaves the session running)';
             term.addEventListener('click', function () { openTerminal(g.daemon, s.key); });
             row.appendChild(term);
+          }
+          if (s.stop) {
+            var stop = el('button', 'terminal chip stop', 'Stop');
+            stop.type = 'button';
+            stop.title = 'Stop this agent now and pause ' + s.label +
+              ' (its workspace and branch are kept). Asks first.';
+            stop.setAttribute('aria-label', 'Stop the agent on ' + s.label);
+            stop.addEventListener('click', function () { stopSession(g.daemon, s.key); });
+            row.appendChild(stop);
           }
           sec.appendChild(row);
         } else {

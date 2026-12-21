@@ -290,6 +290,12 @@ func (o *Orchestrator) proposeLesson(state *State, cand memory.Candidate, now ti
 		return
 	}
 	plan := o.lessonDraftPlan()
+	if state.DispatchPaused.Halt && plan.Command != "" {
+		// #375: a halted daemon calls no model; the correction is still
+		// proposed, drafted from the template.
+		slog.Info("orchestrator: daemon halted; drafting the lesson from the template", "issue_identifier", cand.Issue)
+		plan = plan.templateOnly()
+	}
 	store := memory.Store{WorkflowPath: o.cfg.WorkflowPath}
 	opts := o.lessonProposeOptions()
 	ctx := context.Background()
@@ -311,10 +317,11 @@ func (o *Orchestrator) proposeLesson(state *State, cand memory.Candidate, now ti
 	})
 }
 
-// lessonProposeOptions is how every lesson is proposed (memory.lessons).
-// Auto-approval follows the scope the lesson lands in, decided by the
-// store (a private proposal falls back to the project file when private
-// memory is off): each scope's own auto_approve setting.
+// lessonProposeOptions are where and how a lesson is written:
+// memory.lessons.scope, and auto-approval following the scope the lesson
+// lands in, decided by the store (a private proposal falls back to the
+// project file when private memory is off): each scope's own auto_approve
+// setting. Load-time config: safe from any goroutine.
 func (o *Orchestrator) lessonProposeOptions() memory.ProposeOptions {
 	lc := o.cfg.Memory.Lessons
 	return memory.ProposeOptions{Scope: memory.Scope(lc.Scope), AutoApprove: map[memory.Scope]bool{

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -52,13 +53,22 @@ type fakeSlack struct {
 	// failPosts answers that many chat.postMessage calls with HTTP 500.
 	failPosts atomic.Int64
 
-	mu        sync.Mutex
-	ws        *websocket.Conn
-	posts     []postedMsg
-	updates   []postedMsg
-	responses []string
-	acks      []string
-	seq       int
+	mu         sync.Mutex
+	ws         *websocket.Conn
+	posts      []postedMsg
+	updates    []postedMsg
+	ephemerals []ephemeralMsg
+	responses  []string
+	acks       []string
+	seq        int
+}
+
+// ephemeralMsg is a chat.postEphemeral the fake Web API got.
+type ephemeralMsg struct {
+	Channel  string `json:"channel"`
+	User     string `json:"user"`
+	ThreadTS string `json:"thread_ts"`
+	Text     string `json:"text"`
 }
 
 func newFakeSlack(t *testing.T) *fakeSlack {
@@ -132,9 +142,25 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 				f.updates = append(f.updates, m)
 			}
 			f.mu.Unlock()
-			writeAPI(w, map[string]any{"ok": true, "channel": m.Channel, "ts": m.TS})
+			channel := m.Channel
+			if strings.HasPrefix(channel, "U") {
+				channel = "D" + channel[1:] // a user ID posts in the app's DM with them
+			}
+			writeAPI(w, map[string]any{"ok": true, "channel": channel, "ts": m.TS})
 		})
 	}
+	mux.HandleFunc("POST /api/chat.postEphemeral", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testBotToken {
+			writeAPI(w, map[string]any{"ok": false, "error": "invalid_auth"})
+			return
+		}
+		var m ephemeralMsg
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&m))
+		f.mu.Lock()
+		f.ephemerals = append(f.ephemerals, m)
+		f.mu.Unlock()
+		writeAPI(w, map[string]any{"ok": true, "message_ts": "1700000099.000001"})
+	})
 	mux.HandleFunc("POST /respond", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Text string `json:"text"`
@@ -175,10 +201,18 @@ func (f *fakeSlack) snapshot() (posts, updates []postedMsg, responses, acks []st
 
 func (f *fakeSlack) responseURL() string { return f.ts.URL + "/respond" }
 
+// ephemeralsSnapshot returns the ephemeral messages so far.
+func (f *fakeSlack) ephemeralsSnapshot() []ephemeralMsg {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]ephemeralMsg(nil), f.ephemerals...)
+}
+
 // memberCall is one MemberActions.Call a fake member received.
 type memberCall struct {
 	Method, Path string
 	Body         string
+	Caller       string // hub.CallerFrom: the person the call was for
 }
 
 // fakeProject is one member behind fakeMembers.
@@ -253,7 +287,7 @@ func (m *fakeMembers) Member(project string) (hub.MemberRef, bool) {
 	return p.ref, true
 }
 
-func (m *fakeMembers) Call(_ context.Context, ref hub.MemberRef, method, path string, body any) (int, []byte, error) {
+func (m *fakeMembers) Call(ctx context.Context, ref hub.MemberRef, method, path string, body any) (int, []byte, error) {
 	p := m.project(ref.Project)
 	if p == nil || p.ref.Workflow != ref.Workflow {
 		return 0, nil, hub.ErrMemberActionRefused
@@ -270,7 +304,7 @@ func (m *fakeMembers) Call(_ context.Context, ref hub.MemberRef, method, path st
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.calls = append(p.calls, memberCall{Method: method, Path: path, Body: string(raw)})
+	p.calls = append(p.calls, memberCall{Method: method, Path: path, Body: string(raw), Caller: hub.CallerFrom(ctx)})
 	parts := strings.Split(path, "/") // "", api, v1, issues|sessions, id, verb
 	switch {
 	case method == http.MethodGet && len(parts) == 6 && parts[3] == "issues" && parts[5] == "context":
@@ -308,6 +342,23 @@ func (m *fakeMembers) Call(_ context.Context, ref hub.MemberRef, method, path st
 		return http.StatusAccepted, []byte(`{"ok":true}`), nil
 	case method == http.MethodPost && len(parts) == 6 && parts[3] == "sessions" && parts[5] == "message":
 		return http.StatusAccepted, []byte(`{"message":{}}`), nil
+	case method == http.MethodPost && len(parts) == 6 && parts[3] == "issues" && parts[5] == "cancel":
+		if !p.live[parts[4]] {
+			return http.StatusNotFound, []byte(`{"error":{"code":"not_running"}}`), nil
+		}
+		delete(p.live, parts[4])
+		return http.StatusOK, []byte(`{"cancelled":true}`), nil
+	case method == http.MethodPost && path == "/api/v1/halt":
+		var stopped []string
+		for id, live := range p.live {
+			if live {
+				stopped = append(stopped, id)
+			}
+		}
+		slices.Sort(stopped)
+		clear(p.live)
+		resp, _ := json.Marshal(map[string]any{"dispatchPaused": map[string]any{"active": true, "halt": true, "stopped": stopped}})
+		return http.StatusOK, resp, nil
 	}
 	return http.StatusNotFound, nil, nil
 }

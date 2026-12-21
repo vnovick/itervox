@@ -152,7 +152,7 @@ func TestAnswersGoroutineFailuresAreRecorded(t *testing.T) {
 	assert.Equal(t, []string{"persist", "answers", "ENG-1"}, []string{string(got[0].Kind), got[0].Source, got[0].Identifier})
 	assert.Contains(t, got[0].Message, "answered question not logged")
 
-	f.o.proposeRepeatedAnswer(answers.New(t.TempDir()), answers.Entry{Identifier: "ENG-2", Question: "Which port?", Answer: "8080", Via: "dashboard"})
+	f.o.proposeRepeatedAnswer(answers.New(t.TempDir()), answers.Entry{Identifier: "ENG-2", Question: "Which port?", Answer: "8080", Via: "dashboard"}, nil)
 	got = failuresRecorded(f.o)
 	require.Len(t, got, 1, "a log that could not be read")
 	assert.Equal(t, []string{"persist", "answers", "ENG-2"}, []string{string(got[0].Kind), got[0].Source, got[0].Identifier})

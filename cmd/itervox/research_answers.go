@@ -2,9 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"time"
 
 	"github.com/vnovick/itervox/internal/answers"
 )
@@ -35,18 +32,11 @@ func (a logAnswers) Answers(context.Context) ([]researchAnswer, error) {
 			continue
 		}
 		out = append(out, researchAnswer{
-			ID: answerID(e), Identifier: e.Identifier, Question: e.Question, Answer: e.Answer,
+			ID: answers.EntryID(e), Identifier: e.Identifier, Question: e.Question, Answer: e.Answer,
 			AnsweredBy: answeredBy(e), AnsweredAt: e.At,
 		})
 	}
 	return out, nil
-}
-
-// answerID names an answer for read-work (answer:<id>): stable while the
-// entry is in the log, since entries are only appended or pruned.
-func answerID(e answers.Entry) string {
-	sum := sha256.Sum256([]byte(e.At.UTC().Format(time.RFC3339Nano) + "\x00" + e.Identifier + "\x00" + e.Answer))
-	return hex.EncodeToString(sum[:6])
 }
 
 // answeredBy says who answered and how, and what became of a draft.

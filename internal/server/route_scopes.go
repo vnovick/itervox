@@ -129,6 +129,7 @@ var routeScopes = map[string]routeAccess{
 	"POST /api/v1/sessions/{id}/terminal/ticket":             accessOperator, // #298: a read-only live terminal; "write" also needs admin + sessions.terminal_write
 	"POST /api/v1/dispatch/pause":                            accessOperator,
 	"POST /api/v1/dispatch/resume":                           accessOperator,
+	"POST /api/v1/halt":                                      accessOperator, // #375
 	"POST /api/v1/refresh":                                   accessOperator,
 	"POST /api/v1/client-errors":                             accessOperator,
 	"DELETE /api/v1/issues/{identifier}":                     accessOperator,
@@ -181,6 +182,9 @@ var routeScopes = map[string]routeAccess{
 	"POST /api/v1/memory/{id}/enforcement/dismiss":           accessOperator, // #217
 	"POST /api/v1/skills/scan":                               accessOperator,
 	"POST /api/v1/skills/check-refs":                         accessOperator, // read-only, but a POST
+
+	// #389: clears one needs-person item; the issue's runs are not touched.
+	"POST /api/v1/issues/{identifier}/needs-person/{key}/dismiss": accessOperator,
 
 	// Admin: configuration, tokens, tmux control, destructive maintenance.
 	"POST /api/v1/sessions":                                        accessAdmin, // starts a tmux session

@@ -101,7 +101,8 @@ var _ server.RelatedClient = relatedAdapter{}
 // dispatched now would get, each field as the prompt prints it.
 func (a relatedAdapter) Related(ctx context.Context, identifier string) server.RelatedResponse {
 	res := a.work(ctx, identifier)
-	out := server.RelatedResponse{Enabled: res.Enabled, Ready: res.Ready, Items: make([]server.RelatedItemView, 0, len(res.Items))}
+	out := server.RelatedResponse{Enabled: res.Enabled, Ready: res.Ready, Unavailable: res.Unavailable,
+		Items: make([]server.RelatedItemView, 0, len(res.Items))}
 	for _, it := range res.Items {
 		c := it.Clean()
 		v := server.RelatedItemView{Identifier: c.Identifier, Title: c.Title, State: c.State, URL: c.URL,

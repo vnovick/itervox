@@ -161,6 +161,7 @@ func TestDraftPlanScopesAndErrors(t *testing.T) {
 		issueplan.ErrNoPlanner:     {http.StatusBadRequest, "no_planner"},
 		issueplan.ErrIssueNotFound: {http.StatusNotFound, "issue_not_found"},
 		ErrDraining:                {http.StatusConflict, "draining"},
+		ErrHalted:                  {http.StatusConflict, "halted"},
 		ErrBackendLimited:          {http.StatusServiceUnavailable, "backend_limited"},
 		issueplan.ErrRunLive:       {http.StatusConflict, "run_live"},
 	} {

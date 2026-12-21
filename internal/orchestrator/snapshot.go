@@ -280,6 +280,7 @@ type inputRequiredDisk struct {
 	WorkerHost         string `json:"worker_host,omitempty"`
 	ProfileName        string `json:"profile_name,omitempty"`
 	Reviewer           bool   `json:"reviewer,omitempty"`
+	ProjectSlug        string `json:"project_slug,omitempty"`
 	RunID              string `json:"run_id,omitempty"` // the run that asked; absent in older files
 	QuestionCommentKey string `json:"question_comment_key,omitempty"`
 	QuestionCommentID  string `json:"question_comment_id,omitempty"`
@@ -412,6 +413,7 @@ func (o *Orchestrator) saveInputRequiredToDisk(entries map[string]*InputRequired
 			WorkerHost:         v.WorkerHost,
 			ProfileName:        v.ProfileName,
 			Reviewer:           v.Reviewer,
+			ProjectSlug:        v.ProjectSlug,
 			RunID:              v.RunID,
 			QuestionCommentKey: v.QuestionCommentKey,
 			QuestionCommentID:  v.QuestionCommentID,
@@ -521,6 +523,7 @@ func (o *Orchestrator) loadInputRequiredFromDisk(state State) State {
 			WorkerHost:         v.WorkerHost,
 			ProfileName:        v.ProfileName,
 			Reviewer:           v.Reviewer,
+			ProjectSlug:        v.ProjectSlug,
 			RunID:              v.RunID,
 			QuestionCommentKey: v.QuestionCommentKey,
 			QuestionCommentID:  v.QuestionCommentID,
@@ -777,7 +780,8 @@ func copyRunningMap(m map[string]*RunEntry) map[string]*RunEntry {
 		}
 		e.run = nil // the worker's handle stays with the live entry
 		e.Issue = copyDomainIssue(v.Issue)
-		e.Steers = slices.Clone(v.Steers) // #186
+		e.Steers = slices.Clone(v.Steers)     // #186
+		e.OwnHeads = slices.Clone(v.OwnHeads) // #389
 		cp[k] = &e
 	}
 	return cp
@@ -807,8 +811,7 @@ func copyAutomationQueueMap(m map[string]*AutomationQueueEntry) map[string]*Auto
 		}
 		entry := *v
 		entry.Issue = copyDomainIssue(v.Issue)
-		entry.Trigger.ResolvedBlockers = copyBlockerRefs(v.Trigger.ResolvedBlockers)
-		entry.Trigger.PreviouslyBlockedBy = copyBlockerRefs(v.Trigger.PreviouslyBlockedBy)
+		entry.Trigger = cloneTrigger(v.Trigger)
 		cp[k] = &entry
 	}
 	return cp
@@ -897,6 +900,7 @@ func copyDomainIssue(issue domain.Issue) domain.Issue {
 	cp := issue
 	cp.Labels = append([]string(nil), issue.Labels...)
 	cp.BlockedBy = copyBlockerRefs(issue.BlockedBy)
+	cp.DuplicatedBy = append([]domain.DuplicateRef(nil), issue.DuplicatedBy...)
 	cp.Comments = append([]domain.Comment(nil), issue.Comments...)
 	cp.Assignees = append([]string(nil), issue.Assignees...) // #198
 	return cp
@@ -1268,6 +1272,68 @@ func (o *Orchestrator) loadPauseReasonsFromDisk(state State) State {
 	return state
 }
 
+func pauseNotesPath(pausedFile string) string {
+	if pausedFile == "" {
+		return ""
+	}
+	return pausedFile + ".notes.json"
+}
+
+// savePauseNotesToDisk persists the people's notes on paused issues (#375),
+// the way savePauseReasonsToDisk persists the reasons: skipped while there is
+// nothing to record and no stale file to clear, failures logged.
+func (o *Orchestrator) savePauseNotesToDisk(notes map[string]PauseNote) {
+	o.pausedMu.RLock()
+	path := pauseNotesPath(o.pausedFile)
+	o.pausedMu.RUnlock()
+	if path == "" {
+		return
+	}
+	if len(notes) == 0 && !o.ledger(ledgerPauseNotes).hasSubmitted() {
+		if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
+			return
+		}
+	}
+	data, err := json.Marshal(notes)
+	if err != nil {
+		slog.Warn("orchestrator: failed to marshal pause notes", "error", err)
+		return
+	}
+	o.persistLedger(ledgerPauseNotes, path, data, 0o644)
+}
+
+// loadPauseNotesFromDisk restores the notes of issues that are still paused.
+func (o *Orchestrator) loadPauseNotesFromDisk(state State) State {
+	o.pausedMu.RLock()
+	path := pauseNotesPath(o.pausedFile)
+	o.pausedMu.RUnlock()
+	if path == "" {
+		return state
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // daemon-controlled path
+	if err != nil {
+		if !os.IsNotExist(err) {
+			slog.Warn("orchestrator: failed to load pause notes file", "path", path, "error", err)
+		}
+		return state
+	}
+	var notes map[string]PauseNote
+	if err := json.Unmarshal(data, &notes); err != nil {
+		slog.Warn("orchestrator: failed to parse pause notes file, continuing without notes", "path", path, "error", err)
+		return state
+	}
+	for ident, note := range notes {
+		if _, stillPaused := state.PausedIdentifiers[ident]; !stillPaused {
+			continue
+		}
+		if state.PauseNotes == nil {
+			state.PauseNotes = make(map[string]PauseNote, len(notes))
+		}
+		state.PauseNotes[ident] = newPauseNote(note.Reason, note.By, note.At)
+	}
+	return state
+}
+
 func (o *Orchestrator) savePausedToDisk(paused map[string]string) {
 	o.pausedMu.RLock()
 	path := o.pausedFile
@@ -1312,9 +1378,12 @@ func (o *Orchestrator) storeSnap(s State) {
 	// indistinguishable from a user cancel again, which is the whole point of
 	// #42-F. Persisting here covers every pause site by construction.
 	o.savePauseReasonsToDisk(snap.PauseReasons)
+	o.savePauseNotesToDisk(snap.PauseNotes) // #375
 	o.saveInputRequiredToDisk(snap.InputRequiredIssues, snap.PendingInputResumes, snap.DismissedInputQuestions)
 	o.saveAutomationQueueToDisk(snap.AutomationQueue, snap.AutomationQueueOrder, snap.AutomationQueueBackpressure, snap.DependencyAudit, snap.DependencyTransitionSeq, snap.CronCursors)
-	o.savePREventsToDisk(snap) // #173
+	o.savePREventsToDisk(snap)    // #173
+	o.savePRLanesToDisk(snap)     // #389
+	o.saveNeedsPersonToDisk(snap) // #389
 	o.savePROutcomesToDisk(snap)
 	if o.OnStateChange != nil {
 		o.OnStateChange()

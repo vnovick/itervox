@@ -5,7 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -131,48 +134,67 @@ func checkInlinedSkills(rp config.ResolvedPack, skills []config.PackSkill) error
 // deliverPackSkills writes skills into the worktree at wsPath for a run
 // (both roots, "<short>.<skill>", each with the marker), after adding them
 // to info/exclude. It refuses, before writing anything, a project skill of
-// the same name or a root that is a symlink. The returned cleanup removes
-// what it wrote (and the root directories it created, when empty); it is
-// non-nil even on error and safe to call once; what it cannot remove goes
-// to report (a folder left behind keeps its marker, so the next pack run
-// replaces it).
+// the same name or a root that is a symlink. Every read, write and removal
+// goes through an os.Root of the worktree, before the run and after it:
+// the agent owns the worktree and may have put a symlink anywhere on the
+// way (an earlier run's agent, or this run's during the run), and nothing
+// outside the worktree is ever written or removed. The returned cleanup
+// removes what it wrote (and the root directories it created, when
+// empty); it is non-nil even on error and safe to call once; what it
+// cannot remove, a folder that now leads outside the worktree included,
+// goes to report (a folder left behind keeps its marker, so the next pack
+// run replaces it).
 func deliverPackSkills(ctx context.Context, wsPath, short string, skills []config.PackSkill, report func(string)) (func(), error) {
+	// written and created are relative to the worktree, slash-separated.
 	var written, created []string
 	cleanup := func() {
-		for _, d := range written {
-			if err := os.RemoveAll(d); err != nil {
-				report(fmt.Sprintf("packs: could not remove the delivered skill %s after the run: %v; later runs in this worktree may still see it", d, err))
+		if len(written) == 0 && len(created) == 0 {
+			return
+		}
+		root, err := os.OpenRoot(wsPath)
+		if err != nil {
+			report(fmt.Sprintf("packs: could not open the worktree %s to remove the delivered skills after the run: %v; later runs in this worktree may still see them", wsPath, err))
+			return
+		}
+		defer func() { _ = root.Close() }()
+		for _, rel := range written {
+			if err := root.RemoveAll(rel); err != nil {
+				report(fmt.Sprintf("packs: could not remove the delivered skill %s in %s after the run: %v; later runs in this worktree may still see it", rel, wsPath, err))
 			}
 		}
-		removeCreatedDirs(created, report)
+		removeCreatedDirs(root, created, report)
 	}
 	if len(skills) == 0 {
 		return cleanup, nil
 	}
+	root, err := os.OpenRoot(wsPath)
+	if err != nil {
+		return cleanup, fmt.Errorf("packs: open the worktree for the pack's skills: %w", err)
+	}
+	defer func() { _ = root.Close() }()
 	var targets, exclude []string
-	for _, root := range packSkillRoots {
+	for _, dir := range packSkillRoots {
 		for _, sk := range skills {
-			rel := root + "/" + short + "." + sk.Name
-			target := filepath.Join(wsPath, filepath.FromSlash(rel))
-			info, err := os.Lstat(target)
+			rel := dir + "/" + short + "." + sk.Name
+			info, err := root.Lstat(rel)
 			switch {
-			case errors.Is(err, os.ErrNotExist):
+			case errors.Is(err, fs.ErrNotExist):
 			case err != nil:
 				return cleanup, fmt.Errorf("packs: %s: %w", rel, err)
-			case info.IsDir() && info.Mode()&os.ModeSymlink == 0 && fileExists(filepath.Join(target, packSkillMarker)):
+			case info.IsDir() && existsInRoot(root, rel+"/"+packSkillMarker):
 				// Left behind by an earlier run of ours: replaced below.
 			default:
 				return cleanup, fmt.Errorf("%w: the worktree already has %s (a pack never overwrites a project skill; rename one of them)", errPackSkillCollision, rel)
 			}
-			targets = append(targets, target)
+			targets = append(targets, rel)
 			exclude = append(exclude, "/"+rel+"/")
 		}
 	}
 	if err := workspace.ExcludePaths(ctx, wsPath, exclude); err != nil {
 		return cleanup, fmt.Errorf("packs: keep delivered skills out of commits: %w", err)
 	}
-	for _, root := range packSkillRoots {
-		dirs, err := ensureWorktreeDirs(wsPath, root)
+	for _, dir := range packSkillRoots {
+		dirs, err := ensureWorktreeDirs(root, dir)
 		created = append(created, dirs...)
 		if err != nil {
 			return cleanup, err
@@ -183,7 +205,7 @@ func deliverPackSkills(ctx context.Context, wsPath, short string, skills []confi
 		for _, sk := range skills {
 			target := targets[i]
 			i++
-			if err := os.RemoveAll(target); err != nil {
+			if err := root.RemoveAll(target); err != nil {
 				return cleanup, err
 			}
 			written = append(written, target)
@@ -191,15 +213,15 @@ func deliverPackSkills(ctx context.Context, wsPath, short string, skills []confi
 				if !filepath.IsLocal(filepath.FromSlash(f.Rel)) {
 					return cleanup, fmt.Errorf("packs: skill %s: %q is not a path inside the skill", sk.Name, f.Rel)
 				}
-				p := filepath.Join(target, filepath.FromSlash(f.Rel))
-				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				p := path.Join(target, f.Rel)
+				if err := root.MkdirAll(path.Dir(p), 0o755); err != nil {
 					return cleanup, err
 				}
-				if err := os.WriteFile(p, f.Data, 0o644); err != nil {
+				if err := root.WriteFile(p, f.Data, 0o644); err != nil {
 					return cleanup, err
 				}
 			}
-			if err := os.WriteFile(filepath.Join(target, packSkillMarker), []byte("delivered by itervox for this run; removed when it ends\n"), 0o644); err != nil {
+			if err := root.WriteFile(target+"/"+packSkillMarker, []byte("delivered by itervox for this run; removed when it ends\n"), 0o644); err != nil {
 				return cleanup, err
 			}
 		}
@@ -207,50 +229,65 @@ func deliverPackSkills(ctx context.Context, wsPath, short string, skills []confi
 	return cleanup, nil
 }
 
-// ensureWorktreeDirs creates each component of rel under wsPath that does
-// not exist yet and returns the ones it created (outermost first). A
-// component that is a symlink or not a directory is refused, so nothing is
-// written outside the worktree.
-func ensureWorktreeDirs(wsPath, rel string) ([]string, error) {
+// ensureWorktreeDirs creates, through root (the worktree), each component
+// of rel (slash-separated) that does not exist yet and returns the ones it
+// created (outermost first, relative to the worktree). A component that is
+// a symlink or not a directory is refused, so nothing is written through
+// it.
+func ensureWorktreeDirs(root *os.Root, rel string) ([]string, error) {
 	var created []string
-	cur := wsPath
+	cur := ""
 	for _, part := range strings.Split(rel, "/") {
-		cur = filepath.Join(cur, part)
-		info, err := os.Lstat(cur)
+		cur = path.Join(cur, part)
+		info, err := root.Lstat(cur)
 		switch {
-		case errors.Is(err, os.ErrNotExist):
-			if err := os.Mkdir(cur, 0o755); err != nil {
+		case errors.Is(err, fs.ErrNotExist):
+			if err := root.Mkdir(cur, 0o755); err != nil {
 				return created, err
 			}
 			created = append(created, cur)
 		case err != nil:
 			return created, err
-		case info.Mode()&os.ModeSymlink != 0 || !info.IsDir():
+		case !info.IsDir():
 			return created, fmt.Errorf("packs: %s in the worktree is not a directory (a symlink or a file); pack files are not written through it", cur)
 		}
 	}
 	return created, nil
 }
 
-// removeCreatedDirs removes the directories a delivery created (innermost
-// first) that are empty again. One that is not empty holds something the
-// run or the agent put there and stays; any other failure goes to report.
-func removeCreatedDirs(created []string, report func(string)) {
+// removeCreatedDirs removes, through root (the worktree), the directories
+// a delivery created (relative to it, innermost first) that are empty
+// again. One that is not empty holds something the run or the agent put
+// there and stays, as does one that is no longer a directory (the agent
+// put a symlink or a file in its place); any other failure, a folder on
+// the way that now leads outside the worktree included, goes to report.
+func removeCreatedDirs(root *os.Root, created []string, report func(string)) {
 	for i := len(created) - 1; i >= 0; i-- {
-		entries, err := os.ReadDir(created[i])
-		if errors.Is(err, os.ErrNotExist) || (err == nil && len(entries) > 0) {
+		rel := created[i]
+		d, err := openInRoot(root, rel, true)
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err == nil {
-			err = os.Remove(created[i])
+			var names []string
+			names, err = d.Readdirnames(1)
+			_ = d.Close()
+			if len(names) > 0 {
+				continue
+			}
+			if errors.Is(err, io.EOF) {
+				err = root.Remove(rel)
+			}
 		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			report(fmt.Sprintf("packs: could not remove the directory %s the run created: %v", created[i], err))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			report(fmt.Sprintf("packs: could not remove the directory %s the run created in %s: %v", rel, root.Name(), err))
 		}
 	}
 }
 
-func fileExists(p string) bool {
-	_, err := os.Lstat(p)
+// existsInRoot reports whether rel names anything in root, a symlink
+// included (never followed).
+func existsInRoot(root *os.Root, rel string) bool {
+	_, err := root.Lstat(rel)
 	return err == nil
 }

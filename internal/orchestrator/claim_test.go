@@ -428,3 +428,15 @@ func TestReviewerRetryIsAdmittedInTheCompletionState(t *testing.T) {
 		})
 	}
 }
+
+// TestMergeFreshTakesTheTrackersDuplicates: a by-ID read's duplicates
+// (tracker-owned, like the blockers) replace the local copy's; a read that
+// carries none keeps them.
+func TestMergeFreshTakesTheTrackersDuplicates(t *testing.T) {
+	local := domain.Issue{ID: "1", Identifier: "DEMO-1", Title: "Local", State: "Todo",
+		DuplicatedBy: []domain.DuplicateRef{{Identifier: "DEMO-5"}}}
+	fresh := domain.Issue{ID: "1", State: "In Progress", DuplicatedBy: []domain.DuplicateRef{{Identifier: "DEMO-6"}}}
+	assert.Equal(t, []domain.DuplicateRef{{Identifier: "DEMO-6"}}, mergeFresh(local, fresh).DuplicatedBy)
+	fresh.DuplicatedBy = nil
+	assert.Equal(t, local.DuplicatedBy, mergeFresh(local, fresh).DuplicatedBy, "a state-only read keeps them")
+}
