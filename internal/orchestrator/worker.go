@@ -763,7 +763,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			if reviewDiffBlock != "" {
 				renderedPrompt += "\n\n" + reviewDiffBlock
 			}
-		} else if priorHandoffs := buildHandoffContextBlock(wsPath, DefaultHandoffBudgetBytes); priorHandoffs != "" {
+		} else if priorHandoffs := buildHandoffContextBlock(wsPath, o.cfg.Agent.HandoffBudgetBytes); priorHandoffs != "" { // #369, load-time
 			renderedPrompt += "\n\n" + priorHandoffs
 		}
 		renderedPrompt += "\n\n" + buildRunContextBlock(runTimestamp, runHandoffRelPath)

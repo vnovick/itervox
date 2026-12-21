@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/vnovick/itervox/internal/config"
 )
 
 // HandoffDirRelPath is the path (relative to the workspace root) where
@@ -20,10 +22,11 @@ import (
 const HandoffDirRelPath = ".itervox/handoff"
 
 // DefaultHandoffBudgetBytes caps the prerendered prior-handoff block injected
-// into every worker's prompt. Approximately 30 KB ≈ 7-8K tokens, leaving room
-// for the rest of the prompt context. Files dropped to fit the budget are
-// always the oldest, with a marker indicating truncation.
-const DefaultHandoffBudgetBytes = 30 * 1024
+// into every worker's prompt when agent.handoff_budget_bytes is not set
+// (#369). Approximately 30 KB ≈ 7-8K tokens, leaving room for the rest of
+// the prompt context. The first handoff and the newest are kept; the ones
+// between are dropped from the oldest, with a marker indicating truncation.
+const DefaultHandoffBudgetBytes = config.DefaultHandoffBudgetBytes
 
 // handoffRunTimestamp returns an ISO8601 timestamp safe for filenames
 // (colons replaced with hyphens) at the given instant. The lexicographic
@@ -143,9 +146,15 @@ func reviewVerdictRelPath(identifier, profileName string) string {
 // buildHandoffContextBlock reads the `.md` files in
 // `<workspacePath>/.itervox/handoff/`, sorts them by filename (lexicographic
 // equals chronological because the prefix is ISO8601), applies a byte budget
-// (dropping oldest files first with a truncation marker), and returns a
-// `## Prior Agent Handoffs` Markdown block suitable for appending to the
-// agent's prompt. Returns "" when no handoff files exist.
+// (agent.handoff_budget_bytes, #369) and returns a `## Prior Agent Handoffs`
+// Markdown block suitable for appending to the agent's prompt. Returns ""
+// when no handoff files exist.
+//
+// What the budget keeps, in this order: the first handoff, which is
+// usually the implementer's design (#369), cut to half the budget; the
+// newest, cut to what is left; then the others from the newest back while
+// they fit. So what is dropped is the oldest after the first, and a marker
+// says how many.
 //
 // The agent wrote these files, so they are read as handoff_open.go reads:
 // regular files inside the worktree only (a symlink, or a handoff directory
@@ -166,19 +175,13 @@ func buildHandoffContextBlock(workspacePath string, budget int) string {
 	}
 	defer func() { _ = root.Close() }()
 
-	// Newest first until the budget is spent, oldest dropped: the newest
-	// is always kept (cut to the budget), and a handoff past the budget is
-	// never read.
-	var pieces []string // newest first
-	totalBytes, truncated := 0, 0
-	for i := len(names) - 1; i >= 0; i-- {
-		name := names[i]
-		body, cut, err := handoffPromptBody(root, name, budget)
+	read := func(name string, limit int) (string, bool) {
+		body, cut, err := handoffPromptBody(root, name, limit)
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
 				slog.Warn("handoff: skipping unreadable file", "path", HandoffDirRelPath+"/"+name, "error", err)
 			}
-			continue
+			return "", false
 		}
 		marker := ""
 		if strings.HasSuffix(name, ".partial.md") {
@@ -187,24 +190,67 @@ func buildHandoffContextBlock(workspacePath string, budget int) string {
 		if cut {
 			body += handoffCutNote(name)
 		}
-		piece := fmt.Sprintf("### %s%s\n\n%s", name, marker, body)
-		if len(pieces) > 0 && totalBytes+len(piece) > budget {
-			truncated = i + 1
+		return fmt.Sprintf("### %s%s\n\n%s", name, marker, body), true
+	}
+
+	// The first readable handoff: pinned, within half the budget, while a
+	// newer one exists (alone it is the newest and gets the whole budget).
+	first, firstIdx := "", -1
+	if len(names) > 1 {
+		for i := 0; i < len(names)-1 && firstIdx < 0; i++ {
+			if p, ok := read(names[i], budget/2); ok {
+				first, firstIdx = p, i
+			}
+		}
+	}
+	// The newest readable one, always kept, cut to what the first left.
+	newest, newestIdx := "", -1
+	for i := len(names) - 1; i > firstIdx && newestIdx < 0; i-- {
+		if p, ok := read(names[i], max(budget-len(first), budget/2)); ok {
+			newest, newestIdx = p, i
+		}
+	}
+	if newestIdx < 0 && firstIdx >= 0 { // only the first could be read: alone, it gets the whole budget
+		if p, ok := read(names[firstIdx], budget); ok {
+			newest, newestIdx = p, firstIdx
+		}
+		first, firstIdx = "", -1
+	}
+	if newestIdx < 0 {
+		return ""
+	}
+	// Then the ones between, from the newest back, while they fit.
+	pieces := []string{newest} // newest first
+	totalBytes := len(first) + len(newest)
+	dropped := 0
+	for i := newestIdx - 1; i > firstIdx; i-- {
+		p, ok := read(names[i], budget)
+		if !ok {
+			continue
+		}
+		if totalBytes+len(p) > budget {
+			dropped = i - firstIdx // i, i-1, … down to just after the first
 			break
 		}
-		pieces = append(pieces, piece)
-		totalBytes += len(piece)
-	}
-	if len(pieces) == 0 {
-		return ""
+		pieces = append(pieces, p)
+		totalBytes += len(p)
 	}
 	slices.Reverse(pieces)
 
 	var b strings.Builder
 	b.WriteString("## Prior Agent Handoffs\n\n")
 	b.WriteString("Listed in chronological order (oldest first). Each file is one prior agent's deliverable on this issue's branch.\n")
-	if truncated > 0 {
-		fmt.Fprintf(&b, "\n_[%d earlier handoffs truncated to fit budget — see `.itervox/handoff/` for full history]_\n", truncated)
+	if first != "" {
+		b.WriteString("\n")
+		b.WriteString(first)
+		b.WriteString("\n")
+	}
+	if dropped > 0 {
+		what := "earlier handoffs"
+		if first != "" {
+			what = "handoffs after the first"
+		}
+		fmt.Fprintf(&b, "\n_[%d %s truncated to fit budget — see `.itervox/handoff/` for full history]_\n", dropped, what)
 	}
 	for _, p := range pieces {
 		b.WriteString("\n")

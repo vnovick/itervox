@@ -715,7 +715,7 @@ kept in `<root>/.bare/itervox-fetch-status.json`.
 
 ### Agent handoff (`.itervox/handoff/`)
 
-Each worker run can leave a Markdown deliverable at `.itervox/handoff/<ISO8601-timestamp>_<profile-name>.md` on the issue's worktree branch. Before dispatching the next worker for the same issue, the orchestrator reads every `.md` file in that directory in chronological order (the ISO8601 filename prefix sorts lexicographically), applies a token budget (default 30 KB — oldest dropped first with a `[earlier handoffs truncated]` marker), and inlines the result into the agent's prompt as a `## Prior Agent Handoffs` block. A `## Run Context` block follows with two values the agent uses to write its own deliverable:
+Each worker run can leave a Markdown deliverable at `.itervox/handoff/<ISO8601-timestamp>_<profile-name>.md` on the issue's worktree branch. Before dispatching the next worker for the same issue, the orchestrator reads every `.md` file in that directory in chronological order (the ISO8601 filename prefix sorts lexicographically), applies a byte budget (`agent.handoff_budget_bytes`, default 30 KB — the first handoff and the newest are kept, the ones between dropped from the oldest, with a `[N handoffs after the first truncated]` marker), and inlines the result into the agent's prompt as a `## Prior Agent Handoffs` block. A `## Run Context` block follows with two values the agent uses to write its own deliverable:
 
 - `run.timestamp` — the ISO8601 dispatch timestamp (filename-safe form)
 - `run.handoff_path` — the canonical destination for this run's handoff file

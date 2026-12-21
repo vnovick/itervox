@@ -215,7 +215,7 @@ Before dispatching any worker, the orchestrator:
 
 1. Reads every `.md` file in the directory (including `.partial.md` files).
 2. Sorts them by filename (chronological).
-3. Concatenates them, applying a 30 KB budget: the oldest files are dropped first, with a truncation marker.
+3. Concatenates them within a budget (`agent.handoff_budget_bytes`, 30 KB by default): the first handoff (usually the implementer's design) and the newest are kept, and the ones between are dropped from the oldest, with a truncation marker.
 4. Inlines the result as a `## Prior Agent Handoffs` block in the worker's prompt.
 5. Adds a `## Run Context` block with `run.timestamp`, `run.handoff_path` and `run.decisions_path`, so the agent knows where to write its own deliverable and its [decision log](/guides/playbooks/#decision-log).
 
@@ -247,10 +247,21 @@ The partial marker makes the distinction unambiguous; you do not need a separate
 
 ### Budget
 
-The 30 KB budget on the prior-handoffs section leaves room for the rest of the prompt (issue body, profile content, sub-agent roster, PR context). An issue that piles up handoffs, for example after several retries or a long pipeline, has its oldest files dropped first, with:
+The budget on the prior-handoffs section (`agent.handoff_budget_bytes`, default 30720 bytes, about 30 KB; `0` is the default) leaves room for the rest of the prompt (issue body, profile content, sub-agent roster, PR context). An issue that piles up handoffs, for example after several retries, a long pipeline or many short PR-lane notes, keeps:
+
+1. **the first handoff**, which is usually the implementer's design: the approach, the decisions and what was rejected. It is cut to half the budget if it is larger;
+2. **the newest**, cut to what the first left;
+3. then the others **from the newest back**, while they fit.
+
+So what is dropped is the oldest after the first, and the block says how many, right after the first:
 
 ```text
-_[N earlier handoffs truncated to fit budget — see `.itervox/handoff/` for full history]_
+_[N handoffs after the first truncated to fit budget — see `.itervox/handoff/` for full history]_
+```
+
+```jsonc
+// .itervox/settings.jsonc
+{ "agent": { "handoff_budget_bytes": 65536 } }
 ```
 
 The dropped files still exist on disk. The agent can read them directly if it needs the detail; the inlined block is just the default convenience.
@@ -308,7 +319,7 @@ Both runs must use the same worktree branch, and the file must be in `.itervox/h
 
 ### Old handoffs are missing from the prompt
 
-The 30 KB budget dropped the oldest ones; the prompt says how many. They are still on disk, and the agent can read them.
+The budget dropped the ones after the first; the prompt says how many. They are still on disk, and the agent can read them. To inline more, raise `agent.handoff_budget_bytes`; `itervox config show` prints its value and the layer it came from.
 
 ### A handoff says "Synthesized handoff"
 
