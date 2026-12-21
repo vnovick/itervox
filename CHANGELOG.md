@@ -167,10 +167,6 @@ Each release has its own section, newest first. Changes merged since the last ta
 
 - **Go toolchain bumped to 1.26.12 and `golang.org/x/net` to v0.64.0.** `govulncheck` flagged GO-2026-7049 and GO-2026-7037 (`net/http` in Go 1.26.11, fixed in 1.26.12) and GO-2026-7052 and GO-2026-7051 (`net/http` and `golang.org/x/net` v0.60.0, fixed in Go 1.26.12 and x/net v0.64.0). `go.mod`, the `Makefile` `GOTOOLCHAIN` pin and the Docker image's `GO_VERSION` move together. The newer `golang.org/x/sys` renames a Landlock field (`Handled_access_fs`); sandboxing is unchanged.
 
-### Security
-
-- **Go toolchain bumped to 1.26.12 and `golang.org/x/net` to v0.64.0.** `govulncheck` flagged GO-2026-7049 and GO-2026-7037 (`net/http` in Go 1.26.11, fixed in 1.26.12) and GO-2026-7052 and GO-2026-7051 (`net/http` and `golang.org/x/net` v0.60.0, fixed in Go 1.26.12 and x/net v0.64.0). `go.mod`, the `Makefile` `GOTOOLCHAIN` pin and the Docker image's `GO_VERSION` move together. The newer `golang.org/x/sys` renames a Landlock field (`Handled_access_fs`); sandboxing is unchanged.
-
 ## [0.3.3] — 2026-11-16
 
 ### Added
