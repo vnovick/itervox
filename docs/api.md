@@ -1641,6 +1641,44 @@ How the signals are read, and where they are approximations:
 
 `503 hotspots_unavailable` when the daemon was built without the job.
 
+### Hotspots in a plan: `GET /api/v1/issues/{identifier}/plan`
+
+An issue's plan matches each step's files against the latest result
+above, the same rows this endpoint lists, in `GET .../plan` and in the
+plan of the draft (`POST .../plan`), approve (`POST .../plan/approve`) and
+split (`POST .../plan/split`) answers. A step's file matches its own row in
+`files`, else its folder's row in `directories`, never a folder further up
+(the directory rows hold every folder above a changed file, so `internal/`
+alone matches nothing). A step entry that names a directory matches only
+that directory's row. The plan routes read the cached result only: they never
+run git and never wait (like a request here, they may start the
+background refresh).
+
+- `steps[].hotspots`, absent for a step that matches no row: one entry per
+  matched row, file rows first, then directory rows, each in this
+  endpoint's order. `path` is the row's path (a directory ends in `/`),
+  `files` the step's files on it, then the row's `failed`, `stalled`,
+  `changeRequests`, `inputRequests`, `reverted`, `total` and `issues`.
+- `hotspots`: `{"status": "ready", "generatedAt": "…"}` once a result was
+  computed, `{"status": "pending"}` before the first one (no step has
+  matches then). Absent when the daemon serves no hotspots.
+
+```json
+{
+  "identifier": "DEMO-12", "status": "draft",
+  "steps": [{"id": "s1", "title": "Round once, on the total", "files": ["internal/money/round.go"],
+             "hotspots": [{"path": "internal/money/round.go", "files": ["internal/money/round.go"],
+                           "failed": 2, "stalled": 0, "changeRequests": 0, "inputRequests": 0,
+                           "reverted": 1, "total": 3, "issues": ["DEMO-3", "DEMO-7"]}]}],
+  "hotspots": {"status": "ready", "generatedAt": "2026-12-09T09:00:00Z"}
+}
+```
+
+Approving writes the same matches into the plan handed to the next run
+(`.itervox/handoff/<ISO8601>_plan.md`): under each matching step, a short
+note with at most 3 paths, their counts and at most 5 issues each. A plan
+without matches is handed over exactly as before.
+
 ---
 
 ## Tracker webhooks
@@ -2982,6 +3020,8 @@ Automation definitions preserve these optional policy/filter fields:
 ```
 
 `maxAgeMinutes` is only valid for `input_required` triggers.
+`bodyContains` (the comment body contains one of them, case-insensitively)
+and `bodyRegex` are only valid for `tracker_comment_added` triggers.
 `rate_limited` triggers require `policy.autoResume: true` for the automatic
 profile/backend switch. `switchToProfile`, `switchToBackend`, and
 `cooldownMinutes` are only valid for `rate_limited` triggers.

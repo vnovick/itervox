@@ -554,6 +554,11 @@ export const AutomationFilterSchema = z.object({
   // rejects it on other types. Skip stale entries (queued > N minutes ago)
   // and drive the dashboard's stale badge.
   maxAgeMinutes: z.number().optional(),
+  // tracker_comment_added only (filter.body_contains / body_regex): the
+  // comment body must contain one of bodyContains (case-insensitive) and match
+  // bodyRegex. The server validator rejects both on other triggers.
+  bodyContains: z.array(z.string()).optional(),
+  bodyRegex: z.string().optional(),
   // #173 PR-event filters; the server validator rejects each on other triggers.
   checkNames: z.array(z.string()).optional(),
   conclusions: z.array(z.string()).optional(),
@@ -3344,6 +3349,25 @@ const planList = <T extends z.ZodType>(item: T) =>
     .nullish()
     .transform((v) => v ?? []);
 
+/**
+ * A failure-hotspot row (GET /api/v1/repo/hotspots) that a plan step's
+ * files fall on: the file's own row, else its folder's row (a path ending
+ * in "/"), never a folder further up, with that row's counts and issues.
+ * `files` are the step's files on the row.
+ */
+export const PlanHotspotMatchSchema = z.object({
+  path: z.string(),
+  files: planList(z.string()),
+  failed: z.number(),
+  stalled: z.number(),
+  changeRequests: z.number(),
+  inputRequests: z.number(),
+  reverted: z.number(),
+  total: z.number(),
+  issues: planList(z.string()),
+});
+export type PlanHotspotMatch = z.infer<typeof PlanHotspotMatchSchema>;
+
 export const PlanStepSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -3352,6 +3376,7 @@ export const PlanStepSchema = z.object({
   size: z.string().optional(), // S | M | L
   shared: z.boolean().optional(),
   dependsOn: planList(z.string()), // earlier steps that must land first
+  hotspots: planList(PlanHotspotMatchSchema), // [] when the step matches none
 });
 export type PlanStep = z.infer<typeof PlanStepSchema>;
 
@@ -3412,6 +3437,10 @@ export const PlanSchema = z.object({
   children: planList(PlanChildSchema),
   error: z.string().optional(),
   tokens: z.object({ input: z.number().optional(), output: z.number().optional() }).optional(),
+  // The failure-hotspots result the steps were matched against: "ready", or
+  // "pending" before the first result (no step has matches then). Absent
+  // when the daemon serves no hotspots (or predates them).
+  hotspots: z.object({ status: z.string(), generatedAt: z.string().optional() }).optional(),
 });
 export type Plan = z.infer<typeof PlanSchema>;
 

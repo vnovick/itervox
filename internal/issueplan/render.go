@@ -13,8 +13,11 @@ const HandoffRole = "plan"
 const maxHandoffBytes = 24 << 10
 
 // RenderHandoff is the Markdown an approved plan becomes for the issue's
-// next worker run (its first entry in "Prior Agent Handoffs").
-func RenderHandoff(p Plan) string {
+// next worker run (its first entry in "Prior Agent Handoffs"). hotspots are
+// the steps' failure-hotspot matches (MatchHotspots), each written as a
+// short note under its step; a plan without matches renders as it did
+// before the notes existed.
+func RenderHandoff(p Plan, hotspots map[string][]HotspotMatch) string {
 	var b strings.Builder
 	b.WriteString("# Approved plan\n\n")
 	fmt.Fprintf(&b, "The operator approved this plan (revision %d) for %s before this run. Follow it. ", p.Revision, p.Identifier)
@@ -39,6 +42,7 @@ func RenderHandoff(p Plan) string {
 			if len(s.Files) > 0 {
 				b.WriteString("   Files: `" + strings.Join(s.Files, "`, `") + "`\n")
 			}
+			writeHotspotNote(&b, hotspots[s.ID])
 		}
 	}
 	if lines := FlowLines(p); len(lines) > 0 {

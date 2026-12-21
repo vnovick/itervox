@@ -8,6 +8,7 @@ import {
   nextAutomationId,
   type AutomationFormValues,
 } from '../automations/automationForm';
+import { AutomationDefSchema, type AutomationDef } from '../../../types/schemas';
 
 const baseValues: AutomationFormValues = {
   id: 'qa-ready',
@@ -339,6 +340,38 @@ describe('automation filter groups (#198)', () => {
     expect(def.filter?.groups).toEqual(groups);
     expect(def.filter?.labelsAny).toEqual(['bug']);
     expect(automationDefFromValues({ ...values, groups: [] }).filter?.groups).toBeUndefined();
+  });
+});
+
+describe('comment body filters', () => {
+  const mergeGate: AutomationDef = {
+    id: 'merge-gate',
+    enabled: true,
+    profile: 'merge-bot',
+    trigger: { type: 'tracker_comment_added' },
+    filter: { bodyContains: ['ready for merge', 'LGTM'], bodyRegex: '^\\s*/merge\\b' },
+  };
+
+  it('keeps bodyContains and bodyRegex when the snapshot is parsed', () => {
+    const parsed = AutomationDefSchema.parse(mergeGate);
+    expect(parsed.filter).toEqual(mergeGate.filter);
+    expect(parsed.unknownFields).toBeUndefined();
+  });
+
+  it('keeps them through the editor round-trip on a tracker_comment_added rule', () => {
+    const values = automationValuesFromDef(mergeGate);
+    expect(automationFormSchema.parse(values)).toMatchObject({
+      bodyContains: ['ready for merge', 'LGTM'],
+      bodyRegex: '^\\s*/merge\\b',
+    });
+    expect(automationDefFromValues(values).filter).toEqual(mergeGate.filter);
+  });
+
+  it('drops them when the rule moves to another trigger, which rejects them', () => {
+    const values = automationValuesFromDef(mergeGate);
+    expect(
+      automationDefFromValues({ ...values, triggerType: 'cron', cron: '0 9 * * 1' }).filter,
+    ).toBeUndefined();
   });
 });
 
