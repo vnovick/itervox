@@ -51,6 +51,7 @@ describe('hubNotifications', () => {
       'input_required',
       'guardrail_approval',
       'input_suggested',
+      'needs_person',
       'run_failed',
       'review_verdict',
       'pr_merged',
@@ -59,6 +60,7 @@ describe('hubNotifications', () => {
       'dispatch_paused',
     ]);
     expect(KIND_LABELS.brief_proposed).toBe('Brief proposal');
+    expect(KIND_LABELS.needs_person).toBe('Needs a person');
   });
 
   it('lists members and projects with saved settings once, sorted', () => {

@@ -1152,6 +1152,15 @@
       "title": "Polling",
       "type": "object"
     },
+    "pr_lanes": {
+      "description": "Groups of automations that share a pull request (#389): one run per pull request at a time, events coalesced into one run, rounds counted per kind and capped. Each lane: id and automations (required; rules with a pr_check_completed, pr_synchronized, pr_review_submitted, pr_mergeable_changed, cron or tracker_comment_added trigger), concurrency (per_pr), coalesce (true), coalesce_window_seconds (60), once_per_head (true), max_rounds (a number, or {\"default\": n, \"per_kind\": {\"<kind>\": n}}; 0 is unlimited) and on_cap (needs_person). Read at load time.",
+      "items": {
+        "type": "object"
+      },
+      "title": "PR lanes",
+      "type": "array",
+      "x-itervox-group": "PR lanes"
+    },
     "related": {
       "additionalProperties": false,
       "description": "A short list of the issues next to each run's issue (declared links and duplicates, shared files, similar text), picked without a model call (with memory.search hybrid, text matching also uses embeddings). Titles and links only. Read at startup.",

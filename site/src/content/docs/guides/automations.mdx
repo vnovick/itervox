@@ -461,9 +461,9 @@ a terminal state.
 
 **Loops.** A run that a `pr_synchronized` rule dispatched does not fire that
 rule again with its own push. A fix agent on `pr_check_completed` fires again
-only if a check fails on its new head, which is the fix loop working; cap it
-with the profile's own instructions (for example "stop after three attempts,
-then comment").
+only if a check fails on its new head, which is the fix loop working. To cap
+the loop, and to start one run for several events, put the rules in a
+[PR lane](#pr-lanes).
 
 Prompt variables: `trigger.pr_url`, `trigger.pr_number`, `trigger.pr_branch`,
 `trigger.head_sha`, `trigger.mergeable_state`, plus `trigger.check_name` /
@@ -472,6 +472,112 @@ Prompt variables: `trigger.pr_url`, `trigger.pr_number`, `trigger.pr_branch`,
 `trigger.previous_mergeable_state` (mergeable changes) and
 `trigger.event_source` (`webhook` or `poll`). See
 [example 8](#8-pr-fix-loop-greptile-findings-red-checks-conflicts).
+
+### PR lanes
+
+Two review bots finish on the same head, a conflict appears, and a cron sweep
+comes round: each fires its own rule. A **PR lane** groups the rules that work
+on the same pull request, so they act as one:
+
+- **One run per pull request at a time.** While the lane's run is going, or
+  waits for a free slot, no other run of the lane starts on that pull
+  request.
+- **Events are coalesced.** The events that arrive within
+  `coalesce_window_seconds` of the first one start one run. The events that
+  arrive during a run start one follow-up run when it ends.
+- **Rounds are counted.** A run that left a new head on the pull request is
+  a round, whether it succeeded, failed, stalled or asked for input, counted
+  once for each kind among its events. At `max_rounds`, the kind starts no
+  run: Itervox raises a **needs-person** item instead.
+
+```jsonc
+// .itervox/settings.jsonc
+{
+  "pr_lanes": [
+    {
+      "id": "pr-fix",
+      "automations": ["greptile-findings", "red-checks", "merge-conflict", "sweep"],
+      "coalesce_window_seconds": 60,
+      "max_rounds": { "default": 2, "per_kind": { "ci": 3 } }
+    }
+  ]
+}
+```
+
+| Key | Default | What it does |
+|---|---|---|
+| `id` | required | The lane's name. |
+| `automations` | required | The ids of the rules in the lane. Each must exist, with a `pr_check_completed`, `pr_synchronized`, `pr_review_submitted`, `pr_mergeable_changed`, `cron` or `tracker_comment_added` trigger, and a rule belongs to one lane at most. |
+| `concurrency` | `per_pr` | The only value: one run per pull request across the lane. |
+| `coalesce` | `true` | `false`: each event starts its own run, still one at a time. |
+| `coalesce_window_seconds` | `60` | How long the lane waits after its first event. `0` starts a lone event at once. The window is checked on each poll, so a run can start up to one `polling.interval_ms` after it ends. |
+| `once_per_head` | `true` | A run that no PR event asks for (a `cron` sweep, a `tracker_comment_added` event) is skipped on a head the lane already ran on, unless a PR event arrived after that run started. |
+| `max_rounds` | unlimited | `{"default": n, "per_kind": {"<kind>": n}}`, or a number for the default. `0` is unlimited. |
+| `on_cap` | `needs_person` | The only value: a capped kind raises a needs-person item. |
+
+A lane that names a rule that does not exist, a rule that is in another
+lane, or a rule with another trigger, stops the daemon from loading the
+settings. Other triggers (`rate_limited`, `input_required`, `run_failed` and
+the rest) depend on their own dispatch, which a lane would hold back or drop.
+Saving the automations from the dashboard refuses to remove a rule a lane
+names, or to give it another trigger.
+
+**Which pull request.** A PR event names its pull request. Another trigger on
+a rule in a lane, such as a `cron` sweep or `tracker_comment_added`, uses the
+pull request the issue manages (the newest, when it has several). An issue
+with no managed pull request runs that rule as if it had no lane. A test fire
+from the Automations page always runs at once.
+
+**The run.** The lane's run uses the rule, profile and instructions of its
+oldest event. Its trigger variables also carry:
+
+| Variable | Value |
+|---|---|
+| `{{ trigger.events }}` | Every event of the run, oldest first. Each has `type`, `kind`, `automation_id`, `check_name`, `check_conclusion`, `head_sha`, `review_state`, `review_author`, `mergeable_state` and `fired_at`. |
+| `{{ trigger.round }}` | The lane's rounds on this pull request so far, plus 1. |
+| `{{ trigger.rounds_by_kind }}` | The rounds per kind. It names every kind of the run's events. |
+| `{{ trigger.previous_runs_on_head }}` | How many lane runs already started on the current head. |
+
+```liquid
+{% for e in trigger.events %}- {{ e.kind }}: {{ e.check_name }}{{ e.review_author }} on {{ e.head_sha }}
+{% endfor %}This is round {{ trigger.round }}. CI rounds so far: {{ trigger.rounds_by_kind.ci | default: 0 }}.
+```
+
+Instructions with an unknown name are not rendered at all, so write
+`| default: 0` after a kind the run may not have. A run that is not a lane's
+run sees an empty `trigger.events` and zeros.
+
+**Kinds.** `pr_check_completed` counts by its check's name, in lower case
+(`ci`, `greptile review`). `pr_review_submitted` is `review`,
+`pr_mergeable_changed` is `conflict`, and `pr_synchronized` is `push`. Any
+other trigger counts by its trigger type, such as `cron`.
+
+**Rounds and pushes.** The worker reads the pull request's branch before
+the run's first turn and again when the run ends, whatever the outcome. A
+lane's run is a round when the head changed between the two. Every head an
+Itervox run left on the pull request, and every commit it made (up to 32 a
+run), is Itervox's own, also when the run failed, stalled or asked for input:
+a check or review that reports on one of them later, even on an older commit,
+resets nothing. A head that arrives while a run of the issue is going is
+Itervox's own too. Any other new head is a person's push: it resets every
+kind's count on that pull request. A new head also clears the needs-person
+items raised for the older heads. The lane's own push never starts the lane
+again through its `pr_synchronized` rule. A lane remembers the newest 64
+heads, and the newest 64 of its own.
+
+**Needs-person items.** When a kind reaches its cap, Itervox raises one item
+per issue, pull request, kind and head, for example "PR … reached its round
+cap for ci at 1a2b3c4d: a person needs to look." The round cap is the only
+source of these items: an agent's run cannot raise one. It appears in **Needs you**
+with a **Dismiss** button, in the event feed as `needs_person`, and as the
+hub notification of the same name. **Dismiss** hides the item, and the same
+item is not raised again for that head; a new head starts over. The issue
+keeps running: the next event of another kind still starts a run.
+
+The lane's state (pending events, rounds, heads) is kept in `pr_lanes.json`,
+and the items in `needs_person.json`, both in the daemon log directory. They
+survive a restart and are dropped when the issue reaches a terminal state.
+The snapshot lists them as `prLanes` and `needsPerson`.
 
 ### `rate_limited`
 
@@ -779,6 +885,7 @@ ones. Not every variable is set for every trigger.
 | Run failed | `{{ trigger.error_message }}`, `{{ trigger.retry_attempt }}`, `{{ trigger.will_retry }}`, `{{ trigger.retry_backoff_ms }}` | `run_failed` |
 | PR opened / PR merged | `{{ trigger.pr_url }}`, `{{ trigger.pr_branch }}`, `{{ trigger.pr_base_branch }}` | `pr_opened`, `pr_merged` |
 | PR events | `{{ trigger.pr_url }}`, `{{ trigger.pr_number }}`, `{{ trigger.pr_branch }}`, `{{ trigger.head_sha }}`, `{{ trigger.mergeable_state }}`, `{{ trigger.check_name }}`, `{{ trigger.check_conclusion }}`, `{{ trigger.check_completed_at }}`, `{{ trigger.review_author }}`, `{{ trigger.review_state }}`, `{{ trigger.review_id }}`, `{{ trigger.review_submitted_at }}`, `{{ trigger.previous_mergeable_state }}`, `{{ trigger.event_source }}` | the four PR-event triggers |
+| PR lanes | `{{ trigger.events }}`, `{{ trigger.round }}`, `{{ trigger.rounds_by_kind }}`, `{{ trigger.previous_runs_on_head }}` | a [PR lane](#pr-lanes)'s run; empty or 0 for any other run |
 | Rate limited | `{{ trigger.failed_profile }}`, `{{ trigger.failed_backend }}`, `{{ trigger.prompt_tokens_total }}`, `{{ trigger.completion_tokens_total }}`, `{{ trigger.switched_to_profile }}`, `{{ trigger.switched_to_backend }}` | `rate_limited` |
 | Blockers resolved | `{{ trigger.resolved_blockers }}`, `{{ trigger.previously_blocked_by }}`, `{{ trigger.dependency_audit_version }}`, `{{ trigger.dependency_unblocked_at }}`, `{{ trigger.move_to_state }}` | explaining and deduplicating `blockers_resolved` handling |
 
@@ -1245,6 +1352,15 @@ which fire the rules again only if there is something new to fix: each
 still running, the next event queues behind it instead of starting a second
 run on the same issue.
 
+To start one run for a review and a red check on the same head, and to stop
+after two rounds of fixes, put the three rules in a [PR lane](#pr-lanes):
+
+```jsonc
+"pr_lanes": [
+  { "id": "pr-fix", "automations": ["greptile-findings", "red-checks", "merge-conflict"], "max_rounds": 2 }
+]
+```
+
 ### 9. Work across two repositories
 
 One change often spans two repositories: an API change in `api` and the
@@ -1442,6 +1558,7 @@ between no automation and a future workflow canvas with a graph editor. Today:
 | Setting | Default | What it does |
 |---|---|---|
 | `automations` | none | The rules. A settings file sets the whole list. |
+| `pr_lanes` | none | Groups of rules that share a pull request: one run per PR at a time, coalesced events, round caps. See [PR lanes](#pr-lanes). |
 | `polling.automation_interval_ms` | `15000` | How often the automation event poll runs (comment, state and backlog triggers, and the PR poll). |
 | `agent.max_concurrent_agents` | `10` | Agent slots, shared by automations and normal work. |
 | `agent.max_automation_queue_length` | `100` | The most automation dispatches waiting for capacity or dependencies. |
@@ -1465,7 +1582,9 @@ Run `itervox doctor`: it names the automation and the problem. Common causes:
   outside `input_required`, or `cooldown_minutes` outside `rate_limited`;
 - a `rate_limited` rule without `switch_to_profile` and `auto_switch: true`;
 - `move_to_state` with a profile that may not `move_state`;
-- an invalid cron expression, timezone or regular expression.
+- an invalid cron expression, timezone or regular expression;
+- a `pr_lanes` entry that names a rule that does not exist, or a rule that is
+  in another lane.
 
 ### My automation never fires
 
@@ -1491,6 +1610,11 @@ rule in the file from now on.
 Every agent slot is busy, or the issue is blocked, already running or waiting
 for input: the automation waits in the queue. See
 [See why an automation is waiting](/guides/automation-queue/).
+
+A rule in a [PR lane](#pr-lanes) waits for the lane: for its coalesce window,
+or for the lane's run on that pull request to end. A kind at its round cap
+starts nothing and shows a needs-person item in **Needs you** instead. The
+snapshot's `prLanes` shows each lane's pending events, run and rounds.
 
 ### A scan comments every hour with nothing to say
 

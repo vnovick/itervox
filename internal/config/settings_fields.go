@@ -303,6 +303,11 @@ var SettingFields = []SettingField{
 		Label:       "Rate-limit reserve (%)",
 		Description: "Share of the tracker's request budget held back for writes. 0: off."},
 
+	// ── pr_lanes (#389) ────────────────────────────────────────────────────
+	{Key: "pr_lanes", Type: TypeArray, Items: TypeObject, Group: "PR lanes",
+		Label:       "PR lanes",
+		Description: "Groups of automations that share a pull request: [{\"id\": \"pr-fix\", \"automations\": [\"check-done\", \"review-changes\"], \"max_rounds\": {\"default\": 2}}]. Keys: id and automations (required; rules with a pr_check_completed, pr_synchronized, pr_review_submitted, pr_mergeable_changed, cron or tracker_comment_added trigger), concurrency (per_pr), coalesce (true), coalesce_window_seconds (60), once_per_head (true), max_rounds ({\"default\": n, \"per_kind\": {kind: n}}, 0: unlimited) and on_cap (needs_person). A settings file sets the whole list. Read at load time."},
+
 	// ── hub ────────────────────────────────────────────────────────────────
 	{Key: "hub.bind", Type: TypeString, Group: "Hub", Default: DefaultHubBind,
 		Label:       "Hub listen address",

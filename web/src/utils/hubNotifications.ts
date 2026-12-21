@@ -10,6 +10,7 @@ export const KIND_LABELS: Record<string, string> = {
   input_required: 'Input required',
   guardrail_approval: 'Guardrail approval',
   input_suggested: 'Drafted answer',
+  needs_person: 'Needs a person',
   run_failed: 'Run failed',
   review_verdict: 'Review verdict',
   pr_merged: 'PR merged',

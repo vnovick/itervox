@@ -34,6 +34,8 @@ type SummaryCounts struct {
 	PendingInputResume int `json:"pendingInputResume"`
 	// RecentFailures is the length of the recentFailures ring.
 	RecentFailures int `json:"recentFailures"`
+	// NeedsPerson counts the needs-person items (#389).
+	NeedsPerson int `json:"needsPerson"`
 }
 
 // Summary is the payload of GET /api/v1/summary.
@@ -136,6 +138,7 @@ func buildSummary(snap StateSnapshot, version string) Summary {
 			Retrying:       snap.Counts.Retrying,
 			Paused:         snap.Counts.Paused,
 			RecentFailures: len(snap.RecentFailures),
+			NeedsPerson:    len(snap.NeedsPerson),
 		},
 		GeneratedAt: snap.GeneratedAt,
 		System:      summarySystem(snap.System),

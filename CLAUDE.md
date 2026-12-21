@@ -464,6 +464,59 @@ only the event loop mutates them.
   `EventDispatchAutomation`, and `claimPREventDedup` in the event loop decides
   managed-ness, staleness and the once-per-event dedup. Persisted to
   `pr_events.json` by the ledger writer; pruned when the issue turns terminal.
+- `PRLanes` (#389) is each PR lane's state on each pull request (key
+  `<lane id>|<PR URL>`; `pr_lanes` is load-time config, NOT in the cfgMu
+  allowlist; a lane takes only rules of the four PR events, `cron` and
+  `tracker_comment_added` — `config.ValidatePRLanes` refuses any other
+  trigger, and `notePRLaneEvent` hands such a dispatch back, so it goes on
+  as if in no lane). After the dedup claims, `dispatchOrQueueAutomation`
+  hands a lane automation's dispatch to `notePRLaneEvent` (the PR is the
+  trigger's for the four PR events, else the issue's managed PR; a test
+  fire, or no PR, goes on as before) as a pending event (bounded, 50);
+  `pumpPRLane` (on the event, each tick, and after the events that drain
+  the automation queue) starts ONE run per PR through `admitAutomation`, so
+  every gate applies: when nothing of the lane is in flight (`RunID` with
+  the issue it runs for, `RunIssueID`, never changed by a later event; or
+  the queue entry `QueueID`) and the coalesce window passed or the events
+  arrived during the previous run. The run carries every pending event
+  (`trigger.events`), `Round`, `RoundsByKind` and `PreviousRunsOnHead`, and
+  the whole issue (as the automation queue keeps it). It is linked to its
+  lane by `AutomationDispatch.PRLane` → `RunEntry.PRLane` →
+  `RunRecord.PRLane` (`startRun` records the run ID on the lane,
+  `notePRLaneRunStarted`), never a side map. **Rounds come from what the
+  worker measured** (`run_pr_heads.go`, worker goroutine, git through
+  gitexec in the run's worktree, only with `pr_lanes` configured): the
+  branch head on the remote before the first turn (`RunEntry.StartHeadSHA`)
+  and at the exit, on EVERY outcome (`HeadSHA`), the run's commits
+  (`OwnHeads`, first parent, ≤ 32) and its pull request (`HeadPRURL`). The
+  lane's run is a round when the two heads differ (RunHead only when the
+  start is unknown); its own exit (`settlePRLaneExit`, not reconcile's stop
+  event) decides it, and stall detection's head-less exit leaves it open
+  (`OpenRoundRunID`) for the worker's own exit. Every itervox run's exit —
+  any outcome, a superseded one's too — adds its heads to the lanes of its
+  PR or issue (`notePRLaneExitHeads`): a seen head is never a person's push
+  and never moves `LastHead`; the lane's own runs' heads (`LaneHeads`)
+  never fire its `pr_synchronized` rule. `Heads` and `LaneHeads` are
+  bounded (64 each). `releasePRLaneGone` frees a lane whose run or queue
+  entry vanished unseen (a restart). A head never seen, first seen while no
+  run of the issue is live, is a person's push: it resets the rounds. A
+  capped kind starts nothing and raises a needs-person item. Persisted to
+  `pr_lanes.json` by the ledger writer; pruned when the issue turns
+  terminal.
+- `NeedsPerson` (#389) holds the items that wait on a person without
+  pausing their issue (dispatch never reads them), keyed by (issue, kind,
+  text hash, head). Their only source is a PR lane's round cap, with a
+  sentence the daemon writes; an agent's run cannot raise one (#387's
+  run-output marker is not implemented). `raiseNeedsPerson` dedupes and
+  emits the `needs_person` feed event (hub kind `needs_person`); cleared by a
+  new head on the PR or the issue turning terminal. `EventDismissNeedsPerson`
+  (`DismissNeedsPerson` from
+  `POST /api/v1/issues/{identifier}/needs-person/{key}/dismiss`, operator)
+  only sets `DismissedAt`: the item is shown nowhere but keeps its key, so
+  the same item is not raised again for that head. Bounded (200, dismissed
+  items dropped first), persisted to
+  `needs_person.json` by the ledger writer; the snapshot lists them
+  (`needsPerson`) and the Needs you lane shows each as a `needs-person` row.
 - `PROutcomes` (cost and outcome visibility) is the PR outcome ledger, per PR
   URL: `open` → `merged` / `closed` (unmerged, can be reopened) → `reverted`
   (final). A run's exit that carries a PR records it open
@@ -886,8 +939,9 @@ front-matter key is reported as a conflict.
 
 - **Layered sections** (`config.LayeredSections`): `agent`, `automations`
   (a list section, `config.ListSections`: a file sets the whole list),
-  `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `packs` (a list
-  section too), `polling`, `server`, `tracker`, `workspace`.
+  `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `packs` and
+  `pr_lanes` (#389; list sections too), `polling`, `related`, `server`,
+  `tracker`, `workspace`.
   Every key the loader reads in them has a `config.SettingFields` entry (the
   published schema and the Settings page come from it; the schema tests fail
   otherwise — regenerate with `make settings-schema`).

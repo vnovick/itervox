@@ -97,8 +97,9 @@ func feedEv(project, kind, identifier string, payload string) Event {
 // TestNotificationSettingsRouteKindsToChannels (#229): every notification
 // kind maps from its #213 feed kind (a guardrail approval is an
 // input_required event with payload kind guardrail_approval); by default
-// input required, guardrail approval and run failed go to every enabled
-// channel and every other kind is off; a project's route overrides the
+// input required, guardrail approval, needs person (#389) and run failed go
+// to every enabled channel, a drafted answer to Slack, and every other kind
+// is off; a project's route overrides the
 // default per kind (an empty list turns it off); a channel switched off
 // receives nothing; and the hub delivers each routed event to exactly the
 // channels the settings name.
@@ -107,8 +108,8 @@ func TestNotificationSettingsRouteKindsToChannels(t *testing.T) {
 	assert.Equal(t, KindInputRequired, NotificationKindOf(feedEv("p", "input_required", "A-1", `{"runKind":"worker"}`)))
 	assert.Equal(t, KindGuardrailApproval, NotificationKindOf(feedEv("p", "input_required", "A-1", `{"kind":"guardrail_approval"}`)))
 	for feed, want := range map[string]string{
-		"input_suggested": KindInputSuggested,
-		"run_failed":      KindRunFailed, "review_verdict": KindReviewVerdict, "pr_merged": KindPRMerged,
+		"input_suggested": KindInputSuggested, "needs_person": KindNeedsPerson,
+		"run_failed": KindRunFailed, "review_verdict": KindReviewVerdict, "pr_merged": KindPRMerged,
 		"lesson_proposed": KindLessonProposed, "brief_proposed": KindBriefProposed, "dispatch_paused": KindDispatchPaused,
 		"run_started": "", "run_finished": "", "input_answered": "", "pr_opened": "", "dispatch_resumed": "",
 	} {
@@ -118,7 +119,7 @@ func TestNotificationSettingsRouteKindsToChannels(t *testing.T) {
 	now := time.Now()
 	s := DefaultNotificationSettings()
 	all := []string{ChannelPush, ChannelSlack, ChannelDesktop}
-	for _, k := range []string{KindInputRequired, KindGuardrailApproval, KindRunFailed} {
+	for _, k := range []string{KindInputRequired, KindGuardrailApproval, KindNeedsPerson, KindRunFailed} {
 		assert.Equal(t, all, s.Route("any", k, now), "%s defaults to every channel", k)
 	}
 	for _, k := range []string{KindReviewVerdict, KindPRMerged, KindLessonProposed, KindBriefProposed, KindDispatchPaused} {
@@ -343,6 +344,44 @@ func TestBriefProposalNotification(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, KindBriefProposed, got[0].Kind)
 	assert.Equal(t, "alpha has a brief proposal to review", got[0].Title)
+}
+
+// TestNeedsPersonNotification (#389): a needs_person feed event (a PR
+// lane's round cap, the only source of needs-person items) is the needs_person
+// notification kind: on by default for every channel, never urgent (it
+// waits for the digest), its title naming the issue and the item's kind,
+// and it carries no other payload text.
+func TestNeedsPersonNotification(t *testing.T) {
+	const payload = `{"kind":"ci","prUrl":"https://github.com/acme/app/pull/42","text":"SENTENCE-MARK"}`
+	ev := feedEv("alpha", "needs_person", "ENG-1", payload)
+	assert.Equal(t, KindNeedsPerson, NotificationKindOf(ev))
+	assert.Equal(t, []string{KindNeedsPerson}, notificationKindsOfFeedKind("needs_person"))
+	assert.Contains(t, NotificationKinds, KindNeedsPerson)
+	assert.False(t, IsUrgentKind(KindNeedsPerson), "not urgent: batched into the digest")
+	defaults := DefaultNotificationSettings()
+	assert.Equal(t, []string{ChannelPush, ChannelSlack, ChannelDesktop}, defaults.Route("alpha", KindNeedsPerson, time.Now()),
+		"on by default for every channel")
+
+	n := eventNotification(ChannelSlack, KindNeedsPerson, ev)
+	assert.Equal(t, "ENG-1 needs a person (ci)", n.Title)
+	assert.Equal(t, "/hub/p/alpha/?issue=ENG-1", n.URL)
+	assert.False(t, n.Urgent)
+	raw, err := json.Marshal(n)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "SENTENCE-MARK", "the notification carries no payload text")
+	assert.Equal(t, "ENG-2 needs a person", eventNotification(ChannelSlack, KindNeedsPerson,
+		feedEv("alpha", "needs_person", "ENG-2", `{"kind":"a check name with spaces"}`)).Title, "a kind that is not one word is left out")
+
+	cn, ch, clock, _ := newTestChannelNotifier(t, ChannelSlack, defaults)
+	assert.True(t, cn.Enabled("alpha", "needs_person"))
+	ctx := context.Background()
+	require.NoError(t, cn.Notify(ctx, ev))
+	assert.Empty(t, ch.got(), "it waits for the digest")
+	clock.advance(time.Duration(DefaultDigestIntervalMinutes) * time.Minute)
+	cn.flushDue(ctx)
+	got := ch.got()
+	require.Len(t, got, 1)
+	assert.Equal(t, KindNeedsPerson, got[0].Kind)
 }
 
 // TestNotificationSettingsAPI (#229): GET and PUT /hub/api/v1/notifications

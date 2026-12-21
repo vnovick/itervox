@@ -207,6 +207,11 @@ func eventNotification(channel, kind string, ev Event) Notification {
 		n.Title = ev.Project + " has a brief proposal to review"
 	case KindDispatchPaused:
 		n.Title = "Dispatch paused"
+	case KindNeedsPerson:
+		n.Title = who + " needs a person"
+		if kind := payloadWord(ev.Payload, "kind"); kind != "" {
+			n.Title += " (" + kind + ")"
+		}
 	}
 	n.Title = strings.TrimSpace(n.Title)
 	return n

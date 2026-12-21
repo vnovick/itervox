@@ -608,6 +608,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// handoff dir before the first prompt, so the Prior Agent Handoffs
 	// block carries it.
 	o.deliverReviewContinuation(ctx, runReviewContinuation(ctx), wsPath, startedAt, runLogID)
+	// #389: the run's branch before the first turn, for the PR lanes;
+	// every exit measures it again (run_pr_heads.go).
+	o.recordRunPRStart(ctx, detectedPRURL, wsPath, activeBranchName)
 	// CORE-101: the Liquid `run` object for the WORKFLOW.md body, profile
 	// SOUL/INSTRUCTIONS and automation instructions.
 	// #218: the task-type playbook this run was dispatched with; its
@@ -2262,7 +2265,8 @@ func (o *Orchestrator) deliverExit(ctx context.Context, issue domain.Issue, ev O
 	runBeforeExit(ctx)
 	ev.RunID = runIDFrom(ctx)
 	settleRunUsage(ctx, ev.RunEntry) // #136: the run's final usage
-	if ev.RunEntry != nil {          // what governs the run, compared with its start (off the loop)
+	measureRunPRExit(ctx, ev.RunEntry)
+	if ev.RunEntry != nil { // what governs the run, compared with its start (off the loop)
 		ev.RunEntry.PolicyChanged = o.runPolicyChanged(runFrom(ctx))
 		ev.RunEntry.ReviewerBlockReason = reviewerBlockFrom(ctx)
 	}

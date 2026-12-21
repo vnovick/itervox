@@ -887,8 +887,15 @@ type StateSnapshot struct {
 	// or has already received a reply that is pending resume.
 	InputRequired []InputRequiredRow `json:"inputRequired,omitempty"`
 	// NeedsYou is the "Needs you" lane (needs_you.go): the input-required
-	// rows that wait on a person, oldest first, one summary line each.
-	NeedsYou        []NeedsYouRow        `json:"needsYou,omitempty"`
+	// rows that wait on a person and the needs-person items, oldest first,
+	// one summary line each.
+	NeedsYou []NeedsYouRow `json:"needsYou,omitempty"`
+	// NeedsPerson are the needs-person items (#389): what waits on a person
+	// without pausing its issue, oldest first.
+	NeedsPerson []NeedsPersonRow `json:"needsPerson,omitempty"`
+	// PRLanes is a read-only summary of each PR lane on each pull request
+	// (#389), by lane then pull request.
+	PRLanes         []PRLaneRow          `json:"prLanes,omitempty"`
 	AutomationQueue []AutomationQueueRow `json:"automationQueue,omitempty"`
 	// AutomationQueueBackpressure reports queue saturation so the dashboard can
 	// warn when automation producers are paused by the bounded durable queue.
@@ -2130,6 +2137,7 @@ func (s *Server) routes() {
 			r.Post("/issues/{identifier}/comment", s.handleIssueComment)
 			r.Post("/issues/{identifier}/deps-override", s.handleSetDepsOverride)
 			r.Post("/issues/{identifier}/failures/ack", s.handleAckFailures)
+			r.Post("/issues/{identifier}/needs-person/{key}/dismiss", s.handleDismissNeedsPerson) // #389
 			r.Delete("/issues/{identifier}/deps-override", s.handleClearDepsOverride)
 			// M3-close V1: operator clear of an agent-backend breaker.
 			r.Post("/backend-health/clear", s.handleClearBackendBreaker)

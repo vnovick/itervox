@@ -449,6 +449,10 @@ type RunEntry struct {
 	// TriggerType is the automation trigger ("cron", "input_required",
 	// "run_failed", "test"). Empty for manual runs.
 	TriggerType string
+	// PRLane is the PR lane (#389, State.PRLanes key) whose run this is;
+	// empty for every other run. Set once at dispatch from the
+	// AutomationDispatch and never mutated.
+	PRLane string
 	// CommentCount counts comment-action invocations recorded for this
 	// run; surfaced on the issue card (T-6).
 	CommentCount int
@@ -460,8 +464,20 @@ type RunEntry struct {
 	BranchName         string // actual resolved branch used for the worktree (may differ from issue.BranchName when a PR branch was used)
 	PRURL              string // URL of the PR created or continued during this run (empty if none)
 	// HeadSHA is the PR branch head on the remote when the run exited (#173),
-	// set on a success exit that carries PRURL; empty when unknown.
-	HeadSHA        string
+	// set on a success exit that carries PRURL and, with pr_lanes configured,
+	// on every exit of a run that had a worktree branch (#389); empty when
+	// unknown.
+	HeadSHA string
+	// HeadPRURL, StartHeadSHA and OwnHeads (#389, set with HeadSHA by the
+	// worker on every exit, whatever its outcome, of a run that had a
+	// worktree branch, when pr_lanes are configured): the pull request the
+	// run continued ("" when it found none at its start), the branch head on
+	// the remote before the run's first turn, and the commits the run made on
+	// its worktree's branch (first parent, newest first, at most
+	// maxRunOwnHeads). Only exits carry them; only the PR lanes read them.
+	HeadPRURL      string
+	StartHeadSHA   string
+	OwnHeads       []string
 	TerminalReason TerminalReason
 	LastEventAt    *time.Time // when last EventWorkerUpdate was received
 	LastMessage    string
@@ -1041,6 +1057,22 @@ type State struct {
 	AutomationDispatchesPREventTotal       uint64
 	AutomationDroppedPREventDedupTotal     uint64
 	AutomationDroppedPREventUnmanagedTotal uint64
+	// PRLanes (#389) is each PR lane's state on each pull request, keyed
+	// by prLaneKey ("<lane id>|<PR URL>"): the events waiting for the
+	// lane's next run, the run in flight (its run ID and issue, or the
+	// automation queue entry it waits in), the rounds per kind, the heads
+	// seen and the heads the lane's own runs made (bounded).
+	// Event-loop state, persisted to pr_lanes.json by the ledger writer,
+	// pruned when the issue turns terminal.
+	PRLanes map[string]PRLane
+	// NeedsPerson (#389) holds the items that wait on a person without
+	// pausing their issue, keyed by needsPersonKey (issue, kind, text hash,
+	// head). Their only source is a PR lane's round cap: an agent's run
+	// cannot raise one (#387's run-output marker is not implemented).
+	// Event-loop state, bounded (maxNeedsPersonItems), persisted to
+	// needs_person.json by the ledger writer; cleared by a new head on the
+	// PR, a dismissal, or the issue turning terminal.
+	NeedsPerson map[string]NeedsPersonItem
 
 	// CronCursors (#176) is the filter.limit rotation cursor of each cron
 	// automation: automation ID -> identifier of the last issue that rule's
@@ -1315,6 +1347,8 @@ func NewState(cfg *config.Config) State {
 		ManagedPRs:          make(map[string]ManagedPR),
 		PREventDispatched:   make(map[string]time.Time),
 		PREventBaselines:    make(map[string]string),
+		PRLanes:             make(map[string]PRLane),
+		NeedsPerson:         make(map[string]NeedsPersonItem),
 		PROutcomes:          make(map[string]PROutcome),
 		CronCursors:         make(map[string]string),
 		InferredDeps:        make(map[string][]InferredDepEntry),

@@ -1023,8 +1023,13 @@ type Config struct {
 	// (pr_check_completed, pr_synchronized, pr_review_submitted,
 	// pr_mergeable_changed) learn about GitHub activity. Read once at
 	// startup.
-	PREvents       PREventsConfig
-	Automations    []AutomationConfig
+	PREvents    PREventsConfig
+	Automations []AutomationConfig
+	// PRLanes is pr_lanes (#389): groups of automations that share a pull
+	// request, with one run per PR at a time, coalesced events and round
+	// caps. Validated against Automations at load. Load-time and read-only
+	// after it (NOT in the cfgMu allowlist).
+	PRLanes        []PRLaneConfig
 	PromptTemplate string
 	// FrontMatter reports the layered keys WORKFLOW.md's front matter still
 	// sets: deprecated (they move to the settings files) and in conflict
@@ -1545,6 +1550,16 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 		}
 		cfg.Automations = legacy
 	}
+	// #389: a malformed lane, or one naming an automation that is not
+	// defined or is in another lane, fails the load.
+	lanes, err := parsePRLanes(raw["pr_lanes"])
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidatePRLanes(lanes, cfg.Automations); err != nil {
+		return nil, err
+	}
+	cfg.PRLanes = lanes
 
 	// Packs: parsed after everything else, since the resolver adds pack
 	// profiles next to the project's and checks the envelope against the

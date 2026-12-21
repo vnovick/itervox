@@ -780,7 +780,8 @@ func copyRunningMap(m map[string]*RunEntry) map[string]*RunEntry {
 		}
 		e.run = nil // the worker's handle stays with the live entry
 		e.Issue = copyDomainIssue(v.Issue)
-		e.Steers = slices.Clone(v.Steers) // #186
+		e.Steers = slices.Clone(v.Steers)     // #186
+		e.OwnHeads = slices.Clone(v.OwnHeads) // #389
 		cp[k] = &e
 	}
 	return cp
@@ -810,8 +811,7 @@ func copyAutomationQueueMap(m map[string]*AutomationQueueEntry) map[string]*Auto
 		}
 		entry := *v
 		entry.Issue = copyDomainIssue(v.Issue)
-		entry.Trigger.ResolvedBlockers = copyBlockerRefs(v.Trigger.ResolvedBlockers)
-		entry.Trigger.PreviouslyBlockedBy = copyBlockerRefs(v.Trigger.PreviouslyBlockedBy)
+		entry.Trigger = cloneTrigger(v.Trigger)
 		cp[k] = &entry
 	}
 	return cp
@@ -1318,7 +1318,9 @@ func (o *Orchestrator) storeSnap(s State) {
 	o.savePauseReasonsToDisk(snap.PauseReasons)
 	o.saveInputRequiredToDisk(snap.InputRequiredIssues, snap.PendingInputResumes, snap.DismissedInputQuestions)
 	o.saveAutomationQueueToDisk(snap.AutomationQueue, snap.AutomationQueueOrder, snap.AutomationQueueBackpressure, snap.DependencyAudit, snap.DependencyTransitionSeq, snap.CronCursors)
-	o.savePREventsToDisk(snap) // #173
+	o.savePREventsToDisk(snap)    // #173
+	o.savePRLanesToDisk(snap)     // #389
+	o.saveNeedsPersonToDisk(snap) // #389
 	o.savePROutcomesToDisk(snap)
 	if o.OnStateChange != nil {
 		o.OnStateChange()

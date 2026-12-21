@@ -728,9 +728,14 @@ export const InputRequiredEntrySchema = z.object({
 // NeedsYouRowSchema mirrors server.NeedsYouRow (internal/server/needs_you.go):
 // one item of the "Needs you" lane — an issue blocked on a person, with the
 // one-line question or approval (already redacted for every scope) and when
-// it started waiting. The daemon sends the lane oldest first.
+// it started waiting; or a needs-person item (#389), which no run waits on
+// and which is dismissed by its key. The daemon sends the lane oldest first.
 export const NeedsYouRowSchema = z.object({
-  kind: tolerantEnum('needsYou.kind', ['question', 'approval', 'pipeline-change'], 'question'),
+  kind: tolerantEnum(
+    'needsYou.kind',
+    ['question', 'approval', 'pipeline-change', 'needs-person'],
+    'question',
+  ),
   identifier: z.string(),
   title: z.string().optional(),
   project: z.string().optional(),
@@ -739,6 +744,8 @@ export const NeedsYouRowSchema = z.object({
   waitingSince: z.string().optional(),
   // A drafted answer for a question row (suggest_input).
   suggestion: InputSuggestionSchema.optional(),
+  // A needs-person row's key: what its dismiss route takes (#389).
+  key: z.string().optional(),
 });
 
 export const AutomationQueueBackpressureSchema = z.object({
