@@ -18,6 +18,9 @@ function filterSummary(automation: AutomationDef): string {
   if (automation.filter?.identifierRegex) parts.push(`regex: ${automation.filter.identifierRegex}`);
   if (automation.filter?.inputContextRegex)
     parts.push(`input: ${automation.filter.inputContextRegex}`);
+  if (automation.filter?.bodyContains?.length)
+    parts.push(`body: ${automation.filter.bodyContains.join(', ')}`);
+  if (automation.filter?.bodyRegex) parts.push(`body regex: ${automation.filter.bodyRegex}`);
   if (automation.filter?.limit && automation.filter.limit > 0)
     parts.push(`limit: ${String(automation.filter.limit)}`);
   return parts.length > 0 ? parts.join(' · ') : 'No extra filters';

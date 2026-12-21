@@ -31,6 +31,8 @@ func TestAutomationConfigRoundTripPreservesEveryDefinitionField(t *testing.T) {
 			Limit:             12,
 			InputContextRegex: "continue|branch",
 			MaxAgeMinutes:     45,
+			BodyContains:      []string{"ready for merge"},
+			BodyRegex:         `^\s*/merge\b`,
 			CheckNames:        []string{"ci"},
 			Conclusions:       []string{"failure"},
 			ReviewStates:      []string{"commented"},

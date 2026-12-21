@@ -2861,6 +2861,8 @@ Automation definitions preserve these optional policy/filter fields:
 ```
 
 `maxAgeMinutes` is only valid for `input_required` triggers.
+`bodyContains` (the comment body contains one of them, case-insensitively)
+and `bodyRegex` are only valid for `tracker_comment_added` triggers.
 `rate_limited` triggers require `policy.autoResume: true` for the automatic
 profile/backend switch. `switchToProfile`, `switchToBackend`, and
 `cooldownMinutes` are only valid for `rate_limited` triggers.

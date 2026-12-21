@@ -370,3 +370,47 @@ func TestEnforcementSuggestionFallsBackToTemplate(t *testing.T) {
 	f.reply(t, lessonQuestion, "No, do not add a CSV dependency; use the existing csv helper in src/lib instead.")
 	assert.Nil(t, f.awaitLesson(t).Enforcement, "a dismissed suggestion is not suggested again")
 }
+
+// TestOppositeReviewerAskIsNotARepeat: a reviewer asking for the opposite
+// of an earlier ask ("Do not add a regression test …" after "Add a
+// regression test …") is not the same ask asked again, so it proposes no
+// reviewer_ask lesson. Lesson similarity keeps negation
+// (memory.Similarity).
+func TestOppositeReviewerAskIsNotARepeat(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	root := t.TempDir()
+	t.Setenv(memory.UserMemoryEnv, filepath.Join(root, "home", "memory.json"))
+	t.Setenv(rules.UserRulesEnv, filepath.Join(root, "home", "rules.json"))
+	eng1 := domain.Issue{ID: "id1", Identifier: "ENG-1", Title: "Add the export button", State: "In Progress"}
+	eng2 := domain.Issue{ID: "id2", Identifier: "ENG-2", Title: "Fix the date filter", State: "In Progress"}
+	o, rr := breakerOrchestrator(t, config.BackendFallbackConfig{}, eng1, eng2)
+	o.cfg.WorkflowPath = filepath.Join(root, "repo", "WORKFLOW.md")
+	o.cfg.Memory = lessonsOnCfg()
+	o.cfg.Memory.Lessons.Profile = config.LessonProfileTemplate
+	ws := t.TempDir()
+	o.workspace = &stubWorkspaceProvider{path: ws}
+	o.cfg.Agent.ReviewerProfile = "reviewer"
+	o.cfg.Agent.ReviewQuorum = config.ReviewQuorumAnyBlock
+	state := NewState(o.cfg)
+
+	reviews := 0
+	review := func(issue domain.Issue, reason string) {
+		t.Helper()
+		o.dispatchReviewerForIssue(ctx, &state, issue, "reviewer", time.Now())
+		run := state.Running[issue.ID]
+		require.NotNil(t, run)
+		reviews++
+		awaitRunnerCalls(t, rr, reviews)
+		writeVerdictFile(t, ws, issue.Identifier, "reviewer", ReviewVerdict{Verdict: ReviewVerdictBlock, Reasons: []string{reason}})
+		state = o.handleEvent(ctx, state, OrchestratorEvent{Type: EventWorkerExited, IssueID: issue.ID, RunID: run.RunID,
+			RunEntry: &RunEntry{Issue: issue, TerminalReason: TerminalSucceeded}})
+	}
+
+	review(eng1, "Add a regression test for the bug fix before merging the change.")
+	noLessonDrafted(t, o, &state, eng1.Identifier, 0, "a first ask is not a lesson yet")
+	review(eng2, "Do not add a regression test for this bug fix before merging.")
+	noLessonDrafted(t, o, &state, eng2.Identifier, 0, "the opposite ask is not a repeat")
+	require.Len(t, state.ReviewerAsks, 2, "both asks are recorded")
+	assert.Empty(t, lessonEntries(t, o.cfg.WorkflowPath))
+}

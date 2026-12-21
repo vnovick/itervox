@@ -16,8 +16,9 @@ import (
 // Lessons (#203). Detection runs on the event loop, from the events that
 // carry a human correction or a run's outcome:
 //
-//   - EventProvideInput and a tracker reply to an input-required question
-//     (input_reply),
+//   - a person's EventProvideInput (never an agent's answer through the
+//     agent-actions route, FromAgent) and a tracker reply to an
+//     input-required question (input_reply),
 //   - EventSessionMessageDelivered (steering),
 //   - a worker's successful exit after a failed or stalled run on the same
 //     issue (failed_then_succeeded).

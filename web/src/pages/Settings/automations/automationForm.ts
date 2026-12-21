@@ -47,6 +47,10 @@ export const automationFormSchema = z
     maxAgeMinutes: z.string().refine((value) => value.trim() === '' || /^\d+$/.test(value.trim()), {
       message: 'Max age must be a non-negative integer (in minutes).',
     }),
+    // tracker_comment_added body filters from the settings file; carried, not
+    // edited here.
+    bodyContains: z.array(z.string()).optional(),
+    bodyRegex: z.string().optional(),
     autoResume: z.boolean(),
     // Gap E — rate_limited rules carry these. Validated only when
     // triggerType === 'rate_limited'.
@@ -154,6 +158,8 @@ export function automationValuesFromDef(automation: AutomationDef): AutomationFo
       automation.filter?.maxAgeMinutes !== undefined && automation.filter.maxAgeMinutes > 0
         ? String(automation.filter.maxAgeMinutes)
         : '',
+    bodyContains: automation.filter?.bodyContains ?? [],
+    bodyRegex: automation.filter?.bodyRegex ?? '',
     autoResume: automation.policy?.autoResume ?? false,
     switchToProfile: automation.policy?.switchToProfile ?? '',
     switchToBackend: automation.policy?.switchToBackend ?? '',
@@ -185,6 +191,16 @@ export function automationDefFromValues(values: AutomationFormValues): Automatio
     const trimmedAge = values.maxAgeMinutes.trim();
     const parsedAge = trimmedAge === '' ? Number.NaN : Number.parseInt(trimmedAge, 10);
     if (!Number.isNaN(parsedAge) && parsedAge > 0) filter.maxAgeMinutes = parsedAge;
+  }
+  // Body filters belong to tracker_comment_added (the server rejects them on
+  // any other trigger); an unknown trigger keeps them, as it keeps its own
+  // fields.
+  if (
+    values.triggerType === 'tracker_comment_added' ||
+    values.unknownFields?.trigger !== undefined
+  ) {
+    if (values.bodyContains?.length) filter.bodyContains = values.bodyContains;
+    if (values.bodyRegex) filter.bodyRegex = values.bodyRegex;
   }
   Object.assign(filter, prEventFilterFromValues(values.triggerType, values));
 

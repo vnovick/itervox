@@ -362,6 +362,13 @@ func (t *refTarget) onlyOutsideRepo() bool {
 // resolvableNames indexes the inventory's skills (per backend) and subagents
 // by lower-cased name, plus `<plugin>:<name>` for plugin entries.
 func resolvableNames(inv *Inventory, backend string) (skills, agents map[string]*refTarget) {
+	switch backend {
+	case config.BackendOpenCode, config.BackendCursor, config.BackendCustom:
+		// Checked like Claude profiles: OpenCode and Cursor CLI read the
+		// repository's .claude/skills, and the inventory has no skill
+		// directories of their own (nor of a custom backend's).
+		backend = config.BackendClaude
+	}
 	skills, agents = map[string]*refTarget{}, map[string]*refTarget{}
 	projectPlugins := map[string]bool{}
 	for _, p := range inv.Plugins {

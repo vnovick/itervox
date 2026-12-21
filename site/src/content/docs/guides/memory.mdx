@@ -64,13 +64,13 @@ Itervox proposes a lesson when:
 
 **Drafting.** The daemon notices these on its event loop, but the wording is drafted off it: one short call to the backend of the lesson profile (`memory.lessons.profile`, by default the reviewer profile) with the evidence attached, no tools, an empty temporary directory and a hard budget (`draft_token_budget`, `draft_timeout_ms`). With no profile, or when the call fails or runs over budget, the lesson is filled in from a template: "When *situation*, *what worked*. Instead of: *what went wrong*." Secrets are redacted before anything is saved.
 
-**One lesson, not ten.** A proposal that is a near-duplicate of an existing proposed or approved lesson (by normalized-word similarity of its text, or of the correction it came from) does not add a second entry: it bumps the existing lesson's evidence (its runs and links, the "seen" count and its confidence) and skips the drafting call. Each issue proposes at most `memory.lessons.max_per_issue` lessons (default 3) per `rate_window_hours` (default 24).
+**One lesson, not ten.** A proposal that is a near-duplicate of an existing proposed or approved lesson (by normalized-word similarity of its text, or of the correction it came from, with negation kept: "Retry the upload" and "Do not retry the upload" are two lessons) does not add a second entry: it bumps the existing lesson's evidence (its runs and links, the "seen" count and its confidence) and skips the drafting call. Each issue proposes at most `memory.lessons.max_per_issue` lessons (default 3) per `rate_window_hours` (default 24).
 
 **Reviewing.** Each proposal in the Lessons tab shows what triggered it, the situation, what went wrong and what worked, the issue, the runs and links it came from, how confident Itervox is and how often it was seen. Then:
 
 - **Approve** into **Private** or **Project shared** (moving it between the files when needed). From then on runs use it like any other entry.
 - **Edit**, then **Save and approve**, to fix the wording first.
-- **Reject** removes it and remembers it, so the same lesson, or a near-duplicate of it, is not proposed again. Rejections are kept in `.itervox/lessons-rejected.json` (only the normalized words and a fingerprint, never the text; gitignored with the other runtime files under `.itervox/`).
+- **Reject** removes it and remembers it, so the same lesson, or a near-duplicate of it, is not proposed again. Its opposite still can be: rejecting "Do not round totals to the cent" leaves "Round totals to the cent" free to be proposed. Rejections are kept in `.itervox/lessons-rejected.json` (only the normalized words, with the ones under a "not" marked, and a fingerprint, never the text; gitignored with the other runtime files under `.itervox/`). A rejection saved before Itervox kept negation cannot tell a lesson from its opposite, so it keeps blocking both.
 
 `memory.lessons.auto_approve` (default `false`, per scope) approves proposals as they land.
 
