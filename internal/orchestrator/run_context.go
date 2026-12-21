@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"maps"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vnovick/itervox/internal/agent"
@@ -21,8 +22,13 @@ import (
 //   - State.RunContexts is event-loop state keyed by run ID. A worker never
 //     touches it: its runContextReporter sends EventRunContext, at most once
 //     per runContextMinInterval per run (plus one flush at the end of each
-//     turn), non-blocking; a dropped update is counted and superseded by the
-//     next one.
+//     turn), non-blocking; a dropped update is counted and sent again by the
+//     trailing flush an interval later, unless a newer one supersedes it
+//     first. An update the interval holds back is sent once the interval
+//     is up (a trailing flush on a timer), so the run's latest tool shows
+//     even when nothing follows it for a while: a long command, a held
+//     approval, or the run's first tool call, which comes within the
+//     interval of its first progress.
 //   - Everything in it is small, redacted and bounded at the source: the
 //     last assistant message is redacted, whitespace-collapsed and cut to
 //     runContextStepMaxBytes; the last tool call is its name and target
@@ -74,6 +80,10 @@ type RunContext struct {
 	LastToolAt     time.Time
 	// ToolCalls counts the run's completed tool calls.
 	ToolCalls int
+	// Subagents counts the sub-agents the run started this turn whose
+	// results have not come back (agent.TurnResult.OpenSubagents; streams
+	// that carry tool_use ids only).
+	Subagents int
 	// GuardrailBlocks counts the operations a guardrail refused in this run;
 	// LastGuardrailKind is the newest one's kind.
 	GuardrailBlocks   int
@@ -101,6 +111,7 @@ type runContextUpdate struct {
 	LastToolName   string
 	LastToolTarget string
 	ToolCalls      int
+	Subagents      int
 	At             time.Time
 }
 
@@ -111,7 +122,8 @@ func sanitizeRunText(s string, maxBytes int) string {
 }
 
 // runContextReporter turns a worker's progress callbacks into debounced
-// EventRunContext sends. Owned by one worker goroutine; never touches State.
+// EventRunContext sends. Called from one worker goroutine, and from the
+// timer of its trailing flush; never touches State.
 type runContextReporter struct {
 	o          *Orchestrator
 	runID      string
@@ -119,6 +131,17 @@ type runContextReporter struct {
 	baseBranch string
 	interval   time.Duration
 	now        func() time.Time
+	// after runs f once d has passed and returns what cancels it
+	// (time.AfterFunc); tests replace it.
+	after func(d time.Duration, f func()) (stop func() bool)
+
+	// mu guards the fields below: observe and endTurn run on the worker's
+	// goroutine, flush on its timer's.
+	mu sync.Mutex
+	// flushStop cancels the pending trailing flush, nil when there is none;
+	// stopped is set once the worker is done, and a late flush sends nothing.
+	flushStop func() bool
+	stopped   bool
 	// lastSent is when the last update was handed to the loop; sent is
 	// that update (At zeroed) so an unchanged one is not resent.
 	lastSent time.Time
@@ -140,15 +163,19 @@ func (o *Orchestrator) newRunContextReporter(ctx context.Context, identifier, ba
 	return &runContextReporter{
 		o: o, runID: runID, identifier: identifier, baseBranch: baseBranch,
 		interval: runContextMinInterval, now: time.Now,
+		after: func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
 	}
 }
 
 // observe folds a partial turn result in and sends an update when it
-// changed and the last send is at least interval old (always when force).
+// changed and the last send is at least interval old (always when force);
+// a change the interval holds back is sent when the interval is up.
 func (r *runContextReporter) observe(partial agent.TurnResult, force bool) {
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if step := sanitizeRunText(partial.LastText, runContextStepMaxBytes); step != "" {
 		r.cur.CurrentStep = step
 	}
@@ -157,23 +184,61 @@ func (r *runContextReporter) observe(partial agent.TurnResult, force bool) {
 		r.cur.LastToolTarget = sanitizeRunText(partial.LastToolTarget, runContextTargetMaxBytes)
 	}
 	r.cur.ToolCalls = r.doneToolCalls + partial.ToolCalls
+	r.cur.Subagents = len(partial.OpenSubagents)
 	r.cur.RunID, r.cur.Identifier, r.cur.BaseBranch = r.runID, r.identifier, r.baseBranch
 	if r.cur == r.sent && !r.lastSent.IsZero() {
 		return
 	}
+	// A sub-agent starting or coming back is rare and is all the crew view
+	// waits for, so it is never held back by the interval.
+	force = force || r.cur.Subagents != r.sent.Subagents
 	now := r.now()
-	if !force && !r.lastSent.IsZero() && now.Sub(r.lastSent) < r.interval {
+	if since := now.Sub(r.lastSent); !force && !r.lastSent.IsZero() && since < r.interval {
+		if r.flushStop == nil && !r.stopped {
+			r.flushStop = r.after(r.interval-since, r.flush)
+		}
 		return
 	}
+	r.sendLocked(now)
+}
+
+// sendLocked hands the current update to the loop without blocking. r.mu is
+// held. An update the full channel drops is sent again by the trailing flush
+// an interval later: nothing else may follow it (a long command, a held
+// approval, the end of the turn).
+func (r *runContextReporter) sendLocked(now time.Time) {
 	u := r.cur
 	u.At = now
 	select {
 	case r.o.events <- OrchestratorEvent{Type: EventRunContext, RunID: r.runID, Identifier: r.identifier, runContext: &u}:
 		r.lastSent, r.sent = now, r.cur
 	default:
-		metrics.EventDropped() // CORE-045; the next update supersedes it
-		slog.Debug("orchestrator: run context update dropped (channel full)", "issue_identifier", r.identifier)
+		metrics.EventDropped() // CORE-045
+		slog.Debug("orchestrator: run context update dropped (channel full); retried after the interval", "issue_identifier", r.identifier)
+		if r.flushStop == nil && !r.stopped {
+			r.flushStop = r.after(r.interval, r.flush)
+		}
 	}
+}
+
+// flush sends the update the interval held back, if it is still unsent.
+// It runs on the timer's goroutine.
+func (r *runContextReporter) flush() {
+	defer RecoverGoroutine("run-context-flush", r.identifier, nil)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.flushStop = nil
+	if r.stopped || r.cur == r.sent {
+		return
+	}
+	// A turn's end may have sent since this timer was set: the interval
+	// still holds, so wait out the rest of it.
+	now := r.now()
+	if since := now.Sub(r.lastSent); since < r.interval {
+		r.flushStop = r.after(r.interval-since, r.flush)
+		return
+	}
+	r.sendLocked(now)
 }
 
 // endTurn flushes the turn's final result and banks its tool calls.
@@ -182,7 +247,24 @@ func (r *runContextReporter) endTurn(result agent.TurnResult) {
 		return
 	}
 	r.observe(result, true)
+	r.mu.Lock()
 	r.doneToolCalls += result.ToolCalls
+	r.mu.Unlock()
+}
+
+// stop cancels a pending flush; nothing is sent after it. The worker calls
+// it when it returns.
+func (r *runContextReporter) stop() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stopped = true
+	if r.flushStop != nil {
+		r.flushStop()
+		r.flushStop = nil
+	}
 }
 
 // runningByRunID returns the Running entry of runID, or nil.
@@ -228,6 +310,7 @@ func (o *Orchestrator) applyRunContext(state *State, u *runContextUpdate) {
 	}
 	rc.LastToolName, rc.LastToolTarget = u.LastToolName, u.LastToolTarget
 	rc.ToolCalls = u.ToolCalls
+	rc.Subagents = u.Subagents
 	rc.UpdatedAt = u.At
 	state.RunContexts[u.RunID] = rc
 	o.publishRunContexts(state)
@@ -329,10 +412,17 @@ type RunContextView struct {
 	// PendingApproval marks a guardrail approval request.
 	PendingInput    string
 	PendingApproval bool
+	// PendingRunID is the run that asked it (InputRequiredEntry.RunID).
+	// The view's own run can be a later one: an input_required helper that
+	// ran on the issue since. Empty when unknown.
+	PendingRunID string
 	// PendingReasons say why a held push needs a person (one line each,
 	// at most guardrails.MaxLaneReasonsShown plus "and K more"), for
 	// clients that show the question cut short (Slack).
 	PendingReasons []string
+	// Suggestion is the waiting question's drafted answer (suggest_input),
+	// for clients that offer it ready to send (Slack); nil when it has none.
+	Suggestion *InputSuggestion
 	// QueuedSteers counts operator messages not yet delivered; Steers are
 	// the newest delivered ones (already redacted and bounded, #186).
 	QueuedSteers int
@@ -342,9 +432,30 @@ type RunContextView struct {
 	Playbook string
 }
 
+// waitingRunContext is the context of the run that asked a waiting
+// question, for an issue with no context kept: run contexts are
+// session-scoped, so after a restart a question persisted with its run
+// (InputRequiredEntry.RunID) has none. That run finished by asking; the
+// view reports it, so a reply bound to it (Slack's reply box) still
+// reaches the question. ok is false for a question that names no run (one
+// rehydrated from the tracker: nothing a reply could be bound to) and for
+// a guardrail approval, which belongs to its live run.
+func waitingRunContext(identifier string, in *InputRequiredEntry) (RunContext, bool) {
+	if in == nil || in.RunID == "" || in.GuardrailApprovalID != "" {
+		return RunContext{}, false
+	}
+	kind := "worker"
+	if in.Reviewer {
+		kind = "reviewer"
+	}
+	return RunContext{RunID: in.RunID, Identifier: identifier, ProfileName: in.ProfileName,
+		Backend: in.Backend, Kind: kind, Outcome: string(TerminalInputRequired)}, true
+}
+
 // RunContext returns identifier's run context from the published snapshot.
 // Safe from any goroutine; it copies only what it returns. ok is false when
-// the issue has neither a running run nor a kept finished context.
+// the issue has neither a running run, nor a kept finished context, nor a
+// waiting question that names the run that asked it (waitingRunContext).
 func (o *Orchestrator) RunContext(identifier string) (RunContextView, bool) {
 	o.snapMu.RLock()
 	defer o.snapMu.RUnlock()
@@ -369,13 +480,19 @@ func (o *Orchestrator) RunContext(identifier string) (RunContextView, bool) {
 			}
 		}
 		if !found {
-			return RunContextView{}, false
+			rc, ok := waitingRunContext(identifier, snap.InputRequiredIssues[identifier])
+			if !ok {
+				return RunContextView{}, false
+			}
+			v.RunContext = rc
 		}
 		v.Kind = cmp.Or(v.Kind, "worker")
 	}
 	if in := snap.InputRequiredIssues[identifier]; in != nil {
 		v.PendingInput = sanitizeRunText(in.Context, runContextPendingMaxBytes)
 		v.PendingApproval = in.GuardrailApprovalID != ""
+		v.PendingRunID = in.RunID
+		v.Suggestion = cloneSuggestion(in.Suggestion)
 		switch {
 		case in.GuardrailLaneReasonsUnavailable:
 			v.PendingReasons = []string{laneReasonsUnavailableNote}

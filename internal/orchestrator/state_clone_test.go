@@ -56,6 +56,12 @@ var cloneAllowlist = map[string]string{
 	// grep -rn 'MemoryCandidateIDs' internal/orchestrator → only the startRun
 	// assignment (run.go) and the CompletedRun copy (event_loop.go).
 	"RunEntry.MemoryCandidateIDs": "immutable []string (set once at dispatch, never written through)",
+	// Related work (manager.md §3): a run's related ids are set once by
+	// startRun from a fresh slice (related.Block.IDs, built per block).
+	// Evidence: grep -rnE 'RelatedIDs(\[[^]]*\])? *=|append\([^,]*RelatedIDs'
+	// internal/orchestrator → only the startRun assignment and the
+	// CompletedRun copy.
+	"RunEntry.RelatedIDs": "immutable []string (set once at dispatch, never written through)",
 	// The names a run's exit reported changed (policy_alert.go): a fresh
 	// slice set once by notePolicyChangedOnExit. Evidence: grep -rnE
 	// 'PolicyChanged(\[[^]]*\])? *=|append\([^,]*PolicyChanged' internal/orchestrator →

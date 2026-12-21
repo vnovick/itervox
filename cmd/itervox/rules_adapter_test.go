@@ -14,9 +14,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vnovick/itervox/internal/agent/agenttest"
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/orchestrator"
 	"github.com/vnovick/itervox/internal/rules"
 	"github.com/vnovick/itervox/internal/server"
+	"github.com/vnovick/itervox/internal/tracker"
 )
 
 // TestRulesFilesGitignorePolicy (#157): `itervox init` keeps the project
@@ -202,4 +205,36 @@ func TestAnalyzerRulesBlockReadsLayersForAnalyzerProfile(t *testing.T) {
 	assert.Contains(t, block, "EVERYONE.")
 	assert.Contains(t, block, "ANALYZER-ONLY.")
 	assert.NotContains(t, block, "IMPL-ONLY.")
+}
+
+// TestRulesPreviewMatchesAReviewerRun: the Rules page says whether a run
+// of the profile places the rules itself from the templates that run
+// renders. A reviewer run renders agent.reviewer_prompt, not the WORKFLOW.md
+// body, so a reviewer_prompt that prints {{ rules }} places them for the
+// reviewer and not for a worker; and the other way round.
+func TestRulesPreviewMatchesAReviewerRun(t *testing.T) {
+	for _, c := range []struct {
+		name, body, reviewerPrompt string
+		worker, reviewer           bool
+	}{
+		{"reviewer_prompt prints the rules", "Work on {{ issue.identifier }}.", "Review {{ issue.identifier }}.\n{{ rules }}", false, true},
+		{"the WORKFLOW.md body prints them", "Work on {{ issue.identifier }}.\n{{ rules }}", "Review {{ issue.identifier }}.", true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := &config.Config{WorkflowPath: filepath.Join(t.TempDir(), "WORKFLOW.md"), PromptTemplate: c.body}
+			cfg.Agent.ReviewerProfile = "reviewer"
+			cfg.Agent.ReviewerPrompt = c.reviewerPrompt
+			cfg.Agent.Profiles = map[string]config.AgentProfile{
+				"implementer": {Command: "claude", Soul: "You build."},
+				"reviewer":    {Command: "claude", Soul: "You review."},
+			}
+			orch := orchestrator.New(cfg, tracker.NewMemoryTracker(nil, nil, nil), &agenttest.FakeRunner{}, nil)
+			a := &rulesAdapter{cfg: cfg, orch: orch}
+			for profile, want := range map[string]bool{"implementer": c.worker, "reviewer": c.reviewer} {
+				p, err := a.PreviewRules(t.Context(), profile, "")
+				require.NoError(t, err)
+				assert.Equal(t, want, p.TemplatePlacesRules, "profile %s", profile)
+			}
+		})
+	}
 }

@@ -1,0 +1,346 @@
+---
+title: Plan an issue before an agent starts
+description: A planner drafts the steps and the checks; you approve the plan, then review the result against it.
+sidebar:
+  label: Plan before code
+  badge: { text: New, variant: tip }
+---
+
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import GuideFlow from '../../../components/GuideFlow.astro';
+import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
+
+Before an agent writes code, have a planner agent draft the issue's
+**plan**: the steps, a diagram of how the change moves through the code, the
+decisions it needs from you, and the checks that will show it works. You
+answer and approve; the plan becomes the first thing the worker reads. When
+the work is done, the same window shows the change against the plan.
+
+<GuideShot
+  name="guides/plan-and-review/01-plan-tab"
+  eager
+  alt="The issue detail of DEMO-17 on its Plan tab: a draft plan with Redraft, Add guidance, Approve & dispatch, Split into 4 sub-issues and Discard, the summary, the flow diagram, and four steps with their files, sizes and dependencies"
+  caption="The Plan tab of an issue: the draft's actions, its summary, the flow and the steps with their files and size; Open companion is top right."
+/>
+
+<Aside type="tip" title="In short">
+- **Where:** an issue's **Plan** tab, or **Open companion** for a window of its own.
+- **What you do:** **Draft plan**, answer its questions, then **Approve & dispatch**. Later, check the work in **Review** mode.
+- **Who can:** anyone can read a plan; drafting, approving, splitting and discarding need an operator token.
+</Aside>
+
+## Open an issue's plan
+
+<Tabs syncKey="surface">
+<TabItem label="Dashboard">
+
+Open the issue and choose its **Plan** tab. **Open companion** (top right)
+opens the same plan in a window of its own.
+
+</TabItem>
+<TabItem label="Desktop app">
+
+**Open companion** opens one window per issue, beside your editor. It loads
+the daemon's own page, so it works for a local daemon, a remote one and
+through a hub (where your token's scope decides what you can do).
+
+</TabItem>
+<TabItem label="Browser">
+
+Go to `/companion/<identifier>` on the dashboard's address.
+
+</TabItem>
+</Tabs>
+
+The companion window follows the issue: **Plan** before a run, **Run** while
+an agent works, **Review** once there is a diff or a pull request. You can
+switch modes yourself.
+
+<GuideShot
+  name="guides/plan-and-review/05-companion-header"
+  alt="The companion window's header: DEMO-17, Backlog, acme/shop, the title Email receipt after payment, and the Plan, Run and Review mode tabs with the note Follows the issue"
+  caption="The companion's header: the issue, its state and project, and the Plan, Run and Review modes it follows on its own."
+/>
+
+## Draft and approve a plan
+
+<Steps>
+
+1. Click **Draft plan**. Use **Add guidance** to steer it if you like ("keep
+   it to the Jira client"). The planner reads a throwaway checkout of the
+   repository and changes nothing.
+
+2. Read the plan:
+   - the steps, with the files each touches and their size (steps that
+     change shared code are marked);
+   - a flow diagram of new, changed, unchanged and outside-the-repository
+     parts;
+   - the blast radius per package, assumptions and risks;
+   - **Done means**: the commands and tests the worker will run.
+
+3. Answer the open questions. Each has options; the planner's pick is
+   marked.
+
+4. Click **Approve & dispatch**. The plan, with your answers, is queued for
+   the issue's next worker run, and the issue is dispatched.
+
+</Steps>
+
+<GuideFlow title="The parts of a drafted plan">
+  <GuideShot name="guides/plan-and-review/02-flow" alt="How the flow changes: Payment provider (outside the repository) to Payment webhook (changed), which marks the Order store (changed) paid and calls Send receipt (new) once per order, which sends through the Email service (outside the repository)" caption="The flow diagram: new parts in blue, changed ones in orange, dashed for what lives outside the repository." />
+  <GuideShot name="guides/plan-and-review/03-open-questions" alt="Two open questions, each with two options; the planner's pick is marked on No, skip it and on The account email" caption="Open questions: pick an option, or leave the planner's pick." />
+  <GuideShot name="guides/plan-and-review/04-done-means" alt="Done means: pnpm test src/payments src/email and pnpm lint, with the note that once the plan is approved the issue's runs must prove each one as evidence (plan-1, plan-2, …) before it moves on" caption="Done means: the checks the worker will run. Once the plan is approved, each one is required evidence." />
+</GuideFlow>
+
+<GuideVideo name="plan-and-review/draft-and-approve-a-plan" title="Draft and approve a plan" caption="Have a planner draft the issue’s plan (steps, a flow diagram, open questions, Done means), answer its questions, and approve it to start the worker." />
+
+**Approve & dispatch** dispatches the issue the same way **Send to agent**
+does ([Review an agent's changes](/guides/change-review/)): it moves to the
+first active state and the next tick starts it, under every gate a tick
+applies. The run writes the plan into its worktree as
+`.itervox/handoff/<time>_plan.md`, so it is first in the **Prior Agent
+Handoffs** block.
+
+**Redraft** asks for a new revision; **Discard** deletes the plan.
+
+### Where earlier agent runs went wrong
+
+A step that touches files where agent work went wrong before gets a line
+under it, for example:
+
+> Earlier agent runs went wrong here: `internal/money/round.go` (2 failed,
+> 1 PR reverted) · DEMO-3, DEMO-7
+
+Above **Approve & dispatch**, one line counts those steps ("2 steps touch
+files where earlier agent runs went wrong."). Both are information only:
+approving is never blocked.
+
+- **Where the numbers come from:** the
+  [failure hotspots](/guides/repo-analysis/#hotspots) on Repo Analysis,
+  the same rows that page lists. A run in the daemon's history (the newest
+  200 runs) counts when it failed or stalled, asked for input, was a
+  reviewer that requested changes, or opened a PR that was later reverted,
+  and it counts for the files its branch changed. A step's file matches
+  its own row, else its folder's row (so a new file in such a folder is
+  marked too), never a folder further up: a step is not marked because
+  something went wrong somewhere under `internal/`.
+- **Facts only:** the counts and issues of those rows. There is no score
+  and no forecast for this run.
+- Each line names at most 3 paths and 5 issues. A path opens the Repo
+  page's hotspots; an issue opens its logs.
+- **The run sees it too:** approving writes the same note under each such
+  step of the plan the worker reads first, so the agent can look at what
+  went wrong in those issues before it changes the files. A plan with no
+  such step is handed over unchanged.
+- The daemon computes the hotspots in the background, at most every 10
+  minutes. Until the first result lands no step is marked, and the plan
+  view checks again every 10 seconds.
+
+## Split into sub-issues
+
+A plan whose steps are independent enough can run as several issues at once
+instead of one long run.
+
+<Steps>
+
+1. Draft the plan and read its steps.
+
+2. Click **Split into N sub-issues**. Itervox creates one tracker issue per
+   step.
+
+3. Watch the plan list its sub-issues, each linked to its own companion and
+   to the tracker. Independent steps start right away.
+
+   <GuideShot
+     name="guides/plan-and-review/06-split-sub-issues"
+     alt="A split plan in the companion: status split, then Split into 3 of 3 sub-issues listing DEMO-31, DEMO-32 and DEMO-33 with their step titles and tracker links, above the plan's flow, steps, blast radius and Done means"
+     caption="After a split, the plan lists its sub-issues, one per step, each linked to its own companion and to the tracker."
+   />
+
+</Steps>
+
+<GuideVideo name="plan-and-review/split-into-sub-issues" title="Split a plan into sub-issues" caption="Split a multi-step plan into one tracker issue per step: independent steps start in parallel, a step that depends on another waits for it." />
+
+What a split does:
+
+- **Each sub-issue knows its part.** Its description has its step, the
+  files, the steps it depends on, the whole plan's summary and steps, your
+  decisions and the checks.
+- **Order is kept.** A step that depends on others is created **blocked by**
+  the sub-issue of the last one it depends on, so Itervox's dependency gate
+  holds it until that step lands. Independent steps start right away, in
+  parallel, up to your `max_concurrent_agents`. With
+  `dependencies.stacked_prs` a blocked step can start on its blocker's
+  branch once that one is in review.
+- **They start at once.** Sub-issues are created in the first active state,
+  so the next tick dispatches the independent ones. Turn **dispatch** off
+  (API) to create them in the backlog instead.
+- **The parent steps aside.** It leaves the active states (it moves to the
+  first backlog state, so it is not also run as a whole) and gets a comment
+  listing its sub-issues. With no backlog state configured, a parent in an
+  active state is refused: move it out first.
+- **Nothing is lost on a failure.** If the tracker fails part way, the
+  sub-issues already made are kept and shown with the error; **Continue
+  split** creates only the missing ones.
+
+The tracker records one blocker per sub-issue (the issue it is created
+from). A step that depends on several others is blocked by the last of them
+and names the rest in its description.
+
+## Plans required before dispatch
+
+Make some issues wait for an approved plan before any agent starts on them.
+
+<Steps>
+
+1. List their labels in `agent.plan_required_labels`
+   ([configuration](/configuration/)):
+
+   ```jsonc
+   // .itervox/settings.jsonc
+   { "agent": { "plan_required_labels": ["needs-plan", "epic"] } }
+   ```
+
+2. Label an issue with one of them (any letter case). Its card says **Needs
+   an approved plan** (reason `plan_required`), and it is not dispatched.
+
+   <GuideShot
+     name="guides/plan-and-review/01-held-for-a-plan"
+     alt="Issues board: DEMO-7 in Todo with the label Needs an approved plan, beside a running issue and an issue in review"
+     caption="An issue labelled needs-plan waits on the board until its plan is approved."
+   />
+
+3. Open its **Plan** tab. The first time Itervox sees the issue it drafts
+   the plan for you, even while every slot is busy, so the plan is ready
+   when you look.
+
+4. Click **Approve & dispatch** (or split the plan). The issue goes ahead.
+
+</Steps>
+
+Redrafting or discarding the plan holds the issue again; after a discard, a
+fresh plan is drafted while auto-drafting is on. Turn auto-drafting off with
+`agent.plan_auto_draft: false`. Approvals come from the plan files, so they
+survive a restart. `itervox run --issue` applies the same gate and reports
+`plan_required`; it does not draft.
+
+## Review
+
+Once the agent has a diff or a pull request, check the work against the
+plan in the companion's **Review** mode.
+
+<Steps>
+
+1. Open the companion and choose **Review** (it switches there on its own
+   once there is a diff or a pull request).
+
+2. Read **Plan vs. diff**: each step is done, partly done or not done, and
+   any file the plan did not mention is listed as not planned.
+
+3. Read the **Change map**: every changed file, grouped by package, with
+   lines added and removed drawn to scale, the plan step it belongs to, and
+   a marker only where it needs a look: a reviewer's finding, a test, a
+   [lane](/guides/lanes/) flag.
+
+4. Click a file to read its diff, with its findings and
+   [evidence](/guides/evidence/) beside it.
+
+</Steps>
+
+<GuideFlow title="Review mode">
+  <GuideShot name="guides/plan-and-review/07-plan-vs-diff" alt="Plan vs. diff: step 1 Round once, on the total, done; step 2 Same rounding in the receipt, partly; step 3 Test totals with many small items, done; and not planned: discount.ts" caption="Plan vs. diff: each step done or partly done, and the file the plan did not mention." />
+  <GuideShot name="guides/plan-and-review/08-change-map" alt="Change map grouped by package: src/cart/ with tax.ts (step 1, +14 −9, Finding), tax.test.ts (step 3, +32, Tests) and discount.ts (no step, +3 −2, Finding and Second opinion), and src/email/ with receipt.tsx (step 2, +4 −4)" caption="The change map: files by package, lines to scale, the step each belongs to, and why a file needs a look." />
+</GuideFlow>
+
+<GuideVideo name="plan-and-review/review-the-change" title="Review the change against the plan" caption="The companion’s Review mode: each plan step done or not, files the plan did not mention, the change map, and a file’s diff with its findings and the evidence." />
+
+## How it works
+
+- **The planner changes nothing.** It reads a throwaway checkout of the
+  repository at its current commit, never your working copy or an issue's
+  workspace, and the checkout is deleted afterwards. It runs with the
+  sandbox permission mode and is told not to change anything.
+- **Plans are files.** They live in `.itervox/plans/` next to `WORKFLOW.md`.
+  Only a split writes to the tracker (the sub-issues, the parent's move and
+  its comment).
+- **The approved plan travels with the run.** It is queued for the issue's
+  next worker run, written into the worktree as
+  `.itervox/handoff/<time>_plan.md`, and read first.
+
+### Done means is enforced
+
+The plan's **Done means** checks become required evidence, joining the
+profile's `require_evidence` ([Evidence](/guides/evidence/)). Itervox takes
+them from the approved plan itself, so every later run of the issue (a
+retry, a fresh workspace) keeps them while the plan stays approved, until
+another plan replaces it. An agent can't drop a check by editing a file in
+its worktree. The run that takes the plan also writes them to
+`.itervox/handoff/plan-checks.json`, for the agent to read. Each check is
+required under the name `plan-1`, `plan-2`, …, and the run's prompt lists
+what each one means. The agent proves them the usual way, in its evidence
+file; until it does, the issue does not move to `completion_state`.
+
+### What the planner knows
+
+The planner gets what a worker run of the issue would: the
+[rules](/configuration/#rules-layered-jsonc), the [memory](/guides/memory/)
+selection, the approved [project brief](/guides/project-brief/) with the
+issue's goal chain, and the issue's [playbook](/guides/playbooks/), so the
+steps and checks follow how your project does this kind of task. Memory the
+planner reads is not counted as used.
+
+### Which agent plans
+
+`agent.planner_profile`, else `agent.reviewer_profile`, else
+`agent.command` ([configuration](/configuration/)). A planner profile with a
+strong model and `isolation: process` is a good fit.
+
+<Aside type="caution">
+Like the dependency analyzer, the planner is not wrapped by
+[guardrails](/guides/guardrails/). Its instructions say read only, and the
+checkout it reads is thrown away, but an agent that ignores its instructions
+could still reach your remotes. Branch protection is the real control.
+</Aside>
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `agent.planner_profile` | empty | The profile that drafts plans; empty uses `agent.reviewer_profile`, else `agent.command`. |
+| `agent.plan_required_labels` | none | Issues with one of these labels wait for an approved plan. |
+| `agent.plan_auto_draft` | `true` | Drafts a plan for a held issue the first time Itervox sees it. |
+
+See the [configuration reference](/configuration/) for the rest.
+
+## Troubleshooting
+
+### An issue never starts, and its card says Needs an approved plan
+
+It has a label in `agent.plan_required_labels`. Open its **Plan** tab and
+click **Approve & dispatch**, or split the plan.
+
+### The split is refused
+
+The parent is in an active state and no backlog state is configured, so it
+has nowhere to go. Move it out of the active states first.
+
+### The split stopped part way
+
+The tracker failed while creating the sub-issues. The ones already made are
+kept and shown with the error. Click **Continue split** to create only the
+missing ones.
+
+### `itervox run --issue` says `plan_required`
+
+The issue needs an approved plan, and `itervox run` does not draft one.
+Draft and approve the plan on the dashboard first.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Review an agent's changes" description="Comment on the diff and send the review to the agent." href="/guides/change-review/" />
+  <LinkCard title="Get an evidence report for each issue" description="What ran, what changed and which checks passed." href="/guides/evidence/" />
+  <LinkCard title="Run issues in the right order" description="Blockers, inferred dependencies and dispatch order." href="/guides/dependency-management/" />
+  <LinkCard title="Teach agents how to approach a task" description="Playbooks the planner and the worker follow." href="/guides/playbooks/" />
+</CardGrid>

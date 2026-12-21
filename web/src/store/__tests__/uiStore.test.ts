@@ -27,12 +27,15 @@ describe('uiStore', () => {
       .sort();
     expect(dataKeys).toEqual([
       'automationsTab',
+      'collapsedPanels', // dashboard panels folded to their header
       'commandPaletteOpen',
+      'crewMode', // crew mode: pixel agents and the Floor view
       'dashboardSearch',
       'dashboardStateFilter',
       'dashboardViewMode',
       'expandedPausedId',
       'expandedRunningId',
+      'haltDialog', // #375 — the halt confirm
       'issueLanesFor', // guardrails.lanes — open an issue on Changes → Lanes
       'logsAutomationOnly',
       'logsIssueSearch',
@@ -48,6 +51,7 @@ describe('uiStore', () => {
       'rulesPreviewProfile',
       'rulesView',
       'sessionsLiveTerminal', // #298 — live terminal vs snapshot
+      'sessionsView', // crew mode: the live panel shows the Floor or the list
       'settingsLayer',
       'settingsView',
       'timelineAutomationOnly',
@@ -93,5 +97,36 @@ describe('uiStore', () => {
   it('sets expanded paused ID', () => {
     useUIStore.getState().setExpandedPausedId('ENG-99');
     expect(useUIStore.getState().expandedPausedId).toBe('ENG-99');
+  });
+
+  it('folded panels are remembered per panel in localStorage', () => {
+    expect(useUIStore.getState().collapsedPanels).toEqual({ sessions: false, issues: false });
+    useUIStore.getState().setPanelCollapsed('issues', true);
+    expect(useUIStore.getState().collapsedPanels).toEqual({ sessions: false, issues: true });
+    expect(JSON.parse(localStorage.getItem('itervox.collapsedPanels') ?? '{}')).toEqual({
+      sessions: false,
+      issues: true,
+    });
+    useUIStore.getState().setPanelCollapsed('issues', false);
+  });
+
+  it('crew mode and its sessions view are remembered in localStorage', () => {
+    useUIStore.getState().setCrewMode(true);
+    expect(localStorage.getItem('itervox.crewMode')).toBe('1');
+    expect(useUIStore.getState().sessionsView).toBe('floor'); // the default
+    useUIStore.getState().setSessionsView('list');
+    expect(localStorage.getItem('itervox.sessionsView')).toBe('list');
+    useUIStore.getState().setCrewMode(false);
+    expect(useUIStore.getState().crewMode).toBe(false);
+    expect(localStorage.getItem('itervox.crewMode')).toBe('0');
+    useUIStore.getState().setSessionsView('floor');
+  });
+
+  it('opens the halt confirm with where it came from, and closes it (#375)', () => {
+    expect(useUIStore.getState().haltDialog).toBeNull();
+    useUIStore.getState().setHaltDialog({ context: 'Command palette' });
+    expect(useUIStore.getState().haltDialog).toEqual({ context: 'Command palette' });
+    useUIStore.getState().setHaltDialog(null);
+    expect(useUIStore.getState().haltDialog).toBeNull();
   });
 });

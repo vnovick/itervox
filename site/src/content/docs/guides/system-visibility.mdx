@@ -1,34 +1,50 @@
 ---
-title: System visibility — what each run costs and does
-description: Per-run CPU, memory, processes, disk I/O and connections; an activity audit of the commands, files and connections of every run; machine load, memory and low-disk warnings.
+title: See what each run costs and does
+description: CPU, memory, disk and network for every run, an audit of the commands, files and connections each agent touched, and low-disk warnings for the machine.
+sidebar:
+  label: Cost and resources
 ---
 
+import { Aside, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
 
-Itervox already knows every agent run's process group: it starts each agent
-turn and each hook in its own group (and, on Windows, its own Job Object).
-System visibility watches those groups and answers three questions without
-opening a terminal:
+Itervox starts every agent turn and every hook in its own process group (on
+Windows, its own Job Object), so it can tell you what each run costs your
+machine and what it did, without opening a terminal. It also watches the
+machine itself, and warns you (or pauses) before the disk fills up.
 
-- **What is this run costing the machine?** CPU, memory, process count,
-  disk I/O and open network connections, with the busiest child commands.
-- **What did this run do?** The commands it started, the files it wrote or
-  had open, and the network connections it made.
-- **Is the machine all right?** Load, memory pressure and free disk on the
-  volume that holds the workspaces, with a warning (and optionally a
-  dispatch pause) when the disk runs low.
+<GuideShot
+  name="itervox-system-visibility"
+  eager
+  alt="An issue in full view: the Now panel with CPU, memory, processes and disk written, the run's commands, and the Activity audit with commands, files and connections"
+  caption="A run's resource use and activity audit in the issue view."
+/>
 
-Everything is on by default. Nothing here leaves the machine except through
-the daemon's own API.
+<Aside type="tip" title="In short">
+- **Where:** an issue's **Now** panel shows its run's resources; **Activity** below it lists what the run did.
+- **On by default:** nothing to set up, and nothing leaves the machine except through the daemon's own API.
+- **Who can see what:** a viewer sees each child command's name only; arguments and the activity audit need an operator token.
+</Aside>
 
-<GuideShot name="itervox-system-visibility" alt="An issue in full view: the Now panel with CPU, memory, processes and disk written, the run's commands, and the Activity audit with commands, files and connections" caption="A run's resource use and activity audit in the issue view." />
+## See what a run costs
 
-## Per-run resources
+<Steps>
 
-Each local run is sampled at most every 2 seconds by one sampler goroutine
-in the daemon (never on the orchestrator's event loop). A sample covers the
-run's whole process tree: the members of its process groups, their leaders,
-and every descendant — including a child that started its own session.
+1. Open the issue (its detail panel, or the [issue view](/guides/now-and-changes/#issue-view)).
+
+2. Read the figures in the **Now** panel: CPU, memory, processes, disk
+   written and read, and open network connections.
+
+3. Check the busiest child commands under them: name, arguments, CPU and
+   memory.
+
+   <GuideShot
+     name="guides/system-visibility/01-run-resources"
+     alt="A run's resources in the Now panel: CPU 83%, memory 700 MB with an 870 MB peak, 6 processes, 3.0 MB written, 2 open connections, and the busiest child commands with their CPU and memory"
+     caption="A live run's resources in the Now panel, with its busiest child commands."
+   />
+
+</Steps>
 
 | Figure | Meaning |
 |---|---|
@@ -39,50 +55,49 @@ and every descendant — including a child that started its own session.
 | Connections | Open TCP/UDP connections of the tree (listening sockets are not counted). |
 | Top child commands | The five busiest processes: name, arguments, CPU and memory. |
 
-Where you see it:
+The panel shows the live figures while the run is live, and its last sample
+after it finishes. The same figures are also in:
 
-- the issue's **Now** panel (issue detail and the issue view) while the run
-  is live, and its last sample after it finishes;
 - `resources` on `GET /api/v1/issues/{identifier}/context` and on each
   `running[]` row of `GET /api/v1/state`;
 - `resources` on each run-history row: CPU time, peak CPU, last and peak
   memory, peak process count, disk I/O and activity counts, kept with the
   history file;
-- Prometheus gauges `itervox_run_cpu_percent`, `itervox_run_memory_rss_bytes`
-  and `itervox_run_processes` (labelled by issue identifier, live runs only);
-- the desktop tray: each project's line reads, for example, `running · 3
-  agents · 1.2 GB`.
+- the Prometheus gauges `itervox_run_cpu_percent`,
+  `itervox_run_memory_rss_bytes` and `itervox_run_processes` (labelled by
+  issue identifier, live runs only);
+- the desktop tray: each project's line reads, for example,
+  `running · 3 agents · 1.2 GB`.
 
-Totals are monotonic: a process that exits keeps the CPU time and I/O it was
-last seen with. Work a process does between its last sample and its exit is
-not counted.
+## See what a run did
 
-An **SSH worker** runs its agent on another host: only the local `ssh`
-client is visible, and the panel says so.
+<Steps>
 
-Command lines are redacted before they are kept or served: the log
-redaction (known key shapes, bearer tokens, high-entropy strings), plus the
-values of `NAME=value` assignments, of flags named like credentials
-(`--token=…`, `--password …`, `--api-key …`) and URL credentials. A viewer
-token sees each child command's name only; arguments need an operator
-token.
+1. Open **Activity** in the Now panel (it is collapsed until you open it).
+   It shows the issue's latest run, or a run you pick.
 
-Turn sampling off with `agent.resource_sampling: false`.
+2. Switch between **Commands**, **Files** and **Connections**, and type in
+   **Filter** to narrow the list.
 
-## Activity audit
+   <GuideShot
+     name="guides/system-visibility/02-activity-audit"
+     alt="The Activity section opened: the sampled badge, a warning chip for 1 write outside the workspace, Commands, Files and Connections tabs with a filter, and the run's commands with how often each ran"
+     caption="The Activity audit: commands, files and connections of the run, with the recording mode and outside-workspace writes flagged."
+   />
 
-The **Activity** section of the Now panel (collapsed until you open it)
-lists, for the issue's latest run or a run you pick:
+3. Check the warning chip: it counts writes outside the run's workspace,
+   and each such file is marked **outside**.
 
-- **Commands** started by the run, each distinct command line once with a
-  count;
+</Steps>
+
+- **Commands** started by the run: each distinct command line once, with a
+  count.
 - **Files** it wrote (and, in sampled mode, other files it had open), with
-  **outside** marked on a write outside the run's workspace and a warning
-  chip counting them;
+  **outside** marked on a write outside the run's workspace.
 - **Connections**: the remote address, protocol, state and the command that
   made it.
 
-A filter narrows the lists. The audit is served by
+The audit is served by
 `GET /api/v1/issues/{identifier}/activity?run=<runId>`, an **operator**
 route: command lines, paths and remote addresses say a lot about your code
 and machine even after redaction. A viewer sees a note instead.
@@ -99,7 +114,7 @@ and machine even after redaction. A viewer sees a note instead.
 
 The badge next to **Activity** names the mode. **sampled** means what it
 says: anything that starts and ends between two samples, 2 seconds apart,
-can be missed — a quick `curl`, a file written and closed at once. Use
+can be missed: a quick `curl`, a file written and closed at once. Use
 `precise` on Linux when you need every event.
 
 #### Precise mode (Linux)
@@ -107,14 +122,14 @@ can be missed — a quick `curl`, a file written and closed at once. Use
 Precise mode loads a small eBPF program (assembled in the daemon; no
 compiler or kernel headers are needed) on the `sched_process_exec`,
 `sched_process_fork`, `sched_process_exit`, `sys_enter_openat` and
-`sys_enter_connect` tracepoints. A run's group leaders are added to a
-kernel map as they start and the kernel adds every process they fork, so
-only the runs' own process trees produce events. Field offsets are read
-from tracefs at start, so the program follows the running kernel's layout.
+`sys_enter_connect` tracepoints. A run's group leaders are added to a kernel
+map as they start and the kernel adds every process they fork, so only the
+runs' own process trees produce events. Field offsets are read from tracefs
+at start, so the program follows the running kernel's layout.
 
 It needs:
 
-- `CAP_BPF` and `CAP_PERFMON` (kernel 5.8+), or root — for example
+- `CAP_BPF` and `CAP_PERFMON` (kernel 5.8+), or root, for example
   `sudo setcap cap_bpf,cap_perfmon+ep "$(command -v itervox)"`;
 - tracefs mounted at `/sys/kernel/tracing` (or `/sys/kernel/debug/tracing`);
 - a kernel with BPF ring buffers (5.8+) and syscall tracepoints
@@ -148,8 +163,8 @@ the run ends.
 The daemon also reads, every 10 seconds:
 
 - the load averages (none on Windows) and CPU count;
-- memory: total and available, and a pressure level — `ok`, `moderate` or
-  `high` — from Linux PSI (`/proc/pressure/memory`, share of time tasks
+- memory: total and available, and a pressure level (`ok`, `moderate` or
+  `high`) from Linux PSI (`/proc/pressure/memory`, share of time tasks
   stalled on memory) where available, else from the share still available;
 - the free space on the volume that holds `workspace.root`.
 
@@ -161,29 +176,95 @@ rounded `system` block on `GET /api/v1/summary` for the desktop tray.
 
 ### Low disk
 
-```yaml
-workspace:
-  disk_warn_free_gb: 5   # default; 0 = no warning
-  disk_pause_free_gb: 2  # default 0 = never pause
-```
+<Steps>
 
-Below `disk_warn_free_gb` the dashboard shows a warning banner and the
-desktop tray a line under its header (`⚠ web-app: low disk — 3.2 GB
-free`). Below `disk_pause_free_gb` the daemon also pauses all dispatch with
-the regular [dispatch pause](/guides/pause-and-feed/) (reason `Low disk
-space: …`), so running agents finish and nothing new starts; it resumes on
-its own once free space is back above the threshold plus 0.5 GB. It only
-ever resumes its own pause: a pause you set by hand stays.
+1. Set the thresholds, in GB of free space on the workspace volume:
+
+   ```yaml
+   workspace:
+     disk_warn_free_gb: 5   # default; 0 = no warning
+     disk_pause_free_gb: 2  # default 0 = never pause
+   ```
+
+2. Below `disk_warn_free_gb`, the dashboard shows a warning banner and the
+   desktop tray a line under its header (`⚠ web-app: low disk — 3.2 GB
+   free`).
+
+   <GuideShot
+     name="guides/system-visibility/03-low-disk"
+     alt="The dashboard's warning banner: Low disk space, 3.2 GB free of 500 GB on the workspace volume, below the 5.0 GB warning threshold"
+     caption="Below disk_warn_free_gb, the dashboard shows a low-disk banner."
+   />
+
+3. Below `disk_pause_free_gb`, the daemon also pauses all dispatch with the
+   regular [dispatch pause](/guides/pause-and-feed/) (reason
+   `Low disk space: …`): running agents finish and nothing new starts.
+
+</Steps>
+
+The daemon resumes on its own once free space is back above the pause
+threshold plus 0.5 GB. It only ever resumes its own pause: a pause you set by
+hand stays.
+
+## How it works
+
+- **One sampler, off the event loop.** Each local run is sampled at most
+  every 2 seconds by one sampler goroutine in the daemon, never on the
+  orchestrator's event loop.
+- **The whole tree.** A sample covers the run's whole process tree: the
+  members of its process groups, their leaders, and every descendant,
+  including a child that started its own session.
+- **Totals only grow.** A process that exits keeps the CPU time and I/O it
+  was last seen with. Work a process does between its last sample and its
+  exit is not counted.
+- **SSH workers** run their agent on another host: only the local `ssh`
+  client is visible, and the panel says so.
+- **Command lines are redacted** before they are kept or served: the log
+  redaction (known key shapes, bearer tokens, high-entropy strings), plus the
+  values of `NAME=value` assignments, of flags named like credentials
+  (`--token=…`, `--password …`, `--api-key …`) and URL credentials.
 
 ## Settings
 
-| Key | Default | |
+| Setting | Default | What it does |
 |---|---|---|
-| `agent.resource_sampling` | `true` | Per-run resource sampling. |
+| `agent.resource_sampling` | `true` | Per-run resource sampling; `false` turns it off. |
 | `agent.activity_audit` | `sampled` | `off`, `sampled` or `precise`. |
 | `workspace.disk_warn_free_gb` | `5` | Low-disk warning threshold. |
 | `workspace.disk_pause_free_gb` | `0` | Pause dispatch below this. |
 
-All four are read at startup and can live in a [settings
-file](/configuration/#settings-files-jsonc-layers); see the
+All four are read at startup and can live in a
+[settings file](/configuration/#settings-files-jsonc-layers); see the
 [configuration reference](/configuration/).
+
+## Troubleshooting
+
+### Activity shows no files
+
+On macOS and Windows the sampled mode records commands and connections only.
+Reading another process's file activity on macOS needs Apple's Endpoint
+Security entitlement.
+
+### Precise mode shows sampled instead
+
+Something precise mode needs is missing: the capabilities, tracefs, or a new
+enough kernel. The Activity notes and `system.activityModeReason` say which.
+
+### A quick command is missing from Activity
+
+In sampled mode, anything that starts and ends between two samples can be
+missed. Use `precise` on Linux when you need every event.
+
+### The run's figures look tiny
+
+The run is on an SSH worker. Only the local `ssh` client is visible to the
+daemon, and the panel says so.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Watch a run live" description="The Now panel and the issue view." href="/guides/now-and-changes/" />
+  <LinkCard title="Pause everything and catch up" description="The dispatch pause a low disk triggers." href="/guides/pause-and-feed/" />
+  <LinkCard title="Sandbox agents with process isolation" description="Limit what a run may write and reach." href="/guides/isolation/" />
+  <LinkCard title="Run every project from the desktop app" description="Memory and low-disk lines in the tray." href="/guides/desktop-app/" />
+</CardGrid>

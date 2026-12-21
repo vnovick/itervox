@@ -82,7 +82,32 @@ func snapshotForScope(snap StateSnapshot, scope apitokens.Scope) StateSnapshot {
 	snap.ProfileDefs = profileDefsForScope(snap.ProfileDefs, scope)
 	snap.Running = runningForScope(snap.Running, scope)
 	snap.InputRequired = inputRequiredForScope(snap.InputRequired, scope)
+	if scope != "" && !scope.Allows(apitokens.ScopeOperator) { // #375: who halted or stopped, like the feed's actor
+		snap.DispatchPaused = pauseRowWithoutActor(snap.DispatchPaused)
+		snap.PauseNotes = pauseNotesWithoutActors(snap.PauseNotes)
+	}
 	return snap
+}
+
+func pauseRowWithoutActor(row *DispatchPauseRow) *DispatchPauseRow {
+	if row == nil || row.By == "" {
+		return row
+	}
+	cp := *row
+	cp.By = ""
+	return &cp
+}
+
+func pauseNotesWithoutActors(notes map[string]PauseNoteRow) map[string]PauseNoteRow {
+	if notes == nil {
+		return nil
+	}
+	out := make(map[string]PauseNoteRow, len(notes))
+	for k, n := range notes {
+		n.By = ""
+		out[k] = n
+	}
+	return out
 }
 
 // inputRequiredForScope withholds the added line of a held push's finding

@@ -631,22 +631,19 @@ func restrictedFolderGlob(folder, projectRoot, home string) (glob, note string) 
 	if windowsAbsRe.MatchString(p) && !filepath.IsAbs(p) {
 		return "", fmt.Sprintf("restricted folder %q skipped: outside the repository", folder)
 	}
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(projectRoot, p)
-	}
+	// Both sides absolute and symlink-resolved before filepath.Rel: a
+	// relative projectRoot (the default --output is "WORKFLOW.md") or a
+	// symlinked one (macOS /var → /private/var) must not make an inside
+	// folder look outside.
 	root := projectRoot
 	if abs, err := filepath.Abs(root); err == nil {
 		root = abs
 	}
-	if r, err := filepath.EvalSymlinks(root); err == nil {
-		root = r
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(root, p)
 	}
-	p = filepath.Clean(p)
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		p = r
-	} else if r, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
-		p = filepath.Join(r, filepath.Base(p))
-	}
+	root = resolveExistingPrefix(root)
+	p = resolveExistingPrefix(filepath.Clean(p))
 	rel, err := filepath.Rel(root, p)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Sprintf("restricted folder %q skipped: outside the repository (lanes cover repository paths only)", folder)
@@ -655,6 +652,23 @@ func restrictedFolderGlob(folder, projectRoot, home string) (glob, note string) 
 		return "**", fmt.Sprintf("restricted folder %q is the whole repository: every push will wait for a human", folder)
 	}
 	return filepath.ToSlash(rel) + "/**", ""
+}
+
+// resolveExistingPrefix resolves symlinks in the longest existing ancestor
+// of p and appends the rest unchanged, so a folder that does not exist yet
+// resolves the same way as its existing parents.
+func resolveExistingPrefix(p string) string {
+	rest := ""
+	for dir := p; ; dir = filepath.Dir(dir) {
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(r, rest)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+	}
 }
 
 // displayOmpPath shows path relative to the project when it is inside it.

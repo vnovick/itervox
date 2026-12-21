@@ -54,6 +54,9 @@ var routeScopes = map[string]routeAccess{
 	"POST /api/v1/agent-actions/{identifier}/move-state":              accessAgentGrant,
 	"POST /api/v1/agent-actions/{identifier}/provide-input":           accessAgentGrant,
 	"POST /api/v1/agent-actions/{identifier}/memory-search":           accessAgentGrant, // read-only, the run's profile
+	"POST /api/v1/agent-actions/{identifier}/suggest-input":           accessAgentGrant, // a draft for a person to send; never answers
+	"POST /api/v1/agent-actions/{identifier}/search-work":             accessAgentGrant, // research: read-only, untrusted data for the asking agent only
+	"POST /api/v1/agent-actions/{identifier}/read-work":               accessAgentGrant, // research: read-only, untrusted data for the asking agent only
 	"POST /api/v1/agent-actions/{identifier}/guardrail/events":        accessAgentGrant,
 	"POST /api/v1/agent-actions/{identifier}/guardrail/approvals":     accessAgentGrant,
 	"GET /api/v1/agent-actions/{identifier}/guardrail/approvals/{id}": accessAgentGrant,
@@ -83,11 +86,14 @@ var routeScopes = map[string]routeAccess{
 	"GET /api/v1/issues/{identifier}/sublogs":       accessViewer,
 	"GET /api/v1/issues/{identifier}/sublog-stream": accessViewer,
 	"GET /api/v1/issues/{identifier}/context":       accessViewer, // #215: redacted, never tool output
+	"GET /api/v1/run-activity":                      accessViewer, // crew mode: tool names, counts and times only
 	"GET /api/v1/issues/{identifier}/diff":          accessViewer, // #215: ?file= hunks need operator (handleIssueDiff)
 	"GET /api/v1/issues/{identifier}/lanes":         accessViewer, // guardrails.lanes: finding text needs operator (lanesForScope)
 	"GET /api/v1/issues/{identifier}/decisions":     accessViewer, // #218: redacted, bounded decision logs
+	"GET /api/v1/issues/{identifier}/related":       accessViewer, // related work (manager.md §3): titles and links only, redacted
 	"GET /api/v1/issues/{identifier}/attestations":  accessViewer, // signed checks: redacted at record time
 	"GET /api/v1/issues/{identifier}/evidence":      accessViewer, // evidence report: redacted per scope (evidenceForScope)
+	"GET /api/v1/issues/{identifier}/plan":          accessViewer, // planning: redacted when drafted
 	"GET /api/v1/playbooks":                         accessViewer, // #218
 	"GET /api/v1/knowledge":                         accessViewer, // project brief: redacted tracker text
 	"GET /api/v1/task-templates":                    accessViewer, // #251
@@ -123,6 +129,7 @@ var routeScopes = map[string]routeAccess{
 	"POST /api/v1/sessions/{id}/terminal/ticket":             accessOperator, // #298: a read-only live terminal; "write" also needs admin + sessions.terminal_write
 	"POST /api/v1/dispatch/pause":                            accessOperator,
 	"POST /api/v1/dispatch/resume":                           accessOperator,
+	"POST /api/v1/halt":                                      accessOperator, // #375
 	"POST /api/v1/refresh":                                   accessOperator,
 	"POST /api/v1/client-errors":                             accessOperator,
 	"DELETE /api/v1/issues/{identifier}":                     accessOperator,
@@ -144,6 +151,10 @@ var routeScopes = map[string]routeAccess{
 	"POST /api/v1/issues/{identifier}/review-comments":       accessOperator, // #238: to the running agent or the PR
 	"POST /api/v1/issues/{identifier}/pr-review":             accessOperator, // #238: one GitHub review, never merges
 	"POST /api/v1/issues/{identifier}/review-continue":       accessOperator, // the draft review to the agent: steer, or queue for the next run
+	"POST /api/v1/issues/{identifier}/plan":                  accessOperator, // planning: runs the planner agent
+	"POST /api/v1/issues/{identifier}/plan/approve":          accessOperator, // planning: queues the plan for the next run and dispatches
+	"POST /api/v1/issues/{identifier}/plan/split":            accessOperator, // planning: creates one tracker sub-issue per step
+	"DELETE /api/v1/issues/{identifier}/plan":                accessOperator, // planning
 	"POST /api/v1/repo/readiness/verify-skill-issue":         accessOperator, // #218: creates a tracker issue
 	"DELETE /api/v1/issues/{identifier}/deps-override":       accessOperator,
 	"POST /api/v1/issues/{identifier}/failures/ack":          accessOperator,
@@ -171,6 +182,9 @@ var routeScopes = map[string]routeAccess{
 	"POST /api/v1/memory/{id}/enforcement/dismiss":           accessOperator, // #217
 	"POST /api/v1/skills/scan":                               accessOperator,
 	"POST /api/v1/skills/check-refs":                         accessOperator, // read-only, but a POST
+
+	// #389: clears one needs-person item; the issue's runs are not touched.
+	"POST /api/v1/issues/{identifier}/needs-person/{key}/dismiss": accessOperator,
 
 	// Admin: configuration, tokens, tmux control, destructive maintenance.
 	"POST /api/v1/sessions":                                        accessAdmin, // starts a tmux session

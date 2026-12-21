@@ -1,31 +1,88 @@
 ---
-title: Evidence report
-description: One page per issue that answers three questions about a pull request an agent opened — what ran, what was checked, who approved. In the dashboard's Evidence tab, with itervox evidence, and as JSON.
+title: Get an evidence report for each issue
+description: "One report per issue: what ran, which checks passed, who approved what, and the pull requests it opened."
 sidebar:
-  order: 13
+  label: Evidence report
+  badge: { text: New, variant: tip }
 ---
 
-Before you merge a pull request an agent opened, you want three answers:
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
+
+Before you merge a pull request an agent opened, you want three answers: what
+ran, what was checked, and who approved. The evidence report gives all three
+for one issue, built from what the daemon already keeps.
+
+<GuideShot
+  name="guides/evidence/01-evidence-tab"
+  eager
+  alt="DEMO-7's Evidence tab: What ran lists a coder worker run on claude (succeeded, 18 minutes, prompt digest, rules, memory, playbook, evidence gate and signed checks passed, one steering message) and a reviewer run on codex; What was checked lists the signed checks test and lint, verified, the reviewer's approve with 2 reasons and 3 line comments, the review quorum, a refused force push and the push lane auto; Who approved lists a held push rejected on the dashboard and an agent question answered on the tracker; Pull requests lists one pull request, recorded"
+  caption="An issue's Evidence tab: what ran, what was checked, who approved, and the pull request, in one report."
+/>
+
+<Aside type="tip" title="In short">
+- Open an issue and choose the **Evidence** tab, or run `itervox evidence <issue>`.
+- It records nothing new: it reads the run history, the event feed, the signed check records and the guardrail state.
+- It never shows prompt text, agent output or the lines of a pushed file, and each token sees only what its scope allows.
+</Aside>
+
+The report answers:
 
 - **What ran?** Which runs worked on the issue, with which profile, backend and prompt version.
 - **What was checked?** Which gates the work passed, and which it failed.
 - **Who approved?** Which person let a held command or push through, and through which channel.
 
-The **evidence report** gives those answers for one issue. Itervox builds it from what the daemon
-already keeps (the run history, the event feed, the signed check records and the guardrail state).
-Turning it on records nothing new about your code or your prompts.
+Itervox builds it from what the daemon already keeps (the run history, the
+event feed, the signed check records and the guardrail state). Turning it on
+records nothing new about your code or your prompts.
 
-## Where to see it
+## Open the report
 
-- **Dashboard.** Open an issue and choose the **Evidence** tab. The tab loads only when you open
-  it, and refreshes every 10 seconds while the issue has a live run.
-- **Terminal.** `itervox evidence ENG-7` prints the report as text. Add `--json` to print the API
-  response as it came. The command finds the daemon like [`itervox watch`](/cli/#itervox-watch--a-live-terminal-panel)
-  does: `--workflow`, `--url`, or `--project NAME` through the hub.
-- **API.** `GET /api/v1/issues/{identifier}/evidence` (viewer scope). See the
-  [API reference](/api-reference/#get-apiv1issuesidentifierevidence).
+<Tabs syncKey="answer-from">
+<TabItem label="Dashboard">
 
-## What it contains
+<Steps>
+
+1. Open the issue: click its card, or press **Ctrl+K** (**⌘K** on a Mac) and
+   type its ID.
+
+2. Choose the **Evidence** tab, next to **Details** and **Changes**.
+
+3. Read it top to bottom: **What ran**, **What was checked**, **Who approved**
+   and **Pull requests**.
+
+</Steps>
+
+The tab loads only when you open it, and refreshes every 10 seconds while
+the issue has a live run.
+
+<GuideVideo name="evidence/evidence-report" title="The evidence report of an issue" caption="Open an issue’s Evidence tab: what ran, what was checked, who approved, and the pull request, in one report." />
+
+</TabItem>
+<TabItem label="Terminal">
+
+```bash
+itervox evidence DEMO-7          # the report as text
+itervox evidence DEMO-7 --json   # the API response as it came
+```
+
+The command finds the daemon like
+[`itervox watch`](/cli/#itervox-watch--a-live-terminal-panel) does:
+`--workflow`, `--url`, or `--project NAME` through the hub.
+
+<GuideVideo name="cli/evidence" title="itervox evidence" caption="One issue's evidence in the terminal: the runs, the signed checks (failed, then passed), the rejected push and the pull request. Reproduced with scripted agents." />
+
+</TabItem>
+<TabItem label="API">
+
+`GET /api/v1/issues/{identifier}/evidence` (viewer scope). See the
+[API reference](/api-reference/#get-apiv1issuesidentifierevidence).
+
+</TabItem>
+</Tabs>
+
+## What the report contains
 
 | Section | From | What you see |
 |---|---|---|
@@ -33,11 +90,14 @@ Turning it on records nothing new about your code or your prompts.
 | **Gates per run** | The worker | The [`require_evidence`](/configuration/#done-needs-evidence) gate and the [signed checks](/guides/signed-checks/) gate. For each: the check names it asked for, the names that were not proved, and whether it passed. A signed-checks gate names its record run, which links it to the signed records. |
 | **What was checked** | Attestation store, reviewers, guardrails | The signed checks of each run: name, exit code, whether it timed out, and whether the record verifies. You also see each reviewer's verdict and backend, with the number of reasons and line comments (never their text), and the review quorum. Guardrail refusals appear by kind (`force_push`, `tag`, …). The [push lane](/guides/lanes/) shows how many files reached it and whether the list was cut, but never the paths. |
 | **Who approved** | Event feed and pending requests | Every answer to a [guardrail approval](/guides/guardrails/) (a held command, or a held push in the human lane) and every answer to an agent's question. Each answer shows its decision (approved, rejected, answered, dismissed), when it was given, through which channel (`dashboard`, `slack`, `tracker`, `dismiss`), and who gave it. A request that is still waiting comes last, as `pending`. |
-| **Pull requests** | Managed PRs, runs, feed | The PRs the issue's runs recorded. A PR shows as `merged` when this daemon saw the merge, and as `recorded` otherwise. |
+| **Pull requests** | Managed PRs, runs, feed | The PRs the issue's runs recorded. A PR shows its outcome from the PR ledger (`merged`, `closed` or `reverted`) when there is one, `merged` when this daemon's `merge_pr` merged it, and `recorded` otherwise (open, or the outcome is unknown). |
 
-The report never contains prompt text, agent output, a reviewer's findings, the lines of a pushed
-file, a held command line or an output tail. For the signed records themselves, with their commands
-and output tails, use `GET /api/v1/issues/{identifier}/attestations`.
+<GuideShot name="guides/evidence/02-who-approved" alt="The Who approved section with two entries: Held push, rejected, through the dashboard, by the token named ops laptop (dashboard:tok_demo3d4e5f), 2 files; Agent question, answered, through the tracker, by tracker:demo-user" caption="Who approved, as an admin sees it: the decision, when, the channel, and who answered." />
+
+The report never contains prompt text, agent output, a reviewer's findings,
+the lines of a pushed file, a held command line or an output tail. For the
+signed records themselves, with their commands and output tails, use
+`GET /api/v1/issues/{identifier}/attestations`.
 
 ## Who sees what
 
@@ -49,23 +109,79 @@ The daemon redacts the report for the token that asks, like every other route:
 | operator | Their text, redacted again before it is served | Also the actor: `dashboard:<token id>`, `dashboard:bootstrap` or `tracker:<author>` |
 | admin | The same | Also the stored token's name |
 
-An answer through the dashboard, the Mac app, `itervox reply`, `itervox approve` or the hub's
-Slack app records the API token that sent it. A tracker reply records the comment's author. An
-agent's relayed answer (`fromAgent`, `via: agent`) never records a person. `GET /api/v1/feed`
-follows the same rule and leaves the actor out below operator.
+An answer through the dashboard, the Mac app, `itervox reply`,
+`itervox approve` or the hub's Slack app records the API token that sent it.
+A tracker reply records the comment's author. An agent's relayed answer
+(`fromAgent`, `via: agent`) never records a person. `GET /api/v1/feed`
+follows the same rule and leaves the actor out below operator. See
+[Access tokens](/guides/security/) for the scopes.
 
 ## How far back it reaches
 
-The report reads what this daemon keeps, so its reach has limits. The `limits` object in the JSON
-states them.
+The report reads what this daemon keeps, so its reach has limits. The
+`limits` object in the JSON states them.
 
-- **Runs** come from the run history, which keeps the daemon's last 200 runs across all issues.
-  `limits.historyRuns` says how many of this issue's runs it still holds.
-- **Approvals, refusals and merges** come from the event feed, which keeps 5000 events for up to 7
-  days. `limits.feedSince` is the oldest event the feed still holds.
-- **Reviewer verdicts** are kept for the current daemon session only (`limits.reviewsSessionOnly`).
-  A reviewer run's own verdict stays on its run.
-- **Gate results** are recorded on runs that finish after this release. Older runs show none.
+- **Runs** come from the run history, which keeps the daemon's last 200 runs
+  across all issues. `limits.historyRuns` says how many of this issue's runs
+  it still holds.
+- **Approvals, refusals and merges** come from the event feed, which keeps
+  5000 events for up to 7 days. `limits.feedSince` is the oldest event the
+  feed still holds.
+- **Reviewer verdicts** are kept for the current daemon session only
+  (`limits.reviewsSessionOnly`). A reviewer run's own verdict stays on its
+  run.
+- **Gate results** are recorded on runs that finish after this release. Older
+  runs show none.
 
-The report is per issue and per daemon. It does not keep its own history, and it does not export
-or retain anything beyond the sources above.
+The report is per issue and per daemon. It does not keep its own history, and
+it does not export or retain anything beyond the sources above.
+
+## Settings
+
+The report has no settings of its own. What it can show depends on what your
+profiles ask for:
+
+| Setting | Default | What it adds to the report |
+|---|---|---|
+| a profile's `verify` | none | Signed checks, with whether each record verifies. |
+| a profile's `require_evidence` | none | The evidence gate of each run. |
+| a reviewer profile (`agent.reviewer_profile`) | none | Each reviewer's verdict and the review quorum. |
+| `guardrails.enabled` | `true` | Refusals, held commands and held pushes, and who answered them. |
+
+See the [configuration reference](/configuration/) for the rest.
+
+## Troubleshooting
+
+### The issue has no Evidence tab
+
+The daemon does not serve evidence reports: it is older than the release that
+added them. Upgrade the daemon; the dashboard shows the tab once the daemon
+announces it.
+
+### An older run shows no gates
+
+Gate results are recorded only on runs that finish after this release. Older
+runs show none.
+
+### Who approved shows only the channel
+
+Your token has the viewer scope. An operator token also sees who answered,
+and an admin token sees the stored token's name.
+
+### A run or an approval I expect is missing
+
+The run history keeps the daemon's last 200 runs across all issues, the event
+feed 5000 events for up to 7 days, and reviewer verdicts last only for the
+current daemon session. The `limits` object in `itervox evidence <issue> --json`
+says what the report still covers.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Signed checks" href="/guides/signed-checks/" description="Itervox runs your checks itself and signs the result." />
+  <LinkCard title="Guardrails" href="/guides/guardrails/" description="Held commands and pushes, and the approvals that let them through." />
+  <LinkCard title="Access tokens" href="/guides/security/" description="Viewer, operator and admin: who sees what." />
+  <LinkCard title="What needs you" href="/guides/needs-you/" description="Every question and approval waiting on you, in one place." />
+</CardGrid>
+
+Available since 0.3.4.

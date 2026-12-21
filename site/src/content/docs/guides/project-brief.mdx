@@ -1,13 +1,120 @@
 ---
-title: Project brief
-description: Give agents the "why" behind an issue — a per-project brief compiled from the tracker's project overview, documents, initiatives and milestones, approved by a person, plus each issue's goal chain.
+title: Give agents a project brief
+description: A short summary of your Linear project's goals, cited from the tracker and approved by a person, that runs get with their issue.
 sidebar:
-  order: 10
+  label: Project brief
+  badge: { text: New, variant: tip }
 ---
 
-An issue says *what* to do. The reasons usually live elsewhere: the project's overview, its PRDs and specs, the initiative it serves, the milestone it ships in, the parent issue it is part of. With `knowledge.enabled`, Itervox gives every run of a Linear issue that context too, as a bounded block marked as information, not instructions.
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import GuideShot from '../../../components/GuideShot.astro';
 
-## What a run gets
+An issue says *what* to do. The reasons usually live elsewhere: the project's overview, its PRDs and specs, the initiative it serves, the milestone it ships in, the parent issue it is part of. The *project brief* gives every run of a Linear issue that context too, as a bounded block marked as information, not instructions.
+
+<GuideShot
+  name="guides/project-brief/01-knowledge-tab"
+  eager
+  alt="Memory, Knowledge: the checkout card with Approved brief, 3 cited sources, .itervox/knowledge/checkout.md and when it was checked; Stale: document:prd changed; and a proposal (sources changed) drafted by profile:reviewer, not used until approved, with Approve and Reject"
+  caption="Memory → Knowledge: the approved brief, its stale section, and the proposal waiting for Approve or Reject."
+/>
+
+<Aside type="tip" title="In short">
+- **You need** Linear as your tracker and `knowledge.enabled: true`. It is off by default, because it costs tracker requests and drafting tokens.
+- **Find it** under **Memory → Knowledge** on the dashboard, or with `itervox knowledge`.
+- **Remember:** nothing from the tracker becomes the brief until a person approves it.
+</Aside>
+
+## Turn on the project brief
+
+<Steps>
+
+1. Add `knowledge` to `.itervox/settings.jsonc`:
+
+   ```jsonc
+   // .itervox/settings.jsonc
+   {
+     "knowledge": {
+       "enabled": true
+     }
+   }
+   ```
+
+2. Restart the daemon: the `knowledge` settings are read at startup.
+
+3. Let it poll. For each project it sees issues in, it reads the project's sources and drafts a first brief as a **proposal**.
+
+4. Approve the proposal (next section). From then on, runs of that project's issues get the brief.
+
+</Steps>
+
+On GitHub Issues or local issue files, the **Knowledge** tab says the tracker cannot read project context: those trackers have none, and runs get no block.
+
+## Review and approve a brief
+
+<Tabs syncKey="brief-where">
+<TabItem label="Dashboard">
+
+<Steps>
+
+1. Open **Memory** and click the **Knowledge** tab. There is one card per project the daemon has seen.
+
+2. Read the card: the approved brief and its path, how many sources it cites, when the sources were last checked, which sections are stale, and the last refresh error.
+
+3. A pending proposal shows why it was drafted (a new brief, or changed sources) and which profile drafted it. Read it.
+
+4. Click **Approve** to make it the brief, or **Reject** to discard it.
+
+</Steps>
+
+**Refresh**, **Approve** and **Reject** need the operator scope.
+
+</TabItem>
+<TabItem label="Terminal">
+
+```bash
+itervox knowledge status            # every project: brief, stale sections, proposal, last check
+itervox knowledge show checkout     # the approved brief (--proposal: the pending proposal)
+itervox knowledge approve checkout  # the proposal becomes .itervox/knowledge/checkout.md
+itervox knowledge reject checkout
+```
+
+`status`, `show`, `approve` and `reject` work on the files, so they run without a daemon.
+
+</TabItem>
+</Tabs>
+
+**Approve** writes the proposal to `.itervox/knowledge/<slug>.md`. **Reject** discards it, and the same source revisions are not proposed again. Commit the approved brief and review it like code (`itervox init --update` adds the `.gitignore` carve-out).
+
+## Refresh a brief now
+
+The daemon re-reads each project's sources every `knowledge.refresh_interval_hours` (default 24). To do it now:
+
+- click **Refresh** on the project's card, or
+- run `itervox knowledge refresh [slug]`, which asks the running daemon (every project when you leave out the slug).
+
+`itervox doctor` warns about a brief the last refresh found stale.
+
+## Edit an approved brief
+
+The brief is a Markdown file; you can edit it by hand. Keep the `itervox-source` lines, so staleness keeps working. Each section summarises one tracker source (the project overview, a project document, an initiative or a milestone) and starts with a citation Itervox writes:
+
+```markdown
+## Document: PRD
+<!-- itervox-source: kind=document id=… updated=2026-11-02T10:00:00Z url=https://linear.app/… -->
+_Source: [PRD](https://linear.app/…), updated 2026-11-02_
+
+Goals: a one-page checkout under two seconds …
+```
+
+## How it works
+
+1. **The daemon reads** each project's sources from Linear: the project's overview (`description` + `content`), documents, initiatives and milestones.
+2. **It drafts a proposal** with citations, written to `.itervox/runtime/knowledge/<slug>.proposal.json` (runtime, ignored by git).
+3. **You approve it**, on the dashboard or with `itervox knowledge approve <slug>`. It becomes `.itervox/knowledge/<slug>.md`.
+4. **Every run** of an issue in that project gets the approved brief, plus the issue's goal chain, in one block.
+5. **At each refresh**, the daemon compares the sources' revisions with the citations. A changed source marks its section **stale**, a removed one or an uncited new one is reported too, and Itervox drafts a new proposal.
+
+### What a run gets
 
 A run of an issue in a project gets one `## Project context` block right after the issue (the rendered `WORKFLOW.md` body), before the Operator Reply Channel and before the rules, memory, `SOUL.md` and `INSTRUCTIONS.md`:
 
@@ -19,7 +126,7 @@ A run of an issue in a project gets one `## Project context` block right after t
 - Initiative: Grow revenue
 - Project: Checkout
 - Milestone: Beta
-- Parent issue: ENG-40 One-page checkout — Collapse the three steps into one.
+- Parent issue: DEMO-40 One-page checkout — Collapse the three steps into one.
 
 ### Project brief
 # Project brief: Checkout
@@ -29,72 +136,162 @@ _Source: [Checkout](https://linear.app/…), updated 2026-11-01_
 </project-context>
 ```
 
-- **Goal chain** (per issue): the names of the project's initiatives, the project and the issue's milestone, then its parent issues (up to three levels) with a short description each. Read from the tracker when the run starts, cached for ten minutes. Initiatives, the project and the milestone appear by name only: project-wide tracker text — the project overview, initiative and milestone descriptions, documents — reaches a run **only** through the approved brief, so nothing skips the approval step. Parent issues keep their description because they are issue data, like the issue itself.
+- **Goal chain** (per issue): the names of the project's initiatives, the project and the issue's milestone, then its parent issues (up to three levels) with a short description each. It is read from the tracker when the run starts and cached for ten minutes. Initiatives, the project and the milestone appear by name only: project-wide tracker text (the project overview, initiative and milestone descriptions, documents) reaches a run **only** through the approved brief, so nothing skips the approval step. Parent issues keep their description because they are issue data, like the issue itself.
 - **Project brief** (per project): the approved `.itervox/knowledge/<project-slug>.md`, read from disk for every run.
 
-The block sits with the issue because it *is* tracker data: everything trusted comes after it, so the run's instructions keep the last word. Tracker text is redacted (the same secret patterns as the logs) before it is written or sent, bounded by `knowledge.token_budget`, and cannot close the block early: a `</project-context>` inside it is defused.
+The block sits with the issue because it *is* tracker data: everything trusted comes after it, so the run's instructions keep the last word. Tracker text is redacted (the same secret patterns as the logs) before it is written or sent, and bounded by `knowledge.token_budget`. It cannot close the block early: a `</project-context>` inside it is defused.
 
-## The brief: cited, reviewed, approved
+### How a brief is drafted
 
-The brief is a Markdown file you commit and review like code (`itervox init --update` adds the `.gitignore` carve-out). Each section summarises one tracker source — the project overview, a project document, an initiative or a milestone — and starts with a citation Itervox writes:
+Drafting reuses the lesson machinery: one short call to `knowledge.draft_profile`'s backend (default: the reviewer profile) with no tools, in an empty temporary directory, in sandbox permission mode, with a hard token and time budget. The drafter returns one summary per source; Itervox writes the citations itself, so a draft can neither forge nor drop one.
+
+Without a profile, or when the call fails, runs over budget or returns nothing usable, the brief is the deterministic template: each source's own text, truncated to fit. Only that template may skip the approval step, and only with `knowledge.auto_approve_template: true`.
+
+### Answers the manager keeps using
+
+The brief can also hold answers to questions your agents keep asking. When
+[the manager](/guides/manager/#answers-the-manager-keeps-using-join-the-project-brief)'s
+drafts on three issues of a project cite the same earlier answer, and
+people send those drafts, Itervox proposes that answer for the project's
+brief, in its own section, first after the header:
 
 ```markdown
-## Document: PRD
-<!-- itervox-source: kind=document id=… updated=2026-11-02T10:00:00Z url=https://linear.app/… -->
-_Source: [PRD](https://linear.app/…), updated 2026-11-02_
+## Answers the manager keeps using
+_Questions agents asked on several issues, with the answer people sent each time (from the answers log, not the tracker)._
 
-Goals: a one-page checkout under two seconds …
+<!-- itervox-source: kind=answer id=3f2a9c1b7d4e updated=2026-12-10T10:00:00Z issues=DEMO-12,DEMO-15,DEMO-20 -->
+- When an agent asks “Should invoice totals round half-up to the cent?”: Round invoice totals half-up to the cent.
 ```
 
-The daemon re-reads each project's sources every `knowledge.refresh_interval_hours` (default 24) and compares their revisions with the citations. A changed source marks its section **stale**, a removed one or an uncited new one is reported too, and Itervox drafts a new **proposal**.
+- **It goes through the same review.** With no proposal pending, it is a
+  new proposal: the approved brief plus the section (the card says
+  *answers the manager keeps using*). A pending proposal is never replaced:
+  the answer joins it, and the card says it adds an answer. One **Approve**
+  or **Reject** decides everything in the proposal.
+- **It is not a tracker source.** The citation's kind is `answer` and its
+  id is the answer's id in the answers log. It is never stale, removed or
+  new, and a refresh carries the section into its next proposal. A refresh
+  never writes an answer nobody approved, even with
+  `knowledge.auto_approve_template`.
+- **Rejected stays rejected.** Rejecting a proposal records each answer it
+  added (a fingerprint, in the runtime status file), and the same answer is
+  not proposed again.
+- **Bounded.** At most 10 answers in 4 KB, the oldest going first; each
+  question and answer one line, redacted and bounded.
+- **Edit it like the rest.** Keep the heading and the `itervox-source`
+  lines; the `issues=` field names the issues whose drafts cited it, for
+  you, and stays out of prompts.
 
-Nothing from the tracker becomes the brief on its own:
-
-1. A refresh writes a proposal to `.itervox/runtime/knowledge/<slug>.proposal.json` (runtime, ignored by git).
-2. You read it on the dashboard (**Memory → Knowledge**) or with `itervox knowledge show <slug> --proposal`.
-3. **Approve** (dashboard, operator scope, or `itervox knowledge approve <slug>`) writes it to `.itervox/knowledge/<slug>.md`; **Reject** discards it, and the same source revisions are not proposed again.
-
-Drafting reuses the lesson machinery: one short call to `knowledge.draft_profile`'s backend (default: the reviewer profile) with no tools, in an empty temporary directory, in sandbox permission mode, with a hard token and time budget. The drafter returns one summary per source; Itervox writes the citations itself, so a draft can neither forge nor drop one. Without a profile, or when the call fails, runs over budget or returns nothing usable, the brief is the deterministic template: each source's own text, truncated to fit. Only that template may skip the approval step, and only with `knowledge.auto_approve_template: true`.
-
-You can edit an approved brief by hand; keep the `itervox-source` lines so staleness keeps working.
-
-## Commands
-
-```bash
-itervox knowledge status            # every project: brief, stale sections, proposal, last check
-itervox knowledge show checkout     # the approved brief (--proposal: the pending proposal)
-itervox knowledge approve checkout  # the proposal becomes .itervox/knowledge/checkout.md
-itervox knowledge reject checkout
-itervox knowledge refresh [slug]    # ask the running daemon to re-read the tracker now
-```
-
-`itervox doctor` warns about a stale brief.
-
-## Prompt templates
+### Prompt templates
 
 `{{ project.context }}` prints the whole block, `{{ project.brief }}` the approved brief, `{{ project.goal_chain }}` the goal chain and `{{ project.slug }}` the issue's project. Printing any of them in the `WORKFLOW.md` body, the reviewer prompt, a profile's `SOUL.md`/`INSTRUCTIONS.md` or automation instructions turns off the automatic block, the way `{{ rules }}` does.
 
-## Prompt versions
+### Prompt versions
 
 The approved brief is a prompt-version component (the run history's `knowledge` part): approving a new brief gives later runs a new digest. The goal chain is per-issue data, like the issue's description, and is not part of the digest. A run without an approved brief keeps the digest it had before the feature existed.
 
-## Trackers
+### API
 
-Linear reads the project's overview (`description` + `content`), documents, initiatives and milestones, and the issue's parent chain. GitHub Issues and local issue files have no project context: runs get no block and the dashboard says so.
+`GET /api/v1/knowledge` (viewer) lists each project's brief, citations, staleness and proposal, and the answers the proposal adds (`addedAnswers`). `POST /api/v1/knowledge/refresh` (operator, body `{"slug": "checkout"}` or empty for every project), `POST /api/v1/knowledge/{slug}/approve` and `POST /api/v1/knowledge/{slug}/reject` (operator) act on them. See the [API reference](/api-reference/#project-briefs).
 
-## Configuration
+## Related work in every run
 
-See [`knowledge`](/configuration/#knowledge) in the configuration reference.
+The brief says why a project exists. *Related work* says what is happening next to an issue: another issue that blocks it, one that edits the same files right now, one that shipped the parser this issue needs. It works with every tracker (Linear, GitHub and local issue files), and it needs no approved brief.
+
+Turn it on in `.itervox/settings.jsonc` and restart the daemon:
 
 ```jsonc
 // .itervox/settings.jsonc
 {
-  "knowledge": {
-    "enabled": true,
-    "token_budget": 1500,
-    "refresh_interval_hours": 24,
-    "draft_profile": "",            // the reviewer profile; "template" never calls an agent
-    "auto_approve_template": false
-  }
+  "related": { "enabled": true }
 }
 ```
+
+From then on every run gets a short block right after the project context:
+
+```text
+## Related work
+Other issues in this project that may matter to this one: titles and links only. Open one if you need it; ask before changing what another issue owns.
+
+- DEMO-12 · Add CSV parser · Done · PR #87 (merged) · shares: export, csv
+- DEMO-15 · Paginate the orders list · In progress, an agent is running · also edits src/export.ts
+```
+
+### How issues are picked
+
+No model call is made (with hybrid search, an embeddings server is also asked while the index is built; see below). Itervox looks at what it already holds, strongest signal first:
+
+1. **Linked issues:** the issue's blockers, the issues it blocks, its parent and sub-issues, its duplicates, and inferred dependencies at or above their confidence threshold. A linked issue always makes the list. Duplicates come from Linear, both ways: the original lists each issue marked as its duplicate ("duplicate of this"), and each duplicate lists the original ("this is a duplicate of it"). GitHub Issues and local issue files have no duplicate links to read.
+2. **The same files:** the files this issue's plan names (or, on a retry, the files its own run changed), against the files other live runs are changing and the files in recent plans. One shared file is enough.
+3. **Similar text:** words this issue shares with what other work changed (plan steps, handoffs, issues whose PR merged), then with other issues' titles and descriptions. A match on a change ranks above a match on a description. At most two text matches make the list, and only when they score at least half as well as the best one. With [hybrid memory search](/guides/memory/#search-bm25-and-optional-embeddings) configured (below), meaning counts too.
+
+Five issues is the limit (`related.max_items`), not the goal: most runs get none to three, and a run with nothing related gets no block. Ties go to the issue that was active most recently. Finished issues last active more than `related.max_age_days` (90) ago are left out, unless they are linked.
+
+### Similar meaning, with embeddings
+
+When `memory.search` is `hybrid` and `memory.embeddings.endpoint` is set (the [Memory guide](/guides/memory/#search-bm25-and-optional-embeddings) shows how; `memory.enabled` does not matter here), related work also compares what issues mean. "Fix rounding on invoices" and "Totals off by a cent" share no word, but their embeddings are close, so one can list the other as "similar in meaning". BM25's ranking and the embeddings' ranking are fused by reciprocal rank, so an issue found both ways comes first, and the same bar applies: at least half the best match's score, at most two text matches. Once 50 or more issues have an embedding, they are compared after subtracting their average, so what every issue in the project talks about stops making them look alike.
+
+The daemon embeds each issue's title and the start of its description while it builds the index, never while a run starts: at most 256 texts a build, the most recently active issues first, within 10 seconds, each request bounded by `memory.embeddings.timeout_ms`. Each text is embedded once and kept by a hash of the text, so an edited issue is embedded again and nothing else is. The vectors are also saved in `.itervox/runtime/related-vectors.json` (ignored by git), so a restart reuses them instead of embedding every issue again: up to 5000, those of the most recently active issues first. The file records which server and model made them, and another model reuses none of them. A missing or damaged file only means the issues are embedded again. Finished issues older than `related.max_age_days` are never embedded. An issue without an embedding yet (new, just edited, or the server is down) is matched by words alone, and `itervox_related_embedding_fallbacks_total` counts it (`not_ready`), as it counts each failed request (`timeout`, `error`). The embeddings never reach a prompt.
+
+### What it never shows
+
+The block names other issues by identifier, title, state and link. It never copies their descriptions, comments, plans or handoffs into the prompt, so text in one issue cannot steer the agents on another. Titles are redacted like every other block. To read an issue, the agent opens it.
+
+### In the dashboard
+
+The issue detail shows the same list under **Related**, with the reason each issue was picked. Click an identifier to open that issue.
+
+### Prompt templates and versions
+
+`{{ related }}` prints the block, `{{ related.list }}` just its lines and `{{ related.ids }}` the identifiers. Printing any of them turns the automatic block off, as `{{ project.* }}` does. The block is a part of the prompt version (`related` in the run history): a run without one keeps the digest it had before the feature existed.
+
+## Settings
+
+`knowledge` is a layered settings section, read at startup.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `knowledge.enabled` | `false` | Read each project's sources from Linear, propose a cited brief, and give runs the approved brief plus the goal chain |
+| `knowledge.token_budget` | `1500` | Most tokens a run's project context block (goal chain + brief) may take |
+| `knowledge.refresh_interval_hours` | `24` | How often each project's sources are re-read; at most one drafting call per project per interval |
+| `knowledge.draft_profile` | `""` (the reviewer profile) | Profile whose backend drafts the brief; `"template"` never calls an agent |
+| `knowledge.auto_approve_template` | `false` | Write a template-compiled brief without the approval step (an agent-drafted brief always waits) |
+| `knowledge.draft_token_budget` | `12000` | Past this many tokens the drafting call stops and the template is used |
+| `knowledge.draft_timeout_ms` | `120000` | Past this the drafting call stops and the template is used |
+
+See [`knowledge`](/configuration/#knowledge) in the configuration reference.
+
+## Troubleshooting
+
+### The Knowledge tab says the tracker cannot read project context
+
+Only Linear has project context. GitHub Issues and local issue files have none, so runs get no block.
+
+### A card shows no brief
+
+Nothing is approved yet. Approve the pending proposal; if there is none, click **Refresh**.
+
+### A section is marked stale
+
+Its source changed in the tracker after the brief was approved. Read the new proposal and approve it, or reject it to keep the current brief.
+
+### Runs do not get the project context
+
+Check that `knowledge.enabled` is `true` (restart after changing it), that the project has an approved brief, and that your templates do not print `{{ project.* }}`, which turns the automatic block off.
+
+### Runs get no related work
+
+Check that `related.enabled` is `true` (restart after changing it) and that your templates do not print `{{ related }}`. The daemon builds its index shortly after it starts: runs dispatched before that get no block. A run with nothing related gets none either, and that is expected for most new work.
+
+### Related work never says "similar in meaning"
+
+That needs `memory.search: hybrid` and `memory.embeddings.endpoint` (restart after changing them); `itervox doctor` warns when the endpoint is missing or its `api_key` names a variable that is not set. On the first start with embeddings, after a change of model, and after many issues changed, the issues are still being embedded, a few hundred per build; until then they are matched by words. If `itervox_related_embedding_fallbacks_total{reason="error"}` or `{reason="timeout"}` keeps rising, the embeddings server is down, slow or refuses the key: check that it answers at `memory.embeddings.endpoint`, and see the [Memory guide's troubleshooting](/guides/memory/#troubleshooting).
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Memory" description="Facts and lessons that runs carry, in the same Memory page." href="/guides/memory/" />
+  <LinkCard title="Connect Linear" description="The tracker the brief reads from." href="/guides/linear-setup/" />
+  <LinkCard title="Agent profiles" description="The prompt the brief sits next to." href="/guides/agent-profiles/" />
+  <LinkCard title="Repo analysis" description="Prompt versions, which include the brief." href="/guides/repo-analysis/" />
+</CardGrid>

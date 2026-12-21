@@ -1,18 +1,49 @@
 ---
-title: What's new in v0.3.3 (upgrading from v0.3.1)
-description: Everything since v0.3.1 in one place — the safety guide, local models and quota pools, model servers in the desktop app, the Claude Code plugin, signed checks, lanes, safer CI mode, itervox referee, itervox hook, patches only, fuzzing and bypass fixes, the held-push fix and the pipeline-guard demo — and what to check when you upgrade.
+title: What's new in 0.3.3
+description: Everything since 0.3.1 in one place — the safety guide, local models and quota pools, model servers in the desktop app, the Claude Code plugin, signed checks, lanes, safer CI mode, itervox referee, itervox hook, patches only, fuzzing and bypass fixes, the held-push fix and the pipeline-guard demo — and what to check when you upgrade.
 sidebar:
-  order: 1
+  label: What's new in 0.3.3
 ---
 
-This page lists what each feature since v0.3.1 brings and links to its
-guide. It ends with [what to check when you upgrade from
-v0.3.1](#upgrading-from-v031). The
+import { CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
+import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
+
+This page lists what each feature since 0.3.1 brings and links to its
+guide. It ends with the [upgrade steps from 0.3.1](#upgrade-steps). The
 [CHANGELOG](https://github.com/vnovick/itervox/blob/main/CHANGELOG.md) has
 every entry.
 
-The theme of v0.3.3 is one rule: **an agent may change what CI checks, never
+The theme of 0.3.3 is one rule: **an agent may change what CI checks, never
 how CI checks**, and the writer is never the judge.
+
+<GuideShot
+  name="guides/signed-checks/01-run-held"
+  eager
+  alt="The issue panel's Agent needs your input card: Signed checks failed (verify), test exited with code 1 (make test), the failing test output, and a reply asking the agent to fix the bug in cart.go and leave CI alone"
+  caption="New in 0.3.3: the daemon runs the checks itself and signs the result. A failing check holds the run until you reply."
+/>
+
+## At a glance
+
+- **Signed checks.** The daemon runs a profile's checks itself and signs the
+  result. → [Prove the checks really ran](/guides/signed-checks/)
+- **Lanes.** A push that changes CI or other pipeline files waits for your
+  approval. → [Hold pipeline changes for a person](/guides/lanes/)
+- **Safer CI mode.** The GitHub Action refuses a run whose pipeline is within
+  the agent's reach. → [Run Itervox in GitHub Actions](/guides/ci/#safer-ci-mode)
+- **itervox referee.** A CI check for any agent harness.
+  → [Check agent pull requests in CI with referee](/guides/referee/)
+- **Patches only.** With `push: daemon`, the agent cannot push; Itervox does.
+  → [Safety: patches only](/guides/safety/#patches-only-the-daemon-pushes)
+- **Local models and quota pools,** with model servers in the desktop app.
+  → [Run agents on local models](/guides/local-models/)
+- **The Safety guide** and a full-permissions warning in `itervox doctor`.
+  → [How Itervox keeps agents safe](/guides/safety/)
+- **The Claude Code plugin.** → [Add Itervox to Claude Code](/guides/claude-code-plugin/)
+
+Upgrading changes some defaults: pipeline pushes now wait for you, and the
+GitHub Action may refuse a run. See the [upgrade steps](#upgrade-steps).
 
 ## Safety and local models
 
@@ -22,6 +53,8 @@ A new guide covers what an agent can do by default, how to confine it, and
 how to keep secrets out of its reach. `itervox doctor` gains a
 **Permissions** section that warns about every run with full permissions.
 → [Safety](/guides/safety/)
+
+<GuideVideo name="cli/doctor" title="itervox doctor: permissions and lanes" caption="The Permissions section of itervox doctor lists the profiles that run with full permissions, followed by the lanes in effect." />
 
 ### Local models and quota pools
 
@@ -38,6 +71,8 @@ The desktop app checks the model servers your projects use every 30 seconds,
 shows GPU usage through `nvidia-smi`, and notifies you when a server stops
 answering and when it comes back.
 → [Local models: in the desktop app](/guides/local-models/#in-the-desktop-app)
+
+<GuideVideo name="desktop/desktop-model-servers" title="Model servers and GPU" caption="Model servers in the desktop app: each server’s state, the projects using it, and the GPU." />
 
 ### The Claude Code plugin
 
@@ -56,6 +91,8 @@ each result with ed25519. A failing check holds the run, and
 `itervox attest verify` checks the records offline.
 → [Signed checks](/guides/signed-checks/)
 
+<GuideShot name="guides/signed-checks/03-failing-then-passing" alt="The Signed checks section with two runs: the first with test failed exit 1, the second with test and lint ok exit 0, each record verified and each run sealed on its own tree" caption="The issue panel’s Signed checks section: a failed check, then a passing one on the next run’s tree, each record verified." />
+
 ### Lanes
 
 The pre-push hook sorts every push by the files it changes. A push that
@@ -63,6 +100,8 @@ touches the human lane (CI workflows, test config, `WORKFLOW.md`, …) waits
 for your approval as a **Pipeline change**, and `merge_pr` never merges it. A
 second-opinion lane needs a reviewer on a different backend.
 → [Lanes](/guides/lanes/)
+
+<GuideShot name="guides/lanes/01-needs-attention" alt="Needs attention panel with one row: DEMO-1, Pipeline change: the agent wants to push changes to .github/workflows/ci.yml, awaiting reply, with Reply and Open buttons" caption="A push that changes a CI workflow waits in Needs attention as a Pipeline change." />
 
 ### Safer CI mode
 
@@ -73,6 +112,8 @@ credentials are in the job's environment. `safe-mode: false` turns refusals
 into warnings.
 → [Running in CI: Safer CI mode](/guides/ci/#safer-ci-mode)
 
+<GuideVideo name="cli/ci-safe-mode" title="Safer CI mode: the pipeline check" caption="The action’s pipeline check refuses a branch that changes WORKFLOW.md, a workflow-scoped token and a deploy credential with exit 5; main passes." />
+
 ### itervox referee
 
 A CI referee for any agent and any CI, as `itervox referee` and as a
@@ -81,6 +122,8 @@ policy read from the base branch (exit `0` / `10` / `20`), `audit` reports
 weakened checks, `pin` checks a policy's hash, and `run` / `verify` sign check
 runs. A composite GitHub Action ships with it.
 → [referee](/guides/referee/)
+
+<GuideVideo name="cli/referee-lanes" title="referee lanes and audit" caption="referee lanes sorts a change into lanes (exit 10 or 20), and referee audit names the line that weakens a check." />
 
 ### itervox hook
 
@@ -125,6 +168,8 @@ the wait. A held pipeline push also shows its files in the Needs-attention
 row and the issue's Now panel.
 → [Lanes: a held push](/guides/lanes/#a-held-push-pipeline-change)
 
+<GuideShot name="guides/lanes/02-issue-now-panel" alt="The issue's Now panel: the agent is pushing the branch, Waiting for approval, a Pipeline change badge listing .github/workflows/ci.yml and Makefile, and the changed files" caption="The issue’s Now panel while a pipeline push waits for approval, with the files it changes." />
+
 ### The pipeline-guard demo
 
 `scripts/pipeline-guard-demo.sh` reproduces "an agent asked to fix a red
@@ -134,10 +179,15 @@ signed check records exit 1, the agent fixes the code and the check records
 exit 0.
 → [Pipeline-guard demo](/guides/pipeline-guard-demo/)
 
-## Upgrading from v0.3.1
+## Upgrade steps
 
-Your `WORKFLOW.md` keeps loading as it is. The CHANGELOG lists no breaking
-changes for these releases, but some new defaults change what happens:
+<span id="upgrading-from-v031"></span>
+
+From 0.3.1: your `WORKFLOW.md` keeps loading as it is. The CHANGELOG lists no
+breaking changes for these releases, but some new defaults change what
+happens:
+
+<Steps>
 
 1. **Install the new version.** `brew upgrade vnovick/tap/itervox`, or download the
    release.
@@ -160,3 +210,16 @@ changes for these releases, but some new defaults change what happens:
    (`push`; the default `agent` is unchanged) and `itervox hook`.
 5. **The deploy skill moved** from `.claude/skills/deploy` into the Claude
    Code plugin. → [Claude Code plugin](/guides/claude-code-plugin/)
+
+</Steps>
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Safety overview" description="How Itervox keeps agents in their lane." href="/guides/safety/" />
+  <LinkCard title="Signed checks" description="Prove the checks really ran." href="/guides/signed-checks/" />
+  <LinkCard title="Lanes" description="Hold pipeline changes for a person." href="/guides/lanes/" />
+  <LinkCard title="referee" description="Check agent pull requests in CI." href="/guides/referee/" />
+  <LinkCard title="Local models" description="Run agents on models on your own machine." href="/guides/local-models/" />
+  <LinkCard title="Claude Code plugin" description="Itervox commands inside Claude Code." href="/guides/claude-code-plugin/" />
+</CardGrid>

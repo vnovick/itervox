@@ -3,7 +3,13 @@ name: Deploy Itervox Site
 on:
   push:
     branches: [main]
-    paths: ['site/**', '.github/workflows/deploy-site.yml']
+    # The site is also built from the design package and, for the landing
+    # page's live Floor, the pixel-crew package.
+    paths: ['site/**', 'web/packages/ui/**', 'web/packages/pixel-crew/**', '.github/workflows/deploy-site.yml']
+  # Build (never deploy) a pull request that changes the site or a package it uses.
+  pull_request:
+    branches: [main, "v[0-9]*"]
+    paths: ['site/**', 'web/packages/ui/**', 'web/packages/pixel-crew/**', '.github/workflows/deploy-site.yml']
   # The landing page and the desktop app guide link the latest release's
   # desktop downloads, resolved at build time (site/src/lib/releaseBuild.ts).
   # Rebuild once a release run has finished uploading them. Not `release:

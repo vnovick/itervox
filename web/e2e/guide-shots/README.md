@@ -34,11 +34,13 @@ cropped to the shot's region. Commit them with the guide.
    ```ts
    defineGuideShots('my-guide', [
      {
-       slug: '01-what-it-shows',          // file name, numbered in flow order
-       scenario, mocks, route: '/?issue=DEMO-1',
+       slug: '01-what-it-shows', // file name, numbered in flow order
+       scenario,
+       mocks,
+       route: '/?issue=DEMO-1',
        ready: (p) => expect(p.getByText('…')).toBeVisible(), // wait, click, type
-       crop: (p) => p.getByTestId('issue-now-panel'),         // optional
-       viewport: { width: 390, height: 844 },                  // optional (phone)
+       crop: (p) => p.getByTestId('issue-now-panel'), // optional
+       viewport: { width: 390, height: 844 }, // optional (phone)
      },
    ]);
    ```
@@ -46,6 +48,7 @@ cropped to the shot's region. Commit them with the guide.
    error fails the shot.
 3. **Capture** — `make guide-shots GUIDE=my-guide`, then look at the images.
 4. **Use** in the guide's MDX:
+
    ```mdx
    import GuideFlow from '../../../components/GuideFlow.astro';
    import GuideShot from '../../../components/GuideShot.astro';
@@ -54,10 +57,21 @@ cropped to the shot's region. Commit them with the guide.
      <GuideShot name="guides/my-guide/01-what-it-shows" alt="…" caption="…" />
    </GuideFlow>
    ```
+
    `name` is the path under `/screenshots/` without `-dark`/`-light` and the
    extension, so the landing page's pairs work too (`name="itervox-sessions"`).
    The size is read from the files; a missing file fails `pnpm build`.
+
 5. **Check** — `cd site && pnpm build`.
+
+A shot can also be a diagram instead of a dashboard view: `safety.spec.ts`
+draws the safety layers into the page with the dashboard's own tokens
+(`fixtures/safety.ts`, `drawLayers`) and crops to it, so the diagram follows
+the theme like every other shot.
+
+The editor guide's shots (`guides/editor/`) come from a real VS Code build,
+not from these specs; they exist in the dark theme only and the guide shows
+them with `themes="dark"`.
 
 No registry: each guide has its own spec, fixture and output directory.
 `shoot.ts` and `fixtures/common.ts` are shared; change them only for

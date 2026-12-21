@@ -3,6 +3,7 @@ import { useHubProjects } from '../../queries/hub';
 import { useHubAttention } from '../../queries/hubPhone';
 import { HubProjectCard } from '../../components/itervox/HubProjectCard';
 import { NeedsAttentionList } from '../../components/itervox/hubPhone/NeedsAttentionList';
+import { HubProjectHalt } from '../../components/itervox/hubPhone/HubProjectHalt';
 import { PushDevicePanel } from '../../components/itervox/hubPhone/PushDevicePanel';
 import { ItervoxLogo } from '../../components/brand/ItervoxLogo';
 import { buttonClass } from '../../components/ui/button/buttonStyles';
@@ -12,6 +13,7 @@ import type { HubProject } from '../../types/schemas';
 // what needs you across every project, the projects, and this device's push
 // notifications. An item opens the issue's mobile page in its project
 // (/hub/p/{project}/m/{issue}): Now, reply, approve or reject, steer, pause.
+// #375: each project can be halted from its card (operator hub tokens).
 
 type MobileView = 'attention' | 'projects' | 'device';
 const ICON_PROPS = {
@@ -92,7 +94,7 @@ export default function HubMobilePage() {
         <ul className="flex flex-col gap-2" aria-label="Projects">
           {projects.map((p) => (
             <li key={p.workflow}>
-              <HubProjectCard project={p} />
+              <HubProjectCard project={p} actions={<HubProjectHalt project={p} />} />
             </li>
           ))}
         </ul>

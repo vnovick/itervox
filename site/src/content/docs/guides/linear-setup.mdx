@@ -1,146 +1,243 @@
 ---
-title: Linear Setup
-description: Set up Itervox to automatically resolve Linear issues with AI agents.
+title: Connect Linear
+description: "Let Itervox pick up Linear issues: an API key, the projects and states to watch, and your first run."
 sidebar:
-  order: 3
+  label: Connect Linear
 ---
 
-This guide walks you through connecting Itervox to your Linear workspace so AI agents can pick up issues and resolve them automatically.
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import GuideShot from '../../../components/GuideShot.astro';
 
-## Prerequisites
+Connect Itervox to your Linear workspace and agents pick up the issues you
+move to **Todo**. Each agent works in its own worktree, and Itervox moves the
+issue through your Linear workflow as the run goes.
+
+<GuideShot name="guides/linear-setup/02-board" eager alt="The dashboard board for a Linear project: Backlog ENG-58; Todo ENG-52 and ENG-55; In Progress ENG-49 and ENG-47 running; In Review ENG-42; Done empty" caption="The board of a Linear project: one column per workflow state, issues by their ENG- identifiers." />
+
+<Aside type="tip" title="In short">
+- **You need** a Linear personal API key, the `itervox` binary on your `$PATH`, and a local checkout of the repository agents work in.
+- **Set up** with `itervox init --tracker linear` (or `itervox quickstart` once `LINEAR_API_KEY` is set), then run `itervox`.
+- **Scope** decides which issues agents see: a project, an assignee, labels, or filter groups in **Settings → Tracker Scope**.
+</Aside>
+
+## Before you start
 
 - A Linear workspace with at least one team and project
-- A Linear Personal API key (see below)
-- The `itervox` binary installed and available on your `$PATH`
-- The repository you want agents to work in checked out locally
+- A Linear personal API key (next section)
+- The `itervox` binary installed and on your `$PATH` ([Get started](/getting-started/))
+- The repository you want agents to work in, checked out locally
 
 ## Get a Linear API key
 
+<Steps>
+
 1. Open Linear and go to **Settings → API**.
+
 2. Under **Personal API keys**, click **Create new API key**.
-3. Give the key a descriptive label (e.g. `itervox-local`) and click **Create**.
-4. Copy the key immediately — it will not be shown again.
 
-Store the key in an environment variable rather than hard-coding it:
+3. Give the key a descriptive label (for example `itervox-local`) and click
+   **Create**.
 
-```bash
-export LINEAR_API_KEY="lin_api_xxxxxxxxxxxxxxxxxxxx"
-```
+4. Copy the key now. It will not be shown again.
 
-## Find your project slug
+5. Store it where the daemon reads it, rather than in a settings file:
 
-The project slug identifies which Linear project Itervox should poll. You can find it in two ways:
+   <Tabs syncKey="secret">
+   <TabItem label=".itervox/.env">
 
-1. **From Linear URLs** — it is the short identifier shown in issue prefixes (e.g. issues prefixed `ENG-` belong to the `ENG` project slug)
-2. **From the dashboard** — start the daemon without a `project_slug` and use the web dashboard's project dropdown to browse available projects interactively
+   From the repository root (the command asks for the value and does not
+   echo it):
+
+   ```bash
+   itervox secret set LINEAR_API_KEY
+   ```
+
+   `.itervox/.env` is gitignored and loaded when the daemon starts.
+
+   </TabItem>
+   <TabItem label="Shell">
+
+   ```bash
+   export LINEAR_API_KEY="lin_api_xxxxxxxxxxxxxxxxxxxx"
+   ```
+
+   This works only for an `itervox` started from that same shell.
+
+   </TabItem>
+   </Tabs>
+
+</Steps>
+
+<Aside type="note">
+The key acts as the Linear user who created it. To hand issues to agents by
+assigning them (`assignee: me`, below), create a dedicated "Itervox" Linear
+user and generate the key as that user.
+</Aside>
+
+## Create the workflow
+
+<Steps>
+
+1. From the root of your repository, run:
+
+   ```bash
+   itervox init --tracker linear
+   ```
+
+   It writes `WORKFLOW.md` (the prompt and the agent profiles) and
+   `.itervox/settings.jsonc` (the tracker, agent, workspace and server
+   settings), plus `.itervox/.env` with a placeholder for the key when that
+   file does not exist yet (it never overwrites real credentials).
+
+2. Open `.itervox/settings.jsonc` and check the `tracker` section: the
+   project and the states (next two sections).
+
+3. Run `itervox doctor`. It validates the agent commands, the tracker
+   credentials and the config before the first real dispatch.
+
+</Steps>
+
+`itervox quickstart` does the same in one step and picks Linear by itself
+when `LINEAR_API_KEY` is set ([Get started](/getting-started/#connect-linear-or-github-issues)).
+To change one key without opening the file, use `itervox config set`, for
+example `itervox config set tracker.assignee me`; a running daemon reloads
+the settings file within a few seconds.
 
 ## Scope: project, assignee, labels
 
-What Itervox reads is the **AND** of three optional filters in the `tracker` block:
+What Itervox reads is the **AND** of three optional filters in the `tracker` section:
 
-```yaml
-tracker:
-  kind: linear
-  api_key: $LINEAR_API_KEY
-  project_slug: my-project   # optional: one project (omit for every project)
-  assignee: me               # optional: me (the API key's user), a user id, or an email
-  team: ENG                  # optional, with assignee: only this team (key or id)
-  labels: ["agent", "bot"]   # optional: issues carrying ANY of these labels
+```jsonc
+// .itervox/settings.jsonc
+{
+  "tracker": {
+    "kind": "linear",
+    "api_key": "$LINEAR_API_KEY",
+    "project_slug": "my-project",   // optional: one project (omit for every project)
+    "assignee": "me",               // optional: me (the API key's user), a user id, or an email
+    "team": "ENG",                  // optional, with assignee: only this team (key or id)
+    "labels": ["agent", "bot"]      // optional: issues carrying ANY of these labels
+  }
+}
 ```
 
-- **Only `project_slug`** — that project's issues, exactly as before. **Nothing set** — every project, as before.
-- **Only `assignee`** — the issues assigned to that user in any project of any team the key can read; `team` narrows it to one team. `me` resolves to the API key's own user (Linear's `viewer`): create a dedicated "Itervox" Linear user, generate the key as that user, and assign tickets to it to hand them to the agents; reassign a ticket to take it back. An email resolves through Linear's user list; anything else is a user id. The user is resolved once at startup and on every `WORKFLOW.md` reload, and cached; a user that does not resolve fails the polls (it never widens to every issue).
-- **`project_slug` + `assignee`** — the intersection: that user's issues inside the project (or projects).
-- **`labels`** — ANDed with the above: an issue must carry at least one of the listed labels.
+| Set | Itervox reads |
+|---|---|
+| nothing | every issue the key can read, in every project |
+| `project_slug` | that project's issues |
+| `assignee` | that user's issues in any project of any team the key can read (`team` narrows it to one team) |
+| `project_slug` + `assignee` | the intersection: that user's issues inside the project (or projects) |
+| `labels` with any of the above | only the issues among them carrying at least one of the labels |
+
+- **`assignee: me`** resolves to the API key's own user (Linear's `viewer`): assign tickets to that user to hand them to the agents, and reassign a ticket to take it back. An email resolves through Linear's user list; anything else is a user id. The user is resolved once at startup and on every `WORKFLOW.md` reload, and cached; a user that does not resolve fails the polls (it never widens to every issue).
 - `active_states`, `terminal_states`, `working_state`, `completion_state` and `backlog_states` keep their meaning.
 - Every read uses the same scope: the poll, the tracker store's full and incremental pulls, webhook refreshes, the dependency analyzer's issue set and automation polls.
-- **Leaving the scope mid-run** — an issue reassigned to someone else, whose matching label is removed, or that is moved to another project while an agent works on it: the running worker finishes, no new run (or retry) is dispatched, and the dashboard marks the run "out of scope". Bring it back into scope and it is picked up again.
 - **The agent's own writes** — state moves, comments, the branch name, follow-up issues — never set an assignee, so a run cannot push its own issue out of scope. Follow-up issues an agent creates are unassigned until a person routes them.
-- **At runtime** the dashboard's **Settings → Tracker Scope** card has three independent controls — projects (or all), assignee (anyone, me, or a user from your workspace; resolved before saving) and labels — and saving writes `project_slug`, `assignee` and `labels` to `WORKFLOW.md` (a cleared key is commented out) without a reload. The dashboard header shows the active scope, e.g. `ENG · assigned to me · label: agent`.
 - `itervox doctor` checks that the assignee resolves to a user the key can see (exit 1 if not, or if `team` names no team the key can read) and that the key can read the issues assigned to that user across its teams.
-- `tracker.sync` (the local issue sync) accepts `assignee` and `labels` with its required `project_slug`: they narrow the project it pulls from.
+- `tracker.sync` (the [local issue sync](/guides/local-issues/#sync-with-linear-or-github)) accepts `assignee` and `labels` with its required `project_slug`: they narrow the project it pulls from.
+
+<GuideShot name="guides/linear-setup/01-source-scope" alt="The dashboard header chip: Source Linear, checkout · label: agent, OR, me" caption="The dashboard header names the tracker and the scope it reads." />
+
+### Find your project slug
+
+`project_slug` is the Linear project's slug ID, which Itervox matches
+against the project's `slugId` (the short ID at the end of the project's URL
+in Linear). Issue prefixes such as `ENG-` are team keys, not project slugs.
+You don't have to look it up: start the daemon without a `project_slug`,
+then pick projects on the dashboard (next section), which lists them by name.
+
+### Change the scope on the dashboard
+
+<Steps>
+
+1. Open **Settings** and scroll to **Tracker Scope**, under **Tracker States**.
+
+2. Add conditions with **+ Add condition (AND)…**, and more groups with
+   **+ Add group (OR)**. The pickers offer your projects, teams, labels and
+   users.
+
+3. Check the preview: it counts the issues in the active states that the
+   draft matches, and is refreshed as you edit.
+
+4. Click **Save filter**. The new scope applies at once, with no reload.
+
+</Steps>
+
+<GuideShot name="guides/linear-setup/03-tracker-scope" alt="Settings, Tracker Scope with two groups: Group 1 Projects checkout AND Labels (any of) agent; OR Group 2 Assignee Me; the summary checkout · agent OR me and the preview: 5 issues in the active states match" caption="Settings → Tracker Scope: AND inside a group, OR between groups, and a live count of the issues the draft matches." />
+
+The card shows the keys above as one group. Saving writes `tracker.filter`
+to `.itervox/settings.jsonc` (or `.itervox/settings.local.jsonc` when that
+file already sets one of the keys) and removes `project_slug`, `assignee`,
+`team` and `labels`. The same save removes `tracker.filter` and those keys
+from `WORKFLOW.md`. (A project-only picker takes the card's place only when
+the tracker reports no filter conditions.) The dashboard header shows the
+active scope, for example `my-project · assigned to me · label: agent`, or
+`eng-platform · agent|ai · ¬blocked ¬needs-human  OR  me` for filter groups.
 
 ### Filter groups: AND, OR and NOT
 
-The keys above are one AND of three filters. For anything else — several required labels, excluded labels, OR across fields, teams, priority, states, cycles or milestones — write `tracker.filter` instead (#198): a list of groups, every condition in a group must match, and an issue is read when **any** group matches.
+The keys above are one AND of three filters. For anything else — several required labels, excluded labels, OR across fields, teams, priority, states, cycles or milestones — write `tracker.filter` instead: a list of groups. Every condition in a group must match, and an issue is read when **any** group matches.
 
-```yaml
-tracker:
-  kind: linear
-  api_key: $LINEAR_API_KEY
-  filter:
-    - projects: [eng-platform]        # the agent lane of one project…
-      labels_any: [agent, ai]
-      labels_none: [blocked, needs-human]
-    - assignee: me                    # …OR anything assigned to the bot
-    - teams: [OPS]                    # …OR urgent ops work in the current cycle
-      priority: [1]
-      cycle: current
+```jsonc
+// .itervox/settings.jsonc
+{
+  "tracker": {
+    "kind": "linear",
+    "api_key": "$LINEAR_API_KEY",
+    "filter": [
+      // the agent lane of one project…
+      { "projects": ["eng-platform"], "labels_any": ["agent", "ai"], "labels_none": ["blocked", "needs-human"] },
+      // …OR anything assigned to the bot
+      { "assignee": "me" },
+      // …OR urgent ops work in the current cycle
+      { "teams": ["OPS"], "priority": [1], "cycle": "current" }
+    ]
+  }
+}
 ```
 
 - Conditions: `projects`, `teams` (key or id), `assignee` (`me`, a user id or an email), `labels_any`, `labels_all`, `labels_none`, `priority` (0 none, 1 urgent, 2 high, 3 normal, 4 low), `states` (narrows `active_states`; `working_state` always stays in, so a dispatched issue is not lost), `cycle` (`current` or a cycle id) and `milestone` (a project milestone name). See the [configuration reference](/configuration/#tracker-filter).
 - `filter` replaces `project_slug`, `assignee`, `team` and `labels`; setting both is a config error naming the keys. The legacy keys mean exactly the one group `{projects, assignee, teams (with the assignee), labels_any}`.
 - Itervox compiles the filter to one Linear `IssueFilter` (`{or: [{and: [...]}, ...]}`), so the poll, the store's pulls, the webhook refresh, the dependency analyzer and automation polls read the same issues. `labels_all` requires each label (one `labels.some` per label); `labels_none` keeps unlabelled issues.
-- **Settings → Tracker Scope** is a group builder: add or remove groups, add conditions with pickers fed by your projects, teams, labels and users, with **AND** inside a group and **OR** between groups marked, and a live count of the issues the draft matches (read-only, refreshed as you edit). Saving writes `tracker.filter` to `WORKFLOW.md` as one line and comments the legacy keys out, without a reload. The header summarises it, e.g. `eng-platform · agent|ai · ¬blocked ¬needs-human  OR  me`.
 - `itervox doctor` validates the filter, resolves its assignees and prints how many issues in the active states it matches.
-
-## Initialize WORKFLOW.md
-
-Run the init command from the root of your repository:
-
-```bash
-itervox init --tracker linear
-```
-
-This creates a `WORKFLOW.md` file with YAML front matter and a default Liquid prompt template. Open the file and fill in the required fields.
 
 ## Configure states
 
-Linear workflows are fully customisable, so you need to tell Itervox which states mean "work to do", which mean "finished", and which states to surface in the dashboard.
+Linear workflows are fully customisable, so tell Itervox which states mean
+"work to do", which mean "finished", and which to show on the board. A
+typical `tracker` section:
 
-A typical configuration looks like this:
+```jsonc
+// .itervox/settings.jsonc
+{
+  "tracker": {
+    "kind": "linear",
+    "api_key": "$LINEAR_API_KEY",   // resolved from the environment at runtime
+    "project_slug": "my-project",   // from the previous section
+    // "assignee": "me",            // optional: also only issues assigned to this user
+    // "labels": ["agent"],         // optional: also only issues with any of these labels
 
-```yaml
----
-itervox_schema_version: 2
+    // Issues in these states are picked up
+    "active_states": ["Todo"],
+    // Set when an agent starts working on an issue
+    "working_state": "In Progress",
+    // Set when the agent finishes successfully
+    "completion_state": "In Review",
+    // Never re-dispatched
+    "terminal_states": ["Done", "Cancelled", "Duplicate"],
+    // The leftmost board column(s)
+    "backlog_states": ["Backlog"],
+    // Optional: where issues go when max retries are exhausted
+    "failed_state": "Blocked"
+  },
+  "agent": { "max_concurrent_agents": 3 },
+  "polling": { "interval_ms": 30000 }   // poll every 30 seconds
+}
+```
 
-tracker:
-  kind: linear
-  api_key: $LINEAR_API_KEY        # resolved from env at runtime
-  project_slug: my-project        # the slug from the previous step
-  # assignee: me                  # optional: also only issues assigned to this user
-  # labels: ["agent"]             # optional: also only issues with any of these labels
+The prompt stays in the body of `WORKFLOW.md`, for example:
 
-  # States that trigger agent dispatch (issues in these states get picked up)
-  active_states:
-    - Todo
-
-  # State to transition the issue to when an agent starts working on it
-  working_state: "In Progress"
-
-  # State to transition the issue to when the agent finishes successfully
-  completion_state: "In Review"
-
-  # States that permanently stop the issue from being re-dispatched
-  terminal_states:
-    - Done
-    - Cancelled
-    - Duplicate
-
-  # States shown as the leftmost column(s) in the dashboard (defaults to ["Backlog"])
-  backlog_states:
-    - Backlog
-
-  # State to move issues to when max retries are exhausted (optional)
-  failed_state: "Blocked"
-
-agent:
-  max_concurrent_agents: 3
-
-polling:
-  interval_ms: 30000              # poll every 30 seconds
----
-
+```liquid
 You are an AI agent resolving Linear issue {{ issue.identifier }}: {{ issue.title }}.
 
 {{ issue.description }}
@@ -148,30 +245,41 @@ You are an AI agent resolving Linear issue {{ issue.identifier }}: {{ issue.titl
 Complete the task, push your changes, and open a pull request.
 ```
 
-### State fields reference
-
-| Field | Default | Description |
-|---|---|---|
-| `active_states` | `["Todo", "In Progress"]` | Issues in these states are dispatched to agents |
-| `working_state` | `"In Progress"` | Issue is moved here when an agent starts |
-| `completion_state` | *(empty)* | Issue is moved here on success; leave empty to skip |
-| `terminal_states` | `["Closed", "Cancelled", "Canceled", "Duplicate", "Done"]` | Issues in these states are never re-dispatched |
-| `backlog_states` | `["Backlog"]` | Shown in the leftmost dashboard column(s) |
-| `failed_state` | *(empty)* | Issue is moved here after max retries; leave empty to pause instead |
+**Settings → Tracker States** on the dashboard edits the active, terminal
+and completion states, and applies them without a reload.
 
 ## Run Itervox
 
-From the directory containing `WORKFLOW.md`:
+<Steps>
 
-```bash
-itervox
-```
+1. Check the setup:
 
-Itervox starts polling Linear every `interval_ms` milliseconds. When it finds an issue in an `active_states` state it spawns an agent and transitions the issue to `working_state`.
+   ```bash
+   itervox doctor
+   ```
 
-Open the dashboard at [http://localhost:8090](http://localhost:8090) to watch issues move through the board in real time.
+2. Start the daemon from the directory that holds `WORKFLOW.md`:
 
-## State transition flow
+   ```bash
+   itervox
+   ```
+
+3. Open the dashboard, logged in, from another terminal:
+
+   ```bash
+   itervox open
+   ```
+
+4. Move a small issue to **Todo** in Linear. On the next poll Itervox starts
+   an agent and moves the issue to **In Progress**.
+
+</Steps>
+
+Itervox polls Linear every `polling.interval_ms` milliseconds. When it finds
+an issue in one of the `active_states` it spawns an agent and moves the
+issue to `working_state`.
+
+## How it works
 
 ```
 Backlog  ──(manual move)──►  Todo  ──(Itervox picks up)──►  In Progress
@@ -189,30 +297,97 @@ Backlog  ──(manual move)──►  Todo  ──(Itervox picks up)──►  
                                          Done
 ```
 
+- **You move an issue to an active state**; Itervox does the rest of the
+  moves until **In Review**. A person merges and closes.
+- **An issue that leaves the scope mid-run** — reassigned to someone else,
+  its matching label removed, or moved to another project while an agent
+  works on it: the running worker finishes, no new run (or retry) is
+  dispatched, and the dashboard marks the run "out of scope". Bring it back
+  into scope and it is picked up again.
+- **Itervox never changes an issue's assignee or labels**, so a run never
+  moves its own issue out of scope.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `tracker.active_states` | `["Todo", "In Progress"]` | Issues in these states are dispatched to agents. |
+| `tracker.working_state` | `"In Progress"` | The issue is moved here when an agent starts. |
+| `tracker.completion_state` | *(empty)* | The issue is moved here on success; leave empty to skip. |
+| `tracker.terminal_states` | `["Closed", "Cancelled", "Canceled", "Duplicate", "Done"]` | Issues in these states are never re-dispatched. |
+| `tracker.backlog_states` | `["Backlog"]` | Shown in the leftmost dashboard column(s). |
+| `tracker.failed_state` | *(empty)* | The issue is moved here after max retries; leave empty to pause it instead. |
+| `tracker.project_slug`, `assignee`, `team`, `labels` | *(empty)* | The scope, above. |
+| `tracker.filter` | none | Filter groups, above; replaces the four scope keys. |
+| `polling.interval_ms` | `30000` | How often Itervox polls Linear (`itervox init` writes `60000`). |
+| `agent.max_concurrent_agents` | `10` | How many agents run at once (`itervox init` writes `3`). |
+
+The rest is in the [configuration reference](/configuration/#tracker).
+
 ## Tips
 
 ### Limit concurrency per state
 
-If you want at most one agent running in `In Progress` at any time:
+To run at most one agent in `In Progress` at any time:
 
-```yaml
-agent:
-  max_concurrent_agents: 10
-  max_concurrent_agents_by_state:
-    "In Progress": 1
+```jsonc
+"agent": {
+  "max_concurrent_agents": 10,
+  "max_concurrent_agents_by_state": { "In Progress": 1 }
+}
 ```
 
 ### Set a failed state
 
-Without `failed_state`, issues that exhaust their retry budget are paused — they stay in their current state but Itervox stops dispatching them. Setting `failed_state` gives them a dedicated state so they are easy to find in Linear.
+Without `failed_state`, issues that exhaust their retry budget are paused:
+they stay in their current state, but Itervox stops dispatching them.
+Setting `failed_state` gives them a dedicated state, so they are easy to
+find in Linear.
 
 ### Tune the polling interval
 
-The default is 30 seconds (`30000` ms). For faster feedback during development you can lower it, but be mindful of Linear API rate limits.
+The default is 30 seconds (`30000` ms). For faster feedback during
+development you can lower it, but mind Linear's API rate limits. For changes
+in seconds without polling faster, use [tracker webhooks](/guides/tracker-webhooks/).
 
-```yaml
-polling:
-  interval_ms: 10000  # poll every 10 seconds
+```jsonc
+"polling": { "interval_ms": 10000 }  // poll every 10 seconds
 ```
 
-If Linear does rate-limit Itervox (it answers with HTTP 400 and a `RATELIMITED` error), Itervox reads Linear's published reset time and stops sending requests until then. Queued comments and state changes wait in the outbox, show a **rate limited until HH:MM** chip in the dashboard, and are delivered once the window lifts — never dropped and never posted twice. When the window lifts, writes go ahead of polling reads.
+## Troubleshooting
+
+### Nothing gets picked up
+
+- Check that the issue is in one of `tracker.active_states`, spelled as in
+  Linear.
+- Check the scope: the header chip shows what Itervox reads, and
+  `itervox doctor` prints how many issues in the active states a filter
+  matches.
+- With `assignee`, run `itervox doctor`: it exits 1 when the assignee does
+  not resolve to a user the key can see. Such a user fails the polls; it
+  never widens to every issue.
+
+### A run is marked "out of scope"
+
+The issue left the scope while its agent worked (reassigned, label removed,
+moved to another project). The run finishes, nothing new is dispatched.
+Bring the issue back into scope and it is picked up again.
+
+### The dashboard shows "rate limited until HH:MM"
+
+Linear rate-limited Itervox (it answers with HTTP 400 and a `RATELIMITED`
+error). Itervox reads Linear's published reset time and stops sending
+requests until then. Queued comments and state changes wait in the outbox,
+show a **rate limited until HH:MM** chip in the dashboard, and are delivered
+once the window lifts — never dropped and never posted twice. When the
+window lifts, writes go ahead of polling reads. To use fewer requests, raise
+`polling.interval_ms` or turn on [webhooks](/guides/tracker-webhooks/).
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Pick up tracker changes instantly" href="/guides/tracker-webhooks/" description="Let Linear tell Itervox about a change the moment it happens." />
+  <LinkCard title="Use Markdown files as issues" href="/guides/local-issues/" description="Issue files in the repository, optionally synced with a Linear project." />
+  <LinkCard title="Connect GitHub Issues" href="/guides/github-issues/" description="The same setup for a GitHub repository, where states are labels." />
+  <LinkCard title="Tracker settings" href="/configuration/#tracker" description="Every tracker key, its default and what it does." />
+</CardGrid>

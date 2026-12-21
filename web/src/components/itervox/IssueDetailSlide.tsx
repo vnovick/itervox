@@ -3,8 +3,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import MarkdownPanel from './MarkdownPanel';
 import IssueDetailHeader, { IssueDetailBadges } from './IssueDetailHeader';
 import { IssueBlockerDetails } from './IssueBlockerDetails';
+import { IssueRelatedWork } from './IssueRelatedWork';
 import { IssueReviewThread } from './IssueReviewThread';
 import { IssueOutcomeLine } from './IssueOutcomeLine';
+import { IssuePauseNote } from './PauseNoteLine';
 import { IssueStatusChanges } from './IssueStatusChanges';
 import { IssueReviews } from './IssueReviews';
 import { InputRequiredPanel } from './InputRequiredPanel';
@@ -33,18 +35,16 @@ import {
 import { EMPTY_DEPENDENCY_ATTENTION, EMPTY_STATES } from '../../utils/constants';
 import { IssueNowPanel } from './changes/IssueNowPanel';
 import { IssueDetailTabs, type IssueDetailTab } from './changes/IssueDetailTabs';
+import { IssueDetailTabPanel } from './changes/IssueDetailTabPanel';
+import { OpenCompanionButton } from './plan/OpenCompanionButton';
 import { useIssueDetailTabs } from './changes/useIssueDetailTabs';
 import { useLanesTabRequest } from './changes/useLanesTabRequest';
 import { plainButtonClass } from '../ui/button/buttonRecipe';
 import { focusPathFor } from '../../hooks/useFocusIssue';
 import { Link } from 'react-router';
 
-// #215 — the diff viewer is only loaded when the Changes tab opens.
-const IssueChangesTab = lazy(() => import('./changes/IssueChangesTab'));
 // #251: only a New task has instructions; kept out of the initial bundle.
 const IssueTaskInstructions = lazy(() => import('./IssueTaskInstructions'));
-// The evidence report: loaded only when the Evidence tab opens.
-const IssueEvidenceTab = lazy(() => import('./evidence/IssueEvidenceTab'));
 
 // CORE-070 — tracker.working_state default (internal/config/config.go), used
 // only when the snapshot does not publish workingState (older daemons).
@@ -148,7 +148,12 @@ export default function IssueDetailSlide() {
       monoTitle
       title={issue.identifier}
       onClose={close}
-      titleAccessory={<IssueDetailBadges {...headerProps} />}
+      titleAccessory={
+        <>
+          <IssueDetailBadges {...headerProps} />
+          <OpenCompanionButton identifier={issue.identifier} />
+        </>
+      }
     >
       {/* Title on its own line; the badges sit inline after the identifier. */}
       <IssueDetailHeader {...headerProps} badges={false} />
@@ -156,23 +161,12 @@ export default function IssueDetailSlide() {
       {tabs.length > 0 && <IssueDetailTabs tab={tab} onChange={setTab} tabs={tabs} />}
 
       {tab !== 'details' && tabs.includes(tab) ? (
-        <div
-          className="flex-1 overflow-y-auto px-6 py-4"
-          role="tabpanel"
-          aria-labelledby={`issue-tab-${tab}`}
-        >
-          <Suspense fallback={<p className="text-theme-muted text-sm">Loading {tab}…</p>}>
-            {tab === 'changes' ? (
-              <IssueChangesTab
-                identifier={issue.identifier}
-                live={isRunning}
-                issueState={issue.state}
-              />
-            ) : (
-              <IssueEvidenceTab identifier={issue.identifier} live={isRunning} />
-            )}
-          </Suspense>
-        </div>
+        <IssueDetailTabPanel
+          tab={tab}
+          identifier={issue.identifier}
+          live={isRunning}
+          issueState={issue.state}
+        />
       ) : (
         /* Scrollable body */
         <div className="flex-1 space-y-4 overflow-y-auto px-6 pt-3 pb-5">
@@ -208,6 +202,8 @@ export default function IssueDetailSlide() {
             )}
           </div>
           <IssueOutcomeLine outcome={issue.outcome} />
+          {/* #375 — why it is paused: the reason and a person's note. */}
+          {issue.orchestratorState === 'paused' && <IssuePauseNote identifier={issue.identifier} />}
           {/* Status changes beside decisions; either takes the full width
               when the other has nothing to show. */}
           <div className="flex flex-col gap-3 empty:hidden sm:flex-row sm:items-start [&>*]:min-w-0 [&>*]:flex-1">
@@ -275,6 +271,7 @@ export default function IssueDetailSlide() {
             </div>
           )}
           <IssueBlockerDetails issue={issue} attention={issueAttention} />
+          <IssueRelatedWork identifier={issue.identifier} />
           {/* Description */}
           <div>
             <h4 className="field-label mb-1.5">Description</h4>

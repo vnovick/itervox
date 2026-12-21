@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,11 +31,12 @@ const (
 
 // postedMsg is a chat.postMessage or chat.update the fake Web API got.
 type postedMsg struct {
-	Method  string           `json:"-"`
-	Channel string           `json:"channel"`
-	TS      string           `json:"ts"`
-	Text    string           `json:"text"`
-	Blocks  []map[string]any `json:"blocks"`
+	Method   string           `json:"-"`
+	Channel  string           `json:"channel"`
+	TS       string           `json:"ts"`
+	ThreadTS string           `json:"thread_ts"`
+	Text     string           `json:"text"`
+	Blocks   []map[string]any `json:"blocks"`
 }
 
 // fakeSlack is a fake Socket Mode server and Web API on one httptest
@@ -50,13 +53,22 @@ type fakeSlack struct {
 	// failPosts answers that many chat.postMessage calls with HTTP 500.
 	failPosts atomic.Int64
 
-	mu        sync.Mutex
-	ws        *websocket.Conn
-	posts     []postedMsg
-	updates   []postedMsg
-	responses []string
-	acks      []string
-	seq       int
+	mu         sync.Mutex
+	ws         *websocket.Conn
+	posts      []postedMsg
+	updates    []postedMsg
+	ephemerals []ephemeralMsg
+	responses  []string
+	acks       []string
+	seq        int
+}
+
+// ephemeralMsg is a chat.postEphemeral the fake Web API got.
+type ephemeralMsg struct {
+	Channel  string `json:"channel"`
+	User     string `json:"user"`
+	ThreadTS string `json:"thread_ts"`
+	Text     string `json:"text"`
 }
 
 func newFakeSlack(t *testing.T) *fakeSlack {
@@ -111,6 +123,16 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 			body, _ := io.ReadAll(r.Body)
 			require.NoError(t, json.Unmarshal(body, &m))
 			m.Method = method
+			// Like Slack: a user ID posts in the app's DM with that user, and
+			// the answer names that conversation (D…); chat.update takes the
+			// conversation's ID only.
+			if strings.HasPrefix(m.Channel, "U") || strings.HasPrefix(m.Channel, "W") {
+				if method == "chat.update" {
+					writeAPI(w, map[string]any{"ok": false, "error": "channel_not_found"})
+					return
+				}
+				m.Channel = "D" + m.Channel[1:]
+			}
 			f.mu.Lock()
 			f.seq++
 			if method == "chat.postMessage" {
@@ -120,9 +142,25 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 				f.updates = append(f.updates, m)
 			}
 			f.mu.Unlock()
-			writeAPI(w, map[string]any{"ok": true, "channel": m.Channel, "ts": m.TS})
+			channel := m.Channel
+			if strings.HasPrefix(channel, "U") {
+				channel = "D" + channel[1:] // a user ID posts in the app's DM with them
+			}
+			writeAPI(w, map[string]any{"ok": true, "channel": channel, "ts": m.TS})
 		})
 	}
+	mux.HandleFunc("POST /api/chat.postEphemeral", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testBotToken {
+			writeAPI(w, map[string]any{"ok": false, "error": "invalid_auth"})
+			return
+		}
+		var m ephemeralMsg
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&m))
+		f.mu.Lock()
+		f.ephemerals = append(f.ephemerals, m)
+		f.mu.Unlock()
+		writeAPI(w, map[string]any{"ok": true, "message_ts": "1700000099.000001"})
+	})
 	mux.HandleFunc("POST /respond", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Text string `json:"text"`
@@ -163,10 +201,18 @@ func (f *fakeSlack) snapshot() (posts, updates []postedMsg, responses, acks []st
 
 func (f *fakeSlack) responseURL() string { return f.ts.URL + "/respond" }
 
+// ephemeralsSnapshot returns the ephemeral messages so far.
+func (f *fakeSlack) ephemeralsSnapshot() []ephemeralMsg {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]ephemeralMsg(nil), f.ephemerals...)
+}
+
 // memberCall is one MemberActions.Call a fake member received.
 type memberCall struct {
 	Method, Path string
 	Body         string
+	Caller       string // hub.CallerFrom: the person the call was for
 }
 
 // fakeProject is one member behind fakeMembers.
@@ -178,7 +224,12 @@ type fakeProject struct {
 	approve map[string]bool     // identifier → the pending request is an approval
 	live    map[string]bool     // identifier → a live run
 	reasons map[string][]string // identifier → why a held push needs a person
+	drafts  map[string]any      // identifier → the question's drafted answer (suggest_input)
+	runIDs  map[string]string   // identifier → the run the context names (default "run-"+identifier)
+	asked   map[string]string   // identifier → its pendingRunId (default "run-"+identifier; "" leaves it out, as an older member does)
 	down    atomic.Bool         // the member does not answer
+	refuse  atomic.Bool         // the hub refuses the call (hub.ErrMemberActionRefused)
+	status  atomic.Int32        // the status GET context answers with (0: as usual)
 }
 
 func (p *fakeProject) writes() []memberCall {
@@ -205,7 +256,8 @@ func newFakeMembers(names ...string) *fakeMembers {
 		m.projects[n] = &fakeProject{
 			ref:     hub.MemberRef{Project: n, Workflow: "/work/" + n + "/WORKFLOW.md"},
 			pending: map[string]string{}, approve: map[string]bool{}, live: map[string]bool{},
-			reasons: map[string][]string{},
+			reasons: map[string][]string{}, drafts: map[string]any{},
+			runIDs: map[string]string{}, asked: map[string]string{},
 		}
 	}
 	return m
@@ -235,10 +287,13 @@ func (m *fakeMembers) Member(project string) (hub.MemberRef, bool) {
 	return p.ref, true
 }
 
-func (m *fakeMembers) Call(_ context.Context, ref hub.MemberRef, method, path string, body any) (int, []byte, error) {
+func (m *fakeMembers) Call(ctx context.Context, ref hub.MemberRef, method, path string, body any) (int, []byte, error) {
 	p := m.project(ref.Project)
 	if p == nil || p.ref.Workflow != ref.Workflow {
 		return 0, nil, hub.ErrMemberActionRefused
+	}
+	if p.refuse.Load() {
+		return 0, nil, fmt.Errorf("%w: no route table for project %q", hub.ErrMemberActionRefused, ref.Project)
 	}
 	if p.down.Load() {
 		return 0, nil, errors.New("connection refused")
@@ -249,25 +304,61 @@ func (m *fakeMembers) Call(_ context.Context, ref hub.MemberRef, method, path st
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.calls = append(p.calls, memberCall{Method: method, Path: path, Body: string(raw)})
+	p.calls = append(p.calls, memberCall{Method: method, Path: path, Body: string(raw), Caller: hub.CallerFrom(ctx)})
 	parts := strings.Split(path, "/") // "", api, v1, issues|sessions, id, verb
 	switch {
 	case method == http.MethodGet && len(parts) == 6 && parts[3] == "issues" && parts[5] == "context":
+		if s := p.status.Load(); s != 0 {
+			return int(s), []byte(`{"error":{"code":"refused"}}`), nil
+		}
 		id := parts[4]
 		q, ok := p.pending[id]
 		if !ok && !p.live[id] {
 			return http.StatusNotFound, []byte(`{"error":{"code":"no_run_context"}}`), nil
 		}
-		resp, _ := json.Marshal(map[string]any{"identifier": id, "run": map[string]any{
-			"runId": "run-" + id, "live": p.live[id], "pendingInput": q, "pendingApproval": p.approve[id],
+		runID, ok := p.runIDs[id]
+		if !ok {
+			runID = "run-" + id
+		}
+		run := map[string]any{
+			"runId": runID, "live": p.live[id], "pendingInput": q, "pendingApproval": p.approve[id],
 			"pendingReasons": p.reasons[id],
-		}})
+		}
+		asked, ok := p.asked[id]
+		if !ok {
+			asked = "run-" + id
+		}
+		if q != "" && asked != "" {
+			run["pendingRunId"] = asked
+		}
+		if d, ok := p.drafts[id]; ok && q != "" {
+			run["suggestion"] = d
+		}
+		resp, _ := json.Marshal(map[string]any{"identifier": id, "run": run})
 		return http.StatusOK, resp, nil
 	case method == http.MethodPost && len(parts) == 6 && parts[3] == "issues" && parts[5] == "provide-input":
 		delete(p.pending, parts[4])
+		delete(p.drafts, parts[4])
 		return http.StatusAccepted, []byte(`{"ok":true}`), nil
 	case method == http.MethodPost && len(parts) == 6 && parts[3] == "sessions" && parts[5] == "message":
 		return http.StatusAccepted, []byte(`{"message":{}}`), nil
+	case method == http.MethodPost && len(parts) == 6 && parts[3] == "issues" && parts[5] == "cancel":
+		if !p.live[parts[4]] {
+			return http.StatusNotFound, []byte(`{"error":{"code":"not_running"}}`), nil
+		}
+		delete(p.live, parts[4])
+		return http.StatusOK, []byte(`{"cancelled":true}`), nil
+	case method == http.MethodPost && path == "/api/v1/halt":
+		var stopped []string
+		for id, live := range p.live {
+			if live {
+				stopped = append(stopped, id)
+			}
+		}
+		slices.Sort(stopped)
+		clear(p.live)
+		resp, _ := json.Marshal(map[string]any{"dispatchPaused": map[string]any{"active": true, "halt": true, "stopped": stopped}})
+		return http.StatusOK, resp, nil
 	}
 	return http.StatusNotFound, nil, nil
 }

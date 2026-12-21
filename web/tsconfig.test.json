@@ -4,6 +4,6 @@
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo",
     "types": ["vitest/globals"]
   },
-  "include": ["src"],
+  "include": ["src", "packages/*/src"],
   "exclude": []
 }

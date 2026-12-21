@@ -100,13 +100,14 @@ func TestRestackNotEligibleWithoutIdentifier(t *testing.T) {
 func TestMarkRestackConflictParksTheIssueForAHuman(t *testing.T) {
 	o := &Orchestrator{cfg: newRestackCfg("main")}
 	st := restackState()
-	iss := domain.Issue{ID: "id-2", Identifier: "ENG-2"}
+	iss := domain.Issue{ID: "id-2", Identifier: "ENG-2", ProjectSlug: "checkout"}
 
 	o.markRestackConflict(&st, iss, time.Now())
 
 	entry := st.InputRequiredIssues["ENG-2"]
 	require.NotNil(t, entry, "a conflicted restack must be visible to an operator")
 	assert.Equal(t, "id-2", entry.IssueID)
+	assert.Equal(t, "checkout", entry.ProjectSlug)
 	assert.Contains(t, entry.Context, "conflict")
 	assert.Contains(t, entry.Context, "branch is unchanged",
 		"the operator must be told the rebase was aborted, not left half-applied")

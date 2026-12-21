@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -31,6 +32,10 @@ import (
 // The pause persists to dispatch_paused.json through the ledger writer, so a
 // restart or a WORKFLOW.md reload stays paused; a pause whose Until has
 // passed ends on the first tick after it.
+//
+// A halt (#375, halt.go) is this pause with Halt set, plus every running
+// worker cancelled at once. A plain pause never downgrades a halt, and a
+// halt never expires.
 
 // DispatchPause is the daemon-wide dispatch pause.
 type DispatchPause struct {
@@ -41,6 +46,15 @@ type DispatchPause struct {
 	Until time.Time `json:"until,omitzero"`
 	// PausedAt is when the pause began.
 	PausedAt time.Time `json:"pausedAt,omitzero"`
+	// Halt marks a halt (#375): the pause began by cancelling every running
+	// worker, and only a resume ends it.
+	Halt bool `json:"halt,omitempty"`
+	// By names who halted (the API principal, or the person a hub action
+	// names), redacted; empty for a plain pause.
+	By string `json:"by,omitempty"`
+	// Stopped lists the identifiers of the workers the halt cancelled
+	// (bounded to maxHaltStopped).
+	Stopped []string `json:"stopped,omitempty"`
 }
 
 // EventSetDispatchPause pauses or resumes all dispatch (#213).
@@ -60,9 +74,15 @@ var errLoopNotRunning = errors.New("orchestrator: event loop is not running")
 
 type dispatchPauseRequest struct {
 	pause  bool
+	halt   bool   // #375: also cancel every running worker
+	by     string // who halted
 	reason string
 	until  time.Time
-	reply  chan DispatchPause
+	// resumeOwn makes a resume conditional (#375): it applies only to a
+	// plain pause, never a halt, whose reason starts with it. The loop
+	// decides on the pause it holds when the request arrives.
+	resumeOwn string
+	reply     chan DispatchPause
 }
 
 // dispatchPauseFileVersion is the dispatch_paused.json envelope version.
@@ -93,6 +113,24 @@ func (o *Orchestrator) PauseDispatch(ctx context.Context, reason string, until t
 // Safe from any goroutine; returns the (inactive) pause.
 func (o *Orchestrator) ResumeDispatch(ctx context.Context) (DispatchPause, error) {
 	return o.setDispatchPause(ctx, dispatchPauseRequest{})
+}
+
+// errResumeOwnNoPrefix is returned by ResumeOwnDispatchPause without a
+// reason prefix, which would match an operator's pause.
+var errResumeOwnNoPrefix = errors.New("orchestrator: an own-pause resume needs its reason prefix")
+
+// ResumeOwnDispatchPause ends the dispatch pause only while it is a plain
+// pause whose reason starts with reasonPrefix, for a program that resumes
+// the pause it set itself (the low-disk guard). It never ends a halt (#375:
+// only ResumeDispatch does), nor a pause or a halt that replaced the
+// caller's own after it read the state, because the event loop checks the
+// pause it holds. Safe from any goroutine; returns the pause the loop
+// left.
+func (o *Orchestrator) ResumeOwnDispatchPause(ctx context.Context, reasonPrefix string) (DispatchPause, error) {
+	if reasonPrefix == "" {
+		return DispatchPause{}, errResumeOwnNoPrefix
+	}
+	return o.setDispatchPause(ctx, dispatchPauseRequest{resumeOwn: reasonPrefix})
 }
 
 // setDispatchPause sends the request to the loop and waits for its answer.
@@ -129,9 +167,16 @@ func (o *Orchestrator) applySetDispatchPause(ctx context.Context, state *State, 
 	if req == nil {
 		return
 	}
-	if req.pause {
+	switch {
+	case req.halt:
+		o.haltDispatch(state, req.reason, req.by, now)
+	case req.pause:
 		o.pauseDispatch(state, req.reason, req.until, now)
-	} else {
+	case req.resumeOwn != "":
+		if cur := state.DispatchPaused; cur.Active && !cur.Halt && strings.HasPrefix(cur.Reason, req.resumeOwn) {
+			o.resumeDispatch(ctx, state, "operator")
+		}
+	default:
 		o.resumeDispatch(ctx, state, "operator")
 	}
 	if req.reply != nil {
@@ -139,8 +184,13 @@ func (o *Orchestrator) applySetDispatchPause(ctx context.Context, state *State, 
 	}
 }
 
-// pauseDispatch sets the pause and records it. Event loop only.
+// pauseDispatch sets the pause and records it. A halt stays as it is: a
+// plain pause (the low-disk guard's, an operator's) never downgrades it.
+// Event loop only.
 func (o *Orchestrator) pauseDispatch(state *State, reason string, until time.Time, now time.Time) {
+	if state.DispatchPaused.Halt {
+		return
+	}
 	next := DispatchPause{Active: true, Reason: sanitizeFailureMessage(reason), PausedAt: now.UTC()}
 	if !until.IsZero() {
 		next.Until = until.UTC()
@@ -226,7 +276,12 @@ func (o *Orchestrator) loadDispatchPauseFromDisk(state State) State {
 	}
 	if env.Active {
 		state.DispatchPaused = env.DispatchPause
-		slog.Warn("orchestrator: all dispatch is paused (restored)", "reason", env.Reason, "until", env.Until)
+		if env.Halt {
+			state.DispatchPaused.Until = time.Time{} // a halt never expires
+			slog.Warn("orchestrator: halted (restored) — nothing starts until resumed", "reason", env.Reason, "by", env.By)
+		} else {
+			slog.Warn("orchestrator: all dispatch is paused (restored)", "reason", env.Reason, "until", env.Until)
+		}
 	}
 	return state
 }

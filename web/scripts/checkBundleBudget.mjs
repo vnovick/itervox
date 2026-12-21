@@ -26,8 +26,19 @@ export const BUDGET = {
    * window page, the Lanes view (its React Flow diagram is a lazy chunk)
    * and the local-models profile field together reach ~2261 KiB; 2320 KiB
    * leaves room without hiding a regression the size of a new dependency.
+   * Raised from 2320 KiB for the plan & review companion: its page, the
+   * Plan view and the flow diagram (~33 KiB, all lazy; React Flow stays in
+   * its shared chunk) took the total to ~2335 KiB.
+   * Raised from 2380 KiB for crew mode: @itervox/pixel-crew (the sprite
+   * atlas and animator with the board, ~12 KiB; the Floor engine in its own
+   * lazy FloorPanel chunk, ~28 KiB) took the total to ~2396 KiB.
+   * Raised from 2420 KiB for #375: the tree before it already measured
+   * ~2423 KiB, and the halt (its confirm, the halted banner, the pause notes,
+   * the phone's project halt and issue pause, ~12 KiB, mostly lazy) takes the
+   * total to ~2436 KiB; 2460 KiB leaves room without hiding a regression the
+   * size of a new dependency.
    */
-  totalJsBytes: 2320 * KB,
+  totalJsBytes: 2460 * KB,
   /**
    * The entry script plus its modulepreloads from index.html (before #211:
    * 499,682). Raised from 520 KiB with the total: the visual refresh's shell
@@ -67,6 +78,21 @@ export const BUDGET = {
       name: 'IssueChangesTab',
       pattern: /^IssueChangesTab-[\w-]+\.js$/,
       maxBytes: 120 * KB,
+      forbid: ['react-flow__', '@xyflow'],
+    },
+    {
+      // Plan & review companion: the Plan view (issue detail's Plan tab and
+      // the companion) loads React Flow only with a flow (PlanFlow chunk).
+      name: 'PlanView',
+      pattern: /^PlanView-[\w-]+\.js$/,
+      maxBytes: 24 * KB,
+      forbid: ['react-flow__', '@xyflow'],
+    },
+    {
+      // The companion page itself: lazy, never a carrier of React Flow.
+      name: 'Companion',
+      pattern: /^Companion-[\w-]+\.js$/,
+      maxBytes: 32 * KB,
       forbid: ['react-flow__', '@xyflow'],
     },
     {

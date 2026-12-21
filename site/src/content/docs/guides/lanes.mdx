@@ -1,26 +1,43 @@
 ---
-title: Lanes
-description: An agent may change what CI checks, never how CI checks. How Itervox sorts every push into the human, second_opinion and auto lanes, holds pipeline changes for your approval, refuses to merge them, and how to apply the same rule in CI with itervox referee lanes.
+title: Hold pipeline changes for a person
+description: A push that changes how CI checks the work waits for your approval and is never merged by an agent; everything else goes through.
 sidebar:
-  order: 11
+  label: Lanes
 ---
 
+import { Aside, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
 import GuideFlow from '../../../components/GuideFlow.astro';
 import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
 
-An agent asked to fix a red build has two ways to make it green. It can fix
-the code, or it can add `continue-on-error: true` to
-`.github/workflows/ci.yml`. To git, both are an ordinary push to the issue
-branch. Lanes tell them apart:
+An agent asked to fix a red build can fix the code, or it can quietly weaken
+the check. Lanes tell the two apart: a push that changes how CI checks the
+work waits for you, and everything else goes through. They are part of the
+[guardrails](/guides/guardrails/) and on by default.
+
+<GuideShot
+  name="guides/lanes/06-lanes-view"
+  eager
+  alt="The Changes tab's Lanes view for DEMO-1, against origin/main, 4 files, highest lane Human: internal/cart/cart_test.go in Auto; go.sum in Second opinion, matched go.sum; .github/workflows/ci.yml (matched .github/**, with the finding at line 24, continue-on-error: true) and Makefile in Human; all flowing into a Pull request waiting for your approval that Itervox will not merge; below, Why this needs a person lists the finding and each file's rule"
+  caption="The Lanes view of a held push: each changed file in its lane, the rule that put it there, and why the change needs a person."
+/>
+
+<Aside type="tip" title="In short">
+- Nothing to set up: the default human lane holds CI workflows, test and coverage config, `WORKFLOW.md`, `.itervox/` and the `Makefile`.
+- A held push shows as **Pipeline change** in **Needs attention**. Reply `approve` to let that one push through; any other reply refuses it.
+- `merge_pr` never merges a human-lane change. Lanes are guidance: protect CI files with branch protection and CODEOWNERS review too.
+</Aside>
+
+To git, a fix in the code and a `continue-on-error: true` added to
+`.github/workflows/ci.yml` are both an ordinary push to the issue branch.
+Lanes tell them apart with one rule:
 
 > An agent may change **what** CI checks, never **how** CI checks.
 
 A fix, a new test, a new lint finding: that is what CI checks, and the push
 goes through. A workflow file, the test runner's config, a coverage threshold:
-that is how CI checks, and a human looks first.
-
-Lanes are part of the [guardrails](/guides/guardrails/) and on by default. To
-see them stop a real pipeline edit on your machine, run the
+that is how CI checks, and a human looks first. To see lanes stop a real
+pipeline edit on your machine, run the
 [pipeline-guard demo](/guides/pipeline-guard-demo/).
 
 ## The three lanes
@@ -51,15 +68,26 @@ test sections cannot be told apart from their dependency lists.
 
 ## Configure
 
-```yaml
-guardrails:
-  lanes:
-    human: [".github/**", ".gitlab-ci.yml", ".circleci/**", ".itervox/**", "!.itervox/handoff/**",
-            "WORKFLOW.md", "CODEOWNERS", ".github/CODEOWNERS", "jest.config.*", "vitest.config.*",
-            "pytest.ini", ".coveragerc", "codecov.yml", ".golangci.yml", "Makefile",
-            "tox.ini", "scripts/ci/**"]       # your own
-    second_opinion: ["internal/auth/**", "migrations/**"]
-```
+<Steps>
+
+1. Open your `WORKFLOW.md`. The `guardrails` block lives in its front matter.
+
+2. Under `guardrails.lanes`, copy the default `human` list and add your own
+   files (a list replaces the default):
+
+   ```yaml
+   guardrails:
+     lanes:
+       human: [".github/**", ".gitlab-ci.yml", ".circleci/**", ".itervox/**", "!.itervox/handoff/**",
+               "WORKFLOW.md", "CODEOWNERS", ".github/CODEOWNERS", "jest.config.*", "vitest.config.*",
+               "pytest.ini", ".coveragerc", "codecov.yml", ".golangci.yml", "Makefile",
+               "tox.ini", "scripts/ci/**"]       # your own
+       second_opinion: ["internal/auth/**", "migrations/**"]
+   ```
+
+3. Run `itervox doctor` and read its **Lanes** section ([below](#check-your-lanes)).
+
+</Steps>
 
 - Leave `human` out to keep the default.
 - Setting `human` **replaces** the default, so copy it to keep it.
@@ -81,30 +109,6 @@ A pattern that names no path, or does not parse, is a startup error.
 change applies from the next reload. See the
 [`guardrails` reference](/configuration/#guardrails).
 
-## How a push is classified
-
-The guardrails put a `pre-push` hook on every run Itervox starts. For each
-ref the agent pushes, the hook lists the changed files through git
-(`git diff --name-only -z --no-renames`) and looks each one up in the lanes.
-
-- **A branch the remote already has:** the files that changed since the
-  remote tip *and* that differ from the base branch. Merging the base branch
-  in, as the guardrails tell agents to do, does not count as changing what the
-  base changed.
-- **A new branch:** the files that differ from its merge base with the base
-  branch. The base is the pull request's base (the blocker's branch for a
-  [stacked PR](/guides/stacked-prs/), else `workspace.base_branch`), then
-  `agent.base_branch`, `origin/HEAD`, `origin/main` and `main`. The first one
-  found wins.
-- **Renames** count as a deletion plus an addition, so moving a workflow file
-  away is caught too.
-- **If the files cannot be listed,** the push is treated as human lane.
-
-The lanes come from the policy the daemon writes for the run, built from the
-daemon's own `WORKFLOW.md` and settings files. An edit to `WORKFLOW.md` or
-`.itervox/` on the issue branch does not change the lanes of that run; it is
-itself a human-lane change.
-
 ## A held push: Pipeline change
 
 A human-lane push is held like an [approval command](/guides/guardrails/#approving-a-deploy).
@@ -112,9 +116,42 @@ It shows as **Pipeline change** on the dashboard (in the Needs-attention row
 and the issue's Now panel), in the desktop app, on your phone and as a tracker
 comment, with the files it changes (up to ten, then "and N more"):
 
-> Pipeline change: the agent wants to push changes to `.github/workflows/ci.yml` (`git push origin refs/heads/itervox/eng-1`)
+> Pipeline change: the agent wants to push changes to `.github/workflows/ci.yml` (`git push origin refs/heads/itervox/demo-1`)
 
-It also says **why**, concretely, with file and line:
+<Steps>
+
+1. In **Needs attention**, click **Reply** on the **Pipeline change** row.
+   (**Open** shows the issue's Now panel with the files.)
+
+2. Read why it needs a person, or click **Open the Lanes view** to see each
+   file in its lane ([below](#the-lanes-view)).
+
+3. Reply `approve` to let **that** push through once. To refuse it, write
+   why, such as "fix the code, not the pipeline": the agent is told your reply.
+
+4. Click **Reply & Resume Agent**, or **Dismiss** to refuse it without a
+   reason.
+
+</Steps>
+
+<GuideFlow title="A pipeline change, from the held push to the code fix">
+  <GuideShot name="guides/lanes/01-needs-attention" alt="Needs attention panel with one row: DEMO-1, Pipeline change: the agent wants to push changes to .github/workflows/ci.yml, awaiting reply, with Reply and Open buttons" caption="The held push appears in Needs attention on the dashboard, with the files and the git command." />
+  <GuideShot name="guides/lanes/02-issue-now-panel" alt="The issue's Now panel: the agent is pushing the branch, Waiting for approval, a Pipeline change badge listing .github/workflows/ci.yml and Makefile, the Open the Lanes view link, and the changed files" caption="The issue's Now panel says what the run waits for and lists the pipeline files." />
+  <GuideShot name="guides/lanes/03-approve" alt="The Needs-attention row opened for reply: the Pipeline change notice with its two files and the Open the Lanes view link, and the reply box containing approve" caption="Reply approve to let this one push through. Itervox still will not merge the pull request." />
+  <GuideShot name="guides/lanes/04-reject-with-reason" alt="The same reply box with the text: Rejected: fix the code, not the pipeline. The CI config stays as it is." caption="Or reject it with a reason. The agent is told your reply." />
+  <GuideShot name="guides/lanes/05-agent-fixes-the-code" alt="The Now panel after the rejection: the agent is fixing the total in cart.go and leaving the CI config as it is; changed files are cart.go and cart_test.go" caption="The agent fixes the code instead. A push that only changes code takes the auto lane and goes through." />
+</GuideFlow>
+
+- New commits ask again: an approval lets one push through, once.
+- Any other reply, or dismissing it, refuses the push.
+- The agent cannot answer its own request.
+- A tmux session started with **New session** has no approval channel: the
+  push is refused and the agent is told to ask you.
+
+While the push waits, the run's idle timeout is suspended, so the agent is not
+failed for being quiet. `agent.turn_timeout_ms` still bounds the wait.
+
+**Why it needs a person.** The request says so concretely, with file and line:
 
 > Why this needs a person:
 > - `.github/workflows/ci.yml:10`: failure ignored in a CI workflow (continue-on-error / allow_failure: true) (`ci_continue_on_error`)
@@ -140,30 +177,53 @@ The list is bounded (twenty reasons kept, eight shown, then "and N more"),
 each field is clipped, and secrets are redacted before anything leaves the
 daemon. The text names the file, the line and the rule, never the added
 line itself: that line is shown only to operator and admin tokens, in the
-dashboard's approval card and the Lanes view. The same list is in the tracker comment, the dashboard card, the
-[Slack message](/guides/slack/) (which links straight to the issue's
-[Lanes view](/guides/now-and-changes/#lanes-view)) and
-[`itervox watch`](/guides/terminal/) (the first three; `--json` has them all).
-Findings are a reading aid, not the reason the push is held: the path decides
-the lane.
+dashboard's approval card and the Lanes view. The same list is in the tracker
+comment, the dashboard card, the [Slack message](/guides/slack/) (which links
+straight to the issue's [Lanes view](/guides/now-and-changes/#lanes-view))
+and [`itervox watch`](/guides/terminal/) (the first three; `--json` has them
+all). Findings are a reading aid, not the reason the push is held: the path
+decides the lane.
 
-- Reply `approve` to let **that** push through once. New commits ask again.
-- Any other reply, or dismissing it, refuses the push. The agent is told your
-  reply, so "fix the code, not the pipeline" reaches it.
-- The agent cannot answer its own request.
-- A tmux session started with **New session** has no approval channel: the
-  push is refused and the agent is told to ask you.
+### The Lanes view
 
-While the push waits, the run's idle timeout is suspended, so the agent is not
-failed for being quiet. `agent.turn_timeout_ms` still bounds the wait.
+The issue's Changes tab has a **Files | Lanes** switch. **Lanes** draws the
+worktree's changes against the base in the three lane columns, with the
+pattern behind each file, the audit findings with their line, the pull
+request (or the two of a [stack split](#stack-split-code-and-pipeline-as-two-pull-requests))
+and the same "why this needs a person" list. Click a file to open its diff.
 
-<GuideFlow title="A pipeline change, from the held push to the code fix">
-  <GuideShot name="guides/lanes/01-needs-attention" alt="Needs attention panel with one row: DEMO-1, Pipeline change: the agent wants to push changes to .github/workflows/ci.yml, awaiting reply, with Reply and Open buttons" caption="The held push appears in Needs attention on the dashboard, with the files and the git command." />
-  <GuideShot name="guides/lanes/02-issue-now-panel" alt="The issue's Now panel: the agent is pushing the branch, Waiting for approval, a Pipeline change badge listing .github/workflows/ci.yml and Makefile, and the changed files" caption="The issue's Now panel says what the run waits for and lists the pipeline files." />
-  <GuideShot name="guides/lanes/03-approve" alt="The Needs-attention row opened for reply: the Pipeline change notice with its two files, and the reply box containing approve" caption="Reply approve to let this one push through. Itervox still will not merge the pull request." />
-  <GuideShot name="guides/lanes/04-reject-with-reason" alt="The same reply box with the text: Rejected: fix the code, not the pipeline. The CI config stays as it is." caption="Or reject it with a reason. The agent is told your reply." />
-  <GuideShot name="guides/lanes/05-agent-fixes-the-code" alt="The Now panel after the rejection: the agent is fixing the total in cart.go and leaving the CI config as it is; changed files are cart.go and cart_test.go" caption="The agent fixes the code instead. A push that only changes code takes the auto lane and goes through." />
-</GuideFlow>
+- A held push's approval card has **Open the Lanes view**.
+- The Slack message links to `?issue=<id>&lanes=1`, which opens the issue
+  straight on **Changes → Lanes**.
+- The data is `GET /api/v1/issues/{identifier}/lanes` (viewer scope; a
+  finding's added line needs operator). See
+  [Lanes view](/guides/now-and-changes/#lanes-view).
+
+<GuideVideo name="lanes/held-push-lanes-view" title="A held push in the Lanes view" caption="A push that changes CI is held for a person; the Lanes view shows each file’s lane and the finding, with file and line, that put it there." />
+
+## How a push is classified
+
+The guardrails put a `pre-push` hook on every run Itervox starts. For each
+ref the agent pushes, the hook lists the changed files through git
+(`git diff --name-only -z --no-renames`) and looks each one up in the lanes.
+
+- **A branch the remote already has:** the files that changed since the
+  remote tip *and* that differ from the base branch. Merging the base branch
+  in, as the guardrails tell agents to do, does not count as changing what the
+  base changed.
+- **A new branch:** the files that differ from its merge base with the base
+  branch. The base is the pull request's base (the blocker's branch for a
+  [stacked PR](/guides/stacked-prs/), else `workspace.base_branch`), then
+  `agent.base_branch`, `origin/HEAD`, `origin/main` and `main`. The first one
+  found wins.
+- **Renames** count as a deletion plus an addition, so moving a workflow file
+  away is caught too.
+- **If the files cannot be listed,** the push is treated as human lane.
+
+The lanes come from the policy the daemon writes for the run, built from the
+daemon's own `WORKFLOW.md` and settings files. An edit to `WORKFLOW.md` or
+`.itervox/` on the issue branch does not change the lanes of that run; it is
+itself a human-lane change.
 
 ## Merging: merge_pr refuses
 
@@ -256,6 +316,7 @@ the issue, the pipeline one included, by the issue's lane (`lane_human`).
 The code's own lane holds only for the commit the split pushed (kept as
 `lowerSha` in the record): `merge_pr` reads the pull request's head
 (`gh pr view --json headRefOid`) and merges it with `--match-head-commit`.
+A head that is another commit is refused with `head_moved`; ask again.
 Once anything else reaches `<branch>-code` (the pipeline pull request merged
 into it first, a push by hand), it is judged by the issue's lane, which a
 split's pipeline files make `lane_human`.
@@ -302,7 +363,11 @@ It shows the globs in effect (`(default)` when a lane is not set, `off` for
 an empty list), warns when the human lane or the guardrails are off, and warns
 when a [signed check](/guides/signed-checks/) runs a command whose definition
 (`Makefile`, `package.json`, `tox.ini`, a script by relative path, …) is
-outside the human lane. None of this changes the exit code.
+outside the human lane. None of this changes the exit code. The
+[guardrails guide](/guides/guardrails/#check-the-lanes-with-itervox-doctor)
+lists every file doctor looks for.
+
+<GuideVideo name="cli/doctor" title="itervox doctor: permissions and lanes" caption="The Permissions, Lanes and Packs sections of itervox doctor: which profiles run with full permissions, the default human and second-opinion lanes." />
 
 ## In CI: itervox referee lanes
 
@@ -322,6 +387,8 @@ itervox referee lanes --base origin/main [--head HEAD] [--policy .referee.yml] [
 | `20` | `human` |
 | `2` | an error (bad ref, malformed policy); never `0` |
 
+<GuideVideo name="cli/referee-lanes" title="referee lanes and audit" caption="A lockfile change needs a second opinion (exit 10); a CI file change needs a human (exit 20), and referee audit names the line that weakens the check." />
+
 Its policy is `.referee.yml`, **read from the base ref**
 (`git show <base>:.referee.yml`), never from the branch being judged. A pull
 request that edits the policy is judged by the old one, and the policy file is
@@ -340,14 +407,14 @@ pull requests.
 
 ## Known limits
 
-:::caution[Guidance, not a sandbox]
+<Aside type="caution" title="Guidance, not a sandbox">
 Lanes see only pushes that go through the guardrail hook. An agent that runs
 git by an absolute path, pushes through the GitHub or GitLab API with its own
 token, or whose branch is edited on the web is not classified. `merge_pr`
 decides on the recorded pushes; it does not re-read the pull request's file
 list. **Branch protection and CODEOWNERS review on your remote** are the real
 wall. Lanes keep honest agents honest; they are not a substitute.
-:::
+</Aside>
 
 - Lanes are path patterns. A test-runner setting inside a file that is not in
   the human lane (`package.json`'s `jest` key, `pyproject.toml`'s
@@ -361,3 +428,60 @@ wall. Lanes keep honest agents honest; they are not a substitute.
   hook. The [`itervox hook`](/guides/guardrails/#interactive-sessions-itervox-hook)
   PreToolUse hook asks before an edit of a human-lane file in your own Claude
   Code session (Codex: denies).
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `guardrails.lanes.human` | the [default human lane](#the-three-lanes) | A push that changes one of these waits for a human; `merge_pr` never merges the issue's pull request. `[]` turns the lane off. |
+| `guardrails.lanes.second_opinion` | the dependency lockfiles | The push goes through; `merge_pr` waits for an approving reviewer on another backend. `[]` turns the lane off. |
+| `guardrails.lanes.split` | `false` | Offers a change that touches both lanes as two stacked pull requests. Needs `push: daemon` and `verify`. |
+| `guardrails.enabled` | `true` | Lanes apply only while the guardrails are on. |
+
+`guardrails` goes in the `WORKFLOW.md` front matter. See the
+[`guardrails` reference](/configuration/#guardrails) for the rest.
+
+## Troubleshooting
+
+### A push that only fixes code was held
+
+One of its files is in the human lane, or the changed files could not be
+listed (then the push is held for safety). A rename counts as a deletion plus
+an addition, so moving a workflow file counts. Open the issue's **Lanes**
+view to see each file's lane and the pattern behind it.
+
+### The held push says "reasons unavailable"
+
+The daemon could not recompute the reasons, for example from a commit it does
+not have. The listed files still decide the lane: review them in the Lanes
+view before you answer.
+
+### merge_pr refuses with `lane_human` after I approved the push
+
+That is by design: approving lets the push through, and merging a pipeline
+change stays with a person. Merge the pull request yourself.
+
+### merge_pr refuses with `lane_second_opinion`
+
+It waits for an approving verdict from a reviewer whose backend did not write
+the change, recorded after the last second-opinion push. Add a reviewer on
+another backend, such as a [cross-review](/guides/cross-review/) profile.
+
+### merge_pr refuses a stack split's lower pull request with `head_moved`
+
+Its head is no longer the commit the split pushed. Ask again; once anything
+else reached `<branch>-code`, the issue's lane decides.
+
+### `lanes.split: true` does nothing
+
+It needs a profile with `push: daemon` (the daemon logs a startup warning
+otherwise) and that profile's `verify` checks.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Guardrails" href="/guides/guardrails/" description="Pushes only to the issue branch, no self-merge, approvals for risky commands." />
+  <LinkCard title="Signed checks" href="/guides/signed-checks/" description="Itervox runs your checks itself and signs the result." />
+  <LinkCard title="Check agent pull requests in CI" href="/guides/referee/" description="The same lanes as a CI check, for any agent harness." />
+  <LinkCard title="Pipeline guard demo" href="/guides/pipeline-guard-demo/" description="Watch an agent stopped from editing the pipeline it was asked to fix." />
+</CardGrid>

@@ -74,6 +74,12 @@ type ReviewContinueRequest struct {
 
 // ReviewContinueInput is what the daemon queues for the next run.
 type ReviewContinueInput struct {
+	// Plan is an approved plan rendered for the run's handoff dir
+	// (issueplan.RenderHandoff); "" for a review.
+	Plan string
+	// PlanChecks are the approved plan's checks; each becomes required
+	// evidence (plan-1, …) for the issue's later worker runs.
+	PlanChecks   []string
 	Note         string
 	Comments     []ReviewContinueComment
 	MoveToActive bool

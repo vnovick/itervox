@@ -1,38 +1,29 @@
 ---
-title: Your phone (web app and push)
-description: Install the hub as a web app on your phone, pair it with a QR code, get push notifications, and answer, approve, steer and pause from there — on your LAN, over Tailscale or through your own tunnel.
+title: Use Itervox on your phone
+description: Install the dashboard as an app and get a push notification when an agent needs you.
+sidebar:
+  label: Your phone
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import GuideFlow from '../../../components/GuideFlow.astro';
 import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
 
-The [hub](/guides/hub/) (v0.2.9, #231) works on a phone: an installable web
-app with a layout made for it, and Web Push notifications when an agent needs
-you. It is free and runs entirely on your machine. Your phone talks to your
-hub directly, so it has to reach it: on your **LAN**, over **Tailscale**, or
-through **your own tunnel**. The paid Itervox relay removes the tunnel: with
-it, your phone reaches your hub from anywhere with no network setup. Nothing
-on this page needs it.
+The [hub](/guides/hub/) works on a phone: an installable web app with a
+layout made for it, and push notifications when an agent needs you. Answer
+questions, approve held pushes, steer a running agent and pause dispatch
+from wherever you are. It runs entirely on your machine: your phone talks to
+your hub directly, on your **LAN**, over **Tailscale**, or through **your
+own tunnel**.
 
-## What the phone shows
+<GuideShot name="itervox-hub-phone" eager alt="The hub on a phone: the Needs you list with one card per waiting issue across projects, each with Answer, and the Needs you, Projects and This phone tabs" caption="The hub on your phone: what needs you, across every project." />
 
-- **Needs you** (`/hub/m`, the app's start page): every project's agents
-  waiting for an answer — questions and guardrail approvals — and recent
-  failed runs, oldest first.
-- **Projects**: every project on the hub with its health and counts.
-- **An issue** (`/hub/p/{project}/m/{issue}`): what the run is doing now,
-  the question with a reply box, or **Approve** and **Reject** for a
-  guardrail approval, the steering chips and a message box for a running
-  agent, and **Pause dispatch** / **Resume dispatch** for the project. These
-  are the dashboard's own controls over the project's API through the hub,
-  with your phone's token's scope.
-- **This phone**: turn notifications on, and see or remove every device the
-  hub pushes to.
-
-The full dashboard is one tap away on every page.
-
-<GuideShot name="itervox-hub-phone" alt="The hub on a phone: the Needs you list with one card per waiting issue across projects" caption="The hub on your phone: what needs you, across every project." />
-
-<GuideShot name="itervox-phone-dashboard" alt="A project dashboard on a phone: the status bar, New task, and Needs attention with a reply, a review and a paused row, above the live counters" caption="One project's dashboard at phone width." />
+<Aside type="tip" title="In short">
+- **First, let the phone reach the hub.** Push notifications and installing the app need https: Tailscale or your own tunnel. Plain http on your LAN does the rest.
+- **Pair the phone** from the hub's **Phones** view with a QR code. The phone gets its own operator token.
+- **Turn on notifications** in the app's **This phone** tab.
+</Aside>
 
 ## 1. Let the phone reach the hub
 
@@ -41,22 +32,24 @@ notifications and installing the app need **https** (browsers allow service
 workers only on https or `localhost`), so the Tailscale and tunnel routes are
 the ones that give you everything.
 
-### Tailscale (recommended)
+<Tabs syncKey="phone-route">
+<TabItem label="Tailscale (recommended)">
 
-With [Tailscale](https://tailscale.com) on the Mac and the phone, publish the
-hub on your tailnet with a real certificate:
+With [Tailscale](https://tailscale.com) on the computer and the phone,
+publish the hub on your tailnet with a real certificate:
 
 ```bash
 tailscale serve --bg 8089
 ```
 
-The hub is now at `https://<machine>.<tailnet>.ts.net/hub/` on every device in
-your tailnet and nowhere else. The hub keeps listening on loopback; nothing
-else changes. (Binding the hub to the machine's Tailscale address,
+The hub is now at `https://<machine>.<tailnet>.ts.net/hub/` on every device
+in your tailnet and nowhere else. The hub keeps listening on loopback;
+nothing else changes. (Binding the hub to the machine's Tailscale address,
 `"hub": {"bind": "100.x.y.z"}`, also works, but over plain http: no push and
 no install.)
 
-### Your own tunnel
+</TabItem>
+<TabItem label="Your own tunnel">
 
 Any tunnel or reverse proxy that serves https and forwards to
 `127.0.0.1:8089` works, for example
@@ -72,67 +65,186 @@ exposes nothing without them. Put access control in front of it too
 (Cloudflare Access, an IP allow-list) if you can; see
 [Remote access](/guides/remote-access/) for the trade-offs.
 
-### LAN
+</TabItem>
+<TabItem label="LAN">
 
 `"hub": {"bind": "0.0.0.0"}` in `~/.itervox/settings.jsonc` listens on every
 interface (restart the daemons); the phone opens
-`http://<your-mac's-LAN-address>:8089/hub/m`. Use it only on a network you
-trust. Over plain http the phone layout, replies, approvals, steering and
-pause all work, but the browser will not install the app or take push
-notifications. For those, put an https reverse proxy with a certificate the
-phone trusts in front of the hub, or use Tailscale.
+`http://<your-computer's-LAN-address>:8089/hub/m`.
+
+<Aside type="caution">
+Use it only on a network you trust.
+</Aside>
+
+Over plain http the phone layout, replies, approvals, steering and pause all
+work, but the browser will not install the app or take push notifications.
+For those, put an https reverse proxy with a certificate the phone trusts in
+front of the hub, or use Tailscale.
+
+</TabItem>
+</Tabs>
 
 ## 2. Pair the phone
 
-On the computer, open the hub dashboard (`/hub/`) with an **admin** hub token
-and choose **Phones**:
+<Steps>
 
-1. Set **Hub address on the phone** to the address from step 1 (for
-   example `https://my-mac.tailnet.ts.net`). It defaults to the address the
-   page is open at, which is wrong if that is `127.0.0.1`.
-2. Choose **Show pairing QR code** and scan it with the phone's camera.
-3. On the phone, name the device and tap **Pair**.
+1. On the computer, open the hub dashboard (`/hub/`) with an **admin** hub
+   token and choose **Phones**.
 
-The phone exchanges the one-time code for **its own operator token**, kept on
-the phone, and opens the app. A code works once and expires after **10
+2. Set **Hub address on the phone** to the address from step 1, for example
+   `https://my-mac.tailnet.ts.net`. It defaults to the address the page is
+   open at, which is wrong if that is `127.0.0.1`.
+
+3. Choose **Show pairing QR code** and scan it with the phone's camera.
+
+   <GuideShot name="guides/phone/06-phones-pairing" alt="The hub's Phones view: the hub address set to https://hub.example.com, a pairing QR code with its expiry and link, and Paired devices with Revoke" caption="Hub → Phones: the pairing QR code for the address the phone reaches, and the paired devices." />
+
+4. On the phone, name the device and tap **Pair**.
+
+   <GuideShot name="guides/phone/07-pair-this-device" alt="The phone's Pair this device with the hub screen: a device name field and Pair" caption="On the phone: name the device and tap Pair." />
+
+</Steps>
+
+The phone exchanges the one-time code for **its own operator token**, kept
+on the phone, and opens the app. A code works once and expires after **10
 minutes**; it travels in the link's `#fragment`, so no server or proxy logs
-it. Wrong codes are throttled. **Paired devices** on the same page lists every
-paired phone; **Revoke** stops its token at once and removes its push
-notifications. `itervox token list --hub` shows device tokens as
-`device: <name>`, and `itervox token revoke --hub <id>` works too.
+it. Wrong codes are throttled.
 
 No QR scanner? Copy the link under the code into the phone, or create an
-operator hub token by hand (`itervox token create --hub --name phone
---scope operator --expires 30d`) and paste it on the phone's sign-in screen.
+operator hub token by hand and paste it on the phone's sign-in screen:
+
+```bash
+itervox token create --hub --name phone --scope operator --expires 30d
+```
 
 ## 3. Install the app
 
-- **iPhone (iOS 16.4 or later):** open the hub in Safari, tap **Share →
-  Add to Home Screen**, then open Itervox from the Home Screen. Push works
-  only from the installed app.
-- **Android:** Chrome offers **Install app** (or **Add to Home screen**) in
-  its menu.
+<Tabs syncKey="phone-os">
+<TabItem label="iPhone">
+
+iOS 16.4 or later. Open the hub in Safari, tap **Share → Add to Home
+Screen**, then open Itervox from the Home Screen. Push works only from the
+installed app.
+
+</TabItem>
+<TabItem label="Android">
+
+Chrome offers **Install app** (or **Add to Home screen**) in its menu.
+
+</TabItem>
+</Tabs>
 
 ## 4. Turn on notifications
 
-In the app, open **This phone**, keep or change the device name and tap
-**Notify this device**, then allow notifications. The hub sends Web Push
-through your browser's push service (Apple, Google, Mozilla or Microsoft):
+<Steps>
+
+1. In the app, open **This phone**.
+
+2. Keep or change the device name and tap **Notify this device**.
+
+3. Allow notifications when the phone asks.
+
+</Steps>
+
+<GuideShot name="guides/phone/05-this-phone" alt="This phone: a device name field, Notify this device, and the hub's push devices with Remove" caption="This phone: turn on notifications for this device, or remove one the hub pushes to." />
+
+To check the whole path, use **Send test** for the push channel in the hub's
+[notification settings](/guides/hub/#notifications).
+
+## Answer, approve and steer from the phone
+
+The phone app has these pages:
+
+- **Needs you** (`/hub/m`, the app's start page): every project's agents
+  waiting for an answer — questions, guardrail approvals and pushes held as
+  [pipeline changes](/guides/lanes/), with the files they change — and
+  recent failed runs, oldest first.
+- **Projects**: every project on the hub with its health and counts. With
+  an operator token, each project that runs agents has **Halt**, which
+  stops every agent in that project now (it asks first, with an optional
+  reason; see [Halt](/guides/pause-and-feed/#halt-stop-every-agent-now)).
+  A halted project says so, with the reason.
+- **An issue** (`/hub/p/{project}/m/{issue}`): what the run is doing now,
+  the question with a reply box, or **Approve** and **Reject** for a
+  guardrail approval, the steering chips and a message box for a running
+  agent, **Pause this issue** for a running agent (it stops that agent and
+  asks for an optional reason), and **Pause dispatch** / **Resume dispatch**
+  for the project. These are the dashboard's own controls over the
+  project's API through the hub, with your phone's token's scope.
+- **This phone**: turn notifications on, and see or remove every device the
+  hub pushes to.
+
+<GuideVideo name="phone/phone-tour" title="The hub on your phone" caption="Needs you across every project: answer a question, approve a held push, then Projects and This phone." />
+
+<GuideFlow title="On the phone">
+  <GuideShot name="guides/phone/03-answer-a-question" alt="DEMO-21 on a phone: the agent's question with a reply box, Reply & Resume Agent, the Now card, and the steering chips" caption="An issue's page: the question with a reply box, what the run is doing now, and steering." />
+  <GuideShot name="guides/phone/04-approve-a-pipeline-change" alt="DEMO-31 on a phone: a pipeline change waiting for approval, the CI file it changes, and Approve and Reject" caption="A guardrail approval: Approve or Reject the held push from the phone." />
+  <GuideShot name="guides/phone/02-projects" alt="Projects on a phone: acme-shop, acme-api and acme-docs with their health and counts" caption="Projects: every project on the hub with its health and counts." />
+</GuideFlow>
+
+The full dashboard is one tap away on every page (**Full dashboard**).
+
+<GuideShot name="itervox-phone-dashboard" alt="A project dashboard on a phone: the status bar, New task, and Needs attention with a reply, a review and a paused row, above the live counters" caption="One project's full dashboard at phone width." />
+
+## How it works
 
 - **What a push carries:** the kind, the project, the issue, a short
   redacted title ("ENG-12 needs input") and a link into the app. Never agent
   output, a question's text or a command. Tapping it opens the issue's page.
-- **Encrypted end to end** (RFC 8291): the push service sees only ciphertext.
-  The hub signs its requests with a key it generated on first use,
+- **How it travels:** the hub sends Web Push through your browser's push
+  service (Apple, Google, Mozilla or Microsoft), **encrypted end to end**
+  (RFC 8291): the push service sees only ciphertext. The hub signs its
+  requests with a key it generated on first use,
   `~/.itervox/hub/push_vapid.pem` (`0600`, never leaves the machine).
 - **What is sent, and when,** is the hub's [notification
   settings](/guides/hub/#notifications): the `push` channel in the matrix,
   per project and kind, with snooze and digests. Questions and guardrail
   approvals arrive at once; the other kinds you turn on come as digests.
-- Devices are kept in `~/.itervox/hub/push_subscriptions.json` (`0600`). A
-  device whose subscription the push service drops, or whose token is
-  revoked, is removed. **Send test** for the push channel in the hub's
-  notification settings checks the whole path.
+- **Devices** are kept in `~/.itervox/hub/push_subscriptions.json` (`0600`).
+  A device whose subscription the push service drops, or whose token is
+  revoked, is removed.
+- **Paired phones** are listed under **Paired devices** on the hub's
+  **Phones** page; **Revoke** stops a phone's token at once and removes its
+  push notifications. `itervox token list --hub` shows device tokens as
+  `device: <name>`, and `itervox token revoke --hub <id>` works too.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `hub.bind` | `127.0.0.1` | The address the hub listens on. `0.0.0.0` for the LAN, your Tailscale address for plain-http Tailscale. Put it in `~/.itervox/settings.jsonc` and restart the daemons. |
+| `hub.port` | `8089` | The hub's port. |
+| `server.allowed_origins` | none | Origins of a dashboard hosted elsewhere (below). |
+
+Which kinds reach the phone is set in the hub's
+[notification settings](/guides/hub/#notifications). Every key is in the
+[configuration reference](/configuration/#hub).
+
+## Troubleshooting
+
+### The browser does not offer to install the app, or notifications never arrive
+
+Both need https. Over plain http (a LAN bind, or a Tailscale address) the
+phone layout works, but the browser will not install the app or take push
+notifications. Use `tailscale serve` or an https tunnel. On iPhone, push
+works only from the app installed with **Add to Home Screen**.
+
+### The QR code opens 127.0.0.1 on the phone
+
+**Hub address on the phone** defaults to the address the page is open at.
+Set it to the address the phone reaches (step 1), then show a new code.
+
+### The pairing link does not work
+
+A code works once and expires after 10 minutes. Choose **New code** on the
+**Phones** page and scan again.
+
+### A lost phone
+
+Open **Phones** on the hub and **Revoke** it, or run
+`itervox token revoke --hub <id>` (`itervox token list --hub` shows it as
+`device: <name>`). Its token stops at once and its push notifications are
+removed.
 
 ## A dashboard hosted elsewhere
 
@@ -161,3 +273,12 @@ for example) and talk to your hub:
 - Routes: [`/hub/api/v1/push/...`, `/hub/api/v1/pairing`, `/hub/api/v1/devices`](/api-reference/#hub)
 - `server.allowed_origins`: [Configuration](/configuration/#server)
 - Hub tokens and notification settings: [The hub](/guides/hub/)
+
+## Related
+
+<CardGrid>
+  <LinkCard title="See every project in one place" href="/guides/hub/" description="The hub the phone talks to: tokens, notifications and the proxy." />
+  <LinkCard title="Reach your dashboard from anywhere" href="/guides/remote-access/" description="Tailscale, SSH tunnels and reverse proxies, safely." />
+  <LinkCard title="Answer agents from Slack" href="/guides/slack/" description="The same questions and approvals in your own Slack app." />
+  <LinkCard title="Answer agents that are waiting on you" href="/guides/needs-you/" description="Needs you on the dashboard: questions, approvals and reviews." />
+</CardGrid>

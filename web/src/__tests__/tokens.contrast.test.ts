@@ -1,5 +1,6 @@
-// CORE-071 — WCAG 2.x contrast for the design tokens in src/index.css.
-// Reads the stylesheet itself so a token edit that regresses contrast fails
+// CORE-071 — WCAG 2.x contrast for the design tokens, which live in the
+// @itervox/ui package (packages/ui/tokens.css) the dashboard imports. Reads
+// the stylesheets themselves so a token edit that regresses contrast fails
 // here, not in a manual audit. AA: 4.5:1 for text, 3:1 for UI components.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -8,9 +9,13 @@ import { describe, expect, it } from 'vitest';
 // node:fs / node:path are untyped under tsconfig.test.json, hence the explicit
 // `: string` annotations. Vitest runs from web/ (same convention as schemas.parity.test.ts).
 const SRC: string = resolve(process.cwd(), 'src');
-const css: string = readFileSync(resolve(SRC, 'index.css'), 'utf8');
+const UI: string = resolve(process.cwd(), 'packages/ui');
+const tokensCss: string = readFileSync(resolve(UI, 'tokens.css'), 'utf8');
+const surfacesCss: string = readFileSync(resolve(UI, 'surfaces.css'), 'utf8');
+const tailwindCss: string = readFileSync(resolve(UI, 'adapters/tailwind.css'), 'utf8');
+const indexCss: string = readFileSync(resolve(SRC, 'index.css'), 'utf8');
 
-function block(selector: string): string {
+function block(selector: string, css: string): string {
   const start = css.indexOf(selector);
   if (start === -1) throw new Error(`selector not found: ${selector}`);
   const open = css.indexOf('{', start);
@@ -24,9 +29,10 @@ function tokens(body: string): Record<string, string> {
   return out;
 }
 
-const dark = tokens(block(":root,\n[data-theme='dark'] {"));
-const light = { ...dark, ...tokens(block("[data-theme='light'] {")) };
-const theme = tokens(block('@theme {'));
+const dark = tokens(block(":root,\n[data-theme='dark'] {", tokensCss));
+const light = { ...dark, ...tokens(block("[data-theme='light'] {", tokensCss)) };
+// Tailwind theme values: the package's token mappings plus the dashboard's own.
+const theme = { ...tokens(block('@theme {', tailwindCss)), ...tokens(block('@theme {', indexCss)) };
 const THEMES = { dark, light } as const;
 
 type RGB = [number, number, number];
@@ -114,9 +120,9 @@ function glowPeaks(t: Record<string, string>): Record<string, RGB> {
   };
 }
 
-/** `.pill-<tone>` from index.css → its background and text tokens. */
+/** `.pill-<tone>` from the package's surfaces.css → its background and text tokens. */
 function pillTokens(tone: string): { bg: string; fg: string } {
-  const body = block(`.pill-${tone} {`);
+  const body = block(`.pill-${tone} {`, surfacesCss);
   const bg = /background:\s*var\((--[\w-]+)\)/.exec(body)?.[1];
   const fg = /color:\s*var\((--[\w-]+)\)/.exec(body)?.[1];
   if (!bg || !fg) throw new Error(`.pill-${tone} must use var() tokens`);
@@ -266,7 +272,7 @@ describe('tokens.contrast', () => {
       });
 
       it('sidebar count pill (.nav-count) meets 4.5:1', () => {
-        const body = block('.nav-count {');
+        const body = block('.nav-count {', indexCss);
         const bg = /background:\s*var\((--[\w-]+)\)/.exec(body)?.[1] ?? '';
         const fg = /color:\s*var\((--[\w-]+)\)/.exec(body)?.[1] ?? '';
         expect(ratio(solid(t, fg), solid(t, bg))).toBeGreaterThanOrEqual(4.5);
@@ -294,7 +300,7 @@ describe('tokens.contrast', () => {
     // .console-surface is translucent: composite it over each theme's page
     // colour, then measure the dark tokens it scopes (data-theme="dark") on
     // the bare console, on a card inside it and on a soft pill fill.
-    const body = block('.console-surface {');
+    const body = block('.console-surface {', indexCss);
     const fill = /background:\s*(rgba\([^)]+\))/.exec(body)?.[1] ?? '';
     for (const page of [solid(light, '--bg'), solid(dark, '--bg')]) {
       const consoleBg = over(parse(fill), page);
@@ -349,4 +355,17 @@ describe('data series tokens', () => {
       expect(theme['--color-theme-series-1']).toBe('var(--series-1)');
     });
   }
+});
+
+// A page that sets no data-theme (the desktop app's own pages) follows the
+// system setting: tokens.css repeats the light block under
+// prefers-color-scheme. The copy must stay exact (`make ui-drift` checks it
+// too).
+describe('system-setting light theme', () => {
+  it("is the [data-theme='light'] block, token for token", () => {
+    const media = tokensCss.slice(tokensCss.indexOf('@media (prefers-color-scheme: light) {'));
+    const system = tokens(block(':root:not([data-theme]) {', media));
+    expect(Object.keys(system).length).toBeGreaterThan(40);
+    expect(system).toEqual(tokens(block("[data-theme='light'] {", tokensCss)));
+  });
 });

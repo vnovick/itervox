@@ -9,6 +9,7 @@ import (
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/memory"
 	"github.com/vnovick/itervox/internal/playbook"
+	"github.com/vnovick/itervox/internal/related"
 	"github.com/vnovick/itervox/internal/rules"
 )
 
@@ -61,6 +62,10 @@ type runHandle struct {
 	// with (the project brief, knowledge.PromptBrief form), "" for none.
 	// Set by startRun before the worker starts and never changed.
 	knowledgeBrief string
+	// related is the related-work block the run was dispatched with
+	// (docs/design/manager.md §3), picked by startRun from the index cache;
+	// empty for none. Set before the worker starts and never changed.
+	related related.Block
 	// usage is the run's latest cumulative usage, recorded by its worker
 	// after every turn whatever the turn's outcome (#136). The worker's exit
 	// carries it, so the event loop settles a run's final usage even when
@@ -101,6 +106,10 @@ type runHandle struct {
 	// Read by the event loop only, never changed: renaming or deleting the
 	// profile mid-run does not change it.
 	stallMs int
+	// prStart is what the worker measured on the run's pull request before
+	// its first turn (#389, run_pr_heads.go): written once by the worker,
+	// read by its own deliverExit. The event loop never reads it.
+	prStart atomic.Pointer[runPRStart]
 }
 
 // runUsage is a run's cumulative usage at the end of its latest turn (#136).
@@ -198,6 +207,9 @@ type RunRecord struct {
 	// (docs/design/packs.md §8); empty for a project profile.
 	Pack         string
 	PackLockHash string
+	// PRLane is the PR lane whose run this is (#389), from the RunEntry;
+	// empty for every other run. The run's exit ends the lane's run.
+	PRLane string
 }
 
 // IsReviewer reports whether the recorded run was a reviewer.
@@ -227,6 +239,10 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 	// The project brief: read from disk like the rules and memory, part
 	// of the prompt version when present.
 	h.knowledgeBrief = o.resolveRunKnowledge(entry)
+	// Related work (manager.md §3): picked from the index's cache, never a
+	// wait; part of the prompt version and the run's record when present.
+	h.related = o.resolveRunRelated(state, entry)
+	entry.RelatedIDs = h.related.IDs()
 	// #186: the prompt version this run is dispatched with.
 	// Packs (docs/design/packs.md §8): the pack the profile came from.
 	// cfg.Packs is load-time (not a cfgMu field).
@@ -235,6 +251,7 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 	}
 	pc := o.runPromptComponents(entry, h.rules, h.memory, h.playbook.Playbook.Block(), h.taskBlock)
 	pc.knowledge = h.knowledgeBrief
+	pc.related = h.related.Text
 	entry.PromptDigest, entry.PromptParts = pc.digest()
 	// Approval integrity: what governs the run now, to compare at its exit;
 	// a change since the previous dispatch is raised while runs are active.
@@ -248,8 +265,10 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 		state.LatestRun[entry.Issue.ID] = RunRecord{
 			ID: h.id, Identifier: entry.Issue.Identifier, Kind: entry.Kind, ProfileName: entry.ProfileName,
 			Backend: entry.Backend, RulesHash: used.Hash, RuleIDs: used.IDs,
-			Pack: entry.Pack, PackLockHash: entry.PackLockHash,
+			Pack: entry.Pack, PackLockHash: entry.PackLockHash, PRLane: entry.PRLane,
 		}
+		// #389: a lane's run is the lane's run in flight from here.
+		notePRLaneRunStarted(state, entry.PRLane, h.id, entry.Issue.ID, entry.StartedAt)
 	}
 	entry.RunID = h.id
 	entry.SessionID = h.id
@@ -384,7 +403,7 @@ func finishedRun(state State, live *RunEntry, ev OrchestratorEvent) (RunRecord, 
 		return RunRecord{
 			ID: live.RunID, Identifier: live.Issue.Identifier, Kind: live.Kind, ProfileName: live.ProfileName,
 			Backend: live.Backend, Stopped: recorded && rec.Stopped, Exited: recorded && rec.Exited,
-			RulesHash: live.RulesHash, RuleIDs: live.RuleIDs,
+			RulesHash: live.RulesHash, RuleIDs: live.RuleIDs, PRLane: live.PRLane,
 		}, true
 	}
 	return rec, recorded

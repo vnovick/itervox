@@ -1,31 +1,60 @@
 ---
-title: Remote Access & Mobile Dashboard
-description: How to access the Itervox dashboard from your phone or another machine — LAN bind, SSH tunnel, Tailscale, and Piko (self-hosted reverse tunnel).
+title: Reach your dashboard from anywhere
+description: Open your dashboard from another machine or your phone, safely.
 sidebar:
-  order: 4
+  label: Remote access
 ---
 
-By default Itervox binds the HTTP server to `127.0.0.1:8090` — only reachable
-from the same machine that runs the daemon. To view the dashboard from your
-phone or another computer, you have five options.
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import GuideShot from '../../../components/GuideShot.astro';
 
-:::caution
+By default the daemon serves the dashboard on `127.0.0.1`, so only the
+machine that runs it can open it. To use it from your phone or another
+computer, pick one of five ways in: your LAN, an SSH tunnel, Tailscale,
+ngrok, or Piko (a reverse tunnel you host yourself). Every way keeps the
+dashboard behind its API token.
+
+<GuideShot name="guides/security/04-sign-in" eager alt="The Sign in to Itervox screen: an API token field, Remember on this device, the message Server requires an API token, and Sign in" caption="Without a token, the dashboard asks for one; Remember on this device keeps it in localStorage." />
+
+<Aside type="tip" title="In short">
+- **A token guards every bind, loopback included.** Pin your own in `.itervox/.env` so it survives restarts.
+- **Pick a way in:** Tailscale for your own devices anywhere, an SSH tunnel to a server, the LAN at home, ngrok or Piko for a public URL.
+- **Open the tokenised URL once** on each device; the dashboard keeps the token and removes it from the address bar.
+</Aside>
+
+## Pin a stable token
+
+<Aside type="caution">
 **Bearer-token auth is on by default, on every bind — including `127.0.0.1`.**
-Itervox does not try to infer whether a bind address is "safe"; a loopback
-daemon sitting behind a tunnel or reverse proxy (exactly what most of the
-options below set up) is just as internet-exposed as one bound to `0.0.0.0`.
-So unless you set `server.allow_unauthenticated: true`, the daemon always
-auto-generates an ephemeral token at startup, prints a one-time dashboard URL
-with `?token=...` when stderr is a terminal (headless, it writes the token to
-`<logs-dir>/api-token` instead — see [The API token](#the-api-token)), and requires that bearer token on every request. Pinning a
-fixed token in `.itervox/.env` (loaded automatically) is recommended so the
-token — and any bookmark or shortcut that carries it — stays stable across
-restarts, rather than needing to be re-copied every time:
+Itervox does not guess whether a bind address is "safe": a loopback daemon
+behind a tunnel or reverse proxy (exactly what most of the ways below set up)
+is just as exposed as one bound to `0.0.0.0`.
+</Aside>
 
-```bash
-# .itervox/.env
-ITERVOX_API_TOKEN=$(openssl rand -hex 32)
-```
+Unless you set `server.allow_unauthenticated: true`, the daemon generates an
+ephemeral token at startup and requires it on every request. Pin a fixed
+token instead, so the token — and any bookmark or shortcut that carries it —
+stays the same across restarts:
+
+<Steps>
+
+1. Generate a random token and save it in `.itervox/.env`, which the daemon
+   loads by itself:
+
+   ```bash
+   openssl rand -hex 32 | itervox secret set ITERVOX_API_TOKEN
+   ```
+
+   The file then holds a line `ITERVOX_API_TOKEN=<64 hex characters>`. To
+   change it later, add `--replace`.
+
+2. Restart `itervox`.
+
+3. Open the dashboard once on each device with the token in the address,
+   `http://<host>:<port>/?token=<your-token>`. The dashboard stores the
+   token and strips it from the address bar.
+
+</Steps>
 
 All API requests — including the web dashboard's fetch calls and SSE streams —
 require an `Authorization: Bearer <token>` header. The dashboard handles this
@@ -40,154 +69,174 @@ for you:
    the token, stores it in `sessionStorage`, and strips it from the URL bar.
 3. After that, every request and SSE connection sends the bearer header
    automatically. If the token is missing, rejected, or the session ends
-   (closing the tab), you'll see a login screen that accepts the token via a
-   paste input. Tick **Remember on this device** to persist it in
+   (closing the tab), you see a login screen that accepts the token via a
+   paste input. Tick **Remember on this device** to keep it in
    `localStorage` instead of `sessionStorage`.
 
-For scripted access (curl, other backends), attach the header manually:
+For scripted access (curl, other programs), attach the header yourself:
 
 ```bash
 curl -H "Authorization: Bearer $ITERVOX_API_TOKEN" http://localhost:8090/api/v1/state
 ```
-:::
 
----
+## Choose a way in
 
-## Option 1 — LAN bind (same WiFi)
+The examples use port `8090`. With `server.port: 0` (what `itervox init`
+writes) the OS picks a free port, so set a fixed one before you point a
+tunnel or a bookmark at the daemon: `itervox config set server.port 8090`.
 
-The simplest path. Edit your `WORKFLOW.md`:
+<Tabs syncKey="remote-way">
+<TabItem label="LAN">
 
-```yaml
-server:
-  host: 0.0.0.0
-  port: 8090
-```
+The simplest path, for devices on the same Wi-Fi.
 
-Restart `itervox`. The dashboard is now reachable from any device on the same
-network. Find your laptop's LAN IP:
+<Steps>
 
-```bash
-# macOS / Linux
-ipconfig getifaddr en0      # Wi-Fi on macOS
-hostname -I                  # Linux
-```
+1. Bind to every interface, in `.itervox/settings.jsonc`:
 
-On your phone, browse to `http://<laptop-ip>:8090/?token=<your-token>` — this
-matches the URL the daemon prints at startup. The dashboard will capture the
-token on first load and strip it from the URL.
+   ```jsonc
+   "server": { "host": "0.0.0.0", "port": 8090 }
+   ```
 
-**Pros:** zero setup, works on home/office WiFi, real-time SSE streaming.
-**Cons:** only works on the same network. Doesn't survive when your phone
-leaves WiFi or your laptop sleeps.
+2. Restart `itervox`.
 
----
+3. Find your computer's LAN IP:
 
-## Option 2 — SSH tunnel (developer-friendly)
+   ```bash
+   # macOS / Linux
+   ipconfig getifaddr en0      # Wi-Fi on macOS
+   hostname -I                 # Linux
+   ```
 
-If you're already SSHing into a machine that runs Itervox, forward the port:
+4. On your phone, open `http://<laptop-ip>:8090/?token=<your-token>`. This
+   matches the URL the daemon prints at startup. The dashboard captures the
+   token on first load and strips it from the URL.
 
-```bash
-ssh -L 8090:localhost:8090 user@remote-host
-```
+</Steps>
 
-Then browse to `http://localhost:8090` in your local browser. On iOS/Android,
-apps like Termius and Blink Shell support port forwarding.
+**Pros:** zero setup, works on home or office Wi-Fi, real-time streaming.
+**Cons:** only works on the same network. Doesn't survive your phone leaving
+the Wi-Fi or your laptop sleeping.
+
+</TabItem>
+<TabItem label="SSH tunnel">
+
+If you already SSH into the machine that runs Itervox, forward the port.
+
+<Steps>
+
+1. From your computer:
+
+   ```bash
+   ssh -L 8090:localhost:8090 user@remote-host
+   ```
+
+2. Browse to `http://localhost:8090` in your local browser.
+
+</Steps>
+
+On iOS and Android, apps like Termius and Blink Shell support port
+forwarding.
 
 **Pros:** familiar to developers, no daemon config changes needed.
-**Cons:** mobile SSH clients are awkward; the tunnel dies when the SSH session
-disconnects.
+**Cons:** mobile SSH clients are awkward; the tunnel dies when the SSH
+session disconnects.
 
----
+</TabItem>
+<TabItem label="Tailscale">
 
-## Option 3 — Tailscale (recommended for remote work)
+[Tailscale](https://tailscale.com) is a zero-config WireGuard mesh VPN.
+Recommended for remote work.
 
-[Tailscale](https://tailscale.com) is a zero-config WireGuard mesh VPN. Install
-it on both your laptop and your phone, log into the same account, and your
-phone can reach the laptop directly via its `<laptop-name>.<tailnet>.ts.net`
-hostname — from anywhere in the world.
+<Steps>
 
-```yaml
-# WORKFLOW.md
-server:
-  host: 0.0.0.0   # bind to all interfaces — Tailscale handles auth + encryption
-  port: 8090
-```
+1. Install Tailscale on your laptop and your phone, and log in to the same
+   account. Your phone can now reach the laptop by its
+   `<laptop-name>.<tailnet>.ts.net` hostname, from anywhere.
 
-On your phone: `http://laptop.tail-scale-name.ts.net:8090/?token=<your-token>`
-on first visit. The dashboard captures the token and subsequent visits work
-without the query parameter.
+2. Bind to every interface, in `.itervox/settings.jsonc` (Tailscale handles
+   the encryption between your devices):
+
+   ```jsonc
+   "server": { "host": "0.0.0.0", "port": 8090 }
+   ```
+
+3. Restart `itervox`.
+
+4. On your phone, open `http://laptop.tail-scale-name.ts.net:8090/?token=<your-token>`
+   once. The dashboard captures the token and later visits work without the
+   query parameter.
+
+</Steps>
 
 **Pros:** works from anywhere, end-to-end encrypted, no port forwarding, no
-public exposure. NAT-traversal is automatic.
-**Cons:** requires installing Tailscale on every device; the free tier is
-generous but is a third-party dependency.
+public exposure. NAT traversal is automatic.
+**Cons:** Tailscale on every device; the free tier is generous but it is a
+third-party dependency.
 
----
+</TabItem>
+<TabItem label="ngrok">
 
-## Option 4 — ngrok (managed public URL)
+[ngrok](https://ngrok.com) gives you a public HTTPS URL that forwards to
+your local dashboard, with one command.
 
-[ngrok](https://ngrok.com) is the original tunnelling-as-a-service. One
-command and you get a public HTTPS URL that proxies to your local dashboard.
-
-### Setup
+<Steps>
 
 1. Install ngrok and authenticate (`ngrok config add-authtoken <token>`).
-2. Start the Itervox daemon as usual (default `127.0.0.1:8090` is fine — ngrok
-   talks to localhost). Watch stderr for the `dashboard URL (carries token —
-   copy/paste once)` line (printed when stderr is a terminal; otherwise read
-   `<logs-dir>/api-token`) and copy the token — the daemon auto-generates one
-   regardless of the loopback bind, since ngrok is about to make this
-   loopback address reachable from the public internet.
-3. In a separate terminal:
+
+2. Start the Itervox daemon as usual (the default `127.0.0.1` bind is fine:
+   ngrok talks to localhost). Copy the token from the
+   `dashboard URL (carries token — copy/paste once)` line on stderr (printed
+   when stderr is a terminal; otherwise read `<logs-dir>/api-token`). The
+   daemon generates one even on a loopback bind, since ngrok is about to
+   make this address reachable from the public internet.
+
+3. In another terminal:
 
    ```bash
    ngrok http 8090
    ```
 
    ngrok prints a public URL like `https://abcd-1234.ngrok-free.app`.
-4. On your phone, open `https://abcd-1234.ngrok-free.app/?token=<token-you-copied-from-step-2>`
-   on first visit — the dashboard will capture the token and strip it from
-   the URL.
 
-### Lock down the public URL
+4. On your phone, open `https://abcd-1234.ngrok-free.app/?token=<token-you-copied>`
+   once. The dashboard captures the token and strips it from the URL.
 
-The free tier exposes a random URL on every restart. Use ngrok's built-in
-basic auth or OAuth to keep random visitors out:
+</Steps>
+
+The free tier gives a random URL on every restart. Use ngrok's basic auth or
+OAuth to keep random visitors out:
 
 ```bash
 ngrok http 8090 --basic-auth="you:strongpassword"
 ```
 
-Or restrict by IP / Google email on a paid plan. The Itervox bearer token is
-already required on every request by default — ngrok's auth options add a
-second layer in front of it, not a substitute for it. Pinning
-`ITERVOX_API_TOKEN` in `.itervox/.env` is recommended so the token stays
-stable across daemon restarts instead of rotating (and needing to be
-re-copied) every time.
+Restricting by IP or Google email is an ngrok feature too. The Itervox bearer
+token is required on every request by default: ngrok's auth options add a
+second layer in front of it, not a substitute for it. Pin
+`ITERVOX_API_TOKEN` in `.itervox/.env` so the token stays the same across
+daemon restarts.
 
-**Pros:** the fastest path to a public URL, automatic HTTPS, works through any
-NAT or firewall, ships with built-in auth options.
-**Cons:** depends on a paid SaaS for stable subdomains; free-tier URLs change
-on every restart; a third-party sees your traffic in transit (though it's
-end-to-end TLS to your machine).
+**Pros:** the fastest path to a public URL, automatic HTTPS, works through
+any NAT or firewall, built-in auth options.
+**Cons:** stable subdomains depend on a hosted service; free-tier URLs change
+on every restart; a third party is in the data path (with TLS to your
+machine).
 
----
-
-## Option 5 — Piko (self-hosted reverse tunnel)
+</TabItem>
+<TabItem label="Piko">
 
 [Piko](https://github.com/andydunstall/piko) is an open-source, MIT-licensed
-reverse tunnel that you can self-host. It works like ngrok or Cloudflare
-Tunnel, but the server is yours — no SaaS, no rate limits, no third-party in
-the data path.
+reverse tunnel that you host yourself. It works like ngrok or Cloudflare
+Tunnel, but the server is yours: no hosted service and no third party in the
+data path. Recommended if you want a public URL without depending on any
+vendor.
 
-This is the recommended option if you want a public URL for your dashboard
-without depending on any vendor.
+<Steps>
 
-### Setup
-
-1. **Run a Piko server somewhere with a public IP** (a $5 VPS works fine).
-   Piko ships as a single Go binary and supports clustering for high
-   availability if you need it.
+1. **Run a Piko server somewhere with a public IP** (a small VPS works).
+   Piko ships as a single Go binary and supports clustering if you need high
+   availability.
 
    ```bash
    piko server --proxy.bind-addr :8000 --upstream.bind-addr :8001
@@ -195,10 +244,8 @@ without depending on any vendor.
 
 2. **On your laptop**, start Itervox as usual and copy the token from the
    `dashboard URL (carries token — copy/paste once)` line on stderr (printed
-   when stderr is a terminal; otherwise read `<logs-dir>/api-token`) — the
-   daemon auto-generates one by default even on a loopback bind, since Piko
-   is about to expose it publicly. Then run the Piko agent pointing at your
-   local Itervox dashboard:
+   when stderr is a terminal; otherwise read `<logs-dir>/api-token`). Then
+   run the Piko agent, pointing at your local dashboard:
 
    ```bash
    piko agent http itervox-dashboard 8090 \
@@ -208,79 +255,82 @@ without depending on any vendor.
    This opens an outbound connection to the Piko server and registers the
    endpoint name `itervox-dashboard`.
 
-3. **Configure DNS** so that `itervox-dashboard.your-domain.com` (or whichever
+3. **Configure DNS** so that `itervox-dashboard.example.com` (or whichever
    subdomain you choose) points to the Piko server's proxy port.
 
-4. **On your phone**, browse to
-   `http://itervox-dashboard.your-domain.com/?token=<token-you-copied-in-step-2>`
-   on first visit. The dashboard captures the token, and subsequent visits
-   work without the query parameter. The Piko server routes the request
-   through the outbound tunnel to your laptop's Itervox dashboard.
+4. **On your phone**, open
+   `http://itervox-dashboard.example.com/?token=<token-you-copied>` once. The
+   dashboard captures the token, and later visits work without the query
+   parameter. The Piko server routes the request through the outbound
+   tunnel to your laptop.
 
-   For a token that survives daemon restarts (so you don't have to re-copy it
-   every time), pin `ITERVOX_API_TOKEN` in `.itervox/.env` — recommended for
-   any Piko setup you'll use repeatedly.
+</Steps>
 
-### Why Piko fits Itervox
+Why it fits Itervox: it is MIT-licensed and self-hosted; tunnels are
+outbound-only, so your laptop never needs an inbound port; agents reconnect
+when your laptop changes networks; and it is a single binary.
 
-- **MIT-licensed and self-hostable** — same ethos as Itervox itself. No
-  vendor in the loop, no SaaS dependency, no rate limits.
-- **Outbound-only tunnels** — your laptop never needs an inbound port open or
-  port forwarding on your home router.
-- **Survives network changes** — agents reconnect automatically when your
-  laptop changes networks (coffee shop → home → office).
-- **Single binary** — fits the Itervox philosophy of "one binary, one config
-  file."
+**Pros:** completely self-hosted, no vendor lock-in, a public URL that
+survives network changes.
+**Cons:** needs a small server with a public IP and a domain name; the
+one-time setup is more involved than Tailscale.
 
-**Pros:** completely self-hosted, no vendor lock-in, public URL that survives
-network changes, free apart from VPS hosting.
-**Cons:** requires a small VPS with a public IP and a domain name; one-time
-setup is more involved than Tailscale.
+</TabItem>
+</Tabs>
 
----
+### Compare the ways in
 
-## Reverse proxy / TLS termination
-
-If you put nginx, Caddy, or any other reverse proxy in front of the daemon —
-for example to terminate TLS on a cloud VM before forwarding to a loopback
-`itervox` process — the proxy rides on top of the **same** bearer auth
-described above. The proxy does not replace it, and it cannot see or check
-the token on your behalf unless you specifically configure it to.
-
-**Never set `server.allow_unauthenticated: true` on a proxied deployment.**
-The daemon has no way to tell that a request arriving on `127.0.0.1` came
-through your TLS-terminating proxy rather than from an arbitrary local
-process — from the daemon's point of view a proxied deployment and a bare
-loopback bind look identical. Leave auth on and pass the `Authorization:
-Bearer` header (and the `?token=` query param on first load) through the
-proxy unmodified.
-
----
-
-## Comparison
-
-| Option | Same WiFi | Remote | Self-hosted | Setup | Best for |
+| Way | Same Wi-Fi | Remote | Self-hosted | Setup | Best for |
 |---|---|---|---|---|---|
-| **LAN bind** | ✅ | ❌ | ✅ | 1 min | Home / office, single user |
+| **LAN bind** | ✅ | ❌ | ✅ | 1 min | Home or office, single user |
 | **SSH tunnel** | ✅ | ✅ | ✅ | 2 min | Developers SSHing into a server |
-| **Tailscale** | ✅ | ✅ | ⚠️ third-party | 5 min | Personal use, multi-device |
-| **ngrok** | ✅ | ✅ | ❌ SaaS | 2 min | Quickest public URL, demos |
+| **Tailscale** | ✅ | ✅ | ⚠️ third-party | 5 min | Personal use, several devices |
+| **ngrok** | ✅ | ✅ | ❌ hosted | 2 min | Quickest public URL, demos |
 | **Piko** | ✅ | ✅ | ✅ | 30 min | Teams, vendor-independent setups |
 
----
+For a phone, the [hub](/guides/hub/) adds a phone layout, QR pairing and push
+notifications: see [Use Itervox on your phone](/guides/phone/).
+
+## Put a reverse proxy in front
+
+If you put nginx, Caddy or another reverse proxy in front of the daemon —
+for example to terminate TLS on a cloud VM before forwarding to a loopback
+`itervox` process — the proxy rides on top of the **same** bearer auth. The
+proxy does not replace it, and it cannot see or check the token for you
+unless you configure it to.
+
+<Aside type="caution">
+**Never set `server.allow_unauthenticated: true` on a proxied deployment.**
+The daemon cannot tell that a request arriving on `127.0.0.1` came through
+your TLS-terminating proxy rather than from any local process: a proxied
+deployment and a bare loopback bind look the same to it. Leave auth on and
+pass the `Authorization: Bearer` header (and the `?token=` query parameter on
+first load) through the proxy unchanged.
+</Aside>
+
+## How it works
+
+- Every request, including the dashboard's own fetches and event streams,
+  carries `Authorization: Bearer <token>`. The dashboard adds it for you.
+- The first visit with `?token=` hands the token to the dashboard, which
+  keeps it in `sessionStorage` (or `localStorage` with **Remember on this
+  device**) and removes it from the address bar with `history.replaceState`.
+- The daemon never trusts the bind address: a token is required on
+  loopback too, because a tunnel or proxy makes loopback reachable from
+  anywhere.
 
 ## The API token
 
 Itervox is **secure by default on every bind, including loopback**: unless
-you've set `ITERVOX_API_TOKEN` yourself, the daemon auto-generates a random
-32-byte token on startup and installs bearer-token authentication —
-regardless of `server.host`. This is deliberate: bind address is not a
-reliable signal for exposure. A daemon bound to `127.0.0.1` behind ngrok,
-Piko, Tailscale, or a reverse proxy is exactly as reachable from outside as
-one bound to `0.0.0.0`, and the daemon has no way to detect that from inside
-the process — so it always generates a token rather than guessing. When
-stderr is a terminal, the token is printed once on stderr inside a dashboard
-URL that embeds it (this line never reaches the rotating log file):
+you've set `ITERVOX_API_TOKEN` yourself, the daemon generates a random
+32-byte token at startup and installs bearer-token authentication —
+whatever `server.host` says. The bind address is not a reliable sign of
+exposure: a daemon bound to `127.0.0.1` behind ngrok, Piko, Tailscale or a
+reverse proxy is as reachable from outside as one bound to `0.0.0.0`, and
+the daemon has no way to detect that from inside the process — so it always
+generates a token rather than guessing. When stderr is a terminal, the token
+is printed once on stderr inside a dashboard URL that embeds it (this line
+never reaches the rotating log file):
 
 ```
 INFO server: auto-generated ephemeral API token host=127.0.0.1 hint="set ITERVOX_API_TOKEN in .itervox/.env to pin a stable token, or set server.allow_unauthenticated: true to opt out"
@@ -299,75 +349,130 @@ written, and any stale `api-token` is removed. Set `ITERVOX_PRINT_TOKEN=1` to
 print the tokenised URL on stderr anyway; `ITERVOX_PRINT_TOKEN=0` or
 `--no-print-token` suppresses it even on a terminal.
 
-Auto-generated tokens are **ephemeral** — they change on every restart, which
-means the URL above changes too. Pinning a stable token in `.itervox/.env` is
-**recommended so the token survives restarts** — a bookmark or shortcut on
-your phone keeps working instead of needing the `?token=` value re-copied
-from stderr every time you restart the daemon. `.itervox/.env` is loaded
+Auto-generated tokens are **ephemeral**: they change on every restart, and
+so does the URL above. Pinning a stable token in `.itervox/.env` keeps a
+bookmark or shortcut on your phone working instead of needing the `?token=`
+value re-copied from stderr after every restart. `.itervox/.env` is loaded
 automatically on startup and survives shell restarts and launcher scripts
 that wouldn't inherit an exported variable:
 
 ```bash
-# .itervox/.env
-ITERVOX_API_TOKEN=$(openssl rand -hex 32)
+openssl rand -hex 32 | itervox secret set ITERVOX_API_TOKEN   # writes ITERVOX_API_TOKEN=… to .itervox/.env
 ```
 
 An `export ITERVOX_API_TOKEN=…` in your shell also works, but only if you
 launch `itervox` from that same shell session.
 
-### Opting out of bearer auth
-
-If you really want an unauthenticated daemon — for example, on an air-gapped
-LAN or behind a strict firewall where you accept the risk — set the explicit
-opt-out in `WORKFLOW.md`:
-
-```yaml
-server:
-  host: 0.0.0.0
-  port: 8090
-  allow_unauthenticated: true
-```
-
-`allow_unauthenticated` was previously named `allow_unauthenticated_lan`; the
-old key still parses (with a deprecation warning logged at startup) but new
-configs should use `allow_unauthenticated`. Setting it to `true` disables
-auth entirely — no bearer check is installed on **any** bind, not just
-non-loopback ones — and Itervox logs a warning at startup naming the risk.
-In its place a cross-origin guard refuses state-changing requests (`POST`,
-`PUT`, `PATCH`, `DELETE`) that a browser marks cross-site, or whose `Origin`
-host and port differ from `Host`, with `403 cross_origin_forbidden`, so a
-malicious page in your browser cannot drive the daemon. curl and scripts
-(no `Origin` header) are unaffected; see the
-[configuration reference](/configuration/#authentication) for the exact rule.
-
-It also installs a **Host guard** against DNS rebinding (a page on the
-attacker's hostname re-pointed at your daemon's address, which the
-cross-origin guard sees as same-origin): every route answers only a `Host` of
-`localhost`, an IP address, the configured `server.host`, or a name listed in
-`server.allowed_hosts`, and refuses anything else with `403 host_not_allowed`
-(`GET /api/v1/health` and `GET /api/v1/ready` are exempt). Options 1 (LAN by IP) and 2 (SSH tunnel to
-`localhost`) work unchanged, as does Tailscale by its `100.x` address. If you
-browse by a **name** — a Tailscale MagicDNS name, a tunnel hostname, a
-container service name — add it:
-
-```yaml
-server:
-  host: 0.0.0.0
-  allow_unauthenticated: true
-  allowed_hosts:
-    - devbox.tail1234.ts.net
-```
-This flag does nothing when `ITERVOX_API_TOKEN` is set — an explicit token
-always wins, and auth stays on. Do not combine this flag with any of the
-options above except Option 1/2/3 on a fully trusted network — see the
-reverse-proxy/TLS-termination note above for why it must never be set on a
-tunneled or proxied deployment.
-
 When `ITERVOX_API_TOKEN` is set and stderr is a terminal, the daemon prints
 a dashboard URL that embeds the token (`http://host:8090/?token=…`) on
-stderr — copy/paste that URL into your browser once (headless, append
-`?token=<your pinned value>` yourself). The dashboard captures the token into
-`sessionStorage`, strips it from the URL bar via `history.replaceState`, and
-sends it as `Authorization: Bearer` on every subsequent request (including
-SSE streams). If the token is missing, wrong, or the session ends, the
-dashboard shows a login screen with a paste input.
+stderr — copy and paste that URL into your browser once (headless, append
+`?token=<your pinned value>` yourself). On the same machine, `itervox open`
+opens the dashboard already logged in.
+
+## Turn off the token (not recommended)
+
+<Aside type="caution">
+This makes every route open to anyone who can reach the daemon. Use it only
+on an air-gapped LAN or behind a strict firewall where you accept the risk,
+and never with a tunnel or proxy.
+</Aside>
+
+Set the explicit opt-out in `.itervox/settings.jsonc`:
+
+```jsonc
+"server": {
+  "host": "0.0.0.0",
+  "port": 8090,
+  "allow_unauthenticated": true
+}
+```
+
+- `allow_unauthenticated` was previously named `allow_unauthenticated_lan`;
+  the old key still parses (with a deprecation warning logged at startup),
+  but new configs should use `allow_unauthenticated`. Setting it to `true`
+  turns auth off entirely — no bearer check is installed on **any** bind,
+  not just non-loopback ones — and Itervox logs a warning at startup naming
+  the risk.
+- **Cross-origin guard.** In its place, state-changing requests (`POST`,
+  `PUT`, `PATCH`, `DELETE`) that a browser marks cross-site, or whose
+  `Origin` host and port differ from `Host`, are refused with
+  `403 cross_origin_forbidden`, so a malicious page in your browser cannot
+  drive the daemon. curl and scripts (no `Origin` header) are unaffected;
+  see the [configuration reference](/configuration/#authentication) for the
+  exact rule.
+- **Host guard** against DNS rebinding (a page on the attacker's hostname
+  re-pointed at your daemon's address, which the cross-origin guard sees as
+  same-origin): every route answers only a `Host` of `localhost`, an IP
+  address, the configured `server.host`, or a name listed in
+  `server.allowed_hosts`, and refuses anything else with
+  `403 host_not_allowed` (`GET /api/v1/health` and `GET /api/v1/ready` are
+  exempt). The LAN by IP and an SSH tunnel to `localhost` work unchanged, as
+  does Tailscale by its `100.x` address. If you browse by a **name** — a
+  Tailscale MagicDNS name, a tunnel hostname, a container service name — add
+  it:
+
+  ```jsonc
+  "server": {
+    "host": "0.0.0.0",
+    "allow_unauthenticated": true,
+    "allowed_hosts": ["devbox.tail1234.ts.net"]
+  }
+  ```
+
+- The flag does nothing when `ITERVOX_API_TOKEN` is set: an explicit token
+  always wins, and auth stays on.
+- Do not combine it with any of the ways in except the LAN, an SSH tunnel or
+  Tailscale on a fully trusted network — see
+  [Put a reverse proxy in front](#put-a-reverse-proxy-in-front) for why it
+  must never be set on a tunneled or proxied deployment.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `server.host` | `127.0.0.1` | The address the dashboard listens on. `0.0.0.0` for every interface. |
+| `server.port` | `8090`; `itervox init` writes `0` (OS-assigned) | The dashboard's port. |
+| `ITERVOX_API_TOKEN` (in `.itervox/.env`) | generated at each start | The bearer token every request needs. |
+| `server.allow_unauthenticated` | `false` | Turns the token off (above). |
+| `server.allowed_hosts` | none | Names the Host guard accepts when auth is off. |
+
+The rest is in the [configuration reference](/configuration/#server).
+
+## Troubleshooting
+
+### The dashboard asks for a token on every visit
+
+The token lives in `sessionStorage`, which ends with the tab. Tick
+**Remember on this device** on the sign-in screen to keep it in
+`localStorage`.
+
+### My bookmark stopped working after a restart
+
+The daemon generated a new token. Pin one as `ITERVOX_API_TOKEN` in
+`.itervox/.env`, open the tokenised URL once more, and bookmark the plain
+address.
+
+### I can't find the token: there is no URL on stderr
+
+The daemon runs without a terminal (systemd, a container), so it withholds
+the tokenised URL. An auto-generated token is in `<logs-dir>/api-token`;
+`itervox doctor`'s `API token:` line says where. Or pin your own.
+
+### `403 host_not_allowed`
+
+Auth is off (`server.allow_unauthenticated: true`) and you browse by a name.
+List that name in `server.allowed_hosts`, or turn auth back on.
+
+### `403 cross_origin_forbidden`
+
+Auth is off and a browser page from another origin tried to change
+something. Open the dashboard from its own address.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Use Itervox on your phone" href="/guides/phone/" description="The hub's phone app, QR pairing and push notifications." />
+  <LinkCard title="Control access with tokens" href="/guides/security/" description="Viewer, operator and admin tokens for people and tools." />
+  <LinkCard title="See every project in one place" href="/guides/hub/" description="One address and one token for every project on a machine." />
+  <LinkCard title="Run Itervox on a cloud VM" href="/guides/deployment/" description="A daemon on a VM, behind TLS, with a safe way in." />
+</CardGrid>

@@ -13,7 +13,7 @@ import (
 
 func writeRawVerdictFile(t *testing.T, workdir, body string) {
 	t.Helper()
-	dir := ReviewDir(workdir, "ENG-1", "security")
+	dir := filepath.Join(workdir, filepath.FromSlash(ReviewRelDir("ENG-1", "security")))
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ReviewVerdictFileName), []byte(body), 0o644))
 }

@@ -1,20 +1,65 @@
 ---
-title: Cross-review preset
-description: Claude writes, Codex reviews (or the reverse) — two read-only reviewers on different backends review every run.
+title: Have one agent review another
+description: A second agent, on another model or backend, reviews every change before you see it.
+sidebar:
+  label: Cross-review
 ---
 
-A second model catches what the first one missed. The **cross-review** preset
-runs your implementer on one backend and has every successful run reviewed by
-two **read-only** reviewers, one on each backend:
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import GuideShot from '../../../components/GuideShot.astro';
 
-- `itervox init --runner claude --preset cross-review`: **Claude writes**; Codex and Claude review.
-- `itervox init --runner codex --preset cross-review`: **Codex writes**; Claude and Codex review.
+A second model catches what the first one missed. With *cross-review*, the agent
+that writes the change runs on one backend, and every successful run is then
+reviewed by two read-only reviewers, one on each backend. Their verdicts are on
+the issue before you open the diff.
 
-Without `--preset`, `itervox init` offers it (`[y/N]`) when run in a terminal
-with both the `claude` and `codex` CLIs installed. Both CLIs must be
-installed and signed in wherever the reviewers run.
+<GuideShot name="guides/cross-review/01-review-verdicts" eager alt={'The Review section of an issue: Blocked, 1 approve / 1 block (any_block), Re-run review; reviewer-codex Changes requested with a P0 and a P2 line comment; reviewer Approved with a P3 comment'} caption={'Each reviewer’s verdict with its line comments, P0 first, and the combined result.'} />
 
-## What the preset writes
+<Aside type="tip" title="In short">
+- **You need** the `claude` and `codex` CLIs, installed and signed in wherever the reviewers run.
+- **Turn it on** with `itervox init --preset cross-review`. Verdicts show in the **Review** section of the issue panel.
+- **Remember:** each reviewer is a separate agent run, so an issue costs about one implementer run plus two reviewer runs.
+</Aside>
+
+## Set up cross-review
+
+<Tabs>
+  <TabItem label="New project">
+    <Steps>
+
+    1. Pick which agent writes the code:
+
+       - `itervox init --runner claude --preset cross-review`: **Claude writes**; Codex and Claude review.
+       - `itervox init --runner codex --preset cross-review`: **Codex writes**; Claude and Codex review.
+
+       Without `--preset`, `itervox init` offers the preset (`[y/N]`) when you run it in a
+       terminal with both the `claude` and `codex` CLIs installed.
+
+    2. Sign in to both CLIs on the machine where the reviewers run.
+
+    3. Start Itervox. From now on, every successful run is reviewed.
+
+    </Steps>
+  </TabItem>
+  <TabItem label="Existing project">
+    <Steps>
+
+    1. Copy the two reviewer profiles (below) into `agent.profiles` in `WORKFLOW.md`,
+       and copy their profile directories, `.itervox/agents/reviewer/` and
+       `.itervox/agents/reviewer-codex/`. Both get the read-only reviewer
+       `SOUL.md` and `INSTRUCTIONS.md`.
+
+    2. Add the review settings (below) to `.itervox/settings.jsonc`.
+
+    3. Run `itervox doctor` to check the profiles load.
+
+    </Steps>
+  </TabItem>
+</Tabs>
+
+### What the preset writes
+
+The profiles go in `WORKFLOW.md` (an excerpt, with Claude as the writer):
 
 ```yaml
 agent:
@@ -35,17 +80,81 @@ agent:
       soul_file: .itervox/agents/reviewer-codex/SOUL.md
       instructions_file: .itervox/agents/reviewer-codex/INSTRUCTIONS.md
       allowed_actions: [comment, comment_pr]
-  reviewer_profile: reviewer-codex          # the dashboard's AI Review button
-  reviewer_profiles: [reviewer-codex, reviewer]
-  review_quorum: any_block                  # changes are requested if either reviewer blocks
-  auto_review: true
 ```
 
-Both reviewer profiles get the read-only reviewer `SOUL.md` and
-`INSTRUCTIONS.md`. To add the preset to an existing workflow, copy these keys
-and the two reviewer profile directories.
+The review settings go in `.itervox/settings.jsonc`, where `itervox init` puts
+every layered setting:
 
-## How a review runs
+```jsonc
+{
+  "agent": {
+    "reviewer_profile": "reviewer-codex", // needed for auto-review and the Review button
+    "reviewer_profiles": ["reviewer-codex", "reviewer"], // each reviewer is a separate agent run
+    "review_quorum": "any_block", // changes are requested if either reviewer blocks
+    "auto_review": true,
+  },
+}
+```
+
+## Turn reviews on or off from the dashboard
+
+The **Code Review Agent** card on the **Agents** page sets the reviewer profile
+and auto-review. The reviewer chain (`reviewer_profiles`) and the quorum are
+set in the settings file.
+
+<Steps>
+
+1. Open **Agents** in the sidebar.
+
+2. In **Code Review Agent**, pick the **Reviewer profile**. **None (disabled)** turns reviews off.
+
+3. Tick **Auto-review after agent succeeds** to review every successful run.
+
+4. Click **Save**. The change applies at once.
+
+   <GuideShot name="guides/cross-review/02-code-review-agent" alt={'The Code Review Agent card: Reviewer profile reviewer-codex, Auto-review after agent succeeds ticked, and the note that a reviewer worker is dispatched with the reviewer-codex profile after each successful run'} caption={'Agents → Code Review Agent: the reviewer profile, and auto-review after every successful run.'} />
+
+</Steps>
+
+## Read the verdicts
+
+<Steps>
+
+1. Open the issue from the board.
+
+2. Find the **Review** section in the issue panel. It shows the latest review:
+   each reviewer's verdict (**Approved** or **Changes requested**), its reasons
+   and line comments, and, once every reviewer has run, the result, for example
+   "Blocked — 1 approve / 1 block (any_block)". While reviewers still run, it
+   reads **Reviewing…**.
+
+3. Read the line comments, `P0` first. The issue gets the same verdicts as
+   comments (see [What the issue gets](#what-the-issue-gets)).
+
+4. When changes are requested, move the issue back to an active state. The
+   implementer addresses them: the default prompt includes the issue's
+   comments, and the latest handoff carries the context.
+
+</Steps>
+
+A setup with a single `reviewer_profile` shows its one verdict the same way.
+
+## Start a review by hand
+
+<Steps>
+
+1. Open the issue. The issue must not be running.
+
+2. Click **🔍 Review** at the top of the panel, or **Re-run review** in the
+   **Review** section. Both need a reviewer profile.
+
+3. Watch the **Review** section. A manual review is a fresh review by the
+   configured reviewers, from the first one in `reviewer_profiles`; the
+   previous round's verdicts are cleared.
+
+</Steps>
+
+## How it works
 
 1. The implementer finishes successfully.
 2. With `auto_review`, the reviewers run **one after another** on the same
@@ -54,112 +163,164 @@ and the two reviewer profile directories.
 3. Each reviewer gets a small, purpose-built context instead of the whole
    history:
    - **`## Changes to Review`**: the diff of the branch against its base
-     (`workspace.base_branch`, or the blocker's branch for a stacked issue),
-     with a stat, cut at 40 KB.
+     (`workspace.base_branch`, or the blocker's branch for a
+     [stacked issue](/guides/stacked-prs/)), with a stat, cut at 40 KB.
    - **`## Latest Handoff`**: only the implementer's most recent handoff.
-4. Each reviewer writes a verdict to `run.review_verdict_path`:
-
-   ```json
-   {"verdict": "block",
-    "reasons": ["missing test for the empty config"],
-    "comments": [{"path": "internal/foo.go", "line": 7, "priority": "P0", "body": "nil map write when cfg is empty"}]}
-   ```
-
-   `verdict` is `approve` or `block`; anything else, or no file at all,
-   counts as `block`. Each comment may carry an optional `priority`:
-
-   | Priority | Meaning |
-   |---|---|
-   | `P0` | Must fix; blocks merge |
-   | `P1` | Should fix before merge |
-   | `P2` | Fix soon; can follow in another change |
-   | `P3` | Nit |
-
-   Case is ignored (`p0` reads as `P0`), and a bare integer `0`–`3` reads
-   as `P0`–`P3`; any other value (another number, a list, an object,
-   `true`/`false`, `null`), or none, leaves the comment unprioritised and
-   never makes the verdict file unreadable. **An `approve` with a `P0` comment counts as a
-   `block`**: a reviewer cannot approve while reporting a merge-blocking
-   finding. The recorded verdict becomes `block` with the reason "approved
-   with a P0 finding, which blocks merge: counted as a block". Verdict files
-   without priorities read exactly as before.
-5. Itervox posts each verdict on the issue, then the combined result:
-
-   > **Review by `reviewer-codex` (codex): ❌ changes requested**
-   > - missing test for the empty config
-   >
-   > **Line comments**
-   > - **P0** `internal/foo.go:7` nil map write when cfg is empty
-
-   Line comments are listed by priority, `P0` first and unprioritised last;
-   the issue detail panel orders them the same way and shows the label.
-
-   > **Review result: ❌ changes requested** (1 approve / 1 block, quorum `any_block`)
+4. Each reviewer writes a verdict file to `run.review_verdict_path`.
+5. Itervox posts each verdict on the issue, then the combined result.
 
 While a reviewer runs, the issue may sit in `completion_state` (for example
 `in-review`); the review is not stopped there. Moving the issue anywhere else
-(backlog, say) stops it like any other run.
+(backlog, say) stops it like any other run. When changes are requested, the
+issue stays in `completion_state` with the reasons on it.
 
-When changes are requested, the issue stays in `completion_state` with the
-reasons on it. Move it back to an active state to have the implementer address
-them: the default prompt includes the issue's comments, and the latest handoff
-carries the context.
+### The verdict file
 
-## Reviewers are read-only
+```json
+{"verdict": "block",
+ "reasons": ["missing test for the empty config"],
+ "comments": [{"path": "internal/foo.go", "line": 7, "priority": "P0", "body": "nil map write when cfg is empty"}]}
+```
 
-A reviewer never edits files, commits, pushes or moves the issue; its output is
-the verdict. Itervox enforces what it can:
+`verdict` is `approve` or `block`; anything else, or no file at all, counts as
+`block`. Each comment may carry an optional `priority`:
+
+| Priority | Meaning |
+|---|---|
+| `P0` | Must fix; blocks merge |
+| `P1` | Should fix before merge |
+| `P2` | Fix soon; can follow in another change |
+| `P3` | Nit |
+
+- Case is ignored (`p0` reads as `P0`), and a bare integer `0`–`3` reads as
+  `P0`–`P3`.
+- Any other value (another number, a list, an object, `true`/`false`,
+  `null`), or none, leaves the comment unprioritised. It never makes the
+  verdict file unreadable.
+- **An `approve` with a `P0` comment counts as a `block`**: a reviewer cannot
+  approve while reporting a merge-blocking finding. The recorded verdict
+  becomes `block` with the reason "approved with a P0 finding, which blocks
+  merge: counted as a block".
+- Verdict files without priorities read exactly as before.
+
+### What the issue gets
+
+Each verdict, then the combined result, as comments:
+
+> **Review by `reviewer-codex` (codex): ❌ changes requested**
+> - missing test for the empty config
+>
+> **Line comments**
+> - **P0** `internal/foo.go:7` nil map write when cfg is empty
+
+> **Review result: ❌ changes requested** (1 approve / 1 block, quorum `any_block`)
+
+Line comments are listed by priority, `P0` first and unprioritised last; the
+issue panel orders them the same way and shows the label.
+
+### Reviewers are read-only
+
+A reviewer never edits files, commits, pushes or moves the issue; its output
+is the verdict. Itervox enforces what it can:
 
 - **No push or commit on its behalf.** For a reviewer run, Itervox does not
   push the branch or commit the reviewer's handoff (it stays in the working
   tree for the next implementer run).
 - **Changes are flagged.** Itervox records the branch when a review starts and
-  compares it when the review ends: `HEAD` (a commit, pull, reset or
-  checkout), every changed file outside Itervox's own `.itervox/handoff/`,
-  `.itervox/review/` and `.itervox/evidence/` (compared by content), and the
-  refs on each of the workspace's git remotes as the remote reports them
-  (`git ls-remote`). A remote ref that moved to a commit this worktree's
-  `HEAD` visited during the review counts as a push from the reviewer,
-  whether it used the remote's name or its URL, and even if it reset
-  afterwards; other workers' pushes and fetches do not. A flagged reviewer
-  gets a ⚠️ note on the issue naming what it changed, and its verdict is
-  recorded as a **block**, whatever it said. A retry of the same review keeps
-  the original starting point, so a change made before a failed turn is
-  still caught. Inspect flagged changes before merging.
+  compares it when the review ends:
+  - `HEAD` (a commit, pull, reset or checkout);
+  - every changed file outside Itervox's own `.itervox/handoff/`,
+    `.itervox/review/` and `.itervox/evidence/` (compared by content);
+  - the refs on each of the workspace's git remotes, as the remote reports
+    them (`git ls-remote`). A remote ref that moved to a commit this
+    worktree's `HEAD` visited during the review counts as a push from the
+    reviewer, whether it used the remote's name or its URL, and even if it
+    reset afterwards. Other workers' pushes and fetches do not.
+
+  A flagged reviewer gets a ⚠️ note on the issue naming what it changed, and
+  its verdict is recorded as a **block**, whatever it said. A retry of the
+  same review keeps the original starting point, so a change made before a
+  failed turn is still caught. Inspect flagged changes before merging.
 - **Fresh verdicts only.** A verdict file left by an earlier review round is
   removed before the reviewer runs, so a reviewer that records nothing counts
   as a block rather than repeating an old verdict.
-- **Not covered:** deleting a remote branch (`git push origin --delete`),
-  which cannot be told apart from another clone deleting it; pushes to a
-  repository that is not one of the
-  workspace's remotes (or a remote that cannot be reached when the review
-  starts or ends), a workspace that is not a git work tree, reviewers on SSH
-  worker hosts whose workspace is not on the daemon's machine, and local
-  edits undone before the review ends.
+- **Not covered:**
+  - deleting a remote branch (`git push origin --delete`), which cannot be
+    told apart from another clone deleting it;
+  - pushes to a repository that is not one of the workspace's remotes, or to
+    a remote that cannot be reached when the review starts or ends;
+  - a workspace that is not a git work tree;
+  - reviewers on SSH worker hosts whose workspace is not on the daemon's machine;
+  - local edits undone before the review ends.
 
+<Aside type="caution">
 The agent CLIs themselves are not sandboxed from `git push`; the flag is what
 makes a push visible and stops it from approving its own change. For a hard
-block on Claude, register a `PreToolUse` **hook** that denies `git push`
-(a deny *rule* in `settings.json` is bypassed in Itervox's default
-permission mode; a hook is not). See [Agent permissions](/guides/agent-permissions/).
+block on Claude, register a `PreToolUse` **hook** that denies `git push`. A
+deny *rule* in `settings.json` is bypassed in Itervox's default permission
+mode; a hook is not. See [Agent permissions](/guides/agent-permissions/).
+</Aside>
 
-## Expected cost
+## What it costs
 
 Each reviewer is a separate agent run. With the preset, every successful
 implementer run is followed by **two more runs**: a typical issue costs about
 one implementer run plus two reviewer runs. Reviewer runs are usually shorter,
-since they read a diff rather than build the change, but each is a full session
-on its backend's plan or API account, Codex included.
+since they read a diff rather than build the change, but each is a full
+session on its backend's plan or API account, Codex included.
 
 To spend less:
 
 - Drop to one reviewer: `reviewer_profiles: [reviewer-codex]` (or remove the
   key and keep `reviewer_profile`).
-- Turn off `auto_review` and use the dashboard's **AI Review** button only on
-  the issues that need it.
+- Turn off `auto_review` and review by hand, only on the issues that need it.
 - Point a reviewer at a cheaper model in its `command`, for example
   `claude --model <a smaller model>`.
 
-## Verdicts in the dashboard
+## Settings
 
-The issue detail panel shows the issue's latest review: each reviewer's verdict (approved or changes requested), its reasons and line comments, and, once every reviewer has run, the quorum result (for example "Blocked — 1 approve / 1 block (any_block)"). While the reviewers are still running it shows "Reviewing…". **Re-run review** starts a fresh review by the configured reviewers, from the first one in `reviewer_profiles`; the previous round's verdicts are cleared. A single `reviewer_profile` setup shows its one verdict the same way.
+| Setting | Default | What it does |
+|---|---|---|
+| `agent.reviewer_profile` | empty | The reviewer profile. Needed for auto-review, the **🔍 Review** button and **Re-run review**. |
+| `agent.reviewer_profiles` | `[]` | The reviewers that review each run, in order. Empty: the reviewer profile alone. |
+| `agent.review_quorum` | `any_block` | How the verdicts combine: `any_block` (any block requests changes), `majority` (more than half block) or `unanimous` (only when every reviewer blocks). |
+| `agent.auto_review` | `false` | Review every successful run. Needs `agent.reviewer_profile`. |
+
+The rest is in the [configuration reference](/configuration/).
+
+## Troubleshooting
+
+### A reviewer approved, but the result is a block
+
+Check the verdict's reasons. An approval with a `P0` comment counts as a
+block, and so does a reviewer that changed the branch (the ⚠️ note on the
+issue says what it changed). A reviewer that wrote no verdict file, or an
+unreadable `verdict`, also counts as a block.
+
+### The Auto-review box won't tick
+
+The **Code Review Agent** card refuses while **auto-clear workspace** is on:
+turn it off first. You can also set `auto_review: true` in
+`.itervox/settings.jsonc`; the daemon accepts both together and keeps the
+worktree until the reviewers are done. The box also stays off until you pick
+a reviewer profile.
+
+### The 🔍 Review button is missing
+
+It shows only when a reviewer profile is set and the issue is not running.
+Set **Reviewer profile** on the **Agents** page, or wait for the run to end.
+
+### A reviewer pushed to the branch
+
+It was flagged, and its verdict counts as a block. Inspect the change before
+you merge, and add a `PreToolUse` hook that denies `git push` to stop it next
+time.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Let Claude and Codex debate a change" href="/guides/claude-vs-codex-debate/" description="Two planners post competing plans before any code is written." />
+  <LinkCard title="Review an agent's changes" href="/guides/change-review/" description="Comment on the diff yourself and send the review back to the agent." />
+  <LinkCard title="Give agents roles with profiles" href="/guides/agent-profiles/" description="Backends, models, prompts and the actions each profile may use." />
+  <LinkCard title="Set what agents may do" href="/guides/agent-permissions/" description="Permission modes, hooks and the rules every agent follows." />
+</CardGrid>

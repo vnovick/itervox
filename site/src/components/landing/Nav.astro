@@ -3,15 +3,16 @@ import Mark from './Mark.astro';
 import ThemeToggle from './ThemeToggle.astro';
 
 const links = [
-  { href: '#how', label: 'How it works' },
-  { href: '#features', label: 'Features' },
-  { href: '#backends', label: 'Backends' },
-  { href: '#desktop', label: 'Download' },
+  { href: '/#tour', label: 'See it work' },
+  { href: '/#how', label: 'How it works' },
+  { href: '/#features', label: 'Features' },
+  { href: '/#crew', label: 'Crew' },
+  { href: '/#desktop', label: 'Download' },
   { href: '/getting-started/', label: 'Docs' },
 ];
 ---
 <header class="wrap nav-wrap">
-  <nav class="glass nav" aria-label="Main">
+  <nav class="glass-shell nav" aria-label="Main">
     <a class="brand" href="/" aria-label="itervox home">
       <Mark size={34} />
       <span class="wordmark">itervox</span>
@@ -27,7 +28,7 @@ const links = [
         <summary class="btn btn-glass btn-icon" aria-label="Menu">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"></path></svg>
         </summary>
-        <div class="glass menu-panel">
+        <div class="glass-shell menu-panel">
           {links.map((l) => <a href={l.href}>{l.label}</a>)}
           <a href="https://github.com/vnovick/itervox">GitHub</a>
         </div>
@@ -71,7 +72,7 @@ const links = [
   .nav-link {
     padding: 10px 14px;
     border-radius: 999px;
-    color: var(--text2);
+    color: var(--text-secondary);
     font-size: 14px;
     font-weight: 500;
     text-decoration: none;

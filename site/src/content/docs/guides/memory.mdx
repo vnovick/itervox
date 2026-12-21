@@ -1,13 +1,28 @@
 ---
-title: Memory
-description: The dashboard's Memory page — what agents carry from one run to the next, private or shared with the project, ranked into each run's prompt within a token budget.
+title: Give agents memory
+description: Facts and lessons agents remember across runs, picked for each issue and kept small.
 sidebar:
-  order: 10
+  label: Memory
 ---
 
+import { Aside, CardGrid, LinkCard, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 import GuideShot from '../../../components/GuideShot.astro';
+import GuideVideo from '../../../components/GuideVideo.astro';
 
-Itervox forgets everything between runs except the handoff files. **Memory** fixes the most common case: you correct an agent once ("this repo uses pnpm, not npm") and every later run is told, without you repeating it.
+Itervox forgets everything between runs except the handoff files. *Memory* fixes the most common case: you correct an agent once ("this repo uses pnpm, not npm"), and every later run is told, without you repeating it. Each run gets the entries that best match its issue, within a small token budget.
+
+<GuideShot
+  name="guides/memory/01-memory-page"
+  eager
+  alt="The Memory page: Entries, Lessons and Knowledge tabs, Add memory, the search box and filters, a list of entries with their type, scope, use count and tags, and the selected decision's detail with Edit, Pin, Archive and Delete, its provenance and the runs that used it"
+  caption="The Memory page: every entry a run can use, and for the selected one, where it came from and which runs used it."
+/>
+
+<Aside type="tip" title="In short">
+- **You need** nothing: memory is on by default.
+- **Find it** under **Memory** in the sidebar (or `g m`, the command palette, or the [desktop app](/guides/desktop-app/)'s per-daemon menu).
+- **Remember:** a run uses only active entries. Lessons Itervox proposes wait for your approval first.
+</Aside>
 
 An entry is a short piece of text with a type:
 
@@ -18,102 +33,249 @@ An entry is a short piece of text with a type:
 | Decision | "We chose Tauri over Electron for the Mac app." |
 | Lesson | "pnpm test flakes on the SSE test; rerun once before failing." |
 
-Entries live in two files: **private** (`~/.itervox/memory.json`, only you, never committed) and **project shared** (`.itervox/memory.json`, committed with the code, so every run on the repository uses it). The file format, the size caps and the selection rules are in the [configuration reference](/configuration/#memory-files); the budget settings are under [`memory`](/configuration/#memory).
+Entries live in two files:
 
-## How a run uses memory
+- **Private**, `~/.itervox/memory.json`: only you, never committed.
+- **Project shared**, `.itervox/memory.json`: committed with the code, so every run on the repository uses it.
 
-At every dispatch the daemon reads both files again (no restart after an edit) and builds the run's `## Memory` block:
+## Add a memory
 
-1. Only `active` entries whose `profiles` match the run are considered. Proposed lessons and archived entries are never used.
-2. **Pinned** entries are always included.
-3. The rest are ranked against the issue's title, description and labels and the profile name with [BM25](#search-bm25-and-optional-embeddings), and added best first while they fit `memory.token_budget` (default 2000 tokens). Rules and memory together stay within `memory.prompt_share_tokens` (default 8000): memory gets what the rules leave, so the lowest-ranked memories are dropped first and rules never are.
+<Steps>
 
-The prompt is assembled as: the `WORKFLOW.md` template and the daemon's blocks (reply envelope, handoffs, run context), then the profile tail — **rules → memory → SOUL.md → INSTRUCTIONS.md → [playbook](/guides/playbooks/)** — and the automation instructions and sub-agent roster after them.
+1. Open **Memory** and click **Add memory**.
 
-Each finished run lists the memory it was given (`memoryIds` in run history) and what memory ranked for it (`memoryCandidateIDs`, `memorySearch`), and the memory is part of its [prompt version](/guides/repo-analysis/#prompt-versions). Once the block reaches the agent, each entry's **last used** time and **use count** are updated.
+2. Write the text under **What should every run remember?** Text over 2000 bytes is refused.
 
-## The Memory page
+3. Pick its **Type** and **Scope** (**Private** or **Project shared**), and add **Tags** separated by commas.
 
-Open **Memory** in the sidebar (after Repo Analysis), with `g m`, from the command palette, or from the [Mac app](/guides/desktop-app/)'s per-daemon menu.
+4. Click **Save**. Secrets (tokens, keys, passwords) are redacted before the entry is saved.
 
-- **Add memory**: write the text, pick a type, private or project scope, and tags. Text over 2000 bytes is refused. Secrets (tokens, keys, passwords) are redacted before the entry is saved.
-- **Search and filter** by text, type, scope, profile, tag and usage (used by a run / never used).
-- **Select an entry** to see its full text, provenance (where it came from: issue, runs, PR or comment links), when it was created, updated and last used, how many runs used it, and the most recent runs whose prompt carried it.
-- **Edit** the text, type, tags and profiles inline. **Pin** an entry so every run gets it. **Archive** keeps an entry without using it. **Delete** removes it; **Undo** in the banner puts it back exactly as it was.
-- **Share with the project** moves a private entry into `.itervox/memory.json` and shows the file's git diff (or the whole file while it is not committed yet). Commit it to share it with the team.
-- **Open in editor**: the dashboard cannot launch your editor, so it shows the file's path with a copy button; open it in your editor, where the `$schema` gives completion. The daemon rewrites the files to record usage, so comments are not kept.
+</Steps>
 
-The **Lessons** tab is the review queue for the lessons Itervox proposes (below), with a count on the tab and on the Memory item in the sidebar.
+The next run reads it: the daemon reads both files again at every dispatch, so no restart is needed. You can also edit the files by hand; see [Edit the files](#edit-the-files).
 
-<GuideShot name="itervox-memory" alt="The Memory page: Entries and Lessons tabs, Add memory, filters by type, scope, profile, tag and usage, and two entries" caption="The Memory page lists the entries a run can use, with filters and the Lessons tab." />
+## Find and edit an entry
+
+<Steps>
+
+1. Search by text, id, tag or issue, and filter by **Type**, **Scope**, **Profile**, **Tag** and **Usage** (**Used by a run** or **Never used**).
+
+2. Select an entry to see its full text, its provenance (where it came from: issue, runs, PR or comment links), when it was created, updated and last used, how many runs used it, and the most recent runs whose prompt carried it.
+
+3. Act on it:
+   - **Edit** the text, type, tags and profiles inline.
+   - **Pin** it, so every run gets it.
+   - **Archive** it, to keep it without using it.
+   - **Delete** it. **Undo** in the banner puts it back exactly as it was.
+   - **Share with the project** moves a private entry into `.itervox/memory.json` and shows the file's git diff (or the whole file while it is not committed yet). Commit it to share it with the team.
+
+</Steps>
+
+<GuideVideo name="memory/search-memory" title="Search memory" caption="Search the facts, decisions and lessons your agents get in their prompts, and see where one came from and which runs used it." />
+
+### Edit the files
+
+The dashboard cannot launch your editor, so the entry shows its file's path with a **Copy** button. Open the file in your editor, where its `$schema` gives completion. The daemon rewrites the files to record usage, so comments are not kept. The file format, the size caps and the selection rules are in the [configuration reference](/configuration/#memory-files).
 
 ## Lessons
 
-Most of what is worth remembering comes out of corrections and failures, and nobody writes memories by hand after every run. So Itervox proposes **lessons** itself, and a human approves them. A proposed lesson is a `lesson` entry with `status: proposed`: **no run uses it until it is approved.**
+Most of what is worth remembering comes out of corrections and failures, and nobody writes memories by hand after every run. So Itervox proposes **lessons** itself, and a person approves them. A proposed lesson is a `lesson` entry with `status: proposed`: **no run uses it until it is approved.**
 
 Itervox proposes a lesson when:
 
-1. **A human corrected an agent**: a reply to an input-required question (from the dashboard or a tracker comment) or a steering message from the Sessions panel that tells the agent to do something differently ("don't add a dependency, use the csv helper instead"). Replies that only answer or agree ("yes, go ahead", "port 8080") propose nothing.
-2. **A failed run was followed by a success**: a worker run on an issue failed or stalled and a later run on the same issue succeeded. The lesson records what changed in between: the steering messages and input replies since the failure, and blocking reviewer feedback. A retry that simply worked the second time, with nothing changed, proposes nothing.
+1. **A human corrected an agent**: a reply to an input-required question (from the dashboard or a tracker comment), or a steering message from the Sessions panel, that tells the agent to do something differently ("don't add a dependency, use the csv helper instead"). Replies that only answer or agree ("yes, go ahead", "port 8080") propose nothing.
+2. **A failed run was followed by a success**: a worker run on an issue failed or stalled, and a later run on the same issue succeeded. The lesson records what changed in between: the steering messages and input replies since the failure, and blocking reviewer feedback. A retry that simply worked the second time, with nothing changed, proposes nothing.
 3. **Reviewers asked for the same kind of change twice**: a reviewer's blocking verdict asks for a change (its reasons and line comments) that a reviewer already asked for on another run or issue, by the same normalized-word similarity that deduplicates lessons. The daemon's own verdict notes ("no parseable verdict recorded", "reviewer changed the branch") never count.
-4. **A merged agent PR was reverted**: every 30 minutes, off the event loop, the daemon scans the base branch for reverts the same way Repo Analysis hotspots do (`Revert "… (#N)"` subjects, `revert-N-…` branches, "This reverts commit …" bodies, read-only through git) and proposes a lesson on the issue of the agent run that opened the reverted PR, naming the PR and the revert.
-5. **A hard-won success (a recipe)**: a worker run succeeded after at least `recipe_min_failed_runs` failed attempts (default 2), after a steering message, or after at least `recipe_min_turns` turns (default 40), and no failed-then-succeeded lesson already explains it. The recipe is what worked and the verification that proved it, read from the run's handoff (its "What changed" / "Summary" and "Verification" / "Tests" sections), else the steering messages. It is drafted as "Recipe: when *situation*, *what worked*. Verify with: *the check*."
+4. **A merged agent PR was reverted**: every 30 minutes, off the event loop, the daemon scans the base branch for reverts the same way Repo Analysis hotspots do (`Revert "… (#N)"` subjects, `revert-N-…` branches, "This reverts commit …" bodies, read-only through git). It proposes a lesson on the issue of the agent run that opened the reverted PR, naming the PR and the revert.
+5. **A hard-won success (a recipe)**: a worker run succeeded after at least `recipe_min_failed_runs` failed attempts (default 2), after a steering message, or after at least `recipe_min_turns` turns (default 40), and no failed-then-succeeded lesson already explains it. The recipe is what worked and the check that proved it, read from the run's handoff (its "What changed" / "Summary" and "Verification" / "Tests" sections), else the steering messages. It is drafted as "Recipe: when *situation*, *what worked*. Verify with: *the check*."
+6. **A question was answered the same way on three issues**: people (never an agent) answered an agent's question the same way on three different issues, by the [answers log](/guides/manager/#the-answers-log). Questions are grouped by similarity; "the same way" is judged on the answers, with negation kept ("Round to the cent" and "Do not round to the cent" are opposite answers). It is worded "When an agent asks “*the question*”: *the answer*.", from a template, with the issues as its evidence. Once approved, agents get the answer in their prompt and stop asking. See [The manager](/guides/manager/#answers-that-repeat-become-memory).
+7. **The manager's drafts kept citing an earlier answer, and no project brief can hold it** (`manager_fact`): drafts on three issues cited the same answer from the answers log, and people sent them as they were or edited, but the issues have no Linear project (GitHub Issues, local issue files, an issue outside a project), no one project has three of them, or project briefs are off. Where a brief applies, the answer is proposed for the brief instead. It is worded like a repeated answer, so the same answer under either trigger is one lesson: the second bumps the first, and one you rejected stays rejected. See [The manager](/guides/manager/#answers-the-manager-keeps-using-join-the-project-brief).
 
 **Drafting.** The daemon notices these on its event loop, but the wording is drafted off it: one short call to the backend of the lesson profile (`memory.lessons.profile`, by default the reviewer profile) with the evidence attached, no tools, an empty temporary directory and a hard budget (`draft_token_budget`, `draft_timeout_ms`). With no profile, or when the call fails or runs over budget, the lesson is filled in from a template: "When *situation*, *what worked*. Instead of: *what went wrong*." Secrets are redacted before anything is saved.
 
-**One lesson, not ten.** A proposal that is a near-duplicate of an existing proposed or approved lesson (by normalized-word similarity of its text, or of the correction it came from, with negation kept: "Retry the upload" and "Do not retry the upload" are two lessons) does not add a second entry: it bumps the existing lesson's evidence (its runs and links, the "seen" count and its confidence) and skips the drafting call. Each issue proposes at most `memory.lessons.max_per_issue` lessons (default 3) per `rate_window_hours` (default 24).
+**One lesson, not ten.** A proposal that is a near-duplicate of an existing proposed or approved lesson (by normalized-word similarity of its text, or of the correction it came from, with negation kept: "Retry the upload" and "Do not retry the upload" are two lessons) does not add a second entry. It bumps the existing lesson's evidence (its runs and links, the "seen" count and its confidence) and skips the drafting call. Each issue proposes at most `memory.lessons.max_per_issue` lessons (default 3) per `rate_window_hours` (default 24). A sighting whose runs are all already part of a lesson's evidence (the same revert scanned again after a restart, say) does not raise its count.
 
-**Reviewing.** Each proposal in the Lessons tab shows what triggered it, the situation, what went wrong and what worked, the issue, the runs and links it came from, how confident Itervox is and how often it was seen. Then:
+## Review proposed lessons
 
-- **Approve** into **Private** or **Project shared** (moving it between the files when needed). From then on runs use it like any other entry.
-- **Edit**, then **Save and approve**, to fix the wording first.
-- **Reject** removes it and remembers it, so the same lesson, or a near-duplicate of it, is not proposed again. Its opposite still can be: rejecting "Do not round totals to the cent" leaves "Round totals to the cent" free to be proposed. Rejections are kept in `.itervox/lessons-rejected.json` (only the normalized words, with the ones under a "not" marked, and a fingerprint, never the text; gitignored with the other runtime files under `.itervox/`). A rejection saved before Itervox kept negation cannot tell a lesson from its opposite, so it keeps blocking both.
+<Steps>
 
-`memory.lessons.auto_approve` (default `false`, per scope) approves proposals as they land.
+1. Open **Memory** and click the **Lessons** tab. Its count, and the one on **Memory** in the sidebar, is the number waiting.
 
-A sighting whose runs are all already part of a lesson's evidence (the same revert scanned again after a restart, say) does not raise its count.
+2. Stay on **Review queue**. Each proposal shows what triggered it, the situation, what went wrong and what worked, the issue, the runs and links it came from, how confident Itervox is and how often it was seen.
 
-**Approved lessons.** The **Approved** view lists the approved lessons with their analytics: how many runs had the lesson in their prompt, and the runs in history that used it with how they ended (succeeded, failed). From there you can **promote a lesson to a rule**: choose the **Project** (`.itervox/rules.json`, committed) or **User** (`~/.itervox/rules.json`) layer and a severity, and the lesson becomes rule `lesson-<entry id>`, scoped to the lesson's profiles, with a description naming the lesson. The lesson is archived with a pointer to the rule (`lesson.rule`), so runs get it as a rule from then on. Promoting writes a rules layer, so it needs an admin token, like the Rules editor.
+   <GuideShot
+     name="guides/memory/02-lesson-review"
+     alt="A proposed lesson: its text, Proposed, not used until approved, from DEMO-12; the trigger A failed run, then a successful one, the situation, what went wrong, what worked, the runs, confidence 80% and seen 1×; then Approve into Private, Approve, Edit and Reject"
+     caption="A proposed lesson with its evidence. Nothing uses it until you approve it."
+   />
 
-**Enforcement suggestions.** A lesson that keeps coming back should be enforced, not just remembered. Once a lesson has been seen `memory.lessons.enforce_threshold` times (default 3), the drafting call that bumped it also drafts the strongest enforcement it can, preferring in order a lint rule, a type, a test, a CLAUDE.md or AGENTS.md rule, and only then an Itervox rule (template fallback: an Itervox rule with that ladder spelled out). The suggestion appears on the lesson's card. **Create Enforce issue** creates an "Enforce: *lesson*" issue in the tracker (in `enforce_issue_state`, by default the first backlog state) carrying the draft and the evidence, so an agent implements it like any other issue: Itervox never writes or commits the code itself. **Dismiss** turns it down for good.
+3. Decide:
+   - **Approve** it into **Private** or **Project shared** (**Approve into**), moving it between the files when needed. From then on runs use it like any other entry.
+   - **Edit** the wording, then **Save and approve**.
+   - **Reject** it. Itervox removes it and remembers it, so the same lesson, or a near-duplicate of it, is not proposed again. Its opposite still can be: rejecting "Do not round totals to the cent" leaves "Round totals to the cent" free to be proposed.
 
-**Not helping.** The **Not helping** filter lists approved lessons that none of the last `memory.lessons.stale_after_runs` runs (default 20) used, lessons whose recent runs mostly failed, and lessons now **enforced** by an accepted enforcement issue (archive them once it lands), so you can edit or archive them in Entries.
+</Steps>
+
+Rejections are kept in `.itervox/lessons-rejected.json`: only the normalized words, with the ones under a "not" marked, and a fingerprint, never the text. The file is gitignored with the other runtime files under `.itervox/`. A rejection saved before Itervox kept negation cannot tell a lesson from its opposite, so it keeps blocking both. `memory.lessons.auto_approve` (`private` and `project`, both `false` by default) approves proposals into that scope as they land.
+
+## Turn a lesson into a rule or a check
+
+A lesson that keeps coming back should be enforced, not just remembered.
+
+<Steps>
+
+1. Open **Lessons** and click **Approved**. Each approved lesson shows how many runs had it in their prompt, and the runs in history that used it with how they ended.
+
+   <GuideShot
+     name="guides/memory/03-approved-lesson"
+     alt="An approved lesson: applied 14 times, 11 runs in history, 10 succeeded and 1 failed; a suggested enforcement (a lint rule) with Create Enforce issue and Dismiss; and Rules layer, Severity and Promote to rule"
+     caption="An approved lesson: how runs used it, the enforcement Itervox suggests, and promotion to a rule."
+   />
+
+2. To make it a rule, pick the **Rules layer** (**Project**, `.itervox/rules.json`, committed, or **User**, `~/.itervox/rules.json`) and a **Severity**, then click **Promote to rule**.
+
+3. To have an agent enforce it in code, click **Create Enforce issue** on its suggestion. **Dismiss** turns the suggestion down for good.
+
+</Steps>
+
+**Promote to rule.** The lesson becomes rule `lesson-<entry id>`, scoped to the lesson's profiles, with a description naming the lesson. The lesson is archived with a pointer to the rule (`lesson.rule`), so runs get it as a [rule](/guides/agent-permissions/) from then on. Promoting writes a rules layer, so it needs an admin token, like the Rules editor.
+
+**Enforcement suggestions.** Once a lesson has been seen `memory.lessons.enforce_threshold` times (default 3), the drafting call that bumped it also drafts the strongest enforcement it can. It prefers, in order, a lint rule, a type, a test, a CLAUDE.md or AGENTS.md rule, and only then an Itervox rule (the template fallback is an Itervox rule with that ladder spelled out). The suggestion appears on the lesson's card. **Create Enforce issue** creates an "Enforce: *lesson*" issue in the tracker (in `enforce_issue_state`, by default the first backlog state, else the first active state) carrying the draft and the evidence. An agent then implements it like any other issue: Itervox never writes or commits the code itself.
+
+## Clean up lessons that are not helping
+
+Open **Lessons** and click **Not helping**. It lists approved lessons that:
+
+- none of the last `memory.lessons.stale_after_runs` runs (default 20) used;
+- whose recent runs mostly failed;
+- are now **enforced** by an accepted enforcement issue (archive them once it lands).
+
+Edit or archive them in **Entries**.
 
 ## Search: BM25 and optional embeddings
 
-Ranking is **BM25**, always on and built in: no index, no setup, no network. It scores each entry's text and tags (a tag counts three times) against the issue, so a word few entries use (`login`) counts more than one most of them use (`test`), and light stemming lets `retries` find `retried`.
+Ranking is **BM25**, always on and built in: no index, no setup, no network. It scores each entry's text and tags (a tag counts three times) against the issue. A word few entries use (`login`) counts more than one most of them use (`test`), and light stemming lets `retries` find `retried`.
 
-For meaning rather than words, point Itervox at an embeddings server you run yourself and turn on hybrid search:
+For meaning rather than words, turn on hybrid search with an embeddings server you run yourself:
 
-```jsonc
-// .itervox/settings.jsonc
-{
-  "memory": {
-    "search": "hybrid",
-    "embeddings": {
-      "endpoint": "http://127.0.0.1:11434/v1/embeddings", // Ollama, llama.cpp, LM Studio…
-      "model": "nomic-embed-text"
-    }
-  }
-}
-```
+<Steps>
 
-Any OpenAI-compatible `/v1/embeddings` endpoint works; Itervox bundles no model. The BM25 and embedding rankings are fused with reciprocal rank fusion, so an entry that says "SSO callback" can surface for an issue about "sign-in" with no word in common. Dispatch never waits for the server: vectors are computed off the dispatch path (at startup and on each tracker poll) and cached as int8 in `.itervox/memory-vectors.json` (gitignored) and `~/.itervox/memory-vectors.json`, keyed by a hash of each entry, so an edited entry is embedded again and nothing else is. If the server is down, slow (`embeddings.timeout_ms`, default 2000, at most 10000) or the issue was not embedded yet, the run is ranked with BM25 and the fallback is counted in `itervox_memory_embedding_fallbacks_total`. See [`memory`](/configuration/#memory) for every key.
+1. Start an OpenAI-compatible `/v1/embeddings` server, such as Ollama, llama.cpp or LM Studio. Itervox bundles no model.
+
+2. Point memory at it in `.itervox/settings.jsonc`:
+
+   ```jsonc
+   // .itervox/settings.jsonc
+   {
+     "memory": {
+       "search": "hybrid",
+       "embeddings": {
+         "endpoint": "http://127.0.0.1:11434/v1/embeddings", // Ollama, llama.cpp, LM Studio…
+         "model": "nomic-embed-text"
+       }
+     }
+   }
+   ```
+
+3. Run `itervox doctor`. It warns when `embeddings.api_key` names a variable that is not set and, with [related work](/guides/project-brief/#related-work-in-every-run) on, when no `embeddings.endpoint` is set.
+
+</Steps>
+
+The BM25 and embedding rankings are fused with reciprocal rank fusion, so an entry that says "SSO callback" can surface for an issue about "sign-in" with no word in common.
+
+Dispatch never waits for the server. Vectors are computed off the dispatch path (at startup and on each tracker poll) and cached as int8 in `.itervox/memory-vectors.json` (gitignored) and `~/.itervox/memory-vectors.json`, keyed by a hash of each entry, so an edited entry is embedded again and nothing else is.
+
+If the server is down, slow (`embeddings.timeout_ms`, default 2000, at most 10000) or the issue was not embedded yet, the run is ranked with BM25. The fallback is counted in `itervox_memory_embedding_fallbacks_total` (label `reason`: `timeout`, `error` or `not_ready`). A query from `memory-search` or recall (below) is embedded when it arrives, bounded by the same timeout, and falls back the same way. See [`memory`](/configuration/#memory) for every key.
+
+The same two settings turn on meaning for [related work](/guides/project-brief/#similar-meaning-with-embeddings) when it is on, even with `memory.enabled: false`: it embeds the issues themselves with the same server, model and timeout, while it builds its index, keeps their vectors in `.itervox/runtime/related-vectors.json` (gitignored) across restarts, and counts its own fallbacks in `itervox_related_embedding_fallbacks_total`.
 
 ## Searching memory mid-run
 
-A profile that lists `memory_search` in its [`allowed_actions`](/guides/agent-profiles/) lets its agent search memory beyond the block in its prompt:
+A profile that lists `memory_search` in its [`allowed_actions`](/guides/agent-profiles/#let-a-profile-use-daemon-actions) (**Search memory** in the profile editor) lets its agent search memory beyond the block in its prompt:
 
 ```bash
 itervox action memory-search --query "how do we deploy" --limit 5
 ```
 
-It prints `{"search": "bm25", "results": [{"id", "type", "text", "tags", "score"}]}` (plus `"partial": true` and `"unreadable": ["private"]` when a memory file could not be read or parsed, so the results come from the other file only): the best matches (at most 20) among the `active` entries in scope for the run's profile, ranked like run selection (hybrid when it is on), text redacted. It is read-only (it does not count as use) and goes through the run's action grant (`POST /api/v1/agent-actions/{identifier}/memory-search`), never the dashboard token.
+It prints `{"search": "bm25", "results": [{"id", "type", "text", "tags", "score"}]}`: the best matches (at most 20; `--limit` 1–20, default 5) among the `active` entries in scope for the run's profile, ranked like run selection (hybrid when it is on), text redacted. When a memory file could not be read or parsed, it adds `"partial": true` and `"unreadable": ["private"]`, and the results come from the other file only.
 
-## Git and remote daemons
+It is read-only (it does not count as use) and goes through the run's action grant (`POST /api/v1/agent-actions/{identifier}/memory-search`), never the dashboard token.
+
+## How it works
+
+At every dispatch the daemon reads both files again (no restart after an edit) and builds the run's `## Memory` block:
+
+1. Only `active` entries whose `profiles` match the run are considered. Proposed lessons and archived entries are never used.
+2. **Pinned** entries are always included.
+3. The rest are ranked against the issue's title, description and labels and the profile name with [BM25](#search-bm25-and-optional-embeddings), and added best first while they fit `memory.token_budget` (default 2000 tokens). Rules and memory together stay within `memory.prompt_share_tokens` (default 8000): memory gets what the rules leave, so the lowest-ranked memories are dropped first, and rules never are.
+
+The prompt is assembled as: the `WORKFLOW.md` template and the daemon's blocks (reply envelope, handoffs, run context), then the profile tail — **rules → memory → SOUL.md → INSTRUCTIONS.md → [playbook](/guides/playbooks/)** — and the automation instructions and sub-agent roster after them.
+
+Each finished run lists the memory it was given (`memoryIds` in run history) and what memory ranked for it (`memoryCandidateIDs`, `memorySearch`), and the memory is part of its [prompt version](/guides/repo-analysis/#prompt-versions). Once the block reaches the agent, each entry's **last used** time and **use count** are updated.
+
+### Git and remote daemons
 
 `itervox init`, `itervox init --update` and the daemon's startup add the carve-outs that keep `.itervox/memory.json` committable when `.itervox/` is otherwise ignored, and `itervox doctor`'s repo readiness warns when a root `.gitignore` hides it. On a remote daemon, private memory is the daemon user's `~/.itervox/memory.json` (set `ITERVOX_USER_MEMORY` to move it, `off` to disable it).
 
-## API
+### API
 
-`GET /api/v1/memory`, `POST /api/v1/memory`, `PUT` and `DELETE /api/v1/memory/{id}`, `POST /api/v1/memory/{id}/pin`, `POST /api/v1/memory/{id}/promote`, and for lessons `POST /api/v1/memory/{id}/approve`, `POST /api/v1/memory/{id}/reject`, `POST /api/v1/memory/{id}/promote-to-rule` and `POST /api/v1/memory/{id}/enforcement/accept` / `dismiss`, and `GET /api/v1/memory/recall` (search ranked like run-time retrieval, used by [`itervox mcp`](/guides/mcp/)); see the [API reference](/api-reference/#memory).
+`GET /api/v1/memory`, `POST /api/v1/memory`, `PUT` and `DELETE /api/v1/memory/{id}`, `POST /api/v1/memory/{id}/pin`, `POST /api/v1/memory/{id}/promote`, and for lessons `POST /api/v1/memory/{id}/approve`, `POST /api/v1/memory/{id}/reject`, `POST /api/v1/memory/{id}/promote-to-rule` and `POST /api/v1/memory/{id}/enforcement/accept` / `dismiss`, and `GET /api/v1/memory/recall` (search ranked like run-time retrieval, used by [`itervox mcp`](/guides/mcp/)). Changes need an operator token; `promote-to-rule` needs admin. See the [API reference](/api-reference/#memory).
+
+## Settings
+
+`memory` is a layered settings section, so it goes in `.itervox/settings.jsonc` (or your user or local settings file). A `memory:` block in the `WORKFLOW.md` front matter still applies but is deprecated, and `itervox init --update` moves it. All of these are read at load time.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `memory.enabled` | `true` | Turns memory on |
+| `memory.token_budget` | `2000` | Most tokens a run's memory block may take; pinned entries are always included |
+| `memory.prompt_share_tokens` | `8000` | Most tokens the rules and memory blocks add together; memory gets what the rules leave |
+| `memory.search` | `bm25` | `bm25`, or `hybrid` with `memory.embeddings.endpoint`; related work follows it |
+| `memory.embeddings.endpoint` / `.model` / `.api_key` / `.dimensions` | `""` / `""` / `""` / `0` | The embeddings server for hybrid search (memory and related work) |
+| `memory.embeddings.timeout_ms` | `2000` | Bound on one embeddings call (at most `10000`); past it, BM25 |
+| `memory.lessons.enabled` | `true` | Propose lessons (also needs `memory.enabled`) |
+| `memory.lessons.profile` | `""` (the reviewer profile) | Profile whose backend drafts a lesson; `template` always uses the template |
+| `memory.lessons.scope` | `private` | The memory file new proposals are written to |
+| `memory.lessons.auto_approve.private` / `.project` | `false` | Approve proposals into that file as they land |
+| `memory.lessons.max_per_issue` | `3` | Most lessons one issue may propose in the window |
+| `memory.lessons.rate_window_hours` | `24` | The window of that limit |
+| `memory.lessons.draft_token_budget` | `6000` | Most tokens one drafting call may use; past it, the template |
+| `memory.lessons.draft_timeout_ms` | `60000` | Bound on one drafting call; past it, the template |
+| `memory.lessons.enforce_threshold` | `3` | Sightings before Itervox suggests enforcing a lesson |
+| `memory.lessons.enforce_issue_state` | `""` | State of an Enforce issue; empty: the first backlog state, else the first active state |
+| `memory.lessons.stale_after_runs` | `20` | Runs an approved lesson may go unused before it is listed as not helping |
+| `memory.lessons.recipe_min_failed_runs` | `2` | Failed or stalled runs before a success that make it a recipe |
+| `memory.lessons.recipe_min_turns` | `40` | Turns that make a successful run a recipe |
+
+The rest is under [`memory`](/configuration/#memory) and [Memory files](/configuration/#memory-files).
+
+## Troubleshooting
+
+### A run did not get an entry I expected
+
+Check that the entry is active (not archived or proposed), that its **Profiles** include the run's profile, and that it fits the budget: lower-ranked entries are dropped first. **Pin** it to include it in every run.
+
+### My comment in `memory.json` disappeared
+
+The daemon rewrites the files to record usage, so comments are not kept. Keep notes in the entry text.
+
+### Hybrid search seems to behave like plain BM25
+
+The embeddings server is down, slow, or has not embedded the issue yet, so the run fell back to BM25. Watch `itervox_memory_embedding_fallbacks_total` and its `reason` label, and run `itervox doctor`.
+
+### No lessons are proposed
+
+Check `memory.lessons.enabled` and `memory.enabled`, and the per-issue limit (`max_per_issue` per `rate_window_hours`). Replies that only answer or agree, and retries that simply worked, propose nothing by design.
+
+### `.itervox/memory.json` is not committed
+
+A root `.gitignore` may hide it. Run `itervox init --update` to add the carve-outs; `itervox doctor`'s repo readiness warns about it.
+
+## Related
+
+<CardGrid>
+  <LinkCard title="Project brief" description="The approved project context every run reads, in the Knowledge tab." href="/guides/project-brief/" />
+  <LinkCard title="Playbooks and steering" description="Steering messages, a source of lessons." href="/guides/playbooks/" />
+  <LinkCard title="Permissions and rules" description="Where a promoted lesson goes." href="/guides/agent-permissions/" />
+  <LinkCard title="MCP server" description="Recall memory from your own assistant." href="/guides/mcp/" />
+</CardGrid>

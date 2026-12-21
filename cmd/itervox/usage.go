@@ -161,9 +161,14 @@ Commands:
           token (itervox token create --hub). --no-hub opts a daemon out.
              slack setup   print the Slack app manifest, store the app and
                            bot tokens (echo off) and pick a channel per
-                           project (--json: JSON manifest; --manifest-only)
-             slack status  tokens set or missing, hub.slack settings and
-                           each project's channel (--json)
+                           project (--json: JSON manifest; --manifest-only;
+                           --drafts personal: the personal-drafts manifest)
+             slack status  tokens set or missing, hub.slack settings, each
+                           project's channel and who signed in (--json)
+             slack connect sign in with your own Slack account, for
+                           drafted answers in your own message box
+                           (--redirect-url, --scopes, --no-browser)
+             slack disconnect  remove and revoke a sign-in (--user U...)
 
   mcp     Serve the board and memory of this project's running daemon to
           an MCP client over stdio (claude mcp add itervox -- itervox mcp).
@@ -239,12 +244,15 @@ Commands:
              --interval 2s   refresh interval; --once prints once and exits
   logs    print an issue's run log; -f keeps following new lines
              itervox logs [-f] <issue>
-  pause    <issue>         stop the issue's agent and pause the issue
+  pause    <issue> [--reason r]
+                           stop the issue's agent and pause the issue
   resume   <issue>         resume a paused issue
   pause    [--reason r] [--for 2h]
                            pause ALL dispatch: running agents continue,
                            nothing new starts (until resume, or --for)
-  resume                   resume all dispatch
+  resume                   resume all dispatch, or end a halt
+  halt     [--reason r]    stop every running agent now and start nothing
+                           until resume; survives a restart
   dispatch <issue>         move the issue to the first active state
   workers  <n>             set max_concurrent_agents (saved to WORKFLOW.md)
   reply    <issue> <text>  answer an agent's question

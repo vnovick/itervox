@@ -81,6 +81,9 @@ func (p *CheckoutProvider) EnsureWorkspace(ctx context.Context, identifier, bran
 func (p *CheckoutProvider) ensureWorktree(ctx context.Context, identifier, branchName string) (Workspace, error) {
 	path := p.ResolvePath(identifier)
 	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		if err := guardAccepts(path); err != nil {
+			return Workspace{}, err
+		}
 		return Workspace{Path: path, Identifier: identifier}, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -97,6 +100,9 @@ func (p *CheckoutProvider) ensureWorktree(ctx context.Context, identifier, branc
 	}
 	if err != nil {
 		return Workspace{}, fmt.Errorf("workspace: worktree add: %w", classifyWorktreeAddError(p.Dir, err))
+	}
+	if err := guardAccepts(path); err != nil {
+		return Workspace{}, err
 	}
 	return Workspace{Path: path, Identifier: identifier, CreatedNow: true}, nil
 }

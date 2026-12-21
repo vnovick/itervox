@@ -211,6 +211,32 @@ func (s Store) PrecheckLesson(correction string) (LessonOutcome, error) {
 	return LessonNew, nil
 }
 
+// PrecheckEntry tells what ProposeLesson would do with the drafted lesson
+// e: suppress it (rejected before), bump an existing lesson, or add it
+// (LessonNew). It compares e's text and correction as ProposeLesson does
+// and writes nothing. An unreadable rejections file fails closed:
+// LessonSuppressed with the error.
+func (s Store) PrecheckEntry(e Entry) (LessonOutcome, error) {
+	if e.Lesson == nil {
+		return "", fmt.Errorf("%w: a lesson needs its lesson record", ErrInvalid)
+	}
+	e.Text = boundText(e.Text, MaxTextBytes)
+	writeMu.Lock()
+	defer writeMu.Unlock()
+	e = scrub(e)
+	rejected, err := readRejected(RejectedPath(s.WorkflowPath))
+	if err != nil {
+		return LessonSuppressed, err
+	}
+	if rejectedMatch(rejected, e.Text, e.Lesson.Correction) {
+		return LessonSuppressed, nil
+	}
+	if _, _, ok := s.load().lessonMatch(e.Text, e.Lesson.Correction); ok {
+		return LessonBumped, nil
+	}
+	return LessonNew, nil
+}
+
 // ProposeLesson writes a lesson Itervox drafted. A lesson rejected before is
 // suppressed; a near-duplicate of an existing proposed or active lesson
 // bumps that lesson's evidence (run ids, links, count, confidence) instead

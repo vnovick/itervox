@@ -1,4 +1,5 @@
-/* itervox.dev landing page. Tokens and glass surfaces come from glass.css. */
+/* itervox.dev landing page. Tokens come from glass.css and the glass
+   surfaces and pills from surfaces.css (the @itervox/ui package). */
 *,
 *::before,
 *::after {
@@ -97,12 +98,6 @@ code,
 }
 
 /* Type */
-.num {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  letter-spacing: 0.06em;
-  color: var(--accent-text);
-}
 .eyebrow {
   font-size: 12px;
   letter-spacing: 0.16em;
@@ -135,13 +130,13 @@ code,
   margin: 0;
   font-size: clamp(17px, 1.5vw, 21px);
   line-height: 1.55;
-  color: var(--text2);
+  color: var(--text-secondary);
 }
 .body {
   margin: 0;
   font-size: 15px;
   line-height: 1.6;
-  color: var(--text2);
+  color: var(--text-secondary);
 }
 
 /* Controls */
@@ -175,7 +170,7 @@ code,
   color: var(--text);
   background: var(--chip);
   border: 1px solid var(--chip-border);
-  box-shadow: var(--chip-hi);
+  box-shadow: var(--chip-highlight);
 }
 .btn-glass:hover {
   color: var(--text);
@@ -185,26 +180,6 @@ code,
   width: 44px;
   min-height: 44px;
   padding: 0;
-}
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 12px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 500;
-  background: var(--subtle);
-  color: var(--text2);
-  white-space: nowrap;
-}
-.pill-ok {
-  background: var(--ok-soft);
-  color: var(--ok);
-}
-.pill-accent {
-  background: var(--accent-soft);
-  color: var(--accent-text);
 }
 .dot {
   width: 8px;
@@ -217,7 +192,7 @@ code,
   margin: 0;
   padding: 20px 22px;
   border-radius: 18px;
-  background: var(--code);
+  background: var(--code-bg);
   color: var(--code-text);
   font-family: var(--font-mono);
   font-size: 13.5px;

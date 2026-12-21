@@ -93,8 +93,8 @@
           "properties": {
             "trigger": {
               "type": "string",
-              "enum": ["input_reply", "steering", "failed_then_succeeded", "reviewer_ask", "reverted_pr", "recipe"],
-              "description": "What made Itervox propose it: a reply to an input-required question, a steering message, a failed run followed by a successful one, a change reviewers asked for at least twice, a merged agent PR that was reverted, or a hard-won success (a recipe)."
+              "enum": ["input_reply", "steering", "failed_then_succeeded", "reviewer_ask", "reverted_pr", "recipe", "repeated_answer", "manager_fact"],
+              "description": "What made Itervox propose it: a reply to an input-required question, a steering message, a failed run followed by a successful one, a change reviewers asked for at least twice, a merged agent PR that was reverted, a hard-won success (a recipe), a question people answered the same way on three issues, or an earlier answer the manager's drafts cited on three issues where no project brief could hold it."
             },
             "situation": { "type": "string", "maxLength": 2000, "description": "When the lesson applies." },
             "wentWrong": { "type": "string", "maxLength": 2000, "description": "What the agent did, or what failed." },

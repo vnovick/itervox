@@ -191,6 +191,8 @@ type OrchestratorEvent struct { //nolint:revive
 	deferReply chan bool
 	// feed is the payload of EventFeedRecorded (#213).
 	feed *FeedEvent
+	// suggestion is the payload of EventInputSuggested (a drafted answer).
+	suggestion *InputSuggestion
 	// policyFiles is the payload of EventPolicyFilesChanged.
 	policyFiles []string
 	// runContext is the payload of EventRunContext (#215).
@@ -201,6 +203,7 @@ type OrchestratorEvent struct { //nolint:revive
 	deferFromState string
 	// reviewContinue is the payload of EventReviewContinue.
 	reviewContinue *reviewContinueRequest
+	planApproval   *planApprovalUpdate // EventPlanApproval
 	// reviewDelivered is the payload of EventReviewContinueDelivered.
 	reviewDelivered *reviewDelivery
 }
@@ -274,6 +277,9 @@ const (
 	// PauseReasonBudgetExceeded: the issue reached agent.budget (#136); it
 	// runs again once the budget is raised and it is resumed.
 	PauseReasonBudgetExceeded = "budget_exceeded"
+	// PauseReasonHalted: the daemon's halt cancelled the run (#375); it runs
+	// again once the halt is over and it is resumed.
+	PauseReasonHalted = "halted"
 )
 
 // ResumeContext, when non-nil, configures a worker to continue an existing
@@ -308,6 +314,16 @@ type InputRequiredEntry struct {
 	WorkerHost  string // SSH host (for resume on same host)
 	ProfileName string // active profile
 	Reviewer    bool   // the waiting run is a reviewer (#127)
+	// ProjectSlug is the tracker project of the issue (domain.Issue's
+	// ProjectSlug: a Linear project), recorded with the answer in the
+	// answers log so a fact the manager keeps citing finds its project's
+	// brief (docs/design/manager.md §5). Empty when the issue has none.
+	ProjectSlug string
+	// RunID is the run that asked (the run its input_required feed event
+	// names): a Slack reply binds to it, whatever ran on the issue since
+	// (an input_required helper). Empty for a question rehydrated from the
+	// tracker.
+	RunID string
 	// QuestionCommentKey is the idempotency key the agent's question was (or
 	// will be) posted under. It identifies the question BEFORE delivery: on
 	// Linear it is the comment's id, on GitHub a hidden body marker. When set
@@ -348,6 +364,10 @@ type InputRequiredEntry struct {
 	// GuardrailLaneReasonsUnavailable: the daemon could not recompute the
 	// held push's reasons (its question says so; only paths are shown).
 	GuardrailLaneReasonsUnavailable bool
+	// Suggestion is a drafted answer for a person to send (suggest_input,
+	// docs/design/manager.md §4.4): never on a guardrail approval, at most
+	// one per question, persisted with the entry, gone with it.
+	Suggestion *InputSuggestion
 }
 
 // PendingInputResumeEntry holds a user reply that has been accepted but not
@@ -432,6 +452,10 @@ type RunEntry struct {
 	// TriggerType is the automation trigger ("cron", "input_required",
 	// "run_failed", "test"). Empty for manual runs.
 	TriggerType string
+	// PRLane is the PR lane (#389, State.PRLanes key) whose run this is;
+	// empty for every other run. Set once at dispatch from the
+	// AutomationDispatch and never mutated.
+	PRLane string
 	// CommentCount counts comment-action invocations recorded for this
 	// run; surfaced on the issue card (T-6).
 	CommentCount int
@@ -443,8 +467,20 @@ type RunEntry struct {
 	BranchName         string // actual resolved branch used for the worktree (may differ from issue.BranchName when a PR branch was used)
 	PRURL              string // URL of the PR created or continued during this run (empty if none)
 	// HeadSHA is the PR branch head on the remote when the run exited (#173),
-	// set on a success exit that carries PRURL; empty when unknown.
-	HeadSHA        string
+	// set on a success exit that carries PRURL and, with pr_lanes configured,
+	// on every exit of a run that had a worktree branch (#389); empty when
+	// unknown.
+	HeadSHA string
+	// HeadPRURL, StartHeadSHA and OwnHeads (#389, set with HeadSHA by the
+	// worker on every exit, whatever its outcome, of a run that had a
+	// worktree branch, when pr_lanes are configured): the pull request the
+	// run continued ("" when it found none at its start), the branch head on
+	// the remote before the run's first turn, and the commits the run made on
+	// its worktree's branch (first parent, newest first, at most
+	// maxRunOwnHeads). Only exits carry them; only the PR lanes read them.
+	HeadPRURL      string
+	StartHeadSHA   string
+	OwnHeads       []string
 	TerminalReason TerminalReason
 	LastEventAt    *time.Time // when last EventWorkerUpdate was received
 	LastMessage    string
@@ -480,6 +516,11 @@ type RunEntry struct {
 	// dispatch (startRun) and never mutated; shared like MemoryIDs.
 	MemoryCandidateIDs []string
 	MemorySearch       string
+	// RelatedIDs are the identifiers of the issues in this run's `## Related
+	// work` block (docs/design/manager.md §3), in block order. Set once at
+	// dispatch (startRun) and never mutated; shared with snapshot copies
+	// like MemoryIDs.
+	RelatedIDs []string
 	// PromptDigest / PromptParts identify the prompt version the run was
 	// dispatched with (#186): SHA-256 over SOUL.md, INSTRUCTIONS.md, the
 	// resolved rules, the memory block (#202) and the prompt template (see
@@ -578,6 +619,9 @@ type CompletedRun struct {
 	// for the run and how (see RunEntry); empty when memory was off.
 	MemoryCandidateIDs []string `json:"memoryCandidateIDs,omitempty"`
 	MemorySearch       string   `json:"memorySearch,omitempty"`
+	// RelatedIDs are the issues the run's `## Related work` block listed
+	// (docs/design/manager.md §3); empty when it had none.
+	RelatedIDs []string `json:"relatedIDs,omitempty"`
 	// RunID is the run's ID (#125, #186); empty for entries written before
 	// it was recorded.
 	RunID string `json:"runID,omitempty"`
@@ -712,6 +756,10 @@ type State struct {
 	// existed", which callers must treat as unknown rather than as any
 	// specific reason.
 	PauseReasons map[string]string
+	// PauseNotes holds a person's note on a paused issue (#375): the reason
+	// a stop or a halt gave, who asked, when. Cleared with the pause
+	// (clearPauseReason); persisted beside the pause reasons.
+	PauseNotes map[string]PauseNote
 	// PausedSessions stores per-issue session-resume info captured at pause time.
 	// When a user pauses a running issue, the orchestrator captures the live
 	// RunEntry's SessionID, WorkerHost, Backend, Command, and ProfileName so that
@@ -1016,6 +1064,22 @@ type State struct {
 	AutomationDispatchesPREventTotal       uint64
 	AutomationDroppedPREventDedupTotal     uint64
 	AutomationDroppedPREventUnmanagedTotal uint64
+	// PRLanes (#389) is each PR lane's state on each pull request, keyed
+	// by prLaneKey ("<lane id>|<PR URL>"): the events waiting for the
+	// lane's next run, the run in flight (its run ID and issue, or the
+	// automation queue entry it waits in), the rounds per kind, the heads
+	// seen and the heads the lane's own runs made (bounded).
+	// Event-loop state, persisted to pr_lanes.json by the ledger writer,
+	// pruned when the issue turns terminal.
+	PRLanes map[string]PRLane
+	// NeedsPerson (#389) holds the items that wait on a person without
+	// pausing their issue, keyed by needsPersonKey (issue, kind, text hash,
+	// head). Their only source is a PR lane's round cap: an agent's run
+	// cannot raise one (#387's run-output marker is not implemented).
+	// Event-loop state, bounded (maxNeedsPersonItems), persisted to
+	// needs_person.json by the ledger writer; cleared by a new head on the
+	// PR, a dismissal, or the issue turning terminal.
+	NeedsPerson map[string]NeedsPersonItem
 
 	// CronCursors (#176) is the filter.limit rotation cursor of each cron
 	// automation: automation ID -> identifier of the last issue that rule's
@@ -1069,6 +1133,17 @@ type State struct {
 	// .itervox/playbook_overrides.json; SetPlaybookOverride (any goroutine)
 	// only sends the event.
 	PlaybookOverrides map[string]string
+
+	// PlanApprovals are the issue identifiers with an approved (or split)
+	// plan, and the sub-issues a split created: the plan gate
+	// (agent.plan_required_labels) admits them. Mutated only by
+	// EventPlanApproval in the event loop; seeded from the plan files
+	// before Run. Not persisted (plan_gate.go).
+	PlanApprovals map[string]bool
+	// PlanDraftsRequested are the issues the plan gate held and handed to
+	// the plan-required hook this session (once each). Event-loop state,
+	// session-scoped.
+	PlanDraftsRequested map[string]bool
 
 	// StackOnReviewState is tracker.completion_state, lower-cased, when
 	// dependencies.stacked_prs is on, and "" otherwise. Snapshotted each tick
@@ -1279,6 +1354,8 @@ func NewState(cfg *config.Config) State {
 		ManagedPRs:          make(map[string]ManagedPR),
 		PREventDispatched:   make(map[string]time.Time),
 		PREventBaselines:    make(map[string]string),
+		PRLanes:             make(map[string]PRLane),
+		NeedsPerson:         make(map[string]NeedsPersonItem),
 		PROutcomes:          make(map[string]PROutcome),
 		CronCursors:         make(map[string]string),
 		InferredDeps:        make(map[string][]InferredDepEntry),

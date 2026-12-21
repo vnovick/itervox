@@ -13,6 +13,7 @@ import (
 
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/agentactions"
+	"github.com/vnovick/itervox/internal/answers"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/depsanalysis"
 	"github.com/vnovick/itervox/internal/domain"
@@ -208,6 +209,11 @@ type Orchestrator struct {
 	prEventsFile string
 	// prOutcomesFile persists State.PROutcomes (pr_outcomes.json).
 	prOutcomesFile string
+	// prLanesFile persists State.PRLanes (pr_lanes.json) and
+	// needsPersonFile State.NeedsPerson (needs_person.json) (#389). Set
+	// before Run; read-only afterwards.
+	prLanesFile     string
+	needsPersonFile string
 	// daemonInstanceID stamps the queue persistence envelope so a reader can
 	// distinguish state written by this daemon from state inherited from
 	// another (todolist4 A.2). Set once at construction; reads are lock-free.
@@ -231,8 +237,17 @@ type Orchestrator struct {
 	// applied once at the top of Run).
 	failureEventsDropped atomic.Int64
 	seedFailures         []FailureRecord
-	seedFailureAcks      map[string]time.Time // M6-close V3 (CORE-175 acks across reload)
-	seedTmux             []TmuxSession        // #178: SeedTmuxSessions, applied at the top of Run
+	// seedPlanApprovals and onPlanRequired are the plan gate's start-up
+	// seed and hook (plan_gate.go); set before Run.
+	seedPlanApprovals []string
+	onPlanRequired    func(domain.Issue)
+	seedFailureAcks   map[string]time.Time // M6-close V3 (CORE-175 acks across reload)
+	seedTmux          []TmuxSession        // #178: SeedTmuxSessions, applied at the top of Run
+
+	// planChecksSource reads an issue's approved plan's checks from the
+	// plan store (SetPlanChecksSource, plan_checks.go); set before Run,
+	// read by workers.
+	planChecksSource func(identifier string) []string
 
 	// CORE-043: readiness signals, written only by the event loop and read
 	// lock-free by the /ready probe (see readiness.go).
@@ -436,6 +451,11 @@ type Orchestrator struct {
 	// EventMemoryUsed hands the lastUsed/useCount rewrite of the memory
 	// files to one, and Run waits for them before returning.
 	memoryWg sync.WaitGroup
+	// answersWg tracks the goroutines that append to the answers log
+	// (recordAnswer); Run waits for them before returning. answersLog is
+	// where answered questions are logged (SetAnswersLog); nil logs nothing.
+	answersWg  sync.WaitGroup
+	answersLog atomic.Pointer[answers.Log]
 	// memorySemantic holds the embeddings of hybrid memory search; nil
 	// unless memory.search is hybrid with an embeddings endpoint (then no
 	// embeddings request is ever made). Set in New, never replaced; the
@@ -463,6 +483,20 @@ type Orchestrator struct {
 	// tracker (the project brief): a mutex-guarded TTL cache, NOT State —
 	// the refresh goroutine and the workers fill it off the loop.
 	knowledgeCache knowledgeCache
+	// relatedWg tracks the related-work index goroutine (manager.md §3.3,
+	// related_index.go). Run joins it after the loop exits.
+	relatedWg sync.WaitGroup
+	// relatedIdx is the related-work index: built off the loop, read by
+	// startRun and the related route. Its own lock, NOT State.
+	relatedIdx relatedCache
+	// relatedSources are the index's inputs from outside the orchestrator
+	// (SetRelatedSources, before Run; never changed after).
+	relatedSources RelatedSources
+	// relatedEmb is related work's embeddings cache (related_embed.go): nil
+	// unless related work is on and hybrid search is configured. Set in New;
+	// only the index goroutine calls the endpoint and reads or writes its
+	// file (.itervox/runtime/related-vectors.json).
+	relatedEmb *relatedEmbeddings
 	// enforceMu serializes AcceptLessonEnforcement (HTTP goroutines, never
 	// the loop) and guards enforceCreated: the "Enforce:" issues created
 	// whose acceptance could not be recorded on the lesson yet (lesson id
@@ -501,6 +535,10 @@ type Orchestrator struct {
 	// failed, so the event loop can record PauseReasonTransitionFailed rather
 	// than mislabelling it a user cancel (#42-F).
 	transitionFailed transitionFailedSet
+	// stopNotes carries a person's stop note (#375, halt.go) from the
+	// goroutine that asks for the stop to the event loop that pauses the
+	// issue.
+	stopNotes stopNoteSet
 
 	// depsRefreshWg tracks the in-flight dependency-refresh goroutine so Run
 	// can wait for it before returning.
@@ -583,8 +621,10 @@ func New(cfg *config.Config, tr tracker.Tracker, runner agent.Runner, wm workspa
 		daemonInstanceID:  newDaemonInstanceID(),
 		guardApprovals:    guardrails.NewApprovals(),
 		memorySemantic:    newMemorySemantic(cfg),
+		relatedEmb:        newRelatedEmbeddings(cfg),
 	}
 	o.memorySemantic.OnCacheWriteFailure(o.recordVectorCacheFailure)
+	o.relatedEmb.setOnWriteFailure(o.recordRelatedVectorFailure)
 	return o
 }
 

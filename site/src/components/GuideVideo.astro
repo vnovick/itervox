@@ -1,0 +1,76 @@
+---
+// A short how-to video for the docs: <name>.mp4 with its <name>.webp poster
+// under public/videos/. Recorded by `make guide-videos`
+// (web/e2e/guide-videos/README.md); a missing file fails the build. The
+// size comes from the poster, which has the video's dimensions. Nothing
+// loads until the reader presses play (preload="none").
+//
+//   <GuideVideo name="automations/create-an-automation" title="Create an automation"
+//     caption="Add a cron automation, save it, and watch it fire." />
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { publicImageSize } from '../lib/imageSize';
+
+interface Props {
+  /** Path under /videos/ without the extension, e.g. `automations/create-an-automation`. */
+  name: string;
+  /** Accessible name of the video. */
+  title: string;
+  caption?: string;
+}
+const { name, title, caption } = Astro.props;
+
+function file(ext: 'mp4' | 'webp') {
+  const p = `/videos/${name}.${ext}`;
+  if (!existsSync(join(process.cwd(), 'public', p))) {
+    throw new Error(`GuideVideo: no ${p} in site/public (run \`make guide-videos\`)`);
+  }
+  return p;
+}
+const mp4 = file('mp4');
+const poster = file('webp');
+const [width, height] = publicImageSize(poster);
+---
+<figure class="guide-video not-content">
+  <div class="guide-video-frame" style={`max-width: ${Math.round(width / 2)}px`}>
+    <video
+      controls
+      muted
+      playsinline
+      preload="none"
+      poster={poster}
+      width={width}
+      height={height}
+      aria-label={title}
+      title={title}
+    >
+      <source src={mp4} type="video/mp4" />
+      <a href={mp4}>{title} (MP4)</a>
+    </video>
+  </div>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style is:global>
+  .guide-video {
+    margin: 1.5rem 0;
+  }
+  .guide-video-frame {
+    border: 1px solid var(--sl-color-hairline);
+    border-radius: 14px;
+    overflow: hidden;
+    line-height: 0;
+    background: #0b0e16;
+  }
+  .guide-video-frame video {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .guide-video figcaption {
+    margin-top: 0.6rem;
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
+    line-height: 1.5;
+  }
+</style>

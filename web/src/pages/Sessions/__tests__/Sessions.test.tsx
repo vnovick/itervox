@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   hasNextPage: false,
   historyCut: false,
   inlineInput: false,
+  inputRequired: [] as Array<Record<string, unknown>>,
   phrases: [] as Array<{ label: string; message: string }>,
 }));
 
@@ -56,7 +57,7 @@ vi.mock('../../../queries/logs', () => ({
 
 vi.mock('../../../store/itervoxStore', () => ({
   useItervoxStore: (sel: (s: unknown) => unknown) =>
-    sel({ snapshot: { inlineInput: mocks.inlineInput } }),
+    sel({ snapshot: { inlineInput: mocks.inlineInput, inputRequired: mocks.inputRequired } }),
 }));
 
 vi.mock('../../../components/common/PageMeta', () => ({ default: () => null }));
@@ -149,6 +150,7 @@ const HAND_BUSY: SessionRow = {
 beforeEach(() => {
   mocks.sessions = [WAITING, RUNNING, STARTING];
   mocks.inlineInput = false;
+  mocks.inputRequired = [];
   mocks.phrases = [];
   mocks.fetchNextPage.mockReset();
   mocks.transcript = [
@@ -214,6 +216,32 @@ describe('Sessions page', () => {
       expect.anything(),
     );
     expect(mocks.sendMutate).not.toHaveBeenCalled();
+  });
+
+  it('offers the drafted answer on a waiting session (suggest_input)', async () => {
+    mocks.inputRequired = [
+      {
+        identifier: 'ENG-2',
+        sessionId: 'sess-wait',
+        state: 'input_required',
+        context: 'Which database should I use?',
+        queuedAt: '2026-10-22T09:46:00Z',
+        suggestion: { text: 'Use Postgres, as on ENG-9.', sources: ['ENG-9'] },
+      },
+    ];
+    const user = userEvent.setup();
+    renderAt('?id=sess-wait');
+    expect(screen.getByText('Use Postgres, as on ENG-9.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Edit the suggested answer for ENG-2' }));
+    expect(screen.getByRole('textbox', { name: /reply to the agent/i })).toHaveValue(
+      'Use Postgres, as on ENG-9.',
+    );
+    expect(mocks.provideMutate).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Send the suggested answer to ENG-2' }));
+    expect(mocks.provideMutate).toHaveBeenCalledWith({
+      identifier: 'ENG-2',
+      message: 'Use Postgres, as on ENG-9.',
+    });
   });
 
   it('sends a message to a running session and shows where each message is', async () => {

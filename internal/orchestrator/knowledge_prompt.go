@@ -122,9 +122,5 @@ func projectBindings(slug string, b knowledge.Block) map[string]any {
 // which case the automatic block is left out — the way `{{ rules }}`
 // suppresses the rules block.
 func projectPlacedByTemplates(template string, profile config.AgentProfile, automation *AutomationDispatch) bool {
-	templates := []string{template, profile.Soul, profile.Instructions, profile.Prompt}
-	if automation != nil {
-		templates = append(templates, automation.Instructions)
-	}
-	return knowledge.TemplatePlacesProject(templates...)
+	return knowledge.TemplatePlacesProject(runTemplates(template, profile, automation)...)
 }

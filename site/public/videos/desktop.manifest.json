@@ -1,0 +1,68 @@
+[
+  {
+    "slug": "desktop-needs-you",
+    "files": {
+      "mp4": "/videos/desktop/desktop-needs-you.mp4",
+      "poster": "/videos/desktop/desktop-needs-you.webp"
+    },
+    "title": "Needs you in the desktop app",
+    "caption": "The menu's Needs you lists every waiting question and approval across projects; choosing one opens that issue in its project's dashboard.",
+    "targetGuide": "site/src/content/docs/guides/desktop-app.mdx",
+    "targetSection": "Needs you",
+    "readme": false,
+    "durationSec": 18.1
+  },
+  {
+    "slug": "desktop-project-tabs",
+    "files": {
+      "mp4": "/videos/desktop/desktop-project-tabs.mp4",
+      "poster": "/videos/desktop/desktop-project-tabs.webp",
+      "gif": "/videos/desktop/desktop-project-tabs.gif"
+    },
+    "title": "Projects as tabs",
+    "caption": "Each project is a tab with its health, running agents and waiting requests. A tab opens that project's embedded dashboard, right-click gives the tab menu, and + adds a project.",
+    "targetGuide": "site/src/content/docs/guides/desktop-app.mdx",
+    "targetSection": "Project tabs",
+    "readme": true,
+    "durationSec": 27.8
+  },
+  {
+    "slug": "desktop-live-terminal",
+    "files": {
+      "mp4": "/videos/desktop/desktop-live-terminal.mp4",
+      "poster": "/videos/desktop/desktop-live-terminal.webp"
+    },
+    "title": "Live terminal in its own window",
+    "caption": "From the Sessions window, Live terminal opens a tmux session in its own app window; with sessions.terminal_write on, typing goes to the session.",
+    "targetGuide": "site/src/content/docs/guides/desktop-app.mdx",
+    "targetSection": "Live terminal",
+    "readme": false,
+    "durationSec": 18.1
+  },
+  {
+    "slug": "desktop-open-in-terminal",
+    "files": {
+      "mp4": "/videos/desktop/desktop-open-in-terminal.mp4",
+      "poster": "/videos/desktop/desktop-open-in-terminal.webp"
+    },
+    "title": "Open in Terminal with a chosen terminal",
+    "caption": "Set terminal_command to [\"open\", \"-a\", \"iTerm\", \"{script}\"] and Open in iTerm attaches iTerm to the tmux session.",
+    "targetGuide": "site/src/content/docs/guides/desktop-app.mdx",
+    "targetSection": "Choosing the terminal",
+    "readme": false,
+    "durationSec": 23.2
+  },
+  {
+    "slug": "desktop-model-servers",
+    "files": {
+      "mp4": "/videos/desktop/desktop-model-servers.mp4",
+      "poster": "/videos/desktop/desktop-model-servers.webp"
+    },
+    "title": "Model servers and GPU",
+    "caption": "A profile with model_server adds Model servers to the tab strip and the menu: each server's state, the projects using it, and the GPU.",
+    "targetGuide": "site/src/content/docs/guides/desktop-app.mdx",
+    "targetSection": "What the menu lists",
+    "readme": false,
+    "durationSec": 16.4
+  }
+]

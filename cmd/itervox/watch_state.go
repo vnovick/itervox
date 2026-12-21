@@ -40,6 +40,7 @@ type watchState struct {
 	// DispatchPaused is the daemon-wide dispatch pause (#213), nil when none.
 	DispatchPaused *struct {
 		Reason string `json:"reason"`
+		Halt   bool   `json:"halt"` // #375
 	} `json:"dispatchPaused"`
 }
 
@@ -75,6 +76,8 @@ type watchInput struct {
 	// (guardrails.lanes), with their total.
 	GuardrailLaneReasons      []guardrails.LaneReason `json:"guardrailLaneReasons"`
 	GuardrailLaneReasonsTotal int                     `json:"guardrailLaneReasonsTotal"`
+	// Suggestion is a question's drafted answer (suggest_input).
+	Suggestion *server.InputSuggestionView `json:"suggestion"`
 }
 
 // inputRows is the input-required rows in the daemon's own shape, for
@@ -83,7 +86,8 @@ func (st *watchState) inputRows() []server.InputRequiredRow {
 	rows := make([]server.InputRequiredRow, len(st.InputRequired))
 	for i, in := range st.InputRequired {
 		rows[i] = server.InputRequiredRow{Identifier: in.Identifier, State: in.State, Context: in.Context,
-			QueuedAt: in.QueuedAt, GuardrailApproval: in.GuardrailApproval, GuardrailLanePaths: in.GuardrailLanePaths}
+			QueuedAt: in.QueuedAt, GuardrailApproval: in.GuardrailApproval, GuardrailLanePaths: in.GuardrailLanePaths,
+			Suggestion: in.Suggestion}
 	}
 	return rows
 }

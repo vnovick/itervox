@@ -3,20 +3,25 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vnovick/itervox/internal/apitokens"
+	"github.com/vnovick/itervox/internal/gitexec"
 )
 
 // fakeChanges is a ChangesClient over fixed data.
 type fakeChanges struct {
 	run      *RunContextRow
+	acts     []RunActivityRow
 	diff     DiffResponse
 	diffErr  error
 	patch    string
@@ -46,6 +51,8 @@ func (f *fakeChanges) FileDiff(_ context.Context, _, _, file string) (FileDiffRe
 	}
 	return FileDiffResponse{File: DiffFileRow{Path: "a.go", Status: "modified", Additions: 1}, Patch: f.patch, Bytes: len(f.patch)}, nil
 }
+
+func (f *fakeChanges) RunActivities() []RunActivityRow { return f.acts }
 
 func (f *fakeChanges) Handoffs(string) []HandoffRow { return f.handoffs }
 
@@ -161,4 +168,45 @@ func TestRunContextEndpoint(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 	rec = doReq(t, bare, http.MethodGet, "/api/v1/issues/ENG-1/diff", secrets2[apitokens.ScopeViewer])
 	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}
+
+// TestRunActivityRouteServesNamesCountsAndTimes: every scope reads the
+// running runs' activity, which carries names, counts and times only; no
+// runs is an empty list, and a daemon without the changes client says so.
+func TestRunActivityRouteServesNamesCountsAndTimes(t *testing.T) {
+	at := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	ch := &fakeChanges{acts: []RunActivityRow{{
+		Identifier: "ENG-1", RunID: "r1", Kind: "worker", LastTool: "Task",
+		LastToolAt: at, UpdatedAt: at.Add(time.Second), Subagents: 2,
+	}}}
+	srv, secrets := newChangesServer(t, ch)
+	for _, sc := range apitokens.Scopes {
+		rec := doReq(t, srv, http.MethodGet, "/api/v1/run-activity", secrets[sc])
+		require.Equal(t, http.StatusOK, rec.Code, sc)
+		assert.JSONEq(t, `{"runs":[{"identifier":"ENG-1","runId":"r1","kind":"worker","lastTool":"Task",
+			"lastToolAt":"2026-12-17T10:00:00Z","updatedAt":"2026-12-17T10:00:01Z","subagents":2}]}`, rec.Body.String())
+	}
+
+	srv, secrets = newChangesServer(t, &fakeChanges{})
+	rec := doReq(t, srv, http.MethodGet, "/api/v1/run-activity", secrets[apitokens.ScopeViewer])
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.JSONEq(t, `{"runs":[]}`, rec.Body.String())
+
+	srv, secrets = newChangesServer(t, nil)
+	rec = doReq(t, srv, http.MethodGet, "/api/v1/run-activity", secrets[apitokens.ScopeViewer])
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}
+
+// TestDiffEndpointSaysWhenGitIsRefused: a worktree the daemon does not run
+// git in is there, so the Changes tab says why (409 git_refused, a reason
+// with no paths) instead of "no worktree".
+func TestDiffEndpointSaysWhenGitIsRefused(t *testing.T) {
+	ch := &fakeChanges{diffErr: fmt.Errorf("worktree diff: %w",
+		&gitexec.RefusedError{Err: errors.New("gitexec: /srv/secret-root/worktrees/ENG-1 is not a worktree of /srv/secret-root/.bare")})}
+	srv, secrets := newChangesServer(t, ch)
+	rec := doReq(t, srv, http.MethodGet, "/api/v1/issues/ENG-1/diff", secrets[apitokens.ScopeViewer])
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Contains(t, rec.Body.String(), "git_refused")
+	assert.Contains(t, rec.Body.String(), "Itervox does not run git in this worktree")
+	assert.NotContains(t, rec.Body.String(), "secret-root", "no paths in the answer")
 }

@@ -1,0 +1,159 @@
+name: VS Code extension
+
+# editors/vscode, Itervox Crew for VS Code and Cursor: built with the
+# <itervox-floor> bundle it loads (web/packages/pixel-crew), unit tested,
+# its panel page checked in Chromium under its own Content-Security-Policy,
+# review checked against real git and a fake daemon, and packaged as a
+# .vsix, kept as the run's artifact. The daemon job runs its answers (reply,
+# approve, reject) and a review against a real itervox with a stand-in
+# agent, so it also runs when the daemon files it reads change.
+# Nothing here publishes it.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'editors/vscode/**'
+      - 'web/packages/pixel-crew/**'
+      - 'internal/server/summary.go'
+      - 'internal/server/needs_you.go'
+      - 'internal/server/route_scopes.go'
+      - 'internal/server/review_continue.go'
+      - 'internal/server/change_review.go'
+      - 'internal/server/changes.go'
+      - 'internal/hub/api.go'
+      - 'cmd/itervox/daemon_registry.go'
+      - '.github/workflows/vscode-extension.yml'
+  pull_request:
+    branches: [main, "v[0-9]*"]
+    paths:
+      - 'editors/vscode/**'
+      - 'web/packages/pixel-crew/**'
+      - 'internal/server/summary.go'
+      - 'internal/server/needs_you.go'
+      - 'internal/server/route_scopes.go'
+      - 'internal/server/review_continue.go'
+      - 'internal/server/change_review.go'
+      - 'internal/server/changes.go'
+      - 'internal/hub/api.go'
+      - 'cmd/itervox/daemon_registry.go'
+      - '.github/workflows/vscode-extension.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  extension:
+    name: Build · Test · Package
+    # Pinned: this job installs Playwright's Chromium, and Playwright 1.59
+    # knows Ubuntu up to 24.04 only ("does not support chromium on
+    # ubuntu26.04-x64" once ubuntu-latest moved on). Move it with Playwright.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v5
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: |
+            web/pnpm-lock.yaml
+            editors/vscode/pnpm-lock.yaml
+
+      - name: Build the Floor element
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:pixel-crew
+
+      - name: Install the extension's dependencies
+        working-directory: editors/vscode
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and unit tests
+        working-directory: editors/vscode
+        run: pnpm test
+
+      - name: Install Chromium
+        working-directory: web
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: The panel's page in Chromium
+        working-directory: editors/vscode
+        run: pnpm check:webview
+
+      - name: Review against real git
+        working-directory: editors/vscode
+        run: pnpm check:review
+
+      - name: Package the .vsix
+        working-directory: editors/vscode
+        run: npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out itervox-crew.vsix
+
+      - name: Keep the .vsix
+        uses: actions/upload-artifact@v4
+        with:
+          name: itervox-crew-vsix
+          path: editors/vscode/itervox-crew.vsix
+          if-no-files-found: error
+
+  daemon:
+    name: Answers against the daemon
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v5
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: |
+            web/pnpm-lock.yaml
+            editors/vscode/pnpm-lock.yaml
+
+      - name: Build itervox (the dashboard it embeds, then the binary)
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web run build
+          go build -o itervox ./cmd/itervox
+
+      - name: Build the extension
+        run: |
+          pnpm --dir web run build:pixel-crew
+          pnpm --dir editors/vscode install --frozen-lockfile
+          pnpm --dir editors/vscode run build
+
+      - name: Reply, approve, reject and review against the daemon
+        working-directory: editors/vscode
+        run: pnpm check:daemon
+
+      - name: Projects, the hub and worktrees against real daemons
+        working-directory: editors/vscode
+        run: pnpm check:projects

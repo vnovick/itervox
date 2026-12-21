@@ -1,4 +1,4 @@
-.PHONY: all build referee referee-action-test referee-ci-test verify evals evals-fast evals-live evals-record evals-promote chaos release-check release-hooks-clean govulncheck-check goreleaser-check dev test lint lint-go fmt vet web-deps web-typecheck web-lint web-format web-build web-bundle-budget web-test web-coverage web-spelling coverage clean benchmark settings-schema size-budget no-os-exit no-bare-go deadcode dco-test check-changelog-split e2e fuzz
+.PHONY: all build cli-videos referee referee-action-test referee-ci-test verify evals evals-fast evals-live evals-record evals-promote chaos release-check release-hooks-clean govulncheck-check goreleaser-check dev test lint lint-go fmt vet web-deps web-typecheck web-lint web-format web-build web-bundle-budget web-test web-coverage web-spelling coverage clean benchmark settings-schema size-budget ui-drift no-os-exit no-bare-go deadcode dco-test check-changelog-split e2e fuzz
 
 # Pin to the toolchain declared in go.mod so `go tool cover` and other tools
 # always use go1.26.12, even on machines where /usr/local/go is an older version.
@@ -29,6 +29,11 @@ build: web-deps web-build
 referee:
 	go build -o bin/referee ./cmd/referee
 
+# cli-videos records the terminal videos in site/public/videos/cli/ with vhs
+# (demo/cli-videos/README.md). VIDEO=name records one tape.
+cli-videos: build referee
+	@demo/cli-videos/record.sh $(VIDEO)
+
 # referee-action-test runs the referee Action's step script against a fake
 # referee binary (fail-on mapping, outputs). Needs bash.
 referee-action-test:
@@ -49,7 +54,7 @@ referee-ci-test:
 # internal/server/web/dist (gitignored), so on a fresh checkout every Go
 # compile step fails with "pattern web/dist: no matching files found" until
 # the frontend is built. Order is load-bearing — verify runs serially.
-verify: web-deps web-build web-bundle-budget fmt vet lint-go test evals-fast web-typecheck web-lint web-format web-coverage web-spelling size-budget no-os-exit no-bare-go deadcode verify-track-b-docs check-changelog-split deploy-test dco-test
+verify: web-deps web-build web-bundle-budget fmt vet lint-go test evals-fast web-typecheck web-lint web-format web-coverage web-spelling ui-drift size-budget no-os-exit no-bare-go deadcode verify-track-b-docs check-changelog-split deploy-test dco-test
 
 # evals-fast runs the deterministic recorded-mode evals suite. Sub-second
 # wall-clock; no API spend. Wired into `verify` so a prompt-change that
@@ -117,6 +122,19 @@ release-hooks-clean:
 	cd web && pnpm build
 	git diff --exit-code
 	git diff --cached --exit-code
+
+# One design package: the Itervox look (tokens, surface classes, the
+# Tailwind theme, the Starlight colour map, the logo and app icon) lives in
+# @itervox/ui (web/packages/ui). Fails when the dashboard (web/src), the site
+# (site/src) or the desktop app's pages (desktop/dist) define a token the
+# package owns — only the desktop's copy of it (desktop/dist/ui/) and its
+# translucency overrides (desktop/dist/theme-overrides.css) may — when
+# tokens.css's system-setting light block drifts from its light block, or
+# when a committed copy of a package file (the desktop's tokens, the
+# favicons, the app icon) differs from it. The check's own test runs first.
+ui-drift:
+	@node --test --test-reporter=spec scripts/check-ui-drift_test.mjs
+	@node scripts/check-ui-drift.mjs
 
 # Guard against new os.Exit() outside cmd/itervox/exit.go — see CLAUDE.md.
 no-os-exit:
@@ -396,6 +414,15 @@ qa-current-ui:
 guide-shots:
 	cd web && pnpm guide-shots $(GUIDE)
 
+# Guide videos (docs + README): records the route-mocked dashboard flows in
+# web/e2e/guide-videos/*.spec.ts to site/public/videos/<guide>/<slug>.{mp4,webp,gif}
+# and updates site/public/videos/web.manifest.json. Needs ffmpeg (libx264) and
+# `pnpm install` in web/ and site/. VIDEO=<name> records one spec file.
+# See web/e2e/guide-videos/README.md. Not part of verify.
+.PHONY: guide-videos
+guide-videos:
+	cd web && pnpm guide-videos $(VIDEO)
+
 # Alias for the real-daemon Lane-3 specs. Same prerequisites as `make e2e`.
 .PHONY: qa-daemon
 qa-daemon: e2e
@@ -425,7 +452,7 @@ DESKTOP_DIR := desktop/src-tauri
 TAURI_CLI_VERSION := 2.12.2
 HOST_TRIPLE = $(shell rustc -vV | sed -n 's/^host: //p')
 
-.PHONY: desktop desktop-sidecar desktop-sidecar-host desktop-test desktop-tauri-cli
+.PHONY: desktop desktop-sidecar desktop-sidecar-host desktop-test desktop-tauri-cli desktop-ui
 
 # Both macOS sidecars (arm64 + x86_64, plus a lipo'd universal one) on a Mac;
 # the host's sidecar elsewhere.
@@ -436,8 +463,16 @@ desktop-sidecar: web-deps web-build
 desktop-sidecar-host: web-deps web-build
 	bash desktop/scripts/build-sidecar.sh --host
 
+# The app's own pages (desktop/dist) read the @itervox/ui tokens from
+# desktop/dist/ui/, a committed copy of web/packages/ui/tokens.css that this
+# refreshes (`make ui-drift` fails when it is stale). Committed, so a build
+# that calls `cargo tauri build` directly (the Windows CI job, the release
+# workflow, `cargo tauri dev`) still has it.
+desktop-ui:
+	@bash desktop/scripts/copy-ui.sh
+
 # Rust gates plus the end-to-end tests against the real daemon.
-desktop-test: desktop-sidecar-host
+desktop-test: desktop-ui desktop-sidecar-host
 	cd $(DESKTOP_DIR) && cargo fmt --check
 	cd $(DESKTOP_DIR) && cargo clippy --all-targets -- -D warnings
 	cd $(DESKTOP_DIR) && ITERVOX_E2E_REQUIRE=1 \
@@ -455,5 +490,5 @@ desktop-tauri-cli:
 # Signed ad hoc ("-") unless APPLE_SIGNING_IDENTITY names a real identity, so
 # the bundle's resources are sealed (`codesign --verify --deep --strict`
 # passes), as the release workflow does for unsigned builds. Ignored off macOS.
-desktop: desktop-sidecar desktop-tauri-cli
+desktop: desktop-ui desktop-sidecar desktop-tauri-cli
 	cd $(DESKTOP_DIR) && APPLE_SIGNING_IDENTITY="$${APPLE_SIGNING_IDENTITY:--}" cargo tauri build

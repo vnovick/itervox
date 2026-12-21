@@ -40,11 +40,13 @@ import { inputRequiredRowState } from './utils/inputRequired';
 
 import { PageLoader } from './components/common/PageLoader';
 import { CommandPaletteHost } from './components/itervox/CommandPaletteHost';
+import { HaltDialogHost } from './components/itervox/halt/HaltDialogHost';
 import { AttentionNotifier } from './components/itervox/AttentionNotifier';
 import { getApiContext, routerBasename } from './auth/apiBase';
 import { isEmbeddedLanding, useEmbedded, useEmbeddedNavigateHook } from './hooks/useEmbeddedShell';
 import { FOCUS_PATH } from './hooks/useFocusIssue';
 import { isTerminalWindowPath } from './pages/TerminalWindow/terminalWindowPath';
+import { isCompanionPath } from './pages/Companion/companionPath';
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Logs = lazy(() => import('./pages/Logs'));
 const Sessions = lazy(() => import('./pages/Sessions'));
@@ -67,6 +69,10 @@ const MobileIssuePage = lazy(() => import('./pages/MobileIssue'));
 // terminal and nothing else): rendered before the router and its event
 // stream.
 const TerminalWindowPage = lazy(() => import('./pages/TerminalWindow'));
+// Plan & review companion — one issue's Plan / Run / Review, full window
+// (the desktop app's companion window or a browser tab): rendered before
+// the router, like the terminal window, with its own snapshot stream.
+const CompanionPage = lazy(() => import('./pages/Companion'));
 
 /** Tailwind's `md` breakpoint (the drawer is `md:hidden`). */
 const MD_BREAKPOINT_QUERY = '(min-width: 768px)';
@@ -411,6 +417,8 @@ function AppWithSSE() {
       <AppRouteTable />
       <IssueDetailSlide />
       <CommandPaletteHost />
+      {/* #375 — the halt confirm, opened from the strip, the phone view or the palette. */}
+      <HaltDialogHost />
       <AttentionNotifier />
       <Toast />
     </>
@@ -435,6 +443,16 @@ export default function App() {
       <Suspense fallback={<PageLoader />}>
         <PageErrorBoundary>
           <TerminalWindowPage />
+        </PageErrorBoundary>
+        <Toast />
+      </Suspense>
+    );
+  }
+  if (isCompanionPath()) {
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <PageErrorBoundary>
+          <CompanionPage />
         </PageErrorBoundary>
         <Toast />
       </Suspense>

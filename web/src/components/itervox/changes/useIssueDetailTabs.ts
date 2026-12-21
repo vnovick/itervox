@@ -1,6 +1,7 @@
 import { useItervoxStore } from '../../../store/itervoxStore';
 import { RUN_CONTEXT_CAPABILITY } from '../../../queries/changes';
 import { EVIDENCE_CAPABILITY } from '../../../queries/evidence';
+import { PLAN_CAPABILITY } from '../../../queries/plan';
 import { issueDetailTabList } from './issueDetailTabList';
 
 /**
@@ -15,5 +16,11 @@ export function useIssueDetailTabs() {
   const evidenceSupported = useItervoxStore(
     (s) => s.snapshot?.capabilities?.includes(EVIDENCE_CAPABILITY) ?? false,
   );
-  return { tabs: issueDetailTabList(runContextSupported, evidenceSupported), runContextSupported };
+  const planSupported = useItervoxStore(
+    (s) => s.snapshot?.capabilities?.includes(PLAN_CAPABILITY) ?? false,
+  );
+  return {
+    tabs: issueDetailTabList(runContextSupported, evidenceSupported, planSupported),
+    runContextSupported,
+  };
 }

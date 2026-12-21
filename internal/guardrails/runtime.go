@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -213,6 +214,13 @@ func repoHooksDir(ctx context.Context, dir string) string {
 		return ""
 	}
 	out, err := gitexec.Command(ctx, dir, "rev-parse", "--git-path", "hooks").Output()
+	if gitexec.Refused(err) {
+		// The workspace refuses a worktree like this before the agent
+		// starts; seen here, the forwarders cannot reach the repository's
+		// own hooks, so say so instead of dropping them without a word.
+		slog.Warn("guardrails: the repository's own hooks will not run for the agent's git: git is not run in its worktree",
+			"dir", dir, "error", err)
+	}
 	if err != nil {
 		return ""
 	}

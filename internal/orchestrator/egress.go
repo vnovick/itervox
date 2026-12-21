@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/url"
@@ -20,13 +21,19 @@ import (
 // with egress off). Runs on the worker goroutine and touches no State:
 // it reads only cfg.Agent's Egress* fields (read-only after startup; never
 // the whole cfg.Agent, whose other fields cfgMu guards), agentActionBaseURL is set
-// before Run, and the workspace remotes are read with gitexec.
-func (o *Orchestrator) runEgressInputs(ctx context.Context, profile config.AgentProfile, backend, command, wsPath, identifier, runLogID string) *agent.EgressInputs {
+// before Run, and the workspace remotes are read with gitexec. An error
+// means the run must not start: its remotes, which the proxy refuses,
+// could not be read.
+func (o *Orchestrator) runEgressInputs(ctx context.Context, profile config.AgentProfile, backend, command, wsPath, identifier, runLogID string) (*agent.EgressInputs, error) {
 	in := agent.EgressInputsFor(config.ResolveEgress(profile, o.cfg.Agent.EgressSettings(), backend, command, config.EnvModelServerURLs()), identifier)
 	if in == nil {
-		return nil
+		return nil, nil
 	}
-	in.Deny = workspaceRemoteHosts(ctx, wsPath)
+	deny, err := workspaceRemoteHosts(ctx, wsPath)
+	if err != nil {
+		return nil, err
+	}
+	in.Deny = deny
 	// The guardrail shims and agent actions call the daemon's API: bridged
 	// in as a local port when it listens on loopback, else allowed through
 	// the proxy by its exact host and port.
@@ -40,7 +47,7 @@ func (o *Orchestrator) runEgressInputs(ctx context.Context, profile config.Agent
 		}
 	}
 	in.OnDecision = o.egressRefusalReporter(identifier, runIDFrom(ctx), runLogID)
-	return in
+	return in, nil
 }
 
 // egressRefusalReporter returns the proxy's decision callback for one run:
@@ -89,14 +96,19 @@ func daemonAPIAddr(base string) (string, int, bool) {
 
 // workspaceRemoteHosts returns the hosts of the workspace's git remotes
 // (fetch and push URLs): the proxy refuses them even when an allow entry
-// matches, so git traffic stays with the daemon.
-func workspaceRemoteHosts(ctx context.Context, wsPath string) []string {
+// matches, so git traffic stays with the daemon. A worktree the daemon does
+// not run git in (gitexec.Refused) is an error, never "no remotes": an
+// empty deny list would let an allowlisted remote host through.
+func workspaceRemoteHosts(ctx context.Context, wsPath string) ([]string, error) {
 	if wsPath == "" {
-		return nil
+		return nil, nil
 	}
 	out, err := gitexec.Command(ctx, wsPath, "config", "--get-regexp", `^remote\..*\.(push)?url$`).Output()
+	if gitexec.Refused(err) {
+		return nil, fmt.Errorf("egress: the workspace's git remotes cannot be read, so the proxy could not refuse them: %w", err)
+	}
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var hosts []string
 	for line := range strings.SplitSeq(string(out), "\n") {
@@ -108,7 +120,7 @@ func workspaceRemoteHosts(ctx context.Context, wsPath string) []string {
 			hosts = append(hosts, h)
 		}
 	}
-	return hosts
+	return hosts, nil
 }
 
 // logEgressPushAgent notes, once per run, that an egress run with push:

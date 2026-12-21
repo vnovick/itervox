@@ -9,7 +9,7 @@ export default tseslint.config(
   { ignores: ['dist', 'node_modules', 'public'] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.strictTypeChecked],
-    files: ['src/**/*.{ts,tsx}'],
+    files: ['src/**/*.{ts,tsx}', 'packages/*/src/**/*.{ts,tsx}'],
     languageOptions: {
       ecmaVersion: 2020,
       globals: globals.browser,
@@ -71,7 +71,11 @@ export default tseslint.config(
     rules: { 'no-restricted-globals': 'off' },
   },
   {
-    files: ['src/**/*.{test,spec}.{ts,tsx}', 'src/test/**/*.{ts,tsx}'],
+    files: [
+      'src/**/*.{test,spec}.{ts,tsx}',
+      'src/test/**/*.{ts,tsx}',
+      'packages/*/src/**/*.{test,spec}.{ts,tsx}',
+    ],
     languageOptions: {
       parserOptions: {
         project: ['./tsconfig.test.json'],

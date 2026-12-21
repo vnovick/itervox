@@ -20,8 +20,19 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "noUncheckedSideEffectImports": true
+    "noUncheckedSideEffectImports": true,
+
+    /* @itervox/pixel-crew, used from its source */
+    "paths": {
+      "@itervox/pixel-crew": ["./packages/pixel-crew/src/index.ts"],
+      "@itervox/pixel-crew/react": ["./packages/pixel-crew/src/react/index.ts"]
+    }
   },
-  "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
+  "include": ["src", "packages/*/src"],
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx",
+    "packages/*/src/**/*.test.ts",
+    "packages/*/src/**/*.test.tsx"
+  ]
 }

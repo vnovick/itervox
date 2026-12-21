@@ -1,0 +1,25 @@
+---
+// The "how it works" story on a page of its own, so it has a link worth
+// sharing: one issue from the backlog to a merged pull request, through
+// every state a crew member can be in (components/landing/storyDemo.ts).
+import LandingPage from '../layouts/LandingPage.astro';
+import HowItWorks from '../components/landing/HowItWorks.astro';
+import Start from '../components/landing/Start.astro';
+import Share from '../components/landing/Share.astro';
+
+const title = 'How Itervox works: one issue, a crew of coding agents, a pull request';
+const description =
+  'An animated walk through Itervox: an issue is planned, picked up, worked on, asks you a question, waits for your approval, fails, retries, is reviewed by another agent and merges. Every state, in about a minute.';
+---
+
+<LandingPage
+  title={title}
+  description={description}
+  url="https://itervox.dev/how-it-works/"
+  image="https://itervox.dev/og-how-it-works.png"
+  imageAlt="The pixel office mid-story: an agent at the help desk asks “Round totals to the cent?”, step 8 of 16"
+>
+  <HowItWorks page />
+  <Start />
+  <Share />
+</LandingPage>

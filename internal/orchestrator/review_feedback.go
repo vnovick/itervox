@@ -5,15 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
+	"path"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/vnovick/itervox/internal/atomicfs"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/gitexec"
 	"github.com/vnovick/itervox/internal/tracker"
@@ -98,33 +96,25 @@ func buildReviewDiffBlock(ctx context.Context, wsPath string, bases []string) st
 }
 
 // buildLatestHandoffBlock renders only the most recent handoff: a reviewer
-// needs what the implementer just did, not the whole history.
+// needs what the implementer just did, not the whole history. Read as the
+// worker's block reads (buildHandoffContextBlock): inside the worktree,
+// never through a symlink or blocking, redacted and cut to the budget.
 func buildLatestHandoffBlock(wsPath string) string {
-	if wsPath == "" {
+	root, names := listHandoffs(wsPath, func(n string) bool { return strings.HasSuffix(n, ".md") })
+	if root == nil {
 		return ""
 	}
-	entries, err := os.ReadDir(filepath.Join(wsPath, HandoffDirRelPath))
-	if err != nil {
-		return ""
-	}
-	var names []string
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
-			names = append(names, e.Name())
-		}
-	}
+	defer func() { _ = root.Close() }()
 	if len(names) == 0 {
 		return ""
 	}
-	sort.Strings(names) // ISO8601 prefix: last is newest
-	latest := names[len(names)-1]
-	data, err := os.ReadFile(filepath.Join(wsPath, HandoffDirRelPath, latest))
+	latest := names[len(names)-1] // ISO8601 prefix: last is newest
+	body, cut, err := handoffPromptBody(root, latest, DefaultHandoffBudgetBytes)
 	if err != nil {
 		return ""
 	}
-	body := strings.TrimSpace(string(data))
-	if len(body) > DefaultHandoffBudgetBytes {
-		body = body[:DefaultHandoffBudgetBytes] + "\n… (truncated)"
+	if cut {
+		body += handoffCutNote(latest)
 	}
 	return fmt.Sprintf("## Latest Handoff\n\n### %s\n\n%s", latest, body)
 }
@@ -143,17 +133,33 @@ type reviewerBranchState struct {
 // reviewerBookkeeping are the paths a reviewer is expected to write.
 var reviewerBookkeeping = []string{HandoffDirRelPath + "/", ".itervox/review/", EvidenceDirRelPath + "/"}
 
-func captureReviewerBranchState(ctx context.Context, wsPath string) (reviewerBranchState, bool) {
+// captureReviewerBranchState records the branch state of wsPath. ok is
+// false outside a git work tree, where there is nothing to track. A
+// worktree the daemon does not run git in (gitexec.Refused: its .git was
+// changed, or the repository turns on per-worktree settings) is an error:
+// the state cannot be recorded, and the caller must count the review's
+// verdict as a block, not as untracked.
+func captureReviewerBranchState(ctx context.Context, wsPath string) (reviewerBranchState, bool, error) {
 	if wsPath == "" {
-		return reviewerBranchState{}, false
+		return reviewerBranchState{}, false, nil
+	}
+	var refused error
+	note := func(err error) {
+		if refused == nil && gitexec.Refused(err) {
+			refused = err
+		}
 	}
 	git := func(args ...string) (string, error) {
 		out, err := gitexec.Command(ctx, wsPath, args...).Output()
+		note(err)
 		return string(out), err
 	}
 	head, err := git("rev-parse", "HEAD")
+	if refused != nil {
+		return reviewerBranchState{}, false, refused
+	}
 	if err != nil {
-		return reviewerBranchState{}, false
+		return reviewerBranchState{}, false, nil
 	}
 	st := reviewerBranchState{Head: strings.TrimSpace(head), Dirty: map[string]string{}, RemoteRefs: map[string]string{}}
 	if out, err := git("status", "--porcelain", "-z", "--untracked-files=all"); err == nil {
@@ -182,6 +188,7 @@ func captureReviewerBranchState(ctx context.Context, wsPath string) (reviewerBra
 			lsCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			refs, err := gitexec.Command(lsCtx, wsPath, "ls-remote", "--heads", "--tags", remote).Output()
 			cancel()
+			note(err)
 			if err != nil {
 				continue // unreachable remote: its pushes cannot be checked
 			}
@@ -195,12 +202,17 @@ func captureReviewerBranchState(ctx context.Context, wsPath string) (reviewerBra
 	if out, err := git("reflog", "show", "--format=%H", "HEAD"); err == nil {
 		st.ReflogCount = len(strings.Fields(out))
 	}
-	return st, true
+	if refused != nil {
+		return reviewerBranchState{}, false, refused
+	}
+	return st, true, nil
 }
 
-// reviewerBaselinePath keeps the "before" state of a reviewer run.
-func reviewerBaselinePath(wsPath, identifier, profile string) string {
-	return filepath.Join(ReviewDir(wsPath, identifier, profile), "branch-before.json")
+// reviewerBaselineRel keeps the "before" state of a reviewer run, relative
+// to the workspace (read and written through the worktree's root: the
+// reviewer can write into its folder).
+func reviewerBaselineRel(identifier, profile string) string {
+	return path.Join(ReviewRelDir(identifier, profile), "branch-before.json")
 }
 
 // reviewerBaseline returns the branch state the reviewer first found. A new
@@ -215,21 +227,26 @@ func reviewerBaselinePath(wsPath, identifier, profile string) string {
 // the caller counts its verdict as a block rather than trust an unchecked
 // approve. Any stale file is removed so a retry never reads it.
 func reviewerBaseline(ctx context.Context, wsPath, identifier, profile string, fresh bool) (reviewerBranchState, bool, error) {
-	path := reviewerBaselinePath(wsPath, identifier, profile)
+	rel := reviewerBaselineRel(identifier, profile)
 	if !fresh {
-		if raw, err := os.ReadFile(path); err == nil { //nolint:gosec // daemon-controlled path
+		if raw, _, err := readWorktreeFile(wsPath, rel, maxReviewerBaselineBytes); err == nil {
 			var st reviewerBranchState
 			if json.Unmarshal(raw, &st) == nil && st.Head != "" {
 				return st, true, nil
 			}
 		}
 	}
-	st, ok := captureReviewerBranchState(ctx, wsPath)
+	st, ok, err := captureReviewerBranchState(ctx, wsPath)
+	if err != nil {
+		slog.Warn("review: cannot read the reviewer's branch; its verdict counts as a block",
+			"identifier", identifier, "profile", profile, "error", err)
+		return st, false, err
+	}
 	if !ok {
 		return st, false, nil
 	}
-	if err := writeReviewerBaseline(path, st); err != nil {
-		if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
+	if err := writeReviewerBaseline(wsPath, identifier, profile, st); err != nil {
+		if rmErr := removeWorktreeFile(wsPath, rel); rmErr != nil {
 			slog.Warn("review: cannot remove a stale reviewer baseline", "identifier", identifier, "profile", profile, "error", rmErr)
 		}
 		slog.Warn("review: cannot record the reviewer's branch baseline; its verdict counts as a block",
@@ -239,15 +256,12 @@ func reviewerBaseline(ctx context.Context, wsPath, identifier, profile string, f
 	return st, true, nil
 }
 
-func writeReviewerBaseline(path string, st reviewerBranchState) error {
+func writeReviewerBaseline(wsPath, identifier, profile string, st reviewerBranchState) error {
 	data, err := json.Marshal(st)
 	if err != nil {
 		return fmt.Errorf("orchestrator: encode reviewer baseline: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("orchestrator: record reviewer baseline: %w", err)
-	}
-	if err := atomicfs.WriteFile(path, data, 0o644); err != nil {
+	if err := writeWorktreeFile(wsPath, reviewerBaselineRel(identifier, profile), data, 0o644); err != nil {
 		return fmt.Errorf("orchestrator: record reviewer baseline: %w", err)
 	}
 	return nil
@@ -255,7 +269,7 @@ func writeReviewerBaseline(path string, st reviewerBranchState) error {
 
 // clearReviewerBaseline drops the baseline once the review was checked.
 func clearReviewerBaseline(wsPath, identifier, profile string) {
-	_ = os.Remove(reviewerBaselinePath(wsPath, identifier, profile))
+	_ = removeWorktreeFile(wsPath, reviewerBaselineRel(identifier, profile))
 }
 
 // visitedCommits are the commits this worktree's HEAD pointed at during
@@ -334,6 +348,13 @@ func reviewerBaselineUnknownReason(err error) string {
 	return "the branch state this reviewer started from could not be recorded (" + err.Error() + "), so changes it made cannot be ruled out"
 }
 
+// reviewerAfterUnknownReason is the block reason when the branch could not
+// be read once the reviewer was done (gitexec refused the worktree: its
+// .git was changed during the review).
+func reviewerAfterUnknownReason(err error) string {
+	return "the branch state this reviewer left could not be read (" + err.Error() + "), so changes it made cannot be ruled out"
+}
+
 // flagReviewerVerdict rewrites the reviewer's verdict file as a block that
 // records reason (how it changed the branch), so the quorum (and the posted
 // comment) count it as one. A reviewer that changed the code has reviewed
@@ -342,8 +363,8 @@ func reviewerBaselineUnknownReason(err error) string {
 // so the file's approve never counts.
 func flagReviewerVerdict(wsPath, identifier, profile, reason string) error {
 	v := ReviewVerdict{Verdict: ReviewVerdictBlock}
-	path := filepath.Join(ReviewDir(wsPath, identifier, profile), ReviewVerdictFileName)
-	if raw, err := os.ReadFile(path); err == nil { //nolint:gosec // daemon-controlled path
+	rel := path.Join(ReviewRelDir(identifier, profile), ReviewVerdictFileName)
+	if raw, truncated, err := readWorktreeFile(wsPath, rel, maxReviewVerdictBytes); err == nil && !truncated {
 		_ = json.Unmarshal(raw, &v)
 	}
 	v.Verdict = ReviewVerdictBlock
@@ -352,10 +373,7 @@ func flagReviewerVerdict(wsPath, identifier, profile, reason string) error {
 	if err != nil {
 		return fmt.Errorf("orchestrator: encode flagged verdict: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("orchestrator: record flagged verdict: %w", err)
-	}
-	if err := atomicfs.WriteFile(path, data, 0o644); err != nil {
+	if err := writeWorktreeFile(wsPath, rel, data, 0o644); err != nil {
 		return fmt.Errorf("orchestrator: record flagged verdict: %w", err)
 	}
 	return nil
