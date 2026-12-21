@@ -87,7 +87,7 @@ includes everything below it:
 | Scope | Allows |
 |---|---|
 | `viewer` | `GET` routes and the SSE streams only. Secret values are redacted: profile and agent commands have inline env-assignment values, URL credentials and known key shapes masked (`snapshot.profileDefs`, `GET /settings/profiles`), and `GET /settings/layers` withholds each layer's raw file text (`raw: ""`, `redacted: true`). |
-| `operator` | adds dispatch and issue control (cancel, resume, terminate, state, profile/backend overrides), steering messages, input replies, approvals, `POST /dispatch/pause` and `/resume`, memory edits, log clearing, outbox retries. Redaction as for viewer. |
+| `operator` | adds dispatch and issue control (cancel, resume, terminate, state, profile/backend overrides), steering messages, input replies, approvals, `POST /dispatch/pause` and `/resume`, `POST /halt`, memory edits, log clearing, outbox retries. Redaction as for viewer. |
 | `admin` | adds settings, token management, tmux control (start, keys, kill), workspace deletion, the automations configuration and the rules editor. Sees secrets as written. |
 
 Where a token comes from decides its scope:
@@ -204,6 +204,7 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `DELETE` | `/api/v1/deps/analyze/{jobId}` | operator |
 | `POST` | `/api/v1/dispatch/pause` | operator |
 | `POST` | `/api/v1/dispatch/resume` | operator |
+| `POST` | `/api/v1/halt` | operator |
 | `DELETE` | `/api/v1/issues/{identifier}` | operator |
 | `POST` | `/api/v1/issues/{identifier}/ai-review` | operator |
 | `POST` | `/api/v1/issues/{identifier}/backend` | operator |
@@ -213,6 +214,7 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `POST` | `/api/v1/issues/{identifier}/deps-override` | operator |
 | `POST` | `/api/v1/issues/{identifier}/dismiss-input` | operator |
 | `POST` | `/api/v1/issues/{identifier}/failures/ack` | operator |
+| `POST` | `/api/v1/issues/{identifier}/needs-person/{key}/dismiss` | operator |
 | `DELETE` | `/api/v1/issues/{identifier}/logs` | operator |
 | `POST` | `/api/v1/issues/{identifier}/pr-review` | operator (one GitHub review, never merges, #238) |
 | `POST` | `/api/v1/issues/{identifier}/playbook` | operator (per-issue playbook override, #218) |
@@ -365,6 +367,7 @@ has every key:
 | `hub_member` | bool | `true` when the daemon takes part in the machine's hub (#228); `false` for `--no-hub`, `hub.enabled: false`, and daemons older than v0.2.9 |
 | `workspace_root` | string | `workspace.root` made absolute: the directory holding the per-issue worktrees, so an editor can tell which daemon a worktree belongs to; `""` from older daemons |
 | `source` | string | `registry`, or `process_scan` for a daemon started by a binary older than the registry |
+| `dispatch_paused` | object or null | `null` while dispatch runs; while it is paused or halted (#375), `{"halt", "reason"?, "by"?, "paused_at"?, "until"?, "stopped"?}`, read from `<logs_dir>/dispatch_paused.json`, so it shows while the daemon restarts too. A halt has no `until`. Always `null` in the registry file itself |
 
 A token is never part of the output. Unknown values are `""` (or `0`).
 
@@ -712,8 +715,27 @@ Useful top-level fields include:
   (`suggest_input`) also carries `suggestion`: `{ "text", "sources"?,
   "draftedBy"?, "draftedAt"? }`, redacted and bounded by the daemon; it
   answers nothing until a person sends it through provide-input. The same
-  `suggestion` is on the waiting `inputRequired[]` row. Omitted when
-  nothing waits. Treat unknown `kind` values as `question`.
+  `suggestion` is on the waiting `inputRequired[]` row. A needs-person item
+  (#389, `needsPerson[]` below) is a row of kind `needs-person` with its
+  `key` and the daemon's sentence as `summary`; no run waits on it, and
+  `POST /issues/{identifier}/needs-person/{key}/dismiss` hides it. Omitted
+  when nothing waits. Treat unknown `kind` values as `question`.
+- `needsPerson[]` (#389) — items that wait on a person without pausing their
+  issue, oldest first: `{ "key", "identifier", "kind", "text", "prUrl"?,
+  "headSha"?, "raisedAt", "source" }`. Only a [PR lane](../site/src/content/docs/guides/automations.mdx#pr-lanes)'s
+  round cap raises them (`source: "pr_lane_cap"`, `kind` the capped kind):
+  one per issue, pull request, kind and head; an agent's run cannot raise
+  one. `text` is the daemon's own sentence, never agent output. An item leaves when a new head replaces the
+  one it names, when its issue reaches a terminal state, or when it is
+  dismissed. Omitted when empty.
+- `prLanes[]` (#389) — a read-only summary of each PR lane on each pull
+  request, by lane then pull request: `{ "lane", "prUrl", "identifier",
+  "pending", "runId"?, "queued"?, "rounds"?, "roundsTotal"?, "lastHead"?,
+  "ownHead"?, "runsOnHead"?, "cappedEvents"?, "oncePerHeadSkips"?,
+  "pendingDropped"?, "updatedAt" }`. `pending` counts the events waiting
+  for the lane's next run; `runId` is its live run and `queued` is true
+  while that run waits in the automation queue; `rounds` are the rounds per
+  kind since the last person's push. Omitted when empty.
 - `proposedLessons` (#203) — how many proposed lessons wait in the Memory
   page's review queue (the Memory nav item's count); omitted when none.
 - `autoSwitches` (CORE-055) — issues whose next run uses an automatic
@@ -727,17 +749,25 @@ Useful top-level fields include:
   has `ineligibleReason: "branch_in_use"` until that worktree frees the
   branch; no retry is scheduled for it.
 - `pauseReasons` — `{ "<identifier>": "<reason>" }` for currently paused
-  issues: `user_cancelled`, `user_dismissed_input`, `retries_exhausted` or
-  `transition_failed` (treat unknown values as opaque). An issue paused by an
+  issues: `user_cancelled`, `user_dismissed_input`, `retries_exhausted`,
+  `transition_failed` or `halted` (a [halt](#halt) stopped it; treat unknown
+  values as opaque). An issue paused by an
   older daemon without a recorded reason is absent. Omitted when empty.
 - `failureAcks` (CORE-175) — `[{ "identifier", "upTo" }]`, sorted by
   identifier: the operator's acknowledgements of worker failures (see
   `POST /issues/{identifier}/failures/ack`). Omitted when empty.
-- `capabilities` — optional daemon features the dashboard may use; currently
-  `["failure_ack", "dispatch_pause"]`. Treat unknown entries as opaque.
+- `capabilities` — optional daemon features the dashboard may use, for
+  example `failure_ack`, `dispatch_pause` and `halt` (the daemon serves
+  [`POST /api/v1/halt`](#halt), #375). Treat unknown entries as opaque.
 - `dispatchPaused` (#213) — `null` while dispatch runs; while all dispatch is
   paused, `{ "reason"?, "until"?, "pausedAt" }` (see
-  [Dispatch pause](#dispatch-pause)).
+  [Dispatch pause](#dispatch-pause)); a [halt](#halt) adds `"halt": true`,
+  `stopped` (the issues it stopped) and, for operator and admin tokens,
+  `by` (who halted).
+- `pauseNotes` (#375) — `{ "<identifier>": { "reason", "by"?, "at" } }`: a
+  person's note on a paused issue, from a stop with a reason or the halt
+  that stopped it. `by` is shown to operator and admin tokens only.
+  Omitted when empty.
 - `feedSeq` (#213) — the newest [event feed](#event-feed) seq.
 - `totals` (CORE-091) — daemon-session cumulative, reset on restart:
   `{ "inputTokens", "outputTokens", "costUsdEstimated", "costCoverage":
@@ -829,7 +859,8 @@ token like `/state`, and built from the same snapshot.
     "paused": 1,
     "inputRequired": 1,
     "pendingInputResume": 0,
-    "recentFailures": 3
+    "recentFailures": 3,
+    "needsPerson": 0
   },
   "paused": true,
   "pauseReason": "deploy freeze",
@@ -849,11 +880,13 @@ token like `/state`, and built from the same snapshot.
 - `counts.running`, `counts.retrying` and `counts.paused` are `counts` of
   `GET /state` (`paused` counts paused issues); `counts.inputRequired` and
   `counts.pendingInputResume` split `inputRequired[]` by `state`;
-  `counts.recentFailures` is the length of `recentFailures[]`.
+  `counts.recentFailures` is the length of `recentFailures[]`;
+  `counts.needsPerson` (#389) is the length of `needsPerson[]`.
 - `paused` is the daemon-wide [dispatch pause](#dispatch-pause) (#213):
   `true` while nothing new starts. `pauseReason` and `pausedUntil` describe
-  it and are omitted when unset; the pause, its reason and its until are
-  part of the ETag digest.
+  it and are omitted when unset; `halted` (#375) is `true` while the pause
+  is a [halt](#halt), omitted otherwise. The pause, its reason, its until
+  and the halt are part of the ETag digest.
 - `version` is the daemon's build version (`dev` for a local build).
 - `capabilities` (#228) are the optional features the daemon serves, as in
   `GET /state`; omitted when there are none. The hub lists them per project.
@@ -937,10 +970,13 @@ endpoint.
 | `lesson_proposed` | A lesson was proposed (or auto-approved) | `outcome`, `memoryId` |
 | `brief_proposed` | An answer the manager's drafts kept citing was proposed for a project brief: in a new proposal (`outcome: "proposed"`) or added to the pending one (`"merged"`); the answer itself stays in the proposal | `project` (the project's slug), `kind` (`answer`), `outcome` |
 | `dispatch_paused` | All dispatch was paused | `reason`, `until` |
+| `halted` | The daemon was [halted](#halt): every running agent stopped | `reason`, `actor` (who halted), `identifiers` (the issues it stopped, at most 200), `count` |
+| `issue_stopped` | A person stopped one issue's agent with a reason (`POST /issues/{identifier}/cancel` with a body) | `reason`, `actor` |
 | `dispatch_resumed` | Dispatch resumed (`via`: `operator` or `expired`) | `via` |
 | `review_comment_posted` | An operator's line comment went to the running agent (`via: "agent"`) or the PR (`via: "github"`) (#238) | `via`, `runId` or `prUrl` |
 | `pr_review_submitted_by_operator` | An operator submitted a PR review from the dashboard (#238) | `prUrl`, `verdict` (`approve`, `request_changes`, `comment`), `count` |
 | `egress_refused` | A sandboxed run's egress proxy (`agent.egress: allowlist`) refused a connection; once per destination per run | `runId`, `kind` (`not_allowed`, `push_remote`, `local_address`, `bad_request`), `reason` (the destination `host:port`, never a URL) |
+| `needs_person` | A needs-person item was raised (#389): a PR lane's kind reached its round cap. Once per item | `kind` (the capped kind), `prUrl` |
 
 Payloads are small and structured. They never contain agent output, prompt
 text, a question or reply, failure text or a guardrail command line; the
@@ -1083,9 +1119,10 @@ guide: [Notifications](../site/src/content/docs/guides/hub.mdx#notifications)):
     "digest_interval_minutes": 15,
     "channels": { "push": { "enabled": true }, "slack": { "enabled": true }, "desktop": { "enabled": true } },
     "defaults": { "input_required": ["push", "slack", "desktop"], "guardrail_approval": ["push", "slack", "desktop"],
-                  "input_suggested": ["slack"],
+                  "input_suggested": ["slack"], "needs_person": ["push", "slack", "desktop"],
                   "run_failed": ["push", "slack", "desktop"], "review_verdict": [], "pr_merged": [],
-                  "lesson_proposed": [], "brief_proposed": [], "dispatch_paused": [] },
+                  "lesson_proposed": [], "brief_proposed": [], "dispatch_paused": [],
+                  "halted": ["push", "slack", "desktop"], "issue_stopped": ["push", "slack", "desktop"] },
     "projects": { "web": { "routes": { "pr_merged": ["desktop"] }, "snooze_until": "2026-10-23T08:00:00Z" } }
   },
   "kinds": [ { "name": "input_required", "urgent": true }, { "name": "run_failed", "urgent": false } ],
@@ -1242,7 +1279,8 @@ issues show the ineligible reason `dispatch_paused`.
 **Body** (optional): `{"reason": "deploy freeze", "until": "2026-10-22T12:00:00Z"}`.
 `reason` is at most 500 bytes; `until` is RFC 3339 and must be in the
 future (`400` otherwise). Without `until` the pause lasts until resumed. A
-second pause while paused updates the reason and until.
+second pause while paused updates the reason and until; while the daemon
+is [halted](#halt) a pause changes nothing.
 
 **Response** `200`: the pause the event loop applied —
 `{"dispatchPaused": {"reason": "deploy freeze", "until": "2026-10-22T12:00:00Z", "pausedAt": "2026-10-22T10:00:00Z"}}`.
@@ -1258,7 +1296,35 @@ the `dispatch_pause` capability.
 
 Ends the pause (a no-op when none is active). **Response** `200`:
 `{"dispatchPaused": null}`. Held automations start at once, and the next
-tick dispatches the rest as slots allow.
+tick dispatches the rest as slots allow. Ending a [halt](#halt) leaves the
+issues it stopped paused: the answer lists those still paused as
+`"haltedIssues": ["ENG-12", …]` (omitted when none).
+
+## Halt
+
+### `POST /api/v1/halt`
+
+Halts the daemon (#375): all dispatch pauses as above, AND every running
+worker is cancelled now, with no drain. Each stopped issue keeps its
+workspace, branch and handoff, and stays paused with the reason `halted`
+until it is resumed on its own (`POST /issues/{identifier}/resume`). The
+daemon stays up. A halt has no `until`: only `POST /dispatch/resume` ends
+it, and a later `POST /dispatch/pause` (the low-disk guard's included)
+changes nothing. While halted the daemon also starts no plan draft and no
+dependency analysis (both `409 {"code":"halted"}`), no project brief
+refresh, and drafts lessons from the template.
+
+**Body** (optional): `{"reason": "ENG-12 is looping"}`, at most 500 bytes.
+Operator scope. Who halted is the caller's token (`dashboard:<token id>`);
+the hub's own member token may name the person it acts for in
+`X-Itervox-Hub-Caller` (`hub:<name>`, e.g. `hub:slack:U0123`), a header
+trusted from that token only.
+
+**Response** `200`, once the halt is saved to `dispatch_paused.json`, so a
+restart right after comes back halted:
+`{"dispatchPaused": {"reason": "ENG-12 is looping", "pausedAt": "…", "halt": true, "by": "dashboard:tok_1", "stopped": ["ENG-12", "ENG-14"]}}`.
+`503` when the event loop did not answer. The feed records one `halted`
+event, which the hub sends as the urgent `halted` notification.
 
 ---
 
@@ -2044,7 +2110,7 @@ feed.
 | Method | Path | Request body | Success response | Notes |
 |---|---|---|---|---|
 | `DELETE` | `/issues/{identifier}` | — | `{"cancelled":true,"identifier":"ENG-1"}` | Alias for cancel |
-| `POST` | `/issues/{identifier}/cancel` | — | `{"cancelled":true,"identifier":"ENG-1"}` | `404 not_running` if not running |
+| `POST` | `/issues/{identifier}/cancel` | optional `{"reason":"…"}` (at most 500 bytes) | `{"cancelled":true,"identifier":"ENG-1"}` | `404 not_running` if not running. With a reason (#375) the stop is recorded on the paused issue with who asked (`pauseNotes`) and fed as `issue_stopped` |
 | `POST` | `/issues/{identifier}/resume` | — | `{"resumed":true,"identifier":"ENG-1"}` | `404 not_paused` if not paused |
 | `POST` | `/issues/{identifier}/reanalyze` | — | `{"queued":true,"identifier":"ENG-1"}` | `404 not_paused` if not paused |
 | `POST` | `/issues/{identifier}/terminate` | — | `{"terminated":true,"identifier":"ENG-1"}` | `404 not_found` if not running or paused |
@@ -2305,6 +2371,7 @@ message) when the tracker refuses.
 | `POST` | `/issues/{identifier}/provide-input` | `{"message":"...","fromAgent"?:true,"via"?:"slack"}` | `{"ok":true}` |
 | `POST` | `/issues/{identifier}/dismiss-input` | — | `{"ok":true}` |
 | `POST` | `/issues/{identifier}/failures/ack` | `{"upTo":"2026-09-27T10:00:00Z"}` | `202 {"queued":true}` |
+| `POST` | `/issues/{identifier}/needs-person/{key}/dismiss` | — | `202 {"ok":true,"identifier":"ENG-1","key":"…"}` |
 | `POST` | `/issues/{identifier}/comment` | `{"body":"..."}` | `202 {"queued":true,"identifier":"ENG-1"}` or `200 {"ok":true,"identifier":"ENG-1"}` |
 
 `backend` returns `400 bad_request` for anything but `claude`, `codex` or `""`,
@@ -2339,6 +2406,17 @@ event loop (the latest `upTo` per issue wins), is allowed while the daemon
 drains (it starts no work), and is not persisted: like `recentFailures`, it
 does not survive a restart, and it is dropped once the issue's failures leave
 the ring. Offered only when `capabilities` includes `failure_ack`.
+
+`needs-person/{key}/dismiss` (#389, operator) dismisses one needs-person item
+(`needsPerson[].key`, also on its `needsYou` row): it leaves `needsPerson`
+and `needsYou`, and the same item (issue, kind, head) is not raised again
+until the pull request gets a new head. The issue's runs are not touched: a
+needs-person item never paused it. `404 not_found` when the issue has no
+item with that key or it was dismissed already, `503 orchestrator_busy`
+(`Retry-After: 1`) when the event queue is full, `501 not_supported` on a
+daemon without the items.
+The dismissal is applied by the event loop and persisted in
+`needs_person.json` in the daemon log directory.
 
 `provide-input` / `dismiss-input` return `404 not_found` when the issue is not
 currently in `input_required`. `provide-input` returns `409 inline_input_enabled`
@@ -2767,7 +2845,7 @@ surface. They use the same dashboard bearer token as the rest of `/api/v1`.
 
 | Method | Path | Request body | Success response | Notes |
 |---|---|---|---|---|
-| `POST` | `/deps/analyze` | — | `{"jobID":"<uuid>","status":"queued"}` | Starts an async analyzer job over the snapshot's dependency graph. `409 draining` while the daemon drains for shutdown or reload (the analyzer runs an agent); the 60 s auto-analyze scheduler skips its ticks then too. `409 backend_limited` while the breaker of the analyzer profile's backend is open (CORE-173; the message names the backend and its reset), and the scheduler skips those ticks; a job queued before the breaker opened fails with the same message instead of starting |
+| `POST` | `/deps/analyze` | — | `{"jobID":"<uuid>","status":"queued"}` | Starts an async analyzer job over the snapshot's dependency graph. `409 draining` while the daemon drains for shutdown or reload (the analyzer runs an agent), and `409 halted` while it is [halted](#halt); the 60 s auto-analyze scheduler skips its ticks then too. `409 backend_limited` while the breaker of the analyzer profile's backend is open (CORE-173; the message names the backend and its reset), and the scheduler skips those ticks; a job queued before the breaker opened fails with the same message instead of starting |
 | `GET`  | `/deps/analyze/{jobID}` | — | `{"jobID":"<uuid>","status":"running\|completed\|failed","result":{...}}` | Polled by the dashboard until status is terminal |
 | `DELETE` | `/deps/analyze/{jobID}` | — | `204 No Content` | Cancels the running analyzer job. `404` when no running job matches the ID; `503` when the analyzer is not configured |
 
@@ -2843,7 +2921,11 @@ fields.
 | `PUT` | `/settings/automations` | `{"automations":[AutomationDef]}` | `{"ok":true}` |
 
 There is no dedicated `GET /settings/automations`; the current list is exposed
-via `GET /state` / `GET /events`.
+via `GET /state` / `GET /events`. A list that drops a rule a `pr_lanes` entry
+names (#389), or gives it a trigger a lane does not take (anything but the
+four PR events, `cron` and `tracker_comment_added`), is refused with
+`409 automation_in_pr_lane` before anything is written: `pr_lanes` is
+load-time and would fail the next load.
 
 Supported trigger types:
 

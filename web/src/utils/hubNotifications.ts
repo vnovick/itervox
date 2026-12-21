@@ -10,12 +10,17 @@ export const KIND_LABELS: Record<string, string> = {
   input_required: 'Input required',
   guardrail_approval: 'Guardrail approval',
   input_suggested: 'Drafted answer',
+  needs_person: 'Needs a person',
   run_failed: 'Run failed',
   review_verdict: 'Review verdict',
   pr_merged: 'PR merged',
   lesson_proposed: 'Lesson proposed',
   brief_proposed: 'Brief proposal',
   dispatch_paused: 'Dispatch paused',
+  // #375 — the halt (urgent) and a person's stop of one issue; both on by
+  // default for every channel (internal/hub defaultOnKinds).
+  halted: 'Daemon halted',
+  issue_stopped: 'Issue stopped',
 };
 
 /** Display labels of the channels. */

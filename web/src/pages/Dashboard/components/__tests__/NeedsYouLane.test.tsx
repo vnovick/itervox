@@ -248,6 +248,57 @@ describe('NeedsYouLane', () => {
     });
   });
 
+  describe('with a needs-person item (#389)', () => {
+    const ITEM: NeedsYouRow = {
+      kind: 'needs-person',
+      identifier: 'ENG-12',
+      summary:
+        'PR https://github.com/acme/app/pull/42 reached its round cap for ci at h3abcdef: a person needs to look.',
+      waitingSince: '2026-10-22T11:00:00Z',
+      key: 'k1',
+    };
+    function personSnap(extra: Partial<StateSnapshot> = {}): StateSnapshot {
+      return snap({ needsYou: [...rows(), ITEM], ...extra });
+    }
+    function dismissCalls() {
+      return mockFetch.mock.calls.filter(
+        ([u]) => urlOf(u) === '/api/v1/issues/ENG-12/needs-person/k1/dismiss',
+      );
+    }
+
+    it('shows the sentence with Dismiss only, beside a question of the same issue', async () => {
+      const { container } = render(<NeedsYouLane onSelectIssue={vi.fn()} />, {
+        snapshot: personSnap(),
+      });
+      expect(screen.getByTestId('needs-you-count')).toHaveTextContent('4');
+      const items = screen.getAllByTestId('needs-you-item-ENG-12');
+      expect(items).toHaveLength(2);
+      const person = within(items[1]);
+      expect(person.getByText('Needs a person')).toHaveClass('pill');
+      expect(person.getByText(ITEM.summary)).toBeInTheDocument();
+      expect(person.queryByRole('button', { name: 'Answer ENG-12' })).toBeNull();
+      expect(person.queryByRole('button', { name: 'Approve ENG-12' })).toBeNull();
+      expect(person.getByRole('button', { name: 'Open ENG-12' })).toBeInTheDocument();
+      expect(await axeViolations(container)).toEqual([]);
+
+      fireEvent.click(person.getByRole('button', { name: 'Dismiss ENG-12' }));
+      await waitFor(() => {
+        expect(dismissCalls()).toHaveLength(1);
+      });
+      expect(dismissCalls()[0][1]?.method).toBe('POST');
+      expect(provideCalls('ENG-12')).toHaveLength(0);
+      expect(within(items[0]).getByRole('button', { name: 'Answer ENG-12' })).toBeInTheDocument();
+    });
+
+    it('shows a viewer the item without Dismiss', () => {
+      render(<NeedsYouLane onSelectIssue={vi.fn()} />, {
+        snapshot: personSnap({ callerScope: 'viewer' }),
+      });
+      expect(screen.getByText(ITEM.summary)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Dismiss ENG-12' })).toBeNull();
+    });
+  });
+
   it('shows a viewer the lane without the answer controls', () => {
     render(<NeedsYouLane onSelectIssue={vi.fn()} />, { snapshot: snap({ callerScope: 'viewer' }) });
     expect(screen.getAllByTestId(/^needs-you-item-/)).toHaveLength(3);

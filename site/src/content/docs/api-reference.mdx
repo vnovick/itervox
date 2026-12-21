@@ -403,8 +403,28 @@ Useful top-level fields include:
   (`suggest_input`) also carries `suggestion`: `{ "text", "sources"?,
   "draftedBy"?, "draftedAt"? }`, redacted and bounded by the daemon; it
   answers nothing until a person sends it through provide-input. The same
-  `suggestion` is on the waiting `inputRequired[]` row. Omitted when
+  `suggestion` is on the waiting `inputRequired[]` row. A needs-person item
+  (`needsPerson[]` below) is a row of kind `needs-person` with its `key` and
+  the daemon's sentence as `summary`; no run waits on it. Omitted when
   nothing waits. Treat unknown `kind` values as `question`.
+- `needsPerson[]` — items that wait on a person without pausing their issue,
+  oldest first: `{ "key", "identifier", "kind", "text", "prUrl"?,
+  "headSha"?, "raisedAt", "source" }`. Only a [PR lane](/guides/automations/#pr-lanes)'s
+  round cap raises them (`source: "pr_lane_cap"`, `kind` the capped kind):
+  one per issue, pull request, kind and head; an agent's run cannot raise
+  one. `text` is the daemon's own sentence. An item leaves when a new head replaces the one it names, when
+  its issue reaches a terminal state, or when
+  `POST /issues/{identifier}/needs-person/{key}/dismiss` dismisses it. A
+  dismissed item is not listed and is not raised again for the same head.
+  Omitted when empty.
+- `prLanes[]` — a read-only summary of each PR lane on each pull request:
+  `{ "lane", "prUrl", "identifier", "pending", "runId"?, "queued"?,
+  "rounds"?, "roundsTotal"?, "lastHead"?, "ownHead"?, "runsOnHead"?,
+  "cappedEvents"?, "oncePerHeadSkips"?, "pendingDropped"?, "updatedAt" }`.
+  `pending` counts the events waiting for the lane's next run, `runId` is
+  its live run, `queued` is true while that run waits for a slot, and
+  `rounds` are the rounds per kind since the last person's push. Omitted
+  when empty.
 - `policyChanged` — the latest change to a file that governs agents
   (`WORKFLOW.md`, the settings and rules layers, playbooks, profiles) seen
   while runs were active: `{ "at", "source": "config_watcher" | "dispatch",
@@ -427,17 +447,25 @@ Useful top-level fields include:
   branch; no retry is scheduled for it.
 - `pauseReasons` — `{ "<identifier>": "<reason>" }` for currently paused
   issues: `user_cancelled`, `user_dismissed_input`, `retries_exhausted`,
-  `transition_failed` or `budget_exceeded` (the issue reached
-  `agent.budget`; treat unknown values as opaque). An issue paused by an
+  `transition_failed`, `budget_exceeded` (the issue reached
+  `agent.budget`) or `halted` (a [halt](#halt) stopped it; treat unknown
+  values as opaque). An issue paused by an
   older daemon without a recorded reason is absent. Omitted when empty.
 - `failureAcks` (CORE-175) — `[{ "identifier", "upTo" }]`, sorted by
   identifier: the operator's acknowledgements of worker failures (see
   `POST /issues/{identifier}/failures/ack`). Omitted when empty.
-- `capabilities` — optional daemon features the dashboard may use; currently
-  `["failure_ack", "dispatch_pause"]`. Treat unknown entries as opaque.
+- `capabilities` — optional daemon features the dashboard may use, for
+  example `failure_ack`, `dispatch_pause` and `halt` (the daemon serves
+  [`POST /api/v1/halt`](#halt), #375). Treat unknown entries as opaque.
 - `dispatchPaused` (#213) — `null` while dispatch runs; while all dispatch is
   paused, `{ "reason"?, "until"?, "pausedAt" }` (see
-  [Dispatch pause](#dispatch-pause)).
+  [Dispatch pause](#dispatch-pause)); a [halt](#halt) adds `"halt": true`,
+  `stopped` (the issues it stopped) and, for operator and admin tokens,
+  `by` (who halted).
+- `pauseNotes` (#375) — `{ "<identifier>": { "reason", "by"?, "at" } }`: a
+  person's note on a paused issue, from a stop with a reason or the halt
+  that stopped it. `by` is shown to operator and admin tokens only.
+  Omitted when empty.
 - `feedSeq` (#213) — the newest [event feed](#event-feed) seq.
 - `totals` (CORE-091) — daemon-session cumulative, reset on restart:
   `{ "inputTokens", "outputTokens", "costUsdEstimated", "costCoverage":
@@ -529,7 +557,8 @@ token like `/state`, and built from the same snapshot.
     "paused": 1,
     "inputRequired": 1,
     "pendingInputResume": 0,
-    "recentFailures": 3
+    "recentFailures": 3,
+    "needsPerson": 0
   },
   "paused": true,
   "pauseReason": "deploy freeze",
@@ -549,11 +578,13 @@ token like `/state`, and built from the same snapshot.
 - `counts.running`, `counts.retrying` and `counts.paused` are `counts` of
   `GET /state` (`paused` counts paused issues); `counts.inputRequired` and
   `counts.pendingInputResume` split `inputRequired[]` by `state`;
-  `counts.recentFailures` is the length of `recentFailures[]`.
+  `counts.recentFailures` is the length of `recentFailures[]`;
+  `counts.needsPerson` is the length of `needsPerson[]`.
 - `paused` is the daemon-wide [dispatch pause](#dispatch-pause) (#213):
   `true` while nothing new starts. `pauseReason` and `pausedUntil` describe
-  it and are omitted when unset; the pause, its reason and its until are
-  part of the ETag digest.
+  it and are omitted when unset; `halted` (#375) is `true` while the pause
+  is a [halt](#halt), omitted otherwise. The pause, its reason, its until
+  and the halt are part of the ETag digest.
 - `version` is the daemon's build version (`dev` for a local build).
 - `capabilities` (#228) are the optional features the daemon serves, as in
   `GET /state`; omitted when there are none. The hub lists them per project.
@@ -638,12 +669,15 @@ endpoint.
 | `lesson_proposed` | A lesson was proposed (or auto-approved) | `outcome`, `memoryId` |
 | `brief_proposed` | An answer the manager's drafts kept citing was proposed for a project brief: in a new proposal (`outcome: "proposed"`) or added to the pending one (`"merged"`); the answer itself stays in the proposal | `project` (the project's slug), `kind` (`answer`), `outcome` |
 | `dispatch_paused` | All dispatch was paused | `reason`, `until` |
+| `halted` | The daemon was [halted](#halt): every running agent stopped | `reason`, `actor` (who halted), `identifiers` (the issues it stopped, at most 200), `count` |
+| `issue_stopped` | A person stopped one issue's agent with a reason (`POST /issues/{identifier}/cancel` with a body) | `reason`, `actor` |
 | `dispatch_resumed` | Dispatch resumed (`via`: `operator` or `expired`) | `via` |
 | `review_comment_posted` | An operator's line comment went to the running agent (`via: "agent"`) or the PR (`via: "github"`) (#238) | `via`, `runId` or `prUrl` |
 | `pr_review_submitted_by_operator` | An operator submitted a PR review from the dashboard (#238) | `prUrl`, `verdict` (`approve`, `request_changes`, `comment`), `count` |
 | `session_stopped` | An operator stopped a session from the Sessions panel (the identifier is the session id) | `backend`, `outcome` (`stopped`, `killed`, `interrupted`), `reason` (the mode), `via` |
 | `session_interrupt_sent` | An operator's Stop sent Esc to a hand-started omp session; omp keeps running and the turn may not have stopped | `backend`, `outcome` (`interrupt_sent`), `reason`, `via` |
 | `egress_refused` | A sandboxed run's egress proxy (`agent.egress: allowlist`) refused a connection; once per destination per run | `runId`, `kind` (`not_allowed`, `push_remote`, `local_address`, `bad_request`), `reason` (the destination `host:port`, never a URL) |
+| `needs_person` | A needs-person item was raised: a [PR lane](/guides/automations/#pr-lanes)'s kind reached its round cap. Once per item | `kind` (the capped kind), `prUrl` |
 
 Payloads are small and structured. They never contain agent output, prompt
 text, a question or reply, failure text or a guardrail command line; the
@@ -907,7 +941,8 @@ issues show the ineligible reason `dispatch_paused`.
 **Body** (optional): `{"reason": "deploy freeze", "until": "2026-10-22T12:00:00Z"}`.
 `reason` is at most 500 bytes; `until` is RFC 3339 and must be in the
 future (`400` otherwise). Without `until` the pause lasts until resumed. A
-second pause while paused updates the reason and until.
+second pause while paused updates the reason and until; while the daemon
+is [halted](#halt) a pause changes nothing.
 
 **Response** `200`: the pause the event loop applied —
 `{"dispatchPaused": {"reason": "deploy freeze", "until": "2026-10-22T12:00:00Z", "pausedAt": "2026-10-22T10:00:00Z"}}`.
@@ -923,7 +958,35 @@ the `dispatch_pause` capability.
 
 Ends the pause (a no-op when none is active). **Response** `200`:
 `{"dispatchPaused": null}`. Held automations start at once, and the next
-tick dispatches the rest as slots allow.
+tick dispatches the rest as slots allow. Ending a [halt](#halt) leaves the
+issues it stopped paused: the answer lists those still paused as
+`"haltedIssues": ["ENG-12", …]` (omitted when none).
+
+## Halt
+
+### `POST /api/v1/halt`
+
+Halts the daemon (#375): all dispatch pauses as above, AND every running
+worker is cancelled now, with no drain. Each stopped issue keeps its
+workspace, branch and handoff, and stays paused with the reason `halted`
+until it is resumed on its own (`POST /issues/{identifier}/resume`). The
+daemon stays up. A halt has no `until`: only `POST /dispatch/resume` ends
+it, and a later `POST /dispatch/pause` (the low-disk guard's included)
+changes nothing. While halted the daemon also starts no plan draft and no
+dependency analysis (both `409 {"code":"halted"}`), no project brief
+refresh, and drafts lessons from the template.
+
+**Body** (optional): `{"reason": "ENG-12 is looping"}`, at most 500 bytes.
+Operator scope. Who halted is the caller's token (`dashboard:<token id>`);
+the hub's own member token may name the person it acts for in
+`X-Itervox-Hub-Caller` (`hub:<name>`, e.g. `hub:slack:U0123`), a header
+trusted from that token only.
+
+**Response** `200`, once the halt is saved to `dispatch_paused.json`, so a
+restart right after comes back halted:
+`{"dispatchPaused": {"reason": "ENG-12 is looping", "pausedAt": "…", "halt": true, "by": "dashboard:tok_1", "stopped": ["ENG-12", "ENG-14"]}}`.
+`503` when the event loop did not answer. The feed records one `halted`
+event, which the hub sends as the urgent `halted` notification.
 
 ---
 
@@ -1666,7 +1729,7 @@ the `issue_plan` capability. `GET` is viewer; the rest are operator.
   project's repository at its `HEAD` (no checkout outside a git
   repository: `grounded: false`) with the sandbox permission mode, and
   never in an issue's workspace. Refusals: `409 plan_drafting`,
-  `409 run_live`, `409 draining`, `503 backend_limited`,
+  `409 run_live`, `409 draining`, `409 halted`, `503 backend_limited`,
   `404 issue_not_found`, `400 no_planner`.
 - **`POST .../plan/approve`** with `{"answers": {"q1": "…"}, "moveToActive": true}`
   approves a `draft` (`409 plan_not_draft` otherwise) and queues it for the
@@ -1849,7 +1912,7 @@ feed.
 | Method | Path | Request body | Success response | Notes |
 |---|---|---|---|---|
 | `DELETE` | `/issues/{identifier}` | — | `{"cancelled":true,"identifier":"ENG-1"}` | Alias for cancel |
-| `POST` | `/issues/{identifier}/cancel` | — | `{"cancelled":true,"identifier":"ENG-1"}` | `404 not_running` if not running |
+| `POST` | `/issues/{identifier}/cancel` | optional `{"reason":"…"}` (at most 500 bytes) | `{"cancelled":true,"identifier":"ENG-1"}` | `404 not_running` if not running. With a reason (#375) the stop is recorded on the paused issue with who asked (`pauseNotes`) and fed as `issue_stopped` |
 | `POST` | `/issues/{identifier}/resume` | — | `{"resumed":true,"identifier":"ENG-1"}` | `404 not_paused` if not paused |
 | `POST` | `/issues/{identifier}/reanalyze` | — | `{"queued":true,"identifier":"ENG-1"}` | `404 not_paused` if not paused |
 | `POST` | `/issues/{identifier}/terminate` | — | `{"terminated":true,"identifier":"ENG-1"}` | `404 not_found` if not running or paused |
@@ -2166,6 +2229,7 @@ message) when the tracker refuses.
 | `POST` | `/issues/{identifier}/provide-input` | `{"message":"...","fromAgent"?:true,"via"?:"slack"}` | `{"ok":true}` |
 | `POST` | `/issues/{identifier}/dismiss-input` | — | `{"ok":true}` |
 | `POST` | `/issues/{identifier}/failures/ack` | `{"upTo":"2026-09-27T10:00:00Z"}` | `202 {"queued":true}` |
+| `POST` | `/issues/{identifier}/needs-person/{key}/dismiss` | — | `202 {"ok":true,"identifier":"ENG-1","key":"…"}` |
 | `POST` | `/issues/{identifier}/comment` | `{"body":"..."}` | `202 {"queued":true,"identifier":"ENG-1"}` or `200 {"ok":true,"identifier":"ENG-1"}` |
 | `POST` | `/issues/{identifier}/deps-override` | — | `202 {"identifier":"ENG-1","overridden":true}` |
 | `DELETE` | `/issues/{identifier}/deps-override` | — | `202 {"identifier":"ENG-1","overridden":false}` |
@@ -2216,6 +2280,15 @@ event loop (the latest `upTo` per issue wins), is allowed while the daemon
 drains (it starts no work), and is not persisted: like `recentFailures`, it
 does not survive a restart, and it is dropped once the issue's failures leave
 the ring. Offered only when `capabilities` includes `failure_ack`.
+
+`needs-person/{key}/dismiss` (operator) dismisses one needs-person item
+(`needsPerson[].key`, also on its `needsYou` row): it leaves `needsPerson`
+and `needsYou`, and the same item (issue, kind, head) is not raised again
+until the pull request gets a new head. The issue's runs are not touched: the
+item never paused it. `404 not_found` when the issue has no item with that
+key or it was dismissed already, `503 orchestrator_busy` (`Retry-After: 1`)
+when the event queue is full, `501 not_supported` on a daemon without the
+items.
 
 `provide-input` / `dismiss-input` return `404 not_found` when the issue is not
 currently in `input_required`. `provide-input` returns `409 inline_input_enabled`
@@ -2793,7 +2866,10 @@ field derived from `instructions`; new clients should use the file-backed fields
 | `PUT` | `/settings/automations` | `{"automations":[AutomationDef]}` | `{"ok":true}` |
 
 There is no dedicated `GET /settings/automations`; the current list is exposed
-via `GET /state` / `GET /events`.
+via `GET /state` / `GET /events`. A list that drops a rule a `pr_lanes` entry
+names, or gives it a trigger a lane does not take (anything but the four PR
+events, `cron` and `tracker_comment_added`), is refused with
+`409 automation_in_pr_lane` before anything is written.
 
 Supported trigger types:
 

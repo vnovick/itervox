@@ -334,6 +334,38 @@ describe('CommandPalette', () => {
     expect(within(screen.getByRole('dialog')).getByText(/Running agents continue/)).toBeVisible();
   });
 
+  // #375 — the halt: its own confirm (with a reason) opens from the palette.
+  it('halt all agents opens the halt confirm', async () => {
+    useUIStore.setState({ haltDialog: null });
+    useItervoxStore.setState((s) => ({
+      snapshot: s.snapshot && { ...s.snapshot, capabilities: ['dispatch_pause', 'halt'] },
+    }));
+    const { user } = await openAndType('>halt all');
+    expect(optionNames()[0]).toMatch(/Halt all agents/);
+    await user.keyboard('{Enter}');
+    expect(useUIStore.getState().haltDialog).toEqual({ context: 'Command palette' });
+    useUIStore.setState({ haltDialog: null });
+  });
+
+  it('while halted, offers no second halt and says what resuming leaves paused', async () => {
+    useItervoxStore.setState((s) => ({
+      snapshot: s.snapshot && {
+        ...s.snapshot,
+        capabilities: ['dispatch_pause'],
+        dispatchPaused: { pausedAt: '2026-12-21T10:00:00Z', halt: true, stopped: ['ENG-1'] },
+      },
+    }));
+    const { user } = await openAndType('>');
+    expect(optionNames().some((n) => n.includes('Halt all agents'))).toBe(false);
+    await user.type(screen.getByRole('combobox'), 'resume disp');
+    await user.keyboard('{Enter}');
+    expect(
+      within(screen.getByRole('dialog')).getByText(
+        'End the halt? New work starts again as slots allow. The issue the halt stopped stays paused until you resume it.',
+      ),
+    ).toBeVisible();
+  });
+
   it('a viewer gets no operator actions and no settings fields', async () => {
     useItervoxStore.setState((s) => ({
       snapshot: s.snapshot && {
@@ -346,6 +378,7 @@ describe('CommandPalette', () => {
     const names = optionNames();
     expect(names.some((n) => n.includes('New task'))).toBe(false);
     expect(names.some((n) => n.includes('Pause dispatch'))).toBe(false);
+    expect(names.some((n) => n.includes('Halt all agents'))).toBe(false);
     expect(names.some((n) => n.includes('Refresh models'))).toBe(false);
   });
 

@@ -44,6 +44,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	o.seedTmux = nil
 	state = o.loadPausedFromDisk(state)
 	state = o.loadPauseReasonsFromDisk(state)
+	state = o.loadPauseNotesFromDisk(state) // #375
 	state = o.loadAutoSwitchedFromDisk(state)
 	state = o.loadBackendHealthFromDisk(state)
 	state = o.loadInputRequiredFromDisk(state)
@@ -55,6 +56,8 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	state = o.loadPendingReviewsFromDisk(state)
 	state = o.loadSpendFromDisk(state)
 	state = o.loadPREventsFromDisk(state)           // #173
+	state = o.loadPRLanesFromDisk(state)            // #389
+	state = o.loadNeedsPersonFromDisk(state)        // #389
 	state = o.loadPROutcomesFromDisk(state)         // outcome visibility
 	state = o.loadDeferredStateMovesFromDisk(state) // #177
 	state = o.loadReviewContinuationsFromDisk(state)
@@ -230,6 +233,8 @@ func (o *Orchestrator) tickPrelude(ctx context.Context, state State, now time.Ti
 
 	// 2. Fire any retries whose DueAt has passed.
 	state = o.fireRetries(ctx, state, now)
+	// 2b. #389: start the PR lane runs whose coalesce window has passed.
+	o.pumpPRLanes(ctx, &state, now)
 
 	// 3. Stall detection. Tracker-state reconciliation runs on the poll's
 	// result (applyTrackerPoll). Pass the orchestrator's
@@ -1813,6 +1818,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 	defer func() {
 		if drainAfter {
 			o.drainAutomationQueue(ctx, &ret, time.Now())
+			// #389: a lane's follow-up run starts as soon as admission
+			// frees (its own run's exit among these events).
+			o.pumpPRLanes(ctx, &ret, time.Now())
 		}
 	}()
 	if o.expireDispatchPause(ctx, &state, time.Now()) { // #213
@@ -1956,6 +1964,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 		state = CancelRetry(state, ev.IssueID)
 		state.PausedIdentifiers[ev.Identifier] = ev.IssueID
 		setPauseReason(&state, ev.Identifier, PauseReasonUserCancelled)
+		o.recordStopNote(&state, ev.Identifier, false) // #375
 		o.savePausedToDisk(maps.Clone(state.PausedIdentifiers))
 		o.savePauseReasonsToDisk(maps.Clone(state.PauseReasons))
 		slog.Info("orchestrator: retry-queue issue cancelled and paused", "identifier", ev.Identifier)
@@ -2060,6 +2069,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 
 	case EventDeferredStateMoveSettled: // #177
 		o.handleDeferredStateMoveSettled(&state, ev, time.Now())
+
+	case EventDismissNeedsPerson: // #389
+		applyDismissNeedsPerson(&state, ev, time.Now())
 
 	case EventAckFailures: // CORE-175
 		applyFailureAck(&state, ev.Identifier, ev.AckUpTo)
@@ -2267,6 +2279,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			// whether that run is still going or has already exited and left
 			// a retry behind.
 			o.handleStaleExit(ev, current)
+			// #389: the heads its worker measured are still itervox's own
+			// (and may settle the round its stall exit left open).
+			o.notePRLaneExitHeads(&state, ev.RunID, ev.RunEntry, time.Now())
 			return state
 		}
 		// #204: an approval the run was waiting for dies with it.
@@ -2295,6 +2310,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			// Reconcile's own stop event precedes the run's exit; only the
 			// run's exit closes its record.
 			markRunExited(state, ev.IssueID, ev.RunID)
+			// #389: the run's own exit ends a PR lane's run (and may count
+			// a round); the head it left is itervox's own.
+			o.settlePRLaneExit(&state, finished.PRLane, cmp.Or(finished.ID, ev.RunID), ev.RunEntry, time.Now())
 		}
 		// #136: a run's spend is final at its exit. The exit carries the
 		// run's final usage, which settles what the progress updates did not
@@ -2376,12 +2394,16 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			// the tracker write did not, which is recoverable without a human.
 			// #42-F.
 			reason := PauseReasonUserCancelled
+			halted := haltedRun(&state, issue.Identifier) // #375
 			if o.takeTransitionFailed(issue.Identifier) {
 				reason = PauseReasonTransitionFailed
 			} else if budgetStopped {
 				reason = PauseReasonBudgetExceeded // #136
+			} else if halted {
+				reason = PauseReasonHalted
 			}
 			setPauseReason(&state, issue.Identifier, reason)
+			o.recordStopNote(&state, issue.Identifier, halted) // #375
 			// Capture session info so resume can continue the same agent session
 			// via --resume / `exec resume` instead of starting from scratch.
 			// Only meaningful when the agent has actually established a session

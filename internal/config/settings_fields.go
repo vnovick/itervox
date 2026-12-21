@@ -73,6 +73,9 @@ var SettingFields = []SettingField{
 	{Key: "agent.egress_defaults", Type: TypeBoolean, Group: "Core", Default: true,
 		Label:       "Egress defaults",
 		Description: "Add the backend's model API hosts and the package registries (npm, PyPI, Go proxy, crates.io, RubyGems) to every egress allowlist. Read at load time."},
+	{Key: "agent.handoff_budget_bytes", Type: TypeInteger, Group: "Core", Default: DefaultHandoffBudgetBytes, Minimum: ptr(0),
+		Label:       "Handoff block budget (bytes)",
+		Description: "Most bytes of prior handoffs inlined in each run's prompt. The newest and the first (the design) are always kept; the ones between are dropped from the oldest. 0: the default."},
 	{Key: "agent.inline_input", Type: TypeBoolean, Group: "Core", Default: false, Live: true,
 		Label:       "Inline input via tracker comments",
 		Description: "When an agent asks for input, the tracker issue is the only place to reply (the dashboard reply box is hidden)."},
@@ -302,6 +305,11 @@ var SettingFields = []SettingField{
 	{Key: "polling.rate_limit_reserve_percent", Type: TypeInteger, Group: "Polling", Default: DefaultRateLimitReservePercent, Minimum: ptr(0),
 		Label:       "Rate-limit reserve (%)",
 		Description: "Share of the tracker's request budget held back for writes. 0: off."},
+
+	// ── pr_lanes (#389) ────────────────────────────────────────────────────
+	{Key: "pr_lanes", Type: TypeArray, Items: TypeObject, Group: "PR lanes",
+		Label:       "PR lanes",
+		Description: "Groups of automations that share a pull request: [{\"id\": \"pr-fix\", \"automations\": [\"check-done\", \"review-changes\"], \"max_rounds\": {\"default\": 2}}]. Keys: id and automations (required; rules with a pr_check_completed, pr_synchronized, pr_review_submitted, pr_mergeable_changed, cron or tracker_comment_added trigger), concurrency (per_pr), coalesce (true), coalesce_window_seconds (60), once_per_head (true), max_rounds ({\"default\": n, \"per_kind\": {kind: n}}, 0: unlimited) and on_cap (needs_person). A settings file sets the whole list. Read at load time."},
 
 	// ── hub ────────────────────────────────────────────────────────────────
 	{Key: "hub.bind", Type: TypeString, Group: "Hub", Default: DefaultHubBind,

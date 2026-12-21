@@ -43,6 +43,7 @@ describe('flattenSettingsSchema (#158)', () => {
         'memory',
         'packs',
         'polling',
+        'pr_lanes',
         'related',
         'server',
         'tracker',
@@ -59,6 +60,9 @@ describe('flattenSettingsSchema (#158)', () => {
     // (or with `itervox pack enable`).
     expect(byKey(fields, 'packs')).toMatchObject({ kind: 'json', itemType: 'object' });
     expect(byKey(fields, 'packs').editor).toBeUndefined();
+    // PR lanes (#389): a list of objects too, edited in the JSON view.
+    expect(byKey(fields, 'pr_lanes')).toMatchObject({ kind: 'json', itemType: 'object' });
+    expect(byKey(fields, 'pr_lanes').editor).toBeUndefined();
     expect(byKey(fields, 'tracker.active_states')).toMatchObject({
       kind: 'list',
       itemType: 'string',

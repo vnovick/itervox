@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   KIND_LABELS,
@@ -45,20 +47,42 @@ describe('hubNotifications', () => {
     expect(snoozedUntil(setSnooze(BASE, 'x', 'garbage'), 'x', now)).toBeNull();
   });
 
-  it('labels every kind the hub routes, the brief proposal too', () => {
+  it('labels every kind the hub routes, the brief proposal and the halt too', () => {
     // internal/hub NotificationKinds, in display order.
     expect(Object.keys(KIND_LABELS)).toEqual([
       'input_required',
       'guardrail_approval',
       'input_suggested',
+      'needs_person',
       'run_failed',
       'review_verdict',
       'pr_merged',
       'lesson_proposed',
       'brief_proposed',
       'dispatch_paused',
+      'halted',
+      'issue_stopped',
     ]);
     expect(KIND_LABELS.brief_proposed).toBe('Brief proposal');
+    expect(KIND_LABELS.needs_person).toBe('Needs a person');
+    // #375
+    expect(KIND_LABELS.halted).toBe('Daemon halted');
+    expect(KIND_LABELS.issue_stopped).toBe('Issue stopped');
+  });
+
+  it('keeps the Go list and the labels in step (#375)', () => {
+    // vitest runs with cwd = the web/ package root.
+    const src = String(
+      readFileSync(resolve(process.cwd(), '../internal/hub/notify_settings.go'), 'utf8'),
+    );
+    const list = /var NotificationKinds = \[\]string\{([^}]*)\}/.exec(src)?.[1] ?? '';
+    const names = [...list.matchAll(/Kind\w+/g)].map((m) => m[0]);
+    const values = new Map(
+      [...src.matchAll(/(Kind\w+)\s*=\s*"([a-z_]+)"/g)].map((m) => [m[1], m[2]]),
+    );
+    const goKinds = names.map((n) => values.get(n));
+    expect(goKinds.length).toBeGreaterThanOrEqual(11);
+    expect(goKinds).toEqual(Object.keys(KIND_LABELS));
   });
 
   it('lists members and projects with saved settings once, sorted', () => {

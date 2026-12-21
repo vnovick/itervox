@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os/exec"
+	"strconv"
 	"strings"
 
 	"github.com/vnovick/itervox/internal/gitexec"
@@ -66,6 +67,55 @@ func RemoteHeadSHA(ctx context.Context, wsPath, branch string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// LocalHeadSHA returns the commit HEAD points at in wsPath, or "" when it
+// cannot be read. A PR lane (#389) reads it before a run's first turn, so
+// the run's exit can list the commits the run made (CommitsSince).
+func LocalHeadSHA(ctx context.Context, wsPath string) string {
+	if wsPath == "" {
+		return ""
+	}
+	out, err := gitexec.Command(ctx, wsPath, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").Output()
+	if err != nil {
+		return ""
+	}
+	if sha := strings.TrimSpace(string(out)); isFullSHA(sha) {
+		return sha
+	}
+	return ""
+}
+
+// CommitsSince returns the commits on HEAD's first-parent line in wsPath
+// since the commit since (since..HEAD), newest first and at most limit; nil
+// when since is not a full commit id or git cannot list them. A PR lane
+// (#389) reads it at a run's exit: the commits the run made, each of which
+// may have been a head of its pull request. First parent only, so a merge
+// of the base branch does not fill the list with the base's commits.
+func CommitsSince(ctx context.Context, wsPath, since string, limit int) []string {
+	if wsPath == "" || limit <= 0 || !isFullSHA(since) {
+		return nil
+	}
+	out, err := gitexec.Command(ctx, wsPath, "rev-list", "--first-parent", "--max-count="+strconv.Itoa(limit), since+"..HEAD").Output()
+	if err != nil {
+		return nil
+	}
+	var shas []string
+	for line := range strings.Lines(string(out)) {
+		if sha := strings.TrimSpace(line); isFullSHA(sha) {
+			shas = append(shas, sha)
+		}
+	}
+	return shas
+}
+
+// isFullSHA reports whether s is a whole commit id: 40 (SHA-1) or 64
+// (SHA-256) lowercase hex digits.
+func isFullSHA(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	return !strings.ContainsFunc(s, func(c rune) bool { return (c < '0' || c > '9') && (c < 'a' || c > 'f') })
 }
 
 // FindOpenPRURL returns the URL of the open pull request for the current git

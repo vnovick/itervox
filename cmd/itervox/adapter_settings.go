@@ -155,6 +155,11 @@ func (a *orchestratorAdapter) SetAutomations(automations []server.AutomationDef)
 	if err := config.ValidateAutomationsWithDefaults(compiled, a.orch.ProfilesCfg(), a.cfg.Agent.Command); err != nil {
 		return err
 	}
+	// #389: a rule a PR lane names cannot go (pr_lanes, load-time, would
+	// fail the next load).
+	if err := config.ValidatePRLanes(a.cfg.PRLanes, compiled); err != nil {
+		return fmt.Errorf("%w: %v", server.ErrAutomationInPRLane, err)
+	}
 	// #239: automations is a layered section; the list goes to the settings
 	// file and leaves WORKFLOW.md (with the legacy schedules block).
 	if err := persistSettings(a.workflowPath, []setting{{Key: "automations", Value: automationsSetting(automations)}}); err != nil {

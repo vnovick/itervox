@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { useItervoxStore } from '../../../store/itervoxStore';
-import { useDismissInput, usePendingIssueIds, useProvideInput } from '../../../queries/issues';
+import {
+  useDismissInput,
+  useDismissNeedsPerson,
+  usePendingIssueIds,
+  useProvideInput,
+} from '../../../queries/issues';
 import { useNow } from '../../../hooks/useNow';
 import { waitOf } from '../../../lib/needsYou';
 import { EMPTY_NEEDS_YOU } from '../../../utils/constants';
@@ -30,8 +35,10 @@ export function NeedsYouLane({ onSelectIssue }: { onSelectIssue: (identifier: st
     },
   });
   const dismissInput = useDismissInput();
+  const dismissNeedsPerson = useDismissNeedsPerson();
   const sendingIds = usePendingIssueIds('provideInput');
   const dismissingIds = usePendingIssueIds('dismissInput');
+  const dismissingPersonIds = usePendingIssueIds('dismissNeedsPerson');
 
   if (rows.length === 0) return null;
 
@@ -59,7 +66,7 @@ export function NeedsYouLane({ onSelectIssue }: { onSelectIssue: (identifier: st
           const id = row.identifier;
           return (
             <NeedsYouItem
-              key={`${row.kind}-${id}-${row.sessionId ?? ''}`}
+              key={`${row.kind}-${id}-${row.sessionId ?? ''}-${row.key ?? ''}`}
               row={row}
               wait={waitOf(row, now)}
               inlineInput={inlineInput}
@@ -77,8 +84,11 @@ export function NeedsYouLane({ onSelectIssue }: { onSelectIssue: (identifier: st
               }}
               provideInput={provideInput}
               dismissInput={dismissInput}
+              dismissNeedsPerson={dismissNeedsPerson}
               sending={sendingIds.has(id)}
-              dismissing={dismissingIds.has(id)}
+              dismissing={
+                row.kind === 'needs-person' ? dismissingPersonIds.has(id) : dismissingIds.has(id)
+              }
             />
           );
         })}

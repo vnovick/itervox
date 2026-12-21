@@ -32,6 +32,7 @@ export function resetAllStores(): void {
     expandedRunningId: null,
     expandedPausedId: null,
     newTaskOpen: false,
+    haltDialog: null, // #375
     issueLanesFor: null, // guardrails.lanes
     logsIssueSearch: '',
     rulesLayer: 'project',

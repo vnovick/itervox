@@ -48,18 +48,28 @@ func pausedState(o *Orchestrator, paused bool) State {
 	return state
 }
 
+// pauseStateFor is pausedState for a subtest mode: "control", "paused",
+// or "halted" (#375).
+func pauseStateFor(o *Orchestrator, mode string) State {
+	state := pausedState(o, mode != "control")
+	if mode == "halted" {
+		state.DispatchPaused.Halt, state.DispatchPaused.Reason = true, "loop"
+	}
+	return state
+}
+
 // TestPauseBlocksEveryAdmissionPath (#213): while all dispatch is paused
 // nothing new starts on any admission path — dispatch, retries, reviewers,
 // automations and pending-input resumes — and the work is held, not
 // dropped. Each path runs a control (not paused: the work starts) so the
 // paused case cannot pass vacuously.
 func TestPauseBlocksEveryAdmissionPath(t *testing.T) {
-	for _, paused := range []bool{false, true} {
-		name := map[bool]string{false: "control", true: "paused"}[paused]
+	for _, name := range []string{"control", "paused", "halted"} { // #375: a halt holds every path a pause holds
+		paused := name != "control"
 
 		t.Run("dispatch/"+name, func(t *testing.T) {
 			o, _, issue, ctx := pauseTestOrch(t)
-			state := pausedState(o, paused)
+			state := pauseStateFor(o, name)
 			if paused {
 				assert.Equal(t, IneligibleDispatchPaused, IneligibleReason(issue, state, o.cfg), "a tick pick is ineligible")
 				assert.Equal(t, 0, AvailableSlots(state))
@@ -79,7 +89,7 @@ func TestPauseBlocksEveryAdmissionPath(t *testing.T) {
 
 		t.Run("retry/"+name, func(t *testing.T) {
 			o, _, issue, ctx := pauseTestOrch(t)
-			state := pausedState(o, paused)
+			state := pauseStateFor(o, name)
 			state = ScheduleRetry(state, issue.ID, 2, issue.Identifier, "boom", time.Now().Add(-time.Second), 0)
 			due := state.RetryAttempts[issue.ID].DueAt
 			state = o.fireRetries(ctx, state, time.Now())
@@ -98,7 +108,7 @@ func TestPauseBlocksEveryAdmissionPath(t *testing.T) {
 
 		t.Run("reviewer/"+name, func(t *testing.T) {
 			o, _, issue, ctx := pauseTestOrch(t)
-			state := pausedState(o, paused)
+			state := pauseStateFor(o, name)
 			o.dispatchReviewerForIssue(ctx, &state, issue, "reviewer", time.Now())
 			if !paused {
 				assert.Len(t, state.Running, 1, "control: the reviewer starts")
@@ -118,7 +128,7 @@ func TestPauseBlocksEveryAdmissionPath(t *testing.T) {
 
 		t.Run("automation/"+name, func(t *testing.T) {
 			o, _, issue, ctx := pauseTestOrch(t)
-			state := pausedState(o, paused)
+			state := pauseStateFor(o, name)
 			dispatch := AutomationDispatch{AutomationID: "a1", ProfileName: "responder", Trigger: AutomationTriggerContext{Type: "manual"}}
 			started := o.startAutomationRun(ctx, &state, issue, time.Now(), dispatch)
 			if !paused {
@@ -138,7 +148,7 @@ func TestPauseBlocksEveryAdmissionPath(t *testing.T) {
 
 		t.Run("input_resume/"+name, func(t *testing.T) {
 			o, _, _, ctx := pauseTestOrch(t)
-			state := pausedState(o, paused)
+			state := pauseStateFor(o, name)
 			state.PendingInputResumes["ENG-1"] = &PendingInputResumeEntry{
 				IssueID: "id1", Identifier: "ENG-1", Context: "Need approval",
 				UserMessage: "Approved.", QueuedAt: time.Now(),

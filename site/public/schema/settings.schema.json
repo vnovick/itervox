@@ -193,6 +193,14 @@
           "type": "boolean",
           "x-itervox-group": "Core"
         },
+        "handoff_budget_bytes": {
+          "default": 30720,
+          "description": "Most bytes of prior handoffs inlined in each run's prompt. The newest and the first (the design) are always kept; the ones between are dropped from the oldest. 0: the default.",
+          "minimum": 0,
+          "title": "Handoff block budget (bytes)",
+          "type": "integer",
+          "x-itervox-group": "Core"
+        },
         "inline_input": {
           "default": false,
           "description": "When an agent asks for input, the tracker issue is the only place to reply (the dashboard reply box is hidden).",
@@ -1151,6 +1159,15 @@
       },
       "title": "Polling",
       "type": "object"
+    },
+    "pr_lanes": {
+      "description": "Groups of automations that share a pull request (#389): one run per pull request at a time, events coalesced into one run, rounds counted per kind and capped. Each lane: id and automations (required; rules with a pr_check_completed, pr_synchronized, pr_review_submitted, pr_mergeable_changed, cron or tracker_comment_added trigger), concurrency (per_pr), coalesce (true), coalesce_window_seconds (60), once_per_head (true), max_rounds (a number, or {\"default\": n, \"per_kind\": {\"<kind>\": n}}; 0 is unlimited) and on_cap (needs_person). Read at load time.",
+      "items": {
+        "type": "object"
+      },
+      "title": "PR lanes",
+      "type": "array",
+      "x-itervox-group": "PR lanes"
     },
     "related": {
       "additionalProperties": false,

@@ -25,19 +25,26 @@ import { CollapseButton } from './CollapseButton';
 import { useIsNarrow } from '../../hooks/useIsNarrow';
 import { useNow } from '../../hooks/useNow';
 import { plainButtonClass } from '../ui/button/buttonRecipe';
+import type { PauseNote } from '../../types/schemas';
 
 const ACTION_BUTTON = plainButtonClass('secondary', 'sm', { pill: true });
 const EMPTY_PAUSED_WITH_PR: Record<string, string> = {};
+const EMPTY_PAUSE_REASONS: Record<string, string> = {};
+const EMPTY_PAUSE_NOTES: Record<string, PauseNote> = {};
 
 export default function RunningSessionsTable() {
-  const { rawRunning, paused, pausedWithPR, availableProfiles } = useItervoxStore(
-    useShallow((s) => ({
-      rawRunning: s.snapshot?.running ?? EMPTY_RUNNING,
-      paused: s.snapshot?.paused ?? EMPTY_PAUSED,
-      pausedWithPR: s.snapshot?.pausedWithPR ?? EMPTY_PAUSED_WITH_PR,
-      availableProfiles: s.snapshot?.availableProfiles ?? EMPTY_PROFILES,
-    })),
-  );
+  const { rawRunning, paused, pausedWithPR, pauseReasons, pauseNotes, availableProfiles } =
+    useItervoxStore(
+      useShallow((s) => ({
+        rawRunning: s.snapshot?.running ?? EMPTY_RUNNING,
+        paused: s.snapshot?.paused ?? EMPTY_PAUSED,
+        pausedWithPR: s.snapshot?.pausedWithPR ?? EMPTY_PAUSED_WITH_PR,
+        // #375 — why each paused issue is paused, and a person's note.
+        pauseReasons: s.snapshot?.pauseReasons ?? EMPTY_PAUSE_REASONS,
+        pauseNotes: s.snapshot?.pauseNotes ?? EMPTY_PAUSE_NOTES,
+        availableProfiles: s.snapshot?.availableProfiles ?? EMPTY_PROFILES,
+      })),
+    );
   const setSelectedIdentifier = useItervoxStore((s) => s.setSelectedIdentifier);
   const cancelIssueMutation = useCancelIssue();
   // CORE-073 — Discard on both the running and the paused row (the spec's
@@ -287,6 +294,8 @@ export default function RunningSessionsTable() {
                   key={identifier}
                   identifier={identifier}
                   prURL={pausedWithPR[identifier]}
+                  pauseReason={pauseReasons[identifier]}
+                  pauseNote={pauseNotes[identifier]}
                   title={issues?.find((i) => i.identifier === identifier)?.title}
                   expanded={expandedPausedId === identifier}
                   crewMode={crewMode}

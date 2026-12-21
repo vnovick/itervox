@@ -213,6 +213,8 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		// after_create.
 		wsPort = ws.Port
 		ctx = workspace.WithHookEnv(ctx, workspace.PortEnv(wsPort)...)
+		// #377: every hook of this run knows its issue, run and profile.
+		ctx = workspace.WithHookEnv(ctx, o.hookRunContext(ctx, issue, runLogID, profileName, wsPath, branchName)...)
 		o.reportCopyFiles(issue.Identifier, runLogID, ws)
 		if taskSpec.BaseBranch != "" {
 			// The start point was the task's base branch, not a blocker's.
@@ -608,6 +610,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// handoff dir before the first prompt, so the Prior Agent Handoffs
 	// block carries it.
 	o.deliverReviewContinuation(ctx, runReviewContinuation(ctx), wsPath, startedAt, runLogID)
+	// #389: the run's branch before the first turn, for the PR lanes;
+	// every exit measures it again (run_pr_heads.go).
+	o.recordRunPRStart(ctx, detectedPRURL, wsPath, activeBranchName)
 	// CORE-101: the Liquid `run` object for the WORKFLOW.md body, profile
 	// SOUL/INSTRUCTIONS and automation instructions.
 	// #218: the task-type playbook this run was dispatched with; its
@@ -722,7 +727,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			// a loop — defer would not fire until runWorker returns (GO-R10-2).
 			if wsPath != "" {
 				hookCtx, hookCancel := context.WithTimeout(context.Background(), hookFallbackTimeout)
-				hookCtx = workspace.WithHookEnv(hookCtx, workspace.PortEnv(wsPort)...) // #250
+				// #250 / #377: the run's port and context, and how it ended.
+				hookCtx = workspace.WithHookEnv(hookCtx, workspace.HookEnvFrom(ctx)...)
+				hookCtx = workspace.WithHookEnv(hookCtx, workspace.OutcomeHookEnv(workspace.OutcomeFailed)...)
 				if hookErr := workspace.RunHook(hookCtx, afterRunHook, wsPath, hookTimeoutMs, o.hookLogFn(issue.Identifier, runLogID)); hookErr != nil {
 					slog.Warn("worker: after_run hook failed (ignored)", "issue_id", issue.ID, "error", hookErr)
 				}
@@ -759,7 +766,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			if reviewDiffBlock != "" {
 				renderedPrompt += "\n\n" + reviewDiffBlock
 			}
-		} else if priorHandoffs := buildHandoffContextBlock(wsPath, DefaultHandoffBudgetBytes); priorHandoffs != "" {
+		} else if priorHandoffs := buildHandoffContextBlock(wsPath, o.cfg.Agent.HandoffBudgetBytes); priorHandoffs != "" { // #369, load-time
 			renderedPrompt += "\n\n" + priorHandoffs
 		}
 		renderedPrompt += "\n\n" + buildRunContextBlock(runTimestamp, runHandoffRelPath)
@@ -958,7 +965,8 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 
 		// after_run hook. Best-effort by default; the final turn's result
 		// becomes the per-unit gate when hooks.after_run_required is set.
-		lastAfterRunErr = o.runAfterHook(ctx, afterRunHook, hookTimeoutMs, wsPath, issue.ID, issue.Identifier, runLogID)
+		lastAfterRunErr = o.runAfterHook(ctx, afterRunHook, hookTimeoutMs, wsPath, issue.ID, issue.Identifier, runLogID,
+			hookTurnOutcome(result, runErr), branchName)
 
 		// Track the current git branch after each turn so retried workers can
 		// resume from the same branch. Only fires when the agent has switched to
@@ -2001,9 +2009,15 @@ func buildInputRequiredExitRunEntry(
 // runAfterHook executes the after_run hook and returns its error. Callers on
 // the best-effort path log and ignore the result; when hooks.after_run_required
 // is set, the success path uses the final turn's result as a per-unit gate.
-func (o *Orchestrator) runAfterHook(ctx context.Context, hook string, timeoutMs int, wsPath, issueID, identifier, sessionID string) error {
-	if wsPath == "" {
+// The hook reads how the turn ended (ITERVOX_RUN_OUTCOME) and, in directory
+// mode, the branch the agent is on now (#377).
+func (o *Orchestrator) runAfterHook(ctx context.Context, hook string, timeoutMs int, wsPath, issueID, identifier, sessionID, outcome, worktreeBranch string) error {
+	if wsPath == "" || strings.TrimSpace(hook) == "" {
 		return nil
+	}
+	ctx = workspace.WithHookEnv(ctx, workspace.OutcomeHookEnv(outcome)...)
+	if branch := o.hookBranch(ctx, wsPath, worktreeBranch); branch != "" {
+		ctx = workspace.WithHookEnv(ctx, workspace.HookEnvBranch+"="+branch)
 	}
 	if err := workspace.RunHook(ctx, hook, wsPath, timeoutMs, o.hookLogFn(identifier, sessionID)); err != nil {
 		slog.Warn("worker: after_run hook failed", "issue_id", issueID, "error", err)
@@ -2297,7 +2311,8 @@ func (o *Orchestrator) deliverExit(ctx context.Context, issue domain.Issue, ev O
 	runBeforeExit(ctx)
 	ev.RunID = runIDFrom(ctx)
 	settleRunUsage(ctx, ev.RunEntry) // #136: the run's final usage
-	if ev.RunEntry != nil {          // what governs the run, compared with its start (off the loop)
+	measureRunPRExit(ctx, ev.RunEntry)
+	if ev.RunEntry != nil { // what governs the run, compared with its start (off the loop)
 		ev.RunEntry.PolicyChanged = o.runPolicyChanged(runFrom(ctx))
 		ev.RunEntry.ReviewerBlockReason = reviewerBlockFrom(ctx)
 	}

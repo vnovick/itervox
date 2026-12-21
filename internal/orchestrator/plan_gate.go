@@ -142,6 +142,9 @@ func (o *Orchestrator) notePlanRequiredCandidates(state *State, issues []domain.
 	if o.onPlanRequired == nil || len(o.cfg.Agent.PlanRequiredLabels) == 0 {
 		return
 	}
+	if state.DispatchPaused.Halt { // #375: noted (and drafted) once the halt ends
+		return
+	}
 	for _, issue := range issues {
 		if issue.Identifier == "" || state.PlanDraftsRequested[issue.Identifier] ||
 			!isActiveState(issue.State, *state) || !planRequired(issue, *state, o.cfg) {
