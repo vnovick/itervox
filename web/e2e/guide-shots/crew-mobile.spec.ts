@@ -1,7 +1,7 @@
 // Crew mode on a phone (390×844, the mobile UI suite's iPhone 14 width).
 
 import { expect, type Page } from '@playwright/test';
-import { defineGuideShots } from './shoot';
+import { defineGuideShotsCrewOff } from './shoot';
 import { dashboardMocks, dashboardScenario, RUNNING } from '../guide-videos/fixtures/dashboard';
 import { crewAgentsMocks, crewAgentsScenario } from './fixtures/crewAgents';
 
@@ -23,7 +23,7 @@ const crewOn = async (p: Page) => {
 };
 const sessions = (p: Page) => p.getByRole('region', { name: 'Running Sessions' });
 
-defineGuideShots('crew-mobile', [
+defineGuideShotsCrewOff('crew-mobile', [
   {
     slug: 'm01-dashboard',
     scenario: dashboardScenario,

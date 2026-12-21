@@ -24,6 +24,14 @@ other config picks them up.
 taken at a 1440×900 window (or the shot's own `viewport`) at device scale 2,
 cropped to the shot's region. Commit them with the guide.
 
+Shots are in crew mode, as the guides and the site show the app: pixel
+people on cards, rows and panels, and the Floor where the Running Sessions
+list was. A shot's `crew` changes that: `'list'` keeps crew mode with the
+sessions as a list (for a shot that needs a session's row), `false` is the
+plain dashboard. The crew mode guides (`crew-mode`, `crew-cues`,
+`crew-activity`, `crew-mobile`) switch crew mode on themselves, so they use
+`defineGuideShotsCrewOff`.
+
 ## Add shots to a guide
 
 1. **Fixture** — `fixtures/<guide>.ts`: the `Scenario` (snapshot + issues)

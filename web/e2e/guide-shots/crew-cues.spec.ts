@@ -8,7 +8,7 @@
 // captures the floor mid-animation. Generic sample data.
 
 import { expect, type Page } from '@playwright/test';
-import { defineGuideShots } from './shoot';
+import { defineGuideShotsCrewOff } from './shoot';
 import { dashboardMocks, dashboardScenario, RUNNING } from '../guide-videos/fixtures/dashboard';
 import { feedRead, mockFeed, type FeedMock, type Happening } from '../guide-videos/fixtures/feed';
 import type { MockApiHandle } from '../fixtures/mockApi';
@@ -111,7 +111,7 @@ const shot = (slug: string, act: (p: Page) => Promise<void>) => ({
   crop: floor,
 });
 
-defineGuideShots('crew-cues', [
+defineGuideShotsCrewOff('crew-cues', [
   shot('c01-question', async (p) => {
     await happen(p, [
       { kind: 'input_required', identifier: 'DEMO-INPUT-1', payload: { runKind: 'worker' } },

@@ -49,7 +49,18 @@ export interface GuideShot {
   motion?: boolean;
   /** Viewport in CSS px; default 1440×900. */
   viewport?: { width: number; height: number };
+  /** Crew mode for this shot; default the guide's (`defineGuideShots` options). */
+  crew?: CrewShot;
 }
+
+/**
+ * Crew mode in a shot: `floor` (the default) is crew mode as a viewer gets it,
+ * pixel people and the Floor where the Running Sessions list was; `list`
+ * keeps crew mode with the sessions as a list (rows with pixel faces), for
+ * a shot that needs a session's row; `false` is the plain dashboard, for a
+ * shot that shows crew mode being switched on or the dashboard without it.
+ */
+export type CrewShot = 'floor' | 'list' | false;
 
 // sharp comes with the site's Astro install (site/node_modules); the web
 // package does not depend on it.
@@ -104,8 +115,16 @@ async function clipFor(page: Page, target: Locator, pad: number) {
   };
 }
 
-/** One test per shot and theme for `guide` (the guide's file name, e.g. `lanes`). */
-export function defineGuideShots(guide: string, shots: GuideShot[]): void {
+/**
+ * One test per shot and theme for `guide` (the guide's file name, e.g. `lanes`).
+ * Shots are in crew mode unless `options.crew` (or a shot's own `crew`) says
+ * otherwise.
+ */
+export function defineGuideShots(
+  guide: string,
+  shots: GuideShot[],
+  options: { crew?: CrewShot } = {},
+): void {
   for (const theme of THEMES) {
     test.describe(`${guide} (${theme})`, () => {
       for (const shot of shots) {
@@ -115,6 +134,15 @@ export function defineGuideShots(guide: string, shots: GuideShot[]): void {
           if (shot.viewport) await page.setViewportSize(shot.viewport);
           // The app keeps its theme in localStorage, not prefers-color-scheme.
           await page.addInitScript((t) => window.localStorage.setItem('theme', t), theme);
+          // Crew mode and the live panel's view are per-viewer preferences
+          // in localStorage too (uiStore).
+          const crew = shot.crew ?? options.crew ?? 'floor';
+          if (crew) {
+            await page.addInitScript((view) => {
+              window.localStorage.setItem('itervox.crewMode', '1');
+              window.localStorage.setItem('itervox.sessionsView', view);
+            }, crew);
+          }
           if (shot.live) await page.addInitScript(liveEventStream);
           await page.emulateMedia({
             reducedMotion: shot.motion ? 'no-preference' : 'reduce',
@@ -141,4 +169,12 @@ export function defineGuideShots(guide: string, shots: GuideShot[]): void {
       }
     });
   }
+}
+
+/**
+ * `defineGuideShots` starting from the plain dashboard: for the crew mode
+ * guides, whose shots switch crew mode on themselves as a reader would.
+ */
+export function defineGuideShotsCrewOff(guide: string, shots: GuideShot[]): void {
+  defineGuideShots(guide, shots, { crew: false });
 }
