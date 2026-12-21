@@ -59,9 +59,11 @@ defineGuideVideo('automations', {
   targetGuide: 'site/src/content/docs/guides/automations.mdx',
   targetSection: 'Add an automation',
   readme: true,
+  crew: true,
   scenario: live.scenario,
   route: '/',
   mocks: (api) => {
+    live.restart();
     live.install(api);
     api.override(/\/api\/v1\/settings\/automations$/, (route: Route) => {
       live.snapshot({ automations: [...existing, created] });
@@ -165,13 +167,18 @@ defineGuideVideo('automations', {
     await v.say('It fires on the next matching tick', 'Activity shows every run of each rule');
     await v.click(p.getByRole('tab', { name: 'Activity' }), { after: 2600 });
     await v.click(p.getByRole('link', { name: 'Dashboard' }), { after: 600 });
-    const run = p.getByTestId('running-row-DEMO-11');
-    await v.reveal(run);
+    const run = v.session('DEMO-11');
+    await v.reveal(v.crew ? v.sessions() : run);
     await v.say('The run shows up with the rest of your agents', 'DEMO-11 is in Ready for QA', {
       numbered: false,
       top: true,
     });
-    await v.zoom(run, { max: 1.6 });
-    await v.hold(2600);
+    if (v.crew) {
+      // No zoom on the Floor: scaling the page makes its canvas re-measure.
+      await v.highlight(v.sessions(), 3200);
+    } else {
+      await v.zoom(run, { max: 1.6 });
+      await v.hold(2600);
+    }
   },
 });

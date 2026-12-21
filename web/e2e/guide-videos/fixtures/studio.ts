@@ -203,14 +203,26 @@ export function studioSnapshot(over: MakeSnapshotOverrides = {}): StateSnapshot 
  */
 export class Live {
   scenario: Scenario;
+  /** The scenario as the first install found it, for `restart`. */
+  private first: Scenario | null = null;
   constructor(scenario: Scenario) {
     this.scenario = scenario;
   }
 
   /** Call from the video's `mocks`: /state (and so the live event stream) answers from here. */
   install(api: MockApiHandle): void {
+    this.first ??= this.scenario;
     api.setScenario(this.scenario);
     this.api = api;
+  }
+
+  /**
+   * Back to the scenario the first take started from. A `crew: true` video
+   * records twice in one process, so its `mocks` call this before `install`:
+   * otherwise the crew take would start where the plain one ended.
+   */
+  restart(): void {
+    if (this.first) this.scenario = this.first;
   }
 
   private api: MockApiHandle | null = null;

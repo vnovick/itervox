@@ -10,6 +10,8 @@
 //   site/public/videos/<guide>/<slug>.gif   ≤ 900 px wide, for the README
 //
 // and updates the video's entry in site/public/videos/web.manifest.json.
+// A video with `crew: true` is recorded a second time with crew mode on, as
+// <slug>-crew.{mp4,webp} (no GIF), for the landing page's See it work.
 // The caption bar, the pointer and the zoom are injected by this file into
 // the page; the product's web code is not touched.
 // Run with `make guide-videos` (see README.md in this directory).
@@ -74,6 +76,14 @@ export interface GuideVideo {
    * and the caption bar wraps above the phone's bottom navigation.
    */
   viewport?: { width: number; height: number };
+  /**
+   * Also record the flow with crew mode on, as `<slug>-crew` (mp4 and
+   * poster, no GIF): pixel people on the cards and rows, and the Floor in
+   * place of the Running Sessions list, crew mode's default. The script
+   * reads `v.crew` for its crew-only beats and finds a running issue with
+   * `v.session(id)`, which works in either view.
+   */
+  crew?: boolean;
 }
 
 // --- the overlay -------------------------------------------------------------
@@ -228,7 +238,34 @@ export class Director {
     readonly page: Page,
     readonly api: MockApiHandle,
     private readonly start: () => number,
+    /** This recording has crew mode on (the `-crew` take of a `crew: true` video). */
+    readonly crew = false,
   ) {}
+
+  /**
+   * A running issue in the live panel: its row in the Running Sessions
+   * list or, in crew mode, its person on the Floor (the button under the
+   * canvas, which opens the issue as the row's details button does).
+   */
+  session(identifier: string): Locator {
+    if (!this.crew) return this.page.getByTestId(`running-row-${identifier}`);
+    const id = identifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return this.page
+      .getByRole('list', { name: 'On the floor' })
+      .getByRole('button', { name: new RegExp(`^${id}\\b`) });
+  }
+
+  /** What opens a running issue's details from the live panel. */
+  sessionOpener(identifier: string): Locator {
+    return this.crew
+      ? this.session(identifier)
+      : this.page.getByRole('button', { name: `View details for ${identifier}` });
+  }
+
+  /** The live panel: the Running Sessions list, or in crew mode the Floor. */
+  sessions(): Locator {
+    return this.crew ? this.page.getByTestId('floor-view') : this.page.locator('#running-sessions');
+  }
 
   /** Wait `ms` with the frame on screen. */
   async hold(ms: number): Promise<void> {
@@ -584,7 +621,10 @@ function loadSharp(): Sharp {
 
 interface ManifestEntry {
   slug: string;
-  files: { mp4: string; poster: string; gif: string };
+  /** No GIF for a crew-mode take: the README links the plain one. */
+  files: { mp4: string; poster: string; gif?: string };
+  /** The crew-mode take of the video whose slug drops the `-crew`. */
+  crew?: boolean;
   title: string;
   caption: string;
   targetGuide: string;
@@ -603,9 +643,18 @@ function updateManifest(entry: ManifestEntry): void {
   writeFileSync(MANIFEST, JSON.stringify(next, null, 2) + '\n');
 }
 
-/** One test that records `video` for `guide` (the guide's file name, e.g. `automations`). */
+/**
+ * One test that records `video` for `guide` (the guide's file name, e.g.
+ * `automations`), and with `crew: true` a second test for its crew-mode take.
+ */
 export function defineGuideVideo(guide: string, video: GuideVideo): void {
-  test(`${guide}/${video.slug}`, async ({ page }, testInfo) => {
+  recordTake(guide, video, false);
+  if (video.crew) recordTake(guide, video, true);
+}
+
+function recordTake(guide: string, video: GuideVideo, crew: boolean): void {
+  const slug = crew ? `${video.slug}-crew` : video.slug;
+  test(`${guide}/${slug}`, async ({ page }, testInfo) => {
     test.setTimeout(240_000);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -616,6 +665,9 @@ export function defineGuideVideo(guide: string, video: GuideVideo): void {
     });
     if (video.viewport) await page.setViewportSize(video.viewport);
     await page.addInitScript(() => window.localStorage.setItem('theme', 'dark'));
+    // Crew mode is a per-viewer preference kept in localStorage (uiStore);
+    // its live panel then defaults to the Floor.
+    if (crew) await page.addInitScript(() => window.localStorage.setItem('itervox.crewMode', '1'));
     await page.addInitScript(liveEventStream);
     // The dev server's TanStack Query devtools button, hidden on every page
     // load (a full navigation drops the overlay's own style until the next
@@ -657,7 +709,7 @@ export function defineGuideVideo(guide: string, video: GuideVideo): void {
       maxHeight: 1800,
       everyNthFrame: 1,
     });
-    const director = new Director(page, api, () => Date.now() / 1000);
+    const director = new Director(page, api, () => Date.now() / 1000, crew);
     await page.waitForTimeout(400);
     await video.play(director);
     await page.waitForTimeout(600);
@@ -668,17 +720,11 @@ export function defineGuideVideo(guide: string, video: GuideVideo): void {
 
     const outDir = resolve(OUT, guide);
     mkdirSync(outDir, { recursive: true });
-    const mp4 = resolve(outDir, `${video.slug}.mp4`);
-    const gif = resolve(outDir, `${video.slug}.gif`);
-    const webp = resolve(outDir, `${video.slug}.webp`);
-    encodeMp4(
-      dir,
-      frames,
-      end,
-      mp4,
-      Math.min(MP4_WIDTH, (video.viewport?.width ?? 1440) * 2),
-    );
-    encodeGif(mp4, gif);
+    const mp4 = resolve(outDir, `${slug}.mp4`);
+    const gif = resolve(outDir, `${slug}.gif`);
+    const webp = resolve(outDir, `${slug}.webp`);
+    encodeMp4(dir, frames, end, mp4, Math.min(MP4_WIDTH, (video.viewport?.width ?? 1440) * 2));
+    if (!crew) encodeGif(mp4, gif);
     // The poster is the mp4's frame at the time `v.poster()` marked (default: 1 s before the end).
     const marked = director.posterTime() ?? end - 1.5;
     const at = Math.max(0, marked - frames[0].t);
@@ -692,13 +738,16 @@ export function defineGuideVideo(guide: string, video: GuideVideo): void {
 
     const rel = (p: string) => '/' + relative(resolve(SITE, 'public'), p);
     updateManifest({
-      slug: `${guide}/${video.slug}`,
-      files: { mp4: rel(mp4), poster: rel(webp), gif: rel(gif) },
+      slug: `${guide}/${slug}`,
+      files: crew
+        ? { mp4: rel(mp4), poster: rel(webp) }
+        : { mp4: rel(mp4), poster: rel(webp), gif: rel(gif) },
+      ...(crew ? { crew: true } : {}),
       title: video.title,
       caption: video.caption,
       targetGuide: video.targetGuide,
       targetSection: video.targetSection,
-      readme: video.readme ?? false,
+      readme: crew ? false : (video.readme ?? false),
       durationSec: probeDuration(mp4),
     });
   });
