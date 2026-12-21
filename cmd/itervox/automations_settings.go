@@ -54,6 +54,8 @@ func automationFilterSetting(f automationdef.Filter) map[string]any {
 	putInt(out, "limit", f.Limit)
 	putString(out, "input_context_regex", f.InputContextRegex)
 	putInt(out, "max_age_minutes", f.MaxAgeMinutes)
+	putList(out, "body_contains", f.BodyContains)
+	putString(out, "body_regex", f.BodyRegex)
 	// #173 PR-event filters.
 	putList(out, "check_names", f.CheckNames)
 	putList(out, "conclusions", f.Conclusions)

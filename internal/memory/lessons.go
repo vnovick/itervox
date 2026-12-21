@@ -330,9 +330,13 @@ func LessonFingerprint(text string) string {
 }
 
 // Similarity is the Jaccard similarity of two texts' normalized word sets,
-// 0 (nothing shared, or either empty) to 1 (same words).
+// 0 (nothing shared, or either empty) to 1 (same words). Words a negation
+// governs count apart from the same words without one (signedWords), so
+// a text and its opposite ("Do not round totals to the cent" / "Round
+// totals to the cent") are not alike; texts without a negation score as
+// plain word sets do.
 func Similarity(a, b string) float64 {
-	return jaccard(words(a), words(b))
+	return jaccard(signedWords(a), signedWords(b))
 }
 
 func jaccard(x, y map[string]bool) float64 {
@@ -354,7 +358,7 @@ const DuplicateSimilarity = 0.6
 
 // sameLesson reports whether two (text, correction) pairs are the same
 // lesson: either pair of non-empty texts is at least DuplicateSimilarity
-// alike.
+// alike. A lesson and its opposite are not the same lesson (Similarity).
 func sameLesson(textA, corrA, textB, corrB string) bool {
 	if textA != "" && textB != "" && Similarity(textA, textB) >= DuplicateSimilarity {
 		return true

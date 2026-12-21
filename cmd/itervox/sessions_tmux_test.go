@@ -369,9 +369,11 @@ func TestTmuxSendAuditLogNeverContainsText(t *testing.T) {
 	r.handStarted(true)
 	row := r.waitRow(handSessionID, func(s server.SessionRow) bool { return s.Controllable })
 
-	var buf bytes.Buffer
+	// The rig's orchestrator logs from its own goroutine (the tick) while
+	// this handler is the default, so the buffer must be safe to read here.
+	buf := &syncBuf{}
 	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	secret := "deploy with token SECRET-TEXT-12345"

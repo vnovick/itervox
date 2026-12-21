@@ -51,8 +51,10 @@ func tokens(s string) []string {
 
 // words returns the distinct lowercase words of s (letters and digits, at
 // least three long), stop words left out, unstemmed. The lesson
-// fingerprints and similarity use it (lessons.go); their stored form must
-// not change, so ranking's stemming lives in tokens, not here.
+// fingerprints use it (lessons.go), and lesson similarity through
+// signedWords, which agrees with it on text without a negation
+// (lessons_negation.go); their stored form must not change, so ranking's
+// stemming lives in tokens, not here.
 func words(s string) map[string]bool {
 	out := map[string]bool{}
 	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {

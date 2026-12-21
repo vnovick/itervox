@@ -58,6 +58,14 @@ describe('backendItems (#123)', () => {
     ]);
   });
 
+  it('offers OpenCode, Cursor and custom profiles what a Claude profile gets', () => {
+    for (const backend of ['opencode', 'cursor', 'custom'] as const) {
+      expect(backendItems(inv, backend).map((i) => `${i.kind}:${i.name}`)).toEqual(keys('claude'));
+    }
+    expect(providerFits('claude', 'opencode')).toBe(true);
+    expect(providerFits('codex', 'cursor')).toBe(false);
+  });
+
   it('lists everything without a backend', () => {
     expect(keys()).toHaveLength(7);
   });

@@ -250,6 +250,23 @@ func TestValidateProfileRefsPerBackend(t *testing.T) {
 	}
 }
 
+// TestValidateProfileRefsOpenCodeCursorCustom: doctor resolves OpenCode,
+// Cursor and custom profiles like Claude profiles, so a skill under the
+// repository's .claude/skills is not reported missing; a typo still is.
+func TestValidateProfileRefsOpenCodeCursorCustom(t *testing.T) {
+	instructions := "Use the `verify-before-done` skill. Then the `verify-befor-done` skill."
+	profiles := map[string]config.AgentProfile{
+		"oc":     {Command: "opencode --model a/b", Instructions: instructions},
+		"cursor": {Command: "cursor-agent", Instructions: instructions},
+		"custom": {Command: "./wrap", Backend: config.BackendCustom, Instructions: instructions},
+	}
+	assert.Equal(t, []string{
+		"MISSING_SKILL_REF:cursor:verify-befor-done",
+		"MISSING_SKILL_REF:custom:verify-befor-done",
+		"MISSING_SKILL_REF:oc:verify-befor-done",
+	}, refIssueKeys(ValidateProfileRefs(refInventory(), profiles, RefBackendDefaults{Command: "claude"}, nil)))
+}
+
 // TestValidateProfileRefsSSHInfo: with SSH hosts configured, a reference that
 // resolves only via user or plugin scope gets an info issue; project-scoped
 // references do not.

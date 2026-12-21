@@ -173,6 +173,30 @@ func TestLessonProposedFromInputReplyCorrection(t *testing.T) {
 	assert.Len(t, f.state.LessonProposals["ENG-1"], 1, "the proposal took a rate-limit slot")
 }
 
+// TestLessonIgnoresAnAgentsAnswer (#203): an answer an agent sent through
+// the agent-actions provide-input route (FromAgent: an input-responder
+// automation) is not a human correction. It still resumes the run, but
+// records no correction and proposes nothing; the same answer from a person
+// is recorded and proposes a lesson.
+func TestLessonIgnoresAnAgentsAnswer(t *testing.T) {
+	f := newLessonFixture(t, &blockedRunner{})
+	f.state.InputRequiredIssues["ENG-1"] = &InputRequiredEntry{
+		IssueID: "id1", Identifier: "ENG-1", SessionID: "s1", Context: lessonQuestion, Backend: "claude", QueuedAt: time.Now(),
+	}
+	f.state = f.o.handleEvent(t.Context(), f.state, OrchestratorEvent{
+		Type: EventProvideInput, Identifier: "ENG-1", Message: lessonReply, FromAgent: true,
+	})
+	assert.Contains(t, f.state.PendingInputResumes, "ENG-1", "the agent's answer still resumes the run")
+	assert.Empty(t, f.state.LessonCorrections["ENG-1"], "an agent's answer is not a human correction")
+	noLessonDrafted(t, f.o, &f.state, "ENG-1", 0, "an agent's answer proposes nothing")
+
+	f.reply(t, lessonQuestion, lessonReply)
+	assert.Len(t, f.state.LessonCorrections["ENG-1"], 1, "a person's answer is recorded")
+	rep := f.awaitLesson(t)
+	require.NoError(t, rep.Err)
+	assert.Equal(t, memory.LessonProposed, rep.Outcome)
+}
+
 // TestLessonProposedAfterFailedThenSucceededRun (#203): a worker run that
 // failed, followed by a successful run on the same issue after a change (a
 // steering message), proposes a failed_then_succeeded lesson whose evidence

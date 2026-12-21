@@ -26,6 +26,11 @@ type Filter struct {
 	// MaxAgeMinutes skips stale input_required entries. Only meaningful on
 	// input_required triggers; config validation rejects it on other types.
 	MaxAgeMinutes int `json:"maxAgeMinutes,omitempty"`
+	// BodyContains and BodyRegex (body_contains / body_regex) filter a
+	// tracker_comment_added trigger on the comment body; config validation
+	// rejects them on other types.
+	BodyContains []string `json:"bodyContains,omitempty"`
+	BodyRegex    string   `json:"bodyRegex,omitempty"`
 	// The #173 PR-event filters; each is only meaningful on its own trigger.
 	CheckNames      []string `json:"checkNames,omitempty"`
 	Conclusions     []string `json:"conclusions,omitempty"`
