@@ -7,6 +7,8 @@ import { authedFetch } from '../../../../auth/authedFetch';
 import { render } from '../../../../test/render';
 import { makeSnapshot } from '../../../../test/fixtures/snapshots';
 import { useUIStore } from '../../../../store/uiStore';
+import { useItervoxStore } from '../../../../store/itervoxStore';
+import { draftPlanJson } from '../../plan/__tests__/planFixture';
 import { useNewTaskUrlOpen } from '../../../../hooks/useUrlState';
 import { NewTaskForm } from '../NewTaskForm';
 import { NewTaskDialog } from '../NewTaskDialog';
@@ -65,6 +67,8 @@ function setup(localTasks = true) {
       });
     if (url === '/api/v1/tasks' && method === 'POST')
       return json(createResponse.status, createResponse.body);
+    if (url === '/api/v1/issues/TASK-1/plan' && method === 'POST')
+      return json(202, { ...draftPlanJson, identifier: 'TASK-1', status: 'drafting' });
     return json(404, {});
   });
 }
@@ -116,6 +120,29 @@ describe('NewTaskForm (#251)', () => {
       where: 'local',
       start: false,
     });
+  });
+
+  it('create and plan creates without starting, drafts a plan and opens its Plan tab', async () => {
+    // Offered only by a daemon that drafts plans.
+    const { unmount } = render(<NewTaskForm onDone={vi.fn()} />, { snapshot });
+    expect(screen.queryByRole('button', { name: 'Create and plan' })).not.toBeInTheDocument();
+    unmount();
+
+    const onDone = vi.fn();
+    render(<NewTaskForm onDone={onDone} />, {
+      snapshot: { ...snapshot, capabilities: ['issue_plan'] },
+    });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), {
+      target: { value: 'Add parser tests' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create and plan' }));
+    await waitFor(() => {
+      expect(calls.some((c) => c.url === '/api/v1/issues/TASK-1/plan')).toBe(true);
+    });
+    expect(onDone).toHaveBeenCalled();
+    expect(posts()[0]?.body).toMatchObject({ title: 'Add parser tests', start: false });
+    expect(useItervoxStore.getState().selectedIdentifier).toBe('TASK-1');
+    expect(useUIStore.getState().issuePlanFor).toBe('TASK-1');
   });
 
   it('create and start sends start, the tracker choice and the options', async () => {

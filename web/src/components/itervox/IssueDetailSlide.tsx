@@ -38,7 +38,7 @@ import { IssueDetailTabs, type IssueDetailTab } from './changes/IssueDetailTabs'
 import { IssueDetailTabPanel } from './changes/IssueDetailTabPanel';
 import { OpenCompanionButton } from './plan/OpenCompanionButton';
 import { useIssueDetailTabs } from './changes/useIssueDetailTabs';
-import { useLanesTabRequest } from './changes/useLanesTabRequest';
+import { useLanesTabRequest, usePlanTabRequest } from './changes/useLanesTabRequest';
 import { plainButtonClass } from '../ui/button/buttonRecipe';
 import { focusPathFor } from '../../hooks/useFocusIssue';
 import { Link } from 'react-router';
@@ -103,6 +103,7 @@ export default function IssueDetailSlide() {
     [selectedIdentifier],
   );
   useLanesTabRequest(selectedIdentifier, setTab); // an approval's "Why" link opens Changes → Lanes
+  usePlanTabRequest(selectedIdentifier, setTab); // New task's "Create and plan" opens Plan
 
   const close = useCallback(() => {
     setSelectedIdentifier(null);

@@ -1,11 +1,14 @@
 import { useMemo, useState } from 'react';
 import { ApiError } from '../../../auth/apiRequest';
 import { UnauthorizedError } from '../../../auth/UnauthorizedError';
+import { useQueryClient } from '@tanstack/react-query';
+import { PLAN_CAPABILITY, PLAN_KEY, requestPlanDraft, toastPlanError } from '../../../queries/plan';
 import { usePlaybooks } from '../../../queries/playbooks';
 import { useCreateTask, useTaskTemplates } from '../../../queries/tasks';
 import { useItervoxStore } from '../../../store/itervoxStore';
 import type { TaskTemplate } from '../../../types/schemas';
 import { EMPTY_PROFILES } from '../../../utils/constants';
+import { openIssuePlan } from '../../../utils/openIssuePlan';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/Input';
 import { Select } from '../../ui/Select';
@@ -41,8 +44,13 @@ function errorsFrom(err: unknown): FieldErrors {
  * branch. A saved template pre-fills it; its `{{var}}` placeholders get an
  * input each. "Create" leaves the task in the first active state;
  * "Create and start" asks the daemon to dispatch it now (slots, guardrails,
- * budgets and dependencies still apply).
+ * budgets and dependencies still apply). "Create and plan" (a daemon that
+ * drafts plans) creates it without dispatching, asks the planner for a plan
+ * and opens the issue on its Plan tab, where the draft shows up.
  */
+
+/** What a submit does after creating the task. */
+type After = 'create' | 'start' | 'plan';
 export function NewTaskForm({ onDone }: { onDone: () => void }) {
   const { data: tplData } = useTaskTemplates();
   const { data: pbData } = usePlaybooks();
@@ -54,6 +62,10 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
     [pbData],
   );
   const create = useCreateTask();
+  const queryClient = useQueryClient();
+  const plans = useItervoxStore(
+    (s) => s.snapshot?.capabilities?.includes(PLAN_CAPABILITY) ?? false,
+  );
   const [draft, setDraft] = useState<TaskDraft>(EMPTY_DRAFT);
   const [vars, setVars] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -71,15 +83,26 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
     setVars({});
     setErrors({});
   };
-  const submit = (start: boolean) => {
-    const { request, errors: found } = buildTaskRequest(draft, vars, start, localTasks);
+  const submit = (after: After) => {
+    const { request, errors: found } = buildTaskRequest(draft, vars, after === 'start', localTasks);
     setErrors(found);
     if (!request) return;
     create.mutate(request, {
-      onSuccess: () => {
+      onSuccess: (res) => {
         setDraft(EMPTY_DRAFT);
         setVars({});
         onDone();
+        if (after !== 'plan') return;
+        // The task exists either way; a refused draft is a toast, and the
+        // Plan tab still offers Draft plan.
+        openIssuePlan(res.identifier);
+        requestPlanDraft(res.identifier)
+          .then((plan) => {
+            queryClient.setQueryData(PLAN_KEY(res.identifier), plan);
+          })
+          .catch((err: unknown) => {
+            toastPlanError('Plan not drafted', err);
+          });
       },
       onError: (err) => {
         if (!(err instanceof UnauthorizedError)) setErrors(errorsFrom(err));
@@ -93,7 +116,7 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
       className="flex flex-col gap-3"
       onSubmit={(e) => {
         e.preventDefault();
-        submit(false);
+        submit('create');
       }}
     >
       {templates.length > 0 && (
@@ -163,13 +186,25 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
         <Button type="submit" size="lg" disabled={create.isPending}>
           Create
         </Button>
+        {plans && (
+          <Button
+            size="lg"
+            disabled={create.isPending}
+            title="Create the task without starting it, draft a plan and open it"
+            onClick={() => {
+              submit('plan');
+            }}
+          >
+            Create and plan
+          </Button>
+        )}
         <Button
           variant="primary"
           size="lg"
           className="font-semibold"
           disabled={create.isPending}
           onClick={() => {
-            submit(true);
+            submit('start');
           }}
         >
           Create and start

@@ -81,7 +81,7 @@ export function planErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : 'unknown error';
 }
 
-function toastPlanError(prefix: string, err: unknown) {
+export function toastPlanError(prefix: string, err: unknown) {
   if (err instanceof UnauthorizedError) return; // AuthGate handles the UI
   useToastStore.getState().addToast(`${prefix}: ${planErrorMessage(err)}`, 'error');
 }
@@ -116,19 +116,23 @@ export function usePlan(identifier: string, enabled = true) {
   });
 }
 
+/** POST /api/v1/issues/{identifier}/plan: starts drafting (or redrafting). */
+export async function requestPlanDraft(identifier: string, note?: string): Promise<Plan> {
+  const n = note?.trim();
+  const { data } = await apiRequest(planPath(identifier), {
+    op: 'plan draft',
+    method: 'POST',
+    json: n ? { note: n } : {},
+  });
+  return PlanSchema.parse(data);
+}
+
 /** Starts drafting (or redrafting) the plan, with optional guidance. */
 export function useDraftPlan(identifier: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (vars: { note?: string } = {}): Promise<Plan> => {
-      const note = vars.note?.trim();
-      const { data } = await apiRequest(planPath(identifier), {
-        op: 'plan draft',
-        method: 'POST',
-        json: note ? { note } : {},
-      });
-      return PlanSchema.parse(data);
-    },
+    mutationFn: (vars: { note?: string } = {}): Promise<Plan> =>
+      requestPlanDraft(identifier, vars.note),
     onSuccess: (plan) => {
       queryClient.setQueryData(PLAN_KEY(identifier), plan);
       void queryClient.invalidateQueries({ queryKey: PLAN_KEY(identifier) });

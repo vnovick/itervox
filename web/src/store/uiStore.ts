@@ -126,6 +126,11 @@ interface UIState {
    * Changes tab when it shows that issue.
    */
   issueLanesFor: string | null;
+  /**
+   * The issue whose detail should open on its Plan tab (New task's "Create
+   * and plan"); cleared by the detail once it shows that issue.
+   */
+  issuePlanFor: string | null;
 
   // #157 — Rules editor, kept across navigation.
   rulesLayer: RulesLayerTab;
@@ -166,6 +171,7 @@ interface UIActions {
   setNewTaskOpen: (open: boolean) => void;
   setHaltDialog: (dialog: HaltDialogState | null) => void;
   setIssueLanesFor: (identifier: string | null) => void;
+  setIssuePlanFor: (identifier: string | null) => void;
   setRulesLayer: (layer: RulesLayerTab) => void;
   setRulesView: (view: RulesEditorView) => void;
   setRulesPreviewProfile: (profile: string) => void;
@@ -197,6 +203,7 @@ export const useUIStore = create<UIState & UIActions>((set) => ({
   newTaskOpen: false,
   haltDialog: null,
   issueLanesFor: null,
+  issuePlanFor: null,
   rulesLayer: 'project',
   rulesView: 'form',
   rulesPreviewProfile: '',
@@ -277,6 +284,9 @@ export const useUIStore = create<UIState & UIActions>((set) => ({
   },
   setIssueLanesFor: (issueLanesFor) => {
     set({ issueLanesFor });
+  },
+  setIssuePlanFor: (issuePlanFor) => {
+    set({ issuePlanFor });
   },
   setRulesLayer: (rulesLayer) => {
     set({ rulesLayer });
