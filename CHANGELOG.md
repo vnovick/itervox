@@ -7,6 +7,8 @@ Each release has its own section, newest first. Changes merged since the last ta
 
 ---
 
+## [Unreleased]
+
 ## [0.3.4] — 2026-12-22
 
 ### Added
