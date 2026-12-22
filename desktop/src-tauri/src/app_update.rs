@@ -4,14 +4,14 @@
 //! `tauri-plugin-updater` (macOS) or reads the latest release (Linux,
 //! Windows), and shows the results.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use tauri::plugin::TauriPlugin;
 use tauri::{AppHandle, Manager, Runtime};
-use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_updater::UpdaterExt;
 
 use crate::autostart;
@@ -362,11 +362,22 @@ mod user_path {
 }
 
 /// Install (or Repair) Command-Line Tool…; on Windows, add it to PATH.
-pub fn install_cli(app: &AppHandle, sidecar: Option<&Path>) {
-    let (msg, kind) = match install_cli_result(app, sidecar) {
-        Ok(msg) => (msg, MessageDialogKind::Info),
-        Err(e) => (e, MessageDialogKind::Error),
-    };
+/// Runs off the main thread (the shell's PATH is read, and a password
+/// prompt may wait); `done` rebuilds the menu once something changed.
+pub fn install_cli(app: &AppHandle, sidecar: Option<&Path>, done: OnChange) {
+    let app = app.clone();
+    let sidecar = sidecar.map(Path::to_path_buf);
+    std::thread::spawn(move || match install_cli_result(&app, sidecar.as_deref()) {
+        Ok(msg) => {
+            cli_dialog(&app, msg, MessageDialogKind::Info);
+            done();
+        }
+        Err(CliFailure::Text(e)) => cli_dialog(&app, e, MessageDialogKind::Error),
+        Err(CliFailure::Blocked { error, target }) => offer_cli_fix(&app, &error, target, done),
+    });
+}
+
+fn cli_dialog(app: &AppHandle, msg: String, kind: MessageDialogKind) {
     app.dialog()
         .message(msg)
         .title("Itervox")
@@ -374,7 +385,80 @@ pub fn install_cli(app: &AppHandle, sidecar: Option<&Path>) {
         .show(|_| {});
 }
 
-fn install_cli_result(app: &AppHandle, sidecar: Option<&Path>) -> Result<String, String> {
+/// Asks `message` with `button` and Cancel; `then` runs on yes.
+fn cli_confirm(
+    app: &AppHandle,
+    message: String,
+    button: &str,
+    then: impl FnOnce() + Send + 'static,
+) {
+    app.dialog()
+        .message(message)
+        .title("Itervox")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            button.to_string(),
+            crate::control::CANCEL_BUTTON.to_string(),
+        ))
+        .show(move |yes| {
+            if yes {
+                then();
+            }
+        });
+}
+
+enum CliFailure {
+    /// Nothing to offer: the message says why.
+    Text(String),
+    /// Every location had a problem; one may be fixable (`target` is what
+    /// the link should point at).
+    Blocked {
+        error: cli_tool::InstallError,
+        target: PathBuf,
+    },
+}
+
+impl From<String> for CliFailure {
+    fn from(s: String) -> Self {
+        CliFailure::Text(s)
+    }
+}
+
+impl From<&str> for CliFailure {
+    fn from(s: &str) -> Self {
+        CliFailure::Text(s.to_string())
+    }
+}
+
+/// The PATH a new terminal gets: the login shell's, else the app's own
+/// (a Mac app started from the Dock has a minimal PATH).
+fn terminal_path() -> std::ffi::OsString {
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    if Os::current() == Os::Windows {
+        return inherited;
+    }
+    std::env::var_os("SHELL")
+        .map(PathBuf::from)
+        .filter(|s| s.is_absolute())
+        .and_then(|sh| {
+            crate::shellpath::login_shell_path(&sh, crate::shellpath::LOGIN_SHELL_TIMEOUT).ok()
+        })
+        .map(Into::into)
+        .unwrap_or(inherited)
+}
+
+/// The success message for `link`, with a note when another itervox comes
+/// first on the terminal's PATH.
+fn cli_installed(link: &Path, target: &Path) -> String {
+    let path = terminal_path();
+    let mut msg = cli_tool::installed_message(Os::current(), link, target, &path.to_string_lossy());
+    if let Some(other) = cli_tool::shadowed_by(link, &path) {
+        msg.push_str(&cli_tool::shadow_note(link, &other));
+    }
+    msg
+}
+
+fn install_cli_result(app: &AppHandle, sidecar: Option<&Path>) -> Result<String, CliFailure> {
     let sidecar = sidecar.ok_or_else(|| {
         if Os::current() == Os::Windows {
             crate::platform::NO_LOCAL_DAEMON_MESSAGE.to_string()
@@ -382,20 +466,17 @@ fn install_cli_result(app: &AppHandle, sidecar: Option<&Path>) -> Result<String,
             "the bundled itervox daemon was not found".to_string()
         }
     })?;
-    let path_env = std::env::var("PATH").unwrap_or_default();
     match cli_plan(app, sidecar).ok_or("no home directory to install into")? {
         CliPlan::Link { dirs, target } => {
-            let link = if target == sidecar {
-                cli_tool::install(&dirs, sidecar)?
+            let res = if target == sidecar {
+                cli_tool::try_install(&dirs, sidecar)
             } else {
-                cli_tool::install_with_copy(&dirs, sidecar, &target)?
+                cli_tool::try_install_with_copy(&dirs, sidecar, &target)
             };
-            Ok(cli_tool::installed_message(
-                Os::current(),
-                &link,
-                &target,
-                &path_env,
-            ))
+            match res {
+                Ok(link) => Ok(cli_installed(&link, &target)),
+                Err(error) => Err(CliFailure::Blocked { error, target }),
+            }
         }
         CliPlan::UserPath { dir } => {
             let current = user_path::read().unwrap_or_default();
@@ -408,6 +489,82 @@ fn install_cli_result(app: &AppHandle, sidecar: Option<&Path>) -> Result<String,
             ))
         }
     }
+}
+
+/// After a blocked install: offers to replace another itervox in the way,
+/// else (Mac) to link in /usr/local/bin as an administrator, else says
+/// what is wrong, one line per location.
+fn offer_cli_fix(app: &AppHandle, error: &cli_tool::InstallError, target: PathBuf, done: OnChange) {
+    let cli_tool::InstallError::Blocked(problems) = error else {
+        return cli_dialog(app, error.message(), MessageDialogKind::Error);
+    };
+    let home = app.path().home_dir().ok();
+    if let (Some((link, occupant)), Some(home)) = (cli_tool::replaceable(problems), home) {
+        let keep = cli_tool::replaced_dir(Os::current(), &home);
+        let place = if Os::current() == Os::Mac {
+            "the Trash".to_string()
+        } else {
+            keep.display().to_string()
+        };
+        let msg = format!(
+            "{} is {}. Replace it with the app's command-line tool, which updates together with the app?\n\nThe old one is moved to {place}, so you can put it back.",
+            link.display(),
+            occupant.describe()
+        );
+        let app2 = app.clone();
+        return cli_confirm(app, msg, "Replace", move || {
+            match cli_tool::replace(&link, &target, &keep) {
+                Ok(_) => cli_dialog(
+                    &app2,
+                    cli_installed(&link, &target),
+                    MessageDialogKind::Info,
+                ),
+                Err(e) => cli_dialog(&app2, e, MessageDialogKind::Error),
+            }
+            done();
+        });
+    }
+    let system = Path::new(cli_tool::SYSTEM_BIN);
+    if Os::current() == Os::Mac && cli_tool::admin_can_install(problems, system, &target) {
+        let msg = format!(
+            "{}\n\nItervox can link {} as an administrator instead; macOS asks for your password.",
+            error.message(),
+            system.join(cli_tool::LINK_NAME).display()
+        );
+        let app2 = app.clone();
+        return cli_confirm(app, msg, "Install as Administrator", move || {
+            let script = cli_tool::admin_link_script(system, &target);
+            let out = std::process::Command::new("/usr/bin/osascript")
+                .args(["-e", &script])
+                .output();
+            match out {
+                Ok(o) if o.status.success() => {
+                    let link = system.join(cli_tool::LINK_NAME);
+                    cli_dialog(
+                        &app2,
+                        cli_installed(&link, &target),
+                        MessageDialogKind::Info,
+                    );
+                    done();
+                }
+                Ok(o) if cli_tool::admin_cancelled(&String::from_utf8_lossy(&o.stderr)) => {}
+                Ok(o) => cli_dialog(
+                    &app2,
+                    format!(
+                        "Could not install the command-line tool: {}",
+                        String::from_utf8_lossy(&o.stderr).trim()
+                    ),
+                    MessageDialogKind::Error,
+                ),
+                Err(e) => cli_dialog(
+                    &app2,
+                    format!("Could not run osascript: {e}"),
+                    MessageDialogKind::Error,
+                ),
+            }
+        });
+    }
+    cli_dialog(app, error.message(), MessageDialogKind::Error);
 }
 
 /// Start at Login: whether it is on, or `None` where the app offers no item

@@ -981,10 +981,22 @@ as `itervox` in a terminal: it creates a symlink `/usr/local/bin/itervox` (or
 `~/.local/bin/itervox` when `/usr/local/bin` is not writable) that points
 into the app. That symlink is the command-line tool the app manages, and
 because it points into the app, it is updated whenever the app is. The menu
-then shows where it is installed. An `itervox` the app did not create (from
-Homebrew, or a binary you copied) is left alone; the app installs into the
-other location, or tells you both are taken. If you move the app, choose
+then shows where it is installed. If you move the app, choose
 **Repair Command-Line Tool…**.
+
+The app never overwrites a file it did not create without asking:
+
+- **Another `itervox` is in the way** (from Homebrew, an older install, or a
+  binary you built or copied): the app says which one it is and offers
+  **Replace**. The old file goes to the Trash (on Linux to
+  `~/.local/share/itervox/replaced/`), so you can put it back. A file there
+  that is not itervox is never offered for replacement.
+- **`/usr/local/bin` is not writable** (most Macs): when nothing else works,
+  the app offers **Install as Administrator**, and macOS asks for your
+  password to create `/usr/local/bin/itervox`.
+- **Another `itervox` comes first on your PATH**, so a terminal would still
+  run it: the success message names it and how to remove it (for Homebrew,
+  `brew uninstall itervox`).
 
 A standalone universal `itervox` is also on each release for machines without
 the app; it does not update itself. Like the app, it is signed and notarized

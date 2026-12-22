@@ -757,8 +757,12 @@ fn handle_action(app: &AppHandle, shared: &Arc<Shared>, action: MenuAction) {
             app_update::install(app, Arc::new(move || update_menu(&app2, &shared2)));
         }
         MenuAction::InstallCli => {
-            app_update::install_cli(app, shared.sidecar.as_deref().ok());
-            update_menu(app, shared);
+            let (app2, shared2) = (app.clone(), Arc::clone(shared));
+            app_update::install_cli(
+                app,
+                shared.sidecar.as_deref().ok(),
+                Arc::new(move || update_menu(&app2, &shared2)),
+            );
         }
         MenuAction::OpenExternal(url) => crate::platform::open(&url),
         MenuAction::ToggleAutostart => {

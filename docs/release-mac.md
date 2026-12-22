@@ -138,7 +138,10 @@ the archive, verifies its signature, replaces the app in place and relaunches.
   `/usr/local/bin` (or `~/.local/bin` when `/usr/local/bin` is not writable)
   pointing at `Itervox.app/Contents/MacOS/itervox`. That symlink is "the CLI
   the app manages": it follows every update with nothing to do. An `itervox`
-  the app did not install (Homebrew, a copied binary) is never replaced.
+  the app did not install (Homebrew, a copied binary) is replaced only after
+  the person agrees in a dialog, and moved to the Trash rather than deleted;
+  when `/usr/local/bin` is not writable the app can link it as an
+  administrator (macOS asks for the password).
 - Daemons the app started are separate, detached processes: they keep
   running through the restart, on the version they were started with. Restart
   a project from the menu to move it to the new version. No agent is
