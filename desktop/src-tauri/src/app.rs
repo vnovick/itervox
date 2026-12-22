@@ -329,6 +329,13 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     dash::install_app_menu(app, &shared)?;
     let rail_shared = Arc::clone(&shared);
     app.on_menu_event(move |app, event| {
+        if event.id().as_ref() == crate::go_menu::GO_RELOAD_ID {
+            let (app, shared) = (app.clone(), Arc::clone(&rail_shared));
+            let _ = std::thread::Builder::new()
+                .name("itervox-go".into())
+                .spawn(move || dash::reload(&app, &shared));
+            return;
+        }
         // The Go menu: a page of the focused dashboard, in place.
         if let Some(path) = crate::go_menu::go_menu_path(event.id().as_ref()) {
             let (app, shared) = (app.clone(), Arc::clone(&rail_shared));
@@ -1184,10 +1191,26 @@ fn open_hub_window(
         let label = format!("{}-{generation}", window_label("hub"));
         #[cfg(target_os = "macos")]
         let _ = app2.set_activation_policy(tauri::ActivationPolicy::Regular);
+        let (nav_origin, win_origin) = (origin.clone(), origin.clone());
+        let (win_app, win_label) = (app2.clone(), label.clone());
         let mut b = WebviewWindowBuilder::new(&app2, &label, WebviewUrl::External(parsed))
             .title("Itervox hub")
             .inner_size(1280.0, 860.0)
-            .min_inner_size(720.0, 480.0);
+            .min_inner_size(720.0, 480.0)
+            // Links to another site open in the browser; the hub's own
+            // pages (a project's dashboard) load in this window.
+            .on_navigation(move |u| !send_out(nav_origin.as_deref(), u.as_str()))
+            .on_new_window(move |u, _features| {
+                if !send_out(win_origin.as_deref(), u.as_str())
+                    && win_origin.is_some()
+                    && crate::dashboard::origin_of(u.as_str()).is_some()
+                {
+                    if let Some(w) = win_app.get_webview_window(&win_label) {
+                        let _ = w.navigate(u);
+                    }
+                }
+                tauri::webview::NewWindowResponse::Deny
+            });
         if let (Some(t), Some(origin)) = (&token, origin.as_deref()) {
             b = b.initialization_script(token_init_script(origin, t));
         }
@@ -1517,13 +1540,23 @@ fn open_page_window(app: &AppHandle, shared: &Arc<Shared>, page: PageWindow, t: 
         let label = format!("{}-{n}", page.key);
         #[cfg(target_os = "macos")]
         let _ = app2.set_activation_policy(tauri::ActivationPolicy::Regular);
-        let nav_origin = origin.clone();
+        let (nav_origin, win_origin) = (origin.clone(), origin.clone());
         let mut builder = WebviewWindowBuilder::new(&app2, &label, WebviewUrl::External(url))
             .title(&page.title)
             .inner_size(page.size.0, page.size.1)
             .min_inner_size(page.min_size.0, page.min_size.1)
+            // The page stays on the daemon's origin; a link to another
+            // site (a pull request, the tracker) opens in the browser.
             .on_navigation(move |u| {
-                crate::terminal_window::navigation_allowed(&nav_origin, u.as_str())
+                if crate::terminal_window::navigation_allowed(&nav_origin, u.as_str()) {
+                    return true;
+                }
+                send_out(Some(&nav_origin), u.as_str());
+                false
+            })
+            .on_new_window(move |u, _features| {
+                send_out(Some(&win_origin), u.as_str());
+                tauri::webview::NewWindowResponse::Deny
             });
         if let Some(token) = t.token.as_deref() {
             builder = builder.initialization_script(token_init_script(&origin, token));
@@ -1539,6 +1572,19 @@ fn open_page_window(app: &AppHandle, shared: &Arc<Shared>, page: PageWindow, t: 
             ),
         }
     });
+}
+
+/// Opens `url` in the person's browser when it is another site than the
+/// window's `origin` ([`crate::dashboard::link_target`]); whether it did.
+fn send_out(origin: Option<&str>, url: &str) -> bool {
+    let out = matches!(
+        crate::dashboard::link_target(origin, url),
+        crate::dashboard::LinkTarget::Browser
+    );
+    if out {
+        dash::open_link_in_browser(url);
+    }
+    out
 }
 
 /// Opens (or focuses) the companion window of issue `req.identifier` of

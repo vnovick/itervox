@@ -18,6 +18,9 @@ Each release has its own section, newest first. Changes merged since the last ta
 ### Fixed
 
 - **Desktop app: links leave the app.** A link to another site in a project's dashboard (a Linear or GitHub issue, a pull request) used to load inside the app's window, replacing the dashboard. It now opens in your browser. A link that asks for a new window (**View in tracker**, a pull request from the command palette), which the app's webview dropped without a word, now opens in the browser too; the companion page asked for that way opens the companion window, and any other dashboard page loads in place.
+- **Desktop app: links in the companion, terminal and hub windows leave the app too.** The companion window's **Review** tab (**Open on GitHub**) and links in the live terminal window went nowhere: those windows only allowed the daemon's own pages. A link to another site from any of them now opens in your browser. The hub window had no link handling at all and now behaves like a project's dashboard window.
+- **Desktop app: Go → Reload Page (⌘R / Ctrl+R).** The app's webview has no reload of its own, so ⌘R did nothing and a dashboard that stopped updating could only be fixed by closing its window. Reload Page reloads the focused dashboard and hands it its token again.
+- **Refresh issues says it refreshed.** The ↻ button gave no sign it had worked, and a board that had not changed looked like a click that did nothing. It now shows a short "Issues refreshed from the tracker." confirmation; a failure still shows an error.
 
 ## [0.3.4] — 2026-12-22
 

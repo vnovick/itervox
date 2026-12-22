@@ -229,7 +229,7 @@ fn spawn_companion(
 
 /// Opens `url` in the person's browser; a failure is only logged (the
 /// click simply did nothing before this existed).
-fn open_link_in_browser(url: &str) {
+pub(crate) fn open_link_in_browser(url: &str) {
     if let Err(e) = crate::platform::open_web_url(url) {
         eprintln!("itervox desktop: could not open {url}: {e}");
     }
@@ -783,6 +783,27 @@ pub(super) fn open_page(app: &AppHandle, shared: &Arc<Shared>, key: &str, path: 
 /// A Go menu item: shows `path` in the dashboard webview of the window
 /// focused last, through the embedded dashboard's navigate hook.
 pub(super) fn go(app: &AppHandle, shared: &Shared, path: &str) {
+    with_focused_dashboard(app, shared, |v| {
+        let _ = v.eval(crate::dashboard::navigate_script(path));
+    });
+}
+
+/// Go → Reload Page: reloads the focused window's dashboard. Its
+/// initialization script runs again on the new load, so the token and the
+/// embedded flag are handed over as on the first.
+pub(super) fn reload(app: &AppHandle, shared: &Shared) {
+    with_focused_dashboard(app, shared, |v| {
+        let _ = v.reload();
+    });
+}
+
+/// Runs `f` on the focused dashboard window's webview (else any dashboard
+/// window's), then brings that window forward.
+fn with_focused_dashboard(
+    app: &AppHandle,
+    shared: &Shared,
+    f: impl FnOnce(&tauri::Webview<tauri::Wry>),
+) {
     let target = {
         let windows = lock(&shared.dash.windows);
         let focused = lock(&shared.dash.focused).clone();
@@ -795,7 +816,7 @@ pub(super) fn go(app: &AppHandle, shared: &Shared, path: &str) {
         return;
     };
     if let Some(v) = app.get_webview(&view) {
-        let _ = v.eval(crate::dashboard::navigate_script(path));
+        f(&v);
         let _ = v.set_focus();
     }
     if let Some(w) = app.get_window(&label) {
@@ -814,6 +835,14 @@ fn go_submenu(app: &AppHandle) -> tauri::Result<tauri::menu::Submenu<tauri::Wry>
         }
         go.append(&MenuItem::with_id(app, id, label, true, None::<&str>)?)?;
     }
+    go.append(&PredefinedMenuItem::separator(app)?)?;
+    go.append(&MenuItem::with_id(
+        app,
+        crate::go_menu::GO_RELOAD_ID,
+        crate::go_menu::GO_RELOAD_LABEL,
+        true,
+        Some(crate::go_menu::GO_RELOAD_ACCEL),
+    )?)?;
     Ok(go)
 }
 
