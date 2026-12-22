@@ -346,7 +346,10 @@ func foreignWriteViolations(t *testing.T, path string) []string {
 }
 
 // rustForeignWriteViolations scans the Mac app. osascript runs only the
-// app's own dialogs (prompt.rs: display dialog / choose from list).
+// app's own dialogs (prompt.rs: display dialog / choose from list), plus
+// the CLI install's administrator `do shell script` (an ln into
+// /usr/local/bin, which prompt.rs runs too); none of it tells another
+// application to do anything.
 func rustForeignWriteViolations(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)

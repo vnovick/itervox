@@ -466,12 +466,6 @@ pub fn admin_link_script(system_bin: &Path, target: &Path) -> String {
     format!("do shell script \"{applescript}\" with administrator privileges")
 }
 
-/// Whether `osascript` failed because the person cancelled the password
-/// prompt (AppleScript error -128).
-pub fn admin_cancelled(stderr: &str) -> bool {
-    stderr.contains("(-128)")
-}
-
 /// Another `itervox` that a shell with `path` runs before `link`, if any.
 pub fn shadowed_by(link: &Path, path: &std::ffi::OsStr) -> Option<PathBuf> {
     let first = crate::shellpath::find_in_path(LINK_NAME, path)?;
@@ -1077,6 +1071,8 @@ mod tests {
         assert!(!admin_can_install(&denied, &system, &f.sidecar));
     }
 
+    // Install as Administrator is macOS only (the paths are Unix ones).
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_administrator_script_quotes_the_paths() {
         let s = admin_link_script(
@@ -1086,10 +1082,6 @@ mod tests {
         assert!(s.starts_with("do shell script \""), "{s}");
         assert!(s.ends_with("\" with administrator privileges"), "{s}");
         assert!(s.contains(r#"/bin/ln -sfn '/Applications/It'\\''s \"Itervox\".app/Contents/MacOS/itervox' '/usr/local/bin/itervox'"#), "{s}");
-        assert!(admin_cancelled("execution error: User canceled. (-128)"));
-        assert!(!admin_cancelled(
-            "execution error: ln: Permission denied (1)"
-        ));
     }
 
     #[cfg(unix)]

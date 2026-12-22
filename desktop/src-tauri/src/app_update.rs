@@ -533,12 +533,11 @@ fn offer_cli_fix(app: &AppHandle, error: &cli_tool::InstallError, target: PathBu
         );
         let app2 = app.clone();
         return cli_confirm(app, msg, "Install as Administrator", move || {
+            // AppleScript runs only through prompt.rs (the guard in
+            // internal/agent/no_foreign_writes_test.go).
             let script = cli_tool::admin_link_script(system, &target);
-            let out = std::process::Command::new("/usr/bin/osascript")
-                .args(["-e", &script])
-                .output();
-            match out {
-                Ok(o) if o.status.success() => {
+            match crate::prompt::run_script(&script) {
+                Ok(Some(_)) => {
                     let link = system.join(cli_tool::LINK_NAME);
                     cli_dialog(
                         &app2,
@@ -547,18 +546,11 @@ fn offer_cli_fix(app: &AppHandle, error: &cli_tool::InstallError, target: PathBu
                     );
                     done();
                 }
-                Ok(o) if cli_tool::admin_cancelled(&String::from_utf8_lossy(&o.stderr)) => {}
-                Ok(o) => cli_dialog(
-                    &app2,
-                    format!(
-                        "Could not install the command-line tool: {}",
-                        String::from_utf8_lossy(&o.stderr).trim()
-                    ),
-                    MessageDialogKind::Error,
-                ),
+                // The person cancelled the password prompt.
+                Ok(None) => {}
                 Err(e) => cli_dialog(
                     &app2,
-                    format!("Could not run osascript: {e}"),
+                    format!("Could not install the command-line tool: {e}"),
                     MessageDialogKind::Error,
                 ),
             }
