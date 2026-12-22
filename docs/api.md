@@ -2235,6 +2235,14 @@ the template's fields fill what the body leaves empty and `vars` fill its
 issue's overrides; `instructions` (at most 16 KiB) and `baseBranch` are kept
 by the daemon in `.itervox/task_specs.json`.
 
+With `plan: true` ("Create and plan"; not with `start`) the task is created
+in the first of `tracker.backlog_states` instead, where dispatch leaves it
+alone, and the daemon starts drafting its plan in the same request; approving
+the plan moves it to an active state. The result then carries
+`"planning": true`, or `planError` with why the draft did not start (the task
+exists either way). It needs `tracker.backlog_states` (`400 no_backlog_state`)
+and a daemon that plans (`400 not_configured`).
+
 `201`:
 
 ```json
@@ -2243,7 +2251,7 @@ by the daemon in `.itervox/task_specs.json`.
 
 Errors: `400` with a `field` (`title_required`, `missing_vars`,
 `unknown_template`, `unknown_profile`, `unknown_backend`, `unknown_playbook`,
-`invalid_base`, `instructions_too_long`); `409 local_tasks_unavailable` for
+`invalid_base`, `instructions_too_long`, `plan_and_start`, `no_backlog_state`); `409 local_tasks_unavailable` for
 `where: "local"` when the tracker cannot hold local tasks (the memory
 tracker); `502 task_create_failed` when the tracker refuses the create (the
 message is redacted).

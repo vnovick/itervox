@@ -177,3 +177,50 @@ func TestNewTaskOnTrackerUsesTrackerCreate(t *testing.T) {
 	assert.Empty(t, runner.prompts, "nothing ran: the orchestrator was never started")
 	runner.mu.Unlock()
 }
+
+// TestHeldTaskWaitsInBacklog: "Create and plan" holds the task in the first
+// backlog state, where a dispatch tick does not pick it up (its plan's
+// approval moves it on). Without a backlog state, or with Start, a hold is
+// refused.
+func TestHeldTaskWaitsInBacklog(t *testing.T) {
+	cfg, project := taskTestConfig(t)
+	cfg.Tracker.BacklogStates = []string{" ", "Backlog"}
+	mt := tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	issuesDir := filepath.Join(project, ".itervox", "issues")
+	tasks := local.New(local.Config{Dir: issuesDir, Prefix: local.TaskPrefix,
+		ActiveStates: cfg.Tracker.ActiveStates, TerminalStates: cfg.Tracker.TerminalStates})
+	runner := &evidenceRunner{}
+	orch := orchestrator.New(cfg, local.WithTasks(mt, tasks), runner, &recordingWorkspaceProvider{path: t.TempDir()})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	go orch.Run(ctx) //nolint:errcheck
+	waitFirstPoll(t, orch)
+
+	_, err := orch.CreateTask(ctx, orchestrator.TaskRequest{Title: "Both", Hold: true, Start: true})
+	assert.ErrorIs(t, err, orchestrator.ErrTaskHoldAndStart)
+
+	res, err := orch.CreateTask(ctx, orchestrator.TaskRequest{Title: "Plan first", Hold: true})
+	require.NoError(t, err)
+	assert.Equal(t, "Backlog", res.Issue.State, "held in the first (non-blank) backlog state")
+	assert.False(t, res.StartRequested)
+
+	polled := orch.Readiness().LastPollOKAt
+	orch.Refresh()
+	require.Eventually(t, func() bool { return orch.Readiness().LastPollOKAt.After(polled) },
+		5*time.Second, 10*time.Millisecond, "a dispatch tick ran")
+	runner.mu.Lock()
+	n := len(runner.prompts)
+	runner.mu.Unlock()
+	assert.Zero(t, n, "a held task is not dispatched")
+}
+
+// TestHoldNeedsABacklogState: no tracker.backlog_states, no hold.
+func TestHoldNeedsABacklogState(t *testing.T) {
+	cfg, project := taskTestConfig(t)
+	mt := tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	tasks := local.New(local.Config{Dir: filepath.Join(project, ".itervox", "issues"), Prefix: local.TaskPrefix,
+		ActiveStates: cfg.Tracker.ActiveStates, TerminalStates: cfg.Tracker.TerminalStates})
+	orch := orchestrator.New(cfg, local.WithTasks(mt, tasks), &evidenceRunner{}, &recordingWorkspaceProvider{path: t.TempDir()})
+	_, err := orch.CreateTask(context.Background(), orchestrator.TaskRequest{Title: "Plan first", Hold: true})
+	assert.ErrorIs(t, err, orchestrator.ErrTaskNoBacklogState)
+}

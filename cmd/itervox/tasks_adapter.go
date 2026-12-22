@@ -39,7 +39,7 @@ func (a tasksAdapter) resolveTaskRequest(req server.TaskCreateRequest) (orchestr
 		Title: strings.TrimSpace(req.Title), Instructions: strings.TrimSpace(req.Instructions),
 		Profile: strings.TrimSpace(req.Profile), Backend: strings.TrimSpace(req.Backend),
 		Playbook: strings.TrimSpace(req.Playbook), BaseBranch: strings.TrimSpace(req.BaseBranch),
-		OnTracker: req.Where == server.TaskWhereTracker, Start: req.Start,
+		OnTracker: req.Where == server.TaskWhereTracker, Start: req.Start, Hold: req.Plan,
 	}
 	if name := strings.TrimSpace(req.Template); name != "" {
 		t, err := tasktemplate.Read(a.dir, name)
@@ -97,6 +97,11 @@ func (a tasksAdapter) CreateTask(ctx context.Context, req server.TaskCreateReque
 		return server.TaskCreateResult{}, inputError("title_required", "title", "a task needs a title")
 	case errors.Is(err, orchestrator.ErrTaskNoActiveState):
 		return server.TaskCreateResult{}, inputError("no_active_state", "", "tracker.active_states is empty")
+	case errors.Is(err, orchestrator.ErrTaskNoBacklogState):
+		return server.TaskCreateResult{}, inputError("no_backlog_state", "plan",
+			"planning first needs a state to hold the task in: set tracker.backlog_states")
+	case errors.Is(err, orchestrator.ErrTaskHoldAndStart):
+		return server.TaskCreateResult{}, inputError("plan_and_start", "plan", "a task is either planned first or started")
 	case err != nil:
 		return server.TaskCreateResult{}, err
 	}

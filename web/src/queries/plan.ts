@@ -81,7 +81,7 @@ export function planErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : 'unknown error';
 }
 
-export function toastPlanError(prefix: string, err: unknown) {
+function toastPlanError(prefix: string, err: unknown) {
   if (err instanceof UnauthorizedError) return; // AuthGate handles the UI
   useToastStore.getState().addToast(`${prefix}: ${planErrorMessage(err)}`, 'error');
 }

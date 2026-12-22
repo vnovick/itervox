@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -35,6 +36,11 @@ type TaskCreateRequest struct {
 	Where string `json:"where,omitempty"`
 	// Start asks for dispatch at once ("Create and start").
 	Start bool `json:"start,omitempty"`
+	// Plan ("Create and plan") creates the task in the first backlog state,
+	// where dispatch leaves it alone, and starts drafting its plan in the
+	// same request; approving the plan moves it to an active state. Not
+	// with Start; needs tracker.backlog_states and a daemon that plans.
+	Plan bool `json:"plan,omitempty"`
 }
 
 // Task locations.
@@ -51,6 +57,10 @@ type TaskCreateResult struct {
 	URL        string `json:"url,omitempty"`
 	Local      bool   `json:"local"`
 	Started    bool   `json:"started"`
+	// Planning: a plan draft was started (Plan). PlanError: why it was not;
+	// the task exists either way, held in its backlog state.
+	Planning  bool   `json:"planning,omitempty"`
+	PlanError string `json:"planError,omitempty"`
 }
 
 // TaskTemplateRow is one saved task template.
@@ -156,10 +166,29 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		writeErrorWithField(w, http.StatusBadRequest, "bad_request", `where is "local" or "tracker"`, "where")
 		return
 	}
+	if body.Plan {
+		if body.Start {
+			writeErrorWithField(w, http.StatusBadRequest, "plan_and_start", "a task is either planned first or started", "plan")
+			return
+		}
+		if s.plans == nil {
+			writeErrorWithField(w, http.StatusBadRequest, "not_configured", "planning is not available", "plan")
+			return
+		}
+	}
 	out, err := s.tasks.CreateTask(r.Context(), body)
 	if err != nil {
 		writeTaskError(w, err, "task_create_failed", "the task could not be created")
 		return
+	}
+	if body.Plan {
+		// The task is held, so no run can take it before the draft starts.
+		if p, err := s.plans.StartPlan(r.Context(), out.Identifier, ""); err != nil {
+			_, _, out.PlanError = planErrorInfo(out.Identifier, err)
+		} else {
+			out.Planning = true
+			slog.Info("plans: drafting started", "identifier", out.Identifier, "revision", p.Revision)
+		}
 	}
 	writeJSON(w, http.StatusCreated, out)
 }

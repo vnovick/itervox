@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vnovick/itervox/internal/apitokens"
+	"github.com/vnovick/itervox/internal/issueplan"
 )
 
 // fakeTasks is a TasksClient over memory.
@@ -164,4 +165,48 @@ func TestTaskRoutesScopes(t *testing.T) {
 	bare := New(Config{Snapshot: func() StateSnapshot { return StateSnapshot{} }, RefreshChan: make(chan struct{}, 1)})
 	assert.Equal(t, http.StatusServiceUnavailable, doReq(t, bare, http.MethodGet, "/api/v1/task-templates", "").Code)
 	assert.Equal(t, http.StatusServiceUnavailable, doReq(t, bare, http.MethodPost, "/api/v1/tasks", "").Code)
+}
+
+// TestCreateTaskAndPlan: "Create and plan" asks the client to hold the task
+// (Plan reaches it) and starts the draft in the same request; a refused
+// draft is reported in the result, not as a failed create. Plan is refused
+// with Start, and on a daemon that does not plan.
+func TestCreateTaskAndPlan(t *testing.T) {
+	ft := &fakeTasks{templates: map[string]TaskTemplateRow{}}
+	fp := &fakePlans{plans: map[string]issueplan.Plan{}}
+	srv := New(Config{
+		Snapshot: func() StateSnapshot { return StateSnapshot{} }, RefreshChan: make(chan struct{}, 1),
+		Tasks: ft, Plans: fp,
+	})
+
+	rec := doBody(t, srv, http.MethodPost, "/api/v1/tasks", "", `{"title":"Plan me","plan":true}`)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var res TaskCreateResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &res))
+	assert.True(t, res.Planning)
+	assert.Empty(t, res.PlanError)
+	assert.False(t, res.Started)
+	require.Len(t, ft.created, 1)
+	assert.True(t, ft.created[0].Plan, "the client is asked to hold the task")
+	assert.Equal(t, issueplan.StatusDrafting, fp.plans["TASK-1"].Status)
+
+	fp.startErr = issueplan.ErrNoPlanner
+	rec = doBody(t, srv, http.MethodPost, "/api/v1/tasks", "", `{"title":"Plan me too","plan":true}`)
+	require.Equal(t, http.StatusCreated, rec.Code, "the task exists either way")
+	res = TaskCreateResult{}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &res))
+	assert.False(t, res.Planning)
+	assert.Contains(t, res.PlanError, "no planner is configured")
+
+	rec = doBody(t, srv, http.MethodPost, "/api/v1/tasks", "", `{"title":"Both","plan":true,"start":true}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "plan_and_start")
+	assert.Len(t, ft.created, 2, "refused before the client is called")
+
+	noPlans := New(Config{
+		Snapshot: func() StateSnapshot { return StateSnapshot{} }, RefreshChan: make(chan struct{}, 1), Tasks: ft,
+	})
+	rec = doBody(t, noPlans, http.MethodPost, "/api/v1/tasks", "", `{"title":"x","plan":true}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Len(t, ft.created, 2)
 }

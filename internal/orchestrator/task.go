@@ -50,6 +50,8 @@ var (
 	ErrTaskInstructionsTooBig = fmt.Errorf("orchestrator: task instructions are longer than %d bytes", MaxTaskInstructionsBytes)
 	ErrLocalTasksUnavailable  = errors.New("orchestrator: this tracker cannot hold local tasks")
 	ErrTaskNoActiveState      = errors.New("orchestrator: no active state to create the task in")
+	ErrTaskNoBacklogState     = errors.New("orchestrator: no backlog state to hold the task in")
+	ErrTaskHoldAndStart       = errors.New("orchestrator: a held task cannot also be started")
 	ErrTaskNotFound           = errors.New("orchestrator: no task with that identifier")
 	ErrTaskStarted            = errors.New("orchestrator: the task has started; its instructions can no longer change")
 )
@@ -91,6 +93,10 @@ type TaskRequest struct {
 	OnTracker bool
 	// Start asks for a dispatch tick at once.
 	Start bool
+	// Hold creates the issue in the first backlog state instead of the
+	// first active one, so dispatch leaves it alone until something moves
+	// it (a plan's approval moves it to an active state). Not with Start.
+	Hold bool
 }
 
 // TaskResult is a created task.
@@ -294,6 +300,19 @@ func (o *Orchestrator) firstActiveState() string {
 	return ""
 }
 
+// firstBacklogState is tracker.backlog_states[0] (trimmed), or "": the
+// state a held task is created in, where dispatch does not pick it up.
+func (o *Orchestrator) firstBacklogState() string {
+	o.cfgMu.RLock()
+	defer o.cfgMu.RUnlock()
+	for _, s := range o.cfg.Tracker.BacklogStates {
+		if s = strings.TrimSpace(s); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
 // trackerSourceID is a tracker issue a new tracker issue can take its
 // context (Linear's team) from: a running one, else a candidate; never a
 // local task.
@@ -341,6 +360,15 @@ func (o *Orchestrator) CreateTask(ctx context.Context, req TaskRequest) (TaskRes
 		return TaskResult{}, ErrTaskInstructionsTooBig
 	}
 	state := o.firstActiveState()
+	if req.Hold {
+		if req.Start {
+			return TaskResult{}, ErrTaskHoldAndStart
+		}
+		state = o.firstBacklogState()
+		if state == "" {
+			return TaskResult{}, ErrTaskNoBacklogState
+		}
+	}
 	if state == "" {
 		return TaskResult{}, ErrTaskNoActiveState
 	}

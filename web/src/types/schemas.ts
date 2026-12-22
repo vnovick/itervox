@@ -3327,6 +3327,8 @@ export const TaskCreateRequestSchema = z.object({
   baseBranch: z.string().optional(),
   where: z.enum(['local', 'tracker']),
   start: z.boolean(),
+  // "Create and plan": held in the first backlog state, plan drafted at once.
+  plan: z.boolean().optional(),
 });
 export type TaskCreateRequest = z.infer<typeof TaskCreateRequestSchema>;
 
@@ -3337,6 +3339,9 @@ export const TaskCreateResultSchema = z.object({
   url: z.string().optional(),
   local: z.boolean(),
   started: z.boolean(),
+  // "Create and plan": the draft started, or why it did not.
+  planning: z.boolean().optional(),
+  planError: z.string().optional(),
 });
 export type TaskCreateResult = z.infer<typeof TaskCreateResultSchema>;
 

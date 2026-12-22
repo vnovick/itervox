@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/vnovick/itervox/internal/issueplan"
+	"github.com/vnovick/itervox/internal/logging"
 )
 
 // plans.go — an issue's plan (internal/issueplan): a planner agent drafts
@@ -261,36 +262,48 @@ func (s *Server) handleDiscardPlan(w http.ResponseWriter, r *http.Request) {
 
 // writePlanError maps a PlanService error to a response.
 func writePlanError(w http.ResponseWriter, id string, err error) {
+	status, code, msg := planErrorInfo(id, err)
+	if status == 0 {
+		writeClientError(w, "plan_failed", issueError(id, err))
+		return
+	}
+	writeError(w, status, code, msg)
+}
+
+// planErrorInfo is the status, code and message a plan error is written
+// with; status 0 for an error writeClientError words (its message is then
+// err's, redacted).
+func planErrorInfo(id string, err error) (int, string, string) {
 	switch {
 	case errors.Is(err, issueplan.ErrNoPlan):
-		writeError(w, http.StatusNotFound, "no_plan", "the issue has no plan")
+		return http.StatusNotFound, "no_plan", "the issue has no plan"
 	case errors.Is(err, issueplan.ErrDrafting):
-		writeError(w, http.StatusConflict, "plan_drafting", "a plan is already being drafted")
+		return http.StatusConflict, "plan_drafting", "a plan is already being drafted"
 	case errors.Is(err, issueplan.ErrNotDraft):
-		writeError(w, http.StatusConflict, "plan_not_draft", "only a finished draft can be approved")
+		return http.StatusConflict, "plan_not_draft", "only a finished draft can be approved"
 	case errors.Is(err, issueplan.ErrRunLive):
-		writeError(w, http.StatusConflict, "run_live", "the issue has a live run")
+		return http.StatusConflict, "run_live", "the issue has a live run"
 	case errors.Is(err, issueplan.ErrNoPlanner):
-		writeError(w, http.StatusBadRequest, "no_planner", "no planner is configured: set agent.planner_profile, agent.reviewer_profile or agent.command")
+		return http.StatusBadRequest, "no_planner", "no planner is configured: set agent.planner_profile, agent.reviewer_profile or agent.command"
 	case errors.Is(err, issueplan.ErrIssueNotFound):
-		writeError(w, http.StatusNotFound, "issue_not_found", "issue not found")
+		return http.StatusNotFound, "issue_not_found", "issue not found"
 	case errors.Is(err, issueplan.ErrSplitting):
-		writeError(w, http.StatusConflict, "plan_splitting", "the plan is already being split")
+		return http.StatusConflict, "plan_splitting", "the plan is already being split"
 	case errors.Is(err, issueplan.ErrAlreadySplit):
-		writeError(w, http.StatusConflict, "plan_split", "the plan was split into sub-issues: discard it to plan again")
+		return http.StatusConflict, "plan_split", "the plan was split into sub-issues: discard it to plan again"
 	case errors.Is(err, issueplan.ErrNothingToSplit):
-		writeError(w, http.StatusBadRequest, "plan_too_small", "a plan needs at least two steps to split")
+		return http.StatusBadRequest, "plan_too_small", "a plan needs at least two steps to split"
 	case errors.Is(err, issueplan.ErrNoSplitState):
-		writeError(w, http.StatusConflict, "no_state", "no tracker state to create the sub-issues in (tracker.active_states, or tracker.backlog_states without dispatch)")
+		return http.StatusConflict, "no_state", "no tracker state to create the sub-issues in (tracker.active_states, or tracker.backlog_states without dispatch)"
 	case errors.Is(err, issueplan.ErrParentActive):
-		writeError(w, http.StatusConflict, "parent_active", "the issue is in an active state and tracker.backlog_states is empty: move it out of the active states first")
+		return http.StatusConflict, "parent_active", "the issue is in an active state and tracker.backlog_states is empty: move it out of the active states first"
 	case errors.Is(err, ErrDraining):
-		writeError(w, http.StatusConflict, "draining", "the daemon is shutting down")
+		return http.StatusConflict, "draining", "the daemon is shutting down"
 	case errors.Is(err, ErrHalted):
-		writeError(w, http.StatusConflict, "halted", haltedMessage)
+		return http.StatusConflict, "halted", haltedMessage
 	case errors.Is(err, ErrBackendLimited):
-		writeError(w, http.StatusServiceUnavailable, "backend_limited", err.Error())
+		return http.StatusServiceUnavailable, "backend_limited", err.Error()
 	default:
-		writeClientError(w, "plan_failed", issueError(id, err))
+		return 0, "plan_failed", logging.RedactString(issueError(id, err).Error())
 	}
 }

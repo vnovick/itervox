@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
 import { ApiError } from '../../../auth/apiRequest';
 import { UnauthorizedError } from '../../../auth/UnauthorizedError';
-import { useQueryClient } from '@tanstack/react-query';
-import { PLAN_CAPABILITY, PLAN_KEY, requestPlanDraft, toastPlanError } from '../../../queries/plan';
+import { PLAN_CAPABILITY } from '../../../queries/plan';
 import { usePlaybooks } from '../../../queries/playbooks';
 import { useCreateTask, useTaskTemplates } from '../../../queries/tasks';
 import { useItervoxStore } from '../../../store/itervoxStore';
+import { useToastStore } from '../../../store/toastStore';
 import type { TaskTemplate } from '../../../types/schemas';
 import { EMPTY_PROFILES } from '../../../utils/constants';
 import { openIssuePlan } from '../../../utils/openIssuePlan';
@@ -45,8 +45,10 @@ function errorsFrom(err: unknown): FieldErrors {
  * input each. "Create" leaves the task in the first active state;
  * "Create and start" asks the daemon to dispatch it now (slots, guardrails,
  * budgets and dependencies still apply). "Create and plan" (a daemon that
- * drafts plans) creates it without dispatching, asks the planner for a plan
- * and opens the issue on its Plan tab, where the draft shows up.
+ * drafts plans and has a backlog state) has the daemon create it in the
+ * first backlog state, where dispatch leaves it alone, and start its plan in
+ * the same request; the issue opens on its Plan tab, and approving the plan
+ * moves it to an active state.
  */
 
 /** What a submit does after creating the task. */
@@ -62,9 +64,11 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
     [pbData],
   );
   const create = useCreateTask();
-  const queryClient = useQueryClient();
+  // Planning first holds the task in a backlog state, so it needs one.
   const plans = useItervoxStore(
-    (s) => s.snapshot?.capabilities?.includes(PLAN_CAPABILITY) ?? false,
+    (s) =>
+      (s.snapshot?.capabilities?.includes(PLAN_CAPABILITY) ?? false) &&
+      (s.snapshot?.backlogStates?.length ?? 0) > 0,
   );
   const [draft, setDraft] = useState<TaskDraft>(EMPTY_DRAFT);
   const [vars, setVars] = useState<Record<string, string>>({});
@@ -87,7 +91,7 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
     const { request, errors: found } = buildTaskRequest(draft, vars, after === 'start', localTasks);
     setErrors(found);
     if (!request) return;
-    create.mutate(request, {
+    create.mutate(after === 'plan' ? { ...request, plan: true } : request, {
       onSuccess: (res) => {
         setDraft(EMPTY_DRAFT);
         setVars({});
@@ -96,13 +100,9 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
         // The task exists either way; a refused draft is a toast, and the
         // Plan tab still offers Draft plan.
         openIssuePlan(res.identifier);
-        requestPlanDraft(res.identifier)
-          .then((plan) => {
-            queryClient.setQueryData(PLAN_KEY(res.identifier), plan);
-          })
-          .catch((err: unknown) => {
-            toastPlanError('Plan not drafted', err);
-          });
+        if (res.planError) {
+          useToastStore.getState().addToast(`Plan not drafted: ${res.planError}`, 'error');
+        }
       },
       onError: (err) => {
         if (!(err instanceof UnauthorizedError)) setErrors(errorsFrom(err));
@@ -190,7 +190,7 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
           <Button
             size="lg"
             disabled={create.isPending}
-            title="Create the task without starting it, draft a plan and open it"
+            title="Hold the task in the backlog, draft its plan and open it; approving the plan starts it"
             onClick={() => {
               submit('plan');
             }}
