@@ -111,6 +111,39 @@ pub fn is_web_url(url: &str) -> bool {
     })
 }
 
+/// The editor URL schemes the dashboard links to (web/src/utils/editorLinks.ts:
+/// "Open in VS Code / Cursor"). Only these are handed to the system; a page
+/// cannot make the app open any other scheme (file:, smb:, …).
+pub const EDITOR_SCHEMES: &[&str] = &["vscode", "vscode-insiders", "cursor"];
+
+/// Whether `url` is an editor link: `<scheme>://…` with a scheme of
+/// [`EDITOR_SCHEMES`] (any case), no whitespace or control characters.
+pub fn is_editor_url(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    EDITOR_SCHEMES
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case(scheme))
+        && !rest.is_empty()
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// Opens an editor link ([`is_editor_url`]) with the application that
+/// registered its scheme, without waiting. Anything else is refused.
+pub fn open_editor_url(url: &str) -> Result<(), String> {
+    if !is_editor_url(url) {
+        return Err("Only an editor link can be opened this way.".into());
+    }
+    let (program, args) = open_command(Os::current(), url);
+    let mut c = Command::new(&program);
+    c.args(args);
+    no_console(&mut c);
+    c.spawn()
+        .map(drop)
+        .map_err(|_| format!("Could not start {program} to open the editor."))
+}
+
 /// Opens an `http(s)` `url` in the default browser through [`open`]'s
 /// opener, without waiting. Anything else is refused. The error never
 /// carries `url`: "Open in Browser" passes one holding a token.

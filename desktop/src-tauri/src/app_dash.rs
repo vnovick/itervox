@@ -235,6 +235,40 @@ pub(crate) fn open_link_in_browser(url: &str) {
     }
 }
 
+/// Opens an editor link ("Open in VS Code / Cursor") with its editor; a
+/// failure is only logged.
+pub(crate) fn open_link_in_editor(url: &str) {
+    if let Err(e) = crate::platform::open_editor_url(url) {
+        eprintln!("itervox desktop: {e}");
+    }
+}
+
+/// Accepts a download the page starts (the Logs page's Download, any
+/// `<a download>`): it lands in the Downloads folder under the page's file
+/// name (wry numbers a taken name), and a dialog says where, or that it
+/// failed. Without a handler the webview cancels every download.
+pub(crate) fn on_download<R: tauri::Runtime>(
+    webview: tauri::Webview<R>,
+    event: tauri::webview::DownloadEvent<'_>,
+) -> bool {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+    if let tauri::webview::DownloadEvent::Finished { path, success, .. } = event {
+        let (text, kind) = crate::dashboard::download_message(path.as_deref(), success);
+        webview
+            .app_handle()
+            .dialog()
+            .message(text)
+            .kind(if kind {
+                MessageDialogKind::Info
+            } else {
+                MessageDialogKind::Error
+            })
+            .title("Itervox")
+            .show(|_| {});
+    }
+    true
+}
+
 /// A project's dashboard webview.
 ///
 /// - The dashboard's request for an issue's companion window
@@ -273,6 +307,10 @@ fn dash_webview(
                     open_link_in_browser(u.as_str());
                     false
                 }
+                LinkTarget::Editor => {
+                    open_link_in_editor(u.as_str());
+                    false
+                }
             }
         })
         .on_new_window(move |u, _features| {
@@ -298,6 +336,7 @@ fn dash_webview(
                     }
                 }
                 (LinkTarget::Browser, _) => open_link_in_browser(u.as_str()),
+                (LinkTarget::Editor, _) => open_link_in_editor(u.as_str()),
                 // No dashboard shown yet, or not an http(s) address: an
                 // http(s) one still goes to the browser, the rest nowhere.
                 _ => {
@@ -307,7 +346,8 @@ fn dash_webview(
                 }
             }
             tauri::webview::NewWindowResponse::Deny
-        });
+        })
+        .on_download(on_download);
     match init_script {
         Some(s) => b.initialization_script(s),
         None => b,

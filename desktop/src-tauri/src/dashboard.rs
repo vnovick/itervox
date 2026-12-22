@@ -35,11 +35,35 @@ pub enum LinkTarget {
     /// Open it in the person's browser: a tracker issue, a pull request,
     /// any other site. The app never shows another site in its window.
     Browser,
+    /// Hand it to the application that registered its scheme: an editor
+    /// link ("Open in VS Code / Cursor", [`crate::platform::is_editor_url`]),
+    /// which a webview cannot open itself.
+    Editor,
+}
+
+/// The dialog after a download the page started: its text, and whether it
+/// is good news. Names the file and the folder it landed in.
+pub fn download_message(path: Option<&std::path::Path>, success: bool) -> (String, bool) {
+    let name = path
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned());
+    let dir = path
+        .and_then(|p| p.parent())
+        .map(|d| d.display().to_string());
+    match (success, name, dir) {
+        (true, Some(n), Some(d)) => (format!("Saved {n} in {d}."), true),
+        (true, _, _) => ("The download finished.".into(), true),
+        (false, Some(n), _) => (format!("Could not download {n}."), false),
+        (false, None, _) => ("The download failed.".into(), false),
+    }
 }
 
 /// [`LinkTarget`] for `url` while the webview shows `origin` (`None` while
 /// a new webview loads its first page, which stays).
 pub fn link_target(origin: Option<&str>, url: &str) -> LinkTarget {
+    if crate::platform::is_editor_url(url) {
+        return LinkTarget::Editor;
+    }
     match (origin, origin_of(url)) {
         (Some(shown), Some(o)) if o != shown => LinkTarget::Browser,
         _ => LinkTarget::Stay,
@@ -389,5 +413,48 @@ mod tests {
             LinkTarget::Stay
         );
         assert_eq!(link_target(None, "https://linear.app/x"), LinkTarget::Stay);
+    }
+
+    #[test]
+    fn a_download_says_where_it_went() {
+        let p = std::path::Path::new("/Users/me/Downloads/logs-ENG-1 (1).txt");
+        assert_eq!(
+            download_message(Some(p), true),
+            (
+                "Saved logs-ENG-1 (1).txt in /Users/me/Downloads.".to_string(),
+                true
+            )
+        );
+        assert_eq!(
+            download_message(Some(p), false),
+            ("Could not download logs-ENG-1 (1).txt.".to_string(), false)
+        );
+        assert!(!download_message(None, false).1);
+    }
+
+    #[test]
+    fn editor_links_go_to_the_editor_and_nothing_else_does() {
+        let o = Some("http://127.0.0.1:8090");
+        for url in [
+            "vscode://file/Users/me/app/src/main.go:12",
+            "cursor://file/Users/me/app/src/main.go",
+            "VSCode-Insiders://file/x",
+        ] {
+            assert_eq!(link_target(o, url), LinkTarget::Editor, "{url}");
+            assert_eq!(link_target(None, url), LinkTarget::Editor, "{url}");
+        }
+        // Other schemes are never handed to the system.
+        for url in [
+            "file:///etc/passwd",
+            "smb://host/share",
+            "mailto:a@b.c",
+            "vscode:",
+            "vscode://",
+            "vscode://file/a b",
+            "javascript:alert(1)",
+        ] {
+            assert_ne!(link_target(o, url), LinkTarget::Editor, "{url}");
+            assert!(!crate::platform::is_editor_url(url), "{url}");
+        }
     }
 }

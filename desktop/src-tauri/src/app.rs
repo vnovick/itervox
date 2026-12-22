@@ -1210,7 +1210,8 @@ fn open_hub_window(
                     }
                 }
                 tauri::webview::NewWindowResponse::Deny
-            });
+            })
+            .on_download(dash::on_download);
         if let (Some(t), Some(origin)) = (&token, origin.as_deref()) {
             b = b.initialization_script(token_init_script(origin, t));
         }
@@ -1557,7 +1558,8 @@ fn open_page_window(app: &AppHandle, shared: &Arc<Shared>, page: PageWindow, t: 
             .on_new_window(move |u, _features| {
                 send_out(Some(&win_origin), u.as_str());
                 tauri::webview::NewWindowResponse::Deny
-            });
+            })
+            .on_download(dash::on_download);
         if let Some(token) = t.token.as_deref() {
             builder = builder.initialization_script(token_init_script(&origin, token));
         }
@@ -1577,14 +1579,13 @@ fn open_page_window(app: &AppHandle, shared: &Arc<Shared>, page: PageWindow, t: 
 /// Opens `url` in the person's browser when it is another site than the
 /// window's `origin` ([`crate::dashboard::link_target`]); whether it did.
 fn send_out(origin: Option<&str>, url: &str) -> bool {
-    let out = matches!(
-        crate::dashboard::link_target(origin, url),
-        crate::dashboard::LinkTarget::Browser
-    );
-    if out {
-        dash::open_link_in_browser(url);
+    use crate::dashboard::{link_target, LinkTarget};
+    match link_target(origin, url) {
+        LinkTarget::Browser => dash::open_link_in_browser(url),
+        LinkTarget::Editor => dash::open_link_in_editor(url),
+        LinkTarget::Stay => return false,
     }
-    out
+    true
 }
 
 /// Opens (or focuses) the companion window of issue `req.identifier` of
