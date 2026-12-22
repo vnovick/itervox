@@ -204,11 +204,50 @@ pub(super) fn open(
     });
 }
 
-/// A project's dashboard webview. Its navigations go through as before,
-/// except the dashboard's request for an issue's companion window
-/// ([`crate::companion_window::companion_request`], on the origin the
-/// webview's token script is bound to), which opens that window for the
-/// project the webview shows at the time.
+/// The project and origin the dashboard webview `view` shows now (a tab
+/// switch may have navigated it in place since it was built).
+fn shown_by(shared: &Shared, view: &str) -> Option<(String, String)> {
+    lock(&shared.dash.windows)
+        .values()
+        .find(|w| w.view == view)
+        .and_then(|w| Some((w.project.clone(), w.origin.clone()?)))
+}
+
+/// Opens the companion window for `req` off the webview's callback
+/// (opening reads state and builds a window).
+fn spawn_companion(
+    app: &AppHandle,
+    shared: &Arc<Shared>,
+    project: String,
+    req: crate::companion_window::CompanionRequest,
+) {
+    let (app, shared) = (app.clone(), Arc::clone(shared));
+    let _ = std::thread::Builder::new()
+        .name("itervox-companion".into())
+        .spawn(move || super::open_companion_window(&app, &shared, &project, req));
+}
+
+/// Opens `url` in the person's browser; a failure is only logged (the
+/// click simply did nothing before this existed).
+fn open_link_in_browser(url: &str) {
+    if let Err(e) = crate::platform::open_web_url(url) {
+        eprintln!("itervox desktop: could not open {url}: {e}");
+    }
+}
+
+/// A project's dashboard webview.
+///
+/// - The dashboard's request for an issue's companion window
+///   ([`crate::companion_window::companion_request`], on the origin the
+///   webview's token script is bound to) opens that window for the project
+///   the webview shows at the time.
+/// - A link to another site (a Linear or GitHub issue, a pull request) opens
+///   in the browser instead of replacing the dashboard
+///   ([`crate::dashboard::link_target`]).
+/// - A page that asks for a new window (`target="_blank"`, `window.open`,
+///   which the webview would otherwise drop): another site opens in the
+///   browser, the companion page opens the companion window, and any other
+///   dashboard page loads in place.
 fn dash_webview(
     app: &AppHandle,
     shared: &Arc<Shared>,
@@ -216,27 +255,59 @@ fn dash_webview(
     url: tauri::Url,
     init_script: Option<String>,
 ) -> WebviewBuilder<tauri::Wry> {
+    use crate::dashboard::{link_target, LinkTarget};
     let (nav_app, nav_shared, view) = (app.clone(), Arc::clone(shared), label.to_string());
-    let b = WebviewBuilder::new(label, WebviewUrl::External(url)).on_navigation(move |u| {
-        // The project and origin this webview shows now (a tab switch may
-        // have navigated it in place since it was built).
-        let shown = lock(&nav_shared.dash.windows)
-            .values()
-            .find(|w| w.view == view)
-            .and_then(|w| Some((w.project.clone(), w.origin.clone()?)));
-        let Some((project, origin)) = shown else {
-            return true;
-        };
-        let Some(req) = crate::companion_window::companion_request(&origin, u.as_str()) else {
-            return true;
-        };
-        let (app, shared) = (nav_app.clone(), Arc::clone(&nav_shared));
-        // Off the navigation callback: opening reads state and builds a window.
-        let _ = std::thread::Builder::new()
-            .name("itervox-companion".into())
-            .spawn(move || super::open_companion_window(&app, &shared, &project, req));
-        false
-    });
+    let (win_app, win_shared, win_view) = (app.clone(), Arc::clone(shared), label.to_string());
+    let b = WebviewBuilder::new(label, WebviewUrl::External(url))
+        .on_navigation(move |u| {
+            let Some((project, origin)) = shown_by(&nav_shared, &view) else {
+                return true;
+            };
+            if let Some(req) = crate::companion_window::companion_request(&origin, u.as_str()) {
+                spawn_companion(&nav_app, &nav_shared, project, req);
+                return false;
+            }
+            match link_target(Some(&origin), u.as_str()) {
+                LinkTarget::Stay => true,
+                LinkTarget::Browser => {
+                    open_link_in_browser(u.as_str());
+                    false
+                }
+            }
+        })
+        .on_new_window(move |u, _features| {
+            let shown = shown_by(&win_shared, &win_view);
+            let origin = shown.as_ref().map(|(_, o)| o.as_str());
+            if let Some((project, origin)) = &shown {
+                let req =
+                    crate::companion_window::companion_request(origin, u.as_str()).or_else(|| {
+                        crate::companion_window::companion_page_request(origin, u.as_str())
+                    });
+                if let Some(req) = req {
+                    spawn_companion(&win_app, &win_shared, project.clone(), req);
+                    return tauri::webview::NewWindowResponse::Deny;
+                }
+            }
+            match (link_target(origin, u.as_str()), origin) {
+                // The dashboard's own page: load it here.
+                (LinkTarget::Stay, Some(_))
+                    if crate::dashboard::origin_of(u.as_str()).is_some() =>
+                {
+                    if let Some(v) = win_app.get_webview(&win_view) {
+                        let _ = v.navigate(u);
+                    }
+                }
+                (LinkTarget::Browser, _) => open_link_in_browser(u.as_str()),
+                // No dashboard shown yet, or not an http(s) address: an
+                // http(s) one still goes to the browser, the rest nowhere.
+                _ => {
+                    if crate::dashboard::origin_of(u.as_str()).is_some() {
+                        open_link_in_browser(u.as_str());
+                    }
+                }
+            }
+            tauri::webview::NewWindowResponse::Deny
+        });
     match init_script {
         Some(s) => b.initialization_script(s),
         None => b,

@@ -208,6 +208,33 @@ pub fn companion_request(origin: &str, url: &str) -> Option<CompanionRequest> {
     Some(CompanionRequest { identifier, mode })
 }
 
+/// The companion request behind a page asking for `/companion/<id>` (the
+/// dashboard's `companionHref`, opened in a new window when the page does
+/// not know it runs in the app) on the same `origin`; `None` otherwise.
+pub fn companion_page_request(origin: &str, url: &str) -> Option<CompanionRequest> {
+    if origin_of(url).as_deref() != Some(origin) {
+        return None;
+    }
+    let rest = url.split_once("://").map(|(_, r)| r)?;
+    let path_and_query = &rest[rest.find('/')?..];
+    let path_and_query = path_and_query.split('#').next().unwrap_or("");
+    let (path, query) = path_and_query
+        .split_once('?')
+        .unwrap_or((path_and_query, ""));
+    let id = path.strip_prefix("/companion/")?.trim_end_matches('/');
+    if id.contains('/') {
+        return None;
+    }
+    let identifier = percent_decode(id).filter(|i| valid_identifier(i))?;
+    let mode = query
+        .split('&')
+        .find_map(|p| p.strip_prefix("mode="))
+        .and_then(percent_decode)
+        .as_deref()
+        .and_then(Mode::parse);
+    Some(CompanionRequest { identifier, mode })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -530,6 +557,41 @@ mod tests {
                 crate::dashboard::DESKTOP_FEATURES_GLOBAL
             )),
             "{s}"
+        );
+    }
+
+    #[test]
+    fn the_companion_page_in_a_new_window_is_the_companion_window() {
+        let o = "http://127.0.0.1:8090";
+        assert_eq!(
+            companion_page_request(o, "http://127.0.0.1:8090/companion/ENG-7?mode=review"),
+            Some(CompanionRequest {
+                identifier: "ENG-7".into(),
+                mode: Some(Mode::Review)
+            })
+        );
+        assert_eq!(
+            companion_page_request(o, "http://127.0.0.1:8090/companion/ENG-7/"),
+            Some(CompanionRequest {
+                identifier: "ENG-7".into(),
+                mode: None
+            })
+        );
+        assert_eq!(
+            companion_page_request(o, "http://127.0.0.1:8091/companion/ENG-7"),
+            None
+        );
+        assert_eq!(
+            companion_page_request(o, "http://127.0.0.1:8090/companion/"),
+            None
+        );
+        assert_eq!(
+            companion_page_request(o, "http://127.0.0.1:8090/companion/a/b"),
+            None
+        );
+        assert_eq!(
+            companion_page_request(o, "http://127.0.0.1:8090/issues"),
+            None
         );
     }
 }

@@ -26,6 +26,26 @@ pub fn origin_of(base_url: &str) -> Option<String> {
     Some(format!("{scheme}://{authority}"))
 }
 
+/// Where a dashboard webview showing `origin` sends a link to `url`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// Load it in the webview: the dashboard's own pages, and anything
+    /// that is not an http(s) address (about:blank, data:, blob:).
+    Stay,
+    /// Open it in the person's browser: a tracker issue, a pull request,
+    /// any other site. The app never shows another site in its window.
+    Browser,
+}
+
+/// [`LinkTarget`] for `url` while the webview shows `origin` (`None` while
+/// a new webview loads its first page, which stays).
+pub fn link_target(origin: Option<&str>, url: &str) -> LinkTarget {
+    match (origin, origin_of(url)) {
+        (Some(shown), Some(o)) if o != shown => LinkTarget::Browser,
+        _ => LinkTarget::Stay,
+    }
+}
+
 /// The address "Open in Browser" opens: the dashboard at `base` carrying
 /// `token` as `?token=`, exactly as `itervox open` builds it
 /// (cmd/itervox/open_cmd.go, `dashboardLoginURL`): `base` without its
@@ -339,5 +359,35 @@ mod tests {
         ))
         .expect("web/src/hooks/useUrlState.ts");
         assert!(src.contains("new URLSearchParams(location.search).get('issue')"));
+    }
+
+    #[test]
+    fn links_to_another_site_open_in_the_browser() {
+        let o = Some("http://127.0.0.1:8090");
+        assert_eq!(
+            link_target(o, "https://linear.app/acme/issue/ENG-1"),
+            LinkTarget::Browser
+        );
+        assert_eq!(
+            link_target(o, "https://github.com/acme/app/pull/12"),
+            LinkTarget::Browser
+        );
+        // Another daemon on this machine is another site too.
+        assert_eq!(
+            link_target(o, "http://127.0.0.1:8091/"),
+            LinkTarget::Browser
+        );
+        // The dashboard's own pages stay.
+        assert_eq!(
+            link_target(o, "http://127.0.0.1:8090/issues?state=review"),
+            LinkTarget::Stay
+        );
+        // Not an http(s) address, or no page shown yet: stays.
+        assert_eq!(link_target(o, "about:blank"), LinkTarget::Stay);
+        assert_eq!(
+            link_target(o, "blob:http://127.0.0.1:8090/x"),
+            LinkTarget::Stay
+        );
+        assert_eq!(link_target(None, "https://linear.app/x"), LinkTarget::Stay);
     }
 }

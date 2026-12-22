@@ -9,9 +9,15 @@ Each release has its own section, newest first. Changes merged since the last ta
 
 ## [Unreleased]
 
+## [0.3.5] — Unreleased
+
 ### Changed
 
 - **Install Command-Line Tool… fixes what is in its way, after asking.** When another `itervox` sits where the app wants its link (Homebrew's, an older install, a binary you built), the dialog now says which one it is (it reads the file for itervox's module path and never runs it) and offers **Replace**: the old file moves to the Trash (on Linux to `~/.local/share/itervox/replaced/`) and the app's link takes its place. A file that is not itervox is still never offered. On a Mac where `/usr/local/bin` is not writable and nothing else worked, it offers **Install as Administrator** (macOS asks for the password). After installing, it names another `itervox` that comes first on the terminal's PATH (the login shell's, not the app's) and how to remove it. The error lists one problem per location, on its own line, instead of one run-on sentence. The install runs off the main thread, so reading the shell's PATH or waiting for the password never blocks the menu.
+
+### Fixed
+
+- **Desktop app: links leave the app.** A link to another site in a project's dashboard (a Linear or GitHub issue, a pull request) used to load inside the app's window, replacing the dashboard. It now opens in your browser. A link that asks for a new window (**View in tracker**, a pull request from the command palette), which the app's webview dropped without a word, now opens in the browser too; the companion page asked for that way opens the companion window, and any other dashboard page loads in place.
 
 ## [0.3.4] — 2026-12-22
 
