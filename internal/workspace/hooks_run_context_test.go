@@ -77,3 +77,26 @@ func TestBeforeRemoveKnowsItsIssueAndBranch(t *testing.T) {
 	require.NoError(t, mgr.RemoveWorkspace(ctx, "ENG-2", ""))
 	assert.Equal(t, "ENG-2|-|-|-|-|-|-", readHookOutput(t, out), "cleanup outside a run: the issue only")
 }
+
+// TestNeedsPersonHookEnv (#387): an after_run hook reads the needs-person
+// item its turn raised, kind and text (multi-line text intact); an
+// inherited value never reaches a hook whose turn raised none; an item
+// missing its kind or text sets nothing.
+func TestNeedsPersonHookEnv(t *testing.T) {
+	t.Setenv(HookEnvNeedsPersonKind, "stale-kind")
+	t.Setenv(HookEnvNeedsPersonText, "stale-text")
+	dir := t.TempDir()
+	out := filepath.Join(t.TempDir(), "env.txt")
+	script := `printf '%s|%s' "${ITERVOX_NEEDS_PERSON_KIND--}" "${ITERVOX_NEEDS_PERSON_TEXT--}" > '` + out + `'`
+
+	ctx := WithHookEnv(context.Background(), NeedsPersonHookEnv("product", "Keep the old default?\nOr change it?")...)
+	require.NoError(t, RunHook(ctx, script, dir, 5000))
+	assert.Equal(t, "product|Keep the old default?\nOr change it?", readHookOutput(t, out))
+
+	require.NoError(t, RunHook(context.Background(), script, dir, 5000))
+	assert.Equal(t, "-|-", readHookOutput(t, out), "no item: nothing inherited")
+
+	assert.Empty(t, NeedsPersonHookEnv("", "text"))
+	assert.Empty(t, NeedsPersonHookEnv("product", ""))
+	assert.Equal(t, []string{"ITERVOX_NEEDS_PERSON_KIND=owner", "ITERVOX_NEEDS_PERSON_TEXT=t"}, NeedsPersonHookEnv("owner", "t"))
+}

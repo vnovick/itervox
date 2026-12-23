@@ -1037,7 +1037,11 @@ type Config struct {
 	// request, with one run per PR at a time, coalesced events and round
 	// caps. Validated against Automations at load. Load-time and read-only
 	// after it (NOT in the cfgMu allowlist).
-	PRLanes        []PRLaneConfig
+	PRLanes []PRLaneConfig
+	// NeedsPerson is needs_person (#387): the kinds a run's needs-person
+	// marker may name, and whom each is for. Load-time and read-only after
+	// it (NOT in the cfgMu allowlist).
+	NeedsPerson    NeedsPersonConfig
 	PromptTemplate string
 	// FrontMatter reports the layered keys WORKFLOW.md's front matter still
 	// sets: deprecated (they move to the settings files) and in conflict
@@ -1451,6 +1455,11 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 
 	// Related work (docs/design/manager.md §3)
 	cfg.Related = parseRelatedConfig(nestedMap(raw, "related"))
+
+	// Needs-person kinds (#387)
+	if cfg.NeedsPerson, err = parseNeedsPersonConfig(nestedMap(raw, "needs_person")); err != nil {
+		return nil, err
+	}
 
 	// Sessions (#178)
 	cfg.Sessions = parseSessionsConfig(nestedMap(raw, "sessions"))

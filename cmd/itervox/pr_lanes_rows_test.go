@@ -37,7 +37,11 @@ func TestSnapshotCarriesNeedsPersonAndPRLanes(t *testing.T) {
   "any": {"identifier": "ENG-1", "issue_id": "issue-1", "kind": "ci", "text": "`+text+`", "pr_url": "`+lanePRURL+`",
     "head_sha": "h3abcdef9", "raised_at": "`+raised+`", "source": "pr_lane_cap"},
   "seen": {"identifier": "ENG-1", "issue_id": "issue-1", "kind": "review", "text": "dismissed already", "pr_url": "`+lanePRURL+`",
-    "head_sha": "h3abcdef9", "raised_at": "2026-10-22T08:00:00Z", "source": "pr_lane_cap", "dismissed_at": "2026-10-22T08:30:00Z"}}}`), 0o600))
+    "head_sha": "h3abcdef9", "raised_at": "2026-10-22T08:00:00Z", "source": "pr_lane_cap", "dismissed_at": "2026-10-22T08:30:00Z"},
+  "told": {"identifier": "ENG-1", "issue_id": "issue-1", "kind": "owner", "text": "answered already", "run_id": "run-2",
+    "raised_at": "2026-10-22T08:10:00Z", "source": "run_output", "answered_at": "2026-10-22T08:40:00Z"},
+  "asks": {"identifier": "ENG-1", "issue_id": "issue-1", "kind": "product", "text": "Keep the old default?", "run_id": "run-3",
+    "raised_at": "2026-10-22T09:30:00Z", "source": "run_output"}}}`), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "pr_lanes.json"), []byte(`{"version": 1, "lanes": {
   "pr-fix|`+lanePRURL+`": {"lane": "pr-fix", "pr_url": "`+lanePRURL+`", "issue_id": "issue-1", "identifier": "ENG-1",
     "rounds": {"ci": 2}, "rounds_total": 2, "last_head": "h3abcdef9", "own_head": "h3abcdef9", "heads": ["h1", "h2", "h3abcdef9"],
@@ -71,15 +75,19 @@ func TestSnapshotCarriesNeedsPersonAndPRLanes(t *testing.T) {
 	var got server.StateSnapshot
 	require.Eventually(t, func() bool {
 		got = snap()
-		return len(got.NeedsPerson) == 1 && len(got.PRLanes) == 1
-	}, 5*time.Second, 10*time.Millisecond, "the fixture loaded; the item dismissed already has no row")
+		return len(got.NeedsPerson) == 2 && len(got.PRLanes) == 1
+	}, 5*time.Second, 10*time.Millisecond, "the fixture loaded; the items dismissed or answered already have no row")
 
-	item := got.NeedsPerson[0]
+	item, asks := got.NeedsPerson[0], got.NeedsPerson[1]
 	assert.NotEmpty(t, item.Key)
 	assert.Equal(t, server.NeedsPersonRow{Key: item.Key, Identifier: "ENG-1", Kind: "ci", Text: text, PRURL: lanePRURL,
 		HeadSHA: "h3abcdef9", RaisedAt: time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC), Source: "pr_lane_cap"}, item)
+	assert.Equal(t, server.NeedsPersonRow{Key: asks.Key, Identifier: "ENG-1", Kind: "product", Text: "Keep the old default?",
+		RunID: "run-3", RaisedAt: time.Date(2026, 10, 22, 9, 30, 0, 0, time.UTC), Source: "run_output"}, asks, "#387: a run's item names its run")
 	assert.Equal(t, []server.NeedsYouRow{{Kind: server.NeedsYouNeedsPerson, Identifier: "ENG-1", Project: "web-app",
-		Summary: text, WaitingSince: raised, Key: item.Key}}, got.NeedsYou)
+		Summary: text, WaitingSince: raised, Key: item.Key, PersonKind: "ci"},
+		{Kind: server.NeedsYouNeedsPerson, Identifier: "ENG-1", Project: "web-app", SessionID: "run-3",
+			Summary: "Keep the old default?", WaitingSince: "2026-10-22T09:30:00Z", Key: asks.Key, PersonKind: "product"}}, got.NeedsYou)
 	assert.Equal(t, server.PRLaneRow{Lane: "pr-fix", PRURL: lanePRURL, Identifier: "ENG-1", Rounds: map[string]int{"ci": 2},
 		RoundsTotal: 2, LastHead: "h3abcdef9", OwnHead: "h3abcdef9", CappedEvents: 1,
 		UpdatedAt: time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)}, got.PRLanes[0], "the last run was on another head")
@@ -89,9 +97,20 @@ func TestSnapshotCarriesNeedsPersonAndPRLanes(t *testing.T) {
 	require.NoError(t, adapter.DismissNeedsPerson("ENG-1", item.Key))
 	require.Eventually(t, func() bool {
 		got = snap()
-		return len(got.NeedsPerson) == 0 && len(got.NeedsYou) == 0
+		return len(got.NeedsPerson) == 1 && len(got.NeedsYou) == 1
 	}, 5*time.Second, 10*time.Millisecond, "the dismissal hides the item and its Needs you row")
 	assert.ErrorIs(t, adapter.DismissNeedsPerson("ENG-1", item.Key), server.ErrNeedsPersonNotFound, "dismissed already")
+
+	// #387: the adapter's answer (server.NeedsPersonAnswerer) maps the
+	// orchestrator's refusals to the server's, and hides the item.
+	assert.ErrorIs(t, adapter.AnswerNeedsPerson("ENG-1", asks.Key, " "), server.ErrNeedsPersonAnswer)
+	assert.ErrorIs(t, adapter.AnswerNeedsPerson("ENG-1", "not-a-key", "Keep it."), server.ErrNeedsPersonNotFound)
+	require.NoError(t, adapter.AnswerNeedsPerson("ENG-1", asks.Key, "Keep it."))
+	require.Eventually(t, func() bool {
+		got = snap()
+		return len(got.NeedsPerson) == 0 && len(got.NeedsYou) == 0
+	}, 5*time.Second, 10*time.Millisecond, "the answer hides the item and its Needs you row")
+	assert.ErrorIs(t, adapter.AnswerNeedsPerson("ENG-1", asks.Key, "again"), server.ErrNeedsPersonNotFound, "answered already")
 }
 
 // TestSetAutomationsRefusesToDropALaneAutomation (#389): an automations

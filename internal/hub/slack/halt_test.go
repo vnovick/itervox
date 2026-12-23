@@ -424,3 +424,23 @@ func TestSlackStopBlockLogsWhyItIsMissing(t *testing.T) {
 	assert.False(t, hasAction(r.lastPost(), actionStop))
 	assert.Regexp(t, missing+`: it could not be signed" project=alpha issue=ENG-2 error=`, r.logs.String())
 }
+
+// TestSlackNeedsPersonMentionsWhomTheKindIsFor (#387): a needs-person post
+// whose kind needs_person.kinds names someone for mentions a Slack user
+// (<@U…>) or user group (<!subteam^S…>), and names anyone else as escaped
+// text; a post that names nobody has no such line.
+func TestSlackNeedsPersonMentionsWhomTheKindIsFor(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.DefaultChannel = "C0OPS" }, "alpha")
+	for _, tc := range []struct{ mention, want string }{
+		{"U0123ABCD", "For <@U0123ABCD>"},
+		{"S0456EFGH", "For <!subteam^S0456EFGH>"},
+		{"release & owner", "For release &amp; owner"},
+	} {
+		n := needsPersonNotification("alpha", "ENG-3")
+		n.Mention = tc.mention
+		r.send(n)
+		assert.Contains(t, fmt.Sprint(r.lastPost().Blocks), tc.want, tc.mention)
+	}
+	r.send(needsPersonNotification("alpha", "ENG-3"))
+	assert.NotContains(t, fmt.Sprint(r.lastPost().Blocks), "For ", "nobody named")
+}

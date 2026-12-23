@@ -32,7 +32,7 @@ blocked_by, branch_name, …) and the `attempt` counter on retries.
 ## Settings files and WORKFLOW.md (#239)
 
 The runtime sections — `agent`, `automations`, `dependencies`, `hooks`, `hub`,
-`polling`, `pr_lanes`, `server`, `tracker` and `workspace` — are layered
+`needs_person`, `polling`, `pr_lanes`, `server`, `tracker` and `workspace` — are layered
 settings. Each can
 live in three JSONC files with one published schema
 (`https://itervox.dev/schema/settings.schema.json`, `itervox config schema`):
@@ -555,7 +555,8 @@ whatever the run's outcome, counted once per kind among its events. Every
 head an Itervox run's exit reports (the head it left and the commits it made,
 also when it failed or stalled) is Itervox's own. A new head that no Itervox
 run left, seen while no run of the issue is live, is a person's push: it
-resets the counts. Needs-person items come only from the round cap. The lane's run gets `trigger.events`,
+resets the counts. Needs-person items also come from a run's output (the
+needs-person marker, see "Needs-person marker" below). The lane's run gets `trigger.events`,
 `trigger.round`, `trigger.rounds_by_kind` and `trigger.previous_runs_on_head`.
 State persists in `pr_lanes.json` and `needs_person.json` (daemon log
 directory). An undefined rule, a rule in two lanes, or a rule with another
@@ -806,6 +807,11 @@ operator's gate (e.g. `make test`) to pass — not just the agent's clean exit.
 | `after_run_required` | bool | `false` | When `true`, a failing final `after_run` hook blocks the unit from completing (per-unit gate) |
 | `before_remove` | string | `""` | Shell script run before the workspace is removed (auto-clear) |
 
+`after_run` also reads `ITERVOX_NEEDS_PERSON_KIND` and
+`ITERVOX_NEEDS_PERSON_TEXT`: the first needs-person item (#387) the turn's
+final message raised, unset when it raised none (see "Needs-person marker"
+below).
+
 ```yaml
 hooks:
   timeout_ms: 60000
@@ -972,6 +978,51 @@ the tracker keeps rejecting the question (a locked or deleted issue, a token
 without comment scope), the issue's later tracker writes wait behind it in the
 outbox and the daemon logs one warning once the entry is degraded — retry or
 discard it from the Outbox panel.
+
+---
+
+## Needs-person marker (#387)
+
+A run that finished its own work and leaves **one item** for a person,
+while its issue must stay eligible to run, prints the marker on its own line
+with the item on the lines right after it:
+
+```text
+<!-- itervox:needs-person kind="product" -->
+Scope question on finding 4 in PR #12: keep the old default or change it?
+```
+
+Parsed strictly (`agent.ParseNeedsPersonMarkers`, `internal/agent/needs_person.go`)
+from each turn's final message: the whole line must match; `kind` is
+optional (default `other`), quoted or bare, `[A-Za-z][A-Za-z0-9_-]{0,31}`,
+read in lower case; the text runs to the first blank line, fence or other
+`<!-- itervox:` marker, is cut at 1,000 characters and redacted; fenced
+markers and markers with no text raise nothing; at most five items per
+message. The item's question never pauses the issue (the input-required
+fallback detector skips it); a message that also has `needs-input` still
+pauses. The run's exit raises a needs-person item in **Needs you** (issue,
+run, kind, text), keyed by (issue, kind, text hash, PR head the worker
+measured when the run had a pull request): a later run raising the same item
+at the same head adds nothing. It clears when a person answers it
+(`POST /api/v1/issues/{identifier}/needs-person/{key}/answer`, which posts the
+answer on the issue as an itervox comment) or dismisses it (both keep it
+hidden so it is not raised again for that head, across a restart:
+`needs_person.json`), when a new head replaces the one it names (a later
+run's exit, a `pr_synchronized` event, a PR lane), or when the issue turns
+terminal. The `needs_person` feed event carries the kind, run, PR and
+`mention`, never the text. The template that teaches agents the marker is
+`internal/templates/human_input.md`.
+
+### `needs_person`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `kinds` | object | `{}` | Kind (lower case letters, digits, `_`, `-`, starting with a letter, ≤ 32) to whom its items are for (≤ 64 characters, no control characters, `<` or `>`). A Slack user (`U…`, `W…`) or user group (`S…`) ID is mentioned by the hub's Slack message; anything else is a label ("for release owner"). Empty: any kind is accepted, nobody named. Set: an unlisted kind is recorded as `other`. A malformed entry fails the load. Load-time. |
+
+```jsonc
+// .itervox/settings.jsonc
+"needs_person": {"kinds": {"product": "U0123ABCD", "architecture": "S0456EFGH", "owner": "release owner"}}
+```
 
 ---
 

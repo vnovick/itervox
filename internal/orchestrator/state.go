@@ -179,6 +179,8 @@ type OrchestratorEvent struct { //nolint:revive
 	// Actor names who sent an EventProvideInput / EventDismissInput (the
 	// API principal, FeedPayload.Actor); empty when unknown.
 	Actor string
+	// NeedsPersonKey is the item an EventAnswerNeedsPerson answers (#387).
+	NeedsPersonKey string
 	// guardrail is the payload of EventGuardrailApproval (#204).
 	guardrail *guardrailApprovalEvent
 	// guardrailLane is the payload of EventGuardrailLane (guardrails.lanes).
@@ -471,6 +473,11 @@ type RunEntry struct {
 	// on every exit of a run that had a worktree branch (#389); empty when
 	// unknown.
 	HeadSHA string
+	// NeedsPerson are the needs-person items (#387) the run's output raised
+	// with the run-output marker (kinds as needs_person.kinds records them,
+	// text redacted). Only exits carry them; the event loop raises each as
+	// a NeedsPersonItem.
+	NeedsPerson []agent.NeedsPersonMarker
 	// HeadPRURL, StartHeadSHA and OwnHeads (#389, set with HeadSHA by the
 	// worker on every exit, whatever its outcome, of a run that had a
 	// worktree branch, when pr_lanes are configured): the pull request the

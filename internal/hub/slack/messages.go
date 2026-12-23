@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -247,6 +248,9 @@ func (c *Channel) render(ctx context.Context, n hub.Notification, channel string
 		head += "\n" + escape(n.Project)
 	}
 	msg.Blocks = append(msg.Blocks, section(head))
+	if n.Kind == hub.KindNeedsPerson && n.Mention != "" { // #387: whom the item's kind is for
+		msg.Blocks = append(msg.Blocks, section(mentionText(n.Mention)))
+	}
 	link := n.URL
 	var known *runContext
 	if n.Kind == hub.KindInputRequired || n.Kind == hub.KindGuardrailApproval {
@@ -491,6 +495,22 @@ func button(id, text, value, style string) block {
 }
 
 // escape makes text safe for mrkdwn: Slack's control characters only.
+// slackMentionRe is a Slack user (U…, W…) or user group (S…) ID.
+var slackMentionRe = regexp.MustCompile(`^[UWS][A-Z0-9]{2,30}$`)
+
+// mentionText is the line that names whom a needs-person item is for: a
+// Slack user or user group ID is mentioned, anything else is plain text.
+func mentionText(who string) string {
+	switch {
+	case !slackMentionRe.MatchString(who):
+		return "For " + escape(who)
+	case who[0] == 'S':
+		return "For <!subteam^" + who + ">"
+	default:
+		return "For <@" + who + ">"
+	}
+}
+
 func escape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }

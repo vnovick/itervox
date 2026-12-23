@@ -72,7 +72,7 @@ as every channel decide what is sent; Slack never routes on its own.
 | Drafted answer (`input_suggested`, on for Slack by default) | A reply in the question's thread: **Suggested answer**, its sources, and a reply box that opens with the draft. Press Enter to send it as it is, or change it first. See [The manager](/guides/manager/#slack). With [`drafts: personal`](#drafts-in-your-own-message-box-opt-in), an unsent draft in your own message box instead. |
 | Guardrail approval | The command the agent wants to run, with **Approve** and **Reject**. |
 | Pipeline change (a push held by [`guardrails.lanes.human`](/guides/lanes/)) | The request, a **Why this needs a person** list (file, line and rule for each reason), and **Approve** and **Reject**. Its dashboard link opens the issue's Lanes view. |
-| Needs a person (the issue keeps running) | A one-line summary with an **Open in dashboard** link. |
+| Needs a person (the issue keeps running) | A one-line summary with an **Open in dashboard** link. When the member's [`needs_person.kinds`](/configuration/#needs_person) names whom the item's kind is for, a **For …** line mentions that Slack user (`U…`) or user group (`S…`), or names anyone else as text. |
 | Run failed, review verdict, PR merged, ... | A one-line summary with an **Open in dashboard** link. |
 | Digest | One message listing every batched update. |
 

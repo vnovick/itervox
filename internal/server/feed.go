@@ -50,6 +50,9 @@ type FeedPayload struct {
 	Verdict string `json:"verdict,omitempty"`
 	PRURL   string `json:"prUrl,omitempty"`
 	Kind    string `json:"kind,omitempty"`
+	// Mention is whom needs_person.kinds names for a needs-person item's
+	// kind (needs_person, #387).
+	Mention string `json:"mention,omitempty"`
 	Via     string `json:"via,omitempty"`
 	// Actor names who answered an input or approval (operator and admin
 	// only: GET /api/v1/feed leaves it out below operator).

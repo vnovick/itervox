@@ -1096,6 +1096,27 @@ At run time the pack's skills are written into the worktree for the run (or list
 
 ---
 
+## needs_person
+
+A run that finished its own work can leave **one item** for a person with the `<!-- itervox:needs-person kind="..." -->` marker, while its issue stays eligible to run (#387; see [Leave an item for a person without stopping](/guides/needs-you/#leave-an-item-for-a-person-without-stopping)). `needs_person.kinds` lists the kinds a run may name and whom each one is for. A layered section; read at load time.
+
+```jsonc
+// .itervox/settings.jsonc
+"needs_person": {
+  "kinds": {
+    "product": "U0123ABCD",      // a Slack user: mentioned in the hub's Slack message
+    "architecture": "S0456EFGH", // a Slack user group
+    "owner": "release owner"     // anything else is a label
+  }
+}
+```
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `kinds` | object | `{}` | Kind to whom its items are for. A kind is lower case letters, digits, `_` and `-`, starting with a letter, at most 32 characters; the value is at most 64 characters with no control characters, `<` or `>` (an empty value lists the kind and names nobody). A Slack user (`U…`, `W…`) or user group (`S…`) ID is mentioned in the [Slack](/guides/slack/) message; any other value is shown as text ("for release owner") in every hub notification. Empty: any well-formed kind is accepted and nobody is named. Set: a marker whose kind is not listed is recorded as `other`. A malformed kind or value fails the load. |
+
+---
+
 ## pr_lanes
 
 A PR lane groups the automations that work on the same pull request (#389): one run per pull request at a time, the events that arrive close together (or during a run) coalesced into one run, and rounds counted per kind and capped. `pr_lanes` is a list section of the settings files (a file sets the whole list). Read at load time.
@@ -1121,7 +1142,7 @@ A PR lane groups the automations that work on the same pull request (#389): one 
 | `max_rounds` | object or int | unlimited | `{"default": n, "per_kind": {"<kind>": n}}`; a number sets `default`. A round is a lane run that left a new head (the worker reads the head before the run and when it ends, whatever its outcome), counted once per kind among its events. `0` is unlimited. |
 | `on_cap` | string | `needs_person` | The only value: a kind at its cap starts no run and raises one needs-person item per issue, pull request, kind and head. |
 
-A kind is a check's name in lower case for `pr_check_completed`, `review`, `conflict` and `push` for the other PR events, and the trigger type for any other trigger. A PR event's run is on the event's pull request; any other trigger on a rule in a lane uses the issue's managed pull request, and runs as before when the issue has none. A lane that names an undefined rule, a rule already in another lane, or a rule with another trigger, fails the load; a save of the automations that would remove a rule a lane names, or give it another trigger, is refused (`409 automation_in_pr_lane`). Every head an Itervox run's exit reports (the head it left and the commits it made, whatever its outcome) is Itervox's own and never resets the counts; needs-person items come only from the round cap. The lanes' state persists in `pr_lanes.json` and the needs-person items in `needs_person.json`, in the daemon log directory. See [PR lanes](/guides/automations/#pr-lanes).
+A kind is a check's name in lower case for `pr_check_completed`, `review`, `conflict` and `push` for the other PR events, and the trigger type for any other trigger. A PR event's run is on the event's pull request; any other trigger on a rule in a lane uses the issue's managed pull request, and runs as before when the issue has none. A lane that names an undefined rule, a rule already in another lane, or a rule with another trigger, fails the load; a save of the automations that would remove a rule a lane names, or give it another trigger, is refused (`409 automation_in_pr_lane`). Every head an Itervox run's exit reports (the head it left and the commits it made, whatever its outcome) is Itervox's own and never resets the counts; besides the round cap, a run's output raises needs-person items with the [`needs_person`](#needs_person) marker. The lanes' state persists in `pr_lanes.json` and the needs-person items in `needs_person.json`, in the daemon log directory. See [PR lanes](/guides/automations/#pr-lanes).
 
 ---
 
@@ -1313,6 +1334,7 @@ A hook inherits the daemon's environment (with `GIT_DIR`, `GIT_WORK_TREE` and th
 | `ITERVOX_RUN_ID` | The run's id, the one the dashboard and the API use (the same value an agent with `allowed_actions` gets) | every hook a run starts |
 | `ITERVOX_PROFILE` | The agent profile the run uses, when it is a named one | every hook a run starts |
 | `ITERVOX_RUN_OUTCOME` | How the turn before it ended: `succeeded`, `failed`, `input_required`, `cancelled` (the turn was interrupted while the run went on) or `timed_out` (`agent.turn_timeout_ms`, or no output for `agent.read_timeout_ms`) | `after_run` |
+| `ITERVOX_NEEDS_PERSON_KIND`, `ITERVOX_NEEDS_PERSON_TEXT` | The first needs-person item the turn's final message raised with the [`needs_person`](#needs_person) marker: its kind (as `needs_person.kinds` records it) and its text (secrets redacted). Unset when the turn raised none | `after_run` |
 | `ITERVOX_PORT` | The workspace's port from `workspace.port_range` ([Workspace setup](#workspace-setup)) | all, when it has one |
 | `ITERVOX_BIN`, `ITERVOX_API_TOKEN`, `ITERVOX_DAEMON_URL`, `ITERVOX_ACTION_TOKEN` | The daemon's own values, when its environment sets them | all |
 
@@ -1793,7 +1815,7 @@ GITHUB_TOKEN=ghp_xxxxxxxxxxxx
 
 ## Settings files (JSONC layers)
 
-Settings in the `agent`, `automations`, `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `packs`, `polling`, `pr_lanes`, `related`, `server`, `tracker` and `workspace` sections live in three JSONC files, so a default you use everywhere is set once (`tracker`, `hooks`, `dependencies` and `automations` joined the layered sections in #239; `memory`, `knowledge` and `packs` in v0.3.4; `pr_lanes` in #389). `packs[].override_permissions` and `packs[].cursor_approve_repo_mcps` are honoured only in the `local` layer; `true` in another layer stops the load with an error.
+Settings in the `agent`, `automations`, `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `needs_person`, `packs`, `polling`, `pr_lanes`, `related`, `server`, `tracker` and `workspace` sections live in three JSONC files, so a default you use everywhere is set once (`tracker`, `hooks`, `dependencies` and `automations` joined the layered sections in #239; `memory`, `knowledge` and `packs` in v0.3.4; `pr_lanes` in #389; `needs_person` in #387). `packs[].override_permissions` and `packs[].cursor_approve_repo_mcps` are honoured only in the `local` layer; `true` in another layer stops the load with an error.
 
 | Layer | File | Wins over |
 |-------|------|-----------|

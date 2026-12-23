@@ -56,6 +56,10 @@ type Notification struct {
 	RunID string `json:"runId,omitempty"`
 	// Seq is the event's hub seq (0 for a digest or a test).
 	Seq int64 `json:"seq,omitempty"`
+	// Mention is whom a needs-person item is for (#387): the member's
+	// needs_person.kinds value for the item's kind — a Slack user (U…, W…)
+	// or user group (S…) ID, which the Slack channel mentions, or a label.
+	Mention string `json:"mention,omitempty"`
 	// Items are a digest's events.
 	Items []Notification `json:"items,omitempty"`
 	TS    time.Time      `json:"ts"`
@@ -213,6 +217,11 @@ func eventNotification(channel, kind string, ev Event) Notification {
 		if kind := payloadWord(ev.Payload, "kind"); kind != "" {
 			n.Title += " (" + kind + ")"
 		}
+		// #387: whom the kind is for (needs_person.kinds), never the
+		// item's text.
+		if n.Mention = mentionWords(ev.Payload); n.Mention != "" {
+			n.Body = joinNonEmpty(" — ", ev.Project, "for "+n.Mention)
+		}
 	case KindHalted: // #375: who halted, why, and the workers it stopped
 		n.Title = "Daemon halted"
 		n.Body = joinNonEmpty(" — ", ev.Project, personWords(ev.Payload, "actor"), personWords(ev.Payload, "reason"),
@@ -275,6 +284,21 @@ func personWords(payload []byte, key string) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if utf8.RuneCountInString(s) > maxPersonWords {
 		s = string([]rune(s)[:maxPersonWords]) + "…"
+	}
+	return s
+}
+
+// maxMentionRunes caps a needs-person notification's Mention.
+const maxMentionRunes = 64
+
+// mentionWords is a needs_person payload's mention (#387): whitespace
+// collapsed, '<' and '>' dropped (no Slack markup), at most
+// maxMentionRunes runes, else "".
+func mentionWords(payload []byte) string {
+	s := strings.NewReplacer("<", "", ">", "").Replace(personWords(payload, "mention"))
+	s = strings.TrimSuffix(s, "…")
+	if utf8.RuneCountInString(s) > maxMentionRunes {
+		return ""
 	}
 	return s
 }

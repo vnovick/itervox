@@ -965,7 +965,15 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 
 		// after_run hook. Best-effort by default; the final turn's result
 		// becomes the per-unit gate when hooks.after_run_required is set.
-		lastAfterRunErr = o.runAfterHook(ctx, afterRunHook, hookTimeoutMs, wsPath, issue.ID, issue.Identifier, runLogID,
+		// #387: the needs-person items this turn's output raised go with the
+		// run's exit, and the first one to the after_run hook.
+		turnNeedsPerson := o.parseRunNeedsPerson(result)
+		addRunNeedsPerson(ctx, turnNeedsPerson)
+		hookCtx := ctx
+		if len(turnNeedsPerson) > 0 {
+			hookCtx = workspace.WithHookEnv(ctx, workspace.NeedsPersonHookEnv(turnNeedsPerson[0].Kind, turnNeedsPerson[0].Text)...)
+		}
+		lastAfterRunErr = o.runAfterHook(hookCtx, afterRunHook, hookTimeoutMs, wsPath, issue.ID, issue.Identifier, runLogID,
 			hookTurnOutcome(result, runErr), branchName)
 
 		// Track the current git branch after each turn so retried workers can
@@ -2315,6 +2323,7 @@ func (o *Orchestrator) deliverExit(ctx context.Context, issue domain.Issue, ev O
 	if ev.RunEntry != nil { // what governs the run, compared with its start (off the loop)
 		ev.RunEntry.PolicyChanged = o.runPolicyChanged(runFrom(ctx))
 		ev.RunEntry.ReviewerBlockReason = reviewerBlockFrom(ctx)
+		ev.RunEntry.NeedsPerson = runNeedsPersonFrom(ctx) // #387
 	}
 	// If the worker context is already cancelled (e.g. user-triggered pause via
 	// CancelIssue), the exit event must still reach the event loop so that

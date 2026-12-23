@@ -306,6 +306,10 @@ var SettingFields = []SettingField{
 		Label:       "Rate-limit reserve (%)",
 		Description: "Share of the tracker's request budget held back for writes. 0: off."},
 
+	// ── needs_person (#387) ────────────────────────────────────────────────
+	{Key: "needs_person.kinds", Type: TypeObject, Items: TypeString, Group: "Needs a person", Default: map[string]any{},
+		Label:       "Needs-person kinds",
+		Description: "Kind to whom its items are for: {\"product\": \"U0123ABCD\", \"architecture\": \"S0456EFGH\", \"owner\": \"release owner\"}. A Slack user (U…, W…) or user group (S…) ID is mentioned by the hub's Slack messages; anything else is a label. Empty: any kind is accepted. Set: a marker whose kind is not listed is recorded as other. Read at load time."},
 	// ── pr_lanes (#389) ────────────────────────────────────────────────────
 	{Key: "pr_lanes", Type: TypeArray, Items: TypeObject, Group: "PR lanes",
 		Label:       "PR lanes",

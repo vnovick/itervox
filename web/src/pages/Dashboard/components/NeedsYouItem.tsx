@@ -1,4 +1,5 @@
 import type {
+  useAnswerNeedsPerson,
   useDismissInput,
   useDismissNeedsPerson,
   useProvideInput,
@@ -8,6 +9,7 @@ import { PipelineChangeNotice } from '../../../components/itervox/PipelineChange
 import { RequireScope } from '../../../components/itervox/RequireScope';
 import { SuggestedAnswer } from '../../../components/itervox/SuggestedAnswer';
 import { plainButtonClass } from '../../../components/ui/button/buttonRecipe';
+import { FIELD_CLASS } from '../../../components/ui/Input/fieldClass';
 import { NEEDS_YOU_KIND_LABEL, isDecision } from '../../../lib/needsYou';
 import type { NeedsYouRow } from '../../../types/schemas';
 
@@ -37,6 +39,8 @@ export interface NeedsYouItemProps {
   dismissInput: ReturnType<typeof useDismissInput>;
   /** Dismisses a needs-person row (#389). */
   dismissNeedsPerson: ReturnType<typeof useDismissNeedsPerson>;
+  /** Answers a needs-person row (#387). */
+  answerNeedsPerson: ReturnType<typeof useAnswerNeedsPerson>;
   sending: boolean;
   dismissing: boolean;
 }
@@ -47,8 +51,9 @@ export interface NeedsYouItemProps {
 // with the same "approve" / "reject" provide-input answer the phone and
 // `itervox approve` send. A question with a drafted answer (suggest_input)
 // offers Send, Edit and Write your own; all three end in the same
-// provide-input reply. A needs-person row (#389) waits on no run: a person
-// reads it and dismisses it. Operator scope; the daemon enforces it.
+// provide-input reply. A needs-person row (#389, #387) waits on no run: a
+// person reads it and answers it (the daemon posts the answer on the issue)
+// or dismisses it. Operator scope; the daemon enforces it.
 export function NeedsYouItem({
   row,
   wait,
@@ -62,12 +67,14 @@ export function NeedsYouItem({
   provideInput,
   dismissInput,
   dismissNeedsPerson,
+  answerNeedsPerson,
   sending,
   dismissing,
 }: NeedsYouItemProps) {
   const id = row.identifier;
   const decision = isDecision(row.kind);
   const needsPerson = row.kind === 'needs-person';
+  const replyId = needsPerson ? `needs-you-reply-${id}-${row.key ?? ''}` : `needs-you-reply-${id}`;
   const suggestion = decision || needsPerson ? undefined : row.suggestion;
   // Edit keeps anything already typed; Write your own clears an untouched draft.
   const editSuggestion = () => {
@@ -89,7 +96,10 @@ export function NeedsYouItem({
           {wait ?? '—'}
         </span>
         <span className="text-theme-text font-mono text-xs font-medium">{id}</span>
-        <span className={KIND_PILL[row.kind]}>{NEEDS_YOU_KIND_LABEL[row.kind]}</span>
+        <span className={KIND_PILL[row.kind]}>
+          {NEEDS_YOU_KIND_LABEL[row.kind]}
+          {needsPerson && row.personKind ? ` · ${row.personKind}` : ''}
+        </span>
         <div className="min-w-0 flex-1">
           {row.title && <span className="text-theme-text-secondary mr-2 text-xs">{row.title}</span>}
           <span className="text-theme-text text-sm break-words">{row.summary}</span>
@@ -97,17 +107,30 @@ export function NeedsYouItem({
         <div className="flex flex-shrink-0 flex-wrap items-center gap-1.5">
           <RequireScope scope="operator">
             {needsPerson ? (
-              <button
-                type="button"
-                className={ACTION_BUTTON}
-                aria-label={`Dismiss ${id}`}
-                disabled={dismissing || !row.key}
-                onClick={() => {
-                  if (row.key) dismissNeedsPerson.mutate({ identifier: id, key: row.key });
-                }}
-              >
-                Dismiss
-              </button>
+              <>
+                <button
+                  type="button"
+                  className={PRIMARY_ACTION_BUTTON}
+                  aria-label={`Answer the item on ${id}`}
+                  aria-expanded={replyOpen}
+                  aria-controls={replyId}
+                  disabled={!row.key}
+                  onClick={onToggleReply}
+                >
+                  Answer
+                </button>
+                <button
+                  type="button"
+                  className={ACTION_BUTTON}
+                  aria-label={`Dismiss ${id}`}
+                  disabled={dismissing || !row.key}
+                  onClick={() => {
+                    if (row.key) dismissNeedsPerson.mutate({ identifier: id, key: row.key });
+                  }}
+                >
+                  Dismiss
+                </button>
+              </>
             ) : decision ? (
               <>
                 <button
@@ -139,7 +162,7 @@ export function NeedsYouItem({
                 className={PRIMARY_ACTION_BUTTON}
                 aria-label={suggestion ? `Write your own answer to ${id}` : `Answer ${id}`}
                 aria-expanded={replyOpen}
-                aria-controls={`needs-you-reply-${id}`}
+                aria-controls={replyId}
                 onClick={suggestion ? writeOwn : onToggleReply}
               >
                 {suggestion ? 'Write your own' : 'Answer'}
@@ -178,8 +201,44 @@ export function NeedsYouItem({
           </div>
         </RequireScope>
       )}
+      {replyOpen && needsPerson && row.key && (
+        <RequireScope scope="operator">
+          <form
+            id={replyId}
+            className="mt-2 space-y-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const message = draft.trim();
+              if (message && row.key)
+                answerNeedsPerson.mutate({ identifier: id, key: row.key, message });
+            }}
+          >
+            <textarea
+              aria-label={`Your answer to the item on ${id}`}
+              placeholder="Type your answer… (posted as a comment on the issue)"
+              className={`${FIELD_CLASS} rounded-[14px] py-2.5`}
+              rows={3}
+              maxLength={8000}
+              value={draft}
+              onChange={(e) => {
+                onDraftChange(e.target.value);
+              }}
+            />
+            <p className="text-theme-text-secondary text-xs">
+              The issue keeps running; its next run reads the answer.
+            </p>
+            <button
+              type="submit"
+              className={PRIMARY_ACTION_BUTTON}
+              disabled={sending || draft.trim() === ''}
+            >
+              Send answer
+            </button>
+          </form>
+        </RequireScope>
+      )}
       {replyOpen && !decision && !needsPerson && (
-        <div id={`needs-you-reply-${id}`} className="mt-2 space-y-2">
+        <div id={replyId} className="mt-2 space-y-2">
           <RequireScope scope="operator">
             <InputReplyBox
               identifier={id}

@@ -147,12 +147,18 @@ const (
 	HookEnvRunID           = "ITERVOX_RUN_ID"
 	HookEnvProfile         = "ITERVOX_PROFILE"
 	HookEnvRunOutcome      = "ITERVOX_RUN_OUTCOME"
+	// HookEnvNeedsPersonKind / HookEnvNeedsPersonText are the first
+	// needs-person item (#387) the turn before an after_run hook raised:
+	// its kind and its text. Unset when the turn raised none.
+	HookEnvNeedsPersonKind = "ITERVOX_NEEDS_PERSON_KIND"
+	HookEnvNeedsPersonText = "ITERVOX_NEEDS_PERSON_TEXT"
 )
 
 // hookRunContextKeys are the run context variables above.
 var hookRunContextKeys = []string{
 	HookEnvIssueIdentifier, HookEnvIssueID, HookEnvIssueURL, HookEnvBranch,
 	HookEnvRunID, HookEnvProfile, HookEnvRunOutcome,
+	HookEnvNeedsPersonKind, HookEnvNeedsPersonText,
 }
 
 // How the turn before an after_run hook ended (ITERVOX_RUN_OUTCOME).
@@ -179,6 +185,16 @@ func RunHookEnv(runID, profile string) []string {
 // OutcomeHookEnv is how the turn before an after_run hook ended (#377).
 func OutcomeHookEnv(outcome string) []string {
 	return hookVars(HookEnvRunOutcome, outcome)
+}
+
+// NeedsPersonHookEnv is the needs-person item (#387) the turn before an
+// after_run hook raised: its kind and text, or nil when kind or text is
+// empty.
+func NeedsPersonHookEnv(kind, text string) []string {
+	if kind == "" || text == "" {
+		return nil
+	}
+	return hookVars(HookEnvNeedsPersonKind, kind, HookEnvNeedsPersonText, text)
 }
 
 // hookVars turns name, value pairs into NAME=value entries, leaving out an

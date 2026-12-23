@@ -2073,6 +2073,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 	case EventDismissNeedsPerson: // #389
 		applyDismissNeedsPerson(&state, ev, time.Now())
 
+	case EventAnswerNeedsPerson: // #387
+		o.applyAnswerNeedsPerson(&state, ev, time.Now())
+
 	case EventAckFailures: // CORE-175
 		applyFailureAck(&state, ev.Identifier, ev.AckUpTo)
 		if o.OnStateChange != nil {
@@ -2314,6 +2317,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			// a round); the head it left is itervox's own.
 			o.settlePRLaneExit(&state, finished.PRLane, cmp.Or(finished.ID, ev.RunID), ev.RunEntry, time.Now())
 		}
+		// #387: the items the run's output left for a person; the issue
+		// stays eligible to run.
+		o.raiseRunNeedsPerson(&state, ev.RunEntry, cmp.Or(finished.ID, ev.RunID), time.Now())
 		// #136: a run's spend is final at its exit. The exit carries the
 		// run's final usage, which settles what the progress updates did not
 		// (a failed turn sends none; a dropped update loses its counts) —

@@ -266,7 +266,7 @@ describe('NeedsYouLane', () => {
       );
     }
 
-    it('shows the sentence with Dismiss only, beside a question of the same issue', async () => {
+    it('shows the sentence with Answer and Dismiss, beside a question of the same issue', async () => {
       const { container } = render(<NeedsYouLane onSelectIssue={vi.fn()} />, {
         snapshot: personSnap(),
       });
@@ -277,6 +277,7 @@ describe('NeedsYouLane', () => {
       expect(person.getByText('Needs a person')).toHaveClass('pill');
       expect(person.getByText(ITEM.summary)).toBeInTheDocument();
       expect(person.queryByRole('button', { name: 'Answer ENG-12' })).toBeNull();
+      expect(person.getByRole('button', { name: 'Answer the item on ENG-12' })).toBeInTheDocument();
       expect(person.queryByRole('button', { name: 'Approve ENG-12' })).toBeNull();
       expect(person.getByRole('button', { name: 'Open ENG-12' })).toBeInTheDocument();
       expect(await axeViolations(container)).toEqual([]);
@@ -290,12 +291,54 @@ describe('NeedsYouLane', () => {
       expect(within(items[0]).getByRole('button', { name: 'Answer ENG-12' })).toBeInTheDocument();
     });
 
-    it('shows a viewer the item without Dismiss', () => {
+    it('shows a viewer the item without Answer or Dismiss', () => {
       render(<NeedsYouLane onSelectIssue={vi.fn()} />, {
         snapshot: personSnap({ callerScope: 'viewer' }),
       });
       expect(screen.getByText(ITEM.summary)).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Dismiss ENG-12' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Answer the item on ENG-12' })).toBeNull();
+    });
+
+    it('answers a run-raised item (#387) with its own box, apart from the question', async () => {
+      const RAISED: NeedsYouRow = {
+        kind: 'needs-person',
+        identifier: 'ENG-12',
+        summary: 'Scope question on finding 4: keep the old default or change it?',
+        waitingSince: '2026-10-22T11:30:00Z',
+        sessionId: 'run-9',
+        key: 'k2',
+        personKind: 'product',
+      };
+      const { container } = render(<NeedsYouLane onSelectIssue={vi.fn()} />, {
+        snapshot: snap({ needsYou: [...rows(), RAISED] }),
+      });
+      const items = screen.getAllByTestId('needs-you-item-ENG-12');
+      const person = within(items[1]);
+      expect(person.getByText('Needs a person · product')).toHaveClass('pill');
+      expect(person.getByText(RAISED.summary)).toBeInTheDocument();
+
+      fireEvent.click(person.getByRole('button', { name: 'Answer the item on ENG-12' }));
+      const box = person.getByRole('textbox', { name: 'Your answer to the item on ENG-12' });
+      expect(within(items[0]).queryByRole('textbox')).toBeNull();
+      const send = person.getByRole('button', { name: 'Send answer' });
+      expect(send).toBeDisabled();
+      expect(await axeViolations(container)).toEqual([]);
+      fireEvent.change(box, { target: { value: '  Keep the old default.  ' } });
+      fireEvent.click(send);
+      const answerCalls = () =>
+        mockFetch.mock.calls.filter(
+          ([u]) => urlOf(u) === '/api/v1/issues/ENG-12/needs-person/k2/answer',
+        );
+      await waitFor(() => {
+        expect(answerCalls()).toHaveLength(1);
+      });
+      expect(answerCalls()[0][1]?.method).toBe('POST');
+      expect(bodyOf(answerCalls()[0])).toEqual({ message: 'Keep the old default.' });
+      expect(provideCalls('ENG-12')).toHaveLength(0);
+      await waitFor(() => {
+        expect(person.queryByRole('textbox')).toBeNull();
+      });
     });
   });
 

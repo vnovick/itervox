@@ -15,33 +15,56 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/vnovick/itervox/internal/agent"
+	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/metrics"
+	"github.com/vnovick/itervox/internal/tracker"
 )
 
-// Needs-person items (#389): something that waits on a person without
-// pausing its issue. The issue stays eligible to run; dispatch never reads
-// these items. Their only source is a PR lane's round cap
-// (needsPersonSourcePRLaneCap), with a sentence the daemon writes itself,
-// never agent output: an agent's run cannot raise one (the run-output
-// marker proposed in #387 is not implemented). State.NeedsPerson is
-// event-loop state: raised by raiseNeedsPerson (deduplicated by key),
-// cleared by a new head on the pull request or the issue turning terminal;
-// bounded (maxNeedsPersonItems) and persisted to needs_person.json by the
-// ledger writer. A dismissal (EventDismissNeedsPerson) hides the item but
-// keeps it (DismissedAt), so the same item is not raised again for that
+// Needs-person items (#389, #387): something that waits on a person
+// without pausing its issue. The issue stays eligible to run; dispatch never
+// reads these items. Two sources: a PR lane's round cap
+// (needsPersonSourcePRLaneCap), with a sentence the daemon writes itself;
+// and a run's output (needsPersonSourceRunOutput, #387), the
+// <!-- itervox:needs-person kind="..." --> marker parsed strictly by
+// agent.ParseNeedsPersonMarkers on the worker (kind checked against
+// needs_person.kinds, text bounded and redacted) and carried by the run's
+// exit (RunEntry.NeedsPerson). State.NeedsPerson is event-loop state:
+// raised by raiseNeedsPerson (deduplicated by key), cleared by a new head
+// on the pull request (a PR lane's, a later run's exit, a pr_synchronized
+// event) or the issue turning terminal; bounded (maxNeedsPersonItems) and
+// persisted to needs_person.json by the ledger writer. A dismissal
+// (EventDismissNeedsPerson) or an answer (EventAnswerNeedsPerson, which
+// also posts the answer on the issue) hides the item but keeps it
+// (DismissedAt / AnsweredAt), so the same item is not raised again for that
 // head.
 
 // EventDismissNeedsPerson clears one needs-person item: Identifier is the
 // issue, Message the item's key. Sent by DismissNeedsPerson.
 const EventDismissNeedsPerson EventType = "DismissNeedsPerson"
 
+// EventAnswerNeedsPerson answers one needs-person item (#387): Identifier
+// is the issue, NeedsPersonKey the item's key, Message the answer. Sent by
+// AnswerNeedsPerson.
+const EventAnswerNeedsPerson EventType = "AnswerNeedsPerson"
+
 // FeedNeedsPerson is the feed event of a new needs-person item: the issue,
-// the item's kind and pull request. Never more text than the daemon's own
-// sentence.
+// the run, the item's kind, pull request and whom the kind is for
+// (needs_person.kinds). Never the item's text.
 const FeedNeedsPerson = "needs_person"
 
 // needsPersonSourcePRLaneCap marks an item a PR lane's round cap raised.
 const needsPersonSourcePRLaneCap = "pr_lane_cap"
+
+// needsPersonSourceRunOutput marks an item a run's output raised with the
+// needs-person marker (#387).
+const needsPersonSourceRunOutput = "run_output"
+
+// needsPersonAnswerMaxBytes bounds an answer to a needs-person item.
+const needsPersonAnswerMaxBytes = 8000
+
+// needsPersonQuoteMaxRunes bounds the item's text quoted above an answer.
+const needsPersonQuoteMaxRunes = 500
 
 // maxNeedsPersonItems bounds State.NeedsPerson; past it the oldest go.
 const maxNeedsPersonItems = 200
@@ -53,6 +76,10 @@ const needsPersonKindMaxRunes = 64
 // has no needs-person item with that key.
 var ErrNeedsPersonNotFound = errors.New("orchestrator: no such needs-person item")
 
+// ErrNeedsPersonAnswer is returned by AnswerNeedsPerson for an empty answer
+// or one longer than needsPersonAnswerMaxBytes.
+var ErrNeedsPersonAnswer = fmt.Errorf("orchestrator: a needs-person answer must be 1 to %d bytes", needsPersonAnswerMaxBytes)
+
 // NeedsPersonItem is one item that waits on a person (State.NeedsPerson).
 type NeedsPersonItem struct {
 	// Key is needsPersonKey(Identifier, Kind, Text, HeadSHA): the item's
@@ -60,24 +87,36 @@ type NeedsPersonItem struct {
 	Key        string `json:"key"`
 	IssueID    string `json:"issue_id,omitempty"`
 	Identifier string `json:"identifier"`
-	// Kind is what the item is about: for a round cap, the capped kind.
+	// Kind is what the item is about: for a round cap, the capped kind;
+	// for a run's marker, its kind (#387).
 	Kind string `json:"kind"`
-	// Text is the daemon's sentence for a person.
+	// Text is the daemon's sentence for a person, or the run's marker text
+	// (bounded, redacted).
 	Text string `json:"text"`
+	// RunID is the run whose output raised the item (#387); empty for a
+	// round cap.
+	RunID string `json:"run_id,omitempty"`
 	// PRURL / HeadSHA name the pull request and head the item is about.
 	PRURL    string    `json:"pr_url,omitempty"`
 	HeadSHA  string    `json:"head_sha,omitempty"`
 	RaisedAt time.Time `json:"raised_at"`
-	// Source is what raised the item ("pr_lane_cap").
+	// Source is what raised the item ("pr_lane_cap", "run_output").
 	Source string `json:"source"`
 	// DismissedAt is when a person dismissed the item. A dismissed item is
 	// shown nowhere, but stays until a new head or the issue's terminal
 	// state clears it, so raising it again adds nothing.
 	DismissedAt time.Time `json:"dismissed_at,omitzero"`
+	// AnsweredAt is when a person answered the item (#387); like a
+	// dismissed item, an answered one is shown nowhere but still dedupes.
+	AnsweredAt time.Time `json:"answered_at,omitzero"`
 }
 
 // dismissed reports whether a person dismissed the item.
 func (it NeedsPersonItem) dismissed() bool { return !it.DismissedAt.IsZero() }
+
+// Hidden reports whether a person dismissed or answered the item: it is
+// shown nowhere.
+func (it NeedsPersonItem) Hidden() bool { return it.dismissed() || !it.AnsweredAt.IsZero() }
 
 // needsPersonKey is an item's key: a digest of (issue, kind, text hash,
 // head), so the same item raised again is the same key.
@@ -140,12 +179,91 @@ func (o *Orchestrator) raiseNeedsPerson(state *State, item NeedsPersonItem) bool
 	state.NeedsPerson[item.Key] = item
 	for len(state.NeedsPerson) > maxNeedsPersonItems {
 		oldest := slices.MinFunc(slices.Collect(maps.Values(state.NeedsPerson)), func(a, b NeedsPersonItem) int {
-			return cmp.Or(boolOrder(b.dismissed(), a.dismissed()), a.RaisedAt.Compare(b.RaisedAt), strings.Compare(a.Key, b.Key))
+			return cmp.Or(boolOrder(b.Hidden(), a.Hidden()), a.RaisedAt.Compare(b.RaisedAt), strings.Compare(a.Key, b.Key))
 		})
 		delete(state.NeedsPerson, oldest.Key)
 	}
-	o.emitFeed(state, FeedNeedsPerson, item.Identifier, FeedPayload{Kind: item.Kind, PRURL: item.PRURL})
+	o.emitFeed(state, FeedNeedsPerson, item.Identifier, FeedPayload{Kind: item.Kind, PRURL: item.PRURL, RunID: item.RunID,
+		Mention: o.needsPersonMention(item.Kind)})
 	return true
+}
+
+// needsPersonMention is whom needs_person.kinds names for kind ("" when
+// nobody). needs_person is load-time config: read without cfgMu.
+func (o *Orchestrator) needsPersonMention(kind string) string {
+	if o.cfg == nil {
+		return ""
+	}
+	return o.cfg.NeedsPerson.Mention(kind)
+}
+
+// parseRunNeedsPerson is the needs-person items (#387) a turn's final
+// output raised (its result text, else its last assistant text): parsed
+// strictly by agent.ParseNeedsPersonMarkers, each kind as
+// needs_person.kinds records it, each text redacted. Worker goroutine;
+// needs_person is load-time config.
+func (o *Orchestrator) parseRunNeedsPerson(result agent.TurnResult) []agent.NeedsPersonMarker {
+	text := result.ResultText
+	if strings.TrimSpace(text) == "" {
+		text = result.LastText
+	}
+	var out []agent.NeedsPersonMarker
+	for _, m := range agent.ParseNeedsPersonMarkers(text) {
+		if o.cfg != nil {
+			m.Kind = o.cfg.NeedsPerson.NeedsPersonKind(m.Kind)
+		}
+		m.Text = strings.TrimSpace(logging.RedactString(m.Text))
+		if m.Text != "" && !slices.Contains(out, m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// raiseRunNeedsPerson raises the needs-person items a run's exit carries
+// (#387), keyed to the pull request and head the worker measured at the
+// exit, when it did. A head the exit names clears the run-output items
+// raised for the pull request's other heads first: the new head replaced
+// the one they name. Event loop only.
+func (o *Orchestrator) raiseRunNeedsPerson(state *State, exit *RunEntry, runID string, now time.Time) {
+	if exit == nil {
+		return
+	}
+	prURL := cmp.Or(exit.HeadPRURL, exit.PRURL)
+	head := ""
+	if prURL != "" {
+		head = exit.HeadSHA
+	}
+	if prURL != "" && head != "" {
+		o.clearRunNeedsPersonForPR(state, prURL, head)
+	}
+	for _, m := range exit.NeedsPerson {
+		if m.Kind == "" || m.Text == "" {
+			continue
+		}
+		if o.raiseNeedsPerson(state, NeedsPersonItem{
+			IssueID: exit.Issue.ID, Identifier: exit.Issue.Identifier, Kind: needsPersonKindLabel(m.Kind), Text: m.Text,
+			RunID: runID, PRURL: prURL, HeadSHA: head, RaisedAt: now, Source: needsPersonSourceRunOutput,
+		}) {
+			slog.Info("orchestrator: needs-person item raised by a run",
+				"identifier", exit.Issue.Identifier, "kind", m.Kind, "run_id", runID, "pr_url", prURL, "head_sha", head)
+		}
+	}
+}
+
+// clearRunNeedsPersonForPR drops the run-output needs-person items (#387)
+// about prURL raised for another head than head. Event loop only.
+func (o *Orchestrator) clearRunNeedsPersonForPR(state *State, prURL, head string) {
+	if prURL == "" || head == "" {
+		return
+	}
+	for key, item := range state.NeedsPerson {
+		if item.Source == needsPersonSourceRunOutput && item.PRURL == prURL && item.HeadSHA != "" && item.HeadSHA != head {
+			delete(state.NeedsPerson, key)
+			slog.Info("orchestrator: needs-person item cleared by a new head",
+				"identifier", item.Identifier, "kind", item.Kind, "pr_url", prURL, "head_sha", head)
+		}
+	}
 }
 
 // clearNeedsPersonForPR drops the needs-person items about prURL raised for
@@ -176,10 +294,8 @@ func pruneNeedsPerson(state *State, keep func(ident string) bool) {
 // dismissal to the event loop; a full event channel is ErrBusy. An item
 // dismissed already is not found. Safe from any goroutine.
 func (o *Orchestrator) DismissNeedsPerson(identifier, key string) error {
-	o.snapMu.RLock()
-	item, ok := o.lastSnap.NeedsPerson[key]
-	o.snapMu.RUnlock()
-	if !ok || item.dismissed() || !strings.EqualFold(item.Identifier, identifier) {
+	item, ok := o.publishedNeedsPerson(identifier, key)
+	if !ok {
 		return ErrNeedsPersonNotFound
 	}
 	select {
@@ -192,11 +308,86 @@ func (o *Orchestrator) DismissNeedsPerson(identifier, key string) error {
 	}
 }
 
+// publishedNeedsPerson is identifier's shown needs-person item key in the
+// published snapshot (never State). Safe from any goroutine.
+func (o *Orchestrator) publishedNeedsPerson(identifier, key string) (NeedsPersonItem, bool) {
+	o.snapMu.RLock()
+	item, ok := o.lastSnap.NeedsPerson[key]
+	o.snapMu.RUnlock()
+	if !ok || item.Hidden() || !strings.EqualFold(item.Identifier, identifier) {
+		return NeedsPersonItem{}, false
+	}
+	return item, true
+}
+
+// AnswerNeedsPerson answers identifier's needs-person item key (#387): the
+// event loop hides the item and posts the answer on the issue, under the
+// item's text, as an itervox comment (where the issue's next run reads it).
+// An empty answer or one past needsPersonAnswerMaxBytes is
+// ErrNeedsPersonAnswer; an unknown, hidden or another issue's item is
+// ErrNeedsPersonNotFound; a full event channel is ErrBusy. Safe from any
+// goroutine.
+func (o *Orchestrator) AnswerNeedsPerson(identifier, key, answer string) error {
+	answer = strings.TrimSpace(answer)
+	if answer == "" || len(answer) > needsPersonAnswerMaxBytes {
+		return ErrNeedsPersonAnswer
+	}
+	item, ok := o.publishedNeedsPerson(identifier, key)
+	if !ok {
+		return ErrNeedsPersonNotFound
+	}
+	select {
+	case o.events <- OrchestratorEvent{Type: EventAnswerNeedsPerson, Identifier: item.Identifier, NeedsPersonKey: key, Message: answer}:
+		return nil
+	default:
+		metrics.EventDropped() // CORE-045
+		slog.Warn("orchestrator: needs-person answer event channel full", "identifier", identifier)
+		return ErrBusy
+	}
+}
+
+// applyAnswerNeedsPerson handles EventAnswerNeedsPerson: it marks the item
+// answered (hidden, still deduplicating) and posts the answer on the issue
+// as an itervox comment, so it never reads as a reply to an input-required
+// question. A failed post loses only the tracker copy. Event loop only.
+func (o *Orchestrator) applyAnswerNeedsPerson(state *State, ev OrchestratorEvent, now time.Time) {
+	item, ok := state.NeedsPerson[ev.NeedsPersonKey]
+	if !ok || item.Hidden() || !strings.EqualFold(item.Identifier, ev.Identifier) {
+		return
+	}
+	item.AnsweredAt = now
+	state.NeedsPerson[ev.NeedsPersonKey] = item
+	slog.Info("orchestrator: needs-person item answered", "identifier", item.Identifier, "kind", item.Kind)
+	if item.IssueID == "" {
+		return
+	}
+	if err := o.postInputRequiredComment(item.IssueID, item.Identifier, o.newInputRequiredCommentKey(item.Identifier),
+		tracker.MarkManagedComment(needsPersonAnswerComment(item, ev.Message)), "needs-person answer"); err != nil {
+		slog.Warn("orchestrator: needs-person answer not posted to the tracker", "identifier", item.Identifier, "error", err)
+	}
+}
+
+// needsPersonAnswerComment is the tracker comment of an answer: the item's
+// kind and text (quoted, bounded), then the answer.
+func needsPersonAnswerComment(item NeedsPersonItem, answer string) string {
+	quote := item.Text
+	if r := []rune(quote); len(r) > needsPersonQuoteMaxRunes {
+		quote = string(r[:needsPersonQuoteMaxRunes-1]) + "…"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "**Answer to a needs-person item** (%s)\n\n", item.Kind)
+	for line := range strings.SplitSeq(quote, "\n") {
+		b.WriteString("> " + line + "\n")
+	}
+	b.WriteString("\n" + strings.TrimSpace(answer))
+	return b.String()
+}
+
 // applyDismissNeedsPerson handles EventDismissNeedsPerson: it marks the
 // item dismissed (hidden, still deduplicating). Event loop only.
 func applyDismissNeedsPerson(state *State, ev OrchestratorEvent, now time.Time) {
 	item, ok := state.NeedsPerson[ev.Message]
-	if !ok || item.dismissed() || !strings.EqualFold(item.Identifier, ev.Identifier) {
+	if !ok || item.Hidden() || !strings.EqualFold(item.Identifier, ev.Identifier) {
 		return
 	}
 	item.DismissedAt = now

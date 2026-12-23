@@ -51,7 +51,7 @@ var SettingsLayerNames = []string{LayerUser, LayerProject, LayerLocal}
 // tracker, hooks, dependencies and automations joined in #239.
 // packs (docs/design/packs.md) and pr_lanes (#389) are list sections like
 // automations.
-var LayeredSections = []string{"agent", "automations", "dependencies", "hooks", "hub", "knowledge", "memory", "packs", "polling", "pr_lanes", "related", "server", "tracker", "workspace"}
+var LayeredSections = []string{"agent", "automations", "dependencies", "hooks", "hub", "knowledge", "memory", "needs_person", "packs", "polling", "pr_lanes", "related", "server", "tracker", "workspace"}
 
 // ListSections are the layered sections whose value is a list, not an object
 // of settings: a settings file sets the whole list.

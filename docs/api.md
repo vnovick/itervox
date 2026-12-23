@@ -215,6 +215,7 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `POST` | `/api/v1/issues/{identifier}/dismiss-input` | operator |
 | `POST` | `/api/v1/issues/{identifier}/failures/ack` | operator |
 | `POST` | `/api/v1/issues/{identifier}/needs-person/{key}/dismiss` | operator |
+| `POST` | `/api/v1/issues/{identifier}/needs-person/{key}/answer` | operator |
 | `DELETE` | `/api/v1/issues/{identifier}/logs` | operator |
 | `POST` | `/api/v1/issues/{identifier}/pr-review` | operator (one GitHub review, never merges, #238) |
 | `POST` | `/api/v1/issues/{identifier}/playbook` | operator (per-issue playbook override, #218) |
@@ -717,17 +718,21 @@ Useful top-level fields include:
   answers nothing until a person sends it through provide-input. The same
   `suggestion` is on the waiting `inputRequired[]` row. A needs-person item
   (#389, `needsPerson[]` below) is a row of kind `needs-person` with its
-  `key` and the daemon's sentence as `summary`; no run waits on it, and
-  `POST /issues/{identifier}/needs-person/{key}/dismiss` hides it. Omitted
+  `key`, its own kind as `personKind` and its text as `summary` (and, for an
+  item a run raised, #387, the run as `sessionId`); no run waits on it, and
+  `POST /issues/{identifier}/needs-person/{key}/dismiss` or `…/answer` hides it. Omitted
   when nothing waits. Treat unknown `kind` values as `question`.
 - `needsPerson[]` (#389) — items that wait on a person without pausing their
-  issue, oldest first: `{ "key", "identifier", "kind", "text", "prUrl"?,
-  "headSha"?, "raisedAt", "source" }`. Only a [PR lane](../site/src/content/docs/guides/automations.mdx#pr-lanes)'s
-  round cap raises them (`source: "pr_lane_cap"`, `kind` the capped kind):
-  one per issue, pull request, kind and head; an agent's run cannot raise
-  one. `text` is the daemon's own sentence, never agent output. An item leaves when a new head replaces the
+  issue, oldest first: `{ "key", "identifier", "kind", "text", "runId"?, "prUrl"?,
+  "headSha"?, "raisedAt", "source" }`. A [PR lane](../site/src/content/docs/guides/automations.mdx#pr-lanes)'s
+  round cap raises them (`source: "pr_lane_cap"`, `kind` the capped kind,
+  `text` the daemon's own sentence), and so does a run's final message with
+  the needs-person marker (#387, `source: "run_output"`, `kind` as
+  `needs_person.kinds` records it, `text` bounded and redacted, `runId` the
+  run, `prUrl`/`headSha` the pull request and head the run left): one per
+  issue, kind, text and head. An item leaves when a new head replaces the
   one it names, when its issue reaches a terminal state, or when it is
-  dismissed. Omitted when empty.
+  dismissed or answered. Omitted when empty.
 - `prLanes[]` (#389) — a read-only summary of each PR lane on each pull
   request, by lane then pull request: `{ "lane", "prUrl", "identifier",
   "pending", "runId"?, "queued"?, "rounds"?, "roundsTotal"?, "lastHead"?,
@@ -976,7 +981,7 @@ endpoint.
 | `review_comment_posted` | An operator's line comment went to the running agent (`via: "agent"`) or the PR (`via: "github"`) (#238) | `via`, `runId` or `prUrl` |
 | `pr_review_submitted_by_operator` | An operator submitted a PR review from the dashboard (#238) | `prUrl`, `verdict` (`approve`, `request_changes`, `comment`), `count` |
 | `egress_refused` | A sandboxed run's egress proxy (`agent.egress: allowlist`) refused a connection; once per destination per run | `runId`, `kind` (`not_allowed`, `push_remote`, `local_address`, `bad_request`), `reason` (the destination `host:port`, never a URL) |
-| `needs_person` | A needs-person item was raised (#389): a PR lane's kind reached its round cap. Once per item | `kind` (the capped kind), `prUrl` |
+| `needs_person` | A needs-person item was raised (#389): a PR lane's kind reached its round cap, or (#387) a run's final message had the needs-person marker. Once per item | `kind` (the capped kind, or the marker's), `prUrl`, `runId` (a run's item), `mention` (whom `needs_person.kinds` names for the kind); never the item's text |
 
 Payloads are small and structured. They never contain agent output, prompt
 text, a question or reply, failure text or a guardrail command line; the
@@ -2418,6 +2423,7 @@ message) when the tracker refuses.
 | `POST` | `/issues/{identifier}/dismiss-input` | — | `{"ok":true}` |
 | `POST` | `/issues/{identifier}/failures/ack` | `{"upTo":"2026-09-27T10:00:00Z"}` | `202 {"queued":true}` |
 | `POST` | `/issues/{identifier}/needs-person/{key}/dismiss` | — | `202 {"ok":true,"identifier":"ENG-1","key":"…"}` |
+| `POST` | `/issues/{identifier}/needs-person/{key}/answer` | `{"message":"..."}` | `202 {"ok":true,"identifier":"ENG-1","key":"…"}` |
 | `POST` | `/issues/{identifier}/comment` | `{"body":"..."}` | `202 {"queued":true,"identifier":"ENG-1"}` or `200 {"ok":true,"identifier":"ENG-1"}` |
 
 `backend` returns `400 bad_request` for anything but `claude`, `codex` or `""`,
@@ -2463,6 +2469,17 @@ item with that key or it was dismissed already, `503 orchestrator_busy`
 daemon without the items.
 The dismissal is applied by the event loop and persisted in
 `needs_person.json` in the daemon log directory.
+
+`needs-person/{key}/answer` (#387, operator) answers one needs-person item:
+it leaves `needsPerson` and `needsYou` like a dismissed one (not raised again
+for that head), and the answer is posted on the issue as an itervox comment
+(managed marker) under the item's kind and quoted text, so the next run reads
+it and reply detection never takes it as an answer to an agent's question.
+The issue's runs are not touched. `400 bad_request` for a missing, empty or
+over-8,000-byte `message`, `404 not_found` when the issue has no shown item
+with that key, `503 orchestrator_busy` (`Retry-After: 1`) when the event
+queue is full, `501 not_supported` on a daemon without the items. Applied by
+the event loop and persisted in `needs_person.json` (`answered_at`).
 
 `provide-input` / `dismiss-input` return `404 not_found` when the issue is not
 currently in `input_required`. `provide-input` returns `409 inline_input_enabled`

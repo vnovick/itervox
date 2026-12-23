@@ -1119,6 +1119,24 @@
       "title": "Memory",
       "type": "object"
     },
+    "needs_person": {
+      "additionalProperties": false,
+      "description": "Items a run leaves for a person without pausing its issue (#387): the kinds the <!-- itervox:needs-person kind=\"...\" --> marker may name, and whom each is for. Read at load time.",
+      "properties": {
+        "kinds": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Kind to whom its items are for: {\"product\": \"U0123ABCD\", \"architecture\": \"S0456EFGH\", \"owner\": \"release owner\"}. A Slack user (U…, W…) or user group (S…) ID is mentioned by the hub's Slack messages; anything else is a label. Empty: any kind is accepted. Set: a marker whose kind is not listed is recorded as other. Read at load time.",
+          "title": "Needs-person kinds",
+          "type": "object",
+          "x-itervox-group": "Needs a person"
+        }
+      },
+      "title": "Needs a person",
+      "type": "object"
+    },
     "packs": {
       "description": "The installed packs this project enables (itervox pack enable): profiles, playbooks and rules with a permissions envelope.",
       "items": {

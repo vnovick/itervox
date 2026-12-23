@@ -567,11 +567,13 @@ heads, and the newest 64 of its own.
 
 **Needs-person items.** When a kind reaches its cap, Itervox raises one item
 per issue, pull request, kind and head, for example "PR … reached its round
-cap for ci at 1a2b3c4d: a person needs to look." The round cap is the only
-source of these items: an agent's run cannot raise one. It appears in **Needs you**
-with a **Dismiss** button, in the event feed as `needs_person`, and as the
-hub notification of the same name. **Dismiss** hides the item, and the same
-item is not raised again for that head; a new head starts over. The issue
+cap for ci at 1a2b3c4d: a person needs to look." (A run can also leave an
+item itself with the [needs-person marker](/guides/needs-you/#leave-an-item-for-a-person-without-stopping).)
+It appears in **Needs you** with **Answer** and **Dismiss** buttons, in the
+event feed as `needs_person`, and as the hub notification of the same name.
+**Answer** posts your answer on the issue and **Dismiss** hides the item;
+either way the same item is not raised again for that head; a new head
+starts over. The issue
 keeps running: the next event of another kind still starts a run.
 
 The lane's state (pending events, rounds, heads) is kept in `pr_lanes.json`,

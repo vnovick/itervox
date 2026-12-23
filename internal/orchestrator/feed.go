@@ -114,8 +114,13 @@ type FeedPayload struct {
 	// Kind is the guardrail kind (guardrail_blocked; guardrail_approved:
 	// "lane_human" for a held push, empty for a held command), the egress
 	// refusal reason (egress_refused), or what a brief proposal adds
-	// (brief_proposed: "answer").
+	// (brief_proposed: "answer"), or a needs-person item's kind
+	// (needs_person).
 	Kind string `json:"kind,omitempty"`
+	// Mention is whom needs_person.kinds names for a needs-person item's
+	// kind (needs_person, #387): a Slack user or group ID, or a label from
+	// the operator's config; never agent text.
+	Mention string `json:"mention,omitempty"`
 	// Via is how an input or approval was answered ("dashboard",
 	// "slack" (#230), "agent", "tracker", "dismiss").
 	Via string `json:"via,omitempty"`

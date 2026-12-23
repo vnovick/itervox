@@ -511,16 +511,27 @@ only the event loop mutates them.
   terminal.
 - `NeedsPerson` (#389) holds the items that wait on a person without
   pausing their issue (dispatch never reads them), keyed by (issue, kind,
-  text hash, head). Their only source is a PR lane's round cap, with a
-  sentence the daemon writes; an agent's run cannot raise one (#387's
-  run-output marker is not implemented). `raiseNeedsPerson` dedupes and
-  emits the `needs_person` feed event (hub kind `needs_person`); cleared by a
-  new head on the PR or the issue turning terminal. `EventDismissNeedsPerson`
-  (`DismissNeedsPerson` from
+  text hash, head). Two sources: a PR lane's round cap (a sentence the
+  daemon writes), and a run's output (#387): the worker parses the
+  `<!-- itervox:needs-person kind="..." -->` marker from each turn's final
+  message (`agent.ParseNeedsPersonMarkers`, strict, bounded; kind through
+  `needs_person.kinds`, load-time, NOT in the cfgMu allowlist; text
+  redacted), records it on the run handle (`addRunNeedsPerson`), hands the
+  turn's first item to `after_run` (`ITERVOX_NEEDS_PERSON_KIND` / `_TEXT`)
+  and its exit carries them (`RunEntry.NeedsPerson`); the exit handler's
+  `raiseRunNeedsPerson` keys them to the PR head the worker measured. The
+  fallback input detector strips the marker, so the item never pauses the
+  issue. `raiseNeedsPerson` dedupes and emits the `needs_person` feed event
+  (hub kind `needs_person`, payload `mention` from `needs_person.kinds`,
+  never the text); cleared by a new head on the PR (lane, a later run's
+  exit, a `pr_synchronized` claim: `clearRunNeedsPersonForPR`) or the issue
+  turning terminal. `EventDismissNeedsPerson` (`DismissNeedsPerson` from
   `POST /api/v1/issues/{identifier}/needs-person/{key}/dismiss`, operator)
-  only sets `DismissedAt`: the item is shown nowhere but keeps its key, so
-  the same item is not raised again for that head. Bounded (200, dismissed
-  items dropped first), persisted to
+  only sets `DismissedAt`; `EventAnswerNeedsPerson` (`AnswerNeedsPerson`
+  from `POST …/needs-person/{key}/answer`, operator) sets `AnsweredAt` and
+  posts the answer as a managed comment (`postInputRequiredComment`). A
+  hidden item keeps its key, so the same item is not raised again for that
+  head. Bounded (200, hidden items dropped first), persisted to
   `needs_person.json` by the ledger writer; the snapshot lists them
   (`needsPerson`) and the Needs you lane shows each as a `needs-person` row.
 - `PROutcomes` (cost and outcome visibility) is the PR outcome ledger, per PR
@@ -966,9 +977,9 @@ front-matter key is reported as a conflict.
 
 - **Layered sections** (`config.LayeredSections`): `agent`, `automations`
   (a list section, `config.ListSections`: a file sets the whole list),
-  `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `packs` and
-  `pr_lanes` (#389; list sections too), `polling`, `related`, `server`,
-  `tracker`, `workspace`.
+  `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `needs_person`
+  (#387), `packs` and `pr_lanes` (#389; list sections too), `polling`,
+  `related`, `server`, `tracker`, `workspace`.
   Every key the loader reads in them has a `config.SettingFields` entry (the
   published schema and the Settings page come from it; the schema tests fail
   otherwise — regenerate with `make settings-schema`).

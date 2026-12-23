@@ -295,6 +295,7 @@ func (o *Orchestrator) claimPREventDedup(state *State, issue domain.Issue, dispa
 			base = mpr.OpenedHeadSHA
 		}
 		state.PREventBaselines[key] = t.HeadSHA
+		o.clearRunNeedsPersonForPR(state, t.PRURL, t.HeadSHA) // #387: a push replaced the head
 		if base == "" || base == t.HeadSHA {
 			return dispatch, false // first sighting, or no new push
 		}
