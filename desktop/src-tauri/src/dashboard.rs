@@ -149,7 +149,9 @@ pub const SHELL_DESKTOP: &str = "desktop";
 /// names the dashboard feature-detects before it asks the app for
 /// something (an older app sets none, so the dashboard keeps its browser
 /// behaviour). Holds [`crate::companion_window::FEATURE`]: the dashboard
-/// may ask for an issue's companion window.
+/// may ask for an issue's companion window; and
+/// [`crate::terminal_window::FEATURE`]: it may ask for the live terminal
+/// window of a session it just started (New session).
 pub const DESKTOP_FEATURES_GLOBAL: &str = "__ITERVOX_DESKTOP_FEATURES__";
 
 fn js(s: &str) -> String {
@@ -187,9 +189,10 @@ pub fn token_init_script(origin: &str, token: &str) -> String {
 /// ([`DESKTOP_FEATURES_GLOBAL`]). Origin-guarded like [`token_init_script`].
 pub fn dashboard_init_script(origin: &str, token: Option<&str>) -> String {
     let shell = format!(
-        "window.{SHELL_GLOBAL}={};window.{DESKTOP_FEATURES_GLOBAL}=[{}];",
+        "window.{SHELL_GLOBAL}={};window.{DESKTOP_FEATURES_GLOBAL}=[{},{}];",
         js(SHELL_DESKTOP),
         js(crate::companion_window::FEATURE),
+        js(crate::terminal_window::FEATURE),
     );
     let token = token.map(token_statements).unwrap_or_default();
     origin_guarded(origin, &format!("{shell}{token}"))
@@ -322,7 +325,8 @@ mod tests {
         assert!(open.contains(guard) && open.contains(flag), "{open}");
         assert!(!open.contains("sessionStorage"), "{open}");
         // The app's features, on the daemon's origin only, as a list.
-        let features = r#"window.__ITERVOX_DESKTOP_FEATURES__=["companion_window"];"#;
+        let features =
+            r#"window.__ITERVOX_DESKTOP_FEATURES__=["companion_window","live_terminal_window"];"#;
         assert!(s.find(features).is_some_and(|i| i > g), "{s}");
         assert!(open.contains(features), "{open}");
         // The hub window is not a project dashboard: no flag.

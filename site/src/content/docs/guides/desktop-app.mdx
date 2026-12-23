@@ -589,7 +589,9 @@ pane), highlighted when the dashboard can control it: a session the daemon
 started with **New session**, or one you run in tmux with
 [`sessions.tmux_control`](/configuration/#sessions) on (see
 [Sessions in tmux](/guides/sessions/#sessions-in-tmux)). Under a daemon that
-has tmux, **New session…** opens its dashboard at the New session form. Under
+has tmux, **New session…** opens its dashboard at the New session form; once
+you choose **Start session**, the new session opens straight in its
+[Live terminal](#live-terminal) window. Under
 a daemon whose host has no tmux, the window says **tmux not found — install
 it to control sessions from here**, with the install command, instead.
 
@@ -722,6 +724,18 @@ terminal: Linux or macOS) has **Live terminal** beside it.
    dashboard keeps showing it.
 
 </Steps>
+
+A session you start with **New session** in a project's dashboard window
+opens in this window by itself, as soon as the daemon has started it: the
+dashboard selects the session's tab and asks the app for its window. It
+does so only where the dashboard would show you a live terminal for it (an
+operator or admin token, on a daemon whose host runs the live terminal);
+otherwise, and in a browser, the session stays in the dashboard as before.
+For a project the app reads through its host's hub, the window is the
+read-only one described below. The dashboard can name only a session
+Itervox started (`itervox-<id>`) and only on its own address: the app opens
+that session's window for the project the dashboard window shows, never
+another page or command.
 
 <GuideVideo name="desktop/desktop-live-terminal" title="Live terminal in its own window" caption="From the Sessions window, Live terminal opens a tmux session in its own app window; with sessions.terminal_write on, typing goes to the session." />
 

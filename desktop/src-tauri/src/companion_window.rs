@@ -553,7 +553,7 @@ mod tests {
         let s = crate::dashboard::dashboard_init_script("http://127.0.0.1:8090", None);
         assert!(
             s.contains(&format!(
-                "window.{}=[\"{FEATURE}\"];",
+                "window.{}=[\"{FEATURE}\",",
                 crate::dashboard::DESKTOP_FEATURES_GLOBAL
             )),
             "{s}"

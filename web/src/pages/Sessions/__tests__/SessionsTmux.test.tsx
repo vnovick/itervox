@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import Sessions from '../index';
 import type { NewSessionOptions, SessionRow, TmuxStatus } from '../../../types/schemas';
 import type * as SessionsQueries from '../../../queries/sessions';
+import type * as LiveTerminalWindow from '../../../utils/liveTerminalWindow';
 
 // #178 tmux control and New session: the banner and composer warning when
 // tmux is missing, the New session form, the live screen with its
@@ -19,7 +20,16 @@ const mocks = vi.hoisted(() => ({
   startMutate: vi.fn(),
   stopMutate: vi.fn(),
   screenIds: [] as string[],
+  callerScope: undefined as string | undefined,
+  openLiveTerminalWindow: vi.fn(),
 }));
+
+// The real opener, watched: it asks only an app that announces the feature.
+vi.mock('../../../utils/liveTerminalWindow', async (importOriginal) => {
+  const actual = await importOriginal<typeof LiveTerminalWindow>();
+  mocks.openLiveTerminalWindow.mockImplementation(actual.openLiveTerminalWindow);
+  return { ...actual, openLiveTerminalWindow: mocks.openLiveTerminalWindow };
+});
 
 vi.mock('../../../queries/sessions', async (importOriginal) => ({
   ...(await importOriginal<typeof SessionsQueries>()),
@@ -60,7 +70,8 @@ vi.mock('../../../queries/logs', () => ({
 }));
 
 vi.mock('../../../store/itervoxStore', () => ({
-  useItervoxStore: (sel: (s: unknown) => unknown) => sel({ snapshot: { inlineInput: false } }),
+  useItervoxStore: (sel: (s: unknown) => unknown) =>
+    sel({ snapshot: { inlineInput: false, callerScope: mocks.callerScope } }),
 }));
 
 vi.mock('../../../components/common/PageMeta', () => ({ default: () => null }));
@@ -143,6 +154,8 @@ beforeEach(() => {
   mocks.startMutate.mockReset();
   mocks.stopMutate.mockReset();
   mocks.screenIds = [];
+  mocks.callerScope = undefined;
+  mocks.openLiveTerminalWindow.mockClear();
 });
 
 describe('Sessions panel — tmux', () => {
@@ -167,6 +180,48 @@ describe('Sessions panel — tmux', () => {
       .onSuccess;
     onSuccess(OWN_TMUX);
     expect(await screen.findByTestId('location')).toHaveTextContent('id=itervox-abc123');
+    // No live terminal on this daemon: nothing is asked of the desktop app.
+    expect(mocks.openLiveTerminalWindow).not.toHaveBeenCalled();
+  });
+
+  // #278: in the desktop app a started session opens in its live terminal
+  // window; the dashboard still selects its tab (and keeps it, in a browser).
+  async function startFromForm() {
+    const user = userEvent.setup();
+    renderAt('?new=1');
+    await user.click(screen.getByRole('button', { name: 'Start session' }));
+    const onSuccess = (mocks.startMutate.mock.calls[0][1] as { onSuccess: (r: SessionRow) => void })
+      .onSuccess;
+    onSuccess(OWN_TMUX);
+    expect(await screen.findByTestId('location')).toHaveTextContent('id=itervox-abc123');
+  }
+
+  it('asks for the live terminal window of a started session when the daemon offers one', async () => {
+    mocks.tmux = { ...AVAILABLE, terminal: true };
+    mocks.callerScope = 'operator';
+    // The app's navigation itself is the opener's (liveTerminalWindow.test.ts).
+    mocks.openLiveTerminalWindow.mockImplementationOnce(() => true);
+    await startFromForm();
+    expect(mocks.openLiveTerminalWindow).toHaveBeenCalledTimes(1);
+    expect(mocks.openLiveTerminalWindow).toHaveBeenCalledWith('itervox-abc123');
+  });
+
+  it('in a browser, a started session stays on its tab: the app is not there to ask', async () => {
+    mocks.tmux = { ...AVAILABLE, terminal: true };
+    mocks.callerScope = 'admin';
+    const before = window.location.href;
+    await startFromForm();
+    expect(mocks.openLiveTerminalWindow).toHaveBeenCalledWith('itervox-abc123');
+    expect(mocks.openLiveTerminalWindow).toHaveLastReturnedWith(false);
+    expect(window.location.href).toBe(before);
+  });
+
+  it('keeps a started session in the dashboard when there is no live terminal for the caller', async () => {
+    // A viewer gets no live terminal, so the app is not asked either.
+    mocks.tmux = { ...AVAILABLE, terminal: true };
+    mocks.callerScope = 'viewer';
+    await startFromForm();
+    expect(mocks.openLiveTerminalWindow).not.toHaveBeenCalled();
   });
 
   it('sends only the backend for the project folder with no profile or prompt', async () => {

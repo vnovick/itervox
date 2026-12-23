@@ -38,9 +38,24 @@
 //!
 //! Closing the window closes the socket: the daemon detaches, and tmux
 //! keeps the session running.
+//!
+//! New session: a project's dashboard webview in an app window that has
+//! just started a tmux session asks for that session's window by
+//! navigating to [`OPEN_LIVE_TERMINAL_PATH`]`?id=<session id>` on its own
+//! origin, as it asks for a companion window
+//! ([`crate::companion_window`]). The webview's navigation handler
+//! intercepts that ([`live_terminal_request`]) and opens this window for
+//! the project the webview shows, on the route it shows it through (its
+//! daemon's address, or its host's hub, read-only). Only the id of a
+//! session itervox starts (`itervox-<6 hex>`,
+//! [`crate::terminal::is_itervox_session`]) is accepted: the page names a
+//! session, never a window, a URL or a command. The dashboard knows it may
+//! by the [`crate::dashboard::DESKTOP_FEATURES_GLOBAL`] list (it holds
+//! [`FEATURE`]); a browser tab has neither and keeps the session in the
+//! dashboard.
 
 use crate::dashboard::origin_of;
-use crate::sessions::percent_encode;
+use crate::sessions::{percent_decode, percent_encode};
 
 /// The dashboard route of the terminal window's page (without the leading
 /// slash), `web/src/pages/TerminalWindow/terminalWindowPath.ts`
@@ -64,8 +79,53 @@ pub const HUB_TERMINAL_HEADER: &str = "X-Itervox-Hub-Terminal";
 /// [`HUB_TERMINAL_HEADER`]'s value (internal/hub `TerminalHeaderRead`).
 pub const HUB_TERMINAL_READ: &str = "read";
 
+/// The window's size (logical pixels), and the smallest it may be resized to.
+pub const WINDOW_SIZE: (f64, f64) = (960.0, 600.0);
+pub const MIN_WINDOW_SIZE: (f64, f64) = (480.0, 280.0);
+
 /// The prefix of a hub-proxied dashboard path (`/hub/p/<project>/`).
 const HUB_PATH: &str = "/hub/p/";
+
+/// The path a dashboard webview navigates to (on its own origin) to ask the
+/// app for the live terminal window of a session it just started:
+/// `?id=<session id>` (web/src/utils/liveTerminalWindow.ts
+/// `DESKTOP_OPEN_LIVE_TERMINAL_PATH`).
+pub const OPEN_LIVE_TERMINAL_PATH: &str = "/__itervox/open-live-terminal";
+
+/// The feature the dashboard's initialization script announces
+/// ([`crate::dashboard::DESKTOP_FEATURES_GLOBAL`]): the dashboard may ask
+/// for a new session's live terminal window through
+/// [`OPEN_LIVE_TERMINAL_PATH`] (web/src/utils/liveTerminalWindow.ts
+/// `LIVE_TERMINAL_WINDOW_FEATURE`).
+pub const FEATURE: &str = "live_terminal_window";
+
+/// The session id behind a navigation of a dashboard webview whose page is
+/// bound to `origin` asking for a new session's live terminal window, or
+/// `None` for any other navigation (which the webview then handles as
+/// before). Only a navigation to [`OPEN_LIVE_TERMINAL_PATH`] on that same
+/// origin counts, with exactly one `id` and nothing else, and only the id
+/// of a tmux session itervox started ([`crate::terminal::is_itervox_session`]).
+pub fn live_terminal_request(origin: &str, url: &str) -> Option<String> {
+    if origin_of(url).as_deref() != Some(origin) {
+        return None;
+    }
+    let rest = url.split_once("://").map(|(_, r)| r)?;
+    let path_and_query = &rest[rest.find('/')?..];
+    let path_and_query = path_and_query.split('#').next().unwrap_or("");
+    let (path, query) = path_and_query.split_once('?')?;
+    if path != OPEN_LIVE_TERMINAL_PATH {
+        return None;
+    }
+    let mut id = None;
+    for pair in query.split('&') {
+        let v = pair.strip_prefix("id=")?;
+        if id.is_some() {
+            return None;
+        }
+        id = Some(percent_decode(v)?);
+    }
+    id.filter(|i| crate::terminal::is_itervox_session(i))
+}
 
 /// The hub member `url` (a daemon's API base) goes through: the
 /// `/hub/p/<member>/` segment, as it is in the URL; `None` for a daemon's
@@ -455,6 +515,106 @@ mod tests {
 
     /// Drift guard: the route the app opens is the one the dashboard
     /// renders as the terminal-only page.
+    /// The dashboard asks for a new session's window by a navigation on
+    /// its own origin, naming only a session itervox started; anything
+    /// else is an ordinary navigation.
+    #[test]
+    fn live_terminal_request_is_parsed_from_the_dashboards_navigation() {
+        let o = "http://127.0.0.1:8090";
+        assert_eq!(
+            live_terminal_request(
+                o,
+                "http://127.0.0.1:8090/__itervox/open-live-terminal?id=itervox-abc123"
+            )
+            .as_deref(),
+            Some("itervox-abc123")
+        );
+        assert_eq!(
+            live_terminal_request(
+                o,
+                "http://127.0.0.1:8090/__itervox/open-live-terminal?id=itervox-0f9e8d#x"
+            )
+            .as_deref(),
+            Some("itervox-0f9e8d")
+        );
+        // The hub's dashboard asks on the hub's origin, at the root path.
+        assert_eq!(
+            live_terminal_request(
+                "http://127.0.0.1:50001",
+                "http://127.0.0.1:50001/__itervox/open-live-terminal?id=itervox-abc123"
+            )
+            .as_deref(),
+            Some("itervox-abc123")
+        );
+        // Not this origin: another daemon, another site, a scheme.
+        for other in [
+            "http://127.0.0.1:8091/__itervox/open-live-terminal?id=itervox-abc123",
+            "https://example.com/__itervox/open-live-terminal?id=itervox-abc123",
+            "https://127.0.0.1:8090/__itervox/open-live-terminal?id=itervox-abc123",
+            "tauri://localhost/__itervox/open-live-terminal?id=itervox-abc123",
+            "about:blank",
+        ] {
+            assert_eq!(live_terminal_request(o, other), None, "{other}");
+        }
+        // Not the action path, or not exactly one id of a session itervox
+        // started: a hand-started session, a tmux target, a path, anything
+        // that is not `itervox-<6 lowercase hex>`, or an extra parameter.
+        for bad in [
+            "http://127.0.0.1:8090/",
+            "http://127.0.0.1:8090/sessions/terminal?id=itervox-abc123",
+            "http://127.0.0.1:8090/hub/p/app/__itervox/open-live-terminal?id=itervox-abc123",
+            "http://127.0.0.1:8090/__itervox/open-live-terminalx?id=itervox-abc123",
+            "http://127.0.0.1:8090/__itervox/open-live-terminal/?id=itervox-abc123",
+            "http://127.0.0.1:8090/__itervox/open-live-terminal",
+            "http://127.0.0.1:8090/__itervox/open-live-terminal?",
+            "http://127.0.0.1:8090/__itervox/open-live-terminal?id=",
+            "http://127.0.0.1:8090/__itervox/open-live-terminal?id=work",
+            "http://127.0.0.1:8090/__itervox/open-live-terminal?id=itervox-ABC123",
+            "http://127.0.0.1:8090/__itervox/open-live-terminal?id=itervox-abc1234",
+            "http://127.0.0.1:8090/__itervox/open-live-terminal?id=itervox-abc12",
+            "http://127.0.0.1:8090/__itervox/open-live-terminal?id=itervox-abc12g",
+            "http://127.0.0.1:8090/__itervox/open-live-terminal?id=itervox-abc123%3B%20id",
+            "http://127.0.0.1:8090/__itervox/open-live-terminal?id=..%2Fapi",
+            "http://127.0.0.1:8090/__itervox/open-live-terminal?id=%ZZ",
+            "http://127.0.0.1:8090/__itervox/open-live-terminal?id=itervox-abc123&id=itervox-def456",
+            "http://127.0.0.1:8090/__itervox/open-live-terminal?id=itervox-abc123&url=https://x",
+            "http://127.0.0.1:8090/__itervox/open-live-terminal?ID=itervox-abc123",
+        ] {
+            assert_eq!(live_terminal_request(o, bad), None, "{bad}");
+        }
+    }
+
+    /// The feature the dashboard's script announces is this module's, next
+    /// to the companion window's.
+    #[test]
+    fn live_terminal_feature_is_announced_to_the_dashboard() {
+        let s = crate::dashboard::dashboard_init_script("http://127.0.0.1:8090", Some("tok"));
+        assert!(s.contains(&format!("\"{FEATURE}\"")), "{s}");
+        assert!(
+            s.contains(&format!("\"{}\"", crate::companion_window::FEATURE)),
+            "{s}"
+        );
+        // The terminal-only window and the hub window get no feature list.
+        assert!(
+            !crate::dashboard::token_init_script("http://127.0.0.1:8090", "tok").contains(FEATURE)
+        );
+    }
+
+    /// The dashboard asks with this module's feature name and path.
+    #[test]
+    fn live_terminal_request_matches_the_dashboard() {
+        let web = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../web/src/utils/liveTerminalWindow.ts"
+        ))
+        .expect("web/src/utils/liveTerminalWindow.ts");
+        assert!(web.contains(&format!("LIVE_TERMINAL_WINDOW_FEATURE = '{FEATURE}'")));
+        assert!(web.contains(&format!(
+            "DESKTOP_OPEN_LIVE_TERMINAL_PATH = '{OPEN_LIVE_TERMINAL_PATH}'"
+        )));
+        assert!(web.contains("?id=${encodeURIComponent(id)}"));
+    }
+
     #[test]
     fn terminal_page_path_matches_the_dashboard() {
         let path = std::fs::read_to_string(concat!(

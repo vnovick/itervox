@@ -227,6 +227,15 @@ fn spawn_companion(
         .spawn(move || super::open_companion_window(&app, &shared, &project, req));
 }
 
+/// Opens the live terminal window of session `id` (one the dashboard just
+/// started) off the webview's callback, as [`spawn_companion`].
+fn spawn_live_terminal(app: &AppHandle, shared: &Arc<Shared>, project: String, id: String) {
+    let (app, shared) = (app.clone(), Arc::clone(shared));
+    let _ = std::thread::Builder::new()
+        .name("itervox-live-terminal".into())
+        .spawn(move || super::open_started_session_terminal(&app, &shared, &project, &id));
+}
+
 /// Opens `url` in the person's browser; a failure is only logged (the
 /// click simply did nothing before this existed).
 pub(crate) fn open_link_in_browser(url: &str) {
@@ -297,6 +306,10 @@ pub(crate) fn download_handler<R: tauri::Runtime>(
 ///   ([`crate::companion_window::companion_request`], on the origin the
 ///   webview's token script is bound to) opens that window for the project
 ///   the webview shows at the time.
+/// - Its request for the live terminal window of a session it just started
+///   ([`crate::terminal_window::live_terminal_request`], on the same
+///   origin) opens that session's window for that project (New session,
+///   #278).
 /// - A link to another site (a Linear or GitHub issue, a pull request) opens
 ///   in the browser instead of replacing the dashboard
 ///   ([`crate::dashboard::link_target`]).
@@ -322,6 +335,10 @@ fn dash_webview(
             };
             if let Some(req) = crate::companion_window::companion_request(&origin, u.as_str()) {
                 spawn_companion(&nav_app, &nav_shared, project, req);
+                return false;
+            }
+            if let Some(id) = crate::terminal_window::live_terminal_request(&origin, u.as_str()) {
+                spawn_live_terminal(&nav_app, &nav_shared, project, id);
                 return false;
             }
             match link_target(Some(&origin), u.as_str()) {

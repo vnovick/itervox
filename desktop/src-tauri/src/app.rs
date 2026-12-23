@@ -1482,8 +1482,8 @@ fn open_live_terminal(
     let page = PageWindow {
         key: target.window,
         title: target.title,
-        size: (960.0, 600.0),
-        min_size: (480.0, 280.0),
+        size: crate::terminal_window::WINDOW_SIZE,
+        min_size: crate::terminal_window::MIN_WINDOW_SIZE,
         what: "terminal",
     };
     open_page_window(app, shared, page, t);
@@ -1608,24 +1608,7 @@ fn open_companion_window(
     req: crate::companion_window::CompanionRequest,
 ) {
     use crate::companion_window as cw;
-    // A remote daemon's link is rebased onto its tunnel (or its hub route)
-    // by dash::target.
-    let (base, project, remote) = if is_remote_key(daemon) {
-        let (project, conn) = shared.remote.names(daemon);
-        (Some("http://127.0.0.1/".to_string()), project, Some(conn))
-    } else {
-        let core = lock(&shared.core);
-        let base = core
-            .last_records()
-            .iter()
-            .find(|r| r.workflow == daemon)
-            .map(|r| r.base_url());
-        let project = core
-            .view(daemon)
-            .map(|v| v.name.clone())
-            .unwrap_or_else(|| "itervox".into());
-        (base, project, None)
-    };
+    let (base, project, remote) = page_base(shared, daemon);
     let Some(base) = base else {
         error_dialog(app, "That project's daemon is not running.");
         return;
@@ -1657,6 +1640,73 @@ fn open_companion_window(
         size: cw::WINDOW_SIZE,
         min_size: cw::MIN_WINDOW_SIZE,
         what: "companion",
+    };
+    open_page_window(app, shared, page, t);
+}
+
+/// Where a page window of `daemon` starts from: the base its page link is
+/// built on (`None` when its daemon is not running), the project's name,
+/// and the remote connection's. A remote daemon's link is rebased onto
+/// its tunnel (or its hub route) by dash::target.
+fn page_base(shared: &Shared, daemon: &str) -> (Option<String>, String, Option<String>) {
+    if is_remote_key(daemon) {
+        let (project, conn) = shared.remote.names(daemon);
+        return (Some("http://127.0.0.1/".to_string()), project, Some(conn));
+    }
+    let core = lock(&shared.core);
+    let base = core
+        .last_records()
+        .iter()
+        .find(|r| r.workflow == daemon)
+        .map(|r| r.base_url());
+    let project = core
+        .view(daemon)
+        .map(|v| v.name.clone())
+        .unwrap_or_else(|| "itervox".into());
+    (base, project, None)
+}
+
+/// Opens (or focuses) the live terminal window of session `id` (an
+/// `itervox-<6 hex>` id, checked by
+/// [`crate::terminal_window::live_terminal_request`]) of `daemon`, asked
+/// for by that project's dashboard webview right after it started the
+/// session with New session (#278). The same window "Live terminal" opens
+/// from the Sessions window (same key, so either finds the other's), on
+/// the route the dashboard shows the project through: the daemon's own
+/// address, or its host's hub, where it is read-only. The session is not
+/// looked up in the Sessions window's view (which is read only while that
+/// window is open, and not yet refreshed): the page shows what the daemon
+/// grants the token for that session, as the dashboard itself does.
+fn open_started_session_terminal(app: &AppHandle, shared: &Arc<Shared>, daemon: &str, id: &str) {
+    use crate::terminal_window as tw;
+    let (base, project, remote) = page_base(shared, daemon);
+    let Some(base) = base else {
+        error_dialog(app, "That project's daemon is not running.");
+        return;
+    };
+    let (t, _) = match dash::target(shared, daemon, Some(tw::page_link(&base, id))) {
+        Ok(x) => x,
+        Err(e) => {
+            error_dialog(app, &e);
+            return;
+        }
+    };
+    let (key, title) = match tw::hub_member(&t.url) {
+        Some(member) => (
+            tw::hub_window_label(daemon, &member, id),
+            tw::hub_window_title(id, &project, remote.as_deref()),
+        ),
+        None => (
+            tw::window_label(daemon, id),
+            tw::window_title(id, &project, remote.as_deref()),
+        ),
+    };
+    let page = PageWindow {
+        key,
+        title,
+        size: crate::terminal_window::WINDOW_SIZE,
+        min_size: crate::terminal_window::MIN_WINDOW_SIZE,
+        what: "terminal",
     };
     open_page_window(app, shared, page, t);
 }
