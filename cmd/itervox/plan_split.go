@@ -89,8 +89,9 @@ func dispatchLabels(labels []string, f issuefilter.Filter) []string {
 func (s *planService) isSplitChild(identifier string) bool {
 	plans, errs := s.store.List()
 	if len(errs) > 0 {
-		s.logger.Warn("planner: a plan file is unreadable, so it is unknown whether this issue is a split's sub-issue; not drafting",
-			"issue_identifier", identifier, "error", errors.Join(errs...))
+		s.logger.Warn("planner: a plan file is unreadable, so it is unknown whether this issue is a split's sub-issue; "+
+			"no plan is drafted automatically for any issue until the file is fixed or removed",
+			"issue_identifier", identifier, "plans_dir", s.store.Dir(), "error", errors.Join(errs...))
 		return true
 	}
 	for _, p := range plans {
@@ -171,6 +172,7 @@ func (s *planService) finishChild(ctx context.Context, identifier string, child 
 	if err != nil {
 		return issueplan.Plan{}, err
 	}
+	s.syncPlanApproval(p) // releases the split hold once no hold write is owed
 	if lerr != nil {
 		return p, lerr
 	}

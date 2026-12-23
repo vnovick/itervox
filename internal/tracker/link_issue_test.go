@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -136,6 +137,7 @@ type ghLinkFake struct {
 	order      []string
 	failBody   bool
 	failSub    bool
+	listPages  int
 }
 
 func newGHLinkFake(t *testing.T) (*ghLinkFake, *ghclient.Client) {
@@ -165,10 +167,14 @@ func newGHLinkFake(t *testing.T) (*ghLinkFake, *ghclient.Client) {
 			f.parentBody, _ = body["body"].(string)
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "title": "Parent"})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/owner/repo/issues/7/sub_issues":
-			var items []any
-			for _, n := range f.subs {
-				items = append(items, map[string]any{"number": n})
+			page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+			items := []any{}
+			for i, n := range f.subs {
+				if i/100 == max(page, 1)-1 {
+					items = append(items, map[string]any{"number": n})
+				}
 			}
+			f.listPages++
 			_ = json.NewEncoder(w).Encode(items)
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/owner/repo/issues/7/sub_issues":
 			f.order = append(f.order, "sub-issue")
@@ -213,6 +219,17 @@ func TestLinkIssueGitHub(t *testing.T) {
 	writes := len(f.order)
 	require.NoError(t, client.LinkIssue(t.Context(), "8", "7", in, fe.Failed))
 	assert.Len(t, f.order, writes, "nothing written twice")
+
+	// The parent's sub-issues are read past the first page of 100.
+	f.subs = nil
+	for n := 100; n < 200; n++ {
+		f.subs = append(f.subs, n)
+	}
+	f.subs = append(f.subs, 8)
+	f.listPages, writes = 0, len(f.order)
+	require.NoError(t, client.LinkIssue(t.Context(), "8", "7", in, []string{tracker.FollowUpParent}))
+	assert.Equal(t, 2, f.listPages, "found on page 2")
+	assert.Len(t, f.order, writes, "listed on a later page: not linked again")
 
 	f.failSub = true
 	f.subs = nil

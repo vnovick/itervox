@@ -434,3 +434,25 @@ func ChildrenPending(p Plan) bool {
 	}
 	return false
 }
+
+// PendingBlocks is the Child.Pending entry of a sub-issue whose write
+// making it block the parent (the split's hold) has not landed; it equals
+// tracker.FollowUpBlocks.
+const PendingBlocks = "blocks"
+
+// HoldPending reports whether p is a split whose parent some sub-issue
+// does not block in the tracker yet: the dispatch gate holds the parent
+// until every hold write lands (#388).
+func HoldPending(p Plan) bool {
+	if p.Status != StatusSplit {
+		return false
+	}
+	for _, c := range p.Children {
+		for _, w := range c.Pending {
+			if w == PendingBlocks {
+				return true
+			}
+		}
+	}
+	return false
+}

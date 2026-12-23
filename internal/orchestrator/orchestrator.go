@@ -240,6 +240,7 @@ type Orchestrator struct {
 	// seedPlanApprovals and onPlanRequired are the plan gate's start-up
 	// seed and hook (plan_gate.go); set before Run.
 	seedPlanApprovals []string
+	seedSplitHolds    []string // #388: SeedSplitHolds, applied at the top of Run
 	onPlanRequired    func(domain.Issue)
 	seedFailureAcks   map[string]time.Time // M6-close V3 (CORE-175 acks across reload)
 	seedTmux          []TmuxSession        // #178: SeedTmuxSessions, applied at the top of Run

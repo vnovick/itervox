@@ -206,6 +206,7 @@ type OrchestratorEvent struct { //nolint:revive
 	// reviewContinue is the payload of EventReviewContinue.
 	reviewContinue *reviewContinueRequest
 	planApproval   *planApprovalUpdate // EventPlanApproval
+	splitHold      *splitHoldUpdate    // EventSplitHold (#388)
 	// reviewDelivered is the payload of EventReviewContinueDelivered.
 	reviewDelivered *reviewDelivery
 }
@@ -1147,6 +1148,11 @@ type State struct {
 	// EventPlanApproval in the event loop; seeded from the plan files
 	// before Run. Not persisted (plan_gate.go).
 	PlanApprovals map[string]bool
+	// SplitHolds are the split parents whose plan still owes a sub-issue's
+	// hold write (#388, split_hold.go): the dispatch gate holds them.
+	// Mutated only by EventSplitHold in the event loop; seeded from the plan
+	// files before Run. Not persisted.
+	SplitHolds map[string]bool
 	// PlanDraftsRequested are the issues the plan gate held and handed to
 	// the plan-required hook this session (once each). Event-loop state,
 	// session-scoped.

@@ -45,6 +45,31 @@ func seedPlanGate(orch *orchestrator.Orchestrator, labels []string, store *issue
 	slog.Info("planner: plan gate on", "labels", labels, "approved", len(ids))
 }
 
+// splitHoldSeed reads the split parents whose plan still owes a hold
+// write, for Orchestrator.SeedSplitHolds (#388). An unreadable plan file
+// is logged; it holds nothing it cannot name.
+func splitHoldSeed(store *issueplan.Store) []string {
+	plans, errs := store.List()
+	for _, err := range errs {
+		slog.Warn("planner: plan file ignored for the split hold", "error", err)
+	}
+	var ids []string
+	for _, p := range plans {
+		if issueplan.HoldPending(p) {
+			ids = append(ids, p.Identifier)
+		}
+	}
+	return ids
+}
+
+// seedSplitHolds seeds the orchestrator's split hold before Run.
+func seedSplitHolds(orch *orchestrator.Orchestrator, store *issueplan.Store) {
+	if ids := splitHoldSeed(store); len(ids) > 0 {
+		orch.SeedSplitHolds(ids)
+		slog.Info("planner: split parents held until their sub-issues block them", "parents", ids)
+	}
+}
+
 // planChecksSource is the orchestrator's plan-checks source
 // (Orchestrator.SetPlanChecksSource): the checks of identifier's approved
 // plan in store, nil when its plan is not approved (a draft, a split, none)
@@ -68,7 +93,12 @@ func planChecksSource(store *issueplan.Store) func(identifier string) []string {
 // (and a split's sub-issues), or nothing, which takes the issue's
 // approval back.
 func (s *planService) syncPlanApproval(p issueplan.Plan) {
-	if s.orch == nil || len(s.cfg.Agent.PlanRequiredLabels) == 0 {
+	if s.orch == nil {
+		return
+	}
+	// The split hold (#388) applies with or without the plan gate.
+	s.orch.SetSplitHold(s.ctx, p.Identifier, issueplan.HoldPending(p))
+	if len(s.cfg.Agent.PlanRequiredLabels) == 0 {
 		return
 	}
 	if ids := issueplan.ApprovedIdentifiers(p); len(ids) > 0 {

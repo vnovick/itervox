@@ -934,18 +934,24 @@ func (c *Client) LinkIssue(ctx context.Context, issueID, sourceIssueID string, i
 }
 
 // ensureSubIssue adds issue number as a sub-issue of parent unless the
-// parent's sub-issues (first 100) already list it.
+// parent's sub-issues already list it. They are read page by page (100 a
+// page) until a short page.
 func (c *Client) ensureSubIssue(ctx context.Context, parent, number string) error {
-	res, _, err := c.get(ctx, c.issuesURL(parent)+"/sub_issues?per_page=100")
-	if err != nil {
-		return fmt.Errorf("list sub-issues: %w", err)
-	}
-	items, _ := res.([]any)
-	for _, it := range items {
-		if m, ok := it.(map[string]any); ok {
-			if n, ok := tracker.ToIntVal(m["number"]); ok && strconv.Itoa(n) == number {
-				return nil
+	for page := 1; ; page++ {
+		res, _, err := c.get(ctx, fmt.Sprintf("%s/sub_issues?per_page=100&page=%d", c.issuesURL(parent), page))
+		if err != nil {
+			return fmt.Errorf("list sub-issues: %w", err)
+		}
+		items, _ := res.([]any)
+		for _, it := range items {
+			if m, ok := it.(map[string]any); ok {
+				if n, ok := tracker.ToIntVal(m["number"]); ok && strconv.Itoa(n) == number {
+					return nil
+				}
 			}
+		}
+		if len(items) < 100 {
+			break
 		}
 	}
 	child, _, err := c.get(ctx, c.issuesURL(number))

@@ -201,7 +201,9 @@ What a split does:
   failed is kept too, with those writes still owed. **Continue split**
   redoes the owed writes (skipping any that did land) and creates only the
   missing sub-issues. Until every write has landed the split shows its
-  error and the parent gets no "waits" comment.
+  error, the parent gets no "waits" comment, and Itervox holds the parent
+  itself (**Waiting for its sub-issues**, reason `split_hold_pending`),
+  also across a restart, since the plan file records the owed writes.
 
 `agent.plan_split` changes these defaults:
 
@@ -265,7 +267,10 @@ Make some issues wait for an approved plan before any agent starts on them.
 </Steps>
 
 Redrafting or discarding the plan holds the issue again; after a discard, a
-fresh plan is drafted while auto-drafting is on. Turn auto-drafting off with
+fresh plan is drafted while auto-drafting is on. While any file in
+`.itervox/plans/` cannot be read, nothing is drafted automatically, for any
+issue: that file might be the split that made the issue a sub-issue, which
+needs no plan. The daemon log names the file; fix or remove it. Turn auto-drafting off with
 `agent.plan_auto_draft: false`. Approvals come from the plan files, so they
 survive a restart. `itervox run --issue` applies the same gate and reports
 `plan_required`; it does not draft.

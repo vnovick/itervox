@@ -284,8 +284,49 @@ func lastComment(t *testing.T, tr tracker.Tracker, id string) string {
 	return d.Comments[len(d.Comments)-1].Body
 }
 
-// TestPlanSplitRetriesAFailedHoldWrite: a sub-issue whose hold on the
-// parent failed is kept with the write pending and the error; the split
+// startHoldOrch runs an orchestrator for svc (nothing dispatched: no
+// slots) seeded from svc's plan files, as the daemon is at start, and
+// makes it svc's; reasonOf is an issue's ineligible reason with slots free.
+func startHoldOrch(t *testing.T, svc *planService) (orch *orchestrator.Orchestrator, reasonOf func(domain.Issue) string) {
+	t.Helper()
+	cfg := *svc.cfg
+	cfg.Agent.MaxConcurrentAgents = 0
+	cfg.Polling.IntervalMs = 20
+	cfg.Workspace.Root = t.TempDir()
+	orch = orchestrator.New(&cfg, svc.tracker, nil, workspace.NewManager(&cfg))
+	seedSplitHolds(orch, svc.store)
+	svc.orch = orch
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = orch.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	require.Eventually(t, func() bool { return orch.SetSplitHold(ctx, "", false) && orch.Snapshot().ActiveStates != nil },
+		5*time.Second, 10*time.Millisecond)
+	return orch, func(is domain.Issue) string {
+		snap := orch.Snapshot()
+		snap.MaxConcurrentAgents = 5
+		return orchestrator.IneligibleReason(is, snap, svc.cfg)
+	}
+}
+
+// eventuallyReason waits until the parent's ineligible reason satisfies ok.
+func eventuallyReason(t *testing.T, tr tracker.Tracker, reasonOf func(domain.Issue) string, identifier string, ok func(string) bool, msg string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		is, err := tr.FetchIssueByIdentifier(context.Background(), identifier)
+		return err == nil && ok(reasonOf(*is))
+	}, 5*time.Second, 10*time.Millisecond, msg)
+}
+
+func isReason(want string) func(string) bool { return func(r string) bool { return r == want } }
+
+func blockedReason(r string) bool {
+	return strings.HasPrefix(r, orchestrator.IneligibleBlockedByPrefix)
+}
+
+// TestPlanSplitRetriesAFailedHoldWrite: a sub-issue (the last, so nothing
+// created after it releases anything) whose hold on the parent failed is
+// kept with the write pending and the error; the split
 // does not say it is done, nor comment that the parent waits. Splitting
 // again redoes the write (not the sub-issue) and fails again while it
 // does; once it lands the parent is blocked by every sub-issue, Error is
@@ -293,21 +334,25 @@ func lastComment(t *testing.T, tr tracker.Tracker, id string) string {
 func TestPlanSplitRetriesAFailedHoldWrite(t *testing.T) {
 	parent := domain.Issue{ID: "parent", Identifier: "PAR-1", Title: "Fix retries", State: "Todo"}
 	svc, fc := newSplitServiceWith(t, parent, nil)
-	pc := &partialCreator{failingCreator: fc, partial: map[int]bool{2: true}}
+	pc := &partialCreator{failingCreator: fc, partial: map[int]bool{3: true}}
 	svc.tracker = pc
+	_, reasonOf := startHoldOrch(t, svc)
 	p, err := svc.SplitPlan(context.Background(), "PAR-1", nil, true)
 	require.ErrorIs(t, err, issueplan.ErrSplitIncomplete)
-	require.Len(t, p.Children, 2, "the half-made sub-issue is kept")
-	assert.Equal(t, []string{tracker.FollowUpBlocks}, p.Children[1].Pending)
+	require.Len(t, p.Children, 3, "the half-made last sub-issue is kept")
+	assert.Equal(t, []string{tracker.FollowUpBlocks}, p.Children[2].Pending)
 	assert.Contains(t, p.Error, "hold write failed")
 	assert.NotContains(t, lastComment(t, fc, "parent"), "waits")
+	eventuallyReason(t, fc, reasonOf, "PAR-1", isReason(orchestrator.IneligibleSplitHoldPending),
+		"the parent is held while a hold write is owed")
+	assert.Equal(t, []string{"PAR-1"}, splitHoldSeed(svc.store), "a restart seeds the hold from the plan file")
 
 	pc.linkFails = true
 	p, err = svc.SplitPlan(context.Background(), "PAR-1", nil, true)
 	require.ErrorIs(t, err, issueplan.ErrSplitIncomplete, "a write that still fails keeps the split open")
-	assert.Equal(t, []string{tracker.FollowUpBlocks}, p.Children[1].Pending)
+	assert.Equal(t, []string{tracker.FollowUpBlocks}, p.Children[2].Pending)
 	assert.NotEmpty(t, p.Error)
-	assert.Len(t, p.Children, 2, "and stops there")
+	assert.Len(t, p.Children, 3)
 
 	pc.linkFails = false
 	p, err = svc.SplitPlan(context.Background(), "PAR-1", nil, true)
@@ -328,6 +373,8 @@ func TestPlanSplitRetriesAFailedHoldWrite(t *testing.T) {
 	}
 	assert.ElementsMatch(t, ids, blockers, "every sub-issue holds the parent")
 	assert.Contains(t, lastComment(t, fc, "parent"), "waits until they are done")
+	eventuallyReason(t, fc, reasonOf, "PAR-1", blockedReason, "the split hold is released: the tracker blockers hold it now")
+	assert.Empty(t, splitHoldSeed(svc.store))
 }
 
 // localPartial is the local tracker failing a create's blocks write on
@@ -372,24 +419,30 @@ func TestPlanSplitRetriesAFailedHoldWriteLocal(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	_, reasonOf := startHoldOrch(t, svc)
 	_, err = svc.SplitPlan(context.Background(), "ITX-1", nil, true)
 	require.ErrorIs(t, err, issueplan.ErrSplitIncomplete)
+	parent, _ := lt.FetchIssueByIdentifier(context.Background(), "ITX-1")
+	assert.Empty(t, parent.BlockedBy, "the one sub-issue made does not block the parent in the tracker")
+	eventuallyReason(t, lt, reasonOf, "ITX-1", isReason(orchestrator.IneligibleSplitHoldPending),
+		"yet the parent is held: its plan owes a hold write")
+
+	// A restart: a new orchestrator seeded from the plan files holds it
+	// from its first tick, before any split event.
+	restarted, restartedReason := startHoldOrch(t, svc)
+	assert.True(t, restarted.Snapshot().SplitHolds["ITX-1"], "seeded from disk")
+	assert.Equal(t, orchestrator.IneligibleSplitHoldPending, restartedReason(*parent))
+
 	p, err := svc.SplitPlan(context.Background(), "ITX-1", nil, true)
 	require.NoError(t, err)
 	require.Len(t, p.Children, 2)
-
-	state := orchestrator.NewState(cfg)
-	held := func() bool {
-		parent, err := lt.FetchIssueByIdentifier(context.Background(), "ITX-1")
-		require.NoError(t, err)
-		return strings.HasPrefix(orchestrator.IneligibleReason(*parent, state, cfg), orchestrator.IneligibleBlockedByPrefix)
-	}
-	parent, _ := lt.FetchIssueByIdentifier(context.Background(), "ITX-1")
+	parent, _ = lt.FetchIssueByIdentifier(context.Background(), "ITX-1")
 	assert.Len(t, parent.BlockedBy, 2, "the retried write landed")
+	eventuallyReason(t, lt, restartedReason, "ITX-1", blockedReason, "released to the tracker blockers")
 	require.NoError(t, lt.UpdateIssueState(context.Background(), p.Children[1].IssueID, "Done"))
-	assert.True(t, held(), "the sub-issue whose write was retried still holds the parent")
+	eventuallyReason(t, lt, restartedReason, "ITX-1", blockedReason, "the sub-issue whose write was retried still holds the parent")
 	require.NoError(t, lt.UpdateIssueState(context.Background(), p.Children[0].IssueID, "Done"))
-	assert.False(t, held(), "every sub-issue done: the parent runs")
+	eventuallyReason(t, lt, restartedReason, "ITX-1", isReason(""), "every sub-issue done: the parent runs")
 }
 
 // TestPlanRequiredHookFailsClosedOnAnUnreadablePlan: a plan file that does

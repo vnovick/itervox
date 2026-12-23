@@ -980,6 +980,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	// The plan gate (agent.plan_required_labels): approvals from the plan
 	// files, and drafts for the issues it holds.
 	seedPlanGate(orch, cfg.Agent.PlanRequiredLabels, planSvc.store)
+	seedSplitHolds(orch, planSvc.store) // #388
 	// What an approved plan's checks require of each run: from the plan
 	// files, never the worktree.
 	orch.SetPlanChecksSource(planChecksSource(planSvc.store))

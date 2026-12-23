@@ -42,6 +42,7 @@ func (s *runSession) run(ctx context.Context, runner agent.Runner) runSummary {
 	// too (reported as plan_required); run does not draft plans.
 	plans := planStoreFor(s.cfg.WorkflowPath)
 	seedPlanGate(orch, s.cfg.Agent.PlanRequiredLabels, plans)
+	seedSplitHolds(orch, plans)                       // #388: a split parent owed a hold write waits here too
 	orch.SetPlanChecksSource(planChecksSource(plans)) // an approved plan's checks, as in the daemon
 	if profilesUseVerify(s.cfg) {
 		// Signed checks, as in the daemon. Only when a profile has verify:

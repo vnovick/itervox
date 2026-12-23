@@ -81,6 +81,7 @@ func (s State) Clone() State {
 	c.DepsOverrides = maps.Clone(s.DepsOverrides)
 	c.PlaybookOverrides = maps.Clone(s.PlaybookOverrides) // #218
 	c.PlanApprovals = maps.Clone(s.PlanApprovals)
+	c.SplitHolds = maps.Clone(s.SplitHolds)
 	c.PlanDraftsRequested = maps.Clone(s.PlanDraftsRequested)
 	c.StackUnavailable = maps.Clone(s.StackUnavailable)
 	c.BranchInUseHolds = maps.Clone(s.BranchInUseHolds)     // value type, no reference fields
