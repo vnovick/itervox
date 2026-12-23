@@ -532,8 +532,11 @@ only the event loop mutates them.
   item (`Answer`, persisted) and posts it as a managed comment; `AnsweredAt`
   is set only when the post succeeded (outbox enqueue at once; the direct
   sink posts on a `commentWg` goroutine and reports
-  `EventNeedsPersonAnswerPosted`, `AnswerPending` meanwhile, reloaded as
-  failed after a restart). A failed post leaves `AnswerError` and the item
+  `EventNeedsPersonAnswerPosted`, `AnswerPending` meanwhile; an outcome
+  that arrives after Run's context is done is written into the persisted
+  ledger by `settleNeedsPersonAnswerAtShutdown`, like
+  `dropQuestionFallbackAtShutdown`; a pending item left on disk reloads as
+  failed). A failed post leaves `AnswerError` and the item
   shown, to be answered again. A
   hidden item keeps its key, so the same item is not raised again for that
   head. Bounded (200, hidden items dropped first), persisted to

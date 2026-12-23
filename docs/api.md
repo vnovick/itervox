@@ -2479,7 +2479,10 @@ once the comment is posted or queued in the outbox: the direct sink posts off
 the loop and reports `EventNeedsPersonAnswerPosted`, the item carrying
 `answerPending` meanwhile. A failed post keeps the item shown with
 `answerError` and the `answer` (persisted; a post in flight at a restart is
-reloaded as failed), to be answered again (`answer` is withheld below operator and from `GET /api/v1/summary`). The issue's runs are not touched.
+reloaded as failed, unless the post finished during shutdown: that outcome
+is written into the ledger directly, so a posted answer never reloads as
+failed), to be answered again. Dismissing while an answer is being posted
+is allowed; the outcome then only drops the kept answer (`answer` is withheld below operator and from `GET /api/v1/summary`). The issue's runs are not touched.
 `400 bad_request` for a missing, empty or over-8,000-byte `message`,
 `404 not_found` when the issue has no shown item with that key,
 `409 answer_pending` while its answer is being posted,

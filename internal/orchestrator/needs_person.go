@@ -408,25 +408,102 @@ func (o *Orchestrator) applyAnswerNeedsPerson(state *State, ev OrchestratorEvent
 		postCtx, cancel := context.WithTimeout(context.Background(), postRunTimeout)
 		err := o.writeSink().CreateKeyedComment(postCtx, issueID, identifier, commentKey, body)
 		cancel()
-		posted := OrchestratorEvent{Type: EventNeedsPersonAnswerPosted, Identifier: identifier, NeedsPersonKey: key, Message: answer, Error: err}
-		select {
-		case o.events <- posted:
-		case <-ctx.Done(): // shutting down: the pending answer is kept and reloaded as failed
-		}
+		o.reportNeedsPersonAnswerPosted(ctx, OrchestratorEvent{Type: EventNeedsPersonAnswerPosted, Identifier: identifier,
+			NeedsPersonKey: key, Message: answer, Error: err})
 	}, func() {
 		o.sendEventBounded(OrchestratorEvent{Type: EventNeedsPersonAnswerPosted, Identifier: identifier, NeedsPersonKey: key,
 			Message: answer, Error: errors.New("posting the answer panicked")}, identifier)
 	})
 }
 
+// reportNeedsPersonAnswerPosted hands a direct-sink post's outcome to the
+// event loop, or, once Run is shutting down (shutdown done: the loop reads
+// no more events, and its last ledger version still says pending), writes
+// it into the persisted needs_person ledger itself
+// (settleNeedsPersonAnswerAtShutdown), so a posted answer never reloads as
+// "not posted" and is never sent twice. Off the loop.
+func (o *Orchestrator) reportNeedsPersonAnswerPosted(shutdown context.Context, ev OrchestratorEvent) {
+	if shutdown.Err() == nil {
+		select {
+		case o.events <- ev:
+			return
+		case <-shutdown.Done():
+		}
+	}
+	o.settleNeedsPersonAnswerAtShutdown(ev)
+}
+
+// settleNeedsPersonAnswerAtShutdown applies a post's outcome that arrived
+// after the event loop stopped to the persisted needs_person ledger: it waits
+// for the loop's exit (Run's shutdown flush wrote the loop's last version
+// first), then settles the item there and writes the ledger synchronously.
+// Run joins commentWg after that, so it lands before Run returns and before
+// a reload reads the ledger. Like dropQuestionFallbackAtShutdown.
+func (o *Orchestrator) settleNeedsPersonAnswerAtShutdown(ev OrchestratorEvent) {
+	if p := o.loopExited.Load(); p != nil {
+		<-*p
+	}
+	path := o.needsPersonFile
+	if path == "" {
+		return
+	}
+	w := o.ledger(ledgerNeedsPerson)
+	data := w.lastData()
+	if data == nil {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			slog.Error("orchestrator: needs-person answer outcome arrived at shutdown but the ledger could not be read",
+				"identifier", ev.Identifier, "posted", ev.Error == nil, "error", err)
+			return
+		}
+		data = raw
+	}
+	var disk needsPersonDisk
+	if err := json.Unmarshal(data, &disk); err != nil {
+		slog.Error("orchestrator: needs-person answer outcome arrived at shutdown but the ledger is unreadable",
+			"identifier", ev.Identifier, "posted", ev.Error == nil, "error", err)
+		return
+	}
+	state := State{NeedsPerson: disk.Items}
+	settleNeedsPersonAnswer(&state, ev.NeedsPersonKey, ev.Message, ev.Error, time.Now())
+	out, err := json.Marshal(needsPersonDisk{Version: 1, Items: state.NeedsPerson})
+	if err != nil {
+		return
+	}
+	if w.submit(path, out, 0o600) {
+		if err := w.drain(); err != nil {
+			slog.Error("orchestrator: needs-person answer outcome arrived at shutdown but the ledger could not be written",
+				"identifier", ev.Identifier, "posted", ev.Error == nil, "error", err)
+			return
+		}
+	}
+	slog.Warn("orchestrator: needs-person answer outcome arrived at shutdown; ledger settled",
+		"identifier", ev.Identifier, "posted", ev.Error == nil)
+}
+
 // settleNeedsPersonAnswer applies a post's outcome to the item key
 // answered with answer: success hides it (AnsweredAt) and drops the kept
 // answer; a failure shows it again with the error and keeps the answer.
-// An outcome for another answer than the item keeps changes nothing.
-// Event loop only.
+// An item dismissed or cleared while its answer was being posted only
+// loses its pending answer; an outcome for another answer than the item
+// keeps changes nothing. Every outcome is logged. Event loop only (or the
+// ledger at shutdown).
 func settleNeedsPersonAnswer(state *State, key, answer string, err error, now time.Time) {
 	item, ok := state.NeedsPerson[key]
-	if !ok || item.Hidden() || item.Answer != answer {
+	switch {
+	case !ok:
+		slog.Warn("orchestrator: needs-person answer outcome for an item no longer kept (a new head or a terminal issue cleared it)",
+			"key", key, "posted", err == nil, "error", err)
+		return
+	case item.Hidden():
+		item.AnswerPending, item.Answer, item.AnswerError = false, "", ""
+		state.NeedsPerson[key] = item
+		slog.Warn("orchestrator: needs-person answer outcome for an item dismissed meanwhile",
+			"identifier", item.Identifier, "kind", item.Kind, "posted", err == nil, "error", err)
+		return
+	case item.Answer != answer:
+		slog.Warn("orchestrator: needs-person answer outcome for an older answer; ignored",
+			"identifier", item.Identifier, "kind", item.Kind, "posted", err == nil, "error", err)
 		return
 	}
 	item.AnswerPending = false
@@ -524,6 +601,9 @@ func (o *Orchestrator) loadNeedsPersonFromDisk(state State) State {
 		if item.AnswerPending { // #387: the post's outcome died with the last process
 			item.AnswerPending = false
 			item.AnswerError = "the daemon stopped before the answer was posted; send it again"
+			if item.Hidden() {
+				item.Answer, item.AnswerError = "", ""
+			}
 		}
 		state.NeedsPerson[item.Key] = item
 	}

@@ -138,3 +138,76 @@ func TestSetAutomationsRefusesToDropALaneAutomation(t *testing.T) {
 	_, statErr := os.Stat(config.ProjectSettingsPath(wf))
 	assert.True(t, os.IsNotExist(statErr), "nothing was written")
 }
+
+// gatedAnswerSink holds every comment until release closes (#387).
+type gatedAnswerSink struct {
+	orchestrator.WriteSink
+	release chan struct{}
+}
+
+func (s gatedAnswerSink) CreateKeyedComment(ctx context.Context, issueID, identifier, key, body string) error {
+	<-s.release
+	return s.WriteSink.CreateKeyedComment(ctx, issueID, identifier, key, body)
+}
+
+// TestNeedsPersonRowsCarryTheAnswerState (#387): needsPersonRows copies a
+// needs-person item's answer state into the server row (pending, error,
+// kept answer) and leaves hidden items out.
+func TestNeedsPersonRowsCarryTheAnswerState(t *testing.T) {
+	rows := needsPersonRows(map[string]orchestrator.NeedsPersonItem{
+		"a": {Key: "a", Identifier: "ENG-1", Kind: "product", Text: "Which name?", Answer: "Orbit.", AnswerPending: true},
+		"b": {Key: "b", Identifier: "ENG-1", Kind: "owner", Text: "Who?", Answer: "Me.", AnswerError: "not posted: down",
+			RaisedAt: time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)},
+		"c": {Key: "c", Identifier: "ENG-1", Kind: "owner", Text: "Done", AnsweredAt: time.Now()},
+	})
+	require.Len(t, rows, 2)
+	byKey := map[string]server.NeedsPersonRow{rows[0].Key: rows[0], rows[1].Key: rows[1]}
+	assert.True(t, byKey["a"].AnswerPending)
+	assert.Equal(t, "Orbit.", byKey["a"].Answer)
+	assert.False(t, byKey["b"].AnswerPending)
+	assert.Equal(t, "not posted: down", byKey["b"].AnswerError)
+	assert.Equal(t, "Me.", byKey["b"].Answer)
+}
+
+// TestAdapterAnswerPendingIsTheServersConflict (#387): through the real
+// adapter, answering an item whose answer is still being posted is
+// server.ErrNeedsPersonAnswerPending (the route's 409).
+func TestAdapterAnswerPendingIsTheServersConflict(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "needs_person.json"), []byte(`{"version": 1, "items": {
+  "asks": {"identifier": "ENG-1", "issue_id": "issue-1", "kind": "product", "text": "Which name?", "run_id": "run-3",
+    "raised_at": "2026-10-22T09:30:00Z", "source": "run_output"}}}`), 0o600))
+	cfg := &config.Config{Tracker: config.TrackerConfig{ActiveStates: []string{"Todo"}, TerminalStates: []string{"Done"}, ProjectSlug: "web-app"}}
+	mt := tracker.NewMemoryTracker([]domain.Issue{{ID: "issue-1", Identifier: "ENG-1", Title: "Name it", State: "Todo"}},
+		cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	orch := orchestrator.New(cfg, mt, &agenttest.FakeRunner{}, nil)
+	orch.SetNeedsPersonFile(filepath.Join(dir, "needs_person.json"))
+	release := make(chan struct{})
+	orch.SetWriteSink(gatedAnswerSink{WriteSink: orchestrator.NewDirectWriteSink(mt), release: release})
+	ctx, cancel := context.WithCancel(t.Context())
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		_ = orch.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		close(release)
+		cancel()
+		<-runDone
+	})
+	ob, err := outbox.New("")
+	require.NoError(t, err)
+	snap := buildSnapFunc(orch, mt, cfg, "sess-1", logbuffer.New(), filepath.Join(dir, "WORKFLOW.md"), nil, ob)
+	var got server.StateSnapshot
+	require.Eventually(t, func() bool { got = snap(); return len(got.NeedsPerson) == 1 }, 5*time.Second, 10*time.Millisecond)
+	key := got.NeedsPerson[0].Key
+
+	adapter := &orchestratorAdapter{orch: orch, cfg: cfg, tr: mt, notify: func() {}}
+	require.NoError(t, adapter.AnswerNeedsPerson("ENG-1", key, "Orbit."))
+	require.Eventually(t, func() bool {
+		got = snap()
+		return len(got.NeedsPerson) == 1 && got.NeedsPerson[0].AnswerPending
+	}, 5*time.Second, 10*time.Millisecond, "the answer is being posted")
+	assert.ErrorIs(t, adapter.AnswerNeedsPerson("ENG-1", key, "Orbit."), server.ErrNeedsPersonAnswerPending)
+}

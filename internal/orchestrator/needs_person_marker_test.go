@@ -466,3 +466,134 @@ func TestAnswerWithoutAnIssueIDIsKept(t *testing.T) {
 	assert.Equal(t, "Me.", got.Answer)
 	assert.Contains(t, got.AnswerError, "no tracker issue")
 }
+
+// gatedCommentSink is a direct write sink whose comments wait for release
+// and then fail with err (nil: succeed).
+type gatedCommentSink struct {
+	WriteSink
+	release chan struct{}
+	err     error
+}
+
+func (s *gatedCommentSink) CreateKeyedComment(ctx context.Context, issueID, identifier, key, body string) error {
+	<-s.release
+	if s.err != nil {
+		return s.err
+	}
+	return s.WriteSink.CreateKeyedComment(ctx, issueID, identifier, key, body)
+}
+
+// TestNeedsPersonAnswerPostedAtShutdownIsNotReloadedAsFailed (#387): a
+// direct-sink post that finishes after Run's context is done (the loop reads
+// no more events and its last ledger version says pending) settles the
+// persisted ledger itself: a posted answer reloads hidden, never as "not
+// posted, send it again" (a resend would post a second comment); a failed
+// one reloads shown with its error and the answer kept. Nothing is left in
+// the unread event buffer.
+func TestNeedsPersonAnswerPostedAtShutdownIsNotReloadedAsFailed(t *testing.T) {
+	for i := range 10 {
+		for _, postErr := range []error{nil, errors.New("tracker down")} {
+			o, mt, state, key := answerHarness(t)
+			sink := &gatedCommentSink{WriteSink: NewDirectWriteSink(mt), release: make(chan struct{}), err: postErr}
+			o.SetWriteSink(sink)
+			ctx, cancel := context.WithCancel(context.Background())
+			o.runCtx.Store(&ctx)
+
+			require.NoError(t, o.AnswerNeedsPerson("ENG-1", key, "Call it Orbit."))
+			state = o.handleEvent(ctx, state, <-o.events)
+			require.True(t, state.NeedsPerson[key].AnswerPending)
+			o.storeSnap(state) // the loop's last ledger version: pending
+			cancel()           // shutdown: the loop stops reading events
+			o.stopPersistence()
+			close(sink.release) // the post now finishes
+			o.commentWg.Wait()
+
+			assert.Zero(t, len(o.events), "iteration %d: an outcome sent after shutdown sits unread", i)
+			o2 := newOrchestratorForTest(automationBaseCfg())
+			o2.SetNeedsPersonFile(o.needsPersonFile)
+			got := o2.loadNeedsPersonFromDisk(NewState(o2.cfg)).NeedsPerson[key]
+			assert.False(t, got.AnswerPending)
+			if postErr == nil {
+				assert.True(t, got.Hidden(), "iteration %d: a posted answer reloads hidden", i)
+				assert.Empty(t, got.AnswerError)
+				assert.Empty(t, got.Answer)
+			} else {
+				assert.False(t, got.Hidden())
+				assert.Equal(t, "Call it Orbit.", got.Answer)
+				assert.Contains(t, got.AnswerError, "tracker down", "its own error, not the restart's")
+			}
+		}
+	}
+}
+
+// TestNeedsPersonAnswerGuards (#387): while an answer is being posted the
+// event loop ignores a second answer for the item, and an outcome for an
+// older answer than the one the item keeps changes nothing. An item
+// dismissed while its answer was being posted (Dismiss stays offered) keeps
+// no pending answer, whatever the outcome; an item a new head cleared
+// meanwhile takes the outcome without harm.
+func TestNeedsPersonAnswerGuards(t *testing.T) {
+	o, mt, state, key := answerHarness(t)
+	sink := &gatedCommentSink{WriteSink: NewDirectWriteSink(mt), release: make(chan struct{}), err: errors.New("down")}
+	o.SetWriteSink(sink)
+	defer func() { close(sink.release); o.commentWg.Wait() }()
+
+	answer := func(msg string) OrchestratorEvent {
+		return OrchestratorEvent{Type: EventAnswerNeedsPerson, Identifier: "ENG-1", NeedsPersonKey: key, Message: msg}
+	}
+	state = o.handleEvent(t.Context(), state, answer("first"))
+	require.True(t, state.NeedsPerson[key].AnswerPending)
+	state = o.handleEvent(t.Context(), state, answer("second"))
+	assert.Equal(t, "first", state.NeedsPerson[key].Answer, "the loop ignores a second answer while one is posted")
+
+	state = o.handleEvent(t.Context(), state, OrchestratorEvent{Type: EventNeedsPersonAnswerPosted, Identifier: "ENG-1",
+		NeedsPersonKey: key, Message: "an older answer"})
+	assert.True(t, state.NeedsPerson[key].AnswerPending, "an outcome for an older answer changes nothing")
+	assert.True(t, state.NeedsPerson[key].AnsweredAt.IsZero())
+
+	// Dismissed while posting: Dismiss is allowed, and the outcome only
+	// drops the pending answer.
+	o.storeSnap(state)
+	require.NoError(t, o.DismissNeedsPerson("ENG-1", key))
+	state = o.handleEvent(t.Context(), state, <-o.events)
+	for _, postErr := range []error{errors.New("down"), nil} {
+		it := state.NeedsPerson[key]
+		it.AnswerPending, it.Answer = true, "first"
+		state.NeedsPerson[key] = it
+		state = o.handleEvent(t.Context(), state, OrchestratorEvent{Type: EventNeedsPersonAnswerPosted, Identifier: "ENG-1",
+			NeedsPersonKey: key, Message: "first", Error: postErr})
+		got := state.NeedsPerson[key]
+		assert.True(t, got.Hidden())
+		assert.False(t, got.AnswerPending)
+		assert.Empty(t, got.Answer)
+		assert.Empty(t, got.AnswerError)
+		assert.True(t, got.AnsweredAt.IsZero(), "dismissed, not answered")
+	}
+
+	// Cleared meanwhile (a new head): the outcome finds nothing.
+	delete(state.NeedsPerson, key)
+	assert.NotPanics(t, func() {
+		state = o.handleEvent(t.Context(), state, OrchestratorEvent{Type: EventNeedsPersonAnswerPosted, Identifier: "ENG-1",
+			NeedsPersonKey: key, Message: "first"})
+	})
+	assert.NotContains(t, state.NeedsPerson, key)
+}
+
+// TestDismissedPendingAnswerReloadsWithoutIt (#387): an item dismissed while
+// its answer was being posted, persisted pending, reloads without the
+// answer or an error (nothing to send again on a hidden item).
+func TestDismissedPendingAnswerReloadsWithoutIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "needs_person.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"version": 1, "items": {"x": {"identifier": "ENG-1", "kind": "owner",
+  "text": "Who?", "source": "run_output", "dismissed_at": "2026-10-22T09:00:00Z", "answer": "Me.", "answer_pending": true}}}`), 0o600))
+	o := newOrchestratorForTest(automationBaseCfg())
+	o.SetNeedsPersonFile(path)
+	loaded := o.loadNeedsPersonFromDisk(NewState(o.cfg))
+	require.Len(t, loaded.NeedsPerson, 1)
+	for _, it := range loaded.NeedsPerson {
+		assert.True(t, it.Hidden())
+		assert.False(t, it.AnswerPending)
+		assert.Empty(t, it.Answer)
+		assert.Empty(t, it.AnswerError)
+	}
+}
