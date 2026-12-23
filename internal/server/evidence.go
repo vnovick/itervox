@@ -369,18 +369,14 @@ func evidenceForScope(rep EvidenceReport, scope apitokens.Scope, tokenNames map[
 	if rep.PullRequests == nil {
 		rep.PullRequests = []EvidencePullRequest{}
 	}
-	if rep.LabelTransitions == nil {
-		rep.LabelTransitions = []EvidenceLabelTransition{}
-	}
+	// A copy: the caller's backing array (a shared report) is never written.
+	labels := make([]EvidenceLabelTransition, len(rep.LabelTransitions))
 	for i, l := range rep.LabelTransitions {
-		if l.Added == nil {
-			l.Added = []string{}
-		}
-		if l.Removed == nil {
-			l.Removed = []string{}
-		}
-		rep.LabelTransitions[i] = l
+		l.Added = append([]string{}, l.Added...)
+		l.Removed = append([]string{}, l.Removed...)
+		labels[i] = l
 	}
+	rep.LabelTransitions = labels
 	if rep.Reviews.Verdicts == nil {
 		rep.Reviews.Verdicts = []EvidenceVerdict{}
 	}

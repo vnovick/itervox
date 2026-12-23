@@ -93,7 +93,7 @@ created (or continued from `origin`) in place. When the checkout has an `origin`
 | `4` | Budget exceeded (`agent.budget`) |
 | `5` | Configuration error |
 
-With [`tracker.label_transitions`](/configuration/#label-transitions), the run's issue is managed: when the run moved it into a transition's state (its `completion_state`, an agent's move), the run applies the label edit before it exits, waiting at most 30 seconds after the run settles. An edit it could not write is a warning in the summary; it never changes the exit code.
+With [`tracker.label_transitions`](/configuration/#label-transitions), the run's issue is managed: when the run moved it into a transition's state (its `completion_state`, an agent's move), the run applies the label edit before it exits: it waits, at most 30 seconds after the run settles, until its own issue has been read again (a failed read does not count). An edit it could not write, or an issue it could not read, is a warning in the summary; it never changes the exit code.
 
 The summary (issue, branch, PR link, turns, tokens, cost, reviewer verdicts,
 and on exit `3` the question and how to answer it) goes to stdout and is

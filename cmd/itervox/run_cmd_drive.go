@@ -257,28 +257,30 @@ func settleRunLabelTransitions(ctx context.Context, orch *orchestrator.Orchestra
 }
 
 // runLabelsSettled reports whether nothing is left to do for the issue's
-// label transitions: it is not watched, or nothing is owed, no read is in
-// flight and its state was read after since (a state recorded as terminal
-// is not read again).
+// label transitions: it is not watched, or nothing is owed for it and a
+// by-ID read launched at or after since returned THIS issue (its own
+// ReadAt: a read of other watched issues, a failed read or one that left
+// it out never counts), or its recorded state is terminal (never read
+// again).
 func runLabelsSettled(snap orchestrator.State, issueID string, since time.Time) bool {
 	w, ok := snap.LabelWatch[issueID]
 	if !ok {
 		return true
 	}
-	if w.Owed != "" || snap.LabelWatchReadInFlight {
+	if w.Owed != "" {
 		return false
 	}
 	if slices.ContainsFunc(snap.TerminalStates, func(t string) bool { return strings.EqualFold(t, w.State) }) {
 		return true
 	}
-	return !snap.LabelWatchReadAt.Before(since)
+	return !w.ReadAt.IsZero() && !w.ReadAt.Before(since)
 }
 
 // runLabelWarning names an owed edit the run leaves behind.
 func runLabelWarning(snap orchestrator.State, issueID, why string, ledger bool) string {
 	w, ok := snap.LabelWatch[issueID]
 	if !ok || w.Owed == "" {
-		return "label transitions: " + why + "; the issue's state after the run was not checked"
+		return "label transitions: " + why + "; the issue's state after the run was not read, so a transition may not have been applied"
 	}
 	msg := "label transition for " + w.Owed + " not applied (" + why + ")"
 	if w.LastError != "" {

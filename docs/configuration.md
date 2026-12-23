@@ -145,7 +145,8 @@ reading as queued work:
 - **How the state change is seen.** From what the daemon already reads: the
   candidate poll, and for watched issues the poll no longer offers and that
   were not last seen in a terminal state (moved to `Done` or to review since),
-  one batched by-ID read at most every 5 minutes (at most 50 issues a read).
+  one batched by-ID read at most every 5 minutes (at most 50 issues a read;
+  an issue that just left the poll is read first).
   No list of terminal issues is ever fetched (#155). A move between two
   terminal states (`Done` → `Canceled`) is not seen, and an issue whose state
   has not changed for 90 days is no longer watched (the ledger keeps at most
@@ -177,8 +178,9 @@ reading as queued work:
   evidence`). The per-run activity audit (`agent.activity_audit`) records an
   agent process's commands and files, so a daemon write is not in it.
 - **`itervox run`.** The run's issue is managed; a move the run made into a
-  transition's state is applied before the run exits (at most 30 seconds
-  after it settles). An edit it could not write is a summary warning, and
+  transition's state is applied before the run exits: the run waits, at
+  most 30 seconds after it settles, until its own issue has been read again
+  (a failed read does not count). An edit it could not write is a summary warning, and
   with `--log-dir` the next run sharing the directory retries it.
 - `itervox doctor` lists the transitions and names any label they add or
   remove that the tracker does not have.

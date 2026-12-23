@@ -134,6 +134,17 @@ type LabelWatch struct {
 	// MissedReads counts the by-ID reads in a row that did not return the
 	// issue.
 	MissedReads int `json:"missed_reads,omitempty"`
+	// ReadAt is when a by-ID read last returned the issue (a failed read,
+	// or one that left it out, does not set it). `itervox run` settles on
+	// its own issue's ReadAt, never on another issue's read.
+	ReadAt time.Time `json:"read_at,omitzero"`
+
+	// polled: the latest accepted candidate poll offered the issue.
+	// readFirst: an earlier poll offered it and a later one did not (it
+	// left the active states: moved to Done, to review), so the next by-ID
+	// read takes it before the long-unseen entries. Not persisted.
+	polled    bool
+	readFirst bool
 
 	// applyingSince is set while an apply is in flight. Not persisted:
 	// after a restart nothing is in flight.
@@ -142,9 +153,12 @@ type LabelWatch struct {
 
 // labelWatchRead is the payload of EventLabelWatchRead.
 type labelWatchRead struct {
-	ids    []string
-	issues []domain.Issue
-	err    error
+	// startedAt is when the read was launched: what a returned issue's
+	// ReadAt records (the answer is at least that fresh).
+	startedAt time.Time
+	ids       []string
+	issues    []domain.Issue
+	err       error
 }
 
 // labelSettle is the payload of EventLabelTransitionSettled.
@@ -190,7 +204,7 @@ func (o *Orchestrator) noteLabelManaged(state *State, entry *RunEntry, now time.
 	if !ok {
 		w = LabelWatch{IssueID: entry.Issue.ID, State: entry.Issue.State, EnteredAt: now, SeenAt: now}
 	}
-	w.Managed = true
+	w.Managed, w.polled = true, true
 	w.Identifier = cmp.Or(entry.Issue.Identifier, w.Identifier)
 	state.LabelWatch[entry.Issue.ID] = w
 	o.observeLabelState(state, entry.Issue.ID, entry.Issue.Identifier, entry.Issue.State, now)
@@ -252,6 +266,18 @@ func (o *Orchestrator) observeLabelCandidates(state *State, issues []domain.Issu
 	}
 	watchAll := o.cfg.Tracker.LabelTransitionsWatchAll()
 	changed := false
+	offered := make(map[string]struct{}, len(issues))
+	for _, iss := range issues {
+		offered[iss.ID] = struct{}{}
+	}
+	for id, w := range state.LabelWatch {
+		_, now := offered[id]
+		if w.polled && !now {
+			w.readFirst = true
+		}
+		w.polled = now
+		state.LabelWatch[id] = w
+	}
 	for _, iss := range issues {
 		if iss.ID == "" {
 			continue
@@ -260,7 +286,7 @@ func (o *Orchestrator) observeLabelCandidates(state *State, issues []domain.Issu
 			if !watchAll {
 				continue
 			}
-			state.LabelWatch[iss.ID] = LabelWatch{IssueID: iss.ID, Identifier: iss.Identifier}
+			state.LabelWatch[iss.ID] = LabelWatch{IssueID: iss.ID, Identifier: iss.Identifier, polled: true}
 		}
 		if o.observeLabelState(state, iss.ID, iss.Identifier, iss.State, now) {
 			changed = true
@@ -316,7 +342,14 @@ func labelWatchReadTargets(state *State, inPoll func(id string) bool) []string {
 		ids = append(ids, id)
 	}
 	slices.SortFunc(ids, func(a, b string) int {
-		if c := state.LabelWatch[a].SeenAt.Compare(state.LabelWatch[b].SeenAt); c != 0 {
+		wa, wb := state.LabelWatch[a], state.LabelWatch[b]
+		if wa.readFirst != wb.readFirst {
+			if wa.readFirst {
+				return -1
+			}
+			return 1
+		}
+		if c := wa.SeenAt.Compare(wb.SeenAt); c != 0 {
 			return c
 		}
 		return strings.Compare(a, b)
@@ -354,7 +387,7 @@ func (o *Orchestrator) maybeReadLabelWatch(state *State, polled []domain.Issue, 
 		ctx, cancel := context.WithTimeout(context.Background(), labelTrackerTimeout)
 		defer cancel()
 		issues, err := tr.FetchIssueStatesByIDs(ctx, ids)
-		o.sendLabelEvent(OrchestratorEvent{Type: EventLabelWatchRead, labelRead: &labelWatchRead{ids: ids, issues: issues, err: err}})
+		o.sendLabelEvent(OrchestratorEvent{Type: EventLabelWatchRead, labelRead: &labelWatchRead{startedAt: now, ids: ids, issues: issues, err: err}})
 	}, o.withPanicFailure("label-watch-read", "", nil))
 }
 
@@ -386,8 +419,8 @@ func (o *Orchestrator) handleLabelWatchRead(state *State, ev OrchestratorEvent, 
 	returned := make(map[string]struct{}, len(ev.labelRead.issues))
 	for _, iss := range ev.labelRead.issues {
 		returned[iss.ID] = struct{}{}
-		if w, ok := state.LabelWatch[iss.ID]; ok && w.MissedReads > 0 {
-			w.MissedReads = 0
+		if w, ok := state.LabelWatch[iss.ID]; ok {
+			w.MissedReads, w.ReadAt, w.readFirst = 0, ev.labelRead.startedAt, false
 			state.LabelWatch[iss.ID] = w
 			changed = true
 		}

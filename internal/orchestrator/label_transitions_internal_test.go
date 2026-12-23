@@ -563,8 +563,10 @@ func TestLabelTransitionAbandonedAfterRepeatedFailures(t *testing.T) {
 		recorded = recorded || (f.Source == "label_transition" && strings.Contains(f.Message, "abandoned after"))
 	}
 	assert.True(t, recorded, "the give-up is in RecentFailures")
-	state.LabelWatch["id1"] = LabelWatch{IssueID: "id1", Identifier: "ENG-1", State: "Done", EnteredAt: t0.Add(-labelWatchRetention - time.Hour)}
-	assert.True(t, o.makeRoomInLabelWatch(&state, t0), "no longer owed: the retention prune bounds it")
+	// The abandoned entry itself is now bounded: past the retention the
+	// prune removes it (it was exempt while the edit was owed).
+	assert.True(t, o.makeRoomInLabelWatch(&state, t0.Add(labelWatchRetention+time.Hour)), "no longer owed: the retention prune bounds it")
+	assert.NotContains(t, state.LabelWatch, "id1")
 
 	// By age: one failure past labelMaxOwedAge gives up too.
 	state.LabelWatch["id2"] = LabelWatch{IssueID: "id2", Identifier: "ENG-2", Managed: true, State: "Done", Owed: "Done", OwedAt: t0}
@@ -572,4 +574,41 @@ func TestLabelTransitionAbandonedAfterRepeatedFailures(t *testing.T) {
 	o.handleLabelTransitionSettled(&state, OrchestratorEvent{labelSettle: &labelSettle{issueID: "id2", owed: "Done", owedAt: w2.OwedAt,
 		outcome: labelFailed, err: errors.New("boom")}}, t0.Add(labelMaxOwedAge+time.Minute))
 	assert.Empty(t, state.LabelWatch["id2"].Owed, "abandoned by age")
+}
+
+// TestLabelWatchLeftPollReadFirst (#368): an issue an earlier poll offered
+// and the latest did not (it just left the active states) is read before
+// every long-unseen entry, however many there are; a read that returns it
+// records its own ReadAt (the read's launch time) and clears the priority.
+func TestLabelWatchLeftPollReadFirst(t *testing.T) {
+	cfg := labelCfg(doneSwap())
+	o := New(cfg, tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates), &labelCountingRunner{}, &stubWorkspaceProvider{path: t.TempDir()})
+	state := NewState(cfg)
+	t0 := time.Now()
+	for i := range 3 * labelWatchReadBatch {
+		id := "old-" + strconv.Itoa(i)
+		state.LabelWatch[id] = LabelWatch{IssueID: id, State: "In Review", SeenAt: t0.Add(-48 * time.Hour)}
+	}
+	state.LabelWatch["id1"] = LabelWatch{IssueID: "id1", Identifier: "ENG-1", Managed: true, State: "In Progress", SeenAt: t0}
+	o.observeLabelCandidates(&state, []domain.Issue{{ID: "id1", Identifier: "ENG-1", State: "In Progress"}}, t0)
+	none := func(string) bool { return false }
+	assert.NotContains(t, labelWatchReadTargets(&state, none), "id1", "still offered: not read by ID")
+
+	o.observeLabelCandidates(&state, nil, t0.Add(time.Second)) // the poll no longer offers it
+	targets := labelWatchReadTargets(&state, none)
+	require.NotEmpty(t, targets)
+	assert.Equal(t, "id1", targets[0], "it left the poll: read first")
+
+	launched := t0.Add(2 * time.Second)
+	o.handleLabelWatchRead(&state, OrchestratorEvent{labelRead: &labelWatchRead{startedAt: launched, ids: targets,
+		issues: []domain.Issue{{ID: "id1", Identifier: "ENG-1", State: "In Review"}}}}, launched.Add(time.Second))
+	w := state.LabelWatch["id1"]
+	assert.Equal(t, launched, w.ReadAt, "its own read, stamped with the launch time")
+	assert.False(t, w.readFirst)
+	assert.True(t, state.LabelWatch["old-0"].ReadAt.IsZero(), "an issue the read left out gets no ReadAt")
+
+	// A failed read stamps nothing.
+	o.handleLabelWatchRead(&state, OrchestratorEvent{labelRead: &labelWatchRead{startedAt: launched.Add(time.Minute),
+		ids: []string{"id1"}, err: errors.New("tracker down")}}, launched.Add(time.Minute))
+	assert.Equal(t, launched, state.LabelWatch["id1"].ReadAt)
 }
