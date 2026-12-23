@@ -318,13 +318,7 @@ func (m *MemoryTracker) CreateIssue(_ context.Context, sourceIssueID string, in 
 	if blocks := strings.TrimSpace(in.BlocksID); blocks != "" {
 		// Like the local tracker: the new issue joins that issue's
 		// blockers, with its identifier and state at creation.
-		for i := range m.issues {
-			if m.issues[i].ID == blocks {
-				bid, bident, bst := id, identifier, in.State
-				m.issues[i].BlockedBy = append(m.issues[i].BlockedBy, domain.BlockerRef{ID: &bid, Identifier: &bident, State: &bst})
-				break
-			}
-		}
+		m.addBlockerLocked(blocks, id, identifier, in.State)
 	}
 	if in.BlockedBySource {
 		srcID := sourceIssueID
@@ -449,3 +443,53 @@ func issueNumericSuffix(value, prefix string) int {
 // signature drift would silently demote every test to the per-issue fallback,
 // and the batching tests would still pass while asserting nothing.
 var _ DetailBatcher = (*MemoryTracker)(nil)
+
+// addBlockerLocked adds a blocker ref to issue id unless it has it. Caller
+// holds mu.
+func (m *MemoryTracker) addBlockerLocked(id, blockerID, blockerIdent, blockerState string) {
+	for i := range m.issues {
+		if m.issues[i].ID != id {
+			continue
+		}
+		for _, b := range m.issues[i].BlockedBy {
+			if b.ID != nil && *b.ID == blockerID {
+				return
+			}
+		}
+		bid, bident, bst := blockerID, blockerIdent, blockerState
+		m.issues[i].BlockedBy = append(m.issues[i].BlockedBy, domain.BlockerRef{ID: &bid, Identifier: &bident, State: &bst})
+		return
+	}
+}
+
+// LinkIssue implements IssueLinker: blocked_by_source and blocks are added
+// unless present; a parent is not kept.
+func (m *MemoryTracker) LinkIssue(_ context.Context, issueID, sourceIssueID string, in NewIssue, parts []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	find := func(id string) *domain.Issue {
+		for i := range m.issues {
+			if m.issues[i].ID == id {
+				return &m.issues[i]
+			}
+		}
+		return nil
+	}
+	self := find(issueID)
+	if self == nil {
+		return &NotFoundError{Adapter: "memory", Identifier: issueID}
+	}
+	for _, part := range parts {
+		switch part {
+		case FollowUpBlockedBySource:
+			if src := find(sourceIssueID); src != nil {
+				m.addBlockerLocked(issueID, src.ID, src.Identifier, src.State)
+			}
+		case FollowUpBlocks:
+			if b := strings.TrimSpace(in.BlocksID); b != "" {
+				m.addBlockerLocked(b, self.ID, self.Identifier, self.State)
+			}
+		}
+	}
+	return nil
+}

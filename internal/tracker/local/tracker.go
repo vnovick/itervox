@@ -12,6 +12,7 @@ package local
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -520,15 +521,51 @@ func (t *Tracker) CreateIssue(_ context.Context, sourceIssueID string, in tracke
 	is, _ := t.issueLocked(ident)
 	t.mu.Unlock()
 	if blocks := strings.TrimSpace(in.BlocksID); blocks != "" {
-		if _, err := t.update(blocks, func(bf *issueFile) {
-			if !slices.ContainsFunc(bf.BlockedBy, func(b string) bool { return strings.EqualFold(b, ident) }) {
-				bf.BlockedBy = append(bf.BlockedBy, ident)
-			}
-		}); err != nil {
-			return &is, fmt.Errorf("local tracker: %s was created but adding it to %s's blocked_by failed: %w", ident, blocks, err)
+		if err := t.addBlocker(blocks, ident); err != nil {
+			return &is, &tracker.FollowUpError{Identifier: ident, Failed: []string{tracker.FollowUpBlocks},
+				Err: fmt.Errorf("local tracker: %s was created but adding it to %s's blocked_by failed: %w", ident, blocks, err)}
 		}
 	}
 	return &is, nil
+}
+
+// addBlocker adds blocker to issueID's blocked_by unless it is there.
+func (t *Tracker) addBlocker(issueID, blocker string) error {
+	_, err := t.update(issueID, func(f *issueFile) {
+		if !slices.ContainsFunc(f.BlockedBy, func(b string) bool { return strings.EqualFold(b, blocker) }) {
+			f.BlockedBy = append(f.BlockedBy, blocker)
+		}
+	})
+	return err
+}
+
+var _ tracker.IssueLinker = (*Tracker)(nil)
+
+// LinkIssue implements tracker.IssueLinker. Each blocked_by write leaves an
+// entry already there alone; a local issue has no parent.
+func (t *Tracker) LinkIssue(_ context.Context, issueID, sourceIssueID string, in tracker.NewIssue, parts []string) error {
+	var failed []string
+	var errs []error
+	for _, part := range parts {
+		var err error
+		switch part {
+		case tracker.FollowUpBlockedBySource:
+			if src := strings.TrimSpace(sourceIssueID); src != "" {
+				err = t.addBlocker(issueID, src)
+			}
+		case tracker.FollowUpBlocks:
+			if blocks := strings.TrimSpace(in.BlocksID); blocks != "" {
+				err = t.addBlocker(blocks, issueID)
+			}
+		}
+		if err != nil {
+			failed, errs = append(failed, part), append(errs, err)
+		}
+	}
+	if len(failed) > 0 {
+		return &tracker.FollowUpError{Identifier: issueID, Failed: failed, Err: errors.Join(errs...)}
+	}
+	return nil
 }
 
 // createLocked writes f as a new issue with the next free number for the

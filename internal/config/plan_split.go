@@ -34,7 +34,8 @@ const (
 // agent.plan_split.parent values.
 const (
 	// PlanSplitParentLink makes each sub-issue a sub-issue of the parent in
-	// the tracker (Linear, GitHub). The default.
+	// the tracker (Linear, GitHub). Unset, parent follows
+	// parent_after_split (see LinkParent).
 	PlanSplitParentLink = "link"
 	// PlanSplitParentNone does not link them.
 	PlanSplitParentNone = "none"
@@ -68,9 +69,15 @@ func (c PlanSplitConfig) CopyAssignee() bool {
 	return orDefault(c.Assignee, PlanSplitAssigneeParent) == PlanSplitAssigneeParent
 }
 
-// LinkParent reports whether sub-issues are linked under the parent.
+// LinkParent reports whether sub-issues are linked under the parent. An
+// unset parent follows ParentAfterSplit: hold links (in Linear the link is
+// itself a hold), run does not, so labels none, assignee none and
+// parent_after_split run alone give the split from before #388.
 func (c PlanSplitConfig) LinkParent() bool {
-	return orDefault(c.Parent, PlanSplitParentLink) == PlanSplitParentLink
+	if c.Parent == "" {
+		return c.HoldParent()
+	}
+	return c.Parent == PlanSplitParentLink
 }
 
 // HoldParent reports whether the parent waits for its sub-issues.
@@ -110,8 +117,12 @@ func parsePlanSplitConfig(m map[string]any) (PlanSplitConfig, error) {
 	if c.Assignee, err = field("assignee", PlanSplitAssigneeParent, PlanSplitAssigneeParent, PlanSplitAssigneeNone); err != nil {
 		return c, err
 	}
-	if c.Parent, err = field("parent", PlanSplitParentLink, PlanSplitParentLink, PlanSplitParentNone); err != nil {
-		return c, err
+	if raw, set := m["parent"]; set && raw != nil && strings.TrimSpace(fmt.Sprint(raw)) != "" {
+		if c.Parent, err = field("parent", "", PlanSplitParentLink, PlanSplitParentNone); err != nil {
+			return c, err
+		}
+	} else {
+		strField(m, "parent", "") // unset: follows parent_after_split
 	}
 	if c.ParentAfterSplit, err = field("parent_after_split", PlanSplitParentHold, PlanSplitParentHold, PlanSplitParentRun); err != nil {
 		return c, err

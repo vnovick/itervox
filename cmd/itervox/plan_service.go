@@ -502,7 +502,7 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 			now := time.Now().UTC()
 			cur.Status, cur.ApprovedAt, cur.UpdatedAt = issueplan.StatusSplit, &now, now
 			cur.Answers = issueplan.NormalizeAnswers(*cur, answers)
-		case cur.Status == issueplan.StatusSplit && (len(cur.Children) < len(cur.Steps) || cur.Error != ""):
+		case cur.Status == issueplan.StatusSplit && (len(cur.Children) < len(cur.Steps) || cur.Error != "" || issueplan.ChildrenPending(*cur)):
 			// Resume a split that stopped part way; the answers stay.
 		default:
 			return issueplan.ErrNotDraft
@@ -520,9 +520,6 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 	}
 	subs := issueplan.SplitPlan(p, parent.Title)
 	for i, sub := range subs {
-		if _, done := children[sub.StepID]; done {
-			continue
-		}
 		source, blocked := parent.ID, false
 		if sub.BlockerStepID != "" {
 			b, ok := children[sub.BlockerStepID]
@@ -534,6 +531,19 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 		in := inherit
 		in.Labels, in.Assignees = slices.Clone(inherit.Labels), slices.Clone(inherit.Assignees)
 		in.Title, in.Body, in.State, in.BlockedBySource = sub.Title, sub.Body, state, blocked
+		if have, done := children[sub.StepID]; done {
+			// Made by an earlier attempt: redo the writes it still owes
+			// (its blocker, the parent link, the parent's hold, #388).
+			if len(have.Pending) == 0 {
+				continue
+			}
+			var lerr error
+			if p, lerr = s.finishChild(ctx, identifier, have, source, in); lerr != nil {
+				return s.splitStopped(identifier, len(children), len(subs), lerr)
+			}
+			children[sub.StepID] = childByStep(p, sub.StepID)
+			continue
+		}
 		created, cerr := tr.CreateIssue(ctx, source, in)
 		made := created != nil && created.Identifier != "" && created.ID != ""
 		if cerr == nil && !made {
@@ -543,11 +553,14 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 			return s.splitStopped(identifier, len(children), len(subs), cerr)
 		}
 		// From here the sub-issue exists. A follow-up write that failed
-		// (a blocker, the parent link) keeps it, so splitting again does
-		// not create it twice; the error names it.
+		// is kept as Pending, so splitting again redoes it rather than
+		// creating the sub-issue twice; until then Error stays.
 		child := issueplan.Child{StepID: sub.StepID, IssueID: created.ID, Identifier: created.Identifier}
 		if created.URL != nil {
 			child.URL = *created.URL
+		}
+		if cerr != nil {
+			child.Pending = failedFollowUps(cerr, in)
 		}
 		children[sub.StepID] = child
 		if p, err = s.store.Update(identifier, func(cur *issueplan.Plan, _ bool) error {
@@ -562,6 +575,11 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 			return s.splitStopped(identifier, len(children), len(subs), cerr)
 		}
 		s.logger.Info("planner: sub-issue created", "issue_identifier", identifier, "step", i+1, "sub_issue", child.Identifier, "blocked", blocked)
+	}
+	for _, c := range p.Children {
+		if len(c.Pending) > 0 { // defensive: never report a split done with writes owed
+			return s.splitStopped(identifier, len(children), len(subs), fmt.Errorf("%s still needs its %s write", c.Identifier, strings.Join(c.Pending, ", ")))
+		}
 	}
 
 	if moveParent {

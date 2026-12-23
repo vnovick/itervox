@@ -214,69 +214,205 @@ func TestPlanSplitChildWithAPlanLabelIsNotHeld(t *testing.T) {
 }
 
 // TestPlanSplitOffSettingsReproduceTheOldSplit: labels none, assignee
-// none and parent_after_split run send the create call the split sent
-// before #388 (title, body, state, blocked_by_source and the parent link
-// the default still adds; with parent none too, nothing else) and move the
-// active parent to the backlog, holding it by nothing.
+// none and parent_after_split run, and nothing else, send the create call
+// the split sent before #388 (title, body, state, blocked_by_source; an
+// unset parent follows run and links nothing) and move the active parent
+// to the backlog, holding it by nothing. Titles and bodies are checked
+// against issueplan.SplitPlan, not read back from the call.
 func TestPlanSplitOffSettingsReproduceTheOldSplit(t *testing.T) {
 	filter := issuefilter.Filter{{LabelsAny: []string{"agent"}}}
 	parent := domain.Issue{ID: "parent", Identifier: "PAR-1", Title: "Fix retries", State: "Todo",
 		Labels: []string{"agent"}, Assignees: []string{"user-me"}}
-	for _, link := range []bool{true, false} {
-		svc, fc := newSplitServiceWith(t, parent, filter)
-		svc.cfg.Agent.PlanSplit = config.PlanSplitConfig{Labels: "none", Assignee: "none", ParentAfterSplit: "run"}
-		if !link {
-			svc.cfg.Agent.PlanSplit.Parent = config.PlanSplitParentNone
-		}
-		_, err := svc.SplitPlan(context.Background(), "PAR-1", nil, true)
-		require.NoError(t, err)
-		require.Len(t, fc.ins, 3)
-		for i, in := range fc.ins {
-			want := tracker.NewIssue{Title: in.Title, Body: in.Body, State: "Todo", BlockedBySource: i == 2}
-			if link {
-				want.ParentID = "parent"
-			}
-			assert.Equal(t, want, in, "sub-issue %d", i+1)
-		}
-		got, _ := fc.FetchIssueByIdentifier(context.Background(), "PAR-1")
-		assert.Equal(t, "Backlog", got.State, "run: the parent moves to the backlog")
-		assert.Empty(t, got.BlockedBy, "and nothing holds it")
+	svc, fc := newSplitServiceWith(t, parent, filter)
+	svc.cfg.Agent.PlanSplit = config.PlanSplitConfig{Labels: "none", Assignee: "none", ParentAfterSplit: "run"}
+	draft, _, err := svc.store.Load("PAR-1")
+	require.NoError(t, err)
+	subs := issueplan.SplitPlan(draft, "Fix retries")
+	require.Len(t, subs, 3)
+
+	_, err = svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	require.NoError(t, err)
+	require.Len(t, fc.ins, 3)
+	for i, in := range fc.ins {
+		want := tracker.NewIssue{Title: subs[i].Title, Body: subs[i].Body, State: "Todo", BlockedBySource: i == 2}
+		assert.Equal(t, want, in, "sub-issue %d", i+1)
 	}
+	assert.Equal(t, []string{"Lookup", "Write key", "Test"}, []string{fc.ins[0].Title, fc.ins[1].Title, fc.ins[2].Title})
+	assert.Contains(t, fc.ins[2].Body, "Step 3 of 3 of PAR-1 (Fix retries)")
+	got, _ := fc.FetchIssueByIdentifier(context.Background(), "PAR-1")
+	assert.Equal(t, "Backlog", got.State, "run: the parent moves to the backlog")
+	assert.Empty(t, got.BlockedBy, "and nothing holds it")
 }
 
-// partialCreator creates the issue but fails its follow-up write on call
-// failAt, as an adapter does when a blocker or the parent link fails.
+// partialCreator creates the issue without its blocks write on calls in
+// partial (1-based) and says so with a FollowUpError, as an adapter does
+// when the parent's hold fails; linkFails fails LinkIssue too.
 type partialCreator struct {
 	*failingCreator
-	partialAt int
+	partial   map[int]bool
+	linkFails bool
+	links     int
 }
 
 func (p *partialCreator) CreateIssue(ctx context.Context, source string, in tracker.NewIssue) (*domain.Issue, error) {
+	blocks := in.BlocksID
+	if p.partial[p.calls+1] {
+		in.BlocksID = ""
+	}
 	iss, err := p.failingCreator.CreateIssue(ctx, source, in)
-	if err == nil && p.calls == p.partialAt {
-		return iss, errors.New(iss.Identifier + " was created but its parent link failed")
+	if err == nil && p.partial[p.calls] && blocks != "" {
+		return iss, &tracker.FollowUpError{Identifier: iss.Identifier, Failed: []string{tracker.FollowUpBlocks}, Err: errors.New("hold write failed")}
 	}
 	return iss, err
 }
 
-// TestPlanSplitKeepsASubIssueWhoseFollowUpWriteFailed: a sub-issue that
-// exists but whose link or blocker failed is recorded with the error, so
-// continuing the split does not create it a second time.
-func TestPlanSplitKeepsASubIssueWhoseFollowUpWriteFailed(t *testing.T) {
-	parent := domain.Issue{ID: "parent", Identifier: "PAR-1", Title: "Fix retries", State: "Backlog"}
+func (p *partialCreator) LinkIssue(ctx context.Context, issueID, source string, in tracker.NewIssue, parts []string) error {
+	p.links++
+	if p.linkFails {
+		return &tracker.FollowUpError{Identifier: issueID, Failed: parts, Err: errors.New("still down")}
+	}
+	return p.MemoryTracker.LinkIssue(ctx, issueID, source, in, parts)
+}
+
+func lastComment(t *testing.T, tr tracker.Tracker, id string) string {
+	t.Helper()
+	d, err := tr.FetchIssueDetail(context.Background(), id)
+	require.NoError(t, err)
+	if len(d.Comments) == 0 {
+		return ""
+	}
+	return d.Comments[len(d.Comments)-1].Body
+}
+
+// TestPlanSplitRetriesAFailedHoldWrite: a sub-issue whose hold on the
+// parent failed is kept with the write pending and the error; the split
+// does not say it is done, nor comment that the parent waits. Splitting
+// again redoes the write (not the sub-issue) and fails again while it
+// does; once it lands the parent is blocked by every sub-issue, Error is
+// cleared and the comment is posted.
+func TestPlanSplitRetriesAFailedHoldWrite(t *testing.T) {
+	parent := domain.Issue{ID: "parent", Identifier: "PAR-1", Title: "Fix retries", State: "Todo"}
 	svc, fc := newSplitServiceWith(t, parent, nil)
-	pc := &partialCreator{failingCreator: fc, partialAt: 2}
+	pc := &partialCreator{failingCreator: fc, partial: map[int]bool{2: true}}
 	svc.tracker = pc
 	p, err := svc.SplitPlan(context.Background(), "PAR-1", nil, true)
 	require.ErrorIs(t, err, issueplan.ErrSplitIncomplete)
 	require.Len(t, p.Children, 2, "the half-made sub-issue is kept")
-	assert.Contains(t, p.Error, "was created but its parent link failed")
+	assert.Equal(t, []string{tracker.FollowUpBlocks}, p.Children[1].Pending)
+	assert.Contains(t, p.Error, "hold write failed")
+	assert.NotContains(t, lastComment(t, fc, "parent"), "waits")
 
-	pc.partialAt = 0
+	pc.linkFails = true
+	p, err = svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	require.ErrorIs(t, err, issueplan.ErrSplitIncomplete, "a write that still fails keeps the split open")
+	assert.Equal(t, []string{tracker.FollowUpBlocks}, p.Children[1].Pending)
+	assert.NotEmpty(t, p.Error)
+	assert.Len(t, p.Children, 2, "and stops there")
+
+	pc.linkFails = false
 	p, err = svc.SplitPlan(context.Background(), "PAR-1", nil, true)
 	require.NoError(t, err)
 	require.Len(t, p.Children, 3)
+	assert.False(t, issueplan.ChildrenPending(p))
+	assert.Empty(t, p.Error)
 	assert.Equal(t, 3, fc.calls, "no sub-issue was created twice")
+	assert.Equal(t, 2, pc.links)
+	got, _ := fc.FetchIssueByIdentifier(context.Background(), "PAR-1")
+	var blockers []string
+	for _, b := range got.BlockedBy {
+		blockers = append(blockers, *b.ID)
+	}
+	var ids []string
+	for _, c := range p.Children {
+		ids = append(ids, c.IssueID)
+	}
+	assert.ElementsMatch(t, ids, blockers, "every sub-issue holds the parent")
+	assert.Contains(t, lastComment(t, fc, "parent"), "waits until they are done")
+}
+
+// localPartial is the local tracker failing a create's blocks write on
+// call failAt, as when the parent's file is briefly unwritable.
+type localPartial struct {
+	*local.Tracker
+	calls, failAt int
+}
+
+func (l *localPartial) CreateIssue(ctx context.Context, source string, in tracker.NewIssue) (*domain.Issue, error) {
+	l.calls++
+	if l.calls != l.failAt || in.BlocksID == "" {
+		return l.Tracker.CreateIssue(ctx, source, in)
+	}
+	in.BlocksID = ""
+	iss, err := l.Tracker.CreateIssue(ctx, source, in)
+	if err != nil {
+		return iss, err
+	}
+	return iss, &tracker.FollowUpError{Identifier: iss.Identifier, Failed: []string{tracker.FollowUpBlocks}, Err: errors.New("blocked_by write failed")}
+}
+
+// TestPlanSplitRetriesAFailedHoldWriteLocal: on disk, the parent missing
+// one sub-issue's blocker gets it on the retry and then stays held until
+// every sub-issue is done.
+func TestPlanSplitRetriesAFailedHoldWriteLocal(t *testing.T) {
+	dir := t.TempDir()
+	lt := local.New(local.Config{Dir: filepath.Join(dir, "issues"), Prefix: "ITX",
+		ActiveStates: []string{"Todo", "In Progress"}, TerminalStates: []string{"Done"}})
+	_, err := lt.CreateIssue(context.Background(), "", tracker.NewIssue{Title: "Fix retries", State: "Todo"})
+	require.NoError(t, err)
+	tr := &localPartial{Tracker: lt, failAt: 1}
+	cfg := &config.Config{WorkflowPath: filepath.Join(dir, "WORKFLOW.md")}
+	cfg.Tracker.ActiveStates = []string{"Todo", "In Progress"}
+	cfg.Tracker.TerminalStates = []string{"Done"}
+	cfg.Agent.MaxConcurrentAgents = 5
+	svc := newPlanService(context.Background(), nil, cfg, tr, nil, cfg.WorkflowPath, "")
+	_, err = svc.store.Update("ITX-1", func(p *issueplan.Plan, _ bool) error {
+		p.Status, p.Revision = issueplan.StatusDraft, 1
+		p.Steps = []issueplan.Step{{ID: "s1", Title: "Lookup"}, {ID: "s2", Title: "Test"}}
+		return nil
+	})
+	require.NoError(t, err)
+
+	_, err = svc.SplitPlan(context.Background(), "ITX-1", nil, true)
+	require.ErrorIs(t, err, issueplan.ErrSplitIncomplete)
+	p, err := svc.SplitPlan(context.Background(), "ITX-1", nil, true)
+	require.NoError(t, err)
+	require.Len(t, p.Children, 2)
+
+	state := orchestrator.NewState(cfg)
+	held := func() bool {
+		parent, err := lt.FetchIssueByIdentifier(context.Background(), "ITX-1")
+		require.NoError(t, err)
+		return strings.HasPrefix(orchestrator.IneligibleReason(*parent, state, cfg), orchestrator.IneligibleBlockedByPrefix)
+	}
+	parent, _ := lt.FetchIssueByIdentifier(context.Background(), "ITX-1")
+	assert.Len(t, parent.BlockedBy, 2, "the retried write landed")
+	require.NoError(t, lt.UpdateIssueState(context.Background(), p.Children[1].IssueID, "Done"))
+	assert.True(t, held(), "the sub-issue whose write was retried still holds the parent")
+	require.NoError(t, lt.UpdateIssueState(context.Background(), p.Children[0].IssueID, "Done"))
+	assert.False(t, held(), "every sub-issue done: the parent runs")
+}
+
+// TestPlanRequiredHookFailsClosedOnAnUnreadablePlan: a plan file that does
+// not parse might be the split that made the issue, so the hook drafts
+// nothing for it.
+func TestPlanRequiredHookFailsClosedOnAnUnreadablePlan(t *testing.T) {
+	f := &planDraftFake{}
+	svc, _ := newTestPlanService(t, f)
+	svc.cfg.Agent.PlanAutoDraft = true
+	require.NoError(t, os.MkdirAll(svc.store.Dir(), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(svc.store.Dir(), "PAR-9.json"), []byte("{not json"), 0o600))
+	assert.True(t, svc.isSplitChild("ENG-1"))
+	svc.planRequired(domain.Issue{ID: "id-1", Identifier: "ENG-1", Title: "Fix retries", State: "Todo"})
+	svc.wg.Wait()
+	_, exists, err := svc.store.Load("ENG-1")
+	require.NoError(t, err)
+	assert.False(t, exists)
+	f.mu.Lock()
+	assert.Empty(t, f.calls)
+	f.mu.Unlock()
+
+	require.NoError(t, os.Remove(filepath.Join(svc.store.Dir(), "PAR-9.json")))
+	assert.False(t, svc.isSplitChild("ENG-1"), "readable plans, no split: not a sub-issue")
 }
 
 // TestSplitFilterGaps: doctor warns when the dispatch filter needs labels

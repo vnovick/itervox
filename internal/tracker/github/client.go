@@ -796,8 +796,9 @@ func (c *Client) CreateComment(ctx context.Context, issueID, body string) (*doma
 // sent as its assignees. After the create, in.ParentID adds it as a
 // sub-issue of that issue and in.BlocksID adds it to that issue's managed
 // "Blocked by" line (GitHub's sub-issues do not hold their parent, so the
-// line is written for a parent too); a follow-up write that fails returns
-// the created issue with the error.
+// line is written for a parent too, and first). Both are attempted; the
+// created issue comes back with a *tracker.FollowUpError naming those that
+// failed (LinkIssue redoes them).
 func (c *Client) CreateIssue(ctx context.Context, sourceIssueID string, in tracker.NewIssue) (*domain.Issue, error) {
 	u := fmt.Sprintf("%s/repos/%s/%s/issues", c.cfg.Endpoint, c.owner, c.repo)
 	body := in.Body
@@ -862,22 +863,100 @@ func (c *Client) CreateIssue(ctx context.Context, sourceIssueID string, in track
 	if issue == nil {
 		return nil, fmt.Errorf("github_create_issue: missing issue fields in response")
 	}
-	if parent := strings.TrimPrefix(strings.TrimSpace(in.ParentID), "#"); parent != "" {
-		restID, ok := tracker.ToIntVal(raw["id"])
-		if !ok {
-			return issue, fmt.Errorf("github_create_issue: %s was created but the response has no id to add it as a sub-issue", issue.Identifier)
-		}
-		if _, err := c.sendJSON(ctx, http.MethodPost, c.issuesURL(parent)+"/sub_issues",
-			map[string]any{"sub_issue_id": restID}, http.StatusCreated); err != nil {
-			return issue, fmt.Errorf("github_create_issue: %s was created but adding it as a sub-issue of #%s failed: %w", issue.Identifier, parent, err)
-		}
-	}
+	// The blocker line holds the parent; the sub-issue link only shows it.
+	// The line goes first, and both are attempted (#388).
+	var failed []string
+	var errs []error
 	if blocks := strings.TrimPrefix(strings.TrimSpace(in.BlocksID), "#"); blocks != "" {
 		if err := c.addManagedBlocker(ctx, blocks, issue.ID); err != nil {
-			return issue, fmt.Errorf("github_create_issue: %s was created but adding it as a blocker of #%s failed: %w", issue.Identifier, blocks, err)
+			failed = append(failed, tracker.FollowUpBlocks)
+			errs = append(errs, fmt.Errorf("github_create_issue: %s was created but adding it as a blocker of #%s failed: %w", issue.Identifier, blocks, err))
 		}
 	}
+	if parent := strings.TrimPrefix(strings.TrimSpace(in.ParentID), "#"); parent != "" {
+		if err := c.addSubIssue(ctx, parent, raw); err != nil {
+			failed = append(failed, tracker.FollowUpParent)
+			errs = append(errs, fmt.Errorf("github_create_issue: %s was created but adding it as a sub-issue of #%s failed: %w", issue.Identifier, parent, err))
+		}
+	}
+	if len(failed) > 0 {
+		return issue, &tracker.FollowUpError{Identifier: issue.Identifier, Failed: failed, Err: errors.Join(errs...)}
+	}
 	return issue, nil
+}
+
+// addSubIssue adds the issue raw describes (by its REST id) as a sub-issue
+// of issue number parent.
+func (c *Client) addSubIssue(ctx context.Context, parent string, raw map[string]any) error {
+	restID, ok := tracker.ToIntVal(raw["id"])
+	if !ok {
+		return errors.New("the issue has no id")
+	}
+	_, err := c.sendJSON(ctx, http.MethodPost, c.issuesURL(parent)+"/sub_issues",
+		map[string]any{"sub_issue_id": restID}, http.StatusCreated)
+	return err
+}
+
+var _ tracker.IssueLinker = (*Client)(nil)
+
+// LinkIssue implements tracker.IssueLinker: the blocker lines are added
+// only when missing (addManagedBlocker), and the sub-issue link only when
+// the parent's sub-issues do not list the issue yet.
+func (c *Client) LinkIssue(ctx context.Context, issueID, sourceIssueID string, in tracker.NewIssue, parts []string) error {
+	number := strings.TrimPrefix(strings.TrimSpace(issueID), "#")
+	var failed []string
+	var errs []error
+	for _, part := range parts {
+		var err error
+		switch part {
+		case tracker.FollowUpBlockedBySource:
+			if src := strings.TrimPrefix(strings.TrimSpace(sourceIssueID), "#"); src != "" {
+				err = c.addManagedBlocker(ctx, number, src)
+			}
+		case tracker.FollowUpBlocks:
+			if blocks := strings.TrimPrefix(strings.TrimSpace(in.BlocksID), "#"); blocks != "" {
+				err = c.addManagedBlocker(ctx, blocks, number)
+			}
+		case tracker.FollowUpParent:
+			if parent := strings.TrimPrefix(strings.TrimSpace(in.ParentID), "#"); parent != "" {
+				err = c.ensureSubIssue(ctx, parent, number)
+			}
+		}
+		if err != nil {
+			failed = append(failed, part)
+			errs = append(errs, fmt.Errorf("github_link_issue: %s: %w", part, err))
+		}
+	}
+	if len(failed) > 0 {
+		return &tracker.FollowUpError{Identifier: "#" + number, Failed: failed, Err: errors.Join(errs...)}
+	}
+	return nil
+}
+
+// ensureSubIssue adds issue number as a sub-issue of parent unless the
+// parent's sub-issues (first 100) already list it.
+func (c *Client) ensureSubIssue(ctx context.Context, parent, number string) error {
+	res, _, err := c.get(ctx, c.issuesURL(parent)+"/sub_issues?per_page=100")
+	if err != nil {
+		return fmt.Errorf("list sub-issues: %w", err)
+	}
+	items, _ := res.([]any)
+	for _, it := range items {
+		if m, ok := it.(map[string]any); ok {
+			if n, ok := tracker.ToIntVal(m["number"]); ok && strconv.Itoa(n) == number {
+				return nil
+			}
+		}
+	}
+	child, _, err := c.get(ctx, c.issuesURL(number))
+	if err != nil {
+		return fmt.Errorf("read issue: %w", err)
+	}
+	raw, _ := child.(map[string]any)
+	if raw == nil {
+		return errors.New("unexpected issue shape")
+	}
+	return c.addSubIssue(ctx, parent, raw)
 }
 
 // managedBlockerRefRe reads the issue references in the managed blockers

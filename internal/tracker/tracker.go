@@ -2,6 +2,7 @@ package tracker
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/vnovick/itervox/internal/domain"
@@ -152,6 +153,58 @@ type NewIssue struct {
 	// already hold it), a "Blocked by" entry in that GitHub issue's managed
 	// body line, or that local issue's blocked_by front matter.
 	BlocksID string
+}
+
+// The follow-up writes Tracker.CreateIssue makes after the issue exists
+// (#388): FollowUpError.Failed and IssueLinker.LinkIssue name them.
+const (
+	// FollowUpBlockedBySource is NewIssue.BlockedBySource.
+	FollowUpBlockedBySource = "blocked_by_source"
+	// FollowUpParent is NewIssue.ParentID.
+	FollowUpParent = "parent"
+	// FollowUpBlocks is NewIssue.BlocksID.
+	FollowUpBlocks = "blocks"
+)
+
+// FollowUps lists the follow-up writes in asks for.
+func (in NewIssue) FollowUps() []string {
+	var out []string
+	if in.BlockedBySource {
+		out = append(out, FollowUpBlockedBySource)
+	}
+	if strings.TrimSpace(in.ParentID) != "" {
+		out = append(out, FollowUpParent)
+	}
+	if strings.TrimSpace(in.BlocksID) != "" {
+		out = append(out, FollowUpBlocks)
+	}
+	return out
+}
+
+// FollowUpError is CreateIssue's (and LinkIssue's) error when the issue
+// exists but some of its follow-up writes failed: Failed names them, and
+// CreateIssue returns the issue beside it. Every requested write is
+// attempted; Err joins their errors.
+type FollowUpError struct {
+	Identifier string
+	Failed     []string
+	Err        error
+}
+
+func (e *FollowUpError) Error() string {
+	return e.Identifier + " exists but its " + strings.Join(e.Failed, ", ") + " write failed: " + e.Err.Error()
+}
+
+func (e *FollowUpError) Unwrap() error { return e.Err }
+
+// IssueLinker is an optional interface implemented by adapters that can
+// redo CreateIssue's follow-up writes for an issue that already exists, so
+// a plan split can finish a sub-issue whose blocker or parent link failed
+// (#388). It makes only the writes named in parts (FollowUp*), reading
+// what is already there first, so a write that did land is not made
+// twice; it returns a *FollowUpError naming the ones that still failed.
+type IssueLinker interface {
+	LinkIssue(ctx context.Context, issueID, sourceIssueID string, in NewIssue, parts []string) error
 }
 
 // Tracker is the interface all tracker adapters must implement.

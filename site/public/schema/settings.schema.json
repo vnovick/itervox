@@ -389,9 +389,10 @@
               "x-itervox-group": "Review"
             },
             "parent": {
-              "default": "link",
-              "description": "link: each sub-issue is created as a sub-issue of the parent (Linear; GitHub sub-issues). none: not linked. In Linear a linked parent waits for its sub-issues whatever parent_after_split says. Read at load time.",
+              "default": "",
+              "description": "link: each sub-issue is created as a sub-issue of the parent (Linear; GitHub sub-issues). none: not linked. Empty: link with parent_after_split hold, none with run. In Linear a linked parent waits for its sub-issues whatever parent_after_split says. Read at load time.",
               "enum": [
+                "",
                 "link",
                 "none"
               ],

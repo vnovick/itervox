@@ -197,8 +197,11 @@ What a split does:
   It gets a comment listing its sub-issues.
 - **Nothing is lost on a failure.** If the tracker fails part way, the
   sub-issues already made are kept and shown with the error. A sub-issue
-  that was created but whose link or blocker failed is kept too, and the
-  error names it. **Continue split** creates only the missing ones.
+  that was created but whose blocker, parent link or hold on the parent
+  failed is kept too, with those writes still owed. **Continue split**
+  redoes the owed writes (skipping any that did land) and creates only the
+  missing sub-issues. Until every write has landed the split shows its
+  error and the parent gets no "waits" comment.
 
 `agent.plan_split` changes these defaults:
 
@@ -209,7 +212,7 @@ What a split does:
     "plan_split": {
       "labels": "dispatch",          // dispatch | all | none
       "assignee": "parent",          // parent | none
-      "parent": "link",              // link | none
+      "parent": "link",              // link | none (unset: link with hold, none with run)
       "parent_after_split": "hold"   // hold | run
     }
   }
@@ -219,9 +222,10 @@ What a split does:
 With `"parent_after_split": "run"` nothing holds the parent: a parent in an
 active state moves to the first backlog state instead, so it is not also run
 as a whole. With no backlog state configured, that split is refused.
-Itervox reads a Linear issue's sub-issues as its blockers, so with
-`"parent": "link"` a Linear parent waits for them even under `run`. `"labels":
-"none"`, `"assignee": "none"`, `"parent": "none"` and
+Left unset, `parent` follows `parent_after_split`: `link` under `hold`,
+`none` under `run`. Itervox reads a Linear issue's sub-issues as its
+blockers, so an explicit `"parent": "link"` makes a Linear parent wait for
+them even under `run`. `"labels": "none"`, `"assignee": "none"` and
 `"parent_after_split": "run"` together give the split from before 0.3.5.
 
 The tracker records one blocker per sub-issue (the issue it is created
@@ -353,7 +357,7 @@ could still reach your remotes. Branch protection is the real control.
 | `agent.plan_auto_draft` | `true` | Drafts a plan for a held issue the first time Itervox sees it. |
 | `agent.plan_split.labels` | `dispatch` | Which of the parent's labels each sub-issue gets: the ones the tracker filter needs, `all`, or `none`. |
 | `agent.plan_split.assignee` | `parent` | `parent`: each sub-issue gets the parent's assignee. `none`: unassigned. |
-| `agent.plan_split.parent` | `link` | `link`: sub-issues are created under the parent (Linear, GitHub). `none`: not linked. |
+| `agent.plan_split.parent` | unset | `link`: sub-issues are created under the parent (Linear, GitHub). `none`: not linked. Unset: `link` with `hold`, `none` with `run`. |
 | `agent.plan_split.parent_after_split` | `hold` | `hold`: the parent waits until its sub-issues are done. `run`: an active parent moves to the backlog instead. |
 
 See the [configuration reference](/configuration/) for the rest.

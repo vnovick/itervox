@@ -1139,18 +1139,61 @@ func (s *Store) CreateIssue(ctx context.Context, sourceIssueID string, in tracke
 		s.placeLocked(*iss)
 		// in.BlocksID (#388): the issue it now blocks waits for it from the
 		// next tick, not from the next pull of that issue.
-		if blocks := strings.TrimSpace(in.BlocksID); blocks != "" && err == nil {
-			id, ident, st := iss.ID, iss.Identifier, iss.State
-			s.touchLocked(blocks, func(b *domain.Issue) {
-				if !slices.ContainsFunc(b.BlockedBy, func(r domain.BlockerRef) bool { return r.ID != nil && *r.ID == id }) {
-					b.BlockedBy = append(slices.Clone(b.BlockedBy), domain.BlockerRef{ID: &id, Identifier: &ident, State: &st})
-				}
-			})
+		if !followUpFailed(err, tracker.FollowUpBlocks) {
+			s.holdLocked(in.BlocksID, *iss)
 		}
 		s.mu.Unlock()
 		s.persist()
 	}
 	return iss, err
+}
+
+// followUpFailed reports whether err says part did not land (any error
+// that is not a FollowUpError counts as every part failing).
+func followUpFailed(err error, part string) bool {
+	if err == nil {
+		return false
+	}
+	var fe *tracker.FollowUpError
+	if errors.As(err, &fe) {
+		return slices.Contains(fe.Failed, part)
+	}
+	return true
+}
+
+// holdLocked adds blocker to the store's copy of issue blocks (a no-op
+// for an empty id or an issue the store does not hold). Caller holds mu.
+func (s *Store) holdLocked(blocks string, blocker domain.Issue) {
+	if blocks = strings.TrimSpace(blocks); blocks == "" {
+		return
+	}
+	id, ident, st := blocker.ID, blocker.Identifier, blocker.State
+	s.touchLocked(blocks, func(b *domain.Issue) {
+		if !slices.ContainsFunc(b.BlockedBy, func(r domain.BlockerRef) bool { return r.ID != nil && *r.ID == id }) {
+			b.BlockedBy = append(slices.Clone(b.BlockedBy), domain.BlockerRef{ID: &id, Identifier: &ident, State: &st})
+		}
+	})
+}
+
+var _ tracker.IssueLinker = (*Store)(nil)
+
+// LinkIssue implements tracker.IssueLinker through the adapter; a blocks
+// write that lands holds the store's copy of that issue at once.
+func (s *Store) LinkIssue(ctx context.Context, issueID, sourceIssueID string, in tracker.NewIssue, parts []string) error {
+	l, ok := s.up.(tracker.IssueLinker)
+	if !ok {
+		return &tracker.FollowUpError{Identifier: issueID, Failed: parts, Err: errors.New("the tracker cannot redo these writes")}
+	}
+	err := l.LinkIssue(ctx, issueID, sourceIssueID, in, parts)
+	if slices.Contains(parts, tracker.FollowUpBlocks) && !followUpFailed(err, tracker.FollowUpBlocks) {
+		s.mu.Lock()
+		if iss, ok := s.issues[issueID]; ok {
+			s.holdLocked(in.BlocksID, iss)
+		}
+		s.mu.Unlock()
+		s.persist()
+	}
+	return err
 }
 
 // CreateComment implements tracker.Tracker.

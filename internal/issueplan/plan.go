@@ -102,6 +102,10 @@ type Child struct {
 	IssueID    string `json:"issueId,omitempty"`
 	Identifier string `json:"identifier"`
 	URL        string `json:"url,omitempty"`
+	// Pending are the tracker writes still owed for this sub-issue after
+	// it was created (tracker.FollowUp*: its blocker, the parent link, the
+	// parent's hold, #388); splitting again redoes them.
+	Pending []string `json:"pending,omitempty"`
 }
 
 // FlowNode is one box of the plan's flow diagram.
@@ -418,4 +422,15 @@ func NormalizeAnswers(p Plan, answers map[string]string) map[string]string {
 		return nil
 	}
 	return out
+}
+
+// ChildrenPending reports whether a split sub-issue still owes a tracker
+// write (Child.Pending).
+func ChildrenPending(p Plan) bool {
+	for _, c := range p.Children {
+		if len(c.Pending) > 0 {
+			return true
+		}
+	}
+	return false
 }

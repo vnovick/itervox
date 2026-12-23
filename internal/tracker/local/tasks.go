@@ -2,6 +2,7 @@ package local
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -207,6 +208,16 @@ func (t *Tasks) CreateIssue(ctx context.Context, sourceIssueID string, in tracke
 		return t.tasks.CreateIssue(ctx, "", in)
 	}
 	return t.main.CreateIssue(ctx, sourceIssueID, in)
+}
+
+// LinkIssue redoes a create's follow-up writes on the side that owns the
+// issue, when that side can (tracker.IssueLinker).
+func (t *Tasks) LinkIssue(ctx context.Context, issueID, sourceIssueID string, in tracker.NewIssue, parts []string) error {
+	l, ok := t.side(issueID).(tracker.IssueLinker)
+	if !ok {
+		return &tracker.FollowUpError{Identifier: issueID, Failed: parts, Err: errors.New("the tracker cannot redo these writes")}
+	}
+	return l.LinkIssue(ctx, issueID, sourceIssueID, in, parts)
 }
 
 // UpdateIssueState moves the issue on the side that owns it.

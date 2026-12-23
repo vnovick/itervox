@@ -1,8 +1,12 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
@@ -24,7 +28,7 @@ func (s *planService) splitInheritance(parent *domain.Issue) tracker.NewIssue {
 	var in tracker.NewIssue
 	switch ps.LabelsMode() {
 	case config.PlanSplitLabelsAll:
-		in.Labels = uniqueFold(parent.Labels)
+		in.Labels = config.NormalizeCreateIssueLabels(parent.Labels)
 	case config.PlanSplitLabelsDispatch:
 		in.Labels = dispatchLabels(parent.Labels, s.dispatchFilter())
 	}
@@ -70,20 +74,8 @@ func filterLabels(f issuefilter.Filter) map[string]bool {
 func dispatchLabels(labels []string, f issuefilter.Filter) []string {
 	want := filterLabels(f)
 	var out []string
-	for _, l := range uniqueFold(labels) {
+	for _, l := range config.NormalizeCreateIssueLabels(labels) {
 		if want[strings.ToLower(strings.TrimSpace(l))] {
-			out = append(out, l)
-		}
-	}
-	return out
-}
-
-// uniqueFold drops blank labels and repeats that differ only in case.
-func uniqueFold(labels []string) []string {
-	var out []string
-	for _, l := range labels {
-		l = strings.TrimSpace(l)
-		if l != "" && !slices.ContainsFunc(out, func(have string) bool { return strings.EqualFold(have, l) }) {
 			out = append(out, l)
 		}
 	}
@@ -92,16 +84,19 @@ func uniqueFold(labels []string) []string {
 
 // isSplitChild reports whether identifier is a sub-issue a split created.
 // Its step comes from an approved plan, so it never gets a plan of its own.
+// It fails closed: with a plan file it cannot read (which may be the split
+// that made identifier) it answers true, and the hook drafts nothing.
 func (s *planService) isSplitChild(identifier string) bool {
-	plans, _ := s.store.List()
+	plans, errs := s.store.List()
+	if len(errs) > 0 {
+		s.logger.Warn("planner: a plan file is unreadable, so it is unknown whether this issue is a split's sub-issue; not drafting",
+			"issue_identifier", identifier, "error", errors.Join(errs...))
+		return true
+	}
 	for _, p := range plans {
-		if p.Status != issueplan.StatusSplit {
-			continue
-		}
-		for _, c := range p.Children {
-			if c.Identifier == identifier {
-				return true
-			}
+		if p.Status == issueplan.StatusSplit && p.Identifier != identifier &&
+			slices.Contains(issueplan.ApprovedIdentifiers(p), identifier) {
+			return true
 		}
 	}
 	return false
@@ -133,4 +128,62 @@ func renderPlanSplitGaps(b *strings.Builder, gaps []string) {
 			b.WriteString("WARNING: the tracker filter needs an assignee, but agent.plan_split.assignee is none: a plan split's sub-issues would never be dispatched — set it to parent (the default)\n")
 		}
 	}
+}
+
+// failedFollowUps are the follow-up writes cerr says did not land: the
+// ones a tracker.FollowUpError names, else (an error the adapter did not
+// itemise) every one in asked for. Redoing a write that did land changes
+// nothing (tracker.IssueLinker).
+func failedFollowUps(cerr error, in tracker.NewIssue) []string {
+	var fe *tracker.FollowUpError
+	if errors.As(cerr, &fe) && len(fe.Failed) > 0 {
+		return slices.Clone(fe.Failed)
+	}
+	return in.FollowUps()
+}
+
+// finishChild redoes the writes child still owes and records what is
+// left; an error when any is.
+func (s *planService) finishChild(ctx context.Context, identifier string, child issueplan.Child, source string, in tracker.NewIssue) (issueplan.Plan, error) {
+	l, ok := s.tracker.(tracker.IssueLinker)
+	var lerr error
+	left := child.Pending
+	if !ok {
+		lerr = fmt.Errorf("%s still needs its %s write, and the tracker cannot redo it", child.Identifier, strings.Join(left, ", "))
+	} else if lerr = l.LinkIssue(ctx, child.IssueID, source, in, child.Pending); lerr == nil {
+		left = nil
+	} else {
+		left = failedFollowUps(lerr, in)
+		left = slices.DeleteFunc(left, func(p string) bool { return !slices.Contains(child.Pending, p) })
+		if len(left) == 0 {
+			left = child.Pending
+		}
+	}
+	p, err := s.store.Update(identifier, func(cur *issueplan.Plan, _ bool) error {
+		for i := range cur.Children {
+			if cur.Children[i].StepID == child.StepID {
+				cur.Children[i].Pending = slices.Clone(left)
+			}
+		}
+		cur.UpdatedAt = time.Now().UTC()
+		return nil
+	})
+	if err != nil {
+		return issueplan.Plan{}, err
+	}
+	if lerr != nil {
+		return p, lerr
+	}
+	s.logger.Info("planner: sub-issue's tracker writes done", "issue_identifier", identifier, "sub_issue", child.Identifier)
+	return p, nil
+}
+
+// childByStep is p's child for step, zero when it has none.
+func childByStep(p issueplan.Plan, step string) issueplan.Child {
+	for _, c := range p.Children {
+		if c.StepID == step {
+			return c
+		}
+	}
+	return issueplan.Child{}
 }

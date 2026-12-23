@@ -10,8 +10,8 @@ import (
 )
 
 // TestPlanSplitConfig (#388): agent.plan_split defaults to copying the
-// dispatch labels, the assignee and the parent link and holding the
-// parent; each key reads from WORKFLOW.md and the settings layer (any
+// dispatch labels and the assignee and holding the parent, with an unset
+// parent link following parent_after_split; each key reads from WORKFLOW.md and the settings layer (any
 // case); an unknown value or a non-string fails the load; a zero
 // PlanSplitConfig (a Config built in code) means the defaults.
 func TestPlanSplitConfig(t *testing.T) {
@@ -19,7 +19,7 @@ func TestPlanSplitConfig(t *testing.T) {
 	cfg, err := Load(writeWorkflowAt(t, t.TempDir(), ""))
 	require.NoError(t, err)
 	ps := cfg.Agent.PlanSplit
-	assert.Equal(t, PlanSplitConfig{Labels: "dispatch", Assignee: "parent", Parent: "link", ParentAfterSplit: "hold"}, ps)
+	assert.Equal(t, PlanSplitConfig{Labels: "dispatch", Assignee: "parent", ParentAfterSplit: "hold"}, ps, "parent unset")
 	assert.True(t, ps.CopyAssignee())
 	assert.True(t, ps.LinkParent())
 	assert.True(t, ps.HoldParent())
@@ -46,6 +46,20 @@ func TestPlanSplitConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, PlanSplitLabelsAll, cfg.Agent.PlanSplit.LabelsMode(), "the settings layer carries it too")
 	assert.True(t, cfg.Agent.PlanSplit.HoldParent())
+
+	// An unset parent follows parent_after_split; an explicit one wins.
+	cfg, err = Load(writeWorkflowAt(t, t.TempDir(), "agent:\n  plan_split:\n    parent_after_split: run\n"))
+	require.NoError(t, err)
+	assert.False(t, cfg.Agent.PlanSplit.LinkParent(), "run, parent unset: not linked")
+	cfg, err = Load(writeWorkflowAt(t, t.TempDir(), "agent:\n  plan_split:\n    parent_after_split: run\n    parent: link\n"))
+	require.NoError(t, err)
+	assert.True(t, cfg.Agent.PlanSplit.LinkParent(), "an explicit link wins")
+	cfg, err = Load(writeWorkflowAt(t, t.TempDir(), "agent:\n  plan_split:\n    parent: none\n"))
+	require.NoError(t, err)
+	assert.False(t, cfg.Agent.PlanSplit.LinkParent(), "an explicit none wins over hold")
+	assert.True(t, cfg.Agent.PlanSplit.HoldParent())
+	_, err = Load(writeWorkflowAt(t, t.TempDir(), "agent:\n  plan_split:\n    parent: sideways\n"))
+	require.ErrorContains(t, err, `agent.plan_split.parent must be one of link, none, got "sideways"`)
 
 	_, err = Load(writeWorkflowAt(t, t.TempDir(), "agent:\n  plan_split:\n    parent_after_split: later\n"))
 	require.ErrorContains(t, err, `agent.plan_split.parent_after_split must be one of hold, run, got "later"`)
