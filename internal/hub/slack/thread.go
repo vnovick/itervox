@@ -80,8 +80,9 @@ func splitRequestKey(key string) (project, memberKey, identifier, runID string) 
 	return parts[0], parts[1], parts[2], parts[3]
 }
 
-// requestByThread finds the request whose question was posted as the
-// parent of thread threadTS in channelID.
+// requestByThread finds the request whose question is in thread threadTS
+// of channelID: posted as its parent, or (thread_per_issue, #376) as a
+// reply in the issue's thread. When several are, the newest question.
 func (c *Channel) requestByThread(channelID, threadTS string) (string, requestRef, bool) {
 	if channelID == "" || threadTS == "" {
 		return "", requestRef{}, false
@@ -89,12 +90,15 @@ func (c *Channel) requestByThread(channelID, threadTS string) (string, requestRe
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
+	var key string
+	var found requestRef
 	for k, r := range c.refs {
-		if r.question == threadTS && r.channelID == channelID && !now.After(r.expires) {
-			return k, r, true
+		if (r.question == threadTS || r.thread == threadTS) && r.channelID == channelID && !now.After(r.expires) &&
+			(key == "" || r.expires.After(found.expires)) {
+			key, found = k, r
 		}
 	}
-	return "", requestRef{}, false
+	return key, found, key != ""
 }
 
 // answerFromThread carries out one thread answer.

@@ -100,3 +100,33 @@ func TestNeedsPersonHookEnv(t *testing.T) {
 	assert.Empty(t, NeedsPersonHookEnv("product", ""))
 	assert.Equal(t, []string{"ITERVOX_NEEDS_PERSON_KIND=owner", "ITERVOX_NEEDS_PERSON_TEXT=t"}, NeedsPersonHookEnv("owner", "t"))
 }
+
+// TestHookSlackThreadIsReadAsTheHookStarts (#376): a lazy hook entry (the
+// issue's Slack thread) is read when each hook starts, so a thread that
+// began during the run reaches a later hook; one copied with HookEnvFrom
+// keeps the value read then; an inherited ITERVOX_SLACK_* is dropped.
+func TestHookSlackThreadIsReadAsTheHookStarts(t *testing.T) {
+	t.Setenv(HookEnvSlackChannel, "C0STALE")
+	t.Setenv(HookEnvSlackThreadTS, "1.1")
+	dir := t.TempDir()
+	out := filepath.Join(t.TempDir(), "env.txt")
+	script := `printf '%s|%s' "${ITERVOX_SLACK_CHANNEL--}" "${ITERVOX_SLACK_THREAD_TS--}" > '` + out + `'`
+	channel, ts := "", ""
+	ctx := WithHookEnv(context.Background(), IssueHookEnv("ENG-1", "", "", "")...)
+	ctx = WithLazyHookEnv(ctx, func() []string { return SlackThreadHookEnv(channel, ts) })
+	ctx = WithHookEnv(ctx, OutcomeHookEnv(OutcomeSucceeded)...) // later fixed entries keep the lazy one
+
+	require.NoError(t, RunHook(ctx, script, dir, 5000))
+	assert.Equal(t, "-|-", readHookOutput(t, out), "no thread yet: unset, never the inherited value")
+
+	channel, ts = "C0ALPHA", "1700000000.000001"
+	require.NoError(t, RunHook(ctx, script, dir, 5000))
+	assert.Equal(t, "C0ALPHA|1700000000.000001", readHookOutput(t, out), "read as the hook starts")
+
+	copied := WithHookEnv(context.Background(), HookEnvFrom(ctx)...)
+	channel, ts = "C0OTHER", "1700000000.000009"
+	require.NoError(t, RunHook(copied, script, dir, 5000))
+	assert.Equal(t, "C0ALPHA|1700000000.000001", readHookOutput(t, out), "a copy keeps what it read")
+	assert.Empty(t, SlackThreadHookEnv("C0ALPHA", ""))
+	assert.Nil(t, HookEnvFrom(WithLazyHookEnv(context.Background(), nil)))
+}

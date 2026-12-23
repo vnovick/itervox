@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -51,11 +52,13 @@ const maxRequestRefs = 500
 // boxes), so it is shown once. The ref also binds the question's thread to
 // the request for a thread answer (thread.go): channelID is the channel
 // Slack posted in (a DM's D… when the destination is a user ID) and digest
-// the question it was posted for.
+// the question it was posted for. thread is the thread the question is
+// in: its own ts, or with thread_per_issue the issue's thread (#376).
 type requestRef struct {
 	channel   string
 	channelID string
 	question  string
+	thread    string
 	digest    string
 	draft     string
 	drafted   bool
@@ -104,7 +107,7 @@ func (c *Channel) remember(channel string, m message, posted postedMessage) {
 	if m.draft {
 		r.draft = posted.TS
 	} else {
-		r.question, r.digest = posted.TS, m.digest
+		r.question, r.digest, r.thread = posted.TS, m.digest, cmp.Or(m.ThreadTS, posted.TS)
 	}
 	r.drafted = r.drafted || m.drafted || m.draft
 	r.expires = now.Add(c.cfg.ActionTTL)
@@ -311,6 +314,9 @@ func (c *Channel) renderDraft(ctx context.Context, n hub.Notification, channel s
 		}
 		msg.Blocks = append(msg.Blocks, section(head),
 			section(">"+strings.ReplaceAll(escape(truncate(rc.Run.PendingInput, maxSectionText)), "\n", "\n>")))
+	}
+	if who, ok := c.mentionBlock(n.Kind, rc.Run.PendingInput); ok { // #376
+		msg.Blocks = append(msg.Blocks, who)
 	}
 	msg.Blocks = append(msg.Blocks, draftBlocks(d)...)
 	msg.Blocks = append(msg.Blocks, box, c.linkBlock(n.URL))

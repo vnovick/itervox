@@ -215,6 +215,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		ctx = workspace.WithHookEnv(ctx, workspace.PortEnv(wsPort)...)
 		// #377: every hook of this run knows its issue, run and profile.
 		ctx = workspace.WithHookEnv(ctx, o.hookRunContext(ctx, issue, runLogID, profileName, wsPath, branchName)...)
+		ctx = o.withHookThreadEnv(ctx, issue.Identifier)
 		o.reportCopyFiles(issue.Identifier, runLogID, ws)
 		if taskSpec.BaseBranch != "" {
 			// The start point was the task's base branch, not a blocker's.

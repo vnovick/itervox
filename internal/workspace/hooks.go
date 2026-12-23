@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -106,6 +107,18 @@ func RunHook(ctx context.Context, script, workspacePath string, timeoutMs int, l
 
 type hookEnvKey struct{}
 
+// hookEnvValue is the extra hook environment a context carries: fixed
+// entries, and funcs read when a hook starts (WithLazyHookEnv).
+type hookEnvValue struct {
+	vars []string
+	lazy []func() []string
+}
+
+func hookEnvOf(ctx context.Context) hookEnvValue {
+	v, _ := ctx.Value(hookEnvKey{}).(hookEnvValue)
+	return v
+}
+
 // WithHookEnv returns ctx carrying extra NAME=value entries for every hook
 // RunHook starts with it (#250: ITERVOX_PORT). They are applied after the
 // inherited environment, so they win over an inherited value.
@@ -113,14 +126,33 @@ func WithHookEnv(ctx context.Context, vars ...string) context.Context {
 	if len(vars) == 0 {
 		return ctx
 	}
-	return context.WithValue(ctx, hookEnvKey{}, append(HookEnvFrom(ctx), vars...))
+	v := hookEnvOf(ctx)
+	v.vars = append(slices.Clone(v.vars), vars...)
+	return context.WithValue(ctx, hookEnvKey{}, v)
 }
 
-// HookEnvFrom returns the extra hook environment ctx carries (nil when none).
-// A copy, so a caller may append to it.
+// WithLazyHookEnv returns ctx carrying fn, which every hook RunHook starts
+// with it calls as it starts, for entries whose value can change during a
+// run (#376: the issue's Slack thread). They are applied after the fixed
+// entries.
+func WithLazyHookEnv(ctx context.Context, fn func() []string) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	v := hookEnvOf(ctx)
+	v.lazy = append(slices.Clone(v.lazy), fn)
+	return context.WithValue(ctx, hookEnvKey{}, v)
+}
+
+// HookEnvFrom returns the extra hook environment ctx carries (nil when
+// none), the lazy entries read now. A copy, so a caller may append to it.
 func HookEnvFrom(ctx context.Context) []string {
-	env, _ := ctx.Value(hookEnvKey{}).([]string)
-	return append([]string(nil), env...)
+	v := hookEnvOf(ctx)
+	out := slices.Clone(v.vars)
+	for _, fn := range v.lazy {
+		out = append(out, fn()...)
+	}
+	return out
 }
 
 // PortEnv is the ITERVOX_PORT entry for port, or nil when port is 0.
@@ -152,6 +184,12 @@ const (
 	// its kind and its text. Unset when the turn raised none.
 	HookEnvNeedsPersonKind = "ITERVOX_NEEDS_PERSON_KIND"
 	HookEnvNeedsPersonText = "ITERVOX_NEEDS_PERSON_TEXT"
+	// HookEnvSlackChannel / HookEnvSlackThreadTS are the issue's Slack
+	// thread (#376, hub.slack.thread_per_issue): the conversation and the
+	// parent message's ts, read as each hook starts. Unset when the issue
+	// has none yet.
+	HookEnvSlackChannel  = "ITERVOX_SLACK_CHANNEL"
+	HookEnvSlackThreadTS = "ITERVOX_SLACK_THREAD_TS"
 )
 
 // hookRunContextKeys are the run context variables above.
@@ -159,6 +197,7 @@ var hookRunContextKeys = []string{
 	HookEnvIssueIdentifier, HookEnvIssueID, HookEnvIssueURL, HookEnvBranch,
 	HookEnvRunID, HookEnvProfile, HookEnvRunOutcome,
 	HookEnvNeedsPersonKind, HookEnvNeedsPersonText,
+	HookEnvSlackChannel, HookEnvSlackThreadTS,
 }
 
 // How the turn before an after_run hook ended (ITERVOX_RUN_OUTCOME).
@@ -195,6 +234,15 @@ func NeedsPersonHookEnv(kind, text string) []string {
 		return nil
 	}
 	return hookVars(HookEnvNeedsPersonKind, kind, HookEnvNeedsPersonText, text)
+}
+
+// SlackThreadHookEnv is an issue's Slack thread (#376): its conversation
+// and parent ts, or nil when either is empty.
+func SlackThreadHookEnv(channel, threadTS string) []string {
+	if channel == "" || threadTS == "" {
+		return nil
+	}
+	return hookVars(HookEnvSlackChannel, channel, HookEnvSlackThreadTS, threadTS)
 }
 
 // hookVars turns name, value pairs into NAME=value entries, leaving out an

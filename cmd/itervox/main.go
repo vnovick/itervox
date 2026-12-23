@@ -956,6 +956,9 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 
 	appSessionID := newAppSessionID()
 	orch.SetAppSessionID(appSessionID)
+	if fn := hubSlackThreadHookEnv(cfg, workflowPath); fn != nil {
+		orch.SetHookThreadEnv(fn) // #376
+	}
 
 	// Phase 1.3 advisory — when deps_analyzer_profile is set but no sidecar
 	// has been written, surface a single info-level line so operators

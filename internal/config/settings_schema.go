@@ -225,6 +225,11 @@ func ValidateSettingValue(key string, value any) error {
 			return err
 		}
 	}
+	if key == "hub.slack.mentions" || key == "hub.slack.topic_mentions" || key == "hub.slack.reply_broadcast" { // #376: refused up front
+		if _, err := parseHubSlackConfig(map[string]any{strings.TrimPrefix(key, "hub.slack."): value}); err != nil {
+			return err
+		}
+	}
 	if f.Items == "" {
 		return nil
 	}

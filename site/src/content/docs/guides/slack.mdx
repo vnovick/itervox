@@ -96,6 +96,77 @@ endpoint (`POST /api/v1/sessions/{runId}/message`), like the dashboard's
 channel the command came from, else the one project with a live run of that
 issue; when several projects run it, name one (`project/ISSUE`).
 
+## One thread per issue (opt-in)
+
+By default every notification is its own message in the channel. With
+`hub.slack.thread_per_issue: true` an issue's notifications in a channel
+become one thread:
+
+- The first notification about an issue starts the thread; every later one
+  (a question, an approval, a failed run, a review verdict, a merge) is a
+  reply in it. The hub keeps each issue's thread in
+  `~/.itervox/hub/slack_threads.json` (`0600`), so a restarted hub replies
+  in the same thread. A thread unused for 30 days is forgotten, and the
+  file keeps at most 2000 threads (the least recently used go first).
+- Replies of the kinds in `hub.slack.reply_broadcast` (by default
+  `input_required` and `guardrail_approval`) are also sent to the channel,
+  so a request that waits on a person is never hidden in a thread. Set
+  `[]` to keep every reply in its thread.
+- The reply box and **Approve**/**Reject** work inside the thread exactly
+  as in the channel: the same signed values, the same allowed users, and a
+  forged or replayed value is still refused. With [`drafts:
+  personal`](#drafts-in-your-own-message-box-opt-in), a message in the
+  issue's thread answers its waiting question.
+- Digests stay top-level.
+- If the thread is gone (its first message was deleted, and Slack answers
+  `thread_not_found`), the post starts a new thread and replaces the
+  stored one; nothing is lost. Any other failure is retried like any
+  Slack post (a rate limit included), never posted as a second thread.
+  Posts about one issue are sent one at a time, so two at once still
+  start one thread.
+- Hooks can post in the same thread: every hook of a run on a daemon with
+  `hub.slack.thread_per_issue: true` reads the issue's thread, as each hook
+  starts, from `ITERVOX_SLACK_CHANNEL` (the conversation) and
+  `ITERVOX_SLACK_THREAD_TS` (the thread's first message). Both are unset
+  until the issue has a thread.
+
+```bash
+# hooks.after_run: post in the issue's thread with your own bot token
+if [ -n "$ITERVOX_SLACK_THREAD_TS" ]; then
+  curl -s https://slack.com/api/chat.postMessage -H "Authorization: Bearer $MY_BOT_TOKEN" \
+    --data-urlencode "channel=$ITERVOX_SLACK_CHANNEL" --data-urlencode "thread_ts=$ITERVOX_SLACK_THREAD_TS" \
+    --data-urlencode "text=$ITERVOX_ISSUE_IDENTIFIER: $ITERVOX_RUN_OUTCOME"
+fi
+```
+
+## Mentions
+
+`hub.slack.mentions` brings the right people in: it maps a notification
+kind to the Slack users (`U…`, `W…`) or user groups (`S…`) its posts
+mention, on a **For …** line under the title.
+
+```jsonc
+"mentions": {
+  "input_required": ["U0PRODUCT1"],
+  "guardrail_approval": ["S0PLATFORM"],
+  "run_failed": ["U0ONCALL1"]
+}
+```
+
+`hub.slack.topic_mentions` maps a question's topic to the people an input
+request on that topic mentions instead: an agent names the topic in its
+question's last line, `needs: product`. An unknown or missing topic falls
+back to the kind's mentions.
+
+```jsonc
+"topic_mentions": { "product": ["U0PRODUCT1"], "architecture": ["U0ARCHITECT"] }
+```
+
+Only IDs of those forms are ever mentioned, and they come from settings
+only: a question's text can pick a configured topic, never an ID, and a
+value that is not a Slack user or user group ID is refused when the daemon
+starts.
+
 ## Stop or halt agents
 
 When an agent misbehaves, stop it from Slack without opening a terminal:
@@ -405,9 +476,15 @@ writes them there):
 | `channels` | `{}` | Hub project name (the `/hub/p/{project}` segment) to a channel ID (`C...`, `G...`) or a user ID for a DM. |
 | `default_channel` | `""` | Channel for projects without their own; empty: such projects are not posted. |
 | `drafts` | `"thread"` | Where a drafted answer goes: `thread`, a ready-to-send reply in the question's thread; `personal`, an unsent draft in each signed-in allowed person's own box, answered by their thread message ([opt-in](#drafts-in-your-own-message-box-opt-in)). |
+| `thread_per_issue` | `false` | Post an issue's notifications in a channel as one thread ([above](#one-thread-per-issue-opt-in)); hooks read it as `ITERVOX_SLACK_CHANNEL` and `ITERVOX_SLACK_THREAD_TS`. |
+| `reply_broadcast` | `["input_required", "guardrail_approval"]` | With `thread_per_issue`, the notification kinds whose thread replies are also sent to the channel; `[]` for none. |
+| `mentions` | `{}` | Notification kind to the Slack user (`U…`, `W…`) or user group (`S…`) IDs its posts mention ([Mentions](#mentions)). |
+| `topic_mentions` | `{}` | A question's topic (its last line, `needs: <topic>`) to the IDs an input request on it mentions instead of its kind's. |
 
-A value that is not a Slack ID, or a `drafts` value other than `thread` or
-`personal`, is refused when the daemon starts.
+A value that is not a Slack ID (in `mentions` and `topic_mentions`, a user
+or user group ID), a `drafts` value other than `thread` or `personal`, or a
+name in `reply_broadcast` or `mentions` that is not a notification kind, is
+refused when the daemon starts.
 
 ### Tokens
 

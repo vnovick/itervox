@@ -37,6 +37,10 @@ type postedMsg struct {
 	ThreadTS string           `json:"thread_ts"`
 	Text     string           `json:"text"`
 	Blocks   []map[string]any `json:"blocks"`
+	// ReplyBroadcast is a thread reply also sent to the channel (#376).
+	ReplyBroadcast bool `json:"reply_broadcast"`
+	// Raw is the request body as sent.
+	Raw string `json:"-"`
 }
 
 // fakeSlack is a fake Socket Mode server and Web API on one httptest
@@ -61,6 +65,11 @@ type fakeSlack struct {
 	responses  []string
 	acks       []string
 	seq        int
+	// gone are thread parents Slack no longer has: a reply in one is
+	// answered thread_not_found (#376).
+	gone map[string]bool
+	// postDelay holds each chat.postMessage that long (concurrency tests).
+	postDelay time.Duration
 }
 
 // ephemeralMsg is a chat.postEphemeral the fake Web API got.
@@ -122,7 +131,17 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 			var m postedMsg
 			body, _ := io.ReadAll(r.Body)
 			require.NoError(t, json.Unmarshal(body, &m))
-			m.Method = method
+			m.Method, m.Raw = method, string(body)
+			f.mu.Lock()
+			gone, delay := f.gone[m.ThreadTS], f.postDelay
+			f.mu.Unlock()
+			if method == "chat.postMessage" && m.ThreadTS != "" && gone {
+				writeAPI(w, map[string]any{"ok": false, "error": "thread_not_found"})
+				return
+			}
+			if method == "chat.postMessage" && delay > 0 {
+				time.Sleep(delay)
+			}
 			// Like Slack: a user ID posts in the app's DM with that user, and
 			// the answer names that conversation (D…); chat.update takes the
 			// conversation's ID only.
@@ -136,7 +155,7 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 			f.mu.Lock()
 			f.seq++
 			if method == "chat.postMessage" {
-				m.TS = "1700000000.00000" + string(rune('0'+f.seq%10))
+				m.TS = fmt.Sprintf("1700000000.%06d", f.seq)
 				f.posts = append(f.posts, m)
 			} else {
 				f.updates = append(f.updates, m)

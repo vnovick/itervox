@@ -105,6 +105,21 @@ type Config struct {
 	// ID (`itervox hub slack connect`). It is called for each drafted
 	// answer, so a sign-in or sign-out applies at once. Nil: nobody.
 	UserTokens func() map[string]Secret
+	// ThreadPerIssue is hub.slack.thread_per_issue (#376): an issue's
+	// notifications in a channel are one thread (threads.go).
+	ThreadPerIssue bool
+	// ThreadsPath is the thread store's file (ThreadsFile in the hub's
+	// state dir); "" keeps the threads in memory only.
+	ThreadsPath string
+	// ReplyBroadcast are the notification kinds whose thread replies are
+	// also sent to the channel (hub.slack.reply_broadcast).
+	ReplyBroadcast []string
+	// Mentions maps a notification kind, and TopicMentions a question's
+	// topic, to the Slack user or user group IDs its posts mention
+	// (hub.slack.mentions, topic_mentions). Only U…, W… and S… IDs are
+	// ever rendered (mentions.go).
+	Mentions      map[string][]string
+	TopicMentions map[string][]string
 
 	// APIBase is the Web API base URL (DefaultAPIBase); tests point it at a
 	// fake. A response_url must be https://hooks.slack.com/… or on the
@@ -163,6 +178,16 @@ func (c Config) Validate() error {
 	if c.KeyPath == "" {
 		return errors.New("slack: no signing key path")
 	}
+	for _, k := range c.ReplyBroadcast {
+		if !slices.Contains(hub.NotificationKinds, k) {
+			return fmt.Errorf("slack: reply_broadcast: %q is not a notification kind", k)
+		}
+	}
+	for k := range c.Mentions {
+		if !slices.Contains(hub.NotificationKinds, k) {
+			return fmt.Errorf("slack: mentions: %q is not a notification kind", k)
+		}
+	}
 	return nil
 }
 
@@ -186,6 +211,8 @@ type Channel struct {
 	refs map[string]requestRef
 	// sem bounds concurrent action handlers.
 	sem chan struct{}
+	// threads are the issues' threads (nil: thread_per_issue off).
+	threads *threadStore
 }
 
 var (
@@ -244,6 +271,9 @@ func New(cfg Config) (*Channel, error) {
 	}
 	if c.log == nil {
 		c.log = slog.Default()
+	}
+	if cfg.ThreadPerIssue {
+		c.threads = loadThreadStore(cfg.ThreadsPath, func() time.Time { return c.now() }, c.log)
 	}
 	return c, nil
 }

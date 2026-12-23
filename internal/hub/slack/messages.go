@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -40,8 +40,10 @@ type block = map[string]any
 type message struct {
 	Text   string
 	Blocks []block
-	// ThreadTS posts the message as a reply in that thread.
-	ThreadTS string
+	// ThreadTS posts the message as a reply in that thread; Broadcast
+	// also sends the reply to the channel (reply_broadcast).
+	ThreadTS  string
+	Broadcast bool
 	// request names the waiting request the message carries a reply box
 	// for (requestKey; "" for anything else): Send remembers where it was
 	// posted. draft marks the draft's own message, drafted a message that
@@ -176,15 +178,76 @@ func (c *Channel) Send(ctx context.Context, n hub.Notification) error {
 
 // post sends msg to channel and remembers a request's message. A Web API
 // error a retry cannot fix is logged and the message dropped (nil); any
-// other error is returned for the hub to retry.
+// other error is returned for the hub to retry. With thread_per_issue a
+// notification about an issue goes to the issue's thread (postInThread).
 func (c *Channel) post(ctx context.Context, n hub.Notification, channel string, msg message) error {
+	if c.threads != nil && threaded(n) {
+		return c.postInThread(ctx, n, channel, msg)
+	}
 	posted, err := c.postMessage(ctx, channel, msg)
 	if err != nil {
-		if permanent(err) {
-			c.log.Warn("hub: slack: notification dropped", "project", n.Project, "kind", n.Kind, "channel", channel, "error", err)
-			return nil
+		return c.postFailed(n, channel, err)
+	}
+	c.remember(channel, msg, posted)
+	return nil
+}
+
+// postFailed is post's answer to a failed chat.postMessage: nil (logged,
+// dropped) for an error a retry cannot fix, else err for the hub to retry.
+func (c *Channel) postFailed(n hub.Notification, channel string, err error) error {
+	if permanent(err) {
+		c.log.Warn("hub: slack: notification dropped", "project", n.Project, "kind", n.Kind, "channel", channel, "error", err)
+		return nil
+	}
+	return err
+}
+
+// threaded reports whether n belongs in its issue's thread: a notification
+// about one issue. A digest (or a test) stays top-level.
+func threaded(n hub.Notification) bool {
+	return n.Kind != hub.NotificationDigest && n.Kind != hub.NotificationTest && n.Project != "" && n.Identifier != ""
+}
+
+// postInThread posts msg in its issue's thread in channel (#376): a reply
+// under the stored thread (or the thread msg already names: a draft under
+// its question), else the message itself starts the thread and its ts is
+// stored. A thread Slack no longer has is replaced by a new one, so the
+// post is never lost. Posts about one issue are serialized, so two at once
+// start one thread.
+func (c *Channel) postInThread(ctx context.Context, n hub.Notification, channel string, msg message) error {
+	entry := threadEntry{Channel: channel, Project: n.Project, Issue: n.Identifier}
+	if members := c.actions(); members != nil {
+		if ref, ok := members.Member(n.Project); ok {
+			entry.Member = ref.Key()
 		}
-		return err
+	}
+	unlock := c.threads.lock(entry.key())
+	defer unlock()
+	parent := cmp.Or(c.threads.get(entry.key()), msg.ThreadTS)
+	if parent != "" {
+		reply := msg
+		reply.ThreadTS, reply.Broadcast = parent, slices.Contains(c.cfg.ReplyBroadcast, n.Kind)
+		posted, err := c.postMessage(ctx, channel, reply)
+		switch {
+		case err == nil:
+			entry.TS, entry.ChannelID = parent, cmp.Or(posted.Channel, channel)
+			c.threads.put(entry)
+			c.remember(channel, reply, posted)
+			return nil
+		case !threadGone(err):
+			return c.postFailed(n, channel, err)
+		}
+		c.log.Info("hub: slack: the issue's thread is gone; starting a new one",
+			"project", n.Project, "issue", n.Identifier, "channel", channel, "error", err)
+	}
+	msg.ThreadTS, msg.Broadcast = "", false
+	posted, err := c.postMessage(ctx, channel, msg)
+	if err != nil {
+		return c.postFailed(n, channel, err)
+	}
+	if posted.TS != "" {
+		entry.TS, entry.ChannelID = posted.TS, cmp.Or(posted.Channel, channel)
+		c.threads.put(entry)
 	}
 	c.remember(channel, msg, posted)
 	return nil
@@ -251,6 +314,7 @@ func (c *Channel) render(ctx context.Context, n hub.Notification, channel string
 	if n.Kind == hub.KindNeedsPerson && n.Mention != "" { // #387: whom the item's kind is for
 		msg.Blocks = append(msg.Blocks, section(mentionText(n.Mention)))
 	}
+	mentionAt := len(msg.Blocks)
 	link := n.URL
 	var known *runContext
 	if n.Kind == hub.KindInputRequired || n.Kind == hub.KindGuardrailApproval {
@@ -266,6 +330,13 @@ func (c *Channel) render(ctx context.Context, n hub.Notification, channel string
 		msg.Blocks = append(msg.Blocks, stop)
 	}
 	msg.Blocks = append(msg.Blocks, c.linkBlock(link))
+	question := ""
+	if known != nil {
+		question = known.Run.PendingInput
+	}
+	if who, ok := c.mentionBlock(n.Kind, question); ok { // #376: under the title
+		msg.Blocks = slices.Insert(msg.Blocks, mentionAt, who)
+	}
 	return msg, true, nil
 }
 
@@ -495,22 +566,6 @@ func button(id, text, value, style string) block {
 }
 
 // escape makes text safe for mrkdwn: Slack's control characters only.
-// slackMentionRe is a Slack user (U…, W…) or user group (S…) ID.
-var slackMentionRe = regexp.MustCompile(`^[UWS][A-Z0-9]{2,30}$`)
-
-// mentionText is the line that names whom a needs-person item is for: a
-// Slack user or user group ID is mentioned, anything else is plain text.
-func mentionText(who string) string {
-	switch {
-	case !slackMentionRe.MatchString(who):
-		return "For " + escape(who)
-	case who[0] == 'S':
-		return "For <!subteam^" + who + ">"
-	default:
-		return "For <@" + who + ">"
-	}
-}
-
 func escape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }

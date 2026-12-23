@@ -352,6 +352,18 @@ var SettingFields = []SettingField{
 	{Key: "hub.slack.enabled", Type: TypeBoolean, Group: "Hub", Default: false,
 		Label:       "Slack",
 		Description: "Post hub notifications to your own Slack app over Socket Mode and take replies, approvals and steering back (itervox hub slack setup). Needs the app and bot tokens. Read at startup."},
+	{Key: "hub.slack.mentions", Type: TypeObject, Group: "Hub", Default: map[string]any{},
+		Label:       "Slack: mentions by notification kind",
+		Description: "Notification kind to the Slack user (U…, W…) or user group (S…) IDs its posts mention: {\"input_required\": [\"U0123ABCD\"], \"run_failed\": [\"S0456EFGH\"]}. Only IDs of that form are taken; anything else is refused at load. Read at startup."},
+	{Key: "hub.slack.reply_broadcast", Type: TypeArray, Items: TypeString, Group: "Hub", Default: []any{"input_required", "guardrail_approval"},
+		Label:       "Slack: thread replies also sent to the channel",
+		Description: "With thread_per_issue, the notification kinds whose thread replies are also shown in the channel, so a request that waits on a person is never hidden in a thread. [] sends none. Read at startup."},
+	{Key: "hub.slack.thread_per_issue", Type: TypeBoolean, Group: "Hub", Default: false,
+		Label:       "Slack: one thread per issue",
+		Description: "Post an issue's first notification in a channel as a thread and every later one for that issue as a reply in it (digests stay top-level). The thread of each issue is kept in ~/.itervox/hub/slack_threads.json, and hooks read it as ITERVOX_SLACK_CHANNEL and ITERVOX_SLACK_THREAD_TS. Off: every notification is its own message. Read at startup."},
+	{Key: "hub.slack.topic_mentions", Type: TypeObject, Group: "Hub", Default: map[string]any{},
+		Label:       "Slack: mentions by question topic",
+		Description: "Topic to the Slack user or user group IDs an input request on that topic mentions instead of its kind's: an agent names the topic in the question's last line, needs: <topic>. An unknown or missing topic falls back to hub.slack.mentions. Read at startup."},
 
 	// ── memory (#202, #203) ────────────────────────────────────────────────
 	{Key: "memory.embeddings.api_key", Type: TypeString, Group: "Memory search", Default: "",

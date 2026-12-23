@@ -150,6 +150,9 @@ func (c *Channel) postMessage(ctx context.Context, channel string, msg message) 
 	}
 	if msg.ThreadTS != "" {
 		body["thread_ts"] = msg.ThreadTS
+		if msg.Broadcast {
+			body["reply_broadcast"] = true
+		}
 	}
 	err := c.call(ctx, "chat.postMessage", c.cfg.BotToken, body, &out)
 	return out, err

@@ -164,6 +164,15 @@ arrived goes out as one digest per channel ("3 updates across 2 projects"),
 or as itself when it was alone. Digests are hub memory: a hub that stops
 drops the pending one.
 
+**In Slack: threads and mentions.** Slack can post an issue's
+notifications as one thread per issue (`hub.slack.thread_per_issue`, off by
+default; an input request and an approval are also sent to the channel,
+`hub.slack.reply_broadcast`), and mention people by kind
+(`hub.slack.mentions`) or by a question's topic
+(`hub.slack.topic_mentions`). Digests stay top-level. See
+[Slack: one thread per issue](/guides/slack/#one-thread-per-issue-opt-in)
+and [Mentions](/guides/slack/#mentions).
+
 ```json
 {
   "$schema": "https://itervox.dev/schema/notifications.schema.json",

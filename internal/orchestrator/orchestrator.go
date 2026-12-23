@@ -395,6 +395,9 @@ type Orchestrator struct {
 	// so Claude Code writes full session logs (including sub-agents) to disk.
 	// Set via SetAgentLogDir before calling Run.
 	agentLogDir string
+	// hookThreadEnv returns an issue's Slack thread as hook environment
+	// (#376); nil: none. Set before Run.
+	hookThreadEnv func(identifier string) []string
 	// runMonitor is the system-visibility store (run_monitor.go); nil
 	// when not installed. Set before Run, read-only after.
 	runMonitor RunMonitor
@@ -749,6 +752,13 @@ func (o *Orchestrator) ResetCommentCount(identifier string) {
 // Must be called before Run.
 func (o *Orchestrator) SetAgentLogDir(dir string) {
 	o.agentLogDir = dir
+}
+
+// SetHookThreadEnv sets how a hook finds its issue's Slack thread (#376,
+// hub.slack.thread_per_issue): fn is called as each hook of a run starts,
+// since the thread can begin during the run. Must be called before Run.
+func (o *Orchestrator) SetHookThreadEnv(fn func(identifier string) []string) {
+	o.hookThreadEnv = fn
 }
 
 // SetAgentActionBaseURL configures the daemon base URL exposed to local workers.
