@@ -41,6 +41,10 @@ type planService struct {
 	jobs map[string]context.CancelFunc
 	// splitting marks the plans being split now.
 	splitting map[string]bool
+	// splitsMu is read-held by each split in progress; the plan-required
+	// hook takes it to wait for them, so it never drafts a plan for a
+	// sub-issue a split is still recording (#388).
+	splitsMu sync.RWMutex
 	// closed is set by Close: the plan gate's hook starts nothing after.
 	closed bool
 	// draft is the drafting call; tests replace it.
@@ -419,10 +423,15 @@ type planSplitter interface {
 // last step it depends on, with that one as its tracker blocker, so the
 // dispatch gate holds it until that step lands; an independent step is
 // created from the parent and can run at once. dispatch creates them in
-// the first active state, else the first backlog state. A parent in an
-// active state is moved to the first backlog state, so it is not run as a
-// whole as well. A split that stops part way keeps the sub-issues it made
-// (Plan.Children, Error); splitting again continues from there.
+// the first active state, else the first backlog state. The parent is not
+// run as a whole as well: agent.plan_split.parent_after_split hold (the
+// default, #388) keeps it where it is with each sub-issue as its blocker,
+// so the dispatch gate holds it until they are done; run moves a parent in
+// an active state to the first backlog state, as before #388. What each
+// sub-issue takes from the parent (the labels the dispatch filter needs,
+// the assignee, the parent link) is splitInheritance. A split that stops
+// part way keeps the sub-issues it made (Plan.Children, Error); splitting
+// again continues from there.
 func (s *planService) SplitPlan(ctx context.Context, identifier string, answers map[string]string, dispatch bool) (issueplan.Plan, error) {
 	if !issueplan.ValidIdentifier(identifier) {
 		return issueplan.Plan{}, issueplan.ErrInvalidIdentifier
@@ -440,6 +449,8 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 	}
 	s.splitting[identifier] = true
 	s.mu.Unlock()
+	s.splitsMu.RLock()
+	defer s.splitsMu.RUnlock()
 	defer func() {
 		s.mu.Lock()
 		delete(s.splitting, identifier)
@@ -469,10 +480,13 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 	if err != nil {
 		return issueplan.Plan{}, fmt.Errorf("fetch issue: %w", err)
 	}
+	hold := s.cfg.Agent.PlanSplit.HoldParent()
 	parentActive := slices.ContainsFunc(active, func(a string) bool { return strings.EqualFold(a, parent.State) })
-	if parentActive && len(backlog) == 0 {
+	moveParent := parentActive && !hold
+	if moveParent && len(backlog) == 0 {
 		return issueplan.Plan{}, issueplan.ErrParentActive
 	}
+	inherit := s.splitInheritance(parent)
 
 	// Mark the plan split before any tracker write: approve and redraft
 	// refuse it from here, and a retry resumes it.
@@ -517,13 +531,20 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 			}
 			source, blocked = b.IssueID, true
 		}
-		created, cerr := tr.CreateIssue(ctx, source, tracker.NewIssue{Title: sub.Title, Body: sub.Body, State: state, BlockedBySource: blocked})
-		if cerr == nil && (created == nil || created.Identifier == "" || created.ID == "") {
+		in := inherit
+		in.Labels, in.Assignees = slices.Clone(inherit.Labels), slices.Clone(inherit.Assignees)
+		in.Title, in.Body, in.State, in.BlockedBySource = sub.Title, sub.Body, state, blocked
+		created, cerr := tr.CreateIssue(ctx, source, in)
+		made := created != nil && created.Identifier != "" && created.ID != ""
+		if cerr == nil && !made {
 			cerr = errors.New("the tracker did not return the new issue")
 		}
-		if cerr != nil {
+		if cerr != nil && !made {
 			return s.splitStopped(identifier, len(children), len(subs), cerr)
 		}
+		// From here the sub-issue exists. A follow-up write that failed
+		// (a blocker, the parent link) keeps it, so splitting again does
+		// not create it twice; the error names it.
 		child := issueplan.Child{StepID: sub.StepID, IssueID: created.ID, Identifier: created.Identifier}
 		if created.URL != nil {
 			child.URL = *created.URL
@@ -537,10 +558,13 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 			return issueplan.Plan{}, err
 		}
 		s.syncPlanApproval(p)
+		if cerr != nil {
+			return s.splitStopped(identifier, len(children), len(subs), cerr)
+		}
 		s.logger.Info("planner: sub-issue created", "issue_identifier", identifier, "step", i+1, "sub_issue", child.Identifier, "blocked", blocked)
 	}
 
-	if parentActive {
+	if moveParent {
 		if err := tr.UpdateIssueState(ctx, parent.ID, backlog[0]); err != nil {
 			return s.splitStopped(identifier, len(children), len(subs), fmt.Errorf("move the parent to %q: %w", backlog[0], err))
 		}
@@ -549,7 +573,11 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 	for _, c := range p.Children {
 		ids = append(ids, c.Identifier)
 	}
-	if _, err := tr.CreateComment(ctx, parent.ID, "Itervox split this issue's approved plan into "+strings.Join(ids, ", ")+"."); err != nil {
+	note := "Itervox split this issue's approved plan into " + strings.Join(ids, ", ") + "."
+	if hold {
+		note += " This issue waits until they are done."
+	}
+	if _, err := tr.CreateComment(ctx, parent.ID, note); err != nil {
 		s.logger.Warn("planner: cannot comment the split on the parent", "issue_identifier", identifier, "error", err)
 	}
 	return s.store.Update(identifier, func(cur *issueplan.Plan, _ bool) error {

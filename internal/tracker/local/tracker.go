@@ -491,7 +491,9 @@ func (t *Tracker) FindCommentByKey(ctx context.Context, issueID, key string) (*d
 
 // CreateIssue writes a new issue file with the next free number. in.Labels
 // go to its labels front matter and, with in.BlockedBySource, the source
-// issue to its blocked_by front matter.
+// issue to its blocked_by front matter. in.BlocksID adds the new issue to
+// that issue's blocked_by. A local issue has no assignee and no parent:
+// in.Assignees and in.ParentID are not written.
 func (t *Tracker) CreateIssue(_ context.Context, sourceIssueID string, in tracker.NewIssue) (*domain.Issue, error) {
 	if strings.TrimSpace(in.Title) == "" {
 		return nil, fmt.Errorf("local tracker: an issue needs a title")
@@ -510,12 +512,22 @@ func (t *Tracker) CreateIssue(_ context.Context, sourceIssueID string, in tracke
 		f.BlockedBy = []string{source}
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	ident, err := t.createLocked(f)
 	if err != nil {
+		t.mu.Unlock()
 		return nil, err
 	}
 	is, _ := t.issueLocked(ident)
+	t.mu.Unlock()
+	if blocks := strings.TrimSpace(in.BlocksID); blocks != "" {
+		if _, err := t.update(blocks, func(bf *issueFile) {
+			if !slices.ContainsFunc(bf.BlockedBy, func(b string) bool { return strings.EqualFold(b, ident) }) {
+				bf.BlockedBy = append(bf.BlockedBy, ident)
+			}
+		}); err != nil {
+			return &is, fmt.Errorf("local tracker: %s was created but adding it to %s's blocked_by failed: %w", ident, blocks, err)
+		}
+	}
 	return &is, nil
 }
 

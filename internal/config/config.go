@@ -696,6 +696,9 @@ type AgentConfig struct {
 	// PlanAutoDraft drafts a plan for an issue the plan gate holds that
 	// has none yet (default true). Load-time only.
 	PlanAutoDraft bool
+	// PlanSplit is agent.plan_split (#388): what a plan split copies to
+	// each sub-issue and whether the parent waits for them. Load-time only.
+	PlanSplit PlanSplitConfig
 	// ReviewerProfiles is the ordered list of profiles used for multi-reviewer
 	// fan-out (#58). When it has more than one entry, each reviewer runs
 	// SEQUENTIALLY and independently over the same issue and emits a verdict;
@@ -1288,6 +1291,9 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	cfg.Agent.PlannerProfile = strField(agent, "planner_profile", "")
 	cfg.Agent.PlanRequiredLabels = cleanLabelList(strSliceField(agent, "plan_required_labels", nil))
 	cfg.Agent.PlanAutoDraft = boolField(agent, "plan_auto_draft", true)
+	if cfg.Agent.PlanSplit, err = parsePlanSplitConfig(nestedMap(agent, "plan_split")); err != nil { // #388
+		return nil, err
+	}
 	cfg.Agent.ReviewerProfiles = strSliceField(agent, "reviewer_profiles", nil)
 	normalizeReviewerProfiles(&cfg.Agent)
 	cfg.Agent.ReviewQuorum = strField(agent, "review_quorum", DefaultReviewQuorum)

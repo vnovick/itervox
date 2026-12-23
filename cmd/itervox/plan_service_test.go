@@ -228,10 +228,12 @@ func TestPlanServiceCloseStopsDrafts(t *testing.T) {
 type failingCreator struct {
 	*tracker.MemoryTracker
 	calls, failAt int
+	ins           []tracker.NewIssue // what each call asked for
 }
 
 func (f *failingCreator) CreateIssue(ctx context.Context, source string, in tracker.NewIssue) (*domain.Issue, error) {
 	f.calls++
+	f.ins = append(f.ins, in)
 	if f.calls == f.failAt {
 		return nil, errors.New("tracker down")
 	}
@@ -263,10 +265,12 @@ func newSplitService(t *testing.T, parentState string, backlog []string) (*planS
 
 // TestPlanServiceSplitCreatesSubIssuesWithBlockers: one sub-issue per step
 // in the first active state, independent steps blocked by nothing, a
-// dependent step blocked by its last dependency's sub-issue; the parent in
-// an active state moves to the backlog and gets a comment naming them.
+// dependent step blocked by its last dependency's sub-issue; with
+// agent.plan_split.parent_after_split: run the parent in an active state
+// moves to the backlog and gets a comment naming them.
 func TestPlanServiceSplitCreatesSubIssuesWithBlockers(t *testing.T) {
 	svc, fc := newSplitService(t, "Todo", []string{"Backlog"})
+	svc.cfg.Agent.PlanSplit.ParentAfterSplit = config.PlanSplitParentRun
 	p, err := svc.SplitPlan(context.Background(), "PAR-1", nil, true)
 	require.NoError(t, err)
 	assert.Equal(t, issueplan.StatusSplit, p.Status)
@@ -321,10 +325,16 @@ func TestPlanServiceSplitResumesAfterAFailure(t *testing.T) {
 
 func TestPlanServiceSplitRefusals(t *testing.T) {
 	svc, _ := newSplitService(t, "Todo", nil)
+	svc.cfg.Agent.PlanSplit.ParentAfterSplit = config.PlanSplitParentRun
 	_, err := svc.SplitPlan(context.Background(), "PAR-1", nil, true)
 	assert.ErrorIs(t, err, issueplan.ErrParentActive, "an active parent with nowhere to move it")
 	_, err = svc.SplitPlan(context.Background(), "PAR-1", nil, false)
 	assert.ErrorIs(t, err, issueplan.ErrNoSplitState)
+
+	// #388: a held parent stays where it is, so it needs nowhere to go.
+	svc, _ = newSplitService(t, "Todo", nil)
+	_, err = svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	require.NoError(t, err, "hold (the default) splits an active parent with no backlog state")
 
 	svc, _ = newSplitService(t, "Backlog", []string{"Backlog"})
 	_, err = svc.store.Update("PAR-1", func(p *issueplan.Plan, _ bool) error {

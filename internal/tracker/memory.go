@@ -274,6 +274,8 @@ func (m *MemoryTracker) FindCommentByKey(_ context.Context, issueID, key string)
 // lower-cased, as the real adapters report them, and BlockedBySource adds
 // the source issue as a blocker, with the source's
 // identifier and state as they are at creation (a test tracker's snapshot).
+// in.Assignees are stored; in.BlocksID adds the new issue to that issue's
+// blockers the same way; in.ParentID is not kept.
 func (m *MemoryTracker) CreateIssue(_ context.Context, sourceIssueID string, in NewIssue) (*domain.Issue, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -307,6 +309,22 @@ func (m *MemoryTracker) CreateIssue(_ context.Context, sourceIssueID string, in 
 	if source != nil {
 		// Like Linear's follow-up: the source issue's project and team.
 		issue.ProjectSlug, issue.TeamID, issue.TeamKey = source.ProjectSlug, source.TeamID, source.TeamKey
+	}
+	for _, a := range in.Assignees {
+		if a = strings.TrimSpace(a); a != "" && !slices.Contains(issue.Assignees, a) {
+			issue.Assignees = append(issue.Assignees, a)
+		}
+	}
+	if blocks := strings.TrimSpace(in.BlocksID); blocks != "" {
+		// Like the local tracker: the new issue joins that issue's
+		// blockers, with its identifier and state at creation.
+		for i := range m.issues {
+			if m.issues[i].ID == blocks {
+				bid, bident, bst := id, identifier, in.State
+				m.issues[i].BlockedBy = append(m.issues[i].BlockedBy, domain.BlockerRef{ID: &bid, Identifier: &bident, State: &bst})
+				break
+			}
+		}
 	}
 	if in.BlockedBySource {
 		srcID := sourceIssueID

@@ -770,7 +770,12 @@ func parseCommentInto(comment *domain.Comment, raw map[string]any) {
 // that matches neither fails the create before anything is written, so a
 // routing label is never silently dropped. in.BlockedBySource adds a
 // "blocks" relation from the source issue, which normalizeIssue reads back
-// from the new issue's inverseRelations.
+// from the new issue's inverseRelations. in.Assignees (its first),
+// in.ParentID go into the same issueCreate; in.BlocksID adds a "blocks"
+// relation from the new issue to that one, unless it is the parent, whose
+// sub-issues already hold it (normalize reads a parent's children as its
+// blockers). A follow-up write that fails returns the created issue with
+// the error.
 func (c *Client) CreateIssue(ctx context.Context, sourceIssueID string, in tracker.NewIssue) (*domain.Issue, error) {
 	stateName := in.State
 	contextResp, err := c.graphql(ctx, QueryCreateIssueContext, map[string]any{"id": sourceIssueID})
@@ -837,6 +842,20 @@ func (c *Client) CreateIssue(ctx context.Context, sourceIssueID string, in track
 		}
 		input["labelIds"] = ids
 	}
+	var assignee string
+	for _, a := range in.Assignees {
+		if a = strings.TrimSpace(a); a != "" {
+			assignee = a
+			break
+		}
+	}
+	if assignee != "" {
+		input["assigneeId"] = assignee
+	}
+	parentID := strings.TrimSpace(in.ParentID)
+	if parentID != "" {
+		input["parentId"] = parentID
+	}
 
 	const mutation = `
 mutation ItervoxCreateIssue($input: IssueCreateInput!) {
@@ -874,8 +893,18 @@ mutation ItervoxCreateIssue($input: IssueCreateInput!) {
 				if issueNode, ok := created["issue"].(map[string]any); ok {
 					issue := normalizeIssue(issueNode)
 					if issue != nil {
+						if assignee != "" {
+							issue.Assignees = []string{assignee}
+						}
 						if in.BlockedBySource {
-							return c.addSourceBlocker(ctx, issue, sourceIssueID, sourceIssue)
+							if issue, err = c.addSourceBlocker(ctx, issue, sourceIssueID, sourceIssue); err != nil {
+								return issue, err
+							}
+						}
+						if blocks := strings.TrimSpace(in.BlocksID); blocks != "" && blocks != parentID {
+							if err := c.createBlocksRelation(ctx, issue.ID, blocks); err != nil {
+								return issue, fmt.Errorf("linear_create_issue: %s was created but its blocks relation failed: %w", issue.Identifier, err)
+							}
 						}
 						return issue, nil
 					}

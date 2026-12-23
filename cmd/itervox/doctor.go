@@ -197,6 +197,10 @@ type DoctorReport struct {
 	// Filter is the tracker.filter check (#198): validated with the
 	// workflow, then its match count. Zero value without tracker.filter.
 	Filter FilterCheck
+	// PlanSplitGaps (#388) are the parts of the dispatch filter ("labels",
+	// "assignee") that agent.plan_split would not copy to a split's
+	// sub-issues, so they would never be dispatched. A warning only.
+	PlanSplitGaps []string
 	// LabelFixError is why `doctor --fix` did not finish repairing the
 	// labels (a failed create or re-check). Non-empty means exit 1.
 	LabelFixError string
@@ -522,6 +526,7 @@ func collectDoctorReport(workflowPath string) (DoctorReport, *config.Config) {
 		ctx, cancel := context.WithTimeout(context.Background(), filterCheckTimeout)
 		report.Filter = checkTrackerFilter(ctx, cfg, report.SchemaPassed)
 		cancel()
+		report.PlanSplitGaps = splitFilterGaps(cfg.Tracker.EffectiveFilter(), cfg.Agent.PlanSplit)
 	}
 
 	// Process isolation (#258): local probes only.
@@ -682,6 +687,7 @@ func renderDoctorReport(r DoctorReport) string {
 	renderLabelCheck(&b, r.Labels)
 	renderAssigneeCheck(&b, r.Assignee)
 	renderFilterCheck(&b, r.Filter)
+	renderPlanSplitGaps(&b, r.PlanSplitGaps)
 	if r.LabelFixError != "" {
 		fmt.Fprintf(&b, "ERROR: label repair incomplete — %s\n", r.LabelFixError)
 	}

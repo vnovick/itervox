@@ -362,6 +362,57 @@
           "type": "array",
           "x-itervox-group": "Review"
         },
+        "plan_split": {
+          "additionalProperties": false,
+          "properties": {
+            "assignee": {
+              "default": "parent",
+              "description": "What a plan split assigns each sub-issue: parent (the parent's assignee, so an assignee filter dispatches them) or none. Read at load time.",
+              "enum": [
+                "parent",
+                "none"
+              ],
+              "title": "Split: assignee",
+              "type": "string",
+              "x-itervox-group": "Review"
+            },
+            "labels": {
+              "default": "dispatch",
+              "description": "Which of the parent's labels a plan split copies to each sub-issue: dispatch (the ones the tracker filter's label conditions name), all, or none. Read at load time.",
+              "enum": [
+                "dispatch",
+                "all",
+                "none"
+              ],
+              "title": "Split: labels",
+              "type": "string",
+              "x-itervox-group": "Review"
+            },
+            "parent": {
+              "default": "link",
+              "description": "link: each sub-issue is created as a sub-issue of the parent (Linear; GitHub sub-issues). none: not linked. In Linear a linked parent waits for its sub-issues whatever parent_after_split says. Read at load time.",
+              "enum": [
+                "link",
+                "none"
+              ],
+              "title": "Split: parent link",
+              "type": "string",
+              "x-itervox-group": "Review"
+            },
+            "parent_after_split": {
+              "default": "hold",
+              "description": "hold: the parent stays where it is and each sub-issue blocks it, so it runs only once they are done. run: a parent in an active state moves to the first backlog state and nothing holds it. Read at load time.",
+              "enum": [
+                "hold",
+                "run"
+              ],
+              "title": "Split: parent after a split",
+              "type": "string",
+              "x-itervox-group": "Review"
+            }
+          },
+          "type": "object"
+        },
         "planner_profile": {
           "default": "",
           "description": "Agent profile that drafts an issue's plan before a worker starts. Empty: the reviewer profile, else agent.command.",

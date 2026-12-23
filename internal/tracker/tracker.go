@@ -134,6 +134,24 @@ type NewIssue struct {
 	// a Linear "blocks" relation, the GitHub "Blocked by #N" body line, or
 	// the local tracker's blocked_by front matter.
 	BlockedBySource bool
+	// Assignees are set on the new issue, as the adapter reports them in
+	// domain.Issue.Assignees: Linear sets the first as its assignee (a user
+	// id), GitHub sends them as assignees (logins); the local tracker has
+	// no assignee and ignores them. Only an operator's plan split sets them
+	// (#388), to the parent's own assignees; a write made on an agent's
+	// behalf never does (#182).
+	Assignees []string
+	// ParentID makes the new issue a sub-issue of that issue (a tracker
+	// ID): Linear's parentId, a GitHub sub-issue. The local tracker has no
+	// sub-issues and ignores it. Linear holds a parent until its sub-issues
+	// are done; GitHub does not.
+	ParentID string
+	// BlocksID records the new issue as a blocker of that issue (a tracker
+	// ID), so the dispatch gate holds it until the new one is done: a Linear
+	// "blocks" relation (none when BlocksID is ParentID, whose sub-issues
+	// already hold it), a "Blocked by" entry in that GitHub issue's managed
+	// body line, or that local issue's blocked_by front matter.
+	BlocksID string
 }
 
 // Tracker is the interface all tracker adapters must implement.

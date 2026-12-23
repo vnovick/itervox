@@ -792,7 +792,12 @@ func (c *Client) CreateComment(ctx context.Context, issueID, body string) (*doma
 // the state label first and in.Labels after it. in.BlockedBySource appends
 // the managed "Blocked by #<source>" body line the body parser reads as a
 // blocker (the same line the local issue sync writes), so the source issue
-// gates the new one; otherwise sourceIssueID is not used.
+// gates the new one; otherwise sourceIssueID is not used. in.Assignees are
+// sent as its assignees. After the create, in.ParentID adds it as a
+// sub-issue of that issue and in.BlocksID adds it to that issue's managed
+// "Blocked by" line (GitHub's sub-issues do not hold their parent, so the
+// line is written for a parent too); a follow-up write that fails returns
+// the created issue with the error.
 func (c *Client) CreateIssue(ctx context.Context, sourceIssueID string, in tracker.NewIssue) (*domain.Issue, error) {
 	u := fmt.Sprintf("%s/repos/%s/%s/issues", c.cfg.Endpoint, c.owner, c.repo)
 	body := in.Body
@@ -815,6 +820,15 @@ func (c *Client) CreateIssue(ctx context.Context, sourceIssueID string, in track
 	}
 	if len(labels) > 0 {
 		payloadBody["labels"] = labels
+	}
+	var assignees []string
+	for _, a := range in.Assignees {
+		if a = strings.TrimSpace(a); a != "" && !slices.Contains(assignees, a) {
+			assignees = append(assignees, a)
+		}
+	}
+	if len(assignees) > 0 {
+		payloadBody["assignees"] = assignees
 	}
 	payload, err := json.Marshal(payloadBody)
 	if err != nil {
@@ -848,7 +862,51 @@ func (c *Client) CreateIssue(ctx context.Context, sourceIssueID string, in track
 	if issue == nil {
 		return nil, fmt.Errorf("github_create_issue: missing issue fields in response")
 	}
+	if parent := strings.TrimPrefix(strings.TrimSpace(in.ParentID), "#"); parent != "" {
+		restID, ok := tracker.ToIntVal(raw["id"])
+		if !ok {
+			return issue, fmt.Errorf("github_create_issue: %s was created but the response has no id to add it as a sub-issue", issue.Identifier)
+		}
+		if _, err := c.sendJSON(ctx, http.MethodPost, c.issuesURL(parent)+"/sub_issues",
+			map[string]any{"sub_issue_id": restID}, http.StatusCreated); err != nil {
+			return issue, fmt.Errorf("github_create_issue: %s was created but adding it as a sub-issue of #%s failed: %w", issue.Identifier, parent, err)
+		}
+	}
+	if blocks := strings.TrimPrefix(strings.TrimSpace(in.BlocksID), "#"); blocks != "" {
+		if err := c.addManagedBlocker(ctx, blocks, issue.ID); err != nil {
+			return issue, fmt.Errorf("github_create_issue: %s was created but adding it as a blocker of #%s failed: %w", issue.Identifier, blocks, err)
+		}
+	}
 	return issue, nil
+}
+
+// managedBlockerRefRe reads the issue references in the managed blockers
+// line.
+var managedBlockerRefRe = regexp.MustCompile(`#\d+`)
+
+// addManagedBlocker adds blocker to issue number's managed "Blocked by"
+// body line (tracker.SyncBlockersLine), keeping the rest of the body and
+// the references already on the line.
+func (c *Client) addManagedBlocker(ctx context.Context, number, blocker string) error {
+	res, _, err := c.get(ctx, c.issuesURL(number))
+	if err != nil {
+		return fmt.Errorf("read issue: %w", err)
+	}
+	current, _ := res.(map[string]any)
+	if current == nil {
+		return errors.New("unexpected issue shape")
+	}
+	body, _ := current["body"].(string)
+	desc, line := tracker.SplitSyncBlockersLine(body)
+	refs := managedBlockerRefRe.FindAllString(line, -1)
+	ref := issueRefs([]string{blocker})[0]
+	if slices.Contains(refs, ref) {
+		return nil
+	}
+	refs = append(refs, ref)
+	_, err = c.sendJSON(ctx, http.MethodPatch, c.issuesURL(number),
+		map[string]any{"body": tracker.JoinSyncBlockersLine(desc, tracker.SyncBlockersLine(refs))}, http.StatusOK)
+	return err
 }
 
 func (c *Client) get(ctx context.Context, url string) (any, string, error) {

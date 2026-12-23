@@ -1137,6 +1137,16 @@ func (s *Store) CreateIssue(ctx context.Context, sourceIssueID string, in tracke
 		s.gen++
 		s.touched[iss.ID] = s.gen
 		s.placeLocked(*iss)
+		// in.BlocksID (#388): the issue it now blocks waits for it from the
+		// next tick, not from the next pull of that issue.
+		if blocks := strings.TrimSpace(in.BlocksID); blocks != "" && err == nil {
+			id, ident, st := iss.ID, iss.Identifier, iss.State
+			s.touchLocked(blocks, func(b *domain.Issue) {
+				if !slices.ContainsFunc(b.BlockedBy, func(r domain.BlockerRef) bool { return r.ID != nil && *r.ID == id }) {
+					b.BlockedBy = append(slices.Clone(b.BlockedBy), domain.BlockerRef{ID: &id, Identifier: &ident, State: &st})
+				}
+			})
+		}
 		s.mu.Unlock()
 		s.persist()
 	}

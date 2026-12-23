@@ -1760,10 +1760,14 @@ the `issue_plan` capability. `GET` is viewer; the rest are operator.
   is created from the parent and can run at once. Each description carries
   the step, its files, what it depends on, the whole plan's summary and
   steps, the decisions and the checks. `dispatch` (default `true`) creates
-  them in the first active state, else the first backlog state. A parent
-  in an active state is moved to the first backlog state (refused,
-  `409 parent_active`, when `tracker.backlog_states` is empty), and gets a
-  comment naming the sub-issues. A tracker failure answers
+  them in the first active state, else the first backlog state. Under
+  `agent.plan_split` (#388) each sub-issue gets the parent's labels the
+  tracker filter needs, its assignee and the parent link, and the parent
+  stays where it is with each sub-issue as its blocker, so it waits until
+  they are done. With `parent_after_split: run` a parent in an active state
+  is moved to the first backlog state instead (refused,
+  `409 parent_active`, when `tracker.backlog_states` is empty). The parent
+  gets a comment naming the sub-issues. A tracker failure answers
   `502 split_incomplete` with the plan: the sub-issues made so far stay in
   `children`, `error` says why, and splitting again creates only the
   missing ones. A split plan is not approved or redrafted

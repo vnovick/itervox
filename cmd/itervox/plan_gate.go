@@ -98,6 +98,14 @@ func (s *planService) planRequired(issue domain.Issue) {
 	go func() {
 		defer orchestrator.RecoverGoroutine("planner-auto", id, nil)
 		defer s.wg.Done()
+		// A split in progress may be recording this issue as one of its
+		// sub-issues: wait for it, then leave a sub-issue alone (its
+		// approval reaches the gate with the split, #388).
+		s.splitsMu.Lock()
+		s.splitsMu.Unlock() //nolint:staticcheck // SA2001: an empty critical section waits for the splits holding it
+		if s.isSplitChild(id) {
+			return
+		}
 		if _, exists, err := s.store.Load(id); err != nil || exists {
 			// A plan (any status, a failed draft included) is the
 			// operator's to act on; an unreadable one too.

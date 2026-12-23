@@ -172,6 +172,10 @@ fields are also mutable via the dashboard Settings page and persist back to
 | `deps_analyzer_profile` | string | `""` | Profile name used by the dashboard's "Analyze dependencies" sidecar. Empty disables the analyzer button |
 | `deps_analyzer_timeout_ms` | int | `600000` | Wall-clock limit for one analyzer job end to end, across all chunks. `≤ 0` falls back to the default (matches the dashboard's 10-minute poll deadline) |
 | `deps_analyzer_chunk_size` | int | `75` | Maximum issues sent to the agent in one analyzer turn. Larger backlogs are split into sequential chunks; relations spanning two chunks are not examined (the accepted blind spot — logged at analysis time). Raise this if you need full-graph fidelity over a larger backlog and can tolerate a longer/costlier turn. `≤ 0` falls back to the default |
+| `plan_split.labels` | string | `"dispatch"` | Which of the parent's labels each sub-issue of a [plan split](https://itervox.dev/guides/plan-and-review/#split-into-sub-issues) gets: `dispatch` (the ones the tracker filter's `labels_any` / `labels_all`, or the legacy `tracker.labels`, name), `all`, or `none`. Read at load time. |
+| `plan_split.assignee` | string | `"parent"` | `parent`: each sub-issue gets the parent's assignee, so an assignee filter reads it. `none`: unassigned. Read at load time. |
+| `plan_split.parent` | string | `"link"` | `link`: each sub-issue is created as a sub-issue of the parent (Linear; GitHub sub-issues). `none`: not linked. Itervox reads a Linear issue's sub-issues as its blockers, so a linked Linear parent waits for them whatever `parent_after_split` says. Read at load time. |
+| `plan_split.parent_after_split` | string | `"hold"` | `hold`: the parent stays where it is and each sub-issue is recorded as its blocker (Linear sub-issues or a `blocks` relation, the GitHub managed `Blocked by` line, local `blocked_by`), so it runs only once they are done. `run`: a parent in an active state moves to the first backlog state and nothing holds it (refused with no backlog state). An unknown value fails the load. Read at load time. |
 
 ### Backend health and fallback (`agent.backend_fallback`)
 
