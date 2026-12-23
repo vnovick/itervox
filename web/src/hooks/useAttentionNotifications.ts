@@ -37,9 +37,10 @@ function notificationApi(): typeof Notification | undefined {
 }
 
 export function notificationsSupported(): boolean {
-  // In the desktop app the app itself posts these as system notifications
-  // (and its webview never answers a permission request), so the page's
-  // own stay off: no duplicate, no button that does nothing.
+  // In the desktop app the app itself posts these as system notifications,
+  // and the page's Notification is the app's notification plugin, which
+  // refuses the page's permission request (it is not granted that
+  // command). So the page's own stay off: no duplicate, no dead button.
   if (isEmbedded()) return false;
   const api = notificationApi();
   // Read loosely: some environments (older engines, jsdom) do not define it.
