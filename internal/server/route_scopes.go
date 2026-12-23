@@ -148,10 +148,16 @@ var routeScopes = map[string]routeAccess{
 	"POST /api/v1/issues/{identifier}/playbook":              accessOperator, // #218: per-issue playbook override
 	"POST /api/v1/tasks":                                     accessOperator, // #251: New task (creates an issue, may dispatch)
 	"PUT /api/v1/tasks/{identifier}/instructions":            accessOperator, // #251: until the task starts
+	"POST /api/v1/tasks/{identifier}/skip-plan":              accessOperator, // Create and plan: start the task without a plan
+	"POST /api/v1/attachments":                               accessOperator, // a file for a task or a plan round, staged
+	"DELETE /api/v1/attachments/{id}":                        accessOperator, // a staged upload
+	"GET /api/v1/issues/{identifier}/attachments":            accessOperator, // names, types and sizes: operator like the files
+	"GET /api/v1/issues/{identifier}/attachments/{id}":       accessOperator, // a file can hold anything the operator pasted
 	"POST /api/v1/issues/{identifier}/review-comments":       accessOperator, // #238: to the running agent or the PR
 	"POST /api/v1/issues/{identifier}/pr-review":             accessOperator, // #238: one GitHub review, never merges
 	"POST /api/v1/issues/{identifier}/review-continue":       accessOperator, // the draft review to the agent: steer, or queue for the next run
 	"POST /api/v1/issues/{identifier}/plan":                  accessOperator, // planning: runs the planner agent
+	"POST /api/v1/issues/{identifier}/plan/continue":         accessOperator, // planning: the conversation's next round (runs the planner)
 	"POST /api/v1/issues/{identifier}/plan/approve":          accessOperator, // planning: queues the plan for the next run and dispatches
 	"POST /api/v1/issues/{identifier}/plan/split":            accessOperator, // planning: creates one tracker sub-issue per step
 	"DELETE /api/v1/issues/{identifier}/plan":                accessOperator, // planning

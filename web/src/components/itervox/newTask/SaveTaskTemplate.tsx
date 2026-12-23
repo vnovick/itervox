@@ -14,6 +14,8 @@ const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 export function SaveTaskTemplate({ draft }: { draft: TaskDraft }) {
   const save = useSaveTaskTemplate();
   const [name, setName] = useState('');
+  const [plan, setPlan] = useState<boolean | null>(null);
+  const planFirst = plan ?? draft.planFirst;
   const valid = NAME_RE.test(name) && draft.title.trim() !== '';
   return (
     <RequireScope scope="admin">
@@ -27,6 +29,16 @@ export function SaveTaskTemplate({ draft }: { draft: TaskDraft }) {
             setName(e.target.value.trim().toLowerCase());
           }}
         />
+        <label className="text-theme-text-secondary flex items-center gap-1.5 text-[12px] whitespace-nowrap">
+          <input
+            type="checkbox"
+            checked={planFirst}
+            onChange={(e) => {
+              setPlan(e.target.checked);
+            }}
+          />
+          Plan first
+        </label>
         <Button
           size="lg"
           disabled={!valid || save.isPending}
@@ -39,6 +51,7 @@ export function SaveTaskTemplate({ draft }: { draft: TaskDraft }) {
               backend: draft.backend || undefined,
               playbook: draft.playbook || undefined,
               baseBranch: draft.baseBranch || undefined,
+              plan: planFirst || undefined,
             });
           }}
         >

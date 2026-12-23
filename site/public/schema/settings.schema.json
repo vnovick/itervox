@@ -323,6 +323,13 @@
           "type": "string",
           "x-itervox-group": "Merging"
         },
+        "new_task_plan_first": {
+          "default": false,
+          "description": "Make Create and plan the main button of New task, and have `itervox task` plan first unless --start or --no-plan is given. A task created that way waits for its plan to be approved. Read at load time.",
+          "title": "Plan new tasks first",
+          "type": "boolean",
+          "x-itervox-group": "Review"
+        },
         "pause_dispatch_when_any_in_state": {
           "default": [],
           "description": "Tracker states that pause new dispatches while any issue sits in one of them.",

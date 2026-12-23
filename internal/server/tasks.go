@@ -14,6 +14,7 @@ import (
 //
 //	POST   /api/v1/tasks                            operator create a task (local issue or tracker issue)
 //	PUT    /api/v1/tasks/{identifier}/instructions  operator edit a task's instructions until it starts
+//	POST   /api/v1/tasks/{identifier}/skip-plan     operator start a "Create and plan" task without a plan
 //	GET    /api/v1/task-templates                   viewer   the templates in .itervox/tasks/
 //	POST   /api/v1/task-templates/{name}            admin    save a new template
 //	PUT    /api/v1/task-templates/{name}            admin    create or replace a template
@@ -35,6 +36,13 @@ type TaskCreateRequest struct {
 	Where string `json:"where,omitempty"`
 	// Start asks for dispatch at once ("Create and start").
 	Start bool `json:"start,omitempty"`
+	// Plan holds the task until its plan is approved and starts drafting
+	// the plan at once ("Create and plan"). Not with Start.
+	Plan bool `json:"plan,omitempty"`
+	// Attachments are the ids of files uploaded for the task
+	// (POST /api/v1/attachments); the planner and every worker run of the
+	// task get them.
+	Attachments []string `json:"attachments,omitempty"`
 }
 
 // Task locations.
@@ -51,19 +59,28 @@ type TaskCreateResult struct {
 	URL        string `json:"url,omitempty"`
 	Local      bool   `json:"local"`
 	Started    bool   `json:"started"`
+	// Planning is set when the task waits for a plan and the planner
+	// started drafting it; PlanError says why drafting did not start (the
+	// task still waits: draft from its Plan tab).
+	Planning  bool   `json:"planning,omitempty"`
+	PlanError string `json:"planError,omitempty"`
+	// Attachments is how many files the task holds.
+	Attachments int `json:"attachments,omitempty"`
 }
 
 // TaskTemplateRow is one saved task template.
 type TaskTemplateRow struct {
-	Name         string   `json:"name"`
-	Title        string   `json:"title"`
-	Description  string   `json:"description,omitempty"`
-	Instructions string   `json:"instructions,omitempty"`
-	Profile      string   `json:"profile,omitempty"`
-	Playbook     string   `json:"playbook,omitempty"`
-	Backend      string   `json:"backend,omitempty"`
-	BaseBranch   string   `json:"baseBranch,omitempty"`
-	Vars         []string `json:"vars"`
+	Name         string `json:"name"`
+	Title        string `json:"title"`
+	Description  string `json:"description,omitempty"`
+	Instructions string `json:"instructions,omitempty"`
+	Profile      string `json:"profile,omitempty"`
+	Playbook     string `json:"playbook,omitempty"`
+	Backend      string `json:"backend,omitempty"`
+	BaseBranch   string `json:"baseBranch,omitempty"`
+	// Plan makes "Create and plan" the template's main action.
+	Plan bool     `json:"plan,omitempty"`
+	Vars []string `json:"vars"`
 }
 
 // TaskTemplateProblem is a template file that could not be read.
@@ -76,9 +93,14 @@ type TaskTemplateProblem struct {
 type TaskTemplatesResponse struct {
 	// LocalTasks reports whether the project can hold local tasks (the
 	// local tracker, or Linear/GitHub with Itervox-only task files).
-	LocalTasks bool                  `json:"localTasks"`
-	Templates  []TaskTemplateRow     `json:"templates"`
-	Problems   []TaskTemplateProblem `json:"problems,omitempty"`
+	LocalTasks bool `json:"localTasks"`
+	// Planner reports whether a planner is configured, so "Create and
+	// plan" can draft; PlanFirst is agent.new_task_plan_first, which makes
+	// it New task's main action.
+	Planner   bool                  `json:"planner"`
+	PlanFirst bool                  `json:"planFirst"`
+	Templates []TaskTemplateRow     `json:"templates"`
+	Problems  []TaskTemplateProblem `json:"problems,omitempty"`
 }
 
 // TaskInputError is a request the client must fix (400): Code names it and
@@ -109,6 +131,9 @@ var (
 type TasksClient interface {
 	CreateTask(ctx context.Context, req TaskCreateRequest) (TaskCreateResult, error)
 	SetTaskInstructions(identifier, instructions string) error
+	// SkipTaskPlan lets a task created with Plan start without an approved
+	// plan (ErrTaskNotFound for one that is not a task).
+	SkipTaskPlan(identifier string) error
 	TaskTemplates() TaskTemplatesResponse
 	// SaveTaskTemplate writes t under name; replace false refuses an
 	// existing one (ErrTaskTemplateExists).
@@ -130,6 +155,7 @@ func writeTaskError(w http.ResponseWriter, err error, fallbackCode, fallbackMsg 
 		writeError(w, http.StatusConflict, "task_started", "the task has started; its instructions can no longer change")
 	case errors.Is(err, ErrTaskTemplateExists):
 		writeErrorWithField(w, http.StatusConflict, "template_exists", "a template with that name exists", "name")
+	case writeAttachmentError(w, err):
 	default:
 		writeError(w, http.StatusBadGateway, fallbackCode, fallbackMsg+": "+logging.RedactString(err.Error()))
 	}
@@ -154,6 +180,10 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Where != "" && body.Where != TaskWhereLocal && body.Where != TaskWhereTracker {
 		writeErrorWithField(w, http.StatusBadRequest, "bad_request", `where is "local" or "tracker"`, "where")
+		return
+	}
+	if body.Plan && body.Start {
+		writeError(w, http.StatusBadRequest, "bad_request", "a task is either started at once or planned first, not both")
 		return
 	}
 	out, err := s.tasks.CreateTask(r.Context(), body)
@@ -181,6 +211,24 @@ func (s *Server) handleSetTaskInstructions(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"identifier": id, "instructions": body.Instructions})
+}
+
+func (s *Server) handleSkipTaskPlan(w http.ResponseWriter, r *http.Request) {
+	if !s.tasksAvailable(w) {
+		return
+	}
+	id := chi.URLParam(r, "identifier")
+	if err := s.tasks.SkipTaskPlan(id); err != nil {
+		writeTaskError(w, err, "task_update_failed", "the task could not be released")
+		return
+	}
+	// Poll now, so the released task is dispatched without waiting for the
+	// next tick.
+	select {
+	case s.refreshChan <- struct{}{}:
+	default:
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"identifier": id, "planFirst": false})
 }
 
 func (s *Server) handleListTaskTemplates(w http.ResponseWriter, _ *http.Request) {

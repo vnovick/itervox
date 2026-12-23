@@ -233,6 +233,9 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 	// #218: the task-type playbook, chosen before the digest it is part of.
 	// #251: a task's spec; its first run freezes the instructions.
 	h.task, h.taskBlock = o.resolveRunTask(entry)
+	if h.task.PlanFirst && playbookApplies(entry.Kind, o.isReviewerProfileName(entry.ProfileName), entry.AutomationID != "") {
+		o.taskStartedWithoutPlanHold(state, entry.Issue.Identifier) // its first worker run
+	}
 	attachReviewContinuation(state, entry, h, o.isReviewerProfileName(entry.ProfileName))
 	h.playbook = o.resolveRunPlaybook(state, entry, h.task.Playbook)
 	entry.Playbook, entry.PlaybookSource = h.playbook.Name(), playbookSource(h.playbook)

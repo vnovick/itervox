@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -17,14 +18,19 @@ import (
 
 // tasksAdapter backs the #251 endpoints: New task through the orchestrator
 // (CreateTask runs the tracker write on the HTTP goroutine and leaves
-// dispatch to the event loop) and the templates in .itervox/tasks/.
+// dispatch to the event loop) and the templates in .itervox/tasks/. With
+// "Create and plan" it starts the task's plan through the plan service.
 type tasksAdapter struct {
 	orch *orchestrator.Orchestrator
 	dir  string // the templates directory
+	// plans drafts a "Create and plan" task's plan; nil refuses Plan.
+	plans *planService
+	// planFirst is agent.new_task_plan_first (load-time).
+	planFirst bool
 }
 
-func newTasksAdapter(orch *orchestrator.Orchestrator, workflowPath string) tasksAdapter {
-	return tasksAdapter{orch: orch, dir: tasktemplate.Dir(workflowPath)}
+func newTasksAdapter(orch *orchestrator.Orchestrator, workflowPath string, plans *planService, planFirst bool) tasksAdapter {
+	return tasksAdapter{orch: orch, dir: tasktemplate.Dir(workflowPath), plans: plans, planFirst: planFirst}
 }
 
 // inputError is a 400 the form shows next to field.
@@ -39,7 +45,8 @@ func (a tasksAdapter) resolveTaskRequest(req server.TaskCreateRequest) (orchestr
 		Title: strings.TrimSpace(req.Title), Instructions: strings.TrimSpace(req.Instructions),
 		Profile: strings.TrimSpace(req.Profile), Backend: strings.TrimSpace(req.Backend),
 		Playbook: strings.TrimSpace(req.Playbook), BaseBranch: strings.TrimSpace(req.BaseBranch),
-		OnTracker: req.Where == server.TaskWhereTracker, Start: req.Start,
+		OnTracker: req.Where == server.TaskWhereTracker, Start: req.Start, Plan: req.Plan,
+		Attachments: req.Attachments,
 	}
 	if name := strings.TrimSpace(req.Template); name != "" {
 		t, err := tasktemplate.Read(a.dir, name)
@@ -89,6 +96,16 @@ func (a tasksAdapter) CreateTask(ctx context.Context, req server.TaskCreateReque
 	if err != nil {
 		return server.TaskCreateResult{}, err
 	}
+	if tr.Plan {
+		// Refused before the task exists: it would wait for a plan no one
+		// can draft.
+		if a.plans == nil {
+			return server.TaskCreateResult{}, inputError("no_planner", "", "planning is not available")
+		}
+		if _, perr := a.plans.resolvePlanner(); perr != nil {
+			return server.TaskCreateResult{}, inputError("no_planner", "", "no planner is configured: set agent.planner_profile, agent.reviewer_profile or agent.command")
+		}
+	}
 	res, err := a.orch.CreateTask(ctx, tr)
 	switch {
 	case errors.Is(err, orchestrator.ErrLocalTasksUnavailable):
@@ -97,15 +114,42 @@ func (a tasksAdapter) CreateTask(ctx context.Context, req server.TaskCreateReque
 		return server.TaskCreateResult{}, inputError("title_required", "title", "a task needs a title")
 	case errors.Is(err, orchestrator.ErrTaskNoActiveState):
 		return server.TaskCreateResult{}, inputError("no_active_state", "", "tracker.active_states is empty")
+	case errors.Is(err, orchestrator.ErrAttachmentsUnavailable):
+		return server.TaskCreateResult{}, inputError("attachments_unavailable", "attachments", "attachments are not available")
 	case err != nil:
 		return server.TaskCreateResult{}, err
 	}
 	out := server.TaskCreateResult{Identifier: res.Issue.Identifier, Title: res.Issue.Title, State: res.Issue.State,
-		Local: res.Local, Started: res.StartRequested}
+		Local: res.Local, Started: res.StartRequested, Attachments: len(res.Attachments)}
 	if res.Issue.URL != nil {
 		out.URL = *res.Issue.URL
 	}
+	if res.AttachmentsError != "" {
+		slog.Warn("tasks: the task was created without its attachments", "identifier", out.Identifier, "error", res.AttachmentsError)
+	}
+	if tr.Plan {
+		// The draft reads the task's instructions and files. Detached from
+		// the request: the planner outlives it. A draft that cannot start
+		// now (draining, a limited backend) leaves the task waiting; the
+		// plan gate's hook drafts it on a later tick.
+		if _, perr := a.plans.StartPlan(context.WithoutCancel(ctx), out.Identifier, server.PlanDraftRequest{}); perr != nil {
+			out.PlanError = strings.TrimPrefix(perr.Error(), "issueplan: ")
+			slog.Warn("tasks: the task's plan did not start", "identifier", out.Identifier, "error", perr)
+		} else {
+			out.Planning = true
+		}
+	}
 	return out, nil
+}
+
+// SkipTaskPlan implements server.TasksClient.
+func (a tasksAdapter) SkipTaskPlan(identifier string) error {
+	if err := a.orch.SkipTaskPlan(context.Background(), identifier); errors.Is(err, orchestrator.ErrTaskNotFound) {
+		return server.ErrTaskNotFound
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
 
 func (a tasksAdapter) SetTaskInstructions(identifier, instructions string) error {
@@ -128,12 +172,17 @@ func templateRow(t tasktemplate.Template) server.TaskTemplateRow {
 		vars = []string{}
 	}
 	return server.TaskTemplateRow{Name: t.Name, Title: t.Title, Description: t.Description, Instructions: t.Instructions,
-		Profile: t.Profile, Playbook: t.Playbook, Backend: t.Backend, BaseBranch: t.BaseBranch, Vars: vars}
+		Profile: t.Profile, Playbook: t.Playbook, Backend: t.Backend, BaseBranch: t.BaseBranch, Plan: t.Plan, Vars: vars}
 }
 
 func (a tasksAdapter) TaskTemplates() server.TaskTemplatesResponse {
 	list, problems := tasktemplate.Load(a.dir)
-	resp := server.TaskTemplatesResponse{LocalTasks: a.orch.LocalTasksAvailable(), Templates: make([]server.TaskTemplateRow, 0, len(list))}
+	resp := server.TaskTemplatesResponse{LocalTasks: a.orch.LocalTasksAvailable(), PlanFirst: a.planFirst,
+		Templates: make([]server.TaskTemplateRow, 0, len(list))}
+	if a.plans != nil {
+		_, perr := a.plans.resolvePlanner()
+		resp.Planner = perr == nil
+	}
 	for _, t := range list {
 		resp.Templates = append(resp.Templates, templateRow(t))
 	}
@@ -146,7 +195,7 @@ func (a tasksAdapter) TaskTemplates() server.TaskTemplatesResponse {
 func (a tasksAdapter) SaveTaskTemplate(name string, row server.TaskTemplateRow, replace bool) error {
 	var invalid *tasktemplate.InvalidError
 	t := tasktemplate.Template{Name: name, Title: row.Title, Description: row.Description, Instructions: row.Instructions,
-		Profile: row.Profile, Playbook: row.Playbook, Backend: row.Backend, BaseBranch: row.BaseBranch}
+		Profile: row.Profile, Playbook: row.Playbook, Backend: row.Backend, BaseBranch: row.BaseBranch, Plan: row.Plan}
 	switch err := tasktemplate.Write(a.dir, t, replace); {
 	case errors.Is(err, tasktemplate.ErrExists):
 		return server.ErrTaskTemplateExists
@@ -175,5 +224,6 @@ func issueTaskRow(orch *orchestrator.Orchestrator, identifier string) *server.Is
 	if !ok {
 		return nil
 	}
-	return &server.IssueTaskRow{Instructions: spec.Instructions, BaseBranch: spec.BaseBranch, Local: spec.Local, Started: spec.StartedAt != nil}
+	return &server.IssueTaskRow{Instructions: spec.Instructions, BaseBranch: spec.BaseBranch, Local: spec.Local,
+		Started: spec.StartedAt != nil, PlanFirst: spec.PlanFirst, Attachments: orch.TaskAttachments(identifier)}
 }

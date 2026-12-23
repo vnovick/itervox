@@ -696,6 +696,10 @@ type AgentConfig struct {
 	// PlanAutoDraft drafts a plan for an issue the plan gate holds that
 	// has none yet (default true). Load-time only.
 	PlanAutoDraft bool
+	// NewTaskPlanFirst makes "Create and plan" New task's main action, and
+	// `itervox task` plan first unless --start or --no-plan (default
+	// false). Load-time only.
+	NewTaskPlanFirst bool
 	// ReviewerProfiles is the ordered list of profiles used for multi-reviewer
 	// fan-out (#58). When it has more than one entry, each reviewer runs
 	// SEQUENTIALLY and independently over the same issue and emits a verdict;
@@ -1284,6 +1288,7 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	cfg.Agent.PlannerProfile = strField(agent, "planner_profile", "")
 	cfg.Agent.PlanRequiredLabels = cleanLabelList(strSliceField(agent, "plan_required_labels", nil))
 	cfg.Agent.PlanAutoDraft = boolField(agent, "plan_auto_draft", true)
+	cfg.Agent.NewTaskPlanFirst = boolField(agent, "new_task_plan_first", false)
 	cfg.Agent.ReviewerProfiles = strSliceField(agent, "reviewer_profiles", nil)
 	normalizeReviewerProfiles(&cfg.Agent)
 	cfg.Agent.ReviewQuorum = strField(agent, "review_quorum", DefaultReviewQuorum)

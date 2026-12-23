@@ -114,3 +114,83 @@ func TestTaskCLIFlags(t *testing.T) {
 	require.Equal(t, 0, code)
 	assert.Contains(t, out, "upgrade — Upgrade {{package}} (vars: package)")
 }
+
+// TestTaskCLIPlansFirstAndAttachesFiles: --plan asks for "Create and plan"
+// and prints where to answer the planner; --attach uploads each file before
+// the task and sends their ids; with no --start, --plan or --no-plan the
+// daemon's setting and the template decide; --no-plan wins without asking.
+func TestTaskCLIPlansFirstAndAttachesFiles(t *testing.T) {
+	planFirst := false
+	var d *fakeDaemon
+	d = newFakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/task-templates":
+			writeJSONBody(w, server.TaskTemplatesResponse{LocalTasks: true, Planner: true, PlanFirst: planFirst,
+				Templates: []server.TaskTemplateRow{{Name: "fix", Title: "Fix {{what}}", Plan: true, Vars: []string{"what"}}}})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/attachments":
+			w.WriteHeader(http.StatusCreated)
+			writeJSONBody(w, map[string]any{"id": "0123456789abcdef", "name": r.URL.Query().Get("name"), "type": "image/png", "size": 3})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/tasks":
+			var req server.TaskCreateRequest
+			calls := d.recorded()
+			_ = json.Unmarshal([]byte(calls[len(calls)-1].body), &req)
+			w.WriteHeader(http.StatusCreated)
+			res := server.TaskCreateResult{Identifier: "TASK-8", Title: req.Title, State: "Todo", Local: true,
+				Attachments: len(req.Attachments), Planning: req.Plan && req.Title != "no draft"}
+			if req.Plan && req.Title == "no draft" {
+				res.PlanError = "the daemon is shutting down"
+			}
+			writeJSONBody(w, res)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	lastTask := func() server.TaskCreateRequest {
+		var got server.TaskCreateRequest
+		calls := d.recorded()
+		require.NoError(t, json.Unmarshal([]byte(calls[len(calls)-1].body), &got))
+		return got
+	}
+	shot := filepath.Join(t.TempDir(), "shot.png")
+	require.NoError(t, os.WriteFile(shot, []byte("PNG"), 0o644))
+
+	code, out, errOut := runTaskCLI(t, d, "Fix totals", "--plan", "--attach", shot)
+	require.Equal(t, 0, code, errOut)
+	calls := d.recorded()
+	require.Len(t, calls, 2, "the upload, then the task; --plan asks nothing first")
+	assert.Equal(t, "/api/v1/attachments", calls[0].path)
+	assert.Equal(t, "PNG", calls[0].body)
+	got := lastTask()
+	assert.True(t, got.Plan)
+	assert.Equal(t, []string{"0123456789abcdef"}, got.Attachments)
+	assert.Contains(t, out, "Attached 1 file(s).")
+	assert.Contains(t, out, "Planning: it waits for its plan.")
+
+	code, out, _ = runTaskCLI(t, d, "no draft", "--plan")
+	require.Equal(t, 0, code)
+	assert.Contains(t, out, "drafting did not start: the daemon is shutting down")
+
+	code, _, _ = runTaskCLI(t, d, "--template", "fix", "--var", "what=totals")
+	require.Equal(t, 0, code)
+	assert.True(t, lastTask().Plan, "the template plans first")
+	code, _, _ = runTaskCLI(t, d, "Plain task")
+	require.Equal(t, 0, code)
+	assert.False(t, lastTask().Plan)
+	planFirst = true
+	code, _, _ = runTaskCLI(t, d, "Plain task")
+	require.Equal(t, 0, code)
+	assert.True(t, lastTask().Plan, "agent.new_task_plan_first")
+	n := len(d.recorded())
+	code, _, _ = runTaskCLI(t, d, "Plain task", "--no-plan")
+	require.Equal(t, 0, code)
+	assert.False(t, lastTask().Plan)
+	assert.Len(t, d.recorded(), n+1, "--no-plan asks the daemon nothing first")
+
+	for _, args := range [][]string{{"x", "--start", "--plan"}, {"x", "--plan", "--no-plan"}} {
+		code, _, errOut := runTaskCLI(t, d, args...)
+		assert.Equal(t, 2, code, "%v: %s", args, errOut)
+	}
+	code, _, errOut = runTaskCLI(t, d, "x", "--plan", "--attach", filepath.Join(t.TempDir(), "missing.png"))
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errOut, "attach")
+}

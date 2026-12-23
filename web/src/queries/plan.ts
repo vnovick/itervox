@@ -5,9 +5,10 @@
 // plan that is drafting is re-read every PLAN_POLL_MS, and one whose
 // failure hotspots are still pending every PLAN_HOTSPOTS_POLL_MS.
 //
-// GET    /api/v1/issues/{identifier}/plan          viewer
-// POST   /api/v1/issues/{identifier}/plan          operator (draft)
-// POST   /api/v1/issues/{identifier}/plan/approve  operator
+// GET    /api/v1/issues/{identifier}/plan           viewer
+// POST   /api/v1/issues/{identifier}/plan           operator (draft)
+// POST   /api/v1/issues/{identifier}/plan/continue  operator (the next round)
+// POST   /api/v1/issues/{identifier}/plan/approve   operator
 // DELETE /api/v1/issues/{identifier}/plan          operator
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -61,6 +62,12 @@ const PLAN_ERROR_TEXT: Record<string, string> = {
   parent_active:
     'The issue is in an active state and no backlog state is configured to move it to; move it out of the active states first.',
   split_incomplete: 'The split stopped part way; split again to continue.',
+  plan_rounds: 'The planning conversation is at its limit: approve the plan or start over.',
+  plan_not_failed: 'Only a planning round that failed can be tried again.',
+  attachment_unknown: 'An attached file expired or was removed: attach it again.',
+  attachments_full: 'This issue holds as many attached files as it can.',
+  attachment_too_large: 'A file can be at most 10 MB.',
+  attachment_type: 'Only images, PDFs and text can be attached.',
 };
 
 /**
@@ -116,16 +123,22 @@ export function usePlan(identifier: string, enabled = true) {
   });
 }
 
-/** Starts drafting (or redrafting) the plan, with optional guidance. */
+/**
+ * Starts drafting the plan afresh (a new conversation), with optional
+ * guidance and the ids of files uploaded for it.
+ */
 export function useDraftPlan(identifier: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (vars: { note?: string } = {}): Promise<Plan> => {
+    mutationFn: async (vars: { note?: string; attachments?: string[] } = {}): Promise<Plan> => {
       const note = vars.note?.trim();
+      const json: { note?: string; attachments?: string[] } = {};
+      if (note) json.note = note;
+      if (vars.attachments && vars.attachments.length > 0) json.attachments = vars.attachments;
       const { data } = await apiRequest(planPath(identifier), {
         op: 'plan draft',
         method: 'POST',
-        json: note ? { note } : {},
+        json,
       });
       return PlanSchema.parse(data);
     },
@@ -135,6 +148,47 @@ export function useDraftPlan(identifier: string) {
     },
     onError: (err: unknown) => {
       toastPlanError('Plan not drafted', err);
+    },
+  });
+}
+
+/** The operator's next round of the planning conversation. */
+export interface PlanContinueVars {
+  /** Per question: an option, or the operator's own words. */
+  answers?: Record<string, string>;
+  message?: string;
+  attachments?: string[];
+  /** Draft a round that failed again, with nothing new. */
+  retry?: boolean;
+}
+
+/**
+ * Continues the conversation: the answers, message and files become a
+ * round, and the planner drafts the next version (re-read while it drafts).
+ */
+export function useContinuePlan(identifier: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (vars: PlanContinueVars): Promise<Plan> => {
+      const json: PlanContinueVars = {};
+      if (vars.retry) json.retry = true;
+      if (vars.answers && Object.keys(vars.answers).length > 0) json.answers = vars.answers;
+      const message = vars.message?.trim();
+      if (message) json.message = message;
+      if (vars.attachments && vars.attachments.length > 0) json.attachments = vars.attachments;
+      const { data } = await apiRequest(`${planPath(identifier)}/continue`, {
+        op: 'plan continue',
+        method: 'POST',
+        json,
+      });
+      return PlanSchema.parse(data);
+    },
+    onSuccess: (plan) => {
+      queryClient.setQueryData(PLAN_KEY(identifier), plan);
+      void queryClient.invalidateQueries({ queryKey: PLAN_KEY(identifier) });
+    },
+    onError: (err: unknown) => {
+      toastPlanError('Planning not continued', err);
     },
   });
 }

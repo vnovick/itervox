@@ -76,6 +76,8 @@ type Template struct {
 	Playbook    string `yaml:"playbook,omitempty"`
 	Backend     string `yaml:"backend,omitempty"`
 	BaseBranch  string `yaml:"base,omitempty"`
+	// Plan makes "Create and plan" the template's main action.
+	Plan bool `yaml:"plan,omitempty"`
 	// Instructions is the Markdown body.
 	Instructions string `yaml:"-"`
 }

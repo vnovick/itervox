@@ -15,6 +15,8 @@ export interface TaskDraft {
   playbook: string;
   baseBranch: string;
   where: TaskWhere;
+  /** The template makes "Create and plan" the main action. */
+  planFirst: boolean;
 }
 
 export const EMPTY_DRAFT: TaskDraft = {
@@ -26,6 +28,7 @@ export const EMPTY_DRAFT: TaskDraft = {
   playbook: '',
   baseBranch: '',
   where: 'local',
+  planFirst: false,
 };
 
 /** Matches internal/orchestrator MaxTaskInstructionsBytes. */
@@ -67,19 +70,30 @@ export function draftFromTemplate(t: TaskTemplate, where: TaskWhere): TaskDraft 
     playbook: t.playbook ?? '',
     baseBranch: t.baseBranch ?? '',
     where,
+    planFirst: t.plan ?? false,
   };
+}
+
+/** What a create also carries: plan first, the uploaded files, an upload in flight. */
+export interface TaskExtras {
+  plan?: boolean;
+  attachments?: readonly string[];
+  uploading?: boolean;
 }
 
 /**
  * Validates the draft and builds the request: the title is required, every
- * placeholder needs a value, the instructions are bounded. `where` is forced
- * to the tracker when the project cannot hold local tasks.
+ * placeholder needs a value, the instructions are bounded, and every
+ * attached file must have finished uploading. `where` is forced to the
+ * tracker when the project cannot hold local tasks. With `plan` the task
+ * plans first ("Create and plan") and is never started at once.
  */
 export function buildTaskRequest(
   draft: TaskDraft,
   vars: Readonly<Record<string, string>>,
   start: boolean,
   localTasks: boolean,
+  extras: TaskExtras = {},
 ): { request?: TaskCreateRequest; errors: FieldErrors } {
   const errors: FieldErrors = {};
   const missing = templateVars(draft.title, draft.instructions).filter(
@@ -93,6 +107,7 @@ export function buildTaskRequest(
     errors.instructions = `The instructions are longer than ${String(MAX_INSTRUCTIONS_BYTES)} bytes.`;
   }
   if (/\s/.test(draft.baseBranch.trim())) errors.baseBranch = 'A branch name has no spaces.';
+  if (extras.uploading) errors.instructions = 'Wait for the attached files to finish uploading.';
   if (Object.keys(errors).length > 0) return { errors };
   const opt = (v: string) => (v.trim() === '' ? undefined : v.trim());
   return {
@@ -105,7 +120,10 @@ export function buildTaskRequest(
       playbook: opt(draft.playbook),
       baseBranch: opt(draft.baseBranch),
       where: localTasks ? draft.where : 'tracker',
-      start,
+      start: extras.plan ? false : start,
+      plan: extras.plan ? true : undefined,
+      attachments:
+        extras.attachments && extras.attachments.length > 0 ? [...extras.attachments] : undefined,
     },
   };
 }

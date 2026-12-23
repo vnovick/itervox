@@ -1,15 +1,13 @@
 package orchestrator
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"strings"
 
+	"github.com/vnovick/itervox/internal/atomicfs"
 	"github.com/vnovick/itervox/internal/logging"
 )
 
@@ -100,39 +98,8 @@ func writeWorktreeFile(worktree, rel string, data []byte, perm fs.FileMode) erro
 }
 
 // writeInRoot is writeWorktreeFile through an open root.
-func writeInRoot(root *os.Root, rel string, data []byte, perm fs.FileMode) (err error) {
-	dir := path.Dir(rel)
-	if err := root.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	var suffix [8]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
-		return err
-	}
-	tmp := path.Join(dir, "."+path.Base(rel)+".tmp-"+hex.EncodeToString(suffix[:]))
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = root.Remove(tmp)
-		}
-	}()
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Chmod(perm)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	return root.Rename(tmp, rel)
+func writeInRoot(root *os.Root, rel string, data []byte, perm fs.FileMode) error {
+	return atomicfs.WriteFileInRoot(root, rel, data, perm)
 }
 
 // handoffPromptBody reads the handoff name through root for a prompt

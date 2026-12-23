@@ -12,14 +12,17 @@ import GuideVideo from '../../../components/GuideVideo.astro';
 A quick, one-off job ("upgrade lodash", "add tests for the parser") should
 not need a tracker issue and a wait for the next poll. **New task** creates
 the task with its own instructions and starts it through the same path as
-every other issue. Use it from the dashboard, the Mac app or the terminal,
-and save the tasks you repeat as templates.
+every other issue. Or click **Create and plan**: you talk the task through
+with a planner first, and it starts only when you approve the plan. Use it
+from the dashboard, the Mac app or the terminal, and save the tasks you
+repeat as templates.
 
 <GuideShot name="itervox-new-task" eager alt="The New task dialog: title, custom instructions, Create as local issue or tracker issue, profile, backend, playbook and base branch, with Create and Create and start" caption="The New task dialog: a title, instructions for this task only, and where to create it." />
 
 <Aside type="tip" title="In short">
 - **Where:** **+ New task** above the dashboard's issue board (operator scope), **New Task…** in the Mac app, or `itervox task` in a terminal.
-- **What you need:** a title. Custom instructions, a profile, a backend, a playbook and a base branch are optional.
+- **What you need:** a title. Custom instructions (paste screenshots, logs and links into them), a profile, a backend, a playbook and a base branch are optional.
+- **Plan first:** **Create and plan** holds the task until you approve its plan. See [Plan first, then start](#plan-first-then-start).
 - **Remember:** the task waits for a free slot and every gate like any other issue; it never skips the queue.
 </Aside>
 
@@ -39,8 +42,8 @@ and save the tasks you repeat as templates.
 
 4. Optional: pick a **Profile**, **Backend**, **Playbook** or **Base branch**.
 
-5. Click **Create**, or **Create and start** to ask for a dispatch pass at
-   once.
+5. Click **Create**, **Create and plan** to agree on a plan first, or
+   **Create and start** to ask for a dispatch pass at once.
 
 </Steps>
 
@@ -66,12 +69,15 @@ On the machine running the daemon, or with `--project` through the hub:
 
 ```bash
 itervox task "Upgrade lodash" --instructions @notes.md --start
+itervox task "Fix the totals" --instructions @report.md --attach screenshot.png --plan
 ```
 
 `--instructions` takes Markdown, `@path` for a file or `@-` for stdin.
 `--profile`, `--backend`, `--playbook` and `--base` set the other fields,
 `--tracker` creates a tracker issue instead of a local task, and `--start`
-dispatches it at once. See the [CLI reference](/cli/#new-task).
+dispatches it at once. `--plan` plans first (answer the planner on the
+issue's Plan tab); `--attach` uploads a file for the planner and the
+agent (repeat it for more). See the [CLI reference](/cli/#new-task).
 
 </TabItem>
 </Tabs>
@@ -84,6 +90,74 @@ for a dispatch pass at once. Either way the task is started by the normal
 dispatch path, never around it: it waits for a free slot and is held by
 paused dispatch, guardrails, budgets, dependencies and backend limits like
 any other issue.
+
+## Plan first, then start
+
+**Create and plan** is for the task you would explain to a colleague
+before they start: what you want, why, and what you are unsure about.
+The task waits, and a planner drafts how to do it.
+
+<Steps>
+
+1. Fill in the form. Put the explanation in **Custom instructions**, with
+   any screenshots, logs or links (see [Paste screenshots, logs and
+   links](#paste-screenshots-logs-and-links)).
+
+2. Click **Create and plan**. The task is created and its **Plan** tab
+   opens. The planner reads your instructions, the files you attached and
+   the code, and drafts steps, a flow, the checks that will show it works,
+   and the questions it needs you to decide.
+
+3. Answer the questions: pick an option, or click **Other…** and answer
+   in your own words.
+
+4. Write back in **Reply to the planner** if you want something changed,
+   have an idea, or want to think out loud. Attach files here too.
+
+5. Click **Continue planning**. The planner drafts the next version with
+   your answers and your message, and tells you what it changed. Repeat
+   as often as you like: brainstorm, push back, ask for another approach.
+
+6. When the plan is right, click **Approve & dispatch**. The task starts,
+   with the plan as its agent's first handoff.
+
+</Steps>
+
+Until you approve, the task stays where it is: no agent works on it,
+however many slots are free. It does not need a label or a setting for
+that. **Start without a plan** on the Plan tab starts it anyway. Every
+round is kept: the [Plan & review companion](/guides/plan-and-review/)
+shows the whole conversation, and the agent's handoff carries the
+decisions you made and what you said.
+
+**Create and plan** needs a planner: `agent.planner_profile`, else the
+reviewer profile, else `agent.command`. Without one the button is greyed
+out and says so.
+
+To make **Create and plan** the main button, set
+`agent.new_task_plan_first: true` in Settings (or
+`.itervox/settings.jsonc`). `itervox task` then plans first unless you
+pass `--start` or `--no-plan`. A template can ask for it too (`plan: true`).
+
+## Paste screenshots, logs and links
+
+The instructions box, the planner's guidance box and **Reply to the
+planner** take what you paste:
+
+- **Long text** (a log, a stack trace, a spec: more than 4,000 characters
+  or 60 lines) becomes an attached text file instead of filling the box.
+  **Insert as text** puts it back inline.
+- **Screenshots** pasted from the clipboard, and files you drop on the box
+  or pick with **📎 Attach files**, are uploaded at once and shown as
+  chips. Images, PDFs and any UTF-8 text are accepted, up to 10 MB each.
+- **Links** stay as you typed them. The planner may open them; on the
+  Plan tab they are clickable.
+
+The files belong to the task. The planner and every agent run of the task
+get copies in `.itervox/attachments/` of their working directory, and the
+prompt says which files are there. Itervox keeps the files out of the
+agent's commits (`.git/info/exclude`), and keeps the originals on this
+machine in `.itervox/runtime/attachments/`, never in the tracker.
 
 ## Local or tracker
 
@@ -182,6 +256,11 @@ template's.
 | Profile, backend | Optional. They become the issue's profile and backend overrides, as if you had picked them on the issue. |
 | Playbook | Optional: a [playbook](/guides/playbooks/), or `none`. Becomes the issue's playbook override. Empty: the automatic choice. |
 | Base branch | Optional. The branch the task's worktree starts from and its pull request targets, instead of `workspace.base_branch`. The prompt tells the agent (`gh pr create --base <branch>`). A branch that does not exist falls back to `workspace.base_branch`. |
+| Attached files | Optional: screenshots, logs, specs, up to 20 per task, 10 MB each. See [Paste screenshots, logs and links](#paste-screenshots-logs-and-links). |
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `agent.new_task_plan_first` | `false` | **Create and plan** is New task's main button, and `itervox task` plans first unless `--start` or `--no-plan`. Read at load time. |
 
 ### Template files
 
@@ -204,6 +283,7 @@ every failure the upgrade causes. Do not change unrelated code.
 | `title` | Required. The task title. |
 | `description` | Shown next to the name in the form. |
 | `profile`, `backend`, `playbook`, `base` | The fields of the same name; optional. |
+| `plan` | `true` makes **Create and plan** the template's main button (**Plan first** next to **Save as template**). |
 
 The body is the custom instructions. A name is lower-case letters, digits,
 `-` and `_`. `{{name}}` placeholders (letters, digits, `_` and `-`) in the
@@ -236,13 +316,28 @@ so an agent never sees literal braces.
 They freeze when the task first starts: they are the record of what the run
 was given. Create a new task for new instructions.
 
+### Create and plan is greyed out
+
+No planner is configured. Set `agent.planner_profile` (or a reviewer
+profile, or `agent.command`).
+
+### The task does not start after I created it with Create and plan
+
+It waits for its plan. Approve the plan on its Plan tab, or click **Start
+without a plan**.
+
+### An attached file shows an error
+
+Only images (PNG, JPEG, GIF, WebP), PDFs and UTF-8 text are accepted, up
+to 10 MB each and 20 per message. Remove the chip and attach another file.
+
 ### Save as template is missing
 
 It needs an admin token, because it writes a file to the repository.
 
 ## API
 
-`POST /api/v1/tasks` (operator) creates a task; `PUT /api/v1/tasks/{identifier}/instructions` (operator) edits its instructions until it starts; `GET /api/v1/task-templates` (viewer) lists the templates; `POST`, `PUT` and `DELETE /api/v1/task-templates/{name}` (admin) manage them. See the [API reference](/api-reference/#new-task-and-task-templates-251).
+`POST /api/v1/tasks` (operator) creates a task (`plan: true` for Create and plan, `attachments` for the ids of uploaded files); `PUT /api/v1/tasks/{identifier}/instructions` (operator) edits its instructions until it starts; `POST /api/v1/tasks/{identifier}/skip-plan` (operator) starts a task that waits for its plan without one; `POST /api/v1/attachments?name=…` (operator, the file as the body) uploads a file and `DELETE /api/v1/attachments/{id}` removes one no request used; `GET /api/v1/issues/{identifier}/attachments[/{id}]` (operator) lists and reads an issue's files; `GET /api/v1/task-templates` (viewer) lists the templates; `POST`, `PUT` and `DELETE /api/v1/task-templates/{name}` (admin) manage them. See the [API reference](/api-reference/#new-task-and-task-templates-251).
 
 ## Related
 

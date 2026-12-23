@@ -16,3 +16,21 @@ export function useLanesTabRequest(
     if (lanesFor !== null && lanesFor === selectedIdentifier) setTab('changes');
   }, [lanesFor, selectedIdentifier, setTab]);
 }
+
+/**
+ * "Create and plan" — when a new task asks for its Plan tab
+ * (uiStore.issuePlanFor), switch the issue detail to it once it shows that
+ * issue, and clear the request.
+ */
+export function usePlanTabRequest(
+  selectedIdentifier: string | null,
+  setTab: (tab: IssueDetailTab) => void,
+): void {
+  const planFor = useUIStore((s) => s.issuePlanFor);
+  const clear = useUIStore((s) => s.setIssuePlanFor);
+  useEffect(() => {
+    if (planFor === null || planFor !== selectedIdentifier) return;
+    setTab('plan');
+    clear(null);
+  }, [planFor, selectedIdentifier, setTab, clear]);
+}

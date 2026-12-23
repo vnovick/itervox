@@ -34,6 +34,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	// CORE-046: the ring survives a WORKFLOW.md reload via cmd/itervox.
 	state.RecentFailures = o.seedFailures
 	state.PlanApprovals = o.seededPlanApprovals()
+	state.PlanFirstTasks = o.seededPlanFirstTasks()
 	o.seedFailures = nil
 	// M6-close V3: the acks for that ring come with it.
 	state.FailureAcks = o.seedFailureAcks
@@ -2180,6 +2181,8 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 
 	case EventPlanApproval:
 		applyPlanApproval(&state, ev)
+	case EventTaskPlanFirst:
+		applyTaskPlanFirst(&state, ev)
 	case EventSetPlaybookOverride: // #218
 		o.applyPlaybookOverrideEvent(&state, ev)
 

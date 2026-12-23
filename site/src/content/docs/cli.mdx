@@ -746,6 +746,7 @@ The same actions as the dashboard, through the API. `pause <issue> --reason` (#3
 ```bash
 itervox task "Upgrade lodash" --instructions @notes.md --start
 itervox task "Add parser tests" --tracker --profile implementer --base release/2.x
+itervox task "Fix the totals" --instructions @report.md --attach screenshot.png --plan
 itervox task --template upgrade --var package=lodash --var version=4.17.21
 itervox task --templates
 ```
@@ -760,6 +761,9 @@ Creates a [New task](/guides/new-task/) on the running daemon (`POST /api/v1/tas
 | `--playbook NAME` | The playbook to attach (`none` for none). |
 | `--base BRANCH` | The branch its worktree starts from and its pull request targets. |
 | `--tracker` | Create it in the tracker instead of as a local task. |
+| `--plan` | Plan first: the task waits for an approved plan, and drafting starts now. Answer the planner on the issue's Plan tab. The default when `agent.new_task_plan_first` is on or the template says `plan: true`. |
+| `--no-plan` | Do not plan first, whatever the setting or the template says. |
+| `--attach PATH` | Upload a file for the planner and the task's runs (a screenshot, a log, a spec; images, PDFs or UTF-8 text up to 10 MB). Repeatable. |
 | `--start` | Dispatch it at once; slots, guardrails, budgets and dependencies still apply. Without it, the next poll picks it up. |
 | `--template NAME` | Start from `.itervox/tasks/NAME.md`; flags you give override its fields. |
 | `--var key=value` | Fill a template's `{{key}}` placeholder (repeatable). A placeholder without a value is refused. |

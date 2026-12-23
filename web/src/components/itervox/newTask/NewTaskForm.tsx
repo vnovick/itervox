@@ -4,12 +4,14 @@ import { UnauthorizedError } from '../../../auth/UnauthorizedError';
 import { usePlaybooks } from '../../../queries/playbooks';
 import { useCreateTask, useTaskTemplates } from '../../../queries/tasks';
 import { useItervoxStore } from '../../../store/itervoxStore';
+import { useUIStore } from '../../../store/uiStore';
 import type { TaskTemplate } from '../../../types/schemas';
 import { EMPTY_PROFILES } from '../../../utils/constants';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/Input';
 import { Select } from '../../ui/Select';
-import { Textarea } from '../../ui/Textarea';
+import { Composer } from '../composer/Composer';
+import { useAttachmentDrafts } from '../composer/useAttachmentDrafts';
 import { NewTaskOptions } from './NewTaskOptions';
 import {
   buildTaskRequest,
@@ -35,13 +37,23 @@ function errorsFrom(err: unknown): FieldErrors {
   return { form: err instanceof Error ? err.message : 'The task could not be created.' };
 }
 
+/** How a task is created: left for the next poll, planned first, or started now. */
+type CreateMode = 'create' | 'plan' | 'start';
+
+const NO_PLANNER =
+  'No planner is configured: set agent.planner_profile, agent.reviewer_profile or agent.command.';
+
 /**
- * #251 — the New task form: a title, custom instructions (Markdown), where
- * the task lives, and optionally a profile, backend, playbook and base
- * branch. A saved template pre-fills it; its `{{var}}` placeholders get an
- * input each. "Create" leaves the task in the first active state;
- * "Create and start" asks the daemon to dispatch it now (slots, guardrails,
- * budgets and dependencies still apply).
+ * #251 — the New task form: a title, custom instructions (Markdown, with
+ * pasted or dropped screenshots, logs and long text as attached files),
+ * where the task lives, and optionally a profile, backend, playbook and
+ * base branch. A saved template pre-fills it; its `{{var}}` placeholders
+ * get an input each. "Create" leaves the task in the first active state;
+ * "Create and plan" makes it wait for an approved plan, starts drafting
+ * one and opens its Plan tab; "Create and start" asks the daemon to
+ * dispatch it now (slots, guardrails, budgets and dependencies still
+ * apply). Plan first is the main action when agent.new_task_plan_first is
+ * on or the template says so.
  */
 export function NewTaskForm({ onDone }: { onDone: () => void }) {
   const { data: tplData } = useTaskTemplates();
@@ -54,6 +66,8 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
     [pbData],
   );
   const create = useCreateTask();
+  const drafts = useAttachmentDrafts();
+  const planner = tplData?.planner ?? false;
   const [draft, setDraft] = useState<TaskDraft>(EMPTY_DRAFT);
   const [vars, setVars] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -71,15 +85,26 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
     setVars({});
     setErrors({});
   };
-  const submit = (start: boolean) => {
-    const { request, errors: found } = buildTaskRequest(draft, vars, start, localTasks);
+  const planDefault = planner && ((tplData?.planFirst ?? false) || draft.planFirst);
+  const submit = (mode: CreateMode) => {
+    const { request, errors: found } = buildTaskRequest(draft, vars, mode === 'start', localTasks, {
+      plan: mode === 'plan',
+      attachments: drafts.ids,
+      uploading: drafts.busy,
+    });
     setErrors(found);
     if (!request) return;
     create.mutate(request, {
-      onSuccess: () => {
+      onSuccess: (res) => {
         setDraft(EMPTY_DRAFT);
         setVars({});
+        drafts.clear();
         onDone();
+        if (mode === 'plan') {
+          // Straight to the conversation with the planner.
+          useUIStore.getState().setIssuePlanFor(res.identifier);
+          useItervoxStore.getState().setSelectedIdentifier(res.identifier);
+        }
       },
       onError: (err) => {
         if (!(err instanceof UnauthorizedError)) setErrors(errorsFrom(err));
@@ -93,7 +118,7 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
       className="flex flex-col gap-3"
       onSubmit={(e) => {
         e.preventDefault();
-        submit(false);
+        submit('create');
       }}
     >
       {templates.length > 0 && (
@@ -125,15 +150,19 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
       </TaskField>
       <TaskField
         label="Custom instructions"
+        htmlFor="new-task-instructions"
         error={errors.instructions}
-        hint="Markdown. Added to this task's prompt after the playbook; editable until it starts."
+        hint="Markdown. The planner and the agent get it with the attached files; editable until the task starts."
       >
-        <Textarea
+        <Composer
+          id="new-task-instructions"
           rows={6}
           value={draft.instructions}
           invalid={Boolean(errors.instructions)}
-          onChange={(e) => {
-            patch({ instructions: e.target.value });
+          drafts={drafts}
+          placeholder="What should change, and why. Paste the error, a screenshot or a link."
+          onChange={(instructions) => {
+            patch({ instructions });
           }}
         />
       </TaskField>
@@ -159,17 +188,33 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
         </p>
       )}
       <SaveTaskTemplate draft={draft} />
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <Button type="submit" size="lg" disabled={create.isPending}>
           Create
         </Button>
         <Button
-          variant="primary"
+          variant={planDefault ? 'primary' : undefined}
           size="lg"
-          className="font-semibold"
+          className={planDefault ? 'font-semibold' : undefined}
+          disabled={create.isPending || !planner}
+          title={
+            planner
+              ? 'Waits for its plan: the planner drafts one now; answer its questions and approve it.'
+              : NO_PLANNER
+          }
+          onClick={() => {
+            submit('plan');
+          }}
+        >
+          Create and plan
+        </Button>
+        <Button
+          variant={planDefault ? undefined : 'primary'}
+          size="lg"
+          className={planDefault ? undefined : 'font-semibold'}
           disabled={create.isPending}
           onClick={() => {
-            submit(true);
+            submit('start');
           }}
         >
           Create and start

@@ -9,8 +9,12 @@ import (
 // <ISO8601>_plan.md.
 const HandoffRole = "plan"
 
-// maxHandoffBytes bounds the rendered handoff.
-const maxHandoffBytes = 24 << 10
+// maxHandoffBytes bounds the rendered handoff; maxHandoffMessage each
+// operator message of the planning conversation in it.
+const (
+	maxHandoffBytes   = 32 << 10
+	maxHandoffMessage = 1500
+)
 
 // RenderHandoff is the Markdown an approved plan becomes for the issue's
 // next worker run (its first entry in "Prior Agent Handoffs"). hotspots are
@@ -61,6 +65,7 @@ func RenderHandoff(p Plan, hotspots map[string][]HotspotMatch) string {
 			fmt.Fprintf(&b, "\n- %s\n  Decision: %s\n", q.Text, ans)
 		}
 	}
+	writeEarlierDecisions(&b, p.Rounds)
 	writeList(&b, "Assumptions", p.Assumptions)
 	writeList(&b, "Risks", p.Risks)
 	if len(p.Checks) > 0 {
@@ -69,9 +74,16 @@ func RenderHandoff(p Plan, hotspots map[string][]HotspotMatch) string {
 			b.WriteString("- `" + strings.ReplaceAll(c, "`", "'") + "`\n")
 		}
 	}
+	if refs := p.AllAttachments(); len(refs) > 0 {
+		b.WriteString("\n## Files the operator attached while planning\n\nThey are in your working directory:\n\n")
+		for _, a := range refs {
+			fmt.Fprintf(&b, "- `%s` (%s, %s)\n", AttachmentPath(a), a.Type, humanBytes(a.Size))
+		}
+	}
 	if n := strings.TrimSpace(p.Note); n != "" {
 		b.WriteString("\n## Operator guidance given to the planner\n\n" + n + "\n")
 	}
+	writeOperatorMessages(&b, p.Rounds)
 	out := b.String()
 	if len(out) > maxHandoffBytes {
 		out = Cut(out, maxHandoffBytes) + "\n\n… (plan cut)\n"
@@ -145,5 +157,45 @@ func writeList(b *strings.Builder, title string, items []string) {
 	b.WriteString("\n## " + title + "\n\n")
 	for _, it := range items {
 		b.WriteString("- " + it + "\n")
+	}
+}
+
+// writeEarlierDecisions lists what the operator decided in the planning
+// conversation's earlier rounds; the current questions are the Decisions.
+func writeEarlierDecisions(b *strings.Builder, rounds []Round) {
+	var lines []string
+	for _, r := range rounds {
+		for _, q := range r.Questions {
+			if ans := strings.TrimSpace(r.Answers[q.ID]); ans != "" {
+				lines = append(lines, fmt.Sprintf("- %s\n  Decision: %s\n", q.Text, strings.ReplaceAll(ans, "\n", "\n  ")))
+			}
+		}
+	}
+	if len(lines) == 0 {
+		return
+	}
+	b.WriteString("\n## Decided earlier while planning\n\n")
+	for _, l := range lines {
+		b.WriteString(l)
+	}
+}
+
+// writeOperatorMessages quotes what the operator wrote to the planner in
+// each round, each message cut to maxHandoffMessage.
+func writeOperatorMessages(b *strings.Builder, rounds []Round) {
+	first := true
+	for i, r := range rounds {
+		m := strings.TrimSpace(r.Message)
+		if m == "" {
+			continue
+		}
+		if first {
+			b.WriteString("\n## What the operator said while planning\n")
+			first = false
+		}
+		if len(m) > maxHandoffMessage {
+			m = Cut(m, maxHandoffMessage) + " …"
+		}
+		fmt.Fprintf(b, "\nRound %d:\n\n> %s\n", i+1, strings.ReplaceAll(m, "\n", "\n> "))
 	}
 }

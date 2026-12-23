@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/vnovick/itervox/internal/agent"
+	"github.com/vnovick/itervox/internal/attachments"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/issueplan"
@@ -27,12 +28,15 @@ import (
 // checkout on its own goroutine, never the event loop; the plan file is
 // the only state it writes.
 type planService struct {
-	ctx         context.Context
-	orch        *orchestrator.Orchestrator
-	cfg         *config.Config
-	tracker     tracker.Tracker
-	runner      agent.Runner
-	store       *issueplan.Store
+	ctx     context.Context
+	orch    *orchestrator.Orchestrator
+	cfg     *config.Config
+	tracker tracker.Tracker
+	runner  agent.Runner
+	store   *issueplan.Store
+	// attach holds the files attached to tasks and plan rounds; nil
+	// refuses attachments.
+	attach      *attachments.Store
 	agentLogDir string
 	logger      *slog.Logger
 
@@ -157,53 +161,149 @@ func (s *planService) issueHasLiveRun(identifier string) bool {
 	return false
 }
 
-// StartPlan implements server.PlanService.
-func (s *planService) StartPlan(ctx context.Context, identifier, note string) (issueplan.Plan, error) {
+// admitDraft checks what every planner turn needs: a valid identifier, an
+// open daemon, no live run, a planner whose backend is not limited, and
+// the issue, which it returns with the planner.
+func (s *planService) admitDraft(ctx context.Context, identifier string) (planner, *domain.Issue, error) {
 	if !issueplan.ValidIdentifier(identifier) {
-		return issueplan.Plan{}, issueplan.ErrInvalidIdentifier
+		return planner{}, nil, issueplan.ErrInvalidIdentifier
 	}
 	if s.orch != nil && s.orch.AdmissionClosed() {
-		return issueplan.Plan{}, server.ErrDraining
+		return planner{}, nil, server.ErrDraining
 	}
 	if s.orch != nil && s.orch.Halted() { // #375: a draft runs the planner's agent
-		return issueplan.Plan{}, server.ErrHalted
+		return planner{}, nil, server.ErrHalted
 	}
 	if s.issueHasLiveRun(identifier) {
-		return issueplan.Plan{}, issueplan.ErrRunLive
+		return planner{}, nil, issueplan.ErrRunLive
 	}
 	pl, err := s.resolvePlanner()
 	if err != nil {
-		return issueplan.Plan{}, err
+		return planner{}, nil, err
 	}
 	if pl.name != "" && s.orch != nil {
 		if backend, until, limited := s.orch.BackendLimitedForProfile(pl.name, time.Now()); limited {
-			return issueplan.Plan{}, fmt.Errorf("%w: %s is limited until %s", server.ErrBackendLimited, backend, until.UTC().Format(time.RFC3339))
+			return planner{}, nil, fmt.Errorf("%w: %s is limited until %s", server.ErrBackendLimited, backend, until.UTC().Format(time.RFC3339))
 		}
 	}
 	issue, err := s.tracker.FetchIssueByIdentifier(ctx, identifier)
 	if errors.Is(err, tracker.ErrNotFound) || (err == nil && issue == nil) {
-		return issueplan.Plan{}, issueplan.ErrIssueNotFound
+		return planner{}, nil, issueplan.ErrIssueNotFound
 	}
 	if err != nil {
-		return issueplan.Plan{}, fmt.Errorf("fetch issue: %w", err)
+		return planner{}, nil, fmt.Errorf("fetch issue: %w", err)
 	}
-	req := issueplan.Request{Identifier: identifier, Title: issue.Title, Labels: issue.Labels, Note: note}
+	return pl, issue, nil
+}
+
+// planRequest is what the planner is asked for revision p: the issue, a
+// task's instructions and files, the operator's guidance with its files,
+// and, when p continues a conversation, the plan so far and its rounds.
+func (s *planService) planRequest(issue *domain.Issue, p issueplan.Plan) issueplan.Request {
+	req := issueplan.Request{Identifier: p.Identifier, Title: issue.Title, Labels: issue.Labels,
+		Note: p.Note, Attachments: p.Attachments}
 	if issue.Description != nil {
 		req.Description = *issue.Description
 	}
 	for _, c := range issue.Comments {
 		req.Comments = append(req.Comments, c.Body)
 	}
+	if s.orch != nil {
+		if spec, ok := s.orch.TaskSpec(p.Identifier); ok {
+			req.TaskInstructions = spec.Instructions
+			req.TaskAttachments = attachmentRefs(s.orch.TaskAttachments(p.Identifier))
+		}
+	}
+	if len(p.Rounds) > 0 {
+		prev := p.Content()
+		req.Previous, req.Rounds = &prev, p.Rounds
+	}
+	return req
+}
 
+// attachmentRefs are the plan's references to claimed files.
+func attachmentRefs(list []attachments.Attachment) []issueplan.AttachmentRef {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]issueplan.AttachmentRef, len(list))
+	for i, a := range list {
+		out[i] = issueplan.AttachmentRef{ID: a.ID, Name: a.Name, File: a.File, Type: a.Type, Size: a.Size}
+	}
+	return out
+}
+
+// claimAttachments claims a request's uploads into the issue; none needs
+// no store.
+func (s *planService) claimAttachments(identifier string, ids []string) ([]issueplan.AttachmentRef, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if s.attach == nil {
+		return nil, errors.New("attachments are not available")
+	}
+	if err := s.attach.CheckStaged(identifier, ids); err != nil {
+		return nil, err
+	}
+	list, err := s.attach.Claim(identifier, ids)
+	if err != nil {
+		return nil, err
+	}
+	return attachmentRefs(list), nil
+}
+
+// beginJob registers identifier's draft, or reports one running.
+func (s *planService) beginJob(identifier string) (context.Context, context.CancelFunc, error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, busy := s.jobs[identifier]; busy {
-		s.mu.Unlock()
-		return issueplan.Plan{}, issueplan.ErrDrafting
+		return nil, nil, issueplan.ErrDrafting
 	}
 	jctx, cancel := context.WithCancel(s.ctx)
 	s.jobs[identifier] = cancel
-	s.mu.Unlock()
+	return jctx, cancel, nil
+}
 
+// launch runs the draft of p on its own goroutine.
+func (s *planService) launch(jctx context.Context, cancel context.CancelFunc, p issueplan.Plan, pl planner, issue *domain.Issue) {
+	req := s.planRequest(issue, p)
+	s.wg.Add(1)
+	go func() {
+		defer orchestrator.RecoverGoroutine("planner", p.Identifier, func() {
+			s.fail(p.Identifier, p.Revision, "the planner stopped unexpectedly")
+		})
+		defer s.wg.Done()
+		defer cancel()
+		defer s.finish(p.Identifier)
+		s.runDraft(jctx, p, pl, req, *issue)
+	}()
+}
+
+// StartPlan implements server.PlanService: a fresh conversation, the
+// operator's guidance and files its first message.
+func (s *planService) StartPlan(ctx context.Context, identifier string, in server.PlanDraftRequest) (issueplan.Plan, error) {
+	pl, issue, err := s.admitDraft(ctx, identifier)
+	if err != nil {
+		return issueplan.Plan{}, err
+	}
+	if cur, ok, err := s.store.Load(identifier); err != nil {
+		return issueplan.Plan{}, err
+	} else if ok && cur.Status == issueplan.StatusSplit {
+		return issueplan.Plan{}, issueplan.ErrAlreadySplit
+	}
+	jctx, cancel, err := s.beginJob(identifier)
+	if err != nil {
+		return issueplan.Plan{}, err
+	}
+	abort := func(err error) (issueplan.Plan, error) {
+		s.finish(identifier)
+		cancel()
+		return issueplan.Plan{}, err
+	}
+	refs, err := s.claimAttachments(identifier, in.Attachments)
+	if err != nil {
+		return abort(err)
+	}
 	now := time.Now().UTC()
 	p, err := s.store.Update(identifier, func(cur *issueplan.Plan, exists bool) error {
 		if exists && cur.Status == issueplan.StatusSplit {
@@ -215,26 +315,88 @@ func (s *planService) StartPlan(ctx context.Context, identifier, note string) (i
 			created = now
 		}
 		*cur = issueplan.Plan{Identifier: identifier, Status: issueplan.StatusDrafting, Revision: rev,
-			CreatedAt: created, UpdatedAt: now, DraftedBy: pl.draftedBy(), Note: issueplan.Cut(logging.RedactString(note), issueplan.MaxNoteBytes)}
+			CreatedAt: created, UpdatedAt: now, DraftedBy: pl.draftedBy(), Note: issueplan.CleanMessage(in.Note), Attachments: refs}
 		return nil
 	})
 	if err != nil {
+		return abort(err)
+	}
+	s.syncPlanApproval(p) // a redraft takes an approval back
+	s.launch(jctx, cancel, p, pl, issue)
+	return p, nil
+}
+
+// ContinuePlan implements server.PlanService: the operator's answers,
+// message and files become a round of the conversation, and the planner
+// drafts the next revision with all of it. The plan keeps its content
+// while the planner works (and if it fails). Retry drafts a failed round
+// again with nothing new.
+func (s *planService) ContinuePlan(ctx context.Context, identifier string, in server.PlanContinueRequest) (issueplan.Plan, error) {
+	pl, issue, err := s.admitDraft(ctx, identifier)
+	if err != nil {
+		return issueplan.Plan{}, err
+	}
+	// Refuse a plan that cannot take a round before claiming any file.
+	if cur, ok, err := s.store.Load(identifier); err != nil {
+		return issueplan.Plan{}, err
+	} else if err := canContinue(cur, ok, in.Retry); err != nil {
+		return issueplan.Plan{}, err
+	}
+	jctx, cancel, err := s.beginJob(identifier)
+	if err != nil {
+		return issueplan.Plan{}, err
+	}
+	abort := func(err error) (issueplan.Plan, error) {
 		s.finish(identifier)
 		cancel()
 		return issueplan.Plan{}, err
 	}
-	s.syncPlanApproval(p) // a redraft takes an approval back
-	s.wg.Add(1)
-	go func() {
-		defer orchestrator.RecoverGoroutine("planner", identifier, func() {
-			s.fail(identifier, p.Revision, "the planner stopped unexpectedly")
-		})
-		defer s.wg.Done()
-		defer cancel()
-		defer s.finish(identifier)
-		s.runDraft(jctx, p, pl, req, *issue)
-	}()
+	var refs []issueplan.AttachmentRef
+	if !in.Retry {
+		if refs, err = s.claimAttachments(identifier, in.Attachments); err != nil {
+			return abort(err)
+		}
+	}
+	now := time.Now().UTC()
+	p, err := s.store.Update(identifier, func(cur *issueplan.Plan, exists bool) error {
+		if err := canContinue(*cur, exists, in.Retry); err != nil {
+			return err
+		}
+		if !in.Retry {
+			cur.Rounds = append(cur.Rounds, issueplan.Round{Revision: cur.Revision, Reply: cur.Reply, Summary: cur.Summary,
+				Questions: cur.Questions, Answers: issueplan.NormalizeAnswers(*cur, in.Answers),
+				Message: issueplan.CleanMessage(in.Message), Attachments: refs, At: now})
+		}
+		cur.Revision++
+		cur.Status, cur.Error, cur.Answers, cur.UpdatedAt = issueplan.StatusDrafting, "", nil, now
+		cur.DraftedBy = pl.draftedBy()
+		return nil
+	})
+	if err != nil {
+		return abort(err)
+	}
+	s.launch(jctx, cancel, p, pl, issue)
 	return p, nil
+}
+
+// canContinue reports whether p can take the conversation's next round: a
+// draft below MaxRounds, or, to retry, a plan whose last round failed.
+func canContinue(p issueplan.Plan, exists, retry bool) error {
+	switch {
+	case !exists:
+		return issueplan.ErrNoPlan
+	case p.Status == issueplan.StatusSplit:
+		return issueplan.ErrAlreadySplit
+	case retry:
+		if p.Status != issueplan.StatusFailed || len(p.Rounds) == 0 {
+			return issueplan.ErrNothingToRetry
+		}
+	case p.Status != issueplan.StatusDraft:
+		return issueplan.ErrNotDraft
+	case len(p.Rounds) >= issueplan.MaxRounds:
+		return issueplan.ErrTooManyRounds
+	}
+	return nil
 }
 
 func (s *planService) finish(identifier string) {
@@ -254,6 +416,15 @@ func (s *planService) runDraft(ctx context.Context, p issueplan.Plan, pl planner
 	}
 	defer cleanup()
 	req.Grounded = co.Grounded
+	// The files attached to the task and the conversation, where the
+	// prompt says they are.
+	if s.attach != nil {
+		if files, ferr := s.attach.Files(p.Identifier); ferr != nil {
+			s.logger.Warn("planner: attachments unreadable", "issue_identifier", p.Identifier, "error", ferr)
+		} else if got, derr := s.attach.Deliver(co.Dir, files); derr != nil {
+			s.logger.Warn("planner: attachments not delivered", "issue_identifier", p.Identifier, "delivered", len(got), "error", derr)
+		}
+	}
 	req.RulesBlock = analyzerRulesBlock(s.cfg, cmp.Or(pl.name, "planner"), pl.profile, s.logger)
 	// What a worker run of the issue would know about the project: the
 	// approved brief and goal chain, the memory selection and the playbook.

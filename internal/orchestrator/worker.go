@@ -610,6 +610,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// handoff dir before the first prompt, so the Prior Agent Handoffs
 	// block carries it.
 	o.deliverReviewContinuation(ctx, runReviewContinuation(ctx), wsPath, startedAt, runLogID)
+	// The files attached to the task and its plan, before the first prompt
+	// names them.
+	o.deliverAttachments(ctx, issue.Identifier, wsPath, runLogID)
 	// #389: the run's branch before the first turn, for the PR lanes;
 	// every exit measures it again (run_pr_heads.go).
 	o.recordRunPRStart(ctx, detectedPRURL, wsPath, activeBranchName)
