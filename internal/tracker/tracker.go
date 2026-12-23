@@ -207,6 +207,64 @@ type IssueLinker interface {
 	LinkIssue(ctx context.Context, issueID, sourceIssueID string, in NewIssue, parts []string) error
 }
 
+// LabelEditor is an optional interface implemented by adapters that can add
+// and remove labels on an issue that already exists, by name (#368): Linear
+// resolves each name to a label id among the issue's team and workspace
+// labels and sends one issueUpdate with addedLabelIds/removedLabelIds;
+// GitHub adds names to the issue and deletes each removed name from it; the
+// local tracker edits the issue file's labels. Callers type-assert Tracker
+// to LabelEditor (wrappers forward it) and treat a missing assertion as
+// "this tracker cannot edit labels".
+//
+// Contract for implementers: names compare ignoring case; the edit is
+// idempotent (adding a label the issue has, or removing one it lacks,
+// changes nothing and is not an error); labels are named, never created —
+// an add whose label the tracker does not have returns a
+// *LabelNotFoundError before anything is written, so a transition never
+// removes a label without adding its replacement.
+type LabelEditor interface {
+	EditIssueLabels(ctx context.Context, issueID string, add, remove []string) error
+}
+
+// LabelNotFoundError is EditIssueLabels' error when a label to add does not
+// exist in the tracker.
+type LabelNotFoundError struct {
+	Adapter string
+	Labels  []string
+}
+
+func (e *LabelNotFoundError) Error() string {
+	return e.Adapter + ": label(s) not found: " + strings.Join(e.Labels, ", ")
+}
+
+// EditLabelNames applies add and remove to have, by name ignoring case: the
+// result keeps have's order and spelling, drops the removed names and
+// appends the added ones it lacks. changed reports whether it differs.
+func EditLabelNames(have, add, remove []string) (out []string, changed bool) {
+	fold := func(list []string, s string) bool {
+		for _, v := range list {
+			if strings.EqualFold(strings.TrimSpace(v), strings.TrimSpace(s)) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, h := range have {
+		if fold(remove, h) && !fold(add, h) {
+			changed = true
+			continue
+		}
+		out = append(out, h)
+	}
+	for _, a := range add {
+		if a = strings.TrimSpace(a); a != "" && !fold(out, a) {
+			out = append(out, a)
+			changed = true
+		}
+	}
+	return out, changed
+}
+
 // Tracker is the interface all tracker adapters must implement.
 type Tracker interface {
 	// FetchCandidateIssues returns issues in active states for the configured project.

@@ -87,6 +87,7 @@ func (s State) Clone() State {
 	c.BranchInUseHolds = maps.Clone(s.BranchInUseHolds)     // value type, no reference fields
 	c.PendingReviews = maps.Clone(s.PendingReviews)         // value type, no reference fields
 	c.DeferredStateMoves = maps.Clone(s.DeferredStateMoves) // value type, no reference fields
+	c.LabelWatch = maps.Clone(s.LabelWatch)                 // #368: value type, no reference fields
 	c.ReviewContinuations = copyReviewContinuations(s.ReviewContinuations)
 	c.DependencyCycles = copyDependencyCycles(s.DependencyCycles)
 	c.DependencyAttention = copyDependencyAttention(s.DependencyAttention)

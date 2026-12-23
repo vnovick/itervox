@@ -197,6 +197,12 @@ type Orchestrator struct {
 	pendingReviewsFile string
 	// deferredStateMovesFile persists State.DeferredStateMoves (#177).
 	deferredStateMovesFile string
+	// labelTransitionsFile persists State.LabelWatch (#368); labelReadEvery
+	// and labelRetryEvery override labelWatchReadInterval and
+	// labelRetryBase (tests). Set before Run.
+	labelTransitionsFile string
+	labelReadEvery       time.Duration
+	labelRetryEvery      time.Duration
 	// reviewContinuationsFile persists State.ReviewContinuations.
 	reviewContinuationsFile string
 	// feedFile persists State.Feed / FeedSeq (feed.jsonl) and

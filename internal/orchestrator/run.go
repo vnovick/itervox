@@ -304,6 +304,8 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 		}
 		// #389: a lane's run is the lane's run in flight from here.
 		notePRLaneRunStarted(state, entry.PRLane, h.id, entry.Issue.ID, entry.StartedAt)
+		// #368: itervox runs on this issue: label transitions see it as managed.
+		o.noteLabelManaged(state, entry, time.Now())
 	}
 	entry.RunID = h.id
 	entry.SessionID = h.id

@@ -1196,6 +1196,26 @@ func (s *Store) LinkIssue(ctx context.Context, issueID, sourceIssueID string, in
 	return err
 }
 
+var _ tracker.LabelEditor = (*Store)(nil)
+
+// EditIssueLabels implements tracker.LabelEditor through the adapter
+// (#368); on success the store's copy carries the edit, so the board and a
+// restart see it before the next sync.
+func (s *Store) EditIssueLabels(ctx context.Context, issueID string, add, remove []string) error {
+	le, ok := s.up.(tracker.LabelEditor)
+	if !ok {
+		return fmt.Errorf("store: %T cannot edit labels", s.up)
+	}
+	if err := le.EditIssueLabels(ctx, issueID, add, remove); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.touchLocked(issueID, func(iss *domain.Issue) { iss.Labels, _ = tracker.EditLabelNames(iss.Labels, add, remove) })
+	s.mu.Unlock()
+	s.persist()
+	return nil
+}
+
 // CreateComment implements tracker.Tracker.
 func (s *Store) CreateComment(ctx context.Context, issueID, body string) (*domain.Comment, error) {
 	return s.up.CreateComment(ctx, issueID, body)

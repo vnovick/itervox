@@ -360,6 +360,14 @@ creation time: Linear and GitHub always report one, and for a
 [local issue file](/guides/local-issues/) without `created:` Itervox uses the
 file's modification time when it first read the file.
 
+`issue_entered_state` starts an agent, so it never fires for a terminal
+state. To swap an issue's labels when it reaches `Done` (say, remove the
+dispatch label `itervox-compatible` and add `itervox-built`), use
+[`tracker.label_transitions`](/configuration/#label-transitions) instead: the
+daemon writes the labels itself, with no agent run and no tracker credential
+handed to an agent, once per entry into the state, and by default only on
+issues Itervox ran on.
+
 ### `issue_moved_to_backlog`
 
 Fires when an issue newly enters one of the configured backlog states. Use it

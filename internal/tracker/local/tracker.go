@@ -393,6 +393,12 @@ func (t *Tracker) FetchIssueByIdentifier(ctx context.Context, identifier string)
 
 // update applies change to issueID's file and writes it.
 func (t *Tracker) update(issueID string, change func(f *issueFile)) (issueFile, error) {
+	return t.updateIf(issueID, func(f *issueFile) bool { change(f); return true })
+}
+
+// updateIf applies change to issueID's file and writes it when change
+// reports a change.
+func (t *Tracker) updateIf(issueID string, change func(f *issueFile) bool) (issueFile, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if err := t.refreshLocked(); err != nil {
@@ -415,7 +421,9 @@ func (t *Tracker) update(issueID string, change func(f *issueFile)) (issueFile, 
 	f.Labels = append([]string{}, f.Labels...)
 	f.BlockedBy = append([]string{}, f.BlockedBy...)
 	f.Comments = append([]fileComment{}, f.Comments...)
-	change(&f)
+	if !change(&f) {
+		return e.file, nil
+	}
 	now := t.now().UTC().Truncate(time.Second)
 	f.Updated = &now
 	if err := t.writeLocked(e, f); err != nil {
@@ -448,6 +456,21 @@ func (t *Tracker) writeLocked(e *entry, f issueFile) error {
 // UpdateIssueState sets the issue's state.
 func (t *Tracker) UpdateIssueState(_ context.Context, issueID, stateName string) error {
 	_, err := t.update(issueID, func(f *issueFile) { f.State = stateName })
+	return err
+}
+
+var _ tracker.LabelEditor = (*Tracker)(nil)
+
+// EditIssueLabels implements tracker.LabelEditor (#368) on the issue file's
+// labels front matter, read from the file itself. Labels are free-form
+// here, so every add is written; an edit that changes nothing leaves the
+// file (and its updated stamp) alone.
+func (t *Tracker) EditIssueLabels(_ context.Context, issueID string, add, remove []string) error {
+	_, err := t.updateIf(issueID, func(f *issueFile) bool {
+		out, changed := tracker.EditLabelNames(f.Labels, add, remove)
+		f.Labels = out
+		return changed
+	})
 	return err
 }
 

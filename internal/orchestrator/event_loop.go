@@ -61,6 +61,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	state = o.loadNeedsPersonFromDisk(state)        // #389
 	state = o.loadPROutcomesFromDisk(state)         // outcome visibility
 	state = o.loadDeferredStateMovesFromDisk(state) // #177
+	state = o.loadLabelWatchFromDisk(state)         // #368
 	state = o.loadReviewContinuationsFromDisk(state)
 	state = o.loadFeedFromDisk(state)          // #213
 	state = o.loadDispatchPauseFromDisk(state) // #213
@@ -313,6 +314,9 @@ func (o *Orchestrator) applyTrackerPoll(ctx context.Context, state State, res *t
 	o.noteRelatedPoll(res) // related work: this accepted poll's issues, then a build soon
 	issues := res.Issues
 	observeKnowledgeProjects(&state, issues, now) // project brief
+	// #368: the watched issues' tracker states, before the outbox overlay
+	// below lays pending moves over them.
+	o.observeLabelCandidates(&state, issues, now)
 
 	// outbox Task 3 — reconcile pending write-ahead-outbox entries against
 	// this tick's freshly polled issues, then overlay each surviving
@@ -455,6 +459,10 @@ func (o *Orchestrator) applyTrackerPoll(ctx context.Context, state State, res *t
 	// #177: moves deferred for a worker that has exited (or loaded after a
 	// restart) are applied before new work.
 	o.applyPendingDeferredStateMoves(&state, now)
+	// #368: watched issues this poll did not offer, then the owed label
+	// edits; both off the loop.
+	o.maybeReadLabelWatch(&state, issues, now)
+	o.applyOwedLabelTransitions(&state, now)
 	o.drainAutomationQueueWithCandidates(ctx, &state, now, candidateIssues)
 
 	slots := AvailableSlots(state)
@@ -2079,6 +2087,12 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 
 	case EventDeferredStateMoveSettled: // #177
 		o.handleDeferredStateMoveSettled(&state, ev, time.Now())
+
+	case EventLabelWatchRead: // #368
+		o.handleLabelWatchRead(&state, ev, time.Now())
+
+	case EventLabelTransitionSettled: // #368
+		o.handleLabelTransitionSettled(&state, ev, time.Now())
 
 	case EventDismissNeedsPerson: // #389
 		applyDismissNeedsPerson(&state, ev, time.Now())

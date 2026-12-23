@@ -266,6 +266,10 @@ type TrackerConfig struct {
 	// with a Linear project or GitHub repository. kind: local only. Read
 	// once at startup.
 	Sync TrackerSyncConfig
+	// LabelTransitions is tracker.label_transitions (#368): label edits the
+	// daemon applies itself when an issue enters a state. Read once at load
+	// (not a cfgMu field).
+	LabelTransitions []LabelTransition
 }
 
 // DefaultTrackerPushIntervalMs is tracker.push_interval_ms when unset (#115):
@@ -1207,6 +1211,14 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	}
 	if err := validateTrackerWebhooks(cfg.Tracker); err != nil {
 		return nil, err
+	}
+	labelTransitions, err := parseLabelTransitions(tracker["label_transitions"]) // #368
+	if err != nil {
+		return nil, err
+	}
+	cfg.Tracker.LabelTransitions = labelTransitions
+	if labelTransitions != nil {
+		noteSetting(tracker, "label_transitions", tracker["label_transitions"])
 	}
 	cfg.Tracker.Sync = parseTrackerSync(tracker) // #118
 	if err := validateTrackerSync(cfg.Tracker); err != nil {

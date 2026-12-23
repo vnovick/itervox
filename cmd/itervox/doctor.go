@@ -191,6 +191,10 @@ type DoctorReport struct {
 	// Labels is the GitHub state-label check (#75). Zero value when the
 	// tracker is not GitHub.
 	Labels LabelCheck
+	// LabelTransitions is the tracker.label_transitions check (#368): the
+	// transitions and the labels they name that the tracker lacks. A
+	// warning only.
+	LabelTransitions LabelTransitionCheck
 	// Assignee is the Linear assignee-scope check (#182). Zero value when
 	// the tracker has no assignee scope.
 	Assignee AssigneeCheck
@@ -505,6 +509,14 @@ func collectDoctorReport(workflowPath string) (DoctorReport, *config.Config) {
 		cancel()
 	}
 
+	// tracker.label_transitions (#368): one label listing. A missing label
+	// is a warning; an API failure is reported, never fatal.
+	if cfg != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), labelTransitionCheckTimeout)
+		report.LabelTransitions = checkLabelTransitions(ctx, cfg)
+		cancel()
+	}
+
 	// Shared bare clone fetch (#195): local git only, no network.
 	if cfg != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -685,6 +697,7 @@ func renderDoctorReport(r DoctorReport) string {
 	renderDoctorSync(&b, r.Sync, r.SyncLagWarning)
 	renderBareFetchCheck(&b, r.BareFetch)
 	renderLabelCheck(&b, r.Labels)
+	renderLabelTransitionCheck(&b, r.LabelTransitions)
 	renderAssigneeCheck(&b, r.Assignee)
 	renderFilterCheck(&b, r.Filter)
 	renderPlanSplitGaps(&b, r.PlanSplitGaps)

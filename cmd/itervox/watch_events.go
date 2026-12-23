@@ -71,6 +71,12 @@ func (w *watcher) eventText(ev server.FeedEvent) (line, command string) {
 		}
 	case "guardrail_approved":
 		what = "held command approved"
+	case "label_transition":
+		// #368: the daemon's own label edit, "Done: -a +b".
+		what, colour = "labels "+cmpStr(pl.Reason, "edited"), sgrCyan
+		if pl.Outcome == "failed" {
+			what, colour = "label transition failed (retrying): "+pl.Reason, sgrRed
+		}
 	case "lesson_proposed":
 		what = "proposed a lesson"
 		if pl.MemoryID != "" {

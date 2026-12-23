@@ -942,6 +942,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 		orch.SetPRLanesFile(filepath.Join(logDir, "pr_lanes.json"))                         // #389
 		orch.SetNeedsPersonFile(filepath.Join(logDir, "needs_person.json"))                 // #389
 		orch.SetDeferredStateMovesFile(filepath.Join(logDir, "deferred_state_moves.json"))  // #177
+		orch.SetLabelTransitionsFile(filepath.Join(logDir, "label_transitions.json"))       // #368
 		orch.SetReviewContinuationsFile(filepath.Join(logDir, "review_continuations.json")) // review and continue
 		orch.SetFeedFile(filepath.Join(logDir, "feed.jsonl"))                               // #213
 		orch.SetAnswersLog(answers.New(filepath.Join(logDir, answers.FileName)))            // answered questions

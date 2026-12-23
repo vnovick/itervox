@@ -203,6 +203,10 @@ type OrchestratorEvent struct { //nolint:revive
 	dispatchPause *dispatchPauseRequest
 	// deferFromState is the tracker state a deferred-move apply observed.
 	deferFromState string
+	// labelRead and labelSettle are the payloads of EventLabelWatchRead and
+	// EventLabelTransitionSettled (#368).
+	labelRead   *labelWatchRead
+	labelSettle *labelSettle
 	// reviewContinue is the payload of EventReviewContinue.
 	reviewContinue *reviewContinueRequest
 	planApproval   *planApprovalUpdate // EventPlanApproval
@@ -1190,6 +1194,17 @@ type State struct {
 	// keyed by identifier. Persisted to deferred_state_moves.json; while one
 	// is pending, normal dispatch and retries of the issue are held.
 	DeferredStateMoves map[string]DeferredStateMove
+	// LabelWatch (#368) holds the issues tracker.label_transitions watch,
+	// by tracker issue ID: whether itervox ran on them (Managed, set only
+	// by startRun), their last observed state and the edit owed for their
+	// entry into it. Persisted to label_transitions.json
+	// (label_transitions.go).
+	LabelWatch map[string]LabelWatch
+	// LabelWatchReadInFlight / LabelWatchReadAt single-flight and pace the
+	// by-ID read of watched issues the candidate poll does not offer.
+	// Session-scoped, not persisted.
+	LabelWatchReadInFlight bool
+	LabelWatchReadAt       time.Time
 	// ReviewContinuations holds operator reviews queued for the issue's next
 	// worker run, keyed by identifier. Persisted to
 	// review_continuations.json; dropped once a run wrote the review into
@@ -1378,6 +1393,7 @@ func NewState(cfg *config.Config) State {
 		BranchInUseHolds:    make(map[string]BranchInUseHold),
 		PendingReviews:      make(map[string]PendingReview),
 		DeferredStateMoves:  make(map[string]DeferredStateMove),
+		LabelWatch:          make(map[string]LabelWatch),
 		ReviewContinuations: make(map[string]ReviewContinuation),
 		OutboxSyncing:       make(map[string]struct{}),
 		ClaimChecks:         make(map[string]ClaimCheckPending),

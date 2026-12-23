@@ -135,6 +135,10 @@ gh label create "backlog"     --color "f9f9f9" --repo owner/repo
 
 Label names match case-insensitively, as on GitHub. Then add the `todo` label to an issue to hand it to an agent.
 
+### Label transitions
+
+`tracker.label_transitions` (#368) has the daemon swap other labels when an issue enters a state, with no agent run: for example remove `itervox-compatible` and add `itervox-built` when an issue Itervox ran on reaches `done`. On GitHub each added name is looked up on the repository first, because adding an unknown label to an issue would create it; a missing one fails the edit before anything is written, and `itervox doctor` names it. Create the labels with `gh label create` like the state labels. A transition never edits the state labels unless you list one. See docs/configuration.md "Label transitions".
+
 ## Priority labels
 
 GitHub has no priority field. Itervox reads priority from labels named `p0`, `p1`, `p2` and `p3` (any case):

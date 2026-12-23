@@ -220,6 +220,16 @@ func (t *Tasks) LinkIssue(ctx context.Context, issueID, sourceIssueID string, in
 	return l.LinkIssue(ctx, issueID, sourceIssueID, in, parts)
 }
 
+// EditIssueLabels edits the labels on the side that owns the issue, when
+// that side can (tracker.LabelEditor, #368).
+func (t *Tasks) EditIssueLabels(ctx context.Context, issueID string, add, remove []string) error {
+	le, ok := t.side(issueID).(tracker.LabelEditor)
+	if !ok {
+		return errors.New("the tracker cannot edit labels")
+	}
+	return le.EditIssueLabels(ctx, issueID, add, remove)
+}
+
 // UpdateIssueState moves the issue on the side that owns it.
 func (t *Tasks) UpdateIssueState(ctx context.Context, issueID, stateName string) error {
 	return t.side(issueID).UpdateIssueState(ctx, issueID, stateName)

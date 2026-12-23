@@ -35,6 +35,11 @@ type MemoryTracker struct {
 	goalChains      map[string]domain.GoalChain
 	projectCtxCalls int
 	goalChainCalls  int
+
+	// labelEdits counts EditIssueLabels calls that changed an issue;
+	// labelEditErr fails EditIssueLabels alone (FailLabelEdits).
+	labelEdits   int
+	labelEditErr error
 }
 
 // NewMemoryTracker constructs a MemoryTracker with the given issues and state config.
@@ -338,6 +343,48 @@ func (m *MemoryTracker) CreateIssue(_ context.Context, sourceIssueID string, in 
 func (m *MemoryTracker) UpdateIssueState(_ context.Context, issueID, stateName string) error {
 	m.SetIssueState(issueID, stateName)
 	return nil
+}
+
+var _ LabelEditor = (*MemoryTracker)(nil)
+
+// EditIssueLabels implements LabelEditor on the in-memory issue (#368). An
+// injected error fails it, like every other call; LabelEdits counts the
+// calls that changed something.
+func (m *MemoryTracker) EditIssueLabels(_ context.Context, issueID string, add, remove []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.injectedError != nil {
+		return m.injectedError
+	}
+	if m.labelEditErr != nil {
+		return m.labelEditErr
+	}
+	for i := range m.issues {
+		if m.issues[i].ID == issueID {
+			out, changed := EditLabelNames(m.issues[i].Labels, add, remove)
+			if changed {
+				m.issues[i].Labels = out
+				m.labelEdits++
+			}
+			return nil
+		}
+	}
+	return &NotFoundError{Adapter: "memory", Identifier: issueID}
+}
+
+// FailLabelEdits makes EditIssueLabels return err (nil: succeed again),
+// leaving every read working.
+func (m *MemoryTracker) FailLabelEdits(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.labelEditErr = err
+}
+
+// LabelEdits reports how many EditIssueLabels calls changed an issue.
+func (m *MemoryTracker) LabelEdits() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.labelEdits
 }
 
 // SetIssueBranch updates the BranchName field on the in-memory issue.

@@ -1467,6 +1467,15 @@
           "type": "string",
           "x-itervox-group": "Tracker connection"
         },
+        "label_transitions": {
+          "description": "Labels the daemon removes and adds itself, with no agent run, when an issue enters a state: entries of on_state, remove, add and only_managed (default true: only issues Itervox ran on). Labels must already exist. Read at startup.",
+          "items": {
+            "type": "object"
+          },
+          "title": "Label transitions",
+          "type": "array",
+          "x-itervox-group": "Tracker writes"
+        },
         "labels": {
           "default": [],
           "description": "Only issues carrying one of these labels. Cannot be combined with tracker.filter.",

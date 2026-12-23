@@ -107,9 +107,70 @@ fields are also mutable via the dashboard Settings page and persist back to
 | `completion_state` | string | no | `""` | State assigned on successful completion. When set, the issue leaves `active_states` so it is not re-dispatched |
 | `failed_state` | string | no | `""` | State assigned when max retries are exhausted. When empty, failed issues are paused instead |
 | `outbox` | bool | no | `true` | Enables the write-ahead outbox for tracker state transitions and comments: writes are persisted durably (`.itervox/outbox.json`) and flushed by an independent worker instead of being made synchronously from the orchestrator's completion/failed-state paths. Set `false` as a kill switch to restore the old synchronous behavior. Load-time only (no runtime setter). Pending/degraded entries are visible in the dashboard's Outbox panel and LiveOps tile, with per-entry Retry/Discard controls; an entry enqueued with no observed from-state baseline (currently only the issue-discard path) is exempt from supersede-reconciliation, so Discard is the operator remedy for a stuck entry. Comments carry an idempotency key, so a retry checks whether the earlier attempt landed before posting again (never a duplicate; an unanswerable lookup defers). A write rejected by a tracker rate limit waits for the published reset, shows a "rate limited until HH:MM" chip, and does not count toward the degraded badge. With `outbox: false`, input-required questions and replies are posted with a single direct attempt instead of being queued, so they are not durable and not ordered, and replies are matched to the most recent question by position. Operator comments posted from the dashboard (`POST /api/v1/issues/{id}/comment`) also go through the outbox when it is enabled; with `outbox: false` they are posted directly (`200`), and entries left from an earlier outbox-on run stay visible with Retry/Discard but are delivered only once the outbox is enabled again. If the outbox cannot store an input-required question (for example `.itervox/` is not writable), the question is posted directly once instead, without a key |
-| `push_interval_ms` | int | no | `10000` | Coalesced push (#115, needs `outbox: true`): a tracker write waits this long in its issue's batch; inside one batch only the issue's last state move is sent (GitHub state labels merge with it; Itervox writes no other labels) and comments keep their order. The write shows in the local tracker store at once (board, tick, automations), while reconciliation still compares against the tracker's own state. Batched writes are durable in `.itervox/outbox.json`, so a crash before the push loses nothing. Urgent writes are pushed at once with the issue's earlier queued writes: input-required questions and the replies sent back to the agent, the max-retries-exhausted failure comment, the move to `failed_state`, the rate-limit auto-switch "budget exhausted" comment, and operator comments posted from the dashboard (`POST /api/v1/issues/{id}/comment`). `0` disables batching; a negative value falls back to the default. Load-time only |
+| `push_interval_ms` | int | no | `10000` | Coalesced push (#115, needs `outbox: true`): a tracker write waits this long in its issue's batch; inside one batch only the issue's last state move is sent (GitHub state labels merge with it; `label_transitions` are written on their own, not batched) and comments keep their order. The write shows in the local tracker store at once (board, tick, automations), while reconciliation still compares against the tracker's own state. Batched writes are durable in `.itervox/outbox.json`, so a crash before the push loses nothing. Urgent writes are pushed at once with the issue's earlier queued writes: input-required questions and the replies sent back to the agent, the max-retries-exhausted failure comment, the move to `failed_state`, the rate-limit auto-switch "budget exhausted" comment, and operator comments posted from the dashboard (`POST /api/v1/issues/{id}/comment`). `0` disables batching; a negative value falls back to the default. Load-time only |
+| `label_transitions` | list | no | none | Label edits the daemon makes itself, with no agent run, when an issue enters a state (#368). Each entry: `on_state` (required, any case; terminal states such as `Done` are allowed), `remove` and/or `add` (label names), `only_managed` (default `true`: only issues an Itervox worker or reviewer run started on). Labels are named, never created. See "Label transitions" below. Load-time only |
 | `comment_commands` | map | no | off | `/itervox run [profile]`, `/itervox stop`, `/itervox review` in GitHub issue comments, from users with write access or listed in `allow`. Keys: `enabled`, `allow`, `allow_token_user` (the token's own account, which agents also use; default `false`), `reply_to_unauthorized`. GitHub only; each comment is acted on once (recorded in `.itervox/comment_commands.json`). See docs/github-tracker.md "Comment commands" |
 | `sync` | map | no | off | `local` only (#118): two-way sync of the issue files with Linear or GitHub. Keys: `kind` (`linear` or `github`), `api_key`, `project_slug` (required for both: the Linear project new issues are created in, or `owner/repo`), optionally `assignee`, `team` and `labels` (Linear: they narrow the project pulled from, #182), `endpoint`, the remote's `active_states` / `terminal_states` / `backlog_states` / `completion_state` (same keys and defaults as above), `state_map` (local name → remote name), `pull_states` (remote states pulled into new files; default the active and backlog states and `completion_state`), `interval_ms` (default `60000`), `full_sync_interval_ms` (default `3600000`). Runtime state in `.itervox/sync_ledger.json` and `.itervox/sync_outbox.json` (gitignored). See the Local issues guide |
+
+### Label transitions (`tracker.label_transitions`)
+
+When an issue reaches a state, swap its labels without an agent run (#368).
+A team that dispatches by label can mark finished agent work so it stops
+reading as queued work:
+
+```jsonc
+"tracker": {
+  "filter": [ { "assignee": "me", "labels_all": ["itervox-compatible"] } ],
+  "label_transitions": [
+    { "on_state": "Done", "remove": ["itervox-compatible"], "add": ["itervox-built"] }
+  ]
+}
+```
+
+- **When.** Once per entry into `on_state`: the daemon sees the issue's
+  state change (from `X` to `on_state`) and writes the edit. Staying in the
+  state writes nothing more; leaving it and entering it again applies the
+  transition again. The first time the daemon sees an issue is a baseline,
+  not an entry. `Canceled` never applies a `Done` transition: the state must
+  match (ignoring case). Entries with the same `on_state` are merged into one
+  edit; a label one of them adds is never removed by another.
+- **Which issues.** With `only_managed: true` (the default) only issues an
+  Itervox worker or reviewer run started on. The daemon records that itself
+  at dispatch (in `label_transitions.json` in its log directory), not from a
+  tracker label or anything an agent writes, so a person's own `Done` issue
+  that happens to carry the label is left alone. Automation runs do not make
+  an issue managed. An entry with `only_managed: false` applies to every
+  issue the daemon has seen in its scope (the candidate poll). An issue
+  dispatched before the transitions were configured is not managed.
+- **How the state change is seen.** From what the daemon already reads: the
+  candidate poll, and for watched issues the poll no longer offers and that
+  were not last seen in a terminal state (moved to `Done` or to review since),
+  one batched by-ID read at most every 5 minutes (at most 50 issues a read).
+  No list of terminal issues is ever fetched (#155). A move between two
+  terminal states (`Done` → `Canceled`) is not seen, and an issue whose state
+  has not changed for 90 days is no longer watched (the ledger keeps at most
+  1,000 issues).
+- **How labels are written.** Linear resolves each name to a label id among
+  the issue's team and workspace labels and sends one `issueUpdate` with
+  `addedLabelIds` / `removedLabelIds` (the issue's other labels are not
+  touched); GitHub looks each added name up on the repository (GitHub would
+  otherwise create it), adds them in one request and deletes each removed
+  name; the local tracker edits the issue file. An edit the issue already
+  has is not written. An added label the tracker does not have fails the
+  edit before anything is written, so the old label is never removed without
+  the new one.
+- **Failures and restarts.** Just before writing, the daemon reads the issue
+  again and writes only while it is still in `on_state` (a later move wins).
+  A failed write is logged, recorded under Recent failures and in the feed
+  (`label_transition`, `failed`, once per entry), and retried with backoff
+  (30 seconds, doubling, at most an hour) until it lands or the issue moves
+  on; it is never dropped silently. The ledger survives a restart: an applied
+  transition is not written again, and an owed one is still applied.
+- **Audit.** Every applied edit is a `label_transition` event in the feed
+  (`Done: -itervox-compatible +itervox-built`), shown by `itervox watch`, and
+  a line in the issue's log.
+- `itervox doctor` lists the transitions and names any label they add or
+  remove that the tracker does not have.
 
 ---
 
@@ -1167,6 +1228,22 @@ Linear workflows skip the check.
 `Create N label(s) on owner/repo …? [y/N]`. Any answer other than `y`/`yes`,
 including no input at all, creates nothing. Pass `--yes` (or `-y`) to skip the
 prompt in CI. The token needs write access to the repository.
+
+### Label transitions in `itervox doctor`
+
+With `tracker.label_transitions` set, doctor lists each transition and checks
+its labels against the tracker's (Linear: the workspace's labels; GitHub: the
+repository's):
+
+```
+label transitions: 1 configured
+  on Done: remove itervox-compatible; add itervox-built (issues Itervox ran on)
+WARNING: label transitions name 1 label(s) the tracker does not have: itervox-built — Itervox never creates labels; a transition that adds a missing label fails and is retried until it exists
+```
+
+A missing label is a warning; it does not change the exit code. An API
+failure prints `labels not checked — …`. The local tracker's labels are
+free-form, so they are not checked.
 
 ### Tracker sync status in `itervox doctor`
 
