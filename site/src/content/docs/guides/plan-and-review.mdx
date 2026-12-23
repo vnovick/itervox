@@ -380,6 +380,10 @@ With `agent.plan_split.parent_after_split: run`, the parent is in an active
 state and no backlog state is configured, so it has nowhere to go. Move it
 out of the active states first, or use `hold` (the default).
 
+Under `hold`, a split asked for while the daemon is starting or stopping is
+refused before anything is written, because the parent's hold cannot be
+recorded yet. Split again in a moment.
+
 ### The sub-issues are never dispatched
 
 Your tracker filter needs a label or an assignee the sub-issues do not

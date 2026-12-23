@@ -45,6 +45,14 @@ type planService struct {
 	// hook takes it to wait for them, so it never drafts a plan for a
 	// sub-issue a split is still recording (#388).
 	splitsMu sync.RWMutex
+	// holdMu serialises refreshSplitHold (the split hold's decision and
+	// its send) and guards holdWriteFailed: the parents whose owed hold
+	// write a failed plan-store write could not record (#388).
+	holdMu          sync.Mutex
+	holdWriteFailed map[string]bool
+	// holdDecided, when set (tests), sees each split-hold decision under
+	// holdMu, before it is sent.
+	holdDecided func(identifier string, held bool)
 	// closed is set by Close: the plan gate's hook starts nothing after.
 	closed bool
 	// draft is the drafting call; tests replace it.
@@ -405,6 +413,7 @@ func (s *planService) DiscardPlan(identifier string) error {
 	if err := s.store.Delete(identifier); err != nil {
 		return err
 	}
+	s.setHoldWriteFailed(identifier, false) // the operator dropped the plan and its split
 	s.syncPlanApproval(issueplan.Plan{Identifier: identifier})
 	s.orch.NoteRelatedWorkChanged()
 	return nil
@@ -455,7 +464,7 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 		s.mu.Lock()
 		delete(s.splitting, identifier)
 		s.mu.Unlock()
-		s.syncSplitHoldAfterSplit(identifier)
+		s.refreshSplitHold(identifier)
 	}()
 
 	tr, ok := s.tracker.(planSplitter)
@@ -488,12 +497,16 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 		return issueplan.Plan{}, issueplan.ErrParentActive
 	}
 	inherit := s.splitInheritance(parent)
+	// #388: under hold, the parent is held before any write (splitting is
+	// set, so refreshSplitHold decides held). A hold the loop cannot
+	// record (it has not started, or has stopped) refuses the split.
+	if hold && !s.refreshSplitHold(identifier) {
+		return issueplan.Plan{}, errSplitHoldUnavailable
+	}
 	// Mark the plan split before any tracker write: approve and redraft
-	// refuse it from here, and a retry resumes it. Its syncPlanApproval
-	// also holds the parent under parent_after_split: hold (#388) before
-	// the first tracker write, so no failed hold write ever leaves it free;
-	// the hold is released when the split ends owing none
-	// (syncSplitHoldAfterSplit).
+	// refuse it from here, and a retry resumes it. The parent is already
+	// held under parent_after_split: hold (above); the deferred
+	// refreshSplitHold releases it when the split ends owing no hold write.
 	p, err := s.store.Update(identifier, func(cur *issueplan.Plan, exists bool) error {
 		if !exists {
 			return issueplan.ErrNoPlan
@@ -572,7 +585,10 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 			cur.UpdatedAt = time.Now().UTC()
 			return nil
 		}); err != nil {
-			return issueplan.Plan{}, err
+			if slices.Contains(child.Pending, issueplan.PendingBlocks) {
+				s.setHoldWriteFailed(identifier, true) // the plan file cannot say the hold is owed
+			}
+			return issueplan.Plan{}, errors.Join(err, cerr)
 		}
 		s.syncPlanApproval(p)
 		if cerr != nil {
@@ -602,11 +618,19 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 	if _, err := tr.CreateComment(ctx, parent.ID, note); err != nil {
 		s.logger.Warn("planner: cannot comment the split on the parent", "issue_identifier", identifier, "error", err)
 	}
-	return s.store.Update(identifier, func(cur *issueplan.Plan, _ bool) error {
+	p, err = s.store.Update(identifier, func(cur *issueplan.Plan, _ bool) error {
 		cur.Error, cur.UpdatedAt = "", time.Now().UTC()
 		return nil
 	})
+	if err == nil {
+		s.setHoldWriteFailed(identifier, false) // the split finished and recorded owing nothing
+	}
+	return p, err
 }
+
+// errSplitHoldUnavailable refuses a split under parent_after_split: hold
+// when the orchestrator cannot record the parent's hold (#388).
+var errSplitHoldUnavailable = errors.New("the parent's hold cannot be recorded now (the daemon is starting or stopping); split again in a moment")
 
 // splitStopped records why a split stopped and returns ErrSplitIncomplete.
 func (s *planService) splitStopped(identifier string, made, total int, cause error) (issueplan.Plan, error) {

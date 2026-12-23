@@ -170,6 +170,9 @@ func (s *planService) finishChild(ctx context.Context, identifier string, child 
 		return nil
 	})
 	if err != nil {
+		if slices.Contains(left, issueplan.PendingBlocks) {
+			s.setHoldWriteFailed(identifier, true) // the plan file cannot say the hold is still owed
+		}
 		return issueplan.Plan{}, errors.Join(err, lerr) // keep the tracker cause
 	}
 	s.syncPlanApproval(p) // releases the split hold once no hold write is owed

@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -300,14 +302,30 @@ func startHoldOrch(t *testing.T, svc *planService) (orch *orchestrator.Orchestra
 	done := make(chan struct{})
 	go func() { defer close(done); _ = orch.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
-	// A non-empty probe goes through the loop's channel: true once Run has
-	// started (an empty identifier would short-circuit to true).
+	// Run has started (a non-empty identifier goes through the loop's
+	// channel) and has published a snapshot of its state.
 	require.Eventually(t, func() bool { return orch.SetSplitHold(ctx, "PROBE-0", false) }, 5*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return orch.Snapshot().ActiveStates != nil }, 5*time.Second, 10*time.Millisecond)
+	holdBarrier(t, orch)
 	return orch, func(is domain.Issue) string {
 		snap := orch.Snapshot()
 		snap.MaxConcurrentAgents = 5
 		return orchestrator.IneligibleReason(is, snap, svc.cfg)
 	}
+}
+
+var barrierSeq atomic.Int64
+
+// holdBarrier returns once the loop has applied every split-hold event
+// sent before it: it sends a hold for a fresh identifier and its release
+// and waits for the snapshot to show both, in order.
+func holdBarrier(t *testing.T, orch *orchestrator.Orchestrator) {
+	t.Helper()
+	id := fmt.Sprintf("BARRIER-%d", barrierSeq.Add(1))
+	require.True(t, orch.SetSplitHold(context.Background(), id, true))
+	require.Eventually(t, func() bool { return orch.Snapshot().SplitHolds[id] }, 5*time.Second, 2*time.Millisecond)
+	require.True(t, orch.SetSplitHold(context.Background(), id, false))
+	require.Eventually(t, func() bool { return !orch.Snapshot().SplitHolds[id] }, 5*time.Second, 2*time.Millisecond)
 }
 
 // eventuallyReason waits until the parent's ineligible reason satisfies ok.
@@ -430,7 +448,7 @@ func TestPlanSplitRetriesAFailedHoldWriteLocal(t *testing.T) {
 
 	// A restart: a new orchestrator seeded from the plan files holds it
 	// from its first tick, before any split event.
-	restarted, restartedReason := startHoldOrch(t, svc)
+	restarted, restartedReason := startHoldOrch(t, svc) // waits for its first snapshot
 	assert.True(t, restarted.Snapshot().SplitHolds["ITX-1"], "seeded from disk")
 	assert.Equal(t, orchestrator.IneligibleSplitHoldPending, restartedReason(*parent))
 
@@ -578,14 +596,14 @@ func TestPlanSplitHoldsTheParentFromTheStart(t *testing.T) {
 	orch, reasonOf := startHoldOrch(t, svc)
 	var seen []string
 	hc.before = func(call int) {
-		require.Eventually(t, func() bool { return orch.Snapshot().SplitHolds["PAR-1"] }, 2*time.Second, 5*time.Millisecond,
-			"create %d: the parent is already held", call)
+		holdBarrier(t, orch) // every hold decision sent so far is applied
+		assert.True(t, orch.Snapshot().SplitHolds["PAR-1"], "create %d: the parent is held", call)
 		seen = append(seen, reasonOf(parent))
 	}
 	_, err := svc.SplitPlan(context.Background(), "PAR-1", nil, true)
 	require.ErrorIs(t, err, issueplan.ErrSplitIncomplete)
 	assert.Equal(t, []string{orchestrator.IneligibleSplitHoldPending}, seen, "held during the create whose hold write fails")
-	time.Sleep(50 * time.Millisecond) // let a wrong release land, if one were sent
+	holdBarrier(t, orch)
 	assert.True(t, orch.Snapshot().SplitHolds["PAR-1"], "ended owing a hold write: still held")
 
 	seen = nil
@@ -594,8 +612,8 @@ func TestPlanSplitHoldsTheParentFromTheStart(t *testing.T) {
 	require.Len(t, p.Children, 3)
 	assert.Equal(t, []string{orchestrator.IneligibleSplitHoldPending, orchestrator.IneligibleSplitHoldPending}, seen,
 		"held during the creates of the continued split, after the owed write landed too")
-	require.Eventually(t, func() bool { return !orch.Snapshot().SplitHolds["PAR-1"] }, 2*time.Second, 5*time.Millisecond,
-		"nothing owed: released")
+	holdBarrier(t, orch)
+	assert.False(t, orch.Snapshot().SplitHolds["PAR-1"], "nothing owed: released")
 }
 
 // errHoldDown is the tracker cause TestFinishChildKeepsTheTrackerCause
@@ -636,4 +654,157 @@ func (l *linkHook) LinkIssue(ctx context.Context, issueID, source string, in tra
 		return l.onLink()
 	}
 	return l.partialCreator.LinkIssue(ctx, issueID, source, in, parts)
+}
+
+// blockingCreator blocks the create of call blockAt until release closes,
+// after closing reached.
+type blockingCreator struct {
+	*failingCreator
+	blockAt          int
+	reached, release chan struct{}
+}
+
+func (b *blockingCreator) CreateIssue(ctx context.Context, source string, in tracker.NewIssue) (*domain.Issue, error) {
+	if b.calls+1 == b.blockAt {
+		close(b.reached)
+		<-b.release
+	}
+	return b.failingCreator.CreateIssue(ctx, source, in)
+}
+
+// TestSplitHoldDecisionsCannotArriveOutOfOrder: a DiscardPlan during a
+// split decides "held" (the split is running) while the split then ends
+// and decides "released". Decision and send happen under one lock, so the
+// discard's held cannot land after the split's release: the parent of a
+// discarded plan ends unheld. The hook stalls the discard between its
+// decision and its send, the moment the old code raced in.
+func TestSplitHoldDecisionsCannotArriveOutOfOrder(t *testing.T) {
+	parent := domain.Issue{ID: "parent", Identifier: "PAR-1", Title: "Fix retries", State: "Backlog"}
+	svc, fc := newSplitServiceWith(t, parent, nil)
+	bc := &blockingCreator{failingCreator: fc, blockAt: 3, reached: make(chan struct{}), release: make(chan struct{})}
+	svc.tracker = bc
+	orch, _ := startHoldOrch(t, svc)
+
+	splitDone := make(chan struct{})
+	go func() {
+		defer close(splitDone)
+		_, _ = svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	}()
+	<-bc.reached // the split is running, inside its last create
+
+	var first atomic.Bool // not sync.Once: a second caller must not wait on the first
+	svc.holdDecided = func(id string, held bool) {
+		if id != "PAR-1" || !held || !first.CompareAndSwap(false, true) {
+			return
+		}
+		// The discard's decision: held, the split is running.
+		close(bc.release)
+		select { // give the split time to end (and, unserialised, to release)
+		case <-splitDone:
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	require.NoError(t, svc.DiscardPlan("PAR-1"))
+	<-splitDone
+	svc.holdDecided = nil
+	holdBarrier(t, orch)
+	_, exists, err := svc.store.Load("PAR-1")
+	require.NoError(t, err)
+	if exists { // the ending split re-saves its record; it owes no hold write
+		p, _, _ := svc.store.Load("PAR-1")
+		require.False(t, issueplan.HoldPending(p))
+	}
+	assert.False(t, orch.Snapshot().SplitHolds["PAR-1"], "the last decision sent is the newest: released")
+}
+
+// TestSplitHoldSurvivesAFailedPlanWrite: a sub-issue whose hold write failed
+// could not be recorded because the plan store write failed too; the plan
+// file cannot say a hold is owed, yet the parent stays held after the split
+// ends, and the error carries both causes. A later split that finishes
+// owing nothing releases it.
+func TestSplitHoldSurvivesAFailedPlanWrite(t *testing.T) {
+	parent := domain.Issue{ID: "parent", Identifier: "PAR-1", Title: "Fix retries", State: "Backlog"}
+	svc, fc := newSplitServiceWith(t, parent, nil)
+	pc := &partialCreator{failingCreator: fc, partial: map[int]bool{1: true}}
+	hc := &hookCreator{partialCreator: pc}
+	svc.tracker = hc
+	orch, _ := startHoldOrch(t, svc)
+	dir := svc.store.Dir()
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	hc.before = func(call int) {
+		if call == 1 {
+			require.NoError(t, os.Chmod(dir, 0o500)) // the child's record cannot be written
+		}
+	}
+	_, err := svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	require.Error(t, err)
+	var fe *tracker.FollowUpError
+	assert.ErrorAs(t, err, &fe, "the tracker cause is kept beside the store error")
+	p, _, err2 := svc.store.Load("PAR-1")
+	require.NoError(t, err2)
+	assert.False(t, issueplan.HoldPending(p), "the plan file does not record the owed write")
+	holdBarrier(t, orch)
+	assert.True(t, orch.Snapshot().SplitHolds["PAR-1"], "yet the parent stays held")
+
+	require.NoError(t, os.Chmod(dir, 0o700))
+	hc.before = nil
+	pc.partial = nil
+	_, err = svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	require.NoError(t, err)
+	holdBarrier(t, orch)
+	assert.False(t, orch.Snapshot().SplitHolds["PAR-1"], "a split that finished owing nothing releases it")
+}
+
+// TestSplitRefusedWhenTheHoldCannotBeRecorded: under hold, a split asked
+// for before the orchestrator runs (the dashboard serves before Run) is
+// refused before any tracker write; under run it goes ahead.
+func TestSplitRefusedWhenTheHoldCannotBeRecorded(t *testing.T) {
+	parent := domain.Issue{ID: "parent", Identifier: "PAR-1", Title: "Fix retries", State: "Backlog"}
+	svc, fc := newSplitServiceWith(t, parent, nil)
+	svc.cfg.Workspace.Root = t.TempDir()
+	svc.orch = orchestrator.New(svc.cfg, svc.tracker, nil, workspace.NewManager(svc.cfg)) // not running
+	_, err := svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	require.ErrorIs(t, err, errSplitHoldUnavailable)
+	assert.Zero(t, fc.calls, "no tracker write")
+	p, _, _ := svc.store.Load("PAR-1")
+	assert.Equal(t, issueplan.StatusDraft, p.Status, "the plan is untouched")
+
+	svc.cfg.Agent.PlanSplit.ParentAfterSplit = config.PlanSplitParentRun
+	_, err = svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	require.NoError(t, err, "nothing to hold under run")
+}
+
+// TestRefreshSplitHoldFailsClosedOnAnUnreadablePlan: a parent whose plan
+// file cannot be read is held; a readable plan owing nothing releases it.
+func TestRefreshSplitHoldFailsClosedOnAnUnreadablePlan(t *testing.T) {
+	parent := domain.Issue{ID: "parent", Identifier: "PAR-1", Title: "Fix retries", State: "Backlog"}
+	svc, _ := newSplitServiceWith(t, parent, nil)
+	orch, _ := startHoldOrch(t, svc)
+	path := filepath.Join(svc.store.Dir(), "PAR-1.json")
+	good, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte("{not json"), 0o600))
+	require.True(t, svc.refreshSplitHold("PAR-1"))
+	holdBarrier(t, orch)
+	assert.True(t, orch.Snapshot().SplitHolds["PAR-1"])
+
+	require.NoError(t, os.WriteFile(path, good, 0o600))
+	require.True(t, svc.refreshSplitHold("PAR-1"))
+	holdBarrier(t, orch)
+	assert.False(t, orch.Snapshot().SplitHolds["PAR-1"])
+}
+
+// TestDiscardReleasesAFailedWriteHold: discarding the plan drops a hold
+// kept for a plan write that failed; the operator dropped the split.
+func TestDiscardReleasesAFailedWriteHold(t *testing.T) {
+	parent := domain.Issue{ID: "parent", Identifier: "PAR-1", Title: "Fix retries", State: "Backlog"}
+	svc, _ := newSplitServiceWith(t, parent, nil)
+	orch, _ := startHoldOrch(t, svc)
+	svc.setHoldWriteFailed("PAR-1", true)
+	require.True(t, svc.refreshSplitHold("PAR-1"))
+	holdBarrier(t, orch)
+	require.True(t, orch.Snapshot().SplitHolds["PAR-1"])
+	require.NoError(t, svc.DiscardPlan("PAR-1"))
+	holdBarrier(t, orch)
+	assert.False(t, orch.Snapshot().SplitHolds["PAR-1"])
 }
