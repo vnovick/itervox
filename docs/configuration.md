@@ -164,11 +164,22 @@ reading as queued work:
   A failed write is logged, recorded under Recent failures and in the feed
   (`label_transition`, `failed`, once per entry), and retried with backoff
   (30 seconds, doubling, at most an hour) until it lands or the issue moves
-  on; it is never dropped silently. The ledger survives a restart: an applied
-  transition is not written again, and an owed one is still applied.
+  on. After 24 failed attempts (about 18 hours) or 7 days it is abandoned:
+  logged as an error, recorded under Recent failures and in the feed
+  (`abandoned`); never dropped silently. The ledger survives a restart: an
+  applied transition is not written again, and an owed one is still applied.
+  An issue the by-ID read does not return goes to the back of the next read
+  and, with nothing owed, is no longer watched after 5 such reads in a row.
 - **Audit.** Every applied edit is a `label_transition` event in the feed
-  (`Done: -itervox-compatible +itervox-built`), shown by `itervox watch`, and
-  a line in the issue's log.
+  (`Done: -itervox-compatible +itervox-built`), shown by `itervox watch`, a
+  line in the issue's log, and a **Label transitions** entry in the issue's
+  evidence report (`GET /api/v1/issues/{identifier}/evidence`, `itervox
+  evidence`). The per-run activity audit (`agent.activity_audit`) records an
+  agent process's commands and files, so a daemon write is not in it.
+- **`itervox run`.** The run's issue is managed; a move the run made into a
+  transition's state is applied before the run exits (at most 30 seconds
+  after it settles). An edit it could not write is a summary warning, and
+  with `--log-dir` the next run sharing the directory retries it.
 - `itervox doctor` lists the transitions and names any label they add or
   remove that the tracker does not have.
 

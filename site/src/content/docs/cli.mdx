@@ -82,7 +82,7 @@ created (or continued from `origin`) in place. When the checkout has an `origin`
 | `--approve CMD` | Allow this [guardrail approval command](/guides/guardrails/) for this run only (the command an earlier run named when it exited `3`): it runs once, a second attempt in the same run is refused, and every other approval command is still refused. It changes no policy file |
 | `--timeout DUR` | Cap the whole run; the agent turn timeout is lowered below it. Default: no cap |
 | `--json` | Print one JSON object instead of the Markdown summary |
-| `--log-dir DIR` | Write redacted logs: `itervox.log`, the per-issue logs under `issues/`, and the spend ledger `issue_spend.json` (so `agent.budget` counts across runs that share the directory) |
+| `--log-dir DIR` | Write redacted logs: `itervox.log`, the per-issue logs under `issues/`, and the spend ledger `issue_spend.json` (so `agent.budget` counts across runs that share the directory), and the label transitions' ledger `label_transitions.json` (a label edit a run could not write is retried by the next run that shares the directory) |
 | `--verbose` | DEBUG-level logs |
 
 | Exit code | Meaning |
@@ -92,6 +92,8 @@ created (or continued from `origin`) in place. When the checkout has an `origin`
 | `3` | Needs input: a question (posted on the issue and committed as a handoff on the pushed branch) or a guardrail approval, which fails closed in a run |
 | `4` | Budget exceeded (`agent.budget`) |
 | `5` | Configuration error |
+
+With [`tracker.label_transitions`](/configuration/#label-transitions), the run's issue is managed: when the run moved it into a transition's state (its `completion_state`, an agent's move), the run applies the label edit before it exits, waiting at most 30 seconds after the run settles. An edit it could not write is a warning in the summary; it never changes the exit code.
 
 The summary (issue, branch, PR link, turns, tokens, cost, reviewer verdicts,
 and on exit `3` the question and how to answer it) goes to stdout and is

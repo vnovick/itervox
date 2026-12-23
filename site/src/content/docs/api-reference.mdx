@@ -683,7 +683,7 @@ endpoint.
 | `session_stopped` | An operator stopped a session from the Sessions panel (the identifier is the session id) | `backend`, `outcome` (`stopped`, `killed`, `interrupted`), `reason` (the mode), `via` |
 | `session_interrupt_sent` | An operator's Stop sent Esc to a hand-started omp session; omp keeps running and the turn may not have stopped | `backend`, `outcome` (`interrupt_sent`), `reason`, `via` |
 | `egress_refused` | A sandboxed run's egress proxy (`agent.egress: allowlist`) refused a connection; once per destination per run | `runId`, `kind` (`not_allowed`, `push_remote`, `local_address`, `bad_request`), `reason` (the destination `host:port`, never a URL) |
-| `label_transition` | `tracker.label_transitions` (#368): the daemon edited an issue's labels itself (`applied`), or the first write for an entry into the state failed and is being retried (`failed`) | `outcome` (`applied`, `failed`), `reason` (the state and labels, `Done: -itervox-compatible +itervox-built`) |
+| `label_transition` | `tracker.label_transitions` (#368): the daemon edited an issue's labels itself (`applied`), the first write for an entry into the state failed and is being retried (`failed`), or it gave up after repeated failures (`abandoned`) | `outcome` (`applied`, `failed`, `abandoned`), `reason` (`Done: -itervox-compatible +itervox-built`), `state`, `added`, `removed` |
 | `needs_person` | A needs-person item was raised: a [PR lane](/guides/automations/#pr-lanes)'s kind reached its round cap, or a run's final message had the needs-person marker. Once per item | `kind` (the capped kind, or the marker's), `prUrl`, `runId` (a run's item), `mention` (whom [`needs_person.kinds`](/configuration/#needs_person) names for the kind); never the item's text |
 
 Payloads are small and structured. They never contain agent output, prompt
@@ -2246,6 +2246,8 @@ report is not wired.
    {"at": "2026-11-20T11:05:00Z", "kind": "guardrail", "decision": "pending", "runId": "run-3", "pathsTotal": 4}],
  "pullRequests": [{"url": "https://github.com/o/r/pull/9", "branch": "eng-7", "state": "merged",
                    "recordedAt": "2026-11-20T10:00:00Z", "mergedAt": "2026-11-20T10:20:00Z"}],
+ "labelTransitions": [{"at": "2026-11-20T10:25:00Z", "state": "Done", "outcome": "applied",
+                       "added": ["itervox-built"], "removed": ["itervox-compatible"]}],
  "limits": {"feedSince": "2026-11-14T08:00:00Z", "feedMaxAgeHours": 168, "historyRuns": 2,
             "reviewsSessionOnly": true}}
 ```
@@ -2259,6 +2261,7 @@ report is not wired.
 | `approvals[].decision` | `approved`, `rejected`, `answered`, `dismissed`, or `pending` for the request still waiting (always last). |
 | `approvals[].via` | `dashboard` (also the Mac app and the terminal commands), `slack`, `tracker`, `dismiss`, or `agent` for an agent's relayed answer. |
 | `pullRequests[].state` | `merged` when this daemon saw the merge (`pr_merged`), else `recorded`. |
+| `labelTransitions[]` | The label edits the daemon made itself (`tracker.label_transitions`, from the feed): the state entered, the labels added and removed, and `outcome` `applied`, `failed` (an entry's first failure; retried) or `abandoned` (given up). |
 | `limits` | How far back the sources reach: the oldest feed event (approvals, refusals and merges come from the feed), the feed's age window, how many of the issue's runs the history holds, and whether reviewer verdicts are session-only. |
 
 #### `GET /api/v1/steering/phrases`

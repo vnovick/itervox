@@ -981,7 +981,7 @@ endpoint.
 | `review_comment_posted` | An operator's line comment went to the running agent (`via: "agent"`) or the PR (`via: "github"`) (#238) | `via`, `runId` or `prUrl` |
 | `pr_review_submitted_by_operator` | An operator submitted a PR review from the dashboard (#238) | `prUrl`, `verdict` (`approve`, `request_changes`, `comment`), `count` |
 | `egress_refused` | A sandboxed run's egress proxy (`agent.egress: allowlist`) refused a connection; once per destination per run | `runId`, `kind` (`not_allowed`, `push_remote`, `local_address`, `bad_request`), `reason` (the destination `host:port`, never a URL) |
-| `label_transition` | `tracker.label_transitions` (#368): the daemon edited an issue's labels itself (`applied`), or the first write for an entry into the state failed and is being retried (`failed`) | `outcome` (`applied`, `failed`), `reason` (the state and labels, `Done: -itervox-compatible +itervox-built`) |
+| `label_transition` | `tracker.label_transitions` (#368): the daemon edited an issue's labels itself (`applied`), the first write for an entry into the state failed and is being retried (`failed`), or it gave up after repeated failures (`abandoned`) | `outcome` (`applied`, `failed`, `abandoned`), `reason` (`Done: -itervox-compatible +itervox-built`), `state`, `added`, `removed` |
 | `needs_person` | A needs-person item was raised (#389): a PR lane's kind reached its round cap, or (#387) a run's final message had the needs-person marker. Once per item | `kind` (the capped kind, or the marker's), `prUrl`, `runId` (a run's item), `mention` (whom `needs_person.kinds` names for the kind); never the item's text |
 
 Payloads are small and structured. They never contain agent output, prompt
@@ -2397,6 +2397,9 @@ event feed, the pending input request and the managed PRs. It holds hashes,
 ids, names, counts and outcomes, never prompt text, agent output, findings,
 pushed paths or command lines. Below operator `runs[].steers[].text` and
 `approvals[].actor` are left out; admins also get `approvals[].actorName`.
+`labelTransitions[]` (#368) lists the label edits the daemon made itself
+(`at`, `state`, `outcome` `applied`/`failed`/`abandoned`, `added`,
+`removed`), from the feed.
 `503 not_supported` when it is not wired.
 
 #### `GET /api/v1/steering/phrases`

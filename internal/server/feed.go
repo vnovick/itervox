@@ -75,6 +75,12 @@ type FeedPayload struct {
 	Files         []string `json:"files,omitempty"`
 	RunIDs        []string `json:"runIds,omitempty"`
 	PossiblyAgent bool     `json:"possiblyAgent,omitempty"`
+	// State, Added and Removed describe a label transition
+	// (label_transition, #368): the state entered and the label names
+	// the daemon added and removed.
+	State   string   `json:"state,omitempty"`
+	Added   []string `json:"added,omitempty"`
+	Removed []string `json:"removed,omitempty"`
 }
 
 // FeedEvent is one feed entry of GET /api/v1/feed.

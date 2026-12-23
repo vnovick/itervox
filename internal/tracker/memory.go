@@ -38,8 +38,9 @@ type MemoryTracker struct {
 
 	// labelEdits counts EditIssueLabels calls that changed an issue;
 	// labelEditErr fails EditIssueLabels alone (FailLabelEdits).
-	labelEdits   int
-	labelEditErr error
+	labelEdits     int
+	labelEditCalls int
+	labelEditErr   error
 }
 
 // NewMemoryTracker constructs a MemoryTracker with the given issues and state config.
@@ -353,6 +354,7 @@ var _ LabelEditor = (*MemoryTracker)(nil)
 func (m *MemoryTracker) EditIssueLabels(_ context.Context, issueID string, add, remove []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.labelEditCalls++
 	if m.injectedError != nil {
 		return m.injectedError
 	}
@@ -378,6 +380,14 @@ func (m *MemoryTracker) FailLabelEdits(err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.labelEditErr = err
+}
+
+// LabelEditCalls reports every EditIssueLabels call, a no-op or failed
+// one included (a duplicate write shows here, not in LabelEdits).
+func (m *MemoryTracker) LabelEditCalls() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.labelEditCalls
 }
 
 // LabelEdits reports how many EditIssueLabels calls changed an issue.

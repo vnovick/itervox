@@ -57,9 +57,12 @@ func TestStoreEditIssueLabelsFailureLeavesCopy(t *testing.T) {
 	require.Error(t, tr.(tracker.LabelEditor).EditIssueLabels(ctx, "1", []string{"itervox-built"}, []string{"itervox-compatible"}))
 	all, err := tr.FetchIssuesByStates(ctx, board)
 	require.NoError(t, err)
+	var got *domain.Issue
 	for _, i := range all {
 		if i.ID == "1" {
-			assert.Equal(t, []string{"itervox-compatible"}, i.Labels)
+			got = &i
 		}
 	}
+	require.NotNil(t, got, "the issue is still in the store's copy")
+	assert.Equal(t, []string{"itervox-compatible"}, got.Labels)
 }

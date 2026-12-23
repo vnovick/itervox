@@ -154,6 +154,19 @@
       "mergedAt": "2026-05-25T13:00:00Z"
     }
   ],
+  "labelTransitions": [
+    {
+      "at": "2026-05-25T12:00:00Z",
+      "state": "Done",
+      "outcome": "applied",
+      "added": [
+        "itervox-built"
+      ],
+      "removed": [
+        "itervox-compatible"
+      ]
+    }
+  ],
   "limits": {
     "feedSince": "2026-05-25T12:00:00Z",
     "feedMaxAgeHours": 168,

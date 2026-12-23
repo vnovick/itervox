@@ -3102,6 +3102,16 @@ export const EvidenceReportSchema = z.object({
     })
     .optional(),
   approvals: evidenceList(EvidenceApprovalSchema),
+  // #368: the label edits the daemon made itself (tracker.label_transitions).
+  labelTransitions: evidenceList(
+    z.object({
+      at: z.string(),
+      state: z.string(),
+      outcome: z.string(),
+      added: evidenceList(z.string()),
+      removed: evidenceList(z.string()),
+    }),
+  ),
   pullRequests: evidenceList(
     z.object({
       url: z.string(),

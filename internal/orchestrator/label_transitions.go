@@ -69,6 +69,9 @@ const (
 	labelSuperseded = "superseded"
 	labelDropped    = "dropped"
 	labelFailed     = "failed"
+	// labelAbandoned: a failing edit past labelMaxAttempts or
+	// labelMaxOwedAge, given up (and reported).
+	labelAbandoned = "abandoned"
 )
 
 const (
@@ -94,6 +97,15 @@ const (
 	// labelApplyParallel bounds the applies in flight at once, so a burst
 	// of transitions never spends the tracker's budget in one tick.
 	labelApplyParallel = 8
+	// labelMissedReadsLimit stops watching an issue (with nothing owed) the
+	// by-ID read did not return this many times in a row.
+	labelMissedReadsLimit = 5
+	// labelMaxAttempts and labelMaxOwedAge bound a failing edit: past
+	// either it is abandoned (logged, recorded in RecentFailures and the
+	// feed), never retried forever. With the backoff, 24 attempts span
+	// about 18 hours.
+	labelMaxAttempts = 24
+	labelMaxOwedAge  = 7 * 24 * time.Hour
 )
 
 // LabelWatch is one watched issue (#368). A value type: maps.Clone copies
@@ -119,6 +131,9 @@ type LabelWatch struct {
 	// AppliedState and AppliedAt record the last transition written.
 	AppliedState string    `json:"applied_state,omitempty"`
 	AppliedAt    time.Time `json:"applied_at,omitzero"`
+	// MissedReads counts the by-ID reads in a row that did not return the
+	// issue.
+	MissedReads int `json:"missed_reads,omitempty"`
 
 	// applyingSince is set while an apply is in flight. Not persisted:
 	// after a restart nothing is in flight.
@@ -127,6 +142,7 @@ type LabelWatch struct {
 
 // labelWatchRead is the payload of EventLabelWatchRead.
 type labelWatchRead struct {
+	ids    []string
 	issues []domain.Issue
 	err    error
 }
@@ -294,7 +310,7 @@ func (o *Orchestrator) makeRoomInLabelWatch(state *State, now time.Time) bool {
 func labelWatchReadTargets(state *State, inPoll func(id string) bool) []string {
 	var ids []string
 	for id, w := range state.LabelWatch {
-		if inPoll(id) || isTerminalState(w.State, *state) {
+		if _, running := state.Running[id]; running || inPoll(id) || isTerminalState(w.State, *state) {
 			continue
 		}
 		ids = append(ids, id)
@@ -338,7 +354,7 @@ func (o *Orchestrator) maybeReadLabelWatch(state *State, polled []domain.Issue, 
 		ctx, cancel := context.WithTimeout(context.Background(), labelTrackerTimeout)
 		defer cancel()
 		issues, err := tr.FetchIssueStatesByIDs(ctx, ids)
-		o.sendLabelEvent(OrchestratorEvent{Type: EventLabelWatchRead, labelRead: &labelWatchRead{issues: issues, err: err}})
+		o.sendLabelEvent(OrchestratorEvent{Type: EventLabelWatchRead, labelRead: &labelWatchRead{ids: ids, issues: issues, err: err}})
 	}, o.withPanicFailure("label-watch-read", "", nil))
 }
 
@@ -346,6 +362,9 @@ func (o *Orchestrator) maybeReadLabelWatch(state *State, polled []domain.Issue, 
 func (o *Orchestrator) labelReadInterval() time.Duration {
 	if o.labelReadEvery > 0 {
 		return o.labelReadEvery
+	}
+	if o.oneShot != nil {
+		return 0 // `itervox run`: its one issue, read on every poll until it settles
 	}
 	return labelWatchReadInterval
 }
@@ -364,10 +383,41 @@ func (o *Orchestrator) handleLabelWatchRead(state *State, ev OrchestratorEvent, 
 		return
 	}
 	changed := false
+	returned := make(map[string]struct{}, len(ev.labelRead.issues))
 	for _, iss := range ev.labelRead.issues {
+		returned[iss.ID] = struct{}{}
+		if w, ok := state.LabelWatch[iss.ID]; ok && w.MissedReads > 0 {
+			w.MissedReads = 0
+			state.LabelWatch[iss.ID] = w
+			changed = true
+		}
 		if o.observeLabelState(state, iss.ID, iss.Identifier, iss.State, now) {
 			changed = true
 		}
+	}
+	// An issue the read asked for and did not get is not proof of deletion
+	// (an adapter leaves out deleted, transferred and malformed IDs alike),
+	// but it goes to the back of the queue so it cannot starve the others,
+	// and after labelMissedReadsLimit reads in a row it is no longer watched
+	// (an owed edit is settled by its own attempts, labelGiveUp).
+	for _, id := range ev.labelRead.ids {
+		if _, ok := returned[id]; ok {
+			continue
+		}
+		w, ok := state.LabelWatch[id]
+		if !ok {
+			continue
+		}
+		w.SeenAt = now
+		w.MissedReads++
+		changed = true
+		if w.MissedReads >= labelMissedReadsLimit && w.Owed == "" {
+			delete(state.LabelWatch, id)
+			slog.Warn("label transition: issue no longer watched; the tracker did not return it",
+				"identifier", w.Identifier, "reads", w.MissedReads)
+			continue
+		}
+		state.LabelWatch[id] = w
 	}
 	if changed {
 		o.saveLabelWatch(state)
@@ -514,7 +564,7 @@ func (o *Orchestrator) handleLabelTransitionSettled(state *State, ev Orchestrato
 		if o.logBuf != nil {
 			o.logBuf.Add(w.Identifier, makeBufLine("INFO", "labels: "+summary+" (label transition)"))
 		}
-		o.emitFeed(state, FeedLabelTransition, w.Identifier, FeedPayload{Outcome: labelApplied, Reason: summary})
+		o.emitFeed(state, FeedLabelTransition, w.Identifier, labelFeedPayload(labelApplied, summary, s))
 	case labelSuperseded, labelDropped:
 		w.Owed, w.OwedAt, w.Attempts, w.NextAttemptAt, w.LastError = "", time.Time{}, 0, time.Time{}, ""
 		state.LabelWatch[s.issueID] = w
@@ -538,13 +588,42 @@ func (o *Orchestrator) handleLabelTransitionSettled(state *State, ev Orchestrato
 			Kind: FailureKindTrackerWrite, Identifier: w.Identifier, Source: "label_transition", Message: msg,
 		}, now)
 		if w.Attempts == 1 {
-			o.emitFeed(state, FeedLabelTransition, w.Identifier, FeedPayload{Outcome: labelFailed, Reason: summary})
+			o.emitFeed(state, FeedLabelTransition, w.Identifier, labelFeedPayload(labelFailed, summary, s))
+		}
+		if w.Attempts >= labelMaxAttempts || now.Sub(w.OwedAt) > labelMaxOwedAge {
+			o.abandonLabelTransition(state, s, w, msg, summary, now)
 		}
 	}
 	o.saveLabelWatch(state)
 	if o.OnStateChange != nil {
 		o.OnStateChange()
 	}
+}
+
+// labelFeedPayload is a label_transition feed event's payload: the
+// outcome, the summary line, and the state and labels as fields (the
+// evidence report reads them).
+func labelFeedPayload(outcome, summary string, s *labelSettle) FeedPayload {
+	return FeedPayload{Outcome: outcome, Reason: summary, State: s.owed,
+		Added: slices.Clone(s.add), Removed: slices.Clone(s.remove)}
+}
+
+// abandonLabelTransition gives up a failing edit: the entry stops owing it
+// (so the cap and the retention prune bound it again), and the give-up is
+// logged as an error, recorded in RecentFailures and in the feed. A later
+// entry into the state owes the edit again. Event loop only.
+func (o *Orchestrator) abandonLabelTransition(state *State, s *labelSettle, w LabelWatch, msg, summary string, now time.Time) {
+	attempts := w.Attempts
+	w.Owed, w.OwedAt, w.NextAttemptAt = "", time.Time{}, time.Time{}
+	w.Attempts = 0
+	state.LabelWatch[s.issueID] = w
+	slog.Error("label transition: abandoned after repeated failures", "identifier", w.Identifier,
+		"labels", summary, "attempts", attempts, "error", s.err)
+	appendRecentFailure(state, FailureRecord{
+		Kind: FailureKindTrackerWrite, Identifier: w.Identifier, Source: "label_transition",
+		Message: fmt.Sprintf("abandoned after %d attempts: %s", attempts, msg),
+	}, now)
+	o.emitFeed(state, FeedLabelTransition, w.Identifier, labelFeedPayload(labelAbandoned, summary, s))
 }
 
 // saveLabelWatch persists a clone of the ledger. Event loop.

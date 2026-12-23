@@ -82,6 +82,26 @@ function PullRequests({ pullRequests }: Pick<EvidenceReport, 'pullRequests'>) {
   );
 }
 
+/** The label edits the daemon made itself (#368): state, labels, outcome. */
+function LabelTransitions({ labelTransitions }: Pick<EvidenceReport, 'labelTransitions'>) {
+  return (
+    <ul className="space-y-1 text-xs">
+      {labelTransitions.map((l) => (
+        <li key={`${l.at}-${l.state}-${l.outcome}`} data-testid="evidence-label-transition">
+          <span className="text-theme-text font-medium">On {l.state}</span>{' '}
+          <span className="font-mono">
+            {[...l.removed.map((r) => `-${r}`), ...l.added.map((a) => `+${a}`)].join(' ')}
+          </span>{' '}
+          <span className={`pill pill-sm ${l.outcome === 'applied' ? 'pill-ok' : 'pill-danger'}`}>
+            {l.outcome}
+          </span>{' '}
+          <span className="text-theme-muted">{evidenceTime(l.at)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * The issue's evidence report (lazy tab): what ran, what was checked, who
  * approved, and the PRs. Read-only; the daemon has redacted it for the
@@ -127,6 +147,11 @@ export default function IssueEvidenceTab({
       <Section title="Pull requests" count={data.pullRequests.length}>
         <PullRequests pullRequests={data.pullRequests} />
       </Section>
+      {data.labelTransitions.length > 0 && (
+        <Section title="Label transitions" count={data.labelTransitions.length}>
+          <LabelTransitions labelTransitions={data.labelTransitions} />
+        </Section>
+      )}
       <p className="text-theme-muted text-[11px]">
         {since ? `Approvals, refusals and merges since ${evidenceTime(since)} UTC. ` : ''}
         Shown as {withArticle(data.scope)} sees it.{' '}

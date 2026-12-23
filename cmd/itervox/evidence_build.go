@@ -120,6 +120,7 @@ func buildIssueEvidence(in evidenceInputs) server.EvidenceReport {
 		oldest := s.Feed[0].TS
 		rep.Limits.FeedSince = &oldest
 	}
+	rep.LabelTransitions = []server.EvidenceLabelTransition{}
 	for _, ev := range s.Feed {
 		if ev.Identifier != id {
 			continue
@@ -149,6 +150,9 @@ func buildIssueEvidence(in evidenceInputs) server.EvidenceReport {
 			prs.add(p.PRURL, "", nil)
 		case orchestrator.FeedPRMerged:
 			prs.merged(p.PRURL, ev.TS)
+		case orchestrator.FeedLabelTransition: // #368
+			rep.LabelTransitions = append(rep.LabelTransitions, server.EvidenceLabelTransition{At: ev.TS,
+				State: p.State, Outcome: p.Outcome, Added: slices.Clone(p.Added), Removed: slices.Clone(p.Removed)})
 		}
 	}
 	prs.applyOutcomes(s.PROutcomes, id)

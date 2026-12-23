@@ -154,6 +154,12 @@ type FeedPayload struct {
 	Files         []string `json:"files,omitempty"`
 	RunIDs        []string `json:"runIds,omitempty"`
 	PossiblyAgent bool     `json:"possiblyAgent,omitempty"`
+	// State, Added and Removed describe a label transition
+	// (label_transition, #368): the state entered and the label names
+	// the daemon added and removed.
+	State   string   `json:"state,omitempty"`
+	Added   []string `json:"added,omitempty"`
+	Removed []string `json:"removed,omitempty"`
 }
 
 // FeedEvent is one feed entry. Seq increases by one per event and never
@@ -194,6 +200,8 @@ func sanitizeFeedEvent(ev FeedEvent) FeedEvent {
 		*f = sanitizeFailureField(*f)
 	}
 	p.Files, p.RunIDs = sanitizeFeedList(p.Files), sanitizeFeedList(p.RunIDs)
+	p.State = sanitizeFailureField(p.State)
+	p.Added, p.Removed = sanitizeFeedList(p.Added), sanitizeFeedList(p.Removed)
 	p.PRURL = sanitizeFailureMessage(p.PRURL)
 	p.Reason = sanitizeFailureMessage(p.Reason)
 	return ev

@@ -2,8 +2,10 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -89,13 +91,19 @@ func managedRunFinished(o *Orchestrator, ident string) bool {
 // issue that moves to Done gets itervox-compatible removed and
 // itervox-built added with no agent run; an unmanaged issue with the same
 // label moving to Done is unchanged; a managed issue moving to Canceled is
-// unchanged.
+// unchanged. ENG-2 sits in Todo, offered by every poll but held from
+// dispatch by a blocker, and an only_managed: false entry for another
+// state makes the daemon watch it: the only_managed Done swap must still
+// skip it.
 func TestLabelTransitionManagedIssueToDone(t *testing.T) {
-	cfg := labelCfg(doneSwap())
+	cfg := labelCfg(doneSwap(), config.LabelTransition{OnState: "Archived", Add: []string{"archived"}, OnlyManaged: false})
+	blocker, blockerState := "ENG-99", "Backlog"
+	unmanaged := labelIssue("id2", "ENG-2", "Todo")
+	unmanaged.BlockedBy = []domain.BlockerRef{{Identifier: &blocker, State: &blockerState}}
 	mt := tracker.NewMemoryTracker([]domain.Issue{
 		labelIssue("id1", "ENG-1", "Todo"),
 		labelIssue("id3", "ENG-3", "Todo"),
-		labelIssue("id2", "ENG-2", "In Review"), // never dispatched: unmanaged
+		unmanaged, // polled, never dispatched: unmanaged
 	}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
 	o, runner, _ := startLabelOrch(t, cfg, mt, filepath.Join(t.TempDir(), "label_transitions.json"))
 
@@ -103,8 +111,10 @@ func TestLabelTransitionManagedIssueToDone(t *testing.T) {
 		10*time.Second, 10*time.Millisecond, "both managed issues run once")
 	require.Eventually(t, func() bool {
 		s := o.Snapshot()
-		return s.LabelWatch["id1"].State == "In Review" && s.LabelWatch["id3"].State == "In Review"
-	}, 5*time.Second, 10*time.Millisecond, "the watched issues are seen in review")
+		return s.LabelWatch["id1"].State == "In Review" && s.LabelWatch["id3"].State == "In Review" &&
+			s.LabelWatch["id2"].State == "Todo"
+	}, 5*time.Second, 10*time.Millisecond, "the watched issues are seen in review, the unmanaged one in Todo")
+	require.False(t, o.Snapshot().LabelWatch["id2"].Managed, "ENG-2 was never dispatched")
 	turns := runner.turns.Load()
 
 	mt.SetIssueState("id1", "Done")
@@ -115,21 +125,23 @@ func TestLabelTransitionManagedIssueToDone(t *testing.T) {
 		l := labelsOf(t, mt, "id1")
 		return len(l) == 1 && l[0] == "itervox-built"
 	}, 5*time.Second, 10*time.Millisecond, "the managed Done issue's labels are swapped")
-	require.Eventually(t, func() bool { return o.Snapshot().LabelWatch["id3"].State == "Canceled" },
-		5*time.Second, 10*time.Millisecond, "the canceled issue's move is seen")
+	require.Eventually(t, func() bool {
+		s := o.Snapshot()
+		return s.LabelWatch["id3"].State == "Canceled" && s.LabelWatch["id2"].State == "Done"
+	}, 5*time.Second, 10*time.Millisecond, "the canceled and the unmanaged issues' moves are seen")
 	time.Sleep(150 * time.Millisecond) // several more ticks and reads
 
 	assert.Equal(t, []string{"itervox-compatible"}, labelsOf(t, mt, "id3"), "Canceled does not apply a Done transition")
 	assert.Equal(t, []string{"itervox-compatible"}, labelsOf(t, mt, "id2"), "an unmanaged issue is unchanged")
-	assert.Equal(t, 1, mt.LabelEdits(), "exactly one label write")
+	assert.Equal(t, 1, mt.LabelEditCalls(), "exactly one label write call")
 	assert.Equal(t, turns, runner.turns.Load(), "no agent starts for the transition")
 	s := o.Snapshot()
 	w := s.LabelWatch["id1"]
 	assert.True(t, w.Managed)
 	assert.Equal(t, "Done", w.AppliedState)
 	assert.Empty(t, w.Owed)
-	_, watched := s.LabelWatch["id2"]
-	assert.False(t, watched, "only_managed transitions never watch an issue itervox did not run on")
+	assert.Empty(t, s.LabelWatch["id2"].Owed, "the only_managed swap is never owed to an unmanaged issue")
+	assert.Empty(t, s.LabelWatch["id2"].AppliedState)
 	var applied int
 	for _, ev := range s.Feed {
 		if ev.Kind == FeedLabelTransition && ev.Identifier == "ENG-1" && ev.Payload.Outcome == labelApplied {
@@ -153,7 +165,12 @@ func TestLabelTransitionNotReappliedAfterRestart(t *testing.T) {
 	require.Eventually(t, func() bool { return o.Snapshot().LabelWatch["id1"].State == "In Review" },
 		10*time.Second, 10*time.Millisecond)
 	mt.SetIssueState("id1", "Done")
-	require.Eventually(t, func() bool { return mt.LabelEdits() == 1 }, 5*time.Second, 10*time.Millisecond)
+	// Wait for the settle the loop persists, not just the tracker write: a
+	// stop between the two would leave the edit owed on disk.
+	require.Eventually(t, func() bool {
+		w := o.Snapshot().LabelWatch["id1"]
+		return mt.LabelEdits() == 1 && w.Owed == "" && w.AppliedState == "Done"
+	}, 5*time.Second, 10*time.Millisecond)
 	stop()
 
 	require.NoError(t, mt.EditIssueLabels(context.Background(), "id1", []string{"itervox-compatible"}, nil))
@@ -204,13 +221,23 @@ func TestLabelTransitionFailedWriteRetriedAcrossRestart(t *testing.T) {
 	stop()
 
 	mt.FailLabelEdits(nil)
-	o2, _, _ := startLabelOrch(t, cfg, mt, path)
+	calls := mt.LabelEditCalls()
+	o2, _, stop2 := startLabelOrch(t, cfg, mt, path)
 	require.Eventually(t, func() bool {
 		l := labelsOf(t, mt, "id1")
 		return len(l) == 1 && l[0] == "itervox-built"
 	}, 5*time.Second, 10*time.Millisecond, "the owed edit survives the restart and lands")
 	require.Eventually(t, func() bool { return o2.Snapshot().LabelWatch["id1"].Owed == "" }, 5*time.Second, 10*time.Millisecond)
-	assert.Equal(t, 1, mt.LabelEdits())
+	time.Sleep(150 * time.Millisecond) // more ticks: nothing may write again
+	stop2()
+	assert.Equal(t, calls+1, mt.LabelEditCalls(), "exactly one write call after the restart")
+	var applied int
+	for _, ev := range o2.Snapshot().Feed {
+		if ev.Kind == FeedLabelTransition && ev.Payload.Outcome == labelApplied {
+			applied++
+		}
+	}
+	assert.Equal(t, 1, applied, "applied once")
 }
 
 // TestLabelTransitionOnlyManagedFalseWatchesCandidates (#368): with
@@ -230,9 +257,18 @@ func TestLabelTransitionOnlyManagedFalseWatchesCandidates(t *testing.T) {
 
 	o.observeLabelState(&state, "id9", "ENG-9", "Done", now)
 	assert.Equal(t, "Done", state.LabelWatch["id9"].Owed)
-	add, remove, _ := cfg.Tracker.LabelTransitionsFor("Done", state.LabelWatch["id9"].Managed)
-	assert.Equal(t, []string{"closed-out"}, add, "only the only_managed: false entry applies")
-	assert.Empty(t, remove)
+
+	// The orchestrator writes it: only the only_managed: false entry.
+	mt := tracker.NewMemoryTracker([]domain.Issue{labelIssue("id9", "ENG-9", "Done")}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	o.tracker = mt
+	o.events = make(chan OrchestratorEvent, 4)
+	o.applyOwedLabelTransitions(&state, now)
+	o.discardWg.Wait()
+	require.Len(t, o.events, 1)
+	o.handleLabelTransitionSettled(&state, <-o.events, now)
+	assert.ElementsMatch(t, []string{"itervox-compatible", "closed-out"}, labelsOf(t, mt, "id9"),
+		"the unmanaged issue gets the only_managed: false edit and not the managed swap")
+	assert.Equal(t, "Done", state.LabelWatch["id9"].AppliedState)
 }
 
 // TestLabelTransitionFirstSightIsBaseline: an issue first seen already in
@@ -309,6 +345,19 @@ func TestLabelTransitionSupersededByLaterMove(t *testing.T) {
 	assert.Equal(t, "Todo", current)
 	assert.Zero(t, mt.LabelEdits())
 
+	// The settle clears the owed edit and observes the new state.
+	o := New(cfg, mt, &labelCountingRunner{}, &stubWorkspaceProvider{path: t.TempDir()})
+	state := NewState(cfg)
+	owedAt := time.Now()
+	w.OwedAt = owedAt
+	state.LabelWatch["id1"] = w
+	o.handleLabelTransitionSettled(&state, OrchestratorEvent{labelSettle: &labelSettle{issueID: "id1", owed: "Done",
+		owedAt: owedAt, outcome: outcome, current: current}}, owedAt)
+	got := state.LabelWatch["id1"]
+	assert.Empty(t, got.Owed, "a superseded edit is no longer owed")
+	assert.Equal(t, "Todo", got.State, "the new state is observed")
+	assert.Empty(t, got.AppliedState)
+
 	mt.SetIssueState("id1", "Done")
 	outcome, _, err = writeLabelTransition(mt, w, add, remove)
 	require.NoError(t, err)
@@ -384,8 +433,10 @@ func TestLabelWatchReadTargets(t *testing.T) {
 	state.LabelWatch["active-polled"] = LabelWatch{IssueID: "active-polled", State: "Todo", SeenAt: now}
 	state.LabelWatch["done"] = LabelWatch{IssueID: "done", State: "Done", SeenAt: now}
 	state.LabelWatch["canceled"] = LabelWatch{IssueID: "canceled", State: "canceled", SeenAt: now}
+	state.LabelWatch["running"] = LabelWatch{IssueID: "running", State: "In Progress", SeenAt: now.Add(-time.Hour)}
+	state.Running["running"] = &RunEntry{}
 	got := labelWatchReadTargets(&state, func(id string) bool { return id == "active-polled" })
-	assert.Equal(t, []string{"active-gone", "review"}, got)
+	assert.Equal(t, []string{"active-gone", "review"}, got, "never a terminal or a running issue")
 
 	for i := range labelWatchReadBatch + 5 {
 		id := "r" + strconv.Itoa(i)
@@ -425,4 +476,100 @@ func TestLabelWatchReadPacedAndBreaker(t *testing.T) {
 	o.maybeReadLabelWatch(&state, nil, now.Add(labelWatchReadInterval))
 	assert.True(t, state.LabelWatchReadInFlight, "again once the interval passed")
 	o.discardWg.Wait()
+}
+
+// TestLabelWatchMissedReadsRotateAndDrop (#368): an issue the by-ID read
+// asked for and did not get goes to the back of the queue (it cannot
+// starve the others) and, with nothing owed, stops being watched after
+// labelMissedReadsLimit misses in a row; one with an owed edit stays.
+func TestLabelWatchMissedReadsRotateAndDrop(t *testing.T) {
+	cfg := labelCfg(doneSwap())
+	o := New(cfg, tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates), &labelCountingRunner{}, &stubWorkspaceProvider{path: t.TempDir()})
+	state := NewState(cfg)
+	t0 := time.Now()
+	// gone-N: deleted issues, seen long ago; live: one seen just now.
+	var gone []string
+	for i := range labelWatchReadBatch {
+		id := "gone-" + strconv.Itoa(i)
+		gone = append(gone, id)
+		state.LabelWatch[id] = LabelWatch{IssueID: id, State: "In Review", SeenAt: t0.Add(-time.Hour)}
+	}
+	state.LabelWatch["owed-gone"] = LabelWatch{IssueID: "owed-gone", State: "Done", Owed: "Done", OwedAt: t0, SeenAt: t0.Add(-2 * time.Hour)}
+	state.LabelWatch["live"] = LabelWatch{IssueID: "live", Identifier: "ENG-1", Managed: true, State: "In Review", SeenAt: t0}
+	none := func(string) bool { return false }
+	first := labelWatchReadTargets(&state, none)
+	require.NotContains(t, first, "live", "the old entries fill the batch first")
+
+	// The read returns none of them.
+	o.handleLabelWatchRead(&state, OrchestratorEvent{labelRead: &labelWatchRead{ids: first}}, t0.Add(time.Minute))
+	second := labelWatchReadTargets(&state, none)
+	assert.Contains(t, second, "live", "the missing ones went to the back: the live issue is read now")
+
+	for i := 2; i <= labelMissedReadsLimit; i++ {
+		o.handleLabelWatchRead(&state, OrchestratorEvent{labelRead: &labelWatchRead{ids: gone}}, t0.Add(time.Duration(i)*time.Minute))
+	}
+	for _, id := range gone {
+		assert.NotContains(t, state.LabelWatch, id, "dropped after %d missed reads", labelMissedReadsLimit)
+	}
+	for range labelMissedReadsLimit {
+		o.handleLabelWatchRead(&state, OrchestratorEvent{labelRead: &labelWatchRead{ids: []string{"owed-gone"}}}, t0)
+	}
+	assert.Contains(t, state.LabelWatch, "owed-gone", "an owed edit is settled by its attempts, not by missed reads")
+
+	// A returned issue resets its count.
+	w := state.LabelWatch["live"]
+	w.MissedReads = 3
+	state.LabelWatch["live"] = w
+	o.handleLabelWatchRead(&state, OrchestratorEvent{labelRead: &labelWatchRead{ids: []string{"live"},
+		issues: []domain.Issue{{ID: "live", Identifier: "ENG-1", State: "In Review"}}}}, t0)
+	assert.Zero(t, state.LabelWatch["live"].MissedReads)
+}
+
+// TestLabelTransitionAbandonedAfterRepeatedFailures (#368): an edit that
+// keeps failing (a deleted issue, a label that never appears) is given up
+// after labelMaxAttempts or labelMaxOwedAge — logged, in RecentFailures and
+// the feed as "abandoned" — so the entry is bounded by the cap and the
+// retention prune again; never retried forever, never dropped silently.
+func TestLabelTransitionAbandonedAfterRepeatedFailures(t *testing.T) {
+	cfg := labelCfg(doneSwap())
+	o := New(cfg, tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates), &labelCountingRunner{}, &stubWorkspaceProvider{path: t.TempDir()})
+	state := NewState(cfg)
+	t0 := time.Now()
+	state.LabelWatch["id1"] = LabelWatch{IssueID: "id1", Identifier: "ENG-1", Managed: true, State: "Done", Owed: "Done", OwedAt: t0, EnteredAt: t0}
+	fail := func(now time.Time) {
+		w := state.LabelWatch["id1"]
+		o.handleLabelTransitionSettled(&state, OrchestratorEvent{labelSettle: &labelSettle{issueID: "id1", owed: w.Owed, owedAt: w.OwedAt,
+			outcome: labelFailed, add: []string{"itervox-built"}, err: errors.New("the tracker did not return the issue")}}, now)
+	}
+	for i := 1; i < labelMaxAttempts; i++ {
+		fail(t0)
+		require.Equal(t, "Done", state.LabelWatch["id1"].Owed, "attempt %d: still owed", i)
+	}
+	fail(t0)
+	w := state.LabelWatch["id1"]
+	assert.Empty(t, w.Owed, "abandoned after labelMaxAttempts")
+	assert.Empty(t, w.AppliedState)
+	var abandoned int
+	for _, ev := range state.Feed {
+		if ev.Kind == FeedLabelTransition && ev.Payload.Outcome == labelAbandoned {
+			abandoned++
+			assert.Equal(t, "Done", ev.Payload.State)
+			assert.Equal(t, []string{"itervox-built"}, ev.Payload.Added)
+		}
+	}
+	assert.Equal(t, 1, abandoned)
+	var recorded bool
+	for _, f := range state.RecentFailures {
+		recorded = recorded || (f.Source == "label_transition" && strings.Contains(f.Message, "abandoned after"))
+	}
+	assert.True(t, recorded, "the give-up is in RecentFailures")
+	state.LabelWatch["id1"] = LabelWatch{IssueID: "id1", Identifier: "ENG-1", State: "Done", EnteredAt: t0.Add(-labelWatchRetention - time.Hour)}
+	assert.True(t, o.makeRoomInLabelWatch(&state, t0), "no longer owed: the retention prune bounds it")
+
+	// By age: one failure past labelMaxOwedAge gives up too.
+	state.LabelWatch["id2"] = LabelWatch{IssueID: "id2", Identifier: "ENG-2", Managed: true, State: "Done", Owed: "Done", OwedAt: t0}
+	w2 := state.LabelWatch["id2"]
+	o.handleLabelTransitionSettled(&state, OrchestratorEvent{labelSettle: &labelSettle{issueID: "id2", owed: "Done", owedAt: w2.OwedAt,
+		outcome: labelFailed, err: errors.New("boom")}}, t0.Add(labelMaxOwedAge+time.Minute))
+	assert.Empty(t, state.LabelWatch["id2"].Owed, "abandoned by age")
 }

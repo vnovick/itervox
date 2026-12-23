@@ -234,8 +234,9 @@ func (t *singleIssueTracker) FetchGoalChain(ctx context.Context, issueID string)
 	return r.FetchGoalChain(ctx, issueID)
 }
 
-// EditIssueLabels forwards to the real tracker's LabelEditor (#368), so a
-// one-shot run's label transitions write like the daemon's.
+// EditIssueLabels forwards to the real tracker's LabelEditor (#368): the
+// one-shot loop applies the run's issue's label transitions before it
+// stops (settleRunLabelTransitions).
 func (t *singleIssueTracker) EditIssueLabels(ctx context.Context, issueID string, add, remove []string) error {
 	le, ok := t.Tracker.(tracker.LabelEditor)
 	if !ok {
