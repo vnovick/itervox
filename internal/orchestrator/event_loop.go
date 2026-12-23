@@ -241,6 +241,7 @@ func (o *Orchestrator) tickPrelude(ctx context.Context, state State, now time.Ti
 		o.saveBackendHealthToDisk(&state)
 	}
 	o.revertBackendFallbackSwitches(&state, now)
+	o.advanceSystemicFaults(&state, now) // #390
 
 	// 2. Fire any retries whose DueAt has passed.
 	state = o.fireRetries(ctx, state, now)
@@ -2403,6 +2404,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 		if settleBackendProbe(&state, liveEntry, issue.Identifier, ev.RunEntry.TerminalReason) {
 			o.saveBackendHealthToDisk(&state)
 		}
+		o.settleSystemicProbe(&state, issue.Identifier, ev.RunEntry.TerminalReason) // #390
+		// #390: a failed run's fault class, on its record and its feed event.
+		stampFault(o.classifyExit(ev), liveEntry, ev.RunEntry)
 
 		// Check if this exit was caused by a user kill (CancelIssue → pause)
 		// or a hard terminate (TerminateIssue → release claim, no pause).
@@ -2526,6 +2530,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			// Do NOT schedule a retry; successful completions must not appear in
 			// the retry queue and must not cause infinite re-dispatch loops.
 			delete(state.Claimed, ev.IssueID)
+			delete(state.ExogenousRetries, issue.Identifier) // #390: the streak ends
 			// #58 defect 1, #127 — a reviewer is identified by its own run
 			// record, which survives reconcile deleting its Running entry
 			// before its exit arrives. A reviewer never touched the issue's
@@ -2648,7 +2653,8 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			// in the run-history ring buffer. Use ev.RunEntry (not liveEntry, which
 			// is nil because ReconcileStalls already deleted it from state.Running).
 			o.recordHistory(ev.RunEntry, issue, now, "stalled")
-			o.recordWorkerFailure(&state, ev, attempt, now) // CORE-046
+			o.recordWorkerFailure(&state, ev, attempt, now)  // CORE-046
+			delete(state.ExogenousRetries, issue.Identifier) // #390: another failure ends the streak
 			// CORE-157: a stall normally schedules a retry inline (the retry
 			// re-runs the reviewer, #127); only a stall with no retry pending
 			// abandons the reviewer run.
@@ -2810,6 +2816,28 @@ func (o *Orchestrator) handleFailedExit(ctx context.Context, state State, ev Orc
 			errMsg = ev.Error.Error()
 		}
 		nextAttempt := attempt + 1
+		// #390: an exogenous failure uses no retry. The issue is retried at
+		// the same attempt after a backoff, held by the gate while its
+		// cause's systemic fault is open; past maxExogenousRetries in a row
+		// it is handled as any failure. A quota limit keeps its own path.
+		fault := runFault(ev.RunEntry)
+		if ev.RunEntry.TerminalReason == TerminalFailed {
+			if streak, ok := exogenousRetry(&state, issue.Identifier, fault); ok {
+				o.noteExogenousFailure(&state, fault, liveEntry, issue.Identifier, now)
+				backoff := max(BackoffMs(streak, o.cfg.Agent.MaxRetryBackoffMs), vendorRetryDelayMs(ev.Limit, now))
+				state = ScheduleRetry(state, ev.IssueID, attempt, issue.Identifier,
+					"exogenous fault ("+fault.Cause+"); no retry used", now, backoff)
+				retryAs(state, ev.IssueID, reviewerProfileOf(finished)) // #127
+				o.logger().Warn("orchestrator: worker failed for a reason outside the run, retry scheduled without using one",
+					"issue_id", ev.IssueID, "issue_identifier", issue.Identifier, "cause", fault.Cause,
+					"attempt", attempt, "exogenous_in_a_row", streak, "backoff_ms", backoff)
+				o.recordHistory(liveEntry, issue, now, "failed")
+				return state
+			} else if fault.Exogenous() {
+				o.logger().Warn("orchestrator: exogenous failures in a row exceed the bound; this one uses a retry",
+					"issue_identifier", issue.Identifier, "cause", fault.Cause, "bound", maxExogenousRetries)
+			}
+		}
 		// CORE-051: a quota limit is classified on the FIRST failure. The
 		// rate_limited fallback is evaluated now — through the same
 		// dispatchMatchingRateLimitedAutomations, so the per-issue switch
@@ -3287,7 +3315,8 @@ func (o *Orchestrator) recordHistory(liveEntry *RunEntry, issue domain.Issue, fi
 		run.ReviewVerdict = liveEntry.reviewVerdict // #201
 		run.ContinuedFromReview = liveEntry.ContinuedFromReview
 		run.ReviewComments = liveEntry.ReviewComments
-		run.Checks = runChecksOf(liveEntry) // evidence report
+		run.Checks = runChecksOf(liveEntry)                                         // evidence report
+		run.FaultClass, run.FaultCause = liveEntry.FaultClass, liveEntry.FaultCause // #390
 		// CommentCount on liveEntry is rarely populated directly — the live
 		// counter lives on the orchestrator (BumpCommentCount writes to the
 		// concurrent map). Prefer the orchestrator counter; fall back to the

@@ -38,6 +38,7 @@ func TestAutomationConfigRoundTripPreservesEveryDefinitionField(t *testing.T) {
 			ReviewStates:      []string{"commented"},
 			ReviewAuthors:     []string{"greptile-apps[bot]"},
 			MergeableStates:   []string{"dirty"},
+			RunOnBaseFailure:  true, // #390
 		},
 		Policy: automationdef.Policy{
 			AutoResume:      true,

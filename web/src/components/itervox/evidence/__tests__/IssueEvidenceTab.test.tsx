@@ -41,7 +41,10 @@ describe('IssueEvidenceTab', () => {
     expect(await screen.findByTestId('issue-evidence')).toBeInTheDocument();
 
     const runs = screen.getAllByTestId('evidence-run');
-    expect(runs).toHaveLength(2);
+    expect(runs).toHaveLength(3);
+    // #390: a failed run's fault class, in words; a run that did not fail has none.
+    expect(within(runs[2]).getByText('outside the run: the model provider')).toBeInTheDocument();
+    expect(within(runs[0]).queryByText(/outside the run/)).not.toBeInTheDocument();
     const first = within(runs[0]);
     expect(first.getByText('coder')).toBeInTheDocument();
     expect(first.getByText('succeeded')).toBeInTheDocument();

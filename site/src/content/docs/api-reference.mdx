@@ -662,8 +662,8 @@ endpoint.
 |---|---|---|
 | `run_started` | A worker, reviewer or automation run starts | `runId`, `runKind`, `profile`, `backend` |
 | `run_finished` | A run succeeded, was cancelled (`outcome: "cancelled"`) or stopped by reconciliation | run fields, `outcome` |
-| `run_failed` | A run failed, stalled, was rate limited, … | run fields, `outcome` (the terminal reason) |
-| `input_required` | An agent asked a question, or a guardrail approval waits (`kind: "guardrail_approval"`) | run fields |
+| `run_failed` | A run failed, stalled, was rate limited, … | run fields, `outcome` (the terminal reason), `faultClass` (`exogenous`, `run`, `unknown`) and `faultCause` (#390) |
+| `input_required` | An agent asked a question, or a guardrail approval waits (`kind: "guardrail_approval"`) | run fields; `faultClass: "exogenous"`, `faultCause: "base_red"` for a run held as blocked on its base (#390) |
 | `input_answered` | A question was answered (`via`: `dashboard`, `slack`, `tracker`, `agent`) or dismissed (`via: "dismiss"`) | `via`, `outcome`, `actor` |
 | `input_suggested` | A drafted answer (`suggest_input`) was attached to a waiting question; the draft itself stays on the question | `profile` (who drafted it) |
 | `review_verdict` | A reviewer finished | `profile`, `verdict`, `outcome` (`passed` / `blocked`, once the review is complete) |
@@ -675,6 +675,9 @@ endpoint.
 | `lesson_proposed` | A lesson was proposed (or auto-approved) | `outcome`, `memoryId` |
 | `brief_proposed` | An answer the manager's drafts kept citing was proposed for a project brief: in a new proposal (`outcome: "proposed"`) or added to the pending one (`"merged"`); the answer itself stays in the proposal | `project` (the project's slug), `kind` (`answer`), `outcome` |
 | `dispatch_paused` | All dispatch was paused | `reason`, `until` |
+| `systemic_fault` | Three runs failed with one exogenous cause within 10 minutes (#390): one alert; new dispatches for the cause are held | `kind` and `faultCause` (the cause), `faultClass`, `backend` (provider), `count`, `until` |
+| `systemic_fault_cleared` | A systemic fault cleared (its probe succeeded, or its backend's breaker closed) | `kind`, `faultCause`, `faultClass` |
+| `pr_check_skipped` | A failing `pr_check_completed` started no run: the check also fails on the base branch's head (`kind: "base_also_failing"`) or ended for an infrastructure reason (`kind: "ci_infra"`) | `prUrl`, `reason` (the check), `outcome` (its conclusion), `kind`, `count` (rules skipped), `faultClass`, `faultCause` |
 | `halted` | The daemon was [halted](#halt): every running agent stopped | `reason`, `actor` (who halted), `identifiers` (the issues it stopped, at most 200), `count` |
 | `issue_stopped` | A person stopped one issue's agent with a reason (`POST /issues/{identifier}/cancel` with a body) | `reason`, `actor` |
 | `dispatch_resumed` | Dispatch resumed (`via`: `operator` or `expired`) | `via` |
@@ -1051,6 +1054,9 @@ to the daemon's history file). Each row may carry, besides the fields above
   of it: `open`, `merged`, `closed` (closed without merging) or `reverted`
   (see [Run and PR outcomes](#get-apiv1outcomes)). `prOutcome` is omitted when
   the outcome ledger no longer holds the PR.
+- `faultClass` / `faultCause` (#390) — a failed or stalled run's fault class:
+  `exogenous` with a cause (`provider`, `network`, `disk`, `forge`, `tracker`,
+  `base_red`), `run` or `unknown`. Omitted for a run that did not fail.
 
 All of these are omitted on rows recorded before they existed.
 

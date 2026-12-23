@@ -61,6 +61,9 @@ var SettingFields = []SettingField{
 	{Key: "agent.deps_analyzer_timeout_ms", Type: TypeInteger, Group: "Dependencies", Default: DefaultDepsAnalyzerTimeoutMs, Minimum: ptr(1),
 		Label:       "Dependency analyzer timeout (ms)",
 		Description: "Wall-clock limit for one analyzer job across all chunks."},
+	{Key: "agent.disk_error_patterns", Type: TypeArray, Items: TypeString, Group: "Retries", Default: anyStrings(DefaultDiskErrorPatterns),
+		Label:       "Disk fault patterns",
+		Description: "Substrings of a failed run's last error line that mean the disk filled (ENOSPC): the failure is exogenous (disk) and uses no retry. Read at load time; an empty list keeps the defaults."},
 	{Key: "agent.dispatch_strategy", Type: TypeString, Group: "SSH", Default: "round-robin", Enum: []string{"round-robin", "least-loaded"}, Live: true,
 		Label:       "Dispatch strategy",
 		Description: "How issues are routed to SSH hosts: in turn, or to the host with the fewest workers."},
@@ -73,6 +76,9 @@ var SettingFields = []SettingField{
 	{Key: "agent.egress_defaults", Type: TypeBoolean, Group: "Core", Default: true,
 		Label:       "Egress defaults",
 		Description: "Add the backend's model API hosts and the package registries (npm, PyPI, Go proxy, crates.io, RubyGems) to every egress allowlist. Read at load time."},
+	{Key: "agent.forge_error_patterns", Type: TypeArray, Items: TypeString, Group: "Retries", Default: anyStrings(DefaultForgeErrorPatterns),
+		Label:       "Forge fault patterns",
+		Description: "Substrings of a failed run's last error line that mean the git remote could not be reached: the failure is exogenous (forge) and uses no retry. Read at load time; an empty list keeps the defaults."},
 	{Key: "agent.handoff_budget_bytes", Type: TypeInteger, Group: "Core", Default: DefaultHandoffBudgetBytes, Minimum: ptr(0),
 		Label:       "Handoff block budget (bytes)",
 		Description: "Most bytes of prior handoffs inlined in each run's prompt. The newest and the first (the design) are always kept; the ones between are dropped from the oldest. 0: the default."},
@@ -119,6 +125,9 @@ var SettingFields = []SettingField{
 	{Key: "agent.merge_strategy", Type: TypeString, Group: "Merging", Default: "squash", Enum: []string{"squash", "rebase", "merge"},
 		Label:       "Merge strategy",
 		Description: "How merge_pr merges a pull request."},
+	{Key: "agent.network_error_patterns", Type: TypeArray, Items: TypeString, Group: "Retries", Default: anyStrings(DefaultNetworkErrorPatterns),
+		Label:       "Network fault patterns",
+		Description: "Substrings of a failed run's last error line that mean the network or DNS failed: the failure is exogenous (network) and uses no retry. Read at load time; an empty list keeps the defaults."},
 	{Key: "agent.pause_dispatch_when_any_in_state", Type: TypeArray, Items: TypeString, Group: "Capacity", Default: []any{},
 		Label:       "Pause dispatch while any issue is in",
 		Description: "Tracker states that pause new dispatches while any issue sits in one of them."},
@@ -164,6 +173,9 @@ var SettingFields = []SettingField{
 	{Key: "agent.profiles", Type: TypeObject, Group: "Profiles", Default: map[string]any{}, Editor: "profiles",
 		Label:       "Agent profiles",
 		Description: "Named agent profiles. Edited on the Agents page, which writes WORKFLOW.md and the profile files."},
+	{Key: "agent.provider_error_patterns", Type: TypeArray, Items: TypeString, Group: "Retries", Default: anyStrings(DefaultProviderErrorPatterns),
+		Label:       "Provider fault patterns",
+		Description: "Substrings of a failed run's last error line that mean the model provider failed (a 5xx, overloaded): the failure is exogenous (provider) and uses no retry. Read at load time; an empty list keeps the defaults."},
 	{Key: "agent.rate_limit_error_patterns", Type: TypeArray, Items: TypeString, Group: "Rate limits", Default: []any{},
 		Label:       "Rate-limit error patterns",
 		Description: "Case-insensitive substrings that mark a failure as a rate limit. Empty: the built-in list."},
@@ -593,3 +605,12 @@ var SettingFields = []SettingField{
 }
 
 func ptr(n float64) *float64 { return &n }
+
+// anyStrings is ss as a schema default ([]any of strings).
+func anyStrings(ss []string) []any {
+	out := make([]any, len(ss))
+	for i, v := range ss {
+		out[i] = v
+	}
+	return out
+}

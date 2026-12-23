@@ -37,6 +37,10 @@ type Filter struct {
 	ReviewStates    []string `json:"reviewStates,omitempty"`
 	ReviewAuthors   []string `json:"reviewAuthors,omitempty"`
 	MergeableStates []string `json:"mergeableStates,omitempty"`
+	// RunOnBaseFailure (run_on_base_failure, #390): a pr_check_completed
+	// rule still runs on a check that also fails on the base branch, or
+	// that ended for an infrastructure reason.
+	RunOnBaseFailure bool `json:"runOnBaseFailure,omitempty"`
 }
 
 // Policy is the serializable automation policy definition used by the API and

@@ -186,6 +186,12 @@ type HistoryRow struct {
 	// without a PR, or when the outcome ledger no longer holds it.
 	PRURL     string `json:"prUrl,omitempty"`
 	PROutcome string `json:"prOutcome,omitempty"`
+	// FaultClass / FaultCause are a failed or stalled run's fault class
+	// (#390): "exogenous" with a cause (provider, network, disk, forge,
+	// tracker, ci_infra, base_red), "run" or "unknown". Absent for a run
+	// that did not fail.
+	FaultClass string `json:"faultClass,omitempty"`
+	FaultCause string `json:"faultCause,omitempty"`
 }
 
 // QueuedReviewRow is an operator review waiting for its issue's next

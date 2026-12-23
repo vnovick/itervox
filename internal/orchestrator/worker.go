@@ -1284,8 +1284,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			o.logBuf.Add(issue.Identifier, makeBufLineWithSession("ERROR",
 				fmt.Sprintf("worker: after_run gate failed (after_run_required): %v", lastAfterRunErr), runLogID))
 		}
-		o.sendExit(ctx, issue, attempt, TerminalFailed,
-			fmt.Errorf("worker: after_run gate failed: %w", lastAfterRunErr))
+		o.sendExit(ctx, issue, attempt, TerminalFailed, afterRunGateError{err: lastAfterRunErr})
 		return
 	}
 
@@ -1331,10 +1330,18 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		if !verdict.ok() {
 			slog.Info("worker: holding issue for failed signed checks (verify)",
 				"issue_id", issue.ID, "issue_identifier", issue.Identifier, "failed", len(verdict.Failed))
+			holdContext := verifyHoldContext(verdict)
+			exit := buildInputRequiredExitRunEntry(issue, attempt, startedAt, turn, runLogID, workerHost, backend,
+				cumulativeInput, cumulativeCached, cumulativeOutput, agent.TurnResult{})
+			// #390: a check that fails the same way on the merge base holds
+			// the run as blocked on its base, not as the agent's failure.
+			if red, onBase := o.verifyFailsOnBase(ctx, wsPath, verifyRun{issue: issue, runID: signedRunID, profile: profileName, runLogID: runLogID},
+				verifyChecks, verdict, reviewBaseCandidates(o.prBaseBranch(cmp.Or(stackedOn, taskBase)), o.cfg.Agent.BaseBranch)); onBase {
+				holdContext = baseRedHoldContext(verdict, red)
+				exit.FaultClass, exit.FaultCause = FaultExogenous, FaultCauseBaseRed
+			}
 			o.queueInputRequiredEntry(ctx, issue, attempt, runLogID, claudeSessionID, backend, agentCommand,
-				workerHost, profileName, activeBranchName, verifyHoldContext(verdict), "",
-				buildInputRequiredExitRunEntry(issue, attempt, startedAt, turn, runLogID, workerHost, backend,
-					cumulativeInput, cumulativeCached, cumulativeOutput, agent.TurnResult{}))
+				workerHost, profileName, activeBranchName, holdContext, "", exit)
 			return
 		}
 		verifySealTree = verdict.sealTree()
@@ -1983,6 +1990,7 @@ func (o *Orchestrator) queueInputRequiredEntry(
 		ProfileName: profileName,
 		Reviewer:    runIsReviewer(ctx),
 		ProjectSlug: issue.ProjectSlug,
+		FaultCause:  runFault(runEntry).Cause, // #390
 		QueuedAt:    time.Now(),
 	})
 }

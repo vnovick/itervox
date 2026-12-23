@@ -101,3 +101,26 @@ describe('RunProvenance (#186)', () => {
     expect(screen.getByTestId('run-review-continued')).toHaveTextContent('(1 comment)');
   });
 });
+
+describe('RunProvenance fault class (#390)', () => {
+  it('shows an exogenous failure as outside the run', () => {
+    render(
+      <RunProvenance
+        run={run({ status: 'failed', faultClass: 'exogenous', faultCause: 'network' })}
+      />,
+    );
+    const fault = screen.getByTestId('run-fault');
+    expect(fault).toHaveTextContent('outside the run: the network');
+    expect(fault).toHaveTextContent('teaches no lesson');
+  });
+  it('shows an unknown failure without blaming anything outside the run', () => {
+    render(<RunProvenance run={run({ status: 'failed', faultClass: 'unknown' })} />);
+    const fault = screen.getByTestId('run-fault');
+    expect(fault).toHaveTextContent('unknown');
+    expect(fault).not.toHaveTextContent('outside the run');
+  });
+  it('shows nothing for a run that did not fail', () => {
+    render(<RunProvenance run={run()} />);
+    expect(screen.queryByTestId('run-fault')).not.toBeInTheDocument();
+  });
+});

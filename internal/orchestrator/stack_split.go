@@ -156,19 +156,35 @@ func (b *stackSplitBuild) commit(ctx context.Context, files []string, parent, no
 // temporary worktree, after the workspace's after_create hook, records
 // them under role, and returns the verdict.
 func (o *Orchestrator) checkSplitCommit(ctx context.Context, run stackSplitRun, commit, role string) (verifyVerdict, error) {
-	ws := run.push.wsPath
-	dir, err := os.MkdirTemp("", "itervox-split-")
+	identifier, runLogID := run.push.issue.Identifier, run.push.runLogID
+	logf := func(level, msg string) { o.logPatchOut(identifier, runLogID, level, msg) }
+	var v verifyVerdict
+	err := o.inTempWorktree(ctx, run.push.wsPath, commit, "itervox-split-", "worker: stack split: ", "the "+role+" change", identifier, runLogID, logf,
+		func(wt string) {
+			vr := verifyRun{issue: run.push.issue, runID: attestRunID(run.runTimestamp, run.profile) + "_split-" + role,
+				profile: run.profile, runLogID: runLogID}
+			logf("INFO", "worker: stack split: running the signed checks on the "+role+" change alone")
+			v = o.runVerifyChecks(ctx, wt, vr, run.checks)
+		})
+	return v, err
+}
+
+// inTempWorktree checks commit out (detached) in a temporary worktree of
+// ws, runs the workspace's after_create hook there, then fn, and removes
+// the worktree (its before_remove hook first). what names the checkout in
+// the log lines, which start with prefix. Worker goroutine.
+func (o *Orchestrator) inTempWorktree(ctx context.Context, ws, commit, dirPrefix, prefix, what, identifier, runLogID string, logf func(level, msg string), fn func(wt string)) error {
+	dir, err := os.MkdirTemp("", dirPrefix)
 	if err != nil {
-		return verifyVerdict{}, fmt.Errorf("orchestrator: temp worktree: %w", err)
+		return fmt.Errorf("orchestrator: temp worktree: %w", err)
 	}
 	wt := filepath.Join(dir, "wt")
 	defer removeTempWorktree(ws, wt, dir)
 	// No repository hooks run for the daemon's own checkout.
 	if out, err := gitexec.Command(ctx, ws, "-c", "core.hooksPath="+os.DevNull,
 		"worktree", "add", "--detach", "--quiet", wt, commit).CombinedOutput(); err != nil {
-		return verifyVerdict{}, fmt.Errorf("orchestrator: git worktree add: %w: %s", err, logging.RedactString(strings.TrimSpace(string(out))))
+		return fmt.Errorf("orchestrator: git worktree add: %w: %s", err, logging.RedactString(strings.TrimSpace(string(out))))
 	}
-	identifier, runLogID := run.push.issue.Identifier, run.push.runLogID
 	// The worktree has the commit's files only: the workspace's ignored
 	// ones (node_modules, vendor, build output) are installed by the same
 	// hook a new workspace runs, bounded by hooks.timeout_ms.
@@ -181,20 +197,18 @@ func (o *Orchestrator) checkSplitCommit(ctx context.Context, run stackSplitRun, 
 			defer func() {
 				// Not cancelled with the run; bounded by hooks.timeout_ms.
 				if err := workspace.RunHook(context.WithoutCancel(ctx), teardown, wt, o.cfg.Hooks.TimeoutMs, o.hookLogFn(identifier, runLogID)); err != nil {
-					o.logPatchOut(identifier, runLogID, "WARN", "worker: stack split: hooks.before_remove failed in the temporary worktree of the "+
-						role+" change: "+logging.RedactString(err.Error()))
+					logf("WARN", prefix+"hooks.before_remove failed in the temporary worktree of "+
+						what+": "+logging.RedactString(err.Error()))
 				}
 			}()
 		}
-		o.logPatchOut(identifier, runLogID, "INFO", "worker: stack split: running hooks.after_create in the temporary worktree of the "+role+" change")
+		logf("INFO", prefix+"running hooks.after_create in the temporary worktree of "+what)
 		if err := workspace.RunHook(ctx, hook, wt, o.cfg.Hooks.TimeoutMs, o.hookLogFn(identifier, runLogID)); err != nil {
-			return verifyVerdict{}, fmt.Errorf("hooks.after_create failed in the temporary worktree: %w", err)
+			return fmt.Errorf("hooks.after_create failed in the temporary worktree: %w", err)
 		}
 	}
-	vr := verifyRun{issue: run.push.issue, runID: attestRunID(run.runTimestamp, run.profile) + "_split-" + role,
-		profile: run.profile, runLogID: runLogID}
-	o.logPatchOut(identifier, runLogID, "INFO", "worker: stack split: running the signed checks on the "+role+" change alone")
-	return o.runVerifyChecks(ctx, wt, vr, run.checks), nil
+	fn(wt)
+	return nil
 }
 
 // isSplitBookkeeping is a path that always stays with the code side:

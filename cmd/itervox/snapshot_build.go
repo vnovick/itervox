@@ -373,6 +373,8 @@ func historyRows(completedRuns []orchestrator.CompletedRun, prs []orchestrator.P
 			Attempt:          r.Attempt,
 			PRURL:            r.PRURL,
 			PROutcome:        outcomes[r.PRURL],
+			FaultClass:       string(r.FaultClass), // #390
+			FaultCause:       r.FaultCause,
 		})
 	}
 	return history

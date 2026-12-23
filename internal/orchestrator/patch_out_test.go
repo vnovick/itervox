@@ -223,11 +223,27 @@ func TestPatchOutDaemonPushesAfterChecks(t *testing.T) {
 // nothing reaches the remote.
 func TestPatchOutNoPushWhenChecksFail(t *testing.T) {
 	r := newPatchOutRig(t, patchOutOpts{file: "pkg/fix.go", verify: []config.VerifyCheck{
-		{Name: "test", Run: "exit 1", TimeoutMs: 60_000},
+		// Fails on the agent's change only (#390: a check red on the base
+		// too is held as blocked on its base instead).
+		{Name: "test", Run: "test ! -f pkg/fix.go", TimeoutMs: 60_000},
 	}})
 	entry := r.waitSettled()
 	require.NotNil(t, entry, "a failed check holds the run")
 	assert.Contains(t, entry.Context, "Signed checks failed (verify)")
+	assert.Empty(t, r.remoteRef("refs/heads/eng-1-fix"), "nothing pushed")
+	assert.Empty(t, r.openedPRs())
+}
+
+// push: daemon: a check that fails on the merge base too (#390) holds the
+// run as blocked on its base, also before any push.
+func TestPatchOutNoPushWhenBaseIsRed(t *testing.T) {
+	r := newPatchOutRig(t, patchOutOpts{file: "pkg/fix.go", verify: []config.VerifyCheck{
+		{Name: "test", Run: "exit 1", TimeoutMs: 60_000},
+	}})
+	entry := r.waitSettled()
+	require.NotNil(t, entry, "a failed check holds the run")
+	assert.Contains(t, entry.Context, "Blocked on its base")
+	assert.Equal(t, orchestrator.FaultCauseBaseRed, entry.FaultCause)
 	assert.Empty(t, r.remoteRef("refs/heads/eng-1-fix"), "nothing pushed")
 	assert.Empty(t, r.openedPRs())
 }

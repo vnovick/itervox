@@ -176,6 +176,31 @@ describe('automationFormSchema', () => {
     });
   });
 
+  it('keeps run_on_base_failure only on pr_check_completed (#390)', () => {
+    const def = automationDefFromValues({
+      ...baseValues,
+      triggerType: 'pr_check_completed',
+      cron: '',
+      timezone: '',
+      runOnBaseFailure: true,
+    });
+    expect(def.filter?.runOnBaseFailure).toBe(true);
+    expect(automationValuesFromDef(def).runOnBaseFailure).toBe(true);
+    const off = automationDefFromValues({
+      ...baseValues,
+      triggerType: 'pr_check_completed',
+      cron: '',
+    });
+    expect(off.filter?.runOnBaseFailure).toBeUndefined();
+    const other = automationDefFromValues({
+      ...baseValues,
+      triggerType: 'pr_synchronized',
+      cron: '',
+      runOnBaseFailure: true,
+    });
+    expect(other.filter?.runOnBaseFailure).toBeUndefined();
+  });
+
   it('serializes input-required max age only for input-required triggers', () => {
     const inputDef = automationDefFromValues({
       ...baseValues,

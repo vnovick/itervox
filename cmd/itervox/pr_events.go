@@ -108,6 +108,8 @@ func prEventSink(tr tracker.Tracker, orch prEventOrchestrator) func(context.Cont
 			CheckName:         ev.CheckName,
 			CheckConclusion:   ev.Conclusion,
 			CheckCompletedAt:  ev.CompletedAt,
+			BaseAlsoFailing:   ev.BaseAlsoFailing,
+			BaseSHA:           ev.BaseSHA,
 			MergeableState:    ev.MergeableState,
 			ReviewID:          ev.ReviewID,
 			ReviewAuthor:      ev.ReviewAuthor,

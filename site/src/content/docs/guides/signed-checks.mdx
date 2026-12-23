@@ -97,6 +97,25 @@ Signed checks failed (verify): Itervox ran them itself in the worktree after the
 
 Every check exiting `0` lets the run succeed.
 
+### A check that was already failing on the base
+
+When one check fails, Itervox runs that check **once more on the merge base**
+(where the run's branch left its base branch), in a temporary worktree, after
+`hooks.after_create`, bounded by the check's own `timeout_ms`. When it fails
+there with the same exit code (or times out there too), the base was already
+red: the run is held as **blocked on its base** instead of being handed back
+as the agent's failure:
+
+```text
+Blocked on its base: the signed check `test` failed, and it fails the same way on the merge base 1a2b3c4d5e6f, before this run's changes. The run is not blamed for it.
+```
+
+The run's record is classed `exogenous: base_red`, and `input_required`
+automations start no fix run for it. Fix the base branch (or the check), then
+reply to resume. In every other case (it passes on the base, fails with
+another exit code, cannot start, the run has no commit of its own beyond the
+base, or the base cannot be found) the run is held as above.
+
 <GuideFlow title="A failing check, a reply, a passing run">
   <GuideShot name="guides/signed-checks/01-run-held" alt="The issue panel's Agent needs your input card: Signed checks failed (verify), test exited with code 1 (make test), the failing test output, and a reply asking the agent to fix the bug in cart.go and leave CI alone" caption="The run is held with the check's name, exit code, command and output. Your reply resumes the agent." />
   <GuideShot name="guides/signed-checks/02-failing-run" alt="The Signed checks section with one run by the implementer profile: test failed, exit 1, 4s, its tree, verified; the run is sealed and verified" caption="The issue panel's Signed checks section records the failure, signed and sealed." />

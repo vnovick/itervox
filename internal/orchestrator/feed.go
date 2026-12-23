@@ -160,6 +160,11 @@ type FeedPayload struct {
 	State   string   `json:"state,omitempty"`
 	Added   []string `json:"added,omitempty"`
 	Removed []string `json:"removed,omitempty"`
+	// FaultClass / FaultCause are a failed run's fault class and cause
+	// (run_failed, #390), or a systemic fault's (systemic_fault,
+	// systemic_fault_cleared, pr_check_skipped). Never the error text.
+	FaultClass string `json:"faultClass,omitempty"`
+	FaultCause string `json:"faultCause,omitempty"`
 }
 
 // FeedEvent is one feed entry. Seq increases by one per event and never
@@ -196,7 +201,7 @@ func sanitizeFeedEvent(ev FeedEvent) FeedEvent {
 	ev.Kind = sanitizeFailureField(ev.Kind)
 	ev.Identifier = sanitizeFailureField(ev.Identifier)
 	p := &ev.Payload
-	for _, f := range []*string{&p.RunID, &p.RunKind, &p.Profile, &p.Backend, &p.Outcome, &p.Verdict, &p.Kind, &p.Via, &p.MemoryID, &p.Project, &p.Source} {
+	for _, f := range []*string{&p.RunID, &p.RunKind, &p.Profile, &p.Backend, &p.Outcome, &p.Verdict, &p.Kind, &p.Via, &p.MemoryID, &p.Project, &p.Source, &p.FaultClass, &p.FaultCause} {
 		*f = sanitizeFailureField(*f)
 	}
 	p.Files, p.RunIDs = sanitizeFeedList(p.Files), sanitizeFeedList(p.RunIDs)
@@ -287,6 +292,7 @@ func (o *Orchestrator) emitRunExitFeed(state *State, live, exit *RunEntry, userC
 	}
 	reason := exit.TerminalReason
 	p.Outcome = string(reason)
+	p.FaultClass, p.FaultCause = string(exit.FaultClass), exit.FaultCause // #390
 	kind := FeedRunFailed
 	switch {
 	case userCancelled:

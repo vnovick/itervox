@@ -137,6 +137,7 @@ and restart the hub.
 | `dispatch_paused` | `dispatch_paused` | off | yes |
 | `halted` | `halted` (a daemon was [halted](/guides/pause-and-feed/#halt-stop-every-agent-now): who, why and which agents stopped) | every channel | never |
 | `issue_stopped` | `issue_stopped` (one agent was stopped with a reason: who and why) | every channel | yes |
+| `systemic_fault` | `systemic_fault` (several runs failed from one cause outside them, such as a provider outage: "Systemic fault: provider"; new dispatches for it are held, see [failures from outside the run](/guides/backend-health/#failures-from-outside-the-run)) | every channel | never |
 
 There is no budget kind yet: an issue paused by its budget emits no feed
 event.

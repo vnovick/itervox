@@ -226,6 +226,9 @@ func eventNotification(channel, kind string, ev Event) Notification {
 		n.Title = "Daemon halted"
 		n.Body = joinNonEmpty(" — ", ev.Project, personWords(ev.Payload, "actor"), personWords(ev.Payload, "reason"),
 			stoppedList(ev.Payload))
+	case KindSystemicFault: // #390: the cause and how many runs it failed
+		n.Title = strings.TrimSpace("Systemic fault: " + payloadWord(ev.Payload, "faultCause"))
+		n.Body = joinNonEmpty(" — ", ev.Project, "new dispatches for it are held")
 	case KindIssueStopped:
 		n.Title = who + " stopped"
 		n.Body = joinNonEmpty(" — ", ev.Project, personWords(ev.Payload, "actor"), personWords(ev.Payload, "reason"))

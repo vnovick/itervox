@@ -74,6 +74,9 @@ func evidenceText(rep server.EvidenceReport) string {
 		if r.ReviewVerdict != "" {
 			line("    verdict %s", r.ReviewVerdict)
 		}
+		if r.FaultClass != "" { // #390
+			line("    fault %s", evJoin(r.FaultClass, r.FaultCause))
+		}
 		if n := len(r.Steers); n > 0 || r.SteersDropped > 0 {
 			line("    steering: %d delivered (%d older dropped)", n, r.SteersDropped)
 			for _, s := range r.Steers {

@@ -157,6 +157,18 @@ func (c *Client) CheckRuns(ctx context.Context, ref PRRef, sha string) ([]CheckR
 	return all, nil
 }
 
+// BranchHead reads the commit a branch points at (#390: the base branch's
+// head, whose checks a failing PR check is compared with).
+func (c *Client) BranchHead(ctx context.Context, ref PRRef, branch string) (string, error) {
+	var body struct {
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	_, err := c.get(ctx, ref.Host, fmt.Sprintf("/repos/%s/%s/branches/%s", ref.Owner, ref.Repo, url.PathEscape(branch)), &body)
+	return body.Commit.SHA, err
+}
+
 // Statuses lists the commit statuses on sha, newest first.
 func (c *Client) Statuses(ctx context.Context, ref PRRef, sha string) ([]Status, error) {
 	var all []Status

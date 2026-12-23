@@ -62,6 +62,9 @@ func automationFilterSetting(f automationdef.Filter) map[string]any {
 	putList(out, "review_states", f.ReviewStates)
 	putList(out, "review_authors", f.ReviewAuthors)
 	putList(out, "mergeable_states", f.MergeableStates)
+	if f.RunOnBaseFailure { // #390
+		out["run_on_base_failure"] = true
+	}
 	return out
 }
 

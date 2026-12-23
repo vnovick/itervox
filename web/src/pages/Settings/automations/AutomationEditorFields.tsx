@@ -46,6 +46,7 @@ export function AutomationEditorFields({
   onCooldownMinutesChange,
   onMoveToStateChange,
   onPREventFilterChange,
+  onRunOnBaseFailureChange,
   leadingField,
 }: {
   /** A field rendered first in the profile / trigger row (the automation id in the form). */
@@ -74,6 +75,7 @@ export function AutomationEditorFields({
   onCooldownMinutesChange: (value: string) => void;
   onMoveToStateChange: (value: string) => void;
   onPREventFilterChange: (field: PREventFilterField, value: string[]) => void;
+  onRunOnBaseFailureChange?: (value: boolean) => void;
 }) {
   // CORE-047 round 2: an unknown trigger (newer daemon) is read-only — none
   // of the known trigger-specific sections apply to it.
@@ -233,7 +235,13 @@ export function AutomationEditorFields({
         />
       )}
 
-      {isPREvent && <PREventFilterFields values={values} onChange={onPREventFilterChange} />}
+      {isPREvent && (
+        <PREventFilterFields
+          values={values}
+          onChange={onPREventFilterChange}
+          onRunOnBaseFailureChange={onRunOnBaseFailureChange}
+        />
+      )}
 
       <AutomationInstructionsPanel
         triggerType={values.triggerType}

@@ -37,6 +37,7 @@ func automationTriggerBindings(automation *AutomationDispatch) map[string]any {
 			"check_name":               trigger.CheckName,
 			"check_conclusion":         trigger.CheckConclusion,
 			"check_completed_at":       formatOptionalTriggerTime(trigger.CheckCompletedAt),
+			"base_also_failing":        trigger.BaseAlsoFailing,
 			"mergeable_state":          trigger.MergeableState,
 			"previous_mergeable_state": trigger.PreviousMergeableState,
 			"review_id":                trigger.ReviewID,

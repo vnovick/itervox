@@ -183,6 +183,7 @@ func evidenceRunFromHistory(r orchestrator.CompletedRun, profiles map[string]con
 		RulesHash: r.RulesHash, RuleIDs: slices.Clone(r.RuleIDs), MemoryIDs: slices.Clone(r.MemoryIDs), Playbook: r.Playbook,
 		Steers: evidenceSteers(r.Steers), SteersDropped: r.SteersDropped,
 		BranchName: r.BranchName, PRURL: r.PRURL, ReviewVerdict: r.ReviewVerdict,
+		FaultClass: string(r.FaultClass), FaultCause: r.FaultCause, // #390
 		Checks: evidenceRunChecks(r.Checks),
 	}
 }

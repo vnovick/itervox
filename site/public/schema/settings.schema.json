@@ -153,6 +153,20 @@
           "type": "integer",
           "x-itervox-group": "Dependencies"
         },
+        "disk_error_patterns": {
+          "default": [
+            "no space left on device",
+            "enospc",
+            "disk quota exceeded"
+          ],
+          "description": "Substrings of a failed run's last error line that mean the disk filled (ENOSPC): the failure is exogenous (disk) and uses no retry. Read at load time; an empty list keeps the defaults.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Disk fault patterns",
+          "type": "array",
+          "x-itervox-group": "Retries"
+        },
         "dispatch_strategy": {
           "default": "round-robin",
           "description": "How issues are routed to SSH hosts: in turn, or to the host with the fewest workers.",
@@ -192,6 +206,21 @@
           "title": "Egress defaults",
           "type": "boolean",
           "x-itervox-group": "Core"
+        },
+        "forge_error_patterns": {
+          "default": [
+            "could not read from remote repository",
+            "the remote end hung up unexpectedly",
+            "the requested url returned error: 5",
+            "rpc failed; http 5"
+          ],
+          "description": "Substrings of a failed run's last error line that mean the git remote could not be reached: the failure is exogenous (forge) and uses no retry. Read at load time; an empty list keeps the defaults.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Forge fault patterns",
+          "type": "array",
+          "x-itervox-group": "Retries"
         },
         "handoff_budget_bytes": {
           "default": 30720,
@@ -322,6 +351,22 @@
           "title": "Merge strategy",
           "type": "string",
           "x-itervox-group": "Merging"
+        },
+        "network_error_patterns": {
+          "default": [
+            "temporary failure in name resolution",
+            "could not resolve host",
+            "network is unreachable",
+            "connection reset by peer",
+            "tls handshake timeout"
+          ],
+          "description": "Substrings of a failed run's last error line that mean the network or DNS failed: the failure is exogenous (network) and uses no retry. Read at load time; an empty list keeps the defaults.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Network fault patterns",
+          "type": "array",
+          "x-itervox-group": "Retries"
         },
         "pause_dispatch_when_any_in_state": {
           "default": [],
@@ -471,6 +516,27 @@
           "type": "object",
           "x-itervox-editor": "profiles",
           "x-itervox-group": "Profiles"
+        },
+        "provider_error_patterns": {
+          "default": [
+            "api error: 500",
+            "api error: 502",
+            "api error: 503",
+            "api error: 504",
+            "api error: 529",
+            "overloaded_error",
+            "unexpected status 500",
+            "unexpected status 502",
+            "unexpected status 503",
+            "unexpected status 504"
+          ],
+          "description": "Substrings of a failed run's last error line that mean the model provider failed (a 5xx, overloaded): the failure is exogenous (provider) and uses no retry. Read at load time; an empty list keeps the defaults.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Provider fault patterns",
+          "type": "array",
+          "x-itervox-group": "Retries"
         },
         "push": {
           "default": "agent",

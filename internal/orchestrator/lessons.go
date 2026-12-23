@@ -241,7 +241,8 @@ func (o *Orchestrator) proposeFailedThenSucceeded(state *State, entry *RunEntry,
 
 // failedBeforeSuccess finds, in history (oldest first), the successful run
 // runID of identifier and the worker runs that failed or stalled since the
-// issue's previous successful worker run. ok is false when there were none.
+// issue's previous successful worker run, leaving out exogenous failures
+// (#390). ok is false when there were none.
 func failedBeforeSuccess(hist []CompletedRun, identifier, runID string) (failed []CompletedRun, success CompletedRun, ok bool) {
 	at := -1
 	for i := len(hist) - 1; i >= 0; i-- {
@@ -261,7 +262,11 @@ func failedBeforeSuccess(hist []CompletedRun, identifier, runID string) (failed 
 		if r.Status == "succeeded" {
 			break
 		}
-		if r.Status == "failed" || r.Status == "stalled" {
+		// #390: a failure from outside the run (a provider outage, the
+		// network, a red base) ended only because the outage did; nothing
+		// the agent changed explains it, so it is no lesson's or recipe's
+		// "went wrong".
+		if (r.Status == "failed" || r.Status == "stalled") && r.FaultClass != FaultExogenous {
 			failed = append(failed, r)
 		}
 	}

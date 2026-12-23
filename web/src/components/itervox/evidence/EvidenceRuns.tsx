@@ -1,4 +1,5 @@
 import type { EvidenceGate, EvidenceRun } from '../../../types/schemas';
+import { faultLabel } from '../../../utils/faultClass';
 import { fmtMs } from '../../../utils/format';
 import { evidenceTime, shortDigest } from './evidenceFormat';
 
@@ -62,6 +63,7 @@ function RunItem({ run }: { run: EvidenceRun }) {
         <Fact label="memory" value={run.memoryIds.join(', ')} />
         <Fact label="playbook" value={run.playbook} />
         <Fact label="verdict" value={run.reviewVerdict} />
+        <Fact label="failure" value={faultLabel(run.faultClass, run.faultCause)} />
       </div>
       {checks && (checks.evidence ?? checks.signed) && (
         <ul className="mt-1 space-y-0.5">

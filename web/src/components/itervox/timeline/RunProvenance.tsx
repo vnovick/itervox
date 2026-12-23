@@ -1,5 +1,6 @@
 import { CopyButton } from '../../ui/CopyButton';
 import type { PromptParts } from '../../../types/schemas';
+import { faultLabel } from '../../../utils/faultClass';
 import { shortDigest } from '../../../utils/promptVersions';
 import type { NormalisedSession } from './types';
 
@@ -38,6 +39,7 @@ const SECTION_LABEL = 'text-theme-text text-[13px] font-semibold';
 export function RunProvenance({ run }: { run: NormalisedSession }) {
   const steers = run.steers ?? [];
   const dropped = run.steersDropped ?? 0;
+  const fault = faultLabel(run.faultClass, run.faultCause);
   return (
     <section
       data-testid="run-provenance"
@@ -62,6 +64,23 @@ export function RunProvenance({ run }: { run: NormalisedSession }) {
         )}
         {run.runId && <span className="text-theme-muted font-mono text-[11px]">{run.runId}</span>}
       </div>
+      {fault && (
+        <div data-testid="run-fault" className="mt-2 flex flex-wrap items-center gap-2">
+          <span className={SECTION_LABEL}>Failure</span>
+          <span
+            className={`pill px-1.5 py-0 text-[11px] ${
+              run.faultClass === 'exogenous' ? 'pill-warn' : 'pill-neutral'
+            }`}
+          >
+            {fault}
+          </span>
+          {run.faultClass === 'exogenous' && (
+            <span className="text-theme-muted">
+              Not the agent&apos;s doing, so it teaches no lesson.
+            </span>
+          )}
+        </div>
+      )}
       <div className="mt-2">
         <span className={SECTION_LABEL}>Operator messages</span>
         {run.continuedFromReview && (
