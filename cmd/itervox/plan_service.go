@@ -455,6 +455,7 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 		s.mu.Lock()
 		delete(s.splitting, identifier)
 		s.mu.Unlock()
+		s.syncSplitHoldAfterSplit(identifier)
 	}()
 
 	tr, ok := s.tracker.(planSplitter)
@@ -487,9 +488,12 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 		return issueplan.Plan{}, issueplan.ErrParentActive
 	}
 	inherit := s.splitInheritance(parent)
-
 	// Mark the plan split before any tracker write: approve and redraft
-	// refuse it from here, and a retry resumes it.
+	// refuse it from here, and a retry resumes it. Its syncPlanApproval
+	// also holds the parent under parent_after_split: hold (#388) before
+	// the first tracker write, so no failed hold write ever leaves it free;
+	// the hold is released when the split ends owing none
+	// (syncSplitHoldAfterSplit).
 	p, err := s.store.Update(identifier, func(cur *issueplan.Plan, exists bool) error {
 		if !exists {
 			return issueplan.ErrNoPlan
@@ -612,7 +616,8 @@ func (s *planService) splitStopped(identifier string, made, total int, cause err
 		return nil
 	})
 	if err != nil {
-		return issueplan.Plan{}, err
+		// The store failed too: keep the tracker cause beside it.
+		return issueplan.Plan{}, errors.Join(err, cause)
 	}
 	s.logger.Warn("planner: split stopped", "issue_identifier", identifier, "error", reason)
 	return p, fmt.Errorf("%w: %s", issueplan.ErrSplitIncomplete, reason)

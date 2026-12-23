@@ -170,7 +170,7 @@ func (s *planService) finishChild(ctx context.Context, identifier string, child 
 		return nil
 	})
 	if err != nil {
-		return issueplan.Plan{}, err
+		return issueplan.Plan{}, errors.Join(err, lerr) // keep the tracker cause
 	}
 	s.syncPlanApproval(p) // releases the split hold once no hold write is owed
 	if lerr != nil {

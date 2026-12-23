@@ -300,8 +300,9 @@ func startHoldOrch(t *testing.T, svc *planService) (orch *orchestrator.Orchestra
 	done := make(chan struct{})
 	go func() { defer close(done); _ = orch.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
-	require.Eventually(t, func() bool { return orch.SetSplitHold(ctx, "", false) && orch.Snapshot().ActiveStates != nil },
-		5*time.Second, 10*time.Millisecond)
+	// A non-empty probe goes through the loop's channel: true once Run has
+	// started (an empty identifier would short-circuit to true).
+	require.Eventually(t, func() bool { return orch.SetSplitHold(ctx, "PROBE-0", false) }, 5*time.Second, 10*time.Millisecond)
 	return orch, func(is domain.Issue) string {
 		snap := orch.Snapshot()
 		snap.MaxConcurrentAgents = 5
@@ -547,4 +548,92 @@ func TestPlanRequiredHookWaitsForASplitInProgress(t *testing.T) {
 	f.mu.Lock()
 	assert.Empty(t, f.calls)
 	f.mu.Unlock()
+}
+
+// hookCreator runs before on each CreateIssue call (1-based) and fails
+// the blocks write of call failAt, like partialCreator.
+type hookCreator struct {
+	*partialCreator
+	before func(call int)
+}
+
+func (h *hookCreator) CreateIssue(ctx context.Context, source string, in tracker.NewIssue) (*domain.Issue, error) {
+	if h.before != nil {
+		h.before(h.calls + 1)
+	}
+	return h.partialCreator.CreateIssue(ctx, source, in)
+}
+
+// TestPlanSplitHoldsTheParentFromTheStart: under hold the parent is held
+// before the first tracker write, so a dispatch check during any create,
+// the one whose hold write then fails included, sees it held; a split that
+// ends owing nothing releases it, and one that ends owing a hold write
+// does not.
+func TestPlanSplitHoldsTheParentFromTheStart(t *testing.T) {
+	parent := domain.Issue{ID: "parent", Identifier: "PAR-1", Title: "Fix retries", State: "Todo"}
+	svc, fc := newSplitServiceWith(t, parent, nil)
+	pc := &partialCreator{failingCreator: fc, partial: map[int]bool{1: true}}
+	hc := &hookCreator{partialCreator: pc}
+	svc.tracker = hc
+	orch, reasonOf := startHoldOrch(t, svc)
+	var seen []string
+	hc.before = func(call int) {
+		require.Eventually(t, func() bool { return orch.Snapshot().SplitHolds["PAR-1"] }, 2*time.Second, 5*time.Millisecond,
+			"create %d: the parent is already held", call)
+		seen = append(seen, reasonOf(parent))
+	}
+	_, err := svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	require.ErrorIs(t, err, issueplan.ErrSplitIncomplete)
+	assert.Equal(t, []string{orchestrator.IneligibleSplitHoldPending}, seen, "held during the create whose hold write fails")
+	time.Sleep(50 * time.Millisecond) // let a wrong release land, if one were sent
+	assert.True(t, orch.Snapshot().SplitHolds["PAR-1"], "ended owing a hold write: still held")
+
+	seen = nil
+	p, err := svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	require.NoError(t, err)
+	require.Len(t, p.Children, 3)
+	assert.Equal(t, []string{orchestrator.IneligibleSplitHoldPending, orchestrator.IneligibleSplitHoldPending}, seen,
+		"held during the creates of the continued split, after the owed write landed too")
+	require.Eventually(t, func() bool { return !orch.Snapshot().SplitHolds["PAR-1"] }, 2*time.Second, 5*time.Millisecond,
+		"nothing owed: released")
+}
+
+// errHoldDown is the tracker cause TestFinishChildKeepsTheTrackerCause
+// looks for.
+var errHoldDown = errors.New("hold write down")
+
+// TestFinishChildKeepsTheTrackerCause: when redoing an owed write fails and
+// the plan store cannot be written either, the split's error still carries
+// the tracker's cause.
+func TestFinishChildKeepsTheTrackerCause(t *testing.T) {
+	parent := domain.Issue{ID: "parent", Identifier: "PAR-1", Title: "Fix retries", State: "Backlog"}
+	svc, fc := newSplitServiceWith(t, parent, nil)
+	pc := &partialCreator{failingCreator: fc, partial: map[int]bool{1: true}}
+	lc := &linkHook{partialCreator: pc}
+	svc.tracker = lc
+	_, err := svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	require.ErrorIs(t, err, issueplan.ErrSplitIncomplete)
+
+	dir := svc.store.Dir()
+	lc.onLink = func() error {
+		require.NoError(t, os.Chmod(dir, 0o500)) // the plan store can no longer be written
+		return &tracker.FollowUpError{Identifier: "x", Failed: []string{tracker.FollowUpBlocks}, Err: errHoldDown}
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	_, err = svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errHoldDown, "the tracker cause survives the store failure")
+}
+
+// linkHook replaces LinkIssue with onLink.
+type linkHook struct {
+	*partialCreator
+	onLink func() error
+}
+
+func (l *linkHook) LinkIssue(ctx context.Context, issueID, source string, in tracker.NewIssue, parts []string) error {
+	if l.onLink != nil {
+		return l.onLink()
+	}
+	return l.partialCreator.LinkIssue(ctx, issueID, source, in, parts)
 }

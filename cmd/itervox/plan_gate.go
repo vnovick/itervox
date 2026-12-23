@@ -45,6 +45,33 @@ func seedPlanGate(orch *orchestrator.Orchestrator, labels []string, store *issue
 	slog.Info("planner: plan gate on", "labels", labels, "approved", len(ids))
 }
 
+// holdingSplit reports whether a split of identifier is in progress under
+// parent_after_split: hold.
+func (s *planService) holdingSplit(identifier string) bool {
+	if !s.cfg.Agent.PlanSplit.HoldParent() {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.splitting[identifier]
+}
+
+// syncSplitHoldAfterSplit settles the split hold when a split of
+// identifier ends: released only when its plan owes no hold write. A plan
+// that cannot be read leaves the hold as it is (fail closed).
+func (s *planService) syncSplitHoldAfterSplit(identifier string) {
+	if s.orch == nil {
+		return
+	}
+	p, ok, err := s.store.Load(identifier)
+	if err != nil {
+		s.logger.Warn("planner: plan unreadable after a split; the parent stays held", "issue_identifier", identifier, "error", err)
+		return
+	}
+	held := ok && issueplan.HoldPending(p)
+	s.orch.SetSplitHold(s.ctx, identifier, held)
+}
+
 // splitHoldSeed reads the split parents whose plan still owes a hold
 // write, for Orchestrator.SeedSplitHolds (#388). An unreadable plan file
 // is logged; it holds nothing it cannot name.
@@ -96,8 +123,9 @@ func (s *planService) syncPlanApproval(p issueplan.Plan) {
 	if s.orch == nil {
 		return
 	}
-	// The split hold (#388) applies with or without the plan gate.
-	s.orch.SetSplitHold(s.ctx, p.Identifier, issueplan.HoldPending(p))
+	// The split hold (#388) applies with or without the plan gate; a split
+	// in progress under hold keeps it until it ends.
+	s.orch.SetSplitHold(s.ctx, p.Identifier, issueplan.HoldPending(p) || s.holdingSplit(p.Identifier))
 	if len(s.cfg.Agent.PlanRequiredLabels) == 0 {
 		return
 	}
