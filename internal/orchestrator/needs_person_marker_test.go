@@ -2,7 +2,9 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -223,7 +225,7 @@ func TestAnswerNeedsPerson(t *testing.T) {
 	require.Equal(t, EventNeedsPersonAnswerPosted, posted.Type)
 	require.NoError(t, posted.Error)
 	state = o.handleEvent(t.Context(), state, posted)
-	o.commentWg.Wait()
+	o.needsPersonPostsWg.Wait()
 	require.Contains(t, state.NeedsPerson, key, "an answered item stays, hidden")
 	assert.True(t, state.NeedsPerson[key].Hidden())
 	assert.False(t, state.NeedsPerson[key].AnsweredAt.IsZero())
@@ -400,7 +402,7 @@ func TestFailedAnswerPostKeepsTheItemAndTheAnswer(t *testing.T) {
 	require.NoError(t, o.AnswerNeedsPerson("ENG-1", key, "Call it Orbit."))
 	state = o.handleEvent(t.Context(), state, <-o.events)
 	state = o.handleEvent(t.Context(), state, <-o.events)
-	o.commentWg.Wait()
+	o.needsPersonPostsWg.Wait()
 	item = state.NeedsPerson[key]
 	assert.True(t, item.Hidden())
 	assert.Empty(t, item.Answer)
@@ -483,45 +485,185 @@ func (s *gatedCommentSink) CreateKeyedComment(ctx context.Context, issueID, iden
 	return s.WriteSink.CreateKeyedComment(ctx, issueID, identifier, key, body)
 }
 
-// TestNeedsPersonAnswerPostedAtShutdownIsNotReloadedAsFailed (#387): a
-// direct-sink post that finishes after Run's context is done (the loop reads
-// no more events and its last ledger version says pending) settles the
-// persisted ledger itself: a posted answer reloads hidden, never as "not
-// posted, send it again" (a resend would post a second comment); a failed
-// one reloads shown with its error and the answer kept. Nothing is left in
-// the unread event buffer.
+// answerRun is a real Run on a project with one needs-person item whose
+// answer is being posted through a direct sink that waits for release.
+type answerRun struct {
+	o       *Orchestrator
+	sink    *gatedCommentSink
+	cancel  context.CancelFunc
+	runDone chan struct{}
+	key     string
+	path    string
+	cfg     *config.Config
+}
+
+// startAnswerRun starts Run (with grace as its shutdown grace, 0: the
+// default), answers the item and waits until the answer is being posted.
+func startAnswerRun(t *testing.T, postErr error, grace time.Duration) *answerRun {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	cfg := automationBaseCfg()
+	issue := automationIssue("In Review")
+	mt := tracker.NewMemoryTracker([]domain.Issue{issue}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	path := filepath.Join(t.TempDir(), "needs_person.json")
+	item := NeedsPersonItem{Identifier: issue.Identifier, IssueID: issue.ID, Kind: "product", Text: "Which name?",
+		Source: needsPersonSourceRunOutput, RaisedAt: time.Now()}
+	item.Key = needsPersonKey(item.Identifier, item.Kind, item.Text, "")
+	data, err := json.Marshal(needsPersonDisk{Version: 1, Items: map[string]NeedsPersonItem{item.Key: item}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+
+	o := New(cfg, mt, &markerRunner{}, nil)
+	o.SetNeedsPersonFile(path)
+	if grace > 0 {
+		o.SetWorkerJoinGrace(grace)
+	}
+	sink := &gatedCommentSink{WriteSink: NewDirectWriteSink(mt), release: make(chan struct{}), err: postErr}
+	o.SetWriteSink(sink)
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &answerRun{o: o, sink: sink, cancel: cancel, runDone: make(chan struct{}), key: item.Key, path: path, cfg: cfg}
+	go func() {
+		defer close(r.runDone)
+		_ = o.Run(ctx)
+	}()
+	require.Eventually(t, func() bool { _, ok := o.Snapshot().NeedsPerson[item.Key]; return ok }, 5*time.Second, time.Millisecond)
+	require.NoError(t, o.AnswerNeedsPerson(issue.Identifier, item.Key, "Call it Orbit."))
+	require.Eventually(t, func() bool { return o.Snapshot().NeedsPerson[item.Key].AnswerPending }, 5*time.Second, time.Millisecond)
+	return r
+}
+
+// reload waits for Run to return and reads the item from the ledger.
+func (r *answerRun) reload() NeedsPersonItem {
+	<-r.runDone
+	next := newOrchestratorForTest(r.cfg)
+	next.SetNeedsPersonFile(r.path)
+	return next.loadNeedsPersonFromDisk(NewState(r.cfg)).NeedsPerson[r.key]
+}
+
+// runAnswerShutdown cancels Run while letting the post finish
+// concurrently, so the post's outcome lands anywhere around the cancel,
+// and returns the reloaded item.
+func runAnswerShutdown(t *testing.T, postErr error) func() NeedsPersonItem {
+	t.Helper()
+	r := startAnswerRun(t, postErr, 0)
+	return func() NeedsPersonItem {
+		go r.cancel()
+		close(r.sink.release)
+		return r.reload()
+	}
+}
+
+// TestNeedsPersonAnswerPostedAfterTheFinalFlush (#387): a post that
+// outlives Run's shutdown grace finishes after Run handed the ledger over
+// (its final flush is on disk); its goroutine then settles the ledger
+// itself, so the answer still reloads hidden.
+func TestNeedsPersonAnswerPostedAfterTheFinalFlush(t *testing.T) {
+	r := startAnswerRun(t, nil, 20*time.Millisecond)
+	r.cancel()
+	require.Eventually(t, func() bool {
+		select {
+		case <-r.o.loopExitedCh():
+			return true
+		default:
+			return false
+		}
+	}, 5*time.Second, time.Millisecond, "Run's final flush happened with the post still in flight")
+	close(r.sink.release)
+	got := r.reload()
+	assert.True(t, got.Hidden(), "a post finished after the flush still lands (error %q)", got.AnswerError)
+	assert.False(t, got.AnswerPending)
+}
+
+// TestNeedsPersonAnswerPostedBetweenHandOverAndFlush (#387): a post that
+// finishes after Run handed the ledger over but before its final flush
+// waits for that flush, so the loop's last (pending) version never
+// overwrites the settled one.
+func TestNeedsPersonAnswerPostedBetweenHandOverAndFlush(t *testing.T) {
+	r := startAnswerRun(t, nil, 20*time.Millisecond)
+	r.o.testHookAfterNeedsPersonHandOver = func() {
+		close(r.sink.release)
+		time.Sleep(100 * time.Millisecond) // the post finishes and hands over before the flush
+	}
+	r.cancel()
+	got := r.reload()
+	assert.True(t, got.Hidden(), "the loop's final flush must not overwrite the settled answer (error %q)", got.AnswerError)
+	assert.False(t, got.AnswerPending)
+}
+
+// TestNeedsPersonOutcomeWithoutANudgeIsSettledOnATick (#387): an outcome in
+// the mailbox whose nudge was lost (a full event channel) is settled on the
+// loop's next tick.
+func TestNeedsPersonOutcomeWithoutANudgeIsSettledOnATick(t *testing.T) {
+	r := startAnswerRun(t, nil, 0)
+	defer func() {
+		r.cancel()
+		close(r.sink.release)
+		<-r.runDone
+	}()
+	r.o.needsPersonMu.Lock() // the outcome, as if its nudge was dropped
+	r.o.needsPersonOutcomes = append(r.o.needsPersonOutcomes, needsPersonOutcome{key: r.key, answer: "Call it Orbit."})
+	r.o.needsPersonMu.Unlock()
+	r.o.Refresh()
+	require.Eventually(t, func() bool { return r.o.Snapshot().NeedsPerson[r.key].Hidden() }, 5*time.Second, time.Millisecond)
+}
+
+// TestNeedsPersonAnswerPostedAtShutdownIsNotReloadedAsFailed (#387): with a
+// real Run, an answer whose direct-sink post finishes at the moment Run is
+// cancelled is settled exactly once — by the loop before its final flush,
+// or by the post after it — so a posted answer never reloads as "not
+// posted, send it again" (a resend would post a second comment), and a
+// failed one reloads with its own error and the answer kept. Repeated, so
+// the post lands on every side of the cancel.
 func TestNeedsPersonAnswerPostedAtShutdownIsNotReloadedAsFailed(t *testing.T) {
-	for i := range 10 {
-		for _, postErr := range []error{nil, errors.New("tracker down")} {
-			o, mt, state, key := answerHarness(t)
-			sink := &gatedCommentSink{WriteSink: NewDirectWriteSink(mt), release: make(chan struct{}), err: postErr}
-			o.SetWriteSink(sink)
-			ctx, cancel := context.WithCancel(context.Background())
-			o.runCtx.Store(&ctx)
+	for i := range 200 {
+		postErr := error(nil)
+		if i%4 == 3 {
+			postErr = errors.New("tracker down")
+		}
+		got := runAnswerShutdown(t, postErr)()
+		require.False(t, got.AnswerPending, "iteration %d: the outcome was lost; the item reloads pending", i)
+		if postErr == nil {
+			require.True(t, got.Hidden(), "iteration %d: a posted answer reloads hidden (error %q)", i, got.AnswerError)
+			require.Empty(t, got.AnswerError)
+			require.Empty(t, got.Answer)
+		} else {
+			require.False(t, got.Hidden())
+			require.Equal(t, "Call it Orbit.", got.Answer)
+			require.Contains(t, got.AnswerError, "tracker down", "iteration %d: its own error, not the restart's", i)
+		}
+	}
+}
 
-			require.NoError(t, o.AnswerNeedsPerson("ENG-1", key, "Call it Orbit."))
-			state = o.handleEvent(ctx, state, <-o.events)
-			require.True(t, state.NeedsPerson[key].AnswerPending)
-			o.storeSnap(state) // the loop's last ledger version: pending
-			cancel()           // shutdown: the loop stops reading events
-			o.stopPersistence()
-			close(sink.release) // the post now finishes
-			o.commentWg.Wait()
-
-			assert.Zero(t, len(o.events), "iteration %d: an outcome sent after shutdown sits unread", i)
-			o2 := newOrchestratorForTest(automationBaseCfg())
-			o2.SetNeedsPersonFile(o.needsPersonFile)
-			got := o2.loadNeedsPersonFromDisk(NewState(o2.cfg)).NeedsPerson[key]
-			assert.False(t, got.AnswerPending)
-			if postErr == nil {
-				assert.True(t, got.Hidden(), "iteration %d: a posted answer reloads hidden", i)
-				assert.Empty(t, got.AnswerError)
-				assert.Empty(t, got.Answer)
-			} else {
-				assert.False(t, got.Hidden())
-				assert.Equal(t, "Call it Orbit.", got.Answer)
-				assert.Contains(t, got.AnswerError, "tracker down", "its own error, not the restart's")
-			}
+// TestLateNeedsPersonOutcomesAllLand (#387): outcomes that arrive after Run
+// handed the ledger over are written by their goroutines, and concurrent
+// read-modify-writes never overwrite each other: every one lands.
+func TestLateNeedsPersonOutcomesAllLand(t *testing.T) {
+	for i := range 50 {
+		o := newOrchestratorForTest(automationBaseCfg())
+		o.SetNeedsPersonFile(filepath.Join(t.TempDir(), "needs_person.json"))
+		state := NewState(o.cfg)
+		const n = 8
+		keys := make([]string, n)
+		for j := range n {
+			it := NeedsPersonItem{Identifier: "ENG-1", IssueID: "id1", Kind: "owner", Text: fmt.Sprintf("Who %d?", j),
+				Source: needsPersonSourceRunOutput, Answer: "Me.", AnswerPending: true}
+			it.Key = needsPersonKey(it.Identifier, it.Kind, it.Text, "")
+			keys[j] = it.Key
+			state.NeedsPerson[it.Key] = it
+		}
+		o.storeSnap(state)
+		o.stopPersistence()
+		o.needsPersonLoopGone = true // Run handed the ledger over
+		var wg sync.WaitGroup
+		for _, key := range keys {
+			wg.Go(func() { o.handOverNeedsPersonOutcome(needsPersonOutcome{key: key, answer: "Me."}) })
+		}
+		wg.Wait()
+		reloaded := newOrchestratorForTest(automationBaseCfg())
+		reloaded.SetNeedsPersonFile(o.needsPersonFile)
+		got := reloaded.loadNeedsPersonFromDisk(NewState(reloaded.cfg)).NeedsPerson
+		for _, key := range keys {
+			require.True(t, got[key].Hidden(), "iteration %d: an outcome was overwritten", i)
 		}
 	}
 }
@@ -536,7 +678,7 @@ func TestNeedsPersonAnswerGuards(t *testing.T) {
 	o, mt, state, key := answerHarness(t)
 	sink := &gatedCommentSink{WriteSink: NewDirectWriteSink(mt), release: make(chan struct{}), err: errors.New("down")}
 	o.SetWriteSink(sink)
-	defer func() { close(sink.release); o.commentWg.Wait() }()
+	defer func() { close(sink.release); o.needsPersonPostsWg.Wait() }()
 
 	answer := func(msg string) OrchestratorEvent {
 		return OrchestratorEvent{Type: EventAnswerNeedsPerson, Identifier: "ENG-1", NeedsPersonKey: key, Message: msg}

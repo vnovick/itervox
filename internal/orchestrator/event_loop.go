@@ -147,6 +147,13 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	// records the killed turn (history, retry, pause, partial handoff) and
 	// the flush below persists it.
 	state = o.collectExitsAfterCancel(ctx, state, deadline)
+	// #387: needs-person answer outcomes are the loop's until here, then
+	// their posting goroutines' (exactly once; see handOverNeedsPersonOutcome).
+	state = o.settleNeedsPersonAnswersAtStop(state, deadline)
+	if o.testHookAfterNeedsPersonHandOver != nil {
+		o.testHookAfterNeedsPersonHandOver()
+	}
+	o.storeSnap(state)
 	// CORE-038: synchronous shutdown flush, after the loop's final storeSnap
 	// and before the worker join / cleanup WaitGroups. Workers only send
 	// events (never write ledgers) and no event is processed after the loop
@@ -165,6 +172,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	o.autoClearWg.Wait()
 	o.discardWg.Wait()
 	o.commentWg.Wait()
+	o.needsPersonPostsWg.Wait() // #387: answer posts (they settle the ledger themselves now)
 	o.prRetargetWg.Wait()
 	o.memoryWg.Wait()    // #202: memory usage writes
 	o.answersWg.Wait()   // answers log appends (recordAnswer)
@@ -184,6 +192,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 // starts none.
 func (o *Orchestrator) startTick(ctx context.Context, state State) State {
 	now := time.Now()
+	o.applyNeedsPersonOutcomes(&state, now) // #387: a lost nudge loses nothing
 	state = o.tickPrelude(ctx, state, now)
 	if req := o.planTrackerPoll(&state, now); req != nil {
 		o.startTrackerPoll(ctx, &state, req)
@@ -2076,8 +2085,11 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 	case EventAnswerNeedsPerson: // #387
 		o.applyAnswerNeedsPerson(&state, ev, time.Now())
 
-	case EventNeedsPersonAnswerPosted: // #387
-		settleNeedsPersonAnswer(&state, ev.NeedsPersonKey, ev.Message, ev.Error, time.Now())
+	case EventNeedsPersonAnswerPosted: // #387: the mailbox is the delivery
+		if ev.NeedsPersonKey != "" {
+			settleNeedsPersonAnswer(&state, ev.NeedsPersonKey, ev.Message, ev.Error, time.Now())
+		}
+		o.applyNeedsPersonOutcomes(&state, time.Now())
 
 	case EventAckFailures: // CORE-175
 		applyFailureAck(&state, ev.Identifier, ev.AckUpTo)

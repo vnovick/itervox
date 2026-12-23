@@ -441,6 +441,18 @@ type Orchestrator struct {
 	// has opened a second handle on the same file, which is a whole-file
 	// rewrite from stale memory.
 	commentWg sync.WaitGroup
+	// needsPersonPostsWg tracks the direct sink's needs-person answer posts
+	// (#387); needsPersonMu guards their outcome mailbox
+	// (needsPersonOutcomes) and the hand-over flag (needsPersonLoopGone:
+	// Run stopped owning the ledger, so a late outcome is written to it by
+	// its goroutine), and serializes those ledger writes.
+	needsPersonPostsWg  sync.WaitGroup
+	needsPersonMu       sync.Mutex
+	needsPersonOutcomes []needsPersonOutcome
+	needsPersonLoopGone bool
+	// testHookAfterNeedsPersonHandOver runs in Run right after the hand-over,
+	// before the final storeSnap and flush (tests only; nil otherwise).
+	testHookAfterNeedsPersonHandOver func()
 
 	// prRetargetWg tracks the background `gh pr edit --base` calls that
 	// retarget a stacked pull request after its dependent was restacked onto

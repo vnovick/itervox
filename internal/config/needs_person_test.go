@@ -30,10 +30,6 @@ func TestNeedsPersonKindsConfig(t *testing.T) {
 	assert.Equal(t, "product", cfg.NeedsPerson.NeedsPersonKind("product"))
 	assert.Equal(t, config.NeedsPersonOtherKind, cfg.NeedsPerson.NeedsPersonKind("scope"), "an unlisted kind is other")
 	assert.Equal(t, "U0123ABCD", cfg.NeedsPerson.Mention("product"))
-	assert.True(t, config.IsSlackMentionID("U0123ABCD"))
-	assert.True(t, config.IsSlackMentionID("S0456EFGH"))
-	assert.False(t, config.IsSlackMentionID("release owner"))
-	assert.False(t, config.IsSlackMentionID("C0123ABCD"), "a channel is not a mention")
 
 	tests := []struct {
 		name, settings, wantErr string

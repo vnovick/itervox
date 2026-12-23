@@ -31,13 +31,6 @@ const needsPersonMentionMaxRunes = 64
 // lower case).
 var needsPersonKindRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
-// slackMentionRe is a Slack user (U…, W…) or user group (S…) ID.
-var slackMentionRe = regexp.MustCompile(`^[UWS][A-Z0-9]{2,30}$`)
-
-// IsSlackMentionID reports whether who is a Slack user or user group ID,
-// which a Slack message can mention.
-func IsSlackMentionID(who string) bool { return slackMentionRe.MatchString(who) }
-
 // parseNeedsPersonConfig reads needs_person. A malformed kind or value fails
 // the load.
 func parseNeedsPersonConfig(m map[string]any) (NeedsPersonConfig, error) {

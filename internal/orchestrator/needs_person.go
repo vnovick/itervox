@@ -13,6 +13,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -49,9 +50,10 @@ const EventDismissNeedsPerson EventType = "DismissNeedsPerson"
 // AnswerNeedsPerson.
 const EventAnswerNeedsPerson EventType = "AnswerNeedsPerson"
 
-// EventNeedsPersonAnswerPosted reports the direct sink's post of an answer
-// (#387): Identifier, NeedsPersonKey and Message as in
-// EventAnswerNeedsPerson, Error the post's failure (nil on success).
+// EventNeedsPersonAnswerPosted nudges the loop to settle the direct sink's
+// answer outcomes waiting in its mailbox (#387). An event that names an
+// item (NeedsPersonKey, Message the answer, Error the post's failure) is
+// settled as such too.
 const EventNeedsPersonAnswerPosted EventType = "NeedsPersonAnswerPosted"
 
 // FeedNeedsPerson is the feed event of a new needs-person item: the issue,
@@ -374,8 +376,8 @@ func (o *Orchestrator) AnswerNeedsPerson(identifier, key, answer string) error {
 // loses it) and posts it on the issue as an itervox comment, so it never
 // reads as a reply to an input-required question. A sink that enqueues to
 // the local outbox answers at once; the direct sink posts off the loop and
-// reports through EventNeedsPersonAnswerPosted, the item pending
-// (AnswerPending) meanwhile. Event loop only.
+// hands its outcome to the loop (handOverNeedsPersonOutcome), the item
+// pending (AnswerPending) meanwhile. Event loop only.
 func (o *Orchestrator) applyAnswerNeedsPerson(state *State, ev OrchestratorEvent, now time.Time) {
 	key := ev.NeedsPersonKey
 	item, ok := state.NeedsPerson[key]
@@ -400,85 +402,146 @@ func (o *Orchestrator) applyAnswerNeedsPerson(state *State, ev OrchestratorEvent
 	item.AnswerPending = true
 	state.NeedsPerson[key] = item
 	issueID, identifier, answer := item.IssueID, item.Identifier, ev.Message
-	ctx := context.Background()
-	if p := o.runCtx.Load(); p != nil {
-		ctx = *p
-	}
-	goSafe(&o.commentWg, "needs-person-answer", identifier, func() {
+	goSafe(&o.needsPersonPostsWg, "needs-person-answer", identifier, func() {
 		postCtx, cancel := context.WithTimeout(context.Background(), postRunTimeout)
 		err := o.writeSink().CreateKeyedComment(postCtx, issueID, identifier, commentKey, body)
 		cancel()
-		o.reportNeedsPersonAnswerPosted(ctx, OrchestratorEvent{Type: EventNeedsPersonAnswerPosted, Identifier: identifier,
-			NeedsPersonKey: key, Message: answer, Error: err})
+		o.handOverNeedsPersonOutcome(needsPersonOutcome{key: key, answer: answer, err: err})
 	}, func() {
-		o.sendEventBounded(OrchestratorEvent{Type: EventNeedsPersonAnswerPosted, Identifier: identifier, NeedsPersonKey: key,
-			Message: answer, Error: errors.New("posting the answer panicked")}, identifier)
+		o.handOverNeedsPersonOutcome(needsPersonOutcome{key: key, answer: answer, err: errors.New("posting the answer panicked")})
 	})
 }
 
-// reportNeedsPersonAnswerPosted hands a direct-sink post's outcome to the
-// event loop, or, once Run is shutting down (shutdown done: the loop reads
-// no more events, and its last ledger version still says pending), writes
-// it into the persisted needs_person ledger itself
-// (settleNeedsPersonAnswerAtShutdown), so a posted answer never reloads as
-// "not posted" and is never sent twice. Off the loop.
-func (o *Orchestrator) reportNeedsPersonAnswerPosted(shutdown context.Context, ev OrchestratorEvent) {
-	if shutdown.Err() == nil {
-		select {
-		case o.events <- ev:
-			return
-		case <-shutdown.Done():
-		}
-	}
-	o.settleNeedsPersonAnswerAtShutdown(ev)
+// needsPersonOutcome is a direct-sink answer post's outcome (#387).
+type needsPersonOutcome struct {
+	key, answer string
+	err         error
 }
 
-// settleNeedsPersonAnswerAtShutdown applies a post's outcome that arrived
-// after the event loop stopped to the persisted needs_person ledger: it waits
-// for the loop's exit (Run's shutdown flush wrote the loop's last version
-// first), then settles the item there and writes the ledger synchronously.
-// Run joins commentWg after that, so it lands before Run returns and before
-// a reload reads the ledger. Like dropQuestionFallbackAtShutdown.
-func (o *Orchestrator) settleNeedsPersonAnswerAtShutdown(ev OrchestratorEvent) {
-	if p := o.loopExited.Load(); p != nil {
-		<-*p
+// Exactly-once delivery of a direct-sink answer post's outcome (#387).
+// The posting goroutine never races a channel send against shutdown: it
+// appends the outcome to a mailbox under needsPersonMu while the event loop
+// still owns the ledger (needsPersonLoopGone false), and only nudges the
+// loop with a best-effort EventNeedsPersonAnswerPosted (a lost nudge loses
+// nothing: the loop also drains the mailbox on every tick, in startTick). Run, after the
+// exit collection and before its final flush, waits (within the shutdown
+// grace) for the posts in flight, takes what is left in the mailbox and sets
+// needsPersonLoopGone under the same lock (settleNeedsPersonAnswersAtStop),
+// so each outcome is either the loop's (and in its final flush) or, for a
+// post that outlived the grace, written to the ledger by its goroutine after
+// that flush (settleNeedsPersonAnswerOnDisk), serialized by needsPersonMu.
+
+// handOverNeedsPersonOutcome gives out to the event loop's mailbox, or,
+// once Run stopped owning the ledger, settles it in the ledger on disk.
+// Posting goroutine only.
+func (o *Orchestrator) handOverNeedsPersonOutcome(out needsPersonOutcome) {
+	o.needsPersonMu.Lock()
+	if !o.needsPersonLoopGone {
+		o.needsPersonOutcomes = append(o.needsPersonOutcomes, out)
+		o.needsPersonMu.Unlock()
+		select { // a nudge; the mailbox is the delivery
+		case o.events <- OrchestratorEvent{Type: EventNeedsPersonAnswerPosted}:
+		default:
+		}
+		return
 	}
+	o.needsPersonMu.Unlock()
+	if p := o.loopExited.Load(); p != nil {
+		<-*p // Run's final flush wrote the loop's last version first
+	}
+	o.settleNeedsPersonAnswerOnDisk(out)
+}
+
+// takeNeedsPersonOutcomes empties the mailbox. Event loop only.
+func (o *Orchestrator) takeNeedsPersonOutcomes() []needsPersonOutcome {
+	o.needsPersonMu.Lock()
+	defer o.needsPersonMu.Unlock()
+	outs := o.needsPersonOutcomes
+	o.needsPersonOutcomes = nil
+	return outs
+}
+
+// applyNeedsPersonOutcomes settles every outcome in the mailbox. Event
+// loop only.
+func (o *Orchestrator) applyNeedsPersonOutcomes(state *State, now time.Time) {
+	for _, out := range o.takeNeedsPersonOutcomes() {
+		settleNeedsPersonAnswer(state, out.key, out.answer, out.err, now)
+	}
+}
+
+// settleNeedsPersonAnswersAtStop runs in Run after the exit collection and
+// before the final flush: it waits for the answer posts in flight until
+// deadline, then takes the mailbox and hands the ledger over to the posting
+// goroutines (needsPersonLoopGone) in one step, and settles what it took.
+func (o *Orchestrator) settleNeedsPersonAnswersAtStop(state State, deadline time.Time) State {
+	done := make(chan struct{})
+	var waiter sync.WaitGroup // a bounded wait on the posts; the goroutine ends when they do
+	goSafe(&waiter, "needs-person-posts-wait", "", func() {
+		o.needsPersonPostsWg.Wait()
+		close(done)
+	}, nil)
+	timer := time.NewTimer(max(time.Until(deadline), 0))
+	select {
+	case <-done:
+	case <-timer.C:
+		slog.Warn("orchestrator: stopping with needs-person answers still being posted; their outcome is written to the ledger when they finish")
+	}
+	timer.Stop()
+	o.needsPersonMu.Lock()
+	outs := o.needsPersonOutcomes
+	o.needsPersonOutcomes = nil
+	o.needsPersonLoopGone = true
+	o.needsPersonMu.Unlock()
+	now := time.Now()
+	for _, out := range outs {
+		settleNeedsPersonAnswer(&state, out.key, out.answer, out.err, now)
+	}
+	return state
+}
+
+// settleNeedsPersonAnswerOnDisk settles out in the persisted needs_person
+// ledger, for a post that finished after Run's final flush. The whole
+// read-modify-write holds needsPersonMu, so concurrent ones never overwrite
+// each other.
+func (o *Orchestrator) settleNeedsPersonAnswerOnDisk(out needsPersonOutcome) {
 	path := o.needsPersonFile
 	if path == "" {
 		return
 	}
+	o.needsPersonMu.Lock()
+	defer o.needsPersonMu.Unlock()
 	w := o.ledger(ledgerNeedsPerson)
 	data := w.lastData()
 	if data == nil {
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			slog.Error("orchestrator: needs-person answer outcome arrived at shutdown but the ledger could not be read",
-				"identifier", ev.Identifier, "posted", ev.Error == nil, "error", err)
+			slog.Error("orchestrator: needs-person answer outcome arrived after shutdown but the ledger could not be read",
+				"key", out.key, "posted", out.err == nil, "error", err)
 			return
 		}
 		data = raw
 	}
 	var disk needsPersonDisk
 	if err := json.Unmarshal(data, &disk); err != nil {
-		slog.Error("orchestrator: needs-person answer outcome arrived at shutdown but the ledger is unreadable",
-			"identifier", ev.Identifier, "posted", ev.Error == nil, "error", err)
+		slog.Error("orchestrator: needs-person answer outcome arrived after shutdown but the ledger is unreadable",
+			"key", out.key, "posted", out.err == nil, "error", err)
 		return
 	}
 	state := State{NeedsPerson: disk.Items}
-	settleNeedsPersonAnswer(&state, ev.NeedsPersonKey, ev.Message, ev.Error, time.Now())
-	out, err := json.Marshal(needsPersonDisk{Version: 1, Items: state.NeedsPerson})
+	settleNeedsPersonAnswer(&state, out.key, out.answer, out.err, time.Now())
+	data, err := json.Marshal(needsPersonDisk{Version: 1, Items: state.NeedsPerson})
 	if err != nil {
 		return
 	}
-	if w.submit(path, out, 0o600) {
+	if w.submit(path, data, 0o600) {
 		if err := w.drain(); err != nil {
-			slog.Error("orchestrator: needs-person answer outcome arrived at shutdown but the ledger could not be written",
-				"identifier", ev.Identifier, "posted", ev.Error == nil, "error", err)
+			slog.Error("orchestrator: needs-person answer outcome arrived after shutdown but the ledger could not be written",
+				"key", out.key, "posted", out.err == nil, "error", err)
 			return
 		}
 	}
-	slog.Warn("orchestrator: needs-person answer outcome arrived at shutdown; ledger settled",
-		"identifier", ev.Identifier, "posted", ev.Error == nil)
+	slog.Warn("orchestrator: needs-person answer outcome arrived after shutdown; ledger settled",
+		"key", out.key, "posted", out.err == nil)
 }
 
 // settleNeedsPersonAnswer applies a post's outcome to the item key
