@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/joho/godotenv"
 
@@ -149,11 +151,25 @@ func hubSlackThreadHookEnv(cfg *config.Config, workflowPath string) func(identif
 	if err != nil {
 		wf = workflowPath
 	}
+	var mu sync.Mutex
+	var warned time.Time
 	return func(identifier string) []string {
-		channel, ts, _ := slack.ThreadOf(path, wf, identifier)
+		channel, ts, _, err := slack.ThreadOf(path, wf, identifier)
+		if err != nil {
+			mu.Lock()
+			if time.Since(warned) >= hookThreadWarnEvery { // once per interval, not per hook
+				warned = time.Now()
+				slog.Warn("hub: slack: hooks get no ITERVOX_SLACK_THREAD_TS: the hub's thread store could not be read",
+					"path", path, "error", err)
+			}
+			mu.Unlock()
+		}
 		return workspace.SlackThreadHookEnv(channel, ts)
 	}
 }
+
+// hookThreadWarnEvery is how often an unreadable thread store is logged.
+const hookThreadWarnEvery = 10 * time.Minute
 
 // hubSlackChannelConfig is the Slack channel's configuration from
 // hub.slack and the tokens; its files live in stateDir.

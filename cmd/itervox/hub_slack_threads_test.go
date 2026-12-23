@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,9 +31,9 @@ func TestHubSlackThreadHookEnv(t *testing.T) {
 	workflow := filepath.Join(project, "WORKFLOW.md")
 	other := filepath.Join(t.TempDir(), "WORKFLOW.md")
 	now := time.Now().UTC()
-	entries := []map[string]any{
-		{"channel": "U0DMME", "channelId": "D0DMME", "project": "proj", "member": hub.MemberRef{Workflow: workflow}.Key(), "issue": "ENG-1", "ts": "1700000000.000002", "used": now},
+	entries := []map[string]any{ // the older thread first, so a first match would pick it
 		{"channel": "C0OLD", "project": "proj", "member": hub.MemberRef{Workflow: workflow}.Key(), "issue": "ENG-1", "ts": "1700000000.000001", "used": now.Add(-time.Hour)},
+		{"channel": "U0DMME", "channelId": "D0DMME", "project": "proj", "member": hub.MemberRef{Workflow: workflow}.Key(), "issue": "ENG-1", "ts": "1700000000.000002", "used": now},
 		{"channel": "C0OTHER", "project": "proj", "member": hub.MemberRef{Workflow: other}.Key(), "issue": "ENG-2", "ts": "1700000000.000003", "used": now},
 	}
 	data, err := json.Marshal(map[string]any{"threads": entries})
@@ -72,4 +75,28 @@ func TestHubSlackChannelGetsTheThreadSettings(t *testing.T) {
 	assert.Equal(t, sc.ReplyBroadcast, got.ReplyBroadcast)
 	assert.Equal(t, sc.Mentions, got.Mentions)
 	assert.Equal(t, sc.TopicMentions, got.TopicMentions)
+}
+
+// TestHubSlackThreadHookEnvLogsAnUnreadableStore (#376): a thread store
+// that cannot be read leaves hooks without the thread and is logged, once
+// per interval rather than once per hook.
+func TestHubSlackThreadHookEnvLogsAnUnreadableStore(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, ".itervox", "hub")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, slack.ThreadsFile), []byte("{not json"), 0o600))
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	cfg := &config.Config{}
+	cfg.Hub.Slack.ThreadPerIssue = true
+	fn := hubSlackThreadHookEnv(cfg, filepath.Join(t.TempDir(), "WORKFLOW.md"))
+	assert.Nil(t, fn("ENG-1"))
+	assert.Nil(t, fn("ENG-2"))
+	assert.Equal(t, 1, strings.Count(logs.String(), "the hub's thread store could not be read"), logs.String())
+	assert.Contains(t, logs.String(), "does not parse")
 }

@@ -136,26 +136,11 @@ func parseHubSlackConfig(m map[string]any) (HubSlackConfig, error) {
 		DefaultChannel: strings.TrimSpace(strField(m, "default_channel", "")),
 		Drafts:         strings.TrimSpace(strField(m, "drafts", HubSlackDraftsThread)),
 		ThreadPerIssue: boolField(m, "thread_per_issue", false),
-		ReplyBroadcast: strSliceField(m, "reply_broadcast", slices.Clone(DefaultHubSlackReplyBroadcast)),
-	}
-	if raw, isList := m["reply_broadcast"].([]any); isList {
-		if len(raw) == 0 {
-			s.ReplyBroadcast = []string{} // [] broadcasts nothing
-		}
-		for _, k := range raw {
-			if _, isString := k.(string); !isString {
-				return s, fmt.Errorf("config: hub.slack.reply_broadcast: %v is not a notification kind", k)
-			}
-		}
-	}
-	for i, k := range s.ReplyBroadcast {
-		k = strings.TrimSpace(k)
-		s.ReplyBroadcast[i] = k
-		if !slices.Contains(HubNotificationKinds, k) {
-			return s, fmt.Errorf("config: hub.slack.reply_broadcast: %q is not a notification kind (%s)", k, strings.Join(HubNotificationKinds, ", "))
-		}
 	}
 	var err error
+	if s.ReplyBroadcast, err = parseReplyBroadcast(m); err != nil {
+		return s, err
+	}
 	if s.Mentions, err = parseSlackMentions(m, "mentions"); err != nil {
 		return s, err
 	}
@@ -181,6 +166,29 @@ func parseHubSlackConfig(m map[string]any) (HubSlackConfig, error) {
 		return s, fmt.Errorf("config: hub.slack.default_channel: %q is not a Slack channel or user ID", s.DefaultChannel)
 	}
 	return s, nil
+}
+
+// parseReplyBroadcast reads hub.slack.reply_broadcast (#376): a list of
+// notification kinds, the defaults when unset, none for []. Anything else
+// is refused, and the value in effect is what config explain reports.
+func parseReplyBroadcast(m map[string]any) ([]string, error) {
+	out := slices.Clone(DefaultHubSlackReplyBroadcast)
+	if v, ok := m["reply_broadcast"]; ok && v != nil {
+		raw, isList := v.([]any)
+		if !isList {
+			return nil, fmt.Errorf("config: hub.slack.reply_broadcast must be a list of notification kinds (got %T)", v)
+		}
+		out = make([]string, 0, len(raw))
+		for _, e := range raw {
+			k, _ := e.(string)
+			if k = strings.TrimSpace(k); !slices.Contains(HubNotificationKinds, k) {
+				return nil, fmt.Errorf("config: hub.slack.reply_broadcast: %v is not a notification kind (%s)", e, strings.Join(HubNotificationKinds, ", "))
+			}
+			out = append(out, k)
+		}
+	}
+	noteSetting(m, "reply_broadcast", out)
+	return out, nil
 }
 
 // parseSlackMentions reads hub.slack.mentions or topic_mentions (#376): an

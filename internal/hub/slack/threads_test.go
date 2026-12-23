@@ -107,7 +107,7 @@ func TestSlackThreadPerIssueOffIsUnchanged(t *testing.T) {
 
 // TestSlackThreadPerIssueRepliesInTheIssuesThread: the first notification
 // for an issue starts a thread; the second and third are replies with the
-// first one's ts (an input request and an approval also sent to the
+// first one's ts (an approval and a later input request also sent to the
 // channel, a failed run not); another issue starts its own thread; a
 // digest stays top-level.
 func TestSlackThreadPerIssueRepliesInTheIssuesThread(t *testing.T) {
@@ -131,6 +131,13 @@ func TestSlackThreadPerIssueRepliesInTheIssuesThread(t *testing.T) {
 	third := r.lastPost()
 	assert.Equal(t, first.TS, third.ThreadTS)
 	assert.True(t, third.ReplyBroadcast, "an approval is also sent to the channel")
+
+	alpha.set(func() { alpha.pending["ENG-1"], alpha.approve["ENG-1"] = "Which region?", false })
+	r.send(inputNotification("alpha", "ENG-1"))
+	fourth := r.lastPost()
+	assert.Equal(t, first.TS, fourth.ThreadTS)
+	assert.True(t, fourth.ReplyBroadcast, "an input request in the thread is also sent to the channel")
+	assert.Contains(t, fourth.Raw, `"reply_broadcast":true`)
 
 	r.send(alertNotification(hub.KindRunFailed, "alpha", "ENG-2"))
 	other := r.lastPost()
@@ -165,13 +172,14 @@ func TestSlackThreadPerIssueSurvivesARestart(t *testing.T) {
 	if os.PathSeparator == '/' {
 		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	}
-	channel, ts, ok := ThreadOf(path, "/work/alpha/WORKFLOW.md", "ENG-1")
+	channel, ts, ok, err := ThreadOf(path, "/work/alpha/WORKFLOW.md", "ENG-1")
+	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "C0ALPHA", channel)
 	assert.Equal(t, parent.TS, ts)
-	_, _, ok = ThreadOf(path, "/work/other/WORKFLOW.md", "ENG-1")
+	_, _, ok, _ = ThreadOf(path, "/work/other/WORKFLOW.md", "ENG-1")
 	assert.False(t, ok, "another member's issue of the same name has no thread")
-	_, _, ok = ThreadOf(path, "/work/alpha/WORKFLOW.md", "ENG-9")
+	_, _, ok, _ = ThreadOf(path, "/work/alpha/WORKFLOW.md", "ENG-9")
 	assert.False(t, ok)
 
 	again := threadRig(t, path, nil, "alpha")
@@ -197,7 +205,7 @@ func TestSlackThreadNotFoundStartsANewThread(t *testing.T) {
 	assert.Empty(t, replaced.ThreadTS, "the post starts a new thread")
 	assert.NotEqual(t, old.TS, replaced.TS)
 	assert.Contains(t, replaced.Text, "pr_merged", "the post itself, not lost")
-	_, ts, ok := ThreadOf(path, "/work/alpha/WORKFLOW.md", "ENG-1")
+	_, ts, ok, _ := ThreadOf(path, "/work/alpha/WORKFLOW.md", "ENG-1")
 	require.True(t, ok)
 	assert.Equal(t, replaced.TS, ts, "the stored ts is replaced")
 
@@ -388,8 +396,29 @@ func TestSlackThreadStoreIsBoundedAndPruned(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(path, []byte("{not json"), 0o600))
 	assert.Equal(t, 0, loadThreadStore(path, clock, log).size(), "an unreadable file starts over")
-	_, _, ok := ThreadOf(path, "/w", "ENG-1")
+}
+
+// TestThreadOfReportsAnUnreadableStore: ThreadOf finds a stored thread,
+// and says why when the file is there but cannot be read; no file is no
+// thread and no error.
+func TestThreadOfReportsAnUnreadableStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ThreadsFile)
+	_, _, ok, err := ThreadOf(path, "/w/WORKFLOW.md", "ENG-1")
 	assert.False(t, ok)
+	require.NoError(t, err, "no file yet")
+
+	s := loadThreadStore(path, time.Now, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s.put(threadEntry{Channel: "C0ALPHA", Project: "alpha", Member: hub.MemberRef{Workflow: "/w/WORKFLOW.md"}.Key(), Issue: "ENG-1", TS: "1700000000.000001"})
+	channel, ts, ok, err := ThreadOf(path, "/w/WORKFLOW.md", "ENG-1")
+	require.NoError(t, err)
+	require.True(t, ok, "stored, so found")
+	assert.Equal(t, "C0ALPHA", channel)
+	assert.Equal(t, "1700000000.000001", ts)
+
+	require.NoError(t, os.WriteFile(path, []byte("{not json"), 0o600))
+	_, _, ok, err = ThreadOf(path, "/w/WORKFLOW.md", "ENG-1")
+	assert.False(t, ok, "the same thread is not found in an unreadable file")
+	assert.ErrorContains(t, err, "does not parse")
 }
 
 // TestSlackMentionsOnlyValidIDs: hub.slack.mentions mentions a kind's
@@ -497,4 +526,96 @@ func TestThreadedPostsAndKeys(t *testing.T) {
 	} {
 		assert.NotEqual(t, base.key(), other.key(), "%+v", other)
 	}
+}
+
+// TestSlackSharedThreadAnswersOnlyOneQuestion (drafts: personal, #376): a
+// message in a shared thread answers only when the thread holds exactly
+// one waiting question. With two, it is refused with a notice pointing to
+// the question's own reply box and nothing is sent; a message older than
+// the question answers nothing; a run that asks again in the same thread
+// replaces its earlier question, so the thread still answers the new one.
+func TestSlackSharedThreadAnswersOnlyOneQuestion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ThreadsFile)
+	r, _, _ := newPersonalRig(t, func(c *Config) { c.ThreadPerIssue, c.ThreadsPath = true, path }, "alpha")
+	alpha := r.members.project("alpha")
+	r.send(alertNotification(hub.KindRunFailed, "alpha", "ENG-1"))
+	parent := r.lastPost()
+	question := askQuestion(t, r, "ENG-1", "Which database?")
+	require.Equal(t, parent.TS, question.ThreadTS)
+
+	// Older than the question: not an answer.
+	old := threadEvent("C0ALPHA", "U0ALLOWED", parent.TS, "MySQL")
+	old["ts"] = "1600000000.000001"
+	r.event("e1", old)
+	r.waitAcks(1)
+	time.Sleep(100 * time.Millisecond)
+	assert.Empty(t, alpha.writes(), "a message older than the question answers nothing")
+	r.event("e0", threadEvent("C0ALPHA", "U0ALLOWED", parent.TS, "Postgres"))
+	writes := r.waitWrites(alpha, 1)
+	require.Len(t, writes, 1)
+	assert.JSONEq(t, `{"message":"Postgres","via":"slack"}`, writes[0].Body)
+
+	// The run asks again in the same thread: the new question replaces the
+	// old one there, and a message answers it.
+	askQuestion(t, r, "ENG-1", "Which version?") // never answered in Slack
+	alpha.set(func() {
+		alpha.pending["ENG-1"], alpha.runIDs["ENG-1"], alpha.asked["ENG-1"] = "Which version, really?", "run-2", "run-2"
+	})
+	n2 := inputNotification("alpha", "ENG-1")
+	n2.RunID = "run-2"
+	r.send(n2)
+	second := r.lastPost()
+	require.Equal(t, parent.TS, second.ThreadTS)
+	_, ok := replyBoxOf(second)
+	require.True(t, ok)
+	_, _, n := r.ch.requestByThread("C0ALPHA", parent.TS)
+	assert.Equal(t, 1, n, "the earlier question is replaced")
+	r.event("e2", threadEvent("C0ALPHA", "U0ALLOWED", parent.TS, "16"))
+	writes = r.waitWrites(alpha, 2)
+	assert.JSONEq(t, `{"message":"16","via":"slack"}`, writes[1].Body)
+
+	// Two waiting questions in one thread (another issue's question posted
+	// in it): a message answers neither.
+	alpha.set(func() { alpha.pending["ENG-1"] = "Which region?" })
+	r.send(n2)
+	third := r.lastPost()
+	r.ch.remember("C0ALPHA", message{request: requestKey("alpha", alpha.ref.Key(), "ENG-7", "run-ENG-7"), ThreadTS: parent.TS, digest: "x"},
+		postedMessage{Channel: "C0ALPHA", TS: "1700000000.900000"})
+	_, _, n = r.ch.requestByThread("C0ALPHA", parent.TS)
+	require.Equal(t, 2, n)
+	r.event("e3", threadEvent("C0ALPHA", "U0ALLOWED", parent.TS, "eu-west-1"))
+	require.Eventually(t, func() bool { return len(r.slack.ephemeralsSnapshot()) == 1 }, 5*time.Second, 10*time.Millisecond)
+	notice := r.slack.ephemeralsSnapshot()[0]
+	assert.Equal(t, msgAmbiguous, notice.Text)
+	assert.Equal(t, "U0ALLOWED", notice.User)
+	assert.Equal(t, parent.TS, notice.ThreadTS)
+	time.Sleep(100 * time.Millisecond)
+	assert.Len(t, alpha.writes(), 2, "nothing sent")
+	_, ok = replyBoxOf(third)
+	assert.True(t, ok, "the question keeps its signed reply box to answer with")
+}
+
+// TestThreadStoreKeepsAnActiveThreadsLastUseOnDisk: replies less than
+// threadTouchEvery apart still move the thread's last use in the file
+// forward at least that often, so an active thread is never pruned as
+// unused after a restart.
+func TestThreadStoreKeepsAnActiveThreadsLastUseOnDisk(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ThreadsFile)
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := start
+	s := loadThreadStore(path, func() time.Time { return now }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e := threadEntry{Channel: "C0ALPHA", Project: "alpha", Member: "m", Issue: "ENG-1", TS: "1700000000.000001"}
+	onDisk := func() time.Time {
+		list, err := readThreads(path)
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		return list[0].Used
+	}
+	s.put(e)
+	for range 6 { // a reply every 40 minutes for 4 hours
+		now = now.Add(40 * time.Minute)
+		s.put(e)
+	}
+	assert.WithinDuration(t, now, onDisk(), threadTouchEvery, "the file's last use keeps up")
+	assert.True(t, onDisk().After(start.Add(3*time.Hour)))
 }

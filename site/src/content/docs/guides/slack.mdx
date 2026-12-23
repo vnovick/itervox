@@ -116,7 +116,10 @@ become one thread:
   as in the channel: the same signed values, the same allowed users, and a
   forged or replayed value is still refused. With [`drafts:
   personal`](#drafts-in-your-own-message-box-opt-in), a message in the
-  issue's thread answers its waiting question.
+  issue's thread answers its waiting question, but only when the thread
+  holds exactly one (a new question replaces the issue's earlier one); with
+  more than one, Itervox takes no answer and tells you, only you, to use the
+  question's reply box. A message older than the question never answers it.
 - Digests stay top-level.
 - If the thread is gone (its first message was deleted, and Slack answers
   `thread_not_found`), the post starts a new thread and replaces the
@@ -128,7 +131,9 @@ become one thread:
   `hub.slack.thread_per_issue: true` reads the issue's thread, as each hook
   starts, from `ITERVOX_SLACK_CHANNEL` (the conversation) and
   `ITERVOX_SLACK_THREAD_TS` (the thread's first message). Both are unset
-  until the issue has a thread.
+  until the issue has a thread, and when the hub's thread file cannot be
+  read (the daemon logs why). They are set for the daemon's runs only:
+  hooks of a one-shot `itervox run` do not get them.
 
 ```bash
 # hooks.after_run: post in the issue's thread with your own bot token

@@ -101,3 +101,26 @@ func TestHubSlackThreadAndMentionConfig(t *testing.T) {
 	assert.ErrorContains(t, config.ValidateSettingValue("hub.slack.reply_broadcast", []any{"input_requried"}), "hub.slack.reply_broadcast")
 	require.NoError(t, config.ValidateSettingValue("hub.slack.reply_broadcast", []any{}))
 }
+
+// TestHubSlackReplyBroadcastShapes (#376): reply_broadcast must be a list;
+// a scalar is refused (never read as the defaults), and config explain
+// reports the value in effect: [] as none, unset as the defaults.
+func TestHubSlackReplyBroadcastShapes(t *testing.T) {
+	_, err := config.Load(workflowWithContent(t, minimal("hub:\n  slack:\n    reply_broadcast: run_failed\n")))
+	assert.ErrorContains(t, err, "hub.slack.reply_broadcast must be a list")
+
+	explained := func(body string) any {
+		settings, err := config.Explain(workflowWithContent(t, minimal(body)))
+		require.NoError(t, err)
+		for _, s := range settings {
+			if s.Key == "hub.slack.reply_broadcast" {
+				return s.Value
+			}
+		}
+		t.Fatalf("hub.slack.reply_broadcast not explained")
+		return nil
+	}
+	assert.Equal(t, []string{}, explained("hub:\n  slack:\n    reply_broadcast: []\n"), "[] is none, as loaded")
+	assert.Equal(t, []string{"run_failed"}, explained("hub:\n  slack:\n    reply_broadcast: [run_failed]\n"))
+	assert.Equal(t, config.DefaultHubSlackReplyBroadcast, explained(""))
+}

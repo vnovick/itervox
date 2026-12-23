@@ -179,18 +179,19 @@ func (s *threadStore) get(key string) string {
 	return e.TS
 }
 
-// put stores e (its Used set to now) and writes the file when the thread
-// is new or replaced, or its last use on disk is stale.
+// put stores e as used now. A new or replaced thread is written at once;
+// a reply in a known thread only when its recorded last use is at least
+// threadTouchEvery old, so the file's last use (what pruning reads after a
+// restart) is never more than that behind, without a write per reply.
 func (s *threadStore) put(e threadEntry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	e.Used = now
-	old, had := s.entries[e.key()]
-	s.entries[e.key()] = e
-	if had && old.TS == e.TS && now.Sub(old.Used) < threadTouchEvery {
-		return
+	if old, had := s.entries[e.key()]; had && old.TS == e.TS && now.Sub(old.Used) < threadTouchEvery {
+		return // its last use, in memory and on disk, is recent enough
 	}
+	e.Used = now
+	s.entries[e.key()] = e
 	s.pruneLocked()
 	s.saveLocked()
 }
@@ -246,16 +247,19 @@ func (s *threadStore) saveLocked() {
 // ThreadOf is the Slack thread of issue identifier of the member whose
 // workflow file is workflow, as the hub stored it in path (ThreadsFile in
 // the hub's state dir): the channel and the parent message's ts. ok is
-// false when there is none, it is older than the store keeps, or the file
-// cannot be read. With threads in several channels the most recently used
-// is returned.
-func ThreadOf(path, workflow, identifier string) (channel, ts string, ok bool) {
+// false when there is none or it is older than the store keeps; err is set
+// when the file exists but cannot be read or parsed (no file is no error).
+// With threads in several channels the most recently used is returned.
+func ThreadOf(path, workflow, identifier string) (channel, ts string, ok bool, err error) {
 	if path == "" || workflow == "" || identifier == "" {
-		return "", "", false
+		return "", "", false, nil
 	}
 	list, err := readThreads(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", "", false, nil
+	}
 	if err != nil {
-		return "", "", false
+		return "", "", false, err
 	}
 	member := hub.MemberRef{Workflow: workflow}.Key()
 	var best threadEntry
@@ -270,7 +274,7 @@ func ThreadOf(path, workflow, identifier string) (channel, ts string, ok bool) {
 			best, ok = e, true
 		}
 	}
-	return best.ChannelID, best.TS, ok
+	return best.ChannelID, best.TS, ok, nil
 }
 
 // tsRe is a Slack message ts.

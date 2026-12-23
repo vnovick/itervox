@@ -108,6 +108,7 @@ func (c *Channel) remember(channel string, m message, posted postedMessage) {
 		r.draft = posted.TS
 	} else {
 		r.question, r.digest, r.thread = posted.TS, m.digest, cmp.Or(m.ThreadTS, posted.TS)
+		c.supersedeLocked(m.request, r)
 	}
 	r.drafted = r.drafted || m.drafted || m.draft
 	r.expires = now.Add(c.cfg.ActionTTL)
@@ -115,6 +116,23 @@ func (c *Channel) remember(channel string, m message, posted postedMessage) {
 		c.evictOldestLocked()
 	}
 	c.refs[m.request] = r
+}
+
+// supersedeLocked forgets the earlier questions of key's issue in r's
+// thread (#376: with thread_per_issue an issue's questions share one
+// thread): a member waits on one question per issue, so the new one
+// replaces them, and a thread message never answers an older one. c.mu is
+// held.
+func (c *Channel) supersedeLocked(key string, r requestRef) {
+	project, member, identifier, _ := splitRequestKey(key)
+	for k, o := range c.refs {
+		if k == key || o.channelID != r.channelID || o.thread != r.thread {
+			continue
+		}
+		if p, m, id, _ := splitRequestKey(k); p == project && m == member && id == identifier {
+			delete(c.refs, k)
+		}
+	}
 }
 
 // markDrafted records that a request's draft was shown (in people's own

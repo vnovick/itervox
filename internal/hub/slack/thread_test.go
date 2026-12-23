@@ -92,13 +92,13 @@ func TestSlackThreadMessagesAtOnceAnswerOnce(t *testing.T) {
 	alpha.set(func() { alpha.pending["ENG-2"] = "Which port?" })
 	r.send(inputNotification("alpha", "ENG-2"))
 	question := r.lastPost()
-	key, ref, ok := r.ch.requestByThread("C0ALPHA", question.TS)
-	require.True(t, ok)
+	key, ref, n := r.ch.requestByThread("C0ALPHA", question.TS)
+	require.Equal(t, 1, n)
 	done := make(chan struct{}, 2)
 	for _, u := range []string{"U0ALLOWED", "U0SECOND"} {
 		go func() {
 			defer func() { done <- struct{}{} }()
-			r.ch.answerFromThread(t.Context(), eventMessage{Channel: "C0ALPHA", User: u, Text: "8080 from " + u, ThreadTS: question.TS}, key, ref)
+			r.ch.answerFromThread(t.Context(), eventMessage{Channel: "C0ALPHA", User: u, Text: "8080 from " + u, TS: "1800000000.000001", ThreadTS: question.TS}, key, ref)
 		}()
 	}
 	<-done
