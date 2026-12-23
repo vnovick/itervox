@@ -44,6 +44,50 @@ struct DashWin {
     hub_member: Option<String>,
 }
 
+impl DashWin {
+    /// A window built to show `key` in webview `view` on `t`.
+    fn new(key: &str, view: String, t: &DashTarget) -> Self {
+        let mut w = DashWin {
+            project: String::new(),
+            view: String::new(),
+            origin: None,
+            token: None,
+            hub_member: None,
+        };
+        w.show(key, view, t);
+        w
+    }
+
+    /// The window now shows `key` in webview `view` on `t` (built, or
+    /// switched to in place or by a replaced webview): everything a request
+    /// from that webview is checked against is recorded from `t` here.
+    fn show(&mut self, key: &str, view: String, t: &DashTarget) {
+        self.project = key.to_string();
+        self.view = view;
+        self.origin.clone_from(&t.origin);
+        self.token.clone_from(&t.token);
+        self.hub_member = crate::terminal_window::hub_member(&t.url);
+    }
+}
+
+/// The project and route shown by dashboard webview `view` among
+/// `windows`: the project, the origin its token script is bound to, and
+/// the hub member (`None` on the daemon's own address). `None` for a
+/// webview no window shows now (a replaced one) or one with no origin.
+fn route_shown_by(
+    windows: &HashMap<String, DashWin>,
+    view: &str,
+) -> Option<(String, super::ShownRoute)> {
+    let w = windows.values().find(|w| w.view == view)?;
+    Some((
+        w.project.clone(),
+        super::ShownRoute {
+            origin: w.origin.clone()?,
+            hub_member: w.hub_member.clone(),
+        },
+    ))
+}
+
 /// The dashboard windows, by window label.
 #[derive(Default)]
 pub(super) struct Dash {
@@ -221,18 +265,7 @@ fn shown_by(shared: &Shared, view: &str) -> Option<(String, String)> {
 /// the origin its token script is bound to, and the hub member (`None` on
 /// the daemon's own address).
 fn shown_route(shared: &Shared, view: &str) -> Option<(String, super::ShownRoute)> {
-    lock(&shared.dash.windows)
-        .values()
-        .find(|w| w.view == view)
-        .and_then(|w| {
-            Some((
-                w.project.clone(),
-                super::ShownRoute {
-                    origin: w.origin.clone()?,
-                    hub_member: w.hub_member.clone(),
-                },
-            ))
-        })
+    route_shown_by(&lock(&shared.dash.windows), view)
 }
 
 /// Opens the companion window for `req` off the webview's callback
@@ -486,11 +519,7 @@ fn switch(
         }
     };
     if let Some(w) = lock(&shared.dash.windows).get_mut(&label) {
-        w.project = key.to_string();
-        w.view = view;
-        w.origin.clone_from(&t.origin);
-        w.token.clone_from(&t.token);
-        w.hub_member = crate::terminal_window::hub_member(&t.url);
+        w.show(key, view, t);
     }
     let _ = window.set_title(title);
     push_to(app, shared, &label);
@@ -591,16 +620,7 @@ fn create(
         LogicalPosition::new(d.x, d.y),
         LogicalSize::new(d.width, d.height),
     )?;
-    lock(&shared.dash.windows).insert(
-        label.clone(),
-        DashWin {
-            project: key.to_string(),
-            view,
-            origin: t.origin.clone(),
-            token: t.token.clone(),
-            hub_member: crate::terminal_window::hub_member(&t.url),
-        },
-    );
+    lock(&shared.dash.windows).insert(label.clone(), DashWin::new(key, view, t));
     let (ev_app, ev_shared, ev_label) = (app.clone(), Arc::clone(shared), label.clone());
     window.on_window_event(move |e| {
         if matches!(
@@ -1064,4 +1084,196 @@ fn set_app_menu(app: &AppHandle, view: &RailView) -> tauri::Result<()> {
     menu.append(&go_submenu(app)?)?;
     app.set_menu(menu)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{started_terminal_window, ROUTE_CHANGED};
+    use super::{route_shown_by, DashTarget, DashWin, HashMap};
+
+    const KEY: &str = "remote:c1//srv/WORKFLOW.md";
+    const ID: &str = "itervox-abc123";
+
+    fn target(url: &str, origin: &str, token: &str) -> DashTarget {
+        DashTarget {
+            url: url.into(),
+            origin: Some(origin.into()),
+            token: Some(token.into()),
+        }
+    }
+    /// The project's dashboard through its host's hub, and on its tunnel.
+    fn hub_dash() -> DashTarget {
+        target(
+            "http://127.0.0.1:50001/hub/p/app/sessions?new=1",
+            "http://127.0.0.1:50001",
+            "hub-tok",
+        )
+    }
+    fn tunnel_dash() -> DashTarget {
+        target(
+            "http://127.0.0.1:50002/sessions?new=1",
+            "http://127.0.0.1:50002",
+            "daemon-tok",
+        )
+    }
+    /// The project's terminal page as dash::target builds it now.
+    fn hub_terminal() -> DashTarget {
+        target(
+            "http://127.0.0.1:50001/hub/p/app/sessions/terminal?id=itervox-abc123",
+            "http://127.0.0.1:50001",
+            "hub-tok",
+        )
+    }
+    fn tunnel_terminal() -> DashTarget {
+        target(
+            "http://127.0.0.1:50002/sessions/terminal?id=itervox-abc123",
+            "http://127.0.0.1:50002",
+            "daemon-tok",
+        )
+    }
+
+    /// What the app does with a New session request from webview `view`:
+    /// the route recorded for that webview (as the navigation handler
+    /// reads it), then the open-or-refuse decision the opener calls.
+    fn decide(
+        windows: &HashMap<String, DashWin>,
+        view: &str,
+        now: &DashTarget,
+    ) -> Option<Result<String, &'static str>> {
+        let (project, shown) = route_shown_by(windows, view)?;
+        Some(started_terminal_window(&project, ID, "app", Some("PROD"), &shown, now).map(|p| p.key))
+    }
+
+    /// A New session's terminal opens on the route its dashboard was built
+    /// on, follows that dashboard when it is switched to another route, and
+    /// is refused when the project's route drifted from the dashboard's:
+    /// a hub (read-only) dashboard never gets the tunnel's terminal, nor
+    /// the other way round. Runs the same recording `create` and `switch`
+    /// use (DashWin::new / DashWin::show) and the same lookup and decision
+    /// the navigation handler and opener use.
+    #[test]
+    fn new_session_terminal_follows_the_route_recorded_for_its_dashboard() {
+        let hub_key = crate::terminal_window::hub_window_label(KEY, "app", ID);
+        let tunnel_key = crate::terminal_window::window_label(KEY, ID);
+        let mut windows = HashMap::new();
+
+        // Created through the hub: the hub's read-only window; the tunnel
+        // route (the hub went away since) is refused.
+        windows.insert(
+            "dash-1".to_string(),
+            DashWin::new(KEY, "v-1".into(), &hub_dash()),
+        );
+        assert_eq!(
+            decide(&windows, "v-1", &hub_terminal()),
+            Some(Ok(hub_key.clone()))
+        );
+        assert_eq!(
+            decide(&windows, "v-1", &tunnel_terminal()),
+            Some(Err(ROUTE_CHANGED))
+        );
+        let page = started_terminal_window(
+            KEY,
+            ID,
+            "app",
+            Some("PROD"),
+            &route_shown_by(&windows, "v-1").unwrap().1,
+            &hub_terminal(),
+        )
+        .unwrap();
+        assert!(
+            page.title.ends_with("Live terminal (read-only)"),
+            "{}",
+            page.title
+        );
+
+        // Switched to the tunnel route by a replaced webview: the new
+        // webview gets the tunnel's window, the hub route is now refused,
+        // and the replaced webview asks for nothing.
+        windows
+            .get_mut("dash-1")
+            .unwrap()
+            .show(KEY, "v-2".into(), &tunnel_dash());
+        assert_eq!(
+            decide(&windows, "v-2", &tunnel_terminal()),
+            Some(Ok(tunnel_key.clone()))
+        );
+        assert_eq!(
+            decide(&windows, "v-2", &hub_terminal()),
+            Some(Err(ROUTE_CHANGED))
+        );
+        assert_eq!(decide(&windows, "v-1", &tunnel_terminal()), None);
+
+        // Switched in place (same webview) back to the hub: refreshed too.
+        windows
+            .get_mut("dash-1")
+            .unwrap()
+            .show(KEY, "v-2".into(), &hub_dash());
+        assert_eq!(decide(&windows, "v-2", &hub_terminal()), Some(Ok(hub_key)));
+        assert_eq!(
+            decide(&windows, "v-2", &tunnel_terminal()),
+            Some(Err(ROUTE_CHANGED))
+        );
+
+        // Each webview is checked against its own window's route.
+        windows.insert(
+            "dash-2".to_string(),
+            DashWin::new(KEY, "v-3".into(), &tunnel_dash()),
+        );
+        assert_eq!(
+            decide(&windows, "v-3", &tunnel_terminal()),
+            Some(Ok(tunnel_key))
+        );
+        assert_eq!(
+            decide(&windows, "v-3", &hub_terminal()),
+            Some(Err(ROUTE_CHANGED))
+        );
+
+        // Same origin, but the route moved between hub and direct, or to
+        // another member; or a local daemon restarted on another port.
+        let same_origin_hub = target(
+            "http://127.0.0.1:50002/hub/p/app/sessions/terminal?id=itervox-abc123",
+            "http://127.0.0.1:50002",
+            "daemon-tok",
+        );
+        assert_eq!(
+            decide(&windows, "v-3", &same_origin_hub),
+            Some(Err(ROUTE_CHANGED))
+        );
+        let other_member = target(
+            "http://127.0.0.1:50001/hub/p/web/sessions/terminal?id=itervox-abc123",
+            "http://127.0.0.1:50001",
+            "hub-tok",
+        );
+        assert_eq!(
+            decide(&windows, "v-2", &other_member),
+            Some(Err(ROUTE_CHANGED))
+        );
+        let local = "/w/WORKFLOW.md";
+        windows.insert(
+            "dash-3".to_string(),
+            DashWin::new(
+                local,
+                "v-4".into(),
+                &target("http://127.0.0.1:8090/", "http://127.0.0.1:8090", "t"),
+            ),
+        );
+        let restarted = target(
+            "http://127.0.0.1:8091/sessions/terminal?id=itervox-abc123",
+            "http://127.0.0.1:8091",
+            "t",
+        );
+        assert_eq!(
+            decide(&windows, "v-4", &restarted),
+            Some(Err(ROUTE_CHANGED))
+        );
+        let no_origin = DashTarget {
+            url: "http://127.0.0.1:8090/sessions/terminal?id=itervox-abc123".into(),
+            origin: None,
+            token: None,
+        };
+        assert_eq!(
+            decide(&windows, "v-4", &no_origin),
+            Some(Err(ROUTE_CHANGED))
+        );
+    }
 }
