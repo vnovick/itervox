@@ -41,7 +41,7 @@ func TestSnapshotCarriesNeedsPersonAndPRLanes(t *testing.T) {
   "told": {"identifier": "ENG-1", "issue_id": "issue-1", "kind": "owner", "text": "answered already", "run_id": "run-2",
     "raised_at": "2026-10-22T08:10:00Z", "source": "run_output", "answered_at": "2026-10-22T08:40:00Z"},
   "asks": {"identifier": "ENG-1", "issue_id": "issue-1", "kind": "product", "text": "Keep the old default?", "run_id": "run-3",
-    "raised_at": "2026-10-22T09:30:00Z", "source": "run_output"}}}`), 0o600))
+    "raised_at": "2026-10-22T09:30:00Z", "source": "run_output", "answer": "Keep it.", "answer_error": "not posted: down"}}}`), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "pr_lanes.json"), []byte(`{"version": 1, "lanes": {
   "pr-fix|`+lanePRURL+`": {"lane": "pr-fix", "pr_url": "`+lanePRURL+`", "issue_id": "issue-1", "identifier": "ENG-1",
     "rounds": {"ci": 2}, "rounds_total": 2, "last_head": "h3abcdef9", "own_head": "h3abcdef9", "heads": ["h1", "h2", "h3abcdef9"],
@@ -83,11 +83,13 @@ func TestSnapshotCarriesNeedsPersonAndPRLanes(t *testing.T) {
 	assert.Equal(t, server.NeedsPersonRow{Key: item.Key, Identifier: "ENG-1", Kind: "ci", Text: text, PRURL: lanePRURL,
 		HeadSHA: "h3abcdef9", RaisedAt: time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC), Source: "pr_lane_cap"}, item)
 	assert.Equal(t, server.NeedsPersonRow{Key: asks.Key, Identifier: "ENG-1", Kind: "product", Text: "Keep the old default?",
-		RunID: "run-3", RaisedAt: time.Date(2026, 10, 22, 9, 30, 0, 0, time.UTC), Source: "run_output"}, asks, "#387: a run's item names its run")
+		RunID: "run-3", Answer: "Keep it.", AnswerError: "not posted: down",
+		RaisedAt: time.Date(2026, 10, 22, 9, 30, 0, 0, time.UTC), Source: "run_output"}, asks, "#387: a run's item names its run and a failed answer")
 	assert.Equal(t, []server.NeedsYouRow{{Kind: server.NeedsYouNeedsPerson, Identifier: "ENG-1", Project: "web-app",
 		Summary: text, WaitingSince: raised, Key: item.Key, PersonKind: "ci"},
 		{Kind: server.NeedsYouNeedsPerson, Identifier: "ENG-1", Project: "web-app", SessionID: "run-3",
-			Summary: "Keep the old default?", WaitingSince: "2026-10-22T09:30:00Z", Key: asks.Key, PersonKind: "product"}}, got.NeedsYou)
+			Summary: "Keep the old default?", WaitingSince: "2026-10-22T09:30:00Z", Key: asks.Key, PersonKind: "product",
+			Answer: "Keep it.", AnswerError: "not posted: down"}}, got.NeedsYou)
 	assert.Equal(t, server.PRLaneRow{Lane: "pr-fix", PRURL: lanePRURL, Identifier: "ENG-1", Rounds: map[string]int{"ci": 2},
 		RoundsTotal: 2, LastHead: "h3abcdef9", OwnHead: "h3abcdef9", CappedEvents: 1,
 		UpdatedAt: time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)}, got.PRLanes[0], "the last run was on another head")

@@ -2471,15 +2471,21 @@ The dismissal is applied by the event loop and persisted in
 `needs_person.json` in the daemon log directory.
 
 `needs-person/{key}/answer` (#387, operator) answers one needs-person item:
-it leaves `needsPerson` and `needsYou` like a dismissed one (not raised again
-for that head), and the answer is posted on the issue as an itervox comment
-(managed marker) under the item's kind and quoted text, so the next run reads
-it and reply detection never takes it as an answer to an agent's question.
-The issue's runs are not touched. `400 bad_request` for a missing, empty or
-over-8,000-byte `message`, `404 not_found` when the issue has no shown item
-with that key, `503 orchestrator_busy` (`Retry-After: 1`) when the event
-queue is full, `501 not_supported` on a daemon without the items. Applied by
-the event loop and persisted in `needs_person.json` (`answered_at`).
+the answer is posted on the issue as an itervox comment (managed marker)
+under the item's kind and quoted text, so the next run reads it and reply
+detection never takes it as an answer to an agent's question. The item is
+hidden (`answered_at`, like a dismissal: not raised again for that head) only
+once the comment is posted or queued in the outbox: the direct sink posts off
+the loop and reports `EventNeedsPersonAnswerPosted`, the item carrying
+`answerPending` meanwhile. A failed post keeps the item shown with
+`answerError` and the `answer` (persisted; a post in flight at a restart is
+reloaded as failed), to be answered again (`answer` is withheld below operator and from `GET /api/v1/summary`). The issue's runs are not touched.
+`400 bad_request` for a missing, empty or over-8,000-byte `message`,
+`404 not_found` when the issue has no shown item with that key,
+`409 answer_pending` while its answer is being posted,
+`503 orchestrator_busy` (`Retry-After: 1`) when the event queue is full,
+`501 not_supported` on a daemon without the items. Persisted in
+`needs_person.json`.
 
 `provide-input` / `dismiss-input` return `404 not_found` when the issue is not
 currently in `input_required`. `provide-input` returns `409 inline_input_enabled`

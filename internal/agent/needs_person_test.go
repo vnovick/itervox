@@ -92,3 +92,27 @@ func TestNeedsPersonTextDoesNotPauseTheIssue(t *testing.T) {
 	fenced := "```\n<!-- itervox:needs-person -->\n" + question + "\n```"
 	assert.Equal(t, fenced, StripNeedsPersonMarkers(fenced), "a fenced example is left alone")
 }
+
+// TestNeedsPersonTextIsRedactedBeforeItIsCut (#387): a secret straddling
+// the NeedsPersonTextMaxRunes cut leaves no fragment: the text is redacted
+// first and cut only after; a text still too long after redaction is cut.
+func TestNeedsPersonTextIsRedactedBeforeItIsCut(t *testing.T) {
+	token := "ghp_" + "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5"
+	marker := "<!-- itervox:needs-person -->\n"
+	straddle := marker + strings.Repeat("a", NeedsPersonTextMaxRunes-10) + " " + token + " tail"
+	got := ParseNeedsPersonMarkers(straddle)
+	if assert.Len(t, got, 1) {
+		for _, frag := range []string{"ghp_", "aB3dE5", token[len(token)-8:]} {
+			assert.NotContains(t, got[0].Text, frag, "no fragment of the secret survives the cut")
+		}
+		assert.LessOrEqual(t, utf8.RuneCountInString(got[0].Text), NeedsPersonTextMaxRunes)
+	}
+
+	long := marker + strings.Repeat(token+" pad ", 40) + strings.Repeat("b", NeedsPersonTextMaxRunes)
+	got = ParseNeedsPersonMarkers(long)
+	if assert.Len(t, got, 1) {
+		assert.NotContains(t, got[0].Text, "ghp_")
+		assert.Equal(t, NeedsPersonTextMaxRunes, utf8.RuneCountInString(got[0].Text), "cut after redaction")
+		assert.True(t, strings.HasSuffix(got[0].Text, "…"))
+	}
+}

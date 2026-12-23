@@ -996,7 +996,7 @@ Parsed strictly (`agent.ParseNeedsPersonMarkers`, `internal/agent/needs_person.g
 from each turn's final message: the whole line must match; `kind` is
 optional (default `other`), quoted or bare, `[A-Za-z][A-Za-z0-9_-]{0,31}`,
 read in lower case; the text runs to the first blank line, fence or other
-`<!-- itervox:` marker, is cut at 1,000 characters and redacted; fenced
+`<!-- itervox:` marker, is redacted and then cut at 1,000 characters; fenced
 markers and markers with no text raise nothing; at most five items per
 message. The item's question never pauses the issue (the input-required
 fallback detector skips it); a message that also has `needs-input` still
@@ -1005,7 +1005,8 @@ run, kind, text), keyed by (issue, kind, text hash, PR head the worker
 measured when the run had a pull request): a later run raising the same item
 at the same head adds nothing. It clears when a person answers it
 (`POST /api/v1/issues/{identifier}/needs-person/{key}/answer`, which posts the
-answer on the issue as an itervox comment) or dismisses it (both keep it
+answer on the issue as an itervox comment; the item is hidden only once that
+post succeeded, and a failed post keeps it shown with the error and the answer) or dismisses it (both keep it
 hidden so it is not raised again for that head, across a restart:
 `needs_person.json`), when a new head replaces the one it names (a later
 run's exit, a `pr_synchronized` event, a PR lane), or when the issue turns
@@ -1017,7 +1018,7 @@ terminal. The `needs_person` feed event carries the kind, run, PR and
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `kinds` | object | `{}` | Kind (lower case letters, digits, `_`, `-`, starting with a letter, ≤ 32) to whom its items are for (≤ 64 characters, no control characters, `<` or `>`). A Slack user (`U…`, `W…`) or user group (`S…`) ID is mentioned by the hub's Slack message; anything else is a label ("for release owner"). Empty: any kind is accepted, nobody named. Set: an unlisted kind is recorded as `other`. A malformed entry fails the load. Load-time. |
+| `kinds` | object | `{}` | Kind (lower case letters, digits, `_`, `-`, starting with a letter, ≤ 32) to whom its items are for (≤ 64 characters, no control characters, `<` or `>`). A Slack user (`U…`, `W…`) or user group (`S…`) ID is mentioned by the hub's Slack message; anything else is a label ("for release owner"). Empty: any kind is accepted, nobody named. Set: an unlisted kind is recorded as `other`. A malformed entry, or a kind with no value (`null`, or a YAML key left empty), fails the load (and is refused on save). Load-time. |
 
 ```jsonc
 // .itervox/settings.jsonc

@@ -350,6 +350,13 @@ func mergeInto(dst, src map[string]any, prefix string, from settingsSource, sour
 			key = prefix + "." + k
 		}
 		if v == nil {
+			if strings.HasPrefix(key, "needs_person.kinds.") {
+				// #387: a kind with no value is kept, so the parser refuses
+				// it: dropping it (or every kind) would turn the kind list
+				// off and accept any kind.
+				dst[k] = nil
+				continue
+			}
 			// An empty YAML section ("agent:") sets nothing.
 			continue
 		}

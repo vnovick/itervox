@@ -174,8 +174,9 @@ Scope question on finding 4 in PR #12: keep the old default or change it?
 **The marker, strictly.** The marker line must match exactly: `kind` is
 optional (default `other`), quoted or not, letters, digits, `_` and `-`, up to
 32 characters, read in lower case. The text runs to the first blank line,
-code fence or other `<!-- itervox:` marker, is cut at 1,000 characters and
-has secrets redacted. A marker inside a code fence, a marker with no text,
+code fence or other `<!-- itervox:` marker, has secrets redacted and is then
+cut at 1,000 characters (redacted first, so a cut never leaves part of a
+secret). A marker inside a code fence, a marker with no text,
 and any other spelling raise nothing. A final message yields at most five
 items. With `needs_person.kinds` set, a kind it does not list is recorded as
 `other`. A message with both markers still pauses on `needs-input`.
@@ -183,8 +184,12 @@ items. With `needs_person.kinds` set, a kind it does not list is recorded as
 **Answer an item.** On the row, click **Answer**, type your answer and click
 **Send answer**. Itervox posts it on the issue as its own comment, under the
 item's text (never read as a reply to an agent's question), and the row
-leaves. The issue's runs are not touched; its next run reads the comment.
-**Dismiss** hides the row without posting anything.
+leaves once the comment is posted or queued in the outbox. If posting fails,
+the row stays with the reason in red and your answer is kept: click
+**Answer** again and it is already in the box. While an answer is being
+posted the row says so and **Answer** waits. The issue's runs are not
+touched; its next run reads the comment. **Dismiss** hides the row without
+posting anything.
 
 ## Approve or reject a held command or push
 

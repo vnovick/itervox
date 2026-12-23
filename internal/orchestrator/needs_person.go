@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -48,6 +49,11 @@ const EventDismissNeedsPerson EventType = "DismissNeedsPerson"
 // AnswerNeedsPerson.
 const EventAnswerNeedsPerson EventType = "AnswerNeedsPerson"
 
+// EventNeedsPersonAnswerPosted reports the direct sink's post of an answer
+// (#387): Identifier, NeedsPersonKey and Message as in
+// EventAnswerNeedsPerson, Error the post's failure (nil on success).
+const EventNeedsPersonAnswerPosted EventType = "NeedsPersonAnswerPosted"
+
 // FeedNeedsPerson is the feed event of a new needs-person item: the issue,
 // the run, the item's kind, pull request and whom the kind is for
 // (needs_person.kinds). Never the item's text.
@@ -75,6 +81,10 @@ const needsPersonKindMaxRunes = 64
 // ErrNeedsPersonNotFound is returned by DismissNeedsPerson when the issue
 // has no needs-person item with that key.
 var ErrNeedsPersonNotFound = errors.New("orchestrator: no such needs-person item")
+
+// ErrNeedsPersonAnswerPending is returned by AnswerNeedsPerson while the
+// item's previous answer is being posted.
+var ErrNeedsPersonAnswerPending = errors.New("orchestrator: the needs-person item's answer is being posted")
 
 // ErrNeedsPersonAnswer is returned by AnswerNeedsPerson for an empty answer
 // or one longer than needsPersonAnswerMaxBytes.
@@ -106,9 +116,16 @@ type NeedsPersonItem struct {
 	// shown nowhere, but stays until a new head or the issue's terminal
 	// state clears it, so raising it again adds nothing.
 	DismissedAt time.Time `json:"dismissed_at,omitzero"`
-	// AnsweredAt is when a person answered the item (#387); like a
-	// dismissed item, an answered one is shown nowhere but still dedupes.
+	// AnsweredAt is when a person's answer was posted on the issue (#387);
+	// like a dismissed item, an answered one is shown nowhere but still
+	// dedupes.
 	AnsweredAt time.Time `json:"answered_at,omitzero"`
+	// Answer is a person's answer not posted yet (AnswerPending: being
+	// posted) or whose post failed (AnswerError says why); kept, and
+	// persisted, so it is never lost and can be sent again.
+	Answer        string `json:"answer,omitempty"`
+	AnswerPending bool   `json:"answer_pending,omitempty"`
+	AnswerError   string `json:"answer_error,omitempty"`
 }
 
 // dismissed reports whether a person dismissed the item.
@@ -321,12 +338,15 @@ func (o *Orchestrator) publishedNeedsPerson(identifier, key string) (NeedsPerson
 }
 
 // AnswerNeedsPerson answers identifier's needs-person item key (#387): the
-// event loop hides the item and posts the answer on the issue, under the
-// item's text, as an itervox comment (where the issue's next run reads it).
-// An empty answer or one past needsPersonAnswerMaxBytes is
-// ErrNeedsPersonAnswer; an unknown, hidden or another issue's item is
-// ErrNeedsPersonNotFound; a full event channel is ErrBusy. Safe from any
-// goroutine.
+// event loop keeps the answer on the item and posts it on the issue, under
+// the item's text, as an itervox comment (where the issue's next run reads
+// it); only a post that succeeded hides the item (AnsweredAt). A failed post
+// leaves the item shown with the error and the answer (AnswerError,
+// Answer), to be answered again. An empty answer or one past
+// needsPersonAnswerMaxBytes is ErrNeedsPersonAnswer; an unknown, hidden or
+// another issue's item is ErrNeedsPersonNotFound; an item whose answer is
+// being posted is ErrNeedsPersonAnswerPending; a full event channel is
+// ErrBusy. Safe from any goroutine.
 func (o *Orchestrator) AnswerNeedsPerson(identifier, key, answer string) error {
 	answer = strings.TrimSpace(answer)
 	if answer == "" || len(answer) > needsPersonAnswerMaxBytes {
@@ -335,6 +355,9 @@ func (o *Orchestrator) AnswerNeedsPerson(identifier, key, answer string) error {
 	item, ok := o.publishedNeedsPerson(identifier, key)
 	if !ok {
 		return ErrNeedsPersonNotFound
+	}
+	if item.AnswerPending {
+		return ErrNeedsPersonAnswerPending
 	}
 	select {
 	case o.events <- OrchestratorEvent{Type: EventAnswerNeedsPerson, Identifier: item.Identifier, NeedsPersonKey: key, Message: answer}:
@@ -346,25 +369,77 @@ func (o *Orchestrator) AnswerNeedsPerson(identifier, key, answer string) error {
 	}
 }
 
-// applyAnswerNeedsPerson handles EventAnswerNeedsPerson: it marks the item
-// answered (hidden, still deduplicating) and posts the answer on the issue
-// as an itervox comment, so it never reads as a reply to an input-required
-// question. A failed post loses only the tracker copy. Event loop only.
+// applyAnswerNeedsPerson handles EventAnswerNeedsPerson: it keeps the
+// answer on the item (Answer, persisted, so a failed post or a restart never
+// loses it) and posts it on the issue as an itervox comment, so it never
+// reads as a reply to an input-required question. A sink that enqueues to
+// the local outbox answers at once; the direct sink posts off the loop and
+// reports through EventNeedsPersonAnswerPosted, the item pending
+// (AnswerPending) meanwhile. Event loop only.
 func (o *Orchestrator) applyAnswerNeedsPerson(state *State, ev OrchestratorEvent, now time.Time) {
-	item, ok := state.NeedsPerson[ev.NeedsPersonKey]
-	if !ok || item.Hidden() || !strings.EqualFold(item.Identifier, ev.Identifier) {
+	key := ev.NeedsPersonKey
+	item, ok := state.NeedsPerson[key]
+	if !ok || item.Hidden() || item.AnswerPending || !strings.EqualFold(item.Identifier, ev.Identifier) {
 		return
 	}
-	item.AnsweredAt = now
-	state.NeedsPerson[ev.NeedsPersonKey] = item
-	slog.Info("orchestrator: needs-person item answered", "identifier", item.Identifier, "kind", item.Kind)
+	item.Answer, item.AnswerError = ev.Message, ""
 	if item.IssueID == "" {
+		slog.Warn("orchestrator: needs-person answer not posted: the item names no tracker issue", "identifier", item.Identifier)
+		item.AnswerError = "the item names no tracker issue to post the answer on"
+		state.NeedsPerson[key] = item
 		return
 	}
-	if err := o.postInputRequiredComment(item.IssueID, item.Identifier, o.newInputRequiredCommentKey(item.Identifier),
-		tracker.MarkManagedComment(needsPersonAnswerComment(item, ev.Message)), "needs-person answer"); err != nil {
-		slog.Warn("orchestrator: needs-person answer not posted to the tracker", "identifier", item.Identifier, "error", err)
+	body := tracker.MarkManagedComment(needsPersonAnswerComment(item, ev.Message))
+	commentKey := o.newInputRequiredCommentKey(item.Identifier)
+	if o.sinkEnqueuesLocally() {
+		err := o.writeSink().CreateKeyedComment(urgentWrite(context.Background()), item.IssueID, item.Identifier, commentKey, body)
+		state.NeedsPerson[key] = item
+		settleNeedsPersonAnswer(state, key, ev.Message, err, now)
+		return
 	}
+	item.AnswerPending = true
+	state.NeedsPerson[key] = item
+	issueID, identifier, answer := item.IssueID, item.Identifier, ev.Message
+	ctx := context.Background()
+	if p := o.runCtx.Load(); p != nil {
+		ctx = *p
+	}
+	goSafe(&o.commentWg, "needs-person-answer", identifier, func() {
+		postCtx, cancel := context.WithTimeout(context.Background(), postRunTimeout)
+		err := o.writeSink().CreateKeyedComment(postCtx, issueID, identifier, commentKey, body)
+		cancel()
+		posted := OrchestratorEvent{Type: EventNeedsPersonAnswerPosted, Identifier: identifier, NeedsPersonKey: key, Message: answer, Error: err}
+		select {
+		case o.events <- posted:
+		case <-ctx.Done(): // shutting down: the pending answer is kept and reloaded as failed
+		}
+	}, func() {
+		o.sendEventBounded(OrchestratorEvent{Type: EventNeedsPersonAnswerPosted, Identifier: identifier, NeedsPersonKey: key,
+			Message: answer, Error: errors.New("posting the answer panicked")}, identifier)
+	})
+}
+
+// settleNeedsPersonAnswer applies a post's outcome to the item key
+// answered with answer: success hides it (AnsweredAt) and drops the kept
+// answer; a failure shows it again with the error and keeps the answer.
+// An outcome for another answer than the item keeps changes nothing.
+// Event loop only.
+func settleNeedsPersonAnswer(state *State, key, answer string, err error, now time.Time) {
+	item, ok := state.NeedsPerson[key]
+	if !ok || item.Hidden() || item.Answer != answer {
+		return
+	}
+	item.AnswerPending = false
+	if err != nil {
+		item.AnswerError = "the answer was not posted on the issue: " + logging.RedactString(err.Error())
+		state.NeedsPerson[key] = item
+		slog.Warn("orchestrator: needs-person answer not posted; the item stays to be answered again",
+			"identifier", item.Identifier, "kind", item.Kind, "error", err)
+		return
+	}
+	item.AnsweredAt, item.Answer, item.AnswerError = now, "", ""
+	state.NeedsPerson[key] = item
+	slog.Info("orchestrator: needs-person item answered", "identifier", item.Identifier, "kind", item.Kind)
 }
 
 // needsPersonAnswerComment is the tracker comment of an answer: the item's
@@ -446,6 +521,10 @@ func (o *Orchestrator) loadNeedsPersonFromDisk(state State) State {
 		}
 		// The key is the item's content: recomputed, never trusted.
 		item.Key = needsPersonKey(item.Identifier, item.Kind, item.Text, item.HeadSHA)
+		if item.AnswerPending { // #387: the post's outcome died with the last process
+			item.AnswerPending = false
+			item.AnswerError = "the daemon stopped before the answer was posted; send it again"
+		}
 		state.NeedsPerson[item.Key] = item
 	}
 	return state

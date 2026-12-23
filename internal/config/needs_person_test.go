@@ -42,6 +42,8 @@ func TestNeedsPersonKindsConfig(t *testing.T) {
 		{"kind with a space", `{"needs_person": {"kinds": {"pro duct": ""}}}`, `"pro duct" is not a kind`},
 		{"kind too long", `{"needs_person": {"kinds": {"` + strings.Repeat("a", 33) + `": ""}}}`, "is not a kind"},
 		{"number value", `{"needs_person": {"kinds": {"product": 7}}}`, "needs_person.kinds.product must be a string"},
+		{"null value", `{"needs_person": {"kinds": {"product": null}}}`, "needs_person.kinds.product has no value"},
+		{"every value null", `{"needs_person": {"kinds": {"product": null, "owner": null}}}`, "has no value"},
 		{"not an object", `{"needs_person": {"kinds": ["product"]}}`, "needs_person.kinds must be an object"},
 		{"value too long", `{"needs_person": {"kinds": {"product": "` + strings.Repeat("x", 65) + `"}}}`, "at most 64 characters"},
 		{"angle brackets", `{"needs_person": {"kinds": {"product": "<!channel>"}}}`, "control character, < or >"},
@@ -55,11 +57,23 @@ func TestNeedsPersonKindsConfig(t *testing.T) {
 		})
 	}
 
+	// An empty value lists the kind and names nobody: the list stays on.
+	cfg, err = config.Load(layeredProject(t, "", "", `{"needs_person": {"kinds": {"product": ""}}}`))
+	require.NoError(t, err)
+	assert.Equal(t, config.NeedsPersonOtherKind, cfg.NeedsPerson.NeedsPersonKind("scope"))
+	// A YAML key with no value (null) in the front matter is refused too.
+	_, err = config.Load(layeredProject(t, "needs_person:\n  kinds:\n    product:\n", "", ""))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "needs_person.kinds.product has no value")
+
 	// A save is checked the same way before it is written.
 	require.NoError(t, config.ValidateSettingValue("needs_person.kinds", map[string]any{"product": "U0123ABCD"}))
 	err = config.ValidateSettingValue("needs_person.kinds", map[string]any{"Product": "U1"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `"Product" is not a kind`)
+	err = config.ValidateSettingValue("needs_person.kinds", map[string]any{"product": nil})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "has no value")
 	err = config.ValidateSettingValue("needs_person.kinds", map[string]any{"product": "<!here>"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "control character, < or >")

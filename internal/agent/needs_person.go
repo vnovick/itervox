@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/vnovick/itervox/internal/logging"
 )
 
 // The needs-person marker (#387): a run that finished its own work and
@@ -20,7 +22,7 @@ import (
 // Parsing is strict: the marker line must match exactly (kind optional,
 // quoted or not, letters, digits, '_' and '-', at most
 // NeedsPersonKindMaxLen), markers inside fenced code blocks are ignored, an
-// item with no text is dropped, the text is bounded and a run's output
+// item with no text is dropped, the text is redacted, then bounded, and a run's output
 // yields at most NeedsPersonMaxMarkers items.
 
 // NeedsPersonMarkerPrefix opens every needs-person marker line.
@@ -159,8 +161,8 @@ func containsMarker(items []NeedsPersonMarker, m NeedsPersonMarker) bool {
 }
 
 // cleanNeedsPersonText drops control characters (newlines and tabs stay),
-// invalid UTF-8 and the needs-input sentinel, trims, and cuts the text at
-// NeedsPersonTextMaxRunes.
+// invalid UTF-8 and the needs-input sentinel, redacts secrets, trims, and
+// only then cuts the text at NeedsPersonTextMaxRunes.
 func cleanNeedsPersonText(s string) string {
 	s = strings.ToValidUTF8(s, "")
 	s = strings.ReplaceAll(s, InputRequiredSentinel, "")
@@ -173,7 +175,9 @@ func cleanNeedsPersonText(s string) string {
 		}
 		return r
 	}, s)
-	s = strings.TrimSpace(s)
+	// Redact before cutting: a cut through a secret would leave a fragment
+	// the redactor no longer recognises.
+	s = strings.TrimSpace(logging.RedactString(strings.TrimSpace(s)))
 	if utf8.RuneCountInString(s) > NeedsPersonTextMaxRunes {
 		s = strings.TrimSpace(string([]rune(s)[:NeedsPersonTextMaxRunes-1])) + "…"
 	}

@@ -68,6 +68,12 @@ type NeedsYouRow struct {
 	// PersonKind is a needs-person item's own kind (#387: product,
 	// architecture, a capped check…); empty for the other kinds.
 	PersonKind string `json:"personKind,omitempty"`
+	// AnswerPending / AnswerError / Answer: a needs-person item's answer is
+	// being posted, or its post failed (why, and the answer kept, to send
+	// again) (#387).
+	AnswerPending bool   `json:"answerPending,omitempty"`
+	AnswerError   string `json:"answerError,omitempty"`
+	Answer        string `json:"answer,omitempty"`
 }
 
 // BuildNeedsYou derives the lane from the snapshot's input-required rows,
@@ -94,7 +100,7 @@ func BuildNeedsYouLane(rows []InputRequiredRow, people []NeedsPersonRow, titles 
 		items = append(items, keyed{at: at, row: NeedsYouRow{
 			Kind: NeedsYouNeedsPerson, Identifier: p.Identifier, Title: needsYouLine(titles[p.Identifier], needsYouSummaryRunes),
 			Project: project, SessionID: p.RunID, Summary: needsYouLine(p.Text, needsYouSummaryRunes), WaitingSince: since,
-			Key: p.Key, PersonKind: p.Kind,
+			Key: p.Key, PersonKind: p.Kind, AnswerPending: p.AnswerPending, AnswerError: p.AnswerError, Answer: p.Answer,
 		}})
 	}
 	for _, r := range rows {

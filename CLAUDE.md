@@ -528,8 +528,13 @@ only the event loop mutates them.
   turning terminal. `EventDismissNeedsPerson` (`DismissNeedsPerson` from
   `POST /api/v1/issues/{identifier}/needs-person/{key}/dismiss`, operator)
   only sets `DismissedAt`; `EventAnswerNeedsPerson` (`AnswerNeedsPerson`
-  from `POST …/needs-person/{key}/answer`, operator) sets `AnsweredAt` and
-  posts the answer as a managed comment (`postInputRequiredComment`). A
+  from `POST …/needs-person/{key}/answer`, operator) keeps the answer on the
+  item (`Answer`, persisted) and posts it as a managed comment; `AnsweredAt`
+  is set only when the post succeeded (outbox enqueue at once; the direct
+  sink posts on a `commentWg` goroutine and reports
+  `EventNeedsPersonAnswerPosted`, `AnswerPending` meanwhile, reloaded as
+  failed after a restart). A failed post leaves `AnswerError` and the item
+  shown, to be answered again. A
   hidden item keeps its key, so the same item is not raised again for that
   head. Bounded (200, hidden items dropped first), persisted to
   `needs_person.json` by the ledger writer; the snapshot lists them

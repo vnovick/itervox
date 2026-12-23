@@ -29,10 +29,16 @@ type NeedsPersonRow struct {
 	// (bounded, redacted; #387).
 	Text string `json:"text"`
 	// RunID is the run whose output raised the item (#387).
-	RunID    string    `json:"runId,omitempty"`
-	PRURL    string    `json:"prUrl,omitempty"`
-	HeadSHA  string    `json:"headSha,omitempty"`
-	RaisedAt time.Time `json:"raisedAt"`
+	RunID string `json:"runId,omitempty"`
+	// Answer is a person's answer not posted yet: AnswerPending while it is
+	// being posted, AnswerError when the post failed (the item can be
+	// answered again; the answer is kept, never lost).
+	Answer        string    `json:"answer,omitempty"`
+	AnswerPending bool      `json:"answerPending,omitempty"`
+	AnswerError   string    `json:"answerError,omitempty"`
+	PRURL         string    `json:"prUrl,omitempty"`
+	HeadSHA       string    `json:"headSha,omitempty"`
+	RaisedAt      time.Time `json:"raisedAt"`
 	// Source is what raised it ("pr_lane_cap", "run_output").
 	Source string `json:"source"`
 }
@@ -107,21 +113,27 @@ func (s *Server) handleDismissNeedsPerson(w http.ResponseWriter, r *http.Request
 
 // NeedsPersonAnswerer is optionally implemented by the orchestrator client
 // (#387): POST /api/v1/issues/{identifier}/needs-person/{key}/answer
-// answers one needs-person item, which leaves the lane, and posts the
-// answer on the issue. It returns ErrNeedsPersonAnswer for an empty or
-// too-long answer, ErrNeedsPersonNotFound when the issue has no such item
-// and ErrBusy when the event channel is full.
+// answers one needs-person item: the answer is posted on the issue and the
+// item leaves the lane once the post succeeded (a failed post shows it
+// again with answerError). It returns ErrNeedsPersonAnswer for an empty or
+// too-long answer, ErrNeedsPersonNotFound when the issue has no such item,
+// ErrNeedsPersonAnswerPending while its answer is being posted and ErrBusy
+// when the event channel is full.
 type NeedsPersonAnswerer interface {
 	AnswerNeedsPerson(identifier, key, answer string) error
 }
+
+// ErrNeedsPersonAnswerPending is NeedsPersonAnswerer's "the previous
+// answer is still being posted" (→ 409).
+var ErrNeedsPersonAnswerPending = errors.New("server: the needs-person item's answer is being posted")
 
 // ErrNeedsPersonAnswer is NeedsPersonAnswerer's refused answer (→ 400).
 var ErrNeedsPersonAnswer = errors.New("server: a needs-person answer must be 1 to 8000 bytes")
 
 // handleAnswerNeedsPerson serves POST
 // /api/v1/issues/{identifier}/needs-person/{key}/answer (operator), body
-// {"message": "..."}: the item leaves the Needs you lane and the answer is
-// posted on the issue; the issue's runs are not touched.
+// {"message": "..."}: the answer is posted on the issue and the item leaves
+// the Needs you lane once it is; the issue's runs are not touched.
 func (s *Server) handleAnswerNeedsPerson(w http.ResponseWriter, r *http.Request) {
 	identifier := chi.URLParam(r, "identifier")
 	key := strings.TrimSpace(chi.URLParam(r, "key"))
@@ -151,6 +163,8 @@ func (s *Server) handleAnswerNeedsPerson(w http.ResponseWriter, r *http.Request)
 			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		case errors.Is(err, ErrNeedsPersonNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "issue "+identifier+" has no needs-person item "+key)
+		case errors.Is(err, ErrNeedsPersonAnswerPending):
+			writeError(w, http.StatusConflict, "answer_pending", "the item's answer is still being posted")
 		default:
 			writeBusyOr404(w, err, "not_found", "issue "+identifier+": "+err.Error())
 		}

@@ -51,7 +51,12 @@ func parseNeedsPersonConfig(m map[string]any) (NeedsPersonConfig, error) {
 		}
 	}
 	for kind, v := range raw {
-		if _, ok := v.(string); !ok && v != nil {
+		if v == nil {
+			// A null would be dropped, and a map of nulls would turn the
+			// kind list off (any kind accepted): refused, never widened.
+			return c, fmt.Errorf("config: needs_person.kinds.%s has no value: give whom it is for, or \"\" to name nobody", kind)
+		}
+		if _, ok := v.(string); !ok {
 			return c, fmt.Errorf("config: needs_person.kinds.%s must be a string (got %T)", kind, v)
 		}
 	}

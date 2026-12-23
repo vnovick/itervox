@@ -2,9 +2,11 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
+	"github.com/vnovick/itervox/internal/outbox"
 	"github.com/vnovick/itervox/internal/tracker"
 )
 
@@ -215,6 +218,11 @@ func TestAnswerNeedsPerson(t *testing.T) {
 	ev := <-o.events
 	require.Equal(t, EventAnswerNeedsPerson, ev.Type)
 	state = o.handleEvent(t.Context(), state, ev)
+	assert.False(t, state.NeedsPerson[key].Hidden(), "not hidden until the direct sink's post succeeded")
+	posted := <-o.events // the direct sink posts off the loop and reports back
+	require.Equal(t, EventNeedsPersonAnswerPosted, posted.Type)
+	require.NoError(t, posted.Error)
+	state = o.handleEvent(t.Context(), state, posted)
 	o.commentWg.Wait()
 	require.Contains(t, state.NeedsPerson, key, "an answered item stays, hidden")
 	assert.True(t, state.NeedsPerson[key].Hidden())
@@ -282,10 +290,17 @@ func TestParseRunNeedsPersonRedactsAndBounds(t *testing.T) {
 	got = o.parseRunNeedsPerson(agent.TurnResult{LastText: "<!-- itervox:needs-person -->\nfrom the last text"})
 	assert.Equal(t, []agent.NeedsPersonMarker{{Kind: "other", Text: "from the last text"}}, got)
 
-	long := "<!-- itervox:needs-person -->\n" + strings.Repeat(token+" ", 60)
+	// 60 tokens (2400 runes) redact to far less than the bound; the filler
+	// after them keeps the redacted text over it, so the cut runs after
+	// redaction: the text is exactly the bound, ends with "…" and keeps
+	// every redaction.
+	long := "<!-- itervox:needs-person -->\n" + strings.Repeat(token+" ", 60) + strings.Repeat("z", agent.NeedsPersonTextMaxRunes)
 	got = o.parseRunNeedsPerson(agent.TurnResult{ResultText: long})
 	require.Len(t, got, 1)
-	assert.LessOrEqual(t, len([]rune(got[0].Text)), agent.NeedsPersonTextMaxRunes)
+	assert.Equal(t, agent.NeedsPersonTextMaxRunes, len([]rune(got[0].Text)), "cut at the bound after redaction")
+	assert.True(t, strings.HasSuffix(got[0].Text, "…"))
+	assert.NotContains(t, got[0].Text, "ghp_")
+	assert.Contains(t, got[0].Text, "z", "the filler past the redacted tokens is kept up to the bound")
 }
 
 // TestRunNeedsPersonAcrossTurns (#387): the items a run's turns raise
@@ -306,4 +321,148 @@ func TestRunNeedsPersonAcrossTurns(t *testing.T) {
 
 	addRunNeedsPerson(t.Context(), []agent.NeedsPersonMarker{item(1)})
 	assert.Nil(t, runNeedsPersonFrom(t.Context()))
+}
+
+// failingCommentSink is a direct (not outbox) write sink whose comments
+// fail with err while it is set.
+type failingCommentSink struct {
+	WriteSink
+	mu  sync.Mutex
+	err error
+}
+
+func (s *failingCommentSink) CreateKeyedComment(ctx context.Context, issueID, identifier, key, body string) error {
+	s.mu.Lock()
+	err := s.err
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.WriteSink.CreateKeyedComment(ctx, issueID, identifier, key, body)
+}
+
+// answerHarness raises one run-output item on ENG-1 and publishes it.
+func answerHarness(t *testing.T) (*Orchestrator, *tracker.MemoryTracker, State, string) {
+	t.Helper()
+	cfg := automationBaseCfg()
+	issue := automationIssue("In Review")
+	mt := tracker.NewMemoryTracker([]domain.Issue{issue}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	o := New(cfg, mt, &markerRunner{}, nil)
+	o.SetNeedsPersonFile(filepath.Join(t.TempDir(), "needs_person.json"))
+	state := o.handleEvent(t.Context(), NewState(cfg), markerExit("run-1", "h1", agent.NeedsPersonMarker{Kind: "product", Text: "Which name?"}))
+	key := needsPersonKey("ENG-1", "product", "Which name?", "h1")
+	require.Contains(t, state.NeedsPerson, key)
+	o.storeSnap(state)
+	return o, mt, state, key
+}
+
+// TestFailedAnswerPostKeepsTheItemAndTheAnswer (#387): the item is hidden
+// only once the answer was posted. With the direct sink a failed post
+// (reported back as EventNeedsPersonAnswerPosted) leaves the item shown
+// with the error and the answer kept, and it can be answered again — which
+// then hides it; while a post is in flight the item cannot be answered
+// twice. A post still in flight at a restart is reloaded as failed, its
+// answer kept.
+func TestFailedAnswerPostKeepsTheItemAndTheAnswer(t *testing.T) {
+	o, mt, state, key := answerHarness(t)
+	sink := &failingCommentSink{WriteSink: NewDirectWriteSink(mt), err: errors.New("tracker down")}
+	o.SetWriteSink(sink)
+
+	require.NoError(t, o.AnswerNeedsPerson("ENG-1", key, "Call it Orbit."))
+	state = o.handleEvent(t.Context(), state, <-o.events)
+	assert.True(t, state.NeedsPerson[key].AnswerPending, "the post is in flight")
+	assert.False(t, state.NeedsPerson[key].Hidden(), "not hidden before the post succeeded")
+	o.storeSnap(state)
+	assert.ErrorIs(t, o.AnswerNeedsPerson("ENG-1", key, "again"), ErrNeedsPersonAnswerPending)
+
+	posted := <-o.events
+	require.Equal(t, EventNeedsPersonAnswerPosted, posted.Type)
+	state = o.handleEvent(t.Context(), state, posted)
+	item := state.NeedsPerson[key]
+	assert.False(t, item.Hidden(), "a failed post leaves the item shown")
+	assert.False(t, item.AnswerPending)
+	assert.Equal(t, "Call it Orbit.", item.Answer, "the answer is kept")
+	assert.Contains(t, item.AnswerError, "tracker down")
+	o.storeSnap(state)
+
+	// A restart while it failed: still shown, answer kept.
+	o.flushPersistence()
+	o2 := newOrchestratorForTest(automationBaseCfg())
+	o2.SetNeedsPersonFile(o.needsPersonFile)
+	reloaded := o2.loadNeedsPersonFromDisk(NewState(o2.cfg))
+	assert.Equal(t, "Call it Orbit.", reloaded.NeedsPerson[key].Answer)
+	assert.False(t, reloaded.NeedsPerson[key].Hidden())
+
+	// Answered again once the tracker is back: posted, hidden, answer dropped.
+	sink.mu.Lock()
+	sink.err = nil
+	sink.mu.Unlock()
+	require.NoError(t, o.AnswerNeedsPerson("ENG-1", key, "Call it Orbit."))
+	state = o.handleEvent(t.Context(), state, <-o.events)
+	state = o.handleEvent(t.Context(), state, <-o.events)
+	o.commentWg.Wait()
+	item = state.NeedsPerson[key]
+	assert.True(t, item.Hidden())
+	assert.Empty(t, item.Answer)
+	assert.Empty(t, item.AnswerError)
+	detail, err := mt.FetchIssueDetail(t.Context(), "id1")
+	require.NoError(t, err)
+	require.Len(t, detail.Comments, 1)
+	assert.Contains(t, detail.Comments[0].Body, "Call it Orbit.")
+
+	// A post in flight when the daemon stopped is reloaded as failed.
+	pending := NeedsPersonItem{Identifier: "ENG-1", IssueID: "id1", Kind: "owner", Text: "Who?", Answer: "Me.", AnswerPending: true,
+		Source: needsPersonSourceRunOutput}
+	pending.Key = needsPersonKey(pending.Identifier, pending.Kind, pending.Text, "")
+	state.NeedsPerson[pending.Key] = pending
+	o.storeSnap(state)
+	o.flushPersistence()
+	reloaded = o2.loadNeedsPersonFromDisk(NewState(o2.cfg))
+	got := reloaded.NeedsPerson[pending.Key]
+	assert.False(t, got.AnswerPending)
+	assert.Equal(t, "Me.", got.Answer)
+	assert.Contains(t, got.AnswerError, "send it again")
+}
+
+// TestFailedAnswerEnqueueKeepsTheItem (#387): with the outbox sink, an
+// answer the outbox could not take leaves the item shown with the error and
+// the answer kept; one it took hides the item at once.
+func TestFailedAnswerEnqueueKeepsTheItem(t *testing.T) {
+	o, _, state, key := answerHarness(t)
+	dir := filepath.Join(t.TempDir(), "outbox")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	ob, err := outbox.New(filepath.Join(dir, "outbox.json"))
+	require.NoError(t, err)
+	o.SetWriteSink(NewOutboxWriteSink(ob))
+	require.NoError(t, os.RemoveAll(dir)) // the outbox can no longer persist an entry
+
+	require.NoError(t, o.AnswerNeedsPerson("ENG-1", key, "Call it Orbit."))
+	state = o.handleEvent(t.Context(), state, <-o.events)
+	item := state.NeedsPerson[key]
+	assert.False(t, item.Hidden(), "a failed enqueue leaves the item shown")
+	assert.False(t, item.AnswerPending)
+	assert.Equal(t, "Call it Orbit.", item.Answer)
+	assert.NotEmpty(t, item.AnswerError)
+	o.storeSnap(state)
+
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, o.AnswerNeedsPerson("ENG-1", key, "Call it Orbit."))
+	state = o.handleEvent(t.Context(), state, <-o.events)
+	assert.True(t, state.NeedsPerson[key].Hidden(), "an enqueued answer hides the item")
+	assert.Empty(t, state.NeedsPerson[key].Answer)
+}
+
+// TestAnswerWithoutAnIssueIDIsKept (#387): an item that names no tracker
+// issue cannot be posted: it stays shown with the error and the answer.
+func TestAnswerWithoutAnIssueIDIsKept(t *testing.T) {
+	o := newOrchestratorForTest(automationBaseCfg())
+	state := NewState(o.cfg)
+	item := NeedsPersonItem{Identifier: "ENG-1", Kind: "owner", Text: "Who?", Source: needsPersonSourceRunOutput}
+	require.True(t, o.raiseNeedsPerson(&state, item))
+	key := needsPersonKey("ENG-1", "owner", "Who?", "")
+	o.applyAnswerNeedsPerson(&state, OrchestratorEvent{Identifier: "ENG-1", NeedsPersonKey: key, Message: "Me."}, time.Now())
+	got := state.NeedsPerson[key]
+	assert.False(t, got.Hidden())
+	assert.Equal(t, "Me.", got.Answer)
+	assert.Contains(t, got.AnswerError, "no tracker issue")
 }

@@ -755,6 +755,11 @@ export const NeedsYouRowSchema = z.object({
   // A needs-person row's own kind (#387): product, architecture, a capped
   // check…
   personKind: z.string().optional(),
+  // #387: a needs-person answer being posted, or why its post failed and
+  // the answer the daemon kept, to send again.
+  answerPending: z.boolean().optional(),
+  answerError: z.string().optional(),
+  answer: z.string().optional(),
 });
 
 export const AutomationQueueBackpressureSchema = z.object({

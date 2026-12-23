@@ -1113,7 +1113,7 @@ A run that finished its own work can leave **one item** for a person with the `<
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `kinds` | object | `{}` | Kind to whom its items are for. A kind is lower case letters, digits, `_` and `-`, starting with a letter, at most 32 characters; the value is at most 64 characters with no control characters, `<` or `>` (an empty value lists the kind and names nobody). A Slack user (`U…`, `W…`) or user group (`S…`) ID is mentioned in the [Slack](/guides/slack/) message; any other value is shown as text ("for release owner") in every hub notification. Empty: any well-formed kind is accepted and nobody is named. Set: a marker whose kind is not listed is recorded as `other`. A malformed kind or value fails the load. |
+| `kinds` | object | `{}` | Kind to whom its items are for. A kind is lower case letters, digits, `_` and `-`, starting with a letter, at most 32 characters; the value is at most 64 characters with no control characters, `<` or `>` (an empty value lists the kind and names nobody). A Slack user (`U…`, `W…`) or user group (`S…`) ID is mentioned in the [Slack](/guides/slack/) message; any other value is shown as text ("for release owner") in every hub notification. Empty: any well-formed kind is accepted and nobody is named. Set: a marker whose kind is not listed is recorded as `other`. A malformed kind or value, or a kind with no value (`null`, or a YAML key left empty, which would otherwise turn the list off), fails the load and is refused on save. |
 
 ---
 

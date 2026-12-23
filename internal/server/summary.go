@@ -165,7 +165,9 @@ func buildSummary(snap StateSnapshot, version string) Summary {
 	in.Counts, in.Paused, in.PauseReason, in.PausedUntil, in.Halted = sum.Counts, sum.Paused, sum.PauseReason, sum.PausedUntil, sum.Halted
 	in.System = sum.System
 	if len(snap.NeedsYou) > 0 {
-		sum.NeedsYou = snap.NeedsYou[:min(len(snap.NeedsYou), summaryNeedsYouMax)]
+		// #387: never a needs-person item's kept answer (the summary is
+		// viewer scope and the hub's copy).
+		_, sum.NeedsYou = needsPersonWithoutAnswers(nil, snap.NeedsYou[:min(len(snap.NeedsYou), summaryNeedsYouMax)])
 		in.NeedsYou = sum.NeedsYou
 	}
 	raw, _ := json.Marshal(in) // plain strings, ints and times: cannot fail

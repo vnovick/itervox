@@ -2076,6 +2076,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 	case EventAnswerNeedsPerson: // #387
 		o.applyAnswerNeedsPerson(&state, ev, time.Now())
 
+	case EventNeedsPersonAnswerPosted: // #387
+		settleNeedsPersonAnswer(&state, ev.NeedsPersonKey, ev.Message, ev.Error, time.Now())
+
 	case EventAckFailures: // CORE-175
 		applyFailureAck(&state, ev.Identifier, ev.AckUpTo)
 		if o.OnStateChange != nil {

@@ -13,6 +13,13 @@ import { FIELD_CLASS } from '../../../components/ui/Input/fieldClass';
 import { NEEDS_YOU_KIND_LABEL, isDecision } from '../../../lib/needsYou';
 import type { NeedsYouRow } from '../../../types/schemas';
 
+// NEEDS_PERSON_ANSWER_MAX_BYTES mirrors the daemon's needsPersonAnswerMaxBytes.
+const NEEDS_PERSON_ANSWER_MAX_BYTES = 8000;
+const encoder = new TextEncoder();
+function utf8Bytes(s: string): number {
+  return encoder.encode(s).length;
+}
+
 const ACTION_BUTTON = plainButtonClass('secondary', 'md', { pill: true });
 const PRIMARY_ACTION_BUTTON = plainButtonClass('primary', 'md', { pill: true });
 
@@ -74,6 +81,10 @@ export function NeedsYouItem({
   const id = row.identifier;
   const decision = isDecision(row.kind);
   const needsPerson = row.kind === 'needs-person';
+  // The daemon caps an answer at 8000 UTF-8 bytes of its trimmed text, not
+  // characters (#387).
+  const answerBytes = needsPerson ? utf8Bytes(draft.trim()) : 0;
+  const answerTooLong = answerBytes > NEEDS_PERSON_ANSWER_MAX_BYTES;
   const replyId = needsPerson ? `needs-you-reply-${id}-${row.key ?? ''}` : `needs-you-reply-${id}`;
   const suggestion = decision || needsPerson ? undefined : row.suggestion;
   // Edit keeps anything already typed; Write your own clears an untouched draft.
@@ -114,8 +125,12 @@ export function NeedsYouItem({
                   aria-label={`Answer the item on ${id}`}
                   aria-expanded={replyOpen}
                   aria-controls={replyId}
-                  disabled={!row.key}
-                  onClick={onToggleReply}
+                  disabled={!row.key || row.answerPending}
+                  onClick={() => {
+                    // #387: a failed answer is kept by the daemon; offer it again.
+                    if (!replyOpen && draft === '' && row.answer) onDraftChange(row.answer);
+                    onToggleReply();
+                  }}
                 >
                   Answer
                 </button>
@@ -201,6 +216,14 @@ export function NeedsYouItem({
           </div>
         </RequireScope>
       )}
+      {needsPerson && row.answerPending && (
+        <p className="text-theme-text-secondary mt-2 text-xs">Posting your answer on the issue…</p>
+      )}
+      {needsPerson && row.answerError && !row.answerPending && (
+        <p role="alert" className="text-theme-danger-text mt-2 text-xs">
+          {row.answerError}
+        </p>
+      )}
       {replyOpen && needsPerson && row.key && (
         <RequireScope scope="operator">
           <form
@@ -218,7 +241,6 @@ export function NeedsYouItem({
               placeholder="Type your answer… (posted as a comment on the issue)"
               className={`${FIELD_CLASS} rounded-[14px] py-2.5`}
               rows={3}
-              maxLength={8000}
               value={draft}
               onChange={(e) => {
                 onDraftChange(e.target.value);
@@ -227,10 +249,16 @@ export function NeedsYouItem({
             <p className="text-theme-text-secondary text-xs">
               The issue keeps running; its next run reads the answer.
             </p>
+            {answerTooLong && (
+              <p role="alert" className="text-theme-danger-text text-xs">
+                The answer is {answerBytes.toLocaleString()} bytes; the most is{' '}
+                {NEEDS_PERSON_ANSWER_MAX_BYTES.toLocaleString()}.
+              </p>
+            )}
             <button
               type="submit"
               className={PRIMARY_ACTION_BUTTON}
-              disabled={sending || draft.trim() === ''}
+              disabled={sending || draft.trim() === '' || answerTooLong}
             >
               Send answer
             </button>

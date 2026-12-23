@@ -48,6 +48,9 @@ func (c *needsPersonClient) AnswerNeedsPerson(identifier, key, answer string) er
 	if len(answer) > 8000 {
 		return ErrNeedsPersonAnswer
 	}
+	if key == "pending" {
+		return ErrNeedsPersonAnswerPending
+	}
 	if c.items[key] != identifier {
 		return ErrNeedsPersonNotFound
 	}
@@ -94,6 +97,9 @@ func TestAnswerNeedsPersonRoute(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, doJSON(t, srv, http.MethodPost, path, operator, answer).Code, "already answered")
 	assert.Equal(t, http.StatusNotFound, doJSON(t, srv, http.MethodPost, "/api/v1/issues/ENG-2/needs-person/k2/answer", operator, answer).Code,
 		"another issue's key")
+	rec = doJSON(t, srv, http.MethodPost, "/api/v1/issues/ENG-1/needs-person/pending/answer", operator, answer)
+	assert.Equal(t, http.StatusConflict, rec.Code, "an answer still being posted")
+	assert.Contains(t, rec.Body.String(), "answer_pending")
 	client.busy = true
 	assert.Equal(t, http.StatusServiceUnavailable, doJSON(t, srv, http.MethodPost, "/api/v1/issues/ENG-1/needs-person/k2/answer", operator, answer).Code)
 
@@ -111,6 +117,27 @@ func TestBuildNeedsYouLaneNamesTheRunAndKind(t *testing.T) {
 	require.Len(t, lane, 1)
 	assert.Equal(t, NeedsYouRow{Kind: NeedsYouNeedsPerson, Identifier: "ENG-3", Project: "web-app", SessionID: "run-42",
 		Summary: "Keep the old default or change it?", WaitingSince: "2026-10-22T09:00:00Z", Key: "k9", PersonKind: "product"}, lane[0])
+
+	// A failed answer shows its error and the kept answer, to send again.
+	people[0].Answer, people[0].AnswerError = "Keep it.", "the answer was not posted on the issue: down"
+	lane = BuildNeedsYouLane(nil, people, nil, "web-app")
+	assert.Equal(t, "Keep it.", lane[0].Answer)
+	assert.Equal(t, "the answer was not posted on the issue: down", lane[0].AnswerError)
+	people[0].AnswerPending = true
+	assert.True(t, BuildNeedsYouLane(nil, people, nil, "web-app")[0].AnswerPending)
+
+	// The kept answer is an operator's unsent text: withheld below operator
+	// and from the summary; the error stays.
+	snap := StateSnapshot{NeedsPerson: people, NeedsYou: lane}
+	viewer := snapshotForScope(snap, apitokens.ScopeViewer)
+	assert.Empty(t, viewer.NeedsPerson[0].Answer)
+	assert.Empty(t, viewer.NeedsYou[0].Answer)
+	assert.Equal(t, lane[0].AnswerError, viewer.NeedsYou[0].AnswerError)
+	assert.Equal(t, "Keep it.", snap.NeedsYou[0].Answer, "the shared snapshot is not changed")
+	op := snapshotForScope(snap, apitokens.ScopeOperator)
+	assert.Equal(t, "Keep it.", op.NeedsYou[0].Answer)
+	assert.Equal(t, "Keep it.", op.NeedsPerson[0].Answer)
+	assert.Empty(t, buildSummary(snap, "test").NeedsYou[0].Answer)
 }
 
 func TestDismissNeedsPersonRouteIsOperator(t *testing.T) {

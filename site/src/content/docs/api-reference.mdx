@@ -2343,13 +2343,17 @@ when the event queue is full, `501 not_supported` on a daemon without the
 items.
 
 `needs-person/{key}/answer` (operator, #387) answers one needs-person item:
-it leaves `needsPerson` and `needsYou` like a dismissed one (and is not raised
-again for that head), and the answer is posted on the issue as an itervox
-comment under the item's kind and text, so the issue's next run reads it and
-it is never taken as a reply to an agent's question. The issue's runs are not
+the answer is posted on the issue as an itervox comment under the item's kind
+and text, so the issue's next run reads it and it is never taken as a reply
+to an agent's question. Once the comment is posted (or queued in the outbox)
+the item leaves `needsPerson` and `needsYou` like a dismissed one (and is not
+raised again for that head). Until then the row carries `answerPending`; if
+the post fails it stays with `answerError` and the kept `answer` (also on
+its `needsYou` row), and can be answered again (`answer` is withheld below operator and from `GET /api/v1/summary`). The issue's runs are not
 touched. `400 bad_request` for a missing or empty `message` or one over
 8,000 bytes, `404 not_found` when the issue has no shown item with that key
-(answered or dismissed already), `503 orchestrator_busy` (`Retry-After: 1`)
+(answered or dismissed already), `409 answer_pending` while its answer is
+still being posted, `503 orchestrator_busy` (`Retry-After: 1`)
 when the event queue is full, `501 not_supported` on a daemon without the
 items.
 

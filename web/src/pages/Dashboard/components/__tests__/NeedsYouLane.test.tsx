@@ -300,6 +300,65 @@ describe('NeedsYouLane', () => {
       expect(screen.queryByRole('button', { name: 'Answer the item on ENG-12' })).toBeNull();
     });
 
+    it('counts an answer in UTF-8 bytes, as the daemon does (#387)', () => {
+      const RAISED: NeedsYouRow = {
+        kind: 'needs-person',
+        identifier: 'ENG-12',
+        summary: 'Which name?',
+        key: 'k3',
+      };
+      render(<NeedsYouLane onSelectIssue={vi.fn()} />, {
+        snapshot: snap({ needsYou: [RAISED] }),
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Answer the item on ENG-12' }));
+      const box = screen.getByRole('textbox', { name: 'Your answer to the item on ENG-12' });
+      const send = screen.getByRole('button', { name: 'Send answer' });
+      // 2,700 characters of 3 bytes each: 8,100 bytes, under 8,000 characters.
+      fireEvent.change(box, { target: { value: '日'.repeat(2700) } });
+      expect(send).toBeDisabled();
+      expect(screen.getByRole('alert')).toHaveTextContent('8,100 bytes');
+      fireEvent.change(box, { target: { value: '日'.repeat(2666) } });
+      expect(send).toBeEnabled();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('shows a failed answer with its error and offers it again (#387)', () => {
+      const FAILED: NeedsYouRow = {
+        kind: 'needs-person',
+        identifier: 'ENG-12',
+        summary: 'Which name?',
+        key: 'k4',
+        answer: 'Call it Orbit.',
+        answerError: 'the answer was not posted on the issue: tracker down',
+      };
+      render(<NeedsYouLane onSelectIssue={vi.fn()} />, {
+        snapshot: snap({ needsYou: [FAILED] }),
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent('tracker down');
+      fireEvent.click(screen.getByRole('button', { name: 'Answer the item on ENG-12' }));
+      expect(
+        screen.getByRole('textbox', { name: 'Your answer to the item on ENG-12' }),
+      ).toHaveValue('Call it Orbit.');
+    });
+
+    it('does not offer Answer while an answer is being posted (#387)', () => {
+      render(<NeedsYouLane onSelectIssue={vi.fn()} />, {
+        snapshot: snap({
+          needsYou: [
+            {
+              kind: 'needs-person',
+              identifier: 'ENG-12',
+              summary: 'Which name?',
+              key: 'k5',
+              answerPending: true,
+            },
+          ],
+        }),
+      });
+      expect(screen.getByRole('button', { name: 'Answer the item on ENG-12' })).toBeDisabled();
+      expect(screen.getByText('Posting your answer on the issue…')).toBeInTheDocument();
+    });
+
     it('answers a run-raised item (#387) with its own box, apart from the question', async () => {
       const RAISED: NeedsYouRow = {
         kind: 'needs-person',

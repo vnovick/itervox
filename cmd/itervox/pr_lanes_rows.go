@@ -27,7 +27,7 @@ func needsPersonRows(items map[string]orchestrator.NeedsPersonItem) []server.Nee
 			continue
 		}
 		rows = append(rows, server.NeedsPersonRow{Key: it.Key, Identifier: it.Identifier, Kind: it.Kind, Text: it.Text,
-			RunID: it.RunID, PRURL: it.PRURL, HeadSHA: it.HeadSHA, RaisedAt: it.RaisedAt, Source: it.Source})
+			RunID: it.RunID, Answer: it.Answer, AnswerPending: it.AnswerPending, AnswerError: it.AnswerError, PRURL: it.PRURL, HeadSHA: it.HeadSHA, RaisedAt: it.RaisedAt, Source: it.Source})
 	}
 	if len(rows) == 0 {
 		return nil
@@ -84,6 +84,8 @@ func (a *orchestratorAdapter) AnswerNeedsPerson(identifier, key, answer string) 
 		return server.ErrNeedsPersonNotFound
 	case errors.Is(err, orchestrator.ErrNeedsPersonAnswer):
 		return server.ErrNeedsPersonAnswer
+	case errors.Is(err, orchestrator.ErrNeedsPersonAnswerPending):
+		return server.ErrNeedsPersonAnswerPending
 	}
 	return mapIssueControlErr(err)
 }
