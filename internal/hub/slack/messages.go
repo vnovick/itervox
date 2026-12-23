@@ -22,6 +22,7 @@ const (
 	actionApprove = "itervox_approve"
 	actionReject  = "itervox_reject"
 	actionOpen    = "itervox_open"
+	actionStop    = "itervox_stop"
 )
 
 // Slack limits the rendering respects (lengths in characters, as Slack
@@ -235,6 +236,7 @@ func (c *Channel) render(ctx context.Context, n hub.Notification, channel string
 	}
 	msg.Blocks = append(msg.Blocks, section(head))
 	link := n.URL
+	var known *runContext
 	if n.Kind == hub.KindInputRequired || n.Kind == hub.KindGuardrailApproval {
 		req := c.requestBlocks(ctx, n)
 		msg.Blocks = append(msg.Blocks, req.blocks...)
@@ -242,6 +244,10 @@ func (c *Channel) render(ctx context.Context, n hub.Notification, channel string
 		if req.lanes {
 			link = lanesLink(link)
 		}
+		known = req.run
+	}
+	if stop, ok := c.stopBlock(ctx, n, known); ok {
+		msg.Blocks = append(msg.Blocks, stop)
 	}
 	msg.Blocks = append(msg.Blocks, c.linkBlock(link))
 	return msg, true, nil
@@ -276,6 +282,10 @@ type requestView struct {
 	key     string
 	drafted bool
 	digest  string
+	// run is the run context the request was read from (nil when the
+	// member was not asked or did not answer), so the Stop button
+	// (stopBlock) does not ask again.
+	run *runContext
 }
 
 // requestBlocks are the question and controls of an input request or a
@@ -298,6 +308,9 @@ func (c *Channel) requestBlocks(ctx context.Context, n hub.Notification) request
 		kind = kindApproval
 	}
 	rc, ok := fetchContext(ctx, members, ref, n.Identifier)
+	if ok {
+		out.run = &rc
+	}
 	if !ok || !rc.pending(kind, n.RunID) {
 		return out
 	}
@@ -335,6 +348,57 @@ func (c *Channel) requestBlocks(ctx context.Context, n hub.Notification) request
 	out.key = requestKey(ref.Project, ref.Key(), n.Identifier, rc.requestRun())
 	out.digest = questionDigest(rc.Run.PendingInput)
 	return out
+}
+
+// stopKinds are the notifications about an issue whose agent may still be
+// running: they get a Stop button while the member reports a live run
+// (#375). A failed run, a merged PR, a halt or a stop has no agent left to
+// stop; a digest has no single issue.
+var stopKinds = map[string]bool{hub.KindInputRequired: true, hub.KindGuardrailApproval: true, hub.KindNeedsPerson: true}
+
+// stopBlock is the Stop button of a post about a running agent (#375): a
+// signed value bound to the project, member, issue and the live run, so a
+// click stops that run only (stopButton), the same way /itervox stop does.
+// known is the run context already read for the post (nil: ask the
+// member). None when nobody may act, the kind has no agent to stop, or
+// the member reports no live run.
+func (c *Channel) stopBlock(ctx context.Context, n hub.Notification, known *runContext) (block, bool) {
+	if !c.interactive() || !stopKinds[n.Kind] || n.Identifier == "" {
+		return nil, false
+	}
+	members := c.actions()
+	if members == nil {
+		return nil, false
+	}
+	ref, ok := members.Member(n.Project)
+	if !ok {
+		return nil, false
+	}
+	var rc runContext
+	if known != nil {
+		rc = *known
+	} else if rc, ok = fetchContext(ctx, members, ref, n.Identifier); !ok {
+		return nil, false
+	}
+	if rc.Run == nil || !rc.Run.Live || rc.Run.RunID == "" {
+		return nil, false
+	}
+	value, err := c.sign(action{
+		Kind: kindStop, Project: ref.Project, MemberKey: ref.Key(), Identifier: n.Identifier,
+		RunID: rc.Run.RunID, Expires: c.now().Add(c.cfg.ActionTTL),
+	})
+	if err != nil {
+		return nil, false
+	}
+	stop := button(actionStop, "Stop", value, "danger")
+	stop["confirm"] = block{
+		"title":   plain("Stop " + truncate(n.Identifier, 60) + "?"),
+		"text":    plain("Stops this issue's agent now. The issue stays paused until someone resumes it; its workspace and branch are kept."),
+		"confirm": plain("Stop"),
+		"deny":    plain("Cancel"),
+		"style":   "danger",
+	}
+	return block{"type": "actions", "elements": []block{stop}}, true
 }
 
 // renderDigest renders a digest as one message: a line per item.

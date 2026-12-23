@@ -11,6 +11,10 @@ Each release has its own section, newest first. Changes merged since the last ta
 
 ## [0.3.5] — Unreleased
 
+### Added
+
+- **Slack: a Stop button on messages about a running agent.** A question, a guardrail or pipeline approval and a needs-person message about an issue whose agent is running now carry **Stop**, which Slack asks you to confirm. It stops that issue's agent the same way `/itervox stop` does: the project's cancel route with *Stopped from Slack* and your Slack user recorded on the issue, the issue paused until someone resumes it, and the project's other agents left running. Only `hub.slack.allowed_users` may press it, and every press is audited like the slash command. The button is signed for the run the message was posted about, so once that run has ended a click answers "Nothing to stop" and never stops a later run of the issue; the message then says who stopped it. A message about a failed run, a merged PR, a stop or a halt has no Stop button. Guide: [Stop or halt agents](site/src/content/docs/guides/slack.mdx#stop-or-halt-agents).
+
 ### Changed
 
 - **Install Command-Line Tool… fixes what is in its way, after asking.** When another `itervox` sits where the app wants its link (Homebrew's, an older install, a binary you built), the dialog now says which one it is (it reads the file for itervox's module path and never runs it) and offers **Replace**: the old file moves to the Trash (on Linux to `~/.local/share/itervox/replaced/`) and the app's link takes its place. A file that is not itervox is still never offered. On a Mac where `/usr/local/bin` is not writable and nothing else worked, it offers **Install as Administrator** (macOS asks for the password). After installing, it names another `itervox` that comes first on the terminal's PATH (the login shell's, not the app's) and how to remove it. The error lists one problem per location, on its own line, instead of one run-on sentence. The install runs off the main thread, so reading the shell's PATH or waiting for the password never blocks the menu.

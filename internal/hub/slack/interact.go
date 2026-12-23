@@ -98,6 +98,9 @@ func (c *Channel) handleInteractive(ctx context.Context, raw json.RawMessage) {
 			name, value, text = "reject", a.Value, "reject (rejected in Slack)"
 		case actionReply:
 			name, value, text = "reply", a.BlockID, strings.TrimSpace(a.Value)
+		case actionStop:
+			c.stopButton(ctx, p, a.Value)
+			return
 		default:
 			continue // the dashboard link, or something not ours
 		}
@@ -205,7 +208,7 @@ func (c *Channel) markDone(ctx context.Context, p interactivePayload, a action, 
 	if channel == "" || p.Container.MessageTS == "" {
 		return
 	}
-	verb := map[string]string{"approve": "Approved", "reject": "Rejected", "reply": "Answered"}[name]
+	verb := map[string]string{"approve": "Approved", "reject": "Rejected", "reply": "Answered", "stop": "Stopped"}[name]
 	msg := c.answeredMessage(a.Project, a.Identifier, verb, user)
 	if err := c.updateMessage(ctx, channel, p.Container.MessageTS, msg); err != nil {
 		c.log.Debug("hub: slack: could not update the answered message", "error", err)
@@ -347,18 +350,94 @@ func (c *Channel) slashStop(ctx context.Context, p slashPayload, rest string) {
 		c.respond(ctx, p.ResponseURL, problem)
 		return
 	}
-	status, _, err := members.Call(hub.WithCaller(ctx, "slack:"+p.UserID), ref, http.MethodPost,
+	text, _, _ := c.stopIssue(ctx, members, p.UserID, ref, identifier, reason)
+	c.respond(ctx, p.ResponseURL, text)
+}
+
+// stopIssue is the one stop path of /itervox stop and the Stop button
+// (#375): the member's cancel route with the reason, called as the Slack
+// user (hub.WithCaller), so the issue's agent stops, the issue stays paused
+// until resumed, and the reason and who asked are recorded on it and
+// posted to the hub. It audits the outcome and returns the answer for the
+// user, whether the agent was stopped, and whether the call may be tried
+// again (the member was not reached or failed; not when it stopped the
+// agent or had nothing to stop).
+func (c *Channel) stopIssue(ctx context.Context, members hub.MemberActions, user string, ref hub.MemberRef, identifier, reason string) (text string, stopped, retry bool) {
+	status, _, err := members.Call(hub.WithCaller(ctx, "slack:"+user), ref, http.MethodPost,
 		"/api/v1/issues/"+url.PathEscape(identifier)+"/cancel", map[string]string{"reason": reason})
 	switch {
 	case err == nil && status == http.StatusOK:
-		c.audit(p.UserID, ref.Project, identifier, "stop", outcomeOK)
-		c.respond(ctx, p.ResponseURL, "Stopped "+identifier+" ("+ref.Project+"). It stays paused until someone resumes it: itervox resume "+identifier+".")
+		c.audit(user, ref.Project, identifier, "stop", outcomeOK)
+		return "Stopped " + identifier + " (" + ref.Project + "). It stays paused until someone resumes it: itervox resume " + identifier + ".", true, false
 	case err == nil && status == http.StatusNotFound:
-		c.audit(p.UserID, ref.Project, identifier, "stop", outcomeRefused)
-		c.respond(ctx, p.ResponseURL, "Nothing to stop: "+identifier+" is not running in "+ref.Project+".")
+		c.audit(user, ref.Project, identifier, "stop", outcomeRefused)
+		return nothingToStop(ref.Project, identifier), false, false
 	default:
-		c.audit(p.UserID, ref.Project, identifier, "stop", failedOutcome(err))
-		c.respond(ctx, p.ResponseURL, "The project did not take the stop; try again or use the dashboard.")
+		c.audit(user, ref.Project, identifier, "stop", failedOutcome(err))
+		return "The project did not take the stop; try again or use the dashboard.", false, true
+	}
+}
+
+// nothingToStop answers a stop of an issue with no agent running.
+func nothingToStop(project, identifier string) string {
+	return "Nothing to stop: " + identifier + " is not running in " + project + "."
+}
+
+// stopButton handles a click on a post's Stop button (#375): the checks
+// every interaction makes (an allow-listed user, a value this hub signed
+// as a stop, the member it was signed for, one click acting once), then
+// the run it names must still be the issue's live run, so an old post
+// never stops a later run; then the same stop as /itervox stop
+// (stopIssue), with the default Slack reason. The post then shows who
+// stopped it.
+func (c *Channel) stopButton(ctx context.Context, p interactivePayload, value string) {
+	user := p.User.ID
+	if !c.allowed(user) {
+		c.audit(user, "", "", "stop", outcomeNotAllowed)
+		c.respond(ctx, p.ResponseURL, msgNotAllowed)
+		return
+	}
+	a, err := c.verify(value)
+	if err != nil || a.Kind != kindStop {
+		c.audit(user, "", "", "stop", outcomeBadValue)
+		c.respond(ctx, p.ResponseURL, msgBadValue)
+		return
+	}
+	members := c.actions()
+	if members == nil {
+		c.respond(ctx, p.ResponseURL, msgNotReady)
+		return
+	}
+	ref, ok := members.Member(a.Project)
+	if !ok || ref.Key() != a.MemberKey {
+		c.audit(user, a.Project, a.Identifier, "stop", outcomeGone)
+		c.respond(ctx, p.ResponseURL, msgGone)
+		return
+	}
+	if !c.claim(value, a.Expires) {
+		c.audit(user, a.Project, a.Identifier, "stop", outcomeHandled)
+		c.respond(ctx, p.ResponseURL, nothingToStop(a.Project, a.Identifier))
+		return
+	}
+	rc, _, err := fetchContextStatus(ctx, members, ref, a.Identifier)
+	if err != nil {
+		c.release(value)
+		c.audit(user, a.Project, a.Identifier, "stop", outcomeFailed)
+		c.respond(ctx, p.ResponseURL, refusedText(0))
+		return
+	}
+	if rc.Run == nil || !rc.Run.Live || rc.Run.RunID != a.RunID {
+		c.audit(user, a.Project, a.Identifier, "stop", outcomeHandled)
+		c.respond(ctx, p.ResponseURL, nothingToStop(a.Project, a.Identifier))
+		return // the claim stays: that run is over for good
+	}
+	text, stopped, retry := c.stopIssue(ctx, members, user, ref, a.Identifier, slackStopReason)
+	c.respond(ctx, p.ResponseURL, text)
+	if retry {
+		c.release(value)
+	}
+	if stopped {
+		c.markDone(ctx, p, a, "stop", user)
 	}
 }
 

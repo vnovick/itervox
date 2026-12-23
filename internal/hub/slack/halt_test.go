@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"fmt"
 	"net/http"
 	"regexp"
 	"testing"
@@ -8,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vnovick/itervox/internal/hub"
 )
 
 // stopRoute is every write /itervox halt and /itervox stop may make on a
@@ -137,4 +140,157 @@ func TestSlackStopAmongSeveralProjects(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	assert.Empty(t, alpha.writes())
 	assert.Len(t, beta.writes(), 1)
+}
+
+// hasAction reports whether a posted message has a button with actionID.
+func hasAction(m postedMsg, actionID string) bool {
+	for _, b := range m.Blocks {
+		if b["type"] != "actions" {
+			continue
+		}
+		els, _ := b["elements"].([]any)
+		for _, e := range els {
+			if el, _ := e.(map[string]any); el["action_id"] == actionID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// needsPersonNotification is a needs-person post about identifier, which
+// keeps running.
+func needsPersonNotification(project, identifier string) hub.Notification {
+	n := inputNotification(project, identifier)
+	n.Kind, n.Urgent, n.Title = hub.KindNeedsPerson, false, identifier+" needs a person"
+	return n
+}
+
+// TestSlackStopButtonOnRunningAgentPosts (#375): a post about an issue
+// whose agent is running (a question, an approval, a needs-person item)
+// carries a Stop button, which asks to confirm; a post about an issue with
+// no live run, a kind with no agent left to stop, and any post when nobody
+// may act from Slack carry none.
+func TestSlackStopButtonOnRunningAgentPosts(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.DefaultChannel = "C0OPS" }, "alpha")
+	alpha := r.members.project("alpha")
+	alpha.set(func() {
+		alpha.pending["ENG-1"], alpha.approve["ENG-1"], alpha.live["ENG-1"] = "Agent wants to run: `vercel --prod`", true, true
+		alpha.pending["ENG-2"], alpha.live["ENG-2"] = "Which database?", true
+		alpha.live["ENG-3"] = true
+		alpha.pending["ENG-4"] = "Which colour?" // waiting, nothing running
+	})
+
+	r.send(approvalNotification("alpha", "ENG-1"))
+	approval := r.lastPost()
+	assert.True(t, hasAction(approval, actionApprove))
+	require.True(t, hasAction(approval, actionStop), "an approval of a running agent has Stop: %v", approval.Blocks)
+	assert.Contains(t, fmt.Sprint(approval.Blocks), "confirm:map[", "Stop asks to confirm")
+	assert.NotEqual(t, control(t, approval, actionApprove), control(t, approval, actionStop), "Stop has its own signed value")
+
+	r.send(inputNotification("alpha", "ENG-2"))
+	assert.True(t, hasAction(r.lastPost(), actionStop), "a question from a running agent has Stop")
+	r.send(needsPersonNotification("alpha", "ENG-3"))
+	assert.True(t, hasAction(r.lastPost(), actionStop), "a needs-person item of a running issue has Stop")
+
+	r.send(inputNotification("alpha", "ENG-4"))
+	assert.False(t, hasAction(r.lastPost(), actionStop), "no live run, no Stop")
+	failed := needsPersonNotification("alpha", "ENG-3")
+	failed.Kind = hub.KindRunFailed
+	r.send(failed)
+	assert.False(t, hasAction(r.lastPost(), actionStop), "a failed run has no agent to stop")
+	stopped := needsPersonNotification("alpha", "ENG-3")
+	stopped.Kind = hub.KindIssueStopped
+	r.send(stopped)
+	assert.False(t, hasAction(r.lastPost(), actionStop))
+	assert.Empty(t, alpha.writes(), "rendering stops nothing")
+
+	alerts := newRig(t, func(c *Config) { c.DefaultChannel = "C0OPS"; c.AllowedUsers = nil }, "alpha")
+	ap := alerts.members.project("alpha")
+	ap.set(func() { ap.live["ENG-3"] = true })
+	alerts.send(needsPersonNotification("alpha", "ENG-3"))
+	assert.False(t, hasAction(alerts.lastPost(), actionStop), "with nobody allowed to act there is no Stop")
+}
+
+// TestSlackStopButtonStopsOnlyThatWorker (#375): an allowed user's click
+// on Stop reaches only that issue's cancel route, with the Slack reason
+// and the user named, like /itervox stop; the project's other agent keeps
+// running, the post shows who stopped it, and a second click stops
+// nothing. A Stop signed for a run that has ended since never stops the
+// issue's later run.
+func TestSlackStopButtonStopsOnlyThatWorker(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.DefaultChannel = "C0OPS" }, "alpha")
+	alpha := r.members.project("alpha")
+	alpha.set(func() { alpha.live["ENG-1"], alpha.live["ENG-2"] = true, true })
+
+	r.send(needsPersonNotification("alpha", "ENG-1"))
+	post := r.lastPost()
+	value := control(t, post, actionStop)
+	r.click("e1", "U0ALLOWED", actionStop, "", value, post)
+	assert.Equal(t, "Stopped ENG-1 (alpha). It stays paused until someone resumes it: itervox resume ENG-1.", r.waitResponses(1)[0])
+	writes := r.waitWrites(alpha, 1)
+	assert.Equal(t, http.MethodPost, writes[0].Method)
+	assert.Equal(t, "/api/v1/issues/ENG-1/cancel", writes[0].Path)
+	assert.JSONEq(t, `{"reason":"`+slackStopReason+`"}`, writes[0].Body, "a stop from Slack is always recorded")
+	assert.Equal(t, "slack:U0ALLOWED", writes[0].Caller, "the member records who stopped it")
+	alpha.mu.Lock()
+	still := alpha.live["ENG-2"]
+	alpha.mu.Unlock()
+	assert.True(t, still, "the other worker keeps running")
+	require.Eventually(t, func() bool { _, ups, _, _ := r.slack.snapshot(); return len(ups) == 1 }, 5*time.Second, 10*time.Millisecond)
+	_, ups, _, _ := r.slack.snapshot()
+	assert.Equal(t, post.TS, ups[0].TS)
+	assert.Contains(t, ups[0].Text, "Stopped by <@U0ALLOWED>")
+	assert.NotContains(t, fmt.Sprint(ups[0].Blocks), actionStop, "the Stop button is gone")
+
+	r.click("e2", "U0ALLOWED", actionStop, "", value, post)
+	assert.Equal(t, "Nothing to stop: ENG-1 is not running in alpha.", r.waitResponses(2)[1])
+
+	r.send(needsPersonNotification("alpha", "ENG-2"))
+	old := r.lastPost()
+	alpha.set(func() { alpha.runIDs["ENG-2"] = "run-later" }) // that run ended; a later one runs
+	r.click("e3", "U0ALLOWED", actionStop, "", control(t, old, actionStop), old)
+	assert.Equal(t, "Nothing to stop: ENG-2 is not running in alpha.", r.waitResponses(3)[2])
+	time.Sleep(100 * time.Millisecond)
+	require.Len(t, alpha.writes(), 1, "neither the second click nor the old post stopped anything")
+	for _, w := range alpha.writes() {
+		assert.Regexp(t, stopRoute, w.Path)
+	}
+	logs := r.logs.String()
+	assert.Regexp(t, `slack_user=U0ALLOWED project=alpha issue=ENG-1 action=stop outcome=ok`, logs)
+	assert.Regexp(t, `issue=ENG-1 action=stop outcome=already_handled`, logs)
+	assert.Regexp(t, `issue=ENG-2 action=stop outcome=already_handled`, logs)
+}
+
+// TestSlackStopButtonNeedsAnAllowedUser (#375): a click on Stop by a Slack
+// user outside hub.slack.allowed_users is refused and audited, and a value
+// not signed as a stop (an approval's, a forged one) is refused, as is a
+// stop's value sent as an approval; nothing
+// reaches the member and the agent keeps running.
+func TestSlackStopButtonNeedsAnAllowedUser(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.DefaultChannel = "C0OPS" }, "alpha")
+	alpha := r.members.project("alpha")
+	alpha.set(func() {
+		alpha.pending["ENG-1"], alpha.approve["ENG-1"], alpha.live["ENG-1"] = "Agent wants to run: `vercel --prod`", true, true
+	})
+	r.send(approvalNotification("alpha", "ENG-1"))
+	post := r.lastPost()
+
+	r.click("e1", "U0STRANGER", actionStop, "", control(t, post, actionStop), post)
+	assert.Equal(t, msgNotAllowed, r.waitResponses(1)[0])
+	r.click("e2", "U0ALLOWED", actionStop, "", control(t, post, actionApprove), post)
+	assert.Equal(t, msgBadValue, r.waitResponses(2)[1], "an approval's value is not a stop")
+	r.click("e3", "U0ALLOWED", actionStop, "", "iv1.forged.value", post)
+	assert.Equal(t, msgBadValue, r.waitResponses(3)[2])
+	r.click("e4", "U0ALLOWED", actionApprove, "", control(t, post, actionStop), post)
+	assert.Equal(t, msgBadValue, r.waitResponses(4)[3], "a stop's value never approves")
+	time.Sleep(100 * time.Millisecond)
+	assert.Empty(t, alpha.writes(), "nothing reaches the member")
+	alpha.mu.Lock()
+	still := alpha.live["ENG-1"]
+	alpha.mu.Unlock()
+	assert.True(t, still)
+	logs := r.logs.String()
+	assert.Regexp(t, `slack_user=U0STRANGER project="" issue="" action=stop outcome=not_allowed`, logs)
+	assert.Regexp(t, `action=stop outcome=bad_value`, logs)
 }

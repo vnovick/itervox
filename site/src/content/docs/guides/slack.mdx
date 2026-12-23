@@ -11,8 +11,8 @@ import GuideShot from '../../../components/GuideShot.astro';
 The [hub](/guides/hub/) can post to Slack and take your answers back: an
 agent's question with a reply box, a guardrail approval with **Approve** and
 **Reject**, a failed run or a review verdict with a dashboard link,
-`/itervox steer` for a running agent, and `/itervox stop` and
-`/itervox halt` to stop agents. It uses **a Slack app you create
+`/itervox steer` for a running agent, and a **Stop** button,
+`/itervox stop` and `/itervox halt` to stop agents. It uses **a Slack app you create
 yourself** in your own workspace, connected over **Socket Mode**: the hub
 opens one outgoing WebSocket to Slack, so no inbound port, public URL or
 tunnel is needed, and nothing goes through a service of ours.
@@ -72,8 +72,12 @@ as every channel decide what is sent; Slack never routes on its own.
 | Drafted answer (`input_suggested`, on for Slack by default) | A reply in the question's thread: **Suggested answer**, its sources, and a reply box that opens with the draft. Press Enter to send it as it is, or change it first. See [The manager](/guides/manager/#slack). With [`drafts: personal`](#drafts-in-your-own-message-box-opt-in), an unsent draft in your own message box instead. |
 | Guardrail approval | The command the agent wants to run, with **Approve** and **Reject**. |
 | Pipeline change (a push held by [`guardrails.lanes.human`](/guides/lanes/)) | The request, a **Why this needs a person** list (file, line and rule for each reason), and **Approve** and **Reject**. Its dashboard link opens the issue's Lanes view. |
+| Needs a person (the issue keeps running) | A one-line summary with an **Open in dashboard** link. |
 | Run failed, review verdict, PR merged, ... | A one-line summary with an **Open in dashboard** link. |
 | Digest | One message listing every batched update. |
+
+While the issue's agent is running, a question, an approval or a
+needs-person message also has a **Stop** button ([below](#stop-or-halt-agents)).
 
 After an answer, the message is updated to say who answered ("Approved by
 @you in Slack") and the controls are removed; a question answered from its
@@ -107,20 +111,31 @@ When an agent misbehaves, stop it from Slack without opening a terminal:
   agents keep running. The project is found as for `steer`. The reason
   (*Stopped from Slack* when you give none) and your Slack user are
   recorded on the issue.
+- **Stop** on a message about a running agent (a question, a guardrail or
+  pipeline approval, a needs-person item) does the same as
+  `/itervox stop` for that issue, after Slack asks you to confirm: the
+  agent stops, the issue stays paused, the project's other agents keep
+  running, and *Stopped from Slack* and your Slack user are recorded on
+  the issue. The message is then updated to say who stopped it. The
+  button is bound to the run the message was posted for: once that run
+  has ended, a click answers "Nothing to stop" and never stops a later
+  run of the issue. A message about a failed run, a merged PR, a stop or
+  a halt has no Stop button.
 - **`/itervox halt [project] [reason]`** halts the project: every running
   agent stops now and nothing starts until `itervox resume`. The first
   word names the project; leave it out in a project's own channel or when
   the hub has one project. With several projects and none named, nothing
   is halted and the answer lists them.
 
-Both go through the project's own API (`POST /api/v1/issues/{id}/cancel`
+All three go through the project's own API (`POST /api/v1/issues/{id}/cancel`
 and `POST /api/v1/halt`, operator routes) with your Slack user named as who
 asked, and the hub sends the `issue_stopped` or `halted` notification to
 your channels. Like every Slack action they need an allowed user; a refused
-attempt is logged with the user and the outcome, never the reason. Neither
+attempt is logged with the user and the outcome, never the reason. None
 can resume: that stays a terminal, dashboard or desktop app action. See
 [Pause, halt and catch up](/guides/pause-and-feed/#halt-stop-every-agent-now).
-A Slack app made from an older manifest takes both commands as it is;
+A Slack app made from an older manifest takes both commands and the Stop
+button as it is;
 update its manifest only to see them in Slack's command hint.
 
 <Aside type="note">
@@ -316,13 +331,16 @@ over, the connection moves with it.
 - **Signed actions.** A button or reply box carries a value the hub signs
   (HMAC-SHA256 with a key in `~/.itervox/hub/slack_actions.key`, created
   `0600` on first use) that binds the project, the member daemon, the issue,
-  the run and the kind of request, and expires after 7 days. A changed or
+  the run and the kind of action (a reply, an approval or a stop), and
+  expires after 7 days. A changed or
   forged value is refused, so a payload cannot be pointed at another project
   or issue.
 - **Current member, still pending, once.** The hub checks that the project
   name still names the member the action was signed for, that the request is
   still waiting, and that the action was not used already. A second click
-  gets an ephemeral "already handled".
+  gets an ephemeral "already handled". A **Stop** click checks instead that
+  the run it was signed for is still the issue's live run; a second click,
+  or one after that run ended, answers "Nothing to stop".
 - **A human reply.** Answers go to the member's
   `POST /api/v1/issues/{identifier}/provide-input` with `via: "slack"`, never
   `fromAgent`, through the hub's [scoped proxy](/guides/hub/#the-proxy) rules
