@@ -592,7 +592,7 @@ func TestLabelWatchLeftPollReadFirst(t *testing.T) {
 	state.LabelWatch["id1"] = LabelWatch{IssueID: "id1", Identifier: "ENG-1", Managed: true, State: "In Progress", SeenAt: t0}
 	o.observeLabelCandidates(&state, []domain.Issue{{ID: "id1", Identifier: "ENG-1", State: "In Progress"}}, t0)
 	none := func(string) bool { return false }
-	assert.NotContains(t, labelWatchReadTargets(&state, none), "id1", "still offered: not read by ID")
+	assert.NotContains(t, labelWatchReadTargets(&state, none), "id1", "still offered by the poll: not promoted to read first (the inPoll exclusion is TestLabelWatchReadTargets)")
 
 	o.observeLabelCandidates(&state, nil, t0.Add(time.Second)) // the poll no longer offers it
 	targets := labelWatchReadTargets(&state, none)
