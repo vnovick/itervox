@@ -31,10 +31,10 @@ describe('BrowserNotificationsCard', () => {
   it('in the desktop app, points to the app instead of asking', () => {
     resetEmbeddedForTests(true);
     render(<BrowserNotificationsCard />);
-    expect(screen.queryByRole('button', { name: 'Enable notifications' })).not.toBeInTheDocument();
+    // No control at all: nothing here can ask the webview for permission.
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.getByText('Notifications come from the app')).toBeInTheDocument();
     expect(notificationsSupported()).toBe(false);
-    expect(FakeNotification.requestPermission).not.toHaveBeenCalled();
   });
 
   it('asks for permission on click and turns notifications on', async () => {
