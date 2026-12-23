@@ -470,15 +470,23 @@ func TestAnswerWithoutAnIssueIDIsKept(t *testing.T) {
 }
 
 // gatedCommentSink is a direct write sink whose comments wait for release
-// and then fail with err (nil: succeed).
+// (or their context's end) and then fail with err (nil: succeed).
 type gatedCommentSink struct {
 	WriteSink
 	release chan struct{}
+	once    sync.Once
 	err     error
 }
 
+// open releases every comment, once.
+func (s *gatedCommentSink) open() { s.once.Do(func() { close(s.release) }) }
+
 func (s *gatedCommentSink) CreateKeyedComment(ctx context.Context, issueID, identifier, key, body string) error {
-	<-s.release
+	select {
+	case <-s.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	if s.err != nil {
 		return s.err
 	}
@@ -499,6 +507,8 @@ type answerRun struct {
 
 // startAnswerRun starts Run (with grace as its shutdown grace, 0: the
 // default), answers the item and waits until the answer is being posted.
+// A cleanup stops Run and releases the post, so a failing test leaks
+// neither goroutine.
 func startAnswerRun(t *testing.T, postErr error, grace time.Duration) *answerRun {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
@@ -526,6 +536,11 @@ func startAnswerRun(t *testing.T, postErr error, grace time.Duration) *answerRun
 		defer close(r.runDone)
 		_ = o.Run(ctx)
 	}()
+	t.Cleanup(func() {
+		r.cancel()
+		r.sink.open()
+		<-r.runDone
+	})
 	require.Eventually(t, func() bool { _, ok := o.Snapshot().NeedsPerson[item.Key]; return ok }, 5*time.Second, time.Millisecond)
 	require.NoError(t, o.AnswerNeedsPerson(issue.Identifier, item.Key, "Call it Orbit."))
 	require.Eventually(t, func() bool { return o.Snapshot().NeedsPerson[item.Key].AnswerPending }, 5*time.Second, time.Millisecond)
@@ -540,26 +555,9 @@ func (r *answerRun) reload() NeedsPersonItem {
 	return next.loadNeedsPersonFromDisk(NewState(r.cfg)).NeedsPerson[r.key]
 }
 
-// runAnswerShutdown cancels Run while letting the post finish
-// concurrently, so the post's outcome lands anywhere around the cancel,
-// and returns the reloaded item.
-func runAnswerShutdown(t *testing.T, postErr error) func() NeedsPersonItem {
+// waitFlushed waits until Run's final flush is done (loopExited closed).
+func (r *answerRun) waitFlushed(t *testing.T) {
 	t.Helper()
-	r := startAnswerRun(t, postErr, 0)
-	return func() NeedsPersonItem {
-		go r.cancel()
-		close(r.sink.release)
-		return r.reload()
-	}
-}
-
-// TestNeedsPersonAnswerPostedAfterTheFinalFlush (#387): a post that
-// outlives Run's shutdown grace finishes after Run handed the ledger over
-// (its final flush is on disk); its goroutine then settles the ledger
-// itself, so the answer still reloads hidden.
-func TestNeedsPersonAnswerPostedAfterTheFinalFlush(t *testing.T) {
-	r := startAnswerRun(t, nil, 20*time.Millisecond)
-	r.cancel()
 	require.Eventually(t, func() bool {
 		select {
 		case <-r.o.loopExitedCh():
@@ -568,26 +566,57 @@ func TestNeedsPersonAnswerPostedAfterTheFinalFlush(t *testing.T) {
 			return false
 		}
 	}, 5*time.Second, time.Millisecond, "Run's final flush happened with the post still in flight")
-	close(r.sink.release)
-	got := r.reload()
-	assert.True(t, got.Hidden(), "a post finished after the flush still lands (error %q)", got.AnswerError)
-	assert.False(t, got.AnswerPending)
+}
+
+// assertSettled checks a reloaded item against its post's outcome: posted,
+// it is hidden with nothing kept; failed, it is shown with the post's own
+// error and the answer kept. Never still pending.
+func assertSettled(t *testing.T, got NeedsPersonItem, postErr error, msg string) {
+	t.Helper()
+	require.False(t, got.AnswerPending, "%s: the outcome was lost; the item reloads pending", msg)
+	if postErr == nil {
+		require.True(t, got.Hidden(), "%s: a posted answer reloads hidden (error %q)", msg, got.AnswerError)
+		require.Empty(t, got.AnswerError, msg)
+		require.Empty(t, got.Answer, msg)
+		return
+	}
+	require.False(t, got.Hidden(), msg)
+	require.Equal(t, "Call it Orbit.", got.Answer, "%s: the answer is kept", msg)
+	require.Contains(t, got.AnswerError, postErr.Error(), "%s: its own error, not the restart's", msg)
+}
+
+// postOutcomes are the post outcomes the shutdown tests cover.
+var postOutcomes = []error{nil, errors.New("tracker down")}
+
+// TestNeedsPersonAnswerPostedAfterTheFinalFlush (#387): a post that
+// outlives Run's shutdown grace finishes after Run handed the ledger over
+// (its final flush is on disk); its goroutine then settles the ledger
+// itself: a posted answer reloads hidden, a failed one with its own error
+// and the answer kept.
+func TestNeedsPersonAnswerPostedAfterTheFinalFlush(t *testing.T) {
+	for _, postErr := range postOutcomes {
+		r := startAnswerRun(t, postErr, 20*time.Millisecond)
+		r.cancel()
+		r.waitFlushed(t)
+		r.sink.open()
+		assertSettled(t, r.reload(), postErr, fmt.Sprintf("post error %v", postErr))
+	}
 }
 
 // TestNeedsPersonAnswerPostedBetweenHandOverAndFlush (#387): a post that
 // finishes after Run handed the ledger over but before its final flush
 // waits for that flush, so the loop's last (pending) version never
-// overwrites the settled one.
+// overwrites the settled one, posted or failed.
 func TestNeedsPersonAnswerPostedBetweenHandOverAndFlush(t *testing.T) {
-	r := startAnswerRun(t, nil, 20*time.Millisecond)
-	r.o.testHookAfterNeedsPersonHandOver = func() {
-		close(r.sink.release)
-		time.Sleep(100 * time.Millisecond) // the post finishes and hands over before the flush
+	for _, postErr := range postOutcomes {
+		r := startAnswerRun(t, postErr, 20*time.Millisecond)
+		r.o.testHookAfterNeedsPersonHandOver = func() {
+			r.sink.open()
+			time.Sleep(100 * time.Millisecond) // the post finishes and hands over before the flush
+		}
+		r.cancel()
+		assertSettled(t, r.reload(), postErr, fmt.Sprintf("post error %v", postErr))
 	}
-	r.cancel()
-	got := r.reload()
-	assert.True(t, got.Hidden(), "the loop's final flush must not overwrite the settled answer (error %q)", got.AnswerError)
-	assert.False(t, got.AnswerPending)
 }
 
 // TestNeedsPersonOutcomeWithoutANudgeIsSettledOnATick (#387): an outcome in
@@ -595,11 +624,6 @@ func TestNeedsPersonAnswerPostedBetweenHandOverAndFlush(t *testing.T) {
 // loop's next tick.
 func TestNeedsPersonOutcomeWithoutANudgeIsSettledOnATick(t *testing.T) {
 	r := startAnswerRun(t, nil, 0)
-	defer func() {
-		r.cancel()
-		close(r.sink.release)
-		<-r.runDone
-	}()
 	r.o.needsPersonMu.Lock() // the outcome, as if its nudge was dropped
 	r.o.needsPersonOutcomes = append(r.o.needsPersonOutcomes, needsPersonOutcome{key: r.key, answer: "Call it Orbit."})
 	r.o.needsPersonMu.Unlock()
@@ -608,29 +632,29 @@ func TestNeedsPersonOutcomeWithoutANudgeIsSettledOnATick(t *testing.T) {
 }
 
 // TestNeedsPersonAnswerPostedAtShutdownIsNotReloadedAsFailed (#387): with a
-// real Run, an answer whose direct-sink post finishes at the moment Run is
-// cancelled is settled exactly once — by the loop before its final flush,
-// or by the post after it — so a posted answer never reloads as "not
-// posted, send it again" (a resend would post a second comment), and a
-// failed one reloads with its own error and the answer kept. Repeated, so
-// the post lands on every side of the cancel.
+// real Run, an answer whose direct-sink post finishes around Run's cancel is
+// settled exactly once, posted or failed, so a posted answer never reloads
+// as "not posted, send it again" (a resend would post a second comment) and
+// a failed one reloads with its own error and the answer kept. Even
+// iterations release the post concurrently with the cancel under the
+// default grace (the loop settles it: before the hand-over, in the mailbox
+// or in flight); odd ones use a short grace and release it only after the
+// final flush (its goroutine settles the ledger on disk).
 func TestNeedsPersonAnswerPostedAtShutdownIsNotReloadedAsFailed(t *testing.T) {
 	for i := range 200 {
-		postErr := error(nil)
-		if i%4 == 3 {
-			postErr = errors.New("tracker down")
+		postErr := postOutcomes[(i/2)%2]
+		if i%2 == 0 {
+			r := startAnswerRun(t, postErr, 0)
+			go r.cancel()
+			r.sink.open()
+			assertSettled(t, r.reload(), postErr, fmt.Sprintf("iteration %d (concurrent)", i))
+			continue
 		}
-		got := runAnswerShutdown(t, postErr)()
-		require.False(t, got.AnswerPending, "iteration %d: the outcome was lost; the item reloads pending", i)
-		if postErr == nil {
-			require.True(t, got.Hidden(), "iteration %d: a posted answer reloads hidden (error %q)", i, got.AnswerError)
-			require.Empty(t, got.AnswerError)
-			require.Empty(t, got.Answer)
-		} else {
-			require.False(t, got.Hidden())
-			require.Equal(t, "Call it Orbit.", got.Answer)
-			require.Contains(t, got.AnswerError, "tracker down", "iteration %d: its own error, not the restart's", i)
-		}
+		r := startAnswerRun(t, postErr, 20*time.Millisecond)
+		r.cancel()
+		r.waitFlushed(t)
+		r.sink.open()
+		assertSettled(t, r.reload(), postErr, fmt.Sprintf("iteration %d (after the flush)", i))
 	}
 }
 
@@ -678,7 +702,7 @@ func TestNeedsPersonAnswerGuards(t *testing.T) {
 	o, mt, state, key := answerHarness(t)
 	sink := &gatedCommentSink{WriteSink: NewDirectWriteSink(mt), release: make(chan struct{}), err: errors.New("down")}
 	o.SetWriteSink(sink)
-	defer func() { close(sink.release); o.needsPersonPostsWg.Wait() }()
+	defer func() { sink.open(); o.needsPersonPostsWg.Wait() }()
 
 	answer := func(msg string) OrchestratorEvent {
 		return OrchestratorEvent{Type: EventAnswerNeedsPerson, Identifier: "ENG-1", NeedsPersonKey: key, Message: msg}
