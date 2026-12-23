@@ -316,9 +316,9 @@ func TestSlackFailedStopIsLogged(t *testing.T) {
 
 // TestSlackStopButtonContextReadFailures: a Stop click whose run context
 // cannot be read is logged with its status and error. A member that did
-// not answer may answer the next click (the claim is released, the user
-// told to try again); a refusal is permanent, so the user is told so and
-// the claim stays.
+// not answer is told to try again; a refusal or an unreadable answer is
+// told as such. Any failed read stopped nothing, so it releases its claim:
+// once the member recovers, the same post's Stop stops the run.
 func TestSlackStopButtonContextReadFailures(t *testing.T) {
 	r := newRig(t, func(c *Config) { c.DefaultChannel = "C0OPS" }, "alpha")
 	alpha := r.members.project("alpha")
