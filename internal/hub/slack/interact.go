@@ -109,38 +109,49 @@ func (c *Channel) handleInteractive(ctx context.Context, raw json.RawMessage) {
 	}
 }
 
-// act carries out one reply or decision.
-func (c *Channel) act(ctx context.Context, p interactivePayload, name, value, text string) {
+// admit makes the checks every click makes before it acts (name is the
+// action it audits): an allow-listed user, a value this hub signed as
+// wantKind, and the member it was signed for still on the hub. A click
+// that fails one is audited and answered, and ok is false.
+func (c *Channel) admit(ctx context.Context, p interactivePayload, name, value, wantKind string) (a action, members hub.MemberActions, ref hub.MemberRef, ok bool) {
 	user := p.User.ID
 	if !c.allowed(user) {
 		c.audit(user, "", "", name, outcomeNotAllowed)
 		c.respond(ctx, p.ResponseURL, msgNotAllowed)
-		return
+		return a, nil, ref, false
 	}
-	a, verr := c.verify(value)
+	a, err := c.verify(value)
+	if err != nil || a.Kind != wantKind {
+		c.audit(user, "", "", name, outcomeBadValue)
+		c.respond(ctx, p.ResponseURL, msgBadValue)
+		return a, nil, ref, false
+	}
+	if members = c.actions(); members == nil {
+		c.respond(ctx, p.ResponseURL, msgNotReady)
+		return a, nil, ref, false
+	}
+	if ref, ok = members.Member(a.Project); !ok || ref.Key() != a.MemberKey {
+		c.audit(user, a.Project, a.Identifier, name, outcomeGone)
+		c.respond(ctx, p.ResponseURL, msgGone)
+		return a, nil, ref, false
+	}
+	return a, members, ref, true
+}
+
+// act carries out one reply or decision.
+func (c *Channel) act(ctx context.Context, p interactivePayload, name, value, text string) {
+	user := p.User.ID
 	wantKind := kindApproval
 	if name == "reply" {
 		wantKind = kindReply
 	}
-	if verr != nil || a.Kind != wantKind {
-		c.audit(user, "", "", name, outcomeBadValue)
-		c.respond(ctx, p.ResponseURL, msgBadValue)
+	a, members, ref, ok := c.admit(ctx, p, name, value, wantKind)
+	if !ok {
 		return
 	}
 	if name == "reply" && (text == "" || utf8.RuneCountInString(text) > maxReplyChars) {
 		c.audit(user, a.Project, a.Identifier, name, outcomeInvalid)
 		c.respond(ctx, p.ResponseURL, fmt.Sprintf("The reply must be between 1 and %d characters.", maxReplyChars))
-		return
-	}
-	members := c.actions()
-	if members == nil {
-		c.respond(ctx, p.ResponseURL, msgNotReady)
-		return
-	}
-	ref, ok := members.Member(a.Project)
-	if !ok || ref.Key() != a.MemberKey {
-		c.audit(user, a.Project, a.Identifier, name, outcomeGone)
-		c.respond(ctx, p.ResponseURL, msgGone)
 		return
 	}
 	if !c.claim(value, a.Expires) {
@@ -373,6 +384,7 @@ func (c *Channel) stopIssue(ctx context.Context, members hub.MemberActions, user
 		c.audit(user, ref.Project, identifier, "stop", outcomeRefused)
 		return nothingToStop(ref.Project, identifier), false, false
 	default:
+		c.log.Warn("hub: slack: the project did not take the stop", "project", ref.Project, "issue", identifier, "status", status, "error", err)
 		c.audit(user, ref.Project, identifier, "stop", failedOutcome(err))
 		return "The project did not take the stop; try again or use the dashboard.", false, true
 	}
@@ -384,52 +396,44 @@ func nothingToStop(project, identifier string) string {
 }
 
 // stopButton handles a click on a post's Stop button (#375): the checks
-// every interaction makes (an allow-listed user, a value this hub signed
-// as a stop, the member it was signed for, one click acting once), then
-// the run it names must still be the issue's live run, so an old post
-// never stops a later run; then the same stop as /itervox stop
-// (stopIssue), with the default Slack reason. The post then shows who
-// stopped it.
+// every click makes (admit), one click acting once (claim), then the run
+// it names must still be the issue's live run, so an old post never stops
+// a later run; then the same stop as /itervox stop (stopIssue), with the
+// default Slack reason. The post then shows who stopped it. A click whose
+// value another click holds reads the run too, so it is told what is
+// true now: the run is over, or a stop of it is in progress.
 func (c *Channel) stopButton(ctx context.Context, p interactivePayload, value string) {
+	a, members, ref, ok := c.admit(ctx, p, "stop", value, kindStop)
+	if !ok {
+		return
+	}
 	user := p.User.ID
-	if !c.allowed(user) {
-		c.audit(user, "", "", "stop", outcomeNotAllowed)
-		c.respond(ctx, p.ResponseURL, msgNotAllowed)
-		return
-	}
-	a, err := c.verify(value)
-	if err != nil || a.Kind != kindStop {
-		c.audit(user, "", "", "stop", outcomeBadValue)
-		c.respond(ctx, p.ResponseURL, msgBadValue)
-		return
-	}
-	members := c.actions()
-	if members == nil {
-		c.respond(ctx, p.ResponseURL, msgNotReady)
-		return
-	}
-	ref, ok := members.Member(a.Project)
-	if !ok || ref.Key() != a.MemberKey {
-		c.audit(user, a.Project, a.Identifier, "stop", outcomeGone)
-		c.respond(ctx, p.ResponseURL, msgGone)
-		return
-	}
-	if !c.claim(value, a.Expires) {
-		c.audit(user, a.Project, a.Identifier, "stop", outcomeHandled)
-		c.respond(ctx, p.ResponseURL, nothingToStop(a.Project, a.Identifier))
-		return
-	}
-	rc, _, err := fetchContextStatus(ctx, members, ref, a.Identifier)
+	first := c.claim(value, a.Expires)
+	rc, status, err := fetchContextStatus(ctx, members, ref, a.Identifier)
 	if err != nil {
-		c.release(value)
-		c.audit(user, a.Project, a.Identifier, "stop", outcomeFailed)
-		c.respond(ctx, p.ResponseURL, refusedText(0))
+		retry := retryable(status, err)
+		if first && retry {
+			c.release(value) // a daemon that did not answer may answer the next click
+		}
+		outcome := outcomeFailed
+		if !retry {
+			outcome = outcomeRefused
+		}
+		c.log.Warn("hub: slack: stop not done: the issue's run could not be read",
+			"project", a.Project, "issue", a.Identifier, "status", status, "error", err)
+		c.audit(user, a.Project, a.Identifier, "stop", outcome)
+		c.respond(ctx, p.ResponseURL, unreadableRunText(a.Identifier, status, retry))
 		return
 	}
-	if rc.Run == nil || !rc.Run.Live || rc.Run.RunID != a.RunID {
+	if text := staleStopText(rc, a); text != "" {
 		c.audit(user, a.Project, a.Identifier, "stop", outcomeHandled)
-		c.respond(ctx, p.ResponseURL, nothingToStop(a.Project, a.Identifier))
+		c.respond(ctx, p.ResponseURL, text)
 		return // the claim stays: that run is over for good
+	}
+	if !first {
+		c.audit(user, a.Project, a.Identifier, "stop", outcomeHandled)
+		c.respond(ctx, p.ResponseURL, "A stop of "+a.Identifier+" ("+a.Project+") from this post is already in progress; if it keeps running, use /itervox stop "+a.Project+"/"+a.Identifier+".")
+		return
 	}
 	text, stopped, retry := c.stopIssue(ctx, members, user, ref, a.Identifier, slackStopReason)
 	c.respond(ctx, p.ResponseURL, text)
@@ -439,6 +443,32 @@ func (c *Channel) stopButton(ctx context.Context, p interactivePayload, value st
 	if stopped {
 		c.markDone(ctx, p, a, "stop", user)
 	}
+}
+
+// staleStopText answers a Stop signed for a run that is no longer the
+// issue's live run: none is live, or a later run is ("" when a's run is
+// still live, and may be stopped).
+func staleStopText(rc runContext, a action) string {
+	switch live := rc.liveRun(); {
+	case live == "":
+		return nothingToStop(a.Project, a.Identifier)
+	case live != a.RunID:
+		return "The run this post was about has ended, so nothing was stopped. " + a.Identifier + " is running again in " + a.Project +
+			"; to stop that run: /itervox stop " + a.Project + "/" + a.Identifier + "."
+	}
+	return ""
+}
+
+// unreadableRunText explains a Stop click whose run context could not be
+// read (status and retry as fetchContextStatus and retryable give them).
+func unreadableRunText(identifier string, status int, retry bool) string {
+	switch {
+	case retry:
+		return refusedText(0)
+	case status == 0:
+		return "The hub cannot ask this project, so nothing was stopped; open the dashboard."
+	}
+	return "The project would not say whether " + identifier + " is running (HTTP " + http.StatusText(status) + "), so nothing was stopped; open the dashboard."
 }
 
 // slashHalt handles `/itervox halt [project] [reason]` (#375): the
@@ -528,9 +558,9 @@ func liveRuns(ctx context.Context, members hub.MemberActions, candidates []hub.M
 	var found []hub.MemberRef
 	var runID string
 	for _, ref := range candidates {
-		rc, ok := fetchContext(ctx, members, ref, identifier)
-		if ok && rc.Run.Live && rc.Run.RunID != "" {
-			found, runID = append(found, ref), rc.Run.RunID
+		rc, _ := fetchContext(ctx, members, ref, identifier)
+		if id := rc.liveRun(); id != "" {
+			found, runID = append(found, ref), id
 		}
 	}
 	return found, runID

@@ -230,6 +230,8 @@ type fakeProject struct {
 	down    atomic.Bool         // the member does not answer
 	refuse  atomic.Bool         // the hub refuses the call (hub.ErrMemberActionRefused)
 	status  atomic.Int32        // the status GET context answers with (0: as usual)
+	// cancelStatus is the status the cancel route answers with (0: as usual).
+	cancelStatus atomic.Int32
 }
 
 func (p *fakeProject) writes() []memberCall {
@@ -343,6 +345,9 @@ func (m *fakeMembers) Call(ctx context.Context, ref hub.MemberRef, method, path 
 	case method == http.MethodPost && len(parts) == 6 && parts[3] == "sessions" && parts[5] == "message":
 		return http.StatusAccepted, []byte(`{"message":{}}`), nil
 	case method == http.MethodPost && len(parts) == 6 && parts[3] == "issues" && parts[5] == "cancel":
+		if s := p.cancelStatus.Load(); s != 0 {
+			return int(s), []byte(`{"error":{"code":"refused"}}`), nil
+		}
 		if !p.live[parts[4]] {
 			return http.StatusNotFound, []byte(`{"error":{"code":"not_running"}}`), nil
 		}

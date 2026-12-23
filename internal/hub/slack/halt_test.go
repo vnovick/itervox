@@ -250,7 +250,8 @@ func TestSlackStopButtonStopsOnlyThatWorker(t *testing.T) {
 	old := r.lastPost()
 	alpha.set(func() { alpha.runIDs["ENG-2"] = "run-later" }) // that run ended; a later one runs
 	r.click("e3", "U0ALLOWED", actionStop, "", control(t, old, actionStop), old)
-	assert.Equal(t, "Nothing to stop: ENG-2 is not running in alpha.", r.waitResponses(3)[2])
+	assert.Equal(t, "The run this post was about has ended, so nothing was stopped. ENG-2 is running again in alpha; to stop that run: /itervox stop alpha/ENG-2.",
+		r.waitResponses(3)[2], "a later run is not reported as nothing running")
 	time.Sleep(100 * time.Millisecond)
 	require.Len(t, alpha.writes(), 1, "neither the second click nor the old post stopped anything")
 	for _, w := range alpha.writes() {
@@ -293,4 +294,116 @@ func TestSlackStopButtonNeedsAnAllowedUser(t *testing.T) {
 	logs := r.logs.String()
 	assert.Regexp(t, `slack_user=U0STRANGER project="" issue="" action=stop outcome=not_allowed`, logs)
 	assert.Regexp(t, `action=stop outcome=bad_value`, logs)
+}
+
+// TestSlackFailedStopIsLogged: a stop the member did not take (an error
+// status, or no answer at all) is logged with its status and error, so the
+// agent that keeps running leaves a cause behind.
+func TestSlackFailedStopIsLogged(t *testing.T) {
+	r := newRig(t, nil, "alpha")
+	alpha := r.members.project("alpha")
+	alpha.set(func() { alpha.live["ENG-1"] = true })
+
+	alpha.cancelStatus.Store(http.StatusInternalServerError)
+	assert.Equal(t, "The project did not take the stop; try again or use the dashboard.", r.slash("e1", "U0ALLOWED", "C0X", "stop alpha/ENG-1", 1))
+	assert.Regexp(t, `level=WARN msg="hub: slack: the project did not take the stop" project=alpha issue=ENG-1 status=500 error=<nil>`, r.logs.String())
+
+	alpha.cancelStatus.Store(0)
+	alpha.down.Store(true)
+	r.slash("e2", "U0ALLOWED", "C0X", "stop alpha/ENG-1", 2)
+	assert.Regexp(t, `level=WARN msg="hub: slack: the project did not take the stop" project=alpha issue=ENG-1 status=0 error="connection refused"`, r.logs.String())
+}
+
+// TestSlackStopButtonContextReadFailures: a Stop click whose run context
+// cannot be read is logged with its status and error. A member that did
+// not answer may answer the next click (the claim is released, the user
+// told to try again); a refusal is permanent, so the user is told so and
+// the claim stays.
+func TestSlackStopButtonContextReadFailures(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.DefaultChannel = "C0OPS" }, "alpha")
+	alpha := r.members.project("alpha")
+	alpha.set(func() { alpha.live["ENG-1"], alpha.live["ENG-2"] = true, true })
+
+	r.send(needsPersonNotification("alpha", "ENG-1"))
+	post := r.lastPost()
+	value := control(t, post, actionStop)
+	alpha.status.Store(http.StatusServiceUnavailable)
+	r.click("e1", "U0ALLOWED", actionStop, "", value, post)
+	assert.Equal(t, refusedText(0), r.waitResponses(1)[0])
+	assert.Regexp(t, `level=WARN msg="hub: slack: stop not done: the issue's run could not be read" project=alpha issue=ENG-1 status=503 error=`, r.logs.String())
+	alpha.status.Store(0)
+	r.click("e2", "U0ALLOWED", actionStop, "", value, post)
+	assert.Equal(t, "Stopped ENG-1 (alpha). It stays paused until someone resumes it: itervox resume ENG-1.", r.waitResponses(2)[1],
+		"a daemon that did not answer may answer the next click")
+
+	r.send(needsPersonNotification("alpha", "ENG-2"))
+	post = r.lastPost()
+	value = control(t, post, actionStop)
+	alpha.status.Store(http.StatusForbidden)
+	r.click("e3", "U0ALLOWED", actionStop, "", value, post)
+	refused := "The project would not say whether ENG-2 is running (HTTP Forbidden), so nothing was stopped; open the dashboard."
+	assert.Equal(t, refused, r.waitResponses(3)[2])
+	assert.Regexp(t, `level=WARN msg="hub: slack: stop not done: the issue's run could not be read" project=alpha issue=ENG-2 status=403`, r.logs.String())
+	assert.Regexp(t, `issue=ENG-2 action=stop outcome=member_refused`, r.logs.String())
+	r.click("e4", "U0ALLOWED", actionStop, "", value, post)
+	assert.Equal(t, refused, r.waitResponses(4)[3], "a permanent refusal is answered the same way again")
+
+	alpha.status.Store(0)
+	alpha.refuse.Store(true)
+	r.click("e5", "U0ALLOWED", actionStop, "", value, post)
+	assert.Equal(t, "The hub cannot ask this project, so nothing was stopped; open the dashboard.", r.waitResponses(5)[4])
+	alpha.refuse.Store(false)
+	time.Sleep(100 * time.Millisecond)
+	require.Len(t, alpha.writes(), 1, "only the retried ENG-1 click stopped anything")
+	assert.False(t, r.ch.claim(value, time.Now().Add(time.Hour)), "the refused click kept its claim")
+}
+
+// TestSlackStopButtonSecondClickInFlight: a click on a Stop whose first
+// click is still in flight is told a stop is in progress, not that the
+// agent is not running; nothing is stopped twice.
+func TestSlackStopButtonSecondClickInFlight(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.DefaultChannel = "C0OPS" }, "alpha")
+	alpha := r.members.project("alpha")
+	alpha.set(func() { alpha.live["ENG-1"] = true })
+	r.send(needsPersonNotification("alpha", "ENG-1"))
+	post := r.lastPost()
+	value := control(t, post, actionStop)
+	a, err := r.ch.verify(value)
+	require.NoError(t, err)
+	require.True(t, r.ch.claim(value, a.Expires), "the first click holds the claim")
+
+	r.click("e1", "U0ALLOWED", actionStop, "", value, post)
+	assert.Equal(t, "A stop of ENG-1 (alpha) from this post is already in progress; if it keeps running, use /itervox stop alpha/ENG-1.",
+		r.waitResponses(1)[0])
+	time.Sleep(100 * time.Millisecond)
+	assert.Empty(t, alpha.writes(), "the second click stops nothing")
+	assert.Regexp(t, `issue=ENG-1 action=stop outcome=already_handled`, r.logs.String())
+}
+
+// TestSlackStopBlockLogsWhyItIsMissing: a post about a running agent that
+// goes out without its Stop button because the member could not be asked,
+// or the button could not be signed, logs why; a post with no live run
+// logs nothing.
+func TestSlackStopBlockLogsWhyItIsMissing(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.DefaultChannel = "C0OPS" }, "alpha")
+	alpha := r.members.project("alpha")
+	alpha.set(func() {
+		alpha.live["ENG-1"], alpha.live["ENG-2"] = true, true
+		alpha.runIDs["ENG-2"] = "run\nbroken" // a run ID the signer refuses
+	})
+	const missing = `level=WARN msg="hub: slack: post sent without its Stop button`
+
+	r.send(needsPersonNotification("alpha", "ENG-5"))
+	assert.False(t, hasAction(r.lastPost(), actionStop))
+	assert.NotContains(t, r.logs.String(), missing, "no live run is not a failure")
+
+	alpha.status.Store(http.StatusInternalServerError)
+	r.send(needsPersonNotification("alpha", "ENG-1"))
+	assert.False(t, hasAction(r.lastPost(), actionStop))
+	assert.Regexp(t, missing+`: the issue's run could not be read" project=alpha issue=ENG-1 status=500`, r.logs.String())
+	alpha.status.Store(0)
+
+	r.send(needsPersonNotification("alpha", "ENG-2"))
+	assert.False(t, hasAction(r.lastPost(), actionStop), "the post still goes out, without Stop")
+	assert.Regexp(t, missing+`: it could not be signed" project=alpha issue=ENG-2 error=`, r.logs.String())
 }

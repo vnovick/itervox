@@ -118,8 +118,11 @@ When an agent misbehaves, stop it from Slack without opening a terminal:
   running, and *Stopped from Slack* and your Slack user are recorded on
   the issue. The message is then updated to say who stopped it. The
   button is bound to the run the message was posted for: once that run
-  has ended, a click answers "Nothing to stop" and never stops a later
-  run of the issue. A message about a failed run, a merged PR, a stop or
+  has ended, a click never stops a later run of the issue. It answers
+  "Nothing to stop", or, while a later run is live, that the run the
+  message was about has ended and how to stop the later one. A click
+  while another click's stop is still in flight is told a stop is in
+  progress. A message about a failed run, a merged PR, a stop or
   a halt has no Stop button.
 - **`/itervox halt [project] [reason]`** halts the project: every running
   agent stops now and nothing starts until `itervox resume`. The first
@@ -339,8 +342,10 @@ over, the connection moves with it.
   name still names the member the action was signed for, that the request is
   still waiting, and that the action was not used already. A second click
   gets an ephemeral "already handled". A **Stop** click checks instead that
-  the run it was signed for is still the issue's live run; a second click,
-  or one after that run ended, answers "Nothing to stop".
+  the run it was signed for is still the issue's live run; a click after
+  that run ended answers "Nothing to stop" (or, while a later run is live,
+  that the message's run has ended), and a second click while the first
+  is still stopping is told a stop is in progress.
 - **A human reply.** Answers go to the member's
   `POST /api/v1/issues/{identifier}/provide-input` with `via: "slack"`, never
   `fromAgent`, through the hub's [scoped proxy](/guides/hub/#the-proxy) rules

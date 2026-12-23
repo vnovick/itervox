@@ -121,6 +121,14 @@ func (rc runContext) pending(kind, runID string) bool {
 	return runID == "" || rc.requestRun() == runID
 }
 
+// liveRun is the ID of the context's live run; "" when no run is live.
+func (rc runContext) liveRun() string {
+	if rc.Run == nil || !rc.Run.Live {
+		return ""
+	}
+	return rc.Run.RunID
+}
+
 // requestRun is the run the pending request belongs to, which a reply box
 // or a decision is signed for: the run that asked, or — from a member that
 // does not name it — the run context's own run.
@@ -377,17 +385,26 @@ func (c *Channel) stopBlock(ctx context.Context, n hub.Notification, known *runC
 	var rc runContext
 	if known != nil {
 		rc = *known
-	} else if rc, ok = fetchContext(ctx, members, ref, n.Identifier); !ok {
-		return nil, false
+	} else {
+		var status int
+		var err error
+		if rc, status, err = fetchContextStatus(ctx, members, ref, n.Identifier); err != nil {
+			c.log.Warn("hub: slack: post sent without its Stop button: the issue's run could not be read",
+				"project", n.Project, "issue", n.Identifier, "status", status, "error", err)
+			return nil, false
+		}
 	}
-	if rc.Run == nil || !rc.Run.Live || rc.Run.RunID == "" {
+	runID := rc.liveRun()
+	if runID == "" {
 		return nil, false
 	}
 	value, err := c.sign(action{
 		Kind: kindStop, Project: ref.Project, MemberKey: ref.Key(), Identifier: n.Identifier,
-		RunID: rc.Run.RunID, Expires: c.now().Add(c.cfg.ActionTTL),
+		RunID: runID, Expires: c.now().Add(c.cfg.ActionTTL),
 	})
 	if err != nil {
+		c.log.Warn("hub: slack: post sent without its Stop button: it could not be signed",
+			"project", n.Project, "issue", n.Identifier, "error", err)
 		return nil, false
 	}
 	stop := button(actionStop, "Stop", value, "danger")
