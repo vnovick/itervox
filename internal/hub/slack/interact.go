@@ -412,8 +412,8 @@ func (c *Channel) stopButton(ctx context.Context, p interactivePayload, value st
 	rc, status, err := fetchContextStatus(ctx, members, ref, a.Identifier)
 	if err != nil {
 		retry := retryable(status, err)
-		if first && retry {
-			c.release(value) // a daemon that did not answer may answer the next click
+		if first {
+			c.release(value) // a failed read stopped nothing: the next click tries again
 		}
 		outcome := outcomeFailed
 		if !retry {
@@ -467,6 +467,8 @@ func unreadableRunText(identifier string, status int, retry bool) string {
 		return refusedText(0)
 	case status == 0:
 		return "The hub cannot ask this project, so nothing was stopped; open the dashboard."
+	case status == http.StatusOK:
+		return "The project's answer about " + identifier + " could not be read, so nothing was stopped; open the dashboard."
 	}
 	return "The project would not say whether " + identifier + " is running (HTTP " + http.StatusText(status) + "), so nothing was stopped; open the dashboard."
 }

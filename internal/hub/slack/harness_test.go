@@ -232,6 +232,7 @@ type fakeProject struct {
 	status  atomic.Int32        // the status GET context answers with (0: as usual)
 	// cancelStatus is the status the cancel route answers with (0: as usual).
 	cancelStatus atomic.Int32
+	badBody      atomic.Bool // GET context answers 200 with a body that does not parse
 }
 
 func (p *fakeProject) writes() []memberCall {
@@ -312,6 +313,9 @@ func (m *fakeMembers) Call(ctx context.Context, ref hub.MemberRef, method, path 
 	case method == http.MethodGet && len(parts) == 6 && parts[3] == "issues" && parts[5] == "context":
 		if s := p.status.Load(); s != 0 {
 			return int(s), []byte(`{"error":{"code":"refused"}}`), nil
+		}
+		if p.badBody.Load() {
+			return http.StatusOK, []byte(`<html>not json`), nil
 		}
 		id := parts[4]
 		q, ok := p.pending[id]

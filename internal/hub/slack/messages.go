@@ -82,7 +82,8 @@ var errNoAnswer = errors.New("slack: the project did not answer")
 
 // fetchContextStatus is fetchContext that tells "the member has no such
 // run context" (nil error, rc.Run nil) from "the member could not be
-// asked" (errNoAnswer, wrapping the call's own error when there is one).
+// asked" (errNoAnswer, wrapping the call's own error or the answer's parse
+// error when there is one).
 func fetchContextStatus(ctx context.Context, members hub.MemberActions, ref hub.MemberRef, identifier string) (runContext, int, error) {
 	status, body, err := members.Call(ctx, ref, http.MethodGet, "/api/v1/issues/"+url.PathEscape(identifier)+"/context", nil)
 	var rc runContext
@@ -91,8 +92,11 @@ func fetchContextStatus(ctx context.Context, members hub.MemberActions, ref hub.
 		return runContext{}, 0, fmt.Errorf("%w: %w", errNoAnswer, err)
 	case status == http.StatusNotFound:
 		return runContext{}, status, nil
-	case status != http.StatusOK || json.Unmarshal(body, &rc) != nil:
+	case status != http.StatusOK:
 		return runContext{}, status, errNoAnswer
+	}
+	if err := json.Unmarshal(body, &rc); err != nil {
+		return runContext{}, status, fmt.Errorf("%w: unreadable run context: %w", errNoAnswer, err)
 	}
 	return rc, status, nil
 }

@@ -353,9 +353,20 @@ func TestSlackStopButtonContextReadFailures(t *testing.T) {
 	r.click("e5", "U0ALLOWED", actionStop, "", value, post)
 	assert.Equal(t, "The hub cannot ask this project, so nothing was stopped; open the dashboard.", r.waitResponses(5)[4])
 	alpha.refuse.Store(false)
+
+	alpha.badBody.Store(true)
+	r.click("e6", "U0ALLOWED", actionStop, "", value, post)
+	assert.Equal(t, "The project's answer about ENG-2 could not be read, so nothing was stopped; open the dashboard.", r.waitResponses(6)[5],
+		"an answer that does not parse is not shown as an HTTP status")
+	assert.Regexp(t, `issue=ENG-2 status=200 error="slack: the project did not answer: unreadable run context: invalid character`, r.logs.String())
+	alpha.badBody.Store(false)
 	time.Sleep(100 * time.Millisecond)
-	require.Len(t, alpha.writes(), 1, "only the retried ENG-1 click stopped anything")
-	assert.False(t, r.ch.claim(value, time.Now().Add(time.Hour)), "the refused click kept its claim")
+	require.Len(t, alpha.writes(), 1, "no failed read stopped anything")
+
+	r.click("e7", "U0ALLOWED", actionStop, "", value, post)
+	assert.Equal(t, "Stopped ENG-2 (alpha). It stays paused until someone resumes it: itervox resume ENG-2.", r.waitResponses(7)[6],
+		"a failed read stopped nothing, so it leaves no claim: once the member recovers the same Stop works")
+	require.Len(t, r.waitWrites(alpha, 2), 2)
 }
 
 // TestSlackStopButtonSecondClickInFlight: a click on a Stop whose first
@@ -393,17 +404,23 @@ func TestSlackStopBlockLogsWhyItIsMissing(t *testing.T) {
 	})
 	const missing = `level=WARN msg="hub: slack: post sent without its Stop button`
 
+	posts := func() int { ps, _, _, _ := r.slack.snapshot(); return len(ps) }
 	r.send(needsPersonNotification("alpha", "ENG-5"))
+	require.Equal(t, 1, posts())
 	assert.False(t, hasAction(r.lastPost(), actionStop))
 	assert.NotContains(t, r.logs.String(), missing, "no live run is not a failure")
 
 	alpha.status.Store(http.StatusInternalServerError)
 	r.send(needsPersonNotification("alpha", "ENG-1"))
+	require.Equal(t, 2, posts(), "the post still goes out, without Stop")
+	assert.Contains(t, r.lastPost().Text, "ENG-1")
 	assert.False(t, hasAction(r.lastPost(), actionStop))
 	assert.Regexp(t, missing+`: the issue's run could not be read" project=alpha issue=ENG-1 status=500`, r.logs.String())
 	alpha.status.Store(0)
 
 	r.send(needsPersonNotification("alpha", "ENG-2"))
-	assert.False(t, hasAction(r.lastPost(), actionStop), "the post still goes out, without Stop")
+	require.Equal(t, 3, posts(), "the post still goes out, without Stop")
+	assert.Contains(t, r.lastPost().Text, "ENG-2")
+	assert.False(t, hasAction(r.lastPost(), actionStop))
 	assert.Regexp(t, missing+`: it could not be signed" project=alpha issue=ENG-2 error=`, r.logs.String())
 }
