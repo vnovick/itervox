@@ -243,30 +243,52 @@ pub(crate) fn open_link_in_editor(url: &str) {
     }
 }
 
-/// Accepts a download the page starts (the Logs page's Download, any
-/// `<a download>`): it lands in the Downloads folder under the page's file
-/// name (wry numbers a taken name), and a dialog says where, or that it
-/// failed. Without a handler the webview cancels every download.
-pub(crate) fn on_download<R: tauri::Runtime>(
-    webview: tauri::Webview<R>,
-    event: tauri::webview::DownloadEvent<'_>,
-) -> bool {
+/// A download handler for a window bound to the origin `origin()` returns
+/// now. Without a handler the webview cancels every download (the Logs
+/// page's Download did nothing). It accepts only what
+/// [`crate::dashboard::download_allowed`] does (that origin's own blob or
+/// page, a text type) into the Downloads folder under the page's file name
+/// (wry numbers a taken name), and a dialog then says where, or that it
+/// failed. The destination is remembered from the request: on macOS the
+/// finished event carries no path.
+pub(crate) fn download_handler<R: tauri::Runtime>(
+    origin: impl Fn() -> Option<String> + Send + Sync + 'static,
+) -> impl Fn(tauri::Webview<R>, tauri::webview::DownloadEvent<'_>) -> bool + Send + Sync + 'static {
+    use std::collections::HashMap;
+    use tauri::webview::DownloadEvent;
     use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-    if let tauri::webview::DownloadEvent::Finished { path, success, .. } = event {
-        let (text, kind) = crate::dashboard::download_message(path.as_deref(), success);
-        webview
-            .app_handle()
-            .dialog()
-            .message(text)
-            .kind(if kind {
-                MessageDialogKind::Info
+    let pending: Mutex<HashMap<String, std::path::PathBuf>> = Mutex::default();
+    move |webview, event| match event {
+        DownloadEvent::Requested { url, destination } => {
+            let ok =
+                crate::dashboard::download_allowed(origin().as_deref(), url.as_str(), destination);
+            if ok {
+                lock(&pending).insert(url.to_string(), destination.clone());
             } else {
-                MessageDialogKind::Error
-            })
-            .title("Itervox")
-            .show(|_| {});
+                eprintln!(
+                    "itervox desktop: refused a download that is not this dashboard's text file"
+                );
+            }
+            ok
+        }
+        DownloadEvent::Finished { url, path, success } => {
+            let dest = lock(&pending).remove(url.as_str()).or(path);
+            let (text, good) = crate::dashboard::download_message(dest.as_deref(), success);
+            webview
+                .app_handle()
+                .dialog()
+                .message(text)
+                .kind(if good {
+                    MessageDialogKind::Info
+                } else {
+                    MessageDialogKind::Error
+                })
+                .title("Itervox")
+                .show(|_| {});
+            true
+        }
+        _ => true,
     }
-    true
 }
 
 /// A project's dashboard webview.
@@ -292,6 +314,7 @@ fn dash_webview(
     use crate::dashboard::{link_target, LinkTarget};
     let (nav_app, nav_shared, view) = (app.clone(), Arc::clone(shared), label.to_string());
     let (win_app, win_shared, win_view) = (app.clone(), Arc::clone(shared), label.to_string());
+    let (dl_shared, dl_view) = (Arc::clone(shared), label.to_string());
     let b = WebviewBuilder::new(label, WebviewUrl::External(url))
         .on_navigation(move |u| {
             let Some((project, origin)) = shown_by(&nav_shared, &view) else {
@@ -347,7 +370,9 @@ fn dash_webview(
             }
             tauri::webview::NewWindowResponse::Deny
         })
-        .on_download(on_download);
+        .on_download(download_handler(move || {
+            shown_by(&dl_shared, &dl_view).map(|(_, o)| o)
+        }));
     match init_script {
         Some(s) => b.initialization_script(s),
         None => b,

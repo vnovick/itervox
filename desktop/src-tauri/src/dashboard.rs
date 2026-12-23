@@ -41,6 +41,28 @@ pub enum LinkTarget {
     Editor,
 }
 
+/// File types a dashboard may download (the Logs page saves `.txt`): text
+/// only, never something the system would run or open in another app.
+pub const DOWNLOAD_EXTENSIONS: &[&str] = &["txt", "log", "json", "md", "csv", "diff", "patch"];
+
+/// Whether a window bound to `origin` may download `url` to `dest`: a
+/// `blob:` URL made by a page of that origin, or an http(s) URL on it, and
+/// a destination of a [`DOWNLOAD_EXTENSIONS`] type. Nothing while no
+/// origin is known.
+pub fn download_allowed(origin: Option<&str>, url: &str, dest: &std::path::Path) -> bool {
+    let Some(origin) = origin else {
+        return false;
+    };
+    let from = url.strip_prefix("blob:").unwrap_or(url);
+    let same_origin = origin_of(from).as_deref() == Some(origin);
+    let text = dest.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        DOWNLOAD_EXTENSIONS
+            .iter()
+            .any(|x| x.eq_ignore_ascii_case(e))
+    });
+    same_origin && text
+}
+
 /// The dialog after a download the page started: its text, and whether it
 /// is good news. Names the file and the folder it landed in.
 pub fn download_message(path: Option<&std::path::Path>, success: bool) -> (String, bool) {
@@ -416,6 +438,42 @@ mod tests {
     }
 
     #[test]
+    fn downloads_only_from_the_window_s_own_daemon_and_only_text() {
+        use std::path::Path;
+        let o = Some("http://127.0.0.1:8090");
+        let txt = Path::new("/Users/me/Downloads/logs-ENG-1.txt");
+        assert!(download_allowed(
+            o,
+            "blob:http://127.0.0.1:8090/5f1c-aa",
+            txt
+        ));
+        assert!(download_allowed(
+            o,
+            "http://127.0.0.1:8090/api/v1/logs.txt",
+            txt
+        ));
+        // Another origin, a data: URL, or no origin known: refused.
+        assert!(!download_allowed(o, "blob:https://evil.example/5f1c", txt));
+        assert!(!download_allowed(o, "https://evil.example/logs.txt", txt));
+        assert!(!download_allowed(o, "data:text/plain,hi", txt));
+        assert!(!download_allowed(None, "blob:http://127.0.0.1:8090/x", txt));
+        // Only text types, whatever the origin.
+        for bad in [
+            "/D/x.app",
+            "/D/x.command",
+            "/D/x.dmg",
+            "/D/x.pkg",
+            "/D/x.sh",
+            "/D/x",
+        ] {
+            assert!(
+                !download_allowed(o, "blob:http://127.0.0.1:8090/x", Path::new(bad)),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
     fn a_download_says_where_it_went() {
         let p = std::path::Path::new("/Users/me/Downloads/logs-ENG-1 (1).txt");
         assert_eq!(
@@ -443,8 +501,18 @@ mod tests {
             assert_eq!(link_target(o, url), LinkTarget::Editor, "{url}");
             assert_eq!(link_target(None, url), LinkTarget::Editor, "{url}");
         }
-        // Other schemes are never handed to the system.
+        // Other schemes, and anything but the dashboard's file links, are
+        // never handed to the system.
         for url in [
+            "vscode://vscode-remote/ssh-remote+host/etc/x",
+            "vscode://publisher.extension/do?thing=1",
+            "cursor://anysphere.cursor-deeplink/mcp/install?name=x",
+            "vscode://file//host/share/x",
+            "vscode://file/C:\\x",
+            "vscode://file/x%5Cy",
+            "vscode://file/%2F%2Fhost/share",
+            "vscode://file/a?b",
+            "vscode://file/a#b",
             "file:///etc/passwd",
             "smb://host/share",
             "mailto:a@b.c",

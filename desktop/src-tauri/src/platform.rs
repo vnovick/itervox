@@ -116,16 +116,29 @@ pub fn is_web_url(url: &str) -> bool {
 /// cannot make the app open any other scheme (file:, smb:, …).
 pub const EDITOR_SCHEMES: &[&str] = &["vscode", "vscode-insiders", "cursor"];
 
-/// Whether `url` is an editor link: `<scheme>://…` with a scheme of
-/// [`EDITOR_SCHEMES`] (any case), no whitespace or control characters.
+/// Whether `url` is an editor link of exactly the form the dashboard makes
+/// (`editorHref`): `<scheme>://file/<absolute path>[:line]`, a scheme of
+/// [`EDITOR_SCHEMES`] (any case). Nothing else these schemes reach is
+/// accepted: not an extension's handler (`vscode://publisher.ext/…`), a
+/// remote (`vscode://vscode-remote/…`), a UNC path (`file//host/…`), a
+/// backslash (also percent-encoded), a query or a fragment.
 pub fn is_editor_url(url: &str) -> bool {
     let Some((scheme, rest)) = url.split_once("://") else {
         return false;
     };
+    let Some(path) = rest.strip_prefix("file/") else {
+        return false;
+    };
+    let lower = path.to_ascii_lowercase();
     EDITOR_SCHEMES
         .iter()
         .any(|s| s.eq_ignore_ascii_case(scheme))
-        && !rest.is_empty()
+        && !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && !lower.contains("%5c")
+        && !lower.starts_with("%2f")
+        && !path.contains(['?', '#'])
         && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 

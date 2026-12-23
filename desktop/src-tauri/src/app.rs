@@ -1211,7 +1211,10 @@ fn open_hub_window(
                 }
                 tauri::webview::NewWindowResponse::Deny
             })
-            .on_download(dash::on_download);
+            .on_download(dash::download_handler({
+                let origin = origin.clone();
+                move || origin.clone()
+            }));
         if let (Some(t), Some(origin)) = (&token, origin.as_deref()) {
             b = b.initialization_script(token_init_script(origin, t));
         }
@@ -1559,7 +1562,10 @@ fn open_page_window(app: &AppHandle, shared: &Arc<Shared>, page: PageWindow, t: 
                 send_out(Some(&win_origin), u.as_str());
                 tauri::webview::NewWindowResponse::Deny
             })
-            .on_download(dash::on_download);
+            .on_download(dash::download_handler({
+                let origin = origin.clone();
+                move || Some(origin.clone())
+            }));
         if let Some(token) = t.token.as_deref() {
             builder = builder.initialization_script(token_init_script(&origin, token));
         }
