@@ -22,12 +22,21 @@ const mocks = vi.hoisted(() => ({
   screenIds: [] as string[],
   callerScope: undefined as string | undefined,
   openLiveTerminalWindow: vi.fn(),
+  // The window the real opener sees: the app's feature list and the
+  // navigation it would make (jsdom cannot navigate, so it is watched here).
+  win: {
+    __ITERVOX_DESKTOP_FEATURES__: undefined as string[] | undefined,
+    location: { assign: vi.fn() },
+  },
 }));
 
-// The real opener, watched: it asks only an app that announces the feature.
+// The real opener, watched, on a fake window: it asks only an app that
+// announces the feature.
 vi.mock('../../../utils/liveTerminalWindow', async (importOriginal) => {
   const actual = await importOriginal<typeof LiveTerminalWindow>();
-  mocks.openLiveTerminalWindow.mockImplementation(actual.openLiveTerminalWindow);
+  mocks.openLiveTerminalWindow.mockImplementation((id: string) =>
+    actual.openLiveTerminalWindow(id, mocks.win as unknown as Window),
+  );
   return { ...actual, openLiveTerminalWindow: mocks.openLiveTerminalWindow };
 });
 
@@ -156,6 +165,8 @@ beforeEach(() => {
   mocks.screenIds = [];
   mocks.callerScope = undefined;
   mocks.openLiveTerminalWindow.mockClear();
+  mocks.win.__ITERVOX_DESKTOP_FEATURES__ = undefined;
+  mocks.win.location.assign.mockReset();
 });
 
 describe('Sessions panel — tmux', () => {
@@ -199,29 +210,34 @@ describe('Sessions panel — tmux', () => {
   it('asks for the live terminal window of a started session when the daemon offers one', async () => {
     mocks.tmux = { ...AVAILABLE, terminal: true };
     mocks.callerScope = 'operator';
-    // The app's navigation itself is the opener's (liveTerminalWindow.test.ts).
-    mocks.openLiveTerminalWindow.mockImplementationOnce(() => true);
+    mocks.win.__ITERVOX_DESKTOP_FEATURES__ = ['companion_window', 'live_terminal_window'];
     await startFromForm();
     expect(mocks.openLiveTerminalWindow).toHaveBeenCalledTimes(1);
     expect(mocks.openLiveTerminalWindow).toHaveBeenCalledWith('itervox-abc123');
+    expect(mocks.win.location.assign).toHaveBeenCalledTimes(1);
+    expect(mocks.win.location.assign).toHaveBeenCalledWith(
+      '/__itervox/open-live-terminal?id=itervox-abc123',
+    );
   });
 
   it('in a browser, a started session stays on its tab: the app is not there to ask', async () => {
     mocks.tmux = { ...AVAILABLE, terminal: true };
     mocks.callerScope = 'admin';
-    const before = window.location.href;
     await startFromForm();
     expect(mocks.openLiveTerminalWindow).toHaveBeenCalledWith('itervox-abc123');
     expect(mocks.openLiveTerminalWindow).toHaveLastReturnedWith(false);
-    expect(window.location.href).toBe(before);
+    // No navigation at all was attempted.
+    expect(mocks.win.location.assign).not.toHaveBeenCalled();
   });
 
   it('keeps a started session in the dashboard when there is no live terminal for the caller', async () => {
     // A viewer gets no live terminal, so the app is not asked either.
     mocks.tmux = { ...AVAILABLE, terminal: true };
     mocks.callerScope = 'viewer';
+    mocks.win.__ITERVOX_DESKTOP_FEATURES__ = ['live_terminal_window'];
     await startFromForm();
     expect(mocks.openLiveTerminalWindow).not.toHaveBeenCalled();
+    expect(mocks.win.location.assign).not.toHaveBeenCalled();
   });
 
   it('sends only the backend for the project folder with no profile or prompt', async () => {

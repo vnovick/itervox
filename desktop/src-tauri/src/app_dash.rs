@@ -38,6 +38,10 @@ struct DashWin {
     view: String,
     origin: Option<String>,
     token: Option<String>,
+    /// The hub member the dashboard was opened through (read-only
+    /// terminals), `None` on the daemon's own address
+    /// ([`crate::terminal_window::hub_member`] of its URL).
+    hub_member: Option<String>,
 }
 
 /// The dashboard windows, by window label.
@@ -213,6 +217,24 @@ fn shown_by(shared: &Shared, view: &str) -> Option<(String, String)> {
         .and_then(|w| Some((w.project.clone(), w.origin.clone()?)))
 }
 
+/// The route a dashboard webview shows its project through: the project,
+/// the origin its token script is bound to, and the hub member (`None` on
+/// the daemon's own address).
+fn shown_route(shared: &Shared, view: &str) -> Option<(String, super::ShownRoute)> {
+    lock(&shared.dash.windows)
+        .values()
+        .find(|w| w.view == view)
+        .and_then(|w| {
+            Some((
+                w.project.clone(),
+                super::ShownRoute {
+                    origin: w.origin.clone()?,
+                    hub_member: w.hub_member.clone(),
+                },
+            ))
+        })
+}
+
 /// Opens the companion window for `req` off the webview's callback
 /// (opening reads state and builds a window).
 fn spawn_companion(
@@ -228,12 +250,19 @@ fn spawn_companion(
 }
 
 /// Opens the live terminal window of session `id` (one the dashboard just
-/// started) off the webview's callback, as [`spawn_companion`].
-fn spawn_live_terminal(app: &AppHandle, shared: &Arc<Shared>, project: String, id: String) {
+/// started) off the webview's callback, as [`spawn_companion`], only on
+/// the route `shown` the asking dashboard is on.
+fn spawn_live_terminal(
+    app: &AppHandle,
+    shared: &Arc<Shared>,
+    project: String,
+    shown: super::ShownRoute,
+    id: String,
+) {
     let (app, shared) = (app.clone(), Arc::clone(shared));
     let _ = std::thread::Builder::new()
         .name("itervox-live-terminal".into())
-        .spawn(move || super::open_started_session_terminal(&app, &shared, &project, &id));
+        .spawn(move || super::open_started_session_terminal(&app, &shared, &project, &shown, &id));
 }
 
 /// Opens `url` in the person's browser; a failure is only logged (the
@@ -338,7 +367,11 @@ fn dash_webview(
                 return false;
             }
             if let Some(id) = crate::terminal_window::live_terminal_request(&origin, u.as_str()) {
-                spawn_live_terminal(&nav_app, &nav_shared, project, id);
+                // The route the request came through, from the same
+                // bookkeeping the origin came from.
+                if let Some((project, shown)) = shown_route(&nav_shared, &view) {
+                    spawn_live_terminal(&nav_app, &nav_shared, project, shown, id);
+                }
                 return false;
             }
             match link_target(Some(&origin), u.as_str()) {
@@ -457,6 +490,7 @@ fn switch(
         w.view = view;
         w.origin.clone_from(&t.origin);
         w.token.clone_from(&t.token);
+        w.hub_member = crate::terminal_window::hub_member(&t.url);
     }
     let _ = window.set_title(title);
     push_to(app, shared, &label);
@@ -564,6 +598,7 @@ fn create(
             view,
             origin: t.origin.clone(),
             token: t.token.clone(),
+            hub_member: crate::terminal_window::hub_member(&t.url),
         },
     );
     let (ev_app, ev_shared, ev_label) = (app.clone(), Arc::clone(shared), label.clone());

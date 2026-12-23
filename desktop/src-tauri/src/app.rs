@@ -1644,6 +1644,25 @@ fn open_companion_window(
     open_page_window(app, shared, page, t);
 }
 
+/// The route a project's dashboard webview was opened on: the origin its
+/// token script is bound to, and the hub member it goes through (`None` on
+/// the daemon's own address).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ShownRoute {
+    origin: String,
+    hub_member: Option<String>,
+}
+
+impl ShownRoute {
+    /// Whether a page window built now on `origin` and `url` (the
+    /// project's current route) is on this same route: same origin and
+    /// same hub member, or neither through a hub.
+    fn matches(&self, origin: Option<&str>, url: &str) -> bool {
+        origin == Some(self.origin.as_str())
+            && crate::terminal_window::hub_member(url) == self.hub_member
+    }
+}
+
 /// Where a page window of `daemon` starts from: the base its page link is
 /// built on (`None` when its daemon is not running), the project's name,
 /// and the remote connection's. A remote daemon's link is rebased onto
@@ -1677,7 +1696,13 @@ fn page_base(shared: &Shared, daemon: &str) -> (Option<String>, String, Option<S
 /// looked up in the Sessions window's view (which is read only while that
 /// window is open, and not yet refreshed): the page shows what the daemon
 /// grants the token for that session, as the dashboard itself does.
-fn open_started_session_terminal(app: &AppHandle, shared: &Arc<Shared>, daemon: &str, id: &str) {
+fn open_started_session_terminal(
+    app: &AppHandle,
+    shared: &Arc<Shared>,
+    daemon: &str,
+    shown: &ShownRoute,
+    id: &str,
+) {
     use crate::terminal_window as tw;
     let (base, project, remote) = page_base(shared, daemon);
     let Some(base) = base else {
@@ -1691,6 +1716,16 @@ fn open_started_session_terminal(app: &AppHandle, shared: &Arc<Shared>, daemon: 
             return;
         }
     };
+    // Only on the route the asking dashboard is on: a dashboard shown
+    // through the hub (read-only) never gets the tunnel's terminal, nor the
+    // other way round, after the project's route changed since it opened.
+    if !shown.matches(t.origin.as_deref(), &t.url) {
+        error_dialog(
+            app,
+            "That project's connection changed since its dashboard opened: open the session's Live terminal from the Sessions window.",
+        );
+        return;
+    }
     let (key, title) = match tw::hub_member(&t.url) {
         Some(member) => (
             tw::hub_window_label(daemon, &member, id),
@@ -1709,4 +1744,57 @@ fn open_started_session_terminal(app: &AppHandle, shared: &Arc<Shared>, daemon: 
         what: "terminal",
     };
     open_page_window(app, shared, page, t);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ShownRoute;
+
+    fn route(origin: &str, member: Option<&str>) -> ShownRoute {
+        ShownRoute {
+            origin: origin.into(),
+            hub_member: member.map(String::from),
+        }
+    }
+
+    /// A New session's terminal opens only on the route its dashboard is
+    /// on: the hub's read-only route never turns into the tunnel's, nor
+    /// the other way round, and never another origin or hub member.
+    #[test]
+    fn started_session_terminal_opens_only_on_the_dashboards_route() {
+        let tunnel = "http://127.0.0.1:50002/sessions/terminal?id=itervox-abc123";
+        let hub = "http://127.0.0.1:50001/hub/p/app/sessions/terminal?id=itervox-abc123";
+        // Unchanged routes.
+        let direct = route("http://127.0.0.1:50002", None);
+        assert!(direct.matches(Some("http://127.0.0.1:50002"), tunnel));
+        let via_hub = route("http://127.0.0.1:50001", Some("app"));
+        assert!(via_hub.matches(Some("http://127.0.0.1:50001"), hub));
+        // Shown through the hub, the project now on its tunnel: refused.
+        assert!(!via_hub.matches(Some("http://127.0.0.1:50002"), tunnel));
+        // Shown on the tunnel, the project now through the hub: refused.
+        assert!(!direct.matches(Some("http://127.0.0.1:50001"), hub));
+        // Same origin, but the route switched between hub and direct, or
+        // to another member: refused.
+        let same_origin_hub =
+            "http://127.0.0.1:50002/hub/p/app/sessions/terminal?id=itervox-abc123";
+        assert!(!direct.matches(Some("http://127.0.0.1:50002"), same_origin_hub));
+        assert!(!route("http://127.0.0.1:50002", Some("app"))
+            .matches(Some("http://127.0.0.1:50002"), tunnel));
+        let other_member = "http://127.0.0.1:50001/hub/p/web/sessions/terminal?id=itervox-abc123";
+        assert!(!via_hub.matches(Some("http://127.0.0.1:50001"), other_member));
+        // A local daemon restarted on another port, or no origin: refused.
+        let local = route("http://127.0.0.1:8090", None);
+        assert!(local.matches(
+            Some("http://127.0.0.1:8090"),
+            "http://127.0.0.1:8090/sessions/terminal?id=itervox-abc123"
+        ));
+        assert!(!local.matches(
+            Some("http://127.0.0.1:8091"),
+            "http://127.0.0.1:8091/sessions/terminal?id=itervox-abc123"
+        ));
+        assert!(!local.matches(
+            None,
+            "http://127.0.0.1:8090/sessions/terminal?id=itervox-abc123"
+        ));
+    }
 }

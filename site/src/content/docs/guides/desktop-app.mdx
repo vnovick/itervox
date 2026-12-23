@@ -735,7 +735,10 @@ For a project the app reads through its host's hub, the window is the
 read-only one described below. The dashboard can name only a session
 Itervox started (`itervox-<id>`) and only on its own address: the app opens
 that session's window for the project the dashboard window shows, never
-another page or command.
+another page or command, and only on the route that dashboard is on: if the
+project's connection changed since the dashboard opened (its hub came up or
+went down, or its daemon restarted on another address), the app says so and
+you open **Live terminal** from the Sessions window instead.
 
 <GuideVideo name="desktop/desktop-live-terminal" title="Live terminal in its own window" caption="From the Sessions window, Live terminal opens a tmux session in its own app window; with sessions.terminal_write on, typing goes to the session." />
 
