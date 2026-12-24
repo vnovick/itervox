@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,6 +56,15 @@ func TestManagedPRProvenance(t *testing.T) {
 	recordManagedPR(&state, nil, &RunEntry{Issue: other, PRURL: found, BranchName: "eng-9-x"}, now)
 	assert.Equal(t, "ENG-1", state.ManagedPRs[found].Identifier, "not reassigned")
 	assert.Equal(t, "ENG-1", state.ManagedPRs[found].DaemonOpenedFor, "ENG-9 inherits no trust")
+	// An UNTRUSTED found record can be reassigned to the issue that finds
+	// it, and gains no trust by that.
+	const untrusted = "https://github.com/o/r/pull/32"
+	recordManagedPR(&state, nil, &RunEntry{Issue: issue, PRURL: untrusted}, now)
+	require.Equal(t, "ENG-1", state.ManagedPRs[untrusted].Identifier)
+	recordManagedPR(&state, nil, &RunEntry{Issue: other, PRURL: untrusted, BranchName: "eng-9-x"}, now)
+	assert.Equal(t, "ENG-9", state.ManagedPRs[untrusted].Identifier, "an untrusted record moves to the issue that finds it")
+	assert.Equal(t, "eng-9-x", state.ManagedPRs[untrusted].Branch)
+	assert.Empty(t, state.ManagedPRs[untrusted].DaemonOpenedFor, "and gains no trust")
 	// Only ENG-9's own daemon-opened run makes it ENG-9's.
 	recordManagedPR(&state, nil, &RunEntry{Issue: other, PRURL: found, PRDaemonHead: "itervox/eng-9"}, now)
 	assert.Equal(t, "ENG-9", state.ManagedPRs[found].DaemonOpenedFor)
@@ -138,6 +148,88 @@ func TestPRRepoRetriesAfterCancelledFirstResolve(t *testing.T) {
 	assert.Equal(t, "o/r", o.prRepo(context.Background()))
 	assert.Equal(t, "o/r", o.prRepo(context.Background()))
 	assert.Equal(t, 1, calls, "a found repository is kept")
+}
+
+// TestPRRepoReadOutlivesTheCallersContext (#398): the read has its own
+// timeout: the caller's context ending while gh is still answering does
+// not end the read, and the repository it finds is kept.
+func TestPRRepoReadOutlivesTheCallersContext(t *testing.T) {
+	o := New(&config.Config{WorkflowPath: filepath.Join(t.TempDir(), "WORKFLOW.md")}, tracker.NewMemoryTracker(nil, nil, nil), doneAgent{}, nil)
+	entered, release := make(chan struct{}), make(chan struct{})
+	o.prRepoGH = func(ctx context.Context, _ string) (string, error) {
+		close(entered)
+		select {
+		case <-release:
+			return "https://github.com/o/r", nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	caller, cancel := context.WithCancel(context.Background())
+	got := make(chan string, 1)
+	go func() { got <- o.prRepo(caller) }()
+	<-entered
+	cancel()
+	time.Sleep(20 * time.Millisecond) // a read on the caller's context would end now
+	close(release)
+	assert.Equal(t, "o/r", <-got)
+	assert.Equal(t, "o/r", o.prRepo(context.Background()), "kept")
+}
+
+// TestPRRepoConcurrentCallersReadOnce (#398, run with -race): while one
+// caller reads, another gets "" at once (fail closed, no second gh call);
+// the first caller's result is kept for both afterwards.
+func TestPRRepoConcurrentCallersReadOnce(t *testing.T) {
+	o := New(&config.Config{WorkflowPath: filepath.Join(t.TempDir(), "WORKFLOW.md")}, tracker.NewMemoryTracker(nil, nil, nil), doneAgent{}, nil)
+	var calls atomic.Int32
+	entered, release := make(chan struct{}), make(chan struct{})
+	o.prRepoGH = func(context.Context, string) (string, error) {
+		if calls.Add(1) == 1 {
+			close(entered)
+		}
+		<-release
+		return "https://github.com/o/r", nil
+	}
+	first := make(chan string, 1)
+	go func() { first <- o.prRepo(context.Background()) }()
+	<-entered
+	second := make(chan string, 1)
+	go func() { second <- o.prRepo(context.Background()) }()
+	select {
+	case got := <-second:
+		assert.Empty(t, got, "a second caller does not read while the first reads")
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("a second caller waited on (or started) another read")
+	}
+	close(release)
+	assert.Equal(t, "o/r", <-first)
+	assert.Equal(t, "o/r", o.prRepo(context.Background()))
+	assert.Equal(t, int32(1), calls.Load(), "exactly one gh call")
+}
+
+// TestPRRepoErrorsCarryStderr (#398): a failing git or gh's stderr reaches
+// the reason (redacted, bounded), not only "exit status 1".
+func TestPRRepoErrorsCarryStderr(t *testing.T) {
+	ghDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(ghDir, "gh"),
+		[]byte("#!/bin/sh\necho 'HTTP 502: Bad Gateway (https://api.github.com/graphql)' >&2\nexit 1\n"), 0o755))
+	t.Setenv("PATH", ghDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_, err := ghRepoURL(t.Context(), t.TempDir())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "HTTP 502")
+
+	long := strings.Repeat("x", 2*maxStderrInReason)
+	require.NoError(t, os.WriteFile(filepath.Join(ghDir, "gh"), []byte("#!/bin/sh\necho '"+long+"' >&2\nexit 1\n"), 0o755))
+	_, err = ghRepoURL(t.Context(), t.TempDir())
+	require.Error(t, err)
+	assert.LessOrEqual(t, len(err.Error()), maxStderrInReason+len("…"), "bounded")
+
+	// git's own stderr, from a real git in a directory that is no repository.
+	_, err = resolvePRRepo(t.Context(), &config.Config{WorkflowPath: filepath.Join(t.TempDir(), "WORKFLOW.md")}, ghRepoURL)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not a git repository", "git's stderr")
+	assert.Contains(t, err.Error(), "x", "and gh's")
 }
 
 // TestPRRepoFailureIsLoggedOnceAndRetried (#398): a failed read is not

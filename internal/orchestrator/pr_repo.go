@@ -100,7 +100,7 @@ func resolvePRRepo(ctx context.Context, cfg *config.Config, gh func(ctx context.
 		cancel()
 		switch {
 		case err != nil:
-			errs = append(errs, fmt.Errorf("git remote get-url origin in %s: %w", dir, err))
+			errs = append(errs, fmt.Errorf("git remote get-url origin in %s: %s", dir, boundedStderr(err)))
 		default:
 			if r := prdetector.RepoFromRemote(string(out)); r != "" {
 				return r, nil
@@ -136,7 +136,21 @@ func ghRepoURL(ctx context.Context, dir string) (string, error) {
 	cmd.Env = gitexec.Environ()
 	out, err := cmd.Output()
 	if err != nil {
-		return "", err
+		return "", errors.New(boundedStderr(err))
 	}
 	return string(out), nil
+}
+
+// maxStderrInReason bounds the stderr a git or gh failure carries into
+// prRepo's warning.
+const maxStderrInReason = 300
+
+// boundedStderr is gitStderr (err with the command's redacted stderr)
+// cut to maxStderrInReason bytes.
+func boundedStderr(err error) string {
+	s := gitStderr(err)
+	if len(s) > maxStderrInReason {
+		s = s[:maxStderrInReason] + "…"
+	}
+	return s
 }
