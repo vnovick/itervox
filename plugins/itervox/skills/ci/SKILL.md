@@ -75,10 +75,10 @@ jobs:
         with:
           fetch-depth: 0
       - id: itervox
-        uses: vnovick/itervox/action@v0.3.4
+        uses: vnovick/itervox/action@v0.3.5
         with:
           issue: ${{ github.event.issue.number }}
-          version: 0.3.4
+          version: 0.3.5
           timeout: 60m
           log-dir: ${{ runner.temp }}/itervox-logs
         env:

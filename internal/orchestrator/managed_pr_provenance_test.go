@@ -232,6 +232,8 @@ func TestPRRepoErrorsCarryStderr(t *testing.T) {
 	_, err = ghRepoURL(t.Context(), t.TempDir())
 	require.Error(t, err)
 	assert.True(t, utf8.ValidString(err.Error()), "no split character: %q", err.Error())
+	assert.True(t, strings.HasSuffix(err.Error(), "…"), "the cut happened")
+	assert.NotContains(t, err.Error(), "é", "the cut landed inside é and backed up")
 
 	// git's own stderr, from a real git in a directory that is no repository.
 	_, err = resolvePRRepo(t.Context(), &config.Config{WorkflowPath: filepath.Join(t.TempDir(), "WORKFLOW.md")}, ghRepoURL)

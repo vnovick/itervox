@@ -913,7 +913,7 @@ self-merge (PATH shims for `git`, `gh`, `glab`), and a human approval for
   its head is `LowerSHA` (then merged with `--match-head-commit`);
   everything else keeps the issue's `PushLanes` record (a split's pipeline
   files when the issue has none: fail closed). PR detection
-  (`prdetector.Detect` with a skip) never continues a lower branch as the issue's
+  (`prdetector.DetectInRepo` with a skip) never continues a lower branch as the issue's
   PR. An agent's own pushes are never split
   (`config.StackSplitIgnoredReason` → startup warning).
 - **Lane reasons and the Lanes view.** The audit rules (`referee audit`'s
