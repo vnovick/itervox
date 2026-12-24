@@ -181,8 +181,12 @@ func (o *Orchestrator) inTempWorktree(ctx context.Context, ws, commit, dirPrefix
 	wt := filepath.Join(dir, "wt")
 	defer removeTempWorktree(ws, wt, dir)
 	// No repository hooks run for the daemon's own checkout.
-	if out, err := gitexec.Command(ctx, ws, "-c", "core.hooksPath="+os.DevNull,
-		"worktree", "add", "--detach", "--quiet", wt, commit).CombinedOutput(); err != nil {
+	// No replacement objects either (#390): the checkout is commit itself,
+	// whatever refs/replace an agent wrote says.
+	add := gitexec.Command(ctx, ws, "-c", "core.hooksPath="+os.DevNull,
+		"worktree", "add", "--detach", "--quiet", wt, commit)
+	add.Env = append(add.Env, "GIT_NO_REPLACE_OBJECTS=1")
+	if out, err := add.CombinedOutput(); err != nil {
 		return fmt.Errorf("orchestrator: git worktree add: %w: %s", err, logging.RedactString(strings.TrimSpace(string(out))))
 	}
 	// The worktree has the commit's files only: the workspace's ignored

@@ -46,7 +46,7 @@ func runBaseVerifyWorker(t *testing.T, run string) (*orchestrator.Orchestrator, 
 	}
 	mt := tracker.NewMemoryTracker([]domain.Issue{makeIssue("id1", "ENG-1", "In Progress", nil, nil)},
 		cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
-	orch := orchestrator.New(cfg, mt, &evidenceRunner{gitCommit: true}, &recordingWorkspaceProvider{path: ws})
+	orch := orchestrator.New(cfg, mt, &evidenceRunner{gitCommit: true}, &recordingWorkspaceProvider{path: ws, fresh: true})
 	orch.SetIssueProfile("ENG-1", "implementer")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	t.Cleanup(cancel)

@@ -100,8 +100,10 @@ Every check exiting `0` lets the run succeed.
 ### A check that was already failing on the base
 
 When one check fails, Itervox runs that check **once more on the merge base**
-(where the run's branch left its base branch, read before the agent's first
-turn, so the agent cannot move it), in a temporary worktree, after
+(where the issue's branch left its base branch, read when its worktree was
+first dispatched, before any agent ran in it, and kept outside the worktree
+for later runs, so an agent cannot move it; `git replace` objects are ignored
+and the checkout must have the recorded tree), in a temporary worktree, after
 `hooks.after_create`, bounded by the check's own `timeout_ms`. The check runs
 inside the run's [isolation](/guides/isolation/); with isolation on and
 workspace hooks set, there is no rerun, because the hooks would run outside
@@ -119,7 +121,8 @@ automations start no fix run for it. Fix the base branch (or the check), then
 reply to resume. In every other case (it passes on the base, fails with
 another exit code, cannot start, the run has no commit of its own beyond the
 base, the recorded base is no longer an ancestor of the run's head, or no base
-was found) the run is held as above.
+was recorded for the worktree, for example one created before this version)
+the run is held as above.
 
 <GuideFlow title="A failing check, a reply, a passing run">
   <GuideShot name="guides/signed-checks/01-run-held" alt="The issue panel's Agent needs your input card: Signed checks failed (verify), test exited with code 1 (make test), the failing test output, and a reply asking the agent to fix the bug in cart.go and leave CI alone" caption="The run is held with the check's name, exit code, command and output. Your reply resumes the agent." />

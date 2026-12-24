@@ -325,6 +325,15 @@ type Orchestrator struct {
 	// issueProfilesMu; set before Run.
 	issueProfilesFile string
 
+	// verifyBasesMu guards verifyBases (#390, verify_base_store.go): the
+	// merge base each issue's worktree had at its first dispatch, which the
+	// verify gate reruns a failed check on. Worker goroutines read and
+	// write it; persisted to .itervox/verify_bases.json (verifyBasesFile,
+	// set before Run).
+	verifyBasesMu   sync.Mutex
+	verifyBases     map[string]verifyBaseRecord
+	verifyBasesFile string
+
 	// issueBackendsMu guards issueBackends, which is written by SetIssueBackend
 	// (any goroutine) and read by dispatch (event loop goroutine) and Snapshot.
 	issueBackendsMu sync.RWMutex
