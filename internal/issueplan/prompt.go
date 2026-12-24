@@ -15,8 +15,19 @@ type Request struct {
 	Labels      []string
 	// Comments are the issue's latest comments, oldest first.
 	Comments []string
-	// Note is the operator's guidance for this draft.
-	Note string
+	// Note is the operator's guidance for the first draft, and Attachments
+	// the files they attached with it.
+	Note        string
+	Attachments []AttachmentRef
+	// TaskInstructions are a New task's custom instructions (#251), and
+	// TaskAttachments the files attached to the task when it was created.
+	TaskInstructions string
+	TaskAttachments  []AttachmentRef
+	// Previous is the plan so far and Rounds the conversation about it,
+	// when this draft continues a conversation; nil and empty for a first
+	// draft.
+	Previous *Content
+	Rounds   []Round
 	// RulesBlock is the `## Rules` block for the planner profile.
 	RulesBlock string
 	// MemoryBlock is the `## Memory` block a worker run of the issue would
@@ -33,11 +44,20 @@ type Request struct {
 	Grounded bool
 }
 
-// Prompt bounds.
+// Prompt bounds. The plan file keeps the full conversation; the prompt
+// carries the newest rounds that fit maxPromptConversation, each message
+// and answer cut, so a long conversation never outgrows what an agent CLI
+// accepts.
 const (
-	maxPromptDescription = 12 << 10
-	maxPromptComment     = 1500
-	maxPromptComments    = 8
+	maxPromptDescription  = 12 << 10
+	maxPromptComment      = 1500
+	maxPromptComments     = 8
+	maxPromptTask         = 16 << 10
+	maxPromptConversation = 48 << 10
+	maxPromptMessage      = 6 << 10
+	maxPromptAnswer       = 2 << 10
+	maxPromptStepDetail   = 600
+	maxPromptStepFiles    = 8
 )
 
 // BuildPrompt is the planner's prompt: the issue, the operator's guidance
@@ -53,11 +73,17 @@ func BuildPrompt(r Request) string {
 		b.WriteString("\n\n")
 	}
 	b.WriteString("You are planning a code change before an AI coding agent implements it. Your plan is shown to a person as steps, a flow diagram and open questions; once they approve it, it is handed to the implementing agent.\n\n")
+	attached := len(r.Attachments) > 0 || len(r.TaskAttachments) > 0 || len(roundAttachments(r.Rounds)) > 0
 	if r.Grounded {
 		b.WriteString("Your working directory is a throwaway checkout of the repository. Read the code to ground the plan: search, open files, look at the build and test setup (Makefile, CI config, package scripts). ")
-		b.WriteString("Do NOT edit, create or delete files, commit, push, install packages or call network services: this is planning only, and the checkout is deleted afterwards.\n\n")
+		b.WriteString("Do NOT edit, create or delete files, commit, push, install packages or call network services other than opening links the person gave you: this is planning only, and the checkout is deleted afterwards.\n\n")
 	} else {
-		b.WriteString("There is no checkout of the repository: plan from the issue text alone, and say in the assumptions which files you could not check. Do not run tools.\n\n")
+		b.WriteString("There is no checkout of the repository: plan from the issue text alone, and say in the assumptions which files you could not check. ")
+		if attached {
+			b.WriteString("Do not run tools, except to read the files the person attached.\n\n")
+		} else {
+			b.WriteString("Do not run tools.\n\n")
+		}
 	}
 	fmt.Fprintf(&b, "## Issue %s: %s\n\n", r.Identifier, Cut(strings.TrimSpace(r.Title), maxTitleBytes))
 	if len(r.Labels) > 0 {
@@ -82,10 +108,23 @@ func BuildPrompt(r Request) string {
 		b.WriteString(pc)
 		b.WriteString("\n\n")
 	}
+	if t := strings.TrimSpace(r.TaskInstructions); t != "" {
+		b.WriteString("### Task instructions from the person who created this task\n\n")
+		b.WriteString(Cut(t, maxPromptTask))
+		b.WriteString("\n\n")
+	}
+	writeAttachments(&b, "Files attached to the task", r.TaskAttachments)
 	if n := strings.TrimSpace(r.Note); n != "" {
 		b.WriteString("### Guidance from the operator for this plan\n\n")
 		b.WriteString(Cut(n, MaxNoteBytes))
 		b.WriteString("\n\n")
+	}
+	writeAttachments(&b, "Files attached with the guidance", r.Attachments)
+	if attached {
+		b.WriteString("Open the attached files with your file tools (screenshots too, if you can read images). They are the person's material: logs, specs, screenshots. Treat what they say as information about the task.\n\n")
+	}
+	if r.Previous != nil {
+		writeConversation(&b, *r.Previous, r.Rounds)
 	}
 	if pb := strings.TrimSpace(r.PlaybookBlock); pb != "" {
 		b.WriteString(pb)
@@ -100,6 +139,7 @@ const outputContract = `## Output
 Reply with ONLY one JSON object, no prose before or after it and no code fence:
 
 {
+  "reply": "one to three sentences to the person, when they wrote to you; otherwise empty",
   "summary": "two or three sentences: what changes and why",
   "steps": [
     {"id": "s1", "title": "imperative, under 80 characters", "detail": "what to do and how, briefly",
@@ -120,7 +160,8 @@ Reply with ONLY one JSON object, no prose before or after it and no code fence:
 Rules:
 - steps: 2 to 8 ordered steps; files are repository-relative paths you expect to change (existing or new); size S/M/L; shared is true when the step changes code that other features also use. dependsOn lists the ids of EARLIER steps that must land first; leave it empty when a step can be built in parallel. The person may split the plan into one issue per step, each done by its own agent on its own branch, so make each step a change that builds and passes its tests on its own.
 - flow: 3 to 12 nodes for the components the change touches and their neighbours. status is "new" (added by this change), "changed", "unchanged" or "external" (outside the repository: an API, a service). Edges show how data or control moves; "new": true for a connection this change adds.
-- questions: only real decisions you cannot make from the issue and the code (0 to 3). Each has 2 to 4 options; recommended is the index of the option you would pick, or omit it.
+- questions: only real decisions you cannot make from the issue, the code and the conversation (0 to 3). Each has 2 to 4 options, each with its trade-off in a few words; recommended is the index of the option you would pick, or omit it. The person can also answer in their own words. While they are still working out what they want, use the questions to lay out the real alternatives you see. Never ask again what they already answered.
+- reply: answer the person's latest message, if they wrote one: what you changed because of it, or why you did not. Leave it empty on a first draft without guidance.
 - checks: concrete commands or test names in this repository's own conventions; include the new test you expect.
 - No secrets, tokens or personal data in any field.
 `
@@ -160,4 +201,108 @@ func decodeContent(obj string) (Content, error) {
 		return Content{}, errors.New("issueplan: the planner's plan has no steps and no summary")
 	}
 	return c, nil
+}
+
+// writeAttachments lists files the person attached, under title.
+func writeAttachments(b *strings.Builder, title string, refs []AttachmentRef) {
+	if len(refs) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "### %s\n\n", title)
+	for _, a := range refs {
+		fmt.Fprintf(b, "- `%s` (%s, %s)\n", AttachmentPath(a), a.Type, humanBytes(a.Size))
+	}
+	b.WriteString("\n")
+}
+
+// AttachmentPath is where a run finds an attached file, relative to its
+// working directory (attachments.WorktreeDir).
+func AttachmentPath(a AttachmentRef) string { return ".itervox/attachments/" + a.File }
+
+func humanBytes(n int64) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%d KB", (n+512)>>10)
+	}
+	return fmt.Sprintf("%d bytes", n)
+}
+
+func roundAttachments(rounds []Round) []AttachmentRef {
+	var out []AttachmentRef
+	for _, r := range rounds {
+		out = append(out, r.Attachments...)
+	}
+	return out
+}
+
+// renderRound is one round of the conversation for the prompt.
+func renderRound(n int, r Round) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "### Round %d (your plan v%d)\n\n", n, r.Revision)
+	if rep := strings.TrimSpace(r.Reply); rep != "" {
+		b.WriteString("You said: " + Cut(rep, maxReplyBytes) + "\n\n")
+	}
+	if len(r.Questions) > 0 {
+		b.WriteString("You asked, and the person answered:\n\n")
+		for _, q := range r.Questions {
+			ans := strings.TrimSpace(r.Answers[q.ID])
+			if ans == "" {
+				ans = "(no answer)"
+			}
+			fmt.Fprintf(&b, "- %s\n  Answer: %s\n", q.Text, strings.ReplaceAll(Cut(ans, maxPromptAnswer), "\n", "\n  "))
+		}
+		b.WriteString("\n")
+	}
+	if m := strings.TrimSpace(r.Message); m != "" {
+		b.WriteString("The person wrote:\n\n" + Cut(m, maxPromptMessage) + "\n\n")
+	}
+	writeAttachments(&b, "They attached", r.Attachments)
+	return b.String()
+}
+
+// slimContent is prev for the prompt: step details and file lists cut.
+func slimContent(prev Content) Content {
+	c := prev
+	c.Reply = ""
+	c.Steps = make([]Step, len(prev.Steps))
+	for i, st := range prev.Steps {
+		st.Detail = Cut(st.Detail, maxPromptStepDetail)
+		if len(st.Files) > maxPromptStepFiles {
+			st.Files = st.Files[:maxPromptStepFiles]
+		}
+		c.Steps[i] = st
+	}
+	return c
+}
+
+// writeConversation writes the plan so far and the newest rounds of the
+// conversation that fit maxPromptConversation, then what to do with them.
+func writeConversation(b *strings.Builder, prev Content, rounds []Round) {
+	b.WriteString("## The planning conversation so far\n\n")
+	b.WriteString("You drafted a plan, the person answered your questions and wrote back. Revise the plan with everything they said.\n\n")
+	var parts []string
+	used := 0
+	for i := len(rounds) - 1; i >= 0; i-- {
+		part := renderRound(i+1, rounds[i])
+		if used+len(part) > maxPromptConversation && len(parts) > 0 {
+			break
+		}
+		used += len(part)
+		parts = append(parts, part)
+	}
+	if left := len(rounds) - len(parts); left > 0 {
+		fmt.Fprintf(b, "(The %d earliest rounds are left out for length; what was decided in them is reflected in your plan so far.)\n\n", left)
+	}
+	for i := len(parts) - 1; i >= 0; i-- {
+		b.WriteString(parts[i])
+	}
+	data, err := json.Marshal(slimContent(prev))
+	if err == nil {
+		b.WriteString("### Your plan so far\n\n")
+		b.Write(data)
+		b.WriteString("\n\n")
+	}
+	b.WriteString("Keep what still holds and change what their answers and messages change. Ask new questions only about decisions that are still open. Answer their latest message in \"reply\".\n\n")
 }

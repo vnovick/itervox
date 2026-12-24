@@ -179,6 +179,8 @@ type OrchestratorEvent struct { //nolint:revive
 	// Actor names who sent an EventProvideInput / EventDismissInput (the
 	// API principal, FeedPayload.Actor); empty when unknown.
 	Actor string
+	// NeedsPersonKey is the item an EventAnswerNeedsPerson answers (#387).
+	NeedsPersonKey string
 	// guardrail is the payload of EventGuardrailApproval (#204).
 	guardrail *guardrailApprovalEvent
 	// guardrailLane is the payload of EventGuardrailLane (guardrails.lanes).
@@ -201,9 +203,15 @@ type OrchestratorEvent struct { //nolint:revive
 	dispatchPause *dispatchPauseRequest
 	// deferFromState is the tracker state a deferred-move apply observed.
 	deferFromState string
+	// labelRead and labelSettle are the payloads of EventLabelWatchRead and
+	// EventLabelTransitionSettled (#368).
+	labelRead   *labelWatchRead
+	labelSettle *labelSettle
 	// reviewContinue is the payload of EventReviewContinue.
 	reviewContinue *reviewContinueRequest
 	planApproval   *planApprovalUpdate // EventPlanApproval
+	planFirst      *planFirstUpdate    // EventTaskPlanFirst
+	splitHold      *splitHoldUpdate    // EventSplitHold (#388)
 	// reviewDelivered is the payload of EventReviewContinueDelivered.
 	reviewDelivered *reviewDelivery
 }
@@ -319,6 +327,11 @@ type InputRequiredEntry struct {
 	// answers log so a fact the manager keeps citing finds its project's
 	// brief (docs/design/manager.md §5). Empty when the issue has none.
 	ProjectSlug string
+	// FaultCause (#390) is set when the hold is not the run's own failure:
+	// "base_red" for a verify check that fails the same way on the merge
+	// base. Such a hold starts no input_required automation (a fix run
+	// would chase a failure the run did not cause). Persisted.
+	FaultCause string
 	// RunID is the run that asked (the run its input_required feed event
 	// names): a Slack reply binds to it, whatever ran on the issue since
 	// (an input_required helper). Empty for a question rehydrated from the
@@ -471,6 +484,11 @@ type RunEntry struct {
 	// on every exit of a run that had a worktree branch (#389); empty when
 	// unknown.
 	HeadSHA string
+	// NeedsPerson are the needs-person items (#387) the run's output raised
+	// with the run-output marker (kinds as needs_person.kinds records them,
+	// text redacted). Only exits carry them; the event loop raises each as
+	// a NeedsPersonItem.
+	NeedsPerson []agent.NeedsPersonMarker
 	// HeadPRURL, StartHeadSHA and OwnHeads (#389, set with HeadSHA by the
 	// worker on every exit, whatever its outcome, of a run that had a
 	// worktree branch, when pr_lanes are configured): the pull request the
@@ -482,11 +500,20 @@ type RunEntry struct {
 	StartHeadSHA   string
 	OwnHeads       []string
 	TerminalReason TerminalReason
-	LastEventAt    *time.Time // when last EventWorkerUpdate was received
-	LastMessage    string
-	InputTokens    int
-	OutputTokens   int
-	TotalTokens    int
+	// FaultClass / FaultCause classify a failed run (#390, fault.go): set by
+	// the exit handler (classifyExit), or by the worker on an exit it
+	// measured itself (the verify gate's base rerun). Only the class and
+	// cause, never the error text.
+	FaultClass FaultClass
+	FaultCause string
+	// FaultTyped: the class rests on typed evidence (Fault.Typed); never
+	// recorded on history.
+	FaultTyped   bool
+	LastEventAt  *time.Time // when last EventWorkerUpdate was received
+	LastMessage  string
+	InputTokens  int
+	OutputTokens int
+	TotalTokens  int
 	// CacheReadTokens / CacheWriteTokens are the run's prompt-cache tokens
 	// (cached input read, Claude cache creation), settled on the exit entry
 	// by settleRunUsage and kept on the history entry. Not in TotalTokens.
@@ -683,6 +710,13 @@ type CompletedRun struct {
 	// signed checks; run_checks.go): names and pass/fail only. Nil when no
 	// gate ran.
 	Checks *RunChecks `json:"checks,omitempty"`
+	// FaultClass / FaultCause are a failed or stalled run's fault class
+	// (#390): "exogenous" with a cause (provider, network, disk, forge,
+	// tracker, base_red), "run" or "unknown"; a run held as blocked on its
+	// base (input_required) carries exogenous/base_red. Empty for any other
+	// run, and for entries recorded before #390.
+	FaultClass FaultClass `json:"faultClass,omitempty"`
+	FaultCause string     `json:"faultCause,omitempty"`
 }
 
 // RetryEntry represents a scheduled retry for an issue.
@@ -1140,10 +1174,22 @@ type State struct {
 	// EventPlanApproval in the event loop; seeded from the plan files
 	// before Run. Not persisted (plan_gate.go).
 	PlanApprovals map[string]bool
+	// SplitHolds are the split parents whose plan still owes a sub-issue's
+	// hold write (#388, split_hold.go): the dispatch gate holds them.
+	// Mutated only by EventSplitHold in the event loop; seeded from the plan
+	// files before Run. Not persisted.
+	SplitHolds map[string]bool
 	// PlanDraftsRequested are the issues the plan gate held and handed to
 	// the plan-required hook this session (once each). Event-loop state,
 	// session-scoped.
 	PlanDraftsRequested map[string]bool
+	// PlanFirstTasks are the tasks created with "Create and plan" that
+	// have not started: the plan gate holds each until its plan is
+	// approved (PlanApprovals), whatever its labels. Mutated only by
+	// EventTaskPlanFirst (CreateTask, SkipTaskPlan) and by startRun when
+	// the task's first run starts; seeded at Run start from the task specs,
+	// whose PlanFirst field is the record (task_plan_first.go).
+	PlanFirstTasks map[string]bool
 
 	// StackOnReviewState is tracker.completion_state, lower-cased, when
 	// dependencies.stacked_prs is on, and "" otherwise. Snapshotted each tick
@@ -1166,6 +1212,13 @@ type State struct {
 	// state, not persisted: after a restart the first dispatch finds the
 	// branch still taken and holds the issue again without spending a retry.
 	BranchInUseHolds map[string]BranchInUseHold
+	// ExogenousRetries (#390) counts, per identifier, the exogenous failures
+	// in a row that used no retry (fault_systemic.go); a success or another
+	// failure ends the streak. SystemicFaults (#390) counts exogenous
+	// failures per cause and holds new dispatches for an open one. Both
+	// event-loop state, session-scoped, not persisted.
+	ExogenousRetries map[string]int
+	SystemicFaults   map[string]SystemicFault
 
 	// PendingReviews holds reviewer dispatches refused while draining
 	// (M4-close BH-M4-2), keyed by issue identifier. Persisted to
@@ -1177,6 +1230,17 @@ type State struct {
 	// keyed by identifier. Persisted to deferred_state_moves.json; while one
 	// is pending, normal dispatch and retries of the issue are held.
 	DeferredStateMoves map[string]DeferredStateMove
+	// LabelWatch (#368) holds the issues tracker.label_transitions watch,
+	// by tracker issue ID: whether itervox ran on them (Managed, set only
+	// by startRun), their last observed state and the edit owed for their
+	// entry into it. Persisted to label_transitions.json
+	// (label_transitions.go).
+	LabelWatch map[string]LabelWatch
+	// LabelWatchReadInFlight / LabelWatchReadAt single-flight and pace the
+	// by-ID read of watched issues the candidate poll does not offer.
+	// Session-scoped, not persisted.
+	LabelWatchReadInFlight bool
+	LabelWatchReadAt       time.Time
 	// ReviewContinuations holds operator reviews queued for the issue's next
 	// worker run, keyed by identifier. Persisted to
 	// review_continuations.json; dropped once a run wrote the review into
@@ -1365,6 +1429,7 @@ func NewState(cfg *config.Config) State {
 		BranchInUseHolds:    make(map[string]BranchInUseHold),
 		PendingReviews:      make(map[string]PendingReview),
 		DeferredStateMoves:  make(map[string]DeferredStateMove),
+		LabelWatch:          make(map[string]LabelWatch),
 		ReviewContinuations: make(map[string]ReviewContinuation),
 		OutboxSyncing:       make(map[string]struct{}),
 		ClaimChecks:         make(map[string]ClaimCheckPending),

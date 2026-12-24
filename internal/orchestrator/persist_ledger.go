@@ -75,6 +75,8 @@ const (
 	ledgerPRLanes
 	ledgerNeedsPerson
 	ledgerPauseNotes
+	ledgerLabelTransitions
+	ledgerVerifyBases
 	numLedgers
 )
 
@@ -103,6 +105,8 @@ var ledgerNames = [numLedgers]string{
 	ledgerPRLanes:             "pr_lanes",
 	ledgerNeedsPerson:         "needs_person",
 	ledgerPauseNotes:          "pause_notes",
+	ledgerLabelTransitions:    "label_transitions",
+	ledgerVerifyBases:         "verify_bases",
 }
 
 // ledgerOp is one full version of a ledger: write data to path, or remove it.

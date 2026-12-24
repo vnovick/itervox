@@ -67,6 +67,10 @@ type PREventAutomation struct {
 	ReviewStates    []string
 	ReviewAuthors   []string
 	MergeableStates []string
+	// RunOnBaseFailure (#390, filter.run_on_base_failure): the rule runs on a
+	// failing check that also fails on the base branch's head, or that ended
+	// for an infrastructure reason.
+	RunOnBaseFailure bool
 }
 
 // PREvent is one observation of GitHub activity on a PR, from a webhook
@@ -83,6 +87,10 @@ type PREvent struct {
 	CheckName        string
 	CheckConclusion  string
 	CheckCompletedAt time.Time
+	// BaseAlsoFailing (#390): the producer read the same check on the base
+	// branch's head (BaseSHA) and it fails there too.
+	BaseAlsoFailing bool
+	BaseSHA         string
 	// MergeableState is the PR's mergeable_state when the producer knows it.
 	MergeableState string
 	// pr_review_submitted.
@@ -139,12 +147,22 @@ func (o *Orchestrator) DispatchPREventAutomations(ctx context.Context, issue dom
 	sendCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	now := time.Now()
-	sent := 0
+	sent, skipped := 0, 0
+	skip := prCheckSkipReason(ev)
+	defer func() {
+		if skipped > 0 {
+			o.recordPRCheckSkipped(issue.Identifier, ev, skip, skipped)
+		}
+	}()
 	for _, rule := range rules {
 		if rule.TriggerType != ev.TriggerType || !prEventFilterMatches(rule, ev) {
 			continue
 		}
 		if !MatchesAutomationFilter(issue, rule.MatchMode, rule.States, rule.LabelsAny, rule.Groups, rule.IdentifierRegex, nil, "") {
+			continue
+		}
+		if skip != "" && !rule.RunOnBaseFailure { // #390: a check the PR did not break
+			skipped++
 			continue
 		}
 		dispatch := AutomationDispatch{
@@ -180,6 +198,7 @@ func prEventTriggerContext(automationID string, issue domain.Issue, ev PREvent, 
 		CheckName:         ev.CheckName,
 		CheckConclusion:   strings.ToLower(ev.CheckConclusion),
 		CheckCompletedAt:  ev.CheckCompletedAt,
+		BaseAlsoFailing:   ev.BaseAlsoFailing,
 		MergeableState:    strings.ToLower(ev.MergeableState),
 		ReviewID:          ev.ReviewID,
 		ReviewAuthor:      ev.ReviewAuthor,
@@ -295,6 +314,7 @@ func (o *Orchestrator) claimPREventDedup(state *State, issue domain.Issue, dispa
 			base = mpr.OpenedHeadSHA
 		}
 		state.PREventBaselines[key] = t.HeadSHA
+		o.clearRunNeedsPersonForPR(state, t.PRURL, t.HeadSHA) // #387: a push replaced the head
 		if base == "" || base == t.HeadSHA {
 			return dispatch, false // first sighting, or no new push
 		}
@@ -418,4 +438,55 @@ func pruneManagedPRs(state *State, keep func(ident string) bool) {
 			}
 		}
 	}
+}
+
+// #390 — a failing PR check the PR did not break starts no fix run.
+
+// FeedPRCheckSkipped is the feed event of a pr_check_completed event that
+// started no run because the check also fails on the base branch's head
+// (Kind "base_also_failing") or ended for an infrastructure reason (Kind
+// "ci_infra"). The PR's next event is judged again.
+const FeedPRCheckSkipped = "pr_check_skipped"
+
+// pr_check_skipped reasons (FeedPayload.Kind).
+const (
+	PRCheckSkipBaseAlsoFailing = "base_also_failing"
+	PRCheckSkipCIInfra         = "ci_infra"
+)
+
+// prCheckInfraConclusions are check-run conclusions that say the check did
+// not judge the code: it was cancelled, could not start, or went stale. A
+// timeout is not among them: a check that hangs on the PR's code times out
+// too.
+var prCheckInfraConclusions = []string{"cancelled", "startup_failure", "stale"}
+
+// prCheckSkipReason is why a pr_check_completed event starts no run of a
+// rule without filter.run_on_base_failure: "" for every other event.
+func prCheckSkipReason(ev PREvent) string {
+	if ev.TriggerType != config.AutomationTriggerPRCheckCompleted {
+		return ""
+	}
+	switch {
+	case slices.Contains(prCheckInfraConclusions, strings.ToLower(ev.CheckConclusion)):
+		return PRCheckSkipCIInfra
+	case ev.BaseAlsoFailing:
+		return PRCheckSkipBaseAlsoFailing
+	}
+	return ""
+}
+
+// recordPRCheckSkipped records why a check event started no run: once per
+// event, naming the check, its conclusion and the reason. Off the loop.
+func (o *Orchestrator) recordPRCheckSkipped(identifier string, ev PREvent, reason string, rules int) {
+	cause := FaultCauseBaseRed
+	if reason == PRCheckSkipCIInfra {
+		cause = FaultCauseCIInfra
+	}
+	slog.Info("orchestrator: PR check starts no run: it did not fail because of the pull request",
+		"identifier", identifier, "pr_url", ev.PRURL, "check", ev.CheckName, "conclusion", ev.CheckConclusion,
+		"reason", reason, "base_sha", ev.BaseSHA, "rules", rules)
+	o.RecordFeedEvent(FeedEvent{Kind: FeedPRCheckSkipped, Identifier: identifier, Payload: FeedPayload{
+		PRURL: ev.PRURL, Kind: reason, Reason: ev.CheckName, Outcome: strings.ToLower(ev.CheckConclusion),
+		Count: rules, FaultClass: string(FaultExogenous), FaultCause: cause,
+	}})
 }

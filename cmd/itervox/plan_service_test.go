@@ -17,6 +17,7 @@ import (
 	"github.com/vnovick/itervox/internal/issueplan"
 	"github.com/vnovick/itervox/internal/memory"
 	"github.com/vnovick/itervox/internal/orchestrator"
+	"github.com/vnovick/itervox/internal/server"
 	"github.com/vnovick/itervox/internal/tracker"
 	"github.com/vnovick/itervox/internal/workspace"
 )
@@ -67,7 +68,7 @@ func newTestPlanService(t *testing.T, f *planDraftFake) (*planService, string) {
 func TestPlanServiceDraftsAndSaves(t *testing.T) {
 	f := &planDraftFake{}
 	svc, dir := newTestPlanService(t, f)
-	p, err := svc.StartPlan(context.Background(), "ENG-1", "keep it small")
+	p, err := svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{Note: "keep it small"})
 	require.NoError(t, err)
 	assert.Equal(t, issueplan.StatusDrafting, p.Status)
 	assert.Equal(t, 1, p.Revision)
@@ -93,7 +94,7 @@ func TestPlanServiceDraftsAndSaves(t *testing.T) {
 	assert.True(t, req.Grounded)
 	assert.Equal(t, "claude", f.calls[0].Profile.Command)
 
-	p, err = svc.StartPlan(context.Background(), "ENG-1", "")
+	p, err = svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, 2, p.Revision, "a redraft is the next revision")
 	svc.wg.Wait()
@@ -102,9 +103,9 @@ func TestPlanServiceDraftsAndSaves(t *testing.T) {
 func TestPlanServiceOneDraftAtATimeAndDiscardCancels(t *testing.T) {
 	f := &planDraftFake{release: make(chan struct{})}
 	svc, _ := newTestPlanService(t, f)
-	_, err := svc.StartPlan(context.Background(), "ENG-1", "")
+	_, err := svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	require.NoError(t, err)
-	_, err = svc.StartPlan(context.Background(), "ENG-1", "")
+	_, err = svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	assert.ErrorIs(t, err, issueplan.ErrDrafting)
 
 	p, ok, err := svc.Plan("ENG-1")
@@ -122,7 +123,7 @@ func TestPlanServiceOneDraftAtATimeAndDiscardCancels(t *testing.T) {
 func TestPlanServiceFailureAndInterruptedDraft(t *testing.T) {
 	f := &planDraftFake{err: errors.New("planner said no")}
 	svc, _ := newTestPlanService(t, f)
-	_, err := svc.StartPlan(context.Background(), "ENG-1", "")
+	_, err := svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	require.NoError(t, err)
 	svc.wg.Wait()
 	p, _, err := svc.Plan("ENG-1")
@@ -148,7 +149,7 @@ func TestPlanServiceApproveAndRevert(t *testing.T) {
 	_, err := svc.ApprovePlan("ENG-1", nil)
 	assert.ErrorIs(t, err, issueplan.ErrNoPlan)
 
-	_, err = svc.StartPlan(context.Background(), "ENG-1", "")
+	_, err = svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	require.NoError(t, err)
 	svc.wg.Wait()
 	p, err := svc.ApprovePlan("ENG-1", map[string]string{"nope": "x"})
@@ -168,13 +169,13 @@ func TestPlanServiceApproveAndRevert(t *testing.T) {
 
 func TestPlanServiceRefusals(t *testing.T) {
 	svc, _ := newTestPlanService(t, &planDraftFake{})
-	_, err := svc.StartPlan(context.Background(), "ENG-404", "")
+	_, err := svc.StartPlan(context.Background(), "ENG-404", server.PlanDraftRequest{})
 	assert.ErrorIs(t, err, issueplan.ErrIssueNotFound)
-	_, err = svc.StartPlan(context.Background(), "../x", "")
+	_, err = svc.StartPlan(context.Background(), "../x", server.PlanDraftRequest{})
 	assert.ErrorIs(t, err, issueplan.ErrInvalidIdentifier)
 
 	svc.cfg.Agent.PlannerProfile = "missing"
-	_, err = svc.StartPlan(context.Background(), "ENG-1", "")
+	_, err = svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	assert.ErrorIs(t, err, issueplan.ErrNoPlanner)
 
 	svc.cfg.Agent.PlannerProfile = "planner"
@@ -194,7 +195,7 @@ func TestPlanServiceCancelledWhenDaemonContextEnds(t *testing.T) {
 	svc, _ := newTestPlanService(t, f)
 	ctx, cancel := context.WithCancel(context.Background())
 	svc.ctx = ctx
-	_, err := svc.StartPlan(context.Background(), "ENG-1", "")
+	_, err := svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	require.NoError(t, err)
 	cancel()
 	done := make(chan struct{})
@@ -215,7 +216,7 @@ func TestPlanServiceCancelledWhenDaemonContextEnds(t *testing.T) {
 func TestPlanServiceCloseStopsDrafts(t *testing.T) {
 	f := &planDraftFake{release: make(chan struct{})}
 	svc, _ := newTestPlanService(t, f)
-	_, err := svc.StartPlan(context.Background(), "ENG-1", "")
+	_, err := svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	require.NoError(t, err)
 	svc.Close()
 	assert.False(t, svc.running("ENG-1"), "Close returns once the draft has stopped")
@@ -228,10 +229,12 @@ func TestPlanServiceCloseStopsDrafts(t *testing.T) {
 type failingCreator struct {
 	*tracker.MemoryTracker
 	calls, failAt int
+	ins           []tracker.NewIssue // what each call asked for
 }
 
 func (f *failingCreator) CreateIssue(ctx context.Context, source string, in tracker.NewIssue) (*domain.Issue, error) {
 	f.calls++
+	f.ins = append(f.ins, in)
 	if f.calls == f.failAt {
 		return nil, errors.New("tracker down")
 	}
@@ -263,10 +266,12 @@ func newSplitService(t *testing.T, parentState string, backlog []string) (*planS
 
 // TestPlanServiceSplitCreatesSubIssuesWithBlockers: one sub-issue per step
 // in the first active state, independent steps blocked by nothing, a
-// dependent step blocked by its last dependency's sub-issue; the parent in
-// an active state moves to the backlog and gets a comment naming them.
+// dependent step blocked by its last dependency's sub-issue; with
+// agent.plan_split.parent_after_split: run the parent in an active state
+// moves to the backlog and gets a comment naming them.
 func TestPlanServiceSplitCreatesSubIssuesWithBlockers(t *testing.T) {
 	svc, fc := newSplitService(t, "Todo", []string{"Backlog"})
+	svc.cfg.Agent.PlanSplit.ParentAfterSplit = config.PlanSplitParentRun
 	p, err := svc.SplitPlan(context.Background(), "PAR-1", nil, true)
 	require.NoError(t, err)
 	assert.Equal(t, issueplan.StatusSplit, p.Status)
@@ -294,7 +299,7 @@ func TestPlanServiceSplitCreatesSubIssuesWithBlockers(t *testing.T) {
 
 	_, err = svc.SplitPlan(context.Background(), "PAR-1", nil, true)
 	assert.ErrorIs(t, err, issueplan.ErrNotDraft, "a finished split is not split again")
-	_, err = svc.StartPlan(context.Background(), "PAR-1", "")
+	_, err = svc.StartPlan(context.Background(), "PAR-1", server.PlanDraftRequest{})
 	assert.Error(t, err, "nor redrafted")
 }
 
@@ -321,10 +326,16 @@ func TestPlanServiceSplitResumesAfterAFailure(t *testing.T) {
 
 func TestPlanServiceSplitRefusals(t *testing.T) {
 	svc, _ := newSplitService(t, "Todo", nil)
+	svc.cfg.Agent.PlanSplit.ParentAfterSplit = config.PlanSplitParentRun
 	_, err := svc.SplitPlan(context.Background(), "PAR-1", nil, true)
 	assert.ErrorIs(t, err, issueplan.ErrParentActive, "an active parent with nowhere to move it")
 	_, err = svc.SplitPlan(context.Background(), "PAR-1", nil, false)
 	assert.ErrorIs(t, err, issueplan.ErrNoSplitState)
+
+	// #388: a held parent stays where it is, so it needs nowhere to go.
+	svc, _ = newSplitService(t, "Todo", nil)
+	_, err = svc.SplitPlan(context.Background(), "PAR-1", nil, true)
+	require.NoError(t, err, "hold (the default) splits an active parent with no backlog state")
 
 	svc, _ = newSplitService(t, "Backlog", []string{"Backlog"})
 	_, err = svc.store.Update("PAR-1", func(p *issueplan.Plan, _ bool) error {
@@ -352,7 +363,7 @@ func TestPlanServiceHandsThePlannerTheProjectContext(t *testing.T) {
 	svc.cfg.Memory = config.MemoryConfig{Enabled: true, TokenBudget: 800, PromptShareTokens: 4000}
 	svc.orch = orchestrator.New(svc.cfg, svc.tracker, nil, workspace.NewManager(svc.cfg))
 
-	_, err := svc.StartPlan(context.Background(), "ENG-1", "")
+	_, err := svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	require.NoError(t, err)
 	svc.wg.Wait()
 	require.Len(t, f.calls, 1)

@@ -132,6 +132,12 @@ type AutomationFilterConfig struct {
 	// these states (PRMergeableStates). Empty = transitions into or out of
 	// "dirty" (a merge conflict appearing or clearing).
 	MergeableStates []string
+	// RunOnBaseFailure (#390) lets a pr_check_completed rule run on a
+	// failing check that also fails on the base branch's head, or that
+	// ended for an infrastructure reason (cancelled, startup_failure,
+	// stale); the run sees trigger.base_also_failing. Off: such a check
+	// starts no run and the feed says why (pr_check_skipped).
+	RunOnBaseFailure bool
 }
 
 type AutomationPolicyConfig struct {
@@ -260,6 +266,7 @@ func parseAutomations(raw any) []AutomationConfig {
 				ReviewStates:      lowerAll(strSliceField(filter, "review_states", nil)),
 				ReviewAuthors:     strSliceField(filter, "review_authors", nil),
 				MergeableStates:   lowerAll(strSliceField(filter, "mergeable_states", nil)),
+				RunOnBaseFailure:  boolField(filter, "run_on_base_failure", false),
 			},
 			Policy: AutomationPolicyConfig{
 				// Gap §5.2 — `auto_switch` is the preferred YAML key for

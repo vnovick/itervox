@@ -2,6 +2,7 @@ package tracker
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/vnovick/itervox/internal/domain"
@@ -134,6 +135,134 @@ type NewIssue struct {
 	// a Linear "blocks" relation, the GitHub "Blocked by #N" body line, or
 	// the local tracker's blocked_by front matter.
 	BlockedBySource bool
+	// Assignees are set on the new issue, as the adapter reports them in
+	// domain.Issue.Assignees: Linear sets the first as its assignee (a user
+	// id), GitHub sends them as assignees (logins); the local tracker has
+	// no assignee and ignores them. Only an operator's plan split sets them
+	// (#388), to the parent's own assignees; a write made on an agent's
+	// behalf never does (#182).
+	Assignees []string
+	// ParentID makes the new issue a sub-issue of that issue (a tracker
+	// ID): Linear's parentId, a GitHub sub-issue. The local tracker has no
+	// sub-issues and ignores it. Linear holds a parent until its sub-issues
+	// are done; GitHub does not.
+	ParentID string
+	// BlocksID records the new issue as a blocker of that issue (a tracker
+	// ID), so the dispatch gate holds it until the new one is done: a Linear
+	// "blocks" relation (none when BlocksID is ParentID, whose sub-issues
+	// already hold it), a "Blocked by" entry in that GitHub issue's managed
+	// body line, or that local issue's blocked_by front matter.
+	BlocksID string
+}
+
+// The follow-up writes Tracker.CreateIssue makes after the issue exists
+// (#388): FollowUpError.Failed and IssueLinker.LinkIssue name them.
+const (
+	// FollowUpBlockedBySource is NewIssue.BlockedBySource.
+	FollowUpBlockedBySource = "blocked_by_source"
+	// FollowUpParent is NewIssue.ParentID.
+	FollowUpParent = "parent"
+	// FollowUpBlocks is NewIssue.BlocksID.
+	FollowUpBlocks = "blocks"
+)
+
+// FollowUps lists the follow-up writes in asks for.
+func (in NewIssue) FollowUps() []string {
+	var out []string
+	if in.BlockedBySource {
+		out = append(out, FollowUpBlockedBySource)
+	}
+	if strings.TrimSpace(in.ParentID) != "" {
+		out = append(out, FollowUpParent)
+	}
+	if strings.TrimSpace(in.BlocksID) != "" {
+		out = append(out, FollowUpBlocks)
+	}
+	return out
+}
+
+// FollowUpError is CreateIssue's (and LinkIssue's) error when the issue
+// exists but some of its follow-up writes failed: Failed names them, and
+// CreateIssue returns the issue beside it. Every requested write is
+// attempted; Err joins their errors.
+type FollowUpError struct {
+	Identifier string
+	Failed     []string
+	Err        error
+}
+
+func (e *FollowUpError) Error() string {
+	return e.Identifier + " exists but its " + strings.Join(e.Failed, ", ") + " write failed: " + e.Err.Error()
+}
+
+func (e *FollowUpError) Unwrap() error { return e.Err }
+
+// IssueLinker is an optional interface implemented by adapters that can
+// redo CreateIssue's follow-up writes for an issue that already exists, so
+// a plan split can finish a sub-issue whose blocker or parent link failed
+// (#388). It makes only the writes named in parts (FollowUp*), reading
+// what is already there first, so a write that did land is not made
+// twice; it returns a *FollowUpError naming the ones that still failed.
+type IssueLinker interface {
+	LinkIssue(ctx context.Context, issueID, sourceIssueID string, in NewIssue, parts []string) error
+}
+
+// LabelEditor is an optional interface implemented by adapters that can add
+// and remove labels on an issue that already exists, by name (#368): Linear
+// resolves each name to a label id among the issue's team and workspace
+// labels and sends one issueUpdate with addedLabelIds/removedLabelIds;
+// GitHub adds names to the issue and deletes each removed name from it; the
+// local tracker edits the issue file's labels. Callers type-assert Tracker
+// to LabelEditor (wrappers forward it) and treat a missing assertion as
+// "this tracker cannot edit labels".
+//
+// Contract for implementers: names compare ignoring case; the edit is
+// idempotent (adding a label the issue has, or removing one it lacks,
+// changes nothing and is not an error); labels are named, never created —
+// an add whose label the tracker does not have returns a
+// *LabelNotFoundError before anything is written, so a transition never
+// removes a label without adding its replacement.
+type LabelEditor interface {
+	EditIssueLabels(ctx context.Context, issueID string, add, remove []string) error
+}
+
+// LabelNotFoundError is EditIssueLabels' error when a label to add does not
+// exist in the tracker.
+type LabelNotFoundError struct {
+	Adapter string
+	Labels  []string
+}
+
+func (e *LabelNotFoundError) Error() string {
+	return e.Adapter + ": label(s) not found: " + strings.Join(e.Labels, ", ")
+}
+
+// EditLabelNames applies add and remove to have, by name ignoring case: the
+// result keeps have's order and spelling, drops the removed names and
+// appends the added ones it lacks. changed reports whether it differs.
+func EditLabelNames(have, add, remove []string) (out []string, changed bool) {
+	fold := func(list []string, s string) bool {
+		for _, v := range list {
+			if strings.EqualFold(strings.TrimSpace(v), strings.TrimSpace(s)) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, h := range have {
+		if fold(remove, h) && !fold(add, h) {
+			changed = true
+			continue
+		}
+		out = append(out, h)
+	}
+	for _, a := range add {
+		if a = strings.TrimSpace(a); a != "" && !fold(out, a) {
+			out = append(out, a)
+			changed = true
+		}
+	}
+	return out, changed
 }
 
 // Tracker is the interface all tracker adapters must implement.

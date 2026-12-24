@@ -41,6 +41,12 @@ type Event struct {
 	CheckName   string
 	Conclusion  string
 	CompletedAt time.Time
+	// BaseAlsoFailing / BaseSHA (#390): for a failing check, the same check
+	// read on the head of the PR's base branch (BaseSHA) fails too. False
+	// when it passes there, has not run, is still running, or could not be
+	// read: the event is then judged as before.
+	BaseAlsoFailing bool
+	BaseSHA         string
 	// ReviewSubmitted.
 	ReviewID     string
 	ReviewAuthor string
@@ -91,6 +97,11 @@ type Config struct {
 // persisted dedup drops the repeats.
 type Watcher struct {
 	cfg Config
+	// now is the clock (tests).
+	now func() time.Time
+	// baseChecks caches the checks read on a base branch head (#390), by
+	// lower-case "host/owner/repo@sha", for baseCheckTTL.
+	baseChecks map[string]baseCheckRead
 
 	mu  sync.Mutex
 	prs map[string]*prState // key: lower-case PR URL
@@ -110,6 +121,9 @@ type prState struct {
 	headSHA   string
 	branch    string
 	mergeable string
+	// baseRef is the PR's base branch (#390), from the poll's PR read or a
+	// webhook delivery; read once when unknown.
+	baseRef string
 	// emittedHead / emittedMergeable: what was last emitted as
 	// Synchronized / MergeableChanged.
 	emittedHead      string
@@ -120,7 +134,7 @@ type prState struct {
 
 // New returns a Watcher.
 func New(cfg Config) *Watcher {
-	return &Watcher{cfg: cfg, prs: map[string]*prState{}}
+	return &Watcher{cfg: cfg, prs: map[string]*prState{}, now: time.Now, baseChecks: map[string]baseCheckRead{}}
 }
 
 // managedByURL returns the managed PRs keyed by lower-case URL.
@@ -224,6 +238,9 @@ func (w *Watcher) pollPR(ctx context.Context, m Managed, kinds map[string]bool) 
 		return
 	}
 	st.headSHA, st.branch, st.mergeable = pr.Head.SHA, pr.Head.Ref, pr.MergeableState
+	if pr.Base.Ref != "" {
+		st.baseRef = pr.Base.Ref
+	}
 	if pr.Number > 0 {
 		st.number = pr.Number
 	}
@@ -249,7 +266,7 @@ func (w *Watcher) pollPR(ctx context.Context, m Managed, kinds map[string]bool) 
 		out = append(out, w.pollReviews(ctx, st, m, base)...)
 	}
 	for _, ev := range out {
-		w.cfg.Emit(ctx, ev)
+		w.emit(ctx, ev)
 	}
 }
 

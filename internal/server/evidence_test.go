@@ -243,3 +243,19 @@ func TestProvideAndDismissInputRecordTheCaller(t *testing.T) {
 	assert.Equal(t, []string{"ENG-1:yes"}, g.agent, "an agent relay never carries a person's actor")
 	assert.Empty(t, c.via, "the actor path replaces the via-only path")
 }
+
+// TestEvidenceForScopeLeavesSharedLabelTransitionsAlone (#368): the
+// per-scope copy fills nil label lists in its own copy; the caller's
+// report (shared between requests) is never written.
+func TestEvidenceForScopeLeavesSharedLabelTransitionsAlone(t *testing.T) {
+	at := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	shared := EvidenceReport{Identifier: "ENG-1", LabelTransitions: []EvidenceLabelTransition{
+		{At: at, State: "Done", Outcome: "applied", Added: []string{"itervox-built"}}}}
+	out := evidenceForScope(shared, apitokens.ScopeViewer, nil)
+	require.Len(t, out.LabelTransitions, 1)
+	assert.Equal(t, []string{}, out.LabelTransitions[0].Removed, "every list non-nil")
+	assert.Nil(t, shared.LabelTransitions[0].Removed, "the shared report is unchanged")
+	out.LabelTransitions[0].Added[0] = "changed"
+	assert.Equal(t, "itervox-built", shared.LabelTransitions[0].Added[0], "no slice is shared")
+	assert.Equal(t, []EvidenceLabelTransition{}, evidenceForScope(EvidenceReport{}, apitokens.ScopeViewer, nil).LabelTransitions)
+}

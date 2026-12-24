@@ -7,6 +7,8 @@ import { authedFetch } from '../../../../auth/authedFetch';
 import { render } from '../../../../test/render';
 import { makeSnapshot } from '../../../../test/fixtures/snapshots';
 import { useUIStore } from '../../../../store/uiStore';
+import { useItervoxStore } from '../../../../store/itervoxStore';
+import { useToastStore } from '../../../../store/toastStore';
 import { useNewTaskUrlOpen } from '../../../../hooks/useUrlState';
 import { NewTaskForm } from '../NewTaskForm';
 import { NewTaskDialog } from '../NewTaskDialog';
@@ -38,6 +40,8 @@ interface Call {
   body: unknown;
 }
 let calls: Call[] = [];
+// Whether the daemon has a planner (GET /api/v1/task-templates → planner).
+let planner = false;
 let createResponse: { status: number; body: unknown } = {
   status: 201,
   body: { identifier: 'TASK-1', title: 'x', state: 'Todo', local: true, started: false },
@@ -57,7 +61,7 @@ function setup(localTasks = true) {
     const method = init?.method ?? 'GET';
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     calls.push({ url, method, body });
-    if (url === '/api/v1/task-templates') return json(200, { ...templates, localTasks });
+    if (url === '/api/v1/task-templates') return json(200, { ...templates, localTasks, planner });
     if (url === '/api/v1/playbooks')
       return json(200, {
         enabled: true,
@@ -73,6 +77,7 @@ const snapshot = makeSnapshot({ availableProfiles: ['implementer', 'reviewer'] }
 const posts = () => calls.filter((c) => c.url === '/api/v1/tasks' && c.method === 'POST');
 
 beforeEach(() => {
+  planner = false;
   createResponse = {
     status: 201,
     body: { identifier: 'TASK-1', title: 'x', state: 'Todo', local: true, started: false },
@@ -116,6 +121,54 @@ describe('NewTaskForm (#251)', () => {
       where: 'local',
       start: false,
     });
+  });
+
+  it('create and plan asks the daemon to hold the task and plan it, then opens its Plan tab', async () => {
+    // Needs a daemon with a planner; a backlog state is optional (without
+    // one the daemon holds the task in an active state).
+    const { unmount } = render(<NewTaskForm onDone={vi.fn()} />, {
+      snapshot: { ...snapshot, capabilities: ['issue_plan'], backlogStates: ['Backlog'] },
+    });
+    expect(await screen.findByRole('button', { name: 'Create and plan' })).toBeDisabled();
+    unmount();
+    planner = true;
+
+    createResponse = {
+      status: 201,
+      body: {
+        identifier: 'TASK-1',
+        title: 'x',
+        state: 'Backlog',
+        local: true,
+        started: false,
+        planning: false,
+        planError: 'no planner is configured',
+      },
+    };
+    const onDone = vi.fn();
+    render(<NewTaskForm onDone={onDone} />, {
+      snapshot: { ...snapshot, capabilities: ['issue_plan'], backlogStates: [] },
+    });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), {
+      target: { value: 'Add parser tests' },
+    });
+    const planButton = screen.getByRole('button', { name: 'Create and plan' });
+    await waitFor(() => {
+      expect(planButton).toBeEnabled();
+    });
+    fireEvent.click(planButton);
+    await waitFor(() => {
+      expect(onDone).toHaveBeenCalled();
+    });
+    // One request: the daemon holds the task and starts the draft itself.
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0]?.body).toMatchObject({ title: 'Add parser tests', start: false, plan: true });
+    expect(calls.some((c) => c.url.includes('/plan'))).toBe(false);
+    expect(useItervoxStore.getState().selectedIdentifier).toBe('TASK-1');
+    expect(useUIStore.getState().issuePlanFor).toBe('TASK-1');
+    expect(
+      useToastStore.getState().toasts.some((t) => t.message.includes('no planner is configured')),
+    ).toBe(true);
   });
 
   it('create and start sends start, the tracker choice and the options', async () => {

@@ -71,7 +71,7 @@ func (h *Handler) Run(ctx context.Context) {
 				h.watcher.deliverOutcome(ctx, ev)
 				continue
 			}
-			h.watcher.cfg.Emit(ctx, ev)
+			h.watcher.emit(ctx, ev)
 		}
 	}
 }
@@ -151,6 +151,11 @@ type whPR struct {
 		SHA string `json:"sha"`
 		Ref string `json:"ref"`
 	} `json:"head"`
+	// Base is the PR's base branch (#390: its head's checks are read for a
+	// failing check).
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
 	// Merged / MergedAt / ClosedAt: a "closed" delivery's outcome.
 	Merged   bool       `json:"merged"`
 	MergedAt *time.Time `json:"merged_at"`
@@ -279,6 +284,9 @@ func (w *Watcher) notePR(st *prState, pr whPR) {
 	}
 	if pr.Number > 0 {
 		st.number = pr.Number
+	}
+	if pr.Base.Ref != "" {
+		st.baseRef = pr.Base.Ref
 	}
 }
 

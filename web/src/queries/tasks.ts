@@ -55,17 +55,48 @@ export function useCreateTask() {
       });
       return TaskCreateResultSchema.parse(data);
     },
-    onSuccess: (res) => {
+    onSuccess: (res, req) => {
       useToastStore
         .getState()
-        .addToast(
-          res.started
-            ? `Created ${res.identifier}; dispatch requested.`
-            : `Created ${res.identifier} in ${res.state}.`,
-          'success',
-        );
+        .addToast(createdText(res, req.plan === true), res.planError ? 'info' : 'success');
       void useItervoxStore.getState().refreshSnapshot();
       void queryClient.invalidateQueries({ queryKey: ISSUES_KEY });
+    },
+  });
+}
+
+/** The toast a created task gets. */
+export function createdText(res: TaskCreateResult, plan: boolean): string {
+  if (plan && res.planning)
+    return `Created ${res.identifier}; planning started. Answer the planner on its Plan tab.`;
+  if (plan) {
+    return `Created ${res.identifier}; it waits for a plan, but drafting did not start${res.planError ? `: ${res.planError}` : ''}. Draft it from its Plan tab.`;
+  }
+  if (res.started) return `Created ${res.identifier}; dispatch requested.`;
+  return `Created ${res.identifier} in ${res.state}.`;
+}
+
+/**
+ * POST /api/v1/tasks/{identifier}/skip-plan: a task created with "Create
+ * and plan" starts without one.
+ */
+export function useSkipTaskPlan() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (identifier: string) => {
+      await apiRequest(`/api/v1/tasks/${encodeURIComponent(identifier)}/skip-plan`, {
+        op: 'start without a plan',
+        method: 'POST',
+        json: {},
+      });
+    },
+    onSuccess: (_data, identifier) => {
+      useToastStore.getState().addToast(`${identifier} starts without a plan.`, 'success');
+      void queryClient.invalidateQueries({ queryKey: ISSUE_KEY(identifier) });
+      void useItervoxStore.getState().refreshSnapshot();
+    },
+    onError: (err) => {
+      toastError(err, 'The task could not be started.');
     },
   });
 }

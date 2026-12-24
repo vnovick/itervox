@@ -30,6 +30,15 @@ const ITEMS: &[(&str, &str, &str)] = &[
 /// The id of the Go menu's New Task… item (a separator goes before it).
 pub const GO_NEW_TASK_ID: &str = "itervox-go-new-task";
 
+/// The Go menu's last item, Reload Page: reloads the focused window's
+/// dashboard. A webview has no reload of its own, so without it a page
+/// that stopped updating could only be fixed by closing the window. Not a
+/// page, so not in [`ITEMS`] (whose drift test matches the sidebar).
+pub const GO_RELOAD_ID: &str = "itervox-go-reload";
+/// Reload Page's label and accelerator.
+pub const GO_RELOAD_LABEL: &str = "Reload Page";
+pub const GO_RELOAD_ACCEL: &str = "CmdOrCtrl+R";
+
 /// The Go menu's items: (id, label).
 pub fn go_menu_items() -> Vec<(String, String)> {
     ITEMS
@@ -87,6 +96,8 @@ mod tests {
         // Other menus' ids are not Go items.
         assert_eq!(go_menu_path("itervox-rail-new-task"), None);
         assert_eq!(go_menu_path("itervox-go-"), None);
+        // Reload Page is not a page.
+        assert_eq!(go_menu_path(GO_RELOAD_ID), None);
         assert_eq!(go_menu_path("open-dashboard"), None);
         // No id collides with the Projects menu's ids.
         for (id, _, _) in crate::rail::menu_items(&crate::rail::test_rail(&["a", "b"])) {

@@ -4,15 +4,17 @@ import { useScopeAllows } from '../../../hooks/useCallerScope';
 import { useDiscardPlan, useDraftPlan } from '../../../queries/plan';
 import { plainButtonClass } from '../../ui/button/buttonRecipe';
 import { ConfirmButton } from '../../ui/button/ConfirmButton';
+import { Composer } from '../composer/Composer';
+import { useAttachmentDrafts } from '../composer/useAttachmentDrafts';
 
 const SECONDARY = plainButtonClass('secondary', 'sm', { pill: true });
 const PRIMARY = plainButtonClass('primary', 'sm', { pill: true });
-/** The daemon's cap on the operator's guidance note. */
-const NOTE_MAX = 4096;
+/** The daemon's cap on the operator's guidance note (issueplan.MaxNoteBytes). */
+const NOTE_MAX = 16 * 1024;
 
 /**
- * The plan's actions: Draft plan / Redraft (with an optional guidance note
- * for the planner), Approve & dispatch, Split into sub-issues (one tracker
+ * The plan's actions: Draft plan / Redraft (a fresh conversation, with an
+ * optional guidance note and files for the planner), Approve & dispatch, Split into sub-issues (one tracker
  * issue per step; Continue split after a partial one) and Discard. Approve
  * is enabled only for a draft and an operator token; viewers see it
  * disabled and nothing else. A split plan is not redrafted or approved.
@@ -39,6 +41,8 @@ export function PlanActions({
   const discard = useDiscardPlan(identifier);
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState('');
+  const files = useAttachmentDrafts();
+  const noteTooLong = new TextEncoder().encode(note).length > NOTE_MAX;
   const status = plan?.status;
   const drafting = status === 'drafting';
   const split = status === 'split';
@@ -50,11 +54,13 @@ export function PlanActions({
   const hotspotSteps = plan?.steps.filter((s) => s.hotspots.length > 0).length ?? 0;
 
   const startDraft = () => {
+    if (files.busy || noteTooLong) return;
     draft.mutate(
-      { note },
+      { note, attachments: files.ids },
       {
         onSuccess: () => {
           setNote('');
+          files.clear();
           setNoteOpen(false);
         },
       },
@@ -75,7 +81,12 @@ export function PlanActions({
             <button
               type="button"
               className={SECONDARY}
-              disabled={draft.isPending}
+              disabled={draft.isPending || files.busy || noteTooLong}
+              title={
+                plan && plan.rounds.length > 0
+                  ? 'Start the conversation over with a fresh draft'
+                  : undefined
+              }
               onClick={startDraft}
             >
               {draft.isPending ? 'Starting…' : plan ? 'Redraft' : 'Draft plan'}
@@ -135,16 +146,15 @@ export function PlanActions({
           <label htmlFor={`plan-note-${identifier}`} className="field-label">
             Guidance for the planner (optional)
           </label>
-          <textarea
+          <Composer
             id={`plan-note-${identifier}`}
             value={note}
-            maxLength={NOTE_MAX}
             rows={3}
-            onChange={(e) => {
-              setNote(e.target.value);
-            }}
+            drafts={files}
+            invalid={noteTooLong}
+            onChange={setNote}
+            onSubmit={startDraft}
             placeholder="e.g. keep the change inside the Jira client"
-            className="border-theme-line bg-theme-bg-elevated text-theme-text placeholder:text-theme-muted focus:ring-theme-accent w-full rounded-lg border px-2 py-1.5 text-xs focus:ring-1 focus:outline-none"
           />
         </div>
       )}

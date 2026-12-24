@@ -35,6 +35,12 @@ type MemoryTracker struct {
 	goalChains      map[string]domain.GoalChain
 	projectCtxCalls int
 	goalChainCalls  int
+
+	// labelEdits counts EditIssueLabels calls that changed an issue;
+	// labelEditErr fails EditIssueLabels alone (FailLabelEdits).
+	labelEdits     int
+	labelEditCalls int
+	labelEditErr   error
 }
 
 // NewMemoryTracker constructs a MemoryTracker with the given issues and state config.
@@ -274,6 +280,8 @@ func (m *MemoryTracker) FindCommentByKey(_ context.Context, issueID, key string)
 // lower-cased, as the real adapters report them, and BlockedBySource adds
 // the source issue as a blocker, with the source's
 // identifier and state as they are at creation (a test tracker's snapshot).
+// in.Assignees are stored; in.BlocksID adds the new issue to that issue's
+// blockers the same way; in.ParentID is not kept.
 func (m *MemoryTracker) CreateIssue(_ context.Context, sourceIssueID string, in NewIssue) (*domain.Issue, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -308,6 +316,16 @@ func (m *MemoryTracker) CreateIssue(_ context.Context, sourceIssueID string, in 
 		// Like Linear's follow-up: the source issue's project and team.
 		issue.ProjectSlug, issue.TeamID, issue.TeamKey = source.ProjectSlug, source.TeamID, source.TeamKey
 	}
+	for _, a := range in.Assignees {
+		if a = strings.TrimSpace(a); a != "" && !slices.Contains(issue.Assignees, a) {
+			issue.Assignees = append(issue.Assignees, a)
+		}
+	}
+	if blocks := strings.TrimSpace(in.BlocksID); blocks != "" {
+		// Like the local tracker: the new issue joins that issue's
+		// blockers, with its identifier and state at creation.
+		m.addBlockerLocked(blocks, id, identifier, in.State)
+	}
 	if in.BlockedBySource {
 		srcID := sourceIssueID
 		ref := domain.BlockerRef{ID: &srcID}
@@ -326,6 +344,57 @@ func (m *MemoryTracker) CreateIssue(_ context.Context, sourceIssueID string, in 
 func (m *MemoryTracker) UpdateIssueState(_ context.Context, issueID, stateName string) error {
 	m.SetIssueState(issueID, stateName)
 	return nil
+}
+
+var _ LabelEditor = (*MemoryTracker)(nil)
+
+// EditIssueLabels implements LabelEditor on the in-memory issue (#368). An
+// injected error fails it, like every other call; LabelEdits counts the
+// calls that changed something.
+func (m *MemoryTracker) EditIssueLabels(_ context.Context, issueID string, add, remove []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.labelEditCalls++
+	if m.injectedError != nil {
+		return m.injectedError
+	}
+	if m.labelEditErr != nil {
+		return m.labelEditErr
+	}
+	for i := range m.issues {
+		if m.issues[i].ID == issueID {
+			out, changed := EditLabelNames(m.issues[i].Labels, add, remove)
+			if changed {
+				m.issues[i].Labels = out
+				m.labelEdits++
+			}
+			return nil
+		}
+	}
+	return &NotFoundError{Adapter: "memory", Identifier: issueID}
+}
+
+// FailLabelEdits makes EditIssueLabels return err (nil: succeed again),
+// leaving every read working.
+func (m *MemoryTracker) FailLabelEdits(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.labelEditErr = err
+}
+
+// LabelEditCalls reports every EditIssueLabels call, a no-op or failed
+// one included (a duplicate write shows here, not in LabelEdits).
+func (m *MemoryTracker) LabelEditCalls() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.labelEditCalls
+}
+
+// LabelEdits reports how many EditIssueLabels calls changed an issue.
+func (m *MemoryTracker) LabelEdits() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.labelEdits
 }
 
 // SetIssueBranch updates the BranchName field on the in-memory issue.
@@ -431,3 +500,53 @@ func issueNumericSuffix(value, prefix string) int {
 // signature drift would silently demote every test to the per-issue fallback,
 // and the batching tests would still pass while asserting nothing.
 var _ DetailBatcher = (*MemoryTracker)(nil)
+
+// addBlockerLocked adds a blocker ref to issue id unless it has it. Caller
+// holds mu.
+func (m *MemoryTracker) addBlockerLocked(id, blockerID, blockerIdent, blockerState string) {
+	for i := range m.issues {
+		if m.issues[i].ID != id {
+			continue
+		}
+		for _, b := range m.issues[i].BlockedBy {
+			if b.ID != nil && *b.ID == blockerID {
+				return
+			}
+		}
+		bid, bident, bst := blockerID, blockerIdent, blockerState
+		m.issues[i].BlockedBy = append(m.issues[i].BlockedBy, domain.BlockerRef{ID: &bid, Identifier: &bident, State: &bst})
+		return
+	}
+}
+
+// LinkIssue implements IssueLinker: blocked_by_source and blocks are added
+// unless present; a parent is not kept.
+func (m *MemoryTracker) LinkIssue(_ context.Context, issueID, sourceIssueID string, in NewIssue, parts []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	find := func(id string) *domain.Issue {
+		for i := range m.issues {
+			if m.issues[i].ID == id {
+				return &m.issues[i]
+			}
+		}
+		return nil
+	}
+	self := find(issueID)
+	if self == nil {
+		return &NotFoundError{Adapter: "memory", Identifier: issueID}
+	}
+	for _, part := range parts {
+		switch part {
+		case FollowUpBlockedBySource:
+			if src := find(sourceIssueID); src != nil {
+				m.addBlockerLocked(issueID, src.ID, src.Identifier, src.State)
+			}
+		case FollowUpBlocks:
+			if b := strings.TrimSpace(in.BlocksID); b != "" {
+				m.addBlockerLocked(b, self.ID, self.Identifier, self.State)
+			}
+		}
+	}
+	return nil
+}

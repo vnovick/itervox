@@ -66,6 +66,8 @@ export const automationFormSchema = z
     reviewStates: z.array(z.string().min(1)),
     reviewAuthors: z.array(z.string().min(1)),
     mergeableStates: z.array(z.string().min(1)),
+    // #390 — pr_check_completed only.
+    runOnBaseFailure: z.boolean().optional(),
     // CORE-047 round 2: raw values from a newer daemon, read-only in the form
     // and restored on save (automationDefToWire).
     unknownFields: z.custom<AutomationUnknownFields>().optional(),
@@ -169,6 +171,7 @@ export function automationValuesFromDef(automation: AutomationDef): AutomationFo
         : '',
     moveToState: automation.policy?.moveToState ?? '',
     ...prEventFilterValues(automation.filter),
+    runOnBaseFailure: automation.filter?.runOnBaseFailure ?? false,
     unknownFields: automation.unknownFields,
   };
 }
@@ -203,6 +206,9 @@ export function automationDefFromValues(values: AutomationFormValues): Automatio
     if (values.bodyRegex) filter.bodyRegex = values.bodyRegex;
   }
   Object.assign(filter, prEventFilterFromValues(values.triggerType, values));
+  if (values.triggerType === 'pr_check_completed' && values.runOnBaseFailure) {
+    filter.runOnBaseFailure = true; // #390
+  }
 
   return {
     id: values.id.trim(),

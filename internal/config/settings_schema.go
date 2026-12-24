@@ -77,6 +77,7 @@ var sectionInfo = map[string][2]string{
 	"hub":          {"Hub", "The machine's itervox hub: one URL for every project (#228). Read at startup."},
 	"knowledge":    {"Knowledge", "The project brief: per-project context from the tracker, approved by a person, given to runs as untrusted data. Read at startup."},
 	"memory":       {"Memory", "Managed memory: the `## Memory` block, how entries are ranked (BM25, optional embeddings) and lesson proposals (#202, #203). Read at load time."},
+	"needs_person": {"Needs a person", "Items a run leaves for a person without pausing its issue (#387): the kinds the <!-- itervox:needs-person kind=\"...\" --> marker may name, and whom each is for. Read at load time."},
 	"packs":        {"Packs", "The installed packs this project enables (itervox pack enable): profiles, playbooks and rules with a permissions envelope."},
 	"polling":      {"Polling", "How often the tracker is polled."},
 	"pr_lanes":     {"PR lanes", "Groups of automations that share a pull request (#389): one run per pull request at a time, events coalesced into one run, rounds counted per kind and capped. Each lane: id and automations (required; rules with a pr_check_completed, pr_synchronized, pr_review_submitted, pr_mergeable_changed, cron or tracker_comment_added trigger), concurrency (per_pr), coalesce (true), coalesce_window_seconds (60), once_per_head (true), max_rounds (a number, or {\"default\": n, \"per_kind\": {\"<kind>\": n}}; 0 is unlimited) and on_cap (needs_person). Read at load time."},
@@ -218,6 +219,16 @@ func ValidateSettingValue(key string, value any) error {
 	}
 	if n, isNum := asFloat(value); isNum && f.Maximum != nil && n > *f.Maximum {
 		return fmt.Errorf("config: %s: %v is above the maximum %v", key, value, *f.Maximum)
+	}
+	if key == "needs_person.kinds" { // #387: the loader's own checks, so a bad save is refused up front
+		if _, err := parseNeedsPersonConfig(map[string]any{"kinds": value}); err != nil {
+			return err
+		}
+	}
+	if key == "hub.slack.mentions" || key == "hub.slack.topic_mentions" || key == "hub.slack.reply_broadcast" { // #376: refused up front
+		if _, err := parseHubSlackConfig(map[string]any{strings.TrimPrefix(key, "hub.slack."): value}); err != nil {
+			return err
+		}
 	}
 	if f.Items == "" {
 		return nil

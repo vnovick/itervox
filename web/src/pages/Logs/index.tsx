@@ -1,3 +1,4 @@
+import { downloadText } from '../../utils/downloadText';
 import { useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import PageMeta from '../../components/common/PageMeta';
@@ -208,13 +209,7 @@ export default function Logs() {
 
   const handleExport = () => {
     const text = entries.map((e) => `${e.time ? `[${e.time}] ` : ''}${e.message}`).join('\n');
-    const blob = new Blob([text], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `logs-${selectedId}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadText(`logs-${selectedId}.txt`, text);
   };
 
   const activeCount = sortedIssues.filter((i) => i.orchestratorState !== 'idle').length;

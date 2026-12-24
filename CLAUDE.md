@@ -258,7 +258,22 @@ only the event loop mutates them.
   cmd/itervox's `planChecksSource`), never from that file, which the agent
   can delete or edit. The planner's prompt gets the brief,
   memory and playbook from `Orchestrator.PlannerContextFor` (caller's
-  goroutine; memory use is not recorded).
+  goroutine; memory use is not recorded), and a task's instructions and
+  files from the task book (`TaskSpec`, `TaskAttachments`).
+  The approvals are seeded and synced whatever the labels say: a task
+  created with "Create and plan" (`TaskRequest.Plan`) is held too. It is
+  created in the first of `tracker.backlog_states` when there is one (the
+  plan's approval moves it to an active state, `SkipTaskPlan` moves it
+  before releasing it, off the loop), else in the first active state.
+  `State.PlanFirstTasks` is the gate's copy of the task specs' `PlanFirst`
+  (the record, persisted with the specs): seeded at Run start, set by
+  `CreateTask` and cleared by `SkipTaskPlan` only through
+  `EventTaskPlanFirst` (a blocking send before the create ends, so no tick
+  starts the task first), and cleared by `startRun` when the task's first
+  worker run starts. A plan is a conversation (`Plan.Rounds`, the plan
+  file is the record): `ContinuePlan` appends the operator's answers,
+  message and files as a round and drafts the next revision off the loop
+  with the plan so far and every round; nothing of it is `State`.
 - `StackOnReviewState` (tick snapshot of `tracker.completion_state` when
   `dependencies.stacked_prs` is on) and `StackUnavailable` are event-loop
   state. An issue whose only unresolved blocker is in review is admitted
@@ -363,6 +378,17 @@ only the event loop mutates them.
   running: the restack is never run under an agent, so it is deferred to the
   first dependency audit that finds the issue idle (dropped if it is blocked
   again). Event-loop state, session-scoped, not persisted.
+- **Attachments** (`internal/attachments`, files attached to a task or a
+  plan round) are NOT `State`: a store under
+  `.itervox/runtime/attachments/` with its own lock, one instance shared by
+  the server, the plan service and the orchestrator
+  (`SetAttachmentStore`). An upload is staged (`POST /api/v1/attachments`,
+  type from the bytes) and claimed by the request that names it
+  (`CreateTask` checks every id before the issue exists). The worker
+  (`deliverAttachments`, worker goroutine) and the planner copy the
+  issue's files into `.itervox/attachments/` of their directory through an
+  `os.Root` (`attachments.Store.Deliver` → `atomicfs.WriteFileInRoot`,
+  which `writeWorktreeFile` uses too) and add it to `.git/info/exclude`.
 - **Patches only (`push: daemon`)** is worker-side, not State: `daemonPush`
   (internal/orchestrator/patch_out.go) runs on the worker after the verify
   gate, pushes by SHA through `workspace.PushRef` (gitexec), and reaches the
@@ -511,16 +537,40 @@ only the event loop mutates them.
   terminal.
 - `NeedsPerson` (#389) holds the items that wait on a person without
   pausing their issue (dispatch never reads them), keyed by (issue, kind,
-  text hash, head). Their only source is a PR lane's round cap, with a
-  sentence the daemon writes; an agent's run cannot raise one (#387's
-  run-output marker is not implemented). `raiseNeedsPerson` dedupes and
-  emits the `needs_person` feed event (hub kind `needs_person`); cleared by a
-  new head on the PR or the issue turning terminal. `EventDismissNeedsPerson`
-  (`DismissNeedsPerson` from
+  text hash, head). Two sources: a PR lane's round cap (a sentence the
+  daemon writes), and a run's output (#387): the worker parses the
+  `<!-- itervox:needs-person kind="..." -->` marker from each turn's final
+  message (`agent.ParseNeedsPersonMarkers`, strict, bounded; kind through
+  `needs_person.kinds`, load-time, NOT in the cfgMu allowlist; text
+  redacted), records it on the run handle (`addRunNeedsPerson`), hands the
+  turn's first item to `after_run` (`ITERVOX_NEEDS_PERSON_KIND` / `_TEXT`)
+  and its exit carries them (`RunEntry.NeedsPerson`); the exit handler's
+  `raiseRunNeedsPerson` keys them to the PR head the worker measured. The
+  fallback input detector strips the marker, so the item never pauses the
+  issue. `raiseNeedsPerson` dedupes and emits the `needs_person` feed event
+  (hub kind `needs_person`, payload `mention` from `needs_person.kinds`,
+  never the text); cleared by a new head on the PR (lane, a later run's
+  exit, a `pr_synchronized` claim: `clearRunNeedsPersonForPR`) or the issue
+  turning terminal. `EventDismissNeedsPerson` (`DismissNeedsPerson` from
   `POST /api/v1/issues/{identifier}/needs-person/{key}/dismiss`, operator)
-  only sets `DismissedAt`: the item is shown nowhere but keeps its key, so
-  the same item is not raised again for that head. Bounded (200, dismissed
-  items dropped first), persisted to
+  only sets `DismissedAt`; `EventAnswerNeedsPerson` (`AnswerNeedsPerson`
+  from `POST …/needs-person/{key}/answer`, operator) keeps the answer on the
+  item (`Answer`, persisted) and posts it as a managed comment; `AnsweredAt`
+  is set only when the post succeeded (outbox enqueue at once; the direct
+  sink posts on a `commentWg` goroutine and reports
+  hands its outcome over exactly once (`handOverNeedsPersonOutcome`): into
+  a mailbox under `needsPersonMu` that the loop drains (a best-effort
+  `EventNeedsPersonAnswerPosted` nudge, and every `startTick`), never a
+  channel send raced against shutdown; Run, after the exit collection and
+  before its final flush, waits (within the grace) for the posts
+  (`needsPersonPostsWg`), takes the mailbox and sets `needsPersonLoopGone`
+  in one step (`settleNeedsPersonAnswersAtStop`); a post that outlives that
+  waits for `loopExited` and settles the ledger itself under
+  `needsPersonMu`. `AnswerPending` meanwhile; a pending item left on disk
+  reloads as failed). A failed post leaves `AnswerError` and the item
+  shown, to be answered again. A
+  hidden item keeps its key, so the same item is not raised again for that
+  head. Bounded (200, hidden items dropped first), persisted to
   `needs_person.json` by the ledger writer; the snapshot lists them
   (`needsPerson`) and the Needs you lane shows each as a `needs-person` row.
 - `PROutcomes` (cost and outcome visibility) is the PR outcome ledger, per PR
@@ -966,9 +1016,9 @@ front-matter key is reported as a conflict.
 
 - **Layered sections** (`config.LayeredSections`): `agent`, `automations`
   (a list section, `config.ListSections`: a file sets the whole list),
-  `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `packs` and
-  `pr_lanes` (#389; list sections too), `polling`, `related`, `server`,
-  `tracker`, `workspace`.
+  `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `needs_person`
+  (#387), `packs` and `pr_lanes` (#389; list sections too), `polling`,
+  `related`, `server`, `tracker`, `workspace`.
   Every key the loader reads in them has a `config.SettingFields` entry (the
   published schema and the Settings page come from it; the schema tests fail
   otherwise — regenerate with `make settings-schema`).
@@ -1324,6 +1374,10 @@ egress (network egress for isolation: process — the per-run allowlist
 apitokens (stored API tokens + scopes, #214 — imports atomicfs and
            filelock only; used by server, hub and cmd/itervox)
 
+attachments (files attached to tasks and plan rounds: staging, claim,
+             delivery into a run's folder through os.Root — imports
+             atomicfs only; used by orchestrator, server and cmd/itervox)
+
 memory (managed memory files, BM25/hybrid selection and the `## Memory`
         block — imports atomicfs, config, logging, metrics; imported by
         orchestrator, server, related, answers and cmd/itervox)
@@ -1426,7 +1480,7 @@ guardrails (agent shims, pre-push hook, approval broker, `itervox hook`
             procgroup; never orchestrator or server)
 
 orchestrator (single-goroutine state machine — imports agent, agentactions,
-              answers, atomicfs, attest, config, depsanalysis, domain, egress, extsessions, guardrails,
+              answers, atomicfs, attachments, attest, config, depsanalysis, domain, egress, extsessions, guardrails,
               knowledge, logbuffer, logging, memory, metrics, outbox, playbook, prdetector,
               procgroup, prompt, related, rules, sysmon, tracker, workspace)
 
@@ -1435,7 +1489,7 @@ prwatch (GitHub PR events for managed PRs: webhook handler + conditional-
 
 app (EnrichIssue business logic — imports domain, tracker; playbook for the card, #218)
 
-server (HTTP API — imports domain, config, apitokens, guardrails, knowledge, logging, memory, rules)
+server (HTTP API — imports domain, config, apitokens, attachments, guardrails, knowledge, logging, memory, rules)
 
 mcpserver (`itervox mcp` stdio MCP server — an HTTP client of the daemon's
            API; imports apitokens and logging only, never orchestrator)

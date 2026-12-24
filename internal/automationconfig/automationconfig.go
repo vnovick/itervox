@@ -40,6 +40,7 @@ func ConfigsFromDefinitions(defs []automationdef.Definition) []config.Automation
 				ReviewStates:      cloneOrNil(def.Filter.ReviewStates),
 				ReviewAuthors:     cloneOrNil(def.Filter.ReviewAuthors),
 				MergeableStates:   cloneOrNil(def.Filter.MergeableStates),
+				RunOnBaseFailure:  def.Filter.RunOnBaseFailure,
 			},
 			Policy: config.AutomationPolicyConfig{
 				AutoResume:      def.Policy.AutoResume,
@@ -88,6 +89,7 @@ func DefinitionsFromConfigs(automations []config.AutomationConfig) []automationd
 				ReviewStates:      cloneOrNil(automation.Filter.ReviewStates),
 				ReviewAuthors:     cloneOrNil(automation.Filter.ReviewAuthors),
 				MergeableStates:   cloneOrNil(automation.Filter.MergeableStates),
+				RunOnBaseFailure:  automation.Filter.RunOnBaseFailure,
 			},
 			Policy: automationdef.Policy{
 				AutoResume:      automation.Policy.AutoResume,

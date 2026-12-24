@@ -24,6 +24,21 @@ afterEach(() => {
 });
 
 describe('apiRequest', () => {
+  it('sends a raw body with its content type (a file upload)', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ id: 'x' }), { status: 201 }));
+    const file = new Blob(['abc'], { type: 'text/plain' });
+    const res = await apiRequest('/api/v1/attachments?name=a.txt', {
+      op: 'upload',
+      method: 'POST',
+      body: file,
+      contentType: 'text/plain',
+    });
+    expect(res.status).toBe(201);
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.body).toBe(file);
+    expect(new Headers(init.headers).get('Content-Type')).toBe('text/plain');
+  });
+
   it('apiRequest surfaces server message', async () => {
     fetchMock.mockResolvedValue(
       new Response(

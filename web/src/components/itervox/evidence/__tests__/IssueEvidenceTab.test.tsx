@@ -41,7 +41,10 @@ describe('IssueEvidenceTab', () => {
     expect(await screen.findByTestId('issue-evidence')).toBeInTheDocument();
 
     const runs = screen.getAllByTestId('evidence-run');
-    expect(runs).toHaveLength(2);
+    expect(runs).toHaveLength(3);
+    // #390: a failed run's fault class, in words; a run that did not fail has none.
+    expect(within(runs[2]).getByText('outside the run: the model provider')).toBeInTheDocument();
+    expect(within(runs[0]).queryByText(/outside the run/)).not.toBeInTheDocument();
     const first = within(runs[0]);
     expect(first.getByText('coder')).toBeInTheDocument();
     expect(first.getByText('succeeded')).toBeInTheDocument();
@@ -72,6 +75,9 @@ describe('IssueEvidenceTab', () => {
     expect(approvals[1]).toHaveTextContent('4 files');
 
     expect(screen.getByTestId('evidence-pr')).toHaveTextContent('merged');
+    expect(screen.getByTestId('evidence-label-transition')).toHaveTextContent(
+      'On Done -itervox-compatible +itervox-built applied',
+    );
     expect(screen.getByText(/Shown as an admin sees it/)).toBeInTheDocument();
   });
 
@@ -82,6 +88,7 @@ describe('IssueEvidenceTab', () => {
     expect(screen.getByText('No checks recorded for this issue.')).toBeInTheDocument();
     expect(screen.getByText('No approvals or answers recorded.')).toBeInTheDocument();
     expect(screen.getByText('No pull request recorded.')).toBeInTheDocument();
+    expect(screen.queryByText('Label transitions')).not.toBeInTheDocument();
   });
 
   it('says so when the daemon does not serve the report, and on an error', async () => {

@@ -2,7 +2,10 @@
 //! field (optionally hidden, for tokens) and a list to choose from. The app
 //! is a menu-bar shell without its own UI pages; AppleScript dialogs are the
 //! native macOS way to ask a question from one. This module builds the
-//! scripts and reads their answers; `app_remote` runs them.
+//! scripts and reads their answers; `app_remote` runs them. Install
+//! Command-Line Tool…'s "Install as Administrator" also runs its one
+//! `do shell script … with administrator privileges` through [`run_script`],
+//! so every AppleScript the app runs goes through this module.
 //!
 //! Linux and Windows (#260) ask the same questions with their own native
 //! dialogs: `zenity` (GNOME and most desktops) or `kdialog` (KDE) on Linux,

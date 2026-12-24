@@ -41,6 +41,7 @@ describe('flattenSettingsSchema (#158)', () => {
         'hub',
         'knowledge',
         'memory',
+        'needs_person',
         'packs',
         'polling',
         'pr_lanes',
@@ -82,6 +83,8 @@ describe('flattenSettingsSchema (#158)', () => {
       kind: 'map',
       itemType: 'integer',
     });
+    // #387: the needs-person kinds are a map of kind to whom, on the page.
+    expect(byKey(fields, 'needs_person.kinds')).toMatchObject({ kind: 'map', itemType: 'string' });
     expect(byKey(fields, 'agent.profiles')).toMatchObject({ kind: 'json', editor: 'profiles' });
     expect(byKey(fields, 'agent.backend_fallback').kind).toBe('json');
     expect(byKey(fields, 'server.allow_unauthenticated_lan').replacedBy).toBe(

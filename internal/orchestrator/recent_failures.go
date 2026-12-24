@@ -312,10 +312,19 @@ func (o *Orchestrator) recordWorkerFailure(state *State, ev OrchestratorEvent, a
 		appendRecentFailure(state, FailureRecord{
 			Kind:       FailureKindWorkerFailed,
 			Identifier: issue.Identifier,
-			Message:    fmt.Sprintf("worker run failed on attempt %d (%s); see the issue log for details", attempt+1, o.classifyWorkerFailure(ev.Error)),
+			Message:    fmt.Sprintf("worker run failed on attempt %d (%s); see the issue log for details", attempt+1, o.workerFailureClass(ev)),
 			OccurredAt: now,
 		}, now)
 	}
+}
+
+// workerFailureClass names a failed exit's class without quoting its text:
+// its exogenous cause (#390) when it has one, else classifyWorkerFailure's.
+func (o *Orchestrator) workerFailureClass(ev OrchestratorEvent) string {
+	if f := runFault(ev.RunEntry); f.Exogenous() {
+		return "exogenous: " + f.Cause
+	}
+	return o.classifyWorkerFailure(ev.Error)
 }
 
 // classifyWorkerFailure names the failure class without quoting its text.

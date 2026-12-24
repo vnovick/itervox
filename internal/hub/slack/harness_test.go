@@ -37,6 +37,10 @@ type postedMsg struct {
 	ThreadTS string           `json:"thread_ts"`
 	Text     string           `json:"text"`
 	Blocks   []map[string]any `json:"blocks"`
+	// ReplyBroadcast is a thread reply also sent to the channel (#376).
+	ReplyBroadcast bool `json:"reply_broadcast"`
+	// Raw is the request body as sent.
+	Raw string `json:"-"`
 }
 
 // fakeSlack is a fake Socket Mode server and Web API on one httptest
@@ -61,6 +65,11 @@ type fakeSlack struct {
 	responses  []string
 	acks       []string
 	seq        int
+	// gone are thread parents Slack no longer has: a reply in one is
+	// answered thread_not_found (#376).
+	gone map[string]bool
+	// postDelay holds each chat.postMessage that long (concurrency tests).
+	postDelay time.Duration
 }
 
 // ephemeralMsg is a chat.postEphemeral the fake Web API got.
@@ -122,7 +131,17 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 			var m postedMsg
 			body, _ := io.ReadAll(r.Body)
 			require.NoError(t, json.Unmarshal(body, &m))
-			m.Method = method
+			m.Method, m.Raw = method, string(body)
+			f.mu.Lock()
+			gone, delay := f.gone[m.ThreadTS], f.postDelay
+			f.mu.Unlock()
+			if method == "chat.postMessage" && m.ThreadTS != "" && gone {
+				writeAPI(w, map[string]any{"ok": false, "error": "thread_not_found"})
+				return
+			}
+			if method == "chat.postMessage" && delay > 0 {
+				time.Sleep(delay)
+			}
 			// Like Slack: a user ID posts in the app's DM with that user, and
 			// the answer names that conversation (D…); chat.update takes the
 			// conversation's ID only.
@@ -136,7 +155,7 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 			f.mu.Lock()
 			f.seq++
 			if method == "chat.postMessage" {
-				m.TS = "1700000000.00000" + string(rune('0'+f.seq%10))
+				m.TS = fmt.Sprintf("1700000000.%06d", f.seq)
 				f.posts = append(f.posts, m)
 			} else {
 				f.updates = append(f.updates, m)
@@ -230,6 +249,9 @@ type fakeProject struct {
 	down    atomic.Bool         // the member does not answer
 	refuse  atomic.Bool         // the hub refuses the call (hub.ErrMemberActionRefused)
 	status  atomic.Int32        // the status GET context answers with (0: as usual)
+	// cancelStatus is the status the cancel route answers with (0: as usual).
+	cancelStatus atomic.Int32
+	badBody      atomic.Bool // GET context answers 200 with a body that does not parse
 }
 
 func (p *fakeProject) writes() []memberCall {
@@ -311,6 +333,9 @@ func (m *fakeMembers) Call(ctx context.Context, ref hub.MemberRef, method, path 
 		if s := p.status.Load(); s != 0 {
 			return int(s), []byte(`{"error":{"code":"refused"}}`), nil
 		}
+		if p.badBody.Load() {
+			return http.StatusOK, []byte(`<html>not json`), nil
+		}
 		id := parts[4]
 		q, ok := p.pending[id]
 		if !ok && !p.live[id] {
@@ -343,6 +368,9 @@ func (m *fakeMembers) Call(ctx context.Context, ref hub.MemberRef, method, path 
 	case method == http.MethodPost && len(parts) == 6 && parts[3] == "sessions" && parts[5] == "message":
 		return http.StatusAccepted, []byte(`{"message":{}}`), nil
 	case method == http.MethodPost && len(parts) == 6 && parts[3] == "issues" && parts[5] == "cancel":
+		if s := p.cancelStatus.Load(); s != 0 {
+			return int(s), []byte(`{"error":{"code":"refused"}}`), nil
+		}
 		if !p.live[parts[4]] {
 			return http.StatusNotFound, []byte(`{"error":{"code":"not_running"}}`), nil
 		}

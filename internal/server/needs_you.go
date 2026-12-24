@@ -13,7 +13,8 @@ import (
 // (no event-loop state of its own): a waiting question, a guardrail
 // approval and a held pipeline push (guardrails.lanes.human); and from its
 // needs-person items (#389): something a person should look at while the
-// issue stays eligible to run (only a PR lane's round cap raises one). Answered
+// issue stays eligible to run (a PR lane's round cap, or a run's
+// needs-person marker, #387). Answered
 // questions that are only resuming (pending_input_resume) wait on nobody
 // and are left out. The dashboard lane, `itervox watch` and the desktop app
 // (directly or through the hub's copy of GET /api/v1/summary) all read it.
@@ -24,8 +25,8 @@ const (
 	NeedsYouApproval       = "approval"
 	NeedsYouPipelineChange = "pipeline-change"
 	// NeedsYouNeedsPerson is a needs-person item (#389): no run waits on
-	// it; a person reads it and dismisses it
-	// (POST /api/v1/issues/{identifier}/needs-person/{key}/dismiss).
+	// it; a person reads it and dismisses or answers it
+	// (POST /api/v1/issues/{identifier}/needs-person/{key}/dismiss, …/answer).
 	NeedsYouNeedsPerson = "needs-person"
 )
 
@@ -61,9 +62,18 @@ type NeedsYouRow struct {
 	WaitingSince string `json:"waitingSince,omitempty"`
 	// Suggestion is a question's drafted answer, ready to send or edit.
 	Suggestion *InputSuggestionView `json:"suggestion,omitempty"`
-	// Key is a needs-person item's key (#389), the handle its dismiss route
-	// takes; empty for the other kinds.
+	// Key is a needs-person item's key (#389), the handle its dismiss and
+	// answer routes take; empty for the other kinds.
 	Key string `json:"key,omitempty"`
+	// PersonKind is a needs-person item's own kind (#387: product,
+	// architecture, a capped check…); empty for the other kinds.
+	PersonKind string `json:"personKind,omitempty"`
+	// AnswerPending / AnswerError / Answer: a needs-person item's answer is
+	// being posted, or its post failed (why, and the answer kept, to send
+	// again) (#387).
+	AnswerPending bool   `json:"answerPending,omitempty"`
+	AnswerError   string `json:"answerError,omitempty"`
+	Answer        string `json:"answer,omitempty"`
 }
 
 // BuildNeedsYou derives the lane from the snapshot's input-required rows,
@@ -89,7 +99,8 @@ func BuildNeedsYouLane(rows []InputRequiredRow, people []NeedsPersonRow, titles 
 		}
 		items = append(items, keyed{at: at, row: NeedsYouRow{
 			Kind: NeedsYouNeedsPerson, Identifier: p.Identifier, Title: needsYouLine(titles[p.Identifier], needsYouSummaryRunes),
-			Project: project, Summary: needsYouLine(p.Text, needsYouSummaryRunes), WaitingSince: since, Key: p.Key,
+			Project: project, SessionID: p.RunID, Summary: needsYouLine(p.Text, needsYouSummaryRunes), WaitingSince: since,
+			Key: p.Key, PersonKind: p.Kind, AnswerPending: p.AnswerPending, AnswerError: p.AnswerError, Answer: p.Answer,
 		}})
 	}
 	for _, r := range rows {

@@ -37,6 +37,9 @@ export interface NormalisedSession {
   /** Review and continue — the run took an operator review (N comments). */
   continuedFromReview?: boolean;
   reviewComments?: number;
+  /** #390 — a failed run's fault class and cause, history rows only. */
+  faultClass?: string;
+  faultCause?: string;
 }
 
 export function fromRunning(r: RunningRow): NormalisedSession {
@@ -74,6 +77,8 @@ export function fromHistory(h: HistoryRow): NormalisedSession {
     steersDropped: h.steersDropped,
     continuedFromReview: h.continuedFromReview,
     reviewComments: h.reviewComments,
+    faultClass: h.faultClass,
+    faultCause: h.faultCause,
   };
 }
 

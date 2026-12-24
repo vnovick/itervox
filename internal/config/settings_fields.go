@@ -61,6 +61,9 @@ var SettingFields = []SettingField{
 	{Key: "agent.deps_analyzer_timeout_ms", Type: TypeInteger, Group: "Dependencies", Default: DefaultDepsAnalyzerTimeoutMs, Minimum: ptr(1),
 		Label:       "Dependency analyzer timeout (ms)",
 		Description: "Wall-clock limit for one analyzer job across all chunks."},
+	{Key: "agent.disk_error_patterns", Type: TypeArray, Items: TypeString, Group: "Retries", Default: anyStrings(DefaultDiskErrorPatterns),
+		Label:       "Disk fault patterns",
+		Description: "Substrings of a failed run's last error line that mean the disk filled (ENOSPC): the failure is exogenous (disk) and uses no retry. Read at load time; an empty list keeps the defaults."},
 	{Key: "agent.dispatch_strategy", Type: TypeString, Group: "SSH", Default: "round-robin", Enum: []string{"round-robin", "least-loaded"}, Live: true,
 		Label:       "Dispatch strategy",
 		Description: "How issues are routed to SSH hosts: in turn, or to the host with the fewest workers."},
@@ -73,6 +76,9 @@ var SettingFields = []SettingField{
 	{Key: "agent.egress_defaults", Type: TypeBoolean, Group: "Core", Default: true,
 		Label:       "Egress defaults",
 		Description: "Add the backend's model API hosts and the package registries (npm, PyPI, Go proxy, crates.io, RubyGems) to every egress allowlist. Read at load time."},
+	{Key: "agent.forge_error_patterns", Type: TypeArray, Items: TypeString, Group: "Retries", Default: anyStrings(DefaultForgeErrorPatterns),
+		Label:       "Forge fault patterns",
+		Description: "Substrings of a failed run's last error line that mean the git remote could not be reached: the failure is exogenous (forge) and uses no retry. Read at load time; an empty list keeps the defaults."},
 	{Key: "agent.handoff_budget_bytes", Type: TypeInteger, Group: "Core", Default: DefaultHandoffBudgetBytes, Minimum: ptr(0),
 		Label:       "Handoff block budget (bytes)",
 		Description: "Most bytes of prior handoffs inlined in each run's prompt. The newest and the first (the design) are always kept; the ones between are dropped from the oldest. 0: the default."},
@@ -119,6 +125,9 @@ var SettingFields = []SettingField{
 	{Key: "agent.merge_strategy", Type: TypeString, Group: "Merging", Default: "squash", Enum: []string{"squash", "rebase", "merge"},
 		Label:       "Merge strategy",
 		Description: "How merge_pr merges a pull request."},
+	{Key: "agent.network_error_patterns", Type: TypeArray, Items: TypeString, Group: "Retries", Default: anyStrings(DefaultNetworkErrorPatterns),
+		Label:       "Network fault patterns",
+		Description: "Substrings of a failed run's last error line that mean the network or DNS failed: the failure is exogenous (network) and uses no retry. Read at load time; an empty list keeps the defaults."},
 	{Key: "agent.pause_dispatch_when_any_in_state", Type: TypeArray, Items: TypeString, Group: "Capacity", Default: []any{},
 		Label:       "Pause dispatch while any issue is in",
 		Description: "Tracker states that pause new dispatches while any issue sits in one of them."},
@@ -134,6 +143,21 @@ var SettingFields = []SettingField{
 	{Key: "agent.plan_auto_draft", Type: TypeBoolean, Group: "Review", Default: true,
 		Label:       "Draft plans automatically",
 		Description: "Draft a plan for an issue held as plan_required that has none yet. Off: the issue waits until someone drafts one. Read at load time."},
+	{Key: "agent.new_task_plan_first", Type: TypeBoolean, Group: "Review", Default: false,
+		Label:       "Plan new tasks first",
+		Description: "Make Create and plan the main button of New task, and have `itervox task` plan first unless --start or --no-plan is given. A task created that way waits for its plan to be approved. Read at load time."},
+	{Key: "agent.plan_split.assignee", Type: TypeString, Group: "Review", Default: PlanSplitAssigneeParent, Enum: []string{PlanSplitAssigneeParent, PlanSplitAssigneeNone},
+		Label:       "Split: assignee",
+		Description: "What a plan split assigns each sub-issue: parent (the parent's assignee, so an assignee filter dispatches them) or none. Read at load time."},
+	{Key: "agent.plan_split.labels", Type: TypeString, Group: "Review", Default: PlanSplitLabelsDispatch, Enum: []string{PlanSplitLabelsDispatch, PlanSplitLabelsAll, PlanSplitLabelsNone},
+		Label:       "Split: labels",
+		Description: "Which of the parent's labels a plan split copies to each sub-issue: dispatch (the ones the tracker filter's label conditions name), all, or none. Read at load time."},
+	{Key: "agent.plan_split.parent", Type: TypeString, Group: "Review", Default: "", Enum: []string{"", PlanSplitParentLink, PlanSplitParentNone},
+		Label:       "Split: parent link",
+		Description: "link: each sub-issue is created as a sub-issue of the parent (Linear; GitHub sub-issues). none: not linked. Empty: link with parent_after_split hold, none with run. In Linear a linked parent waits for its sub-issues whatever parent_after_split says. Read at load time."},
+	{Key: "agent.plan_split.parent_after_split", Type: TypeString, Group: "Review", Default: PlanSplitParentHold, Enum: []string{PlanSplitParentHold, PlanSplitParentRun},
+		Label:       "Split: parent after a split",
+		Description: "hold: the parent stays where it is and each sub-issue blocks it, so it runs only once they are done. run: a parent in an active state moves to the first backlog state and nothing holds it. Read at load time."},
 	{Key: "agent.playbooks.classify", Type: TypeBoolean, Group: "Playbooks", Default: true,
 		Label:       "Classify by keywords",
 		Description: "When no label maps to a playbook, score the issue's title and description against each playbook's keywords and attach a confident winner. Read at load time."},
@@ -152,6 +176,9 @@ var SettingFields = []SettingField{
 	{Key: "agent.profiles", Type: TypeObject, Group: "Profiles", Default: map[string]any{}, Editor: "profiles",
 		Label:       "Agent profiles",
 		Description: "Named agent profiles. Edited on the Agents page, which writes WORKFLOW.md and the profile files."},
+	{Key: "agent.provider_error_patterns", Type: TypeArray, Items: TypeString, Group: "Retries", Default: anyStrings(DefaultProviderErrorPatterns),
+		Label:       "Provider fault patterns",
+		Description: "Substrings of a failed run's last error line that mean the model provider failed (a 5xx, overloaded): the failure is exogenous (provider) and uses no retry. Read at load time; an empty list keeps the defaults."},
 	{Key: "agent.rate_limit_error_patterns", Type: TypeArray, Items: TypeString, Group: "Rate limits", Default: []any{},
 		Label:       "Rate-limit error patterns",
 		Description: "Case-insensitive substrings that mark a failure as a rate limit. Empty: the built-in list."},
@@ -306,6 +333,10 @@ var SettingFields = []SettingField{
 		Label:       "Rate-limit reserve (%)",
 		Description: "Share of the tracker's request budget held back for writes. 0: off."},
 
+	// ── needs_person (#387) ────────────────────────────────────────────────
+	{Key: "needs_person.kinds", Type: TypeObject, Items: TypeString, Group: "Needs a person", Default: map[string]any{},
+		Label:       "Needs-person kinds",
+		Description: "Kind to whom its items are for: {\"product\": \"U0123ABCD\", \"architecture\": \"S0456EFGH\", \"owner\": \"release owner\"}. A Slack user (U…, W…) or user group (S…) ID is mentioned by the hub's Slack messages; anything else is a label. Empty: any kind is accepted. Set: a marker whose kind is not listed is recorded as other. Read at load time."},
 	// ── pr_lanes (#389) ────────────────────────────────────────────────────
 	{Key: "pr_lanes", Type: TypeArray, Items: TypeObject, Group: "PR lanes",
 		Label:       "PR lanes",
@@ -336,6 +367,18 @@ var SettingFields = []SettingField{
 	{Key: "hub.slack.enabled", Type: TypeBoolean, Group: "Hub", Default: false,
 		Label:       "Slack",
 		Description: "Post hub notifications to your own Slack app over Socket Mode and take replies, approvals and steering back (itervox hub slack setup). Needs the app and bot tokens. Read at startup."},
+	{Key: "hub.slack.mentions", Type: TypeObject, Group: "Hub", Default: map[string]any{},
+		Label:       "Slack: mentions by notification kind",
+		Description: "Notification kind to the Slack user (U…, W…) or user group (S…) IDs its posts mention: {\"input_required\": [\"U0123ABCD\"], \"run_failed\": [\"S0456EFGH\"]}. Only IDs of that form are taken; anything else is refused at load. Read at startup."},
+	{Key: "hub.slack.reply_broadcast", Type: TypeArray, Items: TypeString, Group: "Hub", Default: []any{"input_required", "guardrail_approval"},
+		Label:       "Slack: thread replies also sent to the channel",
+		Description: "With thread_per_issue, the notification kinds whose thread replies are also shown in the channel, so a request that waits on a person is never hidden in a thread. [] sends none. Read at startup."},
+	{Key: "hub.slack.thread_per_issue", Type: TypeBoolean, Group: "Hub", Default: false,
+		Label:       "Slack: one thread per issue",
+		Description: "Post an issue's first notification in a channel as a thread and every later one for that issue as a reply in it (digests stay top-level). The thread of each issue is kept in ~/.itervox/hub/slack_threads.json, and hooks read it as ITERVOX_SLACK_CHANNEL and ITERVOX_SLACK_THREAD_TS. Off: every notification is its own message. Read at startup."},
+	{Key: "hub.slack.topic_mentions", Type: TypeObject, Group: "Hub", Default: map[string]any{},
+		Label:       "Slack: mentions by question topic",
+		Description: "Topic to the Slack user or user group IDs an input request on that topic mentions instead of its kind's: an agent names the topic in the question's last line, needs: <topic>. An unknown or missing topic falls back to hub.slack.mentions. Read at startup."},
 
 	// ── memory (#202, #203) ────────────────────────────────────────────────
 	{Key: "memory.embeddings.api_key", Type: TypeString, Group: "Memory search", Default: "",
@@ -485,6 +528,9 @@ var SettingFields = []SettingField{
 	{Key: "tracker.kind", Type: TypeString, Group: "Tracker connection",
 		Label:       "Tracker",
 		Description: "linear, github, local or memory. Required. Read at startup."},
+	{Key: "tracker.label_transitions", Type: TypeArray, Items: TypeObject, Group: "Tracker writes",
+		Label:       "Label transitions",
+		Description: "Labels the daemon removes and adds itself, with no agent run, when an issue enters a state: entries of on_state, remove, add and only_managed (default true: only issues Itervox ran on). Labels must already exist. Read at startup."},
 	{Key: "tracker.labels", Type: TypeArray, Items: TypeString, Group: "Tracker scope", Default: []any{},
 		Label:       "Labels",
 		Description: "Only issues carrying one of these labels. Cannot be combined with tracker.filter."},
@@ -562,3 +608,12 @@ var SettingFields = []SettingField{
 }
 
 func ptr(n float64) *float64 { return &n }
+
+// anyStrings is ss as a schema default ([]any of strings).
+func anyStrings(ss []string) []any {
+	out := make([]any, len(ss))
+	for i, v := range ss {
+		out[i] = v
+	}
+	return out
+}

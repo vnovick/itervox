@@ -32,6 +32,16 @@ func (o *Orchestrator) hookRunContext(ctx context.Context, issue domain.Issue, r
 	return append(env, workspace.RunHookEnv(runID, profile)...)
 }
 
+// withHookThreadEnv gives every hook of the run the issue's Slack thread
+// (#376), read as each hook starts; ctx unchanged when there is no source.
+func (o *Orchestrator) withHookThreadEnv(ctx context.Context, identifier string) context.Context {
+	fn := o.hookThreadEnv // set before Run
+	if fn == nil || identifier == "" {
+		return ctx
+	}
+	return workspace.WithLazyHookEnv(ctx, func() []string { return fn(identifier) })
+}
+
 // hookBranch is the workspace branch a hook is told about: the worktree's
 // branch in worktree mode; in directory mode the branch the workspace is on,
 // unless that is the default branch (the agent has not made its own yet).

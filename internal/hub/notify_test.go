@@ -556,3 +556,28 @@ func TestHaltAndStopNotifications(t *testing.T) {
 	assert.Equal(t, "ENG-4 stopped", n.Title)
 	assert.Equal(t, "app — dashboard:tok_1 — "+strings.Repeat("x", 200)+"…", n.Body, "bounded to one line of 200 characters")
 }
+
+// TestNeedsPersonNotificationNamesWhomTheKindIsFor (#387): a needs_person
+// event whose kind needs_person.kinds names someone for carries that
+// mention (no Slack markup) and says so in its body; never the item's text.
+func TestNeedsPersonNotificationNamesWhomTheKindIsFor(t *testing.T) {
+	ev := feedEv("alpha", "needs_person", "ENG-1", `{"kind":"product","runId":"run-1","mention":"U0123ABCD","text":"ITEM-TEXT"}`)
+	n := eventNotification(ChannelSlack, KindNeedsPerson, ev)
+	assert.Equal(t, "ENG-1 needs a person (product)", n.Title)
+	assert.Equal(t, "U0123ABCD", n.Mention)
+	assert.Equal(t, "alpha — for U0123ABCD", n.Body)
+	assert.Equal(t, "run-1", n.RunID)
+	raw, err := json.Marshal(n)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "ITEM-TEXT")
+
+	label := eventNotification(ChannelSlack, KindNeedsPerson, feedEv("alpha", "needs_person", "ENG-1",
+		`{"kind":"owner","mention":"<!channel>  release\n owner"}`))
+	assert.Equal(t, "!channel release owner", label.Mention, "markup dropped, whitespace collapsed")
+	none := eventNotification(ChannelSlack, KindNeedsPerson, feedEv("alpha", "needs_person", "ENG-1", `{"kind":"owner"}`))
+	assert.Empty(t, none.Mention)
+	assert.Equal(t, "alpha", none.Body, "nobody named: the body is the project")
+	long := eventNotification(ChannelSlack, KindNeedsPerson, feedEv("alpha", "needs_person", "ENG-1",
+		`{"kind":"owner","mention":"`+strings.Repeat("x", 65)+`"}`))
+	assert.Empty(t, long.Mention, "an over-long mention is dropped")
+}

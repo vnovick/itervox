@@ -51,7 +51,7 @@ func TestNoAgentStartsWhileHalted(t *testing.T) {
 		_, _, err := deps.EnqueueAnalysisWithTrigger("deps-analyzer", "auto", trigger)
 		assert.ErrorIs(t, err, server.ErrHalted, "analysis, trigger %s", trigger)
 	}
-	_, err := plans.StartPlan(ctx, "ENG-1", "")
+	_, err := plans.StartPlan(ctx, "ENG-1", server.PlanDraftRequest{})
 	assert.ErrorIs(t, err, server.ErrHalted, "plan draft")
 	time.Sleep(50 * time.Millisecond)
 	assert.Equal(t, before, runner.calls.Load(), "no analyzer pass while halted")
@@ -66,7 +66,7 @@ func TestNoAgentStartsWhileHalted(t *testing.T) {
 	require.NoError(t, err, "control: the analysis starts after the resume")
 	require.Eventually(t, func() bool { r, ok := deps.Status(id); return ok && r.Status != "queued" && r.Status != "running" },
 		5*time.Second, 5*time.Millisecond)
-	_, err = plans.StartPlan(ctx, "ENG-1", "")
+	_, err = plans.StartPlan(ctx, "ENG-1", server.PlanDraftRequest{})
 	require.NoError(t, err, "control: the plan draft starts after the resume")
 	plans.Close()
 }

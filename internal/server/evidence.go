@@ -62,6 +62,10 @@ type EvidenceReport struct {
 	Approvals []EvidenceApproval `json:"approvals"`
 	// PullRequests are the PRs the issue's runs recorded.
 	PullRequests []EvidencePullRequest `json:"pullRequests"`
+	// LabelTransitions are the label edits the daemon made itself on the
+	// issue (tracker.label_transitions, #368), oldest first: applied, the
+	// first failure of an entry, and a give-up.
+	LabelTransitions []EvidenceLabelTransition `json:"labelTransitions"`
 	// Limits say how far back the sources reach.
 	Limits EvidenceLimits `json:"limits"`
 }
@@ -105,6 +109,10 @@ type EvidenceRun struct {
 	PRURL         string          `json:"prUrl,omitempty"`
 	// ReviewVerdict is a reviewer run's verdict ("approve" or "block").
 	ReviewVerdict string `json:"reviewVerdict,omitempty"`
+	// FaultClass / FaultCause are a failed run's fault class and cause
+	// (#390); absent for a run that did not fail.
+	FaultClass string `json:"faultClass,omitempty"`
+	FaultCause string `json:"faultCause,omitempty"`
 	// Checks are the run's gate outcomes; absent when no gate ran (or the
 	// run predates their recording).
 	Checks *EvidenceRunChecks `json:"checks,omitempty"`
@@ -193,6 +201,17 @@ type EvidenceSignedCheck struct {
 type EvidenceGuardrailBlock struct {
 	At   time.Time `json:"at"`
 	Kind string    `json:"kind"`
+}
+
+// EvidenceLabelTransition is one label_transition feed event (#368): the
+// state the issue entered, the label names the daemon added and removed,
+// and the outcome (applied, failed, abandoned).
+type EvidenceLabelTransition struct {
+	At      time.Time `json:"at"`
+	State   string    `json:"state"`
+	Outcome string    `json:"outcome"`
+	Added   []string  `json:"added"`
+	Removed []string  `json:"removed"`
 }
 
 // EvidencePushLane is the issue's PushLanes record: the lane and how many
@@ -354,6 +373,14 @@ func evidenceForScope(rep EvidenceReport, scope apitokens.Scope, tokenNames map[
 	if rep.PullRequests == nil {
 		rep.PullRequests = []EvidencePullRequest{}
 	}
+	// A copy: the caller's backing array (a shared report) is never written.
+	labels := make([]EvidenceLabelTransition, len(rep.LabelTransitions))
+	for i, l := range rep.LabelTransitions {
+		l.Added = append([]string{}, l.Added...)
+		l.Removed = append([]string{}, l.Removed...)
+		labels[i] = l
+	}
+	rep.LabelTransitions = labels
 	if rep.Reviews.Verdicts == nil {
 		rep.Reviews.Verdicts = []EvidenceVerdict{}
 	}

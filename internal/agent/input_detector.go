@@ -140,7 +140,9 @@ type InputRequiredDecision struct {
 // missing information. This is the deterministic fallback for successful turns
 // that did not emit an explicit input-required signal or sentinel.
 func DetectInputRequiredFallback(assistantOutput string) InputRequiredDecision {
-	text := strings.TrimSpace(stripSentinel(assistantOutput))
+	// #387: a needs-person item's text is a question for a person that
+	// must not pause the issue.
+	text := strings.TrimSpace(stripSentinel(StripNeedsPersonMarkers(assistantOutput)))
 	if text == "" {
 		return InputRequiredDecision{}
 	}

@@ -153,6 +153,20 @@
           "type": "integer",
           "x-itervox-group": "Dependencies"
         },
+        "disk_error_patterns": {
+          "default": [
+            "no space left on device",
+            "enospc",
+            "disk quota exceeded"
+          ],
+          "description": "Substrings of a failed run's last error line that mean the disk filled (ENOSPC): the failure is exogenous (disk) and uses no retry. Read at load time; an empty list keeps the defaults.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Disk fault patterns",
+          "type": "array",
+          "x-itervox-group": "Retries"
+        },
         "dispatch_strategy": {
           "default": "round-robin",
           "description": "How issues are routed to SSH hosts: in turn, or to the host with the fewest workers.",
@@ -192,6 +206,21 @@
           "title": "Egress defaults",
           "type": "boolean",
           "x-itervox-group": "Core"
+        },
+        "forge_error_patterns": {
+          "default": [
+            "could not read from remote repository",
+            "the remote end hung up unexpectedly",
+            "the requested url returned error: 5",
+            "rpc failed; http 5"
+          ],
+          "description": "Substrings of a failed run's last error line that mean the git remote could not be reached: the failure is exogenous (forge) and uses no retry. Read at load time; an empty list keeps the defaults.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Forge fault patterns",
+          "type": "array",
+          "x-itervox-group": "Retries"
         },
         "handoff_budget_bytes": {
           "default": 30720,
@@ -323,6 +352,29 @@
           "type": "string",
           "x-itervox-group": "Merging"
         },
+        "network_error_patterns": {
+          "default": [
+            "temporary failure in name resolution",
+            "could not resolve host",
+            "network is unreachable",
+            "connection reset by peer",
+            "tls handshake timeout"
+          ],
+          "description": "Substrings of a failed run's last error line that mean the network or DNS failed: the failure is exogenous (network) and uses no retry. Read at load time; an empty list keeps the defaults.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Network fault patterns",
+          "type": "array",
+          "x-itervox-group": "Retries"
+        },
+        "new_task_plan_first": {
+          "default": false,
+          "description": "Make Create and plan the main button of New task, and have `itervox task` plan first unless --start or --no-plan is given. A task created that way waits for its plan to be approved. Read at load time.",
+          "title": "Plan new tasks first",
+          "type": "boolean",
+          "x-itervox-group": "Review"
+        },
         "pause_dispatch_when_any_in_state": {
           "default": [],
           "description": "Tracker states that pause new dispatches while any issue sits in one of them.",
@@ -361,6 +413,58 @@
           "title": "Labels that need a plan",
           "type": "array",
           "x-itervox-group": "Review"
+        },
+        "plan_split": {
+          "additionalProperties": false,
+          "properties": {
+            "assignee": {
+              "default": "parent",
+              "description": "What a plan split assigns each sub-issue: parent (the parent's assignee, so an assignee filter dispatches them) or none. Read at load time.",
+              "enum": [
+                "parent",
+                "none"
+              ],
+              "title": "Split: assignee",
+              "type": "string",
+              "x-itervox-group": "Review"
+            },
+            "labels": {
+              "default": "dispatch",
+              "description": "Which of the parent's labels a plan split copies to each sub-issue: dispatch (the ones the tracker filter's label conditions name), all, or none. Read at load time.",
+              "enum": [
+                "dispatch",
+                "all",
+                "none"
+              ],
+              "title": "Split: labels",
+              "type": "string",
+              "x-itervox-group": "Review"
+            },
+            "parent": {
+              "default": "",
+              "description": "link: each sub-issue is created as a sub-issue of the parent (Linear; GitHub sub-issues). none: not linked. Empty: link with parent_after_split hold, none with run. In Linear a linked parent waits for its sub-issues whatever parent_after_split says. Read at load time.",
+              "enum": [
+                "",
+                "link",
+                "none"
+              ],
+              "title": "Split: parent link",
+              "type": "string",
+              "x-itervox-group": "Review"
+            },
+            "parent_after_split": {
+              "default": "hold",
+              "description": "hold: the parent stays where it is and each sub-issue blocks it, so it runs only once they are done. run: a parent in an active state moves to the first backlog state and nothing holds it. Read at load time.",
+              "enum": [
+                "hold",
+                "run"
+              ],
+              "title": "Split: parent after a split",
+              "type": "string",
+              "x-itervox-group": "Review"
+            }
+          },
+          "type": "object"
         },
         "planner_profile": {
           "default": "",
@@ -419,6 +523,27 @@
           "type": "object",
           "x-itervox-editor": "profiles",
           "x-itervox-group": "Profiles"
+        },
+        "provider_error_patterns": {
+          "default": [
+            "api error: 500",
+            "api error: 502",
+            "api error: 503",
+            "api error: 504",
+            "api error: 529",
+            "overloaded_error",
+            "unexpected status 500",
+            "unexpected status 502",
+            "unexpected status 503",
+            "unexpected status 504"
+          ],
+          "description": "Substrings of a failed run's last error line that mean the model provider failed (a 5xx, overloaded): the failure is exogenous (provider) and uses no retry. Read at load time; an empty list keeps the defaults.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Provider fault patterns",
+          "type": "array",
+          "x-itervox-group": "Retries"
         },
         "push": {
           "default": "agent",
@@ -842,6 +967,40 @@
               "title": "Slack",
               "type": "boolean",
               "x-itervox-group": "Hub"
+            },
+            "mentions": {
+              "default": {},
+              "description": "Notification kind to the Slack user (U…, W…) or user group (S…) IDs its posts mention: {\"input_required\": [\"U0123ABCD\"], \"run_failed\": [\"S0456EFGH\"]}. Only IDs of that form are taken; anything else is refused at load. Read at startup.",
+              "title": "Slack: mentions by notification kind",
+              "type": "object",
+              "x-itervox-group": "Hub"
+            },
+            "reply_broadcast": {
+              "default": [
+                "input_required",
+                "guardrail_approval"
+              ],
+              "description": "With thread_per_issue, the notification kinds whose thread replies are also shown in the channel, so a request that waits on a person is never hidden in a thread. [] sends none. Read at startup.",
+              "items": {
+                "type": "string"
+              },
+              "title": "Slack: thread replies also sent to the channel",
+              "type": "array",
+              "x-itervox-group": "Hub"
+            },
+            "thread_per_issue": {
+              "default": false,
+              "description": "Post an issue's first notification in a channel as a thread and every later one for that issue as a reply in it (digests stay top-level). The thread of each issue is kept in ~/.itervox/hub/slack_threads.json, and hooks read it as ITERVOX_SLACK_CHANNEL and ITERVOX_SLACK_THREAD_TS. Off: every notification is its own message. Read at startup.",
+              "title": "Slack: one thread per issue",
+              "type": "boolean",
+              "x-itervox-group": "Hub"
+            },
+            "topic_mentions": {
+              "default": {},
+              "description": "Topic to the Slack user or user group IDs an input request on that topic mentions instead of its kind's: an agent names the topic in the question's last line, needs: <topic>. An unknown or missing topic falls back to hub.slack.mentions. Read at startup.",
+              "title": "Slack: mentions by question topic",
+              "type": "object",
+              "x-itervox-group": "Hub"
             }
           },
           "type": "object"
@@ -1117,6 +1276,24 @@
         }
       },
       "title": "Memory",
+      "type": "object"
+    },
+    "needs_person": {
+      "additionalProperties": false,
+      "description": "Items a run leaves for a person without pausing its issue (#387): the kinds the <!-- itervox:needs-person kind=\"...\" --> marker may name, and whom each is for. Read at load time.",
+      "properties": {
+        "kinds": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Kind to whom its items are for: {\"product\": \"U0123ABCD\", \"architecture\": \"S0456EFGH\", \"owner\": \"release owner\"}. A Slack user (U…, W…) or user group (S…) ID is mentioned by the hub's Slack messages; anything else is a label. Empty: any kind is accepted. Set: a marker whose kind is not listed is recorded as other. Read at load time.",
+          "title": "Needs-person kinds",
+          "type": "object",
+          "x-itervox-group": "Needs a person"
+        }
+      },
+      "title": "Needs a person",
       "type": "object"
     },
     "packs": {
@@ -1396,6 +1573,15 @@
           "title": "Tracker",
           "type": "string",
           "x-itervox-group": "Tracker connection"
+        },
+        "label_transitions": {
+          "description": "Labels the daemon removes and adds itself, with no agent run, when an issue enters a state: entries of on_state, remove, add and only_managed (default true: only issues Itervox ran on). Labels must already exist. Read at startup.",
+          "items": {
+            "type": "object"
+          },
+          "title": "Label transitions",
+          "type": "array",
+          "x-itervox-group": "Tracker writes"
         },
         "labels": {
           "default": [],

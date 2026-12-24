@@ -434,6 +434,9 @@ func backendHoldActive(state State, identifier string) bool {
 	if !ok {
 		return false
 	}
+	if strings.HasPrefix(h.Key, systemicHoldPrefix) { // #390
+		return systemicHoldActive(state, identifier, h)
+	}
 	e, ok := state.BackendHealth[h.Key]
 	if !ok {
 		return false

@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/vnovick/itervox/internal/issueplan"
+	"github.com/vnovick/itervox/internal/logging"
 )
 
 // plans.go — an issue's plan (internal/issueplan): a planner agent drafts
@@ -18,8 +19,16 @@ import (
 // issue's next worker run and dispatches the issue through the same path
 // as review-continue (every gate a tick applies).
 //
-// GET is viewer; drafting, approving and discarding are operator
-// (route_scopes.go). Plan text is never logged and never put on the feed.
+// The plan is a conversation: the operator answers the planner's questions
+// (an option, or their own words), writes back and attaches files
+// (attachments.go), and asks for the next revision with plan/continue,
+// round after round, until they approve. The task stays where it is
+// meanwhile: an issue the plan gate holds (a labelled issue, or a task
+// created with "Create and plan") waits for the approval.
+//
+// GET is viewer; drafting, continuing, approving and discarding are
+// operator (route_scopes.go). Plan text is never logged and never put on
+// the feed.
 // Every answer carries the plan with the failure hotspots its steps touch
 // (plan_hotspots.go).
 
@@ -32,10 +41,17 @@ const CapabilityIssuePlan = "issue_plan"
 type PlanService interface {
 	// Plan returns identifier's plan; false when it has none.
 	Plan(identifier string) (issueplan.Plan, bool, error)
-	// StartPlan saves a drafting plan and starts the planner. It returns
-	// issueplan.ErrDrafting, issueplan.ErrRunLive, issueplan.ErrNoPlanner,
-	// issueplan.ErrIssueNotFound, ErrDraining, ErrHalted or ErrBackendLimited.
-	StartPlan(ctx context.Context, identifier, note string) (issueplan.Plan, error)
+	// StartPlan saves a drafting plan (a fresh conversation) and starts the
+	// planner. It returns issueplan.ErrDrafting, issueplan.ErrRunLive,
+	// issueplan.ErrNoPlanner, issueplan.ErrIssueNotFound, ErrDraining,
+	// ErrHalted, ErrBackendLimited or an attachments error.
+	StartPlan(ctx context.Context, identifier string, req PlanDraftRequest) (issueplan.Plan, error)
+	// ContinuePlan records the operator's answers, message and files as a
+	// round of the conversation and starts the next revision (or, with
+	// Retry, drafts a round that failed again): StartPlan's errors, and
+	// issueplan.ErrNotDraft, issueplan.ErrTooManyRounds or
+	// issueplan.ErrNothingToRetry.
+	ContinuePlan(ctx context.Context, identifier string, req PlanContinueRequest) (issueplan.Plan, error)
 	// ApprovePlan marks the draft approved with the operator's answers
 	// (issueplan.ErrNotDraft, issueplan.ErrNoPlan).
 	ApprovePlan(identifier string, answers map[string]string) (issueplan.Plan, error)
@@ -59,9 +75,23 @@ type PlanSplitRequest struct {
 	Dispatch *bool `json:"dispatch,omitempty"`
 }
 
-// PlanDraftRequest is POST /api/v1/issues/{identifier}/plan.
+// PlanDraftRequest is POST /api/v1/issues/{identifier}/plan: a fresh
+// draft, with the operator's guidance and the ids of files they uploaded
+// (POST /api/v1/attachments).
 type PlanDraftRequest struct {
-	Note string `json:"note,omitempty"`
+	Note        string   `json:"note,omitempty"`
+	Attachments []string `json:"attachments,omitempty"`
+}
+
+// PlanContinueRequest is POST /api/v1/issues/{identifier}/plan/continue:
+// the operator's answers to the current questions (an option or their own
+// words), what they write to the planner and the files they attach.
+// Retry drafts the last round again after it failed, with nothing new.
+type PlanContinueRequest struct {
+	Answers     map[string]string `json:"answers,omitempty"`
+	Message     string            `json:"message,omitempty"`
+	Attachments []string          `json:"attachments,omitempty"`
+	Retry       bool              `json:"retry,omitempty"`
 }
 
 // PlanApproveRequest is POST /api/v1/issues/{identifier}/plan/approve.
@@ -123,20 +153,73 @@ func (s *Server) handleDraftPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Note = strings.TrimSpace(req.Note)
 	if len(req.Note) > issueplan.MaxNoteBytes {
-		writeErrorWithField(w, http.StatusBadRequest, "bad_request", "note exceeds 4 KiB", "note")
+		writeErrorWithField(w, http.StatusBadRequest, "bad_request", "note exceeds 16 KiB", "note")
+		return
+	}
+	if len(req.Attachments) > issueplan.MaxAttachmentsPerRound {
+		writeErrorWithField(w, http.StatusBadRequest, "bad_request", "too many attachments", "attachments")
 		return
 	}
 	if s.issueRunID(id) != "" {
 		writeError(w, http.StatusConflict, "run_live", "the issue has a live run: plan it once the run ends")
 		return
 	}
-	p, err := s.plans.StartPlan(r.Context(), id, req.Note)
+	p, err := s.plans.StartPlan(r.Context(), id, req)
 	if err != nil {
 		writePlanError(w, id, err)
 		return
 	}
-	slog.Info("plans: drafting started", "identifier", id, "revision", p.Revision)
+	slog.Info("plans: drafting started", "identifier", id, "revision", p.Revision, "attachments", len(req.Attachments))
 	writeJSON(w, http.StatusAccepted, s.planResponse(r.Context(), p))
+}
+
+func (s *Server) handleContinuePlan(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.planIdentifier(w, r)
+	if !ok {
+		return
+	}
+	var req PlanContinueRequest
+	if r.ContentLength != 0 {
+		if err := decodeJSONBody(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", "invalid body")
+			return
+		}
+	}
+	req.Message = strings.TrimSpace(req.Message)
+	if len(req.Message) > issueplan.MaxNoteBytes {
+		writeErrorWithField(w, http.StatusBadRequest, "bad_request", "message exceeds 16 KiB", "message")
+		return
+	}
+	if !validPlanAnswers(w, req.Answers) {
+		return
+	}
+	if len(req.Attachments) > issueplan.MaxAttachmentsPerRound {
+		writeErrorWithField(w, http.StatusBadRequest, "bad_request", "too many attachments", "attachments")
+		return
+	}
+	if s.issueRunID(id) != "" {
+		writeError(w, http.StatusConflict, "run_live", "the issue has a live run: plan it once the run ends")
+		return
+	}
+	p, err := s.plans.ContinuePlan(r.Context(), id, req)
+	if err != nil {
+		writePlanError(w, id, err)
+		return
+	}
+	slog.Info("plans: planning continued", "identifier", id, "revision", p.Revision, "rounds", len(p.Rounds),
+		"answers", len(req.Answers), "attachments", len(req.Attachments), "retry", req.Retry)
+	writeJSON(w, http.StatusAccepted, s.planResponse(r.Context(), p))
+}
+
+// validPlanAnswers refuses an answer map a plan could not keep.
+func validPlanAnswers(w http.ResponseWriter, answers map[string]string) bool {
+	for k, v := range answers {
+		if len(k) > 64 || len(v) > issueplan.MaxAnswerBytes {
+			writeErrorWithField(w, http.StatusBadRequest, "bad_request", "an answer exceeds 4 KiB", "answers")
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) handleApprovePlan(w http.ResponseWriter, r *http.Request) {
@@ -151,11 +234,8 @@ func (s *Server) handleApprovePlan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	for k, v := range req.Answers {
-		if len(k) > 64 || len(v) > issueplan.MaxAnswerBytes {
-			writeErrorWithField(w, http.StatusBadRequest, "bad_request", "an answer exceeds 1 KiB", "answers")
-			return
-		}
+	if !validPlanAnswers(w, req.Answers) {
+		return
 	}
 	cont, okc := s.changeReview.(ReviewContinueClient)
 	if s.changeReview == nil || !okc {
@@ -213,11 +293,8 @@ func (s *Server) handleSplitPlan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	for k, v := range req.Answers {
-		if len(k) > 64 || len(v) > issueplan.MaxAnswerBytes {
-			writeErrorWithField(w, http.StatusBadRequest, "bad_request", "an answer exceeds 1 KiB", "answers")
-			return
-		}
+	if !validPlanAnswers(w, req.Answers) {
+		return
 	}
 	if s.issueRunID(id) != "" {
 		writeError(w, http.StatusConflict, "run_live", "the issue has a live run")
@@ -259,38 +336,60 @@ func (s *Server) handleDiscardPlan(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// writePlanError maps a PlanService error to a response.
+// writePlanError maps a PlanService error to a response. An attachments
+// error keeps its field.
 func writePlanError(w http.ResponseWriter, id string, err error) {
+	if writeAttachmentError(w, err) {
+		return
+	}
+	status, code, msg := planErrorInfo(id, err)
+	if status == 0 {
+		writeClientError(w, "plan_failed", issueError(id, err))
+		return
+	}
+	writeError(w, status, code, msg)
+}
+
+// planErrorInfo is the status, code and message a plan error is written
+// with; status 0 for an error writeClientError words (its message is then
+// err's, redacted).
+func planErrorInfo(id string, err error) (int, string, string) {
 	switch {
 	case errors.Is(err, issueplan.ErrNoPlan):
-		writeError(w, http.StatusNotFound, "no_plan", "the issue has no plan")
+		return http.StatusNotFound, "no_plan", "the issue has no plan"
 	case errors.Is(err, issueplan.ErrDrafting):
-		writeError(w, http.StatusConflict, "plan_drafting", "a plan is already being drafted")
+		return http.StatusConflict, "plan_drafting", "a plan is already being drafted"
 	case errors.Is(err, issueplan.ErrNotDraft):
-		writeError(w, http.StatusConflict, "plan_not_draft", "only a finished draft can be approved")
+		return http.StatusConflict, "plan_not_draft", "only a finished draft can be approved"
 	case errors.Is(err, issueplan.ErrRunLive):
-		writeError(w, http.StatusConflict, "run_live", "the issue has a live run")
+		return http.StatusConflict, "run_live", "the issue has a live run"
 	case errors.Is(err, issueplan.ErrNoPlanner):
-		writeError(w, http.StatusBadRequest, "no_planner", "no planner is configured: set agent.planner_profile, agent.reviewer_profile or agent.command")
+		return http.StatusBadRequest, "no_planner", "no planner is configured: set agent.planner_profile, agent.reviewer_profile or agent.command"
 	case errors.Is(err, issueplan.ErrIssueNotFound):
-		writeError(w, http.StatusNotFound, "issue_not_found", "issue not found")
+		return http.StatusNotFound, "issue_not_found", "issue not found"
 	case errors.Is(err, issueplan.ErrSplitting):
-		writeError(w, http.StatusConflict, "plan_splitting", "the plan is already being split")
+		return http.StatusConflict, "plan_splitting", "the plan is already being split"
 	case errors.Is(err, issueplan.ErrAlreadySplit):
-		writeError(w, http.StatusConflict, "plan_split", "the plan was split into sub-issues: discard it to plan again")
+		return http.StatusConflict, "plan_split", "the plan was split into sub-issues: discard it to plan again"
 	case errors.Is(err, issueplan.ErrNothingToSplit):
-		writeError(w, http.StatusBadRequest, "plan_too_small", "a plan needs at least two steps to split")
+		return http.StatusBadRequest, "plan_too_small", "a plan needs at least two steps to split"
 	case errors.Is(err, issueplan.ErrNoSplitState):
-		writeError(w, http.StatusConflict, "no_state", "no tracker state to create the sub-issues in (tracker.active_states, or tracker.backlog_states without dispatch)")
+		return http.StatusConflict, "no_state", "no tracker state to create the sub-issues in (tracker.active_states, or tracker.backlog_states without dispatch)"
 	case errors.Is(err, issueplan.ErrParentActive):
-		writeError(w, http.StatusConflict, "parent_active", "the issue is in an active state and tracker.backlog_states is empty: move it out of the active states first")
+		return http.StatusConflict, "parent_active", "the issue is in an active state and tracker.backlog_states is empty: move it out of the active states first"
 	case errors.Is(err, ErrDraining):
-		writeError(w, http.StatusConflict, "draining", "the daemon is shutting down")
+		return http.StatusConflict, "draining", "the daemon is shutting down"
 	case errors.Is(err, ErrHalted):
-		writeError(w, http.StatusConflict, "halted", haltedMessage)
+		return http.StatusConflict, "halted", haltedMessage
 	case errors.Is(err, ErrBackendLimited):
-		writeError(w, http.StatusServiceUnavailable, "backend_limited", err.Error())
-	default:
-		writeClientError(w, "plan_failed", issueError(id, err))
+		return http.StatusServiceUnavailable, "backend_limited", err.Error()
+	case errors.Is(err, issueplan.ErrTooManyRounds):
+		return http.StatusConflict, "plan_rounds", "the planning conversation is at its limit: approve the plan or start over"
+	case errors.Is(err, issueplan.ErrNothingToRetry):
+		return http.StatusConflict, "plan_not_failed", "only a planning round that failed can be tried again"
 	}
+	if status, code, msg, _, ok := attachmentErrorInfo(err); ok {
+		return status, code, msg
+	}
+	return 0, "plan_failed", logging.RedactString(issueError(id, err).Error())
 }

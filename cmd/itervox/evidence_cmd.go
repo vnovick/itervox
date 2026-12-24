@@ -74,6 +74,9 @@ func evidenceText(rep server.EvidenceReport) string {
 		if r.ReviewVerdict != "" {
 			line("    verdict %s", r.ReviewVerdict)
 		}
+		if r.FaultClass != "" { // #390
+			line("    fault %s", evJoin(r.FaultClass, r.FaultCause))
+		}
 		if n := len(r.Steers); n > 0 || r.SteersDropped > 0 {
 			line("    steering: %d delivered (%d older dropped)", n, r.SteersDropped)
 			for _, s := range r.Steers {
@@ -131,6 +134,17 @@ func evidenceText(rep server.EvidenceReport) string {
 	for _, g := range rep.GuardrailBlocks {
 		checks++
 		line("  guardrail refused %s at %s", g.Kind, evShortTime(g.At))
+	}
+	for _, l := range rep.LabelTransitions {
+		checks++
+		var edit []string
+		for _, r := range l.Removed {
+			edit = append(edit, "-"+r)
+		}
+		for _, a := range l.Added {
+			edit = append(edit, "+"+a)
+		}
+		line("  label transition on %s %s: %s at %s", l.State, l.Outcome, strings.Join(edit, " "), evShortTime(l.At))
 	}
 	if l := rep.PushLane; l != nil {
 		checks++

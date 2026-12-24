@@ -14,6 +14,7 @@ import (
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/agentactions"
 	"github.com/vnovick/itervox/internal/answers"
+	"github.com/vnovick/itervox/internal/attachments"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/depsanalysis"
 	"github.com/vnovick/itervox/internal/domain"
@@ -197,6 +198,12 @@ type Orchestrator struct {
 	pendingReviewsFile string
 	// deferredStateMovesFile persists State.DeferredStateMoves (#177).
 	deferredStateMovesFile string
+	// labelTransitionsFile persists State.LabelWatch (#368); labelReadEvery
+	// and labelRetryEvery override labelWatchReadInterval and
+	// labelRetryBase (tests). Set before Run.
+	labelTransitionsFile string
+	labelReadEvery       time.Duration
+	labelRetryEvery      time.Duration
 	// reviewContinuationsFile persists State.ReviewContinuations.
 	reviewContinuationsFile string
 	// feedFile persists State.Feed / FeedSeq (feed.jsonl) and
@@ -240,6 +247,7 @@ type Orchestrator struct {
 	// seedPlanApprovals and onPlanRequired are the plan gate's start-up
 	// seed and hook (plan_gate.go); set before Run.
 	seedPlanApprovals []string
+	seedSplitHolds    []string // #388: SeedSplitHolds, applied at the top of Run
 	onPlanRequired    func(domain.Issue)
 	seedFailureAcks   map[string]time.Time // M6-close V3 (CORE-175 acks across reload)
 	seedTmux          []TmuxSession        // #178: SeedTmuxSessions, applied at the top of Run
@@ -318,6 +326,15 @@ type Orchestrator struct {
 	// issueProfilesMu; set before Run.
 	issueProfilesFile string
 
+	// verifyBasesMu guards verifyBases (#390, verify_base_store.go): the
+	// merge base each issue's worktree had at its first dispatch, which the
+	// verify gate reruns a failed check on. Worker goroutines read and
+	// write it; persisted to .itervox/verify_bases.json (verifyBasesFile,
+	// set before Run).
+	verifyBasesMu   sync.Mutex
+	verifyBases     map[string]verifyBaseRecord
+	verifyBasesFile string
+
 	// issueBackendsMu guards issueBackends, which is written by SetIssueBackend
 	// (any goroutine) and read by dispatch (event loop goroutine) and Snapshot.
 	issueBackendsMu sync.RWMutex
@@ -330,6 +347,9 @@ type Orchestrator struct {
 	// and playbook per task identifier. Written by HTTP goroutines and read
 	// by startRun, under tasks.mu (task.go).
 	tasks taskBook
+	// attach is the attachments store (SetAttachmentStore): a task's files
+	// at creation, the issue's files for every worker run.
+	attach *attachments.Store
 
 	// commentCountsMu guards commentCounts, which is written by
 	// BumpCommentCount (any goroutine, called from the HTTP handler that
@@ -388,6 +408,9 @@ type Orchestrator struct {
 	// so Claude Code writes full session logs (including sub-agents) to disk.
 	// Set via SetAgentLogDir before calling Run.
 	agentLogDir string
+	// hookThreadEnv returns an issue's Slack thread as hook environment
+	// (#376); nil: none. Set before Run.
+	hookThreadEnv func(identifier string) []string
 	// runMonitor is the system-visibility store (run_monitor.go); nil
 	// when not installed. Set before Run, read-only after.
 	runMonitor RunMonitor
@@ -441,6 +464,18 @@ type Orchestrator struct {
 	// has opened a second handle on the same file, which is a whole-file
 	// rewrite from stale memory.
 	commentWg sync.WaitGroup
+	// needsPersonPostsWg tracks the direct sink's needs-person answer posts
+	// (#387); needsPersonMu guards their outcome mailbox
+	// (needsPersonOutcomes) and the hand-over flag (needsPersonLoopGone:
+	// Run stopped owning the ledger, so a late outcome is written to it by
+	// its goroutine), and serializes those ledger writes.
+	needsPersonPostsWg  sync.WaitGroup
+	needsPersonMu       sync.Mutex
+	needsPersonOutcomes []needsPersonOutcome
+	needsPersonLoopGone bool
+	// testHookAfterNeedsPersonHandOver runs in Run right after the hand-over,
+	// before the final storeSnap and flush (tests only; nil otherwise).
+	testHookAfterNeedsPersonHandOver func()
 
 	// prRetargetWg tracks the background `gh pr edit --base` calls that
 	// retarget a stacked pull request after its dependent was restacked onto
@@ -730,6 +765,13 @@ func (o *Orchestrator) ResetCommentCount(identifier string) {
 // Must be called before Run.
 func (o *Orchestrator) SetAgentLogDir(dir string) {
 	o.agentLogDir = dir
+}
+
+// SetHookThreadEnv sets how a hook finds its issue's Slack thread (#376,
+// hub.slack.thread_per_issue): fn is called as each hook of a run starts,
+// since the thread can begin during the run. Must be called before Run.
+func (o *Orchestrator) SetHookThreadEnv(fn func(identifier string) []string) {
+	o.hookThreadEnv = fn
 }
 
 // SetAgentActionBaseURL configures the daemon base URL exposed to local workers.

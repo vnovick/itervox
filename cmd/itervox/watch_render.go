@@ -86,8 +86,8 @@ func (w *watcher) approveCommandLine(identifier string) string {
 type prompt struct {
 	Identifier string `json:"identifier"`
 	// Kind is "input" (a question), "approval" (a guardrail approval) or
-	// "needs_person" (#389: an item no run waits on, dismissed in the
-	// dashboard).
+	// "needs_person" (#389: an item no run waits on, answered or dismissed
+	// in the dashboard).
 	Kind    string `json:"kind"`
 	Context string `json:"context"`
 	// Command answers it; Reject (approvals only) refuses it with a reason.

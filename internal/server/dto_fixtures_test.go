@@ -327,7 +327,10 @@ func TestGenerateDTOFixturesForZodParity(t *testing.T) {
 					Evidence: &EvidenceGate{Required: []string{"tests", "ci"}, Failed: []string{"ci"}, CheckedAt: at},
 					Signed:   &EvidenceGate{Required: []string{"lint"}, Passed: true, CheckedAt: at, AttestRunID: "20260525T120000Z_coder"},
 				},
-			}, {RunID: "run-2", Kind: "reviewer", Status: "running", Live: true, StartedAt: at, RetryAttempt: 1, ReviewVerdict: ""}},
+			}, {RunID: "run-2", Kind: "reviewer", Status: "running", Live: true, StartedAt: at, RetryAttempt: 1, ReviewVerdict: ""},
+				// #390: a run that failed for a reason outside it.
+				{RunID: "run-0", Kind: "worker", Profile: "coder", Status: "failed", StartedAt: at, FinishedAt: tptr(at),
+					FaultClass: "exogenous", FaultCause: "provider"}},
 			Retry: &EvidenceRetry{Attempt: 2, DueAt: at},
 			Reviews: EvidenceReviews{
 				Verdicts: []EvidenceVerdict{{Profile: "reviewer", Verdict: "approve", Backend: "codex", RecordedAt: at, Reasons: 1, Comments: 2}},
@@ -336,6 +339,8 @@ func TestGenerateDTOFixturesForZodParity(t *testing.T) {
 			SignedChecks: []EvidenceSignedRun{{AttestRunID: "20260525T120000Z_coder", Profile: "coder", Sealed: true, Verified: true,
 				Checks: []EvidenceSignedCheck{{Name: "lint", Passed: true, Verified: true, StartedAt: at, DurationMs: 900}}}},
 			GuardrailBlocks: []EvidenceGuardrailBlock{{At: at, Kind: "force_push"}},
+			LabelTransitions: []EvidenceLabelTransition{{At: at, State: "Done", Outcome: "applied",
+				Added: []string{"itervox-built"}, Removed: []string{"itervox-compatible"}}},
 			PushLane: &EvidencePushLane{Lane: "human", PathsTotal: 3, PathsKept: 1, Truncated: true,
 				WriterBackends: []string{"claude"}, RunID: "run-1", UpdatedAt: at},
 			Approvals: []EvidenceApproval{{At: at, Kind: EvidenceApprovalGuardrail, Decision: EvidenceDecisionApproved,

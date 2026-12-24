@@ -16,8 +16,9 @@ import (
 // DirName is the plans directory under a project's .itervox/.
 const DirName = "plans"
 
-// maxPlanFileBytes bounds what Load reads: a plan is cut far below this.
-const maxPlanFileBytes = 1 << 20
+// maxPlanFileBytes bounds what Load reads: a plan, its conversation
+// included (MaxRounds rounds of bounded text), is cut far below this.
+const maxPlanFileBytes = 4 << 20
 
 // Store keeps one JSON file per issue under its directory
 // (.itervox/plans/<identifier>.json). Safe for concurrent use within the

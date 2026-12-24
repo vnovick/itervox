@@ -29,6 +29,7 @@ import (
 	"github.com/vnovick/itervox/internal/agentactions"
 	"github.com/vnovick/itervox/internal/answers"
 	"github.com/vnovick/itervox/internal/app"
+	"github.com/vnovick/itervox/internal/attachments"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/depsanalysis"
 	"github.com/vnovick/itervox/internal/gitexec"
@@ -891,9 +892,15 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	orch.SetPushLanesFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "push_lanes.json"))                 // guardrails.lanes
 	orch.SetStackSplitsFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "stack_splits.json"))             // guardrails.lanes.split
 	orch.SetTaskSpecsFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "task_specs.json"))                 // #251
+	// The files attached to tasks and plan rounds (.itervox/runtime/attachments/):
+	// one store for the server, the planner and the workers.
+	attachStore := attachments.NewStore(attachments.DirFor(workflowPath))
+	attachStore.SweepStaging()
+	orch.SetAttachmentStore(attachStore)
 	// Per-issue profile overrides: loaded by every generation, so they survive
 	// a WORKFLOW.md / settings reload as well as a restart.
 	orch.SetIssueProfilesFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "issue_profiles.json"))
+	orch.SetVerifyBasesFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "verify_bases.json")) // #390
 
 	// outbox Task 3 — write-ahead outbox for tracker state transitions and
 	// comments (docs/superpowers/specs/2026-08-06-write-ahead-outbox-design.md).
@@ -942,6 +949,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 		orch.SetPRLanesFile(filepath.Join(logDir, "pr_lanes.json"))                         // #389
 		orch.SetNeedsPersonFile(filepath.Join(logDir, "needs_person.json"))                 // #389
 		orch.SetDeferredStateMovesFile(filepath.Join(logDir, "deferred_state_moves.json"))  // #177
+		orch.SetLabelTransitionsFile(filepath.Join(logDir, "label_transitions.json"))       // #368
 		orch.SetReviewContinuationsFile(filepath.Join(logDir, "review_continuations.json")) // review and continue
 		orch.SetFeedFile(filepath.Join(logDir, "feed.jsonl"))                               // #213
 		orch.SetAnswersLog(answers.New(filepath.Join(logDir, answers.FileName)))            // answered questions
@@ -955,6 +963,9 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 
 	appSessionID := newAppSessionID()
 	orch.SetAppSessionID(appSessionID)
+	if fn := hubSlackThreadHookEnv(cfg, workflowPath); fn != nil {
+		orch.SetHookThreadEnv(fn) // #376
+	}
 
 	// Phase 1.3 advisory — when deps_analyzer_profile is set but no sidecar
 	// has been written, surface a single info-level line so operators
@@ -976,17 +987,18 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	// The plan service (internal/issueplan): drafts on demand, no goroutine
 	// until a plan is requested.
 	planSvc := newPlanService(ctx, orch, cfg, tr, runner, workflowPath, agentSessionsDir)
+	planSvc.attach = attachStore
 	defer planSvc.Close()
 	// The plan gate (agent.plan_required_labels): approvals from the plan
 	// files, and drafts for the issues it holds.
 	seedPlanGate(orch, cfg.Agent.PlanRequiredLabels, planSvc.store)
+	seedSplitHolds(orch, planSvc.store) // #388
 	// What an approved plan's checks require of each run: from the plan
 	// files, never the worktree.
 	orch.SetPlanChecksSource(planChecksSource(planSvc.store))
 	wireRelatedWork(orch, cfg, tr, listsLocally, planSvc.store) // related work (docs/design/manager.md §3)
-	if len(cfg.Agent.PlanRequiredLabels) > 0 {
-		orch.SetPlanRequiredHook(planSvc.planRequired)
-	}
+	// Labelled issues and "Create and plan" tasks both reach the hook.
+	orch.SetPlanRequiredHook(planSvc.planRequired)
 
 	// System visibility: the run monitor (sysmon_wire.go).
 	runMon, removeRunMon := startRunMonitor(ctx, cfg, workflowPath, orch)
@@ -1279,7 +1291,8 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 			Related:         relatedAdapter{work: orch.RelatedWork},                                       // related work: the index's items, off the event loop
 			Attestations:    attestationsAdapter{orch: orch},                                              // signed checks: records + verified, off the event loop
 			Evidence:        evidenceAdapter{orch: orch},                                                  // the per-issue evidence report, off the event loop
-			Tasks:           newTasksAdapter(orch, workflowPath),                                          // #251: New task and task templates
+			Tasks:           newTasksAdapter(orch, workflowPath, planSvc, cfg.Agent.NewTaskPlanFirst),     // #251: New task and task templates; Create and plan
+			Attachments:     attachStore,                                                                  // files attached to tasks and plan rounds
 			SteeringPhrases: cfg.Sessions.SteeringPhrases,                                                 // #218
 		})
 		adapter.notify = srv.Notify

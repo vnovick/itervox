@@ -50,6 +50,9 @@ type FeedPayload struct {
 	Verdict string `json:"verdict,omitempty"`
 	PRURL   string `json:"prUrl,omitempty"`
 	Kind    string `json:"kind,omitempty"`
+	// Mention is whom needs_person.kinds names for a needs-person item's
+	// kind (needs_person, #387).
+	Mention string `json:"mention,omitempty"`
 	Via     string `json:"via,omitempty"`
 	// Actor names who answered an input or approval (operator and admin
 	// only: GET /api/v1/feed leaves it out below operator).
@@ -72,6 +75,17 @@ type FeedPayload struct {
 	Files         []string `json:"files,omitempty"`
 	RunIDs        []string `json:"runIds,omitempty"`
 	PossiblyAgent bool     `json:"possiblyAgent,omitempty"`
+	// State, Added and Removed describe a label transition
+	// (label_transition, #368): the state entered and the label names
+	// the daemon added and removed.
+	State   string   `json:"state,omitempty"`
+	Added   []string `json:"added,omitempty"`
+	Removed []string `json:"removed,omitempty"`
+	// FaultClass / FaultCause are a failed run's fault class and cause
+	// (run_failed, #390), or a systemic fault's (systemic_fault,
+	// systemic_fault_cleared, pr_check_skipped). Never the error text.
+	FaultClass string `json:"faultClass,omitempty"`
+	FaultCause string `json:"faultCause,omitempty"`
 }
 
 // FeedEvent is one feed entry of GET /api/v1/feed.

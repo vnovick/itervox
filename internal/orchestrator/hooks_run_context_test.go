@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -128,4 +129,54 @@ func TestAfterRunReadsHowTheTurnEnded(t *testing.T) {
 			assert.Equal(t, "ENG-1", got["after_run"][0])
 		})
 	}
+}
+
+// threadStartingRunner is outcomeRunner that marks started during its turn.
+type threadStartingRunner struct {
+	outcomeRunner
+	started *atomic.Bool
+}
+
+func (r threadStartingRunner) RunTurn(ctx context.Context, l agent.Logger, f func(agent.TurnResult), s *string, a, b, c, d, e string, x, y int, p agent.PermissionMode) (agent.TurnResult, error) {
+	r.started.Store(true)
+	return r.outcomeRunner.RunTurn(ctx, l, f, s, a, b, c, d, e, x, y, p)
+}
+
+// TestHooksReadTheIssuesSlackThread (#376): every hook of a run reads its
+// issue's Slack thread from SetHookThreadEnv as it starts, so a thread the
+// hub started during the turn reaches after_run, not before_run.
+func TestHooksReadTheIssuesSlackThread(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "hooks.txt")
+	cfg := baseConfig()
+	cfg.Polling.IntervalMs = 20
+	cfg.Agent.MaxTurns = 1
+	cfg.Agent.MaxRetries = 0
+	hook := func(kind string) string {
+		return `printf '%s|%s|%s\n' ` + kind + ` "${ITERVOX_SLACK_CHANNEL--}" "${ITERVOX_SLACK_THREAD_TS--}" >> '` + out + `'`
+	}
+	cfg.Hooks.BeforeRun, cfg.Hooks.AfterRun = hook("before_run"), hook("after_run")
+	mt := tracker.NewMemoryTracker([]domain.Issue{makeIssue("id1", "ENG-1", "Todo", nil, nil)}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	started := &atomic.Bool{}
+	orch := orchestrator.New(cfg, mt, threadStartingRunner{outcomeRunner{result: agent.TurnResult{SessionID: "s", ResultText: "ok"}}, started},
+		&portProvider{dir: t.TempDir()})
+	var asked atomic.Value
+	orch.SetHookThreadEnv(func(identifier string) []string {
+		asked.Store(identifier)
+		if !started.Load() {
+			return nil
+		}
+		return []string{"ITERVOX_SLACK_CHANNEL=C0ALPHA", "ITERVOX_SLACK_THREAD_TS=1700000000.000001"}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	go orch.Run(ctx) //nolint:errcheck
+	var lines []string
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(out)
+		lines = strings.Split(strings.TrimSpace(string(data)), "\n")
+		return err == nil && len(lines) >= 2
+	}, 8*time.Second, 20*time.Millisecond)
+	assert.Equal(t, "before_run|-|-", lines[0], "no thread before the turn")
+	assert.Equal(t, "after_run|C0ALPHA|1700000000.000001", lines[1])
+	assert.Equal(t, "ENG-1", asked.Load())
 }

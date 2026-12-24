@@ -393,8 +393,9 @@ func TestPRLaneCountsSurviveRestart(t *testing.T) {
 	require.Len(t, snap.NeedsPerson, 1, "so does the needs-person item")
 	assert.Contains(t, snap.ManagedPRs, testPRURL)
 
-	// Another failing CI run on h3: still capped, still one item.
-	require.Equal(t, 1, h2.o.DispatchPREventAutomations(ctx, h2.issue, checkEvent("h3", "ci", "cancelled", time.Now())))
+	// Another failing CI run on h3: still capped, still one item. (Not a
+	// cancelled run: since #390 an infrastructure conclusion starts nothing.)
+	require.Equal(t, 1, h2.o.DispatchPREventAutomations(ctx, h2.issue, checkEvent("h3", "ci", "timed_out", time.Now())))
 	require.Eventually(t, func() bool { return h2.o.Snapshot().PRLanes[h2.key].CappedEvents == 2 }, 5*time.Second, 10*time.Millisecond)
 	snap = h2.o.Snapshot()
 	assert.Empty(t, snap.Running, "the third round is still refused after the restart")

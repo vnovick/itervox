@@ -206,6 +206,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			return
 		}
 		wsPath = ws.Path
+		if ws.CreatedNow {
+			o.forgetVerifyBase(issue.Identifier) // #390: a new worktree's base is read anew
+		}
 		stackedOn = ws.StackedOn
 		o.attachRunMonitor(issue.Identifier, runIDFrom(ctx), wsPath, workerHost)
 		// #250: the workspace's port reaches every hook of this run (and,
@@ -215,6 +218,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		ctx = workspace.WithHookEnv(ctx, workspace.PortEnv(wsPort)...)
 		// #377: every hook of this run knows its issue, run and profile.
 		ctx = workspace.WithHookEnv(ctx, o.hookRunContext(ctx, issue, runLogID, profileName, wsPath, branchName)...)
+		ctx = o.withHookThreadEnv(ctx, issue.Identifier)
 		o.reportCopyFiles(issue.Identifier, runLogID, ws)
 		if taskSpec.BaseBranch != "" {
 			// The start point was the task's base branch, not a blocker's.
@@ -257,6 +261,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 				if !branchCarriesOwnCommits(ctx, wsPath, branchName) {
 					removeBranch = branchName
 				}
+				o.forgetVerifyBase(issue.Identifier) // #390
 				if err := o.workspace.RemoveWorkspace(ctx, issue.Identifier, removeBranch); err != nil {
 					slog.Warn("worker: remove unstacked workspace failed",
 						"issue_identifier", issue.Identifier, "error", err)
@@ -282,6 +287,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 				if o.logBuf != nil {
 					o.logBuf.Add(issue.Identifier, makeBufLineWithSession("ERROR", fmt.Sprintf("worker: after_create hook failed: %v", err), runLogID))
 				}
+				o.forgetVerifyBase(issue.Identifier) // #390
 				_ = o.workspace.RemoveWorkspace(ctx, issue.Identifier, "")
 				o.sendExit(ctx, issue, attempt, TerminalFailed, err)
 				return
@@ -610,6 +616,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// handoff dir before the first prompt, so the Prior Agent Handoffs
 	// block carries it.
 	o.deliverReviewContinuation(ctx, runReviewContinuation(ctx), wsPath, startedAt, runLogID)
+	// The files attached to the task and its plan, before the first prompt
+	// names them.
+	o.deliverAttachments(ctx, issue.Identifier, wsPath, runLogID)
 	// #389: the run's branch before the first turn, for the PR lanes;
 	// every exit measures it again (run_pr_heads.go).
 	o.recordRunPRStart(ctx, detectedPRURL, wsPath, activeBranchName)
@@ -634,6 +643,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	if automationRun || readOnlyReviewer {
 		verifyChecks = nil // like the evidence gate: these runs do not move the issue
 	}
+	// #390: the merge base a failed verify check may be rerun on.
+	verifyBase := o.verifyBaseForRun(ctx, issue.Identifier, wsPath, len(verifyChecks) > 0, stackedOn,
+		[]string{o.prBaseBranch(taskBase), o.cfg.Agent.BaseBranch}, runLogID)
 	runEvidenceRelPath := ""
 	evidenceBlock := ""
 	if len(requiredEvidence) > 0 || len(verifyChecks) > 0 {
@@ -965,7 +977,15 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 
 		// after_run hook. Best-effort by default; the final turn's result
 		// becomes the per-unit gate when hooks.after_run_required is set.
-		lastAfterRunErr = o.runAfterHook(ctx, afterRunHook, hookTimeoutMs, wsPath, issue.ID, issue.Identifier, runLogID,
+		// #387: the needs-person items this turn's output raised go with the
+		// run's exit, and the first one to the after_run hook.
+		turnNeedsPerson := o.parseRunNeedsPerson(result)
+		addRunNeedsPerson(ctx, turnNeedsPerson)
+		hookCtx := ctx
+		if len(turnNeedsPerson) > 0 {
+			hookCtx = workspace.WithHookEnv(ctx, workspace.NeedsPersonHookEnv(turnNeedsPerson[0].Kind, turnNeedsPerson[0].Text)...)
+		}
+		lastAfterRunErr = o.runAfterHook(hookCtx, afterRunHook, hookTimeoutMs, wsPath, issue.ID, issue.Identifier, runLogID,
 			hookTurnOutcome(result, runErr), branchName)
 
 		// Track the current git branch after each turn so retried workers can
@@ -1224,7 +1244,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		if err != nil {
 			slog.Warn("worker: state refresh failed",
 				"issue_id", issue.ID, "issue_identifier", issue.Identifier, "turn", turn, "error", err)
-			o.sendExit(ctx, issue, attempt, TerminalFailed, err)
+			o.sendExit(ctx, issue, attempt, TerminalFailed, trackerCallError{err: err}) // #390: a tracker read's own failure
 			return
 		}
 		if len(refreshed) > 0 {
@@ -1275,8 +1295,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			o.logBuf.Add(issue.Identifier, makeBufLineWithSession("ERROR",
 				fmt.Sprintf("worker: after_run gate failed (after_run_required): %v", lastAfterRunErr), runLogID))
 		}
-		o.sendExit(ctx, issue, attempt, TerminalFailed,
-			fmt.Errorf("worker: after_run gate failed: %w", lastAfterRunErr))
+		o.sendExit(ctx, issue, attempt, TerminalFailed, afterRunGateError{err: lastAfterRunErr})
 		return
 	}
 
@@ -1322,10 +1341,18 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		if !verdict.ok() {
 			slog.Info("worker: holding issue for failed signed checks (verify)",
 				"issue_id", issue.ID, "issue_identifier", issue.Identifier, "failed", len(verdict.Failed))
+			holdContext := verifyHoldContext(verdict)
+			exit := buildInputRequiredExitRunEntry(issue, attempt, startedAt, turn, runLogID, workerHost, backend,
+				cumulativeInput, cumulativeCached, cumulativeOutput, agent.TurnResult{})
+			// #390: a check that fails the same way on the merge base holds
+			// the run as blocked on its base, not as the agent's failure.
+			if red, onBase := o.verifyFailsOnBase(ctx, wsPath, verifyRun{issue: issue, runID: signedRunID, profile: profileName, runLogID: runLogID},
+				verifyChecks, verdict, verifyBase); onBase {
+				holdContext = baseRedHoldContext(verdict, red)
+				exit.FaultClass, exit.FaultCause = FaultExogenous, FaultCauseBaseRed
+			}
 			o.queueInputRequiredEntry(ctx, issue, attempt, runLogID, claudeSessionID, backend, agentCommand,
-				workerHost, profileName, activeBranchName, verifyHoldContext(verdict), "",
-				buildInputRequiredExitRunEntry(issue, attempt, startedAt, turn, runLogID, workerHost, backend,
-					cumulativeInput, cumulativeCached, cumulativeOutput, agent.TurnResult{}))
+				workerHost, profileName, activeBranchName, holdContext, "", exit)
 			return
 		}
 		verifySealTree = verdict.sealTree()
@@ -1974,6 +2001,7 @@ func (o *Orchestrator) queueInputRequiredEntry(
 		ProfileName: profileName,
 		Reviewer:    runIsReviewer(ctx),
 		ProjectSlug: issue.ProjectSlug,
+		FaultCause:  runFault(runEntry).Cause, // #390
 		QueuedAt:    time.Now(),
 	})
 }
@@ -2315,6 +2343,7 @@ func (o *Orchestrator) deliverExit(ctx context.Context, issue domain.Issue, ev O
 	if ev.RunEntry != nil { // what governs the run, compared with its start (off the loop)
 		ev.RunEntry.PolicyChanged = o.runPolicyChanged(runFrom(ctx))
 		ev.RunEntry.ReviewerBlockReason = reviewerBlockFrom(ctx)
+		ev.RunEntry.NeedsPerson = runNeedsPersonFrom(ctx) // #387
 	}
 	// If the worker context is already cancelled (e.g. user-triggered pause via
 	// CancelIssue), the exit event must still reach the event loop so that

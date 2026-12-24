@@ -39,13 +39,10 @@ export function SkillsCard() {
   const fix = useSkillsFix();
   const [expanded, setExpanded] = useState<SectionKey | null>(null);
 
+  // A destructive fix confirms in its row (RecommendationRow's
+  // ConfirmButton), not with window.confirm, which the desktop app's
+  // webview answers "no" without showing anything.
   function applyFix(issueID: string, f: FixDescriptor) {
-    if (f.Destructive) {
-      const ok = window.confirm(
-        `${f.Label}\n\nThis is a destructive action and will edit configuration. Continue?`,
-      );
-      if (!ok) return;
-    }
     fix.mutate({ issueID, fix: f });
   }
 

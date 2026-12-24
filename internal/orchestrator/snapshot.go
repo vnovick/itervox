@@ -281,7 +281,8 @@ type inputRequiredDisk struct {
 	ProfileName        string `json:"profile_name,omitempty"`
 	Reviewer           bool   `json:"reviewer,omitempty"`
 	ProjectSlug        string `json:"project_slug,omitempty"`
-	RunID              string `json:"run_id,omitempty"` // the run that asked; absent in older files
+	FaultCause         string `json:"fault_cause,omitempty"` // #390
+	RunID              string `json:"run_id,omitempty"`      // the run that asked; absent in older files
 	QuestionCommentKey string `json:"question_comment_key,omitempty"`
 	QuestionCommentID  string `json:"question_comment_id,omitempty"`
 	QuestionAuthorID   string `json:"question_author_id,omitempty"`
@@ -414,6 +415,7 @@ func (o *Orchestrator) saveInputRequiredToDisk(entries map[string]*InputRequired
 			ProfileName:        v.ProfileName,
 			Reviewer:           v.Reviewer,
 			ProjectSlug:        v.ProjectSlug,
+			FaultCause:         v.FaultCause,
 			RunID:              v.RunID,
 			QuestionCommentKey: v.QuestionCommentKey,
 			QuestionCommentID:  v.QuestionCommentID,
@@ -524,6 +526,7 @@ func (o *Orchestrator) loadInputRequiredFromDisk(state State) State {
 			ProfileName:        v.ProfileName,
 			Reviewer:           v.Reviewer,
 			ProjectSlug:        v.ProjectSlug,
+			FaultCause:         v.FaultCause,
 			RunID:              v.RunID,
 			QuestionCommentKey: v.QuestionCommentKey,
 			QuestionCommentID:  v.QuestionCommentID,
@@ -780,8 +783,9 @@ func copyRunningMap(m map[string]*RunEntry) map[string]*RunEntry {
 		}
 		e.run = nil // the worker's handle stays with the live entry
 		e.Issue = copyDomainIssue(v.Issue)
-		e.Steers = slices.Clone(v.Steers)     // #186
-		e.OwnHeads = slices.Clone(v.OwnHeads) // #389
+		e.Steers = slices.Clone(v.Steers)           // #186
+		e.OwnHeads = slices.Clone(v.OwnHeads)       // #389
+		e.NeedsPerson = slices.Clone(v.NeedsPerson) // #387
 		cp[k] = &e
 	}
 	return cp

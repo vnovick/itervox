@@ -277,6 +277,7 @@ func pruneTerminalRuntimeLedgers(state *State, terminalIdentifiers map[string]st
 	prunePRLanes(state, keep)                             // #389
 	pruneNeedsPerson(state, keep)                         // #389
 	pruneMap(state.BackendLimitedHolds, identOfKey, keep) // CORE-053
+	pruneMap(state.ExogenousRetries, identOfKey, keep)    // #390
 	pruneMap(state.DismissedInputQuestions, identOfKey, keep)
 	counts := LedgerJanitorCounts{
 		InputRequired: pruneMap(state.InputRequiredIssues, identOfKey, keep),

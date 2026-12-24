@@ -30,6 +30,28 @@ func (w *watcher) eventText(ev server.FeedEvent) (line, command string) {
 		if pl.Outcome != "" {
 			what += ": " + pl.Outcome
 		}
+		if pl.FaultClass == "exogenous" && pl.FaultCause != "" { // #390
+			what += " (outside the run: " + pl.FaultCause + ")"
+		}
+	case "systemic_fault": // #390
+		what, colour = "SYSTEMIC FAULT: "+cmpStr(pl.FaultCause, "?"), sgrBold+";"+sgrRed
+		if pl.Count > 0 {
+			what += fmt.Sprintf(" (%d issues)", pl.Count)
+		}
+		if pl.Until.IsZero() {
+			what += "; no dispatch held"
+		} else {
+			what += "; new dispatches for it are held"
+		}
+	case "systemic_fault_cleared":
+		what, colour = "systemic fault cleared: "+cmpStr(pl.FaultCause, "?"), sgrGreen
+	case "pr_check_skipped":
+		what = "check " + cmpStr(pl.Reason, "?") + " " + cmpStr(pl.Outcome, "failed") + " starts no run: "
+		if pl.Kind == "ci_infra" {
+			what += "it ended for an infrastructure reason"
+		} else {
+			what += "it also fails on the base branch"
+		}
 	case "input_required":
 		colour = sgrBold + ";" + sgrYellow
 		if pl.Kind == "guardrail_approval" {
@@ -71,6 +93,12 @@ func (w *watcher) eventText(ev server.FeedEvent) (line, command string) {
 		}
 	case "guardrail_approved":
 		what = "held command approved"
+	case "label_transition":
+		// #368: the daemon's own label edit, "Done: -a +b".
+		what, colour = "labels "+cmpStr(pl.Reason, "edited"), sgrCyan
+		if pl.Outcome == "failed" {
+			what, colour = "label transition failed (retrying): "+pl.Reason, sgrRed
+		}
 	case "lesson_proposed":
 		what = "proposed a lesson"
 		if pl.MemoryID != "" {
@@ -130,7 +158,7 @@ func (w *watcher) eventText(ev server.FeedEvent) (line, command string) {
 		}
 	}
 	what = redactLine(what)
-	if who != "" && ev.Kind != "dispatch_paused" && ev.Kind != "dispatch_resumed" && ev.Kind != "halted" {
+	if who != "" && ev.Kind != "dispatch_paused" && ev.Kind != "dispatch_resumed" && ev.Kind != "halted" && ev.Kind != "systemic_fault" {
 		what += p.c(sgrDim, " ("+who+")")
 	}
 	id := ev.Identifier

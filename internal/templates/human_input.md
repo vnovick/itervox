@@ -53,3 +53,20 @@ backup behavior, not the primary contract.
 
 - The explicit marker is more reliable.
 - The fallback is English-oriented; non-English or unusual phrasing may not be detected.
+
+## Leaving one item for a person without stopping
+
+When you finished your own work and only **one item** is left for a person
+(a scope question on a review finding, a call only the product owner can
+make), and the issue must keep running, do **not** use `needs-input`. Print
+the needs-person marker on its own line, with the item on the lines right
+after it (up to the first blank line):
+
+```
+<!-- itervox:needs-person kind="product" -->
+Scope question on finding 4 in PR #12: keep the old default or change it?
+```
+
+Itervox shows the item in **Needs you** and keeps the issue eligible to run.
+`kind` is one word (letters, digits, `_`, `-`). The same item raised again at
+the same pull request head is not shown twice.

@@ -376,20 +376,21 @@ func compileAutomations(cfg *config.Config) compiledAutomationSet {
 			config.AutomationTriggerPRReviewSubmitted, config.AutomationTriggerPRMergeableChanged:
 			// #173 — fed by the PR-event watcher (startPREvents).
 			compiled.prEvents = append(compiled.prEvents, orchestrator.PREventAutomation{
-				ID:              entry.ID,
-				TriggerType:     entry.Trigger.Type,
-				ProfileName:     entry.Profile,
-				Instructions:    entry.Instructions,
-				MatchMode:       entry.Filter.MatchMode,
-				States:          entry.Filter.States,
-				LabelsAny:       entry.Filter.LabelsAny,
-				Groups:          entry.Filter.Groups,
-				IdentifierRegex: identifierRe,
-				CheckNames:      entry.Filter.CheckNames,
-				Conclusions:     entry.Filter.Conclusions,
-				ReviewStates:    entry.Filter.ReviewStates,
-				ReviewAuthors:   entry.Filter.ReviewAuthors,
-				MergeableStates: entry.Filter.MergeableStates,
+				ID:               entry.ID,
+				TriggerType:      entry.Trigger.Type,
+				ProfileName:      entry.Profile,
+				Instructions:     entry.Instructions,
+				MatchMode:        entry.Filter.MatchMode,
+				States:           entry.Filter.States,
+				LabelsAny:        entry.Filter.LabelsAny,
+				Groups:           entry.Filter.Groups,
+				IdentifierRegex:  identifierRe,
+				CheckNames:       entry.Filter.CheckNames,
+				Conclusions:      entry.Filter.Conclusions,
+				ReviewStates:     entry.Filter.ReviewStates,
+				ReviewAuthors:    entry.Filter.ReviewAuthors,
+				MergeableStates:  entry.Filter.MergeableStates,
+				RunOnBaseFailure: entry.Filter.RunOnBaseFailure,
 			})
 		case config.AutomationTriggerRateLimited:
 			switchProfile, ok := cfg.Agent.Profiles[entry.Policy.SwitchToProfile]

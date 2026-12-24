@@ -82,7 +82,7 @@ created (or continued from `origin`) in place. When the checkout has an `origin`
 | `--approve CMD` | Allow this [guardrail approval command](/guides/guardrails/) for this run only (the command an earlier run named when it exited `3`): it runs once, a second attempt in the same run is refused, and every other approval command is still refused. It changes no policy file |
 | `--timeout DUR` | Cap the whole run; the agent turn timeout is lowered below it. Default: no cap |
 | `--json` | Print one JSON object instead of the Markdown summary |
-| `--log-dir DIR` | Write redacted logs: `itervox.log`, the per-issue logs under `issues/`, and the spend ledger `issue_spend.json` (so `agent.budget` counts across runs that share the directory) |
+| `--log-dir DIR` | Write redacted logs: `itervox.log`, the per-issue logs under `issues/`, and the spend ledger `issue_spend.json` (so `agent.budget` counts across runs that share the directory), and the label transitions' ledger `label_transitions.json` (a label edit a run could not write is retried by the next run that shares the directory) |
 | `--verbose` | DEBUG-level logs |
 
 | Exit code | Meaning |
@@ -92,6 +92,8 @@ created (or continued from `origin`) in place. When the checkout has an `origin`
 | `3` | Needs input: a question (posted on the issue and committed as a handoff on the pushed branch) or a guardrail approval, which fails closed in a run |
 | `4` | Budget exceeded (`agent.budget`) |
 | `5` | Configuration error |
+
+With [`tracker.label_transitions`](/configuration/#label-transitions), the run's issue is managed: when the run moved it into a transition's state (its `completion_state`, an agent's move), the run applies the label edit before it exits: it waits, at most 30 seconds after the run settles, until its own issue has been read again (a failed read does not count). An edit it could not write, or an issue it could not read, is a warning in the summary; it never changes the exit code.
 
 The summary (issue, branch, PR link, turns, tokens, cost, reviewer verdicts,
 and on exit `3` the question and how to answer it) goes to stdout and is
@@ -359,7 +361,9 @@ When a profile sets `model_server`, or its command sets `ANTHROPIC_BASE_URL`, `O
 
 A `Lanes` section prints the `guardrails.lanes` globs in effect, `human` and `second_opinion`, each marked `(default)` when not set (`second_opinion` defaults to the dependency lockfiles) and `off` for `[]`. It prints a `WARNING:` when the human lane or the guardrails are off. It also warns, per profile, about a `verify` check whose command is defined by a file outside the human lane, such as `make` with a `Makefile` or `pnpm` with a `package.json` the lane does not match. Last, it lists `require_evidence` names that no `verify` check runs as *agent-reported, not daemon-run*. None of it changes the exit code. `itervox config show` prints the same section after "How agents run". See [Lanes](/guides/guardrails/#lanes).
 
-With [packs](/guides/packs/) enabled, a `Packs` section lists them (`name@version`, marked `(override_permissions)` when the local layer sets it) and reports, per pack, missing tools, a lock mismatch, a loosened envelope, a pack profile on a backend the pack does not list, MCP servers a run could not get, and a daemon version the pack does not support. An `ERROR:` there (a pack the daemon refuses) makes doctor exit `1`. Doctor also prints a `WARNING:` for `sessions.terminal_write` on Windows (no live terminal there), for a `memory.embeddings.api_key` that names an unset variable (when memory search or related work uses it), for [related work](/guides/project-brief/#related-work-in-every-run) on with `memory.search: hybrid` but no `memory.embeddings.endpoint` (it then matches by words alone), and for each [project brief](/guides/project-brief/) the last refresh found stale; none of these changes the exit code.
+With [`tracker.label_transitions`](/configuration/#label-transitions) set, doctor prints `label transitions: N configured`, one line per transition (`on Done: remove itervox-compatible; add itervox-built (issues Itervox ran on)`), and a `WARNING:` naming every label they add or remove that the tracker (Linear workspace, GitHub repository) does not have: Itervox never creates labels, so a transition adding a missing label fails and is retried until the label exists. The warning does not change the exit code; the local tracker's free-form labels are not checked.
+
+With [packs](/guides/packs/) enabled, a `Packs` section lists them (`name@version`, marked `(override_permissions)` when the local layer sets it) and reports, per pack, missing tools, a lock mismatch, a loosened envelope, a pack profile on a backend the pack does not list, MCP servers a run could not get, and a daemon version the pack does not support. An `ERROR:` there (a pack the daemon refuses) makes doctor exit `1`. Doctor also prints a `WARNING:` for `sessions.terminal_write` on Windows (no live terminal there), for a `memory.embeddings.api_key` that names an unset variable (when memory search or related work uses it), for [related work](/guides/project-brief/#related-work-in-every-run) on with `memory.search: hybrid` but no `memory.embeddings.endpoint` (it then matches by words alone), for each [project brief](/guides/project-brief/) the last refresh found stale, and when the tracker filter needs labels or an assignee that `agent.plan_split` would not copy (`labels: none` or `assignee: none`), so a [plan split](/guides/plan-and-review/#split-into-sub-issues)'s sub-issues would never be dispatched; none of these changes the exit code.
 
 ```
 Isolation
@@ -746,6 +750,7 @@ The same actions as the dashboard, through the API. `pause <issue> --reason` (#3
 ```bash
 itervox task "Upgrade lodash" --instructions @notes.md --start
 itervox task "Add parser tests" --tracker --profile implementer --base release/2.x
+itervox task "Fix the totals" --instructions @report.md --attach screenshot.png --plan
 itervox task --template upgrade --var package=lodash --var version=4.17.21
 itervox task --templates
 ```
@@ -760,6 +765,9 @@ Creates a [New task](/guides/new-task/) on the running daemon (`POST /api/v1/tas
 | `--playbook NAME` | The playbook to attach (`none` for none). |
 | `--base BRANCH` | The branch its worktree starts from and its pull request targets. |
 | `--tracker` | Create it in the tracker instead of as a local task. |
+| `--plan` | Plan first: the task waits for an approved plan, and drafting starts now. Answer the planner on the issue's Plan tab. The default when `agent.new_task_plan_first` is on or the template says `plan: true`. |
+| `--no-plan` | Do not plan first, whatever the setting or the template says. |
+| `--attach PATH` | Upload a file for the planner and the task's runs (a screenshot, a log, a spec; images, PDFs or UTF-8 text up to 10 MB). Repeatable. |
 | `--start` | Dispatch it at once; slots, guardrails, budgets and dependencies still apply. Without it, the next poll picks it up. |
 | `--template NAME` | Start from `.itervox/tasks/NAME.md`; flags you give override its fields. |
 | `--var key=value` | Fill a template's `{{key}}` placeholder (repeatable). A placeholder without a value is refused. |

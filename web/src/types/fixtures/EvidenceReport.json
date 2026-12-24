@@ -68,6 +68,18 @@
       "elapsedMs": 0,
       "turnCount": 0,
       "retryAttempt": 1
+    },
+    {
+      "runId": "run-0",
+      "kind": "worker",
+      "profile": "coder",
+      "status": "failed",
+      "startedAt": "2026-05-25T12:00:00Z",
+      "finishedAt": "2026-05-25T12:00:00Z",
+      "elapsedMs": 0,
+      "turnCount": 0,
+      "faultClass": "exogenous",
+      "faultCause": "provider"
     }
   ],
   "retry": {
@@ -152,6 +164,19 @@
       "state": "merged",
       "recordedAt": "2026-05-25T12:00:00Z",
       "mergedAt": "2026-05-25T13:00:00Z"
+    }
+  ],
+  "labelTransitions": [
+    {
+      "at": "2026-05-25T12:00:00Z",
+      "state": "Done",
+      "outcome": "applied",
+      "added": [
+        "itervox-built"
+      ],
+      "removed": [
+        "itervox-compatible"
+      ]
     }
   ],
   "limits": {

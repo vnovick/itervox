@@ -135,6 +135,8 @@ export function DashboardIssuesPanel({
     },
     onSuccess: () => {
       void invalidateIssues();
+      // The board often looks the same after a refresh; say it happened.
+      useToastStore.getState().addToast('Issues refreshed from the tracker.', 'success');
     },
     onError: (err) => {
       if (!(err instanceof UnauthorizedError)) {

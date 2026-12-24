@@ -56,6 +56,10 @@ type Notification struct {
 	RunID string `json:"runId,omitempty"`
 	// Seq is the event's hub seq (0 for a digest or a test).
 	Seq int64 `json:"seq,omitempty"`
+	// Mention is whom a needs-person item is for (#387): the member's
+	// needs_person.kinds value for the item's kind — a Slack user (U…, W…)
+	// or user group (S…) ID, which the Slack channel mentions, or a label.
+	Mention string `json:"mention,omitempty"`
 	// Items are a digest's events.
 	Items []Notification `json:"items,omitempty"`
 	TS    time.Time      `json:"ts"`
@@ -213,10 +217,22 @@ func eventNotification(channel, kind string, ev Event) Notification {
 		if kind := payloadWord(ev.Payload, "kind"); kind != "" {
 			n.Title += " (" + kind + ")"
 		}
+		// #387: whom the kind is for (needs_person.kinds), never the
+		// item's text.
+		if n.Mention = mentionWords(ev.Payload); n.Mention != "" {
+			n.Body = joinNonEmpty(" — ", ev.Project, "for "+n.Mention)
+		}
 	case KindHalted: // #375: who halted, why, and the workers it stopped
 		n.Title = "Daemon halted"
 		n.Body = joinNonEmpty(" — ", ev.Project, personWords(ev.Payload, "actor"), personWords(ev.Payload, "reason"),
 			stoppedList(ev.Payload))
+	case KindSystemicFault: // #390: the cause and how many runs it failed
+		n.Title = strings.TrimSpace("Systemic fault: " + payloadWord(ev.Payload, "faultCause"))
+		held := "no dispatch held"
+		if payloadHas(ev.Payload, "until") {
+			held = "new dispatches for it are held"
+		}
+		n.Body = joinNonEmpty(" — ", ev.Project, held)
 	case KindIssueStopped:
 		n.Title = who + " stopped"
 		n.Body = joinNonEmpty(" — ", ev.Project, personWords(ev.Payload, "actor"), personWords(ev.Payload, "reason"))
@@ -279,6 +295,21 @@ func personWords(payload []byte, key string) string {
 	return s
 }
 
+// maxMentionRunes caps a needs-person notification's Mention.
+const maxMentionRunes = 64
+
+// mentionWords is a needs_person payload's mention (#387): whitespace
+// collapsed, '<' and '>' dropped (no Slack markup), at most
+// maxMentionRunes runes, else "".
+func mentionWords(payload []byte) string {
+	s := strings.NewReplacer("<", "", ">", "").Replace(personWords(payload, "mention"))
+	s = strings.TrimSuffix(s, "…")
+	if utf8.RuneCountInString(s) > maxMentionRunes {
+		return ""
+	}
+	return s
+}
+
 // stoppedList names the issues a halt stopped (#375), from its payload's
 // identifiers (single tokens only), at most ten, then a count.
 func stoppedList(payload []byte) string {
@@ -330,4 +361,14 @@ func payloadWord(payload []byte, keys ...string) string {
 // isPayloadWord reports a single short token: letters, digits, _ and -.
 func isPayloadWord(s string) bool {
 	return s != "" && len(s) <= 40 && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ""
+}
+
+// payloadHas reports whether the event payload sets key.
+func payloadHas(payload []byte, key string) bool {
+	var p map[string]json.RawMessage
+	if len(payload) == 0 || json.Unmarshal(payload, &p) != nil {
+		return false
+	}
+	_, ok := p[key]
+	return ok
 }

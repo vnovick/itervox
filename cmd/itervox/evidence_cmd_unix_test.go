@@ -33,6 +33,8 @@ func TestEvidenceCommandText(t *testing.T) {
 	rep := buildIssueEvidence(evidenceInputs{identifier: "ENG-7", state: evidenceState(), history: evidenceHistory(),
 		profiles: map[string]config.AgentProfile{"coder": {Command: "claude --model claude-sonnet-4-5"}}, now: evT0.Add(2 * time.Hour)})
 	rep.Scope = "operator"
+	rep.LabelTransitions = []server.EvidenceLabelTransition{{At: evT0, State: "Done", Outcome: "applied",
+		Added: []string{"itervox-built"}, Removed: []string{"itervox-compatible"}}} // #368
 	d := evidenceDaemon(t, rep)
 	code, out, errOut := runClient(t, t.Context(), d, "evidence", "ENG-7")
 	require.Equal(t, 0, code, errOut)
@@ -54,6 +56,7 @@ func TestEvidenceCommandText(t *testing.T) {
 		"review quorum any_block: passed (1 approve, 0 block)",
 		"guardrail refused force_push",
 		"push lane human: 3 files, 1 kept (writers: claude)",
+		"label transition on Done applied: -itervox-compatible +itervox-built",
 		"Approvals (4)",
 		"input answered  tracker · tracker:Dana",
 		"guardrail push approved  dashboard · dashboard:tok_op",

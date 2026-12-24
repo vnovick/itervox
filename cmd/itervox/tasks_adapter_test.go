@@ -26,7 +26,7 @@ func TestTasksAdapterResolvesTemplates(t *testing.T) {
 	cfg.Tracker.ActiveStates = []string{"Todo"}
 	cfg.Agent.Profiles = map[string]config.AgentProfile{"implementer": {Command: "claude"}}
 	orch := orchestrator.New(cfg, tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, nil), nil, nil)
-	a := newTasksAdapter(orch, cfg.WorkflowPath)
+	a := newTasksAdapter(orch, cfg.WorkflowPath, nil, false)
 	require.NoError(t, a.SaveTaskTemplate("upgrade", server.TaskTemplateRow{
 		Title: "Upgrade {{package}}", Instructions: "Bump {{package}} to {{version}}.", Profile: "implementer", BaseBranch: "main",
 	}, false))

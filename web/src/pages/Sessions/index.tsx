@@ -7,8 +7,10 @@ import { useIssueLogs } from '../../queries/logs';
 import { Button } from '../../components/ui/button';
 import { ConsoleSurface } from '../../components/ui/Console/ConsoleSurface';
 import { sessionKey, sessionLabel, useSessions } from '../../queries/sessions';
+import { useCallerScope } from '../../hooks/useCallerScope';
 import { useItervoxStore } from '../../store/itervoxStore';
 import type { SessionRow, TmuxStatus } from '../../types/schemas';
+import { openLiveTerminalWindow } from '../../utils/liveTerminalWindow';
 import { issueLogToTerminal } from '../../utils/logFormatting';
 import { NewSessionForm } from './NewSessionForm';
 import { SessionComposer } from './SessionComposer';
@@ -17,12 +19,15 @@ import { SessionTranscriptView } from './SessionTranscript';
 import { TMUX_MISSING, TmuxMissingBanner } from './TmuxNotice';
 import { TmuxControls } from './TmuxSessionView';
 import { TmuxLivePanel } from './TmuxLivePanel';
+import { terminalModeFor } from './terminalMode';
 
 // Sessions panel (#178): one tab per agent session of this daemon, sessions
 // waiting for input first, sessions started outside itervox last (greyed,
 // read-only unless they run in tmux and sessions.tmux_control is on).
 // `?id=` selects a tab (the Mac app's Sessions window opens this route with
-// it); `?new=1` opens the New session form.
+// it); `?new=1` opens the New session form. In the desktop app (#278) a
+// session the form starts also opens in the app's live terminal window,
+// when the page would show it a live terminal; in a browser it opens here.
 
 // Issue runs show the issue's live log; sessions started by hand show the
 // CLI's own transcript instead.
@@ -93,6 +98,7 @@ function SessionView({ session, tmux }: { session: SessionRow; tmux?: TmuxStatus
 export default function Sessions() {
   const { sessions, isLoading, tmux, newSession } = useSessions();
   const [params, setParams] = useSearchParams();
+  const scope = useCallerScope();
   const formOpen = params.get('new') === '1';
   const wanted = params.get('id') ?? '';
   const selected: SessionRow | undefined =
@@ -113,6 +119,7 @@ export default function Sessions() {
             }}
             onStarted={(id) => {
               setParams({ id }, { replace: true });
+              if (terminalModeFor(scope, tmux) !== null) openLiveTerminalWindow(id);
             }}
           />
         </div>

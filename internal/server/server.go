@@ -13,6 +13,7 @@ import (
 
 	"github.com/vnovick/itervox/internal/agentactions"
 	"github.com/vnovick/itervox/internal/apitokens"
+	"github.com/vnovick/itervox/internal/attachments"
 	"github.com/vnovick/itervox/internal/automationdef"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/cors"
@@ -186,6 +187,12 @@ type HistoryRow struct {
 	// without a PR, or when the outcome ledger no longer holds it.
 	PRURL     string `json:"prUrl,omitempty"`
 	PROutcome string `json:"prOutcome,omitempty"`
+	// FaultClass / FaultCause are a failed or stalled run's fault class
+	// (#390): "exogenous" with a cause (provider, network, disk, forge,
+	// tracker, ci_infra, base_red), "run" or "unknown". Absent for a run
+	// that did not fail.
+	FaultClass string `json:"faultClass,omitempty"`
+	FaultCause string `json:"faultCause,omitempty"`
 }
 
 // QueuedReviewRow is an operator review waiting for its issue's next
@@ -1551,6 +1558,11 @@ type IssueTaskRow struct {
 	BaseBranch   string `json:"baseBranch,omitempty"`
 	Local        bool   `json:"local,omitempty"`
 	Started      bool   `json:"started"`
+	// PlanFirst is set while a task created with "Create and plan" waits
+	// for an approved plan.
+	PlanFirst bool `json:"planFirst,omitempty"`
+	// Attachments are the files attached to the task when it was created.
+	Attachments []attachments.Attachment `json:"attachments,omitempty"`
 }
 
 // IssueLogEntry is one parsed log event for /api/v1/issues/{id}/logs.
@@ -1763,6 +1775,9 @@ type Config struct {
 	// Tasks backs New task and the saved task templates (#251). Nil
 	// answers 503.
 	Tasks TasksClient
+	// Attachments keeps the files attached to tasks and plans
+	// (attachments.go). Nil answers 503.
+	Attachments *attachments.Store
 	// Activity backs GET /api/v1/issues/{identifier}/activity (system
 	// visibility). Nil answers 503.
 	Activity ActivityClient
@@ -1867,6 +1882,8 @@ type Server struct {
 	evidence EvidenceClient
 	// tasks mirrors Config.Tasks (#251).
 	tasks TasksClient
+	// attachments mirrors Config.Attachments.
+	attachments *attachments.Store
 	// clearAllInFlight is set while a DELETE /api/v1/workspaces clear runs in
 	// the background, so a second request is refused instead of starting a
 	// second clear over the same tree (CORE-114).
@@ -1936,6 +1953,7 @@ func New(cfg Config) *Server {
 		evidence:            cfg.Evidence,
 		steeringPhrases:     cfg.SteeringPhrases,
 		tasks:               cfg.Tasks,
+		attachments:         cfg.Attachments,
 	}
 	if s.clientErrors == nil {
 		s.clientErrors = DefaultClientErrorLimiter
@@ -2091,6 +2109,11 @@ func (s *Server) routes() {
 			r.Get("/steering/phrases", s.handleSteeringPhrases)                    // #218
 			r.Post("/tasks", s.handleCreateTask)                                   // #251
 			r.Put("/tasks/{identifier}/instructions", s.handleSetTaskInstructions) // #251
+			r.Post("/tasks/{identifier}/skip-plan", s.handleSkipTaskPlan)          // Create and plan: start without one
+			r.Post("/attachments", s.handleUploadAttachment)                       // staged until a request claims it
+			r.Delete("/attachments/{id}", s.handleDiscardAttachment)               // a staged upload
+			r.Get("/issues/{identifier}/attachments", s.handleListAttachments)     // claimed files
+			r.Get("/issues/{identifier}/attachments/{id}", s.handleGetAttachment)  // the file
 			r.Get("/task-templates", s.handleListTaskTemplates)                    // #251
 			r.Post("/task-templates/{name}", s.handleSaveTaskTemplate(false))      // #251
 			r.Put("/task-templates/{name}", s.handleSaveTaskTemplate(true))        // #251
@@ -2118,10 +2141,11 @@ func (s *Server) routes() {
 			r.Get("/issues/{identifier}/lanes", s.handleIssueLanes)               // guardrails.lanes: the Lanes view
 			r.Post("/issues/{identifier}/review-comments", s.handleReviewComment) // #238
 			r.Post("/issues/{identifier}/review-continue", s.handleReviewContinue)
-			r.Get("/issues/{identifier}/plan", s.handleGetPlan)              // planning: viewer
-			r.Post("/issues/{identifier}/plan", s.handleDraftPlan)           // planning: runs the planner
-			r.Post("/issues/{identifier}/plan/approve", s.handleApprovePlan) // planning: queues + dispatches
-			r.Post("/issues/{identifier}/plan/split", s.handleSplitPlan)     // planning: one sub-issue per step
+			r.Get("/issues/{identifier}/plan", s.handleGetPlan)                // planning: viewer
+			r.Post("/issues/{identifier}/plan", s.handleDraftPlan)             // planning: runs the planner
+			r.Post("/issues/{identifier}/plan/continue", s.handleContinuePlan) // planning: the next round
+			r.Post("/issues/{identifier}/plan/approve", s.handleApprovePlan)   // planning: queues + dispatches
+			r.Post("/issues/{identifier}/plan/split", s.handleSplitPlan)       // planning: one sub-issue per step
 			r.Delete("/issues/{identifier}/plan", s.handleDiscardPlan)
 			r.Post("/issues/{identifier}/pr-review", s.handlePRReview)            // #238: never merges
 			r.Get("/issues/{identifier}/decisions", s.handleIssueDecisions)       // #218
@@ -2149,6 +2173,7 @@ func (s *Server) routes() {
 			r.Post("/issues/{identifier}/deps-override", s.handleSetDepsOverride)
 			r.Post("/issues/{identifier}/failures/ack", s.handleAckFailures)
 			r.Post("/issues/{identifier}/needs-person/{key}/dismiss", s.handleDismissNeedsPerson) // #389
+			r.Post("/issues/{identifier}/needs-person/{key}/answer", s.handleAnswerNeedsPerson)   // #387
 			r.Delete("/issues/{identifier}/deps-override", s.handleClearDepsOverride)
 			// M3-close V1: operator clear of an agent-backend breaker.
 			r.Post("/backend-health/clear", s.handleClearBackendBreaker)

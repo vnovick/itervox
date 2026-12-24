@@ -404,6 +404,11 @@ export const HistoryRowSchema = z.object({
   attempt: z.number().optional(),
   prUrl: z.string().optional(),
   prOutcome: z.string().optional(),
+  // #390 — a failed or stalled run's fault class: "exogenous" with a cause
+  // (provider, network, disk, forge, tracker, ci_infra, base_red), "run" or
+  // "unknown". Absent for a run that did not fail.
+  faultClass: z.string().optional(),
+  faultCause: z.string().optional(),
 });
 
 export const RetryRowSchema = z.object({
@@ -565,6 +570,10 @@ export const AutomationFilterSchema = z.object({
   reviewStates: z.array(z.string()).optional(),
   reviewAuthors: z.array(z.string()).optional(),
   mergeableStates: z.array(z.string()).optional(),
+  // #390 — pr_check_completed only (filter.run_on_base_failure): run even on a
+  // check that also fails on the base branch, or ended for an infrastructure
+  // reason (the run sees trigger.base_also_failing).
+  runOnBaseFailure: z.boolean().optional(),
 });
 
 export const AutomationPolicySchema = z.object({
@@ -733,8 +742,9 @@ export const InputRequiredEntrySchema = z.object({
 // NeedsYouRowSchema mirrors server.NeedsYouRow (internal/server/needs_you.go):
 // one item of the "Needs you" lane — an issue blocked on a person, with the
 // one-line question or approval (already redacted for every scope) and when
-// it started waiting; or a needs-person item (#389), which no run waits on
-// and which is dismissed by its key. The daemon sends the lane oldest first.
+// it started waiting; or a needs-person item (#389, #387), which no run
+// waits on and which is dismissed or answered by its key. The daemon sends
+// the lane oldest first.
 export const NeedsYouRowSchema = z.object({
   kind: tolerantEnum(
     'needsYou.kind',
@@ -749,8 +759,16 @@ export const NeedsYouRowSchema = z.object({
   waitingSince: z.string().optional(),
   // A drafted answer for a question row (suggest_input).
   suggestion: InputSuggestionSchema.optional(),
-  // A needs-person row's key: what its dismiss route takes (#389).
+  // A needs-person row's key: what its dismiss and answer routes take (#389).
   key: z.string().optional(),
+  // A needs-person row's own kind (#387): product, architecture, a capped
+  // check…
+  personKind: z.string().optional(),
+  // #387: a needs-person answer being posted, or why its post failed and
+  // the answer the daemon kept, to send again.
+  answerPending: z.boolean().optional(),
+  answerError: z.string().optional(),
+  answer: z.string().optional(),
 });
 
 export const AutomationQueueBackpressureSchema = z.object({
@@ -1473,6 +1491,12 @@ export const TrackerIssueSchema = z.object({
       baseBranch: z.string().optional(),
       local: z.boolean().optional(),
       started: z.boolean(),
+      // "Create and plan": waits for an approved plan.
+      planFirst: z.boolean().optional(),
+      attachments: z
+        .array(z.lazy(() => AttachmentSchema))
+        .nullish()
+        .transform((v) => v ?? []),
     })
     .optional(),
   // Cost and outcome visibility — the issue's recorded runs summed, and its
@@ -3013,6 +3037,9 @@ export const EvidenceRunSchema = z.object({
   branchName: z.string().optional(),
   prUrl: z.string().optional(),
   reviewVerdict: z.string().optional(),
+  // #390 — the run's fault class and cause when it failed.
+  faultClass: z.string().optional(),
+  faultCause: z.string().optional(),
   checks: z
     .object({ evidence: EvidenceGateSchema.optional(), signed: EvidenceGateSchema.optional() })
     .optional(),
@@ -3093,6 +3120,16 @@ export const EvidenceReportSchema = z.object({
     })
     .optional(),
   approvals: evidenceList(EvidenceApprovalSchema),
+  // #368: the label edits the daemon made itself (tracker.label_transitions).
+  labelTransitions: evidenceList(
+    z.object({
+      at: z.string(),
+      state: z.string(),
+      outcome: z.string(),
+      added: evidenceList(z.string()),
+      removed: evidenceList(z.string()),
+    }),
+  ),
   pullRequests: evidenceList(
     z.object({
       url: z.string(),
@@ -3300,12 +3337,18 @@ export const TaskTemplateSchema = z.object({
   playbook: z.string().optional(),
   backend: z.string().optional(),
   baseBranch: z.string().optional(),
+  // "Create and plan" is the template's main action.
+  plan: z.boolean().optional(),
   vars: stringList,
 });
 export type TaskTemplate = z.infer<typeof TaskTemplateSchema>;
 
 export const TaskTemplatesResponseSchema = z.object({
   localTasks: z.boolean().default(false),
+  // A planner is configured ("Create and plan" can draft), and
+  // agent.new_task_plan_first makes it New task's main action.
+  planner: z.boolean().default(false),
+  planFirst: z.boolean().default(false),
   templates: z
     .array(TaskTemplateSchema)
     .nullish()
@@ -3327,6 +3370,11 @@ export const TaskCreateRequestSchema = z.object({
   baseBranch: z.string().optional(),
   where: z.enum(['local', 'tracker']),
   start: z.boolean(),
+  // "Create and plan": the task waits for an approved plan (in the first
+  // backlog state when there is one); drafting starts now.
+  plan: z.boolean().optional(),
+  // Ids of files uploaded with POST /api/v1/attachments.
+  attachments: z.array(z.string()).optional(),
 });
 export type TaskCreateRequest = z.infer<typeof TaskCreateRequestSchema>;
 
@@ -3337,8 +3385,35 @@ export const TaskCreateResultSchema = z.object({
   url: z.string().optional(),
   local: z.boolean(),
   started: z.boolean(),
+  // "Create and plan": the draft started, or why it did not.
+  planning: z.boolean().optional(),
+  planError: z.string().optional(),
+  attachments: z.number().optional(),
 });
 export type TaskCreateResult = z.infer<typeof TaskCreateResultSchema>;
+
+/**
+ * A file attached to a task or a plan round (internal/attachments):
+ * POST /api/v1/attachments answers one; GET .../issues/{id}/attachments
+ * lists an issue's. `file` is set once claimed into an issue.
+ */
+export const AttachmentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  file: z.string().optional(),
+  type: z.string(),
+  size: z.number(),
+  sha256: z.string().optional(),
+  createdAt: z.string().optional(),
+});
+export type Attachment = z.infer<typeof AttachmentSchema>;
+
+export const AttachmentsResponseSchema = z.object({
+  attachments: z
+    .array(AttachmentSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+});
 
 // Plan & review companion — GET /api/v1/issues/{identifier}/plan: the
 // issue's plan (drafting | draft | failed | approved; an unknown status is
@@ -3412,6 +3487,32 @@ export const PlanQuestionSchema = z.object({
 });
 export type PlanQuestion = z.infer<typeof PlanQuestionSchema>;
 
+/** A file the operator attached in the planning conversation. */
+export const PlanAttachmentRefSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  file: z.string(),
+  type: z.string(),
+  size: z.number(),
+});
+export type PlanAttachmentRef = z.infer<typeof PlanAttachmentRefSchema>;
+
+/**
+ * One exchange of the planning conversation: what the planner said and
+ * asked in a revision, and how the operator answered before the next.
+ */
+export const PlanRoundSchema = z.object({
+  revision: z.number(),
+  reply: z.string().optional(),
+  summary: z.string().optional(),
+  questions: planList(PlanQuestionSchema),
+  answers: z.record(z.string(), z.string()).optional(),
+  message: z.string().optional(),
+  attachments: planList(PlanAttachmentRefSchema),
+  at: z.string().optional(),
+});
+export type PlanRound = z.infer<typeof PlanRoundSchema>;
+
 export const PlanSchema = z.object({
   version: z.number().optional(),
   identifier: z.string(),
@@ -3423,6 +3524,11 @@ export const PlanSchema = z.object({
   baseCommit: z.string().optional(),
   grounded: z.boolean().optional(),
   note: z.string().optional(),
+  // Files attached with the first draft's guidance; the conversation's
+  // earlier rounds; what the planner said to the latest one.
+  attachments: planList(PlanAttachmentRefSchema),
+  rounds: planList(PlanRoundSchema),
+  reply: z.string().optional(),
   summary: z.string().optional(),
   steps: planList(PlanStepSchema),
   flow: z

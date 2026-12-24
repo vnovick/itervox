@@ -76,6 +76,11 @@ func ineligibleReasonShared(issue domain.Issue, state State, cfg *config.Config,
 	if _, paused := state.PausedIdentifiers[issue.Identifier]; paused {
 		return "paused"
 	}
+	// #388: a split parent whose sub-issues do not all block it in the
+	// tracker yet (a hold write failed) waits, for automations too.
+	if state.SplitHolds[issue.Identifier] {
+		return IneligibleSplitHoldPending
+	}
 	if _, discarding := state.DiscardingIdentifiers[issue.Identifier]; discarding {
 		return "discarding"
 	}
@@ -128,6 +133,9 @@ func ineligibleReasonShared(issue domain.Issue, state State, cfg *config.Config,
 	// it is the most transient reason, and it is recorded only after the
 	// resolver chose (backend, host), which this function cannot do.
 	if backendHoldActive(state, issue.Identifier) {
+		if h := state.BackendLimitedHolds[issue.Identifier]; strings.HasPrefix(h.Key, systemicHoldPrefix) {
+			return IneligibleSystemicFault // #390
+		}
 		return IneligibleBackendLimited
 	}
 	return ""

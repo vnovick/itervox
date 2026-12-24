@@ -7,7 +7,9 @@
 //! app manages" means: an app update replaces the bundle in place, so the
 //! symlink, and every `itervox` command run through it, follows the update
 //! with nothing to do. A file the app did not create (a Homebrew or
-//! hand-copied `itervox`) is never touched.
+//! hand-copied `itervox`) is never touched by [`try_install`]: when it is
+//! another itervox, [`replace`] moves it aside (to the Trash on the Mac)
+//! only after the person agrees in a dialog; anything else stays.
 //!
 //! **Linux (#260)** links `~/.local/bin/itervox` only (no root), and says so
 //! when that directory is not on PATH. From a `.deb` the link points at the
@@ -210,12 +212,133 @@ fn replace_symlink(link: &Path, target: &Path) -> std::io::Result<()> {
     })
 }
 
+/// What sits at a link location the app did not create.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Occupant {
+    /// An itervox installed another way. `homebrew` is the version when it
+    /// is a link into Homebrew's Cellar; `None` for a copied or built
+    /// binary (or a link to one).
+    Itervox { homebrew: Option<String> },
+    /// Something that is not itervox; `points_to` when it is a link.
+    Other { points_to: Option<PathBuf> },
+}
+
+impl Occupant {
+    /// How a dialog names it: "Homebrew's itervox 0.2.1".
+    pub fn describe(&self) -> String {
+        match self {
+            Occupant::Itervox { homebrew: Some(v) } => format!("Homebrew's itervox {v}"),
+            Occupant::Itervox { homebrew: None } => "an itervox installed separately".into(),
+            Occupant::Other { points_to: Some(t) } => format!("a link to {}", t.display()),
+            Occupant::Other { points_to: None } => "a file that is not itervox".into(),
+        }
+    }
+}
+
+/// A string every itervox binary carries: its Go module path.
+const ITERVOX_MARK: &[u8] = b"github.com/vnovick/itervox";
+
+/// Most of a file read to find [`ITERVOX_MARK`].
+const MAX_SNIFF: u64 = 512 << 20;
+
+/// The Homebrew version when `target` is a link into `…/Cellar/itervox/<v>/`.
+fn homebrew_version(target: &Path) -> Option<String> {
+    let parts: Vec<String> = target
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    parts
+        .windows(3)
+        .find(|w| w[0] == "Cellar" && w[1] == LINK_NAME)
+        .map(|w| w[2].clone())
+}
+
+/// Whether the file at `path` (followed through links) is an itervox
+/// binary. It is read, never run.
+fn is_itervox_binary(path: &Path) -> bool {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(path).and_then(|f| f.take(MAX_SNIFF).read_to_end(&mut bytes));
+    read.is_ok() && bytes.windows(ITERVOX_MARK.len()).any(|w| w == ITERVOX_MARK)
+}
+
+/// What occupies `link`, which [`inspect`] found [`LinkState::Foreign`].
+pub fn occupant(link: &Path) -> Occupant {
+    let points_to = std::fs::read_link(link).ok();
+    if let Some(v) = points_to.as_deref().and_then(homebrew_version) {
+        return Occupant::Itervox { homebrew: Some(v) };
+    }
+    if is_itervox_binary(link) {
+        return Occupant::Itervox { homebrew: None };
+    }
+    Occupant::Other { points_to }
+}
+
+/// Why one location could not take the link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problem {
+    /// `link` exists and the app did not create it.
+    Occupied { link: PathBuf, occupant: Occupant },
+    /// The user may not write to `dir` (`/usr/local/bin` on most Macs).
+    NoPermission { dir: PathBuf },
+    /// Anything else that failed in `dir`.
+    Failed { dir: PathBuf, error: String },
+}
+
+impl Problem {
+    fn line(&self) -> String {
+        match self {
+            Problem::Occupied { link, occupant } => format!(
+                "{} is {}, not managed by Itervox.",
+                link.display(),
+                occupant.describe()
+            ),
+            Problem::NoPermission { dir } => {
+                format!(
+                    "{}: you do not have permission to write there.",
+                    dir.display()
+                )
+            }
+            Problem::Failed { dir, error } => format!("{}: {error}", dir.display()),
+        }
+    }
+}
+
+/// Why the command-line tool was not installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallError {
+    /// The app runs from where it was downloaded (Gatekeeper's copy).
+    Translocated,
+    /// Every location had a problem, one per location.
+    Blocked(Vec<Problem>),
+}
+
+impl InstallError {
+    /// The dialog text: one line per location.
+    pub fn message(&self) -> String {
+        match self {
+            InstallError::Translocated => {
+                "Move Itervox to the Applications folder and open it from there first.".into()
+            }
+            InstallError::Blocked(problems) => {
+                let mut msg = String::from("Could not install the command-line tool:");
+                for p in problems {
+                    msg.push_str("\n• ");
+                    msg.push_str(&p.line());
+                }
+                msg
+            }
+        }
+    }
+}
+
 /// Installs (or repairs) the link: the first of `dirs` where it is already
 /// ours, or else the first that is free or ours-but-stale and writable.
-/// Returns the link path.
-pub fn install(dirs: &[PathBuf], sidecar: &Path) -> Result<PathBuf, String> {
+/// Returns the link path. A file the app did not create is never replaced
+/// here: [`replace`] does that, after the person says so.
+pub fn try_install(dirs: &[PathBuf], sidecar: &Path) -> Result<PathBuf, InstallError> {
     if is_translocated(sidecar) {
-        return Err("Move Itervox to the Applications folder and open it from there first.".into());
+        return Err(InstallError::Translocated);
     }
     if let CliStatus::Installed(p) = status(dirs, sidecar) {
         return Ok(p);
@@ -226,10 +349,10 @@ pub fn install(dirs: &[PathBuf], sidecar: &Path) -> Result<PathBuf, String> {
         match inspect(&link, sidecar) {
             LinkState::Managed => return Ok(link),
             LinkState::Foreign => {
-                problems.push(format!(
-                    "{} exists and is not managed by Itervox",
-                    link.display()
-                ));
+                problems.push(Problem::Occupied {
+                    occupant: occupant(&link),
+                    link,
+                });
                 continue;
             }
             LinkState::Absent | LinkState::Stale(_) => {}
@@ -237,13 +360,135 @@ pub fn install(dirs: &[PathBuf], sidecar: &Path) -> Result<PathBuf, String> {
         let res = std::fs::create_dir_all(d).and_then(|()| replace_symlink(&link, sidecar));
         match res {
             Ok(()) => return Ok(link),
-            Err(e) => problems.push(format!("{}: {e}", d.display())),
+            Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+                problems.push(Problem::NoPermission { dir: d.clone() });
+            }
+            Err(e) => problems.push(Problem::Failed {
+                dir: d.clone(),
+                error: e.to_string(),
+            }),
         }
     }
-    Err(format!(
-        "Could not install the command-line tool ({}).",
-        problems.join("; ")
-    ))
+    Err(InstallError::Blocked(problems))
+}
+
+/// [`try_install`], its error as the dialog text.
+pub fn install(dirs: &[PathBuf], sidecar: &Path) -> Result<PathBuf, String> {
+    try_install(dirs, sidecar).map_err(|e| e.message())
+}
+
+/// The first location holding another itervox, which [`replace`] may
+/// swap for the app's link once the person agrees.
+pub fn replaceable(problems: &[Problem]) -> Option<(PathBuf, Occupant)> {
+    problems.iter().find_map(|p| match p {
+        Problem::Occupied { link, occupant } if matches!(occupant, Occupant::Itervox { .. }) => {
+            Some((link.clone(), occupant.clone()))
+        }
+        _ => None,
+    })
+}
+
+/// Where a replaced itervox goes: the Trash on the Mac, else a folder of
+/// the app's own (Linux has no one Trash every desktop agrees on).
+pub fn replaced_dir(os: Os, home: &Path) -> PathBuf {
+    match os {
+        Os::Mac => home.join(".Trash"),
+        _ => home.join(".local/share/itervox/replaced"),
+    }
+}
+
+/// A name in `dir` nothing uses yet: `itervox (replaced)`, then `… 2`.
+fn free_name(dir: &Path) -> PathBuf {
+    let base = format!("{LINK_NAME} (replaced by Itervox)");
+    let mut candidate = dir.join(&base);
+    let mut n = 2;
+    while std::fs::symlink_metadata(&candidate).is_ok() {
+        candidate = dir.join(format!("{base} {n}"));
+        n += 1;
+    }
+    candidate
+}
+
+/// Moves the other itervox at `link` into `keep` and links the app's
+/// `target` in its place. Only an [`Occupant::Itervox`] is moved, checked
+/// again here, so a file that changed since the dialog is left alone.
+/// Returns where the old one went.
+pub fn replace(link: &Path, target: &Path, keep: &Path) -> Result<PathBuf, String> {
+    if !matches!(occupant(link), Occupant::Itervox { .. }) {
+        return Err(format!(
+            "{} changed since Itervox looked at it; nothing was replaced.",
+            link.display()
+        ));
+    }
+    std::fs::create_dir_all(keep).map_err(|e| format!("{}: {e}", keep.display()))?;
+    let moved = free_name(keep);
+    std::fs::rename(link, &moved)
+        .map_err(|e| format!("Could not move {} aside: {e}", link.display()))?;
+    if let Err(e) = replace_symlink(link, target) {
+        let _ = std::fs::rename(&moved, link);
+        return Err(format!("Could not link {}: {e}", link.display()));
+    }
+    Ok(moved)
+}
+
+/// The system-wide location the Mac prefers.
+pub const SYSTEM_BIN: &str = "/usr/local/bin";
+
+/// Whether linking in `system_bin` as an administrator would install the
+/// tool: the person could not write there, and nothing (or only a stale
+/// link of ours) is in the way.
+pub fn admin_can_install(problems: &[Problem], system_bin: &Path, target: &Path) -> bool {
+    let denied = problems
+        .iter()
+        .any(|p| matches!(p, Problem::NoPermission { dir } if dir == system_bin));
+    denied
+        && matches!(
+            inspect(&system_bin.join(LINK_NAME), target),
+            LinkState::Absent | LinkState::Stale(_)
+        )
+}
+
+/// Quotes `s` for `/bin/sh`.
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// The AppleScript that links `system_bin/itervox` to `target` with
+/// administrator rights (macOS asks for the password).
+pub fn admin_link_script(system_bin: &Path, target: &Path) -> String {
+    let dir = sh_quote(&system_bin.to_string_lossy());
+    let link = sh_quote(&system_bin.join(LINK_NAME).to_string_lossy());
+    let shell = format!(
+        "/bin/mkdir -p {dir} && /bin/ln -sfn {} {link}",
+        sh_quote(&target.to_string_lossy())
+    );
+    let applescript = shell.replace('\\', r"\\").replace('"', "\\\"");
+    format!("do shell script \"{applescript}\" with administrator privileges")
+}
+
+/// Another `itervox` that a shell with `path` runs before `link`, if any.
+pub fn shadowed_by(link: &Path, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    let first = crate::shellpath::find_in_path(LINK_NAME, path)?;
+    (first != link).then_some(first)
+}
+
+/// What to add to the success message when `other` runs before `link`.
+pub fn shadow_note(link: &Path, other: &Path) -> String {
+    let dir = link.parent().unwrap_or(Path::new("/"));
+    let brew = std::fs::read_link(other)
+        .ok()
+        .and_then(|t| homebrew_version(&t))
+        .is_some();
+    let remove = if brew {
+        "run `brew uninstall itervox`".to_string()
+    } else {
+        format!("remove {}", other.display())
+    };
+    format!(
+        "\n\nYour shell finds {} first, so `itervox` still runs that copy. To use the app's, {remove}, or put {} earlier on your PATH.",
+        other.display(),
+        dir.display()
+    )
 }
 
 /// Whether `dir` is on the `PATH`-style list `path`.
@@ -302,9 +547,23 @@ pub fn refresh_copy(sidecar: &Path, copy: &Path) -> std::io::Result<bool> {
 }
 
 /// Linux AppImage: installs the stable copy, then links it.
+pub fn try_install_with_copy(
+    dirs: &[PathBuf],
+    sidecar: &Path,
+    copy: &Path,
+) -> Result<PathBuf, InstallError> {
+    refresh_copy(sidecar, copy).map_err(|e| {
+        InstallError::Blocked(vec![Problem::Failed {
+            dir: copy.to_path_buf(),
+            error: e.to_string(),
+        }])
+    })?;
+    try_install(dirs, copy)
+}
+
+/// [`try_install_with_copy`], its error as the dialog text.
 pub fn install_with_copy(dirs: &[PathBuf], sidecar: &Path, copy: &Path) -> Result<PathBuf, String> {
-    refresh_copy(sidecar, copy).map_err(|e| format!("{}: {e}", copy.display()))?;
-    install(dirs, copy)
+    try_install_with_copy(dirs, sidecar, copy).map_err(|e| e.message())
 }
 
 /// Normalises a PATH entry for comparison on Windows: no trailing
@@ -641,5 +900,213 @@ mod tests {
         assert_eq!(inspect(&link, &target), LinkState::Stale(old));
         assert_eq!(install(&dirs, &target).unwrap(), link);
         assert_eq!(std::fs::read_link(&link).unwrap(), target);
+    }
+
+    /// An executable file with `body`, as a fake binary.
+    #[cfg(unix)]
+    fn exe(path: &Path, body: &[u8]) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn another_itervox_is_told_apart_from_other_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let built = tmp.path().join("built");
+        exe(
+            &built,
+            b"\x7fELF...github.com/vnovick/itervox/cmd/itervox...",
+        );
+        assert_eq!(occupant(&built), Occupant::Itervox { homebrew: None });
+
+        let cellar = tmp
+            .path()
+            .join("opt/homebrew/Cellar/itervox/0.2.1/bin/itervox");
+        exe(&cellar, b"#!/bin/sh\n");
+        let brew = tmp.path().join("brew-link");
+        std::os::unix::fs::symlink(&cellar, &brew).unwrap();
+        let o = occupant(&brew);
+        assert_eq!(
+            o,
+            Occupant::Itervox {
+                homebrew: Some("0.2.1".into())
+            }
+        );
+        assert_eq!(o.describe(), "Homebrew's itervox 0.2.1");
+
+        let script = tmp.path().join("script");
+        exe(&script, b"#!/bin/sh\necho hi\n");
+        assert_eq!(occupant(&script), Occupant::Other { points_to: None });
+        let elsewhere = tmp.path().join("elsewhere");
+        std::os::unix::fs::symlink(&script, &elsewhere).unwrap();
+        assert_eq!(
+            occupant(&elsewhere),
+            Occupant::Other {
+                points_to: Some(script.clone())
+            }
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_blocked_install_names_each_location_on_its_own_line() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = fixture();
+        // /usr/local/bin as most Macs have it: there, but not writable.
+        std::fs::create_dir_all(&f.dirs[0]).unwrap();
+        std::fs::set_permissions(&f.dirs[0], std::fs::Permissions::from_mode(0o555)).unwrap();
+        let old = f.dirs[1].join("itervox");
+        exe(&old, b"github.com/vnovick/itervox 0.2.1");
+
+        let err = try_install(&f.dirs, &f.sidecar).unwrap_err();
+        std::fs::set_permissions(&f.dirs[0], std::fs::Permissions::from_mode(0o755)).unwrap();
+        let InstallError::Blocked(problems) = &err else {
+            panic!("{err:?}")
+        };
+        assert_eq!(
+            problems,
+            &vec![
+                Problem::NoPermission {
+                    dir: f.dirs[0].clone()
+                },
+                Problem::Occupied {
+                    link: old.clone(),
+                    occupant: Occupant::Itervox { homebrew: None }
+                },
+            ]
+        );
+        let msg = err.message();
+        assert_eq!(msg.lines().count(), 3, "{msg}");
+        assert!(
+            msg.contains("you do not have permission to write there"),
+            "{msg}"
+        );
+        assert!(
+            msg.contains("an itervox installed separately, not managed by Itervox"),
+            "{msg}"
+        );
+        // The other itervox is what the dialog offers to replace.
+        assert_eq!(
+            replaceable(problems),
+            Some((old, Occupant::Itervox { homebrew: None }))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replace_moves_the_old_itervox_aside_and_links_the_app() {
+        let f = fixture();
+        let link = f.dirs[1].join("itervox");
+        exe(&link, b"github.com/vnovick/itervox");
+        let keep = f._tmp.path().join("Trash");
+        let moved = replace(&link, &f.sidecar, &keep).unwrap();
+        assert_eq!(std::fs::read_link(&link).unwrap(), f.sidecar);
+        assert_eq!(
+            std::fs::read(&moved).unwrap(),
+            b"github.com/vnovick/itervox"
+        );
+        assert!(moved.starts_with(&keep));
+        assert_eq!(
+            status(&f.dirs, &f.sidecar),
+            CliStatus::Installed(link.clone())
+        );
+
+        // A second replaced copy gets a name of its own.
+        std::fs::remove_file(&link).unwrap();
+        exe(&link, b"github.com/vnovick/itervox v2");
+        let moved2 = replace(&link, &f.sidecar, &keep).unwrap();
+        assert_ne!(moved, moved2);
+        assert_eq!(
+            std::fs::read(&moved).unwrap(),
+            b"github.com/vnovick/itervox"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replace_leaves_a_file_that_is_not_itervox_alone() {
+        let f = fixture();
+        let link = f.dirs[1].join("itervox");
+        exe(&link, b"#!/bin/sh\necho mine\n");
+        let keep = f._tmp.path().join("Trash");
+        let err = replace(&link, &f.sidecar, &keep).unwrap_err();
+        assert!(err.contains("nothing was replaced"), "{err}");
+        assert_eq!(std::fs::read(&link).unwrap(), b"#!/bin/sh\necho mine\n");
+        assert!(!keep.exists());
+        assert_eq!(
+            replaceable(&[Problem::Occupied {
+                link,
+                occupant: Occupant::Other { points_to: None },
+            }]),
+            None
+        );
+    }
+
+    #[test]
+    fn replaced_files_go_to_the_trash_on_the_mac() {
+        let home = Path::new("/Users/me");
+        assert_eq!(replaced_dir(Os::Mac, home), home.join(".Trash"));
+        assert_eq!(
+            replaced_dir(Os::Linux, home),
+            home.join(".local/share/itervox/replaced")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn administrator_install_is_offered_only_for_a_free_system_dir() {
+        let f = fixture();
+        let system = f.dirs[0].clone();
+        let denied = [Problem::NoPermission {
+            dir: system.clone(),
+        }];
+        assert!(admin_can_install(&denied, &system, &f.sidecar));
+        // Not when the person could write there anyway.
+        assert!(!admin_can_install(&[], &system, &f.sidecar));
+        // Not over someone else's itervox there.
+        exe(&system.join("itervox"), b"github.com/vnovick/itervox");
+        assert!(!admin_can_install(&denied, &system, &f.sidecar));
+    }
+
+    // Install as Administrator is macOS only (the paths are Unix ones).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_administrator_script_quotes_the_paths() {
+        let s = admin_link_script(
+            Path::new("/usr/local/bin"),
+            Path::new("/Applications/It's \"Itervox\".app/Contents/MacOS/itervox"),
+        );
+        assert!(s.starts_with("do shell script \""), "{s}");
+        assert!(s.ends_with("\" with administrator privileges"), "{s}");
+        assert!(s.contains(r#"/bin/ln -sfn '/Applications/It'\\''s \"Itervox\".app/Contents/MacOS/itervox' '/usr/local/bin/itervox'"#), "{s}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_itervox_earlier_on_path_is_named_after_installing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let brew_bin = tmp.path().join("opt/homebrew/bin");
+        let cellar = tmp
+            .path()
+            .join("opt/homebrew/Cellar/itervox/0.2.1/bin/itervox");
+        exe(&cellar, b"#!/bin/sh\n");
+        std::fs::create_dir_all(&brew_bin).unwrap();
+        std::os::unix::fs::symlink(&cellar, brew_bin.join("itervox")).unwrap();
+        let local = tmp.path().join("home/.local/bin");
+        let link = local.join("itervox");
+        exe(&link, b"#!/bin/sh\n");
+
+        let first = std::env::join_paths([&brew_bin, &local]).unwrap();
+        let other = shadowed_by(&link, &first).unwrap();
+        assert_eq!(other, brew_bin.join("itervox"));
+        let note = shadow_note(&link, &other);
+        assert!(note.contains("brew uninstall itervox"), "{note}");
+        assert!(note.contains(&local.display().to_string()), "{note}");
+
+        let ours_first = std::env::join_paths([&local, &brew_bin]).unwrap();
+        assert_eq!(shadowed_by(&link, &ours_first), None);
     }
 }

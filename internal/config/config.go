@@ -266,6 +266,10 @@ type TrackerConfig struct {
 	// with a Linear project or GitHub repository. kind: local only. Read
 	// once at startup.
 	Sync TrackerSyncConfig
+	// LabelTransitions is tracker.label_transitions (#368): label edits the
+	// daemon applies itself when an issue enters a state. Read once at load
+	// (not a cfgMu field).
+	LabelTransitions []LabelTransition
 }
 
 // DefaultTrackerPushIntervalMs is tracker.push_interval_ms when unset (#115):
@@ -597,6 +601,17 @@ type AgentConfig struct {
 	// hiccups, etc.) so the orchestrator pauses dispatch with reason
 	// "transport_error" instead of marking the issue failed. todolist4 A.4.
 	TransportErrorPatterns []string
+	// ProviderErrorPatterns, NetworkErrorPatterns, DiskErrorPatterns and
+	// ForgeErrorPatterns are the fault signatures (#390): case-insensitive
+	// substrings that, matched against a failed run's terminal error line
+	// (redacted), class the failure as exogenous with that cause (a model
+	// provider 5xx or overload, a network or DNS failure, a full disk, the
+	// git remote unreachable). A failure that matches none is "unknown" and
+	// is handled as before. Load-time (not in the cfgMu allowlist).
+	ProviderErrorPatterns []string
+	NetworkErrorPatterns  []string
+	DiskErrorPatterns     []string
+	ForgeErrorPatterns    []string
 	// MaxAutomationQueueLength caps durable automation dispatch entries waiting
 	// for worker capacity or dependency resolution. Values <= 0 use the default
 	// of 100; the queue is never unlimited.
@@ -696,6 +711,13 @@ type AgentConfig struct {
 	// PlanAutoDraft drafts a plan for an issue the plan gate holds that
 	// has none yet (default true). Load-time only.
 	PlanAutoDraft bool
+	// NewTaskPlanFirst makes "Create and plan" New task's main action, and
+	// `itervox task` plan first unless --start or --no-plan (default
+	// false). Load-time only.
+	NewTaskPlanFirst bool
+	// PlanSplit is agent.plan_split (#388): what a plan split copies to
+	// each sub-issue and whether the parent waits for them. Load-time only.
+	PlanSplit PlanSplitConfig
 	// ReviewerProfiles is the ordered list of profiles used for multi-reviewer
 	// fan-out (#58). When it has more than one entry, each reviewer runs
 	// SEQUENTIALLY and independently over the same issue and emits a verdict;
@@ -1037,7 +1059,11 @@ type Config struct {
 	// request, with one run per PR at a time, coalesced events and round
 	// caps. Validated against Automations at load. Load-time and read-only
 	// after it (NOT in the cfgMu allowlist).
-	PRLanes        []PRLaneConfig
+	PRLanes []PRLaneConfig
+	// NeedsPerson is needs_person (#387): the kinds a run's needs-person
+	// marker may name, and whom each is for. Load-time and read-only after
+	// it (NOT in the cfgMu allowlist).
+	NeedsPerson    NeedsPersonConfig
 	PromptTemplate string
 	// FrontMatter reports the layered keys WORKFLOW.md's front matter still
 	// sets: deprecated (they move to the settings files) and in conflict
@@ -1201,6 +1227,14 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	if err := validateTrackerWebhooks(cfg.Tracker); err != nil {
 		return nil, err
 	}
+	labelTransitions, err := parseLabelTransitions(tracker["label_transitions"]) // #368
+	if err != nil {
+		return nil, err
+	}
+	cfg.Tracker.LabelTransitions = labelTransitions
+	if labelTransitions != nil {
+		noteSetting(tracker, "label_transitions", tracker["label_transitions"])
+	}
 	cfg.Tracker.Sync = parseTrackerSync(tracker) // #118
 	if err := validateTrackerSync(cfg.Tracker); err != nil {
 		return nil, err
@@ -1265,6 +1299,10 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	cfg.Agent.MergeBlockLabels = strSliceField(agent, "merge_block_labels", []string{"needs-human", "migration", "auth", "feature-flag", "breaking"})
 	cfg.Agent.AllowUncheckedMerge = boolField(agent, "allow_unchecked_merge", false)
 	cfg.Agent.TransportErrorPatterns = strSliceField(agent, "transport_error_patterns", []string{"stream disconnected", "connection reset", "i/o timeout"})
+	cfg.Agent.ProviderErrorPatterns = strSliceField(agent, "provider_error_patterns", slices.Clone(DefaultProviderErrorPatterns))
+	cfg.Agent.NetworkErrorPatterns = strSliceField(agent, "network_error_patterns", slices.Clone(DefaultNetworkErrorPatterns))
+	cfg.Agent.DiskErrorPatterns = strSliceField(agent, "disk_error_patterns", slices.Clone(DefaultDiskErrorPatterns))
+	cfg.Agent.ForgeErrorPatterns = strSliceField(agent, "forge_error_patterns", slices.Clone(DefaultForgeErrorPatterns))
 	sortMap := mapField(agent, "sort")
 	cfg.Agent.PreferHighOutdegreeSort = boolField(sortMap, "prefer_high_outdegree", false)
 	cfg.Agent.SSHHosts = strSliceField(agent, "ssh_hosts", nil)
@@ -1284,6 +1322,10 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	cfg.Agent.PlannerProfile = strField(agent, "planner_profile", "")
 	cfg.Agent.PlanRequiredLabels = cleanLabelList(strSliceField(agent, "plan_required_labels", nil))
 	cfg.Agent.PlanAutoDraft = boolField(agent, "plan_auto_draft", true)
+	cfg.Agent.NewTaskPlanFirst = boolField(agent, "new_task_plan_first", false)
+	if cfg.Agent.PlanSplit, err = parsePlanSplitConfig(nestedMap(agent, "plan_split")); err != nil { // #388
+		return nil, err
+	}
 	cfg.Agent.ReviewerProfiles = strSliceField(agent, "reviewer_profiles", nil)
 	normalizeReviewerProfiles(&cfg.Agent)
 	cfg.Agent.ReviewQuorum = strField(agent, "review_quorum", DefaultReviewQuorum)
@@ -1451,6 +1493,11 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 
 	// Related work (docs/design/manager.md §3)
 	cfg.Related = parseRelatedConfig(nestedMap(raw, "related"))
+
+	// Needs-person kinds (#387)
+	if cfg.NeedsPerson, err = parseNeedsPersonConfig(nestedMap(raw, "needs_person")); err != nil {
+		return nil, err
+	}
 
 	// Sessions (#178)
 	cfg.Sessions = parseSessionsConfig(nestedMap(raw, "sessions"))

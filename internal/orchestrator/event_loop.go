@@ -34,6 +34,8 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	// CORE-046: the ring survives a WORKFLOW.md reload via cmd/itervox.
 	state.RecentFailures = o.seedFailures
 	state.PlanApprovals = o.seededPlanApprovals()
+	state.PlanFirstTasks = o.seededPlanFirstTasks()
+	state.SplitHolds = o.seededSplitHolds() // #388
 	o.seedFailures = nil
 	// M6-close V3: the acks for that ring come with it.
 	state.FailureAcks = o.seedFailureAcks
@@ -60,6 +62,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	state = o.loadNeedsPersonFromDisk(state)        // #389
 	state = o.loadPROutcomesFromDisk(state)         // outcome visibility
 	state = o.loadDeferredStateMovesFromDisk(state) // #177
+	state = o.loadLabelWatchFromDisk(state)         // #368
 	state = o.loadReviewContinuationsFromDisk(state)
 	state = o.loadFeedFromDisk(state)          // #213
 	state = o.loadDispatchPauseFromDisk(state) // #213
@@ -147,6 +150,13 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	// records the killed turn (history, retry, pause, partial handoff) and
 	// the flush below persists it.
 	state = o.collectExitsAfterCancel(ctx, state, deadline)
+	// #387: needs-person answer outcomes are the loop's until here, then
+	// their posting goroutines' (exactly once; see handOverNeedsPersonOutcome).
+	state = o.settleNeedsPersonAnswersAtStop(state, deadline)
+	if o.testHookAfterNeedsPersonHandOver != nil {
+		o.testHookAfterNeedsPersonHandOver()
+	}
+	o.storeSnap(state)
 	// CORE-038: synchronous shutdown flush, after the loop's final storeSnap
 	// and before the worker join / cleanup WaitGroups. Workers only send
 	// events (never write ledgers) and no event is processed after the loop
@@ -165,6 +175,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	o.autoClearWg.Wait()
 	o.discardWg.Wait()
 	o.commentWg.Wait()
+	o.needsPersonPostsWg.Wait() // #387: answer posts (they settle the ledger themselves now)
 	o.prRetargetWg.Wait()
 	o.memoryWg.Wait()    // #202: memory usage writes
 	o.answersWg.Wait()   // answers log appends (recordAnswer)
@@ -184,6 +195,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 // starts none.
 func (o *Orchestrator) startTick(ctx context.Context, state State) State {
 	now := time.Now()
+	o.applyNeedsPersonOutcomes(&state, now) // #387: a lost nudge loses nothing
 	state = o.tickPrelude(ctx, state, now)
 	if req := o.planTrackerPoll(&state, now); req != nil {
 		o.startTrackerPoll(ctx, &state, req)
@@ -230,6 +242,7 @@ func (o *Orchestrator) tickPrelude(ctx context.Context, state State, now time.Ti
 		o.saveBackendHealthToDisk(&state)
 	}
 	o.revertBackendFallbackSwitches(&state, now)
+	o.advanceSystemicFaults(&state, now) // #390
 
 	// 2. Fire any retries whose DueAt has passed.
 	state = o.fireRetries(ctx, state, now)
@@ -303,6 +316,9 @@ func (o *Orchestrator) applyTrackerPoll(ctx context.Context, state State, res *t
 	o.noteRelatedPoll(res) // related work: this accepted poll's issues, then a build soon
 	issues := res.Issues
 	observeKnowledgeProjects(&state, issues, now) // project brief
+	// #368: the watched issues' tracker states, before the outbox overlay
+	// below lays pending moves over them.
+	o.observeLabelCandidates(&state, issues, now)
 
 	// outbox Task 3 — reconcile pending write-ahead-outbox entries against
 	// this tick's freshly polled issues, then overlay each surviving
@@ -445,6 +461,10 @@ func (o *Orchestrator) applyTrackerPoll(ctx context.Context, state State, res *t
 	// #177: moves deferred for a worker that has exited (or loaded after a
 	// restart) are applied before new work.
 	o.applyPendingDeferredStateMoves(&state, now)
+	// #368: watched issues this poll did not offer, then the owed label
+	// edits; both off the loop.
+	o.maybeReadLabelWatch(&state, issues, now)
+	o.applyOwedLabelTransitions(&state, now)
 	o.drainAutomationQueueWithCandidates(ctx, &state, now, candidateIssues)
 
 	slots := AvailableSlots(state)
@@ -2070,8 +2090,23 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 	case EventDeferredStateMoveSettled: // #177
 		o.handleDeferredStateMoveSettled(&state, ev, time.Now())
 
+	case EventLabelWatchRead: // #368
+		o.handleLabelWatchRead(&state, ev, time.Now())
+
+	case EventLabelTransitionSettled: // #368
+		o.handleLabelTransitionSettled(&state, ev, time.Now())
+
 	case EventDismissNeedsPerson: // #389
 		applyDismissNeedsPerson(&state, ev, time.Now())
+
+	case EventAnswerNeedsPerson: // #387
+		o.applyAnswerNeedsPerson(&state, ev, time.Now())
+
+	case EventNeedsPersonAnswerPosted: // #387: the mailbox is the delivery
+		if ev.NeedsPersonKey != "" {
+			settleNeedsPersonAnswer(&state, ev.NeedsPersonKey, ev.Message, ev.Error, time.Now())
+		}
+		o.applyNeedsPersonOutcomes(&state, time.Now())
 
 	case EventAckFailures: // CORE-175
 		applyFailureAck(&state, ev.Identifier, ev.AckUpTo)
@@ -2180,6 +2215,10 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 
 	case EventPlanApproval:
 		applyPlanApproval(&state, ev)
+	case EventTaskPlanFirst:
+		applyTaskPlanFirst(&state, ev)
+	case EventSplitHold: // #388
+		applySplitHold(&state, ev)
 	case EventSetPlaybookOverride: // #218
 		o.applyPlaybookOverrideEvent(&state, ev)
 
@@ -2314,6 +2353,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			// a round); the head it left is itervox's own.
 			o.settlePRLaneExit(&state, finished.PRLane, cmp.Or(finished.ID, ev.RunID), ev.RunEntry, time.Now())
 		}
+		// #387: the items the run's output left for a person; the issue
+		// stays eligible to run.
+		o.raiseRunNeedsPerson(&state, ev.RunEntry, cmp.Or(finished.ID, ev.RunID), time.Now())
 		// #136: a run's spend is final at its exit. The exit carries the
 		// run's final usage, which settles what the progress updates did not
 		// (a failed turn sends none; a dropped update loses its counts) —
@@ -2365,6 +2407,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 		if settleBackendProbe(&state, liveEntry, issue.Identifier, ev.RunEntry.TerminalReason) {
 			o.saveBackendHealthToDisk(&state)
 		}
+		o.settleSystemicProbe(&state, issue.Identifier, ev.RunEntry.TerminalReason) // #390
+		// #390: a failed run's fault class, on its record and its feed event.
+		stampFault(o.classifyExit(ev), liveEntry, ev.RunEntry)
 
 		// Check if this exit was caused by a user kill (CancelIssue → pause)
 		// or a hard terminate (TerminateIssue → release claim, no pause).
@@ -2488,6 +2533,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			// Do NOT schedule a retry; successful completions must not appear in
 			// the retry queue and must not cause infinite re-dispatch loops.
 			delete(state.Claimed, ev.IssueID)
+			delete(state.ExogenousRetries, issue.Identifier) // #390: a success resets the exogenous cap
 			// #58 defect 1, #127 — a reviewer is identified by its own run
 			// record, which survives reconcile deleting its Running entry
 			// before its exit arrives. A reviewer never touched the issue's
@@ -2772,6 +2818,29 @@ func (o *Orchestrator) handleFailedExit(ctx context.Context, state State, ev Orc
 			errMsg = ev.Error.Error()
 		}
 		nextAttempt := attempt + 1
+		// #390: an exogenous failure uses no retry. The issue is retried at
+		// the same attempt after a backoff, held by the gate while its
+		// cause's systemic fault holds dispatch; past maxExogenousRetries
+		// (until a success) it is handled as any failure. A quota limit
+		// keeps its own path.
+		fault := runFault(ev.RunEntry)
+		if ev.RunEntry.TerminalReason == TerminalFailed {
+			if streak, ok := exogenousRetry(&state, issue.Identifier, fault); ok {
+				o.noteExogenousFailure(&state, fault, liveEntry, issue.Identifier, now)
+				backoff := max(BackoffMs(streak, o.cfg.Agent.MaxRetryBackoffMs), vendorRetryDelayMs(ev.Limit, now))
+				state = ScheduleRetry(state, ev.IssueID, attempt, issue.Identifier,
+					"exogenous fault ("+fault.Cause+"); no retry used", now, backoff)
+				retryAs(state, ev.IssueID, reviewerProfileOf(finished)) // #127
+				o.logger().Warn("orchestrator: worker failed for a reason outside the run, retry scheduled without using one",
+					"issue_id", ev.IssueID, "issue_identifier", issue.Identifier, "cause", fault.Cause,
+					"attempt", attempt, "exogenous_retries", streak, "backoff_ms", backoff)
+				o.recordHistory(liveEntry, issue, now, "failed")
+				return state
+			} else if fault.Exogenous() {
+				o.logger().Warn("orchestrator: the issue's exogenous failures exceed the cap; this one uses a retry",
+					"issue_identifier", issue.Identifier, "cause", fault.Cause, "bound", maxExogenousRetries)
+			}
+		}
 		// CORE-051: a quota limit is classified on the FIRST failure. The
 		// rate_limited fallback is evaluated now — through the same
 		// dispatchMatchingRateLimitedAutomations, so the per-issue switch
@@ -3249,7 +3318,8 @@ func (o *Orchestrator) recordHistory(liveEntry *RunEntry, issue domain.Issue, fi
 		run.ReviewVerdict = liveEntry.reviewVerdict // #201
 		run.ContinuedFromReview = liveEntry.ContinuedFromReview
 		run.ReviewComments = liveEntry.ReviewComments
-		run.Checks = runChecksOf(liveEntry) // evidence report
+		run.Checks = runChecksOf(liveEntry)                                         // evidence report
+		run.FaultClass, run.FaultCause = liveEntry.FaultClass, liveEntry.FaultCause // #390
 		// CommentCount on liveEntry is rarely populated directly — the live
 		// counter lives on the orchestrator (BumpCommentCount writes to the
 		// concurrent map). Prefer the orchestrator counter; fall back to the
@@ -3391,6 +3461,7 @@ func (o *Orchestrator) scheduleWorkspaceClear(identifier, branchName string) {
 	goSafe(&o.autoClearWg, "workspace-auto-clear", id, func() {
 		rmCtx, rmCancel := context.WithTimeout(context.Background(), hookFallbackTimeout)
 		defer rmCancel()
+		o.forgetVerifyBase(id) // #390: the worktree's recorded verify base goes with it
 		if err := wm.RemoveWorkspace(rmCtx, id, bn); err != nil {
 			slog.Warn("orchestrator: auto-clear workspace failed",
 				"identifier", id, "error", err)

@@ -34,9 +34,17 @@ type planApprovalUpdate struct {
 	approved    bool
 }
 
-// planRequired reports whether issue is held by the plan gate under cfg.
+// planRequired reports whether issue is held by the plan gate under cfg:
+// a task created with "Create and plan", or an issue with one of
+// agent.plan_required_labels, without an approved plan.
 func planRequired(issue domain.Issue, state State, cfg *config.Config) bool {
-	if cfg == nil || len(cfg.Agent.PlanRequiredLabels) == 0 || state.PlanApprovals[issue.Identifier] {
+	if state.PlanApprovals[issue.Identifier] {
+		return false
+	}
+	if state.PlanFirstTasks[issue.Identifier] {
+		return true
+	}
+	if cfg == nil || len(cfg.Agent.PlanRequiredLabels) == 0 {
 		return false
 	}
 	for _, l := range issue.Labels {
@@ -139,7 +147,7 @@ func (o *Orchestrator) SetPlanRequiredHook(fn func(domain.Issue)) {
 // the slot gate, so a plan is drafted while every slot is busy. Event loop
 // only.
 func (o *Orchestrator) notePlanRequiredCandidates(state *State, issues []domain.Issue) {
-	if o.onPlanRequired == nil || len(o.cfg.Agent.PlanRequiredLabels) == 0 {
+	if o.onPlanRequired == nil || (len(o.cfg.Agent.PlanRequiredLabels) == 0 && len(state.PlanFirstTasks) == 0) {
 		return
 	}
 	if state.DispatchPaused.Halt { // #375: noted (and drafted) once the halt ends

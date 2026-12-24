@@ -26,6 +26,72 @@ pub fn origin_of(base_url: &str) -> Option<String> {
     Some(format!("{scheme}://{authority}"))
 }
 
+/// Where a dashboard webview showing `origin` sends a link to `url`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// Load it in the webview: the dashboard's own pages, and anything
+    /// that is not an http(s) address (about:blank, data:, blob:).
+    Stay,
+    /// Open it in the person's browser: a tracker issue, a pull request,
+    /// any other site. The app never shows another site in its window.
+    Browser,
+    /// Hand it to the application that registered its scheme: an editor
+    /// link ("Open in VS Code / Cursor", [`crate::platform::is_editor_url`]),
+    /// which a webview cannot open itself.
+    Editor,
+}
+
+/// File types a dashboard may download (the Logs page saves `.txt`): text
+/// only, never something the system would run or open in another app.
+pub const DOWNLOAD_EXTENSIONS: &[&str] = &["txt", "log", "json", "md", "csv", "diff", "patch"];
+
+/// Whether a window bound to `origin` may download `url` to `dest`: a
+/// `blob:` URL made by a page of that origin, or an http(s) URL on it, and
+/// a destination of a [`DOWNLOAD_EXTENSIONS`] type. Nothing while no
+/// origin is known.
+pub fn download_allowed(origin: Option<&str>, url: &str, dest: &std::path::Path) -> bool {
+    let Some(origin) = origin else {
+        return false;
+    };
+    let from = url.strip_prefix("blob:").unwrap_or(url);
+    let same_origin = origin_of(from).as_deref() == Some(origin);
+    let text = dest.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        DOWNLOAD_EXTENSIONS
+            .iter()
+            .any(|x| x.eq_ignore_ascii_case(e))
+    });
+    same_origin && text
+}
+
+/// The dialog after a download the page started: its text, and whether it
+/// is good news. Names the file and the folder it landed in.
+pub fn download_message(path: Option<&std::path::Path>, success: bool) -> (String, bool) {
+    let name = path
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned());
+    let dir = path
+        .and_then(|p| p.parent())
+        .map(|d| d.display().to_string());
+    match (success, name, dir) {
+        (true, Some(n), Some(d)) => (format!("Saved {n} in {d}."), true),
+        (true, _, _) => ("The download finished.".into(), true),
+        (false, Some(n), _) => (format!("Could not download {n}."), false),
+        (false, None, _) => ("The download failed.".into(), false),
+    }
+}
+
+/// [`LinkTarget`] for `url` while the webview shows `origin` (`None` while
+/// a new webview loads its first page, which stays).
+pub fn link_target(origin: Option<&str>, url: &str) -> LinkTarget {
+    if crate::platform::is_editor_url(url) {
+        return LinkTarget::Editor;
+    }
+    match (origin, origin_of(url)) {
+        (Some(shown), Some(o)) if o != shown => LinkTarget::Browser,
+        _ => LinkTarget::Stay,
+    }
+}
+
 /// The address "Open in Browser" opens: the dashboard at `base` carrying
 /// `token` as `?token=`, exactly as `itervox open` builds it
 /// (cmd/itervox/open_cmd.go, `dashboardLoginURL`): `base` without its
@@ -83,7 +149,9 @@ pub const SHELL_DESKTOP: &str = "desktop";
 /// names the dashboard feature-detects before it asks the app for
 /// something (an older app sets none, so the dashboard keeps its browser
 /// behaviour). Holds [`crate::companion_window::FEATURE`]: the dashboard
-/// may ask for an issue's companion window.
+/// may ask for an issue's companion window; and
+/// [`crate::terminal_window::FEATURE`]: it may ask for the live terminal
+/// window of a session it just started (New session).
 pub const DESKTOP_FEATURES_GLOBAL: &str = "__ITERVOX_DESKTOP_FEATURES__";
 
 fn js(s: &str) -> String {
@@ -121,9 +189,10 @@ pub fn token_init_script(origin: &str, token: &str) -> String {
 /// ([`DESKTOP_FEATURES_GLOBAL`]). Origin-guarded like [`token_init_script`].
 pub fn dashboard_init_script(origin: &str, token: Option<&str>) -> String {
     let shell = format!(
-        "window.{SHELL_GLOBAL}={};window.{DESKTOP_FEATURES_GLOBAL}=[{}];",
+        "window.{SHELL_GLOBAL}={};window.{DESKTOP_FEATURES_GLOBAL}=[{},{}];",
         js(SHELL_DESKTOP),
         js(crate::companion_window::FEATURE),
+        js(crate::terminal_window::FEATURE),
     );
     let token = token.map(token_statements).unwrap_or_default();
     origin_guarded(origin, &format!("{shell}{token}"))
@@ -256,7 +325,8 @@ mod tests {
         assert!(open.contains(guard) && open.contains(flag), "{open}");
         assert!(!open.contains("sessionStorage"), "{open}");
         // The app's features, on the daemon's origin only, as a list.
-        let features = r#"window.__ITERVOX_DESKTOP_FEATURES__=["companion_window"];"#;
+        let features =
+            r#"window.__ITERVOX_DESKTOP_FEATURES__=["companion_window","live_terminal_window"];"#;
         assert!(s.find(features).is_some_and(|i| i > g), "{s}");
         assert!(open.contains(features), "{open}");
         // The hub window is not a project dashboard: no flag.
@@ -339,5 +409,124 @@ mod tests {
         ))
         .expect("web/src/hooks/useUrlState.ts");
         assert!(src.contains("new URLSearchParams(location.search).get('issue')"));
+    }
+
+    #[test]
+    fn links_to_another_site_open_in_the_browser() {
+        let o = Some("http://127.0.0.1:8090");
+        assert_eq!(
+            link_target(o, "https://linear.app/acme/issue/ENG-1"),
+            LinkTarget::Browser
+        );
+        assert_eq!(
+            link_target(o, "https://github.com/acme/app/pull/12"),
+            LinkTarget::Browser
+        );
+        // Another daemon on this machine is another site too.
+        assert_eq!(
+            link_target(o, "http://127.0.0.1:8091/"),
+            LinkTarget::Browser
+        );
+        // The dashboard's own pages stay.
+        assert_eq!(
+            link_target(o, "http://127.0.0.1:8090/issues?state=review"),
+            LinkTarget::Stay
+        );
+        // Not an http(s) address, or no page shown yet: stays.
+        assert_eq!(link_target(o, "about:blank"), LinkTarget::Stay);
+        assert_eq!(
+            link_target(o, "blob:http://127.0.0.1:8090/x"),
+            LinkTarget::Stay
+        );
+        assert_eq!(link_target(None, "https://linear.app/x"), LinkTarget::Stay);
+    }
+
+    #[test]
+    fn downloads_only_from_the_window_s_own_daemon_and_only_text() {
+        use std::path::Path;
+        let o = Some("http://127.0.0.1:8090");
+        let txt = Path::new("/Users/me/Downloads/logs-ENG-1.txt");
+        assert!(download_allowed(
+            o,
+            "blob:http://127.0.0.1:8090/5f1c-aa",
+            txt
+        ));
+        assert!(download_allowed(
+            o,
+            "http://127.0.0.1:8090/api/v1/logs.txt",
+            txt
+        ));
+        // Another origin, a data: URL, or no origin known: refused.
+        assert!(!download_allowed(o, "blob:https://evil.example/5f1c", txt));
+        assert!(!download_allowed(o, "https://evil.example/logs.txt", txt));
+        assert!(!download_allowed(o, "data:text/plain,hi", txt));
+        assert!(!download_allowed(None, "blob:http://127.0.0.1:8090/x", txt));
+        // Only text types, whatever the origin.
+        for bad in [
+            "/D/x.app",
+            "/D/x.command",
+            "/D/x.dmg",
+            "/D/x.pkg",
+            "/D/x.sh",
+            "/D/x",
+        ] {
+            assert!(
+                !download_allowed(o, "blob:http://127.0.0.1:8090/x", Path::new(bad)),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_download_says_where_it_went() {
+        let p = std::path::Path::new("/Users/me/Downloads/logs-ENG-1 (1).txt");
+        assert_eq!(
+            download_message(Some(p), true),
+            (
+                "Saved logs-ENG-1 (1).txt in /Users/me/Downloads.".to_string(),
+                true
+            )
+        );
+        assert_eq!(
+            download_message(Some(p), false),
+            ("Could not download logs-ENG-1 (1).txt.".to_string(), false)
+        );
+        assert!(!download_message(None, false).1);
+    }
+
+    #[test]
+    fn editor_links_go_to_the_editor_and_nothing_else_does() {
+        let o = Some("http://127.0.0.1:8090");
+        for url in [
+            "vscode://file/Users/me/app/src/main.go:12",
+            "cursor://file/Users/me/app/src/main.go",
+            "VSCode-Insiders://file/x",
+        ] {
+            assert_eq!(link_target(o, url), LinkTarget::Editor, "{url}");
+            assert_eq!(link_target(None, url), LinkTarget::Editor, "{url}");
+        }
+        // Other schemes, and anything but the dashboard's file links, are
+        // never handed to the system.
+        for url in [
+            "vscode://vscode-remote/ssh-remote+host/etc/x",
+            "vscode://publisher.extension/do?thing=1",
+            "cursor://anysphere.cursor-deeplink/mcp/install?name=x",
+            "vscode://file//host/share/x",
+            "vscode://file/C:\\x",
+            "vscode://file/x%5Cy",
+            "vscode://file/%2F%2Fhost/share",
+            "vscode://file/a?b",
+            "vscode://file/a#b",
+            "file:///etc/passwd",
+            "smb://host/share",
+            "mailto:a@b.c",
+            "vscode:",
+            "vscode://",
+            "vscode://file/a b",
+            "javascript:alert(1)",
+        ] {
+            assert_ne!(link_target(o, url), LinkTarget::Editor, "{url}");
+            assert!(!crate::platform::is_editor_url(url), "{url}");
+        }
     }
 }

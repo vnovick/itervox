@@ -62,6 +62,7 @@ describe('hubNotifications', () => {
       'dispatch_paused',
       'halted',
       'issue_stopped',
+      'systemic_fault',
     ]);
     expect(KIND_LABELS.brief_proposed).toBe('Brief proposal');
     expect(KIND_LABELS.needs_person).toBe('Needs a person');

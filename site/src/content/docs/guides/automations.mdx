@@ -360,6 +360,14 @@ creation time: Linear and GitHub always report one, and for a
 [local issue file](/guides/local-issues/) without `created:` Itervox uses the
 file's modification time when it first read the file.
 
+`issue_entered_state` starts an agent, so it never fires for a terminal
+state. To swap an issue's labels when it reaches `Done` (say, remove the
+dispatch label `itervox-compatible` and add `itervox-built`), use
+[`tracker.label_transitions`](/configuration/#label-transitions) instead: the
+daemon writes the labels itself, with no agent run and no tracker credential
+handed to an agent, once per entry into the state, and by default only on
+issues Itervox ran on.
+
 ### `issue_moved_to_backlog`
 
 Fires when an issue newly enters one of the configured backlog states. Use it
@@ -567,11 +575,13 @@ heads, and the newest 64 of its own.
 
 **Needs-person items.** When a kind reaches its cap, Itervox raises one item
 per issue, pull request, kind and head, for example "PR … reached its round
-cap for ci at 1a2b3c4d: a person needs to look." The round cap is the only
-source of these items: an agent's run cannot raise one. It appears in **Needs you**
-with a **Dismiss** button, in the event feed as `needs_person`, and as the
-hub notification of the same name. **Dismiss** hides the item, and the same
-item is not raised again for that head; a new head starts over. The issue
+cap for ci at 1a2b3c4d: a person needs to look." (A run can also leave an
+item itself with the [needs-person marker](/guides/needs-you/#leave-an-item-for-a-person-without-stopping).)
+It appears in **Needs you** with **Answer** and **Dismiss** buttons, in the
+event feed as `needs_person`, and as the hub notification of the same name.
+**Answer** posts your answer on the issue and **Dismiss** hides the item;
+either way the same item is not raised again for that head; a new head
+starts over. The issue
 keeps running: the next event of another kind still starts a run.
 
 The lane's state (pending events, rounds, heads) is kept in `pr_lanes.json`,
@@ -783,6 +793,14 @@ Each only on its own trigger (validation refuses it elsewhere):
 - `conclusions` (`pr_check_completed`): any of `success`, `failure`,
   `neutral`, `cancelled`, `skipped`, `timed_out`, `action_required`, `stale`,
   `error`.
+- `run_on_base_failure` (`pr_check_completed`, #390): a failing check is first
+  read again on the head of the PR's base branch, through the same GitHub
+  credential. A check that also fails there, or that ended `cancelled`,
+  `startup_failure` or `stale`, did not fail because of the pull request: it
+  starts no run, and the feed records why (`pr_check_skipped`, with the check,
+  its conclusion and `base_also_failing` or `ci_infra`). The PR's next event is
+  judged again. Set `run_on_base_failure: true` to run anyway; the prompt then
+  sees `{{ trigger.base_also_failing }}`.
 - `review_authors` (`pr_review_submitted`): GitHub logins, ignoring case, for
   example `greptile-apps[bot]`.
 - `review_states` (`pr_review_submitted`): any of `approved`,
@@ -884,7 +902,7 @@ ones. Not every variable is set for every trigger.
 | Tracker comments | `{{ trigger.comment.body }}`, `{{ trigger.comment.author_name }}`, `{{ trigger.comment.author_id }}`, `{{ trigger.comment.created_at }}`, `{{ trigger.comment_id }}`, `{{ trigger.comment_body }}`, `{{ trigger.comment_author_name }}` | `tracker_comment_added` |
 | Run failed | `{{ trigger.error_message }}`, `{{ trigger.retry_attempt }}`, `{{ trigger.will_retry }}`, `{{ trigger.retry_backoff_ms }}` | `run_failed` |
 | PR opened / PR merged | `{{ trigger.pr_url }}`, `{{ trigger.pr_branch }}`, `{{ trigger.pr_base_branch }}` | `pr_opened`, `pr_merged` |
-| PR events | `{{ trigger.pr_url }}`, `{{ trigger.pr_number }}`, `{{ trigger.pr_branch }}`, `{{ trigger.head_sha }}`, `{{ trigger.mergeable_state }}`, `{{ trigger.check_name }}`, `{{ trigger.check_conclusion }}`, `{{ trigger.check_completed_at }}`, `{{ trigger.review_author }}`, `{{ trigger.review_state }}`, `{{ trigger.review_id }}`, `{{ trigger.review_submitted_at }}`, `{{ trigger.previous_mergeable_state }}`, `{{ trigger.event_source }}` | the four PR-event triggers |
+| PR events | `{{ trigger.pr_url }}`, `{{ trigger.pr_number }}`, `{{ trigger.pr_branch }}`, `{{ trigger.head_sha }}`, `{{ trigger.mergeable_state }}`, `{{ trigger.check_name }}`, `{{ trigger.check_conclusion }}`, `{{ trigger.check_completed_at }}`, `{{ trigger.base_also_failing }}`, `{{ trigger.review_author }}`, `{{ trigger.review_state }}`, `{{ trigger.review_id }}`, `{{ trigger.review_submitted_at }}`, `{{ trigger.previous_mergeable_state }}`, `{{ trigger.event_source }}` | the four PR-event triggers |
 | PR lanes | `{{ trigger.events }}`, `{{ trigger.round }}`, `{{ trigger.rounds_by_kind }}`, `{{ trigger.previous_runs_on_head }}` | a [PR lane](#pr-lanes)'s run; empty or 0 for any other run |
 | Rate limited | `{{ trigger.failed_profile }}`, `{{ trigger.failed_backend }}`, `{{ trigger.prompt_tokens_total }}`, `{{ trigger.completion_tokens_total }}`, `{{ trigger.switched_to_profile }}`, `{{ trigger.switched_to_backend }}` | `rate_limited` |
 | Blockers resolved | `{{ trigger.resolved_blockers }}`, `{{ trigger.previously_blocked_by }}`, `{{ trigger.dependency_audit_version }}`, `{{ trigger.dependency_unblocked_at }}`, `{{ trigger.move_to_state }}` | explaining and deduplicating `blockers_resolved` handling |

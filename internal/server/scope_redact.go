@@ -85,8 +85,33 @@ func snapshotForScope(snap StateSnapshot, scope apitokens.Scope) StateSnapshot {
 	if scope != "" && !scope.Allows(apitokens.ScopeOperator) { // #375: who halted or stopped, like the feed's actor
 		snap.DispatchPaused = pauseRowWithoutActor(snap.DispatchPaused)
 		snap.PauseNotes = pauseNotesWithoutActors(snap.PauseNotes)
+		// #387: a needs-person answer not posted yet is an operator's
+		// unsent text; a viewer cannot answer, so it is withheld.
+		snap.NeedsPerson, snap.NeedsYou = needsPersonWithoutAnswers(snap.NeedsPerson, snap.NeedsYou)
 	}
 	return snap
+}
+
+// needsPersonWithoutAnswers copies the rows without a needs-person item's
+// kept answer (#387).
+func needsPersonWithoutAnswers(people []NeedsPersonRow, lane []NeedsYouRow) ([]NeedsPersonRow, []NeedsYouRow) {
+	var outPeople []NeedsPersonRow
+	if people != nil {
+		outPeople = make([]NeedsPersonRow, len(people))
+		for i, p := range people {
+			p.Answer = ""
+			outPeople[i] = p
+		}
+	}
+	var outLane []NeedsYouRow
+	if lane != nil {
+		outLane = make([]NeedsYouRow, len(lane))
+		for i, r := range lane {
+			r.Answer = ""
+			outLane[i] = r
+		}
+	}
+	return outPeople, outLane
 }
 
 func pauseRowWithoutActor(row *DispatchPauseRow) *DispatchPauseRow {

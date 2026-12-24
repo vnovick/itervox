@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { RECOMMENDATION_HELP } from './recommendationHelp';
 import { SEVERITY_BG, type FixDescriptor } from './skillsFormat';
 import { buttonClass } from '../../../components/ui/button/buttonStyles';
-import { cn } from '../../../components/ui/cn';
+import { ConfirmButton } from '../../../components/ui/button/ConfirmButton';
 
 export interface RecommendationRowIssue {
   ID: string;
@@ -62,7 +62,28 @@ export function RecommendationRow({ issue, onApplyFix, fixPending }: Recommendat
           </div>
           <p className="text-theme-text-secondary mt-1 text-[13px]">{issue.Description}</p>
         </div>
-        {issue.Fix && (
+        {issue.Fix?.Destructive && (
+          // A destructive fix edits configuration: confirm in the row first.
+          // The span keeps the clicks from toggling the row's details.
+          // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- only stops propagation; the buttons inside are the controls
+          <span
+            className="flex-shrink-0"
+            onClick={(e) => {
+              e.stopPropagation();
+            }}
+          >
+            <ConfirmButton
+              label={issue.Fix.Label}
+              confirmLabel="Yes, apply it"
+              pendingLabel="Applying…"
+              isPending={fixPending}
+              onConfirm={() => {
+                if (issue.Fix) onApplyFix(issue.ID, issue.Fix);
+              }}
+            />
+          </span>
+        )}
+        {issue.Fix && !issue.Fix.Destructive && (
           <button
             type="button"
             onClick={(e) => {
@@ -70,13 +91,8 @@ export function RecommendationRow({ issue, onApplyFix, fixPending }: Recommendat
               if (issue.Fix) onApplyFix(issue.ID, issue.Fix);
             }}
             disabled={fixPending}
-            title={issue.Fix.Destructive ? 'Destructive — confirms before running' : 'Apply fix'}
-            className={buttonClass(
-              'secondary',
-              'xs',
-              cn('flex-shrink-0', issue.Fix.Destructive && 'text-theme-danger-text'),
-              true,
-            )}
+            title="Apply fix"
+            className={buttonClass('secondary', 'xs', 'flex-shrink-0', true)}
           >
             {issue.Fix.Label}
           </button>

@@ -58,6 +58,9 @@ type patchOutOpts struct {
 	rerun bool
 	// afterCreate is hooks.after_create; beforeRemove hooks.before_remove.
 	afterCreate, beforeRemove string
+	// cloneURL sets workspace.clone_url to the bare remote (#390: the verify
+	// gate's base rerun reads its base there).
+	cloneURL bool
 	// setup runs on the clone and its bare remote before the daemon starts.
 	setup func(ws, remote string)
 }
@@ -114,6 +117,9 @@ func newPatchOutRig(t *testing.T, o patchOutOpts) *patchOutRig {
 	cfg.Guardrails.Enabled = true
 	cfg.Guardrails.Lanes.Human = o.human
 	cfg.Guardrails.Lanes.Split = o.split
+	if o.cloneURL {
+		cfg.Workspace.CloneURL = r.remote
+	}
 	cfg.Hooks.AfterCreate = o.afterCreate
 	cfg.Hooks.BeforeRemove = o.beforeRemove
 	if o.setup != nil {
@@ -223,11 +229,27 @@ func TestPatchOutDaemonPushesAfterChecks(t *testing.T) {
 // nothing reaches the remote.
 func TestPatchOutNoPushWhenChecksFail(t *testing.T) {
 	r := newPatchOutRig(t, patchOutOpts{file: "pkg/fix.go", verify: []config.VerifyCheck{
-		{Name: "test", Run: "exit 1", TimeoutMs: 60_000},
+		// Fails on the agent's change only (#390: a check red on the base
+		// too is held as blocked on its base instead).
+		{Name: "test", Run: "test ! -f pkg/fix.go", TimeoutMs: 60_000},
 	}})
 	entry := r.waitSettled()
 	require.NotNil(t, entry, "a failed check holds the run")
 	assert.Contains(t, entry.Context, "Signed checks failed (verify)")
+	assert.Empty(t, r.remoteRef("refs/heads/eng-1-fix"), "nothing pushed")
+	assert.Empty(t, r.openedPRs())
+}
+
+// push: daemon: a check that fails on the merge base too (#390) holds the
+// run as blocked on its base, also before any push.
+func TestPatchOutNoPushWhenBaseIsRed(t *testing.T) {
+	r := newPatchOutRig(t, patchOutOpts{file: "pkg/fix.go", cloneURL: true, verify: []config.VerifyCheck{
+		{Name: "test", Run: "exit 1", TimeoutMs: 60_000},
+	}})
+	entry := r.waitSettled()
+	require.NotNil(t, entry, "a failed check holds the run")
+	assert.Contains(t, entry.Context, "Blocked on its base")
+	assert.Equal(t, orchestrator.FaultCauseBaseRed, entry.FaultCause)
 	assert.Empty(t, r.remoteRef("refs/heads/eng-1-fix"), "nothing pushed")
 	assert.Empty(t, r.openedPRs())
 }

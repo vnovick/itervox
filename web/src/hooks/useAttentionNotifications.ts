@@ -3,6 +3,7 @@ import { useItervoxStore } from '../store/itervoxStore';
 import { useNotifyPrefsStore } from '../store/notifyPrefsStore';
 import { inputRequiredRowState } from '../utils/inputRequired';
 import type { StateSnapshot } from '../types/schemas';
+import { isEmbedded } from './useEmbeddedShell';
 
 /**
  * CORE-096 — opt-in browser notifications when an issue starts waiting on
@@ -36,6 +37,11 @@ function notificationApi(): typeof Notification | undefined {
 }
 
 export function notificationsSupported(): boolean {
+  // In the desktop app the app itself posts these as system notifications,
+  // and the page's Notification is the app's notification plugin, which
+  // refuses the page's permission request (it is not granted that
+  // command). So the page's own stay off: no duplicate, no dead button.
+  if (isEmbedded()) return false;
   const api = notificationApi();
   // Read loosely: some environments (older engines, jsdom) do not define it.
   const secure = (globalThis as { isSecureContext?: boolean }).isSecureContext === true;
