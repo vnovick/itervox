@@ -92,6 +92,19 @@ func (o *Orchestrator) recordVerifyBase(identifier string, rec verifyBaseRecord)
 	o.saveVerifyBasesLocked()
 }
 
+// forgetVerifyBase drops identifier's record: its worktree was created
+// anew (CreatedNow, used only to discard, never to trust) or removed, so a
+// record made for the old one must not be reused.
+func (o *Orchestrator) forgetVerifyBase(identifier string) {
+	o.verifyBasesMu.Lock()
+	defer o.verifyBasesMu.Unlock()
+	if _, ok := o.verifyBases[identifier]; !ok {
+		return
+	}
+	delete(o.verifyBases, identifier)
+	o.saveVerifyBasesLocked()
+}
+
 // verifyBaseFor is identifier's recorded base when it was read in the
 // worktree at path.
 func (o *Orchestrator) verifyBaseFor(identifier, path string) (verifyBaseRecord, bool) {

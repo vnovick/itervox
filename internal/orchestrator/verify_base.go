@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -23,11 +24,12 @@ import (
 // When the run's signed checks fail on one check (and only on it: a record
 // that could not be signed or stored, or a tree that changed, is the run's
 // gate failing, not the check), the worker reruns that check ONCE on the
-// head of its base branch as the REMOTE reports it (remoteBase: present
-// locally and an ancestor of the worktree's head; kept per worktree in
-// verify_base_store.go; never a local ref, which an agent can move, and no
-// rerun at all when the remote cannot be read or the worktree is stacked on
-// another issue's branch), checked out ignoring replacement objects and
+// head of its base branch as the operator's remote (workspace.clone_url)
+// reports it (remoteBase: present locally and an ancestor of the worktree's
+// head; kept per worktree in verify_base_store.go; never a local ref or the
+// worktree's origin, which an agent can change, and no rerun at all without
+// clone_url, when the remote cannot be read, or when the worktree is
+// stacked on another issue's branch), checked out ignoring replacement objects and
 // only when its tree is the recorded one, when that base is
 // still an ancestor of the head and is not the head itself (a head that is
 // its merge base cannot tell the base's commits from the run's), and not
@@ -86,34 +88,76 @@ func noReplaceGit(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// gitLine is noReplaceGit's trimmed output.
+// gitLine is noReplaceGit's trimmed output; an error carries git's stderr
+// (redacted, bounded).
 func gitLine(ctx context.Context, dir string, args ...string) (string, error) {
 	out, err := noReplaceGit(ctx, dir, args...).Output()
 	if err != nil {
-		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+		return "", gitError(args, err)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// gitError is a failed git command with its stderr, redacted and bounded.
+func gitError(args []string, err error) error {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if stderr := strings.TrimSpace(string(exit.Stderr)); stderr != "" {
+			return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, boundUTF8(logging.RedactString(stderr), 300))
+		}
+	}
+	return fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 }
 
 // remoteBaseTimeout bounds the remote read of the base branch.
 const remoteBaseTimeout = 30 * time.Second
 
+// errNoCloneURL: the rerun needs the operator's workspace.clone_url; the
+// worktree's own origin is agent-writable config and is never read.
+var errNoCloneURL = errors.New("workspace.clone_url is not set (the worktree's own origin is never trusted)")
+
+// lsRemoteRef runs `git ls-remote url ref` in a fresh empty directory with
+// repository discovery stopped at it (no repository or its config, planted
+// in a shared temp dir, can apply), never prompting for credentials, and
+// returns the object id of the line whose ref name is EXACTLY ref ("" when
+// none is: a pattern also tail-matches refs/heads/x/<branch>, tags, ...).
+func lsRemoteRef(ctx context.Context, url, ref string) (string, error) {
+	dir, err := os.MkdirTemp("", "itervox-ls-remote-")
+	if err != nil {
+		return "", fmt.Errorf("orchestrator: temp dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	args := []string{"ls-remote", url, ref}
+	cmd := noReplaceGit(ctx, dir, args...)
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir))
+	raw, err := cmd.Output()
+	if err != nil {
+		return "", gitError([]string{"ls-remote", ref}, err) // never the URL
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 && f[1] == ref && isCommitHash(f[0]) {
+			return f[0], nil
+		}
+	}
+	return "", nil
+}
+
 // remoteBase resolves the commit the verify gate may rerun a failed check
-// on from the REMOTE, never from local refs an agent can move: the head of
-// the first of branches (then the remote's default, HEAD) that
-// `git ls-remote` reports, on workspace.clone_url when it is set (read from
-// a neutral directory, so no repository config applies), else on the
-// worktree's origin. That commit must be in the local repository and an
-// ancestor of the worktree's HEAD; it is returned with its tree. Any
-// failure is an error and the caller skips the rerun: no local fallback.
-// Worker goroutine.
+// on from the REMOTE the operator configured (workspace.clone_url), never
+// from local refs or the worktree's origin, which an agent can change: the
+// head of the first of branches (then the remote's default, HEAD) that
+// `git ls-remote` reports exactly. That commit must be in the local
+// repository and an ancestor of the worktree's HEAD; it is returned with
+// its tree. Any failure is an error and the caller skips the rerun: no
+// fallback. Worker goroutine.
 func (o *Orchestrator) remoteBase(ctx context.Context, wsPath string, branches []string) (verifyBaseRecord, error) {
+	url := strings.TrimSpace(o.cfg.Workspace.CloneURL) // read-only after startup
+	if url == "" {
+		return verifyBaseRecord{}, errNoCloneURL
+	}
 	ctx, cancel := context.WithTimeout(ctx, remoteBaseTimeout)
 	defer cancel()
-	remote, dir := "origin", wsPath
-	if u := strings.TrimSpace(o.cfg.Workspace.CloneURL); u != "" { // read-only after startup
-		remote, dir = u, os.TempDir()
-	}
 	refs := make([]string, 0, len(branches)+1)
 	for _, b := range branches {
 		if b = strings.TrimSpace(b); b != "" && !slices.Contains(refs, "refs/heads/"+b) {
@@ -124,16 +168,13 @@ func (o *Orchestrator) remoteBase(ctx context.Context, wsPath string, branches [
 	sha := ""
 	var last error
 	for _, ref := range refs {
-		cmd := noReplaceGit(ctx, dir, "ls-remote", remote, ref)
-		cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0") // fail, never prompt for credentials
-		raw, err := cmd.Output()
+		id, err := lsRemoteRef(ctx, url, ref)
 		if err != nil {
-			last = fmt.Errorf("git ls-remote %s: %w", ref, err)
+			last = err
 			continue
 		}
-		out := strings.TrimSpace(string(raw))
-		if f := strings.Fields(out); len(f) >= 2 && isCommitHash(f[0]) {
-			sha = f[0]
+		if id != "" {
+			sha = id
 			break
 		}
 	}
@@ -141,7 +182,7 @@ func (o *Orchestrator) remoteBase(ctx context.Context, wsPath string, branches [
 		return verifyBaseRecord{}, fmt.Errorf("the base branch cannot be read from the remote (tried %s): %w", strings.Join(refs, ", "), errOrNone(last))
 	}
 	if _, err := gitLine(ctx, wsPath, "cat-file", "-e", sha+"^{commit}"); err != nil {
-		return verifyBaseRecord{}, fmt.Errorf("the remote base %s is not in the local repository", shortHash(sha))
+		return verifyBaseRecord{}, fmt.Errorf("the remote base %s is not in the local repository or cannot be read: %w", shortHash(sha), err)
 	}
 	head, err := gitLine(ctx, wsPath, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {

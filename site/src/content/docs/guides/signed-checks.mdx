@@ -101,8 +101,9 @@ Every check exiting `0` lets the run succeed.
 
 When one check fails, Itervox runs that check **once more on the base**: the
 head of the base branch as the **remote** reports it (`git ls-remote` on
-`workspace.clone_url` when set, else the worktree's `origin`), never a local
-ref an agent can move. That commit must be in the local repository and in the
+`workspace.clone_url`, the exact branch ref only), never a local ref or the
+worktree's own `origin`, which an agent can change. **Without
+`workspace.clone_url` there is no base rerun.** That commit must be in the local repository and in the
 run's history. It is read at a run's dispatch and kept outside the worktree
 for the issue's later runs; `git replace` objects are ignored and the checkout
 must have the recorded tree. The rerun happens in a temporary worktree, after
@@ -122,7 +123,7 @@ The run's record is classed `exogenous: base_red`, and `input_required`
 automations start no fix run for it. Fix the base branch (or the check), then
 reply to resume. In every other case (it passes on the base, fails with
 another exit code, cannot start, the run has no commit of its own beyond the
-base, the remote cannot be read, its base is missing locally or not in the
+base, `workspace.clone_url` is not set, the remote cannot be read, its base is missing locally or not in the
 run's history, or the worktree is stacked on another issue's branch) the run
 is held as above, and the issue log says why.
 

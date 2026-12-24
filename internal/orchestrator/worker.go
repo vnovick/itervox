@@ -206,6 +206,9 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			return
 		}
 		wsPath = ws.Path
+		if ws.CreatedNow {
+			o.forgetVerifyBase(issue.Identifier) // #390: a new worktree's base is read anew
+		}
 		stackedOn = ws.StackedOn
 		o.attachRunMonitor(issue.Identifier, runIDFrom(ctx), wsPath, workerHost)
 		// #250: the workspace's port reaches every hook of this run (and,
@@ -258,6 +261,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 				if !branchCarriesOwnCommits(ctx, wsPath, branchName) {
 					removeBranch = branchName
 				}
+				o.forgetVerifyBase(issue.Identifier) // #390
 				if err := o.workspace.RemoveWorkspace(ctx, issue.Identifier, removeBranch); err != nil {
 					slog.Warn("worker: remove unstacked workspace failed",
 						"issue_identifier", issue.Identifier, "error", err)
@@ -283,6 +287,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 				if o.logBuf != nil {
 					o.logBuf.Add(issue.Identifier, makeBufLineWithSession("ERROR", fmt.Sprintf("worker: after_create hook failed: %v", err), runLogID))
 				}
+				o.forgetVerifyBase(issue.Identifier) // #390
 				_ = o.workspace.RemoveWorkspace(ctx, issue.Identifier, "")
 				o.sendExit(ctx, issue, attempt, TerminalFailed, err)
 				return

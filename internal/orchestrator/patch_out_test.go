@@ -58,6 +58,9 @@ type patchOutOpts struct {
 	rerun bool
 	// afterCreate is hooks.after_create; beforeRemove hooks.before_remove.
 	afterCreate, beforeRemove string
+	// cloneURL sets workspace.clone_url to the bare remote (#390: the verify
+	// gate's base rerun reads its base there).
+	cloneURL bool
 	// setup runs on the clone and its bare remote before the daemon starts.
 	setup func(ws, remote string)
 }
@@ -114,6 +117,9 @@ func newPatchOutRig(t *testing.T, o patchOutOpts) *patchOutRig {
 	cfg.Guardrails.Enabled = true
 	cfg.Guardrails.Lanes.Human = o.human
 	cfg.Guardrails.Lanes.Split = o.split
+	if o.cloneURL {
+		cfg.Workspace.CloneURL = r.remote
+	}
 	cfg.Hooks.AfterCreate = o.afterCreate
 	cfg.Hooks.BeforeRemove = o.beforeRemove
 	if o.setup != nil {
@@ -237,7 +243,7 @@ func TestPatchOutNoPushWhenChecksFail(t *testing.T) {
 // push: daemon: a check that fails on the merge base too (#390) holds the
 // run as blocked on its base, also before any push.
 func TestPatchOutNoPushWhenBaseIsRed(t *testing.T) {
-	r := newPatchOutRig(t, patchOutOpts{file: "pkg/fix.go", verify: []config.VerifyCheck{
+	r := newPatchOutRig(t, patchOutOpts{file: "pkg/fix.go", cloneURL: true, verify: []config.VerifyCheck{
 		{Name: "test", Run: "exit 1", TimeoutMs: 60_000},
 	}})
 	entry := r.waitSettled()

@@ -45,6 +45,7 @@ func runBaseVerifyWorker(t *testing.T, run string) (*orchestrator.Orchestrator, 
 	cfg.Polling.IntervalMs = 20
 	cfg.Agent.MaxTurns = 1
 	cfg.Tracker.CompletionState = "Done"
+	cfg.Workspace.CloneURL = remote // #390: the base rerun reads its base there
 	cfg.Agent.Profiles = map[string]config.AgentProfile{
 		"implementer": {Command: "claude", Instructions: "Implement it.",
 			Verify: []config.VerifyCheck{{Name: "test", Run: run, TimeoutMs: 60_000}}},

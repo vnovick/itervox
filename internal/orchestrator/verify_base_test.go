@@ -223,83 +223,142 @@ func remoteRepo(t *testing.T, baseCheck string) (dir, bare, base string, git fun
 	return dir, bare, base, git
 }
 
+// pushToBare commits file=content in a fresh clone of bare and pushes it
+// to ref; it returns the commit.
+func pushToBare(t *testing.T, bare, ref, file, content string) string {
+	t.Helper()
+	clone := filepath.Join(t.TempDir(), "clone")
+	require.NoError(t, gitexec.Command(context.Background(), filepath.Dir(clone), "clone", "-q", bare, clone).Run())
+	run := func(args ...string) string {
+		out, err := gitexec.Command(context.Background(), clone, args...).CombinedOutput()
+		require.NoError(t, err, "git %v: %s", args, out)
+		return strings.TrimSpace(string(out))
+	}
+	writeRepoFile(t, clone, file, content)
+	run("add", "-A")
+	run("commit", "-q", "-m", "pushed "+file)
+	run("push", "-q", "-f", "origin", "HEAD:"+ref)
+	return run("rev-parse", "HEAD")
+}
+
 // TestVerifyBaseFromTheRemote (#390): the base is the base branch's head
-// as the remote reports it, kept per worktree; a moved local ref or a
-// repointed origin (with workspace.clone_url set) does not change it, and
-// an unreadable remote, a remote base missing locally or not under the
-// head, and a stacked worktree give no base, each logged.
+// as the operator's remote (workspace.clone_url) reports it exactly, kept
+// per worktree. A moved local ref, a repointed origin, decoy refs and a
+// repository planted in the temp dir do not change it; no clone_url, an
+// unreadable remote, a remote base missing locally or not under the head,
+// and a stacked worktree give no base, each logged with its cause.
 func TestVerifyBaseFromTheRemote(t *testing.T) {
 	ctx := context.Background()
 	branches := []string{"main"}
+	withURL := func(url string) *Orchestrator {
+		cfg := automationBaseCfg()
+		cfg.Workspace.CloneURL = url
+		return newBaseOrch(cfg)
+	}
 
-	t.Run("the remote's head, kept and reused across a restart", func(t *testing.T) {
-		dir, _, base, git := remoteRepo(t, "exit 0\n")
+	t.Run("the remote's head, kept even when the remote moves on", func(t *testing.T) {
+		dir, bare, base, git := remoteRepo(t, "exit 0\n")
 		file := filepath.Join(t.TempDir(), "verify_bases.json")
-		o := newBaseOrch(automationBaseCfg())
+		o := withURL(bare)
 		o.SetVerifyBasesFile(file)
-		rec := o.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "")
-		require.Equal(t, base, rec.Base)
-		// The agent commits and moves local main onto its commit.
+		require.Equal(t, base, o.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
+		// The agent moves local main; someone pushes a new main.
 		writeRepoFile(t, dir, "x.txt", "x\n")
 		git("add", "-A")
 		git("commit", "-q", "-m", "agent")
 		git("branch", "-f", "main", "HEAD")
-		assert.Equal(t, base, o.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
+		moved := pushToBare(t, bare, "refs/heads/main", "later.txt", "later\n")
+		require.NotEqual(t, base, moved)
+		assert.Equal(t, base, o.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base, "the same daemon keeps its record")
 		o.flushPersistence()
-		restarted := newBaseOrch(automationBaseCfg())
+		restarted := withURL(bare)
 		restarted.SetVerifyBasesFile(file)
-		assert.Equal(t, base, restarted.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
-		fresh := newBaseOrch(automationBaseCfg())
-		assert.Equal(t, base, fresh.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base,
-			"with no record the remote is read again, not the moved ref")
+		assert.Equal(t, base, restarted.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base,
+			"a fresh daemon with the record file keeps it")
+		blank := withURL(bare)
+		assert.Empty(t, blank.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base,
+			"with no record the remote's new head is read: not local, so no base, and never the moved local main")
+		assert.Contains(t, baseLogs(blank), "is not in the local repository or cannot be read")
+	})
+	t.Run("without clone_url nothing is read", func(t *testing.T) {
+		dir, _, _, _ := remoteRepo(t, "exit 0\n")
+		o := withURL("")
+		assert.Empty(t, o.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
+		assert.Contains(t, baseLogs(o), "workspace.clone_url is not set")
 	})
 	t.Run("a repointed origin does not move clone_url's base", func(t *testing.T) {
 		dir, bare, base, git := remoteRepo(t, "exit 0\n")
 		fake, fgit := splitGitRepo(t)
-		_ = fake
 		writeRepoFile(t, fake, "check.sh", "exit 3\n")
 		fgit("add", "-A")
 		fgit("commit", "-q", "-m", "fake")
 		git("remote", "set-url", "origin", fake)
-		cfg := automationBaseCfg()
-		cfg.Workspace.CloneURL = bare
-		o := newBaseOrch(cfg)
-		assert.Equal(t, base, o.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
+		assert.Equal(t, base, withURL(bare).verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
 	})
-	t.Run("an unreadable remote gives no base", func(t *testing.T) {
-		dir, _, _, _ := remoteRepo(t, "exit 0\n")
-		cfg := automationBaseCfg()
-		cfg.Workspace.CloneURL = filepath.Join(t.TempDir(), "missing.git")
-		o := newBaseOrch(cfg)
+	t.Run("only the exact ref counts", func(t *testing.T) {
+		dir, bare, base, git := remoteRepo(t, "exit 0\n")
+		// Decoys a pattern also matches, sorted ahead of the real main and
+		// present locally, under the head.
+		decoy := git("rev-parse", "HEAD")
+		git("push", "-q", "origin", decoy+":refs/heads/evil/refs/heads/main")
+		git("push", "-q", "origin", decoy+":refs/tags/main")
+		assert.Equal(t, base, withURL(bare).verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
+		// With no exact main, decoys are not taken.
+		bare2 := filepath.Join(t.TempDir(), "decoys.git")
+		require.NoError(t, gitexec.Command(ctx, filepath.Dir(bare2), "init", "-q", "--bare", "-b", "trunk", bare2).Run())
+		git("push", "-q", bare2, decoy+":refs/heads/evil/refs/heads/main")
+		git("push", "-q", bare2, decoy+":refs/tags/main")
+		o := withURL(bare2)
 		assert.Empty(t, o.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
 		assert.Contains(t, baseLogs(o), "cannot be read from the remote (tried refs/heads/main, HEAD)")
 	})
+	t.Run("a repository planted in the temp dir is not read", func(t *testing.T) {
+		dir, bare, base, _ := remoteRepo(t, "exit 0\n")
+		fake, fgit := splitGitRepo(t)
+		writeRepoFile(t, fake, "f.txt", "fake\n")
+		fgit("add", "-A")
+		fgit("commit", "-q", "-m", "fake")
+		planted, pgit := splitGitRepo(t)
+		pgit("config", "url."+fake+".insteadOf", bare) // would send ls-remote to the fake
+		t.Setenv("TMPDIR", planted)
+		assert.Equal(t, base, withURL(bare).verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
+	})
+	t.Run("an unreadable remote gives no base and says why", func(t *testing.T) {
+		dir, _, _, _ := remoteRepo(t, "exit 0\n")
+		o := withURL(filepath.Join(t.TempDir(), "missing.git"))
+		assert.Empty(t, o.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
+		logs := baseLogs(o)
+		assert.Contains(t, logs, "cannot be read from the remote (tried refs/heads/main, HEAD)")
+		assert.Contains(t, logs, "does not appear to be a git repository", "git's own reason")
+	})
+	t.Run("a worktree that is not a repository", func(t *testing.T) {
+		_, bare, _, _ := remoteRepo(t, "exit 0\n")
+		_, err := withURL(bare).remoteBase(ctx, t.TempDir(), branches)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "not a git repository", "the cause is kept")
+	})
 	t.Run("a remote base not in the local repository", func(t *testing.T) {
 		dir, bare, _, _ := remoteRepo(t, "exit 0\n")
-		other, ogit := splitGitRepo(t)
-		writeRepoFile(t, other, "y.txt", "y\n")
-		ogit("add", "-A")
-		ogit("commit", "-q", "-m", "elsewhere")
-		ogit("push", "-q", "-f", bare, "main")
-		o := newBaseOrch(automationBaseCfg())
+		pushToBare(t, bare, "refs/heads/main", "elsewhere.txt", "y\n")
+		o := withURL(bare)
 		assert.Empty(t, o.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
 		assert.Contains(t, baseLogs(o), "is not in the local repository")
 	})
 	t.Run("a remote base that is not under the head", func(t *testing.T) {
-		dir, _, _, git := remoteRepo(t, "exit 0\n")
+		dir, bare, _, git := remoteRepo(t, "exit 0\n")
 		git("checkout", "-q", "main")
 		writeRepoFile(t, dir, "z.txt", "z\n")
 		git("add", "-A")
 		git("commit", "-q", "-m", "main moves on")
 		git("push", "-q", "origin", "main")
 		git("checkout", "-q", "feat")
-		o := newBaseOrch(automationBaseCfg())
+		o := withURL(bare)
 		assert.Empty(t, o.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
 		assert.Contains(t, baseLogs(o), "is not an ancestor of the worktree's head")
 	})
 	t.Run("a stacked worktree gives no base", func(t *testing.T) {
-		dir, _, _, _ := remoteRepo(t, "exit 0\n")
-		o := newBaseOrch(automationBaseCfg())
+		dir, bare, _, _ := remoteRepo(t, "exit 0\n")
+		o := withURL(bare)
 		assert.Empty(t, o.verifyBaseForRun(ctx, "ENG-1", dir, true, "eng-0-blocker", branches, "").Base)
 		assert.Contains(t, baseLogs(o), "stacked on eng-0-blocker")
 	})

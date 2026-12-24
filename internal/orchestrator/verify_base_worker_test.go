@@ -23,11 +23,16 @@ import (
 	"github.com/vnovick/itervox/internal/workspace"
 )
 
-// oneWorkspace is a workspace.Provider with one existing worktree.
-type oneWorkspace struct{ path string }
+// oneWorkspace is a workspace.Provider with one worktree, reported as
+// created for the run when created is set. Its RemoveWorkspace removes
+// nothing.
+type oneWorkspace struct {
+	path    string
+	created bool
+}
 
 func (p oneWorkspace) EnsureWorkspace(_ context.Context, identifier, _ string) (workspace.Workspace, error) {
-	return workspace.Workspace{Path: p.path, Identifier: identifier}, nil
+	return workspace.Workspace{Path: p.path, Identifier: identifier, CreatedNow: p.created}, nil
 }
 func (oneWorkspace) RemoveWorkspace(context.Context, string, string) error { return nil }
 func (p oneWorkspace) ResolvePath(string) string                           { return p.path }
@@ -106,7 +111,7 @@ func TestWorkerVerifyBaseComesFromTheRemote(t *testing.T) {
 		return o
 	}
 
-	o := newWorker("")
+	o := newWorker(bare)
 	first := runVerifyWorkerOnce(t, o)
 	assert.Contains(t, first.Context, "Signed checks failed (verify)", "green on the remote's base: the run's own failure")
 	rec, ok := o.verifyBaseFor("ENG-1", dir)
@@ -117,7 +122,7 @@ func TestWorkerVerifyBaseComesFromTheRemote(t *testing.T) {
 	assert.NotContains(t, second.Context, "Blocked on its base", "local main now points at the agent's red commit")
 	assert.Empty(t, second.FaultCause)
 
-	fresh := newWorker("")
+	fresh := newWorker(bare)
 	third := runVerifyWorkerOnce(t, fresh)
 	assert.NotContains(t, third.Context, "Blocked on its base", "with no record the remote is read, not the moved main")
 	rec, ok = fresh.verifyBaseFor("ENG-1", dir)
@@ -130,4 +135,50 @@ func TestWorkerVerifyBaseComesFromTheRemote(t *testing.T) {
 	logs := strings.Join(offline.logBuf.Get("ENG-1"), "\n")
 	assert.Contains(t, logs, "cannot be read from the remote")
 	assert.Contains(t, logs, "not rerun on the base: no base was read from the remote")
+
+	unset := newWorker("")
+	fifth := runVerifyWorkerOnce(t, unset)
+	assert.Contains(t, fifth.Context, "Signed checks failed (verify)")
+	assert.Contains(t, strings.Join(unset.logBuf.Get("ENG-1"), "\n"), "workspace.clone_url is not set",
+		"without clone_url the worktree's origin is never read")
+}
+
+// TestNewOrRemovedWorktreeDropsItsVerifyBase (#390): a worktree created for
+// the run discards a record made for an earlier one (CreatedNow only ever
+// discards); a reused one keeps it; an auto-cleared workspace drops it.
+func TestNewOrRemovedWorktreeDropsItsVerifyBase(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the checks are sh command lines")
+	}
+	dir, bare, base, _ := remoteRepo(t, "exit 0\n")
+	stale := verifyBaseRecord{Base: strings.Repeat("a", 40), Tree: strings.Repeat("b", 40), Path: dir}
+	worker := func(created bool) *Orchestrator {
+		cfg := automationBaseCfg()
+		cfg.Agent.MaxTurns = 1
+		cfg.Tracker.CompletionState = "Done"
+		cfg.Workspace.CloneURL = bare
+		cfg.Agent.Profiles["implementer"] = config.AgentProfile{Command: "claude",
+			Verify: []config.VerifyCheck{{Name: "test", Run: "sh check.sh", TimeoutMs: 60_000}}}
+		issue := domain.Issue{ID: "id1", Identifier: "ENG-1", Title: "T", State: "In Progress"}
+		mt := tracker.NewMemoryTracker([]domain.Issue{issue}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+		o := New(cfg, mt, &mainMovingAgent{}, oneWorkspace{path: dir, created: created})
+		o.logBuf = logbuffer.New()
+		o.recordVerifyBase("ENG-1", stale)
+		return o
+	}
+	recreated := worker(true)
+	runVerifyWorkerOnce(t, recreated)
+	rec, ok := recreated.verifyBaseFor("ENG-1", dir)
+	require.True(t, ok)
+	assert.Equal(t, base, rec.Base, "the new worktree's base is read from the remote, not the stale record")
+
+	reused := worker(false)
+	runVerifyWorkerOnce(t, reused)
+	rec, _ = reused.verifyBaseFor("ENG-1", dir)
+	assert.Equal(t, stale.Base, rec.Base, "a reused worktree keeps its record")
+
+	reused.scheduleWorkspaceClear("ENG-1", "feat")
+	reused.autoClearWg.Wait()
+	_, ok = reused.verifyBaseFor("ENG-1", dir)
+	assert.False(t, ok, "an auto-cleared workspace's record is dropped")
 }

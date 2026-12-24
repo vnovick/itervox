@@ -3458,6 +3458,7 @@ func (o *Orchestrator) scheduleWorkspaceClear(identifier, branchName string) {
 	goSafe(&o.autoClearWg, "workspace-auto-clear", id, func() {
 		rmCtx, rmCancel := context.WithTimeout(context.Background(), hookFallbackTimeout)
 		defer rmCancel()
+		o.forgetVerifyBase(id) // #390: the worktree's recorded verify base goes with it
 		if err := wm.RemoveWorkspace(rmCtx, id, bn); err != nil {
 			slog.Warn("orchestrator: auto-clear workspace failed",
 				"identifier", id, "error", err)
