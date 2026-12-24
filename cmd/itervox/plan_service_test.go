@@ -17,6 +17,7 @@ import (
 	"github.com/vnovick/itervox/internal/issueplan"
 	"github.com/vnovick/itervox/internal/memory"
 	"github.com/vnovick/itervox/internal/orchestrator"
+	"github.com/vnovick/itervox/internal/server"
 	"github.com/vnovick/itervox/internal/tracker"
 	"github.com/vnovick/itervox/internal/workspace"
 )
@@ -67,7 +68,7 @@ func newTestPlanService(t *testing.T, f *planDraftFake) (*planService, string) {
 func TestPlanServiceDraftsAndSaves(t *testing.T) {
 	f := &planDraftFake{}
 	svc, dir := newTestPlanService(t, f)
-	p, err := svc.StartPlan(context.Background(), "ENG-1", "keep it small")
+	p, err := svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{Note: "keep it small"})
 	require.NoError(t, err)
 	assert.Equal(t, issueplan.StatusDrafting, p.Status)
 	assert.Equal(t, 1, p.Revision)
@@ -93,7 +94,7 @@ func TestPlanServiceDraftsAndSaves(t *testing.T) {
 	assert.True(t, req.Grounded)
 	assert.Equal(t, "claude", f.calls[0].Profile.Command)
 
-	p, err = svc.StartPlan(context.Background(), "ENG-1", "")
+	p, err = svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, 2, p.Revision, "a redraft is the next revision")
 	svc.wg.Wait()
@@ -102,9 +103,9 @@ func TestPlanServiceDraftsAndSaves(t *testing.T) {
 func TestPlanServiceOneDraftAtATimeAndDiscardCancels(t *testing.T) {
 	f := &planDraftFake{release: make(chan struct{})}
 	svc, _ := newTestPlanService(t, f)
-	_, err := svc.StartPlan(context.Background(), "ENG-1", "")
+	_, err := svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	require.NoError(t, err)
-	_, err = svc.StartPlan(context.Background(), "ENG-1", "")
+	_, err = svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	assert.ErrorIs(t, err, issueplan.ErrDrafting)
 
 	p, ok, err := svc.Plan("ENG-1")
@@ -122,7 +123,7 @@ func TestPlanServiceOneDraftAtATimeAndDiscardCancels(t *testing.T) {
 func TestPlanServiceFailureAndInterruptedDraft(t *testing.T) {
 	f := &planDraftFake{err: errors.New("planner said no")}
 	svc, _ := newTestPlanService(t, f)
-	_, err := svc.StartPlan(context.Background(), "ENG-1", "")
+	_, err := svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	require.NoError(t, err)
 	svc.wg.Wait()
 	p, _, err := svc.Plan("ENG-1")
@@ -148,7 +149,7 @@ func TestPlanServiceApproveAndRevert(t *testing.T) {
 	_, err := svc.ApprovePlan("ENG-1", nil)
 	assert.ErrorIs(t, err, issueplan.ErrNoPlan)
 
-	_, err = svc.StartPlan(context.Background(), "ENG-1", "")
+	_, err = svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	require.NoError(t, err)
 	svc.wg.Wait()
 	p, err := svc.ApprovePlan("ENG-1", map[string]string{"nope": "x"})
@@ -168,13 +169,13 @@ func TestPlanServiceApproveAndRevert(t *testing.T) {
 
 func TestPlanServiceRefusals(t *testing.T) {
 	svc, _ := newTestPlanService(t, &planDraftFake{})
-	_, err := svc.StartPlan(context.Background(), "ENG-404", "")
+	_, err := svc.StartPlan(context.Background(), "ENG-404", server.PlanDraftRequest{})
 	assert.ErrorIs(t, err, issueplan.ErrIssueNotFound)
-	_, err = svc.StartPlan(context.Background(), "../x", "")
+	_, err = svc.StartPlan(context.Background(), "../x", server.PlanDraftRequest{})
 	assert.ErrorIs(t, err, issueplan.ErrInvalidIdentifier)
 
 	svc.cfg.Agent.PlannerProfile = "missing"
-	_, err = svc.StartPlan(context.Background(), "ENG-1", "")
+	_, err = svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	assert.ErrorIs(t, err, issueplan.ErrNoPlanner)
 
 	svc.cfg.Agent.PlannerProfile = "planner"
@@ -194,7 +195,7 @@ func TestPlanServiceCancelledWhenDaemonContextEnds(t *testing.T) {
 	svc, _ := newTestPlanService(t, f)
 	ctx, cancel := context.WithCancel(context.Background())
 	svc.ctx = ctx
-	_, err := svc.StartPlan(context.Background(), "ENG-1", "")
+	_, err := svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	require.NoError(t, err)
 	cancel()
 	done := make(chan struct{})
@@ -215,7 +216,7 @@ func TestPlanServiceCancelledWhenDaemonContextEnds(t *testing.T) {
 func TestPlanServiceCloseStopsDrafts(t *testing.T) {
 	f := &planDraftFake{release: make(chan struct{})}
 	svc, _ := newTestPlanService(t, f)
-	_, err := svc.StartPlan(context.Background(), "ENG-1", "")
+	_, err := svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	require.NoError(t, err)
 	svc.Close()
 	assert.False(t, svc.running("ENG-1"), "Close returns once the draft has stopped")
@@ -298,7 +299,7 @@ func TestPlanServiceSplitCreatesSubIssuesWithBlockers(t *testing.T) {
 
 	_, err = svc.SplitPlan(context.Background(), "PAR-1", nil, true)
 	assert.ErrorIs(t, err, issueplan.ErrNotDraft, "a finished split is not split again")
-	_, err = svc.StartPlan(context.Background(), "PAR-1", "")
+	_, err = svc.StartPlan(context.Background(), "PAR-1", server.PlanDraftRequest{})
 	assert.Error(t, err, "nor redrafted")
 }
 
@@ -362,7 +363,7 @@ func TestPlanServiceHandsThePlannerTheProjectContext(t *testing.T) {
 	svc.cfg.Memory = config.MemoryConfig{Enabled: true, TokenBudget: 800, PromptShareTokens: 4000}
 	svc.orch = orchestrator.New(svc.cfg, svc.tracker, nil, workspace.NewManager(svc.cfg))
 
-	_, err := svc.StartPlan(context.Background(), "ENG-1", "")
+	_, err := svc.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
 	require.NoError(t, err)
 	svc.wg.Wait()
 	require.Len(t, f.calls, 1)

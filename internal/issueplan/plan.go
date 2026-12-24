@@ -46,21 +46,29 @@ const (
 
 // Bounds a plan is cut to, whatever the planner wrote.
 const (
-	MaxSteps        = 12
-	MaxStepFiles    = 20
-	MaxNodes        = 24
-	MaxEdges        = 40
-	MaxQuestions    = 6
-	MaxOptions      = 4
-	MaxListItems    = 10
-	MaxNoteBytes    = 4 << 10
-	MaxAnswerBytes  = 1 << 10
-	maxTitleBytes   = 200
-	maxTextBytes    = 1200
-	maxSummaryBytes = 2000
-	maxLabelBytes   = 60
-	maxPathBytes    = 300
-	maxIDBytes      = 32
+	MaxSteps     = 12
+	MaxStepFiles = 20
+	MaxNodes     = 24
+	MaxEdges     = 40
+	MaxQuestions = 6
+	MaxOptions   = 4
+	MaxListItems = 10
+	// MaxNoteBytes bounds the operator's guidance for a draft and each
+	// message of the planning conversation; MaxAnswerBytes each answer.
+	MaxNoteBytes   = 16 << 10
+	MaxAnswerBytes = 4 << 10
+	// MaxRounds bounds the planning conversation: past it, approve the
+	// plan or start over.
+	MaxRounds = 20
+	// MaxAttachmentsPerRound bounds the files one round names.
+	MaxAttachmentsPerRound = 20
+	maxTitleBytes          = 200
+	maxTextBytes           = 1200
+	maxSummaryBytes        = 2000
+	maxReplyBytes          = 1500
+	maxLabelBytes          = 60
+	maxPathBytes           = 300
+	maxIDBytes             = 32
 )
 
 // Errors shared by the plan service and the HTTP routes.
@@ -79,6 +87,8 @@ var (
 	ErrParentActive      = errors.New("issueplan: the parent issue is in an active state and no backlog state is configured to move it to")
 	ErrSplitIncomplete   = errors.New("issueplan: the split stopped part way")
 	ErrAlreadySplit      = errors.New("issueplan: the plan was split into sub-issues")
+	ErrTooManyRounds     = fmt.Errorf("issueplan: the planning conversation has reached %d rounds: approve the plan or start over", MaxRounds)
+	ErrNothingToRetry    = errors.New("issueplan: only a planning round that failed can be tried again")
 )
 
 // Step is one ordered piece of the change.
@@ -140,6 +150,37 @@ type Question struct {
 	Recommended *int `json:"recommended,omitempty"`
 }
 
+// AttachmentRef names a file the operator attached (internal/attachments).
+// The planner and the issue's worker runs find it at
+// .itervox/attachments/<File> in their working directory.
+type AttachmentRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	File string `json:"file"`
+	Type string `json:"type"`
+	Size int64  `json:"size"`
+}
+
+// Round is one exchange of the planning conversation: what the planner
+// said and asked in one revision, and how the operator answered before
+// asking for the next.
+type Round struct {
+	// Revision is the plan revision the planner wrote.
+	Revision int `json:"revision"`
+	// Reply is what the planner said to the operator in it.
+	Reply string `json:"reply,omitempty"`
+	// Summary is that revision's summary.
+	Summary   string     `json:"summary,omitempty"`
+	Questions []Question `json:"questions,omitempty"`
+	// Answers are the operator's, by question id: an option, or their own
+	// words.
+	Answers map[string]string `json:"answers,omitempty"`
+	// Message is what the operator wrote to the planner.
+	Message     string          `json:"message,omitempty"`
+	Attachments []AttachmentRef `json:"attachments,omitempty"`
+	At          time.Time       `json:"at"`
+}
+
 // Tokens is what drafting the plan cost.
 type Tokens struct {
 	Input  int `json:"input"`
@@ -160,8 +201,14 @@ type Plan struct {
 	// Grounded is false when the planner had no checkout of the
 	// repository and planned from the issue text alone.
 	Grounded bool `json:"grounded"`
-	// Note is the operator's guidance for this draft.
-	Note        string            `json:"note,omitempty"`
+	// Note is the operator's guidance for the first draft, and Attachments
+	// the files they attached with it.
+	Note        string          `json:"note,omitempty"`
+	Attachments []AttachmentRef `json:"attachments,omitempty"`
+	// Rounds is the planning conversation before this revision, oldest
+	// first; Reply is what the planner said to the latest round.
+	Rounds      []Round           `json:"rounds,omitempty"`
+	Reply       string            `json:"reply,omitempty"`
 	Summary     string            `json:"summary,omitempty"`
 	Steps       []Step            `json:"steps,omitempty"`
 	Flow        *Flow             `json:"flow,omitempty"`
@@ -181,6 +228,8 @@ type Plan struct {
 
 // Content is the part of a plan the planner writes.
 type Content struct {
+	// Reply answers the operator's latest message, if they wrote one.
+	Reply       string     `json:"reply,omitempty"`
 	Summary     string     `json:"summary"`
 	Steps       []Step     `json:"steps"`
 	Flow        *Flow      `json:"flow"`
@@ -193,7 +242,7 @@ type Content struct {
 // Apply copies normalized content into p.
 func (p *Plan) Apply(c Content) {
 	c = Normalize(c)
-	p.Summary, p.Steps, p.Flow, p.Questions = c.Summary, c.Steps, c.Flow, c.Questions
+	p.Reply, p.Summary, p.Steps, p.Flow, p.Questions = c.Reply, c.Summary, c.Steps, c.Flow, c.Questions
 	p.Assumptions, p.Risks, p.Checks = c.Assumptions, c.Risks, c.Checks
 }
 
@@ -298,6 +347,7 @@ func uniqueID(want, fallback string, seen map[string]bool) string {
 // when it names an option.
 func Normalize(c Content) Content {
 	out := Content{
+		Reply:       cleanText(c.Reply, maxReplyBytes),
 		Summary:     cleanText(c.Summary, maxSummaryBytes),
 		Assumptions: cleanList(c.Assumptions, MaxListItems, maxTextBytes),
 		Risks:       cleanList(c.Risks, MaxListItems, maxTextBytes),
@@ -407,19 +457,53 @@ func Normalize(c Content) Content {
 }
 
 // NormalizeAnswers keeps the answers to p's questions: an answer to an
-// unknown question is dropped, the rest are cleaned and cut.
+// unknown question is dropped, the rest are cleaned (line breaks kept: an
+// answer can be the operator's own words) and cut.
 func NormalizeAnswers(p Plan, answers map[string]string) map[string]string {
 	if len(answers) == 0 {
 		return nil
 	}
 	out := map[string]string{}
 	for _, q := range p.Questions {
-		if a := clean(answers[q.ID], MaxAnswerBytes); a != "" {
+		if a := cleanText(answers[q.ID], MaxAnswerBytes); a != "" {
 			out[q.ID] = a
 		}
 	}
 	if len(out) == 0 {
 		return nil
+	}
+	return out
+}
+
+// CleanMessage is an operator message as the plan keeps it: line breaks
+// kept, secrets redacted, cut to MaxNoteBytes.
+func CleanMessage(s string) string { return cleanText(s, MaxNoteBytes) }
+
+// HasContent reports whether p carries a drafted plan (a summary or steps).
+func (p Plan) HasContent() bool { return len(p.Steps) > 0 || strings.TrimSpace(p.Summary) != "" }
+
+// Content is the drafted part of p.
+func (p Plan) Content() Content {
+	return Content{Reply: p.Reply, Summary: p.Summary, Steps: p.Steps, Flow: p.Flow, Questions: p.Questions,
+		Assumptions: p.Assumptions, Risks: p.Risks, Checks: p.Checks}
+}
+
+// AllAttachments are the files attached anywhere in p's conversation: with
+// the first draft's guidance and in every round, in order, each once.
+func (p Plan) AllAttachments() []AttachmentRef {
+	var out []AttachmentRef
+	seen := map[string]bool{}
+	add := func(refs []AttachmentRef) {
+		for _, r := range refs {
+			if !seen[r.ID] {
+				seen[r.ID] = true
+				out = append(out, r)
+			}
+		}
+	}
+	add(p.Attachments)
+	for _, r := range p.Rounds {
+		add(r.Attachments)
 	}
 	return out
 }

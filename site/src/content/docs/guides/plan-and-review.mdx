@@ -82,9 +82,12 @@ opening it again brings you back to the plan. You can switch modes yourself.
    - **Done means**: the commands and tests the worker will run.
 
 3. Answer the open questions. Each has options; the planner's pick is
-   marked.
+   marked. **Other…** answers in your own words.
 
-4. Click **Approve & dispatch**. The plan, with your answers, is queued for
+4. Not right yet? Write in **Reply to the planner** and click **Continue
+   planning** (see [Talk it through](#talk-it-through)).
+
+5. Click **Approve & dispatch**. The plan, with your answers, is queued for
    the issue's next worker run, and the issue is dispatched.
 
 </Steps>
@@ -104,7 +107,38 @@ applies. The run writes the plan into its worktree as
 `.itervox/handoff/<time>_plan.md`, so it is first in the **Prior Agent
 Handoffs** block.
 
-**Redraft** asks for a new revision; **Discard** deletes the plan.
+**Redraft** starts over with a fresh draft (the conversation too);
+**Discard** deletes the plan.
+
+## Talk it through
+
+A plan is a conversation. Each **Continue planning** is a round: your
+answers to the questions (an option, or your own words), what you wrote
+in **Reply to the planner** and the files you attached go to the planner,
+which drafts the next version with everything said so far. Its reply to
+your message sits above the new version, and earlier rounds are listed
+under **Conversation**. Keep going until the plan is right, then approve
+it; nothing runs until you do.
+
+- **Brainstorm.** Ask for another approach, push back on a step, think
+  out loud. While you are still working out what you want, the planner's
+  questions lay out the alternatives it sees.
+- **Files and links.** Paste or drop screenshots, logs and long text into
+  the reply (or the **Add guidance** box of the first draft); a long paste
+  becomes an attached text file. The planner finds them in
+  `.itervox/attachments/` of its checkout, and so does the worker once
+  you approve. Links stay as you typed them, and the planner may open
+  them.
+- **Kept for the worker.** The approved plan's handoff lists what you
+  decided in earlier rounds, quotes what you said, and names the attached
+  files.
+- **If a round fails**, the last version stays on screen with the error;
+  **Try again** drafts the round again with your reply.
+
+A conversation holds up to 20 rounds; past that, approve the plan or
+**Redraft**. A task created with **Create and plan** in
+[New task](/guides/new-task/#plan-first-then-start) opens here, and waits
+for your approval without needing a label.
 
 ### Where earlier agent runs went wrong
 
@@ -237,6 +271,8 @@ and names the rest in its description.
 ## Plans required before dispatch
 
 Make some issues wait for an approved plan before any agent starts on them.
+(A task made with **Create and plan** in [New task](/guides/new-task/#plan-first-then-start)
+waits the same way without a label.)
 
 <Steps>
 
@@ -402,6 +438,12 @@ it go.
 The tracker failed while creating the sub-issues. The ones already made are
 kept and shown with the error. Click **Continue split** to create only the
 missing ones.
+
+### The planner did not answer what I attached
+
+A planner without a checkout (the project is not a git repository) may
+read only the attached files; a planner whose CLI cannot read images sees
+their names only. Describe the screenshot in your reply too.
 
 ### `itervox run --issue` says `plan_required`
 

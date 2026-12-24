@@ -201,6 +201,26 @@ func (c *daemonClient) request(ctx context.Context, method, path string, body, o
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
+// upload POSTs data as a raw body to path (below /api/v1) and decodes the
+// JSON answer into out.
+func (c *daemonClient) upload(ctx context.Context, path string, data []byte, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/api/v1"+path, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	c.authorize(req)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("the daemon at %s is not answering: %w", c.base, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return readAPIError(resp)
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
 func (c *daemonClient) authorize(req *http.Request) {
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)

@@ -2230,7 +2230,7 @@ Creates a task (operator). The body:
 
 ```json
 {"title": "Upgrade lodash", "instructions": "Run `make test` after the bump.",
- "where": "local", "start": true,
+ "where": "local", "start": true, "plan": false, "attachments": ["0123456789abcdef"],
  "profile": "implementer", "backend": "codex", "playbook": "feature", "baseBranch": "release/2.x",
  "template": "upgrade", "vars": {"package": "lodash"}}
 ```
@@ -2245,25 +2245,32 @@ daemon runs a dispatch pass at once, which starts it through the normal path
 the template's fields fill what the body leaves empty and `vars` fill its
 `{{var}}` placeholders. `profile`, `backend` and `playbook` become the
 issue's overrides; `instructions` (at most 16 KiB) and `baseBranch` are kept
-by the daemon in `.itervox/task_specs.json`.
+by the daemon in `.itervox/task_specs.json`. `attachments` are ids of files
+uploaded with `POST /api/v1/attachments`; every id must still be waiting
+(`400 attachment_unknown` otherwise, before the task exists).
 
-With `plan: true` ("Create and plan"; not with `start`) the task is created
-in the first of `tracker.backlog_states` instead, where dispatch leaves it
-alone, and the daemon starts drafting its plan in the same request; approving
-the plan moves it to an active state. The result then carries
-`"planning": true`, or `planError` with why the draft did not start (the task
-exists either way). It needs `tracker.backlog_states` (`400 no_backlog_state`)
-and a daemon that plans (`400 not_configured`).
+With `plan: true` ("Create and plan"; not with `start`) the task waits for
+an approved plan, and the daemon starts drafting it in the same request. It
+is created in the first of `tracker.backlog_states` when there is one, where
+dispatch leaves it alone (approving the plan moves it to an active state),
+else in the first active state behind the daemon's plan-first hold. It needs
+a daemon that plans (`400 not_configured`) and a planner (`400 no_planner`,
+refused before anything is created). The result then carries
+`"planning": true`, or `planError` saying why the draft did not start (the
+task exists and still waits either way; the plan-required hook drafts it on
+a later tick).
 
 `201`:
 
 ```json
-{"identifier": "TASK-3", "title": "Upgrade lodash", "state": "Todo", "local": true, "started": true}
+{"identifier": "TASK-3", "title": "Upgrade lodash", "state": "Todo", "local": true, "started": true,
+ "attachments": 1}
 ```
 
 Errors: `400` with a `field` (`title_required`, `missing_vars`,
 `unknown_template`, `unknown_profile`, `unknown_backend`, `unknown_playbook`,
-`invalid_base`, `instructions_too_long`, `plan_and_start`, `no_backlog_state`); `409 local_tasks_unavailable` for
+`invalid_base`, `instructions_too_long`, `plan_and_start`); `400 not_configured` or
+`no_planner` for `plan: true` without a planner; `409 local_tasks_unavailable` for
 `where: "local"` when the tracker cannot hold local tasks (the memory
 tracker); `502 task_create_failed` when the tracker refuses the create (the
 message is redacted).
@@ -2274,20 +2281,46 @@ Replaces a task's instructions (operator) until its first run starts:
 `{"instructions": "…"}` → `200`. `404` for an issue that is not a task,
 `409 task_started` once a run has started (the instructions are then the
 record of what the run was given). `GET /api/v1/issues/{identifier}` reports
-a task as `task: {"instructions", "baseBranch", "local", "started"}`.
+a task as `task: {"instructions", "baseBranch", "local", "started", "planFirst", "attachments"}`.
+
+#### `POST /api/v1/tasks/{identifier}/skip-plan`
+
+Lets a task created with `plan: true` start without an approved plan
+(operator) and polls at once: `200 {"identifier", "planFirst": false}`; a
+task waiting in a backlog state is moved to the first active state.
+`404` for an issue that is not a task.
+
+#### `POST /api/v1/attachments`, `DELETE /api/v1/attachments/{id}`, `GET /api/v1/issues/{identifier}/attachments`, `GET /api/v1/issues/{identifier}/attachments/{id}`
+
+Files attached to a task or a plan round (operator). `POST
+/attachments?name=<file name>` with the file as the raw body stages it and
+answers `201 {"id", "name", "type", "size", "sha256", "createdAt"}`; the
+type comes from the bytes (images PNG/JPEG/GIF/WebP, PDF, or UTF-8 text),
+at most 10 MiB (`413 attachment_too_large`, `415 attachment_type`,
+`400 attachment_empty`). A staged file is claimed into its issue by the
+request that names its id, and expires after 24 hours otherwise;
+`DELETE /attachments/{id}` removes it sooner. `GET
+/issues/{identifier}/attachments` lists an issue's files, and `GET
+.../attachments/{id}` serves one with its own type (text as `text/plain`),
+`nosniff` and a sandboxing CSP, inline for an image and as an attachment
+otherwise. An issue holds at most 40 files and 100 MiB
+(`409 attachments_full`).
 
 #### `GET /api/v1/task-templates`
 
 The templates in `.itervox/tasks/` (viewer), with each one's placeholders:
 
 ```json
-{"localTasks": true, "templates": [
+{"localTasks": true, "planner": true, "planFirst": false, "templates": [
   {"name": "upgrade", "title": "Upgrade {{package}}", "instructions": "Bump {{package}} to {{version}}.",
    "profile": "implementer", "baseBranch": "main", "vars": ["package", "version"]}
 ], "problems": [{"path": ".itervox/tasks/Bad.md", "message": "…"}]}
 ```
 
-`localTasks` says whether `where: "local"` is available.
+`localTasks` says whether `where: "local"` is available; `planner` whether
+a planner is configured (`plan: true` can draft); `planFirst` is
+`agent.new_task_plan_first`. A template's `plan: true` makes planning
+first its main action.
 
 #### `POST` / `PUT` / `DELETE /api/v1/task-templates/{name}`
 

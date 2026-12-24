@@ -27,6 +27,9 @@ type fakePlans struct {
 	discarded []string
 	splitErr  error
 	splits    []bool
+	drafts    []PlanDraftRequest
+	continues []PlanContinueRequest
+	contErr   error
 }
 
 func (f *fakePlans) SplitPlan(_ context.Context, id string, _ map[string]string, dispatch bool) (issueplan.Plan, error) {
@@ -47,14 +50,33 @@ func (f *fakePlans) Plan(id string) (issueplan.Plan, bool, error) {
 	return p, ok, nil
 }
 
-func (f *fakePlans) StartPlan(_ context.Context, id, note string) (issueplan.Plan, error) {
+func (f *fakePlans) StartPlan(_ context.Context, id string, req PlanDraftRequest) (issueplan.Plan, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.startErr != nil {
 		return issueplan.Plan{}, f.startErr
 	}
-	f.notes = append(f.notes, note)
+	f.notes = append(f.notes, req.Note)
+	f.drafts = append(f.drafts, req)
 	p := issueplan.Plan{Identifier: id, Status: issueplan.StatusDrafting, Revision: f.plans[id].Revision + 1}
+	f.plans[id] = p
+	return p, nil
+}
+
+func (f *fakePlans) ContinuePlan(_ context.Context, id string, req PlanContinueRequest) (issueplan.Plan, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.contErr != nil {
+		return issueplan.Plan{}, f.contErr
+	}
+	f.continues = append(f.continues, req)
+	p, ok := f.plans[id]
+	if !ok {
+		return issueplan.Plan{}, issueplan.ErrNoPlan
+	}
+	p.Rounds = append(p.Rounds, issueplan.Round{Revision: p.Revision, Answers: req.Answers, Message: req.Message})
+	p.Revision++
+	p.Status = issueplan.StatusDrafting
 	f.plans[id] = p
 	return p, nil
 }

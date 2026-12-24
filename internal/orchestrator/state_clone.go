@@ -83,6 +83,7 @@ func (s State) Clone() State {
 	c.PlanApprovals = maps.Clone(s.PlanApprovals)
 	c.SplitHolds = maps.Clone(s.SplitHolds)
 	c.PlanDraftsRequested = maps.Clone(s.PlanDraftsRequested)
+	c.PlanFirstTasks = maps.Clone(s.PlanFirstTasks)
 	c.StackUnavailable = maps.Clone(s.StackUnavailable)
 	c.BranchInUseHolds = maps.Clone(s.BranchInUseHolds)     // value type, no reference fields
 	c.ExogenousRetries = maps.Clone(s.ExogenousRetries)     // #390

@@ -75,6 +75,12 @@ export interface ApiRequestOptions {
   method?: string;
   /** Serialised as the JSON request body (sets Content-Type). */
   json?: unknown;
+  /**
+   * A raw request body (a file upload); `contentType` names its type. Not
+   * with `json`.
+   */
+  body?: Blob | ArrayBuffer;
+  contentType?: string;
   headers?: HeadersInit;
   signal?: AbortSignal;
   /** Retry once on an admission-rejected 503. Default true. */
@@ -156,6 +162,9 @@ export async function apiRequest<T = unknown>(
   if (json !== undefined) {
     headers.set('Content-Type', 'application/json');
     init.body = JSON.stringify(json);
+  } else if (options.body !== undefined) {
+    if (options.contentType) headers.set('Content-Type', options.contentType);
+    init.body = options.body;
   }
 
   let res = await authedFetch(path, init);

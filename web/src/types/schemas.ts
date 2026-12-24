@@ -1491,6 +1491,12 @@ export const TrackerIssueSchema = z.object({
       baseBranch: z.string().optional(),
       local: z.boolean().optional(),
       started: z.boolean(),
+      // "Create and plan": waits for an approved plan.
+      planFirst: z.boolean().optional(),
+      attachments: z
+        .array(z.lazy(() => AttachmentSchema))
+        .nullish()
+        .transform((v) => v ?? []),
     })
     .optional(),
   // Cost and outcome visibility — the issue's recorded runs summed, and its
@@ -3331,12 +3337,18 @@ export const TaskTemplateSchema = z.object({
   playbook: z.string().optional(),
   backend: z.string().optional(),
   baseBranch: z.string().optional(),
+  // "Create and plan" is the template's main action.
+  plan: z.boolean().optional(),
   vars: stringList,
 });
 export type TaskTemplate = z.infer<typeof TaskTemplateSchema>;
 
 export const TaskTemplatesResponseSchema = z.object({
   localTasks: z.boolean().default(false),
+  // A planner is configured ("Create and plan" can draft), and
+  // agent.new_task_plan_first makes it New task's main action.
+  planner: z.boolean().default(false),
+  planFirst: z.boolean().default(false),
   templates: z
     .array(TaskTemplateSchema)
     .nullish()
@@ -3358,8 +3370,11 @@ export const TaskCreateRequestSchema = z.object({
   baseBranch: z.string().optional(),
   where: z.enum(['local', 'tracker']),
   start: z.boolean(),
-  // "Create and plan": held in the first backlog state, plan drafted at once.
+  // "Create and plan": the task waits for an approved plan (in the first
+  // backlog state when there is one); drafting starts now.
   plan: z.boolean().optional(),
+  // Ids of files uploaded with POST /api/v1/attachments.
+  attachments: z.array(z.string()).optional(),
 });
 export type TaskCreateRequest = z.infer<typeof TaskCreateRequestSchema>;
 
@@ -3373,8 +3388,32 @@ export const TaskCreateResultSchema = z.object({
   // "Create and plan": the draft started, or why it did not.
   planning: z.boolean().optional(),
   planError: z.string().optional(),
+  attachments: z.number().optional(),
 });
 export type TaskCreateResult = z.infer<typeof TaskCreateResultSchema>;
+
+/**
+ * A file attached to a task or a plan round (internal/attachments):
+ * POST /api/v1/attachments answers one; GET .../issues/{id}/attachments
+ * lists an issue's. `file` is set once claimed into an issue.
+ */
+export const AttachmentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  file: z.string().optional(),
+  type: z.string(),
+  size: z.number(),
+  sha256: z.string().optional(),
+  createdAt: z.string().optional(),
+});
+export type Attachment = z.infer<typeof AttachmentSchema>;
+
+export const AttachmentsResponseSchema = z.object({
+  attachments: z
+    .array(AttachmentSchema)
+    .nullish()
+    .transform((v) => v ?? []),
+});
 
 // Plan & review companion — GET /api/v1/issues/{identifier}/plan: the
 // issue's plan (drafting | draft | failed | approved; an unknown status is
@@ -3448,6 +3487,32 @@ export const PlanQuestionSchema = z.object({
 });
 export type PlanQuestion = z.infer<typeof PlanQuestionSchema>;
 
+/** A file the operator attached in the planning conversation. */
+export const PlanAttachmentRefSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  file: z.string(),
+  type: z.string(),
+  size: z.number(),
+});
+export type PlanAttachmentRef = z.infer<typeof PlanAttachmentRefSchema>;
+
+/**
+ * One exchange of the planning conversation: what the planner said and
+ * asked in a revision, and how the operator answered before the next.
+ */
+export const PlanRoundSchema = z.object({
+  revision: z.number(),
+  reply: z.string().optional(),
+  summary: z.string().optional(),
+  questions: planList(PlanQuestionSchema),
+  answers: z.record(z.string(), z.string()).optional(),
+  message: z.string().optional(),
+  attachments: planList(PlanAttachmentRefSchema),
+  at: z.string().optional(),
+});
+export type PlanRound = z.infer<typeof PlanRoundSchema>;
+
 export const PlanSchema = z.object({
   version: z.number().optional(),
   identifier: z.string(),
@@ -3459,6 +3524,11 @@ export const PlanSchema = z.object({
   baseCommit: z.string().optional(),
   grounded: z.boolean().optional(),
   note: z.string().optional(),
+  // Files attached with the first draft's guidance; the conversation's
+  // earlier rounds; what the planner said to the latest one.
+  attachments: planList(PlanAttachmentRefSchema),
+  rounds: planList(PlanRoundSchema),
+  reply: z.string().optional(),
   summary: z.string().optional(),
   steps: planList(PlanStepSchema),
   flow: z

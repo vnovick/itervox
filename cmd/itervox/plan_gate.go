@@ -8,6 +8,7 @@ import (
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/issueplan"
 	"github.com/vnovick/itervox/internal/orchestrator"
+	"github.com/vnovick/itervox/internal/server"
 )
 
 // The plan gate's daemon side (agent.plan_required_labels): the plan
@@ -34,15 +35,15 @@ func planApprovalSeed(store *issueplan.Store) []string {
 	return ids
 }
 
-// seedPlanGate seeds the orchestrator's plan gate before Run. A no-op
-// when no label needs a plan.
+// seedPlanGate seeds the orchestrator's plan gate before Run: the
+// approvals serve labelled issues and the tasks created with "Create and
+// plan" alike, so they are seeded whatever agent.plan_required_labels says.
 func seedPlanGate(orch *orchestrator.Orchestrator, labels []string, store *issueplan.Store) {
-	if len(labels) == 0 {
-		return
-	}
 	ids := planApprovalSeed(store)
 	orch.SeedPlanApprovals(ids)
-	slog.Info("planner: plan gate on", "labels", labels, "approved", len(ids))
+	if len(labels) > 0 {
+		slog.Info("planner: plan gate on", "labels", labels, "approved", len(ids))
+	}
 }
 
 // refreshSplitHold is the one writer of the orchestrator's split hold for
@@ -144,16 +145,14 @@ func planChecksSource(store *issueplan.Store) func(identifier string) []string {
 
 // syncPlanApproval tells the plan gate what p approves now: the issue
 // (and a split's sub-issues), or nothing, which takes the issue's
-// approval back.
+// approval back. Always, labels or not: a task created with "Create and
+// plan" waits on it too.
 func (s *planService) syncPlanApproval(p issueplan.Plan) {
 	if s.orch == nil {
 		return
 	}
 	// The split hold (#388) applies with or without the plan gate.
 	s.refreshSplitHold(p.Identifier)
-	if len(s.cfg.Agent.PlanRequiredLabels) == 0 {
-		return
-	}
 	if ids := issueplan.ApprovedIdentifiers(p); len(ids) > 0 {
 		s.orch.SetPlanApproval(s.ctx, true, ids...)
 		return
@@ -163,13 +162,15 @@ func (s *planService) syncPlanApproval(p issueplan.Plan) {
 
 // planRequired is the orchestrator's plan-required hook: the gate holds
 // issue and, unless agent.plan_auto_draft is off, it gets a plan drafted
-// when it has none yet. Called on the event loop, so it only starts a
-// goroutine.
+// when it has none yet. A task created with "Create and plan" asked for
+// its plan, so it gets one either way (its draft normally started at
+// creation; this covers a draft that could not start then). Called on the
+// event loop, so it only starts a goroutine.
 func (s *planService) planRequired(issue domain.Issue) {
-	if !s.cfg.Agent.PlanAutoDraft {
+	id := issue.Identifier
+	if !s.cfg.Agent.PlanAutoDraft && (s.orch == nil || !s.orch.TaskWaitsForPlan(id)) {
 		return
 	}
-	id := issue.Identifier
 	// Add under mu, after the closed check, so Close's Wait never races it.
 	s.mu.Lock()
 	if s.closed {
@@ -197,7 +198,7 @@ func (s *planService) planRequired(issue domain.Issue) {
 			}
 			return
 		}
-		_, err := s.StartPlan(s.ctx, id, "")
+		_, err := s.StartPlan(s.ctx, id, server.PlanDraftRequest{})
 		switch {
 		case err == nil:
 			s.logger.Info("planner: drafting a plan the plan gate needs", "issue_identifier", id)

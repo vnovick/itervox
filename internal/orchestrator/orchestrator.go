@@ -14,6 +14,7 @@ import (
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/agentactions"
 	"github.com/vnovick/itervox/internal/answers"
+	"github.com/vnovick/itervox/internal/attachments"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/depsanalysis"
 	"github.com/vnovick/itervox/internal/domain"
@@ -346,6 +347,9 @@ type Orchestrator struct {
 	// and playbook per task identifier. Written by HTTP goroutines and read
 	// by startRun, under tasks.mu (task.go).
 	tasks taskBook
+	// attach is the attachments store (SetAttachmentStore): a task's files
+	// at creation, the issue's files for every worker run.
+	attach *attachments.Store
 
 	// commentCountsMu guards commentCounts, which is written by
 	// BumpCommentCount (any goroutine, called from the HTTP handler that

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vnovick/itervox/internal/attachments"
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/tracker"
 )
@@ -50,11 +51,15 @@ var (
 	ErrTaskInstructionsTooBig = fmt.Errorf("orchestrator: task instructions are longer than %d bytes", MaxTaskInstructionsBytes)
 	ErrLocalTasksUnavailable  = errors.New("orchestrator: this tracker cannot hold local tasks")
 	ErrTaskNoActiveState      = errors.New("orchestrator: no active state to create the task in")
-	ErrTaskNoBacklogState     = errors.New("orchestrator: no backlog state to hold the task in")
 	ErrTaskHoldAndStart       = errors.New("orchestrator: a held task cannot also be started")
 	ErrTaskNotFound           = errors.New("orchestrator: no task with that identifier")
 	ErrTaskStarted            = errors.New("orchestrator: the task has started; its instructions can no longer change")
+	ErrAttachmentsUnavailable = errors.New("orchestrator: attachments are not available")
 )
+
+// taskHoldWait bounds how long CreateTask waits for the event loop to take
+// a new task's plan-first hold.
+const taskHoldWait = 10 * time.Second
 
 // TaskSpec is what Itervox keeps about a task.
 type TaskSpec struct {
@@ -66,18 +71,39 @@ type TaskSpec struct {
 	// override replaces it.
 	Playbook string `json:"playbook,omitempty"`
 	// Local is set for an Itervox-only task (an issue file).
-	Local     bool       `json:"local,omitempty"`
-	CreatedAt time.Time  `json:"createdAt"`
-	StartedAt *time.Time `json:"startedAt,omitempty"`
+	Local bool `json:"local,omitempty"`
+	// PlanFirst is set for a task created with "Create and plan" until its
+	// first worker run starts (or the operator starts it without a plan):
+	// the plan gate holds it until its plan is approved
+	// (task_plan_first.go).
+	PlanFirst bool `json:"planFirst,omitempty"`
+	// Attachments are the ids of the files attached at creation
+	// (internal/attachments); every worker run gets them.
+	Attachments []string   `json:"attachments,omitempty"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	StartedAt   *time.Time `json:"startedAt,omitempty"`
 }
 
-// Block is the task's prompt block, "" when it has no instructions.
-func (s TaskSpec) Block() string {
+// Block is the task's prompt block, "" when it has neither instructions
+// nor files. files are the task's attachments, which a run finds in its
+// working directory.
+func (s TaskSpec) Block(files []attachments.Attachment) string {
 	text := strings.TrimSpace(s.Instructions)
-	if text == "" {
+	if text == "" && len(files) == 0 {
 		return ""
 	}
-	return taskInstructionsHeading + "\n\n" + text
+	var b strings.Builder
+	b.WriteString(taskInstructionsHeading)
+	if text != "" {
+		b.WriteString("\n\n" + text)
+	}
+	if len(files) > 0 {
+		b.WriteString("\n\nFiles attached to this task (in your working directory; open them, screenshots included, if you can read images):\n")
+		for _, f := range files {
+			b.WriteString("\n- `" + attachments.WorktreeDir + "/" + f.File + "` (" + f.Type + ", " + attachments.HumanSize(f.Size) + ")")
+		}
+	}
+	return b.String()
 }
 
 // TaskRequest is a task to create.
@@ -93,10 +119,15 @@ type TaskRequest struct {
 	OnTracker bool
 	// Start asks for a dispatch tick at once.
 	Start bool
-	// Hold creates the issue in the first backlog state instead of the
-	// first active one, so dispatch leaves it alone until something moves
-	// it (a plan's approval moves it to an active state). Not with Start.
-	Hold bool
+	// Plan holds the task until its plan is approved ("Create and plan").
+	// It is created in the first backlog state when tracker.backlog_states
+	// has one, so the tracker shows it waiting and dispatch leaves it
+	// alone (the plan's approval moves it to an active state), else in the
+	// first active state; the plan-first hold keeps it either way. Not
+	// with Start.
+	Plan bool
+	// Attachments are the ids of staged uploads to claim into the task.
+	Attachments []string
 }
 
 // TaskResult is a created task.
@@ -105,6 +136,10 @@ type TaskResult struct {
 	Local bool
 	// StartRequested is set when a dispatch tick was requested.
 	StartRequested bool
+	// Attachments are the files claimed into the task; AttachmentsError
+	// says why they could not be (the task exists either way).
+	Attachments      []attachments.Attachment
+	AttachmentsError string
 }
 
 // taskBook holds the task specs and the creates in flight.
@@ -301,7 +336,8 @@ func (o *Orchestrator) firstActiveState() string {
 }
 
 // firstBacklogState is tracker.backlog_states[0] (trimmed), or "": the
-// state a held task is created in, where dispatch does not pick it up.
+// state a planned task is created in when there is one, where dispatch
+// does not pick it up.
 func (o *Orchestrator) firstBacklogState() string {
 	o.cfgMu.RLock()
 	defer o.cfgMu.RUnlock()
@@ -360,21 +396,30 @@ func (o *Orchestrator) CreateTask(ctx context.Context, req TaskRequest) (TaskRes
 		return TaskResult{}, ErrTaskInstructionsTooBig
 	}
 	state := o.firstActiveState()
-	if req.Hold {
+	if state == "" {
+		// A planned task needs one too: its approval moves it there.
+		return TaskResult{}, ErrTaskNoActiveState
+	}
+	if req.Plan {
 		if req.Start {
 			return TaskResult{}, ErrTaskHoldAndStart
 		}
-		state = o.firstBacklogState()
-		if state == "" {
-			return TaskResult{}, ErrTaskNoBacklogState
+		if b := o.firstBacklogState(); b != "" {
+			state = b
 		}
-	}
-	if state == "" {
-		return TaskResult{}, ErrTaskNoActiveState
 	}
 	lc, canLocal := o.tracker.(localTaskCreator)
 	if !req.OnTracker && !canLocal {
 		return TaskResult{}, ErrLocalTasksUnavailable
+	}
+	if len(req.Attachments) > 0 {
+		// Refused before the issue exists: every file must still be waiting.
+		if o.attach == nil {
+			return TaskResult{}, ErrAttachmentsUnavailable
+		}
+		if err := o.attach.CheckStaged("", req.Attachments); err != nil {
+			return TaskResult{}, err
+		}
 	}
 	end := o.beginTaskCreate(title)
 	var created *domain.Issue
@@ -396,8 +441,29 @@ func (o *Orchestrator) CreateTask(ctx context.Context, req TaskRequest) (TaskRes
 		return TaskResult{}, fmt.Errorf("orchestrator: create task: %w", err)
 	}
 	local := canLocal && lc.OwnsLocalTask(created.ID)
-	o.recordTask(created.Identifier, TaskSpec{Instructions: instructions, BaseBranch: strings.TrimSpace(req.BaseBranch),
-		Playbook: strings.TrimSpace(req.Playbook), Local: local, CreatedAt: time.Now().UTC()})
+	var files []attachments.Attachment
+	var filesErr string
+	if len(req.Attachments) > 0 {
+		var cerr error
+		if files, cerr = o.attach.Claim(created.Identifier, req.Attachments); cerr != nil {
+			filesErr = cerr.Error()
+			slog.Warn("orchestrator: task created without its attachments", "identifier", created.Identifier, "error", cerr)
+		}
+	}
+	spec := TaskSpec{Instructions: instructions, BaseBranch: strings.TrimSpace(req.BaseBranch),
+		Playbook: strings.TrimSpace(req.Playbook), Local: local, PlanFirst: req.Plan, CreatedAt: time.Now().UTC()}
+	for _, f := range files {
+		spec.Attachments = append(spec.Attachments, f.ID)
+	}
+	o.recordTask(created.Identifier, spec)
+	if req.Plan {
+		// Held before the create ends: no tick can start it first. Not
+		// cancelled with the request, so a client that goes away cannot
+		// leave the task recorded as waiting but dispatchable.
+		hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskHoldWait)
+		o.sendTaskPlanFirst(hctx, created.Identifier, true)
+		cancel()
+	}
 	if p := strings.TrimSpace(req.Profile); p != "" {
 		o.SetIssueProfile(created.Identifier, p)
 	}
@@ -411,14 +477,14 @@ func (o *Orchestrator) CreateTask(ctx context.Context, req TaskRequest) (TaskRes
 		o.SetPlaybookOverride(created.Identifier, pb)
 	}
 	slog.Info("orchestrator: task created", "identifier", created.Identifier, "local", local,
-		"start", req.Start, "instructions_bytes", len(instructions))
+		"start", req.Start, "plan", req.Plan, "instructions_bytes", len(instructions), "attachments", len(files))
 	if req.Start {
 		o.Refresh()
 	}
 	if o.OnStateChange != nil {
 		o.OnStateChange()
 	}
-	return TaskResult{Issue: *created, Local: local, StartRequested: req.Start}, nil
+	return TaskResult{Issue: *created, Local: local, StartRequested: req.Start, Attachments: files, AttachmentsError: filesErr}, nil
 }
 
 // resolveRunTask returns the task spec of the run startRun is starting and
@@ -442,7 +508,37 @@ func (o *Orchestrator) resolveRunTask(entry *RunEntry) (TaskSpec, string) {
 	if !playbookApplies(entry.Kind, reviewerProfile, entry.AutomationID != "") {
 		return spec, ""
 	}
-	return spec, spec.Block()
+	return spec, spec.Block(o.taskAttachments(entry.Issue.Identifier, spec))
+}
+
+// taskAttachments are the files attached to the task at creation, as its
+// issue's attachment index records them; none when they cannot be read.
+func (o *Orchestrator) taskAttachments(identifier string, spec TaskSpec) []attachments.Attachment {
+	if o.attach == nil || len(spec.Attachments) == 0 {
+		return nil
+	}
+	list, err := o.attach.List(identifier)
+	if err != nil {
+		slog.Warn("orchestrator: task attachments unreadable", "identifier", identifier, "error", err)
+		return nil
+	}
+	var out []attachments.Attachment
+	for _, a := range list {
+		if slices.Contains(spec.Attachments, a.ID) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// TaskAttachments are the files attached to identifier's task at creation
+// (the issue detail); none for an issue that is not a task.
+func (o *Orchestrator) TaskAttachments(identifier string) []attachments.Attachment {
+	spec, ok := o.TaskSpec(identifier)
+	if !ok {
+		return nil
+	}
+	return o.taskAttachments(identifier, spec)
 }
 
 // runTask returns the task spec and prompt block a worker's run was

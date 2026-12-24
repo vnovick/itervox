@@ -78,8 +78,19 @@ func TestValidIdentifier(t *testing.T) {
 func TestNormalizeAnswersKeepsKnownQuestions(t *testing.T) {
 	p := Plan{Questions: []Question{{ID: "q1", Text: "?"}, {ID: "q2", Text: "?"}}}
 	got := NormalizeAnswers(p, map[string]string{"q1": "  yes  please ", "zz": "x", "q2": " "})
-	assert.Equal(t, map[string]string{"q1": "yes please"}, got)
+	assert.Equal(t, map[string]string{"q1": "yes  please"}, got, "trimmed, kept as typed")
 	assert.Nil(t, NormalizeAnswers(p, map[string]string{"zz": "x"}))
+}
+
+// An answer in the operator's own words keeps its lines, is redacted and
+// is cut to MaxAnswerBytes.
+func TestNormalizeAnswersKeepsTheOperatorsOwnWords(t *testing.T) {
+	p := Plan{Questions: []Question{{ID: "q1", Text: "?"}}}
+	token := "ghp_" + strings.Repeat("a", 36)
+	got := NormalizeAnswers(p, map[string]string{"q1": "Neither:\r\n- keep the old API  \n- token " + token + "\n" + strings.Repeat("x", MaxAnswerBytes)})
+	assert.True(t, strings.HasPrefix(got["q1"], "Neither:\n- keep the old API\n- token "), got["q1"])
+	assert.NotContains(t, got["q1"], token)
+	assert.LessOrEqual(t, len(got["q1"]), MaxAnswerBytes)
 }
 
 func TestCutKeepsRunes(t *testing.T) {

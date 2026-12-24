@@ -210,6 +210,7 @@ type OrchestratorEvent struct { //nolint:revive
 	// reviewContinue is the payload of EventReviewContinue.
 	reviewContinue *reviewContinueRequest
 	planApproval   *planApprovalUpdate // EventPlanApproval
+	planFirst      *planFirstUpdate    // EventTaskPlanFirst
 	splitHold      *splitHoldUpdate    // EventSplitHold (#388)
 	// reviewDelivered is the payload of EventReviewContinueDelivered.
 	reviewDelivered *reviewDelivery
@@ -1182,6 +1183,13 @@ type State struct {
 	// the plan-required hook this session (once each). Event-loop state,
 	// session-scoped.
 	PlanDraftsRequested map[string]bool
+	// PlanFirstTasks are the tasks created with "Create and plan" that
+	// have not started: the plan gate holds each until its plan is
+	// approved (PlanApprovals), whatever its labels. Mutated only by
+	// EventTaskPlanFirst (CreateTask, SkipTaskPlan) and by startRun when
+	// the task's first run starts; seeded at Run start from the task specs,
+	// whose PlanFirst field is the record (task_plan_first.go).
+	PlanFirstTasks map[string]bool
 
 	// StackOnReviewState is tracker.completion_state, lower-cased, when
 	// dependencies.stacked_prs is on, and "" otherwise. Snapshotted each tick

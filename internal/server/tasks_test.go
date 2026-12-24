@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vnovick/itervox/internal/apitokens"
+	"github.com/vnovick/itervox/internal/attachments"
 	"github.com/vnovick/itervox/internal/issueplan"
 )
 
@@ -23,6 +24,15 @@ type fakeTasks struct {
 	instr     map[string]string
 	started   map[string]bool
 	templates map[string]TaskTemplateRow
+	skipped   []string
+}
+
+func (f *fakeTasks) SkipTaskPlan(_ context.Context, identifier string) error {
+	if _, ok := f.instr[identifier]; !ok {
+		return ErrTaskNotFound
+	}
+	f.skipped = append(f.skipped, identifier)
+	return nil
 }
 
 func (f *fakeTasks) CreateTask(_ context.Context, req TaskCreateRequest) (TaskCreateResult, error) {
@@ -81,6 +91,7 @@ func TestTaskRoutesScopes(t *testing.T) {
 	want := map[string]routeAccess{
 		"POST /api/v1/tasks":                          accessOperator,
 		"PUT /api/v1/tasks/{identifier}/instructions": accessOperator,
+		"POST /api/v1/tasks/{identifier}/skip-plan":   accessOperator,
 		"GET /api/v1/task-templates":                  accessViewer,
 		"POST /api/v1/task-templates/{name}":          accessAdmin,
 		"PUT /api/v1/task-templates/{name}":           accessAdmin,
@@ -165,6 +176,53 @@ func TestTaskRoutesScopes(t *testing.T) {
 	bare := New(Config{Snapshot: func() StateSnapshot { return StateSnapshot{} }, RefreshChan: make(chan struct{}, 1)})
 	assert.Equal(t, http.StatusServiceUnavailable, doReq(t, bare, http.MethodGet, "/api/v1/task-templates", "").Code)
 	assert.Equal(t, http.StatusServiceUnavailable, doReq(t, bare, http.MethodPost, "/api/v1/tasks", "").Code)
+}
+
+// TestCreateAndPlanRoutes: a create asks either to start or to plan, not
+// both; plan and the attached files reach the client; a waiting task is
+// started without a plan by an operator, and an attachment refusal is
+// mapped.
+func TestCreateAndPlanRoutes(t *testing.T) {
+	store := apitokens.Open(filepath.Join(t.TempDir(), ".itervox", apitokens.FileName))
+	secrets := map[apitokens.Scope]string{}
+	for _, sc := range apitokens.Scopes {
+		_, secret, err := store.Create(string(sc)+"-token", sc, nil, "test")
+		require.NoError(t, err)
+		secrets[sc] = secret
+	}
+	ft := &fakeTasks{instr: map[string]string{"TASK-1": ""}, started: map[string]bool{}, templates: map[string]TaskTemplateRow{}}
+	refresh := make(chan struct{}, 1)
+	srv := New(Config{
+		Snapshot: func() StateSnapshot { return StateSnapshot{} }, RefreshChan: refresh,
+		APIToken: scopesTestBootstrap, Tokens: store, Tasks: ft,
+		Plans: &fakePlans{plans: map[string]issueplan.Plan{}},
+	})
+	op, viewer := secrets[apitokens.ScopeOperator], secrets[apitokens.ScopeViewer]
+
+	rec := doBody(t, srv, http.MethodPost, "/api/v1/tasks", op, `{"title":"x","start":true,"plan":true}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Empty(t, ft.created)
+	rec = doBody(t, srv, http.MethodPost, "/api/v1/tasks", op, `{"title":"Fix totals","plan":true,"attachments":["0123456789abcdef"]}`)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.Len(t, ft.created, 1)
+	assert.True(t, ft.created[0].Plan)
+	assert.Equal(t, []string{"0123456789abcdef"}, ft.created[0].Attachments)
+
+	ft.createErr = attachments.ErrUnknown
+	rec = doBody(t, srv, http.MethodPost, "/api/v1/tasks", op, `{"title":"x","attachments":["0123456789abcdef"]}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "attachment_unknown")
+
+	assert.Equal(t, http.StatusForbidden, doBody(t, srv, http.MethodPost, "/api/v1/tasks/TASK-1/skip-plan", viewer, `{}`).Code)
+	rec = doBody(t, srv, http.MethodPost, "/api/v1/tasks/TASK-1/skip-plan", op, `{}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, []string{"TASK-1"}, ft.skipped)
+	select {
+	case <-refresh:
+	default:
+		t.Fatal("a released task is polled for at once")
+	}
+	assert.Equal(t, http.StatusNotFound, doBody(t, srv, http.MethodPost, "/api/v1/tasks/ENG-404/skip-plan", op, `{}`).Code)
 }
 
 // TestCreateTaskAndPlan: "Create and plan" asks the client to hold the task
