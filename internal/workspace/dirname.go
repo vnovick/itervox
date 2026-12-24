@@ -146,10 +146,14 @@ func safeByte(c byte) bool {
 // folder named like "_12" may be "#12"'s new one and is never taken), and
 // whose path stays a plain path under worktrees/.
 func legacyWorktreePath(root, identifier string) (string, bool) {
-	if safeChars(identifier) || !filepath.IsLocal(identifier) || filepath.Clean(identifier) != identifier {
+	// Compared in the OS's own separators: on Windows Clean turns
+	// "owner/repo#12" into "owner\repo#12", and an earlier version's nested
+	// folder is still that identifier's.
+	native := filepath.FromSlash(identifier)
+	if safeChars(identifier) || !filepath.IsLocal(native) || filepath.Clean(native) != native {
 		return "", false
 	}
-	return filepath.Join(root, "worktrees", identifier), true
+	return filepath.Join(root, "worktrees", native), true
 }
 
 // worktreeDir is identifier's worktree folder: <root>/worktrees/<DirName>,

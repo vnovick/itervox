@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -229,9 +230,14 @@ func TestRemoveWorkspace_HookRunsInEarlierFolder(t *testing.T) {
 	require.NoError(t, mgr.RemoveWorkspace(context.Background(), "#12", ""))
 	got, err := os.ReadFile(out)
 	require.NoError(t, err)
-	real, err := filepath.EvalSymlinks(filepath.Dir(legacy))
-	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(real, "#12"), strings.TrimSpace(string(got)))
+	if runtime.GOOS == "windows" {
+		// The hook's shell (Git Bash) prints a POSIX path: /tmp/…/worktrees/#12.
+		assert.True(t, strings.HasSuffix(strings.TrimSpace(string(got)), "/worktrees/#12"), "hook ran in %q", got)
+	} else {
+		real, err := filepath.EvalSymlinks(filepath.Dir(legacy))
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(real, "#12"), strings.TrimSpace(string(got)))
+	}
 	assert.NoDirExists(t, legacy)
 }
 
