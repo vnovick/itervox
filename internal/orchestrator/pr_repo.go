@@ -2,6 +2,9 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"log/slog"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -9,32 +12,76 @@ import (
 
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/gitexec"
+	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/prdetector"
 )
 
 // prRepoTimeout bounds one git or gh read of the project's repository.
 const prRepoTimeout = 10 * time.Second
 
+// prRepoRetryGap is how long after a failed read prRepo answers "" without
+// reading again, so a repository that cannot be read does not run git and
+// gh for every issue.
+const prRepoRetryGap = time.Minute
+
 // prRepo is the "owner/repo" on github.com this project's pull requests
 // live in (#398), read from the repository itself: workspace.clone_url,
 // else the origin remote of the repository at workspace.root or beside
-// WORKFLOW.md, else what gh reports for that repository. "" when none of
-// them names one: the PR detector then follows no pull request link from
-// the issue's text (fail closed). Read once per orchestrator, on a worker
-// goroutine; load-time config, no cfgMu.
+// WORKFLOW.md, else the URL gh reports for that repository. "" when it is
+// not known (yet): the PR detector then follows no pull request link from
+// the issue's text (fail closed).
+//
+// Only a found repository is kept. A failed read is retried on a later
+// call once prRepoRetryGap has passed, and logged (redacted) once per run
+// of failures. The read uses its own timeout, never the caller's context,
+// whose end would otherwise end the read; a caller whose context is
+// already done gets "" without a read. Safe from any goroutine; load-time
+// config, no cfgMu.
 func (o *Orchestrator) prRepo(ctx context.Context) string {
-	o.prRepoOnce.Do(func() { o.prRepoValue = resolvePRRepo(ctx, o.cfg, o.prRepoGH) })
-	return o.prRepoValue
-}
-
-// resolvePRRepo is prRepo's read. gh, when set, stands in for `gh repo
-// view --json nameWithOwner --jq .nameWithOwner` run in a directory.
-func resolvePRRepo(ctx context.Context, cfg *config.Config, gh func(ctx context.Context, dir string) string) string {
-	if cfg == nil {
+	o.prRepoMu.Lock()
+	if o.prRepoValue != "" {
+		v := o.prRepoValue
+		o.prRepoMu.Unlock()
+		return v
+	}
+	now := time.Now()
+	if ctx.Err() != nil || o.prRepoResolving || now.Before(o.prRepoNextTry) {
+		o.prRepoMu.Unlock()
 		return ""
 	}
+	o.prRepoResolving = true
+	o.prRepoMu.Unlock()
+
+	repo, err := resolvePRRepo(context.Background(), o.cfg, o.prRepoGH)
+
+	o.prRepoMu.Lock()
+	defer o.prRepoMu.Unlock()
+	o.prRepoResolving = false
+	if repo != "" {
+		o.prRepoValue, o.prRepoFailLogged = repo, false
+		return repo
+	}
+	o.prRepoNextTry = time.Now().Add(prRepoRetryGap)
+	if !o.prRepoFailLogged {
+		o.prRepoFailLogged = true
+		msg := "no repository named"
+		if err != nil {
+			msg = logging.RedactString(err.Error())
+		}
+		slog.Warn("orchestrator: the project's GitHub repository could not be read; pull request links in issues are not followed until it can",
+			"error", msg, "retry_after", prRepoRetryGap)
+	}
+	return ""
+}
+
+// resolvePRRepo is prRepo's read, with why it found nothing. gh, when set,
+// stands in for `gh repo view --json url --jq .url` run in a directory.
+func resolvePRRepo(ctx context.Context, cfg *config.Config, gh func(ctx context.Context, dir string) (string, error)) (string, error) {
+	if cfg == nil {
+		return "", errors.New("no configuration")
+	}
 	if r := prdetector.RepoFromRemote(cfg.Workspace.CloneURL); r != "" {
-		return r
+		return r, nil
 	}
 	var dirs []string
 	if root := strings.TrimSpace(cfg.Workspace.Root); root != "" {
@@ -43,38 +90,53 @@ func resolvePRRepo(ctx context.Context, cfg *config.Config, gh func(ctx context.
 	if wf := strings.TrimSpace(cfg.WorkflowPath); wf != "" {
 		dirs = append(dirs, filepath.Dir(wf))
 	}
+	if len(dirs) == 0 {
+		return "", errors.New("no workspace.clone_url on github.com, workspace.root or WORKFLOW.md directory to read")
+	}
+	var errs []error
 	for _, dir := range dirs {
 		rctx, cancel := context.WithTimeout(ctx, prRepoTimeout)
 		out, err := gitexec.Command(rctx, dir, "remote", "get-url", "origin").Output()
 		cancel()
-		if err == nil {
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("git remote get-url origin in %s: %w", dir, err))
+		default:
 			if r := prdetector.RepoFromRemote(string(out)); r != "" {
-				return r
+				return r, nil
 			}
+			errs = append(errs, fmt.Errorf("the origin remote in %s is not a github.com repository", dir))
 		}
 	}
 	if gh == nil {
-		gh = ghRepoView
+		gh = ghRepoURL
 	}
 	for _, dir := range dirs {
-		if r := prdetector.RepoFromRemote("https://github.com/" + strings.TrimSpace(gh(ctx, dir))); r != "" {
-			return r
+		u, err := gh(ctx, dir)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("gh repo view in %s: %w", dir, err))
+			continue
 		}
+		// The URL as gh gives it: a repository on any other host (GitHub
+		// Enterprise) names no github.com repository.
+		if r := prdetector.RepoFromRemote(u); r != "" {
+			return r, nil
+		}
+		errs = append(errs, fmt.Errorf("gh reports %s in %s, not a github.com repository", strings.TrimSpace(u), dir))
 	}
-	return ""
+	return "", errors.Join(errs...)
 }
 
-// ghRepoView asks gh which repository dir is ("owner/repo"), "" on any
-// failure.
-func ghRepoView(ctx context.Context, dir string) string {
+// ghRepoURL asks gh for the URL of the repository dir is in.
+func ghRepoURL(ctx context.Context, dir string) (string, error) {
 	rctx, cancel := context.WithTimeout(ctx, prRepoTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(rctx, "gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+	cmd := exec.CommandContext(rctx, "gh", "repo", "view", "--json", "url", "--jq", ".url")
 	cmd.Dir = dir
 	cmd.Env = gitexec.Environ()
 	out, err := cmd.Output()
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return string(out)
+	return string(out), nil
 }

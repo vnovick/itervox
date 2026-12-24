@@ -1,9 +1,13 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,11 +47,18 @@ func TestManagedPRProvenance(t *testing.T) {
 	assert.Equal(t, "itervox/eng-1", rec.Branch)
 	assert.Equal(t, "ENG-1", rec.DaemonOpenedFor, "and gains no trust: the record stays ENG-1's")
 
-	// A found record reassigned to another issue never inherits trust.
+	// A trusted record (seeded for ENG-1) that ENG-9's run finds is not
+	// handed over: owner and trust stay ENG-1's, so ENG-9 never inherits.
 	const found = "https://github.com/o/r/pull/31"
-	recordManagedPR(&state, nil, &RunEntry{Issue: issue, PRURL: found}, now)
-	recordManagedPR(&state, nil, &RunEntry{Issue: other, PRURL: found}, now)
-	assert.Empty(t, state.ManagedPRs[found].DaemonOpenedFor)
+	recordManagedPR(&state, nil, &RunEntry{Issue: issue, PRURL: found, PRDaemonHead: "itervox/eng-1", BranchName: "itervox/eng-1"}, now)
+	require.Equal(t, "ENG-1", state.ManagedPRs[found].DaemonOpenedFor)
+	recordManagedPR(&state, nil, &RunEntry{Issue: other, PRURL: found, BranchName: "eng-9-x"}, now)
+	assert.Equal(t, "ENG-1", state.ManagedPRs[found].Identifier, "not reassigned")
+	assert.Equal(t, "ENG-1", state.ManagedPRs[found].DaemonOpenedFor, "ENG-9 inherits no trust")
+	// Only ENG-9's own daemon-opened run makes it ENG-9's.
+	recordManagedPR(&state, nil, &RunEntry{Issue: other, PRURL: found, PRDaemonHead: "itervox/eng-9"}, now)
+	assert.Equal(t, "ENG-9", state.ManagedPRs[found].DaemonOpenedFor)
+	assert.Equal(t, "ENG-9", state.ManagedPRs[found].Identifier)
 
 	path := filepath.Join(t.TempDir(), "pr_events.json")
 	o.SetPREventsFile(path)
@@ -72,10 +83,14 @@ func TestManagedPRProvenance(t *testing.T) {
 // directory, else gh; nothing found is "" (the detector then follows no
 // link).
 func TestResolvePRRepo(t *testing.T) {
-	noGH := func(context.Context, string) string { return "" }
+	noGH := func(context.Context, string) (string, error) { return "", errors.New("gh: not a git repository") }
+	repoOf := func(c *config.Config, gh func(context.Context, string) (string, error)) string {
+		r, _ := resolvePRRepo(t.Context(), c, gh)
+		return r
+	}
 	c := &config.Config{}
 	c.Workspace.CloneURL = "https://user:token@GitHub.com:443/Org/Repo.git/"
-	assert.Equal(t, "org/repo", resolvePRRepo(t.Context(), c, noGH))
+	assert.Equal(t, "org/repo", repoOf(c, noGH))
 
 	repo := t.TempDir()
 	require.NoError(t, gitexec.Command(t.Context(), repo, "init", "-q").Run())
@@ -83,18 +98,84 @@ func TestResolvePRRepo(t *testing.T) {
 	c = &config.Config{}
 	c.Workspace.CloneURL = "/srv/bare.git" // a local path names no GitHub repository
 	c.Workspace.Root = repo
-	assert.Equal(t, "acme/app", resolvePRRepo(t.Context(), c, noGH))
+	assert.Equal(t, "acme/app", repoOf(c, noGH))
 	c = &config.Config{WorkflowPath: filepath.Join(repo, "WORKFLOW.md")}
-	assert.Equal(t, "acme/app", resolvePRRepo(t.Context(), c, noGH))
+	assert.Equal(t, "acme/app", repoOf(c, noGH))
 
 	plain := t.TempDir()
 	c = &config.Config{WorkflowPath: filepath.Join(plain, "WORKFLOW.md")}
 	asked := ""
-	assert.Equal(t, "x/y", resolvePRRepo(t.Context(), c, func(_ context.Context, dir string) string { asked = dir; return "x/y\n" }))
+	assert.Equal(t, "x/y", repoOf(c, func(_ context.Context, dir string) (string, error) {
+		asked = dir
+		return "https://github.com/x/y\n", nil
+	}))
 	assert.Equal(t, plain, asked)
-	assert.Empty(t, resolvePRRepo(t.Context(), c, noGH), "unknown: fail closed")
-	assert.Empty(t, resolvePRRepo(t.Context(), c, func(context.Context, string) string { return "not a repo" }))
-	assert.Empty(t, resolvePRRepo(t.Context(), nil, noGH))
+	r, err := resolvePRRepo(t.Context(), c, noGH)
+	assert.Empty(t, r, "unknown: fail closed")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "gh: not a git repository", "the real reason is kept")
+	assert.Empty(t, repoOf(c, func(context.Context, string) (string, error) { return "not a repo", nil }))
+	assert.Empty(t, repoOf(nil, noGH))
+
+	// Item 2: gh's URL is passed as is: a GitHub Enterprise repository is
+	// no github.com repository, whatever its owner/name.
+	assert.Empty(t, repoOf(c, func(context.Context, string) (string, error) { return "https://ghe.example.com/o/r\n", nil }))
+	r, err = resolvePRRepo(t.Context(), c, func(context.Context, string) (string, error) { return "https://ghe.example.com/o/r", nil })
+	assert.Empty(t, r)
+	assert.ErrorContains(t, err, "not a github.com repository")
+}
+
+// TestPRRepoRetriesAfterCancelledFirstResolve (#398): a first call whose
+// context is already cancelled answers "" and keeps nothing; a later live
+// call reads the repository and keeps it (gh is not asked again).
+func TestPRRepoRetriesAfterCancelledFirstResolve(t *testing.T) {
+	o := New(&config.Config{WorkflowPath: filepath.Join(t.TempDir(), "WORKFLOW.md")}, tracker.NewMemoryTracker(nil, nil, nil), doneAgent{}, nil)
+	calls := 0
+	o.prRepoGH = func(context.Context, string) (string, error) { calls++; return "https://github.com/o/r", nil }
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	assert.Empty(t, o.prRepo(cancelled))
+	assert.Equal(t, "o/r", o.prRepo(context.Background()))
+	assert.Equal(t, "o/r", o.prRepo(context.Background()))
+	assert.Equal(t, 1, calls, "a found repository is kept")
+}
+
+// TestPRRepoFailureIsLoggedOnceAndRetried (#398): a failed read is not
+// kept: it is logged once (with the real error), not retried within
+// prRepoRetryGap, and read again after it.
+func TestPRRepoFailureIsLoggedOnceAndRetried(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	o := New(&config.Config{WorkflowPath: filepath.Join(t.TempDir(), "WORKFLOW.md")}, tracker.NewMemoryTracker(nil, nil, nil), doneAgent{}, nil)
+	calls, fail := 0, true
+	o.prRepoGH = func(context.Context, string) (string, error) {
+		calls++
+		if fail {
+			return "", errors.New("gh: HTTP 502 transient")
+		}
+		return "https://github.com/o/r", nil
+	}
+	assert.Empty(t, o.prRepo(context.Background()))
+	assert.Empty(t, o.prRepo(context.Background()))
+	assert.Equal(t, 1, calls, "no read again within the retry gap")
+	assert.Equal(t, 1, strings.Count(buf.String(), "could not be read"), "logged once")
+	assert.Contains(t, buf.String(), "HTTP 502 transient", "with the real error")
+
+	o.prRepoMu.Lock()
+	o.prRepoNextTry = time.Time{} // the gap has passed
+	o.prRepoMu.Unlock()
+	assert.Empty(t, o.prRepo(context.Background()))
+	assert.Equal(t, 2, calls, "retried after the gap")
+	assert.Equal(t, 1, strings.Count(buf.String(), "could not be read"), "still once for this run of failures")
+
+	fail = false
+	o.prRepoMu.Lock()
+	o.prRepoNextTry = time.Time{}
+	o.prRepoMu.Unlock()
+	assert.Equal(t, "o/r", o.prRepo(context.Background()), "a later read that works is kept")
 }
 
 // doneAgent finishes its turn at once.

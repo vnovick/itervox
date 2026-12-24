@@ -358,11 +358,12 @@ func TestMergePRBlockersFirstReadsManagedPullRequests(t *testing.T) {
 
 	// Item 2: a daemon-opened PR merged from a fork, in another repository,
 	// or whose repository gh did not report is unknown, never merged.
+	// Each answer has the recorded head, so the check it names is what refuses.
 	for _, ans := range []string{
-		`{"number":12,"state":"MERGED","url":"https://github.com/o/r/pull/12","isCrossRepository":true}`,
-		`{"number":12,"state":"MERGED","url":"https://github.com/o/r/pull/12"}`,
-		`{"number":12,"state":"MERGED","url":"https://github.com/x/y/pull/12","isCrossRepository":false}`,
-		`{"number":12,"state":"MERGED","isCrossRepository":false}`,
+		`{"number":12,"state":"MERGED","url":"https://github.com/o/r/pull/12","isCrossRepository":true,"headRefName":"itervox/eng-2"}`,
+		`{"number":12,"state":"MERGED","url":"https://github.com/o/r/pull/12","headRefName":"itervox/eng-2"}`,
+		`{"number":12,"state":"MERGED","url":"https://github.com/x/y/pull/12","isCrossRepository":false,"headRefName":"itervox/eng-2"}`,
+		`{"number":12,"state":"MERGED","isCrossRepository":false,"headRefName":"itervox/eng-2"}`,
 		// Item 2 (round 3): merged from another head than the one the daemon opened it on.
 		`{"number":12,"state":"MERGED","url":"https://github.com/o/r/pull/12","isCrossRepository":false,"headRefName":"eng-2-agent"}`,
 	} {
@@ -375,7 +376,9 @@ func TestMergePRBlockersFirstReadsManagedPullRequests(t *testing.T) {
 	otherView := "pr view https://github.com/x/y/pull/12 --json number,state,url,isCrossRepository,headRefName"
 	gate.Stack = &fakeStack{blockers: []MergeBlocker{other}}
 	m = withBase(blockerLists(`[]`, `[]`), "stack/root")
-	m[otherView] = fakeGHResponse{out: []byte(`{"number":12,"state":"MERGED","url":"https://github.com/x/y/pull/12","isCrossRepository":false}`)}
+	// The recorded address is another repository's (gh's answer, even if it
+	// named this one, does not make it ours).
+	m[otherView] = fakeGHResponse{out: []byte(`{"number":12,"state":"MERGED","url":"https://github.com/o/r/pull/12","isCrossRepository":false,"headRefName":"itervox/eng-2"}`)}
 	mustRefuse(t, newRecordingGH(m), gate, MergePRReasonBlockerUnknown)
 
 	// A PR the daemon did not open (found in agent output or issue text):

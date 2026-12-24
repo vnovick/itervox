@@ -547,11 +547,17 @@ type Orchestrator struct {
 	// createPR opens a pull request for the daemon's own push (push:
 	// daemon); nil means workspace.CreatePR. SetPRCreator replaces it.
 	createPR func(ctx context.Context, dir, head, base, title, body string) (string, error)
-	// prRepoOnce / prRepoValue cache prRepo (#398: the repository PR links
-	// from issue text must belong to); prRepoGH stands in for gh in tests.
-	prRepoOnce  sync.Once
-	prRepoValue string
-	prRepoGH    func(ctx context.Context, dir string) string
+	// prRepo's state (#398: the repository PR links from issue text must
+	// belong to), under prRepoMu: the repository once read (only a found
+	// one is kept), a read in progress, when a failed read may be retried,
+	// and whether the current run of failures was logged. prRepoGH stands
+	// in for gh in tests.
+	prRepoMu         sync.Mutex
+	prRepoValue      string
+	prRepoResolving  bool
+	prRepoNextTry    time.Time
+	prRepoFailLogged bool
+	prRepoGH         func(ctx context.Context, dir string) (string, error)
 	// findBranchPR finds the open pull request whose head is a branch (a
 	// stack split's, guardrails.lanes.split, before it opens one); nil
 	// means workspace.FindOpenPRURLForBranch. SetPRFinder replaces it.

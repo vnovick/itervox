@@ -411,11 +411,11 @@ func recordManagedPR(state *State, live, exit *RunEntry, now time.Time) (isNew b
 		if exit.BranchName != "" {
 			pr.Branch = exit.BranchName
 		}
-		switch {
-		case exit.PRDaemonHead != "":
+		// Not foreign: the record is new, untrusted, or already trusted
+		// for this issue, so trust is only ever set for the run's own
+		// issue, never handed to another.
+		if exit.PRDaemonHead != "" {
 			pr.DaemonOpenedFor, pr.DaemonHead = exit.Issue.Identifier, exit.PRDaemonHead
-		case !strings.EqualFold(pr.DaemonOpenedFor, exit.Issue.Identifier):
-			pr.DaemonOpenedFor, pr.DaemonHead = "", "" // never inherited
 		}
 	}
 	pr.RecordedAt = now
