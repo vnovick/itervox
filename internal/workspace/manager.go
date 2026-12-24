@@ -201,7 +201,7 @@ func (m *Manager) ensureDirectory(identifier string) (Workspace, error) {
 func (m *Manager) ResolvePath(identifier string) string {
 	root := m.cfg.Workspace.Root
 	if m.cfg.Workspace.Worktree {
-		return worktreePath(root, identifier)
+		return worktreeDir(root, identifier)
 	}
 	return WorkspacePath(root, identifier)
 }
@@ -216,7 +216,7 @@ func (m *Manager) RemoveWorkspace(ctx context.Context, identifier, branchName st
 	root := m.cfg.Workspace.Root
 	var hookPath string
 	if m.cfg.Workspace.Worktree {
-		hookPath = worktreePath(root, identifier)
+		hookPath = worktreeDir(root, identifier)
 	} else {
 		hookPath = WorkspacePath(root, identifier)
 	}

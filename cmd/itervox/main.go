@@ -1712,17 +1712,23 @@ func runClear(args []string) {
 	}
 
 	// Remove only the specified identifiers.
-	wm := workspace.NewManager(cfg)
+	clearIdentifiers(workspace.NewManager(cfg), identifiers, os.Stdout, os.Stderr)
+}
+
+// clearIdentifiers removes each identifier's workspace where the manager
+// finds it: in worktree mode its worktree (an earlier version's folder
+// named after the identifier included, #400), else its directory.
+func clearIdentifiers(wm *workspace.Manager, identifiers []string, stdout, stderr io.Writer) {
 	for _, id := range identifiers {
-		path := workspace.WorkspacePath(root, id)
+		path := wm.ResolvePath(id)
 		if _, err := os.Stat(path); os.IsNotExist(err) {
-			fmt.Printf("  skip %s (not found)\n", path)
+			_, _ = fmt.Fprintf(stdout, "  skip %s (not found)\n", path)
 			continue
 		}
 		if err := wm.RemoveWorkspace(context.Background(), id, ""); err != nil {
-			fmt.Fprintf(os.Stderr, "itervox clear: remove %s: %v\n", path, err)
+			_, _ = fmt.Fprintf(stderr, "itervox clear: remove %s: %v\n", path, err)
 		} else {
-			fmt.Printf("  removed %s\n", path)
+			_, _ = fmt.Fprintf(stdout, "  removed %s\n", path)
 		}
 	}
 }

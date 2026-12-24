@@ -33,7 +33,7 @@ import {
   identifyWorktree,
   notListedText,
   openWorktreeCheckout,
-  sanitizeKey,
+  dirName,
   untrackedStats,
   worktreeChanges,
   worktreeFiles,
@@ -214,21 +214,61 @@ describe('worktrees', () => {
 
   it('finds an issue in the plain layout by its workspace key', async () => {
     const plain = join(root, 'plain-ws');
-    mkdirSync(join(plain, 'owner_repo_12'), { recursive: true });
+    const key = '__owner_repo_12.2F23';
+    mkdirSync(join(plain, key), { recursive: true });
     const asked: string[] = [];
     const id = await identifyWorktree({
-      folder: join(plain, 'owner_repo_12'),
+      folder: join(plain, key),
       root: plain,
       worktreePath: async (x) => {
         asked.push(x);
-        return x === 'owner/repo#12' ? join(plain, 'owner_repo_12') : undefined;
+        return x === 'owner/repo#12' ? join(plain, key) : undefined;
       },
       identifiers: async () => ['ENG-1', 'owner/repo#12', 'owner/repo#13'],
       realpath: fs.realpath,
     });
     assert.equal(id?.identifier, 'owner/repo#12');
     assert.deepEqual(asked, ['owner/repo#12']);
-    assert.equal(sanitizeKey('owner/repo#12'), 'owner_repo_12');
+  });
+
+  it('finds a GitHub issue by its worktree folder name (#400: _12, not #12)', async () => {
+    const wt = join(wsRoot, 'worktrees', '_12');
+    sh(project, 'worktree', 'add', '--quiet', '--detach', wt, 'HEAD');
+    const real = await realpath(wt);
+    const asked: string[] = [];
+    const id = await identifyWorktree({
+      folder: real,
+      root: await realpath(wsRoot),
+      worktreePath: async (x) => {
+        asked.push(x);
+        return x === '#12' ? wt : undefined;
+      },
+      identifiers: async () => ['_12', '#12', '12'],
+      realpath: fs.realpath,
+    });
+    assert.deepEqual(id, { identifier: '#12', dir: real });
+    assert.deepEqual(asked, ['#12'], 'only the issue whose folder this is');
+  });
+
+  it('names folders as the daemon does (workspace.DirName)', () => {
+    const cases: Array<[string, string]> = [
+      ['#12', '_12'],
+      ['12', '12'],
+      ['_12', '___12.5F'],
+      ['#_12', '____12.235F'],
+      ['##12', '____12.2323'],
+      ['#', '_'],
+      ['ENG-12', 'ENG-12'],
+      ['MY_PROJ-3', 'MY_PROJ-3'],
+      ['owner/repo#12', '__owner_repo_12.2F23'],
+      ['fix login', '__fix_login.20'],
+      ['50%', '__50_.25'],
+      ['é', '___.U0000E9'],
+      ['', '__.'],
+      ['.', '__..'],
+      ['..', '__...'],
+    ];
+    for (const [id, want] of cases) assert.equal(dirName(id), want, id);
   });
 
   it('reads the review in the worktree: the working tree against its merge base, nothing fetched', async () => {
