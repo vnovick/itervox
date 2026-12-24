@@ -503,8 +503,11 @@ type RunEntry struct {
 	// the exit handler (classifyExit), or by the worker on an exit it
 	// measured itself (the verify gate's base rerun). Only the class and
 	// cause, never the error text.
-	FaultClass   FaultClass
-	FaultCause   string
+	FaultClass FaultClass
+	FaultCause string
+	// FaultTyped: the class rests on typed evidence (Fault.Typed); never
+	// recorded on history.
+	FaultTyped   bool
 	LastEventAt  *time.Time // when last EventWorkerUpdate was received
 	LastMessage  string
 	InputTokens  int

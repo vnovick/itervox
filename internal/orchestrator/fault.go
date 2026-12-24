@@ -17,8 +17,9 @@ import (
 // evidence, never by elimination.
 //
 // Evidence, strongest first (classifyFault):
-//   - a typed error from existing detection: a tracker transport failure
-//     (isTrackerTransportError, the TrackerBreaker's own test), or a final
+//   - a typed error from existing detection: a transport failure of the
+//     worker's own tracker read (trackerCallError, tested with the
+//     TrackerBreaker's isTrackerTransportError), or a final
 //     result whose API status is a 5xx (agent.LimitSignal, source result);
 //   - the run's terminal error line (the last non-empty line of the exit's
 //     error, redacted, bounded) matched against the configured signatures
@@ -61,6 +62,11 @@ const (
 type Fault struct {
 	Class FaultClass
 	Cause string // set only for FaultExogenous
+	// Typed: the evidence is a typed value from existing detection (a
+	// tracker call's transport failure, a final result's 5xx status), not
+	// a text match. Only typed evidence may open a daemon-wide systemic
+	// hold (fault_systemic.go). Not stored on the run.
+	Typed bool
 }
 
 // Exogenous reports whether the fault came from outside the run.
@@ -101,6 +107,16 @@ func (o *Orchestrator) faultSignatures() faultSignatures {
 	}
 }
 
+// trackerCallError marks a worker failure that came from the worker's own
+// tracker read (the state refresh between turns). Only such an error is
+// tested as a tracker transport failure: the generic test also matches a
+// turn timeout (context.DeadlineExceeded) and any network error, which in a
+// worker's exit can be the agent's own.
+type trackerCallError struct{ err error }
+
+func (e trackerCallError) Error() string { return e.err.Error() }
+func (e trackerCallError) Unwrap() error { return e.err }
+
 // errRunGateFailed marks a failure the run's own work was judged by (the
 // after_run_required gate): class run when no signature names an outside
 // fault.
@@ -119,11 +135,11 @@ func classifyFault(err error, limit *agent.LimitSignal, sigs faultSignatures) Fa
 	if err == nil || errors.Is(err, context.Canceled) {
 		return Fault{Class: FaultUnknown}
 	}
-	if isTrackerTransportError(err) {
-		return Fault{Class: FaultExogenous, Cause: FaultCauseTracker}
+	if tc := (trackerCallError{}); errors.As(err, &tc) && isTrackerTransportError(tc.err) {
+		return Fault{Class: FaultExogenous, Cause: FaultCauseTracker, Typed: true}
 	}
 	if limit != nil && limit.Kind == agent.LimitKindThrottle && limit.Source == agent.LimitSourceResult && limit.HTTPStatus >= 500 {
-		return Fault{Class: FaultExogenous, Cause: FaultCauseProvider}
+		return Fault{Class: FaultExogenous, Cause: FaultCauseProvider, Typed: true}
 	}
 	line := faultErrorLine(err.Error())
 	for _, c := range []struct {
@@ -178,7 +194,7 @@ func stampFault(f Fault, entries ...*RunEntry) {
 	}
 	for _, e := range entries {
 		if e != nil {
-			e.FaultClass, e.FaultCause = f.Class, f.Cause
+			e.FaultClass, e.FaultCause, e.FaultTyped = f.Class, f.Cause, f.Typed
 		}
 	}
 }
@@ -188,5 +204,5 @@ func runFault(e *RunEntry) Fault {
 	if e == nil {
 		return Fault{}
 	}
-	return Fault{Class: e.FaultClass, Cause: e.FaultCause}
+	return Fault{Class: e.FaultClass, Cause: e.FaultCause, Typed: e.FaultTyped}
 }

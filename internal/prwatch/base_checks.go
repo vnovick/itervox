@@ -2,6 +2,7 @@ package prwatch
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -17,6 +18,12 @@ import (
 // Fail closed toward today's behaviour: any read that fails, a base check
 // that has not run or is still running, or a PR whose base is unknown makes
 // BaseAlsoFailing false, and the event is judged as before.
+
+// Reasons a base read gives no answer although the request succeeded.
+var (
+	errNoBaseRef    = errors.New("prwatch: the pull request names no base branch")
+	errNoBranchHead = errors.New("prwatch: the base branch read returned no commit")
+)
 
 // baseCheckTTL is how long one base head's checks are reused: a poll that
 // reports several failing checks of a PR reads the base once.
@@ -64,7 +71,10 @@ func (w *Watcher) baseCheckFails(ctx context.Context, ev Event) (string, bool) {
 	}
 	if baseRef == "" {
 		pr, err := w.cfg.Client.PR(ctx, ref)
-		if err != nil || pr.Base.Ref == "" {
+		if err == nil && pr.Base.Ref == "" {
+			err = errNoBaseRef
+		}
+		if err != nil {
 			w.baseReadFailed(ctx, ev, "reading the pull request's base branch", err)
 			return "", false
 		}
@@ -74,7 +84,10 @@ func (w *Watcher) baseCheckFails(ctx context.Context, ev Event) (string, bool) {
 		w.mu.Unlock()
 	}
 	sha, err := w.cfg.Client.BranchHead(ctx, ref, baseRef)
-	if err != nil || sha == "" {
+	if err == nil && sha == "" {
+		err = errNoBranchHead
+	}
+	if err != nil {
 		w.baseReadFailed(ctx, ev, "reading the base branch head", err)
 		return "", false
 	}

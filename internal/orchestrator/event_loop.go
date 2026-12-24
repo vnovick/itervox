@@ -2530,7 +2530,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			// Do NOT schedule a retry; successful completions must not appear in
 			// the retry queue and must not cause infinite re-dispatch loops.
 			delete(state.Claimed, ev.IssueID)
-			delete(state.ExogenousRetries, issue.Identifier) // #390: the streak ends
+			delete(state.ExogenousRetries, issue.Identifier) // #390: a success resets the exogenous cap
 			// #58 defect 1, #127 — a reviewer is identified by its own run
 			// record, which survives reconcile deleting its Running entry
 			// before its exit arrives. A reviewer never touched the issue's
@@ -2653,8 +2653,7 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			// in the run-history ring buffer. Use ev.RunEntry (not liveEntry, which
 			// is nil because ReconcileStalls already deleted it from state.Running).
 			o.recordHistory(ev.RunEntry, issue, now, "stalled")
-			o.recordWorkerFailure(&state, ev, attempt, now)  // CORE-046
-			delete(state.ExogenousRetries, issue.Identifier) // #390: another failure ends the streak
+			o.recordWorkerFailure(&state, ev, attempt, now) // CORE-046
 			// CORE-157: a stall normally schedules a retry inline (the retry
 			// re-runs the reviewer, #127); only a stall with no retry pending
 			// abandons the reviewer run.
@@ -2818,8 +2817,9 @@ func (o *Orchestrator) handleFailedExit(ctx context.Context, state State, ev Orc
 		nextAttempt := attempt + 1
 		// #390: an exogenous failure uses no retry. The issue is retried at
 		// the same attempt after a backoff, held by the gate while its
-		// cause's systemic fault is open; past maxExogenousRetries in a row
-		// it is handled as any failure. A quota limit keeps its own path.
+		// cause's systemic fault holds dispatch; past maxExogenousRetries
+		// (until a success) it is handled as any failure. A quota limit
+		// keeps its own path.
 		fault := runFault(ev.RunEntry)
 		if ev.RunEntry.TerminalReason == TerminalFailed {
 			if streak, ok := exogenousRetry(&state, issue.Identifier, fault); ok {
@@ -2830,11 +2830,11 @@ func (o *Orchestrator) handleFailedExit(ctx context.Context, state State, ev Orc
 				retryAs(state, ev.IssueID, reviewerProfileOf(finished)) // #127
 				o.logger().Warn("orchestrator: worker failed for a reason outside the run, retry scheduled without using one",
 					"issue_id", ev.IssueID, "issue_identifier", issue.Identifier, "cause", fault.Cause,
-					"attempt", attempt, "exogenous_in_a_row", streak, "backoff_ms", backoff)
+					"attempt", attempt, "exogenous_retries", streak, "backoff_ms", backoff)
 				o.recordHistory(liveEntry, issue, now, "failed")
 				return state
 			} else if fault.Exogenous() {
-				o.logger().Warn("orchestrator: exogenous failures in a row exceed the bound; this one uses a retry",
+				o.logger().Warn("orchestrator: the issue's exogenous failures exceed the cap; this one uses a retry",
 					"issue_identifier", issue.Identifier, "cause", fault.Cause, "bound", maxExogenousRetries)
 			}
 		}

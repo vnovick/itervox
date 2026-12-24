@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vnovick/itervox/internal/server"
 )
@@ -23,8 +24,10 @@ func TestWatchPrintsFaultEvents(t *testing.T) {
 		{server.FeedEvent{Kind: "run_failed", Identifier: "ENG-1",
 			Payload: server.FeedPayload{Outcome: "failed", FaultClass: "unknown"}},
 			"failed: failed", "outside the run"},
-		{server.FeedEvent{Kind: "systemic_fault", Payload: server.FeedPayload{FaultCause: "network", Count: 3, Backend: "claude"}},
-			"SYSTEMIC FAULT: network (3 failures); new dispatches for it are held", "claude"},
+		{server.FeedEvent{Kind: "systemic_fault", Payload: server.FeedPayload{FaultCause: "tracker", Count: 3, Backend: "claude", Until: time.Now()}},
+			"SYSTEMIC FAULT: tracker (3 issues); new dispatches for it are held", "claude"},
+		{server.FeedEvent{Kind: "systemic_fault", Payload: server.FeedPayload{FaultCause: "network", Count: 3}},
+			"SYSTEMIC FAULT: network (3 issues); no dispatch held", ""},
 		{server.FeedEvent{Kind: "systemic_fault_cleared", Payload: server.FeedPayload{FaultCause: "network"}},
 			"systemic fault cleared: network", ""},
 		{server.FeedEvent{Kind: "pr_check_skipped", Identifier: "ENG-1",

@@ -1,6 +1,8 @@
 package prwatch
 
 import (
+	"bytes"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -84,4 +86,23 @@ func TestBaseStatusAndWebhookPath(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.False(t, got[0].BaseAlsoFailing)
 	assert.Equal(t, 1, api.hitCount()-before, "the base head is read again, its checks are reused")
+}
+
+// TestBaseReadFailureNamesItsReason (#390): a PR read that names no base
+// branch logs that reason, not error=<nil>, and the event is judged as
+// before.
+func TestBaseReadFailureNamesItsReason(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	w, api, rec := newTestWatcher(t, map[string]bool{CheckCompleted: true}, true, time.Now().Add(-time.Hour))
+	api.set("/repos/acme/app/pulls/7", openPR("aaa", "clean"))
+	w.emit(t.Context(), Event{Kind: CheckCompleted, Identifier: "ENG-7", PRURL: prURL, HeadSHA: "aaa", CheckName: "ci",
+		Conclusion: "failure", Source: SourceWebhook})
+	got := rec.take()
+	require.Len(t, got, 1)
+	assert.False(t, got[0].BaseAlsoFailing)
+	assert.Contains(t, buf.String(), "names no base branch")
+	assert.NotContains(t, buf.String(), "error=<nil>")
 }

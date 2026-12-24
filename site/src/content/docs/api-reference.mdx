@@ -675,7 +675,7 @@ endpoint.
 | `lesson_proposed` | A lesson was proposed (or auto-approved) | `outcome`, `memoryId` |
 | `brief_proposed` | An answer the manager's drafts kept citing was proposed for a project brief: in a new proposal (`outcome: "proposed"`) or added to the pending one (`"merged"`); the answer itself stays in the proposal | `project` (the project's slug), `kind` (`answer`), `outcome` |
 | `dispatch_paused` | All dispatch was paused | `reason`, `until` |
-| `systemic_fault` | Three runs failed with one exogenous cause within 10 minutes (#390): one alert; new dispatches for the cause are held | `kind` and `faultCause` (the cause), `faultClass`, `backend` (provider), `count`, `until` |
+| `systemic_fault` | Runs on three distinct issues failed with one exogenous cause within 10 minutes (#390): one alert; new dispatches for the cause are held when the evidence allows it (a provider's backend breaker, or typed evidence for a daemon-wide hold) | `kind` and `faultCause` (the cause), `faultClass`, `backend` (provider), `count` (issues), `until` (only when dispatch is held) |
 | `systemic_fault_cleared` | A systemic fault cleared (its probe succeeded, or its backend's breaker closed) | `kind`, `faultCause`, `faultClass` |
 | `pr_check_skipped` | A failing `pr_check_completed` started no run: the check also fails on the base branch's head (`kind: "base_also_failing"`) or ended for an infrastructure reason (`kind: "ci_infra"`) | `prUrl`, `reason` (the check), `outcome` (its conclusion), `kind`, `count` (rules skipped), `faultClass`, `faultCause` |
 | `halted` | The daemon was [halted](#halt): every running agent stopped | `reason`, `actor` (who halted), `identifiers` (the issues it stopped, at most 200), `count` |

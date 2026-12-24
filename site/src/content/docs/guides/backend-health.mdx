@@ -191,20 +191,20 @@ Some runs fail for reasons nothing the agent did caused: the model provider answ
 The evidence is narrow on purpose, so the agent's own failure is never mistaken for an outage:
 
 - the run's **terminal error line** (the last non-empty line of its error, redacted before it is read) matched against fixed, conservative signatures you can change: `agent.provider_error_patterns`, `agent.network_error_patterns`, `agent.disk_error_patterns`, `agent.forge_error_patterns`, and `agent.transport_error_patterns` (network). A bare `500`, `connection refused` or `no such host` is not in the defaults: a run's own code prints those;
-- a typed error the daemon already detects: a tracker that could not be reached (the tracker breaker's test), or a final result whose API status is a 5xx.
+- a typed error the daemon already detects: the worker's own read of the tracker failing to reach it (the tracker breaker's test), or a final result whose API status is a 5xx. A turn timeout or a network error from anything else is not a tracker fault.
 
 Only the class and the cause are stored, never the error text. An open breaker or a low-disk pause on its own does not class a failure: an agent's own bug fails the same way while the disk is low.
 
 **Exogenous failures teach nothing.** [Lessons](/guides/memory/) leave them out: a run that failed during an outage and then succeeded proposes no `failed_then_succeeded` lesson and adds nothing to a recipe.
 
-**Bounded.** After 20 exogenous failures in a row on one issue, the next one uses a retry as before, so a signature that matched by mistake cannot retry forever. A success, or a failure that is not exogenous, ends the streak.
+**Bounded.** After 20 exogenous failures on one issue, every further one uses a retry as before, so a signature that matched by mistake cannot retry forever. Only a success resets the count; a failure that is not exogenous does not.
 
 ### One outage, one alert
 
-Three exogenous failures with the same cause within 10 minutes are a **systemic fault**. Itervox raises one alert, a `systemic_fault` feed event and [hub notification](/guides/hub/) (urgent, on by default), instead of failing each issue on its own, and holds new dispatches for that cause:
+Exogenous failures with the same cause on **three different issues** within 10 minutes are a **systemic fault**. One issue failing again and again counts once. Itervox raises one alert, a `systemic_fault` feed event and [hub notification](/guides/hub/) (urgent, on by default), instead of failing each issue on its own, and holds new dispatches for that cause:
 
 - **provider**: the failing backend's breaker opens for 5 minutes (kind `outage` on the dashboard's backend health), so new runs on that backend and host wait, or [fall back](#fall-back-to-another-backend), and the breaker closes after its probe succeeds, as above;
-- **network, disk, forge, tracker**: every new dispatch waits 5 minutes (why idle: `systemic_fault`). Then one issue runs as a probe; its success clears the fault (`systemic_fault_cleared`), another failure with the same cause holds dispatch again without a second alert.
+- **any other cause**: every new dispatch waits 5 minutes (why idle: `systemic_fault`), but only when the three failures rest on typed evidence (today: the worker's tracker read). A text match alone raises the alert and holds nothing daemon-wide. After 5 minutes one issue that was not among the failing ones runs as a probe; its success clears the fault (`systemic_fault_cleared`), another typed failure holds dispatch again without a second alert. If no other issue comes to probe within another 5 minutes, the hold ends by itself.
 
 Running agents are left alone. Systemic faults are not kept across a restart.
 

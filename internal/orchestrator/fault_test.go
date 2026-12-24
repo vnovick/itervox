@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -50,6 +51,7 @@ func withFaultPatterns(cfg *config.Config) *config.Config {
 
 func TestClassifyFault(t *testing.T) {
 	exo := func(cause string) Fault { return Fault{Class: FaultExogenous, Cause: cause} }
+	typed := func(cause string) Fault { return Fault{Class: FaultExogenous, Cause: cause, Typed: true} }
 	unknown := Fault{Class: FaultUnknown}
 	for _, tc := range []struct {
 		name  string
@@ -64,15 +66,22 @@ func TestClassifyFault(t *testing.T) {
 		{"git remote unreachable", errors.New("fatal: Could not read from remote repository."), nil, exo(FaultCauseForge)},
 		{"dns", errors.New("dial tcp: lookup api.example.com: Temporary failure in name resolution"), nil, exo(FaultCauseNetwork)},
 		{"transport pattern (existing detection)", errors.New("codex: stream disconnected before completion"), nil, exo(FaultCauseNetwork)},
-		{"tracker transport (typed)", fmt.Errorf("worker: refresh: %w", &tracker.APIStatusError{Status: 502}), nil, exo(FaultCauseTracker)},
+		{"the worker's tracker read failed (typed)", trackerCallError{err: &tracker.APIStatusError{Status: 502}}, nil, typed(FaultCauseTracker)},
+		{"the worker's tracker read timed out (typed)", trackerCallError{err: fmt.Errorf("refresh: %w", context.DeadlineExceeded)}, nil, typed(FaultCauseTracker)},
 		{"result 5xx (typed limit signal)", errors.New("turn 1: request failed"),
-			&agent.LimitSignal{Kind: agent.LimitKindThrottle, Source: agent.LimitSourceResult, HTTPStatus: 503}, exo(FaultCauseProvider)},
+			&agent.LimitSignal{Kind: agent.LimitKindThrottle, Source: agent.LimitSourceResult, HTTPStatus: 503}, typed(FaultCauseProvider)},
+		// A timeout or a network error in a worker's exit is not a tracker
+		// fault unless it came from the worker's own tracker read.
+		{"a hard turn timeout", turnFailureCause(1, "", context.DeadlineExceeded), nil, unknown},
+		{"a turn timeout with failure text", turnFailureCause(2, "the agent was still working", context.DeadlineExceeded), nil, unknown},
+		{"a wrapped net.OpError", fmt.Errorf("turn 1: %w", &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connect: connection refused")}), nil, unknown},
+		{"a tracker status error not from the tracker read", fmt.Errorf("turn 1: %w", &tracker.APIStatusError{Status: 502}), nil, unknown},
 		// Negative cases: the agent's own failure stays its own.
 		{"agent's own failure", errors.New("turn 3: " + agentFailureText), nil, unknown},
 		{"a bare 500 is not a provider fault", errors.New("turn 1: GET /api returned 500"), nil, unknown},
 		{"connection refused is the agent's own server", errors.New("dial tcp 127.0.0.1:5432: connect: connection refused"), nil, unknown},
 		{"only the terminal line is read", errors.New("turn 1: API Error: 529 overloaded_error\nretried\n" + agentFailureText), nil, unknown},
-		{"tracker 4xx is an answer", fmt.Errorf("worker: refresh: %w", &tracker.APIStatusError{Status: 404}), nil, unknown},
+		{"tracker 4xx is an answer", trackerCallError{err: &tracker.APIStatusError{Status: 404}}, nil, unknown},
 		{"an advisory api_retry throttle is not the final result", errors.New("turn 1: " + agentFailureText),
 			&agent.LimitSignal{Kind: agent.LimitKindThrottle, Source: agent.LimitSourceAPIRetry, HTTPStatus: 529}, unknown},
 		{"the after_run gate judged the work", afterRunGateError{err: errors.New("exit status 1")}, nil, Fault{Class: FaultRun}},
@@ -239,30 +248,34 @@ func TestUnmatchedFailureIsUnknownAndHandledAsToday(t *testing.T) {
 	assert.Equal(t, PauseReasonRetriesExhausted, state.PauseReasons[issue.Identifier])
 }
 
-// TestExogenousStreakIsBounded: past maxExogenousRetries exogenous failures
-// in a row, a failure uses a retry again; a success ends the streak.
+// TestExogenousStreakIsBounded: past maxExogenousRetries exogenous
+// failures on one issue every further one uses a retry; a failure that is
+// not exogenous does not reset the count (an agent cannot alternate
+// failures to refill it); only a success does.
 func TestExogenousStreakIsBounded(t *testing.T) {
 	o, issues := faultOrchestrator(t, 1)
+	o.cfg.Agent.MaxRetries = 10
 	issue := issues[0]
 	state := NewState(o.cfg)
-	state.ExogenousRetries = map[string]int{issue.Identifier: maxExogenousRetries}
+	state.ExogenousRetries = map[string]int{issue.Identifier: maxExogenousRetries - 1}
 	state = failExit(t, o, state, issue, "", 1, errors.New("turn 1: "+overloadedText))
-	require.NotNil(t, state.RetryAttempts[issue.ID])
-	assert.Equal(t, 2, state.RetryAttempts[issue.ID].Attempt, "the bound is reached: this one uses a retry")
+	assert.Equal(t, 1, state.RetryAttempts[issue.ID].Attempt, "under the cap: no retry used")
 	delete(state.RetryAttempts, issue.ID) // fired
-	state = failExit(t, o, state, issue, "", 2, errors.New("turn 1: "+overloadedText))
-	assert.Equal(t, 3, state.RetryAttempts[issue.ID].Attempt, "and so does every further one")
-	assert.Equal(t, maxExogenousRetries, state.ExogenousRetries[issue.Identifier])
+	state = failExit(t, o, state, issue, "", 1, errors.New("turn 1: "+agentFailureText))
+	assert.Equal(t, maxExogenousRetries, state.ExogenousRetries[issue.Identifier], "another failure does not reset the count")
 	delete(state.RetryAttempts, issue.ID)
-	state = failExit(t, o, state, issue, "", 3, errors.New("turn 1: "+agentFailureText))
-	assert.NotContains(t, state.ExogenousRetries, issue.Identifier, "another failure ends the streak")
+	state = failExit(t, o, state, issue, "", 2, errors.New("turn 1: "+overloadedText))
+	require.NotNil(t, state.RetryAttempts[issue.ID])
+	assert.Equal(t, 3, state.RetryAttempts[issue.ID].Attempt, "the cap is reached: this one uses a retry")
+	delete(state.RetryAttempts, issue.ID)
+	state = failExit(t, o, state, issue, "", 3, errors.New("turn 1: "+overloadedText))
+	assert.Equal(t, 4, state.RetryAttempts[issue.ID].Attempt, "and so does every further one")
 
-	state.ExogenousRetries = map[string]int{issue.Identifier: 3}
 	attempt := 0
 	state.Running[issue.ID] = &RunEntry{Issue: issue, RetryAttempt: &attempt, StartedAt: time.Now(), RunID: "ok"}
 	state = o.handleEvent(t.Context(), state, OrchestratorEvent{Type: EventWorkerExited, IssueID: issue.ID,
 		RunEntry: &RunEntry{Issue: issue, TerminalReason: TerminalSucceeded, RetryAttempt: &attempt}})
-	assert.NotContains(t, state.ExogenousRetries, issue.Identifier, "a success ends the streak")
+	assert.NotContains(t, state.ExogenousRetries, issue.Identifier, "a success resets the count")
 }
 
 // TestExogenousFailureThenSuccessProposesNoLesson (acceptance 2): a failed
@@ -325,43 +338,47 @@ func TestFailedBeforeSuccessLeavesOutExogenousFailures(t *testing.T) {
 	assert.False(t, ok, "only exogenous failures: nothing failed before the success")
 }
 
-// TestSystemicFaultRaisesOneAlertAndHoldsDispatch (acceptance 3): three
-// runs failing with the same exogenous cause within the window raise one
-// alert and hold new dispatches for that cause until it clears (a probe's
-// success); fewer, or mixed causes, raise nothing.
+// TestSystemicFaultRaisesOneAlertAndHoldsDispatch (acceptance 3): runs on
+// three distinct issues failing with the same exogenous cause within the
+// window raise one alert and hold new dispatches for that cause until it
+// clears (a probe's success). A daemon-wide hold needs typed evidence, a
+// contributor never probes, and one issue failing repeatedly, mixed causes,
+// old failures or unknown failures raise nothing.
 func TestSystemicFaultRaisesOneAlertAndHoldsDispatch(t *testing.T) {
+	trackerDown := trackerCallError{err: &tracker.APIStatusError{Status: 503}}
 	network := errors.New("fatal: unable to access: Could not resolve host: github.com")
 	gate := func(o *Orchestrator, state *State, ident string, now time.Time) gateResult {
 		return o.gateDispatch(state, gateRequest{identifier: ident,
 			in: dispatchTargetInput{DefaultCommand: "claude", DefaultBackend: "claude"}}, now)
 	}
 
-	t.Run("three of one cause", func(t *testing.T) {
+	t.Run("three issues, typed evidence: one alert and a daemon-wide hold", func(t *testing.T) {
 		o, issues := faultOrchestrator(t, 6)
 		state := NewState(o.cfg)
 		for i := range 2 {
-			state = failExit(t, o, state, issues[i], "claude", 0, network)
+			state = failExit(t, o, state, issues[i], "claude", 0, trackerDown)
 		}
-		assert.Empty(t, feedOf(state, FeedSystemicFault), "two failures are not systemic")
+		assert.Empty(t, feedOf(state, FeedSystemicFault), "two issues are not systemic")
 		assert.False(t, gate(o, &state, "ENG-6", time.Now()).held)
 
-		state = failExit(t, o, state, issues[2], "claude", 0, network)
+		state = failExit(t, o, state, issues[2], "claude", 0, trackerDown)
 		alerts := feedOf(state, FeedSystemicFault)
 		require.Len(t, alerts, 1, "one alert")
-		assert.Equal(t, FaultCauseNetwork, alerts[0].Payload.FaultCause)
+		assert.Equal(t, FaultCauseTracker, alerts[0].Payload.FaultCause)
 		assert.Equal(t, 3, alerts[0].Payload.Count)
-		state = failExit(t, o, state, issues[3], "claude", 0, network)
+		state = failExit(t, o, state, issues[3], "claude", 0, trackerDown)
 		assert.Len(t, feedOf(state, FeedSystemicFault), 1, "a fourth failure raises no second alert")
 
 		now := time.Now()
 		res := gate(o, &state, "ENG-6", now)
 		require.True(t, res.held, "a new dispatch is held")
-		assert.Equal(t, systemicHoldKey(FaultCauseNetwork), res.hold.Key)
+		assert.Equal(t, systemicHoldKey(FaultCauseTracker), res.hold.Key)
 		assert.Equal(t, IneligibleSystemicFault, IneligibleReason(issues[5], state, o.cfg))
 
-		// Past the cooldown one probe is admitted, the others still wait.
+		// Past the cooldown one probe is admitted, never a contributor.
 		later := now.Add(systemicFaultCooldown + time.Second)
 		o.advanceSystemicFaults(&state, later)
+		assert.True(t, gate(o, &state, issues[0].Identifier, later).held, "a contributor never probes")
 		assert.False(t, gate(o, &state, "ENG-5", later).held, "the probe")
 		assert.True(t, gate(o, &state, "ENG-6", later).held, "one probe at a time")
 
@@ -373,6 +390,43 @@ func TestSystemicFaultRaisesOneAlertAndHoldsDispatch(t *testing.T) {
 		assert.Len(t, feedOf(state, FeedSystemicFaultCleared), 1)
 		assert.Empty(t, state.SystemicFaults)
 		assert.False(t, gate(o, &state, "ENG-6", later).held, "cleared: dispatch resumes")
+	})
+
+	t.Run("a hold no outside issue probes ends by itself", func(t *testing.T) {
+		o, issues := faultOrchestrator(t, 3)
+		state := NewState(o.cfg)
+		for i := range 3 {
+			state = failExit(t, o, state, issues[i], "claude", 0, trackerDown)
+		}
+		now := time.Now()
+		o.advanceSystemicFaults(&state, now.Add(systemicFaultCooldown+time.Second))
+		assert.True(t, gate(o, &state, issues[1].Identifier, now.Add(systemicFaultCooldown+2*time.Second)).held)
+		o.advanceSystemicFaults(&state, now.Add(3*systemicFaultCooldown))
+		assert.Empty(t, state.SystemicFaults)
+		assert.False(t, gate(o, &state, issues[1].Identifier, now.Add(3*systemicFaultCooldown)).held)
+	})
+
+	t.Run("text matches alert but never hold the daemon", func(t *testing.T) {
+		o, issues := faultOrchestrator(t, 4)
+		state := NewState(o.cfg)
+		for i := range 3 {
+			state = failExit(t, o, state, issues[i], "claude", 0, network)
+		}
+		require.Len(t, feedOf(state, FeedSystemicFault), 1, "the alert is raised")
+		assert.True(t, feedOf(state, FeedSystemicFault)[0].Payload.Until.IsZero(), "with no hold")
+		assert.False(t, gate(o, &state, "ENG-4", time.Now()).held, "no daemon-wide hold on a text match")
+	})
+
+	t.Run("one issue failing again and again is not systemic", func(t *testing.T) {
+		o, issues := faultOrchestrator(t, 2)
+		state := NewState(o.cfg)
+		for range 5 {
+			delete(state.RetryAttempts, issues[0].ID)
+			state = failExit(t, o, state, issues[0], "claude", 0, trackerDown)
+		}
+		assert.Empty(t, feedOf(state, FeedSystemicFault))
+		assert.False(t, gate(o, &state, "ENG-2", time.Now()).held)
+		assert.Equal(t, []string{"ENG-1"}, state.SystemicFaults[FaultCauseTracker].Issues)
 	})
 
 	t.Run("a provider fault holds its backend", func(t *testing.T) {
@@ -399,23 +453,23 @@ func TestSystemicFaultRaisesOneAlertAndHoldsDispatch(t *testing.T) {
 	t.Run("mixed causes, old failures and unknown failures are not systemic", func(t *testing.T) {
 		o, issues := faultOrchestrator(t, 6)
 		state := NewState(o.cfg)
-		state = failExit(t, o, state, issues[0], "claude", 0, network)
+		state = failExit(t, o, state, issues[0], "claude", 0, trackerDown)
 		state = failExit(t, o, state, issues[1], "claude", 0, errors.New("no space left on device"))
-		state = failExit(t, o, state, issues[2], "claude", 0, errors.New("fatal: the remote end hung up unexpectedly"))
+		state = failExit(t, o, state, issues[2], "claude", 0, network)
 		for i := 3; i < 6; i++ {
 			state = failExit(t, o, state, issues[i], "claude", 0, errors.New("turn 1: "+agentFailureText))
 		}
 		assert.Empty(t, feedOf(state, FeedSystemicFault))
 		assert.False(t, gate(o, &state, "ENG-9", time.Now()).held)
 
-		// Two network failures, then the window passes: the third starts a
-		// new count.
-		sf := state.SystemicFaults[FaultCauseNetwork]
-		sf.Count, sf.WindowStart = 2, time.Now().Add(-systemicFaultWindow-time.Minute)
-		state.SystemicFaults[FaultCauseNetwork] = sf
-		state = failExit(t, o, state, issues[0], "claude", 0, network)
+		// Two issues, then the window passes: the third starts a new count.
+		sf := state.SystemicFaults[FaultCauseTracker]
+		sf.Issues, sf.Typed = []string{"ENG-4", "ENG-5"}, []string{"ENG-4", "ENG-5"}
+		sf.WindowStart = time.Now().Add(-systemicFaultWindow - time.Minute)
+		state.SystemicFaults[FaultCauseTracker] = sf
+		state = failExit(t, o, state, issues[5], "claude", 0, trackerDown)
 		assert.Empty(t, feedOf(state, FeedSystemicFault), "failures outside the window do not add up")
-		assert.Equal(t, 1, state.SystemicFaults[FaultCauseNetwork].Count)
+		assert.Equal(t, []string{"ENG-6"}, state.SystemicFaults[FaultCauseTracker].Issues)
 	})
 }
 
@@ -451,7 +505,44 @@ func TestClassifyExit(t *testing.T) {
 	assert.Equal(t, Fault{}, o.classifyExit(ev(TerminalFailed, context.Canceled, "", "")))
 	assert.Equal(t, Fault{}, o.classifyExit(ev(TerminalSucceeded, nil, "", "")))
 	assert.Equal(t, Fault{Class: FaultExogenous, Cause: FaultCauseProvider},
-		o.classifyExit(ev(TerminalFailed, errors.New("turn 1: "+overloadedText), "", "")))
+		o.classifyExit(ev(TerminalFailed, errors.New("turn 1: "+overloadedText), "", "")), "a text match is not typed")
 	assert.Equal(t, Fault{Class: FaultExogenous, Cause: FaultCauseBaseRed},
 		o.classifyExit(ev(TerminalInputRequired, nil, FaultExogenous, FaultCauseBaseRed)))
+}
+
+// refreshFailTracker fails only the worker's between-turn state refresh.
+type refreshFailTracker struct {
+	*tracker.MemoryTracker
+	err error
+}
+
+func (r refreshFailTracker) FetchIssueStatesByIDs(context.Context, []string) ([]domain.Issue, error) {
+	return nil, r.err
+}
+
+// TestWorkerMarksItsTrackerReadFailure (#390): the worker's own tracker read
+// failing is the one worker exit the classifier may call a tracker fault.
+func TestWorkerMarksItsTrackerReadFailure(t *testing.T) {
+	cfg := automationBaseCfg()
+	cfg.Agent.MaxTurns = 3
+	issue := domain.Issue{ID: "id1", Identifier: "ENG-1", Title: "T", State: "In Progress"}
+	mt := tracker.NewMemoryTracker([]domain.Issue{issue}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	runner := fixedResultRunner{result: agent.TurnResult{InputTokens: 10, OutputTokens: 5}}
+	o := New(cfg, refreshFailTracker{MemoryTracker: mt, err: &tracker.APIStatusError{Status: 503}}, runner, nil)
+	o.events = make(chan OrchestratorEvent, 64)
+	o.workersWg.Add(issue.Identifier)
+	o.runWorker(t.Context(), issue, 0, "", "claude", "claude", "", true, nil, nil, nil)
+	var exit OrchestratorEvent
+	for exit.Type != EventWorkerExited {
+		select {
+		case exit = <-o.events:
+		default:
+			t.Fatal("no exit")
+		}
+	}
+	require.Equal(t, TerminalFailed, exit.RunEntry.TerminalReason)
+	var tc trackerCallError
+	require.ErrorAs(t, exit.Error, &tc)
+	assert.Equal(t, Fault{Class: FaultExogenous, Cause: FaultCauseTracker, Typed: true},
+		classifyFault(exit.Error, exit.Limit, defaultFaultSignatures()))
 }

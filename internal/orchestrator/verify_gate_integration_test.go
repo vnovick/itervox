@@ -85,7 +85,9 @@ func runVerifyWorker(t *testing.T, selfEvidence string, verify []config.VerifyCh
 // the signed record of the failing run is in the store.
 func TestDaemonRunsVerifyAfterAgent(t *testing.T) {
 	orch, mt, store, pub := runVerifyWorker(t, passingSelfEvidence, []config.VerifyCheck{
-		{Name: "test", Run: "echo 'FAIL pkg' && exit 1", TimeoutMs: 60_000},
+		// Fails on the agent's change only (#390: a check red before the
+		// run too is held as blocked on its base instead).
+		{Name: "test", Run: "echo 'FAIL pkg' && test ! -f main.go", TimeoutMs: 60_000},
 	})
 	entry := orch.Snapshot().InputRequiredIssues["ENG-1"]
 	require.NotNil(t, entry, "the run must be held, not succeed")

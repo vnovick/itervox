@@ -9,6 +9,7 @@ import (
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/attest"
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/gitexec"
 	"github.com/vnovick/itervox/internal/guardrails"
 	"github.com/vnovick/itervox/internal/logging"
 )
@@ -19,9 +20,12 @@ import (
 // When the run's signed checks fail on one check (and only on it: a record
 // that could not be signed or stored, or a tree that changed, is the run's
 // gate failing, not the check), the worker reruns that check ONCE on the
-// merge base of the run's head with its base branch (only when the head has
-// commits beyond it: a head that is its merge base cannot tell the base's
-// commits from the run's), in a temporary
+// merge base it recorded BEFORE the agent's first turn (runStartBase; never
+// a ref read afterwards, which the agent can move), when that base is
+// still an ancestor of the head and is not the head itself (a head that is
+// its merge base cannot tell the base's commits from the run's), and not
+// under isolation with workspace hooks (they would run outside the
+// sandbox), in a temporary
 // worktree (inTempWorktree: the after_create hook first, like the stack
 // split's checks), bounded by the check's own timeout. When it fails there
 // with the same exit code (or times out there too), the base was already
@@ -66,11 +70,35 @@ func sameFailure(run, base attest.Record) bool {
 	return run.ExitCode > 0 && run.ExitCode == base.ExitCode
 }
 
-// verifyFailsOnBase reruns v's failed check on the merge base of wsPath's
-// head with baseRefs and reports whether it fails the same way there.
-func (o *Orchestrator) verifyFailsOnBase(ctx context.Context, wsPath string, run verifyRun, checks []config.VerifyCheck, v verifyVerdict, baseRefs []string) (baseRedCheck, bool) {
+// runStartBase is the merge base of wsPath's head with the first of
+// baseRefs that has one, read by the worker BEFORE the agent's first turn:
+// the only base the verify gate reruns a check on. The refs are read before
+// the agent could move them; "" when there is none. Worker goroutine.
+func runStartBase(ctx context.Context, wsPath string, baseRefs []string) string {
+	head := attest.Head(ctx, wsPath)
+	if head == "" {
+		return ""
+	}
+	base, _, err := guardrails.ChangedSinceBase(wsPath, head, baseRefs)
+	if err != nil {
+		return ""
+	}
+	return base
+}
+
+// isAncestor reports whether commit a is an ancestor of (or is) commit b in
+// wsPath's repository.
+func isAncestor(ctx context.Context, wsPath, a, b string) bool {
+	return gitexec.Command(ctx, wsPath, "merge-base", "--is-ancestor", a, b).Run() == nil
+}
+
+// verifyFailsOnBase reruns v's failed check on base, the merge base the
+// worker recorded before the agent ran (runStartBase), and reports whether
+// it fails the same way there. Never a base read from refs after the run:
+// the agent can write those.
+func (o *Orchestrator) verifyFailsOnBase(ctx context.Context, wsPath string, run verifyRun, checks []config.VerifyCheck, v verifyVerdict, base string) (baseRedCheck, bool) {
 	rec, ok := failedCheckRecord(v)
-	if !ok || len(baseRefs) == 0 || ctx.Err() != nil {
+	if !ok || ctx.Err() != nil {
 		return baseRedCheck{}, false
 	}
 	var check config.VerifyCheck
@@ -83,14 +111,25 @@ func (o *Orchestrator) verifyFailsOnBase(ctx context.Context, wsPath string, run
 		return baseRedCheck{}, false
 	}
 	logf := func(level, msg string) { o.logVerify(run, level, msg) }
-	head := attest.Head(ctx, wsPath)
-	if head == "" {
+	notRerun := func(why string) (baseRedCheck, bool) {
+		logf("INFO", "worker: verify `"+check.Name+"`: not rerun on the base: "+why)
 		return baseRedCheck{}, false
 	}
-	base, _, err := guardrails.ChangedSinceBase(wsPath, head, baseRefs)
-	if err != nil || base == "" {
-		logf("INFO", "worker: verify `"+check.Name+"`: not rerun on the base: "+logging.RedactString(errString(err, "no merge base")))
-		return baseRedCheck{}, false
+	if base == "" {
+		return notRerun("no merge base was recorded before the run")
+	}
+	head := attest.Head(ctx, wsPath)
+	if head == "" {
+		return notRerun("the worktree's HEAD cannot be read")
+	}
+	if !isAncestor(ctx, wsPath, base, head) {
+		return notRerun("the merge base recorded before the run is no longer an ancestor of its head")
+	}
+	// Under isolation the check runs confined, but the workspace hooks the
+	// temporary worktree needs (after_create, before_remove) would run
+	// outside the sandbox on code the run could have shaped: no rerun then.
+	if agent.IsolationFrom(ctx) != nil && (strings.TrimSpace(o.cfg.Hooks.AfterCreate) != "" || strings.TrimSpace(o.cfg.Hooks.BeforeRemove) != "") {
+		return notRerun("the workspace hooks cannot run inside the run's isolation")
 	}
 	if base == head {
 		// The head is the base: the run made no commit of its own beyond

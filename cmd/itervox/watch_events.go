@@ -36,9 +36,13 @@ func (w *watcher) eventText(ev server.FeedEvent) (line, command string) {
 	case "systemic_fault": // #390
 		what, colour = "SYSTEMIC FAULT: "+cmpStr(pl.FaultCause, "?"), sgrBold+";"+sgrRed
 		if pl.Count > 0 {
-			what += fmt.Sprintf(" (%d failures)", pl.Count)
+			what += fmt.Sprintf(" (%d issues)", pl.Count)
 		}
-		what += "; new dispatches for it are held"
+		if pl.Until.IsZero() {
+			what += "; no dispatch held"
+		} else {
+			what += "; new dispatches for it are held"
+		}
 	case "systemic_fault_cleared":
 		what, colour = "systemic fault cleared: "+cmpStr(pl.FaultCause, "?"), sgrGreen
 	case "pr_check_skipped":

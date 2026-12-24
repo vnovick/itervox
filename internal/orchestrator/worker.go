@@ -635,6 +635,12 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	if automationRun || readOnlyReviewer {
 		verifyChecks = nil // like the evidence gate: these runs do not move the issue
 	}
+	// #390: the merge base a failed verify check may be rerun on, read
+	// before the agent's first turn (the agent can move refs afterwards).
+	verifyBase := ""
+	if len(verifyChecks) > 0 && wsPath != "" {
+		verifyBase = runStartBase(ctx, wsPath, reviewBaseCandidates(o.prBaseBranch(cmp.Or(stackedOn, taskBase)), o.cfg.Agent.BaseBranch))
+	}
 	runEvidenceRelPath := ""
 	evidenceBlock := ""
 	if len(requiredEvidence) > 0 || len(verifyChecks) > 0 {
@@ -1233,7 +1239,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		if err != nil {
 			slog.Warn("worker: state refresh failed",
 				"issue_id", issue.ID, "issue_identifier", issue.Identifier, "turn", turn, "error", err)
-			o.sendExit(ctx, issue, attempt, TerminalFailed, err)
+			o.sendExit(ctx, issue, attempt, TerminalFailed, trackerCallError{err: err}) // #390: a tracker read's own failure
 			return
 		}
 		if len(refreshed) > 0 {
@@ -1336,7 +1342,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			// #390: a check that fails the same way on the merge base holds
 			// the run as blocked on its base, not as the agent's failure.
 			if red, onBase := o.verifyFailsOnBase(ctx, wsPath, verifyRun{issue: issue, runID: signedRunID, profile: profileName, runLogID: runLogID},
-				verifyChecks, verdict, reviewBaseCandidates(o.prBaseBranch(cmp.Or(stackedOn, taskBase)), o.cfg.Agent.BaseBranch)); onBase {
+				verifyChecks, verdict, verifyBase); onBase {
 				holdContext = baseRedHoldContext(verdict, red)
 				exit.FaultClass, exit.FaultCause = FaultExogenous, FaultCauseBaseRed
 			}

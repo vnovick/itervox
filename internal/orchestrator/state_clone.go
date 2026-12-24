@@ -86,7 +86,7 @@ func (s State) Clone() State {
 	c.StackUnavailable = maps.Clone(s.StackUnavailable)
 	c.BranchInUseHolds = maps.Clone(s.BranchInUseHolds)     // value type, no reference fields
 	c.ExogenousRetries = maps.Clone(s.ExogenousRetries)     // #390
-	c.SystemicFaults = maps.Clone(s.SystemicFaults)         // value type, no reference fields
+	c.SystemicFaults = copySystemicFaults(s.SystemicFaults) // #390
 	c.PendingReviews = maps.Clone(s.PendingReviews)         // value type, no reference fields
 	c.DeferredStateMoves = maps.Clone(s.DeferredStateMoves) // value type, no reference fields
 	c.LabelWatch = maps.Clone(s.LabelWatch)                 // #368: value type, no reference fields
