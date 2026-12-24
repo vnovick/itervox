@@ -761,7 +761,7 @@ func (o *Orchestrator) ResetCommentCount(identifier string) {
 }
 
 // SetAgentLogDir configures the directory where agent session logs are written
-// via CLAUDE_CODE_LOG_DIR. Per-issue logs are stored in {dir}/{identifier}/.
+// via CLAUDE_CODE_LOG_DIR. Per-issue logs are stored in workspace.IssueLogDir(dir, identifier).
 // Must be called before Run.
 func (o *Orchestrator) SetAgentLogDir(dir string) {
 	o.agentLogDir = dir

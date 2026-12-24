@@ -9,8 +9,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/vnovick/itervox/internal/agent/agenttest"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/gitexec"
+	"github.com/vnovick/itervox/internal/orchestrator"
+	"github.com/vnovick/itervox/internal/tracker"
 	"github.com/vnovick/itervox/internal/workspace"
 )
 
@@ -46,4 +49,61 @@ func TestClearIdentifiersFindsWorktrees(t *testing.T) {
 	assert.Contains(t, stdout.String(), "skip "+filepath.Join(root, "worktrees", "_99"))
 	_, err = os.Stat(root)
 	assert.NoError(t, err)
+}
+
+// #400: "#12" and "_12" are two issues: neither's itervox run lock holds
+// the other.
+func TestRunIssueLockIsPerIssue(t *testing.T) {
+	dir := t.TempDir()
+	a, err := lockRunIssue(dir, "#12")
+	require.NoError(t, err)
+	defer a()
+	b, err := lockRunIssue(dir, "_12")
+	require.NoError(t, err, "not #12's lock")
+	defer b()
+	_, err = lockRunIssue(dir, "#12")
+	require.Error(t, err, "the same issue is still refused")
+	assert.FileExists(t, filepath.Join(dir, ".itervox", "run", "issue-_12.lock"))
+}
+
+// #400: clearing one issue's agent logs leaves another's that the old
+// name shared alone.
+func TestClearIssueSubLogsIsPerIssue(t *testing.T) {
+	logDir := t.TempDir()
+	cfg := &config.Config{}
+	orch := orchestrator.New(cfg, tracker.NewMemoryTracker(nil, nil, nil), &agenttest.FakeRunner{}, nil)
+	orch.SetAgentLogDir(logDir)
+	adapter := &orchestratorAdapter{orch: orch, cfg: cfg, notify: func() {}}
+	for _, id := range []string{"#12", "_12"} {
+		dir := workspace.IssueLogDir(logDir, id)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "s.jsonl"), []byte("{}\n"), 0o644))
+	}
+	gh, other := filepath.Join(logDir, "_12", "s.jsonl"), filepath.Join(logDir, "___12.5F", "s.jsonl")
+	require.NoError(t, adapter.ClearSessionSublog("_12", "s"))
+	assert.NoFileExists(t, other)
+	assert.FileExists(t, gh, "#12's session is not _12's")
+	require.NoError(t, os.WriteFile(other, []byte("{}\n"), 0o644))
+	require.NoError(t, adapter.ClearIssueSubLogs("_12"))
+	assert.NoFileExists(t, other)
+	assert.FileExists(t, gh, "#12's logs are not _12's")
+	require.NoError(t, adapter.ClearIssueSubLogs("#12"))
+	assert.NoFileExists(t, gh)
+}
+
+// #400: `itervox clear` reports a folder it cannot look at and goes on.
+func TestClearIdentifiersReportsUnreadableFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode-0 directory")
+	}
+	root := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Workspace.Root = root
+	wm := workspace.NewManager(cfg)
+	require.NoError(t, os.Chmod(root, 0))
+	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+	var stdout, stderr bytes.Buffer
+	clearIdentifiers(wm, []string{"__a b"}, &stdout, &stderr)
+	assert.Contains(t, stderr.String(), "itervox clear: __a b:")
+	assert.Empty(t, stdout.String())
 }

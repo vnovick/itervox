@@ -29,14 +29,15 @@ const (
 	runQuestionRole = "question"
 )
 
-// lockRunIssue takes the per-issue lock (.itervox/run/issue-<id>.lock in
-// the checkout): one `itervox run` per issue at a time.
+// lockRunIssue takes the per-issue lock (.itervox/run/issue-<DirName>.lock
+// in the checkout): one `itervox run` per issue at a time, and never one
+// lock for two issues (#400).
 func lockRunIssue(dir, issue string) (func(), error) {
 	lockDir := filepath.Join(dir, filepath.FromSlash(workspace.RunDirRel))
 	if err := os.MkdirAll(lockDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create %s: %w", lockDir, err)
 	}
-	path := filepath.Join(lockDir, "issue-"+workspace.SanitizeKey(issue)+".lock")
+	path := filepath.Join(lockDir, "issue-"+workspace.DirName(issue)+".lock")
 	release, acquired, err := tryLockPIDFile(path)
 	if err != nil {
 		return nil, err

@@ -168,7 +168,10 @@ func (m *Manager) copySource(ctx context.Context) (string, error) {
 // or reuses a plain directory under workspace.root.
 func (m *Manager) ensureDirectory(identifier string) (Workspace, error) {
 	root := m.cfg.Workspace.Root
-	path := WorkspacePath(root, identifier)
+	path, err := plainDir(root, identifier)
+	if err != nil {
+		return Workspace{}, err
+	}
 
 	info, err := os.Stat(path)
 	if err == nil {
@@ -198,12 +201,27 @@ func (m *Manager) ensureDirectory(identifier string) (Workspace, error) {
 // EnsureWorkspace and RemoveWorkspace and is intended for callers that
 // need to read files inside an already-provisioned workspace (e.g. agent
 // handoff bookkeeping after a worker has exited).
+//
+// A folder that cannot be looked at is logged and its path returned, so
+// the caller's own read fails on it; WorkspaceDir returns that error.
 func (m *Manager) ResolvePath(identifier string) string {
+	path, err := m.WorkspaceDir(identifier)
+	if err != nil {
+		slog.Warn("workspace: cannot resolve the issue's workspace", "identifier", identifier, "error", err)
+	}
+	return path
+}
+
+// WorkspaceDir is identifier's workspace directory as EnsureWorkspace and
+// RemoveWorkspace find it (an earlier version's folder included, #400),
+// or an error when a folder in the way cannot be looked at (permissions,
+// I/O): never the other name in its place.
+func (m *Manager) WorkspaceDir(identifier string) (string, error) {
 	root := m.cfg.Workspace.Root
 	if m.cfg.Workspace.Worktree {
 		return worktreeDir(root, identifier)
 	}
-	return WorkspacePath(root, identifier)
+	return plainDir(root, identifier)
 }
 
 // RemoveWorkspace deletes the workspace for identifier.
@@ -213,12 +231,9 @@ func (m *Manager) ResolvePath(identifier string) string {
 // If cfg.Hooks.BeforeRemove is set, the hook is run inside the workspace
 // directory before deletion; a hook failure is logged but removal proceeds.
 func (m *Manager) RemoveWorkspace(ctx context.Context, identifier, branchName string) error {
-	root := m.cfg.Workspace.Root
-	var hookPath string
-	if m.cfg.Workspace.Worktree {
-		hookPath = worktreeDir(root, identifier)
-	} else {
-		hookPath = WorkspacePath(root, identifier)
+	hookPath, err := m.WorkspaceDir(identifier)
+	if err != nil {
+		return err
 	}
 
 	// #250: before_remove still sees the workspace's port; it is released

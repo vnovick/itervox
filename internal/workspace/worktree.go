@@ -145,7 +145,10 @@ func (m *Manager) syncLocalBase(ctx context.Context, barePath string) {
 // working copy.
 func (m *Manager) ensureWorktree(ctx context.Context, identifier, branchName, requestedStart string) (_ Workspace, retErr error) {
 	root := m.cfg.Workspace.Root
-	wtPath := worktreeDir(root, identifier)
+	wtPath, err := worktreeDir(root, identifier)
+	if err != nil {
+		return Workspace{}, err
+	}
 
 	// Reuse existing worktree (retry case).
 	if info, err := os.Stat(wtPath); err == nil && info.IsDir() {
@@ -358,7 +361,10 @@ func runGitWorktreeAdd(ctx context.Context, root, wtPath, branchName, startPoint
 // Safe to call when the worktree does not exist (idempotent).
 func (m *Manager) removeWorktree(ctx context.Context, identifier, branchName string) error {
 	root := m.cfg.Workspace.Root
-	wtPath := worktreeDir(root, identifier)
+	wtPath, err := worktreeDir(root, identifier)
+	if err != nil {
+		return err
+	}
 
 	// Resolve git dir: bare clone → root (if it's a git repo) → plain directory removal.
 	gitDir := ""

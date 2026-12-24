@@ -1720,7 +1720,11 @@ func runClear(args []string) {
 // named after the identifier included, #400), else its directory.
 func clearIdentifiers(wm *workspace.Manager, identifiers []string, stdout, stderr io.Writer) {
 	for _, id := range identifiers {
-		path := wm.ResolvePath(id)
+		path, err := wm.WorkspaceDir(id)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "itervox clear: %s: %v\n", id, err)
+			continue
+		}
 		if _, err := os.Stat(path); os.IsNotExist(err) {
 			_, _ = fmt.Fprintf(stdout, "  skip %s (not found)\n", path)
 			continue

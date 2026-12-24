@@ -1,7 +1,9 @@
 package workspace_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -231,4 +233,112 @@ func TestRemoveWorkspace_HookRunsInEarlierFolder(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(real, "#12"), strings.TrimSpace(string(got)))
 	assert.NoDirExists(t, legacy)
+}
+
+// A legacy worktree that cannot be looked at is an error naming it, never
+// taken as missing (which would make a second worktree beside it).
+func TestWorktreeDir_UnreadableEarlierFolderIsAnError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode-0 directory")
+	}
+	mgr, root := worktreeManager(t)
+	ctx := context.Background()
+	legacy := addLegacyWorktree(t, root, "#12", "itervox/12")
+	require.NoError(t, os.Chmod(legacy, 0))
+	t.Cleanup(func() { _ = os.Chmod(legacy, 0o755) })
+
+	_, err := mgr.WorkspaceDir("#12")
+	require.ErrorContains(t, err, legacy)
+	assert.Equal(t, legacy, mgr.ResolvePath("#12"), "the folder in the way, not the new name")
+	_, err = mgr.EnsureWorkspace(ctx, "#12", "itervox/12")
+	require.ErrorContains(t, err, legacy)
+	require.Error(t, mgr.RemoveWorkspace(ctx, "#12", ""))
+	assert.NoDirExists(t, filepath.Join(root, "worktrees", "_12"), "no second worktree")
+	require.NoError(t, os.Chmod(legacy, 0o755))
+	assert.DirExists(t, legacy)
+}
+
+func TestWorktreeDir_UnreadableWorktreesFolderIsAnError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode-0 directory")
+	}
+	mgr, root := worktreeManager(t)
+	dir := filepath.Join(root, "worktrees")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.Chmod(dir, 0))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	_, err := mgr.WorkspaceDir("ENG-1")
+	require.ErrorContains(t, err, "cannot look at")
+	_, err = mgr.EnsureWorkspace(context.Background(), "ENG-1", "itervox/eng-1")
+	require.ErrorContains(t, err, "cannot look at", "the stat failure itself, not a later git one")
+}
+
+// Plain-directory mode: a directory an earlier version made under
+// SanitizeKey is still the issue's when no other identifier's DirName is
+// that name; one that may be another issue's is left alone.
+func TestPlainDir_EarlierDirectoryName(t *testing.T) {
+	ctx := context.Background()
+	t.Run("unambiguous", func(t *testing.T) {
+		mgr, root := testManager(t)
+		legacy := filepath.Join(root, workspace.SanitizeKey("__a b"))
+		require.NoError(t, os.MkdirAll(legacy, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(legacy, "work.txt"), []byte("x"), 0o644))
+		ws, err := mgr.EnsureWorkspace(ctx, "__a b", "")
+		require.NoError(t, err)
+		assert.Equal(t, legacy, ws.Path)
+		assert.False(t, ws.CreatedNow)
+		assert.Equal(t, legacy, mgr.ResolvePath("__a b"))
+		require.NoError(t, mgr.RemoveWorkspace(ctx, "__a b", ""))
+		assert.NoDirExists(t, legacy)
+	})
+	t.Run("may be another issue's", func(t *testing.T) {
+		mgr, root := testManager(t)
+		taken := filepath.Join(root, "_12") // "_12"'s old name, and "#12"'s name
+		require.NoError(t, os.MkdirAll(taken, 0o755))
+		var logs bytes.Buffer
+		prev := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		t.Cleanup(func() { slog.SetDefault(prev) })
+		ws, err := mgr.EnsureWorkspace(ctx, "_12", "")
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(root, "___12.5F"), ws.Path)
+		assert.True(t, ws.CreatedNow)
+		assert.DirExists(t, taken)
+		assert.Contains(t, logs.String(), "not reusing a directory")
+		assert.Equal(t, taken, mgr.ResolvePath("#12"))
+	})
+	t.Run("unreadable", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root reads a mode-0 directory")
+		}
+		mgr, root := testManager(t)
+		require.NoError(t, os.Chmod(root, 0))
+		t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+		_, err := mgr.WorkspaceDir("__a b")
+		require.Error(t, err)
+		_, err = mgr.WorkspaceDir("ENG-1")
+		require.ErrorContains(t, err, "cannot look at")
+	})
+}
+
+// Agent logs are kept per issue under the same collision-free name.
+func TestIssueLogDir(t *testing.T) {
+	assert.Equal(t, filepath.Join("/logs", "_12"), workspace.IssueLogDir("/logs", "#12"))
+	assert.Equal(t, filepath.Join("/logs", "___12.5F"), workspace.IssueLogDir("/logs", "_12"))
+	assert.Equal(t, filepath.Join("/logs", "ENG-1"), workspace.IssueLogDir("/logs", "ENG-1"))
+}
+
+// The earlier folder of a nested name sits in a folder of its own; when
+// that one cannot be looked at, it is an error too.
+func TestWorktreeDir_UnreadableNestedEarlierFolderIsAnError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode-0 directory")
+	}
+	mgr, root := worktreeManager(t)
+	addLegacyWorktree(t, root, "owner/repo#12", "itervox/owner-repo-12")
+	owner := filepath.Join(root, "worktrees", "owner")
+	require.NoError(t, os.Chmod(owner, 0))
+	t.Cleanup(func() { _ = os.Chmod(owner, 0o755) })
+	_, err := mgr.WorkspaceDir("owner/repo#12")
+	require.ErrorContains(t, err, "an earlier worktree of owner/repo#12")
 }

@@ -941,7 +941,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		turnStart := time.Now()
 		logDir := ""
 		if o.agentLogDir != "" {
-			logDir = filepath.Join(o.agentLogDir, workspace.SanitizeKey(issue.Identifier))
+			logDir = workspace.IssueLogDir(o.agentLogDir, issue.Identifier)
 		}
 		result, runErr := o.runner.RunTurn(steerCtx, workerLog, onProgress, claudeSessionID, renderedPrompt, wsPath,
 			withRemoteModelServer(withRemoteWorkspacePort(turnCommand, wsPort, workerHost), modelServerEnv, workerHost),

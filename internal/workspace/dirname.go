@@ -1,7 +1,10 @@
 package workspace
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -153,21 +156,120 @@ func legacyWorktreePath(root, identifier string) (string, bool) {
 // or, while only it exists, the git worktree an earlier version made under
 // the identifier's own name (#400). That one is kept where it is and still
 // used, never moved: an agent, an editor or a dev server may have it open.
-// A worktree made from now on gets the DirName.
-func worktreeDir(root, identifier string) string {
+// A worktree made from now on gets the DirName. A folder that cannot be
+// looked at (permissions, I/O) is an error naming it, never taken as
+// missing: the path returned with the error is that folder.
+func worktreeDir(root, identifier string) (string, error) {
 	path := worktreePath(root, identifier)
-	if _, err := os.Lstat(path); err == nil {
-		return path
+	if found, err := present(path); found || err != nil {
+		return path, err
 	}
 	legacy, ok := legacyWorktreePath(root, identifier)
 	if !ok {
-		return path
+		return path, nil
 	}
-	if info, err := os.Lstat(legacy); err != nil || !info.IsDir() {
-		return path
+	info, err := os.Lstat(legacy)
+	if errors.Is(err, fs.ErrNotExist) {
+		return path, nil
 	}
-	if _, err := os.Lstat(filepath.Join(legacy, ".git")); err != nil {
-		return path // not a worktree: some other folder
+	if err != nil {
+		return legacy, fmt.Errorf("workspace: cannot look at %s, an earlier worktree of %s: %w", legacy, identifier, err)
 	}
-	return legacy
+	if !info.IsDir() {
+		return path, nil
+	}
+	if found, err := present(filepath.Join(legacy, ".git")); err != nil {
+		return legacy, fmt.Errorf("workspace: cannot look at %s, an earlier worktree of %s: %w", legacy, identifier, err)
+	} else if !found {
+		return path, nil // not a worktree: some other folder
+	}
+	return legacy, nil
+}
+
+// identifierFromWorktreePath is the issue whose worktree <root>/worktrees/…
+// path is, by the rules worktreeDir finds it with: a DirName, or an
+// earlier version's folder named after the identifier (nested for one
+// with a slash, "owner/repo#12"); "" for any other path.
+func identifierFromWorktreePath(root, path string) string {
+	if root == "" || path == "" {
+		return ""
+	}
+	rel, err := filepath.Rel(canonicalPath(filepath.Join(root, "worktrees")), canonicalPath(path))
+	if err != nil || !filepath.IsLocal(rel) {
+		return ""
+	}
+	if id, ok := IdentifierFromDirName(rel); ok {
+		return id
+	}
+	id := filepath.ToSlash(rel)
+	if _, ok := legacyWorktreePath(root, id); ok {
+		return id
+	}
+	return ""
+}
+
+// legacyDirName is the directory name an earlier version gave identifier's
+// plain workspace (SanitizeKey), when it differs from DirName. unambiguous
+// is false when that name is also some identifier's DirName ("_12" is
+// "#12"'s), so the directory may be another issue's.
+func legacyDirName(identifier string) (name string, unambiguous, ok bool) {
+	name = SanitizeKey(identifier)
+	if name == DirName(identifier) || name == "" || name == "." || name == ".." {
+		return "", false, false
+	}
+	_, other := IdentifierFromDirName(name)
+	return name, !other, true
+}
+
+// plainDir is identifier's plain workspace directory: <root>/<DirName>, or,
+// while only it exists, the one an earlier version made under SanitizeKey
+// when no other identifier's DirName is that name. A directory that may be
+// another issue's is never taken; it is logged and left as it is.
+func plainDir(root, identifier string) (string, error) {
+	path := WorkspacePath(root, identifier)
+	if found, err := present(path); found || err != nil {
+		return path, err
+	}
+	name, unambiguous, ok := legacyDirName(identifier)
+	if !ok {
+		return path, nil
+	}
+	legacy := filepath.Join(root, name)
+	info, err := os.Lstat(legacy)
+	if errors.Is(err, fs.ErrNotExist) {
+		return path, nil
+	}
+	if err != nil {
+		return legacy, fmt.Errorf("workspace: cannot look at %s, an earlier workspace of %s: %w", legacy, identifier, err)
+	}
+	if !info.IsDir() {
+		return path, nil
+	}
+	if !unambiguous {
+		slog.Warn("workspace: not reusing a directory an earlier version may have made for this issue: it is also another issue's name",
+			"identifier", identifier, "directory", legacy, "new", path)
+		return path, nil
+	}
+	return legacy, nil
+}
+
+// present reports whether path exists; an error other than "does not
+// exist" is returned as it is.
+func present(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return false, fmt.Errorf("workspace: cannot look at %s: %w", path, err)
+}
+
+// IssueLogDir is identifier's directory under the agent log directory
+// logDir, named like its workspace (DirName), so two issues never share
+// one (#400). An earlier version's directory under another name is left
+// as it is.
+func IssueLogDir(logDir, identifier string) string {
+	return filepath.Join(logDir, DirName(identifier))
 }
