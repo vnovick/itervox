@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,9 +22,8 @@ import (
 
 // baseRedRepo is a repository whose main has check.sh = baseCheck, with a
 // feat branch checked out on it. It returns the directory, main's commit and
-// the base the worker records at the worktree's first dispatch
-// (runStartBase); then the "agent" replaces check.sh with headCheck (when
-// set) and commits a change (when commit).
+// main's commit as a recorded base (localBase); then the "agent" replaces
+// check.sh with headCheck (when set) and commits a change (when commit).
 func baseRedRepo(t *testing.T, baseCheck, headCheck string, commit bool) (dir, base string, recorded verifyBaseRecord, git func(args ...string) string) {
 	t.Helper()
 	dir, git = splitGitRepo(t)
@@ -32,9 +32,7 @@ func baseRedRepo(t *testing.T, baseCheck, headCheck string, commit bool) (dir, b
 	git("commit", "-q", "-m", "base")
 	base = git("rev-parse", "HEAD")
 	git("checkout", "-q", "-b", "feat")
-	var err error
-	recorded, err = runStartBase(context.Background(), dir, []string{"origin/main", "main"})
-	require.NoError(t, err)
+	recorded = localBase(t, dir, base)
 	if headCheck != "" {
 		writeRepoFile(t, dir, "check.sh", headCheck)
 	}
@@ -50,6 +48,14 @@ var (
 	baseChecks = []config.VerifyCheck{{Name: "test", Run: "sh check.sh", TimeoutMs: 60_000}}
 	baseRun    = verifyRun{issue: domain.Issue{Identifier: "ENG-1"}, runID: "r", profile: "p"}
 )
+
+// localBase is commit of dir as a recorded base (its tree read with git).
+func localBase(t *testing.T, dir, commit string) verifyBaseRecord {
+	t.Helper()
+	tree, err := gitLine(context.Background(), dir, "rev-parse", commit+"^{tree}")
+	require.NoError(t, err)
+	return verifyBaseRecord{Base: commit, Tree: tree, Path: dir, RecordedAt: time.Now()}
+}
 
 func newBaseOrch(cfg *config.Config) *Orchestrator {
 	o := New(cfg, tracker.NewMemoryTracker(nil, nil, nil), nil, nil)
@@ -115,11 +121,9 @@ func TestVerifyBaseIsNotTheAgentsToChoose(t *testing.T) {
 		git("branch", "-f", "main", broken)
 		o := newBaseOrch(automationBaseCfg())
 		v := o.runVerifyChecks(context.Background(), dir, baseRun, baseChecks)
-		read, err := runStartBase(context.Background(), dir, []string{"main"})
-		require.NoError(t, err)
-		require.Equal(t, broken, read.Base, "a read now would pick the agent's commit")
-		_, fromRefs := o.verifyFailsOnBase(context.Background(), dir, baseRun, baseChecks, v, read)
-		require.True(t, fromRefs, "so a base read now would wrongly call the base red")
+		require.Equal(t, broken, git("rev-parse", "main"), "a read of main now would pick the agent's commit")
+		_, fromRefs := o.verifyFailsOnBase(context.Background(), dir, baseRun, baseChecks, v, localBase(t, dir, broken))
+		require.True(t, fromRefs, "so a base taken from main now would wrongly call the base red")
 		_, ok := o.verifyFailsOnBase(context.Background(), dir, baseRun, baseChecks, v, recorded)
 		assert.False(t, ok, "the recorded base is used: green there, the failure is the run's")
 	})
@@ -176,7 +180,7 @@ func TestVerifyBaseIsNotTheAgentsToChoose(t *testing.T) {
 		v := o.runVerifyChecks(context.Background(), dir, baseRun, baseChecks)
 		_, ok := o.verifyFailsOnBase(context.Background(), dir, baseRun, baseChecks, v, verifyBaseRecord{})
 		assert.False(t, ok)
-		assert.Contains(t, baseLogs(o), "no merge base was recorded")
+		assert.Contains(t, baseLogs(o), "no base was read from the remote")
 	})
 	t.Run("a HEAD that cannot be read is logged", func(t *testing.T) {
 		o := newBaseOrch(automationBaseCfg())
@@ -201,53 +205,104 @@ func TestVerifyBaseIsNotTheAgentsToChoose(t *testing.T) {
 	})
 }
 
-// TestVerifyBaseRecordedAtFirstDispatch (#390): the base is read when the
-// worktree is created and reused by later runs (a retry, a resume, a
-// restart through the persisted file), so a ref an earlier run moved does
-// not change it; a reused worktree with no record, or another worktree,
-// gets none; a failed read names the refs it tried.
-func TestVerifyBaseRecordedAtFirstDispatch(t *testing.T) {
-	refs := []string{"origin/main", "main"}
-	dir, git := splitGitRepo(t)
-	writeRepoFile(t, dir, "check.sh", "exit 0\n")
+// remoteRepo is a repository dir (on branch feat) whose origin is a bare
+// repository holding main = check.sh with baseCheck. It returns dir, the
+// bare repository, main's commit and a git runner for dir.
+func remoteRepo(t *testing.T, baseCheck string) (dir, bare, base string, git func(args ...string) string) {
+	t.Helper()
+	dir, git = splitGitRepo(t)
+	bare = filepath.Join(t.TempDir(), "remote.git")
+	require.NoError(t, gitexec.Command(context.Background(), filepath.Dir(bare), "init", "-q", "--bare", "-b", "main", bare).Run())
+	writeRepoFile(t, dir, "check.sh", baseCheck)
 	git("add", "check.sh")
 	git("commit", "-q", "-m", "base")
-	base := git("rev-parse", "HEAD")
+	base = git("rev-parse", "HEAD")
+	git("remote", "add", "origin", bare)
+	git("push", "-q", "origin", "main")
 	git("checkout", "-q", "-b", "feat")
-	file := filepath.Join(t.TempDir(), "verify_bases.json")
+	return dir, bare, base, git
+}
 
-	o := newBaseOrch(automationBaseCfg())
-	o.SetVerifyBasesFile(file)
-	first := o.verifyBaseForRun(context.Background(), "ENG-1", dir, true, true, refs, "")
-	require.Equal(t, base, first.Base)
+// TestVerifyBaseFromTheRemote (#390): the base is the base branch's head
+// as the remote reports it, kept per worktree; a moved local ref or a
+// repointed origin (with workspace.clone_url set) does not change it, and
+// an unreadable remote, a remote base missing locally or not under the
+// head, and a stacked worktree give no base, each logged.
+func TestVerifyBaseFromTheRemote(t *testing.T) {
+	ctx := context.Background()
+	branches := []string{"main"}
 
-	// The first run's agent commits and moves main onto its own commit.
-	writeRepoFile(t, dir, "x.txt", "x\n")
-	git("add", "-A")
-	git("commit", "-q", "-m", "agent")
-	git("branch", "-f", "main", "HEAD")
-
-	retry := o.verifyBaseForRun(context.Background(), "ENG-1", dir, false, true, refs, "")
-	assert.Equal(t, base, retry.Base, "a retry reuses the first dispatch's base")
-	o.flushPersistence()
-
-	restarted := newBaseOrch(automationBaseCfg())
-	restarted.SetVerifyBasesFile(file)
-	assert.Equal(t, base, restarted.verifyBaseForRun(context.Background(), "ENG-1", dir, false, true, refs, "").Base,
-		"so does a run after a restart")
-	assert.Empty(t, restarted.verifyBaseForRun(context.Background(), "ENG-1", t.TempDir(), false, true, refs, "").Base,
-		"another worktree has no record")
-	assert.Empty(t, restarted.verifyBaseForRun(context.Background(), "ENG-2", dir, false, true, refs, "").Base)
-	assert.Contains(t, strings.Join(restarted.logBuf.Get("ENG-2"), "\n"), "no merge base recorded at its first dispatch")
-
-	lonely, _ := splitGitRepo(t)
-	writeRepoFile(t, lonely, "a.txt", "a\n")
-	gitIn := func(args ...string) { require.NoError(t, gitexec.Command(context.Background(), lonely, args...).Run()) }
-	gitIn("add", "-A")
-	gitIn("commit", "-q", "-m", "only")
-	gitIn("branch", "-m", "trunk")
-	assert.Empty(t, o.verifyBaseForRun(context.Background(), "ENG-3", lonely, true, true, refs, "").Base)
-	assert.Contains(t, strings.Join(o.logBuf.Get("ENG-3"), "\n"), "no merge base with any of origin/main, main")
+	t.Run("the remote's head, kept and reused across a restart", func(t *testing.T) {
+		dir, _, base, git := remoteRepo(t, "exit 0\n")
+		file := filepath.Join(t.TempDir(), "verify_bases.json")
+		o := newBaseOrch(automationBaseCfg())
+		o.SetVerifyBasesFile(file)
+		rec := o.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "")
+		require.Equal(t, base, rec.Base)
+		// The agent commits and moves local main onto its commit.
+		writeRepoFile(t, dir, "x.txt", "x\n")
+		git("add", "-A")
+		git("commit", "-q", "-m", "agent")
+		git("branch", "-f", "main", "HEAD")
+		assert.Equal(t, base, o.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
+		o.flushPersistence()
+		restarted := newBaseOrch(automationBaseCfg())
+		restarted.SetVerifyBasesFile(file)
+		assert.Equal(t, base, restarted.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
+		fresh := newBaseOrch(automationBaseCfg())
+		assert.Equal(t, base, fresh.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base,
+			"with no record the remote is read again, not the moved ref")
+	})
+	t.Run("a repointed origin does not move clone_url's base", func(t *testing.T) {
+		dir, bare, base, git := remoteRepo(t, "exit 0\n")
+		fake, fgit := splitGitRepo(t)
+		_ = fake
+		writeRepoFile(t, fake, "check.sh", "exit 3\n")
+		fgit("add", "-A")
+		fgit("commit", "-q", "-m", "fake")
+		git("remote", "set-url", "origin", fake)
+		cfg := automationBaseCfg()
+		cfg.Workspace.CloneURL = bare
+		o := newBaseOrch(cfg)
+		assert.Equal(t, base, o.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
+	})
+	t.Run("an unreadable remote gives no base", func(t *testing.T) {
+		dir, _, _, _ := remoteRepo(t, "exit 0\n")
+		cfg := automationBaseCfg()
+		cfg.Workspace.CloneURL = filepath.Join(t.TempDir(), "missing.git")
+		o := newBaseOrch(cfg)
+		assert.Empty(t, o.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
+		assert.Contains(t, baseLogs(o), "cannot be read from the remote (tried refs/heads/main, HEAD)")
+	})
+	t.Run("a remote base not in the local repository", func(t *testing.T) {
+		dir, bare, _, _ := remoteRepo(t, "exit 0\n")
+		other, ogit := splitGitRepo(t)
+		writeRepoFile(t, other, "y.txt", "y\n")
+		ogit("add", "-A")
+		ogit("commit", "-q", "-m", "elsewhere")
+		ogit("push", "-q", "-f", bare, "main")
+		o := newBaseOrch(automationBaseCfg())
+		assert.Empty(t, o.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
+		assert.Contains(t, baseLogs(o), "is not in the local repository")
+	})
+	t.Run("a remote base that is not under the head", func(t *testing.T) {
+		dir, _, _, git := remoteRepo(t, "exit 0\n")
+		git("checkout", "-q", "main")
+		writeRepoFile(t, dir, "z.txt", "z\n")
+		git("add", "-A")
+		git("commit", "-q", "-m", "main moves on")
+		git("push", "-q", "origin", "main")
+		git("checkout", "-q", "feat")
+		o := newBaseOrch(automationBaseCfg())
+		assert.Empty(t, o.verifyBaseForRun(ctx, "ENG-1", dir, true, "", branches, "").Base)
+		assert.Contains(t, baseLogs(o), "is not an ancestor of the worktree's head")
+	})
+	t.Run("a stacked worktree gives no base", func(t *testing.T) {
+		dir, _, _, _ := remoteRepo(t, "exit 0\n")
+		o := newBaseOrch(automationBaseCfg())
+		assert.Empty(t, o.verifyBaseForRun(ctx, "ENG-1", dir, true, "eng-0-blocker", branches, "").Base)
+		assert.Contains(t, baseLogs(o), "stacked on eng-0-blocker")
+	})
 }
 
 // TestVerifyBaseRerunNeedsOneFailedCheck: a verdict that failed on more

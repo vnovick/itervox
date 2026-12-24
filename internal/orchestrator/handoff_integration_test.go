@@ -68,21 +68,13 @@ type recordingWorkspaceProvider struct {
 	path             string
 	removeCalls      atomic.Int64
 	removeIdentifier []string
-	// fresh reports the first EnsureWorkspace as a newly created worktree
-	// (CreatedNow), the way a real first dispatch does.
-	fresh   bool
-	ensured int
 }
 
 func (p *recordingWorkspaceProvider) EnsureWorkspace(_ context.Context, identifier, _ string) (workspace.Workspace, error) {
 	if err := os.MkdirAll(p.path, 0o755); err != nil {
 		return workspace.Workspace{}, err
 	}
-	p.mu.Lock()
-	created := p.fresh && p.ensured == 0
-	p.ensured++
-	p.mu.Unlock()
-	return workspace.Workspace{Path: p.path, Identifier: identifier, CreatedNow: created}, nil
+	return workspace.Workspace{Path: p.path, Identifier: identifier, CreatedNow: false}, nil
 }
 
 func (p *recordingWorkspaceProvider) RemoveWorkspace(_ context.Context, identifier, _ string) error {

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,11 +23,12 @@ import (
 // When the run's signed checks fail on one check (and only on it: a record
 // that could not be signed or stored, or a tree that changed, is the run's
 // gate failing, not the check), the worker reruns that check ONCE on the
-// merge base recorded when the issue's worktree was first dispatched,
-// before any agent ran in it (runStartBase, kept in verify_base_store.go
-// for later runs; never a ref read afterwards, which an agent can move),
-// checked out ignoring replacement objects and only when its tree is the
-// recorded one, when that base is
+// head of its base branch as the REMOTE reports it (remoteBase: present
+// locally and an ancestor of the worktree's head; kept per worktree in
+// verify_base_store.go; never a local ref, which an agent can move, and no
+// rerun at all when the remote cannot be read or the worktree is stacked on
+// another issue's branch), checked out ignoring replacement objects and
+// only when its tree is the recorded one, when that base is
 // still an ancestor of the head and is not the head itself (a head that is
 // its merge base cannot tell the base's commits from the run's), and not
 // under isolation with workspace hooks (they would run outside the
@@ -92,30 +95,77 @@ func gitLine(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// runStartBase reads, in wsPath, the merge base of HEAD with the first of
-// baseRefs that has one, and that commit's tree: what the verify gate may
-// rerun a failed check on. The worker reads it once, before any agent ran in
-// the worktree (verify_base_store.go keeps it for later runs). The error
-// names the refs tried when none gave a base. Worker goroutine.
-func runStartBase(ctx context.Context, wsPath string, baseRefs []string) (verifyBaseRecord, error) {
+// remoteBaseTimeout bounds the remote read of the base branch.
+const remoteBaseTimeout = 30 * time.Second
+
+// remoteBase resolves the commit the verify gate may rerun a failed check
+// on from the REMOTE, never from local refs an agent can move: the head of
+// the first of branches (then the remote's default, HEAD) that
+// `git ls-remote` reports, on workspace.clone_url when it is set (read from
+// a neutral directory, so no repository config applies), else on the
+// worktree's origin. That commit must be in the local repository and an
+// ancestor of the worktree's HEAD; it is returned with its tree. Any
+// failure is an error and the caller skips the rerun: no local fallback.
+// Worker goroutine.
+func (o *Orchestrator) remoteBase(ctx context.Context, wsPath string, branches []string) (verifyBaseRecord, error) {
+	ctx, cancel := context.WithTimeout(ctx, remoteBaseTimeout)
+	defer cancel()
+	remote, dir := "origin", wsPath
+	if u := strings.TrimSpace(o.cfg.Workspace.CloneURL); u != "" { // read-only after startup
+		remote, dir = u, os.TempDir()
+	}
+	refs := make([]string, 0, len(branches)+1)
+	for _, b := range branches {
+		if b = strings.TrimSpace(b); b != "" && !slices.Contains(refs, "refs/heads/"+b) {
+			refs = append(refs, "refs/heads/"+b)
+		}
+	}
+	refs = append(refs, "HEAD")
+	sha := ""
+	var last error
+	for _, ref := range refs {
+		cmd := noReplaceGit(ctx, dir, "ls-remote", remote, ref)
+		cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0") // fail, never prompt for credentials
+		raw, err := cmd.Output()
+		if err != nil {
+			last = fmt.Errorf("git ls-remote %s: %w", ref, err)
+			continue
+		}
+		out := strings.TrimSpace(string(raw))
+		if f := strings.Fields(out); len(f) >= 2 && isCommitHash(f[0]) {
+			sha = f[0]
+			break
+		}
+	}
+	if sha == "" {
+		return verifyBaseRecord{}, fmt.Errorf("the base branch cannot be read from the remote (tried %s): %w", strings.Join(refs, ", "), errOrNone(last))
+	}
+	if _, err := gitLine(ctx, wsPath, "cat-file", "-e", sha+"^{commit}"); err != nil {
+		return verifyBaseRecord{}, fmt.Errorf("the remote base %s is not in the local repository", shortHash(sha))
+	}
 	head, err := gitLine(ctx, wsPath, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return verifyBaseRecord{}, fmt.Errorf("the worktree's HEAD cannot be read: %w", err)
 	}
-	var last error
-	for _, ref := range baseRefs {
-		base, err := gitLine(ctx, wsPath, "merge-base", ref, head)
-		if err != nil || base == "" {
-			last = err
-			continue
-		}
-		tree, err := gitLine(ctx, wsPath, "rev-parse", "--verify", base+"^{tree}")
-		if err != nil {
-			return verifyBaseRecord{}, fmt.Errorf("the tree of merge base %s cannot be read: %w", shortHash(base), err)
-		}
-		return verifyBaseRecord{Base: base, Tree: tree, Path: wsPath, RecordedAt: time.Now()}, nil
+	switch anc, err := isAncestor(ctx, wsPath, sha, head); {
+	case err != nil:
+		return verifyBaseRecord{}, fmt.Errorf("whether the remote base %s is an ancestor of the head cannot be told: %w", shortHash(sha), err)
+	case !anc:
+		return verifyBaseRecord{}, fmt.Errorf("the remote base %s is not an ancestor of the worktree's head", shortHash(sha))
 	}
-	return verifyBaseRecord{}, fmt.Errorf("no merge base with any of %s: %w", strings.Join(baseRefs, ", "), errOrNone(last))
+	tree, err := gitLine(ctx, wsPath, "rev-parse", "--verify", sha+"^{tree}")
+	if err != nil {
+		return verifyBaseRecord{}, fmt.Errorf("the tree of the remote base %s cannot be read: %w", shortHash(sha), err)
+	}
+	return verifyBaseRecord{Base: sha, Tree: tree, Path: wsPath, RecordedAt: time.Now()}, nil
+}
+
+// isCommitHash reports whether s is a full SHA-1 or SHA-256 hex object id.
+func isCommitHash(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	return strings.Trim(s, "0123456789abcdef") == ""
 }
 
 func errOrNone(err error) error {
@@ -140,10 +190,10 @@ func isAncestor(ctx context.Context, wsPath, a, b string) (bool, error) {
 	return false, err
 }
 
-// verifyFailsOnBase reruns v's failed check on base, the merge base recorded
-// at the worktree's first dispatch (runStartBase, verify_base_store.go), and
-// reports whether it fails the same way there. Never a base read from refs
-// after a run: the agent can write those.
+// verifyFailsOnBase reruns v's failed check on base, the base branch's head
+// read from the remote (remoteBase, kept per worktree in
+// verify_base_store.go), and reports whether it fails the same way there.
+// Never a base read from local refs: an agent can write those.
 func (o *Orchestrator) verifyFailsOnBase(ctx context.Context, wsPath string, run verifyRun, checks []config.VerifyCheck, v verifyVerdict, base verifyBaseRecord) (baseRedCheck, bool) {
 	rec, ok := failedCheckRecord(v)
 	if !ok || ctx.Err() != nil {
@@ -164,7 +214,7 @@ func (o *Orchestrator) verifyFailsOnBase(ctx context.Context, wsPath string, run
 		return baseRedCheck{}, false
 	}
 	if base.Base == "" || base.Tree == "" {
-		return notRerun("no merge base was recorded at the worktree's first dispatch")
+		return notRerun("no base was read from the remote for this worktree")
 	}
 	head, err := gitLine(ctx, wsPath, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil || head == "" {
@@ -172,9 +222,9 @@ func (o *Orchestrator) verifyFailsOnBase(ctx context.Context, wsPath string, run
 	}
 	switch anc, err := isAncestor(ctx, wsPath, base.Base, head); {
 	case err != nil:
-		return notRerun("whether the recorded merge base is an ancestor of the head cannot be told: " + err.Error())
+		return notRerun("whether the recorded base is an ancestor of the head cannot be told: " + err.Error())
 	case !anc:
-		return notRerun("the merge base recorded at the worktree's first dispatch is no longer an ancestor of its head")
+		return notRerun("the remote base recorded for this worktree is no longer an ancestor of its head")
 	}
 	// Under isolation the check runs confined, but the workspace hooks the
 	// temporary worktree needs (after_create, before_remove) would run
@@ -195,7 +245,12 @@ func (o *Orchestrator) verifyFailsOnBase(ctx context.Context, wsPath string, run
 	werr := o.inTempWorktree(ctx, wsPath, base.Base, "itervox-verify-base-", "worker: verify: ", "the merge base", run.issue.Identifier, run.runLogID, logf,
 		func(wt string) {
 			// The checkout must be the tree recorded before any agent ran.
-			if tree, err := gitLine(ctx, wt, "rev-parse", "--verify", "HEAD^{tree}"); err != nil || tree != base.Tree {
+			tree, err := gitLine(ctx, wt, "rev-parse", "--verify", "HEAD^{tree}")
+			switch {
+			case err != nil:
+				treeErr = fmt.Errorf("the checked-out tree cannot be read: %w", err)
+				return
+			case tree != base.Tree:
 				treeErr = fmt.Errorf("the checked-out tree %s is not the recorded tree %s", shortHash(tree), shortHash(base.Tree))
 				return
 			}

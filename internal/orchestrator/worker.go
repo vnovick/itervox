@@ -128,7 +128,6 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	wsPath := ""
 	wsPort := 0     // the workspace's ITERVOX_PORT (#250)
 	stackedOn := "" // the blocker branch this worktree is stacked on (#73)
-	wsCreatedNow := false
 	// #251: a New task's base branch, when its worktree starts from one.
 	taskSpec, _ := runTask(ctx)
 	taskBase := ""
@@ -207,7 +206,6 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 			return
 		}
 		wsPath = ws.Path
-		wsCreatedNow = ws.CreatedNow // #390: a new worktree records its verify base
 		stackedOn = ws.StackedOn
 		o.attachRunMonitor(issue.Identifier, runIDFrom(ctx), wsPath, workerHost)
 		// #250: the workspace's port reaches every hook of this run (and,
@@ -638,8 +636,8 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		verifyChecks = nil // like the evidence gate: these runs do not move the issue
 	}
 	// #390: the merge base a failed verify check may be rerun on.
-	verifyBase := o.verifyBaseForRun(ctx, issue.Identifier, wsPath, wsCreatedNow, len(verifyChecks) > 0,
-		reviewBaseCandidates(o.prBaseBranch(cmp.Or(stackedOn, taskBase)), o.cfg.Agent.BaseBranch), runLogID)
+	verifyBase := o.verifyBaseForRun(ctx, issue.Identifier, wsPath, len(verifyChecks) > 0, stackedOn,
+		[]string{o.prBaseBranch(taskBase), o.cfg.Agent.BaseBranch}, runLogID)
 	runEvidenceRelPath := ""
 	evidenceBlock := ""
 	if len(requiredEvidence) > 0 || len(verifyChecks) > 0 {

@@ -99,11 +99,13 @@ Every check exiting `0` lets the run succeed.
 
 ### A check that was already failing on the base
 
-When one check fails, Itervox runs that check **once more on the merge base**
-(where the issue's branch left its base branch, read when its worktree was
-first dispatched, before any agent ran in it, and kept outside the worktree
-for later runs, so an agent cannot move it; `git replace` objects are ignored
-and the checkout must have the recorded tree), in a temporary worktree, after
+When one check fails, Itervox runs that check **once more on the base**: the
+head of the base branch as the **remote** reports it (`git ls-remote` on
+`workspace.clone_url` when set, else the worktree's `origin`), never a local
+ref an agent can move. That commit must be in the local repository and in the
+run's history. It is read at a run's dispatch and kept outside the worktree
+for the issue's later runs; `git replace` objects are ignored and the checkout
+must have the recorded tree. The rerun happens in a temporary worktree, after
 `hooks.after_create`, bounded by the check's own `timeout_ms`. The check runs
 inside the run's [isolation](/guides/isolation/); with isolation on and
 workspace hooks set, there is no rerun, because the hooks would run outside
@@ -120,9 +122,9 @@ The run's record is classed `exogenous: base_red`, and `input_required`
 automations start no fix run for it. Fix the base branch (or the check), then
 reply to resume. In every other case (it passes on the base, fails with
 another exit code, cannot start, the run has no commit of its own beyond the
-base, the recorded base is no longer an ancestor of the run's head, or no base
-was recorded for the worktree, for example one created before this version)
-the run is held as above.
+base, the remote cannot be read, its base is missing locally or not in the
+run's history, or the worktree is stacked on another issue's branch) the run
+is held as above, and the issue log says why.
 
 <GuideFlow title="A failing check, a reply, a passing run">
   <GuideShot name="guides/signed-checks/01-run-held" alt="The issue panel's Agent needs your input card: Signed checks failed (verify), test exited with code 1 (make test), the failing test output, and a reply asking the agent to fix the bug in cart.go and leave CI alone" caption="The run is held with the check's name, exit code, command and output. Your reply resumes the agent." />

@@ -53,8 +53,6 @@ type patchOutOpts struct {
 	extra []string
 	// split is guardrails.lanes.split.
 	split bool
-	// fresh reports the workspace as newly created at the first dispatch.
-	fresh bool
 	// rerun makes the agent script re-runnable (a resumed run): it reuses
 	// the branch and writes a new content (the run's number) each time.
 	rerun bool
@@ -126,7 +124,7 @@ func newPatchOutRig(t *testing.T, o patchOutOpts) *patchOutRig {
 	}
 	r.mt = tracker.NewMemoryTracker([]domain.Issue{makeIssue("id1", "ENG-1", "In Progress", nil, nil)},
 		cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
-	r.orch = orchestrator.New(cfg, r.mt, shellRunner{}, &recordingWorkspaceProvider{path: r.ws, fresh: o.fresh})
+	r.orch = orchestrator.New(cfg, r.mt, shellRunner{}, &recordingWorkspaceProvider{path: r.ws})
 	r.orch.SetPushLanesFile(filepath.Join(root, ".itervox", "push_lanes.json"))
 	r.orch.SetIssueProfile("ENG-1", "impl")
 	r.orch.SetPRCreator(func(_ context.Context, _, head, base, _, _ string) (string, error) {
@@ -239,7 +237,7 @@ func TestPatchOutNoPushWhenChecksFail(t *testing.T) {
 // push: daemon: a check that fails on the merge base too (#390) holds the
 // run as blocked on its base, also before any push.
 func TestPatchOutNoPushWhenBaseIsRed(t *testing.T) {
-	r := newPatchOutRig(t, patchOutOpts{file: "pkg/fix.go", fresh: true, verify: []config.VerifyCheck{
+	r := newPatchOutRig(t, patchOutOpts{file: "pkg/fix.go", verify: []config.VerifyCheck{
 		{Name: "test", Run: "exit 1", TimeoutMs: 60_000},
 	}})
 	entry := r.waitSettled()

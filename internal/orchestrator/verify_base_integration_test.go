@@ -2,6 +2,7 @@ package orchestrator_test
 
 import (
 	"context"
+	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -26,11 +27,15 @@ func runBaseVerifyWorker(t *testing.T, run string) (*orchestrator.Orchestrator, 
 		t.Skip("verify commands are sh command lines")
 	}
 	ws := t.TempDir()
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	require.NoError(t, gitexec.Command(context.Background(), filepath.Dir(remote), "init", "-q", "--bare", "-b", "main", remote).Run())
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "main"},
 		{"config", "user.email", "t@t"},
 		{"config", "user.name", "t"},
 		{"commit", "-q", "--allow-empty", "-m", "base"},
+		{"remote", "add", "origin", remote}, // the base is read from the remote
+		{"push", "-q", "origin", "main"},
 		{"checkout", "-q", "-b", "feat"},
 	} {
 		out, err := gitexec.Command(context.Background(), ws, args...).CombinedOutput()
@@ -46,7 +51,7 @@ func runBaseVerifyWorker(t *testing.T, run string) (*orchestrator.Orchestrator, 
 	}
 	mt := tracker.NewMemoryTracker([]domain.Issue{makeIssue("id1", "ENG-1", "In Progress", nil, nil)},
 		cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
-	orch := orchestrator.New(cfg, mt, &evidenceRunner{gitCommit: true}, &recordingWorkspaceProvider{path: ws, fresh: true})
+	orch := orchestrator.New(cfg, mt, &evidenceRunner{gitCommit: true}, &recordingWorkspaceProvider{path: ws})
 	orch.SetIssueProfile("ENG-1", "implementer")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	t.Cleanup(cancel)

@@ -11,16 +11,16 @@ import (
 	"github.com/vnovick/itervox/internal/logging"
 )
 
-// #390 — the merge base the verify gate reruns a failed check on is read
-// once, when the issue's worktree is first dispatched (before any agent ran
-// in it), and kept here, outside the worktree: a later run of the same
-// issue (a retry, an answered question) reuses it instead of reading refs
-// an earlier run's agent could have moved. A reused worktree with no record
-// gets no base rerun. Not State: worker goroutines read and write it under
+// #390 — the base the verify gate reruns a failed check on is the head of
+// the base branch as the REMOTE reports it (remoteBase), read at a run's
+// dispatch and kept here, outside the worktree, for the issue's later runs
+// in the same worktree. Not State: worker goroutines read and write it under
 // verifyBasesMu; persisted through the ledger writer.
 
 // verifyBasesFileVersion is the verify_bases.json envelope version.
-const verifyBasesFileVersion = 1
+// Version 2: the base comes from the remote (version 1 records were read
+// from local refs and are not loaded).
+const verifyBasesFileVersion = 2
 
 // maxVerifyBases bounds the records kept; the oldest go first.
 const maxVerifyBases = 500
@@ -92,17 +92,6 @@ func (o *Orchestrator) recordVerifyBase(identifier string, rec verifyBaseRecord)
 	o.saveVerifyBasesLocked()
 }
 
-// forgetVerifyBase drops identifier's base (its new worktree has none).
-func (o *Orchestrator) forgetVerifyBase(identifier string) {
-	o.verifyBasesMu.Lock()
-	defer o.verifyBasesMu.Unlock()
-	if _, ok := o.verifyBases[identifier]; !ok {
-		return
-	}
-	delete(o.verifyBases, identifier)
-	o.saveVerifyBasesLocked()
-}
-
 // verifyBaseFor is identifier's recorded base when it was read in the
 // worktree at path.
 func (o *Orchestrator) verifyBaseFor(identifier, path string) (verifyBaseRecord, bool) {
@@ -135,11 +124,11 @@ func (o *Orchestrator) saveVerifyBasesLocked() {
 }
 
 // verifyBaseForRun is the base a run's failed verify check may be rerun
-// on. A worktree created for this run records it now, before any agent ran
-// in it; a reused one (a retry, a resume, a restart) takes the record made
-// at its first dispatch, and without one there is no base rerun (logged).
-// Worker goroutine.
-func (o *Orchestrator) verifyBaseForRun(ctx context.Context, identifier, wsPath string, createdNow, verify bool, baseRefs []string, runLogID string) verifyBaseRecord {
+// on: the record kept for this worktree, else the base branch's head read
+// from the remote now (remoteBase) and kept. A worktree stacked on another
+// issue's branch, or a remote that cannot be read, gets no base rerun
+// (logged): never a local ref. Worker goroutine.
+func (o *Orchestrator) verifyBaseForRun(ctx context.Context, identifier, wsPath string, verify bool, stackedOn string, branches []string, runLogID string) verifyBaseRecord {
 	if !verify || wsPath == "" {
 		return verifyBaseRecord{}
 	}
@@ -148,19 +137,18 @@ func (o *Orchestrator) verifyBaseForRun(ctx context.Context, identifier, wsPath 
 			o.logBuf.Add(identifier, makeBufLineWithSession("INFO", msg, runLogID))
 		}
 	}
-	if createdNow {
-		rec, err := runStartBase(ctx, wsPath, baseRefs)
-		if err != nil {
-			o.forgetVerifyBase(identifier)
-			logf("worker: verify: no merge base recorded for a later base rerun: " + logging.RedactString(err.Error()))
-			return verifyBaseRecord{}
-		}
-		o.recordVerifyBase(identifier, rec)
-		return rec
+	if stackedOn != "" {
+		logf("worker: verify: the worktree is stacked on " + stackedOn + ", another issue's branch; a failed check is not rerun on its base")
+		return verifyBaseRecord{}
 	}
 	if rec, ok := o.verifyBaseFor(identifier, wsPath); ok {
 		return rec
 	}
-	logf("worker: verify: this worktree has no merge base recorded at its first dispatch; a failed check is not rerun on the base")
-	return verifyBaseRecord{}
+	rec, err := o.remoteBase(ctx, wsPath, branches)
+	if err != nil {
+		logf("worker: verify: no base for a rerun of a failed check: " + logging.RedactString(err.Error()))
+		return verifyBaseRecord{}
+	}
+	o.recordVerifyBase(identifier, rec)
+	return rec
 }
