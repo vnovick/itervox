@@ -57,16 +57,21 @@ const (
 	// KindIssueStopped is a person's stop of one issue with a reason (#375):
 	// who and why. On by default.
 	KindIssueStopped = "issue_stopped"
+	// KindSystemicFault is one alert for several runs failing from the same
+	// cause outside them (#390: a provider outage, the network, a full
+	// disk, the git remote): new dispatches for it are held. Urgent, on by
+	// default.
+	KindSystemicFault = "systemic_fault"
 )
 
 // NotificationKinds lists every notification kind, in display order.
 var NotificationKinds = []string{
 	KindInputRequired, KindGuardrailApproval, KindInputSuggested, KindNeedsPerson, KindRunFailed, KindReviewVerdict,
-	KindPRMerged, KindLessonProposed, KindBriefProposed, KindDispatchPaused, KindHalted, KindIssueStopped,
+	KindPRMerged, KindLessonProposed, KindBriefProposed, KindDispatchPaused, KindHalted, KindIssueStopped, KindSystemicFault,
 }
 
 // urgentKinds are delivered at once and never batched into a digest.
-var urgentKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindInputSuggested: true, KindHalted: true}
+var urgentKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindInputSuggested: true, KindHalted: true, KindSystemicFault: true}
 
 // defaultRoutes are kinds whose built-in route is a few channels, not all
 // or none: a drafted answer goes to Slack, where it arrives ready to send;
@@ -76,7 +81,7 @@ var defaultRoutes = map[string][]string{KindInputSuggested: {ChannelSlack}}
 // defaultOnKinds go to every enabled channel unless a project says
 // otherwise; every other kind is off by default.
 var defaultOnKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindNeedsPerson: true, KindRunFailed: true,
-	KindHalted: true, KindIssueStopped: true}
+	KindHalted: true, KindIssueStopped: true, KindSystemicFault: true}
 
 // IsUrgentKind reports whether kind is delivered at once, never batched.
 func IsUrgentKind(kind string) bool { return urgentKinds[kind] }
@@ -347,6 +352,8 @@ func NotificationKindOf(ev Event) string {
 		return KindHalted
 	case "issue_stopped":
 		return KindIssueStopped
+	case "systemic_fault":
+		return KindSystemicFault
 	}
 	return ""
 }

@@ -109,6 +109,10 @@ type EvidenceRun struct {
 	PRURL         string          `json:"prUrl,omitempty"`
 	// ReviewVerdict is a reviewer run's verdict ("approve" or "block").
 	ReviewVerdict string `json:"reviewVerdict,omitempty"`
+	// FaultClass / FaultCause are a failed run's fault class and cause
+	// (#390); absent for a run that did not fail.
+	FaultClass string `json:"faultClass,omitempty"`
+	FaultCause string `json:"faultCause,omitempty"`
 	// Checks are the run's gate outcomes; absent when no gate ran (or the
 	// run predates their recording).
 	Checks *EvidenceRunChecks `json:"checks,omitempty"`

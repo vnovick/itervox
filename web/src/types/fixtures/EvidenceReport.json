@@ -68,6 +68,18 @@
       "elapsedMs": 0,
       "turnCount": 0,
       "retryAttempt": 1
+    },
+    {
+      "runId": "run-0",
+      "kind": "worker",
+      "profile": "coder",
+      "status": "failed",
+      "startedAt": "2026-05-25T12:00:00Z",
+      "finishedAt": "2026-05-25T12:00:00Z",
+      "elapsedMs": 0,
+      "turnCount": 0,
+      "faultClass": "exogenous",
+      "faultCause": "provider"
     }
   ],
   "retry": {

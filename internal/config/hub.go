@@ -97,7 +97,7 @@ var slackKeyRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 // cmd/itervox's TestHubSlackKindsMatchTheHub).
 var HubNotificationKinds = []string{
 	"input_required", "guardrail_approval", "input_suggested", "needs_person", "run_failed", "review_verdict",
-	"pr_merged", "lesson_proposed", "brief_proposed", "dispatch_paused", "halted", "issue_stopped",
+	"pr_merged", "lesson_proposed", "brief_proposed", "dispatch_paused", "halted", "issue_stopped", "systemic_fault",
 }
 
 // hub.slack.drafts values.

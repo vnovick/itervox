@@ -226,6 +226,13 @@ func eventNotification(channel, kind string, ev Event) Notification {
 		n.Title = "Daemon halted"
 		n.Body = joinNonEmpty(" — ", ev.Project, personWords(ev.Payload, "actor"), personWords(ev.Payload, "reason"),
 			stoppedList(ev.Payload))
+	case KindSystemicFault: // #390: the cause and how many runs it failed
+		n.Title = strings.TrimSpace("Systemic fault: " + payloadWord(ev.Payload, "faultCause"))
+		held := "no dispatch held"
+		if payloadHas(ev.Payload, "until") {
+			held = "new dispatches for it are held"
+		}
+		n.Body = joinNonEmpty(" — ", ev.Project, held)
 	case KindIssueStopped:
 		n.Title = who + " stopped"
 		n.Body = joinNonEmpty(" — ", ev.Project, personWords(ev.Payload, "actor"), personWords(ev.Payload, "reason"))
@@ -354,4 +361,14 @@ func payloadWord(payload []byte, keys ...string) string {
 // isPayloadWord reports a single short token: letters, digits, _ and -.
 func isPayloadWord(s string) bool {
 	return s != "" && len(s) <= 40 && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ""
+}
+
+// payloadHas reports whether the event payload sets key.
+func payloadHas(payload []byte, key string) bool {
+	var p map[string]json.RawMessage
+	if len(payload) == 0 || json.Unmarshal(payload, &p) != nil {
+		return false
+	}
+	_, ok := p[key]
+	return ok
 }

@@ -133,6 +133,9 @@ func ineligibleReasonShared(issue domain.Issue, state State, cfg *config.Config,
 	// it is the most transient reason, and it is recorded only after the
 	// resolver chose (backend, host), which this function cannot do.
 	if backendHoldActive(state, issue.Identifier) {
+		if h := state.BackendLimitedHolds[issue.Identifier]; strings.HasPrefix(h.Key, systemicHoldPrefix) {
+			return IneligibleSystemicFault // #390
+		}
 		return IneligibleBackendLimited
 	}
 	return ""

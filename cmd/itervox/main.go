@@ -900,6 +900,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	// Per-issue profile overrides: loaded by every generation, so they survive
 	// a WORKFLOW.md / settings reload as well as a restart.
 	orch.SetIssueProfilesFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "issue_profiles.json"))
+	orch.SetVerifyBasesFile(filepath.Join(filepath.Dir(workflowPath), ".itervox", "verify_bases.json")) // #390
 
 	// outbox Task 3 — write-ahead outbox for tracker state transitions and
 	// comments (docs/superpowers/specs/2026-08-06-write-ahead-outbox-design.md).

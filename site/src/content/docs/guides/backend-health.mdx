@@ -178,6 +178,36 @@ The breaker **half-opens**: exactly one issue is started as a probe, and the oth
 
 Open breakers survive a restart: they are kept in `backend_health.json` in the daemon's log directory. This is runtime state; never commit it.
 
+## Failures from outside the run
+
+Some runs fail for reasons nothing the agent did caused: the model provider answers 5xx or is overloaded, DNS or the network drops, the disk fills, the git remote is unreachable. Itervox gives every failed or stalled run a **fault class** and keeps it on the run: in the Timeline (the run's **Failure** line), the [evidence report](/guides/evidence/), `itervox watch` and the `run_failed` feed event (`faultClass`, `faultCause`).
+
+| Class | Means | What happens |
+|---|---|---|
+| `exogenous` with a cause (`provider`, `network`, `disk`, `forge`, `tracker`) | Positive evidence that the failure came from outside the run | It uses **no retry**: the issue is retried at the same attempt after a backoff (10 s, 20 s, 40 s …, capped by `agent.max_retry_backoff_ms`) |
+| `run` | The run's own work failed a gate (`hooks.after_run_required`) | Handled as before |
+| `unknown` | Anything else, including the agent's own failure | Handled exactly as before |
+
+The evidence is narrow on purpose, so the agent's own failure is never mistaken for an outage:
+
+- the run's **terminal error line** (the last non-empty line of its error, redacted before it is read) matched against fixed, conservative signatures you can change: `agent.provider_error_patterns`, `agent.network_error_patterns`, `agent.disk_error_patterns`, `agent.forge_error_patterns`, and `agent.transport_error_patterns` (network). A bare `500`, `connection refused` or `no such host` is not in the defaults: a run's own code prints those;
+- a typed error the daemon already detects: the worker's own read of the tracker failing to reach it (the tracker breaker's test), or a final result whose API status is a 5xx. A turn timeout or a network error from anything else is not a tracker fault.
+
+Only the class and the cause are stored, never the error text. An open breaker or a low-disk pause on its own does not class a failure: an agent's own bug fails the same way while the disk is low.
+
+**Exogenous failures teach nothing.** [Lessons](/guides/memory/) leave them out: a run that failed during an outage and then succeeded proposes no `failed_then_succeeded` lesson and adds nothing to a recipe.
+
+**Bounded.** After 20 exogenous failures on one issue, every further one uses a retry as before, so a signature that matched by mistake cannot retry forever. Only a success resets the count; a failure that is not exogenous does not.
+
+### One outage, one alert
+
+Exogenous failures with the same cause on **three different issues** within 10 minutes are a **systemic fault**. One issue failing again and again counts once. Itervox raises one alert, a `systemic_fault` feed event and [hub notification](/guides/hub/) (urgent, on by default), instead of failing each issue on its own, and holds new dispatches for that cause:
+
+- **provider**: the failing backend's breaker opens for 5 minutes (kind `outage` on the dashboard's backend health), so new runs on that backend and host wait, or [fall back](#fall-back-to-another-backend), and the breaker closes after its probe succeeds, as above;
+- **any other cause**: every new dispatch waits 5 minutes (why idle: `systemic_fault`), but only when the three failures rest on typed evidence (today: the worker's tracker read). A text match alone raises the alert and holds nothing daemon-wide. After 5 minutes one issue that was not among the failing ones runs as a probe; its success clears the fault (`systemic_fault_cleared`), another typed failure holds dispatch again without a second alert. If no other issue comes to probe within another 5 minutes, the hold ends by itself.
+
+Running agents are left alone. Systemic faults are not kept across a restart.
+
 ## Settings
 
 | Setting | Default | What it does |
@@ -193,6 +223,7 @@ Open breakers survive a restart: they are kept in `backend_health.json` in the d
 | `agent.switch_window_hours` | `6` | The rolling window for that cap |
 | `agent.switch_revert_hours` | `0` | Reverts auto-applied switches after this many hours (`0` disables) |
 | `agent.rate_limit_error_patterns` | `[]` | Extra substrings that mark an agent failure as a rate limit |
+| `agent.provider_error_patterns`, `agent.network_error_patterns`, `agent.disk_error_patterns`, `agent.forge_error_patterns` | the built-in signatures | Substrings of a failed run's last error line that class it as exogenous with that cause |
 
 Every key and limit is in the [configuration reference](/configuration/#backend-health-and-fallback-agentbackend_fallback).
 

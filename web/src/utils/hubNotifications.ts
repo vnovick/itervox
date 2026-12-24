@@ -21,6 +21,9 @@ export const KIND_LABELS: Record<string, string> = {
   // default for every channel (internal/hub defaultOnKinds).
   halted: 'Daemon halted',
   issue_stopped: 'Issue stopped',
+  // #390 — several runs failing from one cause outside them (urgent, on by
+  // default).
+  systemic_fault: 'Systemic fault',
 };
 
 /** Display labels of the channels. */

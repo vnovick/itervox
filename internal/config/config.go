@@ -601,6 +601,17 @@ type AgentConfig struct {
 	// hiccups, etc.) so the orchestrator pauses dispatch with reason
 	// "transport_error" instead of marking the issue failed. todolist4 A.4.
 	TransportErrorPatterns []string
+	// ProviderErrorPatterns, NetworkErrorPatterns, DiskErrorPatterns and
+	// ForgeErrorPatterns are the fault signatures (#390): case-insensitive
+	// substrings that, matched against a failed run's terminal error line
+	// (redacted), class the failure as exogenous with that cause (a model
+	// provider 5xx or overload, a network or DNS failure, a full disk, the
+	// git remote unreachable). A failure that matches none is "unknown" and
+	// is handled as before. Load-time (not in the cfgMu allowlist).
+	ProviderErrorPatterns []string
+	NetworkErrorPatterns  []string
+	DiskErrorPatterns     []string
+	ForgeErrorPatterns    []string
 	// MaxAutomationQueueLength caps durable automation dispatch entries waiting
 	// for worker capacity or dependency resolution. Values <= 0 use the default
 	// of 100; the queue is never unlimited.
@@ -1288,6 +1299,10 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	cfg.Agent.MergeBlockLabels = strSliceField(agent, "merge_block_labels", []string{"needs-human", "migration", "auth", "feature-flag", "breaking"})
 	cfg.Agent.AllowUncheckedMerge = boolField(agent, "allow_unchecked_merge", false)
 	cfg.Agent.TransportErrorPatterns = strSliceField(agent, "transport_error_patterns", []string{"stream disconnected", "connection reset", "i/o timeout"})
+	cfg.Agent.ProviderErrorPatterns = strSliceField(agent, "provider_error_patterns", slices.Clone(DefaultProviderErrorPatterns))
+	cfg.Agent.NetworkErrorPatterns = strSliceField(agent, "network_error_patterns", slices.Clone(DefaultNetworkErrorPatterns))
+	cfg.Agent.DiskErrorPatterns = strSliceField(agent, "disk_error_patterns", slices.Clone(DefaultDiskErrorPatterns))
+	cfg.Agent.ForgeErrorPatterns = strSliceField(agent, "forge_error_patterns", slices.Clone(DefaultForgeErrorPatterns))
 	sortMap := mapField(agent, "sort")
 	cfg.Agent.PreferHighOutdegreeSort = boolField(sortMap, "prefer_high_outdegree", false)
 	cfg.Agent.SSHHosts = strSliceField(agent, "ssh_hosts", nil)

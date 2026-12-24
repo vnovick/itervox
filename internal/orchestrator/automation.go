@@ -90,6 +90,10 @@ type AutomationTriggerContext struct {
 	CheckName        string
 	CheckConclusion  string
 	CheckCompletedAt time.Time
+	// BaseAlsoFailing (#390, pr_check_completed): the same check also fails
+	// on the base branch's head. Only a rule with filter.run_on_base_failure
+	// runs then (or on a check that ended for an infrastructure reason).
+	BaseAlsoFailing bool
 	// MergeableState is GitHub's mergeable_state when known (every PR-event
 	// trigger); PreviousMergeableState is set on pr_mergeable_changed.
 	MergeableState         string
@@ -506,6 +510,13 @@ func (o *Orchestrator) dispatchMatchingInputRequiredAutomations(
 			"prev_automation", prevRun.AutomationID,
 			"prev_trigger", prevRun.TriggerType,
 			"automation_drops_self_reentry_total", state.AutomationDropsSelfReentryTotal)
+		return
+	}
+	// #390: a hold on a failure from outside the run (a base that was
+	// already red) is a person's to decide; a helper run would chase it.
+	if entry.FaultCause != "" {
+		slog.Info("orchestrator: input-required automations skipped: the hold is not the run's own failure",
+			"identifier", issue.Identifier, "fault_cause", entry.FaultCause)
 		return
 	}
 	automations := o.snapInputRequiredAutomations()

@@ -327,6 +327,11 @@ type InputRequiredEntry struct {
 	// answers log so a fact the manager keeps citing finds its project's
 	// brief (docs/design/manager.md §5). Empty when the issue has none.
 	ProjectSlug string
+	// FaultCause (#390) is set when the hold is not the run's own failure:
+	// "base_red" for a verify check that fails the same way on the merge
+	// base. Such a hold starts no input_required automation (a fix run
+	// would chase a failure the run did not cause). Persisted.
+	FaultCause string
 	// RunID is the run that asked (the run its input_required feed event
 	// names): a Slack reply binds to it, whatever ran on the issue since
 	// (an input_required helper). Empty for a question rehydrated from the
@@ -495,11 +500,20 @@ type RunEntry struct {
 	StartHeadSHA   string
 	OwnHeads       []string
 	TerminalReason TerminalReason
-	LastEventAt    *time.Time // when last EventWorkerUpdate was received
-	LastMessage    string
-	InputTokens    int
-	OutputTokens   int
-	TotalTokens    int
+	// FaultClass / FaultCause classify a failed run (#390, fault.go): set by
+	// the exit handler (classifyExit), or by the worker on an exit it
+	// measured itself (the verify gate's base rerun). Only the class and
+	// cause, never the error text.
+	FaultClass FaultClass
+	FaultCause string
+	// FaultTyped: the class rests on typed evidence (Fault.Typed); never
+	// recorded on history.
+	FaultTyped   bool
+	LastEventAt  *time.Time // when last EventWorkerUpdate was received
+	LastMessage  string
+	InputTokens  int
+	OutputTokens int
+	TotalTokens  int
 	// CacheReadTokens / CacheWriteTokens are the run's prompt-cache tokens
 	// (cached input read, Claude cache creation), settled on the exit entry
 	// by settleRunUsage and kept on the history entry. Not in TotalTokens.
@@ -696,6 +710,13 @@ type CompletedRun struct {
 	// signed checks; run_checks.go): names and pass/fail only. Nil when no
 	// gate ran.
 	Checks *RunChecks `json:"checks,omitempty"`
+	// FaultClass / FaultCause are a failed or stalled run's fault class
+	// (#390): "exogenous" with a cause (provider, network, disk, forge,
+	// tracker, base_red), "run" or "unknown"; a run held as blocked on its
+	// base (input_required) carries exogenous/base_red. Empty for any other
+	// run, and for entries recorded before #390.
+	FaultClass FaultClass `json:"faultClass,omitempty"`
+	FaultCause string     `json:"faultCause,omitempty"`
 }
 
 // RetryEntry represents a scheduled retry for an issue.
@@ -1191,6 +1212,13 @@ type State struct {
 	// state, not persisted: after a restart the first dispatch finds the
 	// branch still taken and holds the issue again without spending a retry.
 	BranchInUseHolds map[string]BranchInUseHold
+	// ExogenousRetries (#390) counts, per identifier, the exogenous failures
+	// in a row that used no retry (fault_systemic.go); a success or another
+	// failure ends the streak. SystemicFaults (#390) counts exogenous
+	// failures per cause and holds new dispatches for an open one. Both
+	// event-loop state, session-scoped, not persisted.
+	ExogenousRetries map[string]int
+	SystemicFaults   map[string]SystemicFault
 
 	// PendingReviews holds reviewer dispatches refused while draining
 	// (M4-close BH-M4-2), keyed by issue identifier. Persisted to

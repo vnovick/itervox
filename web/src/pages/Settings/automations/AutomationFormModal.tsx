@@ -226,6 +226,9 @@ export function AutomationFormModal({
             onPREventFilterChange={(field, value) => {
               setValue(field, value, { shouldValidate: true });
             }}
+            onRunOnBaseFailureChange={(value) => {
+              setValue('runOnBaseFailure', value, { shouldValidate: true });
+            }}
           />
 
           {errors.profile && (

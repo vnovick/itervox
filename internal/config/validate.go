@@ -493,6 +493,9 @@ func validatePREventFilter(id, triggerType string, f AutomationFilterConfig) err
 		}
 		return only("review_authors", AutomationTriggerPRReviewSubmitted)
 	}
+	if f.RunOnBaseFailure && triggerType != AutomationTriggerPRCheckCompleted {
+		return only("run_on_base_failure", AutomationTriggerPRCheckCompleted)
+	}
 	if len(f.MergeableStates) > 0 && triggerType != AutomationTriggerPRMergeableChanged {
 		return only("mergeable_states", AutomationTriggerPRMergeableChanged)
 	}

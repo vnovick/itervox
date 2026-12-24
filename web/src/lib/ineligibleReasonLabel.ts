@@ -24,6 +24,9 @@ const EXACT: Record<string, string> = {
   // M3 / CORE-053: the dispatch gate held the issue because its backend
   // (and every backend_fallback target) is limited.
   backend_limited: 'Agent backend limited',
+  // #390: several runs failed from one cause outside them (the network, a
+  // full disk, the git remote); new dispatches wait for it to clear.
+  systemic_fault: 'Held: outage outside the run',
   // #193: the worktree branch is checked out in another worktree; released
   // when that worktree frees it.
   branch_in_use: 'Branch checked out elsewhere',

@@ -404,6 +404,11 @@ export const HistoryRowSchema = z.object({
   attempt: z.number().optional(),
   prUrl: z.string().optional(),
   prOutcome: z.string().optional(),
+  // #390 — a failed or stalled run's fault class: "exogenous" with a cause
+  // (provider, network, disk, forge, tracker, ci_infra, base_red), "run" or
+  // "unknown". Absent for a run that did not fail.
+  faultClass: z.string().optional(),
+  faultCause: z.string().optional(),
 });
 
 export const RetryRowSchema = z.object({
@@ -565,6 +570,10 @@ export const AutomationFilterSchema = z.object({
   reviewStates: z.array(z.string()).optional(),
   reviewAuthors: z.array(z.string()).optional(),
   mergeableStates: z.array(z.string()).optional(),
+  // #390 — pr_check_completed only (filter.run_on_base_failure): run even on a
+  // check that also fails on the base branch, or ended for an infrastructure
+  // reason (the run sees trigger.base_also_failing).
+  runOnBaseFailure: z.boolean().optional(),
 });
 
 export const AutomationPolicySchema = z.object({
@@ -3028,6 +3037,9 @@ export const EvidenceRunSchema = z.object({
   branchName: z.string().optional(),
   prUrl: z.string().optional(),
   reviewVerdict: z.string().optional(),
+  // #390 — the run's fault class and cause when it failed.
+  faultClass: z.string().optional(),
+  faultCause: z.string().optional(),
   checks: z
     .object({ evidence: EvidenceGateSchema.optional(), signed: EvidenceGateSchema.optional() })
     .optional(),

@@ -79,6 +79,13 @@ func hostCandidates(host string, hosts []string) []string {
 func (o *Orchestrator) gateDispatch(state *State, req gateRequest, now time.Time) gateResult {
 	t := resolveDispatchTarget(req.in)
 	res := gateResult{target: t, profileName: req.profileName, host: req.host}
+	// #390: an open daemon-wide systemic fault holds every new dispatch;
+	// no backend reroute helps.
+	if hold, held := systemicHold(state, req.identifier, now); held {
+		res.held, res.hold = true, hold
+		setBackendHold(state, req.identifier, hold)
+		return res
+	}
 	var hold BackendHold
 	consider := func(key string) {
 		_, until := backendKeyBlocked(*state, key, req.identifier, now)

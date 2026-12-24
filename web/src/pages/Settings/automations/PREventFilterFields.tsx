@@ -51,9 +51,12 @@ const FIELD_META: Record<
 export function PREventFilterFields({
   values,
   onChange,
+  onRunOnBaseFailureChange,
 }: {
   values: AutomationFormValues;
   onChange: (field: PREventFilterField, value: string[]) => void;
+  /** #390 — pr_check_completed: run even when the base fails the check too. */
+  onRunOnBaseFailureChange?: (value: boolean) => void;
 }) {
   const fields = PR_EVENT_FILTER_FIELDS.filter(
     (field) => PR_EVENT_FILTER_TRIGGER[field] === values.triggerType,
@@ -86,6 +89,26 @@ export function PREventFilterFields({
           </div>
         );
       })}
+      {values.triggerType === 'pr_check_completed' && onRunOnBaseFailureChange && (
+        <div>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              data-testid="automation-pr-run-on-base-failure"
+              checked={values.runOnBaseFailure ?? false}
+              onChange={(e) => {
+                onRunOnBaseFailureChange(e.target.checked);
+              }}
+            />
+            Run even when the base branch fails this check too
+          </label>
+          <p className={helperTextCls}>
+            Off: a check that also fails on the head of the PR&apos;s base branch, or that was
+            cancelled or could not start, starts no run (the feed says why). On: the run starts and
+            sees trigger.base_also_failing.
+          </p>
+        </div>
+      )}
     </div>
   );
 }

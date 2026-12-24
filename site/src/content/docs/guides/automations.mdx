@@ -793,6 +793,14 @@ Each only on its own trigger (validation refuses it elsewhere):
 - `conclusions` (`pr_check_completed`): any of `success`, `failure`,
   `neutral`, `cancelled`, `skipped`, `timed_out`, `action_required`, `stale`,
   `error`.
+- `run_on_base_failure` (`pr_check_completed`, #390): a failing check is first
+  read again on the head of the PR's base branch, through the same GitHub
+  credential. A check that also fails there, or that ended `cancelled`,
+  `startup_failure` or `stale`, did not fail because of the pull request: it
+  starts no run, and the feed records why (`pr_check_skipped`, with the check,
+  its conclusion and `base_also_failing` or `ci_infra`). The PR's next event is
+  judged again. Set `run_on_base_failure: true` to run anyway; the prompt then
+  sees `{{ trigger.base_also_failing }}`.
 - `review_authors` (`pr_review_submitted`): GitHub logins, ignoring case, for
   example `greptile-apps[bot]`.
 - `review_states` (`pr_review_submitted`): any of `approved`,
@@ -894,7 +902,7 @@ ones. Not every variable is set for every trigger.
 | Tracker comments | `{{ trigger.comment.body }}`, `{{ trigger.comment.author_name }}`, `{{ trigger.comment.author_id }}`, `{{ trigger.comment.created_at }}`, `{{ trigger.comment_id }}`, `{{ trigger.comment_body }}`, `{{ trigger.comment_author_name }}` | `tracker_comment_added` |
 | Run failed | `{{ trigger.error_message }}`, `{{ trigger.retry_attempt }}`, `{{ trigger.will_retry }}`, `{{ trigger.retry_backoff_ms }}` | `run_failed` |
 | PR opened / PR merged | `{{ trigger.pr_url }}`, `{{ trigger.pr_branch }}`, `{{ trigger.pr_base_branch }}` | `pr_opened`, `pr_merged` |
-| PR events | `{{ trigger.pr_url }}`, `{{ trigger.pr_number }}`, `{{ trigger.pr_branch }}`, `{{ trigger.head_sha }}`, `{{ trigger.mergeable_state }}`, `{{ trigger.check_name }}`, `{{ trigger.check_conclusion }}`, `{{ trigger.check_completed_at }}`, `{{ trigger.review_author }}`, `{{ trigger.review_state }}`, `{{ trigger.review_id }}`, `{{ trigger.review_submitted_at }}`, `{{ trigger.previous_mergeable_state }}`, `{{ trigger.event_source }}` | the four PR-event triggers |
+| PR events | `{{ trigger.pr_url }}`, `{{ trigger.pr_number }}`, `{{ trigger.pr_branch }}`, `{{ trigger.head_sha }}`, `{{ trigger.mergeable_state }}`, `{{ trigger.check_name }}`, `{{ trigger.check_conclusion }}`, `{{ trigger.check_completed_at }}`, `{{ trigger.base_also_failing }}`, `{{ trigger.review_author }}`, `{{ trigger.review_state }}`, `{{ trigger.review_id }}`, `{{ trigger.review_submitted_at }}`, `{{ trigger.previous_mergeable_state }}`, `{{ trigger.event_source }}` | the four PR-event triggers |
 | PR lanes | `{{ trigger.events }}`, `{{ trigger.round }}`, `{{ trigger.rounds_by_kind }}`, `{{ trigger.previous_runs_on_head }}` | a [PR lane](#pr-lanes)'s run; empty or 0 for any other run |
 | Rate limited | `{{ trigger.failed_profile }}`, `{{ trigger.failed_backend }}`, `{{ trigger.prompt_tokens_total }}`, `{{ trigger.completion_tokens_total }}`, `{{ trigger.switched_to_profile }}`, `{{ trigger.switched_to_backend }}` | `rate_limited` |
 | Blockers resolved | `{{ trigger.resolved_blockers }}`, `{{ trigger.previously_blocked_by }}`, `{{ trigger.dependency_audit_version }}`, `{{ trigger.dependency_unblocked_at }}`, `{{ trigger.move_to_state }}` | explaining and deduplicating `blockers_resolved` handling |
