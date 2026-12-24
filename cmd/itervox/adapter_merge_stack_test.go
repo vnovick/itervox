@@ -126,12 +126,18 @@ func TestAdapterMergeStackReadsTheOrchestrator(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pr_events.json")
 	ledger, err := json.Marshal(map[string]any{"managed_prs": map[string]any{
 		"https://github.com/o/r/pull/12": map[string]any{"pr_url": "https://github.com/o/r/pull/12", "issue_id": "id-2", "identifier": "ENG-2",
-			"branch": "eng-2-recorded", "since": time.Now().Add(-time.Hour), "recorded_at": time.Now(), "daemon_opened": true},
+			"branch": "eng-2-recorded", "since": time.Now().Add(-time.Hour), "recorded_at": time.Now(), "daemon_opened_for": "ENG-2", "daemon_head": "itervox/eng-2"},
 		// A record from before #398 has no provenance: untrusted.
 		"https://github.com/o/r/pull/14": map[string]any{"pr_url": "https://github.com/o/r/pull/14", "issue_id": "id-2", "identifier": "ENG-2",
 			"since": time.Now().Add(-time.Hour), "recorded_at": time.Now()},
 		"https://github.com/o/r/pull/13": map[string]any{"pr_url": "https://github.com/o/r/pull/13", "issue_id": "id-3", "identifier": "ENG-3",
-			"branch": "eng-3-recorded", "since": time.Now().Add(-time.Hour), "recorded_at": time.Now(), "daemon_opened": true},
+			"branch": "eng-3-recorded", "since": time.Now().Add(-time.Hour), "recorded_at": time.Now(), "daemon_opened_for": "ENG-3", "daemon_head": "itervox/eng-3"},
+		// Opened by the daemon for another issue, now ENG-3's: untrusted for ENG-3.
+		"https://github.com/o/r/pull/16": map[string]any{"pr_url": "https://github.com/o/r/pull/16", "issue_id": "id-3", "identifier": "ENG-3",
+			"since": time.Now().Add(-time.Hour), "recorded_at": time.Now(), "daemon_opened_for": "ENG-2", "daemon_head": "itervox/eng-2"},
+		// The older mark alone is untrusted.
+		"https://github.com/o/r/pull/17": map[string]any{"pr_url": "https://github.com/o/r/pull/17", "issue_id": "id-3", "identifier": "ENG-3",
+			"since": time.Now().Add(-time.Hour), "recorded_at": time.Now(), "daemon_opened": true},
 		"https://github.com/o/r/pull/15": map[string]any{"pr_url": "https://github.com/o/r/pull/15", "issue_id": "id-3", "identifier": "ENG-3",
 			"branch": "eng-3-found", "since": time.Now().Add(-time.Hour), "recorded_at": time.Now(), "daemon_opened": false},
 	}})
@@ -143,19 +149,19 @@ func TestAdapterMergeStackReadsTheOrchestrator(t *testing.T) {
 	done := make(chan struct{})
 	go func() { _ = orch.Run(ctx); close(done) }() // test driver
 	t.Cleanup(func() { cancel(); <-done })
-	require.Eventually(t, func() bool { return len(orch.ManagedPRs()) == 4 }, 3*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return len(orch.ManagedPRs()) == 6 }, 3*time.Second, 10*time.Millisecond)
 
 	a := &orchestratorAdapter{orch: orch, cfg: &config.Config{}, tr: mt} // cfg carries no terminal states: the orchestrator's count
 	got, err := a.MergeBlockers(context.Background(), "ENG-3")
 	require.NoError(t, err)
 	assert.Equal(t, []server.MergeBlocker{
 		{Identifier: "ENG-2", Branches: []string{"itervox/eng-2"}, OpenBranches: []string{"eng-2-recorded"}, StateKnown: true,
-			PRURLs: []string{"https://github.com/o/r/pull/12"}, OpenPRURLs: []string{"https://github.com/o/r/pull/14"}},
+			PRs: []server.MergeRecordedPR{{URL: "https://github.com/o/r/pull/12", Head: "itervox/eng-2"}}, OpenPRURLs: []string{"https://github.com/o/r/pull/14"}},
 		{Identifier: "ENG-1", Branches: []string{"itervox/eng-1"}, StateKnown: true, Terminal: true},
 	}, got)
 	own, err := a.MergeOwnPR(context.Background(), "ENG-3")
 	require.NoError(t, err)
-	assert.Equal(t, server.MergeOwn{Branches: []string{"itervox/eng-3"}, PRURLs: []string{"https://github.com/o/r/pull/13"}}, own,
+	assert.Equal(t, server.MergeOwn{Branches: []string{"itervox/eng-3"}, PRs: []server.MergeRecordedPR{{URL: "https://github.com/o/r/pull/13", Head: "itervox/eng-3"}}}, own,
 		"only the daemon-named branch and the daemon-opened PR; recorded branches and found PRs never prove ownership")
 }
 

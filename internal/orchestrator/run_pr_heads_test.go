@@ -88,6 +88,7 @@ esac
 		before := gitRun(t, ws, "rev-parse", "HEAD")
 
 		cfg := automationBaseCfg()
+		cfg.WorkflowPath = githubWorkflowPathIn(t, "acme/app") // the PR links are this repository's (#398)
 		cfg.Agent.MaxTurns = 1
 		if lanes {
 			cfg.PRLanes = []config.PRLaneConfig{{ID: "pr-fix", Automations: []string{"check-done"},

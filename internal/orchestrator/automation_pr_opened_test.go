@@ -92,7 +92,7 @@ func TestSendExitWithBranchThenPROpenedAutomations_QueuesExitBeforeAutomation(t 
 		nil,
 		"feature/eng-7",
 		"https://github.com/x/y/pull/42",
-		false,
+		"",
 		"https://github.com/x/y/pull/42",
 		"feature/eng-7",
 		"",
@@ -132,7 +132,7 @@ func TestSendExitWithBranchThenPROpenedAutomations_FiresOnResumeWithoutOpenedPRU
 		nil,
 		"feature/eng-7",
 		"https://github.com/x/y/pull/42", // detectedPRURL
-		false,                            // prDaemonOpened
+		"",                               // prDaemonHead
 		"",                               // openedPRURL — empty (resumed run, comment already posted)
 		"",                               // openedPRBranch
 		"",                               // headSHA
@@ -250,7 +250,7 @@ func TestPROpenedDispatchSurvivesWorkerContextCancelAtExit(t *testing.T) {
 	}()
 	issue := domain.Issue{ID: "id1", Identifier: "ENG-7", Title: "T", State: "In Progress"}
 	o.sendExitWithBranchThenPROpenedAutomations(workerCtx, issue, 0, TerminalSucceeded, nil,
-		"feature/eng-7", "https://github.com/x/y/pull/42", false, "https://github.com/x/y/pull/42", "feature/eng-7", "")
+		"feature/eng-7", "https://github.com/x/y/pull/42", "", "https://github.com/x/y/pull/42", "feature/eng-7", "")
 
 	first := <-got
 	require.Equal(t, EventWorkerExited, first.Type)

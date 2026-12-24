@@ -73,15 +73,16 @@ func recordedBranches(identifier string, managed []orchestrator.ManagedPR) []str
 }
 
 // managedURLs are the managed pull requests recorded for identifier: the
-// daemon-opened ones, and the others (found in agent output or issue
-// text, or recorded before #398).
-func managedURLs(identifier string, managed []orchestrator.ManagedPR) (daemonOpened, others []string) {
+// ones a run of identifier itself opened on its daemon-derived head (with
+// that head), and the others (found in agent output or issue text, opened
+// for another issue, or recorded before #398).
+func managedURLs(identifier string, managed []orchestrator.ManagedPR) (daemonOpened []server.MergeRecordedPR, others []string) {
 	for _, pr := range managed {
 		if !strings.EqualFold(pr.Identifier, identifier) {
 			continue
 		}
-		if pr.DaemonOpened {
-			daemonOpened = append(daemonOpened, pr.PRURL)
+		if strings.EqualFold(pr.DaemonOpenedFor, identifier) && pr.DaemonHead != "" {
+			daemonOpened = append(daemonOpened, server.MergeRecordedPR{URL: pr.PRURL, Head: pr.DaemonHead})
 		} else {
 			others = append(others, pr.PRURL)
 		}
@@ -92,7 +93,7 @@ func managedURLs(identifier string, managed []orchestrator.ManagedPR) (daemonOpe
 // mergeOwnOf is MergeOwnPR for identifier.
 func mergeOwnOf(identifier string, managed []orchestrator.ManagedPR) server.MergeOwn {
 	opened, _ := managedURLs(identifier, managed)
-	return server.MergeOwn{Branches: []string{workspace.ResolveWorktreeBranch(nil, identifier)}, PRURLs: opened}
+	return server.MergeOwn{Branches: []string{workspace.ResolveWorktreeBranch(nil, identifier)}, PRs: opened}
 }
 
 // mergeBlockersOf is MergeBlockers for the blockers the tracker read.
@@ -113,7 +114,7 @@ func mergeBlockersOf(refs []domain.BlockerRef, terminal []string, managed []orch
 					mb.OpenBranches = append(mb.OpenBranches, br)
 				}
 			}
-			mb.PRURLs, mb.OpenPRURLs = managedURLs(mb.Identifier, managed)
+			mb.PRs, mb.OpenPRURLs = managedURLs(mb.Identifier, managed)
 		}
 		if mb.Unknown == "" && b.State != nil && strings.TrimSpace(*b.State) != "" {
 			mb.StateKnown = true

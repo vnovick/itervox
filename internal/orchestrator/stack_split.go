@@ -88,29 +88,6 @@ func detectIssuePR(ctx context.Context, issue domain.Issue, issueBranch, repo st
 	return pr
 }
 
-// prRepo is the "owner/repo" pull requests of this project live in (#398):
-// the GitHub tracker's repository, else workspace.clone_url's on
-// github.com; "" when neither names one. Load-time config, no cfgMu.
-func prRepo(cfg *config.Config) string {
-	if cfg == nil {
-		return ""
-	}
-	if strings.EqualFold(cfg.Tracker.Kind, "github") {
-		if owner, repo, ok := strings.Cut(strings.TrimSpace(cfg.Tracker.ProjectSlug), "/"); ok && owner != "" && repo != "" {
-			return strings.ToLower(owner + "/" + repo)
-		}
-	}
-	u := strings.TrimSuffix(strings.TrimSpace(cfg.Workspace.CloneURL), ".git")
-	for _, prefix := range []string{"https://github.com/", "git@github.com:", "ssh://git@github.com/"} {
-		if rest, ok := strings.CutPrefix(u, prefix); ok {
-			if owner, repo, ok := strings.Cut(rest, "/"); ok && owner != "" && repo != "" && !strings.Contains(repo, "/") {
-				return strings.ToLower(owner + "/" + repo)
-			}
-		}
-	}
-	return ""
-}
-
 // stackSplitRun is what a stack split needs beyond the daemon push.
 type stackSplitRun struct {
 	push         daemonPushRun

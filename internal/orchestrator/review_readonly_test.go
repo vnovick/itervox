@@ -400,6 +400,7 @@ esac
 	t.Setenv("PATH", ghDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	cfg := baseConfig()
+	cfg.WorkflowPath = githubWorkflowPath(t, "o/r") // the PR links are this repository's (#398)
 	cfg.Polling.IntervalMs = 50
 	cfg.Tracker.WorkingState = "In Progress"
 	cfg.Tracker.CompletionState = "In Review"

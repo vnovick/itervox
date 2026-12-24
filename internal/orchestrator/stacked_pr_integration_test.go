@@ -69,6 +69,7 @@ func runStackedWorker(t *testing.T, stackedOn string, existingPR bool) (prompt s
 	calls := installFakeGHForPR(t, prURL)
 
 	cfg := baseConfig()
+	cfg.WorkflowPath = githubWorkflowPath(t, "o/r") // the PR links are this repository's (#398)
 	cfg.Polling.IntervalMs = 20
 	cfg.Agent.MaxTurns = 1
 	cfg.Tracker.CompletionState = "Done"

@@ -40,6 +40,7 @@ esac
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	cfg := baseConfig()
+	cfg.WorkflowPath = githubWorkflowPath(t, "o/r") // the PR links are this repository's (#398)
 	cfg.Polling.IntervalMs = 20
 	cfg.Agent.MaxTurns = 1
 	cfg.Agent.PRFooter = footer

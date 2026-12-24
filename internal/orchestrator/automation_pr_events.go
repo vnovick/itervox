@@ -43,12 +43,14 @@ type ManagedPR struct {
 	OpenedHeadSHA string `json:"opened_head_sha,omitempty"`
 	// RecordedAt is when a run last recorded the PR.
 	RecordedAt time.Time `json:"recorded_at"`
-	// DaemonOpened: a run recorded the PR as one the daemon itself opened
-	// (RunEntry.PRDaemonOpened), never set from a link found in agent
-	// output or issue text. Sticky once set; a record from before #398
-	// loads false (untrusted). merge_pr's ownership and blockers_first let
-	// only such a PR allow a merge (#398).
-	DaemonOpened bool `json:"daemon_opened,omitempty"`
+	// DaemonOpenedFor is the issue a run of which opened the PR itself
+	// (RunEntry.PRDaemonHead set), and DaemonHead its head then; never set
+	// from a link found in agent output or issue text. merge_pr's
+	// ownership and blockers_first trust a recorded PR only for that
+	// issue and that head (#398). A record from before #398, or one with
+	// only the older daemon_opened mark, loads untrusted.
+	DaemonOpenedFor string `json:"daemon_opened_for,omitempty"`
+	DaemonHead      string `json:"daemon_head,omitempty"`
 }
 
 // PREventAutomation is the compiled form of a PR-event automation rule.
@@ -392,19 +394,30 @@ func recordManagedPR(state *State, live, exit *RunEntry, now time.Time) (isNew b
 	}
 	pr, known := state.ManagedPRs[exit.PRURL]
 	isNew = !known
-	if !known || since.Before(pr.Since) {
-		pr.Since = since
+	// #398: a run that only found a PR the daemon opened for another issue
+	// must not take the record over: its owner, branch and trust stay.
+	foreign := known && pr.DaemonOpenedFor != "" && exit.PRDaemonHead == "" &&
+		!strings.EqualFold(pr.DaemonOpenedFor, exit.Issue.Identifier)
+	if !foreign {
+		if !known || since.Before(pr.Since) {
+			pr.Since = since
+		}
+		if pr.OpenedHeadSHA == "" {
+			pr.OpenedHeadSHA = exit.HeadSHA
+		}
+		pr.PRURL = exit.PRURL
+		pr.IssueID = exit.Issue.ID
+		pr.Identifier = exit.Issue.Identifier
+		if exit.BranchName != "" {
+			pr.Branch = exit.BranchName
+		}
+		switch {
+		case exit.PRDaemonHead != "":
+			pr.DaemonOpenedFor, pr.DaemonHead = exit.Issue.Identifier, exit.PRDaemonHead
+		case !strings.EqualFold(pr.DaemonOpenedFor, exit.Issue.Identifier):
+			pr.DaemonOpenedFor, pr.DaemonHead = "", "" // never inherited
+		}
 	}
-	if pr.OpenedHeadSHA == "" {
-		pr.OpenedHeadSHA = exit.HeadSHA
-	}
-	pr.PRURL = exit.PRURL
-	pr.IssueID = exit.Issue.ID
-	pr.Identifier = exit.Issue.Identifier
-	if exit.BranchName != "" {
-		pr.Branch = exit.BranchName
-	}
-	pr.DaemonOpened = pr.DaemonOpened || exit.PRDaemonOpened
 	pr.RecordedAt = now
 	state.ManagedPRs[exit.PRURL] = pr
 	if live != nil && live.TriggerType == config.AutomationTriggerPRSynchronized && live.AutomationID != "" && exit.HeadSHA != "" {

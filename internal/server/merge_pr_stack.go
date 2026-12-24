@@ -77,13 +77,21 @@ type MergeBlocker struct {
 	// state is one of tracker.terminal_states.
 	StateKnown bool
 	Terminal   bool
-	// PRURLs are the blocker's managed pull requests the daemon itself
-	// opened: merged (from this repository, not a fork) they count.
-	PRURLs []string
+	// PRs are the blocker's managed pull requests a run of the blocker
+	// itself opened, with the head they were opened on: merged (in this
+	// repository, not a fork, still on that head) they count.
+	PRs []MergeRecordedPR
 	// OpenPRURLs are its other managed pull requests (found in agent
 	// output or issue text, or recorded before #398): open they refuse,
 	// merged they never count.
 	OpenPRURLs []string
+}
+
+// MergeRecordedPR is a managed pull request the daemon itself opened for
+// an issue, and the head branch it opened it on.
+type MergeRecordedPR struct {
+	URL  string
+	Head string
 }
 
 // MergeOwn is what makes a pull request the issue's own: the branches the
@@ -92,7 +100,7 @@ type MergeBlocker struct {
 // pull requests the daemon itself opened for it.
 type MergeOwn struct {
 	Branches []string
-	PRURLs   []string
+	PRs      []MergeRecordedPR
 }
 
 // MergeFamily is an issue's place under its parent, as merge_pr's
@@ -155,8 +163,10 @@ func (g MergePRGate) ownPRRefusal(ctx context.Context, prURL, head string, cross
 	if crossRepo == nil || *crossRepo {
 		return MergePRReasonNotIssuesPR + ":" + reasonBase(head) + " (its head is not known to be in this repository)"
 	}
-	if prURL != "" && slices.Contains(own.PRURLs, prURL) {
-		return ""
+	for _, pr := range own.PRs {
+		if prURL != "" && pr.URL == prURL && pr.Head != "" && pr.Head == head {
+			return ""
+		}
 	}
 	if head != "" {
 		for _, b := range own.Branches {
@@ -242,8 +252,15 @@ func (g MergePRGate) blockerRefusal(ctx context.Context, b MergeBlocker, repo st
 	// only when the daemon opened it, it is in the repository of the pull
 	// request being merged, and gh reports its head is not a fork's;
 	// a daemon-opened one merged that fails those is unknown.
-	for _, u := range append(slices.Clone(b.PRURLs), b.OpenPRURLs...) {
-		trustedURL := slices.Contains(b.PRURLs, u)
+	urls := make([]string, 0, len(b.PRs)+len(b.OpenPRURLs))
+	heads := map[string]string{}
+	for _, p := range b.PRs {
+		urls = append(urls, p.URL)
+		heads[p.URL] = p.Head
+	}
+	urls = append(urls, b.OpenPRURLs...)
+	for _, u := range urls {
+		trustedHead, trustedURL := heads[u]
 		pr, err := g.viewPR(ctx, u)
 		if err != nil {
 			return unknown(err)
@@ -255,7 +272,8 @@ func (g MergePRGate) blockerRefusal(ctx context.Context, b MergeBlocker, repo st
 			if !trustedURL {
 				continue
 			}
-			if repo == "" || repoOfPR(u) != repo || repoOfPR(pr.URL) != repo || pr.IsCrossRepository == nil || *pr.IsCrossRepository {
+			if repo == "" || repoOfPR(u) != repo || repoOfPR(pr.URL) != repo || pr.IsCrossRepository == nil || *pr.IsCrossRepository ||
+				trustedHead == "" || pr.HeadRefName != trustedHead {
 				return unknown(fmt.Errorf("merged pull request %s is not known to be this repository's own", u))
 			}
 			anyMerged = true
@@ -281,6 +299,7 @@ type ghPRRef struct {
 	State             string `json:"state"`
 	URL               string `json:"url"`
 	IsCrossRepository *bool  `json:"isCrossRepository"`
+	HeadRefName       string `json:"headRefName"`
 }
 
 // nonEmpty is list without blank or repeated entries, in order.
@@ -313,7 +332,7 @@ func (g MergePRGate) viewPR(ctx context.Context, url string) (ghPRRef, error) {
 	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
 		return ghPRRef{}, fmt.Errorf("%q is not a pull request address", url)
 	}
-	out, err := g.GH(ctx, "pr", "view", url, "--json", "number,state,url,isCrossRepository")
+	out, err := g.GH(ctx, "pr", "view", url, "--json", "number,state,url,isCrossRepository,headRefName")
 	if err != nil {
 		return ghPRRef{}, fmt.Errorf("gh pr view %s: %w", url, err)
 	}
