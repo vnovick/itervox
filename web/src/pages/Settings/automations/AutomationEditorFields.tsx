@@ -12,6 +12,7 @@ import {
 import { AutomationFilterFields } from './AutomationFilterFields';
 import { AutomationInstructionsPanel } from './AutomationInstructionsPanel';
 import { CronScheduleFields } from './CronScheduleFields';
+import { EnteredStateFieldsBlock } from './EnteredStateFieldsBlock';
 import { RateLimitedFieldsBlock } from './RateLimitedFieldsBlock';
 import { BlockersResolvedFieldsBlock } from './BlockersResolvedFieldsBlock';
 import { PREventFilterFields } from './PREventFilterFields';
@@ -159,31 +160,11 @@ export function AutomationEditorFields({
       </label>
 
       {isIssueEnteredState && (
-        <div>
-          <label htmlFor="automation-entered-state-select" className={fieldLabelCls}>
-            Entered State
-          </label>
-          <select
-            id="automation-entered-state-select"
-            aria-label="Entered State"
-            value={values.triggerState}
-            onChange={(event) => {
-              onTriggerStateChange(event.target.value);
-            }}
-            className={selectCls}
-          >
-            <option value="">Select state</option>
-            {availableStates.map((state) => (
-              <option key={state} value={state}>
-                {state}
-              </option>
-            ))}
-          </select>
-          <p className={helperTextCls}>
-            Itervox compares the previous observed issue state with the newly fetched state and
-            fires only when the issue enters this state.
-          </p>
-        </div>
+        <EnteredStateFieldsBlock
+          values={values}
+          availableStates={availableStates}
+          onTriggerStateChange={onTriggerStateChange}
+        />
       )}
 
       {isCron && (
