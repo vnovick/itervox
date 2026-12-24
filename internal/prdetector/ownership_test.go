@@ -38,7 +38,7 @@ func TestOpenPRLookupIgnoresUnrelatedPR(t *testing.T) {
 			{Body: "🔗 Pull request created: https://github.com/org/repo/pull/7", CreatedAt: &now},
 		},
 	}
-	pr, err := prdetector.Detect(context.Background(), issue)
+	pr, err := prdetector.DetectInRepo(context.Background(), issue, "")
 	require.NoError(t, err)
 	assert.Nil(t, pr, "A-1's PR must not be treated as B-1's")
 }
@@ -54,7 +54,7 @@ func TestOpenPRLookupAcceptsOwnPR(t *testing.T) {
 		Identifier:  "A-1",
 		Description: strPtr("Continue https://github.com/org/repo/pull/7"),
 	}
-	pr, err := prdetector.Detect(context.Background(), issue)
+	pr, err := prdetector.DetectInRepo(context.Background(), issue, "")
 	require.NoError(t, err)
 	require.NotNil(t, pr)
 	assert.Equal(t, "user/a-1-some-branch", pr.Branch)

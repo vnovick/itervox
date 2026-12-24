@@ -89,7 +89,7 @@ func TestDetect_FindsOpenPR(t *testing.T) {
 		Identifier:  "ENG-1",
 		Description: strPtr("See https://github.com/org/repo/pull/10"),
 	}
-	pr, err := prdetector.Detect(context.Background(), issue)
+	pr, err := prdetector.DetectInRepo(context.Background(), issue, "")
 	require.NoError(t, err)
 	require.NotNil(t, pr)
 	assert.Equal(t, "fix/eng-1", pr.Branch)
@@ -98,7 +98,7 @@ func TestDetect_FindsOpenPR(t *testing.T) {
 
 func TestDetect_NoPRURLsReturnsNil(t *testing.T) {
 	issue := domain.Issue{ID: "i1", Identifier: "ENG-1"}
-	pr, err := prdetector.Detect(context.Background(), issue)
+	pr, err := prdetector.DetectInRepo(context.Background(), issue, "")
 	require.NoError(t, err)
 	assert.Nil(t, pr)
 }
@@ -113,7 +113,7 @@ func TestDetect_MergedPRReturnsNil(t *testing.T) {
 		Identifier:  "ENG-2",
 		Description: strPtr("https://github.com/org/repo/pull/5"),
 	}
-	pr, err := prdetector.Detect(context.Background(), issue)
+	pr, err := prdetector.DetectInRepo(context.Background(), issue, "")
 	require.NoError(t, err)
 	assert.Nil(t, pr)
 }
@@ -137,7 +137,7 @@ func TestDetect_UsesLatestCommentURL(t *testing.T) {
 			{Body: "See https://github.com/org/repo/pull/2", CreatedAt: &now},
 		},
 	}
-	pr, err := prdetector.Detect(context.Background(), issue)
+	pr, err := prdetector.DetectInRepo(context.Background(), issue, "")
 	require.NoError(t, err)
 	require.NotNil(t, pr)
 	assert.Equal(t, "https://github.com/org/repo/pull/2", pr.URL)
@@ -272,20 +272,60 @@ func TestDetectSkipPassesOverSkippedBranches(t *testing.T) {
 		Description: strPtr("https://github.com/org/repo/pull/1"),
 		Comments:    []domain.Comment{{Body: "Pull request created: https://github.com/org/repo/pull/2", CreatedAt: &now}},
 	}
-	pr, err := prdetector.Detect(context.Background(), issue)
+	pr, err := prdetector.DetectInRepo(context.Background(), issue, "")
 	require.NoError(t, err)
 	require.NotNil(t, pr)
 	assert.Equal(t, "eng-4-fix-code", pr.Branch, "Detect alone takes the latest link")
 
 	skip := func(b string) bool { return b == "eng-4-fix-code" }
-	pr, err = prdetector.Detect(context.Background(), issue, skip)
+	pr, err = prdetector.DetectInRepo(context.Background(), issue, "", skip)
 	require.NoError(t, err)
 	require.NotNil(t, pr)
 	assert.Equal(t, "eng-4-fix", pr.Branch)
 	assert.Equal(t, "https://github.com/org/repo/pull/1", pr.URL)
 
 	issue.Description = nil
-	pr, err = prdetector.Detect(context.Background(), issue, skip)
+	pr, err = prdetector.DetectInRepo(context.Background(), issue, "", skip)
 	require.NoError(t, err)
 	assert.Nil(t, pr, "only the lower PR is linked: none")
+}
+
+// #398: a fork's open pull request is never the issue's.
+func TestCheckPR_ForkHeadReturnsNil(t *testing.T) {
+	ghPath := fakeGH(t, `{"state":"OPEN","headRefName":"fix/eng-1","body":"Fixes ENG-1","isCrossRepository":true}`)
+	t.Setenv("PATH", filepath.Dir(ghPath)+":"+os.Getenv("PATH"))
+	pr, err := prdetector.CheckPR(context.Background(), "https://github.com/org/repo/pull/42")
+	require.NoError(t, err)
+	assert.Nil(t, pr)
+}
+
+// #398: DetectInRepo passes over a link to another repository's pull
+// request without asking gh, and finds this repository's.
+func TestDetectInRepo_SkipsOtherRepositories(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls")
+	script := "#!/bin/sh\necho \"$3\" >> '" + log + "'\nprintf '%s' '{\"state\":\"OPEN\",\"headRefName\":\"fix/eng-1\",\"body\":\"Fixes ENG-1\"}'\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o755))
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	issue := domain.Issue{ID: "i1", Identifier: "ENG-1",
+		Description: strPtr("Ours: https://github.com/Org/Repo/pull/10 theirs: https://github.com/evil/repo/pull/11")}
+
+	pr, err := prdetector.DetectInRepo(context.Background(), issue, "org/repo")
+	require.NoError(t, err)
+	require.NotNil(t, pr)
+	assert.Equal(t, "https://github.com/Org/Repo/pull/10", pr.URL)
+	calls, _ := os.ReadFile(log)
+	assert.NotContains(t, string(calls), "evil", "another repository's PR is never looked up")
+
+	pr, err = prdetector.DetectInRepo(context.Background(), domain.Issue{ID: "i1", Identifier: "ENG-1",
+		Description: strPtr("https://github.com/evil/repo/pull/11")}, "org/repo")
+	require.NoError(t, err)
+	assert.Nil(t, pr)
+}
+
+func TestRepoOfPRURL(t *testing.T) {
+	assert.Equal(t, "org/repo", prdetector.RepoOfPRURL("https://github.com/Org/Repo/pull/3"))
+	assert.Empty(t, prdetector.RepoOfPRURL("https://github.com/org/repo/issues/3"))
+	assert.Empty(t, prdetector.RepoOfPRURL("http://github.com/org/repo/pull/3"))
+	assert.Empty(t, prdetector.RepoOfPRURL("https://example.com/org/repo/pull/3"))
 }

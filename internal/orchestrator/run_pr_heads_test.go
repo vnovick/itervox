@@ -67,7 +67,7 @@ func TestRunExitCarriesPRHeadsTheWorkerMeasured(t *testing.T) {
 	ghDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(ghDir, "gh"), []byte(`#!/bin/sh
 case "$*" in
-  "pr view `+prURL+` --json state,headRefName,body,isDraft,title") echo '{"state":"OPEN","headRefName":"`+branch+`","title":"ENG-1: fix","body":"","isDraft":false}' ;;
+  "pr view `+prURL+` --json state,headRefName,body,isDraft,title,isCrossRepository") echo '{"state":"OPEN","headRefName":"`+branch+`","title":"ENG-1: fix","body":"","isDraft":false}' ;;
 esac
 `), 0o755))
 	t.Setenv("PATH", ghDir+string(os.PathListSeparator)+os.Getenv("PATH"))

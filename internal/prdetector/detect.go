@@ -96,11 +96,13 @@ func PRNumber(url string) int {
 // Note: `gh pr view --json state` returns "OPEN" for both open and draft PRs;
 // draft status is exposed as a separate isDraft boolean field.
 type prViewJSON struct {
-	State       string `json:"state"`
-	HeadRefName string `json:"headRefName"`
-	Body        string `json:"body"`
-	IsDraft     bool   `json:"isDraft"`
-	Title       string `json:"title"`
+	State string `json:"state"`
+	// IsCrossRepository: the head is in a fork (#398: never the issue's).
+	IsCrossRepository bool   `json:"isCrossRepository"`
+	HeadRefName       string `json:"headRefName"`
+	Body              string `json:"body"`
+	IsDraft           bool   `json:"isDraft"`
+	Title             string `json:"title"`
 }
 
 // CheckPR calls `gh pr view <url> --json state,headRefName,body,isDraft,title`.
@@ -109,7 +111,7 @@ type prViewJSON struct {
 // (including draft PRs, which also report state "OPEN" with isDraft=true).
 func CheckPR(ctx context.Context, url string) (*PRContext, error) {
 	cmd := exec.CommandContext(ctx, "gh", "pr", "view", url,
-		"--json", "state,headRefName,body,isDraft,title")
+		"--json", "state,headRefName,body,isDraft,title,isCrossRepository")
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, nil //nolint:nilerr // gh failure is non-fatal — fall through to normal flow
@@ -119,6 +121,10 @@ func CheckPR(ctx context.Context, url string) (*PRContext, error) {
 		return nil, nil //nolint:nilerr
 	}
 	if v.State != "OPEN" {
+		return nil, nil
+	}
+	if v.IsCrossRepository {
+		// A fork's head is never the issue's working branch (#398).
 		return nil, nil
 	}
 	return &PRContext{
@@ -271,7 +277,22 @@ func sortEntriesByPos(entries []*prEntry) {
 	})
 }
 
-// Detect looks for an open PR that belongs to the issue.
+// RepoOfPRURL is the lower-cased "owner/repo" of a GitHub pull request
+// URL, "" when url is not one.
+func RepoOfPRURL(url string) string {
+	rest, ok := strings.CutPrefix(url, "https://github.com/")
+	if !ok {
+		return ""
+	}
+	owner, rest, _ := strings.Cut(rest, "/")
+	repo, rest, _ := strings.Cut(rest, "/")
+	if owner == "" || repo == "" || !strings.HasPrefix(rest, "pull/") {
+		return ""
+	}
+	return strings.ToLower(owner + "/" + repo)
+}
+
+// DetectInRepo looks for an open PR that belongs to the issue.
 // It parses PR URLs from the issue description and all comments, then checks
 // each URL (most-recently-sourced first) with CheckPR.
 // Returns the first open/draft PRContext the issue owns (OwnedByIssue), or
@@ -292,7 +313,14 @@ func sortEntriesByPos(entries []*prEntry) {
 // it reports, as if it were not linked: a stack split's lower pull request
 // (guardrails.lanes.split) names the issue too, yet is never the branch the
 // issue's next run continues.
-func Detect(ctx context.Context, issue domain.Issue, skip ...func(branch string) bool) (*PRContext, error) {
+//
+// repo ("owner/repo", any case) limits it to that repository's pull
+// requests: a link to another repository's pull request in the issue's
+// thread is passed over before gh is asked (#398: it is never recorded as
+// the issue's managed pull request). repo "" checks no repository. A fork's
+// head is never returned (CheckPR).
+func DetectInRepo(ctx context.Context, issue domain.Issue, repo string, skip ...func(branch string) bool) (*PRContext, error) {
+	repo = strings.ToLower(strings.TrimSpace(repo))
 	skipped := func(branch string) bool {
 		for _, fn := range skip {
 			if fn != nil && fn(branch) {
@@ -304,6 +332,11 @@ func Detect(ctx context.Context, issue domain.Issue, skip ...func(branch string)
 	urls := collectPRURLs(issue)
 	// Iterate in reverse so the most-recently-sourced URL is checked first.
 	for i := len(urls) - 1; i >= 0; i-- {
+		if repo != "" && RepoOfPRURL(urls[i]) != repo {
+			slog.Info("prdetector: passing over a pull request of another repository",
+				"issue_identifier", issue.Identifier, "pr_url", urls[i])
+			continue
+		}
 		pr, err := CheckPR(ctx, urls[i])
 		if err != nil {
 			slog.Debug("prdetector: CheckPR error (best-effort)", "url", urls[i], "error", err)

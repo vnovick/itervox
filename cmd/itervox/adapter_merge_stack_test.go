@@ -126,9 +126,14 @@ func TestAdapterMergeStackReadsTheOrchestrator(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pr_events.json")
 	ledger, err := json.Marshal(map[string]any{"managed_prs": map[string]any{
 		"https://github.com/o/r/pull/12": map[string]any{"pr_url": "https://github.com/o/r/pull/12", "issue_id": "id-2", "identifier": "ENG-2",
-			"branch": "eng-2-recorded", "since": time.Now().Add(-time.Hour), "recorded_at": time.Now()},
+			"branch": "eng-2-recorded", "since": time.Now().Add(-time.Hour), "recorded_at": time.Now(), "daemon_opened": true},
+		// A record from before #398 has no provenance: untrusted.
+		"https://github.com/o/r/pull/14": map[string]any{"pr_url": "https://github.com/o/r/pull/14", "issue_id": "id-2", "identifier": "ENG-2",
+			"since": time.Now().Add(-time.Hour), "recorded_at": time.Now()},
 		"https://github.com/o/r/pull/13": map[string]any{"pr_url": "https://github.com/o/r/pull/13", "issue_id": "id-3", "identifier": "ENG-3",
-			"branch": "eng-3-recorded", "since": time.Now().Add(-time.Hour), "recorded_at": time.Now()},
+			"branch": "eng-3-recorded", "since": time.Now().Add(-time.Hour), "recorded_at": time.Now(), "daemon_opened": true},
+		"https://github.com/o/r/pull/15": map[string]any{"pr_url": "https://github.com/o/r/pull/15", "issue_id": "id-3", "identifier": "ENG-3",
+			"branch": "eng-3-found", "since": time.Now().Add(-time.Hour), "recorded_at": time.Now(), "daemon_opened": false},
 	}})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, ledger, 0o600))
@@ -138,19 +143,20 @@ func TestAdapterMergeStackReadsTheOrchestrator(t *testing.T) {
 	done := make(chan struct{})
 	go func() { _ = orch.Run(ctx); close(done) }() // test driver
 	t.Cleanup(func() { cancel(); <-done })
-	require.Eventually(t, func() bool { return len(orch.ManagedPRs()) == 2 }, 3*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return len(orch.ManagedPRs()) == 4 }, 3*time.Second, 10*time.Millisecond)
 
 	a := &orchestratorAdapter{orch: orch, cfg: &config.Config{}, tr: mt} // cfg carries no terminal states: the orchestrator's count
 	got, err := a.MergeBlockers(context.Background(), "ENG-3")
 	require.NoError(t, err)
 	assert.Equal(t, []server.MergeBlocker{
-		{Identifier: "ENG-2", Branches: []string{"itervox/eng-2", "eng-2-recorded"}, StateKnown: true,
-			PRURLs: []string{"https://github.com/o/r/pull/12"}},
+		{Identifier: "ENG-2", Branches: []string{"itervox/eng-2"}, OpenBranches: []string{"eng-2-recorded"}, StateKnown: true,
+			PRURLs: []string{"https://github.com/o/r/pull/12"}, OpenPRURLs: []string{"https://github.com/o/r/pull/14"}},
 		{Identifier: "ENG-1", Branches: []string{"itervox/eng-1"}, StateKnown: true, Terminal: true},
 	}, got)
 	own, err := a.MergeOwnPR(context.Background(), "ENG-3")
 	require.NoError(t, err)
-	assert.Equal(t, server.MergeOwn{Branches: []string{"itervox/eng-3", "eng-3-recorded"}, PRURLs: []string{"https://github.com/o/r/pull/13"}}, own)
+	assert.Equal(t, server.MergeOwn{Branches: []string{"itervox/eng-3"}, PRURLs: []string{"https://github.com/o/r/pull/13"}}, own,
+		"only the daemon-named branch and the daemon-opened PR; recorded branches and found PRs never prove ownership")
 }
 
 // TestAdapterMergeFamily (#398): the branches of the parent and of the
@@ -260,7 +266,10 @@ Prompt.
 	assert.Contains(t, renderDoctorReport(report),
 		"WARNING: dependencies.stacked_prs is on and profile lander may call merge_pr, but agent.merge_pr.allowed_bases is empty")
 
-	report, _ = collectDoctorReport(write("  merge_pr:\n    allowed_bases: [\"stack/*\"]\n"))
+	report, cfg := collectDoctorReport(write("  merge_pr:\n    allowed_bases: [\"stack/*\"]\n"))
+	require.NotNil(t, cfg)
+	require.True(t, report.SchemaPassed, report.WorkflowError)
+	require.Equal(t, []string{"stack/*"}, cfg.Agent.MergePR.AllowedBases)
 	assert.Empty(t, report.MergePRUnbounded)
 	assert.NotContains(t, renderDoctorReport(report), "agent.merge_pr.allowed_bases is empty")
 }

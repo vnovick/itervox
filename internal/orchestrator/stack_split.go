@@ -81,11 +81,34 @@ func isStackSplitLowerBranch(branch, issueBranch string) bool {
 }
 
 // detectIssuePR is the open pull request a run of issue continues
-// (best-effort, prdetector.Detect): never the lower branch of a stack split
+// (best-effort, prdetector.DetectInRepo): never the lower branch of a stack split
 // of issueBranch, even when the split's top is gone.
-func detectIssuePR(ctx context.Context, issue domain.Issue, issueBranch string) *prdetector.PRContext {
-	pr, _ := prdetector.Detect(ctx, issue, func(b string) bool { return isStackSplitLowerBranch(b, issueBranch) })
+func detectIssuePR(ctx context.Context, issue domain.Issue, issueBranch, repo string) *prdetector.PRContext {
+	pr, _ := prdetector.DetectInRepo(ctx, issue, repo, func(b string) bool { return isStackSplitLowerBranch(b, issueBranch) })
 	return pr
+}
+
+// prRepo is the "owner/repo" pull requests of this project live in (#398):
+// the GitHub tracker's repository, else workspace.clone_url's on
+// github.com; "" when neither names one. Load-time config, no cfgMu.
+func prRepo(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	if strings.EqualFold(cfg.Tracker.Kind, "github") {
+		if owner, repo, ok := strings.Cut(strings.TrimSpace(cfg.Tracker.ProjectSlug), "/"); ok && owner != "" && repo != "" {
+			return strings.ToLower(owner + "/" + repo)
+		}
+	}
+	u := strings.TrimSuffix(strings.TrimSpace(cfg.Workspace.CloneURL), ".git")
+	for _, prefix := range []string{"https://github.com/", "git@github.com:", "ssh://git@github.com/"} {
+		if rest, ok := strings.CutPrefix(u, prefix); ok {
+			if owner, repo, ok := strings.Cut(rest, "/"); ok && owner != "" && repo != "" && !strings.Contains(repo, "/") {
+				return strings.ToLower(owner + "/" + repo)
+			}
+		}
+	}
+	return ""
 }
 
 // stackSplitRun is what a stack split needs beyond the daemon push.

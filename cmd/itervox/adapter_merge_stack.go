@@ -41,11 +41,12 @@ func (a *orchestratorAdapter) MergeBlockers(ctx context.Context, identifier stri
 	return mergeBlockersOf(refs, terminal, managed), nil
 }
 
-// MergeOwnPR implements server.MergeStackReader: the branches the daemon
-// itself names for the issue (itervox/<identifier> and the branches its
-// runs recorded) and the pull requests its runs recorded. A branch name
-// from the tracker is never used: on GitHub it comes from a comment
-// marker anyone can write.
+// MergeOwnPR implements server.MergeStackReader: the branch the daemon
+// itself names for the issue (itervox/<identifier>) and the pull requests
+// the daemon itself opened for it (ManagedPR.DaemonOpened). A branch name
+// from the tracker, a recorded branch, or a pull request merely found in
+// agent output or issue text is never used: each can come from a comment
+// or an agent.
 func (a *orchestratorAdapter) MergeOwnPR(_ context.Context, identifier string) (server.MergeOwn, error) {
 	if strings.TrimSpace(identifier) == "" {
 		return server.MergeOwn{}, errors.New("no issue named")
@@ -57,33 +58,41 @@ func (a *orchestratorAdapter) MergeOwnPR(_ context.Context, identifier string) (
 	return mergeOwnOf(identifier, managed), nil
 }
 
-// daemonBranches are the branches the daemon names for identifier: its
-// deterministic worktree branch and the branches its runs recorded with a
-// managed pull request.
-func daemonBranches(identifier string, managed []orchestrator.ManagedPR) []string {
-	out := []string{workspace.ResolveWorktreeBranch(nil, identifier)}
+// recordedBranches are the branches identifier's runs recorded with a
+// managed pull request, other than its daemon-named one: they may name
+// any branch (a PR found in the issue's text), so they only ever refuse.
+func recordedBranches(identifier string, managed []orchestrator.ManagedPR) []string {
+	own := workspace.ResolveWorktreeBranch(nil, identifier)
+	var out []string
 	for _, pr := range managed {
-		if strings.EqualFold(pr.Identifier, identifier) && pr.Branch != "" && !slices.Contains(out, pr.Branch) {
+		if strings.EqualFold(pr.Identifier, identifier) && pr.Branch != "" && pr.Branch != own && !slices.Contains(out, pr.Branch) {
 			out = append(out, pr.Branch)
 		}
 	}
 	return out
 }
 
-// managedURLs are the managed pull requests recorded for identifier.
-func managedURLs(identifier string, managed []orchestrator.ManagedPR) []string {
-	var out []string
+// managedURLs are the managed pull requests recorded for identifier: the
+// daemon-opened ones, and the others (found in agent output or issue
+// text, or recorded before #398).
+func managedURLs(identifier string, managed []orchestrator.ManagedPR) (daemonOpened, others []string) {
 	for _, pr := range managed {
-		if strings.EqualFold(pr.Identifier, identifier) {
-			out = append(out, pr.PRURL)
+		if !strings.EqualFold(pr.Identifier, identifier) {
+			continue
+		}
+		if pr.DaemonOpened {
+			daemonOpened = append(daemonOpened, pr.PRURL)
+		} else {
+			others = append(others, pr.PRURL)
 		}
 	}
-	return out
+	return daemonOpened, others
 }
 
 // mergeOwnOf is MergeOwnPR for identifier.
 func mergeOwnOf(identifier string, managed []orchestrator.ManagedPR) server.MergeOwn {
-	return server.MergeOwn{Branches: daemonBranches(identifier, managed), PRURLs: managedURLs(identifier, managed)}
+	opened, _ := managedURLs(identifier, managed)
+	return server.MergeOwn{Branches: []string{workspace.ResolveWorktreeBranch(nil, identifier)}, PRURLs: opened}
 }
 
 // mergeBlockersOf is MergeBlockers for the blockers the tracker read.
@@ -98,11 +107,13 @@ func mergeBlockersOf(refs []domain.BlockerRef, terminal []string, managed []orch
 			mb.Unknown = "is in another repository, so its pull requests and state cannot be read"
 		}
 		if mb.Identifier != "" && mb.Unknown == "" {
-			mb.Branches = daemonBranches(mb.Identifier, managed)
-			if tb := workspace.ResolveWorktreeBranch(b.BranchName, mb.Identifier); !slices.Contains(mb.Branches, tb) {
-				mb.OpenBranches = []string{tb}
+			mb.Branches = []string{workspace.ResolveWorktreeBranch(nil, mb.Identifier)}
+			for _, br := range append([]string{workspace.ResolveWorktreeBranch(b.BranchName, mb.Identifier)}, recordedBranches(mb.Identifier, managed)...) {
+				if !slices.Contains(mb.Branches, br) && !slices.Contains(mb.OpenBranches, br) {
+					mb.OpenBranches = append(mb.OpenBranches, br)
+				}
 			}
-			mb.PRURLs = managedURLs(mb.Identifier, managed)
+			mb.PRURLs, mb.OpenPRURLs = managedURLs(mb.Identifier, managed)
 		}
 		if mb.Unknown == "" && b.State != nil && strings.TrimSpace(*b.State) != "" {
 			mb.StateKnown = true

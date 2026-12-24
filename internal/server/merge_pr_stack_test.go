@@ -344,7 +344,7 @@ func TestMergePRBlockersFirstReadsManagedPullRequests(t *testing.T) {
 	b := eng2
 	b.PRURLs = []string{"https://github.com/o/r/pull/12"}
 	gate := MergePRGate{Policy: config.MergePRPolicy{BlockersFirst: true}, Identifier: "ENG-3", Stack: &fakeStack{blockers: []MergeBlocker{b}}}
-	view := "pr view https://github.com/o/r/pull/12 --json number,state,url"
+	view := "pr view https://github.com/o/r/pull/12 --json number,state,url,isCrossRepository"
 
 	m := withBase(blockerLists(`[]`, `[]`), "stack/root")
 	m[view] = fakeGHResponse{out: []byte(`{"number":12,"state":"OPEN"}`)}
@@ -353,8 +353,45 @@ func TestMergePRBlockersFirstReadsManagedPullRequests(t *testing.T) {
 	}
 
 	m = withBase(blockerLists(`[]`, `[]`), "stack/root")
-	m[view] = fakeGHResponse{out: []byte(`{"number":12,"state":"MERGED"}`)}
+	m[view] = fakeGHResponse{out: []byte(`{"number":12,"state":"MERGED","url":"https://github.com/o/r/pull/12","isCrossRepository":false}`)}
 	mustMerge(t, newRecordingGH(m), gate)
+
+	// Item 2: a daemon-opened PR merged from a fork, in another repository,
+	// or whose repository gh did not report is unknown, never merged.
+	for _, ans := range []string{
+		`{"number":12,"state":"MERGED","url":"https://github.com/o/r/pull/12","isCrossRepository":true}`,
+		`{"number":12,"state":"MERGED","url":"https://github.com/o/r/pull/12"}`,
+		`{"number":12,"state":"MERGED","url":"https://github.com/x/y/pull/12","isCrossRepository":false}`,
+		`{"number":12,"state":"MERGED","isCrossRepository":false}`,
+	} {
+		m = withBase(blockerLists(`[]`, `[]`), "stack/root")
+		m[view] = fakeGHResponse{out: []byte(ans)}
+		mustRefuse(t, newRecordingGH(m), gate, MergePRReasonBlockerUnknown)
+	}
+	other := eng2
+	other.PRURLs = []string{"https://github.com/x/y/pull/12"}
+	otherView := "pr view https://github.com/x/y/pull/12 --json number,state,url,isCrossRepository"
+	gate.Stack = &fakeStack{blockers: []MergeBlocker{other}}
+	m = withBase(blockerLists(`[]`, `[]`), "stack/root")
+	m[otherView] = fakeGHResponse{out: []byte(`{"number":12,"state":"MERGED","url":"https://github.com/x/y/pull/12","isCrossRepository":false}`)}
+	mustRefuse(t, newRecordingGH(m), gate, MergePRReasonBlockerUnknown)
+
+	// A PR the daemon did not open (found in agent output or issue text):
+	// open it refuses, merged it never counts.
+	found := eng2
+	found.Terminal = true // only the open PR can refuse
+	found.OpenPRURLs = []string{"https://github.com/o/r/pull/12"}
+	gate.Stack = &fakeStack{blockers: []MergeBlocker{found}}
+	m = withBase(blockerLists(`[]`, `[]`), "stack/root")
+	m[view] = fakeGHResponse{out: []byte(`{"number":12,"state":"OPEN","url":"https://github.com/o/r/pull/12","isCrossRepository":false}`)}
+	mustRefuse(t, newRecordingGH(m), gate, MergePRReasonBlockerOpen)
+	m = withBase(blockerLists(`[]`, `[]`), "stack/root")
+	m[view] = fakeGHResponse{out: []byte(`{"number":12,"state":"MERGED","url":"https://github.com/o/r/pull/12","isCrossRepository":false}`)}
+	found.Terminal = false
+	gate.Stack = &fakeStack{blockers: []MergeBlocker{found}}
+	if r := mustRefuse(t, newRecordingGH(m), gate, MergePRReasonBlockerOpen); !strings.Contains(r, "no merged pull request") {
+		t.Errorf("reason = %q; a found PR merged must not count", r)
+	}
 }
 
 // A blocker with no pull request (or only closed ones) counts as open
@@ -374,7 +411,7 @@ func TestMergePRBlockersFirstBlockerWithoutPullRequest(t *testing.T) {
 	closed.PRURLs = []string{"https://github.com/o/r/pull/13"}
 	gate.Stack = &fakeStack{blockers: []MergeBlocker{closed}}
 	m := withBase(blockerLists(`[]`, `[]`), "stack/root")
-	m["pr view https://github.com/o/r/pull/13 --json number,state,url"] = fakeGHResponse{out: []byte(`{"number":13,"state":"CLOSED"}`)}
+	m["pr view https://github.com/o/r/pull/13 --json number,state,url,isCrossRepository"] = fakeGHResponse{out: []byte(`{"number":13,"state":"CLOSED"}`)}
 	mustRefuse(t, newRecordingGH(m), gate, MergePRReasonBlockerOpen)
 }
 
@@ -401,13 +438,13 @@ func TestMergePRBlockersFirstFailsClosed(t *testing.T) {
 			"pr list --head=itervox/eng-2 --state merged --json number,state,url,isCrossRepository --limit 100": {out: []byte(`not json`)}}},
 		"managed view fails": {stack: &fakeStack{blockers: []MergeBlocker{{Identifier: "ENG-2", Branches: []string{"itervox/eng-2"}, StateKnown: true, Terminal: true, PRURLs: []string{"https://github.com/o/r/pull/9"}}}},
 			ident: "ENG-3", lists: blockerLists(`[]`, `[{"number":8,"state":"MERGED","isCrossRepository":false}]`), extra: map[string]fakeGHResponse{
-				"pr view https://github.com/o/r/pull/9 --json number,state,url": {err: errors.New("gh: 404")}}},
+				"pr view https://github.com/o/r/pull/9 --json number,state,url,isCrossRepository": {err: errors.New("gh: 404")}}},
 		"managed state odd": {stack: &fakeStack{blockers: []MergeBlocker{{Identifier: "ENG-2", Branches: []string{"itervox/eng-2"}, StateKnown: true, Terminal: true, PRURLs: []string{"https://github.com/o/r/pull/9"}}}},
 			ident: "ENG-3", lists: blockerLists(`[]`, `[{"number":8,"state":"MERGED","isCrossRepository":false}]`), extra: map[string]fakeGHResponse{
-				"pr view https://github.com/o/r/pull/9 --json number,state,url": {out: []byte(`{"number":9,"state":""}`)}}},
+				"pr view https://github.com/o/r/pull/9 --json number,state,url,isCrossRepository": {out: []byte(`{"number":9,"state":""}`)}}},
 		"managed address not a URL": {stack: &fakeStack{blockers: []MergeBlocker{{Identifier: "ENG-2", Branches: []string{"itervox/eng-2"}, StateKnown: true, Terminal: true, PRURLs: []string{"--repo=x/y"}}}},
 			ident: "ENG-3", lists: blockerLists(`[]`, `[{"number":8,"state":"MERGED","isCrossRepository":false}]`), extra: map[string]fakeGHResponse{
-				"pr view --repo=x/y --json number,state,url": {out: []byte(`{"number":9,"state":"MERGED"}`)}}},
+				"pr view --repo=x/y --json number,state,url,isCrossRepository": {out: []byte(`{"number":9,"state":"MERGED"}`)}}},
 		"blocker state unknown": {stack: &fakeStack{blockers: []MergeBlocker{{Identifier: "ENG-2", Branches: []string{"itervox/eng-2"}}}},
 			ident: "ENG-3", lists: blockerLists(`[]`, `[]`)},
 	}
@@ -518,7 +555,12 @@ func TestMergePROwnBranchMatchRefusesForkHeads(t *testing.T) {
 	}
 	gate.Stack = &fakeStack{blockers: []MergeBlocker{done}, own: &MergeOwn{Branches: []string{"itervox/eng-3"}, PRURLs: []string{"https://github.com/o/r/pull/7"}}}
 	m := withBase(blockerLists(`[]`, `[]`), "stack/root")
+	// Item 3: a daemon-opened URL does not excuse a fork's head either.
 	m[stackViewOwnKey] = fakeGHResponse{out: []byte(`{"labels":[],"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","state":"OPEN","url":"https://github.com/o/r/pull/7","baseRefName":"stack/root","headRefName":"itervox/eng-3","isCrossRepository":true}`)}
+	mustRefuse(t, newRecordingGH(m), gate, MergePRReasonNotIssuesPR)
+	// A daemon-opened URL on this repository's head of another name is the issue's.
+	gate.Stack = &fakeStack{blockers: []MergeBlocker{done}, own: &MergeOwn{Branches: []string{"itervox/eng-x"}, PRURLs: []string{"https://github.com/o/r/pull/7"}}}
+	m = withBase(blockerLists(`[]`, `[]`), "stack/root")
 	mustMerge(t, newRecordingGH(m), gate)
 }
 

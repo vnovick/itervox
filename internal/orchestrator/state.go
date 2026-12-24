@@ -479,6 +479,11 @@ type RunEntry struct {
 	PendingInputResume bool
 	BranchName         string // actual resolved branch used for the worktree (may differ from issue.BranchName when a PR branch was used)
 	PRURL              string // URL of the PR created or continued during this run (empty if none)
+	// PRDaemonOpened: the daemon itself opened PRURL in this run (a stack
+	// split's top, `itervox run`'s PR, push: daemon's PR), not an agent or
+	// a link found in the issue's text (#398: only such a PR proves an
+	// issue's ownership for merge_pr).
+	PRDaemonOpened bool
 	// HeadSHA is the PR branch head on the remote when the run exited (#173),
 	// set on a success exit that carries PRURL and, with pr_lanes configured,
 	// on every exit of a run that had a worktree branch (#389); empty when

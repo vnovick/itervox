@@ -43,6 +43,12 @@ type ManagedPR struct {
 	OpenedHeadSHA string `json:"opened_head_sha,omitempty"`
 	// RecordedAt is when a run last recorded the PR.
 	RecordedAt time.Time `json:"recorded_at"`
+	// DaemonOpened: a run recorded the PR as one the daemon itself opened
+	// (RunEntry.PRDaemonOpened), never set from a link found in agent
+	// output or issue text. Sticky once set; a record from before #398
+	// loads false (untrusted). merge_pr's ownership and blockers_first let
+	// only such a PR allow a merge (#398).
+	DaemonOpened bool `json:"daemon_opened,omitempty"`
 }
 
 // PREventAutomation is the compiled form of a PR-event automation rule.
@@ -398,6 +404,7 @@ func recordManagedPR(state *State, live, exit *RunEntry, now time.Time) (isNew b
 	if exit.BranchName != "" {
 		pr.Branch = exit.BranchName
 	}
+	pr.DaemonOpened = pr.DaemonOpened || exit.PRDaemonOpened
 	pr.RecordedAt = now
 	state.ManagedPRs[exit.PRURL] = pr
 	if live != nil && live.TriggerType == config.AutomationTriggerPRSynchronized && live.AutomationID != "" && exit.HeadSHA != "" {

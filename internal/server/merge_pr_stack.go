@@ -63,11 +63,11 @@ type MergeBlocker struct {
 	// Identifier is "" when the tracker reported none.
 	Identifier string
 	// Branches are the blocker's branches a merged pull request may count
-	// from: its deterministic worktree branch and the branches its runs
-	// recorded, never a name anyone can write on the tracker.
+	// from: its deterministic worktree branch, never a name anyone can
+	// write on the tracker or an agent can report.
 	Branches []string
-	// OpenBranches are further names the tracker gives for its branch;
-	// they are searched for an open pull request only (which refuses),
+	// OpenBranches are further names for its branch (the tracker's, the
+	// ones its runs recorded); they are searched for an open pull request only (which refuses),
 	// never for a merged one (which would allow).
 	OpenBranches []string
 	// Unknown, when set, is why the blocker cannot be judged (a blocker in
@@ -77,15 +77,19 @@ type MergeBlocker struct {
 	// state is one of tracker.terminal_states.
 	StateKnown bool
 	Terminal   bool
-	// PRURLs are the blocker's managed pull requests (the ones its runs
-	// recorded).
+	// PRURLs are the blocker's managed pull requests the daemon itself
+	// opened: merged (from this repository, not a fork) they count.
 	PRURLs []string
+	// OpenPRURLs are its other managed pull requests (found in agent
+	// output or issue text, or recorded before #398): open they refuse,
+	// merged they never count.
+	OpenPRURLs []string
 }
 
 // MergeOwn is what makes a pull request the issue's own: the branches the
-// daemon itself names for it (its deterministic worktree branch and the
-// branches its runs recorded, never a name anyone can write on the
-// tracker) and the pull requests its runs recorded.
+// daemon itself names for it (its deterministic worktree branch, never a
+// name anyone can write on the tracker or an agent can report) and the
+// pull requests the daemon itself opened for it.
 type MergeOwn struct {
 	Branches []string
 	PRURLs   []string
@@ -129,7 +133,7 @@ func (g MergePRGate) stackRefusal(ctx context.Context, base, prURL, head string,
 		}
 	}
 	if p.BlockersFirst {
-		if r := g.blockersFirstRefusal(ctx); r != "" {
+		if r := g.blockersFirstRefusal(ctx, prURL); r != "" {
 			return r
 		}
 	}
@@ -146,10 +150,15 @@ func (g MergePRGate) ownPRRefusal(ctx context.Context, prURL, head string, cross
 	if err != nil {
 		return MergePRReasonNotIssuesPR + ": " + g.Identifier + " could not be read: " + truncateForReason(err.Error())
 	}
+	// A fork's head, or one gh did not report, is never the issue's,
+	// whatever matches.
+	if crossRepo == nil || *crossRepo {
+		return MergePRReasonNotIssuesPR + ":" + reasonBase(head) + " (its head is not known to be in this repository)"
+	}
 	if prURL != "" && slices.Contains(own.PRURLs, prURL) {
 		return ""
 	}
-	if head != "" && crossRepo != nil && !*crossRepo {
+	if head != "" {
 		for _, b := range own.Branches {
 			if b = strings.TrimSpace(b); b != "" && (head == b || head == b+"-code" || head == b+"-pipeline") {
 				return ""
@@ -173,13 +182,13 @@ func (g MergePRGate) sameParentRefusal(ctx context.Context, base string) string 
 	return ""
 }
 
-func (g MergePRGate) blockersFirstRefusal(ctx context.Context) string {
+func (g MergePRGate) blockersFirstRefusal(ctx context.Context, prURL string) string {
 	blockers, err := g.Stack.MergeBlockers(ctx, g.Identifier)
 	if err != nil {
 		return MergePRReasonBlockerUnknown + ": " + truncateForReason(err.Error())
 	}
 	for _, b := range blockers {
-		if r := g.blockerRefusal(ctx, b); r != "" {
+		if r := g.blockerRefusal(ctx, b, repoOfPR(prURL)); r != "" {
 			return r
 		}
 	}
@@ -189,7 +198,7 @@ func (g MergePRGate) blockersFirstRefusal(ctx context.Context) string {
 // blockerRefusal judges one blocker: any open pull request (managed, or
 // on its branch) refuses; a merged one and none open allows; without a
 // merged one the blocker must be done.
-func (g MergePRGate) blockerRefusal(ctx context.Context, b MergeBlocker) string {
+func (g MergePRGate) blockerRefusal(ctx context.Context, b MergeBlocker, repo string) string {
 	id := strings.TrimSpace(b.Identifier)
 	if id == "" {
 		return MergePRReasonBlockerUnknown + ": a blocker has no identifier, so its pull requests cannot be found"
@@ -229,7 +238,12 @@ func (g MergePRGate) blockerRefusal(ctx context.Context, b MergeBlocker) string 
 			}
 		}
 	}
-	for _, u := range b.PRURLs {
+	// Recorded pull requests: any open one refuses. A merged one counts
+	// only when the daemon opened it, it is in the repository of the pull
+	// request being merged, and gh reports its head is not a fork's;
+	// a daemon-opened one merged that fails those is unknown.
+	for _, u := range append(slices.Clone(b.PRURLs), b.OpenPRURLs...) {
+		trustedURL := slices.Contains(b.PRURLs, u)
 		pr, err := g.viewPR(ctx, u)
 		if err != nil {
 			return unknown(err)
@@ -238,6 +252,12 @@ func (g MergePRGate) blockerRefusal(ctx context.Context, b MergeBlocker) string 
 		case "OPEN":
 			return MergePRReasonBlockerOpen + ":" + id + " #" + fmt.Sprint(pr.Number)
 		case "MERGED":
+			if !trustedURL {
+				continue
+			}
+			if repo == "" || repoOfPR(u) != repo || repoOfPR(pr.URL) != repo || pr.IsCrossRepository == nil || *pr.IsCrossRepository {
+				return unknown(fmt.Errorf("merged pull request %s is not known to be this repository's own", u))
+			}
 			anyMerged = true
 		case "CLOSED":
 		default:
@@ -293,7 +313,7 @@ func (g MergePRGate) viewPR(ctx context.Context, url string) (ghPRRef, error) {
 	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
 		return ghPRRef{}, fmt.Errorf("%q is not a pull request address", url)
 	}
-	out, err := g.GH(ctx, "pr", "view", url, "--json", "number,state,url")
+	out, err := g.GH(ctx, "pr", "view", url, "--json", "number,state,url,isCrossRepository")
 	if err != nil {
 		return ghPRRef{}, fmt.Errorf("gh pr view %s: %w", url, err)
 	}
@@ -322,6 +342,20 @@ func (g MergePRGate) baseStillRefusal(ctx context.Context, pr int, base string) 
 		return MergePRReasonBaseNotAllowed + ":" + reasonBase(v.BaseRefName) + " (the base changed while merge_pr checked " + reasonBase(base) + ")"
 	}
 	return ""
+}
+
+// repoOfPR is the lower-cased "https://host/owner/repo" of a pull request
+// URL (".../owner/repo/pull/N"), "" when url is not one.
+func repoOfPR(url string) string {
+	i := strings.LastIndex(url, "/pull/")
+	if i <= 0 || !strings.HasPrefix(url, "https://") {
+		return ""
+	}
+	repo := url[:i]
+	if strings.Count(strings.TrimPrefix(repo, "https://"), "/") != 2 {
+		return ""
+	}
+	return strings.ToLower(repo)
 }
 
 func reasonBase(base string) string {
