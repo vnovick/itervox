@@ -27,3 +27,24 @@ const FamilyMaxChildren = 250
 type FamilyReader interface {
 	FetchIssueFamily(ctx context.Context, identifier string) (domain.IssueFamily, error)
 }
+
+// ErrBlockersUnsupported is returned by a BlockerReader that forwards to
+// an adapter which cannot read an issue's blockers completely.
+var ErrBlockersUnsupported = errors.New("tracker: this tracker cannot read an issue's complete blocker list")
+
+// BlockerReader is an optional interface implemented by tracker adapters
+// that can read an issue's blockers completely, for a decision that must
+// not rest on a partial list (#398: merge_pr's
+// agent.merge_pr.blockers_first). Unlike the blockers on a fetched issue,
+// whose relation lists may be cut at a page, FetchIssueBlockers returns
+// every blocker with its state or an error: a relation list with more
+// pages, any error in the answer, or a blocker whose state could not be
+// read. A blocker the adapter can name but not read (GitHub: one in
+// another repository) is returned with Origin domain.BlockerOriginCrossRepo
+// and no state.
+//
+// It reads the tracker now (never a cached copy): call it off the event
+// loop.
+type BlockerReader interface {
+	FetchIssueBlockers(ctx context.Context, identifier string) ([]domain.BlockerRef, error)
+}

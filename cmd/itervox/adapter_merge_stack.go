@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vnovick/itervox/internal/domain"
@@ -16,19 +17,18 @@ import (
 var _ server.MergeStackReader = (*orchestratorAdapter)(nil)
 
 // MergeBlockers implements server.MergeStackReader (agent.merge_pr
-// .blockers_first, #398): the issue's blockers as the tracker reports them
-// now, each with the branch its worktree uses, whether its state is
-// terminal, and the managed pull requests its runs recorded.
+// .blockers_first, #398): the issue's blockers from the tracker's complete
+// blocker read (tracker.BlockerReader; a tracker without one is an
+// error, never "no blockers"), each with whether its state is terminal,
+// the managed pull requests its runs recorded, and its branches.
 func (a *orchestratorAdapter) MergeBlockers(ctx context.Context, identifier string) ([]server.MergeBlocker, error) {
-	if a.tr == nil {
-		return nil, errors.New("no tracker")
+	br, ok := a.tr.(tracker.BlockerReader)
+	if !ok || a.tr == nil {
+		return nil, tracker.ErrBlockersUnsupported
 	}
-	issue, err := a.tr.FetchIssueByIdentifier(ctx, identifier)
+	refs, err := br.FetchIssueBlockers(ctx, identifier)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", identifier, err)
-	}
-	if issue == nil || !strings.EqualFold(issue.Identifier, identifier) {
-		return nil, fmt.Errorf("read %s: the tracker returned another issue", identifier)
+		return nil, fmt.Errorf("read the blockers of %s: %w", identifier, err)
 	}
 	var terminal []string
 	var managed []orchestrator.ManagedPR
@@ -38,57 +38,73 @@ func (a *orchestratorAdapter) MergeBlockers(ctx context.Context, identifier stri
 	} else if a.cfg != nil {
 		terminal = a.cfg.Tracker.TerminalStates
 	}
-	return mergeBlockersOf(*issue, terminal, managed), nil
+	return mergeBlockersOf(refs, terminal, managed), nil
 }
 
-// MergeOwnPR implements server.MergeStackReader: the issue's branch, as
-// its worktree names it, and the managed pull requests its runs recorded.
-func (a *orchestratorAdapter) MergeOwnPR(ctx context.Context, identifier string) (server.MergeOwn, error) {
-	if a.tr == nil {
-		return server.MergeOwn{}, errors.New("no tracker")
-	}
-	issue, err := a.tr.FetchIssueByIdentifier(ctx, identifier)
-	if err != nil {
-		return server.MergeOwn{}, fmt.Errorf("read %s: %w", identifier, err)
-	}
-	if issue == nil || !strings.EqualFold(issue.Identifier, identifier) {
-		return server.MergeOwn{}, fmt.Errorf("read %s: the tracker returned another issue", identifier)
+// MergeOwnPR implements server.MergeStackReader: the branches the daemon
+// itself names for the issue (itervox/<identifier> and the branches its
+// runs recorded) and the pull requests its runs recorded. A branch name
+// from the tracker is never used: on GitHub it comes from a comment
+// marker anyone can write.
+func (a *orchestratorAdapter) MergeOwnPR(_ context.Context, identifier string) (server.MergeOwn, error) {
+	if strings.TrimSpace(identifier) == "" {
+		return server.MergeOwn{}, errors.New("no issue named")
 	}
 	var managed []orchestrator.ManagedPR
 	if a.orch != nil {
 		managed = a.orch.ManagedPRs()
 	}
-	return mergeOwnOf(*issue, managed), nil
+	return mergeOwnOf(identifier, managed), nil
 }
 
-// mergeOwnOf is MergeOwnPR for an issue the tracker returned.
-func mergeOwnOf(issue domain.Issue, managed []orchestrator.ManagedPR) server.MergeOwn {
-	own := server.MergeOwn{Branch: workspace.ResolveWorktreeBranch(issue.BranchName, issue.Identifier)}
+// daemonBranches are the branches the daemon names for identifier: its
+// deterministic worktree branch and the branches its runs recorded with a
+// managed pull request.
+func daemonBranches(identifier string, managed []orchestrator.ManagedPR) []string {
+	out := []string{workspace.ResolveWorktreeBranch(nil, identifier)}
 	for _, pr := range managed {
-		if strings.EqualFold(pr.Identifier, issue.Identifier) {
-			own.PRURLs = append(own.PRURLs, pr.PRURL)
+		if strings.EqualFold(pr.Identifier, identifier) && pr.Branch != "" && !slices.Contains(out, pr.Branch) {
+			out = append(out, pr.Branch)
 		}
 	}
-	return own
+	return out
 }
 
-// mergeBlockersOf is MergeBlockers for an issue the tracker returned.
-func mergeBlockersOf(issue domain.Issue, terminal []string, managedPRs []orchestrator.ManagedPR) []server.MergeBlocker {
-	managed := map[string][]string{}
-	for _, pr := range managedPRs {
-		managed[pr.Identifier] = append(managed[pr.Identifier], pr.PRURL)
+// managedURLs are the managed pull requests recorded for identifier.
+func managedURLs(identifier string, managed []orchestrator.ManagedPR) []string {
+	var out []string
+	for _, pr := range managed {
+		if strings.EqualFold(pr.Identifier, identifier) {
+			out = append(out, pr.PRURL)
+		}
 	}
-	out := make([]server.MergeBlocker, 0, len(issue.BlockedBy))
-	for _, b := range issue.BlockedBy {
+	return out
+}
+
+// mergeOwnOf is MergeOwnPR for identifier.
+func mergeOwnOf(identifier string, managed []orchestrator.ManagedPR) server.MergeOwn {
+	return server.MergeOwn{Branches: daemonBranches(identifier, managed), PRURLs: managedURLs(identifier, managed)}
+}
+
+// mergeBlockersOf is MergeBlockers for the blockers the tracker read.
+func mergeBlockersOf(refs []domain.BlockerRef, terminal []string, managed []orchestrator.ManagedPR) []server.MergeBlocker {
+	out := make([]server.MergeBlocker, 0, len(refs))
+	for _, b := range refs {
 		mb := server.MergeBlocker{}
 		if b.Identifier != nil {
 			mb.Identifier = strings.TrimSpace(*b.Identifier)
 		}
-		if mb.Identifier != "" {
-			mb.Branch = workspace.ResolveWorktreeBranch(b.BranchName, mb.Identifier)
-			mb.PRURLs = managed[mb.Identifier]
+		if b.Origin == domain.BlockerOriginCrossRepo {
+			mb.Unknown = "is in another repository, so its pull requests and state cannot be read"
 		}
-		if b.State != nil && strings.TrimSpace(*b.State) != "" {
+		if mb.Identifier != "" && mb.Unknown == "" {
+			mb.Branches = daemonBranches(mb.Identifier, managed)
+			if tb := workspace.ResolveWorktreeBranch(b.BranchName, mb.Identifier); !slices.Contains(mb.Branches, tb) {
+				mb.OpenBranches = []string{tb}
+			}
+			mb.PRURLs = managedURLs(mb.Identifier, managed)
+		}
+		if mb.Unknown == "" && b.State != nil && strings.TrimSpace(*b.State) != "" {
 			mb.StateKnown = true
 			mb.Terminal = domain.IsTerminalState(*b.State, terminal)
 		}

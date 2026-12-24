@@ -253,3 +253,19 @@ func (r *remoteTasks) FetchIssueFamily(ctx context.Context, identifier string) (
 	}
 	return fr.FetchIssueFamily(ctx, identifier)
 }
+
+var _ tracker.BlockerReader = (*remoteTasks)(nil)
+
+// FetchIssueBlockers implements tracker.BlockerReader: a local task's
+// blockers are read from its file; the tracker's issues from the tracker
+// (tracker.ErrBlockersUnsupported when it cannot read them completely).
+func (r *remoteTasks) FetchIssueBlockers(ctx context.Context, identifier string) ([]domain.BlockerRef, error) {
+	if r.OwnsLocalTask(identifier) {
+		return r.tasks.FetchIssueBlockers(ctx, identifier)
+	}
+	br, ok := r.main.(tracker.BlockerReader)
+	if !ok {
+		return nil, tracker.ErrBlockersUnsupported
+	}
+	return br.FetchIssueBlockers(ctx, identifier)
+}

@@ -358,6 +358,9 @@ func (g MergePRGate) MergeResult(ctx context.Context, pr int) (MergePRResult, er
 	if g.MatchHeadCommit != "" || len(g.Policy.RequiredChecks) > 0 {
 		fields += ",headRefOid"
 	}
+	if g.Policy.BlockersFirst || g.Policy.SameParent {
+		fields += ",isCrossRepository" // the ownership check (#398)
+	}
 	out, err := g.GH(ctx, "pr", "view", fmt.Sprint(pr), "--json", fields)
 	if err != nil {
 		return MergePRResult{}, fmt.Errorf("gh pr view: %w", err)
@@ -373,6 +376,8 @@ func (g MergePRGate) MergeResult(ctx context.Context, pr int) (MergePRResult, er
 		BaseRefName      string `json:"baseRefName"`
 		HeadRefName      string `json:"headRefName"`
 		HeadRefOid       string `json:"headRefOid"`
+		// IsCrossRepository is nil when not asked for or not reported.
+		IsCrossRepository *bool `json:"isCrossRepository"`
 	}
 	if err := json.Unmarshal(out, &view); err != nil {
 		return MergePRResult{}, fmt.Errorf("parse gh pr view: %w", err)
@@ -406,7 +411,7 @@ func (g MergePRGate) MergeResult(ctx context.Context, pr int) (MergePRResult, er
 
 	// agent.merge_pr.same_parent and blockers_first (#398), read from the
 	// tracker and the forge now.
-	if reason := g.stackRefusal(ctx, view.BaseRefName, view.URL, view.HeadRefName); reason != "" {
+	if reason := g.stackRefusal(ctx, view.BaseRefName, view.URL, view.HeadRefName, view.IsCrossRepository); reason != "" {
 		return refuse(reason)
 	}
 

@@ -353,3 +353,16 @@ func TestMemoryTrackerFindCommentByKey(t *testing.T) {
 	require.True(t, found)
 	assert.Equal(t, created.ID, got.ID, "lookup must return the comment the create produced")
 }
+
+// TestMemoryTrackerFetchIssueBlockers (#398): the in-memory BlockedBy.
+func TestMemoryTrackerFetchIssueBlockers(t *testing.T) {
+	b := "ENG-1"
+	m := tracker.NewMemoryTracker([]domain.Issue{{ID: "2", Identifier: "ENG-2", BlockedBy: []domain.BlockerRef{{Identifier: &b}}}}, nil, nil)
+	refs, err := m.FetchIssueBlockers(context.Background(), "ENG-2")
+	if err != nil || len(refs) != 1 || *refs[0].Identifier != "ENG-1" {
+		t.Fatalf("refs %v err %v", refs, err)
+	}
+	if _, err := m.FetchIssueBlockers(context.Background(), "ENG-404"); err == nil {
+		t.Fatal("a missing issue must be an error")
+	}
+}

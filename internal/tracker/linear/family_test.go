@@ -70,3 +70,64 @@ func TestLinearFetchIssueFamilyFailsClosed(t *testing.T) {
 		})
 	}
 }
+
+func blockersAnswer(inv, children map[string]any) map[string]any {
+	issue := map[string]any{"id": "u3", "identifier": "ENG-3"}
+	if inv != nil {
+		issue["inverseRelations"] = inv
+	}
+	if children != nil {
+		issue["children"] = children
+	}
+	return map[string]any{"data": map[string]any{"issue": issue}}
+}
+
+var (
+	noMore = map[string]any{"hasNextPage": false}
+	more   = map[string]any{"hasNextPage": true}
+)
+
+// TestLinearFetchIssueBlockers (#398): one query by identifier; "blocks"
+// inverse relations and sub-issues, with their states and branches.
+func TestLinearFetchIssueBlockers(t *testing.T) {
+	srv, seen := captureServer(t, blockersAnswer(
+		map[string]any{"nodes": []any{
+			map[string]any{"type": "blocks", "issue": map[string]any{"id": "u2", "identifier": "ENG-2", "branchName": "eng-2-x", "state": map[string]any{"name": "In Review"}}},
+			map[string]any{"type": "related", "issue": map[string]any{"id": "u9", "identifier": "ENG-9", "state": map[string]any{"name": "Todo"}}},
+		}, "pageInfo": noMore},
+		map[string]any{"nodes": []any{map[string]any{"id": "u4", "identifier": "ENG-4", "state": map[string]any{"name": "Done"}}}, "pageInfo": noMore},
+	))
+	refs, err := linear.NewClient(linear.ClientConfig{APIKey: "k", Endpoint: srv.URL}).FetchIssueBlockers(context.Background(), "ENG-3")
+	require.NoError(t, err)
+	assert.Equal(t, linear.QueryIssueBlockers, (*seen)[0]["query"])
+	require.Len(t, refs, 2)
+	assert.Equal(t, "ENG-2", *refs[0].Identifier)
+	assert.Equal(t, "In Review", *refs[0].State)
+	assert.Equal(t, "eng-2-x", *refs[0].BranchName)
+	assert.Equal(t, "ENG-4", *refs[1].Identifier)
+}
+
+// A list with more pages, an error, a blocker without state, or another
+// issue's answer is an error, never a partial list.
+func TestLinearFetchIssueBlockersFailsClosed(t *testing.T) {
+	ok := map[string]any{"nodes": []any{}, "pageInfo": noMore}
+	cases := map[string]map[string]any{
+		"relations have more":   blockersAnswer(map[string]any{"nodes": []any{}, "pageInfo": more}, ok),
+		"children have more":    blockersAnswer(ok, map[string]any{"nodes": []any{}, "pageInfo": more}),
+		"no relations":          blockersAnswer(nil, ok),
+		"no children":           blockersAnswer(ok, nil),
+		"relations no pageinfo": blockersAnswer(map[string]any{"nodes": []any{}}, ok),
+		"blocker without state": blockersAnswer(map[string]any{"nodes": []any{
+			map[string]any{"type": "blocks", "issue": map[string]any{"id": "u2", "identifier": "ENG-2"}}}, "pageInfo": noMore}, ok),
+		"partial errors": {"data": blockersAnswer(ok, ok)["data"], "errors": []any{map[string]any{"message": "inverseRelations: forbidden"}}},
+		"other issue":    {"data": map[string]any{"issue": map[string]any{"identifier": "ENG-9", "inverseRelations": ok, "children": ok}}},
+		"no issue":       {"data": map[string]any{"issue": nil}},
+	}
+	for name, resp := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv, _ := captureServer(t, resp)
+			_, err := linear.NewClient(linear.ClientConfig{APIKey: "k", Endpoint: srv.URL}).FetchIssueBlockers(context.Background(), "ENG-3")
+			assert.Error(t, err)
+		})
+	}
+}

@@ -229,16 +229,74 @@ func TestWithTasksForwardsIssueFamily(t *testing.T) {
 		assert.Len(t, fl.asked, 1, "stored=%v: and costs no tracker read", stored)
 	}
 
-	// A store over an adapter without the read says so.
+	// Over an adapter without the reads (bare, and under the store), the
+	// answer is unsupported, never "no parent" or "no blockers".
 	gh := github.NewClient(github.ClientConfig{APIKey: "x", ProjectSlug: "o/r"})
-	tasks := local.New(local.Config{Dir: t.TempDir(), Prefix: local.TaskPrefix, ActiveStates: []string{"Todo"}, TerminalStates: []string{"Done"}})
-	joined := local.WithTasks(noFamily{gh}, tasks)
-	_, err := joined.(tracker.FamilyReader).FetchIssueFamily(ctx, "#3")
-	assert.ErrorIs(t, err, tracker.ErrFamilyUnsupported)
+	for _, stored := range []bool{false, true} {
+		var tr tracker.Tracker = noReads{gh}
+		if stored {
+			st, _, err := store.Wrap(noReads{gh}, store.Config{Path: filepath.Join(t.TempDir(), "g.json"), SyncInterval: time.Minute})
+			require.NoError(t, err)
+			_, err = st.(tracker.FamilyReader).FetchIssueFamily(ctx, "#3")
+			require.ErrorIs(t, err, tracker.ErrFamilyUnsupported, "the store itself")
+			_, err = st.(tracker.BlockerReader).FetchIssueBlockers(ctx, "#3")
+			require.ErrorIs(t, err, tracker.ErrBlockersUnsupported, "the store itself")
+			tr = st
+		}
+		tasks := local.New(local.Config{Dir: t.TempDir(), Prefix: local.TaskPrefix, ActiveStates: []string{"Todo"}, TerminalStates: []string{"Done"}})
+		joined := local.WithTasks(tr, tasks)
+		_, err := joined.(tracker.FamilyReader).FetchIssueFamily(ctx, "#3")
+		assert.ErrorIs(t, err, tracker.ErrFamilyUnsupported, "stored=%v", stored)
+		_, err = joined.(tracker.BlockerReader).FetchIssueBlockers(ctx, "#3")
+		assert.ErrorIs(t, err, tracker.ErrBlockersUnsupported, "stored=%v", stored)
+	}
 }
 
-// noFamily hides the GitHub client's FamilyReader but keeps the rest of
-// the remote base.
-type noFamily struct{ *github.Client }
+// noReads hides the GitHub client's FamilyReader and BlockerReader but
+// keeps the rest of the remote base.
+type noReads struct{ *github.Client }
 
-func (noFamily) FetchIssueFamily() {}
+func (noReads) FetchIssueFamily()   {}
+func (noReads) FetchIssueBlockers() {}
+
+// familyBlockersLinear answers the complete blocker read from a fixture.
+type familyBlockersLinear struct {
+	*linear.Client
+	asked []string
+}
+
+func (f *familyBlockersLinear) FetchIssueBlockers(_ context.Context, identifier string) ([]domain.BlockerRef, error) {
+	f.asked = append(f.asked, identifier)
+	b, st := "ENG-2", "Todo"
+	return []domain.BlockerRef{{Identifier: &b, State: &st}}, nil
+}
+
+// TestWithTasksForwardsIssueBlockers (#398): the complete blocker read
+// goes to the tracker (through the store, never its stored copy) for the
+// tracker's issues, and to the task file for a local task.
+func TestWithTasksForwardsIssueBlockers(t *testing.T) {
+	ctx := context.Background()
+	for _, stored := range []bool{false, true} {
+		fl := &familyBlockersLinear{Client: linear.NewClient(linear.ClientConfig{APIKey: "x", ProjectSlug: "p"})}
+		var tr tracker.Tracker = fl
+		if stored {
+			ls, _, err := store.Wrap(fl, store.Config{Path: filepath.Join(t.TempDir(), "l.json"), SyncInterval: time.Minute})
+			require.NoError(t, err)
+			tr = ls
+		}
+		tasks := local.New(local.Config{Dir: t.TempDir(), Prefix: local.TaskPrefix, ActiveStates: []string{"Todo"}, TerminalStates: []string{"Done"}})
+		joined := local.WithTasks(tr, tasks)
+		br := joined.(tracker.BlockerReader)
+		refs, err := br.FetchIssueBlockers(ctx, "ENG-3")
+		require.NoError(t, err)
+		require.Len(t, refs, 1, "stored=%v", stored)
+		assert.Equal(t, []string{"ENG-3"}, fl.asked, "stored=%v", stored)
+
+		task, err := joined.(local.TaskCreator).CreateLocalTask(ctx, "A task", "", "Todo")
+		require.NoError(t, err)
+		refs, err = br.FetchIssueBlockers(ctx, task.Identifier)
+		require.NoError(t, err)
+		assert.Empty(t, refs, "stored=%v: a task with no blocked_by", stored)
+		assert.Len(t, fl.asked, 1, "stored=%v: and costs no tracker read", stored)
+	}
+}

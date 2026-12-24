@@ -2,15 +2,18 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vnovick/itervox/internal/agent/agenttest"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/orchestrator"
@@ -34,15 +37,17 @@ func (f *familyTracker) FetchIssueFamily(_ context.Context, identifier string) (
 }
 
 // TestAdapterMergeBlockers (#398): the blockers come from the tracker's
-// read of the issue, each with the branch its worktree uses (the
-// tracker's branch name, else itervox/<identifier>), whether it is
-// terminal, and its managed pull requests.
+// complete blocker read, each with whether it is terminal, its managed
+// pull requests and its branches: the ones the daemon names (itervox/
+// <identifier>, the branches its runs recorded) may show a merged pull
+// request, a branch name from the tracker may only show an open one.
 func TestAdapterMergeBlockers(t *testing.T) {
 	issue := domain.Issue{ID: "3", Identifier: "ENG-3", Title: "layer 3", State: "Todo", BlockedBy: []domain.BlockerRef{
 		{Identifier: sp("ENG-2"), State: sp("In Review"), BranchName: sp("eng-2-layer")},
 		{Identifier: sp("ENG-1"), State: sp("Done")},
 		{State: sp("Todo")},
 		{Identifier: sp("ENG-9")},
+		{Identifier: sp("x/y#4"), Origin: domain.BlockerOriginCrossRepo},
 	}}
 	mt := tracker.NewMemoryTracker([]domain.Issue{issue}, []string{"Todo"}, []string{"Done"})
 	cfg := &config.Config{Tracker: config.TrackerConfig{ActiveStates: []string{"Todo"}, TerminalStates: []string{"Done"}}}
@@ -50,43 +55,102 @@ func TestAdapterMergeBlockers(t *testing.T) {
 	got, err := a.MergeBlockers(context.Background(), "ENG-3")
 	require.NoError(t, err)
 	assert.Equal(t, []server.MergeBlocker{
-		{Identifier: "ENG-2", Branch: "eng-2-layer", StateKnown: true},
-		{Identifier: "ENG-1", Branch: "itervox/eng-1", StateKnown: true, Terminal: true},
+		{Identifier: "ENG-2", Branches: []string{"itervox/eng-2"}, OpenBranches: []string{"eng-2-layer"}, StateKnown: true},
+		{Identifier: "ENG-1", Branches: []string{"itervox/eng-1"}, StateKnown: true, Terminal: true},
 		{StateKnown: true},
-		{Identifier: "ENG-9", Branch: "itervox/eng-9"},
+		{Identifier: "ENG-9", Branches: []string{"itervox/eng-9"}},
+		{Identifier: "x/y#4", Unknown: "is in another repository, so its pull requests and state cannot be read"},
 	}, got)
 
 	_, err = a.MergeBlockers(context.Background(), "ENG-404")
 	assert.Error(t, err, "an issue the tracker cannot read is an error")
-	_, err = (&orchestratorAdapter{cfg: cfg, tr: otherIssueTracker{mt}}).MergeBlockers(context.Background(), "ENG-3")
-	assert.Error(t, err, "an answer about another issue is no answer")
+	_, err = (&orchestratorAdapter{cfg: cfg, tr: noBlockerReader{mt}}).MergeBlockers(context.Background(), "ENG-3")
+	assert.ErrorIs(t, err, tracker.ErrBlockersUnsupported, "a tracker without a complete blocker read is an error, never no blockers")
 	_, err = (&orchestratorAdapter{}).MergeBlockers(context.Background(), "ENG-3")
 	assert.Error(t, err)
 
 	own, err := a.MergeOwnPR(context.Background(), "ENG-3")
 	require.NoError(t, err)
-	assert.Equal(t, server.MergeOwn{Branch: "itervox/eng-3"}, own)
-	_, err = (&orchestratorAdapter{cfg: cfg, tr: otherIssueTracker{mt}}).MergeOwnPR(context.Background(), "ENG-3")
+	assert.Equal(t, server.MergeOwn{Branches: []string{"itervox/eng-3"}}, own)
+	_, err = a.MergeOwnPR(context.Background(), " ")
 	assert.Error(t, err)
-	_, err = a.MergeOwnPR(context.Background(), "ENG-404")
-	assert.Error(t, err)
-
-	withPRs := mergeBlockersOf(issue, []string{"Done"}, []orchestrator.ManagedPR{
-		{PRURL: "https://github.com/o/r/pull/12", Identifier: "ENG-2"},
-		{PRURL: "https://github.com/o/r/pull/99", Identifier: "ENG-3"},
-	})
-	assert.Equal(t, []string{"https://github.com/o/r/pull/12"}, withPRs[0].PRURLs)
-	assert.Empty(t, withPRs[1].PRURLs)
-	assert.Equal(t, server.MergeOwn{Branch: "itervox/eng-3", PRURLs: []string{"https://github.com/o/r/pull/99"}},
-		mergeOwnOf(issue, []orchestrator.ManagedPR{{PRURL: "https://github.com/o/r/pull/12", Identifier: "ENG-2"},
-			{PRURL: "https://github.com/o/r/pull/99", Identifier: "ENG-3"}}))
 }
 
-// otherIssueTracker answers every by-identifier read with another issue.
-type otherIssueTracker struct{ *tracker.MemoryTracker }
+// S1: the issue's own branches never come from the tracker. On GitHub a
+// branch name is a comment marker anyone can write; one naming another
+// layer's branch must not make that layer's pull request the issue's.
+func TestAdapterMergeOwnPRIgnoresTrackerBranchNames(t *testing.T) {
+	issue := domain.Issue{ID: "3", Identifier: "#3", Title: "layer 3", State: "Todo", BranchName: sp("itervox/4")}
+	mt := tracker.NewMemoryTracker([]domain.Issue{issue}, []string{"Todo"}, []string{"Done"})
+	a := &orchestratorAdapter{cfg: &config.Config{}, tr: mt}
+	own, err := a.MergeOwnPR(context.Background(), "#3")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"itervox/3"}, own.Branches)
 
-func (otherIssueTracker) FetchIssueByIdentifier(context.Context, string) (*domain.Issue, error) {
-	return &domain.Issue{ID: "9", Identifier: "ENG-9"}, nil
+	// Through the gate: another layer's pull request (head itervox/4) is
+	// refused as not the issue's.
+	gh := func(_ context.Context, args ...string) ([]byte, error) {
+		switch strings.Join(args, " ") {
+		case "pr view 7 --json labels,mergeable,mergeStateStatus,state,url,baseRefName,headRefName,isCrossRepository":
+			return []byte(`{"labels":[],"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","state":"OPEN","url":"https://github.com/o/r/pull/7","baseRefName":"stack/root","headRefName":"itervox/4","isCrossRepository":false}`), nil
+		}
+		return nil, errors.New("unexpected gh call: " + strings.Join(args, " "))
+	}
+	res, err := server.MergePRGate{Strategy: "squash", Policy: config.MergePRPolicy{BlockersFirst: true}, Identifier: "#3", Stack: a, GH: gh}.
+		MergeResult(context.Background(), 7)
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(res.Reason, server.MergePRReasonNotIssuesPR), "reason %q", res.Reason)
+}
+
+// noBlockerReader is a memory tracker without the complete blocker read.
+type noBlockerReader struct{ *tracker.MemoryTracker }
+
+func (noBlockerReader) FetchIssueBlockers() {}
+
+// TestAdapterMergeStackReadsTheOrchestrator: with a running orchestrator,
+// the terminal states are its own and the managed pull requests (and the
+// branches they were recorded on) are the ones its ledger holds.
+func TestAdapterMergeStackReadsTheOrchestrator(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Tracker.ActiveStates = []string{"Todo", "In Review"}
+	cfg.Tracker.TerminalStates = []string{"Shipped"}
+	cfg.Polling.IntervalMs = 50
+	issues := []domain.Issue{
+		{ID: "id-2", Identifier: "ENG-2", Title: "layer 2", State: "In Review"},
+		{ID: "id-3", Identifier: "ENG-3", Title: "layer 3", State: "Todo", BlockedBy: []domain.BlockerRef{
+			{Identifier: sp("ENG-2"), State: sp("In Review")},
+			{Identifier: sp("ENG-1"), State: sp("Shipped")},
+		}},
+	}
+	mt := tracker.NewMemoryTracker(issues, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	path := filepath.Join(t.TempDir(), "pr_events.json")
+	ledger, err := json.Marshal(map[string]any{"managed_prs": map[string]any{
+		"https://github.com/o/r/pull/12": map[string]any{"pr_url": "https://github.com/o/r/pull/12", "issue_id": "id-2", "identifier": "ENG-2",
+			"branch": "eng-2-recorded", "since": time.Now().Add(-time.Hour), "recorded_at": time.Now()},
+		"https://github.com/o/r/pull/13": map[string]any{"pr_url": "https://github.com/o/r/pull/13", "issue_id": "id-3", "identifier": "ENG-3",
+			"branch": "eng-3-recorded", "since": time.Now().Add(-time.Hour), "recorded_at": time.Now()},
+	}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, ledger, 0o600))
+	orch := orchestrator.New(cfg, mt, &agenttest.FakeRunner{}, nil)
+	orch.SetPREventsFile(path)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	done := make(chan struct{})
+	go func() { _ = orch.Run(ctx); close(done) }() // test driver
+	t.Cleanup(func() { cancel(); <-done })
+	require.Eventually(t, func() bool { return len(orch.ManagedPRs()) == 2 }, 3*time.Second, 10*time.Millisecond)
+
+	a := &orchestratorAdapter{orch: orch, cfg: &config.Config{}, tr: mt} // cfg carries no terminal states: the orchestrator's count
+	got, err := a.MergeBlockers(context.Background(), "ENG-3")
+	require.NoError(t, err)
+	assert.Equal(t, []server.MergeBlocker{
+		{Identifier: "ENG-2", Branches: []string{"itervox/eng-2", "eng-2-recorded"}, StateKnown: true,
+			PRURLs: []string{"https://github.com/o/r/pull/12"}},
+		{Identifier: "ENG-1", Branches: []string{"itervox/eng-1"}, StateKnown: true, Terminal: true},
+	}, got)
+	own, err := a.MergeOwnPR(context.Background(), "ENG-3")
+	require.NoError(t, err)
+	assert.Equal(t, server.MergeOwn{Branches: []string{"itervox/eng-3", "eng-3-recorded"}, PRURLs: []string{"https://github.com/o/r/pull/13"}}, own)
 }
 
 // TestAdapterMergeFamily (#398): the branches of the parent and of the
@@ -160,4 +224,43 @@ func TestDoctorMergePRWarningFromWorkflow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"stack/*"}, cfg.Agent.MergePR.AllowedBases)
 	assert.Empty(t, mergePRUnboundedProfiles(cfg))
+}
+
+// TestDoctorReportShowsTheMergePRWarning: the warning reaches the doctor
+// report and its rendered text, and is absent once allowed_bases is set.
+func TestDoctorReportShowsTheMergePRWarning(t *testing.T) {
+	t.Setenv(config.UserSettingsEnv, "off")
+	write := func(mergePR string) string {
+		dir := t.TempDir()
+		wf := filepath.Join(dir, "WORKFLOW.md")
+		require.NoError(t, os.WriteFile(wf, []byte(`---
+itervox_schema_version: 2
+tracker:
+  kind: linear
+  api_key: test-token
+  endpoint: http://127.0.0.1:1/graphql
+  project_slug: eng
+  active_states: ["Todo"]
+  terminal_states: ["Done"]
+dependencies:
+  stacked_prs: true
+agent:
+`+mergePR+`  profiles:
+    lander:
+      command: claude
+      allowed_actions: [merge_pr]
+`+testProfileFileFields(t, dir, "lander")+`---
+
+Prompt.
+`), 0o644))
+		return wf
+	}
+	report, _ := collectDoctorReport(write(""))
+	assert.Equal(t, []string{"lander"}, report.MergePRUnbounded)
+	assert.Contains(t, renderDoctorReport(report),
+		"WARNING: dependencies.stacked_prs is on and profile lander may call merge_pr, but agent.merge_pr.allowed_bases is empty")
+
+	report, _ = collectDoctorReport(write("  merge_pr:\n    allowed_bases: [\"stack/*\"]\n"))
+	assert.Empty(t, report.MergePRUnbounded)
+	assert.NotContains(t, renderDoctorReport(report), "agent.merge_pr.allowed_bases is empty")
 }

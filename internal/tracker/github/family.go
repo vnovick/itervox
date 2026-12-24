@@ -27,6 +27,14 @@ func (c *Client) FetchIssueFamily(ctx context.Context, identifier string) (domai
 	if err != nil {
 		var nf *tracker.NotFoundError
 		if errors.As(err, &nf) {
+			// GitHub answers 404 both for "no parent" and for an issue that
+			// is gone, transferred or out of reach: it is no parent only
+			// when the issue itself reads as this repository's.
+			if _, raw, ierr := c.fetchSingleIssueRaw(ctx, number); ierr != nil {
+				return domain.IssueFamily{}, fmt.Errorf("github_issue_family: %s has no readable parent and could not be read itself: %w", identifier, ierr)
+			} else if !c.isOwnIssue(raw, number) {
+				return domain.IssueFamily{}, fmt.Errorf("github_issue_family: %s answered as another repository's issue", identifier)
+			}
 			return domain.IssueFamily{}, nil
 		}
 		return domain.IssueFamily{}, fmt.Errorf("github_issue_family: read the parent of %s: %w", identifier, err)
@@ -67,6 +75,9 @@ func (c *Client) FetchIssueFamily(ctx context.Context, identifier string) (domai
 				return domain.IssueFamily{}, err
 			}
 			fam.Children = append(fam.Children, child)
+			if len(fam.Children) > tracker.FamilyMaxChildren {
+				return domain.IssueFamily{}, fmt.Errorf("github_issue_family: %s has more than %d sub-issues", parent.Identifier, tracker.FamilyMaxChildren)
+			}
 		}
 		if len(items) < pageSize {
 			return fam, nil
@@ -91,4 +102,60 @@ func (c *Client) familyMember(raw map[string]any) (domain.FamilyMember, error) {
 		return domain.FamilyMember{}, errors.New("github_issue_family: an issue has no repository")
 	}
 	return domain.FamilyMember{Identifier: strings.TrimSuffix(repo, "/") + "#" + num}, nil
+}
+
+var _ tracker.BlockerReader = (*Client)(nil)
+
+// maxMergeBlockers bounds the blockers FetchIssueBlockers reads; more is
+// an error.
+const maxMergeBlockers = 50
+
+// FetchIssueBlockers implements tracker.BlockerReader: the issue is read
+// now, its "Blocked by" references are parsed as for BlockedBy, and each
+// blocker in this repository is read for its state (any read failing, or
+// answering with another repository's issue, is an error). A reference to
+// another repository's issue is returned with Origin
+// domain.BlockerOriginCrossRepo and no state.
+func (c *Client) FetchIssueBlockers(ctx context.Context, identifier string) ([]domain.BlockerRef, error) {
+	number := strings.TrimPrefix(strings.TrimSpace(identifier), "#")
+	if _, err := strconv.Atoi(number); err != nil || number == "" {
+		return nil, fmt.Errorf("github_issue_blockers: %q is not an issue number", identifier)
+	}
+	_, raw, err := c.fetchSingleIssueRaw(ctx, number)
+	if err != nil {
+		return nil, fmt.Errorf("github_issue_blockers: read %s: %w", identifier, err)
+	}
+	if !c.isOwnIssue(raw, number) {
+		return nil, fmt.Errorf("github_issue_blockers: %s answered as another repository's issue", identifier)
+	}
+	refs, cross := extractBlockerRefs(raw)
+	if len(refs)+len(cross) > maxMergeBlockers {
+		return nil, fmt.Errorf("github_issue_blockers: %s names more than %d blockers", identifier, maxMergeBlockers)
+	}
+	out := make([]domain.BlockerRef, 0, len(refs)+len(cross))
+	for _, r := range refs {
+		if r.ID == nil {
+			return nil, fmt.Errorf("github_issue_blockers: a blocker of %s has no number", identifier)
+		}
+		issue, braw, err := c.fetchSingleIssueRaw(ctx, *r.ID)
+		if err != nil {
+			return nil, fmt.Errorf("github_issue_blockers: read blocker #%s: %w", *r.ID, err)
+		}
+		if issue == nil || !c.isOwnIssue(braw, *r.ID) {
+			return nil, fmt.Errorf("github_issue_blockers: blocker #%s answered as another repository's issue", *r.ID)
+		}
+		if issue.State != "" {
+			st := issue.State
+			r.State = &st
+		}
+		if issue.URL != nil {
+			r.URL = issue.URL
+		}
+		out = append(out, r)
+	}
+	for _, x := range cross {
+		ident := x
+		out = append(out, domain.BlockerRef{Identifier: &ident, Origin: domain.BlockerOriginCrossRepo})
+	}
+	return out, nil
 }

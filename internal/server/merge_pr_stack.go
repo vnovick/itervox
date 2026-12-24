@@ -62,8 +62,17 @@ type MergeStackReader interface {
 type MergeBlocker struct {
 	// Identifier is "" when the tracker reported none.
 	Identifier string
-	// Branch is the branch the blocker's worktree uses ("" when unknown).
-	Branch string
+	// Branches are the blocker's branches a merged pull request may count
+	// from: its deterministic worktree branch and the branches its runs
+	// recorded, never a name anyone can write on the tracker.
+	Branches []string
+	// OpenBranches are further names the tracker gives for its branch;
+	// they are searched for an open pull request only (which refuses),
+	// never for a merged one (which would allow).
+	OpenBranches []string
+	// Unknown, when set, is why the blocker cannot be judged (a blocker in
+	// another repository): the merge is refused with blocker_unknown.
+	Unknown string
 	// StateKnown: the tracker reported the blocker's state; Terminal: that
 	// state is one of tracker.terminal_states.
 	StateKnown bool
@@ -73,11 +82,13 @@ type MergeBlocker struct {
 	PRURLs []string
 }
 
-// MergeOwn is what makes a pull request the issue's own: its branch (the
-// one its worktree uses) and the pull requests its runs recorded.
+// MergeOwn is what makes a pull request the issue's own: the branches the
+// daemon itself names for it (its deterministic worktree branch and the
+// branches its runs recorded, never a name anyone can write on the
+// tracker) and the pull requests its runs recorded.
 type MergeOwn struct {
-	Branch string
-	PRURLs []string
+	Branches []string
+	PRURLs   []string
 }
 
 // MergeFamily is an issue's place under its parent, as merge_pr's
@@ -94,7 +105,7 @@ type MergeFamily struct {
 // request must be the issue's own (the request names any PR number, and
 // the issue's blockers and parent speak only for its own), then
 // same_parent, then blockers_first. "" when they allow (or are off).
-func (g MergePRGate) stackRefusal(ctx context.Context, base, prURL, head string) string {
+func (g MergePRGate) stackRefusal(ctx context.Context, base, prURL, head string, crossRepo *bool) string {
 	p := g.Policy
 	if !p.SameParent && !p.BlockersFirst {
 		return ""
@@ -109,7 +120,7 @@ func (g MergePRGate) stackRefusal(ctx context.Context, base, prURL, head string)
 		}
 		return MergePRReasonBlockerUnknown + why + "blockers"
 	}
-	if r := g.ownPRRefusal(ctx, prURL, head); r != "" {
+	if r := g.ownPRRefusal(ctx, prURL, head, crossRepo); r != "" {
 		return r
 	}
 	if p.SameParent {
@@ -125,11 +136,12 @@ func (g MergePRGate) stackRefusal(ctx context.Context, base, prURL, head string)
 	return ""
 }
 
-// ownPRRefusal refuses a pull request that is not the issue's: its head
-// branch is neither the issue's branch nor a stack split's -code /
-// -pipeline branch of it, and its URL is not one the issue's runs
-// recorded.
-func (g MergePRGate) ownPRRefusal(ctx context.Context, prURL, head string) string {
+// ownPRRefusal refuses a pull request that is not the issue's: its URL is
+// not one the issue's runs recorded, and its head is not in this
+// repository on one of the issue's branches (or a stack split's -code /
+// -pipeline branch of one). A fork's head of the same name is not the
+// issue's; nor is a head whose repository gh did not report.
+func (g MergePRGate) ownPRRefusal(ctx context.Context, prURL, head string, crossRepo *bool) string {
 	own, err := g.Stack.MergeOwnPR(ctx, g.Identifier)
 	if err != nil {
 		return MergePRReasonNotIssuesPR + ": " + g.Identifier + " could not be read: " + truncateForReason(err.Error())
@@ -137,9 +149,12 @@ func (g MergePRGate) ownPRRefusal(ctx context.Context, prURL, head string) strin
 	if prURL != "" && slices.Contains(own.PRURLs, prURL) {
 		return ""
 	}
-	if b := strings.TrimSpace(own.Branch); b != "" && head != "" &&
-		(head == b || head == b+"-code" || head == b+"-pipeline") {
-		return ""
+	if head != "" && crossRepo != nil && !*crossRepo {
+		for _, b := range own.Branches {
+			if b = strings.TrimSpace(b); b != "" && (head == b || head == b+"-code" || head == b+"-pipeline") {
+				return ""
+			}
+		}
 	}
 	return MergePRReasonNotIssuesPR + ":" + reasonBase(head) + " (not a pull request of " + g.Identifier + ")"
 }
@@ -179,24 +194,41 @@ func (g MergePRGate) blockerRefusal(ctx context.Context, b MergeBlocker) string 
 	if id == "" {
 		return MergePRReasonBlockerUnknown + ": a blocker has no identifier, so its pull requests cannot be found"
 	}
-	if strings.TrimSpace(b.Branch) == "" {
+	if b.Unknown != "" {
+		return MergePRReasonBlockerUnknown + ":" + id + " " + b.Unknown
+	}
+	trusted := nonEmpty(b.Branches)
+	if len(trusted) == 0 {
 		return MergePRReasonBlockerUnknown + ":" + id + " has no branch, so its pull requests cannot be found"
 	}
 	unknown := func(err error) string {
 		return MergePRReasonBlockerUnknown + ":" + id + ": " + truncateForReason(err.Error())
 	}
-	open, err := g.listPRs(ctx, b.Branch, "open")
-	if err != nil {
-		return unknown(err)
+	// Any open pull request on any name of its branch refuses, a fork's
+	// included.
+	for _, br := range nonEmpty(append(slices.Clone(trusted), b.OpenBranches...)) {
+		open, err := g.listPRs(ctx, br, "open", 1)
+		if err != nil {
+			return unknown(err)
+		}
+		if len(open) > 0 {
+			return MergePRReasonBlockerOpen + ":" + id + " #" + fmt.Sprint(open[0].Number)
+		}
 	}
-	if len(open) > 0 {
-		return MergePRReasonBlockerOpen + ":" + id + " #" + fmt.Sprint(open[0].Number)
+	// A merged one counts only from this repository, on a branch the
+	// daemon names.
+	anyMerged := false
+	for _, br := range trusted {
+		merged, err := g.listPRs(ctx, br, "merged", 100)
+		if err != nil {
+			return unknown(err)
+		}
+		for _, pr := range merged {
+			if pr.IsCrossRepository != nil && !*pr.IsCrossRepository {
+				anyMerged = true
+			}
+		}
 	}
-	merged, err := g.listPRs(ctx, b.Branch, "merged")
-	if err != nil {
-		return unknown(err)
-	}
-	anyMerged := len(merged) > 0
 	for _, u := range b.PRURLs {
 		pr, err := g.viewPR(ctx, u)
 		if err != nil {
@@ -225,15 +257,28 @@ func (g MergePRGate) blockerRefusal(ctx context.Context, b MergeBlocker) string 
 }
 
 type ghPRRef struct {
-	Number int    `json:"number"`
-	State  string `json:"state"`
-	URL    string `json:"url"`
+	Number            int    `json:"number"`
+	State             string `json:"state"`
+	URL               string `json:"url"`
+	IsCrossRepository *bool  `json:"isCrossRepository"`
 }
 
-// listPRs lists the pull requests whose head is branch, in state.
-func (g MergePRGate) listPRs(ctx context.Context, branch, state string) ([]ghPRRef, error) {
+// nonEmpty is list without blank or repeated entries, in order.
+func nonEmpty(list []string) []string {
+	var out []string
+	for _, s := range list {
+		if s = strings.TrimSpace(s); s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// listPRs lists up to limit pull requests whose head is branch, in state.
+func (g MergePRGate) listPRs(ctx context.Context, branch, state string, limit int) ([]ghPRRef, error) {
 	// --head=<branch> in one argument: a branch name never reads as a flag.
-	out, err := g.GH(ctx, "pr", "list", "--head="+branch, "--state", state, "--json", "number,state,url", "--limit", "1")
+	out, err := g.GH(ctx, "pr", "list", "--head="+branch, "--state", state, "--json", "number,state,url,isCrossRepository",
+		"--limit", fmt.Sprint(limit))
 	if err != nil {
 		return nil, fmt.Errorf("gh pr list --head %s: %w", branch, err)
 	}
@@ -270,7 +315,10 @@ func (g MergePRGate) baseStillRefusal(ctx context.Context, pr int, base string) 
 	var v struct {
 		BaseRefName string `json:"baseRefName"`
 	}
-	if err := json.Unmarshal(out, &v); err != nil || v.BaseRefName != base {
+	if err := json.Unmarshal(out, &v); err != nil {
+		return MergePRReasonBaseNotAllowed + ":(unknown) the base read again could not be parsed: " + truncateForReason(err.Error())
+	}
+	if v.BaseRefName != base {
 		return MergePRReasonBaseNotAllowed + ":" + reasonBase(v.BaseRefName) + " (the base changed while merge_pr checked " + reasonBase(base) + ")"
 	}
 	return ""
@@ -387,8 +435,11 @@ func (g MergePRGate) checkRuns(ctx context.Context, sha string) ([]ghCheckRun, e
 			TotalCount *int         `json:"total_count"`
 			CheckRuns  []ghCheckRun `json:"check_runs"`
 		}
-		if err := json.Unmarshal(out, &resp); err != nil || resp.TotalCount == nil {
-			return nil, fmt.Errorf("read check runs: unexpected answer")
+		if err := json.Unmarshal(out, &resp); err != nil {
+			return nil, fmt.Errorf("read check runs: %w", err)
+		}
+		if resp.TotalCount == nil {
+			return nil, fmt.Errorf("read check runs: the answer has no total_count")
 		}
 		for _, r := range resp.CheckRuns {
 			if r.HeadSHA != sha {
@@ -420,8 +471,11 @@ func (g MergePRGate) commitStatuses(ctx context.Context, sha string) ([]ghCommit
 			TotalCount *int             `json:"total_count"`
 			Statuses   []ghCommitStatus `json:"statuses"`
 		}
-		if err := json.Unmarshal(out, &resp); err != nil || resp.TotalCount == nil {
-			return nil, fmt.Errorf("read commit statuses: unexpected answer")
+		if err := json.Unmarshal(out, &resp); err != nil {
+			return nil, fmt.Errorf("read commit statuses: %w", err)
+		}
+		if resp.TotalCount == nil {
+			return nil, fmt.Errorf("read commit statuses: the answer has no total_count")
 		}
 		if resp.SHA != sha {
 			return nil, fmt.Errorf("read commit statuses: the answer is for another commit")

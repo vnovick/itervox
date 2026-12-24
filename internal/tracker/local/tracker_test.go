@@ -555,3 +555,20 @@ func TestCreatedFallsBackToFirstSeenModTime(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(data), "created:", "the fallback is never written to the file")
 }
+
+// TestLocalTrackerFetchIssueBlockers (#398): the complete blocker read is
+// the file's blocked_by with each blocker's state now; a missing blocker
+// file has no state; a missing issue is an error.
+func TestLocalTrackerFetchIssueBlockers(t *testing.T) {
+	ctx := context.Background()
+	tr, dir := newTestTracker(t)
+	writeRaw(t, filepath.Join(dir, "ITX-1.md"), "---\ntitle: Base\nstate: In Review\n---\n")
+	writeRaw(t, filepath.Join(dir, "ITX-2.md"), "---\ntitle: Depends\nstate: Todo\nblocked_by: [ITX-1, ITX-9]\n---\n")
+	refs, err := tr.FetchIssueBlockers(ctx, "ITX-2")
+	require.NoError(t, err)
+	require.Len(t, refs, 2)
+	assert.Equal(t, "In Review", *refs[0].State)
+	assert.Nil(t, refs[1].State)
+	_, err = tr.FetchIssueBlockers(ctx, "ITX-404")
+	assert.Error(t, err)
+}

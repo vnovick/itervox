@@ -1377,3 +1377,17 @@ func (s *Store) FetchIssueFamily(ctx context.Context, identifier string) (domain
 	}
 	return fr.FetchIssueFamily(ctx, identifier)
 }
+
+var _ tracker.BlockerReader = (*Store)(nil)
+
+// FetchIssueBlockers implements tracker.BlockerReader by forwarding to the
+// tracker: never the stored copy, whose relation lists may be partial.
+// tracker.ErrBlockersUnsupported when the tracker cannot read them
+// completely.
+func (s *Store) FetchIssueBlockers(ctx context.Context, identifier string) ([]domain.BlockerRef, error) {
+	br, ok := s.up.(tracker.BlockerReader)
+	if !ok {
+		return nil, tracker.ErrBlockersUnsupported
+	}
+	return br.FetchIssueBlockers(ctx, identifier)
+}

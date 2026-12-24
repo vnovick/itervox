@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vnovick/itervox/internal/domain"
 	ghclient "github.com/vnovick/itervox/internal/tracker/github"
 )
 
@@ -68,19 +69,110 @@ func TestGitHubFetchIssueFamily(t *testing.T) {
 	assert.Equal(t, "x/y#4", fam.Children[101].Identifier)
 }
 
-// A 404 on /parent is no parent.
+// A 404 on /parent is no parent only when the issue itself reads as this
+// repository's; a gone, transferred or unreadable issue is an error.
 func TestGitHubFetchIssueFamilyNoParent(t *testing.T) {
-	srv := familyServer(t, func(w http.ResponseWriter, r *http.Request, _ string) bool {
-		if r.URL.Path != "/repos/o/r/issues/3/parent" {
-			return false
-		}
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"message":"No parent issue found"}`))
-		return true
-	})
-	fam, err := familyClient(srv).FetchIssueFamily(context.Background(), "#3")
+	serve := func(issue func(w http.ResponseWriter, base string)) *httptest.Server {
+		return familyServer(t, func(w http.ResponseWriter, r *http.Request, base string) bool {
+			switch r.URL.Path {
+			case "/repos/o/r/issues/3/parent":
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"message":"No parent issue found"}`))
+			case "/repos/o/r/issues/3":
+				issue(w, base)
+			default:
+				return false
+			}
+			return true
+		})
+	}
+	fam, err := familyClient(serve(func(w http.ResponseWriter, base string) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"number": 3, "title": "t", "state": "open", "repository_url": base + "/repos/o/r"})
+	})).FetchIssueFamily(context.Background(), "#3")
 	require.NoError(t, err)
 	assert.Nil(t, fam.Parent)
+
+	_, err = familyClient(serve(func(w http.ResponseWriter, _ string) { w.WriteHeader(http.StatusNotFound) })).
+		FetchIssueFamily(context.Background(), "#3")
+	assert.Error(t, err, "the issue itself is gone or out of reach: not no parent")
+
+	_, err = familyClient(serve(func(w http.ResponseWriter, base string) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"number": 9, "title": "t", "state": "open", "repository_url": base + "/repos/x/y"})
+	})).FetchIssueFamily(context.Background(), "#3")
+	assert.Error(t, err, "transferred: not no parent")
+}
+
+// The bound holds on every page, not only at page starts.
+func TestGitHubFetchIssueFamilyBoundMidPage(t *testing.T) {
+	srv := familyServer(t, func(w http.ResponseWriter, r *http.Request, base string) bool {
+		if r.URL.Path == "/repos/o/r/issues/3/parent" {
+			_ = json.NewEncoder(w).Encode(familyIssue(base, "o/r", 1))
+			return true
+		}
+		n := 100
+		if r.URL.Query().Get("page") == "3" {
+			n = 60
+		}
+		items := []any{}
+		for i := 0; i < n; i++ {
+			items = append(items, familyIssue(base, "o/r", 1000+i))
+		}
+		_ = json.NewEncoder(w).Encode(items)
+		return true
+	})
+	_, err := familyClient(srv).FetchIssueFamily(context.Background(), "#3")
+	assert.Error(t, err, "260 sub-issues is over the 250 bound")
+}
+
+// TestGitHubFetchIssueBlockers (#398): the issue's Blocked-by references
+// read now, each blocker's state read from its own issue, another
+// repository's reference returned as cross-repo with no state.
+func TestGitHubFetchIssueBlockers(t *testing.T) {
+	issue := func(base string, n int, body string, labels ...string) map[string]any {
+		ls := []any{}
+		for _, l := range labels {
+			ls = append(ls, map[string]any{"name": l})
+		}
+		return map[string]any{"number": n, "title": "t", "state": "open", "body": body, "labels": ls,
+			"repository_url": base + "/repos/o/r", "html_url": fmt.Sprintf("https://github.com/o/r/issues/%d", n)}
+	}
+	srv := familyServer(t, func(w http.ResponseWriter, r *http.Request, base string) bool {
+		switch r.URL.Path {
+		case "/repos/o/r/issues/3":
+			_ = json.NewEncoder(w).Encode(issue(base, 3, "Blocked by #2, x/y#4"))
+		case "/repos/o/r/issues/2":
+			_ = json.NewEncoder(w).Encode(issue(base, 2, "", "todo"))
+		default:
+			return false
+		}
+		return true
+	})
+	refs, err := familyClient(srv).FetchIssueBlockers(context.Background(), "#3")
+	require.NoError(t, err)
+	require.Len(t, refs, 2)
+	assert.Equal(t, "#2", *refs[0].Identifier)
+	require.NotNil(t, refs[0].State)
+	assert.Equal(t, "todo", *refs[0].State)
+	assert.Equal(t, "x/y#4", *refs[1].Identifier)
+	assert.Equal(t, domain.BlockerOriginCrossRepo, refs[1].Origin)
+	assert.Nil(t, refs[1].State)
+
+	// A blocker that cannot be read is an error, never a shorter list.
+	srv = familyServer(t, func(w http.ResponseWriter, r *http.Request, base string) bool {
+		switch r.URL.Path {
+		case "/repos/o/r/issues/3":
+			_ = json.NewEncoder(w).Encode(issue(base, 3, "Blocked by #2"))
+		case "/repos/o/r/issues/2":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			return false
+		}
+		return true
+	})
+	_, err = familyClient(srv).FetchIssueBlockers(context.Background(), "#3")
+	assert.Error(t, err)
+	_, err = familyClient(srv).FetchIssueBlockers(context.Background(), "ENG-3")
+	assert.Error(t, err)
 }
 
 func TestGitHubFetchIssueFamilyFailsClosed(t *testing.T) {

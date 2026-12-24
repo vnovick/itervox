@@ -132,6 +132,12 @@ type DuplicateRef struct {
 // in any of them could drift with no compiler signal.
 const BlockerOriginSubIssue = "sub_issue"
 
+// BlockerOriginCrossRepo marks a blocker in another repository (GitHub's
+// owner/repo#N) that a complete blocker read (tracker.BlockerReader) names
+// but cannot read: its state is unknown, so a decision that needs it
+// fails closed.
+const BlockerOriginCrossRepo = "cross_repo"
+
 // Project is a generic project/team/repository grouping returned by trackers
 // that support project-level filtering (e.g. Linear workspaces).
 type Project struct {

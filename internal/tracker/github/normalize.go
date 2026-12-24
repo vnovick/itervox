@@ -155,10 +155,18 @@ func extractLabels(raw map[string]any) []string {
 // Any other token that is neither a separator, a "#N" reference, nor a
 // cross-repo reference stops the phrase's reference list.
 func extractBlockers(raw map[string]any) []domain.BlockerRef {
+	refs, _ := extractBlockerRefs(raw)
+	return refs
+}
+
+// extractBlockerRefs is extractBlockers that also returns the cross-repo
+// references (owner/repo#N) the grammar skips, in order, deduplicated.
+func extractBlockerRefs(raw map[string]any) ([]domain.BlockerRef, []string) {
 	body, ok := raw["body"].(string)
 	if !ok || body == "" {
-		return nil
+		return nil, nil
 	}
+	var cross []string
 
 	selfNum := ""
 	if numberRaw, ok := raw["number"]; ok {
@@ -203,6 +211,10 @@ func extractBlockers(raw map[string]any) []domain.BlockerRef {
 			if crossMatch := blockerCrossRepoRe.FindString(body[pos:]); crossMatch != "" {
 				// owner/repo#N: consumed and skipped, list continues past it.
 				pos += len(crossMatch)
+				if !seen[crossMatch] {
+					seen[crossMatch] = true
+					cross = append(cross, crossMatch)
+				}
 				continue
 			}
 
@@ -212,7 +224,7 @@ func extractBlockers(raw map[string]any) []domain.BlockerRef {
 		}
 	}
 
-	return result
+	return result, cross
 }
 
 // consumeBlockerListSeparator advances pos across a run of list separators

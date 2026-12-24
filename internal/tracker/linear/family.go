@@ -83,3 +83,68 @@ func familyMember(m map[string]any) *domain.FamilyMember {
 	}
 	return fm
 }
+
+var _ tracker.BlockerReader = (*Client)(nil)
+
+// QueryIssueBlockers reads every blocker of an issue (#398, merge_pr's
+// blockers_first): the issues that block it ("blocks" inverse relations)
+// and its sub-issues (which gate their parent), with their states and
+// branch names, and whether either list has another page.
+const QueryIssueBlockers = `
+query ItervoxIssueBlockers($id: String!) {
+  issue(id: $id) {
+    id
+    identifier
+    inverseRelations(first: 250) {
+      nodes {
+        type
+        issue { id identifier url branchName state { name } }
+      }
+      pageInfo { hasNextPage }
+    }
+    children(first: 250) {
+      nodes { id identifier url branchName state { name } }
+      pageInfo { hasNextPage }
+    }
+  }
+}`
+
+// FetchIssueBlockers implements tracker.BlockerReader: one request, read
+// with the same rules as an issue's BlockedBy. A list with another page,
+// any GraphQL error, or a blocker without a state is an error.
+func (c *Client) FetchIssueBlockers(ctx context.Context, identifier string) ([]domain.BlockerRef, error) {
+	body, err := c.graphql(ctx, QueryIssueBlockers, map[string]any{"id": identifier})
+	if err != nil {
+		return nil, fmt.Errorf("linear_issue_blockers: %w", err)
+	}
+	if _, failed := body["errors"]; failed {
+		return nil, fmt.Errorf("linear_issue_blockers: %w", decodeError(body))
+	}
+	data, ok := body["data"].(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("linear_issue_blockers: %w", decodeError(body))
+	}
+	raw, ok := data["issue"].(map[string]any)
+	if !ok {
+		return nil, &tracker.NotFoundError{Adapter: "linear", Identifier: identifier}
+	}
+	if !strings.EqualFold(str(raw, "identifier"), identifier) {
+		return nil, fmt.Errorf("linear_issue_blockers: asked for %s, got %q", identifier, str(raw, "identifier"))
+	}
+	for _, list := range []string{"inverseRelations", "children"} {
+		conn, ok := raw[list].(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("linear_issue_blockers: the %s of %s were not returned", list, identifier)
+		}
+		if pi, _ := conn["pageInfo"].(map[string]any); pi == nil || pi["hasNextPage"] != false {
+			return nil, fmt.Errorf("linear_issue_blockers: %s has more %s than one read returns", identifier, list)
+		}
+	}
+	refs := extractBlockers(raw)
+	for _, r := range refs {
+		if r.Identifier == nil || r.State == nil {
+			return nil, fmt.Errorf("linear_issue_blockers: a blocker of %s came without its identifier or state", identifier)
+		}
+	}
+	return refs, nil
+}
