@@ -1711,18 +1711,25 @@ func runClear(args []string) {
 		return
 	}
 
-	// Remove only the specified identifiers.
-	clearIdentifiers(workspace.NewManager(cfg), identifiers, os.Stdout, os.Stderr)
+	// Remove only the specified identifiers; any that could not be cleared
+	// fail the command, so a script sees the workspace was left in place.
+	if failed := clearIdentifiers(workspace.NewManager(cfg), identifiers, os.Stdout, os.Stderr); failed > 0 {
+		fatalExit(1)
+	}
 }
 
 // clearIdentifiers removes each identifier's workspace where the manager
 // finds it: in worktree mode its worktree (an earlier version's folder
-// named after the identifier included, #400), else its directory.
-func clearIdentifiers(wm *workspace.Manager, identifiers []string, stdout, stderr io.Writer) {
+// named after the identifier included, #400), else its directory. It
+// returns how many identifiers could not be cleared (a lookup or a removal
+// that failed); one not found is not a failure.
+func clearIdentifiers(wm *workspace.Manager, identifiers []string, stdout, stderr io.Writer) int {
+	failed := 0
 	for _, id := range identifiers {
 		path, err := wm.WorkspaceDir(id)
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "itervox clear: %s: %v\n", id, err)
+			failed++
 			continue
 		}
 		if _, err := os.Stat(path); os.IsNotExist(err) {
@@ -1731,10 +1738,12 @@ func clearIdentifiers(wm *workspace.Manager, identifiers []string, stdout, stder
 		}
 		if err := wm.RemoveWorkspace(context.Background(), id, ""); err != nil {
 			_, _ = fmt.Fprintf(stderr, "itervox clear: remove %s: %v\n", path, err)
+			failed++
 		} else {
 			_, _ = fmt.Fprintf(stdout, "  removed %s\n", path)
 		}
 	}
+	return failed
 }
 
 func runAction(args []string) {

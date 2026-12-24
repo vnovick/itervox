@@ -40,7 +40,7 @@ func TestClearIdentifiersFindsWorktrees(t *testing.T) {
 	require.Equal(t, filepath.Join(root, "worktrees", "_12"), ws.Path)
 
 	var stdout, stderr bytes.Buffer
-	clearIdentifiers(wm, []string{"#12", "#7", "#99"}, &stdout, &stderr)
+	assert.Zero(t, clearIdentifiers(wm, []string{"#12", "#7", "#99"}, &stdout, &stderr), "an identifier not found is not a failure")
 	assert.Empty(t, stderr.String())
 	assert.NoDirExists(t, ws.Path)
 	assert.NoDirExists(t, legacy)
@@ -63,7 +63,10 @@ func TestRunIssueLockIsPerIssue(t *testing.T) {
 	defer b()
 	_, err = lockRunIssue(dir, "#12")
 	require.Error(t, err, "the same issue is still refused")
-	assert.FileExists(t, filepath.Join(dir, ".itervox", "run", "issue-_12.lock"))
+	assert.FileExists(t, filepath.Join(dir, ".itervox", "run", "issue-_12.lock"), "#12's lock")
+	// _12's lock has its own (escaped) name; the old SanitizeKey naming gave
+	// both issues issue-_12.lock.
+	assert.FileExists(t, filepath.Join(dir, ".itervox", "run", "issue-___12.5F.lock"), "_12's lock")
 }
 
 // #400: clearing one issue's agent logs leaves another's that the old
@@ -103,7 +106,7 @@ func TestClearIdentifiersReportsUnreadableFolder(t *testing.T) {
 	require.NoError(t, os.Chmod(root, 0))
 	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
 	var stdout, stderr bytes.Buffer
-	clearIdentifiers(wm, []string{"__a b"}, &stdout, &stderr)
+	assert.Equal(t, 1, clearIdentifiers(wm, []string{"__a b"}, &stdout, &stderr), "a folder that cannot be read fails the command")
 	assert.Contains(t, stderr.String(), "itervox clear: __a b:")
 	assert.Empty(t, stdout.String())
 }
