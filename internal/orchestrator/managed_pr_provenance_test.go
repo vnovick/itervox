@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -225,11 +226,18 @@ func TestPRRepoErrorsCarryStderr(t *testing.T) {
 	require.Error(t, err)
 	assert.LessOrEqual(t, len(err.Error()), maxStderrInReason+len("…"), "bounded")
 
+	// A cut that lands inside a multi-byte character backs up to its start.
+	wide := strings.Repeat("x", maxStderrInReason-len("exit status 1: ")-1) + "é"
+	require.NoError(t, os.WriteFile(filepath.Join(ghDir, "gh"), []byte("#!/bin/sh\necho '"+wide+"' >&2\nexit 1\n"), 0o755))
+	_, err = ghRepoURL(t.Context(), t.TempDir())
+	require.Error(t, err)
+	assert.True(t, utf8.ValidString(err.Error()), "no split character: %q", err.Error())
+
 	// git's own stderr, from a real git in a directory that is no repository.
 	_, err = resolvePRRepo(t.Context(), &config.Config{WorkflowPath: filepath.Join(t.TempDir(), "WORKFLOW.md")}, ghRepoURL)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not a git repository", "git's stderr")
-	assert.Contains(t, err.Error(), "x", "and gh's")
+	assert.Contains(t, err.Error(), strings.Repeat("x", 50), "and gh's own stderr, not just \"exit status\"")
 }
 
 // TestPRRepoFailureIsLoggedOnceAndRetried (#398): a failed read is not

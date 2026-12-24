@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/gitexec"
@@ -146,11 +147,16 @@ func ghRepoURL(ctx context.Context, dir string) (string, error) {
 const maxStderrInReason = 300
 
 // boundedStderr is gitStderr (err with the command's redacted stderr)
-// cut to maxStderrInReason bytes.
+// cut to at most maxStderrInReason bytes, on a rune boundary so the
+// warning never carries a split UTF-8 character (git's stderr is localized).
 func boundedStderr(err error) string {
 	s := gitStderr(err)
 	if len(s) > maxStderrInReason {
-		s = s[:maxStderrInReason] + "…"
+		cut := maxStderrInReason
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = s[:cut] + "…"
 	}
 	return s
 }
