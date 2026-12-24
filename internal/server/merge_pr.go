@@ -109,6 +109,14 @@ type MergePRGate struct {
 	// --match-head-commit, so GitHub refuses a head that moves after the
 	// check.
 	MatchHeadCommit string
+	// Policy is agent.merge_pr (#398): allowed bases, blockers first, same
+	// parent and named checks. The zero value adds no condition.
+	Policy config.MergePRPolicy
+	// Identifier is the issue whose agent asks for the merge; Stack reads
+	// its blockers and parent (Policy.BlockersFirst, Policy.SameParent;
+	// nil: those conditions refuse).
+	Identifier string
+	Stack      MergeStackReader
 	// gh is the gh-CLI invoker. Tests inject a fake; production uses runGH.
 	GH func(ctx context.Context, args ...string) ([]byte, error)
 }
@@ -225,6 +233,7 @@ func (s *Server) handleAgentMergePR(w http.ResponseWriter, r *http.Request) {
 	// the checker asks for the head through gh only in that case, and the
 	// merge then insists on that commit.
 	gate := s.mergePRGate(req.Strategy)
+	gate.Identifier = identifier
 	laneReason := ""
 	if lc, ok := s.client.(MergePRLaneChecker); ok {
 		laneReason, gate.MatchHeadCommit = lc.MergeLaneRefusalForPR(r.Context(), identifier, req.PR,
@@ -309,10 +318,13 @@ func (s *Server) mergePRGate(requestStrategy string) MergePRGate {
 	if gh == nil {
 		gh = runGH
 	}
+	stack, _ := s.client.(MergeStackReader)
 	return MergePRGate{
 		BlockLabels:    blockLabels,
 		Strategy:       strategy,
 		AllowUnchecked: s.allowUncheckedMerge,
+		Policy:         s.mergePolicy,
+		Stack:          stack,
 		GH:             gh,
 	}
 }
@@ -343,7 +355,7 @@ func (g MergePRGate) MergeResult(ctx context.Context, pr int) (MergePRResult, er
 	// 1. PR view: labels + mergeable + mergeStateStatus + state, plus the
 	// url and base/head branch the pr_merged automation needs (CORE-108).
 	fields := "labels,mergeable,mergeStateStatus,state,url,baseRefName,headRefName"
-	if g.MatchHeadCommit != "" {
+	if g.MatchHeadCommit != "" || len(g.Policy.RequiredChecks) > 0 {
 		fields += ",headRefOid"
 	}
 	out, err := g.GH(ctx, "pr", "view", fmt.Sprint(pr), "--json", fields)
@@ -372,6 +384,12 @@ func (g MergePRGate) MergeResult(ctx context.Context, pr int) (MergePRResult, er
 	if g.MatchHeadCommit != "" && view.HeadRefOid != g.MatchHeadCommit {
 		return refuse(MergePRReasonHeadMoved + ": the pull request's head is no longer the commit its lane was judged for; ask again")
 	}
+	// agent.merge_pr.allowed_bases (#398): asked before anything else about
+	// the pull request, so no other answer can lead to a merge into a base
+	// outside the list, whatever the daemon's login may bypass.
+	if !g.Policy.BaseAllowed(view.BaseRefName) {
+		return refuse(MergePRReasonBaseNotAllowed + ":" + reasonBase(view.BaseRefName))
+	}
 	if strings.ToUpper(view.Mergeable) != "MERGEABLE" {
 		return refuse(MergePRReasonNotMergeable + ":" + view.Mergeable)
 	}
@@ -386,7 +404,14 @@ func (g MergePRGate) MergeResult(ctx context.Context, pr int) (MergePRResult, er
 		}
 	}
 
+	// agent.merge_pr.same_parent and blockers_first (#398), read from the
+	// tracker and the forge now.
+	if reason := g.stackRefusal(ctx, view.BaseRefName, view.URL, view.HeadRefName); reason != "" {
+		return refuse(reason)
+	}
+
 	// 2. Required checks must all pass.
+	matchHead := g.MatchHeadCommit
 	checksOut, err := g.GH(ctx, "pr", "checks", fmt.Sprint(pr), "--required")
 	if err != nil {
 		detail := truncateForReason(string(checksOut))
@@ -396,7 +421,17 @@ func (g MergePRGate) MergeResult(ctx context.Context, pr int) (MergePRResult, er
 		// unarmed gate (spec F3: "a gate that can never fail is not a gate")
 		// — refuse by default rather than merging with zero CI coverage.
 		if strings.Contains(strings.ToLower(detail), "no required checks") {
-			if g.AllowUnchecked {
+			if len(g.Policy.RequiredChecks) > 0 {
+				// agent.merge_pr.required_checks (#398): the named checks
+				// stand in for the base's missing required ones, read for
+				// the head this view saw; the merge then insists on that
+				// head (--match-head-commit), so a later push is refused
+				// by GitHub instead of merged unchecked.
+				if reason := g.namedChecksRefusal(ctx, view.HeadRefOid); reason != "" {
+					return refuse(reason)
+				}
+				matchHead = view.HeadRefOid
+			} else if g.AllowUnchecked {
 				slog.Warn("merge_pr: merging with ZERO required checks (allow_unchecked_merge: true) — the CI gate is unarmed",
 					"pr", pr)
 			} else {
@@ -413,9 +448,18 @@ func (g MergePRGate) MergeResult(ctx context.Context, pr int) (MergePRResult, er
 	// that failure would otherwise surface as a spurious merge error even
 	// though the PR merged successfully. Remote cleanup is handled
 	// separately, best-effort, below.
+	// agent.merge_pr base conditions (#398): the base is read once more
+	// right before the merge; a pull request retargeted since the first
+	// read is refused, not merged into its new base. gh pr merge cannot
+	// pin the base, so this narrows the window to the merge call itself.
+	if len(g.Policy.AllowedBases) > 0 || g.Policy.SameParent {
+		if reason := g.baseStillRefusal(ctx, pr, view.BaseRefName); reason != "" {
+			return refuse(reason)
+		}
+	}
 	mergeArgs := []string{"pr", "merge", fmt.Sprint(pr), "--" + g.Strategy}
-	if g.MatchHeadCommit != "" {
-		mergeArgs = append(mergeArgs, "--match-head-commit", g.MatchHeadCommit)
+	if matchHead != "" {
+		mergeArgs = append(mergeArgs, "--match-head-commit", matchHead)
 	}
 	mergeOut, err := g.GH(ctx, mergeArgs...)
 	if err != nil {

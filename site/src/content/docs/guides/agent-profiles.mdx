@@ -312,6 +312,32 @@ Granting `merge_pr` does not mean "the agent can merge anything". Every merge re
 5. **Valid strategy.** One of `squash` (default), `rebase`, or `merge`, taken from the request or `agent.merge_strategy`. The merge runs with `--delete-branch`.
 6. **Lanes allow it.** This is checked first, before any `gh` call. If the issue's agent pushes changed files in [`guardrails.lanes.human`](/guides/guardrails/#lanes) (CI workflows and config), the merge refuses with `lane_human:`, because merging a pipeline change is a human's job. If they changed `guardrails.lanes.second_opinion` files, it refuses with `lane_second_opinion:` until a reviewer on a different backend than the writer's has approved, after the last such push.
 
+### Stacked pull requests into a stack root
+
+With [`dependencies.stacked_prs`](/configuration/#dependencies), a parent split into a chain of sub-issues gives a chain of pull requests, each based on its blocker's branch. A common way to land such a chain is a **stack root**: the first sub-issue's pull request targets the default branch and a person reviews it once; every later layer merges into the root's branch, in order, and only the root ever reaches the default branch. `agent.merge_pr` lets a merge profile do the layers' part, and only that:
+
+```jsonc
+"agent": {
+  "merge_pr": {
+    "allowed_bases": ["stack/*"],     // never merge into any other base
+    "blockers_first": true,           // a layer waits for the layer below it
+    "same_parent": true,              // only into a branch of this stack
+    "required_checks": ["build", "lint"] // stack branches have no required checks
+  }
+}
+```
+
+Each key adds one condition to [the gate](#what-gates-a-merge_pr-merge); none set, `merge_pr` behaves exactly as before.
+
+- **`allowed_bases`**: globs over the base branch name (`*` stops at `/`, so `stack/*` matches `stack/eng-12` but not `stack/a/b`). A pull request whose base matches none is refused with `base_not_allowed:<base>`, asked before anything else, so the daemon's login merging past the default branch's rules is never a way in. The base is read once more right before `gh pr merge`, and a pull request retargeted in between is refused; `gh pr merge` cannot pin a base, so only a retarget during the merge call itself is not caught. Empty: any base.
+- **`blockers_first`**: the issue's blockers are read from the tracker when the merge is asked for. A blocker with an open pull request refuses the merge with `blocker_open:<identifier> #<pr>`; its pull requests are the ones open on its branch on the forge and the ones its runs recorded. A blocker with no merged pull request counts as open unless it is in a terminal state. Once the blocker's pull request is merged, the layer merges.
+- **`same_parent`**: the base must be the branch of the issue's parent or of another sub-issue of that parent (Linear sub-issues, GitHub sub-issues), read from the tracker when the merge is asked for; a branch is the one its worktree uses (the tracker's branch name, else `itervox/<identifier>`). Any other base is refused with `base_outside_parent:<base>`, and so is an issue with no parent. A local issue has no parent.
+- **`required_checks`**: a stack branch usually has no required checks (a ruleset with them would also refuse the agents' own pushes), so `gh pr checks --required` reports none and `merge_pr` would refuse with `unarmed_gate`. With names listed, the gate reads the check runs and commit statuses of the pull request's current head commit from GitHub's API instead, and refuses while a named check is pending or missing (`checks_pending`) or did not succeed (`checks_failed`; `neutral` and `skipped` are not success). The merge then insists on that head (`gh pr merge --match-head-commit`), so a push after the checks were read is refused by GitHub, not merged unchecked. `agent.allow_unchecked_merge` is not needed. A base with branch-protection checks keeps the usual check; an empty list keeps `unarmed_gate`.
+
+With `blockers_first` or `same_parent` on, the pull request must also be the asking issue's own: its head is the issue's branch (or a [stack split](/guides/lanes/#stack-split-code-and-pipeline-as-two-pull-requests)'s `-code` / `-pipeline` branch of it), or the issue's runs recorded it. Any other pull request is refused with `pr_not_issue:<head>`, since the issue's blockers and parent say nothing about it.
+
+Every condition fails closed: a tracker or forge read that fails, a blocker with no identifier or state, a parent with more sub-issues than one read returns (250), or a check answer that is incomplete or about another commit refuses the merge with `blocker_unknown`, `parent_unknown`, `pr_not_issue` or `checks_unknown` and the reason; it never lets the merge through. The settings are read at startup, from WORKFLOW.md or the settings files, never from anything an agent writes; a malformed value (a string where a list belongs, a bad glob) fails the load. `itervox doctor` warns when `dependencies.stacked_prs` is on and a profile may call `merge_pr` while `allowed_bases` is empty.
+
 ### Research other issues mid-run
 
 A profile that lists `research` (**Research related work**) lets its agent look beyond its own issue: search the project's other work, then read one item in full.
@@ -760,6 +786,7 @@ Profiles live in `WORKFLOW.md` under `agent.profiles`, next to `agent.available_
 | `merge_block_labels` | `["needs-human", "migration", "auth", "feature-flag", "breaking"]` | A PR with any of these labels is never merged by `merge_pr` |
 | `merge_strategy` | `"squash"` | How `merge_pr` merges: `squash`, `rebase` or `merge` |
 | `allow_unchecked_merge` | `false` | `true` lets `merge_pr` merge on a repository with no required checks (a warning is logged) |
+| `merge_pr` | absent | Stack-root conditions for `merge_pr`: `allowed_bases`, `blockers_first`, `same_parent`, `required_checks`. See [Stacked pull requests into a stack root](#stacked-pull-requests-into-a-stack-root) |
 | `push` | `"agent"` | Default push mode for profiles that set none: `agent` or `daemon` (patches only) |
 | `permission_mode` | `""` (bypass) | Default [permission mode](/guides/agent-permissions/) for runs without a profile and profiles that set none: `bypass` or `sandbox` |
 

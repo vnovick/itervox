@@ -237,3 +237,19 @@ func (l *linearTasks) FetchGoalChain(ctx context.Context, issueID string) (domai
 	}
 	return r.FetchGoalChain(ctx, issueID)
 }
+
+var _ tracker.FamilyReader = (*remoteTasks)(nil)
+
+// FetchIssueFamily implements tracker.FamilyReader: a local task has no
+// parent; the tracker's issues are read from the tracker
+// (tracker.ErrFamilyUnsupported when it cannot read parents).
+func (r *remoteTasks) FetchIssueFamily(ctx context.Context, identifier string) (domain.IssueFamily, error) {
+	if r.OwnsLocalTask(identifier) {
+		return domain.IssueFamily{}, nil
+	}
+	fr, ok := r.main.(tracker.FamilyReader)
+	if !ok {
+		return domain.IssueFamily{}, tracker.ErrFamilyUnsupported
+	}
+	return fr.FetchIssueFamily(ctx, identifier)
+}

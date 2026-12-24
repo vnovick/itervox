@@ -185,3 +185,60 @@ func TestWithTasksForwardsProjectContext(t *testing.T) {
 		assert.Equal(t, 1, kl.gcCalls, "stored=%v: and costs no tracker read", stored)
 	}
 }
+
+// familyLinear is a Linear client whose parent reads are answered from a
+// fixture (no network), recording the identifiers asked for.
+type familyLinear struct {
+	*linear.Client
+	asked []string
+}
+
+func (f *familyLinear) FetchIssueFamily(_ context.Context, identifier string) (domain.IssueFamily, error) {
+	f.asked = append(f.asked, identifier)
+	return domain.IssueFamily{Parent: &domain.FamilyMember{Identifier: "ENG-1"}}, nil
+}
+
+// TestWithTasksForwardsIssueFamily (#398): the join (and the store under
+// it) forwards a tracker issue's family read to the tracker and answers a
+// local task's itself (no parent); over a tracker that cannot read
+// parents, the answer is tracker.ErrFamilyUnsupported, never "no parent".
+func TestWithTasksForwardsIssueFamily(t *testing.T) {
+	ctx := context.Background()
+	for _, stored := range []bool{false, true} {
+		fl := &familyLinear{Client: linear.NewClient(linear.ClientConfig{APIKey: "x", ProjectSlug: "p"})}
+		var tr tracker.Tracker = fl
+		if stored {
+			ls, _, err := store.Wrap(fl, store.Config{Path: filepath.Join(t.TempDir(), "l.json"), SyncInterval: time.Minute})
+			require.NoError(t, err)
+			tr = ls
+		}
+		tasks := local.New(local.Config{Dir: t.TempDir(), Prefix: local.TaskPrefix, ActiveStates: []string{"Todo"}, TerminalStates: []string{"Done"}})
+		joined := local.WithTasks(tr, tasks)
+		fr, ok := joined.(tracker.FamilyReader)
+		require.True(t, ok, "stored=%v", stored)
+		fam, err := fr.FetchIssueFamily(ctx, "ENG-3")
+		require.NoError(t, err)
+		require.NotNil(t, fam.Parent, "stored=%v", stored)
+		assert.Equal(t, []string{"ENG-3"}, fl.asked, "stored=%v", stored)
+
+		task, err := joined.(local.TaskCreator).CreateLocalTask(ctx, "A task", "", "Todo")
+		require.NoError(t, err)
+		fam, err = fr.FetchIssueFamily(ctx, task.Identifier)
+		require.NoError(t, err)
+		assert.Nil(t, fam.Parent, "stored=%v: a local task has no parent", stored)
+		assert.Len(t, fl.asked, 1, "stored=%v: and costs no tracker read", stored)
+	}
+
+	// A store over an adapter without the read says so.
+	gh := github.NewClient(github.ClientConfig{APIKey: "x", ProjectSlug: "o/r"})
+	tasks := local.New(local.Config{Dir: t.TempDir(), Prefix: local.TaskPrefix, ActiveStates: []string{"Todo"}, TerminalStates: []string{"Done"}})
+	joined := local.WithTasks(noFamily{gh}, tasks)
+	_, err := joined.(tracker.FamilyReader).FetchIssueFamily(ctx, "#3")
+	assert.ErrorIs(t, err, tracker.ErrFamilyUnsupported)
+}
+
+// noFamily hides the GitHub client's FamilyReader but keeps the rest of
+// the remote base.
+type noFamily struct{ *github.Client }
+
+func (noFamily) FetchIssueFamily() {}

@@ -212,6 +212,33 @@ request.
 - **The blocker was worked on another machine.** Its branch is not in this
   checkout; the dependent waits for the merge.
 
+## Merge a stack into its root
+
+A common way to land a chain is a *stack root*: the first issue's pull request
+targets the default branch and a person reviews it once; each later layer
+merges into the root's branch, in order. To let a merge profile's `merge_pr`
+do the layers' part and nothing more, set `agent.merge_pr`:
+
+```jsonc
+"agent": {
+  "merge_pr": {
+    "allowed_bases": ["stack/*"],
+    "blockers_first": true,
+    "same_parent": true,
+    "required_checks": ["build", "lint"]
+  }
+}
+```
+
+`merge_pr` then refuses any other base (`base_not_allowed`), a layer whose
+blocker's pull request is still open (`blocker_open`), a base that belongs to
+another parent's stack (`base_outside_parent`), and, on a stack branch with no
+required checks, a head whose named checks have not all succeeded
+(`checks_pending`, `checks_failed`). Anything it cannot read refuses too. See
+[Stacked pull requests into a stack root](/guides/agent-profiles/#stacked-pull-requests-into-a-stack-root).
+`itervox doctor` warns when stacking is on and a profile may call `merge_pr`
+with no `allowed_bases`.
+
 ## Settings
 
 | Setting | Default | What it does |
@@ -220,6 +247,7 @@ request.
 | `workspace.worktree` | `false` | Per-issue branches as git worktrees; stacking needs them. |
 | `workspace.base_branch` | `main` | The branch unstacked work starts from, and where a restacked dependent goes. |
 | `tracker.completion_state` | empty | The state a successful run moves its issue to: the "in review" state a blocker must be in for its dependent to start early. |
+| `agent.merge_pr` | absent | Allowed bases, blockers first, same parent and named checks for `merge_pr` (above). Read at startup. |
 
 See [`dependencies`](/configuration/#dependencies) and
 [stacked worktrees](/configuration/#stacked-worktrees) in the configuration

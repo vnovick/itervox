@@ -1257,6 +1257,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 			MergeStrategy:       cfg.Agent.MergeStrategy,
 			MergeBlockLabels:    cfg.Agent.MergeBlockLabels,
 			AllowUncheckedMerge: cfg.Agent.AllowUncheckedMerge,
+			MergePR:             cfg.Agent.MergePR,
 			// CORE-162 — DNS-rebinding Host guard inputs (unauthenticated
 			// mode only); read-only after startup.
 			BindHost:     cfg.Server.Host,

@@ -340,6 +340,46 @@
           "type": "array",
           "x-itervox-group": "Merging"
         },
+        "merge_pr": {
+          "additionalProperties": false,
+          "properties": {
+            "allowed_bases": {
+              "default": [],
+              "description": "Globs (path.Match: * stops at /): merge_pr refuses a pull request whose base branch matches none (base_not_allowed), whatever the daemon's login may bypass. Empty: any base. Read at startup.",
+              "items": {
+                "type": "string"
+              },
+              "title": "merge_pr: allowed bases",
+              "type": "array",
+              "x-itervox-group": "Merging"
+            },
+            "blockers_first": {
+              "default": false,
+              "description": "merge_pr refuses while a blocker of the issue has an open pull request, or has no merged one and is not done (blocker_open). Read at startup.",
+              "title": "merge_pr: blockers first",
+              "type": "boolean",
+              "x-itervox-group": "Merging"
+            },
+            "required_checks": {
+              "default": [],
+              "description": "Check names that must all pass on the pull request's head when its base has no required checks (checks_pending, checks_failed); a missing one has not passed. Empty: such a base is refused as unarmed_gate. Read at startup.",
+              "items": {
+                "type": "string"
+              },
+              "title": "merge_pr: named checks",
+              "type": "array",
+              "x-itervox-group": "Merging"
+            },
+            "same_parent": {
+              "default": false,
+              "description": "merge_pr refuses unless the base branch is the branch of the issue's parent or of another sub-issue of that parent (base_outside_parent); an issue with no parent is refused. Read at startup.",
+              "title": "merge_pr: same parent",
+              "type": "boolean",
+              "x-itervox-group": "Merging"
+            }
+          },
+          "type": "object"
+        },
         "merge_strategy": {
           "default": "squash",
           "description": "How merge_pr merges a pull request.",
