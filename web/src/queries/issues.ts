@@ -80,6 +80,7 @@ export const ISSUE_MUTATION_KEYS = {
   terminate: ['issue-action', 'terminate'],
   dismissInput: ['issue-action', 'dismissInput'],
   dismissNeedsPerson: ['issue-action', 'dismissNeedsPerson'],
+  answerNeedsPerson: ['issue-action', 'answerNeedsPerson'],
 } as const;
 
 /** Identifiers with an in-flight mutation of `kind` (any hook instance). */
@@ -720,6 +721,45 @@ export function useDismissNeedsPerson() {
     },
     onError: (err: unknown) => {
       toastApiError(err, 'Failed to dismiss the item.');
+    },
+  });
+}
+
+/**
+ * #387 — answer a needs-person item (a "Needs you" row of kind
+ * needs-person). The daemon posts the answer on the issue, where the
+ * issue's next run reads it, and the item leaves with the next snapshot;
+ * the issue's runs are not touched.
+ */
+export function useAnswerNeedsPerson({
+  onSent,
+}: {
+  /** Called for every successful answer, with the item's key. */
+  onSent?: (key: string) => void;
+} = {}) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: ISSUE_MUTATION_KEYS.answerNeedsPerson,
+    mutationFn: async ({
+      identifier,
+      key,
+      message,
+    }: {
+      identifier: string;
+      key: string;
+      message: string;
+    }) => {
+      await apiRequest(
+        `/api/v1/issues/${encodeURIComponent(identifier)}/needs-person/${encodeURIComponent(key)}/answer`,
+        { op: 'answerNeedsPerson', method: 'POST', json: { message } },
+      );
+    },
+    onSuccess: (_data, { identifier, key }) => {
+      onSent?.(key);
+      refreshIssueViews(queryClient, identifier);
+    },
+    onError: (err: unknown) => {
+      toastApiError(err, 'Failed to send the answer.');
     },
   });
 }

@@ -330,18 +330,20 @@ describe('SkillsCard (Repo Analysis → Capabilities)', () => {
         },
       ],
     });
-    const confirmSpy = vi
-      .spyOn(window, 'confirm')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(true);
+    // Confirmed in the row, never with window.confirm (the desktop app's
+    // webview answers it "no" without showing anything).
+    const confirmSpy = vi.spyOn(window, 'confirm');
 
     render(<SkillsCard />);
 
     fireEvent.click(screen.getByText('Dangerous cleanup'));
     fireEvent.click(screen.getByRole('button', { name: /delete file/i }));
     expect(fixMutate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
+    expect(fixMutate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /delete file/i }));
-    expect(confirmSpy).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, apply it' }));
+    expect(confirmSpy).not.toHaveBeenCalled();
     expect(fixMutate).toHaveBeenCalledWith({
       issueID: 'CUSTOM_DESTRUCTIVE',
       fix: {

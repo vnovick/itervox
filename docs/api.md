@@ -215,6 +215,7 @@ The caller's principal: `{"scope":"operator","source":"token","tokenId":"tok_…
 | `POST` | `/api/v1/issues/{identifier}/dismiss-input` | operator |
 | `POST` | `/api/v1/issues/{identifier}/failures/ack` | operator |
 | `POST` | `/api/v1/issues/{identifier}/needs-person/{key}/dismiss` | operator |
+| `POST` | `/api/v1/issues/{identifier}/needs-person/{key}/answer` | operator |
 | `DELETE` | `/api/v1/issues/{identifier}/logs` | operator |
 | `POST` | `/api/v1/issues/{identifier}/pr-review` | operator (one GitHub review, never merges, #238) |
 | `POST` | `/api/v1/issues/{identifier}/playbook` | operator (per-issue playbook override, #218) |
@@ -717,17 +718,21 @@ Useful top-level fields include:
   answers nothing until a person sends it through provide-input. The same
   `suggestion` is on the waiting `inputRequired[]` row. A needs-person item
   (#389, `needsPerson[]` below) is a row of kind `needs-person` with its
-  `key` and the daemon's sentence as `summary`; no run waits on it, and
-  `POST /issues/{identifier}/needs-person/{key}/dismiss` hides it. Omitted
+  `key`, its own kind as `personKind` and its text as `summary` (and, for an
+  item a run raised, #387, the run as `sessionId`); no run waits on it, and
+  `POST /issues/{identifier}/needs-person/{key}/dismiss` or `…/answer` hides it. Omitted
   when nothing waits. Treat unknown `kind` values as `question`.
 - `needsPerson[]` (#389) — items that wait on a person without pausing their
-  issue, oldest first: `{ "key", "identifier", "kind", "text", "prUrl"?,
-  "headSha"?, "raisedAt", "source" }`. Only a [PR lane](../site/src/content/docs/guides/automations.mdx#pr-lanes)'s
-  round cap raises them (`source: "pr_lane_cap"`, `kind` the capped kind):
-  one per issue, pull request, kind and head; an agent's run cannot raise
-  one. `text` is the daemon's own sentence, never agent output. An item leaves when a new head replaces the
+  issue, oldest first: `{ "key", "identifier", "kind", "text", "runId"?, "prUrl"?,
+  "headSha"?, "raisedAt", "source" }`. A [PR lane](../site/src/content/docs/guides/automations.mdx#pr-lanes)'s
+  round cap raises them (`source: "pr_lane_cap"`, `kind` the capped kind,
+  `text` the daemon's own sentence), and so does a run's final message with
+  the needs-person marker (#387, `source: "run_output"`, `kind` as
+  `needs_person.kinds` records it, `text` bounded and redacted, `runId` the
+  run, `prUrl`/`headSha` the pull request and head the run left): one per
+  issue, kind, text and head. An item leaves when a new head replaces the
   one it names, when its issue reaches a terminal state, or when it is
-  dismissed. Omitted when empty.
+  dismissed or answered. Omitted when empty.
 - `prLanes[]` (#389) — a read-only summary of each PR lane on each pull
   request, by lane then pull request: `{ "lane", "prUrl", "identifier",
   "pending", "runId"?, "queued"?, "rounds"?, "roundsTotal"?, "lastHead"?,
@@ -976,7 +981,8 @@ endpoint.
 | `review_comment_posted` | An operator's line comment went to the running agent (`via: "agent"`) or the PR (`via: "github"`) (#238) | `via`, `runId` or `prUrl` |
 | `pr_review_submitted_by_operator` | An operator submitted a PR review from the dashboard (#238) | `prUrl`, `verdict` (`approve`, `request_changes`, `comment`), `count` |
 | `egress_refused` | A sandboxed run's egress proxy (`agent.egress: allowlist`) refused a connection; once per destination per run | `runId`, `kind` (`not_allowed`, `push_remote`, `local_address`, `bad_request`), `reason` (the destination `host:port`, never a URL) |
-| `needs_person` | A needs-person item was raised (#389): a PR lane's kind reached its round cap. Once per item | `kind` (the capped kind), `prUrl` |
+| `label_transition` | `tracker.label_transitions` (#368): the daemon edited an issue's labels itself (`applied`), the first write for an entry into the state failed and is being retried (`failed`), or it gave up after repeated failures (`abandoned`) | `outcome` (`applied`, `failed`, `abandoned`), `reason` (`Done: -itervox-compatible +itervox-built`), `state`, `added`, `removed` |
+| `needs_person` | A needs-person item was raised (#389): a PR lane's kind reached its round cap, or (#387) a run's final message had the needs-person marker. Once per item | `kind` (the capped kind, or the marker's), `prUrl`, `runId` (a run's item), `mention` (whom `needs_person.kinds` names for the kind); never the item's text |
 
 Payloads are small and structured. They never contain agent output, prompt
 text, a question or reply, failure text or a guardrail command line; the
@@ -2218,7 +2224,7 @@ Creates a task (operator). The body:
 
 ```json
 {"title": "Upgrade lodash", "instructions": "Run `make test` after the bump.",
- "where": "local", "start": true,
+ "where": "local", "start": true, "plan": false, "attachments": ["0123456789abcdef"],
  "profile": "implementer", "backend": "codex", "playbook": "feature", "baseBranch": "release/2.x",
  "template": "upgrade", "vars": {"package": "lodash"}}
 ```
@@ -2233,17 +2239,32 @@ daemon runs a dispatch pass at once, which starts it through the normal path
 the template's fields fill what the body leaves empty and `vars` fill its
 `{{var}}` placeholders. `profile`, `backend` and `playbook` become the
 issue's overrides; `instructions` (at most 16 KiB) and `baseBranch` are kept
-by the daemon in `.itervox/task_specs.json`.
+by the daemon in `.itervox/task_specs.json`. `attachments` are ids of files
+uploaded with `POST /api/v1/attachments`; every id must still be waiting
+(`400 attachment_unknown` otherwise, before the task exists).
+
+With `plan: true` ("Create and plan"; not with `start`) the task waits for
+an approved plan, and the daemon starts drafting it in the same request. It
+is created in the first of `tracker.backlog_states` when there is one, where
+dispatch leaves it alone (approving the plan moves it to an active state),
+else in the first active state behind the daemon's plan-first hold. It needs
+a daemon that plans (`400 not_configured`) and a planner (`400 no_planner`,
+refused before anything is created). The result then carries
+`"planning": true`, or `planError` saying why the draft did not start (the
+task exists and still waits either way; the plan-required hook drafts it on
+a later tick).
 
 `201`:
 
 ```json
-{"identifier": "TASK-3", "title": "Upgrade lodash", "state": "Todo", "local": true, "started": true}
+{"identifier": "TASK-3", "title": "Upgrade lodash", "state": "Todo", "local": true, "started": true,
+ "attachments": 1}
 ```
 
 Errors: `400` with a `field` (`title_required`, `missing_vars`,
 `unknown_template`, `unknown_profile`, `unknown_backend`, `unknown_playbook`,
-`invalid_base`, `instructions_too_long`); `409 local_tasks_unavailable` for
+`invalid_base`, `instructions_too_long`, `plan_and_start`); `400 not_configured` or
+`no_planner` for `plan: true` without a planner; `409 local_tasks_unavailable` for
 `where: "local"` when the tracker cannot hold local tasks (the memory
 tracker); `502 task_create_failed` when the tracker refuses the create (the
 message is redacted).
@@ -2254,20 +2275,46 @@ Replaces a task's instructions (operator) until its first run starts:
 `{"instructions": "…"}` → `200`. `404` for an issue that is not a task,
 `409 task_started` once a run has started (the instructions are then the
 record of what the run was given). `GET /api/v1/issues/{identifier}` reports
-a task as `task: {"instructions", "baseBranch", "local", "started"}`.
+a task as `task: {"instructions", "baseBranch", "local", "started", "planFirst", "attachments"}`.
+
+#### `POST /api/v1/tasks/{identifier}/skip-plan`
+
+Lets a task created with `plan: true` start without an approved plan
+(operator) and polls at once: `200 {"identifier", "planFirst": false}`; a
+task waiting in a backlog state is moved to the first active state.
+`404` for an issue that is not a task.
+
+#### `POST /api/v1/attachments`, `DELETE /api/v1/attachments/{id}`, `GET /api/v1/issues/{identifier}/attachments`, `GET /api/v1/issues/{identifier}/attachments/{id}`
+
+Files attached to a task or a plan round (operator). `POST
+/attachments?name=<file name>` with the file as the raw body stages it and
+answers `201 {"id", "name", "type", "size", "sha256", "createdAt"}`; the
+type comes from the bytes (images PNG/JPEG/GIF/WebP, PDF, or UTF-8 text),
+at most 10 MiB (`413 attachment_too_large`, `415 attachment_type`,
+`400 attachment_empty`). A staged file is claimed into its issue by the
+request that names its id, and expires after 24 hours otherwise;
+`DELETE /attachments/{id}` removes it sooner. `GET
+/issues/{identifier}/attachments` lists an issue's files, and `GET
+.../attachments/{id}` serves one with its own type (text as `text/plain`),
+`nosniff` and a sandboxing CSP, inline for an image and as an attachment
+otherwise. An issue holds at most 40 files and 100 MiB
+(`409 attachments_full`).
 
 #### `GET /api/v1/task-templates`
 
 The templates in `.itervox/tasks/` (viewer), with each one's placeholders:
 
 ```json
-{"localTasks": true, "templates": [
+{"localTasks": true, "planner": true, "planFirst": false, "templates": [
   {"name": "upgrade", "title": "Upgrade {{package}}", "instructions": "Bump {{package}} to {{version}}.",
    "profile": "implementer", "baseBranch": "main", "vars": ["package", "version"]}
 ], "problems": [{"path": ".itervox/tasks/Bad.md", "message": "…"}]}
 ```
 
-`localTasks` says whether `where: "local"` is available.
+`localTasks` says whether `where: "local"` is available; `planner` whether
+a planner is configured (`plan: true` can draft); `planFirst` is
+`agent.new_task_plan_first`. A template's `plan: true` makes planning
+first its main action.
 
 #### `POST` / `PUT` / `DELETE /api/v1/task-templates/{name}`
 
@@ -2383,6 +2430,9 @@ event feed, the pending input request and the managed PRs. It holds hashes,
 ids, names, counts and outcomes, never prompt text, agent output, findings,
 pushed paths or command lines. Below operator `runs[].steers[].text` and
 `approvals[].actor` are left out; admins also get `approvals[].actorName`.
+`labelTransitions[]` (#368) lists the label edits the daemon made itself
+(`at`, `state`, `outcome` `applied`/`failed`/`abandoned`, `added`,
+`removed`), from the feed.
 `503 not_supported` when it is not wired.
 
 #### `GET /api/v1/steering/phrases`
@@ -2410,6 +2460,7 @@ message) when the tracker refuses.
 | `POST` | `/issues/{identifier}/dismiss-input` | — | `{"ok":true}` |
 | `POST` | `/issues/{identifier}/failures/ack` | `{"upTo":"2026-09-27T10:00:00Z"}` | `202 {"queued":true}` |
 | `POST` | `/issues/{identifier}/needs-person/{key}/dismiss` | — | `202 {"ok":true,"identifier":"ENG-1","key":"…"}` |
+| `POST` | `/issues/{identifier}/needs-person/{key}/answer` | `{"message":"..."}` | `202 {"ok":true,"identifier":"ENG-1","key":"…"}` |
 | `POST` | `/issues/{identifier}/comment` | `{"body":"..."}` | `202 {"queued":true,"identifier":"ENG-1"}` or `200 {"ok":true,"identifier":"ENG-1"}` |
 
 `backend` returns `400 bad_request` for anything but `claude`, `codex` or `""`,
@@ -2455,6 +2506,26 @@ item with that key or it was dismissed already, `503 orchestrator_busy`
 daemon without the items.
 The dismissal is applied by the event loop and persisted in
 `needs_person.json` in the daemon log directory.
+
+`needs-person/{key}/answer` (#387, operator) answers one needs-person item:
+the answer is posted on the issue as an itervox comment (managed marker)
+under the item's kind and quoted text, so the next run reads it and reply
+detection never takes it as an answer to an agent's question. The item is
+hidden (`answered_at`, like a dismissal: not raised again for that head) only
+once the comment is posted or queued in the outbox: the direct sink posts off
+the loop and reports `EventNeedsPersonAnswerPosted`, the item carrying
+`answerPending` meanwhile. A failed post keeps the item shown with
+`answerError` and the `answer` (persisted; a post in flight at a restart is
+reloaded as failed, unless the post finished during shutdown: that outcome
+is written into the ledger directly, so a posted answer never reloads as
+failed), to be answered again. Dismissing while an answer is being posted
+is allowed; the outcome then only drops the kept answer (`answer` is withheld below operator and from `GET /api/v1/summary`). The issue's runs are not touched.
+`400 bad_request` for a missing, empty or over-8,000-byte `message`,
+`404 not_found` when the issue has no shown item with that key,
+`409 answer_pending` while its answer is being posted,
+`503 orchestrator_busy` (`Retry-After: 1`) when the event queue is full,
+`501 not_supported` on a daemon without the items. Persisted in
+`needs_person.json`.
 
 `provide-input` / `dismiss-input` return `404 not_found` when the issue is not
 currently in `input_required`. `provide-input` returns `409 inline_input_enabled`

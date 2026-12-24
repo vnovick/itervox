@@ -4,9 +4,9 @@ import { UnauthorizedError } from '../../../auth/UnauthorizedError';
 import { usePlaybooks } from '../../../queries/playbooks';
 import { useCreateTask, useTaskTemplates } from '../../../queries/tasks';
 import { useItervoxStore } from '../../../store/itervoxStore';
-import { useUIStore } from '../../../store/uiStore';
 import type { TaskTemplate } from '../../../types/schemas';
 import { EMPTY_PROFILES } from '../../../utils/constants';
+import { openIssuePlan } from '../../../utils/openIssuePlan';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/Input';
 import { Select } from '../../ui/Select';
@@ -49,12 +49,14 @@ const NO_PLANNER =
  * where the task lives, and optionally a profile, backend, playbook and
  * base branch. A saved template pre-fills it; its `{{var}}` placeholders
  * get an input each. "Create" leaves the task in the first active state;
- * "Create and plan" makes it wait for an approved plan, starts drafting
- * one and opens its Plan tab; "Create and start" asks the daemon to
- * dispatch it now (slots, guardrails, budgets and dependencies still
- * apply). Plan first is the main action when agent.new_task_plan_first is
- * on or the template says so.
+ * "Create and plan" makes it wait for an approved plan (in the first
+ * backlog state when the daemon has one), starts drafting the plan in the
+ * same request and opens its Plan tab; approving the plan starts it.
+ * "Create and start" asks the daemon to dispatch it now (slots,
+ * guardrails, budgets and dependencies still apply). Plan first is the
+ * main action when agent.new_task_plan_first is on or the template says so.
  */
+
 export function NewTaskForm({ onDone }: { onDone: () => void }) {
   const { data: tplData } = useTaskTemplates();
   const { data: pbData } = usePlaybooks();
@@ -101,9 +103,9 @@ export function NewTaskForm({ onDone }: { onDone: () => void }) {
         drafts.clear();
         onDone();
         if (mode === 'plan') {
-          // Straight to the conversation with the planner.
-          useUIStore.getState().setIssuePlanFor(res.identifier);
-          useItervoxStore.getState().setSelectedIdentifier(res.identifier);
+          // Straight to the conversation with the planner (a draft that did
+          // not start is in the toast; the Plan tab still offers Draft plan).
+          openIssuePlan(res.identifier);
         }
       },
       onError: (err) => {

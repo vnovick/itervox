@@ -116,6 +116,8 @@ func (a tasksAdapter) CreateTask(ctx context.Context, req server.TaskCreateReque
 		return server.TaskCreateResult{}, inputError("no_active_state", "", "tracker.active_states is empty")
 	case errors.Is(err, orchestrator.ErrAttachmentsUnavailable):
 		return server.TaskCreateResult{}, inputError("attachments_unavailable", "attachments", "attachments are not available")
+	case errors.Is(err, orchestrator.ErrTaskHoldAndStart):
+		return server.TaskCreateResult{}, inputError("plan_and_start", "plan", "a task is either planned first or started")
 	case err != nil:
 		return server.TaskCreateResult{}, err
 	}
@@ -127,24 +129,14 @@ func (a tasksAdapter) CreateTask(ctx context.Context, req server.TaskCreateReque
 	if res.AttachmentsError != "" {
 		slog.Warn("tasks: the task was created without its attachments", "identifier", out.Identifier, "error", res.AttachmentsError)
 	}
-	if tr.Plan {
-		// The draft reads the task's instructions and files. Detached from
-		// the request: the planner outlives it. A draft that cannot start
-		// now (draining, a limited backend) leaves the task waiting; the
-		// plan gate's hook drafts it on a later tick.
-		if _, perr := a.plans.StartPlan(context.WithoutCancel(ctx), out.Identifier, server.PlanDraftRequest{}); perr != nil {
-			out.PlanError = strings.TrimPrefix(perr.Error(), "issueplan: ")
-			slog.Warn("tasks: the task's plan did not start", "identifier", out.Identifier, "error", perr)
-		} else {
-			out.Planning = true
-		}
-	}
+	// A planned task's draft is started by the create route (Plan), in the
+	// same request.
 	return out, nil
 }
 
 // SkipTaskPlan implements server.TasksClient.
-func (a tasksAdapter) SkipTaskPlan(identifier string) error {
-	if err := a.orch.SkipTaskPlan(context.Background(), identifier); errors.Is(err, orchestrator.ErrTaskNotFound) {
+func (a tasksAdapter) SkipTaskPlan(ctx context.Context, identifier string) error {
+	if err := a.orch.SkipTaskPlan(ctx, identifier); errors.Is(err, orchestrator.ErrTaskNotFound) {
 		return server.ErrTaskNotFound
 	} else if err != nil {
 		return err

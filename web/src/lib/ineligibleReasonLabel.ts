@@ -32,6 +32,9 @@ const EXACT: Record<string, string> = {
   // agent.plan_required_labels: the issue waits for its plan to be
   // approved on the Plan tab.
   plan_required: 'Needs an approved plan',
+  // #388: a split parent whose sub-issues do not all block it in the
+  // tracker yet (a hold write failed); Continue split finishes it.
+  split_hold_pending: 'Waiting for its sub-issues',
   missing_fields: 'Missing required fields',
   // Filtered out by enrich.go today; mapped so they stay readable if not.
   terminal_state: 'Not in an active state',

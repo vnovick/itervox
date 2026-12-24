@@ -67,8 +67,11 @@ func (c *Channel) threadAnswer(raw json.RawMessage) (eventMessage, string, reque
 		ev.ThreadTS == "" || ev.ThreadTS == ev.TS {
 		return eventMessage{}, "", requestRef{}, false
 	}
-	key, ref, ok := c.requestByThread(ev.Channel, ev.ThreadTS)
-	return ev, key, ref, ok
+	key, ref, n := c.requestByThread(ev.Channel, ev.ThreadTS)
+	if n > 1 {
+		key = "" // ambiguous: answerFromThread refuses it
+	}
+	return ev, key, ref, n > 0
 }
 
 // splitRequestKey is requestKey's parts.
@@ -80,29 +83,68 @@ func splitRequestKey(key string) (project, memberKey, identifier, runID string) 
 	return parts[0], parts[1], parts[2], parts[3]
 }
 
-// requestByThread finds the request whose question was posted as the
-// parent of thread threadTS in channelID.
-func (c *Channel) requestByThread(channelID, threadTS string) (string, requestRef, bool) {
+// requestByThread finds the request whose question is in thread threadTS
+// of channelID: posted as its parent, or (thread_per_issue, #376) as a
+// reply in the issue's thread. n is how many waiting questions the thread
+// holds; a message answers only when it is exactly one (a shared thread
+// with several is refused, never guessed).
+func (c *Channel) requestByThread(channelID, threadTS string) (key string, ref requestRef, n int) {
 	if channelID == "" || threadTS == "" {
-		return "", requestRef{}, false
+		return "", requestRef{}, 0
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
 	for k, r := range c.refs {
-		if r.question == threadTS && r.channelID == channelID && !now.After(r.expires) {
-			return k, r, true
+		if (r.question == threadTS || r.thread == threadTS) && r.channelID == channelID && !now.After(r.expires) {
+			n++
+			if key == "" || k < key { // any one, stable, for the refusal's audit line
+				key, ref = k, r
+			}
 		}
 	}
-	return "", requestRef{}, false
+	return key, ref, n
+}
+
+// msgAmbiguous answers a thread message that cannot be bound to one
+// question.
+const msgAmbiguous = "Itervox did not take that message as an answer: this thread has more than one waiting question. Use the reply box under the question you are answering."
+
+// tsBefore reports whether Slack ts a is earlier than b ("sec.frac").
+func tsBefore(a, b string) bool {
+	as, af, _ := strings.Cut(a, ".")
+	bs, bf, _ := strings.Cut(b, ".")
+	if len(as) != len(bs) {
+		return len(as) < len(bs)
+	}
+	if as != bs {
+		return as < bs
+	}
+	n := max(len(af), len(bf))
+	return af+strings.Repeat("0", n-len(af)) < bf+strings.Repeat("0", n-len(bf))
 }
 
 // answerFromThread carries out one thread answer.
+// A message that cannot be bound to exactly one waiting question (key "")
+// or that is older than its question is refused.
 func (c *Channel) answerFromThread(ctx context.Context, ev eventMessage, key string, req requestRef) {
-	project, memberKey, identifier, runID := splitRequestKey(key)
 	user := ev.User
+	if key == "" {
+		if !c.allowed(user) {
+			c.audit(user, "", "", "thread_reply", outcomeNotAllowed)
+			return
+		}
+		c.audit(user, "", "", "thread_reply", outcomeInvalid)
+		c.ephemeral(ctx, ev.Channel, user, ev.ThreadTS, msgAmbiguous)
+		return
+	}
+	project, memberKey, identifier, runID := splitRequestKey(key)
 	if !c.allowed(user) {
 		c.audit(user, project, identifier, "thread_reply", outcomeNotAllowed)
+		return
+	}
+	if tsBefore(ev.TS, req.question) {
+		c.audit(user, project, identifier, "thread_reply", outcomeHandled) // written before the question was asked
 		return
 	}
 	text := strings.TrimSpace(plainFromSlack(ev.Text))

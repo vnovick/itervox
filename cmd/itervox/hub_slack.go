@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/joho/godotenv"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/vnovick/itervox/internal/hub"
 	"github.com/vnovick/itervox/internal/hub/slack"
 	"github.com/vnovick/itervox/internal/logging"
+	"github.com/vnovick/itervox/internal/workspace"
 )
 
 // The hub's Slack channel (#230) in the daemon, and `itervox hub slack`.
@@ -116,12 +119,7 @@ func hubChannels(cfg *config.Config, stateDir string) []hub.Channel {
 		slog.Warn("hub: slack: hub.slack.enabled is set but a token is missing; run `itervox hub slack setup`")
 		return nil
 	}
-	ch, err := slack.New(slack.Config{
-		AppToken: slack.Secret(app), BotToken: slack.Secret(bot),
-		AllowedUsers: sc.AllowedUsers, Channels: sc.Channels, DefaultChannel: sc.DefaultChannel,
-		KeyPath: filepath.Join(stateDir, hubSlackKeyFile),
-		Drafts:  sc.Drafts, UserTokens: hubSlackUserTokens,
-	})
+	ch, err := slack.New(hubSlackChannelConfig(sc, app, bot, stateDir))
 	if err != nil {
 		slog.Warn("hub: slack: not started", "error", err)
 		return nil
@@ -134,6 +132,57 @@ func hubChannels(cfg *config.Config, stateDir string) []hub.Channel {
 			"signed_in", len(hubSlackUserTokens()))
 	}
 	return []hub.Channel{ch}
+}
+
+// hubSlackThreadHookEnv is how this daemon's hooks find their issue's
+// Slack thread (#376): with hub.slack.thread_per_issue, the thread the hub
+// stored for this workflow's issue (~/.itervox/hub/slack_threads.json),
+// read as each hook starts. Nil when threads are off.
+func hubSlackThreadHookEnv(cfg *config.Config, workflowPath string) func(identifier string) []string {
+	if !cfg.Hub.Slack.ThreadPerIssue {
+		return nil
+	}
+	dir, err := hubStateDir()
+	if err != nil {
+		return nil
+	}
+	path := filepath.Join(dir, slack.ThreadsFile)
+	wf, err := filepath.Abs(workflowPath) // as the daemon registry records it
+	if err != nil {
+		wf = workflowPath
+	}
+	var mu sync.Mutex
+	var warned time.Time
+	return func(identifier string) []string {
+		channel, ts, _, err := slack.ThreadOf(path, wf, identifier)
+		if err != nil {
+			mu.Lock()
+			if time.Since(warned) >= hookThreadWarnEvery { // once per interval, not per hook
+				warned = time.Now()
+				slog.Warn("hub: slack: hooks get no ITERVOX_SLACK_THREAD_TS: the hub's thread store could not be read",
+					"path", path, "error", err)
+			}
+			mu.Unlock()
+		}
+		return workspace.SlackThreadHookEnv(channel, ts)
+	}
+}
+
+// hookThreadWarnEvery is how often an unreadable thread store is logged.
+const hookThreadWarnEvery = 10 * time.Minute
+
+// hubSlackChannelConfig is the Slack channel's configuration from
+// hub.slack and the tokens; its files live in stateDir.
+func hubSlackChannelConfig(sc config.HubSlackConfig, app, bot, stateDir string) slack.Config {
+	return slack.Config{
+		AppToken: slack.Secret(app), BotToken: slack.Secret(bot),
+		AllowedUsers: sc.AllowedUsers, Channels: sc.Channels, DefaultChannel: sc.DefaultChannel,
+		KeyPath: filepath.Join(stateDir, hubSlackKeyFile),
+		Drafts:  sc.Drafts, UserTokens: hubSlackUserTokens,
+		// #376: one thread per issue, and mentions by kind and topic.
+		ThreadPerIssue: sc.ThreadPerIssue, ThreadsPath: filepath.Join(stateDir, slack.ThreadsFile),
+		ReplyBroadcast: sc.ReplyBroadcast, Mentions: sc.Mentions, TopicMentions: sc.TopicMentions,
+	}
 }
 
 // hubSlackUsage is `itervox hub slack`'s usage.

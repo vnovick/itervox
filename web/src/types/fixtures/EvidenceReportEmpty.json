@@ -10,6 +10,7 @@
   "guardrailBlocks": [],
   "approvals": [],
   "pullRequests": [],
+  "labelTransitions": [],
   "limits": {
     "feedMaxAgeHours": 0,
     "historyRuns": 0,

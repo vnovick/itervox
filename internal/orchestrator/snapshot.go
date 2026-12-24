@@ -780,8 +780,9 @@ func copyRunningMap(m map[string]*RunEntry) map[string]*RunEntry {
 		}
 		e.run = nil // the worker's handle stays with the live entry
 		e.Issue = copyDomainIssue(v.Issue)
-		e.Steers = slices.Clone(v.Steers)     // #186
-		e.OwnHeads = slices.Clone(v.OwnHeads) // #389
+		e.Steers = slices.Clone(v.Steers)           // #186
+		e.OwnHeads = slices.Clone(v.OwnHeads)       // #389
+		e.NeedsPerson = slices.Clone(v.NeedsPerson) // #387
 		cp[k] = &e
 	}
 	return cp

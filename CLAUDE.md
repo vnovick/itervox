@@ -261,7 +261,10 @@ only the event loop mutates them.
   goroutine; memory use is not recorded), and a task's instructions and
   files from the task book (`TaskSpec`, `TaskAttachments`).
   The approvals are seeded and synced whatever the labels say: a task
-  created with "Create and plan" (`TaskRequest.Plan`) is held too.
+  created with "Create and plan" (`TaskRequest.Plan`) is held too. It is
+  created in the first of `tracker.backlog_states` when there is one (the
+  plan's approval moves it to an active state, `SkipTaskPlan` moves it
+  before releasing it, off the loop), else in the first active state.
   `State.PlanFirstTasks` is the gate's copy of the task specs' `PlanFirst`
   (the record, persisted with the specs): seeded at Run start, set by
   `CreateTask` and cleared by `SkipTaskPlan` only through
@@ -534,16 +537,40 @@ only the event loop mutates them.
   terminal.
 - `NeedsPerson` (#389) holds the items that wait on a person without
   pausing their issue (dispatch never reads them), keyed by (issue, kind,
-  text hash, head). Their only source is a PR lane's round cap, with a
-  sentence the daemon writes; an agent's run cannot raise one (#387's
-  run-output marker is not implemented). `raiseNeedsPerson` dedupes and
-  emits the `needs_person` feed event (hub kind `needs_person`); cleared by a
-  new head on the PR or the issue turning terminal. `EventDismissNeedsPerson`
-  (`DismissNeedsPerson` from
+  text hash, head). Two sources: a PR lane's round cap (a sentence the
+  daemon writes), and a run's output (#387): the worker parses the
+  `<!-- itervox:needs-person kind="..." -->` marker from each turn's final
+  message (`agent.ParseNeedsPersonMarkers`, strict, bounded; kind through
+  `needs_person.kinds`, load-time, NOT in the cfgMu allowlist; text
+  redacted), records it on the run handle (`addRunNeedsPerson`), hands the
+  turn's first item to `after_run` (`ITERVOX_NEEDS_PERSON_KIND` / `_TEXT`)
+  and its exit carries them (`RunEntry.NeedsPerson`); the exit handler's
+  `raiseRunNeedsPerson` keys them to the PR head the worker measured. The
+  fallback input detector strips the marker, so the item never pauses the
+  issue. `raiseNeedsPerson` dedupes and emits the `needs_person` feed event
+  (hub kind `needs_person`, payload `mention` from `needs_person.kinds`,
+  never the text); cleared by a new head on the PR (lane, a later run's
+  exit, a `pr_synchronized` claim: `clearRunNeedsPersonForPR`) or the issue
+  turning terminal. `EventDismissNeedsPerson` (`DismissNeedsPerson` from
   `POST /api/v1/issues/{identifier}/needs-person/{key}/dismiss`, operator)
-  only sets `DismissedAt`: the item is shown nowhere but keeps its key, so
-  the same item is not raised again for that head. Bounded (200, dismissed
-  items dropped first), persisted to
+  only sets `DismissedAt`; `EventAnswerNeedsPerson` (`AnswerNeedsPerson`
+  from `POST …/needs-person/{key}/answer`, operator) keeps the answer on the
+  item (`Answer`, persisted) and posts it as a managed comment; `AnsweredAt`
+  is set only when the post succeeded (outbox enqueue at once; the direct
+  sink posts on a `commentWg` goroutine and reports
+  hands its outcome over exactly once (`handOverNeedsPersonOutcome`): into
+  a mailbox under `needsPersonMu` that the loop drains (a best-effort
+  `EventNeedsPersonAnswerPosted` nudge, and every `startTick`), never a
+  channel send raced against shutdown; Run, after the exit collection and
+  before its final flush, waits (within the grace) for the posts
+  (`needsPersonPostsWg`), takes the mailbox and sets `needsPersonLoopGone`
+  in one step (`settleNeedsPersonAnswersAtStop`); a post that outlives that
+  waits for `loopExited` and settles the ledger itself under
+  `needsPersonMu`. `AnswerPending` meanwhile; a pending item left on disk
+  reloads as failed). A failed post leaves `AnswerError` and the item
+  shown, to be answered again. A
+  hidden item keeps its key, so the same item is not raised again for that
+  head. Bounded (200, hidden items dropped first), persisted to
   `needs_person.json` by the ledger writer; the snapshot lists them
   (`needsPerson`) and the Needs you lane shows each as a `needs-person` row.
 - `PROutcomes` (cost and outcome visibility) is the PR outcome ledger, per PR
@@ -989,9 +1016,9 @@ front-matter key is reported as a conflict.
 
 - **Layered sections** (`config.LayeredSections`): `agent`, `automations`
   (a list section, `config.ListSections`: a file sets the whole list),
-  `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `packs` and
-  `pr_lanes` (#389; list sections too), `polling`, `related`, `server`,
-  `tracker`, `workspace`.
+  `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `needs_person`
+  (#387), `packs` and `pr_lanes` (#389; list sections too), `polling`,
+  `related`, `server`, `tracker`, `workspace`.
   Every key the loader reads in them has a `config.SettingFields` entry (the
   published schema and the Settings page come from it; the schema tests fail
   otherwise — regenerate with `make settings-schema`).

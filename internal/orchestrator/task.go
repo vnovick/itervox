@@ -51,6 +51,7 @@ var (
 	ErrTaskInstructionsTooBig = fmt.Errorf("orchestrator: task instructions are longer than %d bytes", MaxTaskInstructionsBytes)
 	ErrLocalTasksUnavailable  = errors.New("orchestrator: this tracker cannot hold local tasks")
 	ErrTaskNoActiveState      = errors.New("orchestrator: no active state to create the task in")
+	ErrTaskHoldAndStart       = errors.New("orchestrator: a held task cannot also be started")
 	ErrTaskNotFound           = errors.New("orchestrator: no task with that identifier")
 	ErrTaskStarted            = errors.New("orchestrator: the task has started; its instructions can no longer change")
 	ErrAttachmentsUnavailable = errors.New("orchestrator: attachments are not available")
@@ -119,6 +120,11 @@ type TaskRequest struct {
 	// Start asks for a dispatch tick at once.
 	Start bool
 	// Plan holds the task until its plan is approved ("Create and plan").
+	// It is created in the first backlog state when tracker.backlog_states
+	// has one, so the tracker shows it waiting and dispatch leaves it
+	// alone (the plan's approval moves it to an active state), else in the
+	// first active state; the plan-first hold keeps it either way. Not
+	// with Start.
 	Plan bool
 	// Attachments are the ids of staged uploads to claim into the task.
 	Attachments []string
@@ -329,6 +335,20 @@ func (o *Orchestrator) firstActiveState() string {
 	return ""
 }
 
+// firstBacklogState is tracker.backlog_states[0] (trimmed), or "": the
+// state a planned task is created in when there is one, where dispatch
+// does not pick it up.
+func (o *Orchestrator) firstBacklogState() string {
+	o.cfgMu.RLock()
+	defer o.cfgMu.RUnlock()
+	for _, s := range o.cfg.Tracker.BacklogStates {
+		if s = strings.TrimSpace(s); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
 // trackerSourceID is a tracker issue a new tracker issue can take its
 // context (Linear's team) from: a running one, else a candidate; never a
 // local task.
@@ -377,7 +397,16 @@ func (o *Orchestrator) CreateTask(ctx context.Context, req TaskRequest) (TaskRes
 	}
 	state := o.firstActiveState()
 	if state == "" {
+		// A planned task needs one too: its approval moves it there.
 		return TaskResult{}, ErrTaskNoActiveState
+	}
+	if req.Plan {
+		if req.Start {
+			return TaskResult{}, ErrTaskHoldAndStart
+		}
+		if b := o.firstBacklogState(); b != "" {
+			state = b
+		}
 	}
 	lc, canLocal := o.tracker.(localTaskCreator)
 	if !req.OnTracker && !canLocal {

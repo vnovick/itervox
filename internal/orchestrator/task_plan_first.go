@@ -2,8 +2,11 @@ package orchestrator
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/vnovick/itervox/internal/attachments"
 	"github.com/vnovick/itervox/internal/metrics"
@@ -86,8 +89,20 @@ func applyTaskPlanFirst(state *State, ev OrchestratorEvent) {
 
 // SkipTaskPlan lets a task created with "Create and plan" start without an
 // approved plan: ErrTaskNotFound for an identifier that is not a task.
-// Releasing a task that does not wait is not an error. Any goroutine.
+// Releasing a task that does not wait is not an error. A task waiting in a
+// backlog state (tracker.backlog_states) is first moved to the first active
+// state, recorded as the operator's move, so releasing it starts it; a move
+// that fails changes nothing. Any goroutine.
 func (o *Orchestrator) SkipTaskPlan(ctx context.Context, identifier string) error {
+	if _, ok := o.TaskSpec(identifier); !ok {
+		return ErrTaskNotFound
+	}
+	// Not cancelled with the request: once moved, the release must reach
+	// the loop.
+	ctx = context.WithoutCancel(ctx)
+	if err := o.moveTaskOutOfBacklog(ctx, identifier); err != nil {
+		return err
+	}
 	b := &o.tasks
 	b.mu.Lock()
 	s, ok := b.specs[identifier]
@@ -101,12 +116,64 @@ func (o *Orchestrator) SkipTaskPlan(ctx context.Context, identifier string) erro
 		o.saveTasksLocked()
 	}
 	b.mu.Unlock()
-	o.sendTaskPlanFirst(ctx, identifier, false)
+	hctx, cancel := context.WithTimeout(ctx, taskHoldWait)
+	o.sendTaskPlanFirst(hctx, identifier, false)
+	cancel()
 	slog.Info("orchestrator: task released to start without a plan", "identifier", identifier)
 	if o.OnStateChange != nil {
 		o.OnStateChange()
 	}
 	return nil
+}
+
+// taskMoveWait bounds the tracker read and write that move a task out of
+// its backlog state when it starts without a plan.
+const taskMoveWait = 30 * time.Second
+
+// moveTaskOutOfBacklog moves identifier's issue from a backlog state to
+// the first active state, recorded as the operator's move: a task created
+// with "Create and plan" waits there, and starting it without a plan
+// should start it. Nothing to do for an issue in any other state, one the
+// tracker no longer has, or without both kinds of state configured.
+func (o *Orchestrator) moveTaskOutOfBacklog(ctx context.Context, identifier string) error {
+	active := o.firstActiveState()
+	if active == "" || o.firstBacklogState() == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, taskMoveWait)
+	defer cancel()
+	issue, err := o.tracker.FetchIssueByIdentifier(ctx, identifier)
+	if err != nil {
+		return fmt.Errorf("orchestrator: read task %s: %w", identifier, err)
+	}
+	if issue == nil || !o.isBacklogState(issue.State) {
+		return nil
+	}
+	if err := o.tracker.UpdateIssueState(ctx, issue.ID, active); err != nil {
+		return fmt.Errorf("orchestrator: move task %s to %q: %w", identifier, active, err)
+	}
+	o.RecordIssueStatusChange(IssueStatusChange{Identifier: identifier, FromState: issue.State,
+		ToState: active, Source: StatusSourceDashboard})
+	slog.Info("orchestrator: task moved out of the backlog to start without a plan",
+		"identifier", identifier, "from", issue.State, "to", active)
+	return nil
+}
+
+// isBacklogState reports whether state is one of tracker.backlog_states
+// (trimmed, in any letter case).
+func (o *Orchestrator) isBacklogState(state string) bool {
+	state = strings.TrimSpace(state)
+	if state == "" {
+		return false
+	}
+	o.cfgMu.RLock()
+	defer o.cfgMu.RUnlock()
+	for _, s := range o.cfg.Tracker.BacklogStates {
+		if strings.EqualFold(strings.TrimSpace(s), state) {
+			return true
+		}
+	}
+	return false
 }
 
 // TaskWaitsForPlan reports whether identifier's task waits for an approved

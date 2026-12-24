@@ -2167,6 +2167,7 @@ func (s *Server) routes() {
 			r.Post("/issues/{identifier}/deps-override", s.handleSetDepsOverride)
 			r.Post("/issues/{identifier}/failures/ack", s.handleAckFailures)
 			r.Post("/issues/{identifier}/needs-person/{key}/dismiss", s.handleDismissNeedsPerson) // #389
+			r.Post("/issues/{identifier}/needs-person/{key}/answer", s.handleAnswerNeedsPerson)   // #387
 			r.Delete("/issues/{identifier}/deps-override", s.handleClearDepsOverride)
 			// M3-close V1: operator clear of an agent-backend breaker.
 			r.Post("/backend-health/clear", s.handleClearBackendBreaker)

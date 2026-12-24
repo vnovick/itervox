@@ -37,7 +37,7 @@ describe('uiStore', () => {
       'expandedRunningId',
       'haltDialog', // #375 — the halt confirm
       'issueLanesFor', // guardrails.lanes — open an issue on Changes → Lanes
-      'issuePlanFor', // Create and plan — open a new task on its Plan tab
+      'issuePlanFor', // New task's Create and plan — open an issue on its Plan tab
       'logsAutomationOnly',
       'logsIssueSearch',
       // #202 — Memory page.

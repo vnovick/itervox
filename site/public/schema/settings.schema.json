@@ -369,6 +369,58 @@
           "type": "array",
           "x-itervox-group": "Review"
         },
+        "plan_split": {
+          "additionalProperties": false,
+          "properties": {
+            "assignee": {
+              "default": "parent",
+              "description": "What a plan split assigns each sub-issue: parent (the parent's assignee, so an assignee filter dispatches them) or none. Read at load time.",
+              "enum": [
+                "parent",
+                "none"
+              ],
+              "title": "Split: assignee",
+              "type": "string",
+              "x-itervox-group": "Review"
+            },
+            "labels": {
+              "default": "dispatch",
+              "description": "Which of the parent's labels a plan split copies to each sub-issue: dispatch (the ones the tracker filter's label conditions name), all, or none. Read at load time.",
+              "enum": [
+                "dispatch",
+                "all",
+                "none"
+              ],
+              "title": "Split: labels",
+              "type": "string",
+              "x-itervox-group": "Review"
+            },
+            "parent": {
+              "default": "",
+              "description": "link: each sub-issue is created as a sub-issue of the parent (Linear; GitHub sub-issues). none: not linked. Empty: link with parent_after_split hold, none with run. In Linear a linked parent waits for its sub-issues whatever parent_after_split says. Read at load time.",
+              "enum": [
+                "",
+                "link",
+                "none"
+              ],
+              "title": "Split: parent link",
+              "type": "string",
+              "x-itervox-group": "Review"
+            },
+            "parent_after_split": {
+              "default": "hold",
+              "description": "hold: the parent stays where it is and each sub-issue blocks it, so it runs only once they are done. run: a parent in an active state moves to the first backlog state and nothing holds it. Read at load time.",
+              "enum": [
+                "hold",
+                "run"
+              ],
+              "title": "Split: parent after a split",
+              "type": "string",
+              "x-itervox-group": "Review"
+            }
+          },
+          "type": "object"
+        },
         "planner_profile": {
           "default": "",
           "description": "Agent profile that drafts an issue's plan before a worker starts. Empty: the reviewer profile, else agent.command.",
@@ -849,6 +901,40 @@
               "title": "Slack",
               "type": "boolean",
               "x-itervox-group": "Hub"
+            },
+            "mentions": {
+              "default": {},
+              "description": "Notification kind to the Slack user (U…, W…) or user group (S…) IDs its posts mention: {\"input_required\": [\"U0123ABCD\"], \"run_failed\": [\"S0456EFGH\"]}. Only IDs of that form are taken; anything else is refused at load. Read at startup.",
+              "title": "Slack: mentions by notification kind",
+              "type": "object",
+              "x-itervox-group": "Hub"
+            },
+            "reply_broadcast": {
+              "default": [
+                "input_required",
+                "guardrail_approval"
+              ],
+              "description": "With thread_per_issue, the notification kinds whose thread replies are also shown in the channel, so a request that waits on a person is never hidden in a thread. [] sends none. Read at startup.",
+              "items": {
+                "type": "string"
+              },
+              "title": "Slack: thread replies also sent to the channel",
+              "type": "array",
+              "x-itervox-group": "Hub"
+            },
+            "thread_per_issue": {
+              "default": false,
+              "description": "Post an issue's first notification in a channel as a thread and every later one for that issue as a reply in it (digests stay top-level). The thread of each issue is kept in ~/.itervox/hub/slack_threads.json, and hooks read it as ITERVOX_SLACK_CHANNEL and ITERVOX_SLACK_THREAD_TS. Off: every notification is its own message. Read at startup.",
+              "title": "Slack: one thread per issue",
+              "type": "boolean",
+              "x-itervox-group": "Hub"
+            },
+            "topic_mentions": {
+              "default": {},
+              "description": "Topic to the Slack user or user group IDs an input request on that topic mentions instead of its kind's: an agent names the topic in the question's last line, needs: <topic>. An unknown or missing topic falls back to hub.slack.mentions. Read at startup.",
+              "title": "Slack: mentions by question topic",
+              "type": "object",
+              "x-itervox-group": "Hub"
             }
           },
           "type": "object"
@@ -1124,6 +1210,24 @@
         }
       },
       "title": "Memory",
+      "type": "object"
+    },
+    "needs_person": {
+      "additionalProperties": false,
+      "description": "Items a run leaves for a person without pausing its issue (#387): the kinds the <!-- itervox:needs-person kind=\"...\" --> marker may name, and whom each is for. Read at load time.",
+      "properties": {
+        "kinds": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Kind to whom its items are for: {\"product\": \"U0123ABCD\", \"architecture\": \"S0456EFGH\", \"owner\": \"release owner\"}. A Slack user (U…, W…) or user group (S…) ID is mentioned by the hub's Slack messages; anything else is a label. Empty: any kind is accepted. Set: a marker whose kind is not listed is recorded as other. Read at load time.",
+          "title": "Needs-person kinds",
+          "type": "object",
+          "x-itervox-group": "Needs a person"
+        }
+      },
+      "title": "Needs a person",
       "type": "object"
     },
     "packs": {
@@ -1403,6 +1507,15 @@
           "title": "Tracker",
           "type": "string",
           "x-itervox-group": "Tracker connection"
+        },
+        "label_transitions": {
+          "description": "Labels the daemon removes and adds itself, with no agent run, when an issue enters a state: entries of on_state, remove, add and only_managed (default true: only issues Itervox ran on). Labels must already exist. Read at startup.",
+          "items": {
+            "type": "object"
+          },
+          "title": "Label transitions",
+          "type": "array",
+          "x-itervox-group": "Tracker writes"
         },
         "labels": {
           "default": [],

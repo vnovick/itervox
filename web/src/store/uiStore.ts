@@ -127,9 +127,8 @@ interface UIState {
    */
   issueLanesFor: string | null;
   /**
-   * "Create and plan" — the issue whose detail should open on its Plan
-   * tab (a task just created to plan first); consumed when the detail
-   * shows that issue.
+   * The issue whose detail should open on its Plan tab (New task's "Create
+   * and plan"); cleared by the detail once it shows that issue.
    */
   issuePlanFor: string | null;
 

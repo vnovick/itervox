@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -111,7 +112,8 @@ func (c *Channel) sendPersonalDraft(ctx context.Context, n hub.Notification, cha
 		}
 	}
 	people := c.signedIn()
-	if c.placeDrafts(ctx, n, people, known.channelID, known.question, personalDraftText(d)) > 0 {
+	// The question's thread: its own, or the issue's (thread_per_issue).
+	if c.placeDrafts(ctx, n, people, known.channelID, cmp.Or(known.thread, known.question), personalDraftText(d)) > 0 {
 		c.markDrafted(key)
 		return nil
 	}

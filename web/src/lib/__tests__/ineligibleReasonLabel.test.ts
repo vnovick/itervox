@@ -23,6 +23,8 @@ describe('ineligibleReasonLabel', () => {
       ['branch_in_use', 'Branch checked out elsewhere'],
       // agent.plan_required_labels: the issue waits for an approved plan.
       ['plan_required', 'Needs an approved plan'],
+      // #388: a split parent still owed a sub-issue's hold write.
+      ['split_hold_pending', 'Waiting for its sub-issues'],
       ['missing_fields', 'Missing required fields'],
       ['terminal_state', 'Not in an active state'],
       ['not_active_state', 'Not in an active state'],

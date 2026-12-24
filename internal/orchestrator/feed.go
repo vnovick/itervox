@@ -114,8 +114,13 @@ type FeedPayload struct {
 	// Kind is the guardrail kind (guardrail_blocked; guardrail_approved:
 	// "lane_human" for a held push, empty for a held command), the egress
 	// refusal reason (egress_refused), or what a brief proposal adds
-	// (brief_proposed: "answer").
+	// (brief_proposed: "answer"), or a needs-person item's kind
+	// (needs_person).
 	Kind string `json:"kind,omitempty"`
+	// Mention is whom needs_person.kinds names for a needs-person item's
+	// kind (needs_person, #387): a Slack user or group ID, or a label from
+	// the operator's config; never agent text.
+	Mention string `json:"mention,omitempty"`
 	// Via is how an input or approval was answered ("dashboard",
 	// "slack" (#230), "agent", "tracker", "dismiss").
 	Via string `json:"via,omitempty"`
@@ -149,6 +154,12 @@ type FeedPayload struct {
 	Files         []string `json:"files,omitempty"`
 	RunIDs        []string `json:"runIds,omitempty"`
 	PossiblyAgent bool     `json:"possiblyAgent,omitempty"`
+	// State, Added and Removed describe a label transition
+	// (label_transition, #368): the state entered and the label names
+	// the daemon added and removed.
+	State   string   `json:"state,omitempty"`
+	Added   []string `json:"added,omitempty"`
+	Removed []string `json:"removed,omitempty"`
 }
 
 // FeedEvent is one feed entry. Seq increases by one per event and never
@@ -189,6 +200,8 @@ func sanitizeFeedEvent(ev FeedEvent) FeedEvent {
 		*f = sanitizeFailureField(*f)
 	}
 	p.Files, p.RunIDs = sanitizeFeedList(p.Files), sanitizeFeedList(p.RunIDs)
+	p.State = sanitizeFailureField(p.State)
+	p.Added, p.Removed = sanitizeFeedList(p.Added), sanitizeFeedList(p.Removed)
 	p.PRURL = sanitizeFailureMessage(p.PRURL)
 	p.Reason = sanitizeFailureMessage(p.Reason)
 	return ev

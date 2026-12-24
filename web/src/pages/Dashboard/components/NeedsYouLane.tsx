@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useItervoxStore } from '../../../store/itervoxStore';
 import {
+  useAnswerNeedsPerson,
   useDismissInput,
   useDismissNeedsPerson,
   usePendingIssueIds,
@@ -10,6 +11,11 @@ import { useNow } from '../../../hooks/useNow';
 import { waitOf } from '../../../lib/needsYou';
 import { EMPTY_NEEDS_YOU } from '../../../utils/constants';
 import { NeedsYouItem } from './NeedsYouItem';
+
+// personReplyKey is a needs-person row's reply/draft key (#387).
+function personReplyKey(key: string): string {
+  return `needs-person:${key}`;
+}
 
 // The wait column moves on its own between snapshot pushes; minutes are its
 // finest unit, so a coarse clock is enough.
@@ -36,9 +42,18 @@ export function NeedsYouLane({ onSelectIssue }: { onSelectIssue: (identifier: st
   });
   const dismissInput = useDismissInput();
   const dismissNeedsPerson = useDismissNeedsPerson();
+  // #387: a needs-person row's reply and draft are keyed by its item key,
+  // so it never shares them with a question on the same issue.
+  const answerNeedsPerson = useAnswerNeedsPerson({
+    onSent: (key) => {
+      setDrafts((prev) => ({ ...prev, [personReplyKey(key)]: '' }));
+      setReplyOpenFor((open) => (open === personReplyKey(key) ? null : open));
+    },
+  });
   const sendingIds = usePendingIssueIds('provideInput');
   const dismissingIds = usePendingIssueIds('dismissInput');
   const dismissingPersonIds = usePendingIssueIds('dismissNeedsPerson');
+  const answeringPersonIds = usePendingIssueIds('answerNeedsPerson');
 
   if (rows.length === 0) return null;
 
@@ -64,31 +79,32 @@ export function NeedsYouLane({ onSelectIssue }: { onSelectIssue: (identifier: st
       <ul aria-labelledby="needs-you-heading" className="space-y-2">
         {rows.map((row) => {
           const id = row.identifier;
+          const needsPerson = row.kind === 'needs-person';
+          const replyKey = needsPerson ? personReplyKey(row.key ?? '') : id;
           return (
             <NeedsYouItem
               key={`${row.kind}-${id}-${row.sessionId ?? ''}-${row.key ?? ''}`}
               row={row}
               wait={waitOf(row, now)}
               inlineInput={inlineInput}
-              replyOpen={replyOpenFor === id}
+              replyOpen={replyOpenFor === replyKey}
               onToggleReply={() => {
-                setReplyOpenFor(replyOpenFor === id ? null : id);
+                setReplyOpenFor(replyOpenFor === replyKey ? null : replyKey);
               }}
               onOpen={() => {
                 onSelectIssue(id);
               }}
               onOpenSource={onSelectIssue}
-              draft={drafts[id] ?? ''}
+              draft={drafts[replyKey] ?? ''}
               onDraftChange={(draft) => {
-                setDrafts((prev) => ({ ...prev, [id]: draft }));
+                setDrafts((prev) => ({ ...prev, [replyKey]: draft }));
               }}
               provideInput={provideInput}
               dismissInput={dismissInput}
               dismissNeedsPerson={dismissNeedsPerson}
-              sending={sendingIds.has(id)}
-              dismissing={
-                row.kind === 'needs-person' ? dismissingPersonIds.has(id) : dismissingIds.has(id)
-              }
+              answerNeedsPerson={answerNeedsPerson}
+              sending={needsPerson ? answeringPersonIds.has(id) : sendingIds.has(id)}
+              dismissing={needsPerson ? dismissingPersonIds.has(id) : dismissingIds.has(id)}
             />
           );
         })}

@@ -37,8 +37,15 @@ export const BUDGET = {
    * the phone's project halt and issue pause, ~12 KiB, mostly lazy) takes the
    * total to ~2436 KiB; 2460 KiB leaves room without hiding a regression the
    * size of a new dependency.
+   * Raised from 2460 KiB for the planning conversation and attachments: the
+   * composer (paste, drop and pick files), the attachment chips and
+   * previews, the plan conversation and its reply box and the plan-first
+   * hold (~17 KiB over 0.3.5's ~2445 KiB, mostly in lazy issue-detail and
+   * Plan chunks; ~1.7 KiB in the initial load) took the total to ~2462 KiB;
+   * 2500 KiB leaves room without hiding a regression the size of a new
+   * dependency.
    */
-  totalJsBytes: 2460 * KB,
+  totalJsBytes: 2500 * KB,
   /**
    * The entry script plus its modulepreloads from index.html (before #211:
    * 499,682). Raised from 520 KiB with the total: the visual refresh's shell

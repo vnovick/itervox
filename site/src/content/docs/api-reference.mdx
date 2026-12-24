@@ -404,19 +404,25 @@ Useful top-level fields include:
   "draftedBy"?, "draftedAt"? }`, redacted and bounded by the daemon; it
   answers nothing until a person sends it through provide-input. The same
   `suggestion` is on the waiting `inputRequired[]` row. A needs-person item
-  (`needsPerson[]` below) is a row of kind `needs-person` with its `key` and
-  the daemon's sentence as `summary`; no run waits on it. Omitted when
+  (`needsPerson[]` below) is a row of kind `needs-person` with its `key`,
+  its own kind as `personKind`, the run that raised it as `sessionId` (a
+  run-output item) and its text as `summary`; no run waits on it. Omitted when
   nothing waits. Treat unknown `kind` values as `question`.
 - `needsPerson[]` — items that wait on a person without pausing their issue,
-  oldest first: `{ "key", "identifier", "kind", "text", "prUrl"?,
-  "headSha"?, "raisedAt", "source" }`. Only a [PR lane](/guides/automations/#pr-lanes)'s
-  round cap raises them (`source: "pr_lane_cap"`, `kind` the capped kind):
-  one per issue, pull request, kind and head; an agent's run cannot raise
-  one. `text` is the daemon's own sentence. An item leaves when a new head replaces the one it names, when
-  its issue reaches a terminal state, or when
-  `POST /issues/{identifier}/needs-person/{key}/dismiss` dismisses it. A
-  dismissed item is not listed and is not raised again for the same head.
-  Omitted when empty.
+  oldest first: `{ "key", "identifier", "kind", "text", "runId"?, "prUrl"?,
+  "headSha"?, "raisedAt", "source" }`. A [PR lane](/guides/automations/#pr-lanes)'s
+  round cap raises them (`source: "pr_lane_cap"`, `kind` the capped kind,
+  `text` the daemon's own sentence), and so does a run's final message with
+  the [needs-person marker](/guides/needs-you/#leave-an-item-for-a-person-without-stopping)
+  (`source: "run_output"`, `kind` as [`needs_person.kinds`](/configuration/#needs_person)
+  records it, `text` the item, bounded and redacted, `runId` the run, and
+  `prUrl`/`headSha` the pull request and head the run left, when it had
+  one): one per issue, kind, text and head. An item leaves when a new head
+  replaces the one it names, when its issue reaches a terminal state, or
+  when `POST /issues/{identifier}/needs-person/{key}/dismiss` dismisses it or
+  `POST /issues/{identifier}/needs-person/{key}/answer` answers it. A
+  dismissed or answered item is not listed and is not raised again for the
+  same head. Omitted when empty.
 - `prLanes[]` — a read-only summary of each PR lane on each pull request:
   `{ "lane", "prUrl", "identifier", "pending", "runId"?, "queued"?,
   "rounds"?, "roundsTotal"?, "lastHead"?, "ownHead"?, "runsOnHead"?,
@@ -677,7 +683,8 @@ endpoint.
 | `session_stopped` | An operator stopped a session from the Sessions panel (the identifier is the session id) | `backend`, `outcome` (`stopped`, `killed`, `interrupted`), `reason` (the mode), `via` |
 | `session_interrupt_sent` | An operator's Stop sent Esc to a hand-started omp session; omp keeps running and the turn may not have stopped | `backend`, `outcome` (`interrupt_sent`), `reason`, `via` |
 | `egress_refused` | A sandboxed run's egress proxy (`agent.egress: allowlist`) refused a connection; once per destination per run | `runId`, `kind` (`not_allowed`, `push_remote`, `local_address`, `bad_request`), `reason` (the destination `host:port`, never a URL) |
-| `needs_person` | A needs-person item was raised: a [PR lane](/guides/automations/#pr-lanes)'s kind reached its round cap. Once per item | `kind` (the capped kind), `prUrl` |
+| `label_transition` | `tracker.label_transitions` (#368): the daemon edited an issue's labels itself (`applied`), the first write for an entry into the state failed and is being retried (`failed`), or it gave up after repeated failures (`abandoned`) | `outcome` (`applied`, `failed`, `abandoned`), `reason` (`Done: -itervox-compatible +itervox-built`), `state`, `added`, `removed` |
+| `needs_person` | A needs-person item was raised: a [PR lane](/guides/automations/#pr-lanes)'s kind reached its round cap, or a run's final message had the needs-person marker. Once per item | `kind` (the capped kind, or the marker's), `prUrl`, `runId` (a run's item), `mention` (whom [`needs_person.kinds`](/configuration/#needs_person) names for the kind); never the item's text |
 
 Payloads are small and structured. They never contain agent output, prompt
 text, a question or reply, failure text or a guardrail command line; the
@@ -1770,10 +1777,14 @@ the `issue_plan` capability. `GET` is viewer; the rest are operator.
   is created from the parent and can run at once. Each description carries
   the step, its files, what it depends on, the whole plan's summary and
   steps, the decisions and the checks. `dispatch` (default `true`) creates
-  them in the first active state, else the first backlog state. A parent
-  in an active state is moved to the first backlog state (refused,
-  `409 parent_active`, when `tracker.backlog_states` is empty), and gets a
-  comment naming the sub-issues. A tracker failure answers
+  them in the first active state, else the first backlog state. Under
+  `agent.plan_split` (#388) each sub-issue gets the parent's labels the
+  tracker filter needs, its assignee and the parent link, and the parent
+  stays where it is with each sub-issue as its blocker, so it waits until
+  they are done. With `parent_after_split: run` a parent in an active state
+  is moved to the first backlog state instead (refused,
+  `409 parent_active`, when `tracker.backlog_states` is empty). The parent
+  gets a comment naming the sub-issues. A tracker failure answers
   `502 split_incomplete` with the plan: the sub-issues made so far stay in
   `children`, `error` says why, and splitting again creates only the
   missing ones. A split plan is not approved or redrafted
@@ -2051,12 +2062,20 @@ daemon runs a dispatch pass at once, which starts it through the normal path
 the template's fields fill what the body leaves empty and `vars` fill its
 `{{var}}` placeholders. `profile`, `backend` and `playbook` become the
 issue's overrides; `instructions` (at most 16 KiB) and `baseBranch` are kept
-by the daemon in `.itervox/task_specs.json`. `plan: true` ("Create and
-plan", not with `start`) creates the task waiting for an approved plan and
-starts drafting it; it is refused (`400 no_planner`) before anything is
-created when no planner is configured. `attachments` are ids of files
+by the daemon in `.itervox/task_specs.json`. `attachments` are ids of files
 uploaded with `POST /api/v1/attachments`; every id must still be waiting
 (`400 attachment_unknown` otherwise, before the task exists).
+
+With `plan: true` ("Create and plan"; not with `start`) the task waits for
+an approved plan, and the daemon starts drafting it in the same request. It
+is created in the first of `tracker.backlog_states` when there is one, where
+dispatch leaves it alone (approving the plan moves it to an active state),
+else in the first active state behind the daemon's plan-first hold. It needs
+a daemon that plans (`400 not_configured`) and a planner (`400 no_planner`,
+refused before anything is created). The result then carries
+`"planning": true`, or `planError` saying why the draft did not start (the
+task exists and still waits either way; the plan-required hook drafts it on
+a later tick).
 
 `201`:
 
@@ -2065,13 +2084,10 @@ uploaded with `POST /api/v1/attachments`; every id must still be waiting
  "attachments": 1}
 ```
 
-With `plan: true`, `planning: true` once the draft started, or `planError`
-saying why it did not (the task still waits; the plan-required hook drafts
-it on a later tick).
-
 Errors: `400` with a `field` (`title_required`, `missing_vars`,
 `unknown_template`, `unknown_profile`, `unknown_backend`, `unknown_playbook`,
-`invalid_base`, `instructions_too_long`); `409 local_tasks_unavailable` for
+`invalid_base`, `instructions_too_long`, `plan_and_start`); `400 not_configured` or
+`no_planner` for `plan: true` without a planner; `409 local_tasks_unavailable` for
 `where: "local"` when the tracker cannot hold local tasks (the memory
 tracker); `502 task_create_failed` when the tracker refuses the create (the
 message is redacted).
@@ -2087,7 +2103,8 @@ a task as `task: {"instructions", "baseBranch", "local", "started", "planFirst",
 #### `POST /api/v1/tasks/{identifier}/skip-plan`
 
 Lets a task created with `plan: true` start without an approved plan
-(operator) and polls at once: `200 {"identifier", "planFirst": false}`;
+(operator) and polls at once: `200 {"identifier", "planFirst": false}`; a
+task waiting in a backlog state is moved to the first active state.
 `404` for an issue that is not a task.
 
 #### `POST /api/v1/attachments`, `DELETE /api/v1/attachments/{id}`, `GET /api/v1/issues/{identifier}/attachments`, `GET /api/v1/issues/{identifier}/attachments/{id}`
@@ -2280,6 +2297,8 @@ report is not wired.
    {"at": "2026-11-20T11:05:00Z", "kind": "guardrail", "decision": "pending", "runId": "run-3", "pathsTotal": 4}],
  "pullRequests": [{"url": "https://github.com/o/r/pull/9", "branch": "eng-7", "state": "merged",
                    "recordedAt": "2026-11-20T10:00:00Z", "mergedAt": "2026-11-20T10:20:00Z"}],
+ "labelTransitions": [{"at": "2026-11-20T10:25:00Z", "state": "Done", "outcome": "applied",
+                       "added": ["itervox-built"], "removed": ["itervox-compatible"]}],
  "limits": {"feedSince": "2026-11-14T08:00:00Z", "feedMaxAgeHours": 168, "historyRuns": 2,
             "reviewsSessionOnly": true}}
 ```
@@ -2293,6 +2312,7 @@ report is not wired.
 | `approvals[].decision` | `approved`, `rejected`, `answered`, `dismissed`, or `pending` for the request still waiting (always last). |
 | `approvals[].via` | `dashboard` (also the Mac app and the terminal commands), `slack`, `tracker`, `dismiss`, or `agent` for an agent's relayed answer. |
 | `pullRequests[].state` | `merged` when this daemon saw the merge (`pr_merged`), else `recorded`. |
+| `labelTransitions[]` | The label edits the daemon made itself (`tracker.label_transitions`, from the feed): the state entered, the labels added and removed, and `outcome` `applied`, `failed` (an entry's first failure; retried) or `abandoned` (given up). |
 | `limits` | How far back the sources reach: the oldest feed event (approvals, refusals and merges come from the feed), the feed's age window, how many of the issue's runs the history holds, and whether reviewer verdicts are session-only. |
 
 #### `GET /api/v1/steering/phrases`
@@ -2320,6 +2340,7 @@ message) when the tracker refuses.
 | `POST` | `/issues/{identifier}/dismiss-input` | — | `{"ok":true}` |
 | `POST` | `/issues/{identifier}/failures/ack` | `{"upTo":"2026-09-27T10:00:00Z"}` | `202 {"queued":true}` |
 | `POST` | `/issues/{identifier}/needs-person/{key}/dismiss` | — | `202 {"ok":true,"identifier":"ENG-1","key":"…"}` |
+| `POST` | `/issues/{identifier}/needs-person/{key}/answer` | `{"message":"..."}` | `202 {"ok":true,"identifier":"ENG-1","key":"…"}` |
 | `POST` | `/issues/{identifier}/comment` | `{"body":"..."}` | `202 {"queued":true,"identifier":"ENG-1"}` or `200 {"ok":true,"identifier":"ENG-1"}` |
 | `POST` | `/issues/{identifier}/deps-override` | — | `202 {"identifier":"ENG-1","overridden":true}` |
 | `DELETE` | `/issues/{identifier}/deps-override` | — | `202 {"identifier":"ENG-1","overridden":false}` |
@@ -2377,6 +2398,21 @@ and `needsYou`, and the same item (issue, kind, head) is not raised again
 until the pull request gets a new head. The issue's runs are not touched: the
 item never paused it. `404 not_found` when the issue has no item with that
 key or it was dismissed already, `503 orchestrator_busy` (`Retry-After: 1`)
+when the event queue is full, `501 not_supported` on a daemon without the
+items.
+
+`needs-person/{key}/answer` (operator, #387) answers one needs-person item:
+the answer is posted on the issue as an itervox comment under the item's kind
+and text, so the issue's next run reads it and it is never taken as a reply
+to an agent's question. Once the comment is posted (or queued in the outbox)
+the item leaves `needsPerson` and `needsYou` like a dismissed one (and is not
+raised again for that head). Until then the row carries `answerPending`; if
+the post fails it stays with `answerError` and the kept `answer` (also on
+its `needsYou` row), and can be answered again (`answer` is withheld below operator and from `GET /api/v1/summary`). The issue's runs are not
+touched. `400 bad_request` for a missing or empty `message` or one over
+8,000 bytes, `404 not_found` when the issue has no shown item with that key
+(answered or dismissed already), `409 answer_pending` while its answer is
+still being posted, `503 orchestrator_busy` (`Retry-After: 1`)
 when the event queue is full, `501 not_supported` on a daemon without the
 items.
 

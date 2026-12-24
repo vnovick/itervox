@@ -336,6 +336,8 @@ func TestGenerateDTOFixturesForZodParity(t *testing.T) {
 			SignedChecks: []EvidenceSignedRun{{AttestRunID: "20260525T120000Z_coder", Profile: "coder", Sealed: true, Verified: true,
 				Checks: []EvidenceSignedCheck{{Name: "lint", Passed: true, Verified: true, StartedAt: at, DurationMs: 900}}}},
 			GuardrailBlocks: []EvidenceGuardrailBlock{{At: at, Kind: "force_push"}},
+			LabelTransitions: []EvidenceLabelTransition{{At: at, State: "Done", Outcome: "applied",
+				Added: []string{"itervox-built"}, Removed: []string{"itervox-compatible"}}},
 			PushLane: &EvidencePushLane{Lane: "human", PathsTotal: 3, PathsKept: 1, Truncated: true,
 				WriterBackends: []string{"claude"}, RunID: "run-1", UpdatedAt: at},
 			Approvals: []EvidenceApproval{{At: at, Kind: EvidenceApprovalGuardrail, Decision: EvidenceDecisionApproved,

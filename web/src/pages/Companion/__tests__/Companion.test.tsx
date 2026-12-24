@@ -69,7 +69,7 @@ const issue = {
   },
 };
 
-function routes() {
+function routes(planStatus = 'approved') {
   mockFetch.mockImplementation((input: RequestInfo | URL) => {
     const url = input as string;
     if (url.includes('/diff?file=')) {
@@ -85,7 +85,10 @@ function routes() {
       );
     }
     if (url.endsWith('/diff')) return Promise.resolve(json(diff));
-    if (url.endsWith('/plan')) return Promise.resolve(json({ ...draftPlanJson, identifier: ID }));
+    // Approved by default: a plan still waiting on the operator holds the
+    // page on Plan.
+    if (url.endsWith('/plan'))
+      return Promise.resolve(json({ ...draftPlanJson, identifier: ID, status: planStatus }));
     if (url.endsWith('/lanes')) {
       return Promise.resolve(
         json({
@@ -150,6 +153,15 @@ describe('Companion page', () => {
     await userEvent.click(within(row).getByRole('button', { name: 'issue.go' }));
     expect(await screen.findByTestId('diff-viewer')).toHaveTextContent('new line');
     expect(screen.getByText('Short page.')).toBeInTheDocument();
+  });
+
+  it('stays on Plan while the plan waits on the operator, even with an older diff', async () => {
+    mockFetch.mockReset();
+    routes('draft');
+    render(<Companion identifier={ID} />, { snapshot: snapshot() });
+    expect(await screen.findByTestId('plan-view')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Plan' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByTestId('review-mode')).not.toBeInTheDocument();
   });
 
   it('opens Run while the issue runs and switches mode on a click', async () => {

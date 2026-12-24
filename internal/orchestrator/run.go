@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -79,6 +80,10 @@ type runHandle struct {
 	// by its worker (setReviewerBlock) and carried by its exit, so the
 	// quorum does not depend on rewriting the verdict file.
 	reviewerBlock atomic.Pointer[string]
+	// needsPerson are the needs-person items (#387) the run's turns raised
+	// with the run-output marker, recorded by its worker
+	// (addRunNeedsPerson) and carried by its exit (RunEntry.NeedsPerson).
+	needsPerson atomic.Pointer[[]agent.NeedsPersonMarker]
 	// steer carries operator messages from the event loop to the worker
 	// (#178). The loop only sends (non-blocking); the worker, or its runner
 	// during a live turn, receives.
@@ -160,6 +165,36 @@ func reviewerBlockFrom(ctx context.Context) string {
 		}
 	}
 	return ""
+}
+
+// addRunNeedsPerson records the needs-person items a turn of the run raised
+// (#387), after those of its earlier turns, without repeats and at most
+// agent.NeedsPersonMaxMarkers. Worker only.
+func addRunNeedsPerson(ctx context.Context, items []agent.NeedsPersonMarker) {
+	h := runFrom(ctx)
+	if h == nil || len(items) == 0 {
+		return
+	}
+	var all []agent.NeedsPersonMarker
+	if prev := h.needsPerson.Load(); prev != nil {
+		all = slices.Clone(*prev)
+	}
+	for _, it := range items {
+		if len(all) < agent.NeedsPersonMaxMarkers && !slices.Contains(all, it) {
+			all = append(all, it)
+		}
+	}
+	h.needsPerson.Store(&all)
+}
+
+// runNeedsPersonFrom is what addRunNeedsPerson recorded (nil when none).
+func runNeedsPersonFrom(ctx context.Context) []agent.NeedsPersonMarker {
+	if h := runFrom(ctx); h != nil {
+		if items := h.needsPerson.Load(); items != nil {
+			return slices.Clone(*items)
+		}
+	}
+	return nil
 }
 
 // settleRunUsage puts the run's final usage on its exit entry (#136). The
@@ -272,6 +307,8 @@ func (o *Orchestrator) startRun(ctx context.Context, state *State, entry *RunEnt
 		}
 		// #389: a lane's run is the lane's run in flight from here.
 		notePRLaneRunStarted(state, entry.PRLane, h.id, entry.Issue.ID, entry.StartedAt)
+		// #368: itervox runs on this issue: label transitions see it as managed.
+		o.noteLabelManaged(state, entry, time.Now())
 	}
 	entry.RunID = h.id
 	entry.SessionID = h.id

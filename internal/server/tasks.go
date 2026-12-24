@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -36,8 +37,12 @@ type TaskCreateRequest struct {
 	Where string `json:"where,omitempty"`
 	// Start asks for dispatch at once ("Create and start").
 	Start bool `json:"start,omitempty"`
-	// Plan holds the task until its plan is approved and starts drafting
-	// the plan at once ("Create and plan"). Not with Start.
+	// Plan ("Create and plan") holds the task until its plan is approved
+	// and starts drafting the plan in the same request. The task is
+	// created in the first backlog state when tracker.backlog_states has
+	// one (approving the plan moves it to an active state), else in the
+	// first active state behind the daemon's plan-first hold. Not with
+	// Start; needs a daemon that plans.
 	Plan bool `json:"plan,omitempty"`
 	// Attachments are the ids of files uploaded for the task
 	// (POST /api/v1/attachments); the planner and every worker run of the
@@ -61,7 +66,7 @@ type TaskCreateResult struct {
 	Started    bool   `json:"started"`
 	// Planning is set when the task waits for a plan and the planner
 	// started drafting it; PlanError says why drafting did not start (the
-	// task still waits: draft from its Plan tab).
+	// task exists and still waits either way: draft from its Plan tab).
 	Planning  bool   `json:"planning,omitempty"`
 	PlanError string `json:"planError,omitempty"`
 	// Attachments is how many files the task holds.
@@ -132,8 +137,9 @@ type TasksClient interface {
 	CreateTask(ctx context.Context, req TaskCreateRequest) (TaskCreateResult, error)
 	SetTaskInstructions(identifier, instructions string) error
 	// SkipTaskPlan lets a task created with Plan start without an approved
-	// plan (ErrTaskNotFound for one that is not a task).
-	SkipTaskPlan(identifier string) error
+	// plan (ErrTaskNotFound for one that is not a task), moving it out of a
+	// backlog state first.
+	SkipTaskPlan(ctx context.Context, identifier string) error
 	TaskTemplates() TaskTemplatesResponse
 	// SaveTaskTemplate writes t under name; replace false refuses an
 	// existing one (ErrTaskTemplateExists).
@@ -182,14 +188,32 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		writeErrorWithField(w, http.StatusBadRequest, "bad_request", `where is "local" or "tracker"`, "where")
 		return
 	}
-	if body.Plan && body.Start {
-		writeError(w, http.StatusBadRequest, "bad_request", "a task is either started at once or planned first, not both")
-		return
+	if body.Plan {
+		if body.Start {
+			writeErrorWithField(w, http.StatusBadRequest, "plan_and_start", "a task is either planned first or started", "plan")
+			return
+		}
+		if s.plans == nil {
+			writeErrorWithField(w, http.StatusBadRequest, "not_configured", "planning is not available", "plan")
+			return
+		}
 	}
 	out, err := s.tasks.CreateTask(r.Context(), body)
 	if err != nil {
 		writeTaskError(w, err, "task_create_failed", "the task could not be created")
 		return
+	}
+	if body.Plan {
+		// The task is held, so no run can take it before the draft starts;
+		// the draft reads its instructions and files. Not cancelled with
+		// the request: a client that goes away still gets its draft (one
+		// that cannot start now is drafted by the plan gate on a tick).
+		if p, err := s.plans.StartPlan(context.WithoutCancel(r.Context()), out.Identifier, PlanDraftRequest{}); err != nil {
+			_, _, out.PlanError = planErrorInfo(out.Identifier, err)
+		} else {
+			out.Planning = true
+			slog.Info("plans: drafting started", "identifier", out.Identifier, "revision", p.Revision)
+		}
 	}
 	writeJSON(w, http.StatusCreated, out)
 }
@@ -218,7 +242,7 @@ func (s *Server) handleSkipTaskPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "identifier")
-	if err := s.tasks.SkipTaskPlan(id); err != nil {
+	if err := s.tasks.SkipTaskPlan(r.Context(), id); err != nil {
 		writeTaskError(w, err, "task_update_failed", "the task could not be released")
 		return
 	}

@@ -35,6 +35,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	state.RecentFailures = o.seedFailures
 	state.PlanApprovals = o.seededPlanApprovals()
 	state.PlanFirstTasks = o.seededPlanFirstTasks()
+	state.SplitHolds = o.seededSplitHolds() // #388
 	o.seedFailures = nil
 	// M6-close V3: the acks for that ring come with it.
 	state.FailureAcks = o.seedFailureAcks
@@ -61,6 +62,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	state = o.loadNeedsPersonFromDisk(state)        // #389
 	state = o.loadPROutcomesFromDisk(state)         // outcome visibility
 	state = o.loadDeferredStateMovesFromDisk(state) // #177
+	state = o.loadLabelWatchFromDisk(state)         // #368
 	state = o.loadReviewContinuationsFromDisk(state)
 	state = o.loadFeedFromDisk(state)          // #213
 	state = o.loadDispatchPauseFromDisk(state) // #213
@@ -148,6 +150,13 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	// records the killed turn (history, retry, pause, partial handoff) and
 	// the flush below persists it.
 	state = o.collectExitsAfterCancel(ctx, state, deadline)
+	// #387: needs-person answer outcomes are the loop's until here, then
+	// their posting goroutines' (exactly once; see handOverNeedsPersonOutcome).
+	state = o.settleNeedsPersonAnswersAtStop(state, deadline)
+	if o.testHookAfterNeedsPersonHandOver != nil {
+		o.testHookAfterNeedsPersonHandOver()
+	}
+	o.storeSnap(state)
 	// CORE-038: synchronous shutdown flush, after the loop's final storeSnap
 	// and before the worker join / cleanup WaitGroups. Workers only send
 	// events (never write ledgers) and no event is processed after the loop
@@ -166,6 +175,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	o.autoClearWg.Wait()
 	o.discardWg.Wait()
 	o.commentWg.Wait()
+	o.needsPersonPostsWg.Wait() // #387: answer posts (they settle the ledger themselves now)
 	o.prRetargetWg.Wait()
 	o.memoryWg.Wait()    // #202: memory usage writes
 	o.answersWg.Wait()   // answers log appends (recordAnswer)
@@ -185,6 +195,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 // starts none.
 func (o *Orchestrator) startTick(ctx context.Context, state State) State {
 	now := time.Now()
+	o.applyNeedsPersonOutcomes(&state, now) // #387: a lost nudge loses nothing
 	state = o.tickPrelude(ctx, state, now)
 	if req := o.planTrackerPoll(&state, now); req != nil {
 		o.startTrackerPoll(ctx, &state, req)
@@ -304,6 +315,9 @@ func (o *Orchestrator) applyTrackerPoll(ctx context.Context, state State, res *t
 	o.noteRelatedPoll(res) // related work: this accepted poll's issues, then a build soon
 	issues := res.Issues
 	observeKnowledgeProjects(&state, issues, now) // project brief
+	// #368: the watched issues' tracker states, before the outbox overlay
+	// below lays pending moves over them.
+	o.observeLabelCandidates(&state, issues, now)
 
 	// outbox Task 3 — reconcile pending write-ahead-outbox entries against
 	// this tick's freshly polled issues, then overlay each surviving
@@ -446,6 +460,10 @@ func (o *Orchestrator) applyTrackerPoll(ctx context.Context, state State, res *t
 	// #177: moves deferred for a worker that has exited (or loaded after a
 	// restart) are applied before new work.
 	o.applyPendingDeferredStateMoves(&state, now)
+	// #368: watched issues this poll did not offer, then the owed label
+	// edits; both off the loop.
+	o.maybeReadLabelWatch(&state, issues, now)
+	o.applyOwedLabelTransitions(&state, now)
 	o.drainAutomationQueueWithCandidates(ctx, &state, now, candidateIssues)
 
 	slots := AvailableSlots(state)
@@ -2071,8 +2089,23 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 	case EventDeferredStateMoveSettled: // #177
 		o.handleDeferredStateMoveSettled(&state, ev, time.Now())
 
+	case EventLabelWatchRead: // #368
+		o.handleLabelWatchRead(&state, ev, time.Now())
+
+	case EventLabelTransitionSettled: // #368
+		o.handleLabelTransitionSettled(&state, ev, time.Now())
+
 	case EventDismissNeedsPerson: // #389
 		applyDismissNeedsPerson(&state, ev, time.Now())
+
+	case EventAnswerNeedsPerson: // #387
+		o.applyAnswerNeedsPerson(&state, ev, time.Now())
+
+	case EventNeedsPersonAnswerPosted: // #387: the mailbox is the delivery
+		if ev.NeedsPersonKey != "" {
+			settleNeedsPersonAnswer(&state, ev.NeedsPersonKey, ev.Message, ev.Error, time.Now())
+		}
+		o.applyNeedsPersonOutcomes(&state, time.Now())
 
 	case EventAckFailures: // CORE-175
 		applyFailureAck(&state, ev.Identifier, ev.AckUpTo)
@@ -2183,6 +2216,8 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 		applyPlanApproval(&state, ev)
 	case EventTaskPlanFirst:
 		applyTaskPlanFirst(&state, ev)
+	case EventSplitHold: // #388
+		applySplitHold(&state, ev)
 	case EventSetPlaybookOverride: // #218
 		o.applyPlaybookOverrideEvent(&state, ev)
 
@@ -2317,6 +2352,9 @@ func (o *Orchestrator) handleEvent(ctx context.Context, state State, ev Orchestr
 			// a round); the head it left is itervox's own.
 			o.settlePRLaneExit(&state, finished.PRLane, cmp.Or(finished.ID, ev.RunID), ev.RunEntry, time.Now())
 		}
+		// #387: the items the run's output left for a person; the issue
+		// stays eligible to run.
+		o.raiseRunNeedsPerson(&state, ev.RunEntry, cmp.Or(finished.ID, ev.RunID), time.Now())
 		// #136: a run's spend is final at its exit. The exit carries the
 		// run's final usage, which settles what the progress updates did not
 		// (a failed turn sends none; a dropped update loses its counts) —

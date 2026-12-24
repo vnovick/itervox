@@ -733,8 +733,9 @@ export const InputRequiredEntrySchema = z.object({
 // NeedsYouRowSchema mirrors server.NeedsYouRow (internal/server/needs_you.go):
 // one item of the "Needs you" lane — an issue blocked on a person, with the
 // one-line question or approval (already redacted for every scope) and when
-// it started waiting; or a needs-person item (#389), which no run waits on
-// and which is dismissed by its key. The daemon sends the lane oldest first.
+// it started waiting; or a needs-person item (#389, #387), which no run
+// waits on and which is dismissed or answered by its key. The daemon sends
+// the lane oldest first.
 export const NeedsYouRowSchema = z.object({
   kind: tolerantEnum(
     'needsYou.kind',
@@ -749,8 +750,16 @@ export const NeedsYouRowSchema = z.object({
   waitingSince: z.string().optional(),
   // A drafted answer for a question row (suggest_input).
   suggestion: InputSuggestionSchema.optional(),
-  // A needs-person row's key: what its dismiss route takes (#389).
+  // A needs-person row's key: what its dismiss and answer routes take (#389).
   key: z.string().optional(),
+  // A needs-person row's own kind (#387): product, architecture, a capped
+  // check…
+  personKind: z.string().optional(),
+  // #387: a needs-person answer being posted, or why its post failed and
+  // the answer the daemon kept, to send again.
+  answerPending: z.boolean().optional(),
+  answerError: z.string().optional(),
+  answer: z.string().optional(),
 });
 
 export const AutomationQueueBackpressureSchema = z.object({
@@ -3099,6 +3108,16 @@ export const EvidenceReportSchema = z.object({
     })
     .optional(),
   approvals: evidenceList(EvidenceApprovalSchema),
+  // #368: the label edits the daemon made itself (tracker.label_transitions).
+  labelTransitions: evidenceList(
+    z.object({
+      at: z.string(),
+      state: z.string(),
+      outcome: z.string(),
+      added: evidenceList(z.string()),
+      removed: evidenceList(z.string()),
+    }),
+  ),
   pullRequests: evidenceList(
     z.object({
       url: z.string(),
@@ -3339,7 +3358,8 @@ export const TaskCreateRequestSchema = z.object({
   baseBranch: z.string().optional(),
   where: z.enum(['local', 'tracker']),
   start: z.boolean(),
-  // "Create and plan": the task waits for an approved plan; drafting starts now.
+  // "Create and plan": the task waits for an approved plan (in the first
+  // backlog state when there is one); drafting starts now.
   plan: z.boolean().optional(),
   // Ids of files uploaded with POST /api/v1/attachments.
   attachments: z.array(z.string()).optional(),
@@ -3353,6 +3373,7 @@ export const TaskCreateResultSchema = z.object({
   url: z.string().optional(),
   local: z.boolean(),
   started: z.boolean(),
+  // "Create and plan": the draft started, or why it did not.
   planning: z.boolean().optional(),
   planError: z.string().optional(),
   attachments: z.number().optional(),

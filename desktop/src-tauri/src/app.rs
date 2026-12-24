@@ -329,6 +329,13 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     dash::install_app_menu(app, &shared)?;
     let rail_shared = Arc::clone(&shared);
     app.on_menu_event(move |app, event| {
+        if event.id().as_ref() == crate::go_menu::GO_RELOAD_ID {
+            let (app, shared) = (app.clone(), Arc::clone(&rail_shared));
+            let _ = std::thread::Builder::new()
+                .name("itervox-go".into())
+                .spawn(move || dash::reload(&app, &shared));
+            return;
+        }
         // The Go menu: a page of the focused dashboard, in place.
         if let Some(path) = crate::go_menu::go_menu_path(event.id().as_ref()) {
             let (app, shared) = (app.clone(), Arc::clone(&rail_shared));
@@ -757,8 +764,12 @@ fn handle_action(app: &AppHandle, shared: &Arc<Shared>, action: MenuAction) {
             app_update::install(app, Arc::new(move || update_menu(&app2, &shared2)));
         }
         MenuAction::InstallCli => {
-            app_update::install_cli(app, shared.sidecar.as_deref().ok());
-            update_menu(app, shared);
+            let (app2, shared2) = (app.clone(), Arc::clone(shared));
+            app_update::install_cli(
+                app,
+                shared.sidecar.as_deref().ok(),
+                Arc::new(move || update_menu(&app2, &shared2)),
+            );
         }
         MenuAction::OpenExternal(url) => crate::platform::open(&url),
         MenuAction::ToggleAutostart => {
@@ -1180,10 +1191,30 @@ fn open_hub_window(
         let label = format!("{}-{generation}", window_label("hub"));
         #[cfg(target_os = "macos")]
         let _ = app2.set_activation_policy(tauri::ActivationPolicy::Regular);
+        let (nav_origin, win_origin) = (origin.clone(), origin.clone());
+        let (win_app, win_label) = (app2.clone(), label.clone());
         let mut b = WebviewWindowBuilder::new(&app2, &label, WebviewUrl::External(parsed))
             .title("Itervox hub")
             .inner_size(1280.0, 860.0)
-            .min_inner_size(720.0, 480.0);
+            .min_inner_size(720.0, 480.0)
+            // Links to another site open in the browser; the hub's own
+            // pages (a project's dashboard) load in this window.
+            .on_navigation(move |u| !send_out(nav_origin.as_deref(), u.as_str()))
+            .on_new_window(move |u, _features| {
+                if !send_out(win_origin.as_deref(), u.as_str())
+                    && win_origin.is_some()
+                    && crate::dashboard::origin_of(u.as_str()).is_some()
+                {
+                    if let Some(w) = win_app.get_webview_window(&win_label) {
+                        let _ = w.navigate(u);
+                    }
+                }
+                tauri::webview::NewWindowResponse::Deny
+            })
+            .on_download(dash::download_handler({
+                let origin = origin.clone();
+                move || origin.clone()
+            }));
         if let (Some(t), Some(origin)) = (&token, origin.as_deref()) {
             b = b.initialization_script(token_init_script(origin, t));
         }
@@ -1451,8 +1482,8 @@ fn open_live_terminal(
     let page = PageWindow {
         key: target.window,
         title: target.title,
-        size: (960.0, 600.0),
-        min_size: (480.0, 280.0),
+        size: crate::terminal_window::WINDOW_SIZE,
+        min_size: crate::terminal_window::MIN_WINDOW_SIZE,
         what: "terminal",
     };
     open_page_window(app, shared, page, t);
@@ -1461,6 +1492,7 @@ fn open_live_terminal(
 /// A window that shows one daemon page (the terminal window, the companion
 /// window): its key in [`Shared::page_windows`], title and sizes, and what
 /// to call it in an error.
+#[derive(Debug)]
 struct PageWindow {
     key: String,
     title: String,
@@ -1513,14 +1545,28 @@ fn open_page_window(app: &AppHandle, shared: &Arc<Shared>, page: PageWindow, t: 
         let label = format!("{}-{n}", page.key);
         #[cfg(target_os = "macos")]
         let _ = app2.set_activation_policy(tauri::ActivationPolicy::Regular);
-        let nav_origin = origin.clone();
+        let (nav_origin, win_origin) = (origin.clone(), origin.clone());
         let mut builder = WebviewWindowBuilder::new(&app2, &label, WebviewUrl::External(url))
             .title(&page.title)
             .inner_size(page.size.0, page.size.1)
             .min_inner_size(page.min_size.0, page.min_size.1)
+            // The page stays on the daemon's origin; a link to another
+            // site (a pull request, the tracker) opens in the browser.
             .on_navigation(move |u| {
-                crate::terminal_window::navigation_allowed(&nav_origin, u.as_str())
-            });
+                if crate::terminal_window::navigation_allowed(&nav_origin, u.as_str()) {
+                    return true;
+                }
+                send_out(Some(&nav_origin), u.as_str());
+                false
+            })
+            .on_new_window(move |u, _features| {
+                send_out(Some(&win_origin), u.as_str());
+                tauri::webview::NewWindowResponse::Deny
+            })
+            .on_download(dash::download_handler({
+                let origin = origin.clone();
+                move || Some(origin.clone())
+            }));
         if let Some(token) = t.token.as_deref() {
             builder = builder.initialization_script(token_init_script(&origin, token));
         }
@@ -1537,6 +1583,18 @@ fn open_page_window(app: &AppHandle, shared: &Arc<Shared>, page: PageWindow, t: 
     });
 }
 
+/// Opens `url` in the person's browser when it is another site than the
+/// window's `origin` ([`crate::dashboard::link_target`]); whether it did.
+fn send_out(origin: Option<&str>, url: &str) -> bool {
+    use crate::dashboard::{link_target, LinkTarget};
+    match link_target(origin, url) {
+        LinkTarget::Browser => dash::open_link_in_browser(url),
+        LinkTarget::Editor => dash::open_link_in_editor(url),
+        LinkTarget::Stay => return false,
+    }
+    true
+}
+
 /// Opens (or focuses) the companion window of issue `req.identifier` of
 /// `daemon` (companion_window.rs), asked for by that project's dashboard
 /// webview: the daemon's companion page from its own origin (or, for a
@@ -1551,24 +1609,7 @@ fn open_companion_window(
     req: crate::companion_window::CompanionRequest,
 ) {
     use crate::companion_window as cw;
-    // A remote daemon's link is rebased onto its tunnel (or its hub route)
-    // by dash::target.
-    let (base, project, remote) = if is_remote_key(daemon) {
-        let (project, conn) = shared.remote.names(daemon);
-        (Some("http://127.0.0.1/".to_string()), project, Some(conn))
-    } else {
-        let core = lock(&shared.core);
-        let base = core
-            .last_records()
-            .iter()
-            .find(|r| r.workflow == daemon)
-            .map(|r| r.base_url());
-        let project = core
-            .view(daemon)
-            .map(|v| v.name.clone())
-            .unwrap_or_else(|| "itervox".into());
-        (base, project, None)
-    };
+    let (base, project, remote) = page_base(shared, daemon);
     let Some(base) = base else {
         error_dialog(app, "That project's daemon is not running.");
         return;
@@ -1602,4 +1643,116 @@ fn open_companion_window(
         what: "companion",
     };
     open_page_window(app, shared, page, t);
+}
+
+/// The route a project's dashboard webview was opened on: the origin its
+/// token script is bound to, and the hub member it goes through (`None` on
+/// the daemon's own address).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ShownRoute {
+    origin: String,
+    hub_member: Option<String>,
+}
+
+/// Why a New session's terminal is refused: the project's route is no
+/// longer the one its dashboard shows.
+const ROUTE_CHANGED: &str = "That project's connection changed since its dashboard opened: open the session's Live terminal from the Sessions window.";
+
+/// The window a New session's live terminal opens in, for session `id` of
+/// `daemon` (`project`, `remote`: its names), asked for by a dashboard on
+/// route `shown`, with `t` the project's terminal page as
+/// [`dash::target`] builds it now. Refused ([`ROUTE_CHANGED`]) unless `t`
+/// is on that same route: same origin and same hub member (or neither
+/// through a hub), so a dashboard shown through the hub (read-only) never
+/// gets the tunnel's terminal, nor the other way round. The window is the
+/// one "Live terminal" opens from the Sessions window for that route.
+fn started_terminal_window(
+    daemon: &str,
+    id: &str,
+    project: &str,
+    remote: Option<&str>,
+    shown: &ShownRoute,
+    t: &DashTarget,
+) -> Result<PageWindow, &'static str> {
+    use crate::terminal_window as tw;
+    let member = tw::hub_member(&t.url);
+    if t.origin.as_deref() != Some(shown.origin.as_str()) || member != shown.hub_member {
+        return Err(ROUTE_CHANGED);
+    }
+    let (key, title) = match member {
+        Some(member) => (
+            tw::hub_window_label(daemon, &member, id),
+            tw::hub_window_title(id, project, remote),
+        ),
+        None => (
+            tw::window_label(daemon, id),
+            tw::window_title(id, project, remote),
+        ),
+    };
+    Ok(PageWindow {
+        key,
+        title,
+        size: tw::WINDOW_SIZE,
+        min_size: tw::MIN_WINDOW_SIZE,
+        what: "terminal",
+    })
+}
+
+/// Where a page window of `daemon` starts from: the base its page link is
+/// built on (`None` when its daemon is not running), the project's name,
+/// and the remote connection's. A remote daemon's link is rebased onto
+/// its tunnel (or its hub route) by dash::target.
+fn page_base(shared: &Shared, daemon: &str) -> (Option<String>, String, Option<String>) {
+    if is_remote_key(daemon) {
+        let (project, conn) = shared.remote.names(daemon);
+        return (Some("http://127.0.0.1/".to_string()), project, Some(conn));
+    }
+    let core = lock(&shared.core);
+    let base = core
+        .last_records()
+        .iter()
+        .find(|r| r.workflow == daemon)
+        .map(|r| r.base_url());
+    let project = core
+        .view(daemon)
+        .map(|v| v.name.clone())
+        .unwrap_or_else(|| "itervox".into());
+    (base, project, None)
+}
+
+/// Opens (or focuses) the live terminal window of session `id` (an
+/// `itervox-<6 hex>` id, checked by
+/// [`crate::terminal_window::live_terminal_request`]) of `daemon`, asked
+/// for by that project's dashboard webview right after it started the
+/// session with New session (#278). The same window "Live terminal" opens
+/// from the Sessions window (same key, so either finds the other's), on
+/// the route the dashboard shows the project through: the daemon's own
+/// address, or its host's hub, where it is read-only. The session is not
+/// looked up in the Sessions window's view (which is read only while that
+/// window is open, and not yet refreshed): the page shows what the daemon
+/// grants the token for that session, as the dashboard itself does.
+fn open_started_session_terminal(
+    app: &AppHandle,
+    shared: &Arc<Shared>,
+    daemon: &str,
+    shown: &ShownRoute,
+    id: &str,
+) {
+    use crate::terminal_window as tw;
+    let (base, project, remote) = page_base(shared, daemon);
+    let Some(base) = base else {
+        error_dialog(app, "That project's daemon is not running.");
+        return;
+    };
+    let (t, _) = match dash::target(shared, daemon, Some(tw::page_link(&base, id))) {
+        Ok(x) => x,
+        Err(e) => {
+            error_dialog(app, &e);
+            return;
+        }
+    };
+    match started_terminal_window(daemon, id, &project, remote.as_deref(), shown, &t) {
+        Ok(page) => open_page_window(app, shared, page, t),
+        Err(e) => error_dialog(app, e),
+    }
 }

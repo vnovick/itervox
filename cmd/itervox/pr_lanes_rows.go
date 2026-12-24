@@ -23,11 +23,11 @@ func needsPersonRows(items map[string]orchestrator.NeedsPersonItem) []server.Nee
 	}
 	rows := make([]server.NeedsPersonRow, 0, len(items))
 	for _, it := range items {
-		if !it.DismissedAt.IsZero() {
+		if it.Hidden() { // dismissed or answered
 			continue
 		}
 		rows = append(rows, server.NeedsPersonRow{Key: it.Key, Identifier: it.Identifier, Kind: it.Kind, Text: it.Text,
-			PRURL: it.PRURL, HeadSHA: it.HeadSHA, RaisedAt: it.RaisedAt, Source: it.Source})
+			RunID: it.RunID, Answer: it.Answer, AnswerPending: it.AnswerPending, AnswerError: it.AnswerError, PRURL: it.PRURL, HeadSHA: it.HeadSHA, RaisedAt: it.RaisedAt, Source: it.Source})
 	}
 	if len(rows) == 0 {
 		return nil
@@ -72,6 +72,20 @@ func (a *orchestratorAdapter) DismissNeedsPerson(identifier, key string) error {
 	err := a.orch.DismissNeedsPerson(identifier, key)
 	if errors.Is(err, orchestrator.ErrNeedsPersonNotFound) {
 		return server.ErrNeedsPersonNotFound
+	}
+	return mapIssueControlErr(err)
+}
+
+// AnswerNeedsPerson implements server.NeedsPersonAnswerer (#387).
+func (a *orchestratorAdapter) AnswerNeedsPerson(identifier, key, answer string) error {
+	err := a.orch.AnswerNeedsPerson(identifier, key, answer)
+	switch {
+	case errors.Is(err, orchestrator.ErrNeedsPersonNotFound):
+		return server.ErrNeedsPersonNotFound
+	case errors.Is(err, orchestrator.ErrNeedsPersonAnswer):
+		return server.ErrNeedsPersonAnswer
+	case errors.Is(err, orchestrator.ErrNeedsPersonAnswerPending):
+		return server.ErrNeedsPersonAnswerPending
 	}
 	return mapIssueControlErr(err)
 }

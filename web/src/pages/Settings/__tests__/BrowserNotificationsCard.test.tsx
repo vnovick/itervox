@@ -4,6 +4,8 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BrowserNotificationsCard } from '../BrowserNotificationsCard';
 import { useNotifyPrefsStore } from '../../../store/notifyPrefsStore';
+import { resetEmbeddedForTests } from '../../../hooks/useEmbeddedShell';
+import { notificationsSupported } from '../../../hooks/useAttentionNotifications';
 
 const FakeNotification = {
   permission: 'default' as NotificationPermission,
@@ -19,9 +21,22 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  resetEmbeddedForTests();
 });
 
 describe('BrowserNotificationsCard', () => {
+  // The desktop app's webview never answers requestPermission, and the app
+  // posts these as system notifications itself: no button that hangs, and
+  // the page's own notifications stay off.
+  it('in the desktop app, points to the app instead of asking', () => {
+    resetEmbeddedForTests(true);
+    render(<BrowserNotificationsCard />);
+    // No control at all: nothing here can ask the webview for permission.
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getByText('Notifications come from the app')).toBeInTheDocument();
+    expect(notificationsSupported()).toBe(false);
+  });
+
   it('asks for permission on click and turns notifications on', async () => {
     const user = userEvent.setup();
     render(<BrowserNotificationsCard />);

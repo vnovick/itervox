@@ -234,6 +234,17 @@ func (t *singleIssueTracker) FetchGoalChain(ctx context.Context, issueID string)
 	return r.FetchGoalChain(ctx, issueID)
 }
 
+// EditIssueLabels forwards to the real tracker's LabelEditor (#368): the
+// one-shot loop applies the run's issue's label transitions before it
+// stops (settleRunLabelTransitions).
+func (t *singleIssueTracker) EditIssueLabels(ctx context.Context, issueID string, add, remove []string) error {
+	le, ok := t.Tracker.(tracker.LabelEditor)
+	if !ok {
+		return errors.New("the tracker cannot edit labels")
+	}
+	return le.EditIssueLabels(ctx, issueID, add, remove)
+}
+
 // runSettled reports whether the issue's run is over: it asked for input,
 // it is paused (budget, cancel) or otherwise not running after having been
 // dispatched, or it was never dispatched after a full poll (ineligible).

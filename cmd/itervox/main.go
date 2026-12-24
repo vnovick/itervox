@@ -948,6 +948,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 		orch.SetPRLanesFile(filepath.Join(logDir, "pr_lanes.json"))                         // #389
 		orch.SetNeedsPersonFile(filepath.Join(logDir, "needs_person.json"))                 // #389
 		orch.SetDeferredStateMovesFile(filepath.Join(logDir, "deferred_state_moves.json"))  // #177
+		orch.SetLabelTransitionsFile(filepath.Join(logDir, "label_transitions.json"))       // #368
 		orch.SetReviewContinuationsFile(filepath.Join(logDir, "review_continuations.json")) // review and continue
 		orch.SetFeedFile(filepath.Join(logDir, "feed.jsonl"))                               // #213
 		orch.SetAnswersLog(answers.New(filepath.Join(logDir, answers.FileName)))            // answered questions
@@ -961,6 +962,9 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 
 	appSessionID := newAppSessionID()
 	orch.SetAppSessionID(appSessionID)
+	if fn := hubSlackThreadHookEnv(cfg, workflowPath); fn != nil {
+		orch.SetHookThreadEnv(fn) // #376
+	}
 
 	// Phase 1.3 advisory — when deps_analyzer_profile is set but no sidecar
 	// has been written, surface a single info-level line so operators
@@ -987,6 +991,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	// The plan gate (agent.plan_required_labels): approvals from the plan
 	// files, and drafts for the issues it holds.
 	seedPlanGate(orch, cfg.Agent.PlanRequiredLabels, planSvc.store)
+	seedSplitHolds(orch, planSvc.store) // #388
 	// What an approved plan's checks require of each run: from the plan
 	// files, never the worktree.
 	orch.SetPlanChecksSource(planChecksSource(planSvc.store))

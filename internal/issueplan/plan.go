@@ -112,6 +112,10 @@ type Child struct {
 	IssueID    string `json:"issueId,omitempty"`
 	Identifier string `json:"identifier"`
 	URL        string `json:"url,omitempty"`
+	// Pending are the tracker writes still owed for this sub-issue after
+	// it was created (tracker.FollowUp*: its blocker, the parent link, the
+	// parent's hold, #388); splitting again redoes them.
+	Pending []string `json:"pending,omitempty"`
 }
 
 // FlowNode is one box of the plan's flow diagram.
@@ -502,4 +506,37 @@ func (p Plan) AllAttachments() []AttachmentRef {
 		add(r.Attachments)
 	}
 	return out
+}
+
+// ChildrenPending reports whether a split sub-issue still owes a tracker
+// write (Child.Pending).
+func ChildrenPending(p Plan) bool {
+	for _, c := range p.Children {
+		if len(c.Pending) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// PendingBlocks is the Child.Pending entry of a sub-issue whose write
+// making it block the parent (the split's hold) has not landed; it equals
+// tracker.FollowUpBlocks.
+const PendingBlocks = "blocks"
+
+// HoldPending reports whether p is a split whose parent some sub-issue
+// does not block in the tracker yet: the dispatch gate holds the parent
+// until every hold write lands (#388).
+func HoldPending(p Plan) bool {
+	if p.Status != StatusSplit {
+		return false
+	}
+	for _, c := range p.Children {
+		for _, w := range c.Pending {
+			if w == PendingBlocks {
+				return true
+			}
+		}
+	}
+	return false
 }

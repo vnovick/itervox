@@ -6,7 +6,7 @@ import {
   companionModeParam,
   isCompanionPath,
 } from '../companionPath';
-import { defaultCompanionMode } from '../useCompanionMode';
+import { defaultCompanionMode, planPending } from '../useCompanionMode';
 
 afterEach(() => {
   configureApiContext('/');
@@ -44,5 +44,18 @@ describe('companion path', () => {
     expect(defaultCompanionMode({ live: false, hasChanges: true, hasPR: false })).toBe('review');
     expect(defaultCompanionMode({ live: false, hasChanges: false, hasPR: true })).toBe('review');
     expect(defaultCompanionMode({ live: false, hasChanges: false, hasPR: false })).toBe('plan');
+    // A plan waiting on the operator beats an older diff or PR, not a live run.
+    expect(
+      defaultCompanionMode({ live: false, hasChanges: true, hasPR: true, planPending: true }),
+    ).toBe('plan');
+    expect(
+      defaultCompanionMode({ live: true, hasChanges: true, hasPR: false, planPending: true }),
+    ).toBe('run');
+    expect(planPending('drafting')).toBe(true);
+    expect(planPending('draft')).toBe(true);
+    expect(planPending('failed')).toBe(true);
+    expect(planPending('approved')).toBe(false);
+    expect(planPending('split')).toBe(false);
+    expect(planPending(undefined)).toBe(false);
   });
 });

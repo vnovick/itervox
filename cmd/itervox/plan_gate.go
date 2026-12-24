@@ -46,6 +46,84 @@ func seedPlanGate(orch *orchestrator.Orchestrator, labels []string, store *issue
 	}
 }
 
+// refreshSplitHold is the one writer of the orchestrator's split hold for
+// identifier (#388). Under holdMu, held across the decision and the send,
+// so no caller's decision can arrive after a newer one, it holds the
+// parent when a split of it is running under parent_after_split: hold,
+// when a store write that recorded an owed hold write failed during a
+// split (holdWriteFailed), when its plan owes a hold write, or when its
+// plan cannot be read (fail closed). It reports whether the loop recorded
+// the decision (false before Run starts or after it ends; true without an
+// orchestrator).
+func (s *planService) refreshSplitHold(identifier string) bool {
+	if s.orch == nil {
+		return true
+	}
+	s.holdMu.Lock()
+	defer s.holdMu.Unlock()
+	held := s.holdWriteFailed[identifier]
+	if s.cfg.Agent.PlanSplit.HoldParent() {
+		s.mu.Lock()
+		held = held || s.splitting[identifier]
+		s.mu.Unlock()
+	}
+	if !held {
+		p, ok, err := s.store.Load(identifier)
+		switch {
+		case err != nil:
+			s.logger.Warn("planner: plan unreadable; its parent stays held", "issue_identifier", identifier, "error", err)
+			held = true
+		case ok:
+			held = issueplan.HoldPending(p)
+		}
+	}
+	if s.holdDecided != nil {
+		s.holdDecided(identifier, held)
+	}
+	return s.orch.SetSplitHold(s.ctx, identifier, held)
+}
+
+// setHoldWriteFailed records (or clears) that a store write recording an
+// owed hold write for identifier failed, so the parent stays held while
+// the plan file cannot say so.
+func (s *planService) setHoldWriteFailed(identifier string, failed bool) {
+	s.holdMu.Lock()
+	defer s.holdMu.Unlock()
+	if !failed {
+		delete(s.holdWriteFailed, identifier)
+		return
+	}
+	if s.holdWriteFailed == nil {
+		s.holdWriteFailed = map[string]bool{}
+	}
+	s.holdWriteFailed[identifier] = true
+}
+
+// splitHoldSeed reads the split parents whose plan still owes a hold
+// write, for Orchestrator.SeedSplitHolds (#388). An unreadable plan file
+// is logged; it holds nothing it cannot name.
+func splitHoldSeed(store *issueplan.Store) []string {
+	plans, errs := store.List()
+	for _, err := range errs {
+		slog.Warn("planner: plan file ignored for the split hold", "error", err)
+	}
+	var ids []string
+	for _, p := range plans {
+		if issueplan.HoldPending(p) {
+			ids = append(ids, p.Identifier)
+		}
+	}
+	return ids
+}
+
+// seedSplitHolds seeds the orchestrator's split hold before Run.
+func seedSplitHolds(orch *orchestrator.Orchestrator, store *issueplan.Store) {
+	if ids := splitHoldSeed(store); len(ids) > 0 {
+		orch.SeedSplitHolds(ids)
+		slog.Info("planner: split parents held until their sub-issues block them", "parents", ids)
+	}
+}
+
 // planChecksSource is the orchestrator's plan-checks source
 // (Orchestrator.SetPlanChecksSource): the checks of identifier's approved
 // plan in store, nil when its plan is not approved (a draft, a split, none)
@@ -67,11 +145,14 @@ func planChecksSource(store *issueplan.Store) func(identifier string) []string {
 
 // syncPlanApproval tells the plan gate what p approves now: the issue
 // (and a split's sub-issues), or nothing, which takes the issue's
-// approval back.
+// approval back. Always, labels or not: a task created with "Create and
+// plan" waits on it too.
 func (s *planService) syncPlanApproval(p issueplan.Plan) {
 	if s.orch == nil {
 		return
 	}
+	// The split hold (#388) applies with or without the plan gate.
+	s.refreshSplitHold(p.Identifier)
 	if ids := issueplan.ApprovedIdentifiers(p); len(ids) > 0 {
 		s.orch.SetPlanApproval(s.ctx, true, ids...)
 		return
@@ -101,6 +182,14 @@ func (s *planService) planRequired(issue domain.Issue) {
 	go func() {
 		defer orchestrator.RecoverGoroutine("planner-auto", id, nil)
 		defer s.wg.Done()
+		// A split in progress may be recording this issue as one of its
+		// sub-issues: wait for it, then leave a sub-issue alone (its
+		// approval reaches the gate with the split, #388).
+		s.splitsMu.Lock()
+		s.splitsMu.Unlock() //nolint:staticcheck // SA2001: an empty critical section waits for the splits holding it
+		if s.isSplitChild(id) {
+			return
+		}
 		if _, exists, err := s.store.Load(id); err != nil || exists {
 			// A plan (any status, a failed draft included) is the
 			// operator's to act on; an unreadable one too.

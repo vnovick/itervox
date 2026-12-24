@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -770,7 +771,13 @@ func parseCommentInto(comment *domain.Comment, raw map[string]any) {
 // that matches neither fails the create before anything is written, so a
 // routing label is never silently dropped. in.BlockedBySource adds a
 // "blocks" relation from the source issue, which normalizeIssue reads back
-// from the new issue's inverseRelations.
+// from the new issue's inverseRelations. in.Assignees (its first),
+// in.ParentID go into the same issueCreate; in.BlocksID adds a "blocks"
+// relation from the new issue to that one, unless it is the parent, whose
+// sub-issues already hold it (normalize reads a parent's children as its
+// blockers). Every follow-up is attempted; the created issue comes back
+// with a *tracker.FollowUpError naming those that failed (LinkIssue redoes
+// them).
 func (c *Client) CreateIssue(ctx context.Context, sourceIssueID string, in tracker.NewIssue) (*domain.Issue, error) {
 	stateName := in.State
 	contextResp, err := c.graphql(ctx, QueryCreateIssueContext, map[string]any{"id": sourceIssueID})
@@ -837,6 +844,20 @@ func (c *Client) CreateIssue(ctx context.Context, sourceIssueID string, in track
 		}
 		input["labelIds"] = ids
 	}
+	var assignee string
+	for _, a := range in.Assignees {
+		if a = strings.TrimSpace(a); a != "" {
+			assignee = a
+			break
+		}
+	}
+	if assignee != "" {
+		input["assigneeId"] = assignee
+	}
+	parentID := strings.TrimSpace(in.ParentID)
+	if parentID != "" {
+		input["parentId"] = parentID
+	}
 
 	const mutation = `
 mutation ItervoxCreateIssue($input: IssueCreateInput!) {
@@ -874,8 +895,29 @@ mutation ItervoxCreateIssue($input: IssueCreateInput!) {
 				if issueNode, ok := created["issue"].(map[string]any); ok {
 					issue := normalizeIssue(issueNode)
 					if issue != nil {
+						if assignee != "" {
+							issue.Assignees = []string{assignee}
+						}
+						// Every follow-up is attempted; the ones that fail
+						// are named for LinkIssue to redo (#388).
+						var failed []string
+						var errs []error
 						if in.BlockedBySource {
-							return c.addSourceBlocker(ctx, issue, sourceIssueID, sourceIssue)
+							withRef, berr := c.addSourceBlocker(ctx, issue, sourceIssueID, sourceIssue)
+							if berr != nil {
+								failed, errs = append(failed, tracker.FollowUpBlockedBySource), append(errs, berr)
+							} else {
+								issue = withRef
+							}
+						}
+						if blocks := strings.TrimSpace(in.BlocksID); blocks != "" && blocks != parentID {
+							if rerr := c.createBlocksRelation(ctx, issue.ID, blocks); rerr != nil {
+								failed = append(failed, tracker.FollowUpBlocks)
+								errs = append(errs, fmt.Errorf("linear_create_issue: %s was created but its blocks relation failed: %w", issue.Identifier, rerr))
+							}
+						}
+						if len(failed) > 0 {
+							return issue, &tracker.FollowUpError{Identifier: issue.Identifier, Failed: failed, Err: errors.Join(errs...)}
 						}
 						return issue, nil
 					}
@@ -884,6 +926,74 @@ mutation ItervoxCreateIssue($input: IssueCreateInput!) {
 		}
 	}
 	return nil, fmt.Errorf("linear_create_issue: unexpected response: %v", resp)
+}
+
+var _ tracker.IssueLinker = (*Client)(nil)
+
+// LinkIssue implements tracker.IssueLinker: it redoes the follow-ups named
+// in parts for issueID, skipping a relation the issue already has. The
+// parent goes on with an issueUpdate (setting it again changes nothing);
+// "blocks" toward the parent itself needs no relation (Linear's sub-issues
+// hold their parent).
+func (c *Client) LinkIssue(ctx context.Context, issueID, sourceIssueID string, in tracker.NewIssue, parts []string) error {
+	parentID, blocks := strings.TrimSpace(in.ParentID), strings.TrimSpace(in.BlocksID)
+	var failed []string
+	var errs []error
+	fail := func(part string, err error) {
+		failed, errs = append(failed, part), append(errs, err)
+	}
+	identifier := issueID
+	for _, part := range parts {
+		switch part {
+		case tracker.FollowUpBlockedBySource:
+			if err := c.ensureBlocks(ctx, sourceIssueID, issueID); err != nil {
+				fail(part, err)
+			}
+		case tracker.FollowUpParent:
+			if parentID == "" {
+				continue
+			}
+			resp, err := c.graphql(ctx, `
+mutation ItervoxSetParent($id: String!, $parentId: String!) {
+  issueUpdate(id: $id, input: { parentId: $parentId }) { success }
+}`, map[string]any{"id": issueID, "parentId": parentID})
+			if err == nil && !mutationOK(resp, "issueUpdate") {
+				err = fmt.Errorf("issueUpdate returned non-success: %v", resp)
+			}
+			if err != nil {
+				fail(part, fmt.Errorf("linear_link_issue: set parent: %w", err))
+			}
+		case tracker.FollowUpBlocks:
+			if blocks == "" || blocks == parentID {
+				continue
+			}
+			if err := c.ensureBlocks(ctx, issueID, blocks); err != nil {
+				fail(part, err)
+			}
+		}
+	}
+	if len(failed) > 0 {
+		return &tracker.FollowUpError{Identifier: identifier, Failed: failed, Err: errors.Join(errs...)}
+	}
+	return nil
+}
+
+// ensureBlocks makes blocker block issueID unless issueID's blockers
+// already list it.
+func (c *Client) ensureBlocks(ctx context.Context, blockerID, issueID string) error {
+	cur, err := c.FetchIssueDetail(ctx, issueID)
+	if err != nil {
+		return fmt.Errorf("linear_link_issue: read %s: %w", issueID, err)
+	}
+	for _, b := range cur.BlockedBy {
+		if b.ID != nil && *b.ID == blockerID {
+			return nil
+		}
+	}
+	if err := c.createBlocksRelation(ctx, blockerID, issueID); err != nil {
+		return fmt.Errorf("linear_link_issue: %w", err)
+	}
+	return nil
 }
 
 // addSourceBlocker records the source issue as a blocker of the created

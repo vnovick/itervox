@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -253,9 +256,23 @@ func TestCreateAndPlanHoldsTheTaskAndStartsItsPlan(t *testing.T) {
 	a := newTasksAdapter(orch, cfg.WorkflowPath, svc, true)
 	shot := stage(t, store, "shot.png", pngStart)
 
-	out, err := a.CreateTask(context.Background(), server.TaskCreateRequest{Title: "Fix totals",
+	// Through the create route, as the dashboard and `itervox task --plan`
+	// send it: the route creates the task and starts its draft.
+	srv := server.New(server.Config{
+		Snapshot: func() server.StateSnapshot { return server.StateSnapshot{} }, RefreshChan: make(chan struct{}, 1),
+		AllowedHosts: []string{"example.com"}, // httptest's Host
+		Tasks:        a, Plans: svc,
+	})
+	body, err := json.Marshal(server.TaskCreateRequest{Title: "Fix totals",
 		Instructions: "Totals are off by a cent; see the screenshot.", Plan: true, Attachments: []string{shot.ID}})
 	require.NoError(t, err)
+	hreq := httptest.NewRequest(http.MethodPost, "/api/v1/tasks", bytes.NewReader(body))
+	hreq.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, hreq)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	var out server.TaskCreateResult
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
 	assert.True(t, out.Planning, out.PlanError)
 	assert.Equal(t, 1, out.Attachments)
 	assert.True(t, orch.TaskWaitsForPlan(out.Identifier))
@@ -284,8 +301,8 @@ func TestCreateAndPlanHoldsTheTaskAndStartsItsPlan(t *testing.T) {
 	assert.True(t, tpl.Plan)
 	assert.True(t, a.TaskTemplates().Templates[0].Plan)
 
-	assert.ErrorIs(t, a.SkipTaskPlan("ENG-404"), server.ErrTaskNotFound)
-	require.NoError(t, a.SkipTaskPlan(out.Identifier))
+	assert.ErrorIs(t, a.SkipTaskPlan(context.Background(), "ENG-404"), server.ErrTaskNotFound)
+	require.NoError(t, a.SkipTaskPlan(context.Background(), out.Identifier))
 	assert.False(t, orch.TaskWaitsForPlan(out.Identifier))
 }
 

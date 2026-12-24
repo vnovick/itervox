@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,6 +43,7 @@ func (s *runSession) run(ctx context.Context, runner agent.Runner) runSummary {
 	// too (reported as plan_required); run does not draft plans.
 	plans := planStoreFor(s.cfg.WorkflowPath)
 	seedPlanGate(orch, s.cfg.Agent.PlanRequiredLabels, plans)
+	seedSplitHolds(orch, plans)                       // #388: a split parent owed a hold write waits here too
 	orch.SetPlanChecksSource(planChecksSource(plans)) // an approved plan's checks, as in the daemon
 	if profilesUseVerify(s.cfg) {
 		// Signed checks, as in the daemon. Only when a profile has verify:
@@ -56,6 +58,9 @@ func (s *runSession) run(ctx context.Context, runner agent.Runner) runSummary {
 			spendBefore = ledger.Issues[s.issue.Identifier]
 		}
 		orch.SetSpendFile(spendPath) // agent.budget (#136) counts across runs that share --log-dir
+		// #368: the label transitions' ledger, so an edit a run could not
+		// write is retried by the next run that shares --log-dir.
+		orch.SetLabelTransitionsFile(filepath.Join(s.opts.logDir, "label_transitions.json"))
 	}
 	if s.deps.guardrailExe != "" {
 		orch.SetGuardrailExecutable(s.deps.guardrailExe)
@@ -105,6 +110,13 @@ func (s *runSession) run(ctx context.Context, runner agent.Runner) runSummary {
 		case <-tick.C:
 		}
 	}
+	// #368: the run's issue is managed; a move into a transition's state
+	// during the run (the worker's completion_state, the agent's
+	// move_state) is applied before the loop stops, as the daemon would.
+	var labelWarning string
+	if stopErr == nil && len(s.cfg.Tracker.LabelTransitions) > 0 {
+		labelWarning = settleRunLabelTransitions(runCtx, orch, s.issue.ID, wake, s.opts.logDir != "")
+	}
 	stopLoop()
 	<-done // joins the workers and every tracker write they started
 	flushIssueLogs(logBuf, issueLogFlushTimeout, issueLogCloseTimeout)
@@ -116,6 +128,9 @@ func (s *runSession) run(ctx context.Context, runner agent.Runner) runSummary {
 	fctx, cancel := context.WithTimeout(context.Background(), runFinalizeTimeout)
 	defer cancel()
 	sum := s.classify(orch.Snapshot(), orch.RunHistory(), spendBefore, stopErr, ctx.Err() != nil)
+	if labelWarning != "" {
+		sum.Warnings = append(sum.Warnings, labelWarning)
+	}
 	return s.finalize(fctx, sum)
 }
 
@@ -202,4 +217,77 @@ func failureMessage(snap orchestrator.State, issue domain.Issue, status string) 
 		return "the run stopped: " + reason
 	}
 	return "the run ended " + status
+}
+
+// runLabelSettleTimeout bounds how long `itervox run` waits, after its run
+// settled, for the label transitions of the run's issue (#368).
+var runLabelSettleTimeout = 30 * time.Second // var: tests shorten it
+
+// settleRunLabelTransitions keeps the loop polling until the run's issue
+// has been read since the run settled and no label edit is owed or in
+// flight for it, bounded by runLabelSettleTimeout. It returns a warning for
+// the summary when an edit is still owed (failing, or not reached in time),
+// "" otherwise. Reads Snapshot only; the loop does the work.
+func settleRunLabelTransitions(ctx context.Context, orch *orchestrator.Orchestrator, issueID string, wake <-chan struct{}, ledger bool) string {
+	since := time.Now()
+	deadline := time.NewTimer(runLabelSettleTimeout)
+	defer deadline.Stop()
+	tick := time.NewTicker(runSettlePoll)
+	defer tick.Stop()
+	for {
+		snap := orch.Snapshot()
+		// A retry waiting (or a run started again) means the issue is
+		// still being worked: nothing to settle, and the wait must not let
+		// another agent run start.
+		_, retry := snap.RetryAttempts[issueID]
+		_, running := snap.Running[issueID]
+		if retry || running || runLabelsSettled(snap, issueID, since) {
+			return ""
+		}
+		orch.Refresh()
+		select {
+		case <-ctx.Done():
+			return runLabelWarning(orch.Snapshot(), issueID, "the run was stopped", ledger)
+		case <-deadline.C:
+			return runLabelWarning(orch.Snapshot(), issueID, "not settled within "+runLabelSettleTimeout.String(), ledger)
+		case <-wake:
+		case <-tick.C:
+		}
+	}
+}
+
+// runLabelsSettled reports whether nothing is left to do for the issue's
+// label transitions: it is not watched, or nothing is owed for it and a
+// by-ID read launched at or after since returned THIS issue (its own
+// ReadAt: a read of other watched issues, a failed read or one that left
+// it out never counts), or its recorded state is terminal (never read
+// again).
+func runLabelsSettled(snap orchestrator.State, issueID string, since time.Time) bool {
+	w, ok := snap.LabelWatch[issueID]
+	if !ok {
+		return true
+	}
+	if w.Owed != "" {
+		return false
+	}
+	if slices.ContainsFunc(snap.TerminalStates, func(t string) bool { return strings.EqualFold(t, w.State) }) {
+		return true
+	}
+	return !w.ReadAt.IsZero() && !w.ReadAt.Before(since)
+}
+
+// runLabelWarning names an owed edit the run leaves behind.
+func runLabelWarning(snap orchestrator.State, issueID, why string, ledger bool) string {
+	w, ok := snap.LabelWatch[issueID]
+	if !ok || w.Owed == "" {
+		return "label transitions: " + why + "; the issue's state after the run was not read, so a transition may not have been applied"
+	}
+	msg := "label transition for " + w.Owed + " not applied (" + why + ")"
+	if w.LastError != "" {
+		msg += ": " + w.LastError
+	}
+	if ledger {
+		return msg + "; the next run with this --log-dir retries it"
+	}
+	return msg + "; it is not retried (no --log-dir)"
 }

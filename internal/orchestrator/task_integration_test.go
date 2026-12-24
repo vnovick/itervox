@@ -177,3 +177,102 @@ func TestNewTaskOnTrackerUsesTrackerCreate(t *testing.T) {
 	assert.Empty(t, runner.prompts, "nothing ran: the orchestrator was never started")
 	runner.mu.Unlock()
 }
+
+// TestHeldTaskWaitsInBacklog: "Create and plan" holds the task in the first
+// backlog state, where a dispatch tick does not pick it up (its plan's
+// approval moves it on), and records that it waits for its plan. With
+// Start, a planned task is refused.
+func TestHeldTaskWaitsInBacklog(t *testing.T) {
+	cfg, project := taskTestConfig(t)
+	cfg.Tracker.BacklogStates = []string{" ", "Backlog"}
+	mt := tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	issuesDir := filepath.Join(project, ".itervox", "issues")
+	tasks := local.New(local.Config{Dir: issuesDir, Prefix: local.TaskPrefix,
+		ActiveStates: cfg.Tracker.ActiveStates, TerminalStates: cfg.Tracker.TerminalStates})
+	runner := &evidenceRunner{}
+	orch := orchestrator.New(cfg, local.WithTasks(mt, tasks), runner, &recordingWorkspaceProvider{path: t.TempDir()})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	go orch.Run(ctx) //nolint:errcheck
+	waitFirstPoll(t, orch)
+
+	_, err := orch.CreateTask(ctx, orchestrator.TaskRequest{Title: "Both", Plan: true, Start: true})
+	assert.ErrorIs(t, err, orchestrator.ErrTaskHoldAndStart)
+
+	res, err := orch.CreateTask(ctx, orchestrator.TaskRequest{Title: "Plan first", Plan: true})
+	require.NoError(t, err)
+	assert.Equal(t, "Backlog", res.Issue.State, "held in the first (non-blank) backlog state")
+	assert.False(t, res.StartRequested)
+	assert.True(t, orch.TaskWaitsForPlan(res.Issue.Identifier), "and it waits for its plan")
+
+	polled := orch.Readiness().LastPollOKAt
+	orch.Refresh()
+	require.Eventually(t, func() bool { return orch.Readiness().LastPollOKAt.After(polled) },
+		5*time.Second, 10*time.Millisecond, "a dispatch tick ran")
+	runner.mu.Lock()
+	n := len(runner.prompts)
+	runner.mu.Unlock()
+	assert.Zero(t, n, "a held task is not dispatched")
+}
+
+// TestStartWithoutAPlanMovesTheTaskOutOfTheBacklog: Start without a plan on
+// a task "Create and plan" holds in the backlog moves it to the first active
+// state, recorded as the operator's move, and releases it, so a tick
+// dispatches it.
+func TestStartWithoutAPlanMovesTheTaskOutOfTheBacklog(t *testing.T) {
+	cfg, project := taskTestConfig(t)
+	cfg.Tracker.BacklogStates = []string{"Backlog"}
+	mt := tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	tasks := local.New(local.Config{Dir: filepath.Join(project, ".itervox", "issues"), Prefix: local.TaskPrefix,
+		ActiveStates: cfg.Tracker.ActiveStates, TerminalStates: cfg.Tracker.TerminalStates})
+	runner := &evidenceRunner{}
+	orch := orchestrator.New(cfg, local.WithTasks(mt, tasks), runner, &recordingWorkspaceProvider{path: t.TempDir()})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	go orch.Run(ctx) //nolint:errcheck
+	waitFirstPoll(t, orch)
+
+	res, err := orch.CreateTask(ctx, orchestrator.TaskRequest{Title: "Plan first", Plan: true})
+	require.NoError(t, err)
+	require.Equal(t, "Backlog", res.Issue.State)
+	id := res.Issue.Identifier
+
+	require.NoError(t, orch.SkipTaskPlan(ctx, id))
+	assert.False(t, orch.TaskWaitsForPlan(id))
+	moved, err := tasks.FetchIssueByIdentifier(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, moved)
+	assert.Equal(t, cfg.Tracker.ActiveStates[0], moved.State, "moved out of the backlog")
+	require.Eventually(t, func() bool {
+		for _, ch := range orch.Snapshot().IssueStatusHistory[id] {
+			if ch.FromState == "Backlog" && ch.ToState == moved.State && ch.Source == orchestrator.StatusSourceDashboard {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 10*time.Millisecond, "recorded as the operator's move")
+
+	orch.Refresh()
+	require.Eventually(t, func() bool {
+		runner.mu.Lock()
+		defer runner.mu.Unlock()
+		return len(runner.prompts) > 0
+	}, 5*time.Second, 10*time.Millisecond, "the released task is dispatched")
+}
+
+// TestPlannedTaskWithoutABacklogStateWaitsInAnActiveState: with no
+// tracker.backlog_states, "Create and plan" creates the task in the first
+// active state and the plan-first hold keeps it (dispatch is pinned by
+// TestCreateAndPlanTaskWaitsForItsApprovedPlan).
+func TestPlannedTaskWithoutABacklogStateWaitsInAnActiveState(t *testing.T) {
+	cfg, project := taskTestConfig(t)
+	cfg.Tracker.BacklogStates = nil
+	mt := tracker.NewMemoryTracker(nil, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)
+	tasks := local.New(local.Config{Dir: filepath.Join(project, ".itervox", "issues"), Prefix: local.TaskPrefix,
+		ActiveStates: cfg.Tracker.ActiveStates, TerminalStates: cfg.Tracker.TerminalStates})
+	orch := orchestrator.New(cfg, local.WithTasks(mt, tasks), &evidenceRunner{}, &recordingWorkspaceProvider{path: t.TempDir()})
+	res, err := orch.CreateTask(context.Background(), orchestrator.TaskRequest{Title: "Plan first", Plan: true})
+	require.NoError(t, err)
+	assert.Equal(t, cfg.Tracker.ActiveStates[0], res.Issue.State)
+	assert.True(t, orch.TaskWaitsForPlan(res.Issue.Identifier))
+}

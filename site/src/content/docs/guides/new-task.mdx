@@ -43,7 +43,11 @@ repeat as templates.
 4. Optional: pick a **Profile**, **Backend**, **Playbook** or **Base branch**.
 
 5. Click **Create**, **Create and plan** to agree on a plan first, or
-   **Create and start** to ask for a dispatch pass at once.
+   **Create and start** to ask for a dispatch pass at once. With **Create
+   and plan** the task waits (in your first backlog state when
+   `tracker.backlog_states` has one), the planner drafts its plan, and the
+   issue opens on its **Plan** tab. Approving the plan starts it (see
+   [Plan first, then start](#plan-first-then-start)).
 
 </Steps>
 
@@ -123,12 +127,16 @@ The task waits, and a planner drafts how to do it.
 
 </Steps>
 
-Until you approve, the task stays where it is: no agent works on it,
-however many slots are free. It does not need a label or a setting for
-that. **Start without a plan** on the Plan tab starts it anyway. Every
-round is kept: the [Plan & review companion](/guides/plan-and-review/)
-shows the whole conversation, and the agent's handoff carries the
-decisions you made and what you said.
+Until you approve, the task waits: no agent works on it, however many
+slots are free. With `tracker.backlog_states` set, it waits in your first
+backlog state, so your tracker shows it has not started; without one it
+is created in an active state and Itervox holds it. It needs no label for
+either. Approving moves it to an active state and starts it. **Start
+without a plan** on the Plan tab starts it anyway, moving it out of the
+backlog too. Every round is kept: the
+[Plan & review companion](/guides/plan-and-review/) shows the whole
+conversation, and the agent's handoff carries the decisions you made and
+what you said.
 
 **Create and plan** needs a planner: `agent.planner_profile`, else the
 reviewer profile, else `agent.command`. Without one the button is greyed

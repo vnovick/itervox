@@ -12,6 +12,7 @@ package local
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -392,6 +393,12 @@ func (t *Tracker) FetchIssueByIdentifier(ctx context.Context, identifier string)
 
 // update applies change to issueID's file and writes it.
 func (t *Tracker) update(issueID string, change func(f *issueFile)) (issueFile, error) {
+	return t.updateIf(issueID, func(f *issueFile) bool { change(f); return true })
+}
+
+// updateIf applies change to issueID's file and writes it when change
+// reports a change.
+func (t *Tracker) updateIf(issueID string, change func(f *issueFile) bool) (issueFile, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if err := t.refreshLocked(); err != nil {
@@ -414,7 +421,9 @@ func (t *Tracker) update(issueID string, change func(f *issueFile)) (issueFile, 
 	f.Labels = append([]string{}, f.Labels...)
 	f.BlockedBy = append([]string{}, f.BlockedBy...)
 	f.Comments = append([]fileComment{}, f.Comments...)
-	change(&f)
+	if !change(&f) {
+		return e.file, nil
+	}
 	now := t.now().UTC().Truncate(time.Second)
 	f.Updated = &now
 	if err := t.writeLocked(e, f); err != nil {
@@ -447,6 +456,21 @@ func (t *Tracker) writeLocked(e *entry, f issueFile) error {
 // UpdateIssueState sets the issue's state.
 func (t *Tracker) UpdateIssueState(_ context.Context, issueID, stateName string) error {
 	_, err := t.update(issueID, func(f *issueFile) { f.State = stateName })
+	return err
+}
+
+var _ tracker.LabelEditor = (*Tracker)(nil)
+
+// EditIssueLabels implements tracker.LabelEditor (#368) on the issue file's
+// labels front matter, read from the file itself. Labels are free-form
+// here, so every add is written; an edit that changes nothing leaves the
+// file (and its updated stamp) alone.
+func (t *Tracker) EditIssueLabels(_ context.Context, issueID string, add, remove []string) error {
+	_, err := t.updateIf(issueID, func(f *issueFile) bool {
+		out, changed := tracker.EditLabelNames(f.Labels, add, remove)
+		f.Labels = out
+		return changed
+	})
 	return err
 }
 
@@ -491,7 +515,9 @@ func (t *Tracker) FindCommentByKey(ctx context.Context, issueID, key string) (*d
 
 // CreateIssue writes a new issue file with the next free number. in.Labels
 // go to its labels front matter and, with in.BlockedBySource, the source
-// issue to its blocked_by front matter.
+// issue to its blocked_by front matter. in.BlocksID adds the new issue to
+// that issue's blocked_by. A local issue has no assignee and no parent:
+// in.Assignees and in.ParentID are not written.
 func (t *Tracker) CreateIssue(_ context.Context, sourceIssueID string, in tracker.NewIssue) (*domain.Issue, error) {
 	if strings.TrimSpace(in.Title) == "" {
 		return nil, fmt.Errorf("local tracker: an issue needs a title")
@@ -510,13 +536,59 @@ func (t *Tracker) CreateIssue(_ context.Context, sourceIssueID string, in tracke
 		f.BlockedBy = []string{source}
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	ident, err := t.createLocked(f)
 	if err != nil {
+		t.mu.Unlock()
 		return nil, err
 	}
 	is, _ := t.issueLocked(ident)
+	t.mu.Unlock()
+	if blocks := strings.TrimSpace(in.BlocksID); blocks != "" {
+		if err := t.addBlocker(blocks, ident); err != nil {
+			return &is, &tracker.FollowUpError{Identifier: ident, Failed: []string{tracker.FollowUpBlocks},
+				Err: fmt.Errorf("local tracker: %s was created but adding it to %s's blocked_by failed: %w", ident, blocks, err)}
+		}
+	}
 	return &is, nil
+}
+
+// addBlocker adds blocker to issueID's blocked_by unless it is there.
+func (t *Tracker) addBlocker(issueID, blocker string) error {
+	_, err := t.update(issueID, func(f *issueFile) {
+		if !slices.ContainsFunc(f.BlockedBy, func(b string) bool { return strings.EqualFold(b, blocker) }) {
+			f.BlockedBy = append(f.BlockedBy, blocker)
+		}
+	})
+	return err
+}
+
+var _ tracker.IssueLinker = (*Tracker)(nil)
+
+// LinkIssue implements tracker.IssueLinker. Each blocked_by write leaves an
+// entry already there alone; a local issue has no parent.
+func (t *Tracker) LinkIssue(_ context.Context, issueID, sourceIssueID string, in tracker.NewIssue, parts []string) error {
+	var failed []string
+	var errs []error
+	for _, part := range parts {
+		var err error
+		switch part {
+		case tracker.FollowUpBlockedBySource:
+			if src := strings.TrimSpace(sourceIssueID); src != "" {
+				err = t.addBlocker(issueID, src)
+			}
+		case tracker.FollowUpBlocks:
+			if blocks := strings.TrimSpace(in.BlocksID); blocks != "" {
+				err = t.addBlocker(blocks, issueID)
+			}
+		}
+		if err != nil {
+			failed, errs = append(failed, part), append(errs, err)
+		}
+	}
+	if len(failed) > 0 {
+		return &tracker.FollowUpError{Identifier: issueID, Failed: failed, Err: errors.Join(errs...)}
+	}
+	return nil
 }
 
 // createLocked writes f as a new issue with the next free number for the

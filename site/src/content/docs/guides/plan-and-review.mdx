@@ -54,8 +54,10 @@ Go to `/companion/<identifier>` on the dashboard's address.
 </Tabs>
 
 The companion window follows the issue: **Plan** before a run, **Run** while
-an agent works, **Review** once there is a diff or a pull request. You can
-switch modes yourself.
+an agent works, **Review** once there is a diff or a pull request. A plan that
+waits on you (being drafted, to approve, or failed) keeps it on **Plan** even
+when the issue has an older diff, so closing the window while it plans and
+opening it again brings you back to the plan. You can switch modes yourself.
 
 <GuideShot
   name="guides/plan-and-review/05-companion-header"
@@ -210,13 +212,57 @@ What a split does:
 - **They start at once.** Sub-issues are created in the first active state,
   so the next tick dispatches the independent ones. Turn **dispatch** off
   (API) to create them in the backlog instead.
-- **The parent steps aside.** It leaves the active states (it moves to the
-  first backlog state, so it is not also run as a whole) and gets a comment
-  listing its sub-issues. With no backlog state configured, a parent in an
-  active state is refused: move it out first.
+- **They dispatch like the parent.** Each sub-issue gets the parent's labels
+  that your [tracker filter](/configuration/)'s label conditions name
+  (`labels_any`, `labels_all`, or the legacy `tracker.labels`), and the
+  parent's assignee. So with a filter such as labels any `agent` and assignee
+  `me`, splitting an issue labelled `agent` and assigned to you makes
+  sub-issues the filter reads, and they run.
+- **They sit under the parent.** Each one is created as a sub-issue of the
+  parent in Linear, and as a GitHub sub-issue on GitHub. Local issues have no
+  sub-issues; the description still names the parent.
+- **They count as planned.** Their steps come from the approved plan, so a
+  sub-issue carrying a label from `agent.plan_required_labels` is not held
+  for a plan of its own, and none is drafted for it.
+- **The parent waits.** It stays where it is, with each sub-issue recorded
+  as its blocker: in Linear its sub-issues, on GitHub the managed
+  `Blocked by` line in its description, locally its `blocked_by`. The
+  dependency gate holds it until every sub-issue is done, and then it runs.
+  It gets a comment listing its sub-issues.
 - **Nothing is lost on a failure.** If the tracker fails part way, the
-  sub-issues already made are kept and shown with the error; **Continue
-  split** creates only the missing ones.
+  sub-issues already made are kept and shown with the error. A sub-issue
+  that was created but whose blocker, parent link or hold on the parent
+  failed is kept too, with those writes still owed. **Continue split**
+  redoes the owed writes (skipping any that did land) and creates only the
+  missing sub-issues. Until every write has landed the split shows its
+  error, the parent gets no "waits" comment, and Itervox holds the parent
+  itself (**Waiting for its sub-issues**, reason `split_hold_pending`),
+  also across a restart, since the plan file records the owed writes.
+
+`agent.plan_split` changes these defaults:
+
+```jsonc
+// .itervox/settings.jsonc
+{
+  "agent": {
+    "plan_split": {
+      "labels": "dispatch",          // dispatch | all | none
+      "assignee": "parent",          // parent | none
+      "parent": "link",              // link | none (unset: link with hold, none with run)
+      "parent_after_split": "hold"   // hold | run
+    }
+  }
+}
+```
+
+With `"parent_after_split": "run"` nothing holds the parent: a parent in an
+active state moves to the first backlog state instead, so it is not also run
+as a whole. With no backlog state configured, that split is refused.
+Left unset, `parent` follows `parent_after_split`: `link` under `hold`,
+`none` under `run`. Itervox reads a Linear issue's sub-issues as its
+blockers, so an explicit `"parent": "link"` makes a Linear parent wait for
+them even under `run`. `"labels": "none"`, `"assignee": "none"` and
+`"parent_after_split": "run"` together give the split from before 0.3.5.
 
 The tracker records one blocker per sub-issue (the issue it is created
 from). A step that depends on several others is blocked by the last of them
@@ -251,12 +297,16 @@ waits the same way without a label.)
    the plan for you, even while every slot is busy, so the plan is ready
    when you look.
 
-4. Click **Approve & dispatch** (or split the plan). The issue goes ahead.
+4. Click **Approve & dispatch**. The issue goes ahead. Or split the plan:
+   its sub-issues go ahead, and the issue itself waits until they are done.
 
 </Steps>
 
 Redrafting or discarding the plan holds the issue again; after a discard, a
-fresh plan is drafted while auto-drafting is on. Turn auto-drafting off with
+fresh plan is drafted while auto-drafting is on. While any file in
+`.itervox/plans/` cannot be read, nothing is drafted automatically, for any
+issue: that file might be the split that made the issue a sub-issue, which
+needs no plan. The daemon log names the file; fix or remove it. Turn auto-drafting off with
 `agent.plan_auto_draft: false`. Approvals come from the plan files, so they
 survive a restart. `itervox run --issue` applies the same gate and reports
 `plan_required`; it does not draft.
@@ -298,8 +348,8 @@ plan in the companion's **Review** mode.
   workspace, and the checkout is deleted afterwards. It runs with the
   sandbox permission mode and is told not to change anything.
 - **Plans are files.** They live in `.itervox/plans/` next to `WORKFLOW.md`.
-  Only a split writes to the tracker (the sub-issues, the parent's move and
-  its comment).
+  Only a split writes to the tracker (the sub-issues, the parent's blockers
+  or its move, and its comment).
 - **The approved plan travels with the run.** It is queued for the issue's
   next worker run, written into the worktree as
   `.itervox/handoff/<time>_plan.md`, and read first.
@@ -346,6 +396,10 @@ could still reach your remotes. Branch protection is the real control.
 | `agent.planner_profile` | empty | The profile that drafts plans; empty uses `agent.reviewer_profile`, else `agent.command`. |
 | `agent.plan_required_labels` | none | Issues with one of these labels wait for an approved plan. |
 | `agent.plan_auto_draft` | `true` | Drafts a plan for a held issue the first time Itervox sees it. |
+| `agent.plan_split.labels` | `dispatch` | Which of the parent's labels each sub-issue gets: the ones the tracker filter needs, `all`, or `none`. |
+| `agent.plan_split.assignee` | `parent` | `parent`: each sub-issue gets the parent's assignee. `none`: unassigned. |
+| `agent.plan_split.parent` | unset | `link`: sub-issues are created under the parent (Linear, GitHub). `none`: not linked. Unset: `link` with `hold`, `none` with `run`. |
+| `agent.plan_split.parent_after_split` | `hold` | `hold`: the parent waits until its sub-issues are done. `run`: an active parent moves to the backlog instead. |
 
 See the [configuration reference](/configuration/) for the rest.
 
@@ -358,8 +412,26 @@ click **Approve & dispatch**, or split the plan.
 
 ### The split is refused
 
-The parent is in an active state and no backlog state is configured, so it
-has nowhere to go. Move it out of the active states first.
+With `agent.plan_split.parent_after_split: run`, the parent is in an active
+state and no backlog state is configured, so it has nowhere to go. Move it
+out of the active states first, or use `hold` (the default).
+
+Under `hold`, a split asked for while the daemon is starting or stopping is
+refused before anything is written, because the parent's hold cannot be
+recorded yet. Split again in a moment.
+
+### The sub-issues are never dispatched
+
+Your tracker filter needs a label or an assignee the sub-issues do not
+have. Check `agent.plan_split.labels` and `agent.plan_split.assignee`:
+`itervox doctor` warns when either is `none` while the filter needs it.
+Under `dispatch`, a sub-issue gets only the labels the parent has.
+
+### The parent does not run after a split
+
+That is the hold: it waits until every sub-issue is done. Its card shows it
+as blocked by them. Set `agent.plan_split.parent_after_split: run` to let
+it go.
 
 ### The split stopped part way
 

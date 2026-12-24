@@ -179,6 +179,8 @@ type OrchestratorEvent struct { //nolint:revive
 	// Actor names who sent an EventProvideInput / EventDismissInput (the
 	// API principal, FeedPayload.Actor); empty when unknown.
 	Actor string
+	// NeedsPersonKey is the item an EventAnswerNeedsPerson answers (#387).
+	NeedsPersonKey string
 	// guardrail is the payload of EventGuardrailApproval (#204).
 	guardrail *guardrailApprovalEvent
 	// guardrailLane is the payload of EventGuardrailLane (guardrails.lanes).
@@ -201,10 +203,15 @@ type OrchestratorEvent struct { //nolint:revive
 	dispatchPause *dispatchPauseRequest
 	// deferFromState is the tracker state a deferred-move apply observed.
 	deferFromState string
+	// labelRead and labelSettle are the payloads of EventLabelWatchRead and
+	// EventLabelTransitionSettled (#368).
+	labelRead   *labelWatchRead
+	labelSettle *labelSettle
 	// reviewContinue is the payload of EventReviewContinue.
 	reviewContinue *reviewContinueRequest
 	planApproval   *planApprovalUpdate // EventPlanApproval
 	planFirst      *planFirstUpdate    // EventTaskPlanFirst
+	splitHold      *splitHoldUpdate    // EventSplitHold (#388)
 	// reviewDelivered is the payload of EventReviewContinueDelivered.
 	reviewDelivered *reviewDelivery
 }
@@ -472,6 +479,11 @@ type RunEntry struct {
 	// on every exit of a run that had a worktree branch (#389); empty when
 	// unknown.
 	HeadSHA string
+	// NeedsPerson are the needs-person items (#387) the run's output raised
+	// with the run-output marker (kinds as needs_person.kinds records them,
+	// text redacted). Only exits carry them; the event loop raises each as
+	// a NeedsPersonItem.
+	NeedsPerson []agent.NeedsPersonMarker
 	// HeadPRURL, StartHeadSHA and OwnHeads (#389, set with HeadSHA by the
 	// worker on every exit, whatever its outcome, of a run that had a
 	// worktree branch, when pr_lanes are configured): the pull request the
@@ -1141,6 +1153,11 @@ type State struct {
 	// EventPlanApproval in the event loop; seeded from the plan files
 	// before Run. Not persisted (plan_gate.go).
 	PlanApprovals map[string]bool
+	// SplitHolds are the split parents whose plan still owes a sub-issue's
+	// hold write (#388, split_hold.go): the dispatch gate holds them.
+	// Mutated only by EventSplitHold in the event loop; seeded from the plan
+	// files before Run. Not persisted.
+	SplitHolds map[string]bool
 	// PlanDraftsRequested are the issues the plan gate held and handed to
 	// the plan-required hook this session (once each). Event-loop state,
 	// session-scoped.
@@ -1185,6 +1202,17 @@ type State struct {
 	// keyed by identifier. Persisted to deferred_state_moves.json; while one
 	// is pending, normal dispatch and retries of the issue are held.
 	DeferredStateMoves map[string]DeferredStateMove
+	// LabelWatch (#368) holds the issues tracker.label_transitions watch,
+	// by tracker issue ID: whether itervox ran on them (Managed, set only
+	// by startRun), their last observed state and the edit owed for their
+	// entry into it. Persisted to label_transitions.json
+	// (label_transitions.go).
+	LabelWatch map[string]LabelWatch
+	// LabelWatchReadInFlight / LabelWatchReadAt single-flight and pace the
+	// by-ID read of watched issues the candidate poll does not offer.
+	// Session-scoped, not persisted.
+	LabelWatchReadInFlight bool
+	LabelWatchReadAt       time.Time
 	// ReviewContinuations holds operator reviews queued for the issue's next
 	// worker run, keyed by identifier. Persisted to
 	// review_continuations.json; dropped once a run wrote the review into
@@ -1373,6 +1401,7 @@ func NewState(cfg *config.Config) State {
 		BranchInUseHolds:    make(map[string]BranchInUseHold),
 		PendingReviews:      make(map[string]PendingReview),
 		DeferredStateMoves:  make(map[string]DeferredStateMove),
+		LabelWatch:          make(map[string]LabelWatch),
 		ReviewContinuations: make(map[string]ReviewContinuation),
 		OutboxSyncing:       make(map[string]struct{}),
 		ClaimChecks:         make(map[string]ClaimCheckPending),

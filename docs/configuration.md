@@ -32,7 +32,7 @@ blocked_by, branch_name, …) and the `attempt` counter on retries.
 ## Settings files and WORKFLOW.md (#239)
 
 The runtime sections — `agent`, `automations`, `dependencies`, `hooks`, `hub`,
-`polling`, `pr_lanes`, `server`, `tracker` and `workspace` — are layered
+`needs_person`, `polling`, `pr_lanes`, `server`, `tracker` and `workspace` — are layered
 settings. Each can
 live in three JSONC files with one published schema
 (`https://itervox.dev/schema/settings.schema.json`, `itervox config schema`):
@@ -107,9 +107,83 @@ fields are also mutable via the dashboard Settings page and persist back to
 | `completion_state` | string | no | `""` | State assigned on successful completion. When set, the issue leaves `active_states` so it is not re-dispatched |
 | `failed_state` | string | no | `""` | State assigned when max retries are exhausted. When empty, failed issues are paused instead |
 | `outbox` | bool | no | `true` | Enables the write-ahead outbox for tracker state transitions and comments: writes are persisted durably (`.itervox/outbox.json`) and flushed by an independent worker instead of being made synchronously from the orchestrator's completion/failed-state paths. Set `false` as a kill switch to restore the old synchronous behavior. Load-time only (no runtime setter). Pending/degraded entries are visible in the dashboard's Outbox panel and LiveOps tile, with per-entry Retry/Discard controls; an entry enqueued with no observed from-state baseline (currently only the issue-discard path) is exempt from supersede-reconciliation, so Discard is the operator remedy for a stuck entry. Comments carry an idempotency key, so a retry checks whether the earlier attempt landed before posting again (never a duplicate; an unanswerable lookup defers). A write rejected by a tracker rate limit waits for the published reset, shows a "rate limited until HH:MM" chip, and does not count toward the degraded badge. With `outbox: false`, input-required questions and replies are posted with a single direct attempt instead of being queued, so they are not durable and not ordered, and replies are matched to the most recent question by position. Operator comments posted from the dashboard (`POST /api/v1/issues/{id}/comment`) also go through the outbox when it is enabled; with `outbox: false` they are posted directly (`200`), and entries left from an earlier outbox-on run stay visible with Retry/Discard but are delivered only once the outbox is enabled again. If the outbox cannot store an input-required question (for example `.itervox/` is not writable), the question is posted directly once instead, without a key |
-| `push_interval_ms` | int | no | `10000` | Coalesced push (#115, needs `outbox: true`): a tracker write waits this long in its issue's batch; inside one batch only the issue's last state move is sent (GitHub state labels merge with it; Itervox writes no other labels) and comments keep their order. The write shows in the local tracker store at once (board, tick, automations), while reconciliation still compares against the tracker's own state. Batched writes are durable in `.itervox/outbox.json`, so a crash before the push loses nothing. Urgent writes are pushed at once with the issue's earlier queued writes: input-required questions and the replies sent back to the agent, the max-retries-exhausted failure comment, the move to `failed_state`, the rate-limit auto-switch "budget exhausted" comment, and operator comments posted from the dashboard (`POST /api/v1/issues/{id}/comment`). `0` disables batching; a negative value falls back to the default. Load-time only |
+| `push_interval_ms` | int | no | `10000` | Coalesced push (#115, needs `outbox: true`): a tracker write waits this long in its issue's batch; inside one batch only the issue's last state move is sent (GitHub state labels merge with it; `label_transitions` are written on their own, not batched) and comments keep their order. The write shows in the local tracker store at once (board, tick, automations), while reconciliation still compares against the tracker's own state. Batched writes are durable in `.itervox/outbox.json`, so a crash before the push loses nothing. Urgent writes are pushed at once with the issue's earlier queued writes: input-required questions and the replies sent back to the agent, the max-retries-exhausted failure comment, the move to `failed_state`, the rate-limit auto-switch "budget exhausted" comment, and operator comments posted from the dashboard (`POST /api/v1/issues/{id}/comment`). `0` disables batching; a negative value falls back to the default. Load-time only |
+| `label_transitions` | list | no | none | Label edits the daemon makes itself, with no agent run, when an issue enters a state (#368). Each entry: `on_state` (required, any case; terminal states such as `Done` are allowed), `remove` and/or `add` (label names), `only_managed` (default `true`: only issues an Itervox worker or reviewer run started on). Labels are named, never created. See "Label transitions" below. Load-time only |
 | `comment_commands` | map | no | off | `/itervox run [profile]`, `/itervox stop`, `/itervox review` in GitHub issue comments, from users with write access or listed in `allow`. Keys: `enabled`, `allow`, `allow_token_user` (the token's own account, which agents also use; default `false`), `reply_to_unauthorized`. GitHub only; each comment is acted on once (recorded in `.itervox/comment_commands.json`). See docs/github-tracker.md "Comment commands" |
 | `sync` | map | no | off | `local` only (#118): two-way sync of the issue files with Linear or GitHub. Keys: `kind` (`linear` or `github`), `api_key`, `project_slug` (required for both: the Linear project new issues are created in, or `owner/repo`), optionally `assignee`, `team` and `labels` (Linear: they narrow the project pulled from, #182), `endpoint`, the remote's `active_states` / `terminal_states` / `backlog_states` / `completion_state` (same keys and defaults as above), `state_map` (local name → remote name), `pull_states` (remote states pulled into new files; default the active and backlog states and `completion_state`), `interval_ms` (default `60000`), `full_sync_interval_ms` (default `3600000`). Runtime state in `.itervox/sync_ledger.json` and `.itervox/sync_outbox.json` (gitignored). See the Local issues guide |
+
+### Label transitions (`tracker.label_transitions`)
+
+When an issue reaches a state, swap its labels without an agent run (#368).
+A team that dispatches by label can mark finished agent work so it stops
+reading as queued work:
+
+```jsonc
+"tracker": {
+  "filter": [ { "assignee": "me", "labels_all": ["itervox-compatible"] } ],
+  "label_transitions": [
+    { "on_state": "Done", "remove": ["itervox-compatible"], "add": ["itervox-built"] }
+  ]
+}
+```
+
+- **When.** Once per entry into `on_state`: the daemon sees the issue's
+  state change (from `X` to `on_state`) and writes the edit. Staying in the
+  state writes nothing more; leaving it and entering it again applies the
+  transition again. The first time the daemon sees an issue is a baseline,
+  not an entry. `Canceled` never applies a `Done` transition: the state must
+  match (ignoring case). Entries with the same `on_state` are merged into one
+  edit; a label one of them adds is never removed by another.
+- **Which issues.** With `only_managed: true` (the default) only issues an
+  Itervox worker or reviewer run started on. The daemon records that itself
+  at dispatch (in `label_transitions.json` in its log directory), not from a
+  tracker label or anything an agent writes, so a person's own `Done` issue
+  that happens to carry the label is left alone. Automation runs do not make
+  an issue managed. An entry with `only_managed: false` applies to every
+  issue the daemon has seen in its scope (the candidate poll). An issue
+  dispatched before the transitions were configured is not managed.
+- **How the state change is seen.** From what the daemon already reads: the
+  candidate poll, and for watched issues the poll no longer offers and that
+  were not last seen in a terminal state (moved to `Done` or to review since),
+  one batched by-ID read at most every 5 minutes (at most 50 issues a read;
+  an issue that just left the poll is read first).
+  No list of terminal issues is ever fetched (#155). A move between two
+  terminal states (`Done` → `Canceled`) is not seen, and an issue whose state
+  has not changed for 90 days is no longer watched (the ledger keeps at most
+  1,000 issues).
+- **How labels are written.** Linear resolves each name to a label id among
+  the issue's team and workspace labels and sends one `issueUpdate` with
+  `addedLabelIds` / `removedLabelIds` (the issue's other labels are not
+  touched); GitHub looks each added name up on the repository (GitHub would
+  otherwise create it), adds them in one request and deletes each removed
+  name; the local tracker edits the issue file. An edit the issue already
+  has is not written. An added label the tracker does not have fails the
+  edit before anything is written, so the old label is never removed without
+  the new one.
+- **Failures and restarts.** Just before writing, the daemon reads the issue
+  again and writes only while it is still in `on_state` (a later move wins).
+  A failed write is logged, recorded under Recent failures and in the feed
+  (`label_transition`, `failed`, once per entry), and retried with backoff
+  (30 seconds, doubling, at most an hour) until it lands or the issue moves
+  on. After 24 failed attempts (about 18 hours) or 7 days it is abandoned:
+  logged as an error, recorded under Recent failures and in the feed
+  (`abandoned`); never dropped silently. The ledger survives a restart: an
+  applied transition is not written again, and an owed one is still applied.
+  An issue the by-ID read does not return goes to the back of the next read
+  and, with nothing owed, is no longer watched after 5 such reads in a row.
+- **Audit.** Every applied edit is a `label_transition` event in the feed
+  (`Done: -itervox-compatible +itervox-built`), shown by `itervox watch`, a
+  line in the issue's log, and a **Label transitions** entry in the issue's
+  evidence report (`GET /api/v1/issues/{identifier}/evidence`, `itervox
+  evidence`). The per-run activity audit (`agent.activity_audit`) records an
+  agent process's commands and files, so a daemon write is not in it.
+- **`itervox run`.** The run's issue is managed; a move the run made into a
+  transition's state is applied before the run exits: the run waits, at
+  most 30 seconds after it settles, until its own issue has been read again
+  (a failed read does not count). An edit it could not write is a summary warning, and
+  with `--log-dir` the next run sharing the directory retries it.
+- `itervox doctor` lists the transitions and names any label they add or
+  remove that the tracker does not have.
 
 ---
 
@@ -172,6 +246,10 @@ fields are also mutable via the dashboard Settings page and persist back to
 | `deps_analyzer_profile` | string | `""` | Profile name used by the dashboard's "Analyze dependencies" sidecar. Empty disables the analyzer button |
 | `deps_analyzer_timeout_ms` | int | `600000` | Wall-clock limit for one analyzer job end to end, across all chunks. `≤ 0` falls back to the default (matches the dashboard's 10-minute poll deadline) |
 | `deps_analyzer_chunk_size` | int | `75` | Maximum issues sent to the agent in one analyzer turn. Larger backlogs are split into sequential chunks; relations spanning two chunks are not examined (the accepted blind spot — logged at analysis time). Raise this if you need full-graph fidelity over a larger backlog and can tolerate a longer/costlier turn. `≤ 0` falls back to the default |
+| `plan_split.labels` | string | `"dispatch"` | Which of the parent's labels each sub-issue of a [plan split](https://itervox.dev/guides/plan-and-review/#split-into-sub-issues) gets: `dispatch` (the ones the tracker filter's `labels_any` / `labels_all`, or the legacy `tracker.labels`, name), `all`, or `none`. Read at load time. |
+| `plan_split.assignee` | string | `"parent"` | `parent`: each sub-issue gets the parent's assignee, so an assignee filter reads it. `none`: unassigned. Read at load time. |
+| `plan_split.parent` | string | unset | `link`: each sub-issue is created as a sub-issue of the parent (Linear; GitHub sub-issues). `none`: not linked. Unset: `link` with `parent_after_split: hold`, `none` with `run`. Itervox reads a Linear issue's sub-issues as its blockers, so a linked Linear parent waits for them whatever `parent_after_split` says. Read at load time. |
+| `plan_split.parent_after_split` | string | `"hold"` | `hold`: the parent stays where it is and each sub-issue is recorded as its blocker (Linear sub-issues or a `blocks` relation, the GitHub managed `Blocked by` line, local `blocked_by`), so it runs only once they are done. A write that fails is redone by the next **Continue split**; until it lands the split shows its error and Itervox holds the parent itself (`split_hold_pending`, across restarts). `run`: a parent in an active state moves to the first backlog state and nothing holds it (refused with no backlog state). An unknown value fails the load. Read at load time. |
 
 ### Backend health and fallback (`agent.backend_fallback`)
 
@@ -555,7 +633,8 @@ whatever the run's outcome, counted once per kind among its events. Every
 head an Itervox run's exit reports (the head it left and the commits it made,
 also when it failed or stalled) is Itervox's own. A new head that no Itervox
 run left, seen while no run of the issue is live, is a person's push: it
-resets the counts. Needs-person items come only from the round cap. The lane's run gets `trigger.events`,
+resets the counts. Needs-person items also come from a run's output (the
+needs-person marker, see "Needs-person marker" below). The lane's run gets `trigger.events`,
 `trigger.round`, `trigger.rounds_by_kind` and `trigger.previous_runs_on_head`.
 State persists in `pr_lanes.json` and `needs_person.json` (daemon log
 directory). An undefined rule, a rule in two lanes, or a rule with another
@@ -806,6 +885,11 @@ operator's gate (e.g. `make test`) to pass — not just the agent's clean exit.
 | `after_run_required` | bool | `false` | When `true`, a failing final `after_run` hook blocks the unit from completing (per-unit gate) |
 | `before_remove` | string | `""` | Shell script run before the workspace is removed (auto-clear) |
 
+`after_run` also reads `ITERVOX_NEEDS_PERSON_KIND` and
+`ITERVOX_NEEDS_PERSON_TEXT`: the first needs-person item (#387) the turn's
+final message raised, unset when it raised none (see "Needs-person marker"
+below).
+
 ```yaml
 hooks:
   timeout_ms: 60000
@@ -883,7 +967,7 @@ the daemon that wins the hub election uses its own values.
 | `enabled` | bool | `true` | Take part in the hub: become it (the first daemon) or join it as a member. `false` is the same as `itervox --no-hub`. |
 | `port` | int | `8089` | The hub's port when this daemon serves it. A busy port moves to the next free one (up to 10 tried), recorded in `~/.itervox/daemons/hub.lock`. `0` lets the OS pick. |
 | `bind` | string | `"127.0.0.1"` | The hub's listen address: an IP address or `localhost`. Every hub route except the health probe needs a hub token (`itervox token create --hub`), so `0.0.0.0` or a Tailscale address is safe with tokens only; the hub serves plain HTTP, so put TLS in front of it on a network you do not control. |
-| `slack` | object | — | The hub's Slack channel (#230), through your own Slack app over Socket Mode: `enabled` (default `false`), `allowed_users` (Slack user IDs that may reply, approve, reject and steer; **empty: nobody**, alerts only), `channels` (hub project name → channel ID, or a user ID for a DM), `default_channel` and `drafts` (`thread`, the default: a drafted answer is a ready-to-send reply in the question's thread; `personal`: an unsent draft in the own message box of each allowed person who signed in with `itervox hub slack connect`, and the first thread message from an allowed person answers). IDs and `drafts` are checked at load. The app and bot tokens are not settings: `itervox hub slack setup` stores them in `~/.itervox/hub/.env`. Guide: [Slack](../site/src/content/docs/guides/slack.mdx). |
+| `slack` | object | — | The hub's Slack channel (#230), through your own Slack app over Socket Mode: `enabled` (default `false`), `allowed_users` (Slack user IDs that may reply, approve, reject, steer, stop and halt; **empty: nobody**, alerts only), `channels` (hub project name → channel ID, or a user ID for a DM), `default_channel`, `drafts` (`thread`, the default: a drafted answer is a ready-to-send reply in the question's thread; `personal`: an unsent draft in the own message box of each allowed person who signed in with `itervox hub slack connect`, and the first thread message from an allowed person answers), `thread_per_issue` (default `false`: an issue's notifications in a channel become one thread, kept in `~/.itervox/hub/slack_threads.json`; digests stay top-level), `reply_broadcast` (with threads, the kinds whose replies are also sent to the channel; default `["input_required", "guardrail_approval"]`), `mentions` (notification kind → Slack user `U…`/`W…` or user group `S…` IDs its posts mention) and `topic_mentions` (a question's topic, its last line `needs: <topic>` → the IDs an input request on it mentions instead). IDs, kinds and `drafts` are checked at load. The app and bot tokens are not settings: `itervox hub slack setup` stores them in `~/.itervox/hub/.env`. Guide: [Slack](../site/src/content/docs/guides/slack.mdx). |
 
 ```jsonc
 // ~/.itervox/settings.jsonc
@@ -972,6 +1056,52 @@ the tracker keeps rejecting the question (a locked or deleted issue, a token
 without comment scope), the issue's later tracker writes wait behind it in the
 outbox and the daemon logs one warning once the entry is degraded — retry or
 discard it from the Outbox panel.
+
+---
+
+## Needs-person marker (#387)
+
+A run that finished its own work and leaves **one item** for a person,
+while its issue must stay eligible to run, prints the marker on its own line
+with the item on the lines right after it:
+
+```text
+<!-- itervox:needs-person kind="product" -->
+Scope question on finding 4 in PR #12: keep the old default or change it?
+```
+
+Parsed strictly (`agent.ParseNeedsPersonMarkers`, `internal/agent/needs_person.go`)
+from each turn's final message: the whole line must match; `kind` is
+optional (default `other`), quoted or bare, `[A-Za-z][A-Za-z0-9_-]{0,31}`,
+read in lower case; the text runs to the first blank line, fence or other
+`<!-- itervox:` marker, is redacted and then cut at 1,000 characters; fenced
+markers and markers with no text raise nothing; at most five items per
+message. The item's question never pauses the issue (the input-required
+fallback detector skips it); a message that also has `needs-input` still
+pauses. The run's exit raises a needs-person item in **Needs you** (issue,
+run, kind, text), keyed by (issue, kind, text hash, PR head the worker
+measured when the run had a pull request): a later run raising the same item
+at the same head adds nothing. It clears when a person answers it
+(`POST /api/v1/issues/{identifier}/needs-person/{key}/answer`, which posts the
+answer on the issue as an itervox comment; the item is hidden only once that
+post succeeded, and a failed post keeps it shown with the error and the answer) or dismisses it (both keep it
+hidden so it is not raised again for that head, across a restart:
+`needs_person.json`), when a new head replaces the one it names (a later
+run's exit, a `pr_synchronized` event, a PR lane), or when the issue turns
+terminal. The `needs_person` feed event carries the kind, run, PR and
+`mention`, never the text. The template that teaches agents the marker is
+`internal/templates/human_input.md`.
+
+### `needs_person`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `kinds` | object | `{}` | Kind (lower case letters, digits, `_`, `-`, starting with a letter, ≤ 32) to whom its items are for (≤ 64 characters, no control characters, `<` or `>`). A Slack user (`U…`, `W…`) or user group (`S…`) ID is mentioned by the hub's Slack message; anything else is a label ("for release owner"). Empty: any kind is accepted, nobody named. Set: an unlisted kind is recorded as `other`. A malformed entry, or a kind with no value (`null`, or a YAML key left empty), fails the load (and is refused on save). Load-time. |
+
+```jsonc
+// .itervox/settings.jsonc
+"needs_person": {"kinds": {"product": "U0123ABCD", "architecture": "S0456EFGH", "owner": "release owner"}}
+```
 
 ---
 
@@ -1111,6 +1241,22 @@ Linear workflows skip the check.
 `Create N label(s) on owner/repo …? [y/N]`. Any answer other than `y`/`yes`,
 including no input at all, creates nothing. Pass `--yes` (or `-y`) to skip the
 prompt in CI. The token needs write access to the repository.
+
+### Label transitions in `itervox doctor`
+
+With `tracker.label_transitions` set, doctor lists each transition and checks
+its labels against the tracker's (Linear: the workspace's labels; GitHub: the
+repository's):
+
+```
+label transitions: 1 configured
+  on Done: remove itervox-compatible; add itervox-built (issues Itervox ran on)
+WARNING: label transitions name 1 label(s) the tracker does not have: itervox-built — Itervox never creates labels; a transition that adds a missing label fails and is retried until it exists
+```
+
+A missing label is a warning; it does not change the exit code. An API
+failure prints `labels not checked — …`. The local tracker's labels are
+free-form, so they are not checked.
 
 ### Tracker sync status in `itervox doctor`
 

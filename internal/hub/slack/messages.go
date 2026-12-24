@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -22,6 +23,7 @@ const (
 	actionApprove = "itervox_approve"
 	actionReject  = "itervox_reject"
 	actionOpen    = "itervox_open"
+	actionStop    = "itervox_stop"
 )
 
 // Slack limits the rendering respects (lengths in characters, as Slack
@@ -38,8 +40,10 @@ type block = map[string]any
 type message struct {
 	Text   string
 	Blocks []block
-	// ThreadTS posts the message as a reply in that thread.
-	ThreadTS string
+	// ThreadTS posts the message as a reply in that thread; Broadcast
+	// also sends the reply to the channel (reply_broadcast).
+	ThreadTS  string
+	Broadcast bool
 	// request names the waiting request the message carries a reply box
 	// for (requestKey; "" for anything else): Send remembers where it was
 	// posted. draft marks the draft's own message, drafted a message that
@@ -81,7 +85,8 @@ var errNoAnswer = errors.New("slack: the project did not answer")
 
 // fetchContextStatus is fetchContext that tells "the member has no such
 // run context" (nil error, rc.Run nil) from "the member could not be
-// asked" (errNoAnswer, wrapping the call's own error when there is one).
+// asked" (errNoAnswer, wrapping the call's own error or the answer's parse
+// error when there is one).
 func fetchContextStatus(ctx context.Context, members hub.MemberActions, ref hub.MemberRef, identifier string) (runContext, int, error) {
 	status, body, err := members.Call(ctx, ref, http.MethodGet, "/api/v1/issues/"+url.PathEscape(identifier)+"/context", nil)
 	var rc runContext
@@ -90,8 +95,11 @@ func fetchContextStatus(ctx context.Context, members hub.MemberActions, ref hub.
 		return runContext{}, 0, fmt.Errorf("%w: %w", errNoAnswer, err)
 	case status == http.StatusNotFound:
 		return runContext{}, status, nil
-	case status != http.StatusOK || json.Unmarshal(body, &rc) != nil:
+	case status != http.StatusOK:
 		return runContext{}, status, errNoAnswer
+	}
+	if err := json.Unmarshal(body, &rc); err != nil {
+		return runContext{}, status, fmt.Errorf("%w: unreadable run context: %w", errNoAnswer, err)
 	}
 	return rc, status, nil
 }
@@ -118,6 +126,14 @@ func (rc runContext) pending(kind, runID string) bool {
 		return false
 	}
 	return runID == "" || rc.requestRun() == runID
+}
+
+// liveRun is the ID of the context's live run; "" when no run is live.
+func (rc runContext) liveRun() string {
+	if rc.Run == nil || !rc.Run.Live {
+		return ""
+	}
+	return rc.Run.RunID
 }
 
 // requestRun is the run the pending request belongs to, which a reply box
@@ -162,15 +178,76 @@ func (c *Channel) Send(ctx context.Context, n hub.Notification) error {
 
 // post sends msg to channel and remembers a request's message. A Web API
 // error a retry cannot fix is logged and the message dropped (nil); any
-// other error is returned for the hub to retry.
+// other error is returned for the hub to retry. With thread_per_issue a
+// notification about an issue goes to the issue's thread (postInThread).
 func (c *Channel) post(ctx context.Context, n hub.Notification, channel string, msg message) error {
+	if c.threads != nil && threaded(n) {
+		return c.postInThread(ctx, n, channel, msg)
+	}
 	posted, err := c.postMessage(ctx, channel, msg)
 	if err != nil {
-		if permanent(err) {
-			c.log.Warn("hub: slack: notification dropped", "project", n.Project, "kind", n.Kind, "channel", channel, "error", err)
-			return nil
+		return c.postFailed(n, channel, err)
+	}
+	c.remember(channel, msg, posted)
+	return nil
+}
+
+// postFailed is post's answer to a failed chat.postMessage: nil (logged,
+// dropped) for an error a retry cannot fix, else err for the hub to retry.
+func (c *Channel) postFailed(n hub.Notification, channel string, err error) error {
+	if permanent(err) {
+		c.log.Warn("hub: slack: notification dropped", "project", n.Project, "kind", n.Kind, "channel", channel, "error", err)
+		return nil
+	}
+	return err
+}
+
+// threaded reports whether n belongs in its issue's thread: a notification
+// about one issue. A digest (or a test) stays top-level.
+func threaded(n hub.Notification) bool {
+	return n.Kind != hub.NotificationDigest && n.Kind != hub.NotificationTest && n.Project != "" && n.Identifier != ""
+}
+
+// postInThread posts msg in its issue's thread in channel (#376): a reply
+// under the stored thread (or the thread msg already names: a draft under
+// its question), else the message itself starts the thread and its ts is
+// stored. A thread Slack no longer has is replaced by a new one, so the
+// post is never lost. Posts about one issue are serialized, so two at once
+// start one thread.
+func (c *Channel) postInThread(ctx context.Context, n hub.Notification, channel string, msg message) error {
+	entry := threadEntry{Channel: channel, Project: n.Project, Issue: n.Identifier}
+	if members := c.actions(); members != nil {
+		if ref, ok := members.Member(n.Project); ok {
+			entry.Member = ref.Key()
 		}
-		return err
+	}
+	unlock := c.threads.lock(entry.key())
+	defer unlock()
+	parent := cmp.Or(c.threads.get(entry.key()), msg.ThreadTS)
+	if parent != "" {
+		reply := msg
+		reply.ThreadTS, reply.Broadcast = parent, slices.Contains(c.cfg.ReplyBroadcast, n.Kind)
+		posted, err := c.postMessage(ctx, channel, reply)
+		switch {
+		case err == nil:
+			entry.TS, entry.ChannelID = parent, cmp.Or(posted.Channel, channel)
+			c.threads.put(entry)
+			c.remember(channel, reply, posted)
+			return nil
+		case !threadGone(err):
+			return c.postFailed(n, channel, err)
+		}
+		c.log.Info("hub: slack: the issue's thread is gone; starting a new one",
+			"project", n.Project, "issue", n.Identifier, "channel", channel, "error", err)
+	}
+	msg.ThreadTS, msg.Broadcast = "", false
+	posted, err := c.postMessage(ctx, channel, msg)
+	if err != nil {
+		return c.postFailed(n, channel, err)
+	}
+	if posted.TS != "" {
+		entry.TS, entry.ChannelID = posted.TS, cmp.Or(posted.Channel, channel)
+		c.threads.put(entry)
 	}
 	c.remember(channel, msg, posted)
 	return nil
@@ -234,7 +311,12 @@ func (c *Channel) render(ctx context.Context, n hub.Notification, channel string
 		head += "\n" + escape(n.Project)
 	}
 	msg.Blocks = append(msg.Blocks, section(head))
+	if n.Kind == hub.KindNeedsPerson && n.Mention != "" { // #387: whom the item's kind is for
+		msg.Blocks = append(msg.Blocks, section(mentionText(n.Mention)))
+	}
+	mentionAt := len(msg.Blocks)
 	link := n.URL
+	var known *runContext
 	if n.Kind == hub.KindInputRequired || n.Kind == hub.KindGuardrailApproval {
 		req := c.requestBlocks(ctx, n)
 		msg.Blocks = append(msg.Blocks, req.blocks...)
@@ -242,8 +324,19 @@ func (c *Channel) render(ctx context.Context, n hub.Notification, channel string
 		if req.lanes {
 			link = lanesLink(link)
 		}
+		known = req.run
+	}
+	if stop, ok := c.stopBlock(ctx, n, known); ok {
+		msg.Blocks = append(msg.Blocks, stop)
 	}
 	msg.Blocks = append(msg.Blocks, c.linkBlock(link))
+	question := ""
+	if known != nil {
+		question = known.Run.PendingInput
+	}
+	if who, ok := c.mentionBlock(n.Kind, question); ok { // #376: under the title
+		msg.Blocks = slices.Insert(msg.Blocks, mentionAt, who)
+	}
 	return msg, true, nil
 }
 
@@ -276,6 +369,10 @@ type requestView struct {
 	key     string
 	drafted bool
 	digest  string
+	// run is the run context the request was read from (nil when the
+	// member was not asked or did not answer), so the Stop button
+	// (stopBlock) does not ask again.
+	run *runContext
 }
 
 // requestBlocks are the question and controls of an input request or a
@@ -298,6 +395,9 @@ func (c *Channel) requestBlocks(ctx context.Context, n hub.Notification) request
 		kind = kindApproval
 	}
 	rc, ok := fetchContext(ctx, members, ref, n.Identifier)
+	if ok {
+		out.run = &rc
+	}
 	if !ok || !rc.pending(kind, n.RunID) {
 		return out
 	}
@@ -335,6 +435,66 @@ func (c *Channel) requestBlocks(ctx context.Context, n hub.Notification) request
 	out.key = requestKey(ref.Project, ref.Key(), n.Identifier, rc.requestRun())
 	out.digest = questionDigest(rc.Run.PendingInput)
 	return out
+}
+
+// stopKinds are the notifications about an issue whose agent may still be
+// running: they get a Stop button while the member reports a live run
+// (#375). A failed run, a merged PR, a halt or a stop has no agent left to
+// stop; a digest has no single issue.
+var stopKinds = map[string]bool{hub.KindInputRequired: true, hub.KindGuardrailApproval: true, hub.KindNeedsPerson: true}
+
+// stopBlock is the Stop button of a post about a running agent (#375): a
+// signed value bound to the project, member, issue and the live run, so a
+// click stops that run only (stopButton), the same way /itervox stop does.
+// known is the run context already read for the post (nil: ask the
+// member). None when nobody may act, the kind has no agent to stop, or
+// the member reports no live run.
+func (c *Channel) stopBlock(ctx context.Context, n hub.Notification, known *runContext) (block, bool) {
+	if !c.interactive() || !stopKinds[n.Kind] || n.Identifier == "" {
+		return nil, false
+	}
+	members := c.actions()
+	if members == nil {
+		return nil, false
+	}
+	ref, ok := members.Member(n.Project)
+	if !ok {
+		return nil, false
+	}
+	var rc runContext
+	if known != nil {
+		rc = *known
+	} else {
+		var status int
+		var err error
+		if rc, status, err = fetchContextStatus(ctx, members, ref, n.Identifier); err != nil {
+			c.log.Warn("hub: slack: post sent without its Stop button: the issue's run could not be read",
+				"project", n.Project, "issue", n.Identifier, "status", status, "error", err)
+			return nil, false
+		}
+	}
+	runID := rc.liveRun()
+	if runID == "" {
+		return nil, false
+	}
+	value, err := c.sign(action{
+		Kind: kindStop, Project: ref.Project, MemberKey: ref.Key(), Identifier: n.Identifier,
+		RunID: runID, Expires: c.now().Add(c.cfg.ActionTTL),
+	})
+	if err != nil {
+		c.log.Warn("hub: slack: post sent without its Stop button: it could not be signed",
+			"project", n.Project, "issue", n.Identifier, "error", err)
+		return nil, false
+	}
+	stop := button(actionStop, "Stop", value, "danger")
+	stop["confirm"] = block{
+		"title":   plain("Stop " + truncate(n.Identifier, 60) + "?"),
+		"text":    plain("Stops this issue's agent now. The issue stays paused until someone resumes it; its workspace and branch are kept."),
+		"confirm": plain("Stop"),
+		"deny":    plain("Cancel"),
+		"style":   "danger",
+	}
+	return block{"type": "actions", "elements": []block{stop}}, true
 }
 
 // renderDigest renders a digest as one message: a line per item.

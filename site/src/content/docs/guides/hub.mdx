@@ -128,7 +128,7 @@ and restart the hub.
 | `input_required` | `input_required` | every channel | never |
 | `guardrail_approval` | `input_required` with payload `kind: guardrail_approval` | every channel | never |
 | `input_suggested` | `input_suggested` (a drafted answer on a waiting question; with `hub.slack.drafts: personal`, Slack puts it in signed-in people's own message boxes) | `slack` | never |
-| `needs_person` | `needs_person` (a [PR lane](/guides/automations/#pr-lanes)'s kind reached its round cap: "ENG-12 needs a person (ci)"; the issue keeps running) | every channel | yes |
+| `needs_person` | `needs_person` (a [PR lane](/guides/automations/#pr-lanes)'s kind reached its round cap, or a run left an item with the [needs-person marker](/guides/needs-you/#leave-an-item-for-a-person-without-stopping): "ENG-12 needs a person (product)", with "for …" when [`needs_person.kinds`](/configuration/#needs_person) names whom the kind is for; the issue keeps running) | every channel | yes |
 | `run_failed` | `run_failed` | every channel | yes |
 | `review_verdict` | `review_verdict` | off | yes |
 | `pr_merged` | `pr_merged` | off | yes |
@@ -163,6 +163,15 @@ answer, a halt) are sent at once. The others wait: the first one opens a window 
 arrived goes out as one digest per channel ("3 updates across 2 projects"),
 or as itself when it was alone. Digests are hub memory: a hub that stops
 drops the pending one.
+
+**In Slack: threads and mentions.** Slack can post an issue's
+notifications as one thread per issue (`hub.slack.thread_per_issue`, off by
+default; an input request and an approval are also sent to the channel,
+`hub.slack.reply_broadcast`), and mention people by kind
+(`hub.slack.mentions`) or by a question's topic
+(`hub.slack.topic_mentions`). Digests stay top-level. See
+[Slack: one thread per issue](/guides/slack/#one-thread-per-issue-opt-in)
+and [Mentions](/guides/slack/#mentions).
 
 ```json
 {

@@ -18,19 +18,18 @@ export function useLanesTabRequest(
 }
 
 /**
- * "Create and plan" — when a new task asks for its Plan tab
- * (uiStore.issuePlanFor), switch the issue detail to it once it shows that
- * issue, and clear the request.
+ * When something asks for this issue's Plan tab (uiStore.issuePlanFor, New
+ * task's "Create and plan"), switch the issue detail to it and clear the
+ * request, so a later visit opens on Details as usual.
  */
 export function usePlanTabRequest(
   selectedIdentifier: string | null,
   setTab: (tab: IssueDetailTab) => void,
 ): void {
   const planFor = useUIStore((s) => s.issuePlanFor);
-  const clear = useUIStore((s) => s.setIssuePlanFor);
   useEffect(() => {
     if (planFor === null || planFor !== selectedIdentifier) return;
     setTab('plan');
-    clear(null);
-  }, [planFor, selectedIdentifier, setTab, clear]);
+    useUIStore.getState().setIssuePlanFor(null);
+  }, [planFor, selectedIdentifier, setTab]);
 }

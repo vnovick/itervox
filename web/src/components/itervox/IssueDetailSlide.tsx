@@ -103,7 +103,7 @@ export default function IssueDetailSlide() {
     [selectedIdentifier],
   );
   useLanesTabRequest(selectedIdentifier, setTab); // an approval's "Why" link opens Changes → Lanes
-  usePlanTabRequest(selectedIdentifier, setTab); // Create and plan opens the new task's Plan tab
+  usePlanTabRequest(selectedIdentifier, setTab); // New task's "Create and plan" opens Plan
 
   const close = useCallback(() => {
     setSelectedIdentifier(null);

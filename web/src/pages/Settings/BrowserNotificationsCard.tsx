@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button } from '../../components/ui/button';
 import { useAttentionNotifications } from '../../hooks/useAttentionNotifications';
+import { useEmbedded } from '../../hooks/useEmbeddedShell';
 
 /**
  * CORE-096 — opt in to browser notifications for "needs your input" and
@@ -9,6 +10,18 @@ import { useAttentionNotifications } from '../../hooks/useAttentionNotifications
 export function BrowserNotificationsCard() {
   const { supported, enabled, enable, disable } = useAttentionNotifications({ watch: false });
   const [refused, setRefused] = useState(false);
+  const embedded = useEmbedded();
+  if (embedded) {
+    return (
+      <div className="min-w-0">
+        <p className="text-theme-text text-sm font-medium">Notifications come from the app</p>
+        <p className="text-theme-text-secondary mt-0.5 text-xs">
+          The Itervox app shows a system notification when an issue needs your input or a run fails
+          for good. Turn them on or off in the system&apos;s notification settings for Itervox.
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">

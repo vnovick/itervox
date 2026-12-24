@@ -191,12 +191,20 @@ type DoctorReport struct {
 	// Labels is the GitHub state-label check (#75). Zero value when the
 	// tracker is not GitHub.
 	Labels LabelCheck
+	// LabelTransitions is the tracker.label_transitions check (#368): the
+	// transitions and the labels they name that the tracker lacks. A
+	// warning only.
+	LabelTransitions LabelTransitionCheck
 	// Assignee is the Linear assignee-scope check (#182). Zero value when
 	// the tracker has no assignee scope.
 	Assignee AssigneeCheck
 	// Filter is the tracker.filter check (#198): validated with the
 	// workflow, then its match count. Zero value without tracker.filter.
 	Filter FilterCheck
+	// PlanSplitGaps (#388) are the parts of the dispatch filter ("labels",
+	// "assignee") that agent.plan_split would not copy to a split's
+	// sub-issues, so they would never be dispatched. A warning only.
+	PlanSplitGaps []string
 	// LabelFixError is why `doctor --fix` did not finish repairing the
 	// labels (a failed create or re-check). Non-empty means exit 1.
 	LabelFixError string
@@ -501,6 +509,14 @@ func collectDoctorReport(workflowPath string) (DoctorReport, *config.Config) {
 		cancel()
 	}
 
+	// tracker.label_transitions (#368): one label listing. A missing label
+	// is a warning; an API failure is reported, never fatal.
+	if cfg != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), labelTransitionCheckTimeout)
+		report.LabelTransitions = checkLabelTransitions(ctx, cfg)
+		cancel()
+	}
+
 	// Shared bare clone fetch (#195): local git only, no network.
 	if cfg != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -522,6 +538,7 @@ func collectDoctorReport(workflowPath string) (DoctorReport, *config.Config) {
 		ctx, cancel := context.WithTimeout(context.Background(), filterCheckTimeout)
 		report.Filter = checkTrackerFilter(ctx, cfg, report.SchemaPassed)
 		cancel()
+		report.PlanSplitGaps = splitFilterGaps(cfg.Tracker.EffectiveFilter(), cfg.Agent.PlanSplit)
 	}
 
 	// Process isolation (#258): local probes only.
@@ -680,8 +697,10 @@ func renderDoctorReport(r DoctorReport) string {
 	renderDoctorSync(&b, r.Sync, r.SyncLagWarning)
 	renderBareFetchCheck(&b, r.BareFetch)
 	renderLabelCheck(&b, r.Labels)
+	renderLabelTransitionCheck(&b, r.LabelTransitions)
 	renderAssigneeCheck(&b, r.Assignee)
 	renderFilterCheck(&b, r.Filter)
+	renderPlanSplitGaps(&b, r.PlanSplitGaps)
 	if r.LabelFixError != "" {
 		fmt.Fprintf(&b, "ERROR: label repair incomplete — %s\n", r.LabelFixError)
 	}

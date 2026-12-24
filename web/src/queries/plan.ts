@@ -124,24 +124,33 @@ export function usePlan(identifier: string, enabled = true) {
 }
 
 /**
- * Starts drafting the plan afresh (a new conversation), with optional
- * guidance and the ids of files uploaded for it.
+ * POST /api/v1/issues/{identifier}/plan: starts drafting the plan afresh (a
+ * new conversation), with optional guidance and the ids of files uploaded
+ * for it.
  */
+export async function requestPlanDraft(
+  identifier: string,
+  note?: string,
+  attachments?: string[],
+): Promise<Plan> {
+  const n = note?.trim();
+  const json: { note?: string; attachments?: string[] } = {};
+  if (n) json.note = n;
+  if (attachments && attachments.length > 0) json.attachments = attachments;
+  const { data } = await apiRequest(planPath(identifier), {
+    op: 'plan draft',
+    method: 'POST',
+    json,
+  });
+  return PlanSchema.parse(data);
+}
+
+/** Starts drafting the plan afresh, with optional guidance and files. */
 export function useDraftPlan(identifier: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (vars: { note?: string; attachments?: string[] } = {}): Promise<Plan> => {
-      const note = vars.note?.trim();
-      const json: { note?: string; attachments?: string[] } = {};
-      if (note) json.note = note;
-      if (vars.attachments && vars.attachments.length > 0) json.attachments = vars.attachments;
-      const { data } = await apiRequest(planPath(identifier), {
-        op: 'plan draft',
-        method: 'POST',
-        json,
-      });
-      return PlanSchema.parse(data);
-    },
+    mutationFn: (vars: { note?: string; attachments?: string[] } = {}): Promise<Plan> =>
+      requestPlanDraft(identifier, vars.note, vars.attachments),
     onSuccess: (plan) => {
       queryClient.setQueryData(PLAN_KEY(identifier), plan);
       void queryClient.invalidateQueries({ queryKey: PLAN_KEY(identifier) });

@@ -247,3 +247,28 @@ func TestBuildIssueEvidenceEmptyIssue(t *testing.T) {
 	assert.Nil(t, rep.Retry, "no other issue's retry")
 	assert.Empty(t, rep.Runs)
 }
+
+// TestBuildIssueEvidenceLabelTransitions (#368): the daemon's own label
+// edits on the issue are in its evidence report, from the feed, with the
+// state, the labels and the outcome; another issue's are not.
+func TestBuildIssueEvidenceLabelTransitions(t *testing.T) {
+	st := orchestrator.NewState(&config.Config{})
+	st.Feed = []orchestrator.FeedEvent{
+		{Seq: 1, TS: evT0, Kind: orchestrator.FeedLabelTransition, Identifier: "ENG-1", Payload: orchestrator.FeedPayload{
+			Outcome: "failed", State: "Done", Added: []string{"itervox-built"}, Removed: []string{"itervox-compatible"}}},
+		{Seq: 2, TS: evT0.Add(time.Minute), Kind: orchestrator.FeedLabelTransition, Identifier: "ENG-1", Payload: orchestrator.FeedPayload{
+			Outcome: "applied", State: "Done", Added: []string{"itervox-built"}, Removed: []string{"itervox-compatible"}}},
+		{Seq: 3, TS: evT0, Kind: orchestrator.FeedLabelTransition, Identifier: "ENG-2", Payload: orchestrator.FeedPayload{
+			Outcome: "applied", State: "Done", Added: []string{"x"}}},
+	}
+	rep := buildIssueEvidence(evidenceInputs{identifier: "ENG-1", state: st, now: evT0})
+	require.Len(t, rep.LabelTransitions, 2)
+	assert.Equal(t, server.EvidenceLabelTransition{At: evT0.Add(time.Minute), State: "Done", Outcome: "applied",
+		Added: []string{"itervox-built"}, Removed: []string{"itervox-compatible"}}, rep.LabelTransitions[1])
+	assert.Equal(t, "failed", rep.LabelTransitions[0].Outcome)
+
+	empty := buildIssueEvidence(evidenceInputs{identifier: "ENG-404", state: st, now: evT0})
+	raw, err := json.Marshal(empty)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"labelTransitions":[]`)
+}

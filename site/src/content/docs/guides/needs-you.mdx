@@ -24,7 +24,7 @@ dashboard, the terminal, the desktop app or your editor.
 
 <Aside type="tip" title="In short">
 - **Where:** the top of the dashboard, `NEEDS YOU` in `itervox watch`, and **Needs you (N)** in the desktop app's menu. It shows only while someone waits.
-- **What you do:** **Answer** a question; **Approve** or **Reject** a held command or push.
+- **What you do:** **Answer** a question; **Approve** or **Reject** a held command or push; **Answer** or **Dismiss** a needs-person item.
 - **Who can:** answering needs an operator token. A viewer token sees the list without the buttons.
 </Aside>
 
@@ -35,7 +35,7 @@ dashboard, the terminal, the desktop app or your editor.
 | **Question** | An agent asked for input (`input_required`) | A reply: the agent resumes with it |
 | **Approval** | A command in `guardrails.approval_commands` | `approve` runs it once; any other reply rejects it |
 | **Pipeline change** | A push that changes `guardrails.lanes.human` files | `approve` lets it through once; any other reply rejects it |
-| **Needs a person** | A [PR lane](/guides/automations/#pr-lanes)'s fix loop reached its round cap on a head (the only source: an agent's run cannot raise one). No run waits: the issue keeps running | **Dismiss** when you have looked: it is not raised again for that head. A new head on the pull request clears it too |
+| **Needs a person** | A run left one item for a person with the [needs-person marker](#leave-an-item-for-a-person-without-stopping), or a [PR lane](/guides/automations/#pr-lanes)'s fix loop reached its round cap on a head. No run waits: the issue keeps running | **Answer** (posted on the issue, where its next run reads it) or **Dismiss** when you have looked. Either way it is not raised again for that head. A new head on the pull request clears it too |
 
 Each row shows how long it has waited, the issue (and its title when the
 daemon knows it), the kind, and the one line it is stuck on.
@@ -135,6 +135,62 @@ box, and **Write your own** (in place of **Answer**) starts from an empty
 box. The draft never answers by itself. `itervox watch` prints it under the
 question, the desktop app's menu says `draft ready`, and your editor offers
 **Send draft…**.
+
+## Leave an item for a person without stopping
+
+`<!-- itervox:needs-input -->` pauses the issue until someone replies. When
+a run finished its own work and leaves only **one item** for a person, and
+the issue must stay eligible to run (the next check on its pull request
+must still start a run), the agent prints the needs-person marker instead,
+on its own line, with the item on the lines right after it:
+
+```text
+<!-- itervox:needs-person kind="product" -->
+Scope question on finding 4 in PR #12: keep the old default or change it?
+```
+
+- **Where it shows.** A **Needs a person** row in **Needs you** (dashboard,
+  `itervox watch`, desktop, hub) with the issue, the run, the kind (the pill
+  reads `Needs a person · product`) and the text.
+- **The issue keeps running.** Dispatch never reads these items, and the
+  item's question never pauses the issue the way a plain-English question
+  can.
+- **No repeats.** An item is keyed by issue, kind, text and, when the run
+  worked on a pull request, the head it left. A later run raising the same
+  item at the same head adds nothing.
+- **Cleared** when you answer it, when you dismiss it, when a new head
+  replaces the one it names (a later run's push, a `pr_synchronized` event,
+  a PR lane seeing a new head), or when the issue turns terminal. An
+  answered or dismissed item is kept, hidden, so the same item is not raised
+  again for that head, and stays so across a daemon restart
+  (`needs_person.json` in the log directory).
+- **Hooks and Slack.** The turn's `after_run` hook gets
+  `ITERVOX_NEEDS_PERSON_KIND` and `ITERVOX_NEEDS_PERSON_TEXT` (the turn's
+  first item). The [hub](/guides/hub/) sends a `needs_person` notification;
+  with [`needs_person.kinds`](/configuration/#needs_person) naming whom a
+  kind is for, the notification says so and the [Slack](/guides/slack/)
+  message mentions that user or user group.
+
+**The marker, strictly.** The marker line must match exactly: `kind` is
+optional (default `other`), quoted or not, letters, digits, `_` and `-`, up to
+32 characters, read in lower case. The text runs to the first blank line,
+code fence or other `<!-- itervox:` marker, has secrets redacted and is then
+cut at 1,000 characters (redacted first, so a cut never leaves part of a
+secret). A marker inside a code fence, a marker with no text,
+and any other spelling raise nothing. A final message yields at most five
+items. With `needs_person.kinds` set, a kind it does not list is recorded as
+`other`. A message with both markers still pauses on `needs-input`.
+
+**Answer an item.** On the row, click **Answer**, type your answer and click
+**Send answer**. Itervox posts it on the issue as its own comment, under the
+item's text (never read as a reply to an agent's question), and the row
+leaves once the comment is posted or queued in the outbox. If posting fails,
+the row stays with the reason in red and your answer is kept: click
+**Answer** again and it is already in the box. While an answer is being
+posted the row says so and **Answer** waits; **Dismiss** still works (the
+comment may still land on the issue). The issue's runs are not
+touched; its next run reads the comment. **Dismiss** hides the row without
+posting anything.
 
 ## Approve or reject a held command or push
 

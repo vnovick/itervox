@@ -43,30 +43,44 @@ func (s *Server) attachmentsAvailable(w http.ResponseWriter) bool {
 	return true
 }
 
+// attachmentErrorInfo is the status, code, message and field (empty for
+// none) an attachments error is written with; ok is false when err is not
+// one.
+func attachmentErrorInfo(err error) (status int, code, msg, field string, ok bool) {
+	switch {
+	case errors.Is(err, attachments.ErrTooLarge):
+		return http.StatusRequestEntityTooLarge, "attachment_too_large", "a file can be at most " + strconv.Itoa(attachments.MaxBytes>>20) + " MiB", "attachments", true
+	case errors.Is(err, attachments.ErrEmpty):
+		return http.StatusBadRequest, "attachment_empty", "the file is empty", "attachments", true
+	case errors.Is(err, attachments.ErrType):
+		return http.StatusUnsupportedMediaType, "attachment_type", "only images (PNG, JPEG, GIF, WebP), PDFs and UTF-8 text can be attached", "attachments", true
+	case errors.Is(err, attachments.ErrUnknown):
+		return http.StatusBadRequest, "attachment_unknown", "an attached file expired or was removed: attach it again", "attachments", true
+	case errors.Is(err, attachments.ErrIssueFull):
+		return http.StatusConflict, "attachments_full", strings.TrimPrefix(attachments.ErrIssueFull.Error(), "attachments: "), "attachments", true
+	case errors.Is(err, attachments.ErrStagingFull):
+		return http.StatusConflict, "attachments_staging_full", "too many uploads are waiting; send or remove some first", "attachments", true
+	case errors.Is(err, attachments.ErrTooMany):
+		return http.StatusBadRequest, "attachments_too_many", strings.TrimPrefix(attachments.ErrTooMany.Error(), "attachments: "), "attachments", true
+	case errors.Is(err, attachments.ErrInvalidID):
+		return http.StatusBadRequest, "bad_request", "invalid attachment id", "attachments", true
+	case errors.Is(err, attachments.ErrInvalidIdentifier):
+		return http.StatusBadRequest, "bad_request", "invalid issue identifier", "", true
+	}
+	return 0, "", "", "", false
+}
+
 // writeAttachmentError maps an attachments error to a response; false
 // when err is not one.
 func writeAttachmentError(w http.ResponseWriter, err error) bool {
+	status, code, msg, field, ok := attachmentErrorInfo(err)
 	switch {
-	case errors.Is(err, attachments.ErrTooLarge):
-		writeErrorWithField(w, http.StatusRequestEntityTooLarge, "attachment_too_large", "a file can be at most "+strconv.Itoa(attachments.MaxBytes>>20)+" MiB", "attachments")
-	case errors.Is(err, attachments.ErrEmpty):
-		writeErrorWithField(w, http.StatusBadRequest, "attachment_empty", "the file is empty", "attachments")
-	case errors.Is(err, attachments.ErrType):
-		writeErrorWithField(w, http.StatusUnsupportedMediaType, "attachment_type", "only images (PNG, JPEG, GIF, WebP), PDFs and UTF-8 text can be attached", "attachments")
-	case errors.Is(err, attachments.ErrUnknown):
-		writeErrorWithField(w, http.StatusBadRequest, "attachment_unknown", "an attached file expired or was removed: attach it again", "attachments")
-	case errors.Is(err, attachments.ErrIssueFull):
-		writeErrorWithField(w, http.StatusConflict, "attachments_full", strings.TrimPrefix(attachments.ErrIssueFull.Error(), "attachments: "), "attachments")
-	case errors.Is(err, attachments.ErrStagingFull):
-		writeErrorWithField(w, http.StatusConflict, "attachments_staging_full", "too many uploads are waiting; send or remove some first", "attachments")
-	case errors.Is(err, attachments.ErrTooMany):
-		writeErrorWithField(w, http.StatusBadRequest, "attachments_too_many", strings.TrimPrefix(attachments.ErrTooMany.Error(), "attachments: "), "attachments")
-	case errors.Is(err, attachments.ErrInvalidID):
-		writeErrorWithField(w, http.StatusBadRequest, "bad_request", "invalid attachment id", "attachments")
-	case errors.Is(err, attachments.ErrInvalidIdentifier):
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid issue identifier")
-	default:
+	case !ok:
 		return false
+	case field == "":
+		writeError(w, status, code, msg)
+	default:
+		writeErrorWithField(w, status, code, msg, field)
 	}
 	return true
 }

@@ -211,6 +211,7 @@ var readByHand = []string{
 	"packs",
 	"pr_lanes",
 	"tracker.filter",
+	"tracker.label_transitions",
 	"tracker.sync",
 	"server.allow_unauthenticated_lan",
 	"dependencies.auto_analyze",
