@@ -107,6 +107,28 @@ func (r *deployRig) waitForApproval() *orchestrator.InputRequiredEntry {
 	return entry
 }
 
+// waitForQuestionOnTracker waits until the daemon's question comment is on
+// the memory tracker, as a person replying on the tracker reads it first.
+// These rigs have no outbox, so the question is keyless and posted off the
+// loop, and a comment that lands above it is not a reply to it
+// (findReplyAfterQuestion): a test that replied as soon as the snapshot
+// showed the request lost that race under load and waited for good.
+func waitForQuestionOnTracker(t *testing.T, mt *tracker.MemoryTracker, issueID string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		iss, err := mt.FetchIssueDetail(context.Background(), issueID)
+		if err != nil || iss == nil {
+			return false
+		}
+		for _, c := range iss.Comments {
+			if tracker.IsManagedComment(c) && strings.Contains(c.Body, "Agent needs your input") {
+				return true
+			}
+		}
+		return false
+	}, 10*time.Second, 10*time.Millisecond, "the question reaches the tracker")
+}
+
 func (r *deployRig) agentOutput() string {
 	r.t.Helper()
 	var out string
@@ -175,6 +197,7 @@ func TestDeployCommandRejectedByTrackerReply(t *testing.T) {
 	before := metrics.GuardrailBlockCount(guardrails.KindApprovalRejected)
 	r := newDeployRig(t)
 	r.waitForApproval()
+	waitForQuestionOnTracker(t, r.mt, "id1")
 	r.mt.AddHumanComment("id1", "no, deploy to staging first")
 	out := r.agentOutput()
 	assert.Contains(t, out, "exit=1", out)

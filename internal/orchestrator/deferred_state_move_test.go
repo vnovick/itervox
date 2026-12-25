@@ -278,13 +278,17 @@ func TestDeferredStateMoveAppliedAfterWorkerExits(t *testing.T) {
 	require.Eventually(t, func() bool { return dsmState(t, mt, "id1") == "Done" },
 		7*time.Second, 20*time.Millisecond, "the deferred move lands after the run")
 	assert.Equal(t, "In Progress", stateWhileFinishing, "the move waits for the worker: the tracker is untouched while it runs")
-	var status string
-	for _, h := range orch.RunHistory() {
-		if h.Identifier == "ENG-1" {
-			status = h.Status
+	// The exit handler starts the deferred move (off the loop) before it
+	// records the run's history, so the move can land first: wait for the
+	// history instead of reading it once (it failed nightly under make chaos).
+	require.Eventually(t, func() bool {
+		for _, h := range orch.RunHistory() {
+			if h.Identifier == "ENG-1" && h.Status == "succeeded" {
+				return true
+			}
 		}
-	}
-	assert.Equal(t, "succeeded", status)
+		return false
+	}, 2*time.Second, 20*time.Millisecond, "the run is recorded as succeeded")
 	var prComment bool
 	for _, c := range dsmComments(t, mt, "id1") {
 		prComment = prComment || strings.Contains(c, "Pull request created: "+prURL)
