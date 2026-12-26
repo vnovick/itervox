@@ -139,11 +139,12 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	var prCtx *prdetector.PRContext
 	var detectedPRURL string // PR URL discovered during this run (pre-existing or newly created)
 	var openedPRURL string   // PR URL first discovered during this run.
+	var prDaemonHead string  // the daemon itself opened detectedPRURL on this daemon-derived head (#398)
 	var openedPRBranch string
 	if !skipPRCheck {
 		// guardrails.lanes.split: the lower branch of a stack split is never
 		// the issue's working pull request, even when its top is gone.
-		prCtx = detectIssuePR(ctx, issue, branchName)
+		prCtx = detectIssuePR(ctx, issue, branchName, o.prRepo(ctx))
 		if prCtx != nil && prCtx.Branch == "" {
 			// Treat a PR with no head branch as "not found" — an empty branch name
 			// passed to EnsureWorkspace produces an unnamed worktree.
@@ -941,7 +942,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		turnStart := time.Now()
 		logDir := ""
 		if o.agentLogDir != "" {
-			logDir = filepath.Join(o.agentLogDir, workspace.SanitizeKey(issue.Identifier))
+			logDir = workspace.IssueLogDir(o.agentLogDir, issue.Identifier)
 		}
 		result, runErr := o.runner.RunTurn(steerCtx, workerLog, onProgress, claudeSessionID, renderedPrompt, wsPath,
 			withRemoteModelServer(withRemoteWorkspacePort(turnCommand, wsPort, workerHost), modelServerEnv, workerHost),
@@ -1421,20 +1422,35 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	// pre-run guard (now the workspace is on the newly-created branch).
 	if wsPath != "" && prCtx == nil && !automationRun {
 		prURL := workspace.FindOpenPRURL(ctx, wsPath)
+		// #398: a PR the daemon itself opened, on the branch the daemon
+		// derives for the issue (never one an agent or the tracker named),
+		// is the only kind merge_pr trusts as the issue's own. daemonHead
+		// is its head; "" for any other PR (found, or on another branch).
+		daemonHead := ""
+		daemonBranch := workspace.ResolveWorktreeBranch(nil, issue.Identifier)
+		opened := func(url, head string) {
+			if url != "" && head == daemonBranch {
+				daemonHead = head
+			}
+		}
 		if prURL == "" && split.handled { // the stack's top: the issue branch's PR
 			prURL = split.topPRURL
+			opened(prURL, split.topBranch)
 		}
 		if split.lowerPRURL != "" {
 			o.commentStackLowerPR(ctx, issue, split, runLogID)
 		}
 		if prURL == "" && !readOnlyReviewer && !split.handled { // #252: `itervox run` opens the PR itself
 			prURL = o.openOneShotPR(ctx, wsPath, activeBranchName, issue)
+			opened(prURL, activeBranchName)
 		}
 		if prURL == "" && daemonPushed.pushed { // push: daemon: the agent could not open it
 			prURL = o.openDaemonPR(ctx, wsPath, daemonPushed.branch, o.prBaseBranch(cmp.Or(stackedOn, taskBase)), issue)
+			opened(prURL, daemonPushed.branch)
 		}
 		if prURL != "" {
 			detectedPRURL = prURL
+			prDaemonHead = daemonHead
 			// Dedup: check if we already posted a PR comment for this URL.
 			prComment := fmt.Sprintf("🔗 Pull request created: %s", prURL)
 			alreadyPosted := false
@@ -1801,7 +1817,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 	if detectedPRURL != "" && wsPath != "" {
 		headSHA = workspace.RemoteHeadSHA(ctx, wsPath, activeBranchName)
 	}
-	o.sendExitWithBranchThenPROpenedAutomations(ctx, issue, attempt, TerminalSucceeded, nil, activeBranchName, detectedPRURL, openedPRURL, openedPRBranch, headSHA)
+	o.sendExitWithBranchThenPROpenedAutomations(ctx, issue, attempt, TerminalSucceeded, nil, activeBranchName, detectedPRURL, prDaemonHead, openedPRURL, openedPRBranch, headSHA)
 }
 
 // hookLogFn returns a function suitable for workspace.RunHook's logFn parameter.
@@ -2294,6 +2310,13 @@ func (o *Orchestrator) sendExit(ctx context.Context, issue domain.Issue, attempt
 }
 
 func (o *Orchestrator) sendExitWithBranch(ctx context.Context, issue domain.Issue, attempt int, reason TerminalReason, err error, branchName, prURL, headSHA string) {
+	o.sendExitWithPR(ctx, issue, attempt, reason, err, branchName, prURL, "", headSHA)
+}
+
+// sendExitWithPR is sendExitWithBranch that says on which daemon-derived
+// head the daemon itself opened prURL ("" when it did not;
+// RunEntry.PRDaemonHead, #398).
+func (o *Orchestrator) sendExitWithPR(ctx context.Context, issue domain.Issue, attempt int, reason TerminalReason, err error, branchName, prURL, prDaemonHead, headSHA string) {
 	o.deliverExit(ctx, issue, OrchestratorEvent{
 		Type:    EventWorkerExited,
 		IssueID: issue.ID,
@@ -2301,6 +2324,7 @@ func (o *Orchestrator) sendExitWithBranch(ctx context.Context, issue domain.Issu
 			Issue:          issue,
 			BranchName:     branchName,
 			PRURL:          prURL,
+			PRDaemonHead:   prDaemonHead,
 			HeadSHA:        headSHA,
 			TerminalReason: reason,
 			RetryAttempt:   &attempt,
@@ -2388,8 +2412,8 @@ func (o *Orchestrator) deliverExit(ctx context.Context, issue domain.Issue, ev O
 	}
 }
 
-func (o *Orchestrator) sendExitWithBranchThenPROpenedAutomations(ctx context.Context, issue domain.Issue, attempt int, reason TerminalReason, err error, branchName string, prURL string, openedPRURL string, openedPRBranch string, headSHA string) {
-	o.sendExitWithBranch(ctx, issue, attempt, reason, err, branchName, prURL, headSHA)
+func (o *Orchestrator) sendExitWithBranchThenPROpenedAutomations(ctx context.Context, issue domain.Issue, attempt int, reason TerminalReason, err error, branchName string, prURL string, prDaemonHead string, openedPRURL string, openedPRBranch string, headSHA string) {
+	o.sendExitWithPR(ctx, issue, attempt, reason, err, branchName, prURL, prDaemonHead, headSHA)
 	// Dispatch when this completed run has a PR (any
 	// detected URL counts), not only when the tracker-comment write succeeded:
 	// `resolvedURL` below falls back to the detected prURL when openedPRURL is

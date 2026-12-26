@@ -550,3 +550,15 @@ func (m *MemoryTracker) LinkIssue(_ context.Context, issueID, sourceIssueID stri
 	}
 	return nil
 }
+
+var _ BlockerReader = (*MemoryTracker)(nil)
+
+// FetchIssueBlockers implements BlockerReader from the in-memory issue:
+// its BlockedBy as set, never cut short.
+func (m *MemoryTracker) FetchIssueBlockers(ctx context.Context, identifier string) ([]domain.BlockerRef, error) {
+	issue, err := m.FetchIssueByIdentifier(ctx, identifier)
+	if err != nil {
+		return nil, err
+	}
+	return issue.BlockedBy, nil
+}

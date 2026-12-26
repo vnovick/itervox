@@ -237,3 +237,35 @@ func (l *linearTasks) FetchGoalChain(ctx context.Context, issueID string) (domai
 	}
 	return r.FetchGoalChain(ctx, issueID)
 }
+
+var _ tracker.FamilyReader = (*remoteTasks)(nil)
+
+// FetchIssueFamily implements tracker.FamilyReader: a local task has no
+// parent; the tracker's issues are read from the tracker
+// (tracker.ErrFamilyUnsupported when it cannot read parents).
+func (r *remoteTasks) FetchIssueFamily(ctx context.Context, identifier string) (domain.IssueFamily, error) {
+	if r.OwnsLocalTask(identifier) {
+		return domain.IssueFamily{}, nil
+	}
+	fr, ok := r.main.(tracker.FamilyReader)
+	if !ok {
+		return domain.IssueFamily{}, tracker.ErrFamilyUnsupported
+	}
+	return fr.FetchIssueFamily(ctx, identifier)
+}
+
+var _ tracker.BlockerReader = (*remoteTasks)(nil)
+
+// FetchIssueBlockers implements tracker.BlockerReader: a local task's
+// blockers are read from its file; the tracker's issues from the tracker
+// (tracker.ErrBlockersUnsupported when it cannot read them completely).
+func (r *remoteTasks) FetchIssueBlockers(ctx context.Context, identifier string) ([]domain.BlockerRef, error) {
+	if r.OwnsLocalTask(identifier) {
+		return r.tasks.FetchIssueBlockers(ctx, identifier)
+	}
+	br, ok := r.main.(tracker.BlockerReader)
+	if !ok {
+		return nil, tracker.ErrBlockersUnsupported
+	}
+	return br.FetchIssueBlockers(ctx, identifier)
+}

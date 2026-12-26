@@ -1363,3 +1363,31 @@ func (l *linearStore) FetchGoalChain(ctx context.Context, issueID string) (domai
 	}
 	return r.FetchGoalChain(ctx, issueID)
 }
+
+var _ tracker.FamilyReader = (*Store)(nil)
+
+// FetchIssueFamily implements tracker.FamilyReader by forwarding to the
+// tracker: merge_pr's same_parent decides on the tracker's answer now,
+// never on the stored copy. tracker.ErrFamilyUnsupported when the tracker
+// cannot read parents.
+func (s *Store) FetchIssueFamily(ctx context.Context, identifier string) (domain.IssueFamily, error) {
+	fr, ok := s.up.(tracker.FamilyReader)
+	if !ok {
+		return domain.IssueFamily{}, tracker.ErrFamilyUnsupported
+	}
+	return fr.FetchIssueFamily(ctx, identifier)
+}
+
+var _ tracker.BlockerReader = (*Store)(nil)
+
+// FetchIssueBlockers implements tracker.BlockerReader by forwarding to the
+// tracker: never the stored copy, whose relation lists may be partial.
+// tracker.ErrBlockersUnsupported when the tracker cannot read them
+// completely.
+func (s *Store) FetchIssueBlockers(ctx context.Context, identifier string) ([]domain.BlockerRef, error) {
+	br, ok := s.up.(tracker.BlockerReader)
+	if !ok {
+		return nil, tracker.ErrBlockersUnsupported
+	}
+	return br.FetchIssueBlockers(ctx, identifier)
+}

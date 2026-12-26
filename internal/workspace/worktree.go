@@ -62,12 +62,14 @@ func ResolveWorktreeBranch(branchName *string, identifier string) string {
 	return "itervox/" + SlugifyIdentifier(identifier)
 }
 
-// worktreePath returns the absolute path for the worktree for the given
-// identifier: <root>/worktrees/<identifier>.
+// worktreePath returns the absolute path a new worktree for the given
+// identifier gets: <root>/worktrees/<DirName(identifier)> (#400: before,
+// the identifier as is, so a GitHub issue's was worktrees/#12). An
+// existing worktree is found with worktreeDir.
 // This is unexported — callers within this package use it; the orchestrator
 // gets paths via Manager.EnsureWorkspace return value.
 func worktreePath(root, identifier string) string {
-	return filepath.Join(root, "worktrees", identifier)
+	return filepath.Join(root, "worktrees", DirName(identifier))
 }
 
 // resolveGitDir returns the git directory to use for worktree operations.
@@ -134,7 +136,8 @@ func (m *Manager) syncLocalBase(ctx context.Context, barePath string) {
 
 // ensureWorktree creates a git worktree at worktreePath(root, identifier) checked
 // out on branchName. If the worktree directory already exists it is reused (retry
-// case). If the branch already exists in the base repo but has no worktree, the
+// case), under the identifier's own name when an earlier version made it so
+// (worktreeDir). If the branch already exists in the base repo but has no worktree, the
 // branch is checked out without -b.
 //
 // When cfg.Workspace.CloneURL is set, a bare clone at <root>/.bare/ is used as
@@ -142,7 +145,10 @@ func (m *Manager) syncLocalBase(ctx context.Context, barePath string) {
 // working copy.
 func (m *Manager) ensureWorktree(ctx context.Context, identifier, branchName, requestedStart string) (_ Workspace, retErr error) {
 	root := m.cfg.Workspace.Root
-	wtPath := worktreePath(root, identifier)
+	wtPath, err := worktreeDir(root, identifier)
+	if err != nil {
+		return Workspace{}, err
+	}
 
 	// Reuse existing worktree (retry case).
 	if info, err := os.Stat(wtPath); err == nil && info.IsDir() {
@@ -355,7 +361,10 @@ func runGitWorktreeAdd(ctx context.Context, root, wtPath, branchName, startPoint
 // Safe to call when the worktree does not exist (idempotent).
 func (m *Manager) removeWorktree(ctx context.Context, identifier, branchName string) error {
 	root := m.cfg.Workspace.Root
-	wtPath := worktreePath(root, identifier)
+	wtPath, err := worktreeDir(root, identifier)
+	if err != nil {
+		return err
+	}
 
 	// Resolve git dir: bare clone → root (if it's a git repo) → plain directory removal.
 	gitDir := ""

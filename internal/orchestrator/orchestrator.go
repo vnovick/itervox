@@ -547,6 +547,17 @@ type Orchestrator struct {
 	// createPR opens a pull request for the daemon's own push (push:
 	// daemon); nil means workspace.CreatePR. SetPRCreator replaces it.
 	createPR func(ctx context.Context, dir, head, base, title, body string) (string, error)
+	// prRepo's state (#398: the repository PR links from issue text must
+	// belong to), under prRepoMu: the repository once read (only a found
+	// one is kept), a read in progress, when a failed read may be retried,
+	// and whether the current run of failures was logged. prRepoGH stands
+	// in for gh in tests.
+	prRepoMu         sync.Mutex
+	prRepoValue      string
+	prRepoResolving  bool
+	prRepoNextTry    time.Time
+	prRepoFailLogged bool
+	prRepoGH         func(ctx context.Context, dir string) (string, error)
 	// findBranchPR finds the open pull request whose head is a branch (a
 	// stack split's, guardrails.lanes.split, before it opens one); nil
 	// means workspace.FindOpenPRURLForBranch. SetPRFinder replaces it.
@@ -761,7 +772,7 @@ func (o *Orchestrator) ResetCommentCount(identifier string) {
 }
 
 // SetAgentLogDir configures the directory where agent session logs are written
-// via CLAUDE_CODE_LOG_DIR. Per-issue logs are stored in {dir}/{identifier}/.
+// via CLAUDE_CODE_LOG_DIR. Per-issue logs are stored in workspace.IssueLogDir(dir, identifier).
 // Must be called before Run.
 func (o *Orchestrator) SetAgentLogDir(dir string) {
 	o.agentLogDir = dir

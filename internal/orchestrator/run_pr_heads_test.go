@@ -67,7 +67,7 @@ func TestRunExitCarriesPRHeadsTheWorkerMeasured(t *testing.T) {
 	ghDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(ghDir, "gh"), []byte(`#!/bin/sh
 case "$*" in
-  "pr view `+prURL+` --json state,headRefName,body,isDraft,title") echo '{"state":"OPEN","headRefName":"`+branch+`","title":"ENG-1: fix","body":"","isDraft":false}' ;;
+  "pr view `+prURL+` --json state,headRefName,body,isDraft,title,isCrossRepository") echo '{"state":"OPEN","headRefName":"`+branch+`","title":"ENG-1: fix","body":"","isDraft":false}' ;;
 esac
 `), 0o755))
 	t.Setenv("PATH", ghDir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -88,6 +88,7 @@ esac
 		before := gitRun(t, ws, "rev-parse", "HEAD")
 
 		cfg := automationBaseCfg()
+		cfg.WorkflowPath = githubWorkflowPathIn(t, "acme/app") // the PR links are this repository's (#398)
 		cfg.Agent.MaxTurns = 1
 		if lanes {
 			cfg.PRLanes = []config.PRLaneConfig{{ID: "pr-fix", Automations: []string{"check-done"},

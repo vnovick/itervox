@@ -205,6 +205,10 @@ type DoctorReport struct {
 	// "assignee") that agent.plan_split would not copy to a split's
 	// sub-issues, so they would never be dispatched. A warning only.
 	PlanSplitGaps []string
+	// MergePRUnbounded (#398) are the profiles that may call merge_pr
+	// while dependencies.stacked_prs is on and agent.merge_pr.allowed_bases
+	// is empty. A warning only.
+	MergePRUnbounded []string
 	// LabelFixError is why `doctor --fix` did not finish repairing the
 	// labels (a failed create or re-check). Non-empty means exit 1.
 	LabelFixError string
@@ -539,6 +543,7 @@ func collectDoctorReport(workflowPath string) (DoctorReport, *config.Config) {
 		report.Filter = checkTrackerFilter(ctx, cfg, report.SchemaPassed)
 		cancel()
 		report.PlanSplitGaps = splitFilterGaps(cfg.Tracker.EffectiveFilter(), cfg.Agent.PlanSplit)
+		report.MergePRUnbounded = mergePRUnboundedProfiles(cfg)
 	}
 
 	// Process isolation (#258): local probes only.
@@ -701,6 +706,7 @@ func renderDoctorReport(r DoctorReport) string {
 	renderAssigneeCheck(&b, r.Assignee)
 	renderFilterCheck(&b, r.Filter)
 	renderPlanSplitGaps(&b, r.PlanSplitGaps)
+	renderMergePRUnboundedProfiles(&b, r.MergePRUnbounded)
 	if r.LabelFixError != "" {
 		fmt.Fprintf(&b, "ERROR: label repair incomplete — %s\n", r.LabelFixError)
 	}

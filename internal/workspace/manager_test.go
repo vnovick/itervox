@@ -50,7 +50,11 @@ func TestEnsureWorkspaceSanitizesIdentifier(t *testing.T) {
 	mgr, root := testManager(t)
 	ws, err := mgr.EnsureWorkspace(context.Background(), "ENG 1/foo", "")
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(root, "ENG_1_foo"), ws.Path)
+	assert.Equal(t, filepath.Join(root, "__ENG_1_foo.202F"), ws.Path)
+	// #400: a GitHub issue's directory is the one it always had.
+	ws, err = mgr.EnsureWorkspace(context.Background(), "#12", "")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(root, "_12"), ws.Path)
 }
 
 func TestRemoveWorkspaceDeletesDirectory(t *testing.T) {

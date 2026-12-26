@@ -41,4 +41,15 @@ func TestParseWorktreeListPorcelain(t *testing.T) {
 		{Path: "/r/worktrees/B-1", Prunable: true},
 	}, got)
 	assert.Equal(t, "", holderIdentifier("/r", "/elsewhere/A-1"))
+	// #400: the holder is named by its identifier, not its folder name; an
+	// earlier version's folder is the identifier itself.
+	assert.Equal(t, "#12", holderIdentifier("/r", "/r/worktrees/_12"))
+	assert.Equal(t, "_12", holderIdentifier("/r", "/r/worktrees/___12.5F"))
+	assert.Equal(t, "#12", holderIdentifier("/r", "/r/worktrees/#12"))
+	// The same rules worktreeDir finds a worktree by: an earlier version's
+	// nested folder is its issue's; a name no rule gives is no issue's.
+	assert.Equal(t, "owner/repo#12", holderIdentifier("/r", "/r/worktrees/owner/repo#12"))
+	assert.Equal(t, "", holderIdentifier("/r", "/r/worktrees/__bad"))
+	assert.Equal(t, "", holderIdentifier("/r", "/r/worktrees/x/../../y"))
+	assert.Equal(t, "", holderIdentifier("/r", "/r/worktrees"))
 }

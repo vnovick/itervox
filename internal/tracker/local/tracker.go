@@ -648,3 +648,19 @@ type IssueSpec struct {
 	Body      string
 	Created   *time.Time
 }
+
+var _ tracker.BlockerReader = (*Tracker)(nil)
+
+// FetchIssueBlockers implements tracker.BlockerReader: the issue file's
+// blocked_by, each with the state of its file now (none when that file is
+// missing or does not parse). A local issue's list is never cut short.
+func (t *Tracker) FetchIssueBlockers(ctx context.Context, identifier string) ([]domain.BlockerRef, error) {
+	issue, err := t.FetchIssueByIdentifier(ctx, identifier)
+	if err != nil {
+		return nil, err
+	}
+	if issue == nil {
+		return nil, &tracker.NotFoundError{Adapter: "local", Identifier: identifier}
+	}
+	return issue.BlockedBy, nil
+}

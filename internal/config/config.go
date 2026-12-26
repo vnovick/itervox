@@ -591,6 +591,9 @@ type AgentConfig struct {
 	// merge with reason "unarmed_gate:...". Set true to proceed anyway,
 	// logging a loud warning instead of refusing. Read-only after startup.
 	AllowUncheckedMerge bool
+	// MergePR is agent.merge_pr (#398): allowed bases, blockers first,
+	// same parent and named checks for merge_pr. Read-only after startup.
+	MergePR MergePRPolicy
 	// PreferHighOutdegreeSort, when true, inserts a tiebreaker between
 	// priority and createdAt that ranks issues which block more dependent
 	// siblings first (P2). Default false to preserve existing behaviour.
@@ -1298,6 +1301,16 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	cfg.Agent.MergeStrategy = strField(agent, "merge_strategy", "squash")
 	cfg.Agent.MergeBlockLabels = strSliceField(agent, "merge_block_labels", []string{"needs-human", "migration", "auth", "feature-flag", "breaking"})
 	cfg.Agent.AllowUncheckedMerge = boolField(agent, "allow_unchecked_merge", false)
+	if raw, set := agent["merge_pr"]; set && raw != nil {
+		switch raw.(type) {
+		case map[string]any, map[any]any:
+		default:
+			return nil, fmt.Errorf("config: agent.merge_pr must be an object, got %v", raw)
+		}
+	}
+	if cfg.Agent.MergePR, err = parseMergePRPolicy(nestedMap(agent, "merge_pr")); err != nil { // #398
+		return nil, err
+	}
 	cfg.Agent.TransportErrorPatterns = strSliceField(agent, "transport_error_patterns", []string{"stream disconnected", "connection reset", "i/o timeout"})
 	cfg.Agent.ProviderErrorPatterns = strSliceField(agent, "provider_error_patterns", slices.Clone(DefaultProviderErrorPatterns))
 	cfg.Agent.NetworkErrorPatterns = strSliceField(agent, "network_error_patterns", slices.Clone(DefaultNetworkErrorPatterns))
