@@ -7,7 +7,8 @@
 #   - go list failing (no output, non-zero status) fails the run;
 #   - go list matching nothing, or only packages without tests, fails it;
 #   - a passing test binary passes the run, run from its package directory;
-#   - a failing test binary fails the run and keeps its log;
+#   - every CPU setting is its own run of the binary, with its own timeout;
+#   - a failing test binary fails the run and keeps its log, per CPU setting;
 #   - the script uses no Bash 4+ only feature (macOS ships Bash 3.2).
 
 # Stub bodies are single-quoted on purpose: they expand in the child process.
@@ -27,8 +28,9 @@ mkdir -p "$WORK/bin" "$WORK/pkgdir"
 # go stub:
 #   go list -f {{.Dir}} PKG  -> $WORK/pkgdir
 #   go list PKGS...          -> $FAKE_LIST lines, exit $FAKE_LIST_STATUS
-#   go test ... -c -o OUT P  -> OUT = a test binary exiting $FAKE_TEST_STATUS
-#                               (none when FAKE_NO_TESTS=1)
+#   go test ... -c -o OUT P  -> OUT = a test binary that records its arguments
+#                               and exits $FAKE_TEST_STATUS, or 1 when run with
+#                               -test.cpu $FAKE_FAIL_CPU (none when FAKE_NO_TESTS=1)
 cat >"$WORK/bin/go" <<'STUB'
 #!/usr/bin/env bash
 if [[ $1 == list && $2 == -f ]]; then
@@ -46,8 +48,15 @@ if [[ $1 == test ]]; then
     shift
   done
   if [[ ${FAKE_NO_TESTS:-0} != 1 ]]; then
-    printf '#!/usr/bin/env bash\npwd >"%s"\necho "--- FAIL: TestX" >&2\nexit %s\n' \
-      "$FAKE_PKGDIR.ran" "${FAKE_TEST_STATUS:-0}" >"$out"
+    cat >"$out" <<'BIN'
+#!/usr/bin/env bash
+pwd >"$FAKE_PKGDIR.ran"
+printf '%s\n' "$*" >>"$FAKE_PKGDIR.args"
+echo "--- FAIL: TestX" >&2
+status=${FAKE_TEST_STATUS:-0}
+case " $* " in *" -test.cpu ${FAKE_FAIL_CPU:-none} "*) status=1 ;; esac
+exit "$status"
+BIN
     chmod +x "$out"
   fi
   exit 0
@@ -103,11 +112,30 @@ else
   fail "passing run: status=$status output=$output"
 fi
 
+rm -f "$WORK/pkgdir.args"
+run_chaos percpu FAKE_LIST=example/a CHAOS_CPU=1,4 CHAOS_TIMEOUT=7m
+args=$(cat "$WORK/pkgdir.args" 2>/dev/null || true)
+if [[ $status -eq 0 && $(printf '%s\n' "$args" | grep -c .) -eq 2 &&
+  $args == *"-test.count 1 -test.cpu 1 -test.timeout 7m"* &&
+  $args == *"-test.count 1 -test.cpu 4 -test.timeout 7m"* ]]; then
+  pass "every CPU setting is its own run of the binary, with its own timeout"
+else
+  fail "per-CPU runs: status=$status args=$args output=$output"
+fi
+
 run_chaos red FAKE_LIST=example/a FAKE_TEST_STATUS=1
-if [[ $status -ne 0 && $output == *"FAIL example/a"* && -f "$WORK/out-red/example_a.log" ]]; then
+if [[ $status -ne 0 && $output == *"FAIL example/a -cpu=1"* && -f "$WORK/out-red/example_a.cpu1.log" ]]; then
   pass "a failing binary fails the run and keeps its log"
 else
   fail "failing run: status=$status output=$output"
+fi
+
+run_chaos onecpu FAKE_LIST=example/a CHAOS_CPU=1,4 FAKE_FAIL_CPU=4
+if [[ $status -ne 0 && $output == *"FAIL example/a -cpu=4"* && $output != *"-cpu=1 (log"* &&
+  -f "$WORK/out-onecpu/example_a.cpu4.log" && ! -e "$WORK/out-onecpu/example_a.cpu1.log" ]]; then
+  pass "a failure at one CPU setting fails the run and keeps only that setting's log"
+else
+  fail "one CPU setting failing: status=$status output=$output"
 fi
 
 if grep -nE '\b(mapfile|readarray|coproc)\b|declare -[aA]*A|\$\{[A-Za-z_]+(,,|\^\^)|&>>|\|&' "$CHAOS" | grep -v '^[0-9]*:#'; then

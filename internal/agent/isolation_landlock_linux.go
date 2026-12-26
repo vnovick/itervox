@@ -91,6 +91,30 @@ func (l landlock) Wrap(argv []string, p IsolationPolicy) ([]string, error) {
 	return append([]string{exe, LandlockEntrypoint, string(data)}, argv...), nil
 }
 
+// PartialEnforcement reports what this kernel's Landlock cannot restrict
+// (landlockPartial), for doctor.
+func (landlock) PartialEnforcement() string {
+	abi, err := landlockABI()
+	if err != nil {
+		return ""
+	}
+	return landlockPartial(abi)
+}
+
+// landlockPartial is what the policy loses at this Landlock ABI, "" when
+// nothing. A right the ruleset does not handle is allowed everywhere, and
+// truncation is handled only from ABI 3 (Linux 6.2): before it, an agent
+// can empty (truncate(2), O_TRUNC) any file its user may write, outside
+// the write list too, protected policy files and denied paths included.
+// Device ioctl (ABI 5) is not counted: the policy grants it on /dev and
+// the write list anyway, and a denied path cannot be opened at any ABI.
+func landlockPartial(abi int) string {
+	if abi >= 3 {
+		return ""
+	}
+	return fmt.Sprintf("Landlock ABI %d (Linux before 6.2) cannot stop truncating files outside the write list", abi)
+}
+
 // landlockABI returns the kernel's Landlock ABI version.
 func landlockABI() (int, error) {
 	v, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)

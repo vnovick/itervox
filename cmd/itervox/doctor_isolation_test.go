@@ -66,6 +66,46 @@ func TestDoctorIsolationSection(t *testing.T) {
 	assert.Equal(t, 0, doctorExitCode(DoctorReport{SchemaPassed: true, Isolation: c}))
 }
 
+// TestDoctorIsolationReportsPartialSandbox: a mechanism that is available
+// but enforces only part of the policy here (Landlock on a kernel before
+// 6.2) says so on its row, and doctor warns, without failing, when runs
+// would use it. When bubblewrap works, runs use it: the Landlock row still
+// says partial, but there is no warning.
+func TestDoctorIsolationReportsPartialSandbox(t *testing.T) {
+	cfg := &config.Config{WorkflowPath: "/p/WORKFLOW.md"}
+	cfg.Agent.Profiles = map[string]config.AgentProfile{"boxed": {Command: "claude", Isolation: config.IsolationProcess}}
+	prev := isolationMechanismReport
+	t.Cleanup(func() { isolationMechanismReport = prev })
+	const gap = "Landlock ABI 2 (Linux before 6.2) cannot stop truncating files outside the write list"
+
+	isolationMechanismReport = func() []agent.IsolationMechanismStatus {
+		return []agent.IsolationMechanismStatus{
+			{Name: "bubblewrap", Err: errors.New("bwrap is not installed")},
+			{Name: "landlock", Partial: gap},
+		}
+	}
+	c := checkIsolation(cfg)
+	var b strings.Builder
+	renderIsolationCheck(&b, c)
+	out := b.String()
+	assert.Contains(t, out, "landlock: available, partly enforced — "+gap)
+	assert.Contains(t, out, "sandbox: landlock")
+	assert.Contains(t, out, "WARNING: landlock runs are only partly sandboxed here: "+gap)
+	assert.Contains(t, out, "install bubblewrap")
+	assert.False(t, c.Failing(), "a partial sandbox still confines most of the policy: a warning, not a failure")
+	assert.Equal(t, 0, doctorExitCode(DoctorReport{SchemaPassed: true, Isolation: c}))
+
+	isolationMechanismReport = func() []agent.IsolationMechanismStatus {
+		return []agent.IsolationMechanismStatus{{Name: "bubblewrap"}, {Name: "landlock", Partial: gap}}
+	}
+	b.Reset()
+	renderIsolationCheck(&b, checkIsolation(cfg))
+	out = b.String()
+	assert.Contains(t, out, "sandbox: bubblewrap")
+	assert.Contains(t, out, "landlock: available, partly enforced")
+	assert.NotContains(t, out, "WARNING: ", "runs use bubblewrap, which enforces the whole policy")
+}
+
 // TestDoctorEgressSection: doctor reports whether this machine can enforce
 // egress (a sandbox that closes the network), lists the profiles with
 // egress: allowlist, and fails when they ask for it where it cannot hold.
