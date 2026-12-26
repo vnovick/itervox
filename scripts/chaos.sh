@@ -6,17 +6,22 @@
 #
 # Every package's test binary is built once (-race -cover) and run
 # CHAOS_COUNT times per CPU setting in CHAOS_CPU, while CHAOS_HOGS busy loops
-# (default: one per CPU) compete for the CPUs. A package that fails keeps its
-# full verbose log in CHAOS_OUT; a test that hangs hits CHAOS_TIMEOUT, and the
-# timeout panic prints every goroutine's stack into that log.
+# (default: one per CPU) compete for the CPUs. Each CPU setting is its own
+# run of the binary, with its own CHAOS_TIMEOUT: the timeout is there to
+# catch a hung test, and one run of every CPU setting in a single process
+# had outgrown it (the orchestrator package's -count=10 took 80 to 90
+# minutes against 90m, so a night timed out with no test hung). A run that
+# fails keeps its full verbose log in CHAOS_OUT (<package>.cpu<N>.log); a
+# test that hangs hits CHAOS_TIMEOUT, and the timeout panic prints every
+# goroutine's stack into that log.
 #
 # Usage: make chaos  (or scripts/chaos.sh), configured by environment:
 #   CHAOS_PACKAGES  packages to run      (default: ./internal/orchestrator/... ./internal/tracker/...)
 #   CHAOS_RUN       -test.run regex      (default: all tests)
 #   CHAOS_COUNT     runs per CPU setting (default: 5)
-#   CHAOS_CPU       -test.cpu list       (default: 1,2,4)
+#   CHAOS_CPU       CPU settings, comma-separated (default: 1,2,4)
 #   CHAOS_HOGS      busy loops           (default: number of CPUs)
-#   CHAOS_TIMEOUT   per-package timeout  (default: 90m)
+#   CHAOS_TIMEOUT   timeout per package and CPU setting (default: 90m)
 #   CHAOS_OUT       log directory        (default: chaos-out)
 #
 # Runs on Bash 3.2 and later (macOS's /bin/bash included). Exits non-zero when
@@ -87,6 +92,12 @@ if ((${#built[@]} == 0)); then
   exit 1
 fi
 
+IFS=, read -r -a cpu_list <<<"$cpus"
+if ((${#cpu_list[@]} == 0)); then
+  echo "chaos: CHAOS_CPU names no CPU setting" >&2
+  exit 1
+fi
+
 for ((i = 0; i < hogs; i++)); do
   (while :; do :; done) &
   hog_pids+=($!)
@@ -96,18 +107,24 @@ echo "chaos: ${#built[@]} package(s), -count=$count -cpu=$cpus, $hogs busy loop(
 failed=()
 for pkg in "${built[@]}"; do
   name=${pkg//\//_}
-  log="$out/$name.log"
   dir=$(go list -f '{{.Dir}}' "$pkg")
   echo "chaos: $pkg"
-  # The binary runs in its package directory, as `go test` runs it, so
-  # testdata paths resolve.
-  if (cd "$dir" && "$out/bin/$name.test" -test.run "$run" -test.count "$count" \
-    -test.cpu "$cpus" -test.timeout "$timeout" -test.v) >"$log" 2>&1; then
-    rm -f "$log"
-  else
+  pkg_failed=false
+  for c in "${cpu_list[@]}"; do
+    log="$out/$name.cpu$c.log"
+    # The binary runs in its package directory, as `go test` runs it, so
+    # testdata paths resolve.
+    if (cd "$dir" && "$out/bin/$name.test" -test.run "$run" -test.count "$count" \
+      -test.cpu "$c" -test.timeout "$timeout" -test.v) >"$log" 2>&1; then
+      rm -f "$log"
+    else
+      pkg_failed=true
+      echo "chaos: FAIL $pkg -cpu=$c (log: $log)"
+      grep -E '^(--- FAIL|panic:|FAIL)' "$log" | sort | uniq -c | head -20 || true
+    fi
+  done
+  if $pkg_failed; then
     failed+=("$pkg")
-    echo "chaos: FAIL $pkg (log: $log)"
-    grep -E '^(--- FAIL|panic:|FAIL)' "$log" | sort | uniq -c | head -20 || true
   fi
 done
 rm -rf "${out:?}/bin" "$gitconfig"

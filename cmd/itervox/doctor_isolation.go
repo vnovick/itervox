@@ -46,6 +46,17 @@ func (c IsolationCheck) Available() string {
 	return ""
 }
 
+// partial is why the mechanism runs would use enforces only part of the
+// policy here, "" when it enforces all of it (or none works).
+func (c IsolationCheck) partial() string {
+	for _, m := range c.Mechanisms {
+		if m.Err == nil {
+			return m.Partial
+		}
+	}
+	return ""
+}
+
 // Failing reports profiles asking for process isolation on a machine where
 // no sandbox works, or for egress where no sandbox can close the network:
 // every run of theirs is refused.
@@ -89,10 +100,13 @@ func renderIsolationCheck(b *strings.Builder, c IsolationCheck) {
 		b.WriteString("  mechanisms: none supported on this operating system\n")
 	}
 	for _, m := range c.Mechanisms {
-		if m.Err == nil {
-			fmt.Fprintf(b, "  %s: available\n", m.Name)
-		} else {
+		switch {
+		case m.Err != nil:
 			fmt.Fprintf(b, "  %s: unavailable — %v\n", m.Name, m.Err)
+		case m.Partial != "":
+			fmt.Fprintf(b, "  %s: available, partly enforced — %s\n", m.Name, m.Partial)
+		default:
+			fmt.Fprintf(b, "  %s: available\n", m.Name)
 		}
 	}
 	if c.EgressMechanism != "" {
@@ -114,6 +128,10 @@ func renderIsolationCheck(b *strings.Builder, c IsolationCheck) {
 		return
 	}
 	fmt.Fprintf(b, "  sandbox: %s\n", c.Available())
+	if p := c.partial(); p != "" {
+		fmt.Fprintf(b, "WARNING: %s runs are only partly sandboxed here: %s, so an agent can still empty any file you can write (protected policy files and denied paths included); install bubblewrap, or use Linux 6.2 or later\n",
+			c.Available(), p)
+	}
 	write := []string{"<workspace>", "<worktree git dir>, <shared git objects, refs, logs>", "<temp dir>"}
 	write = append(write, homeRel(agent.IsolationHomeWrite)...)
 	fmt.Fprintf(b, "  writable: %s (+ isolation_extra_write)\n", strings.Join(write, ", "))

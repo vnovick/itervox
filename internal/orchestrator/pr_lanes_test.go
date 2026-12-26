@@ -409,9 +409,13 @@ func TestPRLaneCountsSurviveRestart(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the reset kind did not run")
 	}
-	snap = h2.o.Snapshot()
-	assert.Empty(t, snap.NeedsPerson)
-	assert.Empty(t, snap.PRLanes[h2.key].Rounds)
+	// The worker can start the run before the loop publishes the snapshot
+	// that reset the rounds, so wait for the publish instead of reading the
+	// snapshot once (it failed 4 of 30 runs under make chaos).
+	require.Eventually(t, func() bool {
+		snap := h2.o.Snapshot()
+		return len(snap.NeedsPerson) == 0 && len(snap.PRLanes[h2.key].Rounds) == 0
+	}, 5*time.Second, 10*time.Millisecond, "the push cleared the item and reset the rounds")
 }
 
 // TestAutomationsOutsideLanesUnchanged (#389, acceptance 5): an automation
