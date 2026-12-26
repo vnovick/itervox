@@ -357,7 +357,8 @@ the daemon's own git commands are not sandboxed.
   `sandbox-exec`) while the run is live; `/api/v1/state` carries it as
   `running[].isolation`.
 - `itervox doctor` has an **Isolation** section: each mechanism with whether it
-  works on this machine, whether egress can be enforced here, the profiles
+  works on this machine (and, for Landlock on a kernel before 6.2, that it is
+  only partly enforced), whether egress can be enforced here, the profiles
   that ask for `process` and for `egress: allowlist`, the mechanism runs
   would use and the lists. A profile asking for a sandbox (or for egress) on
   a machine that cannot provide it fails doctor.
@@ -383,7 +384,7 @@ Isolation
 | Platform | Mechanism | How |
 |---|---|---|
 | Linux | **bubblewrap** (`bwrap`), preferred | A read-only bind of `/`, writable binds for the write list, an empty read-only tmpfs over each denied directory and `/dev/null` over each denied file. Only a mount namespace: same PIDs, same network; plus network and pid namespaces with [egress](#network-egress-allowlist). |
-| Linux | **Landlock** (kernel 5.13+), fallback | Used when `bwrap` is missing or cannot create namespaces (for example where unprivileged user namespaces are disabled). Itervox re-executes itself as a small launcher that restricts itself and then execs the agent. |
+| Linux | **Landlock** (kernel 5.13+), fallback | Used when `bwrap` is missing or cannot create namespaces (for example where unprivileged user namespaces are disabled). Itervox re-executes itself as a small launcher that restricts itself and then execs the agent. Fully enforced from Linux 6.2; on older kernels only partly (see below). |
 | macOS | **sandbox-exec** | A generated profile: writes denied except the write list, reads and writes denied on the deny list. |
 
 Install bubblewrap with your package manager (`apt install bubblewrap`,
@@ -393,6 +394,14 @@ holds a denied path (your `$HOME`, `/` itself) cannot be *listed* under
 Landlock, though everything in it that is not denied can still be opened, and
 entries created there after the run started are not reachable. Prefer
 bubblewrap where you can.
+
+On kernels before Linux 6.2 (Landlock ABI 1 and 2), Landlock cannot restrict
+truncating a file. An agent there can still empty any file you can write,
+outside the write list too, protected policy files and denied paths
+included; it cannot read them or write anything else into them. `itervox
+doctor` shows such a machine's Landlock as **available, partly enforced**
+and warns when runs would use it. Install bubblewrap, or use Linux 6.2 or
+later, for the whole policy.
 
 With bubblewrap a single writable *file* (such as `~/.claude.json`) can be
 written in place but not replaced by renaming another file over it; on macOS
