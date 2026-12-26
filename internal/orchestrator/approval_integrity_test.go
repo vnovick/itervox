@@ -188,8 +188,16 @@ func TestApprovalPathsNeverWritePolicy(t *testing.T) {
 			return r.orch.ProvideInputVia("ENG-1", "stop", orchestrator.InputViaSlack)
 		}, false},
 		{"dismiss", func(r integrityRig) error { return r.orch.DismissInput("ENG-1") }, false},
-		{"tracker approve", func(r integrityRig) error { r.mt.AddHumanComment("id1", "approve"); return nil }, true},
-		{"tracker reject", func(r integrityRig) error { r.mt.AddHumanComment("id1", "no"); return nil }, false},
+		{"tracker approve", func(r integrityRig) error {
+			waitForQuestionOnTracker(r.t, r.mt, "id1")
+			r.mt.AddHumanComment("id1", "approve")
+			return nil
+		}, true},
+		{"tracker reject", func(r integrityRig) error {
+			waitForQuestionOnTracker(r.t, r.mt, "id1")
+			r.mt.AddHumanComment("id1", "no")
+			return nil
+		}, false},
 	}
 	for _, c := range paths {
 		t.Run(c.name, func(t *testing.T) {
@@ -275,6 +283,9 @@ func TestInputAnswersNeverWritePolicy(t *testing.T) {
 			t.Cleanup(func() { cancel(); <-done })
 			require.Eventually(t, func() bool { return o.Snapshot().InputRequiredIssues["ENG-1"] != nil },
 				10*time.Second, 20*time.Millisecond, "the run asks its question")
+			// Every path answers a question the tracker already shows; a
+			// tracker reply above it would not be a reply to it.
+			waitForQuestionOnTracker(t, mt, "id1")
 			require.NoError(t, c.answer(o, mt))
 			require.Eventually(t, func() bool { return o.Snapshot().InputRequiredIssues["ENG-1"] == nil },
 				10*time.Second, 20*time.Millisecond, "the answer is taken")

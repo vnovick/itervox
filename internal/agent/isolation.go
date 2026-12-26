@@ -269,13 +269,35 @@ func SelectIsolationMechanism(ms []IsolationMechanism) (IsolationMechanism, erro
 func IsolationMechanismReport() []IsolationMechanismStatus {
 	var out []IsolationMechanismStatus
 	for _, m := range platformIsolationMechanisms() {
-		out = append(out, IsolationMechanismStatus{Name: m.Name(), Err: m.Available()})
+		out = append(out, mechanismStatus(m))
 	}
 	return out
+}
+
+// mechanismStatus probes one mechanism; an available one that can enforce
+// only part of the policy here says why in Partial.
+func mechanismStatus(m IsolationMechanism) IsolationMechanismStatus {
+	s := IsolationMechanismStatus{Name: m.Name(), Err: m.Available()}
+	if p, ok := m.(partialEnforcer); ok && s.Err == nil {
+		s.Partial = p.PartialEnforcement()
+	}
+	return s
 }
 
 // IsolationMechanismStatus is one row of IsolationMechanismReport.
 type IsolationMechanismStatus struct {
 	Name string
 	Err  error
+	// Partial is why this available mechanism cannot enforce the whole
+	// policy on this machine, "" when it can: Landlock on a kernel whose
+	// ABI predates a right the policy restricts.
+	Partial string
+}
+
+// partialEnforcer is implemented by a mechanism whose enforcement depends
+// on the machine (Landlock's ABI).
+type partialEnforcer interface {
+	// PartialEnforcement is why the policy is only partly enforced here,
+	// "" when it is fully enforced.
+	PartialEnforcement() string
 }

@@ -249,13 +249,17 @@ func TestPauseSurvivesRestartAndExpiresAtUntil(t *testing.T) {
 	time.Sleep(150 * time.Millisecond) // several ticks
 	// Read the count before the clock: a dispatch after the read cannot then
 	// be blamed on a pause that had already ended.
-	if n := rr.count(); time.Now().Before(until) {
+	if n := rr.count(); time.Now().Round(0).Before(until.Round(0)) { // wall clock, as the daemon (below)
 		assert.Equal(t, 0, n, "nothing dispatched before until")
 	}
 
 	require.Eventually(t, func() bool { return !second.Snapshot().DispatchPaused.Active }, 10*time.Second, 5*time.Millisecond,
 		"the pause ends at its until")
-	assert.False(t, time.Now().Before(until), "not before until")
+	// The restarted daemon read until back from disk, where it is wall-clock
+	// time only, and expires the pause by the wall clock. Compare the same
+	// way: `until` still carries this process's monotonic reading, and a
+	// wall-clock step during the test would make the two disagree.
+	assert.False(t, time.Now().Round(0).Before(until.Round(0)), "not before until")
 	require.Eventually(t, func() bool { return rr.count() == 1 }, 5*time.Second, 5*time.Millisecond,
 		"the waiting issue starts once the pause ended")
 	// Feed reads the published snapshot, which the loop stores only after
