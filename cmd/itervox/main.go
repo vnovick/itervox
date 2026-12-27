@@ -1644,6 +1644,7 @@ func buildTracker(cfg *config.Config) (tracker.Tracker, error) {
 			Prefix:         cfg.Tracker.ProjectSlug,
 			ActiveStates:   cfg.Tracker.ActiveStates,
 			TerminalStates: cfg.Tracker.TerminalStates,
+			Assignee:       cfg.Tracker.Assignee, // only this person's issue files
 		}), nil
 	case "memory":
 		issues := tracker.GenerateDemoIssues(10)

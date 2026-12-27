@@ -218,7 +218,8 @@ func (t *Tracker) CreateSyncIssue(si SyncIssue) (SyncIssue, error) {
 		return SyncIssue{}, fmt.Errorf("local tracker: an issue needs a title and a state")
 	}
 	f := issueFile{Title: strings.TrimSpace(si.Title), State: strings.TrimSpace(si.State), Body: strings.TrimSpace(si.Description),
-		Priority: si.Priority, Labels: si.Labels, BlockedBy: si.BlockedBy, Remote: strings.TrimSpace(si.Remote)}
+		Priority: si.Priority, Labels: si.Labels, BlockedBy: si.BlockedBy, Remote: strings.TrimSpace(si.Remote),
+		Assignees: t.ownAssignees(nil)}
 	floor := t.gitFloor(context.Background())
 	t.mu.Lock()
 	defer t.mu.Unlock()

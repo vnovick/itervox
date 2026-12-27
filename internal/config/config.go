@@ -203,7 +203,9 @@ type TrackerConfig struct {
 	// every project of every team the key can read. Resolved to a user id
 	// once per load, off the event loop. Load-time only: the dashboard's
 	// scope filter changes the tracker client's runtime scope, not this
-	// field.
+	// field. With tracker.kind local it is a name: only the issue files
+	// whose `assignee` names it (ignoring case) are listed and dispatched,
+	// so teammates sharing the files each run their own issues.
 	Assignee string
 	// Team narrows an assignee scope to one Linear team, by key (ENG) or id
 	// (#182). Ignored without Assignee.

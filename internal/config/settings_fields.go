@@ -509,7 +509,7 @@ var SettingFields = []SettingField{
 		Description: "A $VAR reference to the tracker key (e.g. $LINEAR_API_KEY); the value stays in the environment or .itervox/.env, never in a settings file."},
 	{Key: "tracker.assignee", Type: TypeString, Group: "Tracker scope", Default: "",
 		Label:       "Assignee",
-		Description: "Only issues assigned to this user (\"me\", an id, an email or a login). Cannot be combined with tracker.filter."},
+		Description: "Only issues assigned to this user (\"me\", an id, an email or a login; with local issue files, the name in their assignee). Cannot be combined with tracker.filter."},
 	{Key: "tracker.backlog_states", Type: TypeArray, Items: TypeString, Group: "Tracker states",
 		Label:       "Backlog states",
 		Description: "States shown as the backlog. Default: Backlog for Linear and local, none for GitHub."},

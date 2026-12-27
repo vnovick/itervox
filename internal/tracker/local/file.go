@@ -22,6 +22,8 @@ import (
 //	priority: 2
 //	labels: [cli]
 //	blocked_by: [ITX-3]
+//	parent: ITX-2
+//	assignee: alex
 //	branch: itervox/itx-4
 //	created: 2026-10-09T12:00:00Z
 //	updated: 2026-10-09T12:30:00Z
@@ -58,6 +60,13 @@ type issueFile struct {
 	Priority  *int
 	Labels    []string
 	BlockedBy []string
+	// Parent is the identifier of the issue this one is a sub-issue of
+	// (`parent: ITX-2`): a link only, never a blocker of either issue.
+	Parent string
+	// Assignees are the people the issue is assigned to (`assignee: alex`,
+	// or a list): free-form names, matched ignoring case by
+	// tracker.assignee.
+	Assignees []string
 	Branch    string
 	Created   *time.Time
 	Updated   *time.Time
@@ -92,7 +101,7 @@ type fileComment struct {
 
 // knownKeys are the front matter keys issueFile reads.
 var knownKeys = map[string]bool{"title": true, "state": true, "priority": true, "labels": true,
-	"blocked_by": true, "branch": true, "created": true, "updated": true, "remote": true}
+	"blocked_by": true, "parent": true, "assignee": true, "branch": true, "created": true, "updated": true, "remote": true}
 
 // splitFrontMatter splits text (LF line endings) into its YAML front matter
 // and the body after it. ok is false when text does not start with a ---
@@ -156,6 +165,15 @@ func parseIssueFile(data []byte) (issueFile, error) {
 		return issueFile{}, err
 	}
 	if f.BlockedBy, err = listKey(raw, "blocked_by"); err != nil {
+		return issueFile{}, err
+	}
+	if v, has := raw["parent"]; has && v != nil {
+		if f.Parent, ok = stringKey(raw, "parent"); !ok {
+			return issueFile{}, fmt.Errorf("parent must be one identifier, got %v", v)
+		}
+	}
+	f.Parent = strings.TrimSpace(f.Parent)
+	if f.Assignees, err = listKey(raw, "assignee"); err != nil {
 		return issueFile{}, err
 	}
 	f.Branch, _ = stringKey(raw, "branch")
@@ -378,6 +396,16 @@ func (f issueFile) renderFront(b *bytes.Buffer) {
 	if len(f.BlockedBy) > 0 {
 		b.Write(flowList("blocked_by", f.BlockedBy))
 	}
+	if f.Parent != "" {
+		writeKV("parent", f.Parent)
+	}
+	switch len(f.Assignees) {
+	case 0:
+	case 1:
+		writeKV("assignee", f.Assignees[0])
+	default:
+		b.Write(flowList("assignee", f.Assignees))
+	}
 	if f.Branch != "" {
 		writeKV("branch", f.Branch)
 	}
@@ -453,6 +481,9 @@ func (f issueFile) toIssue(identifier string) domain.Issue {
 		for i, l := range f.Labels {
 			is.Labels[i] = strings.ToLower(l)
 		}
+	}
+	if len(f.Assignees) > 0 {
+		is.Assignees = append([]string{}, f.Assignees...)
 	}
 	for i, c := range f.Comments {
 		at := c.At

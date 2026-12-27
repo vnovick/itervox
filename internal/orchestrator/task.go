@@ -429,7 +429,8 @@ func (o *Orchestrator) CreateTask(ctx context.Context, req TaskRequest) (TaskRes
 		if canLocal {
 			owns = lc.OwnsLocalTask
 		}
-		created, err = o.tracker.CreateIssue(ctx, o.trackerSourceID(ctx, owns), tracker.NewIssue{Title: title, Body: taskIssueBody, State: state})
+		created, err = o.tracker.CreateIssue(ctx, o.trackerSourceID(ctx, owns), tracker.NewIssue{Title: title, Body: taskIssueBody, State: state,
+			OperatorTask: true})
 	} else {
 		created, err = lc.CreateLocalTask(ctx, title, "", state)
 	}

@@ -81,6 +81,8 @@ its scratch directory.
    priority: 2
    labels: [cli]
    blocked_by: [ITX-3]
+   parent: ITX-2
+   assignee: alex
    branch: itervox/itx-4
    created: 2026-10-09T12:00:00Z
    ---
@@ -234,11 +236,12 @@ Committed issue files go through branches and merges like code, and Itervox writ
 - **A comment is a file of its own.** Comments Itervox writes (agent questions, pull request links, session summaries, comments pulled by the sync or posted from the dashboard) go to `ITX-4.comments/`, one file per comment, never into `ITX-4.md`. Two branches that each comment on an issue, or one that moves it while the other comments, merge without a conflict. Comments under the file's `## Comments` heading are still read, and are still the quickest way to comment by hand.
 - **No write stamps a time.** Itervox no longer writes `updated:`; one an earlier version wrote is removed the next time Itervox changes the file. Only a real change (a new state, a label) touches the issue file.
 - **New issues skip numbers other branches use.** A new issue takes the next number after every issue git knows in `.itervox/issues/`: the files on every branch your clone has, local or fetched, and the ones deleted since. So a branch that already added `ITX-6` and was fetched makes the next issue `ITX-7`, and a deleted issue's number is not given out again.
-- **Two people creating issues at the same moment** (before either pushed) can still both take the same number. Give each person their own prefix in the gitignored local settings file and that cannot happen:
+- **Two people creating issues at the same moment** (before either pushed) can still both take the same number. Give each person their own prefix in the gitignored local settings file and that cannot happen.
+- **Each person's daemon takes their own issues.** Everyone who runs Itervox on the shared files sees the same issues, so without a scope two daemons would both start the same `Todo` issue. Write who owns an issue in its `assignee` and set `tracker.assignee` per person: that daemon then lists and starts only the issues assigned to that name (ignoring case). An issue with no `assignee` is then nobody's, as with a Linear assignee scope, except that a task you create with **New task** and an issue the sync pulls get that name, so they start. An issue an agent creates stays unassigned, as on Linear, and waits for a person.
 
   ```jsonc
-  // .itervox/settings.local.jsonc
-  { "tracker": { "project_slug": "ALEX" } }   // ALEX-1, ALEX-2, …
+  // .itervox/settings.local.jsonc (gitignored: one per person)
+  { "tracker": { "project_slug": "ALEX", "assignee": "alex" } }   // ALEX-1, ALEX-2, …; only alex's issues
   ```
 
 If two branches do take the same number, the merge leaves conflict markers in the file; the board keeps the last version it could read and names the file as a merge conflict ([A file shows a merge conflict](#a-file-shows-a-merge-conflict)).
@@ -276,6 +279,7 @@ If two branches do take the same number, the merge leaves conflict markers in th
 |---|---|---|
 | `tracker.kind` | — | `local` for issue files. |
 | `tracker.project_slug` | `ITX` | The identifier prefix for new issues: letters, digits and `_`. Set it per person in `.itervox/settings.local.jsonc` when several people create issues ([Work in a team](#work-in-a-team)). |
+| `tracker.assignee` | *(empty)* | A person's name: this daemon lists and starts only the issues whose `assignee` names it, ignoring case, and gives it to a **New task** task and an issue the sync pulls; a read of one issue by ID is not narrowed, so a run of an issue reassigned away is still followed. Empty: every issue ([Work in a team](#work-in-a-team)). |
 | `tracker.active_states` | `["Todo", "In Progress"]` | States whose issues are dispatched. |
 | `tracker.terminal_states` | `["Closed", "Cancelled", "Canceled", "Duplicate", "Done"]`; `itervox init` writes `["Done", "Cancelled"]` | States that mean done. |
 | `tracker.working_state` | `"In Progress"` | Written to the file when an agent starts. |
@@ -317,7 +321,9 @@ The file name, without `.md`, is the issue's identifier (`ITX-12.md` is `ITX-12`
 | `state` | yes | Any state name. It is matched against `active_states`, `terminal_states` and `backlog_states` ignoring case. |
 | `priority` | no | A number; lower is more urgent, as with Linear (1 urgent … 4 low). |
 | `labels` | no | A list. Read in lower case, like the other trackers. |
-| `blocked_by` | no | Identifiers of issues that block this one. A blocker that is not terminal keeps this issue from being dispatched; a blocker with no file also keeps it blocked. |
+| `blocked_by` | no | Identifiers of issues that block this one (case does not matter: `itx-2` is `ITX-2`). A blocker that is not terminal keeps this issue from being dispatched; a blocker with no file also keeps it blocked. |
+| `parent` | no | The identifier of the issue this one is a sub-issue of: one identifier, in any case (a list does not parse). A link, not a blocker: it does not hold either issue (a [plan split](/guides/plan-and-review/) that holds the parent also adds each sub-issue to the parent's `blocked_by`). Read by `merge_pr`'s `same_parent` ([stacked pull requests](/guides/agent-profiles/#stacked-pull-requests-into-a-stack-root)). |
+| `assignee` | no | Who the issue belongs to: a name, or a list of names. `tracker.assignee` narrows a daemon to one person's issues. A plan split gives each sub-issue its parent's `assignee`. |
 | `branch` | no | The issue's branch. Itervox records it when an agent starts; [stacked work](/guides/stacked-prs/) builds on a blocker's branch. |
 | `created` | no | An RFC 3339 time, written when Itervox creates the issue. A file without `created` is treated as created at its modification time when the daemon first read it; a later edit (moving its state) does not change that, and nothing is written to the file. That time is what lets an `issue_entered_state` [automation](/guides/automations/) tell an issue you moved into the trigger state from one written there fresh. |
 | `updated` | no | Not written any more, and removed the next time Itervox changes a file that has one. The issue's update time is the latest of the file's modification time, its newest comment and an `updated` still in the file. |

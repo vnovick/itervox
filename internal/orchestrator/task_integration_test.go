@@ -276,3 +276,22 @@ func TestPlannedTaskWithoutABacklogStateWaitsInAnActiveState(t *testing.T) {
 	assert.Equal(t, cfg.Tracker.ActiveStates[0], res.Issue.State)
 	assert.True(t, orch.TaskWaitsForPlan(res.Issue.Identifier))
 }
+
+// TestNewTaskOnAScopedLocalTrackerIsTheOperators: with tracker.assignee on
+// a local tracker, New task as a tracker issue (and as a local one) is the
+// operator's, so it is listed and started; an agent's issue is not.
+func TestNewTaskOnAScopedLocalTrackerIsTheOperators(t *testing.T) {
+	cfg, project := taskTestConfig(t)
+	lt := local.New(local.Config{Dir: filepath.Join(project, ".itervox", "issues"),
+		ActiveStates: cfg.Tracker.ActiveStates, TerminalStates: cfg.Tracker.TerminalStates, Assignee: "alex"})
+	orch := orchestrator.New(cfg, lt, &evidenceRunner{}, &recordingWorkspaceProvider{path: t.TempDir()})
+	ctx := t.Context()
+	for _, onTracker := range []bool{true, false} {
+		res, err := orch.CreateTask(ctx, orchestrator.TaskRequest{Title: "Colour the diff output", OnTracker: onTracker})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"alex"}, res.Issue.Assignees, "on the tracker: %v", onTracker)
+	}
+	cands, err := lt.FetchCandidateIssues(ctx)
+	require.NoError(t, err)
+	assert.Len(t, cands, 2, "both are listed for the daemon that made them")
+}

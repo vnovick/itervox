@@ -1330,6 +1330,16 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   files. A batch of comment writes releases the tracker's lock between
   files (each costs a sync to disk). Comments under the file's
   `## Comments` heading are still read and kept.
+  `parent:` is a sub-issue link (never a blocker) the local tracker writes
+  from NewIssue.ParentID / FollowUpParent and reads in FetchIssueFamily
+  (fails closed on a missing parent or any file that does not parse; a
+  parent and a blocker reference resolve through one case-insensitive
+  lookup, `lookupLocked`);
+  `assignee:` carries domain.Issue.Assignees, and `tracker.assignee`
+  (load-time, NOT in the cfgMu allowlist) narrows the local lists, never a
+  read by ID, and is the assignee of New task's task (either choice:
+  tracker.NewIssue.OperatorTask) and of an issue the sync pulls
+  (`ownAssignees`); an agent's issue and a split's stay unassigned (#182).
 
 When editing migration or schema-validation code, expect tests under
 `cmd/itervox/init_migrate.go`/`init.go` and `internal/config/validate*.go` to

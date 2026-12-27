@@ -18,7 +18,8 @@ const localSeedIdentifier = "ITX-1"
 const localSeedBody = `This is an example issue. Each issue is one Markdown file in this
 directory; the file name is its identifier.
 
-- Front matter holds title, state, priority, labels, blocked_by and branch.
+- Front matter holds title, state, priority, labels, blocked_by, parent,
+  assignee and branch.
 - This body is the description the agent reads.
 - Comments go under a "## Comments" heading, one "### <time> — <author>"
   section each. Itervox writes its own as files in ITX-1.comments/, one

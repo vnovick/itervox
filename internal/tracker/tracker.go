@@ -137,15 +137,22 @@ type NewIssue struct {
 	BlockedBySource bool
 	// Assignees are set on the new issue, as the adapter reports them in
 	// domain.Issue.Assignees: Linear sets the first as its assignee (a user
-	// id), GitHub sends them as assignees (logins); the local tracker has
-	// no assignee and ignores them. Only an operator's plan split sets them
-	// (#388), to the parent's own assignees; a write made on an agent's
+	// id), GitHub sends them as assignees (logins), the local tracker writes
+	// them to the issue file's assignee. Only an operator's plan split sets
+	// them (#388), to the parent's own assignees; a write made on an agent's
 	// behalf never does (#182).
 	Assignees []string
+	// OperatorTask marks the operator's own task (New task, on either of
+	// its choices): a tracker narrowed to one person (the local tracker's
+	// tracker.assignee) gives it that person when it has no assignee, so
+	// the daemon that made it lists and starts it. Never set on an agent's
+	// behalf or for a plan split (#182); other adapters ignore it.
+	OperatorTask bool
 	// ParentID makes the new issue a sub-issue of that issue (a tracker
-	// ID): Linear's parentId, a GitHub sub-issue. The local tracker has no
-	// sub-issues and ignores it. Linear holds a parent until its sub-issues
-	// are done; GitHub does not.
+	// ID): Linear's parentId, a GitHub sub-issue, the local issue file's
+	// parent. Linear holds a parent until its sub-issues are done; GitHub
+	// and the local tracker do not (a plan split holds it through
+	// BlocksID).
 	ParentID string
 	// BlocksID records the new issue as a blocker of that issue (a tracker
 	// ID), so the dispatch gate holds it until the new one is done: a Linear

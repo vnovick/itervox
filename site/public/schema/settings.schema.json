@@ -1525,7 +1525,7 @@
         },
         "assignee": {
           "default": "",
-          "description": "Only issues assigned to this user (\"me\", an id, an email or a login). Cannot be combined with tracker.filter.",
+          "description": "Only issues assigned to this user (\"me\", an id, an email or a login; with local issue files, the name in their assignee). Cannot be combined with tracker.filter.",
           "title": "Assignee",
           "type": "string",
           "x-itervox-group": "Tracker scope"

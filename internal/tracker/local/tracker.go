@@ -51,6 +51,12 @@ type Config struct {
 	Prefix         string // identifier prefix for CreateIssue; DefaultPrefix when empty
 	ActiveStates   []string
 	TerminalStates []string
+	// Assignee narrows the issue lists (candidates and the board) to the
+	// issues whose `assignee` names this person, ignoring case
+	// (tracker.assignee): with the files shared in git, each person's
+	// daemon then takes only their own issues. Reads by ID are not narrowed.
+	// Empty lists every issue.
+	Assignee string
 }
 
 // Problem is a file that could not be read.
@@ -61,9 +67,10 @@ type Problem struct {
 
 // Tracker is the local file tracker.
 type Tracker struct {
-	dir    string
-	prefix string
-	now    func() time.Time
+	dir      string
+	prefix   string
+	assignee string // Config.Assignee, trimmed; read-only after New
+	now      func() time.Time
 
 	mu       sync.Mutex
 	active   []string
@@ -138,7 +145,7 @@ func New(cfg Config) *Tracker {
 	if prefix == "" {
 		prefix = DefaultPrefix
 	}
-	return &Tracker{dir: cfg.Dir, prefix: prefix, now: time.Now,
+	return &Tracker{dir: cfg.Dir, prefix: prefix, assignee: strings.TrimSpace(cfg.Assignee), now: time.Now,
 		active: append([]string{}, cfg.ActiveStates...), terminal: append([]string{}, cfg.TerminalStates...),
 		entries: map[string]*entry{}, commentDirs: map[string]bool{}, gitTTL: defaultGitFloorTTL}
 }
@@ -438,9 +445,11 @@ func (t *Tracker) issueLocked(ident string) (domain.Issue, bool) {
 		is.CreatedAt = &created
 	}
 	for _, b := range e.file.BlockedBy {
-		id := b
+		// The same resolver as a parent reference (family.go): an identifier
+		// written in another case names the same issue.
+		id, be := t.lookupLocked(b)
 		ref := domain.BlockerRef{ID: &id, Identifier: &id}
-		if be := t.entries[b]; be != nil && be.good {
+		if be != nil && be.good {
 			st := be.file.State
 			ref.State = &st
 			if be.file.Branch != "" {
@@ -516,20 +525,34 @@ func (t *Tracker) issuesWhere(keep func(ident, state string) bool) ([]domain.Iss
 	return out, nil
 }
 
-// FetchCandidateIssues returns the issues in an active state.
+// FetchCandidateIssues returns the issues in an active state (in the
+// assignee scope, when one is set).
 func (t *Tracker) FetchCandidateIssues(_ context.Context) ([]domain.Issue, error) {
 	t.mu.Lock()
 	active := append([]string{}, t.active...)
 	t.mu.Unlock()
-	return t.issuesWhere(func(_, state string) bool { return matchesState(state, active) })
+	return t.issuesWhere(func(ident, state string) bool { return matchesState(state, active) && t.assignedLocked(ident) })
 }
 
-// FetchIssuesByStates returns the issues in any of stateNames.
+// FetchIssuesByStates returns the issues in any of stateNames (in the
+// assignee scope, when one is set).
 func (t *Tracker) FetchIssuesByStates(_ context.Context, stateNames []string) ([]domain.Issue, error) {
 	if len(stateNames) == 0 {
 		return []domain.Issue{}, nil
 	}
-	return t.issuesWhere(func(_, state string) bool { return matchesState(state, stateNames) })
+	return t.issuesWhere(func(ident, state string) bool { return matchesState(state, stateNames) && t.assignedLocked(ident) })
+}
+
+// assignedLocked reports whether ident's issue is in the assignee scope
+// (Config.Assignee): every issue is without one. Caller holds mu.
+func (t *Tracker) assignedLocked(ident string) bool {
+	if t.assignee == "" {
+		return true
+	}
+	e := t.entries[ident]
+	return e != nil && slices.ContainsFunc(e.file.Assignees, func(a string) bool {
+		return strings.EqualFold(strings.TrimSpace(a), t.assignee)
+	})
 }
 
 // FetchIssueStatesByIDs returns the issues with the given IDs; unknown IDs
@@ -736,18 +759,21 @@ func (t *Tracker) FindCommentByKey(ctx context.Context, issueID, key string) (*d
 // file, comment folder or branch git knows uses). in.Labels go to its labels
 // front matter and, with in.BlockedBySource, the source issue to its
 // blocked_by front matter. in.BlocksID adds the new issue to that issue's
-// blocked_by. A local issue has no assignee and no parent: in.Assignees and
-// in.ParentID are not written.
+// blocked_by. in.ParentID is written as its parent (a link, not a blocker)
+// and in.Assignees as its assignee: none given is none (an agent's issue
+// and a split under plan_split.assignee none wait for a person, as on
+// Linear), except for the operator's own task (in.OperatorTask:
+// ownAssignees, as for an issue the sync pulls).
 func (t *Tracker) CreateIssue(ctx context.Context, sourceIssueID string, in tracker.NewIssue) (*domain.Issue, error) {
 	if strings.TrimSpace(in.Title) == "" {
 		return nil, fmt.Errorf("local tracker: an issue needs a title")
 	}
-	f := issueFile{Title: strings.TrimSpace(in.Title), State: in.State, Body: strings.TrimSpace(in.Body)}
-	for _, l := range in.Labels {
-		if l = strings.TrimSpace(l); l != "" && !slices.ContainsFunc(f.Labels, func(have string) bool { return strings.EqualFold(have, l) }) {
-			f.Labels = append(f.Labels, l)
-		}
+	f := issueFile{Title: strings.TrimSpace(in.Title), State: in.State, Body: strings.TrimSpace(in.Body),
+		Parent: strings.TrimSpace(in.ParentID), Assignees: distinctNames(in.Assignees)}
+	if in.OperatorTask {
+		f.Assignees = t.ownAssignees(f.Assignees)
 	}
+	f.Labels = distinctNames(in.Labels)
 	if in.BlockedBySource {
 		source := strings.TrimSpace(sourceIssueID)
 		if source == "" {
@@ -773,6 +799,31 @@ func (t *Tracker) CreateIssue(ctx context.Context, sourceIssueID string, in trac
 	return &is, nil
 }
 
+// ownAssignees is the assignee of an issue the operator's own daemon writes
+// for itself (New task, an issue the sync pulls): names, or, when there are
+// none and the tracker is narrowed to one person (Config.Assignee), that
+// person. An issue with no assignee is nobody's under the scope, so the
+// daemon that wrote it would never list or start it. An agent's issue
+// never gets one (#182: no write made on an agent's behalf assigns).
+func (t *Tracker) ownAssignees(names []string) []string {
+	if out := distinctNames(names); len(out) > 0 || t.assignee == "" {
+		return out
+	}
+	return []string{t.assignee}
+}
+
+// distinctNames trims names and drops empty ones and repeats (ignoring
+// case), keeping the first spelling.
+func distinctNames(names []string) []string {
+	var out []string
+	for _, n := range names {
+		if n = strings.TrimSpace(n); n != "" && !slices.ContainsFunc(out, func(have string) bool { return strings.EqualFold(have, n) }) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // addBlocker adds blocker to issueID's blocked_by unless it is there.
 func (t *Tracker) addBlocker(issueID, blocker string) error {
 	_, err := t.update(issueID, func(f *issueFile) {
@@ -786,7 +837,8 @@ func (t *Tracker) addBlocker(issueID, blocker string) error {
 var _ tracker.IssueLinker = (*Tracker)(nil)
 
 // LinkIssue implements tracker.IssueLinker. Each blocked_by write leaves an
-// entry already there alone; a local issue has no parent.
+// entry already there alone; the parent write sets the issue's parent to
+// in.ParentID (a plan split's Continue split redoing an owed link, #388).
 func (t *Tracker) LinkIssue(_ context.Context, issueID, sourceIssueID string, in tracker.NewIssue, parts []string) error {
 	var failed []string
 	var errs []error
@@ -800,6 +852,16 @@ func (t *Tracker) LinkIssue(_ context.Context, issueID, sourceIssueID string, in
 		case tracker.FollowUpBlocks:
 			if blocks := strings.TrimSpace(in.BlocksID); blocks != "" {
 				err = t.addBlocker(blocks, issueID)
+			}
+		case tracker.FollowUpParent:
+			if parent := strings.TrimSpace(in.ParentID); parent != "" {
+				_, err = t.updateIf(issueID, func(f *issueFile) bool {
+					if f.Parent == parent {
+						return false
+					}
+					f.Parent = parent
+					return true
+				})
 			}
 		}
 		if err != nil {

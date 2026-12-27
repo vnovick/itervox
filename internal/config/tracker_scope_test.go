@@ -35,6 +35,19 @@ func TestTrackerAssigneeRoundTrip(t *testing.T) {
 	assert.Equal(t, "proj", cfg.Tracker.ScopeName(), "a project keeps its name when an assignee narrows it")
 }
 
+// TestLocalAssigneeKeepsTheScopeName: with kind local, tracker.assignee only
+// narrows the lists; it does not name the scope, so adding it keeps the
+// project's state directory and history key.
+func TestLocalAssigneeKeepsTheScopeName(t *testing.T) {
+	without, err := config.Load(workflowWithContent(t, localScopeWorkflow("")))
+	require.NoError(t, err)
+	with, err := config.Load(workflowWithContent(t, localScopeWorkflow("  assignee: alex\n")))
+	require.NoError(t, err)
+	require.Equal(t, "alex", with.Tracker.Assignee)
+	assert.Equal(t, without.Tracker.ScopeName(), with.Tracker.ScopeName())
+	assert.Empty(t, with.Tracker.ScopeName())
+}
+
 // TestLinearScopeCombinations (#182): the scope keys AND, so every
 // combination of project, assignee and labels — none included — is valid;
 // only a malformed assignee or a scope key on another tracker kind is not.
@@ -54,6 +67,11 @@ func TestLinearScopeCombinations(t *testing.T) {
 		{"project, assignee and labels", linearScopeWorkflow("  project_slug: proj\n  assignee: 2f1c3a9e-1111-4222-8333-944455556666\n  labels: [agent]\n"), ""},
 		{"assignee with spaces", linearScopeWorkflow("  assignee: Ada Lovelace\n"), "is not a user"},
 		{"assignee on github", "---\nitervox_schema_version: 2\ntracker:\n  kind: github\n  api_key: k\n  project_slug: o/r\n  assignee: me\n---\n\nPrompt.\n", "only supported with tracker.kind: linear"},
+		{"assignee on local", localScopeWorkflow("  assignee: alex\n"), ""},
+		{"a name with a space on local", localScopeWorkflow("  assignee: Ada Lovelace\n"), ""},
+		{"two people on local", localScopeWorkflow("  assignee: alex, bo\n"), "is not one person"},
+		{"team on local", localScopeWorkflow("  assignee: alex\n  team: ENG\n"), "only supported with tracker.kind: linear"},
+		{"labels on local", localScopeWorkflow("  labels: [agent]\n"), "only supported with tracker.kind: linear"},
 		{"labels on github", "---\nitervox_schema_version: 2\ntracker:\n  kind: github\n  api_key: k\n  project_slug: o/r\n  labels: [agent]\n---\n\nPrompt.\n", "only supported with tracker.kind: linear"},
 	}
 	for _, tc := range cases {
@@ -86,4 +104,9 @@ func TestTrackerSyncAssigneeNeedsAProject(t *testing.T) {
 	_, err = config.Load(workflowWithContent(t, sync("    assignee: me\n")))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "tracker.sync.assignee needs tracker.sync.project_slug")
+}
+
+// localScopeWorkflow is a local-tracker WORKFLOW.md with extra tracker keys.
+func localScopeWorkflow(extra string) string {
+	return "---\nitervox_schema_version: 2\ntracker:\n  kind: local\n" + extra + "---\n\nPrompt.\n"
 }
