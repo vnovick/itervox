@@ -21,7 +21,9 @@ directory; the file name is its identifier.
 - Front matter holds title, state, priority, labels, blocked_by and branch.
 - This body is the description the agent reads.
 - Comments go under a "## Comments" heading, one "### <time> — <author>"
-  section each. Itervox appends its own there.
+  section each. Itervox writes its own as files in ITX-1.comments/, one
+  per comment, so a comment never rewrites this file and branches merge
+  cleanly.
 
 Edit this file, or copy it to ITX-2.md, and set state: Todo when an agent
 should pick it up. Itervox picks up edits on its next poll.`

@@ -103,6 +103,8 @@ func TestLocalIssuesAreCommittable(t *testing.T) {
 	seedLocalIssues(filepath.Join(dir, ".itervox", "issues"), &bytes.Buffer{})
 	require.NoError(t, finalizeItervoxGitignore(filepath.Join(dir, ".itervox")))
 	assert.False(t, gitPathIgnored(t, dir, ".itervox/issues/ITX-1.md"))
+	assert.False(t, gitPathIgnored(t, dir, ".itervox/issues/ITX-1.comments/20261009T120500.000Z-itervox-3f9a1c.md"),
+		"comment files are committed with their issue")
 	assert.True(t, gitPathIgnored(t, dir, ".itervox/.env"), "runtime files stay ignored")
 }
 

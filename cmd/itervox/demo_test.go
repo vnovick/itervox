@@ -30,14 +30,25 @@ func TestDemoDaemonCompletesAnIssue(t *testing.T) {
 
 // TestDemoWithLocalTrackerCompletesAnIssue (#85): `itervox demo --tracker
 // local` runs the same demo over issue files, and the issue that reached
-// Done says so in its file.
+// Done says so in its file, and its comments are files in its comment
+// folder.
 func TestDemoWithLocalTrackerCompletesAnIssue(t *testing.T) {
 	scratch := t.TempDir()
 	done := runDemoUntilDone(t, scratch, "--tracker", "local")
-	data, err := os.ReadFile(filepath.Join(scratch, ".itervox", "issues", done+".md"))
+	issues := filepath.Join(scratch, ".itervox", "issues")
+	data, err := os.ReadFile(filepath.Join(issues, done+".md"))
 	require.NoError(t, err, "the demo issues are files")
 	assert.Contains(t, string(data), "\nstate: Done\n")
-	assert.Contains(t, string(data), "Reviewed and merged. (demo)", "comments are written to the file")
+	assert.NotContains(t, string(data), "## Comments", "a comment never rewrites the issue file")
+	var comments strings.Builder
+	files, err := os.ReadDir(filepath.Join(issues, done+".comments"))
+	require.NoError(t, err, "comments are files in the issue's comment folder")
+	for _, f := range files {
+		b, err := os.ReadFile(filepath.Join(issues, done+".comments", f.Name()))
+		require.NoError(t, err)
+		comments.Write(b)
+	}
+	assert.Contains(t, comments.String(), "Reviewed and merged. (demo)")
 	wf, err := os.ReadFile(filepath.Join(scratch, "WORKFLOW.md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(wf), "kind: local")

@@ -69,7 +69,7 @@ func TestWatchSafetyRescanSlowsWhileWatched(t *testing.T) {
 		writeRaw(t, filepath.Join(dir, "ITX-1.md"), "---\ntitle: One\nstate: Backlog\n---\n")
 		events := make(chan fsnotify.Event) // no file event ever arrives
 		changes := startWatch(t, func(ctx context.Context, changed func()) {
-			tr.watch(ctx, events, nil, 20*time.Millisecond, time.Hour, changed, func() bool { return true })
+			tr.watch(ctx, events, nil, 20*time.Millisecond, time.Hour, changed, func() bool { return true }, nil)
 		})
 		time.Sleep(30 * time.Millisecond)
 		writeRaw(t, filepath.Join(dir, "ITX-1.md"), "---\ntitle: One\nstate: Todo\n---\n")
@@ -79,7 +79,7 @@ func TestWatchSafetyRescanSlowsWhileWatched(t *testing.T) {
 		tr, dir := newTestTracker(t)
 		writeRaw(t, filepath.Join(dir, "ITX-1.md"), "---\ntitle: One\nstate: Backlog\n---\n")
 		changes := startWatch(t, func(ctx context.Context, changed func()) {
-			tr.watch(ctx, nil, nil, 20*time.Millisecond, time.Hour, changed, func() bool { return false })
+			tr.watch(ctx, nil, nil, 20*time.Millisecond, time.Hour, changed, func() bool { return false }, nil)
 		})
 		time.Sleep(30 * time.Millisecond)
 		writeRaw(t, filepath.Join(dir, "ITX-1.md"), "---\ntitle: One\nstate: Todo\n---\n")

@@ -1296,7 +1296,40 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   like `agents/` (`itervox init` adds the `!.itervox/issues/` carve-out). The
   directory is the source of truth: `internal/tracker/local` rescans it on
   every call, serves a malformed file's last good version and never writes
-  to it until it parses.
+  to it until it parses (a file with a git conflict that starts outside a
+  code fence counts as malformed, even when it parses — erring toward a
+  conflict; Itervox escapes a
+  `<<<<<<<` line in text it writes, like the comment structure, so its own
+  writes never do). Written so git merges it:
+  a comment Itervox writes (CreateComment, the sync) is a file of its own in
+  `<identifier>.comments/` (one per comment, never rewritten; read only as a
+  regular file, ≤ 1 MiB; written through an `os.Root` of the folder, never
+  into a comment folder that is a symlink or a file), never an edit of the
+  issue file; comments are ordered by `commentOrder` (the file's in file
+  order, each comment file after the file comments it follows: CreateComment
+  records how many there were, `follows:`, so a reply added below a question
+  in the file comes after it; any other comment file by time), the same for
+  the issue and the sync; a sync apply is all or nothing (comments first,
+  then fields; a failure removes, by name, only the comment files it wrote),
+  and a pulled issue's file is written after its comments (its comment folder
+  holds the number meanwhile, and no read serves it half made); a comment
+  file that names no time keeps its first modification time while running,
+  and the sync identifies it by its file name; text is written with LF
+  line endings, as it is read; no write stamps `updated:`
+  (one left by an earlier version is dropped at the next write; UpdatedAt is
+  the newest of the file's mtime and its comments); a new identifier is past
+  every number any comment folder or any ref git knows has (`git log --all`
+  over the folder through gitexec, run before taking the tracker's lock,
+  cached 30 s, never for a caller that gave up; a failure keeps the last
+  good answer). Watch watches each comment folder on Linux only (kqueue
+  holds a descriptor per file in a watched folder; on Windows fsnotify's
+  Add waits for its reader goroutine, which can be blocked handing the
+  watch goroutine an event), and drops a folder's watch on its
+  Remove/Rename event (a checkout makes it again, maybe with the same
+  inode number); elsewhere the safety-net rescan finds outside comment
+  files. A batch of comment writes releases the tracker's lock between
+  files (each costs a sync to disk). Comments under the file's
+  `## Comments` heading are still read and kept.
 
 When editing migration or schema-validation code, expect tests under
 `cmd/itervox/init_migrate.go`/`init.go` and `internal/config/validate*.go` to

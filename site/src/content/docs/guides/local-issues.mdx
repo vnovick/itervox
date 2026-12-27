@@ -83,7 +83,6 @@ its scratch directory.
    blocked_by: [ITX-3]
    branch: itervox/itx-4
    created: 2026-10-09T12:00:00Z
-   updated: 2026-10-09T12:30:00Z
    ---
 
    Print the report as JSON when `--json` is passed. Keep the table output
@@ -126,7 +125,9 @@ at the next `polling.interval_ms`.
    file with the next free number, in the first active state
    ([Start a one-off task](/guides/new-task/)).
 
-3. Move a card or post a comment: Itervox writes it to the file.
+3. Move a card and Itervox writes the new state to the file. Post a comment
+   and Itervox writes it as a file of its own in the issue's comment folder
+   (`ITX-4.comments/`), leaving the issue file as it is.
 
 </Steps>
 
@@ -135,17 +136,17 @@ at the next `polling.interval_ms`.
 
 The agent actions that create issues, comment and move state work the same
 as with Linear or GitHub. A new issue takes the next free number for the
-prefix.
+prefix ([Work in a team](#work-in-a-team)).
 
 </TabItem>
 </Tabs>
 
 <GuideFlow title="Local issues in the dashboard">
   <GuideShot name="guides/local-issues/02-new-local-issue" alt="The New task form: title Colour the diff output, custom instructions, Create as Local issue (Itervox only) selected, profile, backend, playbook and base branch, and the Create and Create and start buttons" caption="New task with Create as: Local issue writes a new issue file." />
-  <GuideShot name="guides/local-issues/03-issue-detail" alt="The issue detail of ITX-4: Todo, priority P2, label cli, the description, two comments signed dev and Itervox, and the comment box" caption="An issue file in the detail panel: its front matter, description and comments; a comment posted here is written to the file." />
+  <GuideShot name="guides/local-issues/03-issue-detail" alt="The issue detail of ITX-4: Todo, priority P2, label cli, the description, two comments signed dev and Itervox, and the comment box" caption="An issue file in the detail panel: its front matter, description and comments; a comment posted here is written to the issue's comment folder." />
 </GuideFlow>
 
-<GuideVideo name="local-issues/create-a-local-issue" title="Create a local issue" caption="With the local tracker, New task writes an issue file in .itervox/issues/: it shows on the board at once, and a comment posted from the dashboard is written to the file." />
+<GuideVideo name="local-issues/create-a-local-issue" title="Create a local issue" caption="With the local tracker, New task writes an issue file in .itervox/issues/: it shows on the board at once, and a comment posted from the dashboard is written as a comment file next to it." />
 
 ## Sync with Linear or GitHub
 
@@ -226,13 +227,33 @@ Issue files are meant to be committed with the code: `itervox init` adds `!.iter
 
 Runtime files under `.itervox/` (`.env`, `HEARTBEAT.md`, logs, queue files, the sync's `sync_ledger.json` and `sync_outbox.json`) stay ignored either way.
 
+## Work in a team
+
+Committed issue files go through branches and merges like code, and Itervox writes them so git merges them cleanly:
+
+- **A comment is a file of its own.** Comments Itervox writes (agent questions, pull request links, session summaries, comments pulled by the sync or posted from the dashboard) go to `ITX-4.comments/`, one file per comment, never into `ITX-4.md`. Two branches that each comment on an issue, or one that moves it while the other comments, merge without a conflict. Comments under the file's `## Comments` heading are still read, and are still the quickest way to comment by hand.
+- **No write stamps a time.** Itervox no longer writes `updated:`; one an earlier version wrote is removed the next time Itervox changes the file. Only a real change (a new state, a label) touches the issue file.
+- **New issues skip numbers other branches use.** A new issue takes the next number after every issue git knows in `.itervox/issues/`: the files on every branch your clone has, local or fetched, and the ones deleted since. So a branch that already added `ITX-6` and was fetched makes the next issue `ITX-7`, and a deleted issue's number is not given out again.
+- **Two people creating issues at the same moment** (before either pushed) can still both take the same number. Give each person their own prefix in the gitignored local settings file and that cannot happen:
+
+  ```jsonc
+  // .itervox/settings.local.jsonc
+  { "tracker": { "project_slug": "ALEX" } }   // ALEX-1, ALEX-2, …
+  ```
+
+If two branches do take the same number, the merge leaves conflict markers in the file; the board keeps the last version it could read and names the file as a merge conflict ([A file shows a merge conflict](#a-file-shows-a-merge-conflict)).
+
 ## How it works
 
 - **The directory is the source of truth.** The daemon watches
   `.itervox/issues/`. Where the filesystem gives no change events, a rescan
   every 10 seconds catches changes; while the directory is watched, a
   safety-net rescan every 60 seconds catches a missed event. Itervox's own
-  writes do not count as changes.
+  writes do not count as changes. On Linux each comment folder is watched
+  too; on macOS and Windows it is not (watching it would hold a file open
+  for every comment, or could stall the watch), so a comment file that
+  arrives from outside (a `git pull`, a hand edit) shows within a minute,
+  at the safety-net rescan.
 - **Reads.** While the directory is watched, the board is served from what
   the watch has read; without a watch (no change events, or the directory
   missing) every read rescans the directory. Itervox re-reads the files
@@ -240,7 +261,8 @@ Runtime files under `.itervox/` (`.env`, `HEARTBEAT.md`, logs, queue files, the 
   seconds of its last read (for filesystems with coarse timestamps).
 - **Writes are safe.** Before writing a file Itervox always reads it again,
   so a change is applied to what is on disk. It writes a file atomically (a
-  temporary file, then a rename), so an editor never sees half a file.
+  temporary file, then a rename), so an editor never sees half a file. It
+  never rewrites a comment file once written.
 - **Your formatting is kept.** When Itervox rewrites a file it edits the
   front matter in place: key order, YAML comments, other keys and the
   spelling of every value it does not change are kept. A value it changes is
@@ -253,7 +275,7 @@ Runtime files under `.itervox/` (`.env`, `HEARTBEAT.md`, logs, queue files, the 
 | Setting | Default | What it does |
 |---|---|---|
 | `tracker.kind` | — | `local` for issue files. |
-| `tracker.project_slug` | `ITX` | The identifier prefix for new issues: letters, digits and `_`. |
+| `tracker.project_slug` | `ITX` | The identifier prefix for new issues: letters, digits and `_`. Set it per person in `.itervox/settings.local.jsonc` when several people create issues ([Work in a team](#work-in-a-team)). |
 | `tracker.active_states` | `["Todo", "In Progress"]` | States whose issues are dispatched. |
 | `tracker.terminal_states` | `["Closed", "Cancelled", "Canceled", "Duplicate", "Done"]`; `itervox init` writes `["Done", "Cancelled"]` | States that mean done. |
 | `tracker.working_state` | `"In Progress"` | Written to the file when an agent starts. |
@@ -271,13 +293,17 @@ A missing `title` or `state`, front matter that is not closed, a `priority` that
 - Itervox will not write to the file until it parses again, so your edit is never overwritten;
 - `itervox doctor` lists it as a warning.
 
+### A file shows a merge conflict
+
+When git leaves conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`) in an issue file, even only in its description, the daemon reports *git merge conflict markers in the file* (in the log and in `itervox doctor`), keeps serving the last version it could read, and does not write the file until the conflict is resolved. Markers whose `<<<<<<<` line is inside a fenced code block are taken for an example, so a conflict git starts inside a code block (when both sides opened the same block, or edited a line inside one) is not detected; one that starts before a code block counts even when its other markers fall inside it. A line you write yourself that starts with `<<<<<<<` outside a fence reads as a conflict too; put a `\` in front of it to keep it text. So when a merge reports `CONFLICT` in an issue file, stop the daemon until you have resolved it: a write to the file before then escapes the conflict's first line (`\<<<<<<<`), and the conflict no longer shows. Itervox writes a `<<<<<<<` line in text it writes (a pulled bug report, an agent's issue) with a leading `\`, so its own files never read as conflicted. Resolve the conflict as with any file. When the two sides are different issues that took the same number, keep one in the file and move the other to a new file under a number no file uses; move its comment folder with it if it has one.
+
 ### Two daemons overwrite each other's changes
 
 Run one daemon per issues directory: two daemons writing the same files can overwrite each other's change.
 
 ### A backslash I typed before a heading disappeared
 
-When text Itervox writes contains a line that would read as the `## Comments` heading or a comment header, the line is written with a leading `\` and read back without it. A backslash you type before such a line yourself is removed the next time Itervox writes the file. See [The issue file](#the-issue-file).
+When text Itervox writes contains a line that would read as the `## Comments` heading, a comment header or the start of a merge conflict (`<<<<<<<`), the line is written with a leading `\` and read back without it. A backslash you type before such a line yourself is removed the next time Itervox writes the file. See [The issue file](#the-issue-file).
 
 ## Reference
 
@@ -293,13 +319,31 @@ The file name, without `.md`, is the issue's identifier (`ITX-12.md` is `ITX-12`
 | `labels` | no | A list. Read in lower case, like the other trackers. |
 | `blocked_by` | no | Identifiers of issues that block this one. A blocker that is not terminal keeps this issue from being dispatched; a blocker with no file also keeps it blocked. |
 | `branch` | no | The issue's branch. Itervox records it when an agent starts; [stacked work](/guides/stacked-prs/) builds on a blocker's branch. |
-| `created`, `updated` | no | RFC 3339 times. Itervox sets `updated` on every write. A file without `created` is treated as created at its modification time when the daemon first read it; a later edit (moving its state) does not change that, and nothing is written to the file. That time is what lets an `issue_entered_state` [automation](/guides/automations/) tell an issue you moved into the trigger state from one written there fresh. |
+| `created` | no | An RFC 3339 time, written when Itervox creates the issue. A file without `created` is treated as created at its modification time when the daemon first read it; a later edit (moving its state) does not change that, and nothing is written to the file. That time is what lets an `issue_entered_state` [automation](/guides/automations/) tell an issue you moved into the trigger state from one written there fresh. |
+| `updated` | no | Not written any more, and removed the next time Itervox changes a file that has one. The issue's update time is the latest of the file's modification time, its newest comment and an `updated` still in the file. |
 | `remote` | no | The linked Linear or GitHub issue (`ENG-42`, or `"#42"` — quoted, since `#` starts a YAML comment), written by the [sync](#sync-with-linear-or-github). |
 
-Everything after the front matter is the description, up to the last `## Comments` heading that has a comment under it. Each comment starts with `### <RFC 3339 time> — <author>`; text between the heading and the first comment is kept. A `## Comments` heading with no comment after it is part of the description. Code blocks are not special, so a fence never hides the comments. When text Itervox writes (a comment, or a new issue's description) contains a line that would read as that heading or a comment header, the line is written with a leading `\` (Markdown shows it unchanged) and read back without it, so no text can rewrite the file's structure. Two consequences: a backslash you type before such a line yourself is removed the next time Itervox writes the file, and if a description quotes this format (a `## Comments` line followed by a comment header) and you then delete every comment by hand, the quoted example is read as the comments. Comments Itervox writes (the pull request link, the session summary, input-required questions) are signed `Itervox`.
+Everything after the front matter is the description, up to the last `## Comments` heading that has a comment under it. Each comment starts with `### <RFC 3339 time> — <author>`; text between the heading and the first comment is kept. A `## Comments` heading with no comment after it is part of the description. Code blocks are not special, so a fence never hides the comments. When text Itervox writes (a comment, or a new issue's description) contains a line that would read as that heading, a comment header or the start of a merge conflict (`<<<<<<<`), the line is written with a leading `\` (Markdown shows it unchanged) and read back without it, so no text can rewrite the file's structure or make it read as conflicted. Two consequences: a backslash you type before such a line yourself is removed the next time Itervox writes the file, and if a description quotes this format (a `## Comments` line followed by a comment header) and you then delete every comment by hand, the quoted example is read as the comments.
+
+### Comment files
+
+Comments Itervox writes (the pull request link, the session summary, input-required questions, comments the sync pulls or you post from the dashboard) are files in a folder named after the issue, next to it: `ITX-4.comments/`. One file per comment, never rewritten:
+
+```markdown
+---
+author: Itervox
+created: 2026-10-09T12:05:00.000Z
+follows: 2
+---
+
+Opened https://github.com/acme/app/pull/12
+```
+
+The file name starts with the time and ends with random hex (`20261009T120500.000Z-itervox-3f9a1c.md`), so the folder lists in time order and two clones never write the same name. A comment file you write by hand needs no front matter: it is then all body, timed by its name or, failing that, by its modification time when Itervox first reads it (a later touch, such as an editor's save or a checkout, does not move it; the sync knows it by its file name and posts it once). The issue shows the comments from its file and from its folder together: the file's in their order, and each comment file after the file comments it follows. `follows`, which Itervox writes on its own comments, is how many comments the file had then, so a reply you add below an agent's question in the file comes after the question whatever time you give it. Any other comment file (one you write, one the sync pulls) goes before the first file comment later than it. A comment file that does not parse is reported like an issue file, and its last good version is kept. Itervox does not follow a symlink or read anything but a regular file there, and reads at most 1 MiB of one. A comment folder that is a symlink or a file is skipped, and Itervox refuses to write a comment into it.
 
 ### Limits
 
+- Two clones creating issues at the same moment, before either pushed, can take the same number unless each person has their own prefix ([Work in a team](#work-in-a-team)).
 - Sync is with one Linear project or one GitHub repository; see [Sync with Linear or GitHub](#sync-with-linear-or-github) for what it covers.
 - One daemon per issues directory: two daemons writing the same files can overwrite each other's change.
 - Comment commands (`/itervox run`) are GitHub only.
