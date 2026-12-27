@@ -282,6 +282,35 @@ it from `WORKFLOW.md`. In the file it looks like this:
 - Webhook refreshes and retries check an issue against the same filter in memory: an issue that gains an excluded label mid-run finishes its run and is not re-dispatched.
 - `itervox doctor` validates the filter and prints the match count. See the [configuration reference](/configuration/#tracker-filter).
 
+## Use a project board for states
+
+If your team moves issues across a GitHub project board, Itervox can use the board's **Status** column as the states instead of labels. Point it at the project:
+
+```jsonc
+// .itervox/settings.jsonc
+{
+  "tracker": {
+    "kind": "github",
+    "project_slug": "acme/app",
+    "github_project": { "number": 3 },   // github.com/users/acme/projects/3, or orgs/acme/projects/3
+    "active_states": ["Todo", "In Progress"],
+    "working_state": "In Progress",
+    "completion_state": "In Review",
+    "terminal_states": ["Done"]
+  }
+}
+```
+
+- **The states are the Status options.** Each state name is an option of the board's Status field, matched ignoring case. Moving a card on the board moves the issue, and Itervox moves the card when an agent starts and when it finishes. No state labels are read or written; other labels are still labels. A **closed** issue is done whatever its card says, as with labels: it is never dispatched, a running agent on it is stopped, and a closed blocker no longer blocks.
+- **Only this repository's issues on the board count.** Draft items, pull requests and other repositories' issues are skipped. An issue that is not on the board has no state, so it is never dispatched. An issue Itervox creates (a follow-up, a plan split's sub-issue) is added to the board in its state. If that step fails, the issue still exists but is not on the board: the agent is told, **New task** says so in its message, the failure is listed under recent failures, and **Continue split** redoes it for a sub-issue.
+- **The board is polled.** GitHub sends project webhooks only to organizations, and moving a card does not change the issue's update time, so each refresh reads the whole board, 100 items a page. The reads of one refresh share one listing (kept for 15 seconds, and dropped when Itervox moves a card); checking one running issue reads that issue's card directly. For a big board, set `query` to a filter in GitHub's project filter syntax (for example `"is:open"`) so only those items are read.
+- **A project Itervox cannot read** (deleted, or the token lost access; GitHub answers both with 404) fails the reads, and running agents keep running; it never reads as their issues being deleted.
+- **Owner and field.** `owner` is the user or organization that owns the project (default: the repository's owner). `status_field` is the single-select field to use (default `Status`).
+- **Token.** The token needs access to the project; a classic token needs the `project` scope.
+- **Check it.** `itervox doctor` reads the board and names any configured state (the working and failed states included) that has no Status option, and then exits with 1.
+- `tracker.filter` cannot be combined with a project board; the dashboard's scope filter is refused too (use `query`).
+- Moving a card counts as an update of the issue: its update time is the later of the issue's and the card's.
+
 ## Agent-ready issue template
 
 Agents do much better with a well-specified issue. `itervox init` and `itervox quickstart` offer to add `.github/ISSUE_TEMPLATE/agent-task.md` when they write a new GitHub workflow (`[y/N]`; `itervox init --issue-template` or `itervox quickstart --yes` adds it without asking). `init` asks only when run in a terminal; otherwise it skips the question and says so.
@@ -394,6 +423,8 @@ in the tracker settings is the name of a label on the repository:
 | `backlog_states` | Fetched and shown as the leftmost board column; never dispatched. |
 | `failed_state` | Added when retries are exhausted. |
 
+With `tracker.github_project` the states are a project board's Status instead ([Use a project board for states](#use-a-project-board-for-states)).
+
 Only issues are picked up. GitHub's issues API also returns pull requests,
 and a PR can carry the same labels, but Itervox skips every pull request.
 
@@ -498,6 +529,7 @@ plenty for a handful of concurrent agents at the default interval; lower
 | `tracker.backlog_states` | `[]`; `itervox init` writes `["backlog"]` | Shown on the board, never dispatched. |
 | `tracker.failed_state` | *(empty)* | Label added when retries are exhausted. |
 | `tracker.filter` | none | Filter groups, above. |
+| `tracker.github_project` | off | A project board whose Status holds the states: `number`, `owner`, `status_field`, `query` ([above](#use-a-project-board-for-states)). |
 | `tracker.comment_commands.enabled` | `false` | `/itervox` comment commands, above. |
 | `tracker.endpoint` | GitHub's API | Your server's API, for GitHub Enterprise. |
 

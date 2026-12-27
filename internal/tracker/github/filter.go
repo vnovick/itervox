@@ -33,7 +33,12 @@ import (
 var _ tracker.FilterManager = (*Client)(nil)
 
 // FilterConditions implements tracker.FilterManager.
-func (c *Client) FilterConditions() []string { return issuefilter.SupportedBy("github") }
+func (c *Client) FilterConditions() []string {
+	if c.proj != nil {
+		return nil // a project board's reads ignore filters: tracker.github_project.query narrows them
+	}
+	return issuefilter.SupportedBy("github")
+}
 
 // Filter implements tracker.FilterManager: the runtime filter where set,
 // else tracker.filter.

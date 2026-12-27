@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -31,6 +32,12 @@ var _ tracker.IssueEditor = (*Client)(nil)
 // the configured repository. GitHub accepts no client-supplied id, so
 // draft.Key is not sent (see FindIssueByKey).
 func (c *Client) CreateScopedIssue(ctx context.Context, draft tracker.IssueDraft) (*domain.Issue, error) {
+	if c.proj != nil {
+		// A state here would be a label, which a project board does not
+		// read; nothing creates scoped issues against one (the local issue
+		// sync builds its remote in label mode).
+		return nil, errors.New("github_create_scoped_issue: not supported with a GitHub project board (tracker.github_project)")
+	}
 	labels := []string{}
 	if s := strings.TrimSpace(draft.State); s != "" {
 		labels = append(labels, s)
@@ -191,8 +198,8 @@ func (c *Client) issuesURL(number string) string {
 }
 
 // sendJSON sends payload and decodes the JSON object in the response,
-// failing on any status but want.
-func (c *Client) sendJSON(ctx context.Context, method, u string, payload any, want int) (map[string]any, error) {
+// failing on any status but want (or one of alsoOK).
+func (c *Client) sendJSON(ctx context.Context, method, u string, payload any, want int, alsoOK ...int) (map[string]any, error) {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
@@ -211,7 +218,7 @@ func (c *Client) sendJSON(ctx context.Context, method, u string, payload any, wa
 	}
 	defer func() { _ = resp.Body.Close() }()
 	c.snapshotRateLimit(resp)
-	if resp.StatusCode != want {
+	if resp.StatusCode != want && !slices.Contains(alsoOK, resp.StatusCode) {
 		return nil, &tracker.APIStatusError{Adapter: "github", Status: resp.StatusCode}
 	}
 	var raw map[string]any

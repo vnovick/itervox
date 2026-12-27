@@ -260,6 +260,8 @@ type TrackerConfig struct {
 	// background sync refreshes it from the tracker. Linear and GitHub only.
 	// Read once at startup.
 	Store TrackerStoreConfig
+	// GitHubProject is tracker.github_project; nil without it.
+	GitHubProject *GitHubProjectConfig
 	// Webhooks is tracker.webhooks (#131): signed Linear/GitHub deliveries
 	// refresh the store by issue, and the store's periodic pull slows to the
 	// safety-net interval.
@@ -280,6 +282,25 @@ type TrackerConfig struct {
 const DefaultTrackerPushIntervalMs = 10000
 
 // TrackerStoreConfig configures the local tracker store (#113).
+// GitHubProjectConfig is tracker.github_project: a GitHub Projects (v2)
+// board whose single-select status field holds the issue states, read and
+// written instead of state labels (tracker.kind github only). Load-time
+// only, NOT in the cfgMu allowlist.
+type GitHubProjectConfig struct {
+	// Owner is the user or organization that owns the project; empty is
+	// the owner of tracker.project_slug.
+	Owner string
+	// Number is the project's number, as in
+	// github.com/users/<owner>/projects/<number>.
+	Number int
+	// StatusField is the single-select field whose options are the states
+	// (active_states, terminal_states, …); default "Status".
+	StatusField string
+	// Query filters the project's items on GitHub's side (the project
+	// filter syntax, e.g. "is:open"); empty reads every item.
+	Query string
+}
+
 type TrackerStoreConfig struct {
 	// Enabled turns the store on (Linear and GitHub only). Default true
 	// (#132): the claim check (#116) re-reads each issue by ID before an
@@ -1216,6 +1237,22 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	cfg.Tracker.PushIntervalMs = intField(tracker, "push_interval_ms", DefaultTrackerPushIntervalMs)
 	if cfg.Tracker.PushIntervalMs < 0 {
 		cfg.Tracker.PushIntervalMs = DefaultTrackerPushIntervalMs
+	}
+	// tracker.github_project: project mode is on with a project number; the
+	// keys are always read (their defaults are what the Settings page and
+	// `itervox config show` list).
+	gp := nestedMap(tracker, "github_project")
+	project := GitHubProjectConfig{
+		Owner:       strings.TrimSpace(strField(gp, "owner", "")),
+		Number:      intField(gp, "number", 0),
+		StatusField: strings.TrimSpace(strField(gp, "status_field", "Status")),
+		Query:       strings.TrimSpace(strField(gp, "query", "")),
+	}
+	if project.StatusField == "" {
+		project.StatusField = "Status"
+	}
+	if project.Number != 0 {
+		cfg.Tracker.GitHubProject = &project
 	}
 	store := nestedMap(tracker, "store")
 	cfg.Tracker.Store = TrackerStoreConfig{

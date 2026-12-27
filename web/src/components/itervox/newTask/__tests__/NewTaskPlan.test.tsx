@@ -153,5 +153,11 @@ describe('New task: Create and plan', () => {
       'Created TASK-3; dispatch requested.',
     );
     expect(createdText(base, false)).toBe('Created TASK-3 in Todo.');
+    expect(createdText({ ...base, started: true, warning: 'board write refused' }, false)).toBe(
+      'Created TASK-3; dispatch requested. A step after creating it failed: board write refused',
+    );
+    expect(createdText({ ...base, state: '', warning: 'board write refused' }, false)).toBe(
+      'Created TASK-3. A step after creating it failed: board write refused',
+    );
   });
 });

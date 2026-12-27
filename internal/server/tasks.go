@@ -71,6 +71,10 @@ type TaskCreateResult struct {
 	PlanError string `json:"planError,omitempty"`
 	// Attachments is how many files the task holds.
 	Attachments int `json:"attachments,omitempty"`
+	// Warning says which write after the create failed (a project board's
+	// status): the task exists, but it is not dispatched until that is
+	// fixed. It is listed with the recent failures too.
+	Warning string `json:"warning,omitempty"`
 }
 
 // TaskTemplateRow is one saved task template.

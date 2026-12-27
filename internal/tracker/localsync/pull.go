@@ -21,7 +21,7 @@ import (
 func (s *Syncer) pull(ctx context.Context, now time.Time) (map[string]domain.Issue, time.Time, bool, error) {
 	cctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	inc, isInc := s.cfg.Remote.(tracker.IncrementalFetcher)
+	inc, isInc := tracker.IncrementalOn(s.cfg.Remote)
 	full := !isInc || s.lg.Cursor.IsZero() || now.Sub(s.lg.LastFullAt) >= s.cfg.FullInterval
 	var listed []domain.Issue
 	var err error

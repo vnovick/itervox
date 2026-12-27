@@ -293,6 +293,22 @@ only the event loop mutates them.
   `tracker.assignee`/`team`/`labels` are load-time fields, and the dashboard
   scope card changes the client's runtime scope
   (`SetScope`/`SetProjectFilter`), so there is no new `cfgMu` field.
+- **GitHub project mode** (`tracker.github_project`, load-time, NOT in the
+  cfgMu allowlist) is tracker adapter state, not `State`: the GitHub client
+  (`internal/tracker/github/project.go`) reads and writes states as a
+  Projects v2 board's single-select status through the REST projectsV2
+  endpoints, keeps the board's field, issue→item map and last listing under
+  its own lock (the listing is reused 15 s by list reads, dropped by its own
+  writes, and one listing in flight is shared; reads by ID ask the item
+  now), reports an issue's UpdatedAt as the later of the issue's and its
+  item's updated_at (a card move is an update: the outbox's
+  superseded_by_tracker rule and the store compare it), offers no filter
+  conditions (a saved filter is refused) and refuses CreateScopedIssue,
+  treats a closed issue as terminal whatever its card says, never
+  returns tracker.ErrNotFound for a 404 from the project's own endpoints
+  (that reads as the issue being deleted), and reports
+  `tracker.IncrementalAvailability` false, so the tracker store and the
+  local issue sync (`tracker.IncrementalOn`) do full reads.
 - `CronCursors` (#176) is the per-cron-rule `filter.limit` rotation cursor
   (automation ID → last identifier served). A limited cron tick is handed to
   the loop whole (`EventDispatchCronBatch`); the loop selects, skips issues

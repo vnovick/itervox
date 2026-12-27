@@ -1635,6 +1635,7 @@ func buildTracker(cfg *config.Config) (tracker.Tracker, error) {
 			Endpoint:        cfg.Tracker.Endpoint,
 			Filter:          cfg.Tracker.Filter, // #198
 			WorkingState:    cfg.Tracker.WorkingState,
+			Project:         githubProjectConfig(cfg), // tracker.github_project
 		}), nil
 	case "local":
 		// #85: one Markdown file per issue under .itervox/issues/; the
@@ -1840,7 +1841,24 @@ func runAction(args []string) {
 		fmt.Println(strings.TrimSpace(string(resp)))
 		return
 	}
+	if w := actionWarning(resp); w != "" {
+		fmt.Println("ok, but: " + w)
+		return
+	}
 	fmt.Println("ok")
+}
+
+// actionWarning is the warning an action's answer carries, or "": a
+// create-issue whose follow-up write failed (the issue exists, so the
+// agent must not create it again).
+func actionWarning(resp []byte) string {
+	var r struct {
+		Warning string `json:"warning"`
+	}
+	if json.Unmarshal(resp, &r) != nil {
+		return ""
+	}
+	return strings.TrimSpace(r.Warning)
 }
 
 // memorySearchActionArgs parses `itervox action memory-search` flags:

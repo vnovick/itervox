@@ -1608,6 +1608,41 @@
           "x-itervox-editor": "tracker scope",
           "x-itervox-group": "Tracker scope"
         },
+        "github_project": {
+          "additionalProperties": false,
+          "properties": {
+            "number": {
+              "default": 0,
+              "description": "GitHub only: read and write issue states as this GitHub Projects board's status (its number in the project's URL) instead of state labels. 0 uses labels.",
+              "minimum": 0,
+              "title": "Project number",
+              "type": "integer",
+              "x-itervox-group": "GitHub project"
+            },
+            "owner": {
+              "default": "",
+              "description": "The user or organization that owns the project. Empty: the owner of project_slug.",
+              "title": "Project owner",
+              "type": "string",
+              "x-itervox-group": "GitHub project"
+            },
+            "query": {
+              "default": "",
+              "description": "Filters the project's items on GitHub, in the project filter syntax (e.g. is:open). Empty reads every item.",
+              "title": "Item filter",
+              "type": "string",
+              "x-itervox-group": "GitHub project"
+            },
+            "status_field": {
+              "default": "Status",
+              "description": "The project's single-select field whose options are the states (active_states, terminal_states, completion_state, …).",
+              "title": "Status field",
+              "type": "string",
+              "x-itervox-group": "GitHub project"
+            }
+          },
+          "type": "object"
+        },
         "kind": {
           "description": "linear, github, local or memory. Required. Read at startup.",
           "title": "Tracker",

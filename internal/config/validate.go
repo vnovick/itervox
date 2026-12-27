@@ -208,6 +208,9 @@ func ValidateDispatch(cfg *Config) error {
 	if err := validateTrackerScope(cfg.Tracker); err != nil {
 		return err
 	}
+	if err := validateGitHubProject(cfg.Tracker); err != nil {
+		return err
+	}
 
 	// Check 5: agent.command present and non-empty
 	if cfg.Agent.Command == "" {
