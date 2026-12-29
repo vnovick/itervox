@@ -216,7 +216,7 @@ func configSet(workflow, layer string, key string, value any, out, errOut io.Wri
 	}
 	// The user file reaches every project, and outside a project there is
 	// no load below to refuse a project-only key in it: check it here.
-	if layer == config.LayerUser {
+	if layer == config.LayerUser && value != nil { // an unset adds nothing
 		data, err := config.ReadSettingsFile(path)
 		if err == nil {
 			err = config.CheckUserSettings(path, data)

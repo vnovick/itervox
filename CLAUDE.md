@@ -1058,11 +1058,14 @@ front-matter key is reported as a conflict.
   project file (`projectProfileSet`), never the running config; only the
   form fields whose normalized value changed are applied, a built-in
   profile's filled-in defaults are written out (`profileEntryFor`), and the
-  reviewer and automations that name the profile are rewritten in each
-  project-level file's own value (`profileRefSettings`; the local file only
-  for its own references). Refused, never overwritten: a profile the local
-  or user file declares, a changed field one of them sets, a profile no file
-  holds, a reference only the user file makes. `itervox models refresh` writes the
+  automations, reviewer and deps analyzer that name the profile are
+  rewritten in each project-level file's own value (`profileRefSettings`: a
+  reference to a profile that is gone or disabled is removed, the team file
+  never changes because of the local or user file, and the prompt files are
+  written only after every check). Refused, never overwritten: a profile the
+  local or user file declares, a changed field one of them sets, a profile
+  no file holds, a reference only the user file makes, a legacy `schedules`
+  section naming the profile. `itervox models refresh` writes the
   layer holding the list. `workflow.ProfilesSetting` is a profile's settings
   form; there is no WORKFLOW.md profiles writer. Readers that need only the
   merged settings use `config.MergedSettings` (no prompt file read;

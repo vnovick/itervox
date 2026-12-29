@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/vnovick/itervox/internal/automationconfig"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/workflow"
 )
@@ -189,25 +188,41 @@ func profileEntryFor(workflowPath, source string, base any, existing, next confi
 // profileRefs is what a profile save does to the settings that name the
 // profile Old: renamed (to New), deleted (Delete: the automations naming it
 // are removed) or disabled (Disable: they are disabled), a rename and a
-// disable together. ClearReviewer says the reviewer in effect is Old and
-// goes away.
+// disable together.
 type profileRefs struct {
 	Old, New        string
 	Delete, Disable bool
-	ClearReviewer   bool
 }
 
 func (r profileRefs) rename() bool { return r.New != "" && r.New != r.Old }
 
+// drop says the profile is gone afterwards, or disabled: a reference to it
+// cannot follow it.
+func (r profileRefs) drop() bool { return r.Delete || r.Disable }
+
+// profileRefKeys are the agent settings that name one profile.
+var profileRefKeys = []string{"reviewer_profile", "deps_analyzer_profile"}
+
 // profileRefSettings is what a profile save writes, per project-level file,
-// for the settings that name the profile: each file's own automations list
-// and reviewer keys, changed only where they name it — one file's value is
-// never copied into another. The project file stands for WORKFLOW.md's
-// front matter too (a value moved from there leaves it). The user file is
-// never written: a reference only it makes is refused. effective is the
-// running automations list with the change applied, written to the project
-// file when the legacy schedules section is what produced it.
-func profileRefSettings(workflowPath string, refs profileRefs, effective []config.AutomationConfig, effectiveChanged bool) (project, local []setting, err error) {
+// for the settings that name the profile. Each file's own value decides
+// what happens to it, so one file's value is never copied into another,
+// and the team's file never changes because of the local or user file:
+//
+//   - automations: each project-level file's own list (the project file's,
+//     WORKFLOW.md's front matter folded in, and the local file's) has the
+//     entries naming the profile renamed, removed or disabled;
+//   - agent.reviewer_profile and agent.deps_analyzer_profile: a file's value
+//     naming the profile follows a rename to an enabled profile, and is
+//     removed otherwise, so the layer below shows through;
+//   - agent.auto_review: on, with no reviewer left where it was not so
+//     before, it is turned off — in the project file when the project file
+//     alone is left so, else in the local file (this machine's).
+//
+// The project file stands for WORKFLOW.md's front matter too (a key written
+// there leaves it). The user file is never written: a reference only it
+// makes, and WORKFLOW.md's legacy schedules section naming the profile, are
+// refused.
+func profileRefSettings(workflowPath string, refs profileRefs) (project, local []setting, err error) {
 	front, projectData, err := projectLevelSettings(workflowPath)
 	if err != nil {
 		return nil, nil, err
@@ -219,6 +234,12 @@ func profileRefSettings(workflowPath string, refs profileRefs, effective []confi
 	var userData map[string]any
 	if userPath != "" {
 		userData, _ = config.ReadSettingsFile(userPath)
+	}
+
+	if schedules, ok := front["schedules"].([]any); ok {
+		if _, names := automationsWithRefs(schedules, refs); names {
+			return nil, nil, fmt.Errorf("WORKFLOW.md's legacy schedules section names profile %q; rewrite it as automations first", refs.Old)
+		}
 	}
 
 	// Automations: a file sets the whole list.
@@ -236,54 +257,80 @@ func profileRefSettings(workflowPath string, refs profileRefs, effective []confi
 			*layer.out = append(*layer.out, setting{Key: "automations", Value: normalizeYAMLValue(updated)})
 		}
 	}
-	if !automationsSet && effectiveChanged {
-		userList, userSet := userData["automations"].([]any)
-		switch {
-		case userSet:
-			if _, names := automationsWithRefs(userList, refs); names {
-				return nil, nil, fmt.Errorf("automations in %s name profile %q; change them there first", userPath, refs.Old)
-			}
-		case front["schedules"] != nil:
-			// The legacy schedules section is the project's list.
-			project = append(project, setting{Key: "automations", Value: automationsSetting(automationconfig.DefinitionsFromConfigs(effective))})
+	if list, set := userData["automations"].([]any); set && !automationsSet {
+		if _, names := automationsWithRefs(list, refs); names {
+			return nil, nil, fmt.Errorf("automations in %s name profile %q; change them there first", userPath, refs.Old)
 		}
 	}
 
-	// The reviewer.
-	reviewerSet, autoReviewSet := false, false
+	// The settings naming the profile, in each file's own value.
+	projectAfter, localAfter := agentCopy(projectLevel), agentCopy(localData)
 	for _, layer := range []struct {
-		data map[string]any
-		out  *[]setting
-	}{{projectLevel, &project}, {localData, &local}} {
-		agentSection := yamlMap(layer.data["agent"])
-		if v, set := agentSection["reviewer_profile"]; set && v != nil {
-			reviewerSet = true
-			if strings.TrimSpace(yamlString(v)) == refs.Old {
-				switch {
-				case refs.ClearReviewer:
-					*layer.out = append(*layer.out, setting{Key: "agent.reviewer_profile", Value: ""})
-				case refs.rename():
-					*layer.out = append(*layer.out, setting{Key: "agent.reviewer_profile", Value: refs.New})
-				}
+		agent map[string]any
+		out   *[]setting
+	}{{projectAfter, &project}, {localAfter, &local}} {
+		for _, key := range profileRefKeys {
+			v, set := layer.agent[key]
+			if !set || v == nil || strings.TrimSpace(yamlString(v)) != refs.Old {
+				continue
 			}
-		}
-		if v, set := agentSection["auto_review"].(bool); set {
-			autoReviewSet = true
-			if v && refs.ClearReviewer {
-				*layer.out = append(*layer.out, setting{Key: "agent.auto_review", Value: false})
+			if refs.rename() && !refs.drop() {
+				layer.agent[key] = refs.New
+				*layer.out = append(*layer.out, setting{Key: "agent." + key, Value: refs.New})
+			} else {
+				delete(layer.agent, key)
+				*layer.out = append(*layer.out, setting{Key: "agent." + key, Value: nil})
 			}
 		}
 	}
 	userAgent := yamlMap(userData["agent"])
-	userNames := strings.TrimSpace(yamlString(userAgent["reviewer_profile"])) == refs.Old
-	switch {
-	case refs.rename() && !reviewerSet && userNames:
-		return nil, nil, fmt.Errorf("agent.reviewer_profile names %q in %s; change it there first", refs.Old, userPath)
-	case refs.ClearReviewer && ((!reviewerSet && userNames) || (!autoReviewSet && userAgent["auto_review"] == true)):
-		// The project records that it has no reviewer, over the user's.
-		project = append(project, reviewerSettings("", false)...)
+	for _, key := range profileRefKeys {
+		if effectiveAgentValue(key, userAgent, projectAfter, localAfter) == refs.Old {
+			return nil, nil, fmt.Errorf("agent.%s names %q in %s; change it there first", key, refs.Old, userPath)
+		}
+	}
+
+	// auto_review on with no reviewer left: the team's file alone first.
+	if reviewLeftWithout(projectAfter) && !reviewLeftWithout(agentCopy(projectLevel)) {
+		projectAfter["auto_review"] = false
+		project = append(project, setting{Key: "agent.auto_review", Value: false})
+	}
+	thisMachineBefore := []map[string]any{userAgent, agentCopy(projectLevel), agentCopy(localData)}
+	if reviewLeftWithout(userAgent, projectAfter, localAfter) && !reviewLeftWithout(thisMachineBefore...) {
+		local = append(local, setting{Key: "agent.auto_review", Value: false})
 	}
 	return dedupeSettings(project), dedupeSettings(local), nil
+}
+
+// agentCopy is a copy of settings data's agent section (empty for none).
+func agentCopy(data map[string]any) map[string]any {
+	out := map[string]any{}
+	maps.Copy(out, yamlMap(data["agent"]))
+	return out
+}
+
+// effectiveAgentValue is the agent key's value the layers give (lowest
+// first; the last that sets it wins), trimmed; "" when none sets it.
+func effectiveAgentValue(key string, layers ...map[string]any) string {
+	value := ""
+	for _, l := range layers {
+		if v, set := l[key]; set && v != nil {
+			value = strings.TrimSpace(yamlString(v))
+		}
+	}
+	return value
+}
+
+// reviewLeftWithout reports whether the layers (lowest first) turn
+// auto_review on with no reviewer, which the load refuses.
+func reviewLeftWithout(layers ...map[string]any) bool {
+	auto := false
+	for _, l := range layers {
+		if v, set := l["auto_review"].(bool); set {
+			auto = v
+		}
+	}
+	return auto && effectiveAgentValue("reviewer_profile", layers...) == ""
 }
 
 // dedupeSettings keeps the last assignment of each key, in first-seen order.

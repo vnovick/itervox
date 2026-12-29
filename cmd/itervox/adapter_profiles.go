@@ -148,20 +148,22 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 	if err := config.ApplyProfileModelServer(name, &nextProfile, defaultCommand); err != nil {
 		return err
 	}
+	// The prompt files are written only once every check below has passed
+	// (writeProfileFiles): a refused save leaves them as they were.
+	writeProfileFiles := func() error { return nil }
 	if a.cfg != nil && a.cfg.SchemaVersion >= config.LatestWorkflowSchemaVersion {
 		if strings.TrimSpace(nextProfile.Instructions) == "" && strings.TrimSpace(def.Prompt) != "" {
 			nextProfile.Instructions = def.Prompt
 		}
 		nextProfile.Prompt = ""
-		var err error
-		nextProfile, err = ensureSchema2ProfileFiles(
-			a.workflowPath,
-			name,
-			nextProfile,
-			originalName == "" && !def.SoulSet,
-			originalName == "" && !def.InstructionsSet && strings.TrimSpace(def.Prompt) == "",
-		)
-		if err != nil {
+		nextProfile = schema2ProfilePaths(name, nextProfile)
+		useStarterSoul := originalName == "" && !def.SoulSet
+		useStarterInstructions := originalName == "" && !def.InstructionsSet && strings.TrimSpace(def.Prompt) == ""
+		writeProfileFiles = func() error {
+			written, err := ensureSchema2ProfileFiles(a.workflowPath, name, nextProfile, useStarterSoul, useStarterInstructions)
+			if err == nil {
+				nextProfile = written
+			}
 			return err
 		}
 	}
@@ -217,19 +219,26 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 	delete(project, source)
 	project[name] = entry
 	var projectRefs, localRefs []setting
+	refs := profileRefs{Old: source, Disable: !def.Enabled}
+	if renamingProfile {
+		refs.New = name
+	}
 	if renamingProfile || !def.Enabled {
-		refs := profileRefs{Old: source, Disable: !def.Enabled, ClearReviewer: !def.Enabled && reviewerChanged}
-		if renamingProfile {
-			refs.New = name
-		}
-		if projectRefs, localRefs, err = profileRefSettings(a.workflowPath, refs, automations, automationsChanged); err != nil {
+		if projectRefs, localRefs, err = profileRefSettings(a.workflowPath, refs); err != nil {
 			return err
 		}
 	}
+	if err := writeProfileFiles(); err != nil {
+		return err
+	}
+	saved := finalProfiles[name] // keeps the pool AssignModelServerPools derived
+	saved.Soul, saved.Instructions = nextProfile.Soul, nextProfile.Instructions
+	finalProfiles[name] = saved
 	if err := persistProfileSave(a.workflowPath, project, projectRefs, localRefs); err != nil {
 		return err
 	}
 	a.orch.SetProfilesCfg(finalProfiles)
+	a.followDepsAnalyzer(refs)
 	if automationsChanged {
 		a.orch.SetAutomationsCfg(automations)
 	}
@@ -286,17 +295,24 @@ func checkProfileSetLoads(cfg *config.Config, profiles map[string]config.AgentPr
 	return nil
 }
 
-func ensureSchema2ProfileFiles(workflowPath, name string, profile config.AgentProfile, useStarterSoul, useStarterInstructions bool) (config.AgentProfile, error) {
-	baseDir := filepath.Dir(workflowPath)
-	if baseDir == "" {
-		baseDir = "."
-	}
+// schema2ProfilePaths is profile with its prompt files' default paths
+// (.itervox/agents/<name>/SOUL.md and INSTRUCTIONS.md) where it names none.
+func schema2ProfilePaths(name string, profile config.AgentProfile) config.AgentProfile {
 	if strings.TrimSpace(profile.SoulFile) == "" {
 		profile.SoulFile = filepath.ToSlash(filepath.Join(".itervox", "agents", name, "SOUL.md"))
 	}
 	if strings.TrimSpace(profile.InstructionsFile) == "" {
 		profile.InstructionsFile = filepath.ToSlash(filepath.Join(".itervox", "agents", name, "INSTRUCTIONS.md"))
 	}
+	return profile
+}
+
+func ensureSchema2ProfileFiles(workflowPath, name string, profile config.AgentProfile, useStarterSoul, useStarterInstructions bool) (config.AgentProfile, error) {
+	baseDir := filepath.Dir(workflowPath)
+	if baseDir == "" {
+		baseDir = "."
+	}
+	profile = schema2ProfilePaths(name, profile)
 
 	soulPath := resolveProfileFilePath(baseDir, profile.SoulFile)
 	instructionsPath := resolveProfileFilePath(baseDir, profile.InstructionsFile)
@@ -402,7 +418,8 @@ func (a *orchestratorAdapter) DeleteProfile(name string) error {
 	}
 	// One save — see comment in UpsertProfile above for the transactional
 	// rationale.
-	projectRefs, localRefs, err := profileRefSettings(a.workflowPath, profileRefs{Old: name, Delete: true, ClearReviewer: reviewerChanged}, automations, automationsChanged)
+	refs := profileRefs{Old: name, Delete: true}
+	projectRefs, localRefs, err := profileRefSettings(a.workflowPath, refs)
 	if err != nil {
 		return err
 	}
@@ -410,6 +427,7 @@ func (a *orchestratorAdapter) DeleteProfile(name string) error {
 		return err
 	}
 	a.orch.SetProfilesCfg(profiles)
+	a.followDepsAnalyzer(refs)
 	if automationsChanged {
 		a.orch.SetAutomationsCfg(automations)
 	}
@@ -433,4 +451,20 @@ func (a *orchestratorAdapter) DeleteProfile(name string) error {
 // one write (persistProjectAndLocal).
 func persistProfileSave(path string, profiles map[string]any, projectRefs, localRefs []setting) error {
 	return persistProjectAndLocal(path, append([]setting{{Key: "agent.profiles", Value: profiles}}, projectRefs...), localRefs)
+}
+
+// followDepsAnalyzer keeps the running agent.deps_analyzer_profile in step
+// with a profile save that renamed, deleted or disabled the profile it
+// names, as profileRefSettings did in the files.
+func (a *orchestratorAdapter) followDepsAnalyzer(refs profileRefs) {
+	if a.orch.DepsAnalyzerProfileCfg() != refs.Old {
+		return
+	}
+	next := ""
+	if refs.rename() && !refs.drop() {
+		next = refs.New
+	}
+	if err := a.orch.SetDepsAnalyzerProfileCfg(next); err != nil {
+		slog.Warn("settings: the running deps-analyzer profile did not follow the profile save; it applies at the next reload", "error", err)
+	}
 }

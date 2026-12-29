@@ -538,9 +538,11 @@ func TestProfileDeleteOfTheReviewerClearsItInEachFile(t *testing.T) {
 	assert.Empty(t, teammate.Agent.ReviewerProfile)
 }
 
-// The legacy schedules section is the project's automations list: a rename
-// writes it, renamed, to the project file as automations.
-func TestProfileRenameRewritesLegacySchedules(t *testing.T) {
+// WORKFLOW.md's legacy schedules section takes over whenever the merged
+// automations list is empty, so a save cannot rewrite it safely beside
+// another file's list: a rename of a profile it names is refused, and
+// nothing is written.
+func TestProfileRenameRefusesALegacySchedulesReference(t *testing.T) {
 	t.Setenv(config.UserSettingsEnv, "off")
 	dir := t.TempDir()
 	wf := filepath.Join(dir, "WORKFLOW.md")
@@ -563,10 +565,151 @@ Prompt.
 	testProfileFileFields(t, dir, "qa")
 	writeSettingsFile(t, config.ProjectSettingsPath(wf), `{"agent": {"profiles": {`+ppProfileJSON("qa")+`}}}`)
 	a, _ := ppAdapter(t, wf)
-	require.NoError(t, a.UpsertProfile("tester", server.ProfileDef{Command: "claude", Enabled: true}, "qa"))
-	assert.NotContains(t, readString(t, wf), "schedules:", "the legacy section leaves WORKFLOW.md")
+	workflowBefore, projectBefore := readString(t, wf), readString(t, config.ProjectSettingsPath(wf))
+	assert.ErrorContains(t, a.UpsertProfile("tester", server.ProfileDef{Command: "claude", Enabled: true}, "qa"), "legacy schedules")
+	assert.Equal(t, workflowBefore, readString(t, wf))
+	assert.Equal(t, projectBefore, readString(t, config.ProjectSettingsPath(wf)))
+}
+
+// The team's file changes only for its own values: deleting the profile the
+// local file chose as reviewer drops that choice from the local file, and
+// the project's reviewer and auto_review stay as they are.
+func TestProfileDeleteOfALocalReviewerLeavesTheTeamFile(t *testing.T) {
+	wf := ppProject(t, `"reviewer_profile": "coder", "auto_review": true, `, "coder", "qa")
+	require.NoError(t, os.WriteFile(config.LocalSettingsPath(wf), []byte(`{"agent": {"reviewer_profile": "qa"}}`), 0o644))
+	a, _ := ppAdapter(t, wf)
+	require.NoError(t, a.DeleteProfile("qa"))
+	project, err := config.ReadSettingsFile(config.ProjectSettingsPath(wf))
+	require.NoError(t, err)
+	assert.Equal(t, "coder", yamlMap(project["agent"])["reviewer_profile"])
+	assert.Equal(t, true, yamlMap(project["agent"])["auto_review"], "the team keeps auto review")
+	local, err := config.ReadSettingsFile(config.LocalSettingsPath(wf))
+	require.NoError(t, err)
+	assert.NotContains(t, yamlMap(local["agent"]), "reviewer_profile", "the local choice is dropped, so the team's shows through")
 	cfg, err := config.Load(wf)
 	require.NoError(t, err)
-	require.Len(t, cfg.Automations, 1)
-	assert.Equal(t, "tester", cfg.Automations[0].Profile)
+	assert.Equal(t, "coder", cfg.Agent.ReviewerProfile)
+}
+
+// Deleting the team's reviewer while the local file chose another drops it
+// from the project file; this machine keeps its own reviewer.
+func TestProfileDeleteOfTheTeamReviewerUnderALocalChoice(t *testing.T) {
+	wf := ppProject(t, `"reviewer_profile": "qa", `, "coder", "qa")
+	require.NoError(t, os.WriteFile(config.LocalSettingsPath(wf), []byte(`{"agent": {"reviewer_profile": "coder"}}`), 0o644))
+	a, _ := ppAdapter(t, wf)
+	require.NoError(t, a.DeleteProfile("qa"))
+	project, err := config.ReadSettingsFile(config.ProjectSettingsPath(wf))
+	require.NoError(t, err)
+	assert.NotContains(t, yamlMap(project["agent"]), "reviewer_profile")
+	cfg, err := config.Load(wf)
+	require.NoError(t, err)
+	assert.Equal(t, "coder", cfg.Agent.ReviewerProfile)
+	require.NoError(t, os.Rename(config.LocalSettingsPath(wf), config.LocalSettingsPath(wf)+".mine"))
+	_, err = config.Load(wf)
+	require.NoError(t, err, "a checkout without the local file loads")
+}
+
+// A rename that also disables the profile cannot carry the reviewer along
+// (the load refuses a disabled reviewer): it is dropped instead.
+func TestProfileRenameAndDisableDropsTheReviewer(t *testing.T) {
+	wf := ppProject(t, `"reviewer_profile": "qa", `, "coder", "qa")
+	a, _ := ppAdapter(t, wf)
+	require.NoError(t, a.UpsertProfile("tester", server.ProfileDef{Command: "claude", Enabled: false}, "qa"))
+	project, err := config.ReadSettingsFile(config.ProjectSettingsPath(wf))
+	require.NoError(t, err)
+	assert.NotContains(t, yamlMap(project["agent"]), "reviewer_profile")
+	_, err = config.Load(wf)
+	require.NoError(t, err)
+}
+
+// auto_review on in the user file, the reviewer only in the local file:
+// deleting it turns auto review off in the local file, this machine's own,
+// and the team's file is not written for it.
+func TestProfileDeleteTurnsOffAutoReviewOnThisMachineOnly(t *testing.T) {
+	wf := ppProject(t, "", "coder", "qa")
+	userFile := filepath.Join(t.TempDir(), "settings.jsonc")
+	require.NoError(t, os.WriteFile(userFile, []byte(`{"agent": {"auto_review": true}}`), 0o644))
+	t.Setenv(config.UserSettingsEnv, userFile)
+	require.NoError(t, os.WriteFile(config.LocalSettingsPath(wf), []byte(`{"agent": {"reviewer_profile": "qa"}}`), 0o644))
+	a, _ := ppAdapter(t, wf)
+	require.NoError(t, a.DeleteProfile("qa"))
+	project, err := config.ReadSettingsFile(config.ProjectSettingsPath(wf))
+	require.NoError(t, err)
+	assert.NotContains(t, yamlMap(project["agent"]), "auto_review")
+	assert.NotContains(t, yamlMap(project["agent"]), "reviewer_profile")
+	local, err := config.ReadSettingsFile(config.LocalSettingsPath(wf))
+	require.NoError(t, err)
+	assert.Equal(t, false, yamlMap(local["agent"])["auto_review"])
+	_, err = config.Load(wf)
+	require.NoError(t, err)
+}
+
+// agent.deps_analyzer_profile follows a rename and goes with a delete, in
+// the file and in the running config.
+func TestProfileRenameAndDeleteFollowTheDepsAnalyzer(t *testing.T) {
+	wf := ppProject(t, `"deps_analyzer_profile": "qa", `, "coder", "qa")
+	a, orch := ppAdapter(t, wf)
+	require.NoError(t, a.UpsertProfile("analyzer", server.ProfileDef{Command: "claude", Enabled: true}, "qa"))
+	project, err := config.ReadSettingsFile(config.ProjectSettingsPath(wf))
+	require.NoError(t, err)
+	assert.Equal(t, "analyzer", yamlMap(project["agent"])["deps_analyzer_profile"])
+	assert.Equal(t, "analyzer", orch.DepsAnalyzerProfileCfg())
+	_, err = config.Load(wf)
+	require.NoError(t, err)
+
+	require.NoError(t, a.DeleteProfile("analyzer"))
+	project, err = config.ReadSettingsFile(config.ProjectSettingsPath(wf))
+	require.NoError(t, err)
+	assert.NotContains(t, yamlMap(project["agent"]), "deps_analyzer_profile")
+	assert.Empty(t, orch.DepsAnalyzerProfileCfg())
+	_, err = config.Load(wf)
+	require.NoError(t, err)
+}
+
+// A refused save writes nothing: not the prompt files, and no folder for a
+// refused rename's new name.
+func TestRefusedProfileSaveWritesNoPromptFiles(t *testing.T) {
+	wf := ppProject(t, "", "coder")
+	dir := filepath.Dir(wf)
+	require.NoError(t, os.WriteFile(config.LocalSettingsPath(wf), []byte(`{"agent": {"profiles": {"coder": {"command": "claude --model haiku"}}}}`), 0o644))
+	soul := filepath.Join(dir, ".itervox", "agents", "coder", "SOUL.md")
+	before := readString(t, soul)
+	a, _ := ppAdapter(t, wf)
+	require.Error(t, a.UpsertProfile("coder", server.ProfileDef{Command: "claude --model sonnet", Enabled: true, Soul: "# rewritten\n", SoulSet: true}, "coder"))
+	assert.Equal(t, before, readString(t, soul), "the prompt file is untouched")
+	require.Error(t, a.UpsertProfile("dev", server.ProfileDef{Command: "claude --model haiku", Enabled: true}, "coder"))
+	assert.NoDirExists(t, filepath.Join(dir, ".itervox", "agents", "dev"))
+}
+
+// A user file holding two project-only keys can be repaired one unset at a
+// time: an unset adds nothing, so it is not checked.
+func TestConfigUnsetUserRepairsTwoProjectOnlyKeys(t *testing.T) {
+	home := t.TempDir()
+	userFile := filepath.Join(home, ".itervox", "settings.jsonc")
+	writeSettingsFile(t, userFile, `{"guardrails": {"enabled": false}, "sessions": {"tmux_control": true}}`)
+	t.Setenv(config.UserSettingsEnv, userFile)
+	t.Chdir(home)
+	for _, key := range []string{"guardrails.enabled", "sessions.tmux_control"} {
+		var out, errOut bytes.Buffer
+		require.Equal(t, 0, configCmd([]string{"unset", key, "--user"}, &out, &errOut), errOut.String())
+	}
+	wf := filepath.Join(t.TempDir(), "WORKFLOW.md")
+	require.NoError(t, os.WriteFile(wf, []byte(ppWorkflow), 0o644))
+	_, err := config.Load(wf)
+	assert.NoError(t, err)
+}
+
+// A reviewer only the user file names is not the project's to rewrite: a
+// rename or disable of it is refused rather than leave it naming a profile
+// that is gone or disabled.
+func TestProfileRenameRefusesAReviewerOnlyTheUserFileNames(t *testing.T) {
+	wf := ppProject(t, "", "coder", "qa")
+	userFile := filepath.Join(t.TempDir(), "settings.jsonc")
+	require.NoError(t, os.WriteFile(userFile, []byte(`{"agent": {"reviewer_profile": "qa"}}`), 0o644))
+	t.Setenv(config.UserSettingsEnv, userFile)
+	a, _ := ppAdapter(t, wf)
+	project := readString(t, config.ProjectSettingsPath(wf))
+	assert.ErrorContains(t, a.UpsertProfile("tester", server.ProfileDef{Command: "claude", Enabled: true}, "qa"), "change it there first")
+	assert.ErrorContains(t, a.UpsertProfile("qa", server.ProfileDef{Command: "claude", Enabled: false}, "qa"), "change it there first")
+	assert.Equal(t, project, readString(t, config.ProjectSettingsPath(wf)))
 }
