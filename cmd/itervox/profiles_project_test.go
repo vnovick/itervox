@@ -955,3 +955,39 @@ func TestProfileDeleteRefusesWhenTheTeamListWouldGiveAMissingReviewer(t *testing
 	assert.ErrorContains(t, b.DeleteProfile("qa"), config.ProjectSettingsPath(wf))
 	assert.Equal(t, project, readString(t, config.ProjectSettingsPath(wf)))
 }
+
+// The team's list is checked against the team's profiles: a profile only
+// this machine's local file declares does not count, so a delete that
+// would give the team that reviewer is refused, though this machine loads.
+func TestProfileDeleteRefusesWhenTheTeamListWouldGiveALocalOnlyProfile(t *testing.T) {
+	wf := ppProject(t, `"reviewer_profile": "qa", "reviewer_profiles": ["mine"], `, "coder", "qa")
+	testProfileFileFields(t, filepath.Dir(wf), "mine")
+	require.NoError(t, os.WriteFile(config.LocalSettingsPath(wf), []byte(`{"agent": {"profiles": {`+ppProfileJSON("mine")+`}}}`), 0o644))
+	a, _ := ppAdapter(t, wf)
+	project := readString(t, config.ProjectSettingsPath(wf))
+	assert.ErrorContains(t, a.DeleteProfile("qa"), `"mine"`)
+	assert.Equal(t, project, readString(t, config.ProjectSettingsPath(wf)))
+}
+
+// A blank reviewer_profile (" ") is kept as written by the load, which then
+// promotes no list entry: it gives no reviewer. Deleting the project's
+// reviewer under one in the user file turns this machine's auto review off,
+// though the team's list still gives the team a reviewer.
+func TestProfileDeleteUnderABlankUserReviewer(t *testing.T) {
+	wf := ppProject(t, `"reviewer_profile": "qa", "auto_review": true, "reviewer_profiles": ["coder"], `, "coder", "qa")
+	userFile := filepath.Join(t.TempDir(), "settings.jsonc")
+	require.NoError(t, os.WriteFile(userFile, []byte(`{"agent": {"reviewer_profile": " "}}`), 0o644))
+	t.Setenv(config.UserSettingsEnv, userFile)
+	a, _ := ppAdapter(t, wf)
+	require.NoError(t, a.DeleteProfile("qa"))
+	local, err := config.ReadSettingsFile(config.LocalSettingsPath(wf))
+	require.NoError(t, err)
+	assert.Equal(t, false, yamlMap(local["agent"])["auto_review"])
+	project, err := config.ReadSettingsFile(config.ProjectSettingsPath(wf))
+	require.NoError(t, err)
+	assert.Equal(t, true, yamlMap(project["agent"])["auto_review"], "the team's list still gives the team a reviewer")
+	require.NoError(t, probeConfigReload(wf))
+	t.Setenv(config.UserSettingsEnv, "off")
+	require.NoError(t, os.Rename(config.LocalSettingsPath(wf), config.LocalSettingsPath(wf)+".mine"))
+	require.NoError(t, probeConfigReload(wf), "the team's files load on their own")
+}

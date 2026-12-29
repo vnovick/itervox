@@ -236,9 +236,10 @@ var profileRefKeys = []string{"reviewer_profile", "deps_analyzer_profile"}
 // there leaves it). The user file is never written: a reference only it
 // makes, and WORKFLOW.md's legacy schedules section naming the profile, are
 // refused. A user-file value a removed reference used to hide, naming a
-// profile this project does not have enabled (valid reports which it has),
-// is hidden on this machine by the local file instead (set to "").
-func profileRefSettings(workflowPath string, refs profileRefs, valid func(string) bool) (project, local []setting, err error) {
+// profile this project does not have enabled (valid reports which this
+// machine has, teamValid which the team has), is hidden on this machine by
+// the local file instead (set to "").
+func profileRefSettings(workflowPath string, refs profileRefs, valid, teamValid func(string) bool) (project, local []setting, err error) {
 	front, projectData, err := projectLevelSettings(workflowPath)
 	if err != nil {
 		return nil, nil, err
@@ -346,7 +347,7 @@ func profileRefSettings(workflowPath string, refs profileRefs, valid func(string
 	// this machine's user list is hidden by the local file (an empty list),
 	// and a list the team's or the local file holds is refused.
 	if removedProject["reviewer_profile"] {
-		if promoted := effectiveReviewer(projectAfter); promoted != "" && !valid(promoted) {
+		if promoted := effectiveReviewer(projectAfter); promoted != "" && !teamValid(promoted) {
 			return nil, nil, fmt.Errorf("agent.reviewer_profiles in %s would give the project the reviewer %q, which it does not have enabled; change the list there first", listFile, promoted)
 		}
 	}
@@ -429,8 +430,16 @@ func reviewLeftWithout(layers ...map[string]any) bool {
 // config.Load reads it: agent.reviewer_profile, else the first entry of the
 // agent.reviewer_profiles list in effect (normalizeReviewerProfiles).
 func effectiveReviewer(layers ...map[string]any) string {
-	if v := effectiveAgentValue("reviewer_profile", layers...); v != "" {
-		return v
+	// The load keeps the string as written and promotes only for "": a
+	// blank one gives no reviewer and no promotion (strFieldValue).
+	raw := ""
+	for _, l := range layers {
+		if setsKey(l, "reviewer_profile") {
+			raw, _ = l["reviewer_profile"].(string)
+		}
+	}
+	if raw != "" {
+		return strings.TrimSpace(raw)
 	}
 	var list []any
 	for _, l := range layers {

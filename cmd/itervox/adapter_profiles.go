@@ -216,7 +216,7 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 	}
 	changesRefs := renamingProfile || refs.Disable
 	if changesRefs {
-		if projectRefs, localRefs, err = profileRefSettings(a.workflowPath, refs, profileUsable(finalProfiles)); err != nil {
+		if projectRefs, localRefs, err = profileRefSettings(a.workflowPath, refs, profileUsable(finalProfiles), a.teamProfileUsable(project, finalProfiles)); err != nil {
 			return err
 		}
 	}
@@ -398,7 +398,7 @@ func (a *orchestratorAdapter) DeleteProfile(name string) error {
 	// One save — see comment in UpsertProfile above for the transactional
 	// rationale.
 	refs := profileRefs{Old: name, Delete: true}
-	projectRefs, localRefs, err := profileRefSettings(a.workflowPath, refs, profileUsable(profiles))
+	projectRefs, localRefs, err := profileRefSettings(a.workflowPath, refs, profileUsable(profiles), a.teamProfileUsable(project, profiles))
 	if err != nil {
 		return err
 	}
@@ -457,6 +457,24 @@ func (a *orchestratorAdapter) followSavedReferences(refs profileRefs) {
 		if err := a.orch.SetDepsAnalyzerProfileCfg(nameDeps); err != nil {
 			slog.Error("settings: the running deps analyzer did not follow the profile save", "error", err)
 		}
+	}
+}
+
+// teamProfileUsable reports whether a name is a profile the team has
+// enabled after the save: one the project-level set declares (project:
+// WORKFLOW.md's front matter and the project settings file, with the save
+// applied) and does not disable there, or a pack's profile when the team's
+// own settings enable the packs. A profile only this machine's local or
+// user file declares is not the team's.
+func (a *orchestratorAdapter) teamProfileUsable(project map[string]any, running map[string]config.AgentProfile) func(string) bool {
+	teamPacks := a.cfg != nil && (a.cfg.PacksLayer == config.LayerProject || a.cfg.PacksLayer == config.LayerWorkflow) // load-time
+	return func(name string) bool {
+		if entry, ok := project[name]; ok && entry != nil {
+			enabled, set := yamlMap(entry)["enabled"].(bool)
+			return !set || enabled
+		}
+		p, ok := running[name]
+		return ok && teamPacks && p.Pack != "" && config.ProfileEnabled(p)
 	}
 }
 
