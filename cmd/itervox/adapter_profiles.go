@@ -207,12 +207,16 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 	delete(project, source)
 	project[name] = entry
 	var projectRefs, localRefs []setting
-	refs := profileRefs{Old: source, Disable: !def.Enabled}
+	// A profile that was already disabled has nothing naming it (the load
+	// refuses an enabled automation, reviewer or deps analyzer naming a
+	// disabled profile), so only a save that turns it off disables.
+	refs := profileRefs{Old: source, Disable: !def.Enabled && config.ProfileEnabled(existingProfile)}
 	if renamingProfile {
 		refs.New = name
 	}
-	if renamingProfile || !def.Enabled {
-		if projectRefs, localRefs, err = profileRefSettings(a.workflowPath, refs); err != nil {
+	changesRefs := renamingProfile || refs.Disable
+	if changesRefs {
+		if projectRefs, localRefs, err = profileRefSettings(a.workflowPath, refs, profileUsable(finalProfiles)); err != nil {
 			return err
 		}
 	}
@@ -229,10 +233,8 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 	if automationsChanged {
 		a.orch.SetAutomationsCfg(automations)
 	}
-	if renamingProfile || !def.Enabled {
-		if err := a.followSavedReferences(); err != nil {
-			return err
-		}
+	if changesRefs {
+		a.followSavedReferences(refs)
 	}
 	a.notify()
 	return nil
@@ -396,7 +398,7 @@ func (a *orchestratorAdapter) DeleteProfile(name string) error {
 	// One save — see comment in UpsertProfile above for the transactional
 	// rationale.
 	refs := profileRefs{Old: name, Delete: true}
-	projectRefs, localRefs, err := profileRefSettings(a.workflowPath, refs)
+	projectRefs, localRefs, err := profileRefSettings(a.workflowPath, refs, profileUsable(profiles))
 	if err != nil {
 		return err
 	}
@@ -407,9 +409,7 @@ func (a *orchestratorAdapter) DeleteProfile(name string) error {
 	if automationsChanged {
 		a.orch.SetAutomationsCfg(automations)
 	}
-	if err := a.followSavedReferences(); err != nil {
-		return err
-	}
+	a.followSavedReferences(refs)
 	a.notify()
 	return nil
 }
@@ -425,26 +425,46 @@ func persistProfileSave(path string, profiles map[string]any, projectRefs, local
 }
 
 // followSavedReferences sets the running agent.reviewer_profile,
-// agent.auto_review and agent.deps_analyzer_profile to what the settings
-// files give after a profile save rewrote the settings that name the
-// profile (profileRefSettings): each file's own value decides there, so
-// the running values are read back from the files, as the next reload
-// would load them, rather than guessed from the running ones.
-func (a *orchestratorAdapter) followSavedReferences() error {
-	cfg, err := config.Load(a.workflowPath)
-	if err == nil {
-		reviewer, autoReview := a.orch.ReviewerCfg()
-		if reviewer != cfg.Agent.ReviewerProfile || autoReview != cfg.Agent.AutoReview {
-			err = a.orch.SetReviewerCfg(cfg.Agent.ReviewerProfile, cfg.Agent.AutoReview)
+// agent.auto_review and agent.deps_analyzer_profile after a profile save
+// that renamed, deleted or turned off the profile refs.Old. Each file's own
+// value decides there (profileRefSettings), so the values are read back
+// from the files, as the next reload loads them. Where the files do not
+// load (a hand edit the watcher refused) or a value read back does not fit
+// the running profiles, the running values follow the profile by name
+// instead (refs.follow), which always fits them. The save is written by
+// now: this never fails it.
+func (a *orchestratorAdapter) followSavedReferences(refs profileRefs) {
+	reviewer, autoReview := a.orch.ReviewerCfg()
+	nameReviewer := refs.follow(reviewer)
+	nameAuto := autoReview && nameReviewer != ""
+	nameDeps := refs.follow(a.orch.DepsAnalyzerProfileCfg())
+	fileReviewer, fileAuto, fileDeps := nameReviewer, nameAuto, nameDeps
+	if cfg, err := config.Load(a.workflowPath); err != nil {
+		slog.Warn("settings: the saved settings do not load; the running reviewer and deps analyzer follow the profile by name until the next reload", "error", err)
+	} else {
+		fileReviewer, fileAuto, fileDeps = cfg.Agent.ReviewerProfile, cfg.Agent.AutoReview, cfg.Agent.DepsAnalyzerProfile
+	}
+	if err := a.orch.SetReviewerCfg(fileReviewer, fileAuto); err != nil {
+		slog.Warn("settings: the saved reviewer does not fit the running profiles; it follows the profile by name until the next reload",
+			"reviewer_profile", fileReviewer, "error", err)
+		if err := a.orch.SetReviewerCfg(nameReviewer, nameAuto); err != nil {
+			slog.Error("settings: the running reviewer did not follow the profile save", "error", err)
 		}
 	}
-	if err == nil && a.orch.DepsAnalyzerProfileCfg() != cfg.Agent.DepsAnalyzerProfile {
-		err = a.orch.SetDepsAnalyzerProfileCfg(cfg.Agent.DepsAnalyzerProfile)
+	if err := a.orch.SetDepsAnalyzerProfileCfg(fileDeps); err != nil {
+		slog.Warn("settings: the saved deps analyzer does not fit the running profiles; it follows the profile by name until the next reload",
+			"deps_analyzer_profile", fileDeps, "error", err)
+		if err := a.orch.SetDepsAnalyzerProfileCfg(nameDeps); err != nil {
+			slog.Error("settings: the running deps analyzer did not follow the profile save", "error", err)
+		}
 	}
-	if err != nil {
-		slog.Error("settings: the saved reviewer or deps-analyzer settings were not applied to the running config; "+
-			"the files and the running config disagree until the next reload", "error", err)
-		return err
+}
+
+// profileUsable reports, for a profile set, whether a name is an enabled
+// profile in it.
+func profileUsable(profiles map[string]config.AgentProfile) func(string) bool {
+	return func(name string) bool {
+		p, ok := profiles[name]
+		return ok && config.ProfileEnabled(p)
 	}
-	return nil
 }

@@ -187,8 +187,8 @@ func profileEntryFor(workflowPath, source string, base any, existing, next confi
 
 // profileRefs is what a profile save does to the settings that name the
 // profile Old: renamed (to New), deleted (Delete: the automations naming it
-// are removed) or disabled (Disable: they are disabled), a rename and a
-// disable together.
+// are removed) or turned off (Disable, only for a profile that was enabled:
+// they are disabled), a rename and a disable together.
 type profileRefs struct {
 	Old, New        string
 	Delete, Disable bool
@@ -199,6 +199,20 @@ func (r profileRefs) rename() bool { return r.New != "" && r.New != r.Old }
 // drop says the profile is gone afterwards, or disabled: a reference to it
 // cannot follow it.
 func (r profileRefs) drop() bool { return r.Delete || r.Disable }
+
+// follow is what the save makes of a reference v: the new name when it
+// names the profile and the profile is renamed and stays enabled, "" when
+// it names the profile otherwise, else v.
+func (r profileRefs) follow(v string) string {
+	switch {
+	case v != r.Old:
+		return v
+	case r.rename() && !r.drop():
+		return r.New
+	default:
+		return ""
+	}
+}
 
 // profileRefKeys are the agent settings that name one profile.
 var profileRefKeys = []string{"reviewer_profile", "deps_analyzer_profile"}
@@ -221,8 +235,10 @@ var profileRefKeys = []string{"reviewer_profile", "deps_analyzer_profile"}
 // The project file stands for WORKFLOW.md's front matter too (a key written
 // there leaves it). The user file is never written: a reference only it
 // makes, and WORKFLOW.md's legacy schedules section naming the profile, are
-// refused.
-func profileRefSettings(workflowPath string, refs profileRefs) (project, local []setting, err error) {
+// refused. A user-file value a removed reference used to hide, naming a
+// profile this project does not have enabled (valid reports which it has),
+// is hidden on this machine by the local file instead (set to "").
+func profileRefSettings(workflowPath string, refs profileRefs, valid func(string) bool) (project, local []setting, err error) {
 	front, projectData, err := projectLevelSettings(workflowPath)
 	if err != nil {
 		return nil, nil, err
@@ -243,23 +259,27 @@ func profileRefSettings(workflowPath string, refs profileRefs) (project, local [
 	}
 	// agent.reviewer_profiles (the reviewer chain) is load-time: the running
 	// chain cannot follow a rewrite, so a list naming the profile is changed
-	// by hand first (the edit reloads).
+	// by hand first (the edit reloads). The lists checked are the ones that
+	// apply: the team's (the project file's, else the front matter's), this
+	// machine's local one, and the user file's when neither sets one.
+	listFile := workflowPath
+	if setsKey(yamlMap(projectData["agent"]), "reviewer_profiles") {
+		listFile = config.ProjectSettingsPath(workflowPath)
+	}
+	userList := setsKey(yamlMap(userData["agent"]), "reviewer_profiles") &&
+		!setsKey(yamlMap(projectLevel["agent"]), "reviewer_profiles") && !setsKey(yamlMap(localData["agent"]), "reviewer_profiles")
 	for _, layer := range []struct {
-		data map[string]any
-		path string
+		data    map[string]any
+		path    string
+		applies bool
 	}{
-		{projectData, config.ProjectSettingsPath(workflowPath)},
-		{front, workflowPath},
-		{localData, localPath},
+		{projectLevel, listFile, true},
+		{localData, localPath, true},
+		{userData, userPath, userList},
 	} {
-		if listNames(yamlMap(layer.data["agent"])["reviewer_profiles"], refs.Old) {
+		if layer.applies && listNames(yamlMap(layer.data["agent"])["reviewer_profiles"], refs.Old) {
 			return nil, nil, fmt.Errorf("agent.reviewer_profiles in %s names profile %q; remove it from the list there first", layer.path, refs.Old)
 		}
-	}
-	_, projectLevelList := yamlMap(projectLevel["agent"])["reviewer_profiles"]
-	_, localList := yamlMap(localData["agent"])["reviewer_profiles"]
-	if !projectLevelList && !localList && listNames(yamlMap(userData["agent"])["reviewer_profiles"], refs.Old) {
-		return nil, nil, fmt.Errorf("agent.reviewer_profiles in %s names profile %q; remove it from the list there first", userPath, refs.Old)
 	}
 
 	// Automations: a file sets the whole list.
@@ -285,6 +305,7 @@ func profileRefSettings(workflowPath string, refs profileRefs) (project, local [
 
 	// The settings naming the profile, in each file's own value.
 	projectAfter, localAfter := agentCopy(projectLevel), agentCopy(localData)
+	removed := map[string]bool{}
 	for _, layer := range []struct {
 		agent map[string]any
 		out   *[]setting
@@ -299,14 +320,22 @@ func profileRefSettings(workflowPath string, refs profileRefs) (project, local [
 				*layer.out = append(*layer.out, setting{Key: "agent." + key, Value: refs.New})
 			} else {
 				delete(layer.agent, key)
+				removed[key] = true
 				*layer.out = append(*layer.out, setting{Key: "agent." + key, Value: nil})
 			}
 		}
 	}
 	userAgent := yamlMap(userData["agent"])
 	for _, key := range profileRefKeys {
-		if effectiveAgentValue(key, userAgent, projectAfter, localAfter) == refs.Old {
+		value := effectiveAgentValue(key, userAgent, projectAfter, localAfter)
+		switch {
+		case value == refs.Old:
 			return nil, nil, fmt.Errorf("agent.%s names %q in %s; change it there first", key, refs.Old, userPath)
+		case removed[key] && value != "" && !valid(value) && !setsKey(projectAfter, key) && !setsKey(localAfter, key):
+			// The user file's value, which the removed one hid, names a
+			// profile this project does not have: this machine hides it.
+			localAfter[key] = ""
+			local = append(local, setting{Key: "agent." + key, Value: ""})
 		}
 	}
 
@@ -320,6 +349,13 @@ func profileRefSettings(workflowPath string, refs profileRefs) (project, local [
 		local = append(local, setting{Key: "agent.auto_review", Value: false})
 	}
 	return dedupeSettings(project), dedupeSettings(local), nil
+}
+
+// setsKey reports whether settings data sets key to a value (a null sets
+// nothing: the merge skips it).
+func setsKey(m map[string]any, key string) bool {
+	v, ok := m[key]
+	return ok && v != nil
 }
 
 // listNames reports whether a settings list value holds name (trimmed).

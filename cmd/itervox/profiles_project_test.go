@@ -809,3 +809,88 @@ func TestConfigUnsetUserRepairsTwoProjectOnlyKeysInAProject(t *testing.T) {
 	assert.Equal(t, 1, configCmd([]string{"set", "agent.max_turns", "7"}, &out, &errOut))
 	assert.Equal(t, project, readString(t, config.ProjectSettingsPath(wf)))
 }
+
+// The files are written before the running values are read back: when the
+// saved files do not load (here a user file the load refuses), the save
+// still succeeds and the running reviewer follows the profile by name.
+func TestProfileRenameSucceedsWhenTheSavedFilesDoNotLoad(t *testing.T) {
+	wf := ppProject(t, `"reviewer_profile": "qa", "deps_analyzer_profile": "qa", `, "coder", "qa")
+	a, orch := ppAdapter(t, wf)
+	notified := 0
+	a.notify = func() { notified++ }
+	userFile := filepath.Join(t.TempDir(), "settings.jsonc")
+	require.NoError(t, os.WriteFile(userFile, []byte(`{"guardrails": {"enabled": false}}`), 0o644))
+	t.Setenv(config.UserSettingsEnv, userFile)
+	require.NoError(t, a.UpsertProfile("tester", server.ProfileDef{Command: "claude", Enabled: true}, "qa"))
+	reviewer, _ := orch.ReviewerCfg()
+	assert.Equal(t, "tester", reviewer)
+	assert.Equal(t, "tester", orch.DepsAnalyzerProfileCfg())
+	assert.Equal(t, 1, notified)
+}
+
+// Deleting the project's reviewer can uncover the user file's, which may
+// name a profile this project does not have: this machine's local file
+// hides it (and turns the user's auto review off here), so this machine's
+// next reload still loads. A user value that nothing removed uncovered is
+// left alone.
+func TestProfileDeleteHidesAUserValueThisProjectLacks(t *testing.T) {
+	wf := ppProject(t, `"reviewer_profile": "qa", "deps_analyzer_profile": "qa", `, "coder", "qa", "other")
+	userFile := filepath.Join(t.TempDir(), "settings.jsonc")
+	require.NoError(t, os.WriteFile(userFile, []byte(`{"agent": {"reviewer_profile": "elsewhere", "auto_review": true, "deps_analyzer_profile": "elsewhere"}}`), 0o644))
+	t.Setenv(config.UserSettingsEnv, userFile)
+	a, orch := ppAdapter(t, wf)
+	require.NoError(t, a.DeleteProfile("qa"))
+	local, err := config.ReadSettingsFile(config.LocalSettingsPath(wf))
+	require.NoError(t, err)
+	agent := yamlMap(local["agent"])
+	assert.Equal(t, "", agent["reviewer_profile"])
+	assert.Equal(t, "", agent["deps_analyzer_profile"])
+	assert.Equal(t, false, agent["auto_review"])
+	project, err := config.ReadSettingsFile(config.ProjectSettingsPath(wf))
+	require.NoError(t, err)
+	assert.NotContains(t, yamlMap(project["agent"]), "reviewer_profile")
+	require.NoError(t, probeConfigReload(wf))
+	reviewer, auto := orch.ReviewerCfg()
+	assert.Equal(t, []any{"", false, ""}, []any{reviewer, auto, orch.DepsAnalyzerProfileCfg()})
+
+	// Already in effect before the save, nothing uncovered it: left alone.
+	other := ppProject(t, "", "coder", "spare")
+	t.Setenv(config.UserSettingsEnv, userFile)
+	b, _ := ppAdapter(t, other)
+	require.NoError(t, b.DeleteProfile("spare"))
+	assert.NoFileExists(t, config.LocalSettingsPath(other))
+}
+
+// Only the reviewer lists that apply refuse a change: a list a higher
+// layer's list replaces does not, and a null in the local file sets no list,
+// so the user file's list still applies.
+func TestReviewerListRefusalOnlyForListsThatApply(t *testing.T) {
+	wf := ppProject(t, `"reviewer_profiles": ["coder"], `, "coder", "qa")
+	withList := strings.Replace(ppWorkflow, "agent:\n  command: claude\n", "agent:\n  command: claude\n  reviewer_profiles: [qa]\n", 1)
+	require.NotEqual(t, ppWorkflow, withList)
+	require.NoError(t, os.WriteFile(wf, []byte(withList), 0o644))
+	a, _ := ppAdapter(t, wf)
+	require.NoError(t, a.DeleteProfile("qa"), "the front matter's list is replaced by the project file's")
+	require.NoError(t, probeConfigReload(wf))
+
+	nulled := ppProject(t, "", "coder", "qa")
+	userFile := filepath.Join(t.TempDir(), "settings.jsonc")
+	require.NoError(t, os.WriteFile(userFile, []byte(`{"agent": {"reviewer_profiles": ["qa"]}}`), 0o644))
+	t.Setenv(config.UserSettingsEnv, userFile)
+	require.NoError(t, os.WriteFile(config.LocalSettingsPath(nulled), []byte(`{"agent": {"reviewer_profiles": null}}`), 0o644))
+	b, _ := ppAdapter(t, nulled)
+	assert.ErrorContains(t, b.DeleteProfile("qa"), userFile)
+}
+
+// A profile that was already disabled has nothing naming it that a save
+// must change, so editing it is never refused by a reviewer list.
+func TestEditingADisabledProfileIsNotRefusedByAReviewerList(t *testing.T) {
+	wf := ppProject(t, `"reviewer_profile": "coder", "reviewer_profiles": ["qa", "coder"], `, "coder", "qa")
+	project := readString(t, config.ProjectSettingsPath(wf))
+	disabled := strings.Replace(project, `"qa": {"command": "claude",`, `"qa": {"command": "claude", "enabled": false,`, 1)
+	require.NotEqual(t, project, disabled)
+	require.NoError(t, os.WriteFile(config.ProjectSettingsPath(wf), []byte(disabled), 0o644))
+	a, _ := ppAdapter(t, wf)
+	require.NoError(t, a.UpsertProfile("qa", server.ProfileDef{Command: "claude --model haiku", Enabled: false}, "qa"))
+	assert.ErrorContains(t, a.DeleteProfile("qa"), "agent.reviewer_profiles", "a delete still changes the chain")
+}

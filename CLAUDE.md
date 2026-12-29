@@ -1066,8 +1066,11 @@ front-matter key is reported as a conflict.
   local or user file declares, a changed field one of them sets, a profile
   no file holds, a reference only the user file makes, a legacy `schedules`
   section or an `agent.reviewer_profiles` list (load-time, not a cfgMu field)
-  naming the profile. The running reviewer, auto_review and deps analyzer are
-  then read back from the files (`followSavedReferences`). `itervox models refresh` writes the
+  naming the profile; a user-file value a removed reference uncovers, naming
+  a profile the project lacks, is hidden by the local file. The running
+  reviewer, auto_review and deps analyzer are then read back from the files
+  (`followSavedReferences`; by name where the files do not load: a written
+  save never fails). `itervox models refresh` writes the
   layer holding the list. `workflow.ProfilesSetting` is a profile's settings
   form; there is no WORKFLOW.md profiles writer. Readers that need only the
   merged settings use `config.MergedSettings` (no prompt file read;
