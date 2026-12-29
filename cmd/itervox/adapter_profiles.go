@@ -181,23 +181,20 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 		reviewerChanged = true
 	}
 
-	// Persist profiles + automations + reviewer config in ONE save: a single
-	// atomic rewrite of WORKFLOW.md (the profiles block), after the settings
-	// file write it is transactional with (persistSettings, #239). Previously this issued up to four sequential
-	// writes; a SIGKILL or atomicfs failure between them could leave the file
-	// referencing a renamed profile that the profiles block had not yet been
-	// updated to declare. ApplyAndWriteFrontMatter composes mutators against one
-	// in-memory copy of frontLines and writes once.
-	mutators := []workflow.Mutator{
-		workflow.MutateProfilesBlock(profilesToEntries(finalProfiles)),
-	}
-	var saved []setting
+	// Persist profiles + automations + reviewer config in ONE save: one
+	// atomic write of the settings file (agent.profiles is a settings key,
+	// like the automations and the reviewer it rides with), then the same
+	// keys leave WORKFLOW.md (persistSettings, #239). Previously this issued
+	// up to four sequential writes; a SIGKILL or atomicfs failure between them
+	// could leave a file referencing a renamed profile that the profiles had
+	// not yet been updated to declare.
+	saved := []setting{profilesSettingFor(finalProfiles)}
 	if automationsChanged {
 		// #239: automations live in the settings file; they ride in the
 		// same save as the profiles block.
 		saved = append(saved, setting{Key: "automations", Value: automationsSetting(automationconfig.DefinitionsFromConfigs(automations))})
 	}
-	if err := persistProfileSave(a.workflowPath, mutators, saved, reviewerChanged, reviewerProfile, autoReview); err != nil {
+	if err := persistProfileSave(a.workflowPath, saved, reviewerChanged, reviewerProfile, autoReview); err != nil {
 		return err
 	}
 	a.orch.SetProfilesCfg(finalProfiles)
@@ -363,18 +360,15 @@ func (a *orchestratorAdapter) DeleteProfile(name string) error {
 		autoReview = false
 		reviewerChanged = true
 	}
-	// Single atomic rewrite — see comment in UpsertProfile above for the
-	// transactional rationale.
-	mutators := []workflow.Mutator{
-		workflow.MutateProfilesBlock(profilesToEntries(profiles)),
-	}
-	var saved []setting
+	// One save — see comment in UpsertProfile above for the transactional
+	// rationale.
+	saved := []setting{profilesSettingFor(profiles)}
 	if automationsChanged {
 		// #239: automations live in the settings file; they ride in the
 		// same save as the profiles block.
 		saved = append(saved, setting{Key: "automations", Value: automationsSetting(automationconfig.DefinitionsFromConfigs(automations))})
 	}
-	if err := persistProfileSave(a.workflowPath, mutators, saved, reviewerChanged, reviewerProfile, autoReview); err != nil {
+	if err := persistProfileSave(a.workflowPath, saved, reviewerChanged, reviewerProfile, autoReview); err != nil {
 		return err
 	}
 	a.orch.SetProfilesCfg(profiles)
@@ -402,12 +396,15 @@ func (a *orchestratorAdapter) DeleteProfile(name string) error {
 // the keys to clear them) would let a reviewer the dashboard saved to the
 // settings file show through again at the next load, naming a profile that
 // no longer exists.
-func persistProfileSave(path string, mutators []workflow.Mutator, saved []setting, reviewerChanged bool, reviewerProfile string, autoReview bool) error {
+func persistProfileSave(path string, saved []setting, reviewerChanged bool, reviewerProfile string, autoReview bool) error {
 	if reviewerChanged {
 		saved = append(saved, reviewerSettings(reviewerProfile, autoReview)...)
 	}
-	if len(saved) > 0 {
-		return persistSettings(path, saved, mutators...)
-	}
-	return workflow.ApplyAndWriteFrontMatter(path, mutators...)
+	return persistSettings(path, saved)
+}
+
+// profilesSettingFor is the agent.profiles setting a profile save writes:
+// every profile but a pack's (packs are never written into the project).
+func profilesSettingFor(profiles map[string]config.AgentProfile) setting {
+	return setting{Key: "agent.profiles", Value: workflow.ProfilesSetting(profilesToEntries(profiles))}
 }

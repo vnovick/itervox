@@ -123,7 +123,11 @@ func migrateWorkflowToSchema2Locked(workflowPath string, force bool, now time.Ti
 		effectiveAgent = yamlMap(merged["agent"])
 	}
 	depsAnalyzerFieldUnset := strings.TrimSpace(yamlString(effectiveAgent["deps_analyzer_profile"])) == ""
-	depsAnalyzerProfileMissing := yamlMap(profiles[initDepsAnalyzerProfileName]) == nil
+	// The profiles are a settings key too: a first migration or a profile
+	// save puts them in the settings file, so the merged layers say whether
+	// the deps-analyzer profile exists.
+	mergedProfiles := yamlMap(effectiveAgent["profiles"])
+	depsAnalyzerProfileMissing := yamlMap(mergedProfiles[initDepsAnalyzerProfileName]) == nil
 	needsDepsAnalyzerScaffold := depsAnalyzerFieldUnset || depsAnalyzerProfileMissing
 	// Schema 2 requires a command on every profile that is not built in; a
 	// legacy profile with only a prompt has none (see legacyProfileCommand).
@@ -137,8 +141,11 @@ func migrateWorkflowToSchema2Locked(workflowPath string, force bool, now time.Ti
 	// the caller can decide whether to re-run with --force after reading the
 	// reviewer profile's INSTRUCTIONS.md.
 	// #204: workflows from before guardrails get the block written out with
-	// its defaults, so the operator sees (and can edit) what applies.
+	// its defaults, so the operator sees (and can edit) what applies. Since
+	// guardrails is a settings section, a project settings file that sets it
+	// counts too (the settings move takes an added block there).
 	_, hasGuardrails := doc["guardrails"]
+	hasGuardrails = hasGuardrails || projectSettingsSet(workflowPath, "guardrails")
 	needsRewrite := inlinePromptSeen || (legacyReviewerPromptSeen && force) || needsDepsAnalyzerScaffold || len(missingCommands) > 0
 	if version == config.LatestWorkflowSchemaVersion && !needsRewrite {
 		if legacyReviewerPromptSeen {
@@ -231,8 +238,7 @@ func migrateWorkflowToSchema2Locked(workflowPath string, force bool, now time.Ti
 			profiles = make(map[string]any)
 			agent["profiles"] = profiles
 		}
-		profilesNode := yamlNodeEnsureMap(agentNode, "profiles")
-		runner := detectMigrationRunner(profiles)
+		runner := detectMigrationRunner(mergedProfiles)
 		if depsAnalyzerProfileMissing {
 			command, backend := initProfileCommand(runner)
 			soulRel := filepath.ToSlash(filepath.Join(".itervox", "agents", initDepsAnalyzerProfileName, "SOUL.md"))
@@ -242,15 +248,26 @@ func migrateWorkflowToSchema2Locked(workflowPath string, force bool, now time.Ti
 				"soul_file":         soulRel,
 				"instructions_file": instructionsRel,
 			}
-			depsNode := yamlNodeEnsureMap(profilesNode, initDepsAnalyzerProfileName)
-			yamlNodeSet(depsNode, "command", yamlStringNode(command))
 			if backend != "" {
 				depsEntry["backend"] = backend
-				yamlNodeSet(depsNode, "backend", yamlStringNode(backend))
 			}
-			yamlNodeSet(depsNode, "soul_file", yamlStringNode(soulRel))
-			yamlNodeSet(depsNode, "instructions_file", yamlStringNode(instructionsRel))
-			profiles[initDepsAnalyzerProfileName] = depsEntry
+			if layer := projectSettingsLayerSetting(workflowPath, "agent.profiles"); layer != "" {
+				// The profiles live in a settings file: the scaffold joins
+				// them there (one in WORKFLOW.md would conflict with it).
+				if err := config.SetSetting(layer, "agent.profiles."+initDepsAnalyzerProfileName, depsEntry); err != nil {
+					return result, err
+				}
+			} else {
+				profilesNode := yamlNodeEnsureMap(agentNode, "profiles")
+				depsNode := yamlNodeEnsureMap(profilesNode, initDepsAnalyzerProfileName)
+				yamlNodeSet(depsNode, "command", yamlStringNode(command))
+				if backend != "" {
+					yamlNodeSet(depsNode, "backend", yamlStringNode(backend))
+				}
+				yamlNodeSet(depsNode, "soul_file", yamlStringNode(soulRel))
+				yamlNodeSet(depsNode, "instructions_file", yamlStringNode(instructionsRel))
+				profiles[initDepsAnalyzerProfileName] = depsEntry
+			}
 			if err := writeDepsAnalyzerProfileFiles(workflowPath, runner); err != nil {
 				return result, err
 			}
@@ -732,4 +749,23 @@ func containsLine(lines []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// projectSettingsSet reports whether the project or local settings file of
+// workflowPath sets key.
+func projectSettingsSet(workflowPath, key string) bool {
+	return projectSettingsLayerSetting(workflowPath, key) != ""
+}
+
+// projectSettingsLayerSetting is the path of the highest of the local and
+// project settings files of workflowPath that sets key, "" when neither does
+// (a file that does not parse counts as not setting it; the load reports
+// it).
+func projectSettingsLayerSetting(workflowPath, key string) string {
+	for _, path := range []string{config.LocalSettingsPath(workflowPath), config.ProjectSettingsPath(workflowPath)} {
+		if data, err := config.ReadSettingsFile(path); err == nil && config.SettingsDataSets(data, key) {
+			return path
+		}
+	}
+	return ""
 }

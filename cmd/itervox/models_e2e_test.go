@@ -20,14 +20,15 @@ import (
 //  3. Drive the SAME function the `itervox models refresh` CLI subcommand
 //     invokes (mergeAvailableModelsIntoWorkflow + ListClaudeModels +
 //     ListCodexModels).
-//  4. Read the resulting WORKFLOW.md and assert the discovered IDs are
-//     present.
+//  4. Read the resulting project settings file (agent.available_models is
+//     a settings key) and assert the discovered IDs are present there and
+//     the old block is gone from WORKFLOW.md.
 //
 // This catches integration breaks that the unit tests of either layer
-// (the discovery client OR the YAML mutator) would miss in isolation —
+// (the discovery client OR the settings writer) would miss in isolation —
 // e.g. a regression in the env-override seam, a change in the response
-// shape that the mutator no longer accepts, or a YAML serialisation
-// that drops one of the discovered models.
+// shape that the writer no longer accepts, or a serialisation that drops
+// one of the discovered models.
 func TestE2E_ModelsRefreshAgainstFakeAPIs(t *testing.T) {
 	// Fake Anthropic: returns one new sonnet + one opus that don't exist
 	// in DefaultClaudeModels so we can distinguish API hits from fallback.
@@ -113,29 +114,39 @@ server:
 		t.Errorf("legacy codex ID should have been replaced; got %v", merged["codex"])
 	}
 
-	// Assertions on the on-disk WORKFLOW.md (the operator's source of truth).
+	// Assertions on the on-disk project settings file (the operator's source
+	// of truth: agent.available_models is a settings key, so the refresh
+	// writes it there and takes the seeded block out of WORKFLOW.md).
+	saved := settingsAvailableModels(t, wf)
+	savedClaude, savedCodex := idSet(saved["claude"]), idSet(saved["codex"])
+	for _, want := range []string{"claude-sonnet-5-0-future", "claude-opus-5-0-future"} {
+		if !savedClaude[want] {
+			t.Errorf("settings file missing claude model %q; got %v", want, saved["claude"])
+		}
+	}
+	for _, want := range []string{"gpt-5.5-codex-future", "gpt-5.6-codex-future"} {
+		if !savedCodex[want] {
+			t.Errorf("settings file missing codex model %q; got %v", want, saved["codex"])
+		}
+	}
+	if savedClaude["claude-sonnet-4-6"] || savedCodex["gpt-5.1-codex"] {
+		t.Errorf("settings file still lists a replaced model; got %v", saved)
+	}
 	data, err := os.ReadFile(wf)
 	if err != nil {
 		t.Fatal(err)
 	}
 	content := string(data)
-	for _, want := range []string{
-		"claude-sonnet-5-0-future",
-		"claude-opus-5-0-future",
-		"gpt-5.5-codex-future",
-		"gpt-5.6-codex-future",
-		"# Prompt body", // body survived
-	} {
-		if !strings.Contains(content, want) {
-			t.Errorf("WORKFLOW.md missing %q; got:\n%s", want, content)
-		}
+	if !strings.Contains(content, "# Prompt body") {
+		t.Errorf("WORKFLOW.md body lost; got:\n%s", content)
 	}
 	for _, gone := range []string{
+		"available_models",
 		"claude-sonnet-4-6",
 		"gpt-5.1-codex",
 	} {
 		if strings.Contains(content, gone) {
-			t.Errorf("WORKFLOW.md still contains replaced %q; got:\n%s", gone, content)
+			t.Errorf("WORKFLOW.md still contains %q; got:\n%s", gone, content)
 		}
 	}
 }

@@ -192,6 +192,7 @@ Fix {{ issue.identifier }}.
 	assert.Contains(t, report, "Itervox (schema 0) workflow")
 	assert.Contains(t, report, "agent.not_a_setting: Itervox does not read it")
 	assert.Contains(t, report, "Profile coder: prompt files")
+	assert.NotContains(t, readString(t, path), "Guardrails (#204)", "the guardrails block moved, so its comment is not left behind in WORKFLOW.md")
 
 	instructions, err := os.ReadFile(filepath.Join(dir, ".itervox", "agents", "coder", "INSTRUCTIONS.md"))
 	require.NoError(t, err)
@@ -200,12 +201,19 @@ Fix {{ issue.identifier }}.
 	require.NoError(t, err)
 	assert.Equal(t, 2, settings["agent"].(map[string]any)["max_concurrent_agents"])
 	assert.Equal(t, true, settings["workspace"].(map[string]any)["auto_clear"])
+	assert.Equal(t, map[string]any{
+		"command":           "claude",
+		"soul_file":         ".itervox/agents/coder/SOUL.md",
+		"instructions_file": ".itervox/agents/coder/INSTRUCTIONS.md",
+	}, settingsProfile(t, path, "coder"), "the profiles move to the settings file, where the Agents page writes them; the prompt is in the prompt files")
 	wf, err := workflow.Load(path)
 	require.NoError(t, err)
-	assert.Contains(t, wf.Config["agent"], "profiles", "profiles stay in WORKFLOW.md for the Agents page")
+	assert.NotContains(t, wf.Config["agent"], "profiles")
 	assert.NotContains(t, wf.Config["agent"], "max_concurrent_agents")
-	_, err = config.Load(path)
+	cfg, err := config.Load(path)
 	require.NoError(t, err)
+	require.Contains(t, cfg.Agent.Profiles, "coder")
+	assert.Contains(t, cfg.Agent.Profiles["coder"].Instructions, "Write the code.")
 
 	// A second import refuses to overwrite the backup.
 	require.Equal(t, 1, importCmd([]string{path}, time.Unix(0, 0), &out, &errOut))

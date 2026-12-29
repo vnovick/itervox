@@ -117,6 +117,9 @@ func Explain(workflowPath string) ([]Setting, error) {
 	if err := checkLocalOnlyAgentKeys(wf.Config, layers); err != nil {
 		return nil, err
 	}
+	if err := checkProjectOnlyKeys(layers); err != nil {
+		return nil, err
+	}
 	merged, sources := mergeLayers(wf.Config, layers)
 	wf.Config = merged
 
@@ -192,8 +195,12 @@ var effectiveValues = map[string]func(*Config) any{
 		}
 		return *c.Server.Port
 	},
-	"server.allow_unauthenticated":              func(c *Config) any { return c.Server.AllowUnauthenticatedLAN },
-	"server.allowed_hosts":                      func(c *Config) any { return c.Server.AllowedHosts },
+	"server.allow_unauthenticated": func(c *Config) any { return c.Server.AllowUnauthenticatedLAN },
+	"server.allowed_hosts":         func(c *Config) any { return c.Server.AllowedHosts },
+	// The built-in lists apply when the key is unset, after the read.
+	"guardrails.approval_commands":              func(c *Config) any { return guardrailApprovalsValue(c.Guardrails) },
+	"guardrails.lanes.human":                    func(c *Config) any { return c.Guardrails.Lanes.Human },
+	"guardrails.lanes.second_opinion":           func(c *Config) any { return c.Guardrails.Lanes.SecondOpinion },
 	"server.allowed_origins":                    func(c *Config) any { return c.Server.AllowedOrigins },
 	"dependencies.confidence_threshold":         func(c *Config) any { return c.Dependencies.ConfidenceThreshold },
 	"dependencies.ordering":                     func(c *Config) any { return c.Dependencies.Ordering },
@@ -389,4 +396,21 @@ func redactURL(s string) string {
 
 func isZero(v any) bool {
 	return v == nil || reflect.ValueOf(v).IsZero()
+}
+
+// guardrailApprovalsValue is guardrails.approval_commands as in effect: the
+// plain patterns, then each environment-scoped entry as {match, when_env}.
+func guardrailApprovalsValue(g GuardrailsConfig) []any {
+	out := make([]any, 0, len(g.ApprovalCommands)+len(g.EnvApprovalCommands))
+	for _, p := range g.ApprovalCommands {
+		out = append(out, p)
+	}
+	for _, e := range g.EnvApprovalCommands {
+		env := make(map[string]any, len(e.WhenEnv))
+		for k, v := range e.WhenEnv {
+			env[k] = v
+		}
+		out = append(out, map[string]any{"match": e.Match, "when_env": env})
+	}
+	return out
 }

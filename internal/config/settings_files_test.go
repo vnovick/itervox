@@ -42,11 +42,11 @@ func TestLoadReportsTheSettingsFilesItRead(t *testing.T) {
 // #245: a settings file whose section has the wrong shape names the line,
 // as a syntax error already does, so the reload error points at the edit.
 func TestSettingsSectionErrorNamesTheLine(t *testing.T) {
-	wf := layeredProject(t, "", "", "{\n  \"agent\": {},\n  \"guardrails\": {}\n}\n")
+	wf := layeredProject(t, "", "", "{\n  \"agent\": {},\n  \"itervox_schema_version\": 2\n}\n")
 	_, err := config.Load(wf)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), config.ProjectSettingsPath(wf))
-	assert.Contains(t, err.Error(), `line 3: "guardrails" cannot be set here`)
+	assert.Contains(t, err.Error(), `line 3: "itervox_schema_version" cannot be set here`)
 
 	require.NoError(t, os.WriteFile(config.ProjectSettingsPath(wf), []byte("{\n\n  \"agent\": 5\n}\n"), 0o644))
 	_, err = config.Load(wf)

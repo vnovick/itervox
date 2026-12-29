@@ -169,13 +169,18 @@ this guide is for projects created before that.
 
 ### What stays in WORKFLOW.md
 
-- The body (the prompt template) and `itervox_schema_version`.
-- The sections that are not layered: `guardrails`, `sessions`, `pr_events`.
-- `agent.profiles` (the profile editor writes them there),
-  `agent.available_models` (`itervox models refresh` writes it there unless a
-  settings file sets it) and the legacy `agent.reviewer_prompt` (which
-  `itervox init --update --force` moves into the reviewer's `INSTRUCTIONS.md`).
+- The body (the prompt template) and `itervox_schema_version`. The prompt can
+  move too: set `agent.prompt_file` to a Markdown file (relative to the
+  project folder), move the body's text into it, and empty the body.
+- The legacy `agent.reviewer_prompt` (which `itervox init --update --force`
+  moves into the reviewer's `INSTRUCTIONS.md`).
 - A key holding an inline secret (see below).
+
+Everything else moves, the profiles (`agent.profiles`), the model lists
+(`agent.available_models`) and the `guardrails`, `sessions` and `pr_events`
+sections included (since 0.3.5; before it they stayed in the front matter).
+The profile editor and `itervox models refresh` write the settings file from
+then on.
 
 ### Secrets
 
@@ -221,9 +226,8 @@ pass `--force`.
 
 ### A key stayed in WORKFLOW.md
 
-It holds an inline secret, or it is one of the keys that live there
-(`agent.profiles`, `agent.available_models`, `agent.reviewer_prompt`, and the
-`guardrails`, `sessions` and `pr_events` sections).
+It holds an inline secret, or it is `agent.reviewer_prompt` (see
+[What stays in WORKFLOW.md](#what-stays-in-workflowmd)).
 
 ### `itervox doctor` warns about a conflict
 

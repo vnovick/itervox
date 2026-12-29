@@ -169,9 +169,11 @@ func importWorkflow(path string, force bool, now time.Time) (importResult, error
 	if len(assignments) == 0 {
 		write = func(string) error { return nil }
 	}
+	// Empty blocks go before the schema line is stamped, so a comment that
+	// opens the front matter still opens it when dropEmptyBlocks looks.
 	extra := []workflow.Mutator{dropEmptyBlocks(append(slices.Clone(config.LayeredSections), "codex")...)}
 	if symphony {
-		extra = append([]workflow.Mutator{stampSchemaVersion}, extra...)
+		extra = append(extra, stampSchemaVersion)
 	}
 	if err := persistLayer(path, jsonc, write, nil, remove, extra...); err != nil {
 		return res, err
@@ -311,6 +313,16 @@ func dropEmptyBlocks(names ...string) workflow.Mutator {
 		for i, l := range front {
 			name, _, _ := strings.Cut(l, ":")
 			if slices.Contains(names, name) && strings.TrimSpace(strings.TrimPrefix(l, name+":")) == "" && !blockHasEntries(front, i) {
+				// Its head comment (the column-0 comment lines right above
+				// it) goes with it, as in the settings move; a comment that
+				// opens the front matter is the file's header and stays.
+				k := len(out)
+				for k > 0 && strings.HasPrefix(out[k-1], "#") {
+					k--
+				}
+				if k > 0 {
+					out = out[:k]
+				}
 				continue
 			}
 			out = append(out, l)

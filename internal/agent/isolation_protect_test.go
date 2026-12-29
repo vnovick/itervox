@@ -227,3 +227,17 @@ func TestIsolationRealProcessRefusesAbsentPolicyFiles(t *testing.T) {
 		})
 	}
 }
+
+// TestIsolationProtectsThePromptFile: agent.prompt_file is live policy like
+// WORKFLOW.md (the prompt every run gets): a writable path that reaches it
+// leaves it read-only.
+func TestIsolationProtectsThePromptFile(t *testing.T) {
+	f := newProtectFixture(t)
+	prompt := filepath.Join(f.project, ".itervox", "prompt.md")
+	require.NoError(t, os.WriteFile(prompt, []byte("Work on it.\n"), 0o644))
+	assert.NotContains(t, BuildIsolationPolicy(f.in).Protect, prompt, "unset, nothing names it")
+	f.in.PromptFile = prompt
+	p := BuildIsolationPolicy(f.in)
+	assert.Contains(t, p.Protect, prompt)
+	assert.Greater(t, argsIndexSeq(bubblewrapArgs(p), []string{"--ro-bind", prompt, prompt}), -1, "bwrap binds it read-only")
+}

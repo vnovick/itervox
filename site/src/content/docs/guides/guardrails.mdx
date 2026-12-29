@@ -817,10 +817,13 @@ stays guidance.
 
 ## Settings
 
-`guardrails` is read at startup and is not a layered section: set it in the
-`WORKFLOW.md` front matter (a settings file that sets it fails the load).
+`guardrails` is read at startup. Set it in the project's
+`.itervox/settings.jsonc` (or `.itervox/settings.local.jsonc`; a copy in the
+`WORKFLOW.md` front matter still works and `itervox init --update` moves it).
+The user file `~/.itervox/settings.jsonc` may not set it: its values would
+reach every project you run, so the load stops with an error naming the key.
 `itervox init` writes the block, and `itervox init --update` adds it, with the
-defaults, to a workflow that has none.
+defaults, to a project that has none.
 
 | Setting | Default | What it does |
 |---|---|---|

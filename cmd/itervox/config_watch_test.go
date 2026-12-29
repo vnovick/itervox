@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/vnovick/itervox/internal/agent/agenttest"
 	"github.com/vnovick/itervox/internal/atomicfs"
@@ -371,4 +372,55 @@ func TestSettingsPageSaveClearsInvalidEditBanner(t *testing.T) {
 	require.Equal(t, 4, orch.MaxWorkers())
 	w.waitJudged(t, mark, project)
 	require.Zero(t, w.reloads.Load())
+}
+
+// TestEditingThePromptFileReloadsConfig: agent.prompt_file is watched like
+// the settings files: a hand edit reloads once, with the new prompt.
+func TestEditingThePromptFileReloadsConfig(t *testing.T) {
+	path := writeConfigWatchWorkflow(t, configWatchFixture)
+	prompt := filepath.Join(filepath.Dir(path), ".itervox", "prompt.md")
+	writeSettingsFile(t, prompt, "Work on {{ issue.identifier }}.")
+	writeSettingsFile(t, config.ProjectSettingsPath(path), "{\"agent\": {\"prompt_file\": \".itervox/prompt.md\"}}\n")
+	w := startConfigWatch(t, path)
+	require.Equal(t, "Work on {{ issue.identifier }}.", w.cfg.PromptTemplate)
+
+	mark := w.mark()
+	writeSettingsFile(t, prompt, "Fix {{ issue.identifier }} now.")
+	w.waitJudged(t, mark, w.cfg.PromptFile)
+	require.Equal(t, int32(1), w.reloads.Load(), "a hand edit of the prompt file must reload exactly once")
+	cfg, _, err := loadSettingsGeneration(path)
+	require.NoError(t, err)
+	require.Equal(t, "Fix {{ issue.identifier }} now.", cfg.PromptTemplate)
+}
+
+// TestDoctorWarnsWhenThePromptFileShadowsTheBody: with agent.prompt_file
+// set, a WORKFLOW.md body is unused; doctor says so, without failing.
+func TestDoctorWarnsWhenThePromptFileShadowsTheBody(t *testing.T) {
+	const line = "WARNING: agent.prompt_file is set"
+	body := writeConfigWatchWorkflow(t, configWatchFixture)
+	writeSettingsFile(t, filepath.Join(filepath.Dir(body), "prompt.md"), "Work.")
+	writeSettingsFile(t, config.ProjectSettingsPath(body), "{\"agent\": {\"prompt_file\": \"prompt.md\"}}\n")
+	report, cfg := collectDoctorReport(body)
+	require.NotNil(t, cfg)
+	assert.Contains(t, renderDoctorReport(report), line)
+	assert.Equal(t, doctorExitCode(DoctorReport{SchemaPassed: true}), doctorExitCode(DoctorReport{SchemaPassed: true, PromptFileWarning: report.PromptFileWarning}), "a notice, never a failure")
+
+	noBody := writeConfigWatchWorkflow(t, strings.TrimSuffix(configWatchFixture, "Prompt.\n"))
+	writeSettingsFile(t, filepath.Join(filepath.Dir(noBody), "prompt.md"), "Work.")
+	writeSettingsFile(t, config.ProjectSettingsPath(noBody), "{\"agent\": {\"prompt_file\": \"prompt.md\"}}\n")
+	report, _ = collectDoctorReport(noBody)
+	assert.NotContains(t, renderDoctorReport(report), line)
+}
+
+// TestExportUsesThePromptFile: a Symphony export's body is the prompt in
+// effect, agent.prompt_file's content, which is not listed as dropped.
+func TestExportUsesThePromptFile(t *testing.T) {
+	path := writeConfigWatchWorkflow(t, configWatchFixture)
+	writeSettingsFile(t, filepath.Join(filepath.Dir(path), "prompt.md"), "From the prompt file.")
+	writeSettingsFile(t, config.ProjectSettingsPath(path), "{\"agent\": {\"prompt_file\": \"prompt.md\"}}\n")
+	res, err := exportSymphony(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(res.text), "From the prompt file.")
+	assert.NotContains(t, string(res.text), "\nPrompt.\n")
+	assert.NotContains(t, strings.Join(res.dropped, "\n"), "prompt_file")
 }

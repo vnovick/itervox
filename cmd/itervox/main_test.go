@@ -1402,10 +1402,17 @@ Prompt.
 	profiles := orch.ProfilesCfg()
 	assert.Equal(t, "claude --model sonnet", profiles["qa"].Command)
 
+	// agent.profiles is a settings key: the save writes the command as typed
+	// to the project settings file, and WORKFLOW.md gets no profiles block.
+	assert.Equal(t, "claude --model sonnet", settingsProfile(t, workflowPath, "qa")["command"])
+	assert.NotContains(t, readString(t, config.ProjectSettingsPath(workflowPath)), "/Users/")
 	updated, readErr := os.ReadFile(workflowPath)
 	require.NoError(t, readErr)
-	assert.Contains(t, string(updated), "command: claude --model sonnet")
+	assert.NotContains(t, frontMatterAgent(t, workflowPath), "profiles")
 	assert.NotContains(t, string(updated), "/Users/")
+	reloaded, loadErr := config.Load(workflowPath)
+	require.NoError(t, loadErr)
+	assert.Equal(t, "claude --model sonnet", reloaded.Agent.Profiles["qa"].Command)
 }
 
 func TestOrchestratorAdapterUpsertProfile_DisablesDependentAutomationsWhenProfileDisabled(t *testing.T) {
@@ -1484,10 +1491,16 @@ Prompt.
 
 	updated, readErr := os.ReadFile(workflowPath)
 	require.NoError(t, readErr)
-	assert.Contains(t, string(updated), "input-responder:\n      command: claude --model claude-sonnet-4-6")
-	assert.Contains(t, string(updated), "enabled: false")
-	assert.Contains(t, string(updated), "soul_file: .itervox/agents/input-responder/SOUL.md")
-	assert.Contains(t, string(updated), "instructions_file: .itervox/agents/input-responder/INSTRUCTIONS.md")
+	// The profiles are saved to the project settings file (agent.profiles is
+	// a settings key), the disabled one with enabled: false, and leave
+	// WORKFLOW.md.
+	responder := settingsProfile(t, workflowPath, "input-responder")
+	assert.Equal(t, "claude --model claude-sonnet-4-6", responder["command"])
+	assert.Equal(t, false, responder["enabled"])
+	assert.Equal(t, ".itervox/agents/input-responder/SOUL.md", responder["soul_file"])
+	assert.Equal(t, ".itervox/agents/input-responder/INSTRUCTIONS.md", responder["instructions_file"])
+	assert.Contains(t, settingsProfiles(t, workflowPath), "reviewer", "the save writes the whole profile set")
+	assert.NotContains(t, frontMatterAgent(t, workflowPath), "profiles")
 	// #239: the automations the save changed move to the settings file.
 	assert.NotContains(t, string(updated), "- id: input-responder")
 	assert.Equal(t, []any{
@@ -1548,10 +1561,12 @@ Prompt.
 	assertFileContent(t, soulPath, "# QA SOUL\n\nStay focused.")
 	assertFileContent(t, instructionsPath, "# QA INSTRUCTIONS\n\nRun the checks.")
 
-	updated, readErr := os.ReadFile(workflowPath)
-	require.NoError(t, readErr)
-	assert.Contains(t, string(updated), "soul_file: .itervox/agents/qa/SOUL.md")
-	assert.Contains(t, string(updated), "instructions_file: .itervox/agents/qa/INSTRUCTIONS.md")
+	// The new profile, pointing at its files, is saved to the project
+	// settings file (agent.profiles is a settings key), not WORKFLOW.md.
+	qa := settingsProfile(t, workflowPath, "qa")
+	assert.Equal(t, ".itervox/agents/qa/SOUL.md", qa["soul_file"])
+	assert.Equal(t, ".itervox/agents/qa/INSTRUCTIONS.md", qa["instructions_file"])
+	assert.NotContains(t, frontMatterAgent(t, workflowPath), "profiles")
 
 	reloaded, loadErr := config.Load(workflowPath)
 	require.NoError(t, loadErr)
@@ -1731,7 +1746,8 @@ Prompt.
 	updated, readErr := os.ReadFile(workflowPath)
 	require.NoError(t, readErr)
 	// #129: the reviewer keys follow SetReviewerConfig to the project
-	// settings file; the profiles stay in WORKFLOW.md.
+	// settings file, and so do the profiles (agent.profiles is a settings
+	// key): none of them stays in WORKFLOW.md.
 	assert.NotContains(t, string(updated), "reviewer_profile:")
 	settingsFile, settingsErr := os.ReadFile(config.ProjectSettingsPath(workflowPath))
 	require.NoError(t, settingsErr)
@@ -1739,8 +1755,12 @@ Prompt.
 	assert.Contains(t, string(settingsFile), `"auto_review": true`)
 	// #239: the renamed automation is saved to the settings file.
 	assert.Contains(t, string(settingsFile), `"profile": "review-bot"`)
-	assert.Contains(t, string(updated), "soul_file: .itervox/agents/review-bot/SOUL.md")
-	assert.Contains(t, string(updated), "instructions_file: .itervox/agents/review-bot/INSTRUCTIONS.md")
+	assert.Equal(t, []any{map[string]any{"id": "reviewer-nightly", "enabled": true, "profile": "review-bot"}}, settingsAutomationsHead(t, workflowPath))
+	assert.NotContains(t, settingsProfiles(t, workflowPath), "reviewer", "the old name is not saved")
+	renamed := settingsProfile(t, workflowPath, "review-bot")
+	assert.Equal(t, ".itervox/agents/review-bot/SOUL.md", renamed["soul_file"])
+	assert.Equal(t, ".itervox/agents/review-bot/INSTRUCTIONS.md", renamed["instructions_file"])
+	assert.NotContains(t, frontMatterAgent(t, workflowPath), "profiles")
 	assert.NotContains(t, string(updated), "profile: reviewer")
 
 	reloaded, loadErr := config.Load(workflowPath)
@@ -1789,22 +1809,30 @@ Prompt.
 		notify:       func() {},
 	}
 
-	// Make the parent dir read-only so atomicfs.WriteFile's CreateTemp fails
-	// before any rename happens. This simulates a disk-full / permission /
-	// hardware fault during the cascade write.
-	require.NoError(t, os.Chmod(dir, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	// The cascade is one save whose first write is the project settings file
+	// (the profiles, the renamed automation and the reviewer, all settings
+	// keys), before the keys leave WORKFLOW.md. Make .itervox/ read-only so
+	// atomicfs.WriteFile's CreateTemp for that file fails before any rename
+	// happens. This simulates a disk-full / permission / hardware fault
+	// during the cascade write. (Root, with CAP_DAC_OVERRIDE, ignores the
+	// permission bits: run this test as an ordinary user.)
+	itervoxDir := filepath.Join(dir, ".itervox")
+	require.NoError(t, os.Chmod(itervoxDir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(itervoxDir, 0o700) })
 
 	err = adapter.UpsertProfile("review-bot", server.ProfileDef{Command: "claude", Enabled: true}, "reviewer")
-	require.Error(t, err, "rename cascade should fail when WORKFLOW.md is unwritable")
+	require.Error(t, err, "rename cascade should fail when the settings file is unwritable")
+	assert.ErrorContains(t, err, config.ProjectSettingsPath(workflowPath), "the settings file is the write that failed")
 
-	// Restore permissions so we can verify the file is byte-identical.
-	require.NoError(t, os.Chmod(dir, 0o700))
+	// Restore permissions so we can verify the files are unchanged.
+	require.NoError(t, os.Chmod(itervoxDir, 0o700))
 
 	gotBytes, readErr := os.ReadFile(workflowPath)
 	require.NoError(t, readErr)
 	assert.Equal(t, string(originalBytes), string(gotBytes),
 		"WORKFLOW.md must be byte-identical after a failed cascade")
+	_, statErr := os.Stat(config.ProjectSettingsPath(workflowPath))
+	assert.ErrorIs(t, statErr, os.ErrNotExist, "a failed cascade leaves no settings file")
 
 	// And orchestrator state must be unchanged: still has "reviewer", not "review-bot".
 	profiles := orch.ProfilesCfg()
@@ -1889,8 +1917,14 @@ Prompt.
 	// #239: the automations the delete changed move to the settings file.
 	assert.NotContains(t, string(updated), "- id: qa-nightly")
 	assert.Equal(t, []any{map[string]any{"id": "qa-nightly", "enabled": true, "profile": "qa"}}, settingsAutomationsHead(t, workflowPath))
-	assert.Contains(t, string(updated), "soul_file: .itervox/agents/qa/SOUL.md")
-	assert.Contains(t, string(updated), "instructions_file: .itervox/agents/qa/INSTRUCTIONS.md")
+	// The remaining profiles are saved to the project settings file
+	// (agent.profiles is a settings key) and leave WORKFLOW.md.
+	assert.NotContains(t, settingsProfiles(t, workflowPath), "reviewer", "the deleted profile is not saved")
+	qa := settingsProfile(t, workflowPath, "qa")
+	assert.Equal(t, "codex", qa["command"])
+	assert.Equal(t, ".itervox/agents/qa/SOUL.md", qa["soul_file"])
+	assert.Equal(t, ".itervox/agents/qa/INSTRUCTIONS.md", qa["instructions_file"])
+	assert.NotContains(t, frontMatterAgent(t, workflowPath), "profiles")
 
 	reloaded, loadErr := config.Load(workflowPath)
 	require.NoError(t, loadErr)
@@ -2479,4 +2513,33 @@ func settingsAutomationsHead(t *testing.T, workflowPath string) []any {
 		out = append(out, map[string]any{"id": m["id"], "enabled": m["enabled"], "profile": m["profile"]})
 	}
 	return out
+}
+
+// settingsProfiles is agent.profiles in the project settings file: the
+// profiles are a settings key, which the profile editor writes there.
+func settingsProfiles(t *testing.T, workflowPath string) map[string]any {
+	t.Helper()
+	data, err := config.ReadSettingsFile(config.ProjectSettingsPath(workflowPath))
+	require.NoError(t, err)
+	agentSection, _ := data["agent"].(map[string]any)
+	profiles, _ := agentSection["profiles"].(map[string]any)
+	return profiles
+}
+
+// settingsProfile is one profile of settingsProfiles; the test stops when
+// the settings file does not declare it.
+func settingsProfile(t *testing.T, workflowPath, name string) map[string]any {
+	t.Helper()
+	p, ok := settingsProfiles(t, workflowPath)[name].(map[string]any)
+	require.True(t, ok, "the project settings file declares profile %q", name)
+	return p
+}
+
+// frontMatterAgent is the agent section of WORKFLOW.md's front matter, nil
+// when there is none.
+func frontMatterAgent(t *testing.T, workflowPath string) map[string]any {
+	t.Helper()
+	front, _ := splitWorkflowText(t, readString(t, workflowPath))
+	agentSection, _ := front["agent"].(map[string]any)
+	return agentSection
 }

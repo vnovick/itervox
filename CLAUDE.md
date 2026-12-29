@@ -8,11 +8,14 @@ It polls Linear, GitHub Issues or local Markdown issue files (`tracker.kind: loc
 provides a live Kanban web dashboard (React/Vite) and terminal client commands
 (`itervox watch`, a read-only live panel, and the quick actions) over its API.
 
-Config lives in one `WORKFLOW.md` file per project (YAML front matter +
-Liquid prompt template). Since #129 the `agent`, `polling`, `workspace` and
-`server` sections can also come from JSONC settings layers
-(`~/.itervox/settings.jsonc` < `.itervox/settings.jsonc` < `WORKFLOW.md`),
-merged in `config.Load` (`internal/config/layers.go`); `itervox config show`
+Config lives in JSONC settings layers (`~/.itervox/settings.jsonc` <
+`WORKFLOW.md` front matter < `.itervox/settings.jsonc` <
+`.itervox/settings.local.jsonc`), merged in `config.Load`
+(`internal/config/layers.go`), plus a Liquid prompt template: `WORKFLOW.md`'s
+body, or the Markdown file `agent.prompt_file` names. Every section is a
+settings section; `WORKFLOW.md` (the format Itervox started from, OpenAI
+Symphony's) still holds the schema line and is read when present
+(docs/design/settings-only.md plans making it optional). `itervox config show`
 explains where each value came from. The binary is a single static Go
 executable.
 
@@ -638,8 +641,8 @@ only the event loop mutates them.
 - **Policy fingerprint / policy changes** (approval integrity,
   `internal/orchestrator/policy_fingerprint.go`, `policy_alert.go`):
   `startRun` records on the run handle hashes of the governing files
-  (WORKFLOW.md, settings and rules layers, playbooks, `.itervox/agents/**`,
-  the profile's SOUL/INSTRUCTIONS, `.referee.yml`) and of the profile's
+  (WORKFLOW.md, `agent.prompt_file`, settings and rules layers, playbooks,
+  `.itervox/agents/**`, the profile's SOUL/INSTRUCTIONS, `.referee.yml`) and of the profile's
   push/isolation/permission/actions/command/guardrails/lanes (hashes only);
   the worker recomputes it in `deliverExit` (off the loop) and the exit
   carries the changed names (`RunEntry.PolicyChanged` →
@@ -1032,16 +1035,25 @@ front-matter key is reported as a conflict.
 
 - **Layered sections** (`config.LayeredSections`): `agent`, `automations`
   (a list section, `config.ListSections`: a file sets the whole list),
-  `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `needs_person`
-  (#387), `packs` and `pr_lanes` (#389; list sections too), `polling`,
-  `related`, `server`, `tracker`, `workspace`.
+  `dependencies`, `guardrails`, `hooks`, `hub`, `knowledge`, `memory`,
+  `needs_person` (#387), `packs` and `pr_lanes` (#389; list sections too),
+  `polling`, `pr_events`, `related`, `server`, `sessions`, `tracker`,
+  `workspace`. `config.projectOnlyKeys` (`guardrails`,
+  `sessions.terminal_write`, `sessions.tmux_control`) are refused in the user
+  layer (`checkProjectOnlyKeys`, in Load and Explain): its values reach every
+  project.
   Every key the loader reads in them has a `config.SettingFields` entry (the
   published schema and the Settings page come from it; the schema tests fail
   otherwise — regenerate with `make settings-schema`).
-- **WORKFLOW.md holds the prompt** (its body), the schema marker, the
-  non-layered sections, and `config.FrontMatterKeptKeys` (`agent.profiles`,
-  `agent.available_models`, `agent.reviewer_prompt`), which their editors write
-  there. Front-matter keys still apply; `config.Load` reports them in
+- **WORKFLOW.md holds the prompt** (its body, unless `agent.prompt_file`
+  names a Markdown file: `config.loadPromptFile`, watched by the config
+  watcher, in the policy fingerprint and `IsolationInputs.PromptFile`), the
+  schema marker, and `config.FrontMatterKeptKeys` (only the legacy
+  `agent.reviewer_prompt`). `agent.profiles` and `agent.available_models` are
+  settings keys: the profile save/delete, quickstart's `local` profile and
+  `itervox models refresh` write them through `persistSettings`
+  (`workflow.ProfilesSetting` is a profile's settings form; there is no
+  WORKFLOW.md profiles writer). Front-matter keys still apply; `config.Load` reports them in
   `cfg.FrontMatter` (deprecated keys, and conflicts with a settings file), which
   `itervox doctor` and the startup log (`logFrontMatterReport`, once per process)
   print. Do not add a new layered key that only WORKFLOW.md can hold.
@@ -1158,7 +1170,8 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   `instructions_file`, typically `.itervox/agents/<name>/SOUL.md` and
   `.itervox/agents/<name>/INSTRUCTIONS.md`.
 - **Prompt assembly order** at dispatch time: the per-issue Liquid prompt
-  template (WORKFLOW.md body, or `agent.reviewer_prompt` for a reviewer) and
+  template (WORKFLOW.md body or `agent.prompt_file`'s content, or
+  `agent.reviewer_prompt` for a reviewer) and
   the daemon's blocks (reply envelope, handoffs, run context), then the
   profile tail `profilePromptTail` shares with the eval composer: `## Rules`
   → `## Memory` (#202) → SOUL.md → INSTRUCTIONS.md → `## Playbook: <name>`

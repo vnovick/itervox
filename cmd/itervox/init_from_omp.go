@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -108,12 +110,28 @@ func readOmpTargetState(workflowPath string) (ompTargetState, error) {
 	if v, set := yamlMap(doc["agent"])["permission_mode"]; set && v != nil {
 		st.WorkflowPermissionMode = true
 	}
+	// A profile this project declares (WORKFLOW.md, or since the profiles
+	// are settings, the project or local settings file) counts as imported.
 	for name := range yamlMap(yamlMap(doc["agent"])["profiles"]) {
 		st.Profiles[name] = true
 		st.WorkflowProfiles[name] = true
 	}
+	for _, layer := range []string{config.ProjectSettingsPath(workflowPath), config.LocalSettingsPath(workflowPath)} {
+		if data, err := config.ReadSettingsFile(layer); err == nil {
+			for name := range yamlMap(yamlMap(data["agent"])["profiles"]) {
+				st.Profiles[name] = true
+				st.WorkflowProfiles[name] = true
+			}
+		}
+	}
+	merged, _, err := config.MergedFrontMatter(workflowPath)
+	if err != nil {
+		return st, err
+	}
+	// guardrails is a settings section: the merged layers say what is in
+	// effect (the user file may not set it).
 	st.HumanLane = config.DefaultGuardrailHumanLane
-	if g := yamlMap(doc["guardrails"]); g != nil {
+	if g := yamlMap(merged["guardrails"]); g != nil {
 		if b, isBool := g["enabled"].(bool); isBool && !b {
 			st.GuardrailsOff = true
 		}
@@ -129,11 +147,10 @@ func readOmpTargetState(workflowPath string) (ompTargetState, error) {
 			}
 		}
 	}
-	merged, _, err := config.MergedFrontMatter(workflowPath)
-	if err != nil {
-		return st, err
-	}
 	mergedAgent := yamlMap(merged["agent"])
+	for name := range yamlMap(mergedAgent["profiles"]) {
+		st.Profiles[name] = true // a name another layer uses is taken
+	}
 	if v, set := mergedAgent["command"]; set && v != nil {
 		st.DefaultCommand, st.DefaultCommandSet = strings.TrimSpace(yamlString(v)), true
 	}
@@ -486,68 +503,133 @@ func writeOmpWorkflowLocked(opts ompImportOptions, st ompTargetState, plan ompIm
 	if err != nil {
 		return "", fmt.Errorf("parse %s: %w", path, err)
 	}
-	profilesNode := yamlNodeEnsureMap(yamlNodeEnsureMap(root, "agent"), "profiles")
+	// Profiles and lane patterns are settings: they go to the project
+	// settings file (never the local one: they are the team's), with the
+	// front matter's copies folded in (the file wins over them, as at load)
+	// and taken out of WORKFLOW.md, so nothing is split across the two.
+	projectPath := config.ProjectSettingsPath(path)
+	projectData, err := config.ReadSettingsFile(projectPath)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", projectPath, err)
+	}
+	var doc map[string]any
+	if err := root.Decode(&doc); err != nil {
+		return "", fmt.Errorf("parse %s: %w", path, err)
+	}
+	merged := config.MergeFrontMatterAndSettings(doc, projectData)
+	// What the front matter holds of them moves first, comments included,
+	// the file's own values winning key by key (mergeIntoSettingsText).
+	settingsText, err := os.ReadFile(projectPath)
+	if errors.Is(err, os.ErrNotExist) {
+		settingsText, err = config.NewSettingsFileText(), nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", projectPath, err)
+	}
+	var carried []string
+	if v, set := yamlMap(doc["agent"])["profiles"]; set && v != nil {
+		carried = append(carried, "agent.profiles")
+	}
+	if v, set := yamlMap(yamlMap(doc["guardrails"])["lanes"])["human"]; set && v != nil && len(plan.LaneAdd) > 0 {
+		carried = append(carried, "guardrails.lanes.human")
+	}
+	if len(carried) > 0 {
+		if settingsText, err = mergeIntoSettingsText(settingsText, root, carried, nil); err != nil {
+			return "", fmt.Errorf("%s: %w", projectPath, err)
+		}
+	}
+	profiles := map[string]any{}
+	maps.Copy(profiles, yamlMap(yamlMap(merged["agent"])["profiles"]))
 	want := map[string]any{}
 	var names []string
 	for _, p := range plan.Profiles {
 		if p.Existing {
 			continue
 		}
-		if yamlNodeGet(profilesNode, p.Name) != nil {
+		if _, taken := profiles[p.Name]; taken {
 			return "", fmt.Errorf("%s: profile %q appeared in %s meanwhile; nothing written", ompCmd, p.Name, path)
 		}
-		node := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		entry := map[string]any{}
-		set := func(k, v string) {
-			yamlNodeSet(node, k, yamlStringNode(v))
-			entry[k] = v
+		entry := map[string]any{
+			"command":           p.Command(),
+			"backend":           config.BackendOMP,
+			"soul_file":         filepath.ToSlash(filepath.Join(".itervox", "agents", p.Name, "SOUL.md")),
+			"instructions_file": filepath.ToSlash(filepath.Join(".itervox", "agents", p.Name, "INSTRUCTIONS.md")),
 		}
-		set("command", p.Command())
-		set("backend", config.BackendOMP)
-		set("soul_file", filepath.ToSlash(filepath.Join(".itervox", "agents", p.Name, "SOUL.md")))
-		set("instructions_file", filepath.ToSlash(filepath.Join(".itervox", "agents", p.Name, "INSTRUCTIONS.md")))
 		if plan.PermissionMode != "" {
-			set("permission_mode", plan.PermissionMode)
+			entry["permission_mode"] = plan.PermissionMode
 		}
-		yamlNodeSet(profilesNode, p.Name, node)
+		profiles[p.Name] = entry
 		want[p.Name] = entry
 		names = append(names, p.Name)
 	}
 	// Pin the existing profiles a new agent.permission_mode would change.
-	// A profile another layer declares gets a WORKFLOW.md entry holding only
+	// A profile only another layer declares gets an entry holding only
 	// permission_mode, which the layers merge key by key.
 	for _, pin := range plan.Pins {
-		node := yamlNodeGet(profilesNode, pin.Name)
-		if node == nil {
-			node = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-			yamlNodeSet(profilesNode, pin.Name, node)
+		entry := map[string]any{}
+		if raw, has := profiles[pin.Name]; has && raw != nil {
+			m, isMap := raw.(map[string]any)
+			if !isMap {
+				return "", fmt.Errorf("%s: profile %q in %s is not a mapping; nothing written", ompCmd, pin.Name, path)
+			}
+			entry = maps.Clone(m)
 		}
-		if node.Kind != yaml.MappingNode {
-			return "", fmt.Errorf("%s: profile %q in %s is not a mapping; nothing written", ompCmd, pin.Name, path)
-		}
-		if cur := yamlNodeGet(node, "permission_mode"); cur != nil && strings.TrimSpace(cur.Value) != "" && strings.TrimSpace(cur.Value) != pin.Was {
+		if cur := strings.TrimSpace(yamlString(entry["permission_mode"])); cur != "" && cur != pin.Was {
 			return "", fmt.Errorf("%s: profile %q gained a permission_mode in %s meanwhile; nothing written", ompCmd, pin.Name, path)
 		}
-		yamlNodeSet(node, "permission_mode", yamlStringNode(pin.Mode))
+		entry["permission_mode"] = pin.Mode
+		profiles[pin.Name] = entry
+	}
+	// Each new profile and pin by its own key, so the comments on the
+	// profiles already in the file stay; the whole map only for a profile
+	// name with a dot, which a key path cannot name.
+	var assignments []config.SettingAssignment
+	if slices.ContainsFunc(names, hasDot) || slices.ContainsFunc(plan.Pins, func(pin ompPermissionPin) bool { return hasDot(pin.Name) }) {
+		assignments = append(assignments, config.SettingAssignment{Key: "agent.profiles", Value: profiles})
+	} else {
+		for _, name := range names {
+			assignments = append(assignments, config.SettingAssignment{Key: "agent.profiles." + name, Value: want[name]})
+		}
+		for _, pin := range plan.Pins {
+			assignments = append(assignments, config.SettingAssignment{Key: "agent.profiles." + pin.Name + ".permission_mode", Value: pin.Mode})
+		}
+	}
+	if agentNode := yamlNodeGet(root, "agent"); agentNode != nil {
+		yamlNodeDelete(agentNode, "profiles")
+		if len(agentNode.Content) == 0 {
+			yamlNodeDelete(root, "agent")
+		}
 	}
 	if len(plan.LaneAdd) > 0 {
-		if yamlNodeGet(root, "guardrails") == nil {
-			appendGuardrailsBlock(root)
-		}
-		lanes := yamlNodeEnsureMap(yamlNodeEnsureMap(root, "guardrails"), "lanes")
-		human := yamlNodeGet(lanes, "human")
-		if human == nil || human.Kind != yaml.SequenceNode {
-			// The built-in default list is in effect: write it out, since a
-			// list replaces it.
-			human = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-			for _, p := range st.HumanLane {
-				human.Content = append(human.Content, yamlDoubleQuoted(p))
+		// The built-in default list is in effect unless a layer sets one;
+		// a list replaces it, so it is written out whole.
+		human := slices.Clone(config.DefaultGuardrailHumanLane)
+		if v, set := yamlMap(yamlMap(merged["guardrails"])["lanes"])["human"]; set && v != nil {
+			human = nil
+			if list, isList := v.([]any); isList {
+				for _, item := range list {
+					if s, isStr := item.(string); isStr {
+						human = append(human, strings.TrimSpace(s))
+					}
+				}
 			}
-			yamlNodeSet(lanes, "human", human)
 		}
 		for _, p := range plan.LaneAdd {
-			if !slices.ContainsFunc(human.Content, func(n *yaml.Node) bool { return n.Value == p }) {
-				human.Content = append(human.Content, yamlDoubleQuoted(p))
+			if !slices.Contains(human, p) {
+				human = append(human, p)
+			}
+		}
+		list := make([]any, 0, len(human))
+		for _, p := range human {
+			list = append(list, p)
+		}
+		assignments = append(assignments, config.SettingAssignment{Key: "guardrails.lanes.human", Value: list})
+		if g := yamlNodeGet(root, "guardrails"); g != nil {
+			if lanes := yamlNodeGet(g, "lanes"); lanes != nil {
+				yamlNodeDelete(lanes, "human")
+				if len(lanes.Content) == 0 {
+					yamlNodeDelete(g, "lanes")
+				}
 			}
 		}
 	}
@@ -555,15 +637,32 @@ func writeOmpWorkflowLocked(opts ompImportOptions, st ompTargetState, plan ompIm
 	if err != nil {
 		return "", fmt.Errorf("marshal %s: %w", path, err)
 	}
-	if err := checkMigratedProfiles(encoded, want, names); err != nil {
-		return "", fmt.Errorf("%s left unchanged: %w", path, err)
-	}
 	backup := ""
 	if !opts.Fresh {
 		backup = path + ".bak"
 		if err := writeOmpBackupOf(path, original, opts.Force); err != nil {
 			return "", err
 		}
+	}
+	// The settings file first, then WORKFLOW.md; the settings file is put
+	// back if WORKFLOW.md cannot be written.
+	before, readErr := os.ReadFile(projectPath)
+	existed := readErr == nil
+	_, statErr := os.Stat(filepath.Dir(projectPath))
+	dirExisted := statErr == nil
+	if err := os.MkdirAll(filepath.Dir(projectPath), 0o755); err != nil {
+		return backup, err
+	}
+	if err := config.WriteJSONCFile(projectPath, settingsText, func(b []byte) error { _, err := config.ParseSettings(b); return err }); err != nil {
+		return backup, fmt.Errorf("write %s: %w", projectPath, err)
+	}
+	if len(assignments) > 0 {
+		if err := config.SetSettings(projectPath, assignments...); err != nil {
+			return backup, errors.Join(fmt.Errorf("write %s: %w", projectPath, err), restoreProjectSettings(projectPath, before, existed, dirExisted))
+		}
+	}
+	if err := checkSettingsProfiles(projectPath, want, names); err != nil {
+		return backup, errors.Join(fmt.Errorf("%s: %w", projectPath, err), restoreProjectSettings(projectPath, before, existed, dirExisted))
 	}
 	var b bytes.Buffer
 	b.WriteString("---\n")
@@ -574,9 +673,23 @@ func writeOmpWorkflowLocked(opts ompImportOptions, st ompTargetState, plan ompIm
 		b.WriteByte('\n')
 	}
 	if err := atomicfs.WriteFile(path, b.Bytes(), 0o644); err != nil {
-		return backup, fmt.Errorf("write %s: %w", path, err)
+		return backup, errors.Join(fmt.Errorf("write %s: %w", path, err), restoreProjectSettings(projectPath, before, existed, dirExisted))
 	}
 	return backup, nil
+}
+
+// checkSettingsProfiles checks that the settings file at path declares each
+// of names as want has it (checkMigratedProfiles, for a settings file).
+func checkSettingsProfiles(path string, want map[string]any, names []string) error {
+	data, err := config.ReadSettingsFile(path)
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(map[string]any{"agent": map[string]any{"profiles": yamlMap(yamlMap(data["agent"])["profiles"])}})
+	if err != nil {
+		return err
+	}
+	return checkMigratedProfiles(encoded, want, names)
 }
 
 // writeOmpBackup copies WORKFLOW.md to WORKFLOW.md.bak (refused over an
@@ -637,8 +750,4 @@ func ompWrittenProfiles(plan ompImportPlan) []string {
 	return out
 }
 
-func yamlDoubleQuoted(s string) *yaml.Node {
-	n := yamlStringNode(s)
-	n.Style = yaml.DoubleQuotedStyle
-	return n
-}
+func hasDot(name string) bool { return strings.Contains(name, ".") }

@@ -51,7 +51,7 @@ var SettingsLayerNames = []string{LayerUser, LayerProject, LayerLocal}
 // tracker, hooks, dependencies and automations joined in #239.
 // packs (docs/design/packs.md) and pr_lanes (#389) are list sections like
 // automations.
-var LayeredSections = []string{"agent", "automations", "dependencies", "hooks", "hub", "knowledge", "memory", "needs_person", "packs", "polling", "pr_lanes", "related", "server", "tracker", "workspace"}
+var LayeredSections = []string{"agent", "automations", "dependencies", "guardrails", "hooks", "hub", "knowledge", "memory", "needs_person", "packs", "polling", "pr_events", "pr_lanes", "related", "server", "sessions", "tracker", "workspace"}
 
 // ListSections are the layered sections whose value is a list, not an object
 // of settings: a settings file sets the whole list.
@@ -435,5 +435,13 @@ func MergedFrontMatter(workflowPath string) (map[string]any, string, error) {
 		return nil, "", err
 	}
 	merged, _ := mergeLayers(wf.Config, layers)
-	return merged, wf.PromptTemplate, nil
+	prompt := wf.PromptTemplate
+	if pf := promptFileSetting(merged); pf != "" {
+		_, data, err := readPromptFile(workflowPath, pf)
+		if err != nil {
+			return nil, "", err
+		}
+		prompt = strings.TrimSpace(string(data))
+	}
+	return merged, prompt, nil
 }

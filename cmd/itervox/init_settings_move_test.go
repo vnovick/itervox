@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,12 +101,13 @@ func TestInitUpdateMovesFrontMatterToSettingsAndKeepsPrompt(t *testing.T) {
 		wf := readString(t, path)
 		front, body := splitWorkflowText(t, wf)
 		assert.Equal(t, 2, front["itervox_schema_version"], "schema 2 stays valid; no bump")
-		for _, section := range []string{"tracker", "hooks", "dependencies", "automations"} {
+		for _, section := range []string{"tracker", "hooks", "dependencies", "automations", "guardrails"} {
 			assert.NotContains(t, front, section, "%s left the front matter", section)
 		}
 		assert.Equal(t, "Work on {{ issue.identifier }}: {{ issue.title }}.", body, "the prompt stays the body")
-		assert.Contains(t, front["agent"], "profiles", "the profiles stay where the profile editor writes them")
-		assert.NotContains(t, front["agent"], "max_concurrent_agents")
+		// Every agent key moves, the profiles too: the profile editor writes
+		// them to the settings file now.
+		assert.NotContains(t, front, "agent", "max_concurrent_agents, deps_analyzer_profile and the profiles left the front matter")
 
 		text := readString(t, settingsPath)
 		for _, c := range []string{
@@ -125,6 +127,12 @@ func TestInitUpdateMovesFrontMatterToSettingsAndKeepsPrompt(t *testing.T) {
 		assert.Len(t, data["automations"], 1)
 		assert.Equal(t, 4, data["agent"].(map[string]any)["max_turns"], "the file's own values stay")
 		assert.Equal(t, 3, data["agent"].(map[string]any)["max_concurrent_agents"])
+		assert.Equal(t, map[string]any{
+			"command":           "claude",
+			"soul_file":         ".itervox/agents/deps-analyzer/SOUL.md",
+			"instructions_file": ".itervox/agents/deps-analyzer/INSTRUCTIONS.md",
+		}, settingsProfile(t, path, "deps-analyzer"), "the profile the schema step scaffolds moves with the rest")
+		assert.Equal(t, true, data["guardrails"].(map[string]any)["enabled"], "so does the guardrails block it adds")
 
 		assert.Equal(t, before, loadEffective(t, path), "no effective value changes")
 		cfg, err := config.Load(path)
@@ -232,4 +240,47 @@ Prompt.
 func writeFileString(t *testing.T, path, content string) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+}
+
+// guardrails, sessions and pr_events are settings sections: init --update
+// moves them like the rest (a $VAR secret as written, an inline secret
+// left in WORKFLOW.md), and the config in effect stays the same.
+func TestInitUpdateMovesGuardrailsSessionsAndPREvents(t *testing.T) {
+	t.Setenv("LINEAR_API_KEY", "fixture-not-a-real-key")
+	t.Setenv("ITERVOX_TEST_PR_SECRET", strings.Repeat("s", 32))
+	t.Setenv(config.UserSettingsEnv, "off")
+	withSections := func(secret string) string {
+		return strings.Replace(moveFixture, "hooks:\n", "guardrails:\n  allow_force_push: true\n  approval_commands: [make deploy]\n"+
+			"sessions:\n  external_window_hours: 6\npr_events:\n  webhook_secret: "+secret+"\nhooks:\n", 1)
+	}
+
+	path := writeMoveFixture(t, withSections("$ITERVOX_TEST_PR_SECRET"))
+	before, err := config.Load(path)
+	require.NoError(t, err)
+	var out, errOut bytes.Buffer
+	require.NoError(t, initUpdate(path, false, false, -1, time.Unix(0, 0), &out, &errOut), errOut.String())
+	front, _ := splitWorkflowText(t, readString(t, path))
+	for _, section := range []string{"guardrails", "sessions", "pr_events"} {
+		assert.NotContains(t, front, section, "%s left the front matter", section)
+	}
+	data, err := config.ReadSettingsFile(config.ProjectSettingsPath(path))
+	require.NoError(t, err)
+	assert.Equal(t, true, data["guardrails"].(map[string]any)["allow_force_push"])
+	assert.Equal(t, 6, data["sessions"].(map[string]any)["external_window_hours"])
+	assert.Equal(t, "$ITERVOX_TEST_PR_SECRET", data["pr_events"].(map[string]any)["webhook_secret"], "the $VAR reference moves as written")
+	after, err := config.Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, before.Guardrails, after.Guardrails)
+	assert.Equal(t, before.Sessions, after.Sessions)
+	assert.Equal(t, before.PREvents, after.PREvents)
+
+	inline := strings.Repeat("i", 32)
+	path = writeMoveFixture(t, withSections(inline))
+	out.Reset()
+	errOut.Reset()
+	require.NoError(t, initUpdate(path, false, false, -1, time.Unix(0, 0), &out, &errOut), errOut.String())
+	front, _ = splitWorkflowText(t, readString(t, path))
+	require.Contains(t, front, "pr_events", "an inline secret stays in WORKFLOW.md")
+	assert.Equal(t, inline, front["pr_events"].(map[string]any)["webhook_secret"])
+	assert.NotContains(t, readString(t, config.ProjectSettingsPath(path)), inline, "never written to a settings file")
 }

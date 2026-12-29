@@ -276,6 +276,9 @@ type DoctorReport struct {
 	// which has no live terminal, so the setting does nothing. Never
 	// changes the exit code.
 	TerminalWriteWarning string
+	// PromptFileWarning: agent.prompt_file and WORKFLOW.md's body are both
+	// set, so the body is unused. Never changes the exit code.
+	PromptFileWarning string
 }
 
 // doctorGOOS is the platform doctor reports for; a variable so tests can
@@ -561,6 +564,7 @@ func collectDoctorReport(workflowPath string) (DoctorReport, *config.Config) {
 	report.Packs, report.packsCfg = checkPacks(workflowPath, cfg), cfg
 	if cfg != nil {
 		report.TerminalWriteWarning = config.TerminalWriteIgnored(cfg.Sessions, doctorGOOS)
+		report.PromptFileWarning = config.PromptFileShadowsBodyMessage(cfg)
 	}
 
 	// Repo readiness (#200): the rows GET /api/v1/repo/readiness serves,
@@ -733,6 +737,9 @@ func renderDoctorReport(r DoctorReport) string {
 	renderPacksCheck(&b, r.Packs, r.packsCfg)
 	if r.TerminalWriteWarning != "" {
 		fmt.Fprintf(&b, "WARNING: %s\n", r.TerminalWriteWarning)
+	}
+	if r.PromptFileWarning != "" {
+		fmt.Fprintf(&b, "WARNING: %s\n", r.PromptFileWarning)
 	}
 	for _, s := range r.StaleKnowledgeBriefs {
 		fmt.Fprintf(&b, "WARNING: project brief is stale: %s — review the proposal with `itervox knowledge status`\n", s)

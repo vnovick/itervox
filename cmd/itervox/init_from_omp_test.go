@@ -269,7 +269,8 @@ func TestInitFromOmpCreatesReviewerFromAdvisor(t *testing.T) {
 	assert.Contains(t, out.String(), "the default agent was built-in default (claude); to restore it, remove agent.command, agent.backend, agent.permission_mode in")
 	assert.Equal(t, "claude", cfg.Agent.Profiles["coder"].Command)
 	assert.Equal(t, original, readString(t, wf+".bak"))
-	assert.Contains(t, readString(t, wf), "# my profiles", "comments are kept")
+	assert.Contains(t, readString(t, config.ProjectSettingsPath(wf)), "// my profiles", "the profiles move to the settings file with their comment")
+	assert.NotContains(t, readString(t, wf), "profiles:", "the profiles are settings: none are left in WORKFLOW.md")
 	assert.Contains(t, out.String(), "advisor  openai/gpt-5.4:high            → reviewer (new omp reviewer, --model openai/gpt-5.4:high)")
 	assert.Contains(t, out.String(), "Lanes: no tools.restrictedFolders")
 
@@ -621,7 +622,34 @@ func TestInitFromOmpKeepDefault(t *testing.T) {
 	assert.Contains(t, out.String(), "Default agent: claude (kept: --keep-default")
 	assert.Contains(t, out.String(), "task     @slow                          → omp-worker (--model anthropic/claude-opus-4-5:high)")
 	assert.NotContains(t, out.String(), "default agent is now")
-	assert.Equal(t, settingsBefore, readString(t, config.ProjectSettingsPath(wf)), "the settings file is untouched")
+	before, err := config.ParseSettings([]byte(settingsBefore))
+	require.NoError(t, err)
+	after, err := config.ReadSettingsFile(config.ProjectSettingsPath(wf))
+	require.NoError(t, err)
+	popProfiles := func(data map[string]any) map[string]any {
+		agent, _ := data["agent"].(map[string]any)
+		profiles, _ := agent["profiles"].(map[string]any)
+		delete(agent, "profiles")
+		if agent != nil && len(agent) == 0 {
+			delete(data, "agent")
+		}
+		return profiles
+	}
+	beforeProfiles, afterProfiles := popProfiles(before), popProfiles(after)
+	for name, p := range beforeProfiles {
+		assert.Equal(t, p, afterProfiles[name], "profile %s is untouched", name)
+	}
+	assert.Contains(t, afterProfiles, ompWorkerProfileName, "the imported profile is a setting")
+	// The restricted folders join the human lane, a setting too: written
+	// whole, the built-in list first.
+	guardrails, _ := after["guardrails"].(map[string]any)
+	lanes, _ := guardrails["lanes"].(map[string]any)
+	human, _ := lanes["human"].([]any)
+	for _, p := range config.DefaultGuardrailHumanLane {
+		assert.Contains(t, human, p)
+	}
+	delete(guardrails, "lanes")
+	assert.Equal(t, before, after, "apart from the added profile and lane patterns, the settings file is untouched (the default agent is kept)")
 }
 
 // TestOmpDefaultAgentModelMapping: the default agent's model is the task
@@ -791,10 +819,10 @@ func TestOmpPermissionPinsPinsInvalidProfileMode(t *testing.T) {
 func TestInitFromOmpPinsProfileWithInvalidPermissionMode(t *testing.T) {
 	project, wf := scaffoldOmpTestProject(t)
 	writeOmpFixture(t, project)
-	text := readString(t, wf)
-	typo := strings.Replace(text, "    implementer:\n      command: claude\n", "    implementer:\n      command: claude\n      permission_mode: sandox\n", 1)
-	require.NotEqual(t, text, typo)
-	writeTestFile(t, wf, typo)
+	// The scaffold's profiles are in the project settings file (agent.profiles
+	// is a settings key): the typo goes on the implementer there.
+	require.Contains(t, settingsProfiles(t, wf), "implementer")
+	require.NoError(t, config.SetSetting(config.ProjectSettingsPath(wf), "agent.profiles.implementer.permission_mode", "sandox"))
 	before := effectivePermissionModes(t, wf)
 	require.Equal(t, "bypass cmd=claude", before["implementer"])
 
@@ -865,7 +893,7 @@ func TestInitFromOmpForceNeverRescaffoldsExistingWorkflow(t *testing.T) {
 	})
 
 	text := readString(t, wf)
-	assert.Contains(t, text, "# my profiles", "WORKFLOW.md was imported into, not scaffolded again")
+	assert.Contains(t, readString(t, config.ProjectSettingsPath(wf)), "// my profiles", "the existing profiles were imported into (moved with their comment), not scaffolded again")
 	assert.Contains(t, text, "My own prompt {{ issue.title }}")
 	cfg, err := config.Load(wf)
 	require.NoError(t, err, stdout)

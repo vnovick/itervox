@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/vnovick/itervox/internal/config"
-	"github.com/vnovick/itervox/internal/workflow"
 )
 
 // The optional local-model step of `itervox quickstart`: add a `local`
@@ -101,7 +100,7 @@ func quickstartLocalModel(workflowPath string, opts quickstartOptions, in *bufio
 		_, _ = fmt.Fprintf(out, "itervox quickstart: %v\n", err)
 		return 1
 	}
-	if err := workflow.ApplyAndWriteFrontMatter(workflowPath, workflow.MutateProfilesBlock(profilesToEntries(profiles))); err != nil {
+	if err := persistSettings(workflowPath, []setting{profilesSettingFor(profiles)}); err != nil {
 		_, _ = fmt.Fprintf(out, "itervox quickstart: %v\n", err)
 		return 1
 	}
