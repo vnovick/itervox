@@ -188,18 +188,6 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 		automations, disabled = disableAutomationsForProfile(automations, name)
 		automationsChanged = automationsChanged || disabled
 	}
-	reviewerProfile, autoReview := a.orch.ReviewerCfg()
-	reviewerChanged := false
-	if renamingProfile && reviewerProfile == originalName {
-		reviewerProfile = name
-		reviewerChanged = true
-	}
-	if !def.Enabled && reviewerProfile == name {
-		reviewerProfile = ""
-		autoReview = false
-		reviewerChanged = true
-	}
-
 	// Persist profiles + automations + reviewer config in ONE save
 	// (persistProfileSave), then the same keys leave WORKFLOW.md (#239).
 	// Previously this issued up to four sequential writes; a SIGKILL or
@@ -238,15 +226,11 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 		return err
 	}
 	a.orch.SetProfilesCfg(finalProfiles)
-	a.followDepsAnalyzer(refs)
 	if automationsChanged {
 		a.orch.SetAutomationsCfg(automations)
 	}
-	if reviewerChanged {
-		if err := a.orch.SetReviewerCfg(reviewerProfile, autoReview); err != nil {
-			slog.Error("settings: reviewer config rejected after WORKFLOW.md was written; "+
-				"WORKFLOW.md and the running config disagree until the next reload",
-				"reviewer_profile", reviewerProfile, "error", err)
+	if renamingProfile || !def.Enabled {
+		if err := a.followSavedReferences(); err != nil {
 			return err
 		}
 	}
@@ -409,13 +393,6 @@ func (a *orchestratorAdapter) DeleteProfile(name string) error {
 		return err
 	}
 	automations, automationsChanged := removeAutomationsForProfile(a.orch.AutomationsCfg(), name)
-	reviewerProfile, autoReview := a.orch.ReviewerCfg()
-	reviewerChanged := false
-	if reviewerProfile == name {
-		reviewerProfile = ""
-		autoReview = false
-		reviewerChanged = true
-	}
 	// One save — see comment in UpsertProfile above for the transactional
 	// rationale.
 	refs := profileRefs{Old: name, Delete: true}
@@ -427,17 +404,11 @@ func (a *orchestratorAdapter) DeleteProfile(name string) error {
 		return err
 	}
 	a.orch.SetProfilesCfg(profiles)
-	a.followDepsAnalyzer(refs)
 	if automationsChanged {
 		a.orch.SetAutomationsCfg(automations)
 	}
-	if reviewerChanged {
-		if err := a.orch.SetReviewerCfg(reviewerProfile, autoReview); err != nil {
-			slog.Error("settings: reviewer config rejected after WORKFLOW.md was written; "+
-				"WORKFLOW.md and the running config disagree until the next reload",
-				"reviewer_profile", reviewerProfile, "error", err)
-			return err
-		}
+	if err := a.followSavedReferences(); err != nil {
+		return err
 	}
 	a.notify()
 	return nil
@@ -453,18 +424,27 @@ func persistProfileSave(path string, profiles map[string]any, projectRefs, local
 	return persistProjectAndLocal(path, append([]setting{{Key: "agent.profiles", Value: profiles}}, projectRefs...), localRefs)
 }
 
-// followDepsAnalyzer keeps the running agent.deps_analyzer_profile in step
-// with a profile save that renamed, deleted or disabled the profile it
-// names, as profileRefSettings did in the files.
-func (a *orchestratorAdapter) followDepsAnalyzer(refs profileRefs) {
-	if a.orch.DepsAnalyzerProfileCfg() != refs.Old {
-		return
+// followSavedReferences sets the running agent.reviewer_profile,
+// agent.auto_review and agent.deps_analyzer_profile to what the settings
+// files give after a profile save rewrote the settings that name the
+// profile (profileRefSettings): each file's own value decides there, so
+// the running values are read back from the files, as the next reload
+// would load them, rather than guessed from the running ones.
+func (a *orchestratorAdapter) followSavedReferences() error {
+	cfg, err := config.Load(a.workflowPath)
+	if err == nil {
+		reviewer, autoReview := a.orch.ReviewerCfg()
+		if reviewer != cfg.Agent.ReviewerProfile || autoReview != cfg.Agent.AutoReview {
+			err = a.orch.SetReviewerCfg(cfg.Agent.ReviewerProfile, cfg.Agent.AutoReview)
+		}
 	}
-	next := ""
-	if refs.rename() && !refs.drop() {
-		next = refs.New
+	if err == nil && a.orch.DepsAnalyzerProfileCfg() != cfg.Agent.DepsAnalyzerProfile {
+		err = a.orch.SetDepsAnalyzerProfileCfg(cfg.Agent.DepsAnalyzerProfile)
 	}
-	if err := a.orch.SetDepsAnalyzerProfileCfg(next); err != nil {
-		slog.Warn("settings: the running deps-analyzer profile did not follow the profile save; it applies at the next reload", "error", err)
+	if err != nil {
+		slog.Error("settings: the saved reviewer or deps-analyzer settings were not applied to the running config; "+
+			"the files and the running config disagree until the next reload", "error", err)
+		return err
 	}
+	return nil
 }

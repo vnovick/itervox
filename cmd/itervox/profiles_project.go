@@ -241,6 +241,26 @@ func profileRefSettings(workflowPath string, refs profileRefs) (project, local [
 			return nil, nil, fmt.Errorf("WORKFLOW.md's legacy schedules section names profile %q; rewrite it as automations first", refs.Old)
 		}
 	}
+	// agent.reviewer_profiles (the reviewer chain) is load-time: the running
+	// chain cannot follow a rewrite, so a list naming the profile is changed
+	// by hand first (the edit reloads).
+	for _, layer := range []struct {
+		data map[string]any
+		path string
+	}{
+		{projectData, config.ProjectSettingsPath(workflowPath)},
+		{front, workflowPath},
+		{localData, localPath},
+	} {
+		if listNames(yamlMap(layer.data["agent"])["reviewer_profiles"], refs.Old) {
+			return nil, nil, fmt.Errorf("agent.reviewer_profiles in %s names profile %q; remove it from the list there first", layer.path, refs.Old)
+		}
+	}
+	_, projectLevelList := yamlMap(projectLevel["agent"])["reviewer_profiles"]
+	_, localList := yamlMap(localData["agent"])["reviewer_profiles"]
+	if !projectLevelList && !localList && listNames(yamlMap(userData["agent"])["reviewer_profiles"], refs.Old) {
+		return nil, nil, fmt.Errorf("agent.reviewer_profiles in %s names profile %q; remove it from the list there first", userPath, refs.Old)
+	}
 
 	// Automations: a file sets the whole list.
 	automationsSet := false
@@ -300,6 +320,17 @@ func profileRefSettings(workflowPath string, refs profileRefs) (project, local [
 		local = append(local, setting{Key: "agent.auto_review", Value: false})
 	}
 	return dedupeSettings(project), dedupeSettings(local), nil
+}
+
+// listNames reports whether a settings list value holds name (trimmed).
+func listNames(v any, name string) bool {
+	list, _ := v.([]any)
+	for _, entry := range list {
+		if strings.TrimSpace(yamlString(entry)) == name {
+			return true
+		}
+	}
+	return false
 }
 
 // agentCopy is a copy of settings data's agent section (empty for none).
