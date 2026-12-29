@@ -305,11 +305,12 @@ func profileRefSettings(workflowPath string, refs profileRefs, valid func(string
 
 	// The settings naming the profile, in each file's own value.
 	projectAfter, localAfter := agentCopy(projectLevel), agentCopy(localData)
-	removed := map[string]bool{}
+	removedProject, removedLocal := map[string]bool{}, map[string]bool{}
 	for _, layer := range []struct {
-		agent map[string]any
-		out   *[]setting
-	}{{projectAfter, &project}, {localAfter, &local}} {
+		agent   map[string]any
+		out     *[]setting
+		removed map[string]bool
+	}{{projectAfter, &project, removedProject}, {localAfter, &local, removedLocal}} {
 		for _, key := range profileRefKeys {
 			v, set := layer.agent[key]
 			if !set || v == nil || strings.TrimSpace(yamlString(v)) != refs.Old {
@@ -320,7 +321,7 @@ func profileRefSettings(workflowPath string, refs profileRefs, valid func(string
 				*layer.out = append(*layer.out, setting{Key: "agent." + key, Value: refs.New})
 			} else {
 				delete(layer.agent, key)
-				removed[key] = true
+				layer.removed[key] = true
 				*layer.out = append(*layer.out, setting{Key: "agent." + key, Value: nil})
 			}
 		}
@@ -331,11 +332,35 @@ func profileRefSettings(workflowPath string, refs profileRefs, valid func(string
 		switch {
 		case value == refs.Old:
 			return nil, nil, fmt.Errorf("agent.%s names %q in %s; change it there first", key, refs.Old, userPath)
-		case removed[key] && value != "" && !valid(value) && !setsKey(projectAfter, key) && !setsKey(localAfter, key):
+		case (removedProject[key] || removedLocal[key]) && value != "" && !valid(value) && !setsKey(projectAfter, key) && !setsKey(localAfter, key):
 			// The user file's value, which the removed one hid, names a
 			// profile this project does not have: this machine hides it.
 			localAfter[key] = ""
 			local = append(local, setting{Key: "agent." + key, Value: ""})
+		}
+	}
+
+	// A reviewer_profile left empty takes the first entry of the reviewer
+	// list in effect (config.Load promotes it). Where the save removed the
+	// reviewer and that entry is not a profile this project has enabled,
+	// this machine's user list is hidden by the local file (an empty list),
+	// and a list the team's or the local file holds is refused.
+	if removedProject["reviewer_profile"] {
+		if promoted := effectiveReviewer(projectAfter); promoted != "" && !valid(promoted) {
+			return nil, nil, fmt.Errorf("agent.reviewer_profiles in %s would give the project the reviewer %q, which it does not have enabled; change the list there first", listFile, promoted)
+		}
+	}
+	if removedProject["reviewer_profile"] || removedLocal["reviewer_profile"] {
+		if promoted := effectiveReviewer(userAgent, projectAfter, localAfter); promoted != "" && !valid(promoted) {
+			switch {
+			case setsKey(localAfter, "reviewer_profiles"):
+				return nil, nil, fmt.Errorf("agent.reviewer_profiles in %s would give this machine the reviewer %q, which this project does not have enabled; change the list there first", localPath, promoted)
+			case setsKey(projectAfter, "reviewer_profiles"):
+				return nil, nil, fmt.Errorf("agent.reviewer_profiles in %s would give the project the reviewer %q, which it does not have enabled; change the list there first", listFile, promoted)
+			default:
+				localAfter["reviewer_profiles"] = []any{}
+				local = append(local, setting{Key: "agent.reviewer_profiles", Value: []any{}})
+			}
 		}
 	}
 
@@ -397,7 +422,28 @@ func reviewLeftWithout(layers ...map[string]any) bool {
 			auto = v
 		}
 	}
-	return auto && effectiveAgentValue("reviewer_profile", layers...) == ""
+	return auto && effectiveReviewer(layers...) == ""
+}
+
+// effectiveReviewer is the reviewer the layers (lowest first) give, as
+// config.Load reads it: agent.reviewer_profile, else the first entry of the
+// agent.reviewer_profiles list in effect (normalizeReviewerProfiles).
+func effectiveReviewer(layers ...map[string]any) string {
+	if v := effectiveAgentValue("reviewer_profile", layers...); v != "" {
+		return v
+	}
+	var list []any
+	for _, l := range layers {
+		if setsKey(l, "reviewer_profiles") {
+			list, _ = l["reviewer_profiles"].([]any)
+		}
+	}
+	for _, entry := range list {
+		if name := strings.TrimSpace(yamlString(entry)); name != "" {
+			return name
+		}
+	}
+	return ""
 }
 
 // dedupeSettings keeps the last assignment of each key, in first-seen order.

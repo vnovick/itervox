@@ -894,3 +894,64 @@ func TestEditingADisabledProfileIsNotRefusedByAReviewerList(t *testing.T) {
 	require.NoError(t, a.UpsertProfile("qa", server.ProfileDef{Command: "claude --model haiku", Enabled: false}, "qa"))
 	assert.ErrorContains(t, a.DeleteProfile("qa"), "agent.reviewer_profiles", "a delete still changes the chain")
 }
+
+// A reviewer_profile left empty takes the first entry of the reviewer list
+// in effect. Deleting the project's reviewer can so give this machine the
+// user file's list entry, naming a profile this project lacks: the local
+// file hides the user's list (and the user's own reviewer) here.
+func TestProfileDeleteHidesAUserReviewerListThisProjectLacks(t *testing.T) {
+	for name, user := range map[string]string{
+		"list only":            `{"agent": {"reviewer_profiles": ["elsewhere"]}}`,
+		"list and reviewer":    `{"agent": {"reviewer_profiles": ["elsewhere"], "reviewer_profile": "elsewhere"}}`,
+		"list and auto review": `{"agent": {"reviewer_profiles": ["elsewhere"], "auto_review": true}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			wf := ppProject(t, `"reviewer_profile": "qa", `, "coder", "qa")
+			userFile := filepath.Join(t.TempDir(), "settings.jsonc")
+			require.NoError(t, os.WriteFile(userFile, []byte(user), 0o644))
+			t.Setenv(config.UserSettingsEnv, userFile)
+			a, orch := ppAdapter(t, wf)
+			require.NoError(t, a.DeleteProfile("qa"))
+			local, err := config.ReadSettingsFile(config.LocalSettingsPath(wf))
+			require.NoError(t, err)
+			assert.Equal(t, []any{}, yamlMap(local["agent"])["reviewer_profiles"])
+			require.NoError(t, probeConfigReload(wf))
+			reviewer, auto := orch.ReviewerCfg()
+			assert.Equal(t, []any{"", false}, []any{reviewer, auto})
+		})
+	}
+}
+
+// A reviewer the team's list gives (once the reviewer it names is deleted)
+// counts: the team's auto review stays on.
+func TestProfileDeleteKeepsAutoReviewWhenAListGivesAReviewer(t *testing.T) {
+	wf := ppProject(t, `"reviewer_profile": "qa", "auto_review": true, "reviewer_profiles": ["coder"], `, "coder", "qa")
+	a, orch := ppAdapter(t, wf)
+	require.NoError(t, a.DeleteProfile("qa"))
+	project, err := config.ReadSettingsFile(config.ProjectSettingsPath(wf))
+	require.NoError(t, err)
+	agent := yamlMap(project["agent"])
+	assert.NotContains(t, agent, "reviewer_profile")
+	assert.Equal(t, true, agent["auto_review"])
+	require.NoError(t, probeConfigReload(wf))
+	reviewer, auto := orch.ReviewerCfg()
+	assert.Equal(t, []any{"coder", true}, []any{reviewer, auto})
+}
+
+// When the team's list would give the project a reviewer it does not have,
+// the delete is refused and nothing is written.
+func TestProfileDeleteRefusesWhenTheTeamListWouldGiveAMissingReviewer(t *testing.T) {
+	wf := ppProject(t, `"reviewer_profile": "qa", "reviewer_profiles": ["gone"], `, "coder", "qa")
+	a, _ := ppAdapter(t, wf)
+	project := readString(t, config.ProjectSettingsPath(wf))
+	assert.ErrorContains(t, a.DeleteProfile("qa"), `"gone"`)
+	assert.Equal(t, project, readString(t, config.ProjectSettingsPath(wf)))
+	assert.NoFileExists(t, config.LocalSettingsPath(wf))
+
+	// Refused for the team even when this machine's own reviewer hides the
+	// team's list here.
+	require.NoError(t, os.WriteFile(config.LocalSettingsPath(wf), []byte(`{"agent": {"reviewer_profile": "coder"}}`), 0o644))
+	b, _ := ppAdapter(t, wf)
+	assert.ErrorContains(t, b.DeleteProfile("qa"), config.ProjectSettingsPath(wf))
+	assert.Equal(t, project, readString(t, config.ProjectSettingsPath(wf)))
+}
