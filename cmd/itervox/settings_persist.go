@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync/atomic"
 
 	"github.com/vnovick/itervox/internal/atomicfs"
@@ -69,35 +68,30 @@ func settingsRemoveKeys(settings []setting) []string {
 	return remove
 }
 
-// persistSettingsSplit is persistSettings for a save part of which always
-// goes to the project settings file: pinned (a profile save's
-// agent.profiles — profiles are the team's, so they never land in the
-// gitignored local file just because it sets one of their keys), while
-// rest goes to the file settingsSaveLayer picks for it. When that is the
-// local file, it is written first and put back if the project file or the
-// WORKFLOW.md step fails; WORKFLOW.md loses every key of the save in one
-// write.
-func persistSettingsSplit(workflowPath string, pinned, rest []setting) error {
-	project := config.ProjectSettingsPath(workflowPath)
-	all := append(slices.Clone(pinned), rest...)
-	remove := settingsRemoveKeys(all)
-	other := project
-	if len(rest) > 0 {
-		other = settingsSaveLayer(workflowPath, rest)
+// persistProjectAndLocal writes project to the project settings file and
+// local to the project-local one: a profile save, whose profiles are the
+// team's (never the gitignored local file's, whatever it sets) and whose
+// references are rewritten in each file's own value. The local file, when
+// written, goes first and is put back if the project file or the
+// WORKFLOW.md step fails; WORKFLOW.md loses the keys the project file now
+// holds, in one write.
+func persistProjectAndLocal(workflowPath string, project, local []setting) error {
+	projectPath := config.ProjectSettingsPath(workflowPath)
+	writeProject := func(path string) error { return config.SetSettings(path, project...) }
+	if len(local) == 0 {
+		return persistLayer(workflowPath, projectPath, writeProject, nil, settingsRemoveKeys(project))
 	}
-	if other == project {
-		return persistLayer(workflowPath, project, func(path string) error { return config.SetSettings(path, all...) }, nil, remove)
-	}
-	state, err := captureSettingsFile(other)
+	localPath := config.LocalSettingsPath(workflowPath)
+	state, err := captureSettingsFile(localPath)
 	if err != nil {
 		return err
 	}
-	if err := config.SetSettings(other, rest...); err != nil {
+	if err := config.SetSettings(localPath, local...); err != nil {
 		return err // written once, atomically: nothing changed
 	}
-	if err := persistLayer(workflowPath, project, func(path string) error { return config.SetSettings(path, pinned...) }, nil, remove); err != nil {
+	if err := persistLayer(workflowPath, projectPath, writeProject, nil, settingsRemoveKeys(project)); err != nil {
 		if rbErr := state.restore(); rbErr != nil {
-			return fmt.Errorf("%w; restoring %s also failed: %w", err, other, rbErr)
+			return fmt.Errorf("%w; restoring %s also failed: %w", err, localPath, rbErr)
 		}
 		return err
 	}

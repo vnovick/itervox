@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/vnovick/itervox/internal/atomicfs"
-	"github.com/vnovick/itervox/internal/automationconfig"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/server"
 )
@@ -48,8 +47,10 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 	} else if _, exists := currentProfiles[name]; exists && originalName == "" {
 		return fmt.Errorf("profile %q already exists", name)
 	}
-	// The save writes the project settings file only (projectProfileSet):
-	// a profile the local or user file declares would stay set there.
+	// The save writes the project settings file only (profiles_project.go):
+	// a profile the local or user file declares would stay set there, and
+	// one neither WORKFLOW.md nor the project file holds any more (a change
+	// waiting for a restart) would come back as a partial entry.
 	project, err := projectProfileSet(a.workflowPath)
 	if err != nil {
 		return err
@@ -58,12 +59,12 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 		if path := profileSetOutsideProject(a.workflowPath, originalName); path != "" {
 			return fmt.Errorf("profile %q is also set in %s; rename or remove it there first", originalName, path)
 		}
-	} else if originalName != "" {
-		if _, inProject := project[name]; !inProject {
-			if path := profileSetOutsideProject(a.workflowPath, name); path != "" {
-				return fmt.Errorf("profile %q is set in %s, not in the project's settings; edit it there", name, path)
-			}
+	}
+	if source := originalName; source != "" && project[source] == nil {
+		if path := profileSetOutsideProject(a.workflowPath, source); path != "" {
+			return fmt.Errorf("profile %q is set in %s, not in the project's settings; edit it there", source, path)
 		}
+		return fmt.Errorf("profile %q is no longer in WORKFLOW.md or %s (a change there applies at the next restart); restart itervox, then edit it", source, config.ProjectSettingsPath(a.workflowPath))
 	}
 	finalProfiles := make(map[string]config.AgentProfile, len(currentProfiles)+1)
 	maps.Copy(finalProfiles, currentProfiles)
@@ -203,21 +204,29 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 	// atomicfs failure between them could leave a file referencing a renamed
 	// profile that the profiles had not yet been updated to declare. Only
 	// what the form changed is written over the profile's file entry
-	// (profileChanges).
+	// (profileEntryFor), and each file's own references are rewritten
+	// (profileRefSettings).
 	source := name
 	if renamingProfile {
 		source = originalName
 	}
-	base := project[source]
-	delete(project, source)
-	project[name] = withProfileChanges(base, profileChanges(existingProfile, nextProfile))
-	var others []setting
-	if automationsChanged {
-		// #239: automations live in the settings file; they ride in the
-		// same save as the profiles.
-		others = append(others, setting{Key: "automations", Value: automationsSetting(automationconfig.DefinitionsFromConfigs(automations))})
+	entry, err := profileEntryFor(a.workflowPath, source, project[source], existingProfile, nextProfile)
+	if err != nil {
+		return err
 	}
-	if err := persistProfileSave(a.workflowPath, project, others, reviewerChanged, reviewerProfile, autoReview); err != nil {
+	delete(project, source)
+	project[name] = entry
+	var projectRefs, localRefs []setting
+	if renamingProfile || !def.Enabled {
+		refs := profileRefs{Old: source, Disable: !def.Enabled, ClearReviewer: !def.Enabled && reviewerChanged}
+		if renamingProfile {
+			refs.New = name
+		}
+		if projectRefs, localRefs, err = profileRefSettings(a.workflowPath, refs, automations, automationsChanged); err != nil {
+			return err
+		}
+	}
+	if err := persistProfileSave(a.workflowPath, project, projectRefs, localRefs); err != nil {
 		return err
 	}
 	a.orch.SetProfilesCfg(finalProfiles)
@@ -393,13 +402,11 @@ func (a *orchestratorAdapter) DeleteProfile(name string) error {
 	}
 	// One save — see comment in UpsertProfile above for the transactional
 	// rationale.
-	var others []setting
-	if automationsChanged {
-		// #239: automations live in the settings file; they ride in the
-		// same save as the profiles.
-		others = append(others, setting{Key: "automations", Value: automationsSetting(automationconfig.DefinitionsFromConfigs(automations))})
+	projectRefs, localRefs, err := profileRefSettings(a.workflowPath, profileRefs{Old: name, Delete: true, ClearReviewer: reviewerChanged}, automations, automationsChanged)
+	if err != nil {
+		return err
 	}
-	if err := persistProfileSave(a.workflowPath, project, others, reviewerChanged, reviewerProfile, autoReview); err != nil {
+	if err := persistProfileSave(a.workflowPath, project, projectRefs, localRefs); err != nil {
 		return err
 	}
 	a.orch.SetProfilesCfg(profiles)
@@ -419,17 +426,11 @@ func (a *orchestratorAdapter) DeleteProfile(name string) error {
 }
 
 // persistProfileSave writes a profile save: agent.profiles (profiles, the
-// project-level set from projectProfileSet with the save applied) to the
-// project settings file, and the settings the save also changes — the
-// automations it renamed or disabled (others) and the reviewer it cleared
-// or renamed — to the file settingsSaveLayer picks for them, which is the
-// local file when it already sets one of them; WORKFLOW.md then loses all
-// of them in one write (persistSettingsSplit). A reviewer left in a layer
-// above the one written would show through again at the next load, naming
-// a profile that no longer exists.
-func persistProfileSave(path string, profiles map[string]any, others []setting, reviewerChanged bool, reviewerProfile string, autoReview bool) error {
-	if reviewerChanged {
-		others = append(others, reviewerSettings(reviewerProfile, autoReview)...)
-	}
-	return persistSettingsSplit(path, []setting{{Key: "agent.profiles", Value: profiles}}, others)
+// project-level set from projectProfileSet with the save applied) and
+// projectRefs to the project settings file, and localRefs — the local
+// file's own references the save rewrote (profileRefSettings) — to the
+// local file; WORKFLOW.md then loses what the project file now holds, in
+// one write (persistProjectAndLocal).
+func persistProfileSave(path string, profiles map[string]any, projectRefs, localRefs []setting) error {
+	return persistProjectAndLocal(path, append([]setting{{Key: "agent.profiles", Value: profiles}}, projectRefs...), localRefs)
 }

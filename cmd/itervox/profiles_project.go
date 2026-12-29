@@ -3,114 +3,164 @@ package main
 import (
 	"fmt"
 	"maps"
-	"slices"
+	"reflect"
 	"strings"
 
+	"github.com/vnovick/itervox/internal/automationconfig"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/workflow"
 )
 
-// projectProfileSet is the profile map a profile save writes: the profiles
-// WORKFLOW.md's front matter and the project settings file declare, merged
-// as the loader merges them (the file's entries winning key by key). It is
-// read from those two files, never taken from the running config, so a
-// profile or a value only the user or local settings file sets is never
-// copied into the team's file, and an edit saved from the Settings page's
-// JSON view (agent.profiles applies at the next restart) is not overwritten
-// by the copy the daemon is still running.
+// A dashboard profile save writes the PROJECT settings file: profiles are
+// the team's. What it writes is computed from the files, never copied from
+// the running config, which merges every layer and may be older than the
+// files (a Settings page JSON view edit applies at the next restart):
+//
+//   - agent.profiles is the set WORKFLOW.md's front matter and the project
+//     file declare (projectProfileSet), with the saved profile's entry
+//     changed only in the fields the form changed (profileEntryFor);
+//   - the settings that name a profile — the reviewer, the automations —
+//     are rewritten in each project-level file that names it, in that
+//     file's own value (profileRefSettings).
+//
+// What another layer decides is refused instead of overwritten: a profile
+// the local or user file declares (it would stay set there), a field one
+// of them sets for the profile (the change would not apply), a profile no
+// file holds any more, and a reference only the user file makes.
+
+// projectProfileSet is the profiles WORKFLOW.md's front matter and the
+// project settings file declare, merged as the loader merges them (the
+// file's entries winning key by key).
 func projectProfileSet(workflowPath string) (map[string]any, error) {
-	wf, err := workflow.Load(workflowPath)
+	front, project, err := projectLevelSettings(workflowPath)
 	if err != nil {
 		return nil, err
 	}
-	projectPath := config.ProjectSettingsPath(workflowPath)
-	project, err := config.ReadSettingsFile(projectPath)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", projectPath, err)
-	}
-	merged := config.MergeFrontMatterAndSettings(wf.Config, project)
+	merged := config.MergeFrontMatterAndSettings(front, project)
 	out := map[string]any{}
 	if profiles, ok := asMap(yamlMap(merged["agent"])["profiles"]); ok {
 		for name, entry := range profiles {
-			out[name] = normalizeYAMLValue(entry)
+			if entry != nil {
+				out[name] = normalizeYAMLValue(entry)
+			}
 		}
 	}
 	return out, nil
 }
 
-// profileSetOutsideProject is the local or user settings file that declares
-// profile name (its entry, or any key of it), "" when neither does. A
-// profile save writes only the project settings file, so a profile such a
-// file declares cannot be deleted, renamed or edited from the dashboard:
-// it would stay set there. A file that does not parse counts as not
-// declaring it (the load reports the broken file).
-func profileSetOutsideProject(workflowPath, name string) string {
+// projectLevelSettings is WORKFLOW.md's front matter and the project
+// settings file's data.
+func projectLevelSettings(workflowPath string) (front, project map[string]any, err error) {
+	wf, err := workflow.Load(workflowPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	projectPath := config.ProjectSettingsPath(workflowPath)
+	if project, err = config.ReadSettingsFile(projectPath); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", projectPath, err)
+	}
+	return wf.Config, project, nil
+}
+
+// outsideLayers are the local and user settings files' data, highest first
+// (path, data); a file that is off, missing or does not parse is left out
+// (the load reports a broken one).
+func outsideLayers(workflowPath string) [][2]any {
+	var out [][2]any
 	for _, path := range []string{config.LocalSettingsPath(workflowPath), config.UserSettingsPath()} {
 		if path == "" {
 			continue
 		}
-		data, err := config.ReadSettingsFile(path)
-		if err != nil {
-			continue
+		if data, err := config.ReadSettingsFile(path); err == nil && data != nil {
+			out = append(out, [2]any{path, data})
 		}
-		if profiles, ok := asMap(yamlMap(data["agent"])["profiles"]); ok {
-			if _, declared := profiles[name]; declared {
-				return path
-			}
+	}
+	return out
+}
+
+// profileSetOutsideProject is the local or user settings file that declares
+// profile name (its entry, or any key of it), "" when neither does. A null
+// entry declares nothing (the layers merge it as unset).
+func profileSetOutsideProject(workflowPath, name string) string {
+	for _, l := range outsideLayers(workflowPath) {
+		profiles, _ := asMap(yamlMap(l[1].(map[string]any)["agent"])["profiles"])
+		if entry := profiles[name]; entry != nil {
+			return l[0].(string)
 		}
 	}
 	return ""
 }
 
-// profileChanges is what a dashboard save changes on a profile, as
-// settings keys: each field the form edits whose value differs from the
-// running profile's, with its new value (nil removes the key). A field the
-// save leaves as it was keeps whatever its file holds, so the save never
-// writes back a value another layer supplies or one the running config has
-// not caught up with. For a new profile, existing is the zero profile.
+// profileKeyOutsideProject is the local or user settings file that sets key
+// of profile name, "" when neither does.
+func profileKeyOutsideProject(workflowPath, name, key string) string {
+	for _, l := range outsideLayers(workflowPath) {
+		profiles, _ := asMap(yamlMap(l[1].(map[string]any)["agent"])["profiles"])
+		entry, _ := asMap(profiles[name])
+		if v, set := entry[key]; set && v != nil {
+			return l[0].(string)
+		}
+	}
+	return ""
+}
+
+// profileFormKeys are the settings keys of a profile the dashboard form
+// edits; every other key of its entry is carried over as the file has it.
+var profileFormKeys = []string{"command", "prompt", "soul_file", "instructions_file", "backend", "create_issue_state", "model_server", "enabled", "allowed_actions"}
+
+// builtinFilledKeys are the keys Load fills in from an embedded profile
+// when its entry leaves them out (config.IsBuiltinProfile).
+var builtinFilledKeys = []string{"command", "backend", "allowed_actions", "soul_file", "instructions_file"}
+
+// profileForm is a profile's settings form, normalized as the writer
+// writes it (workflow.ProfilesSetting: a typed "command: " prefix dropped,
+// enabled only when false, and so on).
+func profileForm(p config.AgentProfile) map[string]any {
+	form, _ := workflow.ProfilesSetting(profilesToEntries(map[string]config.AgentProfile{"p": p}))["p"].(map[string]any)
+	if form == nil {
+		form = map[string]any{}
+	}
+	return form
+}
+
+// profileChanges is what a dashboard save changes on a profile: each form
+// key whose normalized value differs between the running profile (existing;
+// the zero profile for a new one) and the saved one, with its new value
+// (nil removes the key). A key the save leaves as it was keeps what its
+// file holds, so the save never writes back a value another layer supplies
+// or one the running config has not caught up with.
 func profileChanges(existing, next config.AgentProfile) map[string]any {
+	was, now := profileForm(existing), profileForm(next)
 	changes := map[string]any{}
-	text := func(key, was, now string) {
-		if was, now = strings.TrimSpace(was), strings.TrimSpace(now); was == now {
-			return
+	for _, key := range profileFormKeys {
+		before, after := was[key], now[key]
+		if key == "command" && after == "" {
+			after = nil
 		}
-		if now == "" {
-			changes[key] = nil
-		} else {
-			changes[key] = now
+		if key == "command" && before == "" {
+			before = nil
 		}
-	}
-	text("command", existing.Command, next.Command)
-	text("prompt", existing.Prompt, next.Prompt)
-	text("soul_file", existing.SoulFile, next.SoulFile)
-	text("instructions_file", existing.InstructionsFile, next.InstructionsFile)
-	text("backend", existing.Backend, next.Backend)
-	text("create_issue_state", existing.CreateIssueState, next.CreateIssueState)
-	text("model_server", existing.ModelServer, next.ModelServer)
-	if was, now := config.ProfileEnabled(existing), config.ProfileEnabled(next); was != now {
-		if now {
-			changes["enabled"] = nil // the default
-		} else {
-			changes["enabled"] = false
+		if reflect.DeepEqual(before, after) {
+			continue
 		}
-	}
-	if !slices.Equal(existing.AllowedActions, next.AllowedActions) {
-		if len(next.AllowedActions) == 0 {
-			changes["allowed_actions"] = nil
-		} else {
-			actions := make([]any, 0, len(next.AllowedActions))
-			for _, a := range next.AllowedActions {
-				actions = append(actions, a)
-			}
-			changes["allowed_actions"] = actions
-		}
+		changes[key] = after
 	}
 	return changes
 }
 
-// withProfileChanges is a profile's settings entry (base, from
-// projectProfileSet; nil for a new one) with changes applied.
-func withProfileChanges(base any, changes map[string]any) map[string]any {
+// profileEntryFor is the settings entry a save writes for a profile: base
+// (its entry from projectProfileSet, nil for a new profile) with the form's
+// changes applied. A built-in profile's entry (source names it) gets the
+// keys Load filled in from the embedded profile written out, so an edit of
+// its prompt files, or a rename, keeps them. It refuses a changed key the
+// local or user file sets for the profile: the change would not apply.
+func profileEntryFor(workflowPath, source string, base any, existing, next config.AgentProfile) (map[string]any, error) {
+	changes := profileChanges(existing, next)
+	for key := range changes {
+		if path := profileKeyOutsideProject(workflowPath, source, key); path != "" {
+			return nil, fmt.Errorf("profile %q: %s is set in %s, which wins over the project's settings; change it there", source, key, path)
+		}
+	}
 	entry := map[string]any{}
 	if m, ok := asMap(base); ok {
 		maps.Copy(entry, m)
@@ -122,5 +172,175 @@ func withProfileChanges(base any, changes map[string]any) map[string]any {
 			entry[key] = value
 		}
 	}
-	return entry
+	if config.IsBuiltinProfile(source) {
+		form := profileForm(next)
+		for _, key := range builtinFilledKeys {
+			if _, set := entry[key]; set {
+				continue
+			}
+			if v, ok := form[key]; ok && v != "" && profileKeyOutsideProject(workflowPath, source, key) == "" {
+				entry[key] = v
+			}
+		}
+	}
+	return entry, nil
+}
+
+// profileRefs is what a profile save does to the settings that name the
+// profile Old: renamed (to New), deleted (Delete: the automations naming it
+// are removed) or disabled (Disable: they are disabled), a rename and a
+// disable together. ClearReviewer says the reviewer in effect is Old and
+// goes away.
+type profileRefs struct {
+	Old, New        string
+	Delete, Disable bool
+	ClearReviewer   bool
+}
+
+func (r profileRefs) rename() bool { return r.New != "" && r.New != r.Old }
+
+// profileRefSettings is what a profile save writes, per project-level file,
+// for the settings that name the profile: each file's own automations list
+// and reviewer keys, changed only where they name it — one file's value is
+// never copied into another. The project file stands for WORKFLOW.md's
+// front matter too (a value moved from there leaves it). The user file is
+// never written: a reference only it makes is refused. effective is the
+// running automations list with the change applied, written to the project
+// file when the legacy schedules section is what produced it.
+func profileRefSettings(workflowPath string, refs profileRefs, effective []config.AutomationConfig, effectiveChanged bool) (project, local []setting, err error) {
+	front, projectData, err := projectLevelSettings(workflowPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	projectLevel := config.MergeFrontMatterAndSettings(front, projectData)
+	localPath := config.LocalSettingsPath(workflowPath)
+	localData, _ := config.ReadSettingsFile(localPath)
+	userPath := config.UserSettingsPath()
+	var userData map[string]any
+	if userPath != "" {
+		userData, _ = config.ReadSettingsFile(userPath)
+	}
+
+	// Automations: a file sets the whole list.
+	automationsSet := false
+	for _, layer := range []struct {
+		data map[string]any
+		out  *[]setting
+	}{{projectLevel, &project}, {localData, &local}} {
+		list, set := layer.data["automations"].([]any)
+		if !set {
+			continue
+		}
+		automationsSet = true
+		if updated, changed := automationsWithRefs(list, refs); changed {
+			*layer.out = append(*layer.out, setting{Key: "automations", Value: normalizeYAMLValue(updated)})
+		}
+	}
+	if !automationsSet && effectiveChanged {
+		userList, userSet := userData["automations"].([]any)
+		switch {
+		case userSet:
+			if _, names := automationsWithRefs(userList, refs); names {
+				return nil, nil, fmt.Errorf("automations in %s name profile %q; change them there first", userPath, refs.Old)
+			}
+		case front["schedules"] != nil:
+			// The legacy schedules section is the project's list.
+			project = append(project, setting{Key: "automations", Value: automationsSetting(automationconfig.DefinitionsFromConfigs(effective))})
+		}
+	}
+
+	// The reviewer.
+	reviewerSet, autoReviewSet := false, false
+	for _, layer := range []struct {
+		data map[string]any
+		out  *[]setting
+	}{{projectLevel, &project}, {localData, &local}} {
+		agentSection := yamlMap(layer.data["agent"])
+		if v, set := agentSection["reviewer_profile"]; set && v != nil {
+			reviewerSet = true
+			if strings.TrimSpace(yamlString(v)) == refs.Old {
+				switch {
+				case refs.ClearReviewer:
+					*layer.out = append(*layer.out, setting{Key: "agent.reviewer_profile", Value: ""})
+				case refs.rename():
+					*layer.out = append(*layer.out, setting{Key: "agent.reviewer_profile", Value: refs.New})
+				}
+			}
+		}
+		if v, set := agentSection["auto_review"].(bool); set {
+			autoReviewSet = true
+			if v && refs.ClearReviewer {
+				*layer.out = append(*layer.out, setting{Key: "agent.auto_review", Value: false})
+			}
+		}
+	}
+	userAgent := yamlMap(userData["agent"])
+	userNames := strings.TrimSpace(yamlString(userAgent["reviewer_profile"])) == refs.Old
+	switch {
+	case refs.rename() && !reviewerSet && userNames:
+		return nil, nil, fmt.Errorf("agent.reviewer_profile names %q in %s; change it there first", refs.Old, userPath)
+	case refs.ClearReviewer && ((!reviewerSet && userNames) || (!autoReviewSet && userAgent["auto_review"] == true)):
+		// The project records that it has no reviewer, over the user's.
+		project = append(project, reviewerSettings("", false)...)
+	}
+	return dedupeSettings(project), dedupeSettings(local), nil
+}
+
+// dedupeSettings keeps the last assignment of each key, in first-seen order.
+func dedupeSettings(in []setting) []setting {
+	last := map[string]int{}
+	for i, s := range in {
+		last[s.Key] = i
+	}
+	var out []setting
+	for i, s := range in {
+		if last[s.Key] == i {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// automationsWithRefs is one file's automations list with refs applied to
+// the entries naming the profile (profile or policy.switch_to_profile):
+// renamed, removed (Delete) or disabled; changed says whether any did.
+func automationsWithRefs(list []any, refs profileRefs) ([]any, bool) {
+	out := make([]any, 0, len(list))
+	changed := false
+	for _, item := range list {
+		m, ok := asMap(item)
+		if !ok {
+			out = append(out, item)
+			continue
+		}
+		policy, _ := asMap(m["policy"])
+		namesProfile := strings.TrimSpace(yamlString(m["profile"])) == refs.Old
+		namesSwitch := strings.TrimSpace(yamlString(policy["switch_to_profile"])) == refs.Old
+		if !namesProfile && !namesSwitch {
+			out = append(out, item)
+			continue
+		}
+		if refs.Delete {
+			changed = true
+			continue
+		}
+		cp := maps.Clone(m)
+		if refs.rename() {
+			if namesProfile {
+				cp["profile"] = refs.New
+			}
+			if namesSwitch {
+				p := maps.Clone(policy)
+				p["switch_to_profile"] = refs.New
+				cp["policy"] = p
+			}
+			changed = true
+		}
+		if enabled, set := m["enabled"].(bool); refs.Disable && (!set || enabled) {
+			cp["enabled"] = false
+			changed = true
+		}
+		out = append(out, cp)
+	}
+	return out, changed
 }

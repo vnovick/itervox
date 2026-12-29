@@ -25,6 +25,11 @@ func profiles_Lookup(name string) *profiles.Builtin {
 	return profiles.Lookup(name)
 }
 
+// IsBuiltinProfile reports whether name is a profile the binary embeds
+// (merge-bot): its entry may leave out the command, backend, allowed
+// actions and prompt files, which Load fills in from the embedded profile.
+func IsBuiltinProfile(name string) bool { return profiles_Lookup(name) != nil }
+
 var envVarRe = regexp.MustCompile(`^\$([A-Za-z_][A-Za-z0-9_]*)$`)
 
 // LatestWorkflowSchemaVersion is the newest WORKFLOW.md front-matter shape

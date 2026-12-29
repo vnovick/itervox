@@ -421,7 +421,7 @@ func TestDoctorCallsTheLaneWithThePromptFileTheDefault(t *testing.T) {
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
 	c := checkLanes(cfg)
-	assert.Contains(t, c.Human, "prompt.md")
+	assert.Contains(t, c.Human, "/prompt.md", "anchored: a bare name would match at any depth")
 	assert.True(t, c.HumanDefault)
 }
 

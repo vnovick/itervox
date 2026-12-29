@@ -109,7 +109,7 @@ func quickstartLocalModel(workflowPath string, opts quickstartOptions, in *bufio
 		return 1
 	}
 	project[quickstartLocalProfile] = workflow.ProfilesSetting(profilesToEntries(map[string]config.AgentProfile{quickstartLocalProfile: profile}))[quickstartLocalProfile]
-	if err := persistSettingsSplit(workflowPath, []setting{{Key: "agent.profiles", Value: project}}, nil); err != nil {
+	if err := persistProjectAndLocal(workflowPath, []setting{{Key: "agent.profiles", Value: project}}, nil); err != nil {
 		_, _ = fmt.Fprintf(out, "itervox quickstart: %v\n", err)
 		return 1
 	}

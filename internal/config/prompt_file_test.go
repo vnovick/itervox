@@ -87,6 +87,8 @@ func TestDefaultHumanLaneCoversThePromptFile(t *testing.T) {
 	assert.Equal(t, config.DefaultGuardrailHumanLane, config.DefaultHumanLaneFor(wf, ""))
 	assert.Equal(t, config.DefaultGuardrailHumanLane, config.DefaultHumanLaneFor(wf, filepath.Join(filepath.Dir(filepath.Dir(wf)), "shared", "task.md")), "outside the project folder")
 	assert.Equal(t, config.DefaultGuardrailHumanLane, config.DefaultHumanLaneFor(wf, filepath.Join(filepath.Dir(wf), "prompts", "[draft].md")), "no literal pattern for it")
+	root := config.DefaultHumanLaneFor(wf, filepath.Join(filepath.Dir(wf), "AGENTS.md"))
+	assert.Equal(t, "/AGENTS.md", root[len(root)-1], "anchored at the root: a bare name would match at any depth")
 }
 
 // MergedSettings reads no prompt file: the migrations and writers that need

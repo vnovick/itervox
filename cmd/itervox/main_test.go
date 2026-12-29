@@ -1745,14 +1745,17 @@ Prompt.
 
 	updated, readErr := os.ReadFile(workflowPath)
 	require.NoError(t, readErr)
-	// #129: the reviewer keys follow SetReviewerConfig to the project
-	// settings file, and so do the profiles (agent.profiles is a settings
-	// key): none of them stays in WORKFLOW.md.
+	// #129: the renamed reviewer goes to the project settings file with the
+	// profiles (agent.profiles is a settings key) and leaves WORKFLOW.md;
+	// auto_review, which a rename does not change, stays where it was.
 	assert.NotContains(t, string(updated), "reviewer_profile:")
 	settingsFile, settingsErr := os.ReadFile(config.ProjectSettingsPath(workflowPath))
 	require.NoError(t, settingsErr)
 	assert.Contains(t, string(settingsFile), `"reviewer_profile": "review-bot"`)
-	assert.Contains(t, string(settingsFile), `"auto_review": true`)
+	afterRename, afterErr := config.Load(workflowPath)
+	require.NoError(t, afterErr)
+	assert.Equal(t, "review-bot", afterRename.Agent.ReviewerProfile)
+	assert.True(t, afterRename.Agent.AutoReview, "auto_review is still on")
 	// #239: the renamed automation is saved to the settings file.
 	assert.Contains(t, string(settingsFile), `"profile": "review-bot"`)
 	assert.Equal(t, []any{map[string]any{"id": "reviewer-nightly", "enabled": true, "profile": "review-bot"}}, settingsAutomationsHead(t, workflowPath))

@@ -300,8 +300,13 @@ func DefaultHumanLaneFor(workflowPath, promptFile string) []string {
 		return DefaultGuardrailHumanLane
 	}
 	pattern := filepath.ToSlash(rel)
-	if strings.ContainsAny(pattern, "*?[]\\") || strings.HasPrefix(pattern, "!") || strings.HasPrefix(pattern, "#") ||
-		slices.Contains(DefaultGuardrailHumanLane, pattern) {
+	if strings.ContainsAny(pattern, "*?[]\\") || strings.HasPrefix(pattern, "!") || strings.HasPrefix(pattern, "#") {
+		return DefaultGuardrailHumanLane
+	}
+	if !strings.Contains(pattern, "/") {
+		pattern = "/" + pattern // a bare name would match at any depth
+	}
+	if slices.Contains(DefaultGuardrailHumanLane, pattern) {
 		return DefaultGuardrailHumanLane
 	}
 	return append(slices.Clone(DefaultGuardrailHumanLane), pattern)
