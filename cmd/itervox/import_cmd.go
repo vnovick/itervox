@@ -124,15 +124,22 @@ func importWorkflow(path string, force bool, now time.Time) (importResult, error
 	}
 
 	front := wf.Config
+	projectData, err := config.ReadSettingsFile(config.ProjectSettingsPath(path))
+	if err != nil {
+		return res, err
+	}
 	var assignments []config.SettingAssignment
 	var remove []string
 	for _, f := range config.SettingFields {
 		v, ok := lookupSetting(front, f.Key)
 		if !ok || config.KeptInFrontMatter(f.Key) {
-			continue // profiles and models stay where their editors write them
+			continue // agent.reviewer_prompt stays in WORKFLOW.md
 		}
 		if f.Key == "tracker.filter" {
 			v = filterAsList(v) // a single group may be written as a map
+		}
+		if slices.Contains(importMergedKeys, f.Key) {
+			v = mergedWithSettingsFile(f.Key, v, projectData)
 		}
 		if err := config.ValidateSettingValue(f.Key, normalizeYAMLValue(v)); err != nil {
 			res.unmapped = append(res.unmapped, fmt.Sprintf("%s: %v (left in WORKFLOW.md)", f.Key, err))
@@ -182,6 +189,32 @@ func importWorkflow(path string, force bool, now time.Time) (importResult, error
 		res.warnings = append(res.warnings, fmt.Sprintf("the imported workflow does not load yet: %v", err))
 	}
 	return res, nil
+}
+
+// importMergedKeys are the map settings an import merges with the project
+// settings file's value instead of replacing it: the profiles and the model
+// lists, which used to stay in WORKFLOW.md and so may be split between the
+// two files. The file's entries win key by key, as at load, so the import
+// changes neither's effective value.
+var importMergedKeys = []string{"agent.profiles", "agent.available_models"}
+
+// mergedWithSettingsFile is the front-matter value v of key merged under the
+// value the settings data sets for it (none: v), as Load merges them.
+func mergedWithSettingsFile(key string, v any, data map[string]any) any {
+	if _, set := lookupSetting(data, key); !set {
+		return v
+	}
+	nest := func(value any) map[string]any {
+		parts := strings.Split(key, ".")
+		out := map[string]any{parts[len(parts)-1]: value}
+		for i := len(parts) - 2; i >= 0; i-- {
+			out = map[string]any{parts[i]: out}
+		}
+		return out
+	}
+	fileValue, _ := lookupSetting(data, key)
+	merged, _ := lookupSetting(config.MergeFrontMatterAndSettings(nest(normalizeYAMLValue(v)), nest(fileValue)), key)
+	return merged
 }
 
 // isSymphonyWorkflow reports whether front matter is a Symphony workflow: no

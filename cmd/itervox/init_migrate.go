@@ -118,10 +118,14 @@ func migrateWorkflowToSchema2Locked(workflowPath string, force bool, now time.Ti
 	// front matter, so they are read from the merged layers. Reading the
 	// front matter alone made every re-run see the deps-analyzer field as
 	// unset and rewrite the workflow (and refuse over the first run's .bak).
-	effectiveAgent := agent
-	if merged, _, mergeErr := config.MergedFrontMatter(workflowPath); mergeErr == nil {
-		effectiveAgent = yamlMap(merged["agent"])
+	// A settings file that does not read stops the migration: deciding
+	// from WORKFLOW.md alone would take a deps-analyzer profile kept in a
+	// settings file for a missing one and scaffold over it.
+	merged, mergeErr := config.MergedSettings(workflowPath)
+	if mergeErr != nil {
+		return result, fmt.Errorf("read the settings layers: %w", mergeErr)
 	}
+	effectiveAgent := yamlMap(merged["agent"])
 	depsAnalyzerFieldUnset := strings.TrimSpace(yamlString(effectiveAgent["deps_analyzer_profile"])) == ""
 	// The profiles are a settings key too: a first migration or a profile
 	// save puts them in the settings file, so the merged layers say whether
@@ -251,10 +255,12 @@ func migrateWorkflowToSchema2Locked(workflowPath string, force bool, now time.Ti
 			if backend != "" {
 				depsEntry["backend"] = backend
 			}
-			if layer := projectSettingsLayerSetting(workflowPath, "agent.profiles"); layer != "" {
+			if projectSettingsSet(workflowPath, "agent.profiles") {
 				// The profiles live in a settings file: the scaffold joins
-				// them there (one in WORKFLOW.md would conflict with it).
-				if err := config.SetSetting(layer, "agent.profiles."+initDepsAnalyzerProfileName, depsEntry); err != nil {
+				// them in the project file — never the gitignored local one,
+				// since the committed agent.deps_analyzer_profile names it —
+				// and one in WORKFLOW.md would conflict with them.
+				if err := config.SetSetting(config.ProjectSettingsPath(workflowPath), "agent.profiles."+initDepsAnalyzerProfileName, depsEntry); err != nil {
 					return result, err
 				}
 			} else {

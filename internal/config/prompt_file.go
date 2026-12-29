@@ -53,6 +53,16 @@ func (c *Config) loadPromptFile(workflowPath, configured string) error {
 	return nil
 }
 
+// ResolvePromptFile is the path agent.prompt_file names (configured, as a
+// settings value), resolved against the workflow's folder as Load resolves
+// it; "" when configured is blank.
+func ResolvePromptFile(workflowPath, configured string) string {
+	if configured = strings.TrimSpace(configured); configured == "" {
+		return ""
+	}
+	return resolveWorkflowRelativeFile(workflowPath, configured)
+}
+
 // PromptFileShadowsBodyMessage is itervox doctor's notice when both
 // agent.prompt_file and WORKFLOW.md's body are set.
 func PromptFileShadowsBodyMessage(c *Config) string {

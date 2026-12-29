@@ -951,7 +951,7 @@
                 ".golangci.yml",
                 "Makefile"
               ],
-              "description": "Path patterns a push may change only after a person approves it (CI pipelines, deploy config). Unset: the built-in list; a list, even [], replaces it. Not in the user settings file. Read at load time.",
+              "description": "Path patterns a push may change only after a person approves it (CI pipelines, deploy config). Unset: the built-in list, plus agent.prompt_file's path when it is inside the project folder; a list, even [], replaces it. Not in the user settings file. Read at load time.",
               "items": {
                 "type": "string"
               },

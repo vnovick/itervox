@@ -267,6 +267,10 @@ jest.config.*  vitest.config.*  pytest.ini  .coveragerc  codecov.yml
 ```
 
 `.itervox/handoff/` is excluded because every run commits its handoff there.
+When [`agent.prompt_file`](/configuration/) names a file inside the project
+folder, the default list holds it too, as it holds `WORKFLOW.md`: the prompt
+tells every agent what to do. A list you set yourself replaces the default,
+prompt file included.
 `pyproject.toml`, `package.json` and `go.mod` are not in it: their test and
 coverage sections cannot be told apart from dependencies by path. Add what
 your project uses (`setup.cfg`, `tox.ini`, `noxfile.py`, `turbo.json`, a

@@ -12,7 +12,6 @@ import (
 	"github.com/vnovick/itervox/internal/automationconfig"
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/server"
-	"github.com/vnovick/itervox/internal/workflow"
 )
 
 func (a *orchestratorAdapter) ProfileDefs() map[string]server.ProfileDef {
@@ -48,6 +47,23 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 		}
 	} else if _, exists := currentProfiles[name]; exists && originalName == "" {
 		return fmt.Errorf("profile %q already exists", name)
+	}
+	// The save writes the project settings file only (projectProfileSet):
+	// a profile the local or user file declares would stay set there.
+	project, err := projectProfileSet(a.workflowPath)
+	if err != nil {
+		return err
+	}
+	if renamingProfile {
+		if path := profileSetOutsideProject(a.workflowPath, originalName); path != "" {
+			return fmt.Errorf("profile %q is also set in %s; rename or remove it there first", originalName, path)
+		}
+	} else if originalName != "" {
+		if _, inProject := project[name]; !inProject {
+			if path := profileSetOutsideProject(a.workflowPath, name); path != "" {
+				return fmt.Errorf("profile %q is set in %s, not in the project's settings; edit it there", name, path)
+			}
+		}
 	}
 	finalProfiles := make(map[string]config.AgentProfile, len(currentProfiles)+1)
 	maps.Copy(finalProfiles, currentProfiles)
@@ -181,20 +197,27 @@ func (a *orchestratorAdapter) UpsertProfile(name string, def server.ProfileDef, 
 		reviewerChanged = true
 	}
 
-	// Persist profiles + automations + reviewer config in ONE save: one
-	// atomic write of the settings file (agent.profiles is a settings key,
-	// like the automations and the reviewer it rides with), then the same
-	// keys leave WORKFLOW.md (persistSettings, #239). Previously this issued
-	// up to four sequential writes; a SIGKILL or atomicfs failure between them
-	// could leave a file referencing a renamed profile that the profiles had
-	// not yet been updated to declare.
-	saved := []setting{profilesSettingFor(finalProfiles)}
+	// Persist profiles + automations + reviewer config in ONE save
+	// (persistProfileSave), then the same keys leave WORKFLOW.md (#239).
+	// Previously this issued up to four sequential writes; a SIGKILL or
+	// atomicfs failure between them could leave a file referencing a renamed
+	// profile that the profiles had not yet been updated to declare. Only
+	// what the form changed is written over the profile's file entry
+	// (profileChanges).
+	source := name
+	if renamingProfile {
+		source = originalName
+	}
+	base := project[source]
+	delete(project, source)
+	project[name] = withProfileChanges(base, profileChanges(existingProfile, nextProfile))
+	var others []setting
 	if automationsChanged {
 		// #239: automations live in the settings file; they ride in the
-		// same save as the profiles block.
-		saved = append(saved, setting{Key: "automations", Value: automationsSetting(automationconfig.DefinitionsFromConfigs(automations))})
+		// same save as the profiles.
+		others = append(others, setting{Key: "automations", Value: automationsSetting(automationconfig.DefinitionsFromConfigs(automations))})
 	}
-	if err := persistProfileSave(a.workflowPath, saved, reviewerChanged, reviewerProfile, autoReview); err != nil {
+	if err := persistProfileSave(a.workflowPath, project, others, reviewerChanged, reviewerProfile, autoReview); err != nil {
 		return err
 	}
 	a.orch.SetProfilesCfg(finalProfiles)
@@ -344,6 +367,14 @@ func (a *orchestratorAdapter) DeleteProfile(name string) error {
 	if err := refusePackProfileEdit(profiles, name, ""); err != nil {
 		return err
 	}
+	if path := profileSetOutsideProject(a.workflowPath, name); path != "" {
+		return fmt.Errorf("profile %q is set in %s; remove it there (a delete here would leave it set there)", name, path)
+	}
+	project, err := projectProfileSet(a.workflowPath)
+	if err != nil {
+		return err
+	}
+	delete(project, name)
 	delete(profiles, name)
 	// The deleted profile may have named its server's derived pool.
 	if err := config.AssignModelServerPools(profiles); err != nil {
@@ -362,13 +393,13 @@ func (a *orchestratorAdapter) DeleteProfile(name string) error {
 	}
 	// One save — see comment in UpsertProfile above for the transactional
 	// rationale.
-	saved := []setting{profilesSettingFor(profiles)}
+	var others []setting
 	if automationsChanged {
 		// #239: automations live in the settings file; they ride in the
-		// same save as the profiles block.
-		saved = append(saved, setting{Key: "automations", Value: automationsSetting(automationconfig.DefinitionsFromConfigs(automations))})
+		// same save as the profiles.
+		others = append(others, setting{Key: "automations", Value: automationsSetting(automationconfig.DefinitionsFromConfigs(automations))})
 	}
-	if err := persistProfileSave(a.workflowPath, saved, reviewerChanged, reviewerProfile, autoReview); err != nil {
+	if err := persistProfileSave(a.workflowPath, project, others, reviewerChanged, reviewerProfile, autoReview); err != nil {
 		return err
 	}
 	a.orch.SetProfilesCfg(profiles)
@@ -387,24 +418,18 @@ func (a *orchestratorAdapter) DeleteProfile(name string) error {
 	return nil
 }
 
-// persistProfileSave writes a profile save: the profiles block stays in
-// WORKFLOW.md (the profile editor's home), and the settings the save also
-// changes — the automations it renamed or disabled (#239) and the reviewer
-// it cleared or renamed — go to the settings file through persistSettings,
-// with the profiles rewrite riding in persistSettings' one WORKFLOW.md write.
-// Writing the reviewer into WORKFLOW.md instead (MutateReviewerConfig removes
-// the keys to clear them) would let a reviewer the dashboard saved to the
-// settings file show through again at the next load, naming a profile that
-// no longer exists.
-func persistProfileSave(path string, saved []setting, reviewerChanged bool, reviewerProfile string, autoReview bool) error {
+// persistProfileSave writes a profile save: agent.profiles (profiles, the
+// project-level set from projectProfileSet with the save applied) to the
+// project settings file, and the settings the save also changes — the
+// automations it renamed or disabled (others) and the reviewer it cleared
+// or renamed — to the file settingsSaveLayer picks for them, which is the
+// local file when it already sets one of them; WORKFLOW.md then loses all
+// of them in one write (persistSettingsSplit). A reviewer left in a layer
+// above the one written would show through again at the next load, naming
+// a profile that no longer exists.
+func persistProfileSave(path string, profiles map[string]any, others []setting, reviewerChanged bool, reviewerProfile string, autoReview bool) error {
 	if reviewerChanged {
-		saved = append(saved, reviewerSettings(reviewerProfile, autoReview)...)
+		others = append(others, reviewerSettings(reviewerProfile, autoReview)...)
 	}
-	return persistSettings(path, saved)
-}
-
-// profilesSettingFor is the agent.profiles setting a profile save writes:
-// every profile but a pack's (packs are never written into the project).
-func profilesSettingFor(profiles map[string]config.AgentProfile) setting {
-	return setting{Key: "agent.profiles", Value: workflow.ProfilesSetting(profilesToEntries(profiles))}
+	return persistSettingsSplit(path, []setting{{Key: "agent.profiles", Value: profiles}}, others)
 }

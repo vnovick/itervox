@@ -783,7 +783,7 @@ func TestInitFromOmpKeepsExistingProfilesPermissionMode(t *testing.T) {
 	assert.Equal(t, "bypass", cfg.Agent.Profiles["implementer"].PermissionMode, "pinned explicitly")
 	assert.Equal(t, "sandbox", cfg.Agent.Profiles["implementer-omp"].PermissionMode, "imported profiles get the omp mode explicitly")
 	assert.Contains(t, out.String(), "implementer: permission_mode bypass (pinned so the import doesn't change it)")
-	assert.Contains(t, out.String(), "Existing profiles (pins permission_mode in WORKFLOW.md: agent.permission_mode becomes sandbox")
+	assert.Contains(t, out.String(), "Existing profiles (pins permission_mode in .itervox/settings.jsonc: agent.permission_mode becomes sandbox")
 }
 
 // TestInitFromOmpDryRunListsPins: a dry run lists the profiles it would

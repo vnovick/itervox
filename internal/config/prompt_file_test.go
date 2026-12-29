@@ -65,3 +65,38 @@ func TestPromptFileMustBeAReadableRegularFile(t *testing.T) {
 		})
 	}
 }
+
+// The prompt file tells every agent what to do, as WORKFLOW.md's body does,
+// so the default human lane holds a push that changes it the same way. A
+// list the project sets replaces the default, prompt file and all, and a
+// prompt file outside the project folder is never a lane pattern.
+func TestDefaultHumanLaneCoversThePromptFile(t *testing.T) {
+	wf := layeredProject(t, "", "", `{"agent": {"prompt_file": "prompts/task.md"}}`)
+	writeSettings(t, filepath.Join(filepath.Dir(wf), "prompts", "task.md"), "Work.")
+	cfg, err := config.Load(wf)
+	require.NoError(t, err)
+	assert.Equal(t, append(append([]string{}, config.DefaultGuardrailHumanLane...), "prompts/task.md"), cfg.Guardrails.Lanes.Human)
+	assert.Equal(t, cfg.Guardrails.Lanes.Human, config.DefaultHumanLaneFor(cfg.WorkflowPath, cfg.PromptFile))
+
+	set := layeredProject(t, "", "", `{"agent": {"prompt_file": "prompts/task.md"}, "guardrails": {"lanes": {"human": [".github/**"]}}}`)
+	writeSettings(t, filepath.Join(filepath.Dir(set), "prompts", "task.md"), "Work.")
+	cfg, err = config.Load(set)
+	require.NoError(t, err)
+	assert.Equal(t, []string{".github/**"}, cfg.Guardrails.Lanes.Human)
+
+	assert.Equal(t, config.DefaultGuardrailHumanLane, config.DefaultHumanLaneFor(wf, ""))
+	assert.Equal(t, config.DefaultGuardrailHumanLane, config.DefaultHumanLaneFor(wf, filepath.Join(filepath.Dir(filepath.Dir(wf)), "shared", "task.md")), "outside the project folder")
+	assert.Equal(t, config.DefaultGuardrailHumanLane, config.DefaultHumanLaneFor(wf, filepath.Join(filepath.Dir(wf), "prompts", "[draft].md")), "no literal pattern for it")
+}
+
+// MergedSettings reads no prompt file: the migrations and writers that need
+// only the settings do not fail on a prompt file that is missing (export,
+// which needs the prompt, still does).
+func TestMergedSettingsReadsNoPromptFile(t *testing.T) {
+	wf := layeredProject(t, "", "", `{"agent": {"prompt_file": "prompts/task.md", "max_turns": 7}}`)
+	merged, err := config.MergedSettings(wf)
+	require.NoError(t, err)
+	assert.EqualValues(t, 7, merged["agent"].(map[string]any)["max_turns"])
+	_, _, err = config.MergedFrontMatter(wf)
+	assert.ErrorContains(t, err, "agent.prompt_file")
+}

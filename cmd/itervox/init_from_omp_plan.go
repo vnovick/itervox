@@ -40,10 +40,15 @@ type ompTargetState struct {
 	PlaybooksDir     string
 	Playbooks        map[string]bool
 	// HumanLane is guardrails.lanes.human in effect; HumanLaneSet says
-	// WORKFLOW.md writes it (else it is the built-in default list).
-	HumanLane     []string
-	HumanLaneSet  bool
-	GuardrailsOff bool
+	// WORKFLOW.md writes it (else it is the built-in default list,
+	// DefaultHumanLane: config.DefaultHumanLaneFor, the prompt file
+	// included). HumanLaneLocal is the local settings file when it sets the
+	// list: it wins over the project's, so the import adds nothing to it.
+	HumanLane        []string
+	HumanLaneSet     bool
+	DefaultHumanLane []string
+	HumanLaneLocal   string
+	GuardrailsOff    bool
 	// DefaultCommand / DefaultBackend are the default agent in effect
 	// (agent.command / agent.backend over every layer); the *Set fields say
 	// a layer sets them (else the built-in default, claude, is in effect).
@@ -590,8 +595,12 @@ func planOmpImport(in ompInput, st ompTargetState, projectRoot, home string, kee
 			plan.LaneAdd = nil
 		}
 	}
+	if len(plan.LaneAdd) > 0 && st.HumanLaneLocal != "" {
+		plan.LaneNotes = append(plan.LaneNotes, fmt.Sprintf("not added: %s sets guardrails.lanes.human, which wins over the project's list; add %s there to hold them for a person", st.HumanLaneLocal, strings.Join(plan.LaneAdd, ", ")))
+		plan.LaneAdd = nil
+	}
 	if len(plan.LaneAdd) > 0 && st.GuardrailsOff {
-		plan.LaneNotes = append(plan.LaneNotes, "guardrails.enabled is false in WORKFLOW.md: the lanes apply once guardrails are on")
+		plan.LaneNotes = append(plan.LaneNotes, "guardrails.enabled is false: the lanes apply once guardrails are on")
 	}
 	return plan
 }

@@ -124,13 +124,17 @@ func readOmpTargetState(workflowPath string) (ompTargetState, error) {
 			}
 		}
 	}
-	merged, _, err := config.MergedFrontMatter(workflowPath)
+	merged, err := config.MergedSettings(workflowPath)
 	if err != nil {
 		return st, err
 	}
 	// guardrails is a settings section: the merged layers say what is in
 	// effect (the user file may not set it).
-	st.HumanLane = config.DefaultGuardrailHumanLane
+	st.DefaultHumanLane = config.DefaultHumanLaneFor(workflowPath, config.ResolvePromptFile(workflowPath, yamlString(yamlMap(merged["agent"])["prompt_file"])))
+	st.HumanLane = st.DefaultHumanLane
+	if local := config.LocalSettingsPath(workflowPath); projectSettingsLayerSetting(workflowPath, "guardrails.lanes.human") == local {
+		st.HumanLaneLocal = local
+	}
 	if g := yamlMap(merged["guardrails"]); g != nil {
 		if b, isBool := g["enabled"].(bool); isBool && !b {
 			st.GuardrailsOff = true
@@ -193,10 +197,11 @@ func readOmpTargetState(workflowPath string) (ompTargetState, error) {
 func plannedOmpTargetState(workflowPath, trackerKind, runner string, opts initOptions) ompTargetState {
 	p := planWorkflow(trackerKind, runner, opts)
 	st := ompTargetState{
-		Profiles:     map[string]bool{},
-		Playbooks:    map[string]bool{},
-		PlaybooksDir: filepath.Join(filepath.Dir(workflowPath), config.DefaultPlaybooksDir),
-		HumanLane:    config.DefaultGuardrailHumanLane,
+		Profiles:         map[string]bool{},
+		Playbooks:        map[string]bool{},
+		PlaybooksDir:     filepath.Join(filepath.Dir(workflowPath), config.DefaultPlaybooksDir),
+		HumanLane:        config.DefaultGuardrailHumanLane,
+		DefaultHumanLane: config.DefaultGuardrailHumanLane, // a new project has no prompt file
 		// init writes agent.command (the runner) to .itervox/settings.jsonc.
 		DefaultCommand:    runner,
 		DefaultCommandSet: true,
@@ -250,7 +255,7 @@ func printOmpPlan(out io.Writer, in ompInput, plan ompImportPlan, projectRoot st
 		if dry {
 			pinVerb = "would pin"
 		}
-		w("Existing profiles (%s permission_mode in WORKFLOW.md: agent.permission_mode becomes %s, and they set none or an unknown one):\n", pinVerb, plan.Default.PermissionMode)
+		w("Existing profiles (%s permission_mode in %s: agent.permission_mode becomes %s, and they set none or an unknown one):\n", pinVerb, filepath.ToSlash(filepath.Join(".itervox", "settings.jsonc")), plan.Default.PermissionMode)
 		for _, pin := range plan.Pins {
 			w("  %s: permission_mode %s (pinned so the import doesn't change it)\n", pin.Name, pin.Mode)
 		}
@@ -426,7 +431,7 @@ func applyOmpImport(opts ompImportOptions, st ompTargetState, plan ompImportPlan
 			return err
 		}
 		backedUp = backup != ""
-		_, _ = fmt.Fprintf(out, "%s: wrote %d profile(s) and %d lane pattern(s) to %s\n", ompCmd, len(ompWrittenProfiles(plan)), len(plan.LaneAdd), opts.WorkflowPath)
+		_, _ = fmt.Fprintf(out, "%s: wrote %d profile(s) and %d lane pattern(s) to %s\n", ompCmd, len(ompWrittenProfiles(plan)), len(plan.LaneAdd), config.ProjectSettingsPath(opts.WorkflowPath))
 		for _, pin := range plan.Pins {
 			_, _ = fmt.Fprintf(out, "%s: %s: permission_mode %s (pinned so the import doesn't change it)\n", ompCmd, pin.Name, pin.Mode)
 		}
@@ -602,8 +607,9 @@ func writeOmpWorkflowLocked(opts ompImportOptions, st ompTargetState, plan ompIm
 	}
 	if len(plan.LaneAdd) > 0 {
 		// The built-in default list is in effect unless a layer sets one;
-		// a list replaces it, so it is written out whole.
-		human := slices.Clone(config.DefaultGuardrailHumanLane)
+		// a list replaces it, so it is written out whole (the project's
+		// default: the prompt file included).
+		human := slices.Clone(st.DefaultHumanLane)
 		if v, set := yamlMap(yamlMap(merged["guardrails"])["lanes"])["human"]; set && v != nil {
 			human = nil
 			if list, isList := v.([]any); isList {

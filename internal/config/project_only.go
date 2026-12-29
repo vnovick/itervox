@@ -9,6 +9,14 @@ import "fmt"
 // project and local settings files may set them.
 var projectOnlyKeys = []string{"guardrails", "sessions.terminal_write", "sessions.tmux_control"}
 
+// CheckUserSettings refuses user settings file data (path is the file's,
+// for the message) that sets a project-only key, as Load would refuse it.
+// `itervox config set --user` checks with it, since outside a project
+// there is no load to refuse the change.
+func CheckUserSettings(path string, data map[string]any) error {
+	return checkProjectOnlyKeys([]settingsLayer{{name: LayerUser, path: path, data: data}})
+}
+
 // checkProjectOnlyKeys refuses a user settings layer that sets a
 // projectOnlyKeys entry (or a key below one).
 func checkProjectOnlyKeys(layers []settingsLayer) error {

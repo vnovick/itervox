@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/vnovick/itervox/internal/config"
+	"github.com/vnovick/itervox/internal/workflow"
 )
 
 // The optional local-model step of `itervox quickstart`: add a `local`
@@ -100,7 +101,15 @@ func quickstartLocalModel(workflowPath string, opts quickstartOptions, in *bufio
 		_, _ = fmt.Fprintf(out, "itervox quickstart: %v\n", err)
 		return 1
 	}
-	if err := persistSettings(workflowPath, []setting{profilesSettingFor(profiles)}); err != nil {
+	// The project-level profiles (projectProfileSet) gain this one, in the
+	// project settings file: never another layer's profiles or values.
+	project, err := projectProfileSet(workflowPath)
+	if err != nil {
+		_, _ = fmt.Fprintf(out, "itervox quickstart: %v\n", err)
+		return 1
+	}
+	project[quickstartLocalProfile] = workflow.ProfilesSetting(profilesToEntries(map[string]config.AgentProfile{quickstartLocalProfile: profile}))[quickstartLocalProfile]
+	if err := persistSettingsSplit(workflowPath, []setting{{Key: "agent.profiles", Value: project}}, nil); err != nil {
 		_, _ = fmt.Fprintf(out, "itervox quickstart: %v\n", err)
 		return 1
 	}

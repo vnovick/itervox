@@ -1040,20 +1040,29 @@ front-matter key is reported as a conflict.
   `polling`, `pr_events`, `related`, `server`, `sessions`, `tracker`,
   `workspace`. `config.projectOnlyKeys` (`guardrails`,
   `sessions.terminal_write`, `sessions.tmux_control`) are refused in the user
-  layer (`checkProjectOnlyKeys`, in Load and Explain): its values reach every
-  project.
+  layer (`checkProjectOnlyKeys`, in Load and Explain, and
+  `config.CheckUserSettings` after `itervox config set --user`, which has no
+  project load outside a project): its values reach every project.
   Every key the loader reads in them has a `config.SettingFields` entry (the
   published schema and the Settings page come from it; the schema tests fail
   otherwise — regenerate with `make settings-schema`).
 - **WORKFLOW.md holds the prompt** (its body, unless `agent.prompt_file`
   names a Markdown file: `config.loadPromptFile`, watched by the config
-  watcher, in the policy fingerprint and `IsolationInputs.PromptFile`), the
+  watcher, in the policy fingerprint, `IsolationInputs.PromptFile` and the
+  default human lane, `config.DefaultHumanLaneFor`), the
   schema marker, and `config.FrontMatterKeptKeys` (only the legacy
   `agent.reviewer_prompt`). `agent.profiles` and `agent.available_models` are
-  settings keys: the profile save/delete, quickstart's `local` profile and
-  `itervox models refresh` write them through `persistSettings`
-  (`workflow.ProfilesSetting` is a profile's settings form; there is no
-  WORKFLOW.md profiles writer). Front-matter keys still apply; `config.Load` reports them in
+  settings keys. The profile save/delete and quickstart's `local` profile
+  write `agent.profiles` to the PROJECT file only (`persistSettingsSplit`;
+  the automations and reviewer a save changes follow `settingsSaveLayer`):
+  the map comes from WORKFLOW.md and the project file (`projectProfileSet`),
+  never the running config, with only the fields the form changed applied
+  (`profileChanges`), and a profile the local or user file declares is
+  refused (`profileSetOutsideProject`). `itervox models refresh` writes the
+  layer holding the list. `workflow.ProfilesSetting` is a profile's settings
+  form; there is no WORKFLOW.md profiles writer. Readers that need only the
+  merged settings use `config.MergedSettings` (no prompt file read;
+  `MergedFrontMatter` adds the prompt for export). Front-matter keys still apply; `config.Load` reports them in
   `cfg.FrontMatter` (deprecated keys, and conflicts with a settings file), which
   `itervox doctor` and the startup log (`logFrontMatterReport`, once per process)
   print. Do not add a new layered key that only WORKFLOW.md can hold.

@@ -125,7 +125,7 @@ func readAvailableModels(workflowPath string) (map[string][]agent.ModelOption, e
 		return nil, fmt.Errorf("parse front matter: %w", err)
 	}
 	// #239: a settings file may set agent.available_models, and wins.
-	if merged, _, err := config.MergedFrontMatter(workflowPath); err == nil {
+	if merged, err := config.MergedSettings(workflowPath); err == nil {
 		doc = merged
 	}
 	out := map[string][]agent.ModelOption{}

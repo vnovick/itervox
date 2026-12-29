@@ -1576,6 +1576,9 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 
 	// Guardrails (#204)
 	cfg.Guardrails = parseGuardrailsConfig(nestedMap(raw, "guardrails"))
+	if humanLaneUnset(nestedMapValue(raw, "guardrails")) {
+		cfg.Guardrails.Lanes.Human = DefaultHumanLaneFor(workflowPath, cfg.PromptFile)
+	}
 	if err := ValidatePushDaemon(cfg); err != nil {
 		return nil, err
 	}

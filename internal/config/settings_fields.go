@@ -305,7 +305,7 @@ var SettingFields = []SettingField{
 		Description: "Limit what the agents Itervox starts may do with git, gh and glab: pushes only to the issue branch, no tag push, no self-merge. Guidance, not a sandbox: branch protection on the remote is the real control. Not in the user settings file. Read at load time."},
 	{Key: "guardrails.lanes.human", Type: TypeArray, Items: TypeString, Group: "Guardrails", Default: anyStrings(DefaultGuardrailHumanLane),
 		Label:       "Human lane",
-		Description: "Path patterns a push may change only after a person approves it (CI pipelines, deploy config). Unset: the built-in list; a list, even [], replaces it. Not in the user settings file. Read at load time."},
+		Description: "Path patterns a push may change only after a person approves it (CI pipelines, deploy config). Unset: the built-in list, plus agent.prompt_file's path when it is inside the project folder; a list, even [], replaces it. Not in the user settings file. Read at load time."},
 	{Key: "guardrails.lanes.second_opinion", Type: TypeArray, Items: TypeString, Group: "Guardrails", Default: anyStrings(DefaultGuardrailSecondOpinionLane),
 		Label:       "Second-opinion lane",
 		Description: "Path patterns whose changes need a review by a second backend before merge_pr merges. Unset: the built-in list; a list, even [], replaces it. Not in the user settings file. Read at load time."},

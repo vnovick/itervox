@@ -412,6 +412,19 @@ func TestDoctorWarnsWhenThePromptFileShadowsTheBody(t *testing.T) {
 	assert.NotContains(t, renderDoctorReport(report), line)
 }
 
+// The default human lane of a project with a prompt file includes it, and
+// doctor still calls that list the default.
+func TestDoctorCallsTheLaneWithThePromptFileTheDefault(t *testing.T) {
+	path := writeConfigWatchWorkflow(t, strings.TrimSuffix(configWatchFixture, "Prompt.\n"))
+	writeSettingsFile(t, filepath.Join(filepath.Dir(path), "prompt.md"), "Work.")
+	writeSettingsFile(t, config.ProjectSettingsPath(path), "{\"agent\": {\"prompt_file\": \"prompt.md\"}}\n")
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	c := checkLanes(cfg)
+	assert.Contains(t, c.Human, "prompt.md")
+	assert.True(t, c.HumanDefault)
+}
+
 // TestExportUsesThePromptFile: a Symphony export's body is the prompt in
 // effect, agent.prompt_file's content, which is not listed as dropped.
 func TestExportUsesThePromptFile(t *testing.T) {

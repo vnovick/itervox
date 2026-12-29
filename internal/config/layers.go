@@ -421,11 +421,16 @@ func asStringMap(v any) (map[string]any, bool) {
 	return nil, false
 }
 
-// MergedFrontMatter returns WORKFLOW.md's front matter with the settings
-// layers merged over it, as the loader sees it before parsing, and the
-// prompt template. `itervox export --symphony` (#158) reads the keys a
-// project actually sets from it, wherever they live.
-func MergedFrontMatter(workflowPath string) (map[string]any, string, error) {
+// MergedSettings returns WORKFLOW.md's front matter with the settings
+// layers merged over it, as the loader sees it before parsing. It reads no
+// prompt file: a migration or a writer that needs only the settings does
+// not fail on a missing or oversized agent.prompt_file.
+func MergedSettings(workflowPath string) (map[string]any, error) {
+	merged, _, err := mergedSettingsAndBody(workflowPath)
+	return merged, err
+}
+
+func mergedSettingsAndBody(workflowPath string) (map[string]any, string, error) {
 	wf, err := workflow.Load(workflowPath)
 	if err != nil {
 		return nil, "", err
@@ -435,7 +440,18 @@ func MergedFrontMatter(workflowPath string) (map[string]any, string, error) {
 		return nil, "", err
 	}
 	merged, _ := mergeLayers(wf.Config, layers)
-	prompt := wf.PromptTemplate
+	return merged, wf.PromptTemplate, nil
+}
+
+// MergedFrontMatter is MergedSettings with the prompt template: the
+// agent.prompt_file content when it is set, else WORKFLOW.md's body.
+// `itervox export --symphony` (#158) reads the keys a project actually
+// sets from it, wherever they live.
+func MergedFrontMatter(workflowPath string) (map[string]any, string, error) {
+	merged, prompt, err := mergedSettingsAndBody(workflowPath)
+	if err != nil {
+		return nil, "", err
+	}
 	if pf := promptFileSetting(merged); pf != "" {
 		_, data, err := readPromptFile(workflowPath, pf)
 		if err != nil {

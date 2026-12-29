@@ -214,6 +214,22 @@ func configSet(workflow, layer string, key string, value any, out, errOut io.Wri
 		_, _ = fmt.Fprintf(errOut, "itervox config %s: %v\n", verb, err)
 		return 1
 	}
+	// The user file reaches every project, and outside a project there is
+	// no load below to refuse a project-only key in it: check it here.
+	if layer == config.LayerUser {
+		data, err := config.ReadSettingsFile(path)
+		if err == nil {
+			err = config.CheckUserSettings(path, data)
+		}
+		if err != nil {
+			if rerr := restoreSettingsFile(path, before, readErr == nil); rerr != nil {
+				_, _ = fmt.Fprintf(errOut, "itervox config %s: %v, and restoring %s failed: %v; the file still holds the change\n", verb, err, path, rerr)
+				return 1
+			}
+			_, _ = fmt.Fprintf(errOut, "itervox config %s: %v; nothing was changed\n", verb, err)
+			return 1
+		}
+	}
 	var effective *config.Setting
 	var shadowsFront bool
 	if _, statErr := os.Stat(workflow); statErr == nil {
