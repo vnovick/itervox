@@ -16,6 +16,11 @@ import (
 // text field redacted before it is cut, with control characters and the
 // delimiter tags defused, within its bound.
 
+// BoundWorkSearch is boundWorkSearch for a caller outside the research
+// route: the planner's earlier-work block (#412) takes the same notice,
+// kinds and bounds as an agent's search-work answer.
+func BoundWorkSearch(v WorkSearchView, limit int) WorkSearchView { return boundWorkSearch(v, limit) }
+
 // boundWorkSearch is a researcher's search answer as it leaves the daemon:
 // marked untrusted, at most limit results of a known kind, every text field
 // redacted, defused and bounded.

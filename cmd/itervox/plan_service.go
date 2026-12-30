@@ -59,6 +59,11 @@ type planService struct {
 	holdDecided func(identifier string, held bool)
 	// closed is set by Close: the plan gate's hook starts nothing after.
 	closed bool
+	// research, actionTokens and actionBaseURL are the planner's read-only
+	// research (#412, plan_research.go), set once wired; guarded by mu.
+	research      server.WorkResearcher
+	actionTokens  actionGrantIssuer
+	actionBaseURL string
 	// draft is the drafting call; tests replace it.
 	draft func(ctx context.Context, in issueplan.DraftInput) (issueplan.Content, issueplan.Tokens, error)
 	// checkout makes the planner's directory; tests replace it.
@@ -440,6 +445,12 @@ func (s *planService) runDraft(ctx context.Context, p issueplan.Plan, pl planner
 		}
 	}
 	req.RulesBlock = analyzerRulesBlock(s.cfg, cmp.Or(pl.name, "planner"), pl.profile, s.logger)
+	// Earlier work and the research grant (#412): what was decided before,
+	// so the planner does not ask it again.
+	req.EarlierWork = s.earlierWork(ctx, p.Identifier, issue, cmp.Or(pl.name, "planner"))
+	bridge := s.researchBridge(p.Identifier, cmp.Or(pl.name, "planner"))
+	defer bridge.close()
+	req.ResearchCommands = bridge.ok
 	// What a worker run of the issue would know about the project: the
 	// approved brief and goal chain, the memory selection and the playbook.
 	if s.orch != nil {
@@ -454,13 +465,17 @@ func (s *planService) runDraft(ctx context.Context, p issueplan.Plan, pl planner
 	if s.agentLogDir != "" {
 		logDir = filepath.Join(s.agentLogDir, "planner")
 	}
+	egressIn := agent.EgressInputsFor(config.ResolveEgress(pl.profile, s.cfg.Agent.EgressSettings(), pl.profile.Backend,
+		pl.profile.Command, config.EnvModelServerURLs()), "planner")
+	if bridge.ok {
+		orchestrator.AllowDaemonAPI(egressIn, bridge.baseURL)
+	}
 	content, tokens, err := s.draft(ctx, issueplan.DraftInput{
 		Runner: s.runner, Profile: pl.profile, Request: req, Dir: co.Dir, LogDir: logDir,
 		Logger:        s.logger.With("issue_identifier", p.Identifier),
 		ReadTimeoutMs: s.cfg.Agent.ReadTimeoutMs, TurnTimeoutMs: s.cfg.Agent.TurnTimeoutMs,
 		DefaultIsolation: s.cfg.Agent.Isolation, ProjectDir: projectDir,
-		Egress: agent.EgressInputsFor(config.ResolveEgress(pl.profile, s.cfg.Agent.EgressSettings(), pl.profile.Backend,
-			pl.profile.Command, config.EnvModelServerURLs()), "planner"),
+		Egress: egressIn, Env: bridge.env, PathPrepend: bridge.pathPrepend,
 	})
 	if err != nil {
 		if ctx.Err() != nil {
