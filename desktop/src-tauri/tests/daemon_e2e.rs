@@ -99,6 +99,23 @@ struct Fixture {
 /// Sets the value of the one line `"key": …` in a settings.jsonc text
 /// written by `itervox init`, keeping its indentation and trailing comma.
 fn set_settings_value(text: &str, key: &str, json: &str) -> String {
+    let (out, hits) = replace_settings_lines(text, key, json);
+    assert_eq!(hits, 1, "expected one \"{key}\": line in settings.jsonc");
+    out
+}
+
+/// Sets the value of every line `"key": …` in a settings.jsonc text
+/// written by `itervox init`: the agent's command and each scaffolded
+/// profile's, as the WORKFLOW.md edit replaces every `command:`.
+fn set_every_settings_value(text: &str, key: &str, json: &str) -> String {
+    let (out, hits) = replace_settings_lines(text, key, json);
+    assert!(hits >= 1, "expected a \"{key}\": line in settings.jsonc");
+    out
+}
+
+/// Replaces the value of each line `"key": …`, keeping its indentation and
+/// trailing comma; returns the text and how many lines it changed.
+fn replace_settings_lines(text: &str, key: &str, json: &str) -> (String, usize) {
     let prefix = format!("\"{key}\":");
     let mut hits = 0;
     let out: Vec<String> = text
@@ -115,8 +132,7 @@ fn set_settings_value(text: &str, key: &str, json: &str) -> String {
             format!("{indent}{prefix} {json}{comma}")
         })
         .collect();
-    assert_eq!(hits, 1, "expected one {prefix} line in settings.jsonc");
-    out.join("\n") + "\n"
+    (out.join("\n") + "\n", hits)
 }
 
 fn run(cmd: &mut Command) {
@@ -188,7 +204,7 @@ impl Fixture {
         } else {
             fake.display().to_string()
         };
-        s = set_settings_value(&s, "command", &serde_json::to_string(&command).unwrap());
+        s = set_every_settings_value(&s, "command", &serde_json::to_string(&command).unwrap());
         s = set_settings_value(&s, "interval_ms", "2000");
         s = set_settings_value(
             &s,
