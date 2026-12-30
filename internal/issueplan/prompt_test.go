@@ -61,10 +61,12 @@ type planRunner struct {
 	dir     string
 	mode    agent.PermissionMode
 	command string
+	env     agent.RunEnv
 }
 
-func (r *planRunner) RunTurn(_ context.Context, _ agent.Logger, _ func(agent.TurnResult), _ *string, prompt, dir, command, _, _ string, _, _ int, mode agent.PermissionMode) (agent.TurnResult, error) {
+func (r *planRunner) RunTurn(ctx context.Context, _ agent.Logger, _ func(agent.TurnResult), _ *string, prompt, dir, command, _, _ string, _, _ int, mode agent.PermissionMode) (agent.TurnResult, error) {
 	r.prompt, r.dir, r.mode, r.command = prompt, dir, mode, command
+	r.env = agent.RunEnvFrom(ctx)
 	return r.res, r.err
 }
 

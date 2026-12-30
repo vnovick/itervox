@@ -379,6 +379,23 @@ issue's goal chain, and the issue's [playbook](/guides/playbooks/), so the
 steps and checks follow how your project does this kind of task. Memory the
 planner reads is not counted as used.
 
+It also gets the project's **earlier work** that matches the issue: up to
+five earlier issues, plans, handoffs, pull requests, memory entries and
+answered questions, found with the same read-only search as the
+[research action](/guides/manager/) and bounded the same way, as untrusted
+data. Before it asks you a question, it looks there for an earlier answer.
+When an earlier plan or answer settles the decision, it lists it under
+assumptions with the item's id (`plan:ENG-7`, `answer:…`) instead of asking.
+
+Each planner turn also gets the read-only `research` grant, scoped to the
+issue and the turn: `itervox action search-work` and `read-work` work
+inside it, so it can dig further. Whether it can run them depends on its
+agent CLI's own rules in sandbox mode. Claude Code runs shell commands only
+when a permission rule allows them (add `Bash(itervox action search-work:*)`
+and `Bash(itervox action read-work:*)` to the project's Claude settings),
+Codex's sandbox has no network, and omp refuses shell commands unless its
+config allows them. The earlier-work block reaches every planner either way.
+
 ### Which agent plans
 
 `agent.planner_profile`, else `agent.reviewer_profile`, else

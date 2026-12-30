@@ -79,6 +79,8 @@ type researchFixture struct {
 	prs       []orchestrator.PROutcome
 	history   []orchestrator.CompletedRun
 	answers   *fakeAnswers
+	// adapter is the Research client (the planner's earlier work, #412).
+	adapter *researchAdapter
 }
 
 // researchStates are the fixture's tracked states; "Archived" is not one.
@@ -109,6 +111,7 @@ func newResearchFixture(t *testing.T, issues []domain.Issue) *researchFixture {
 		history:      func() []orchestrator.CompletedRun { return f.history },
 		answers:      f.answers,
 	}
+	f.adapter = adapter
 	f.srv = server.New(server.Config{
 		Snapshot:         func() server.StateSnapshot { return server.StateSnapshot{} },
 		RefreshChan:      make(chan struct{}, 1),

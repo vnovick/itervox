@@ -448,7 +448,7 @@ func (o *Orchestrator) runWorker(ctx context.Context, issue domain.Issue, attemp
 		} else if o.agentActionTokens == nil || o.agentActionBaseURL == "" {
 			slog.Warn("worker: profile allowed_actions configured but daemon action bridge is unavailable",
 				"issue_id", issue.ID, "issue_identifier", issue.Identifier, "profile", profileName)
-		} else if shimDir, token, err := prepareAgentActionRuntime(
+		} else if shimDir, token, err := PrepareAgentActionRuntime(
 			o.agentActionTokens,
 			issue.Identifier,
 			runLogID,
@@ -2070,7 +2070,12 @@ func (o *Orchestrator) runAfterHook(ctx context.Context, hook string, timeoutMs 
 	return nil
 }
 
-func prepareAgentActionRuntime(tokens interface {
+// PrepareAgentActionRuntime readies a turn's daemon action bridge: an
+// `itervox` shim in a new temporary directory, to put first on the agent's
+// PATH, and an action grant for issueIdentifier's run allowing
+// allowedActions within scope, valid for the turn's timeout plus a margin.
+// The caller revokes the token and removes the directory when the turn ends.
+func PrepareAgentActionRuntime(tokens interface {
 	IssueWithScope(issueIdentifier, runSessionID string, allowedActions []string, scope agentactions.Scope, ttl time.Duration) (string, error)
 }, issueIdentifier, runLogID string, allowedActions []string, scope agentactions.Scope, turnTimeoutMs int) (string, string, error) {
 	exePath, err := os.Executable()

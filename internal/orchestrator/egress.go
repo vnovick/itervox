@@ -34,20 +34,33 @@ func (o *Orchestrator) runEgressInputs(ctx context.Context, profile config.Agent
 		return nil, err
 	}
 	in.Deny = deny
-	// The guardrail shims and agent actions call the daemon's API: bridged
-	// in as a local port when it listens on loopback, else allowed through
-	// the proxy by its exact host and port.
-	if host, port, ok := daemonAPIAddr(o.agentActionBaseURL); ok {
-		if egress.IsLocalHost(host) {
-			if !slices.Contains(in.LocalPorts, port) {
-				in.LocalPorts = append(in.LocalPorts, port)
-			}
-		} else {
-			in.Allow = append(in.Allow, net.JoinHostPort(host, strconv.Itoa(port)))
-		}
-	}
+	AllowDaemonAPI(in, o.agentActionBaseURL)
 	in.OnDecision = o.egressRefusalReporter(identifier, runIDFrom(ctx), runLogID)
 	return in, nil
+}
+
+// AllowDaemonAPI lets a sandboxed agent with egress in reach the daemon's
+// API at baseURL (the guardrail shims and agent actions call it): bridged
+// in as a local port when it listens on loopback, else allowed through the
+// proxy by its exact host and port. A nil in, or a baseURL that names no
+// host and port, changes nothing.
+func AllowDaemonAPI(in *agent.EgressInputs, baseURL string) {
+	if in == nil {
+		return
+	}
+	host, port, ok := daemonAPIAddr(baseURL)
+	if !ok {
+		return
+	}
+	if egress.IsLocalHost(host) {
+		if !slices.Contains(in.LocalPorts, port) {
+			in.LocalPorts = append(in.LocalPorts, port)
+		}
+		return
+	}
+	if hp := net.JoinHostPort(host, strconv.Itoa(port)); !slices.Contains(in.Allow, hp) {
+		in.Allow = append(in.Allow, hp)
+	}
 }
 
 // egressRefusalReporter returns the proxy's decision callback for one run:

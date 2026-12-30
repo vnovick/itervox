@@ -30,6 +30,11 @@ type DraftInput struct {
 	// Egress is the planner's egress (agent.egress), resolved by the
 	// caller; nil leaves the sandbox's network open.
 	Egress *agent.EgressInputs
+	// Env are NAME=value entries for the planner's environment, and
+	// PathPrepend a directory put first on its PATH: the read-only research
+	// bridge (#412).
+	Env         []string
+	PathPrepend string
 }
 
 // ErrPlannerFailed wraps a failed planner turn.
@@ -58,6 +63,14 @@ func Draft(ctx context.Context, in DraftInput) (Content, Tokens, error) {
 	ctx = agent.WithIsolation(ctx, iso)
 	backend := config.ProfileRunsBackend(in.Profile, "")
 	ctx = agent.WithSetEnv(ctx, config.ProfileModelServerEnv(in.Profile, backend, ""))
+	for _, kv := range in.Env {
+		ctx = agent.WithSetEnv(ctx, kv)
+	}
+	if in.PathPrepend != "" {
+		env := agent.RunEnvFrom(ctx)
+		env.PathPrepend = in.PathPrepend
+		ctx = agent.WithRunEnv(ctx, env)
+	}
 	timeouts := config.ProfileTimeouts(in.Profile, backend, "", config.RunTimeouts{ReadMs: in.ReadTimeoutMs, TurnMs: in.TurnTimeoutMs})
 
 	var sessionID string

@@ -263,8 +263,14 @@ only the event loop mutates them.
   cmd/itervox's `planChecksSource`), never from that file, which the agent
   can delete or edit. The planner's prompt gets the brief,
   memory and playbook from `Orchestrator.PlannerContextFor` (caller's
-  goroutine; memory use is not recorded), and a task's instructions and
-  files from the task book (`TaskSpec`, `TaskAttachments`).
+  goroutine; memory use is not recorded), a task's instructions and
+  files from the task book (`TaskSpec`, `TaskAttachments`), and (#412) the
+  earlier-work block: the research action's own search
+  (`server.WorkResearcher`, bounded by `server.BoundWorkSearch`, the
+  issue's own records left out), rendered as untrusted data by
+  cmd/itervox/plan_research.go. Each planner turn also gets a research-only
+  action grant (`orchestrator.PrepareAgentActionRuntime`, revoked when the
+  turn ends; `orchestrator.AllowDaemonAPI` for its egress).
   The approvals are seeded and synced whatever the labels say: a task
   created with "Create and plan" (`TaskRequest.Plan`) is held too. It is
   created in the first of `tracker.backlog_states` when there is one (the

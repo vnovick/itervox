@@ -997,6 +997,9 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	// files, never the worktree.
 	orch.SetPlanChecksSource(planChecksSource(planSvc.store))
 	wireRelatedWork(orch, cfg, tr, listsLocally, planSvc.store) // related work (docs/design/manager.md §3)
+	// The research action's researcher, for agents and the planner (#412).
+	research := newResearchAdapter(cfg, orch, tr, planSvc.store)
+	planSvc.setResearcher(research)
 	// Labelled issues and "Create and plan" tasks both reach the hook.
 	orch.SetPlanRequiredHook(planSvc.planRequired)
 
@@ -1081,6 +1084,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 		actionTokenStore = agentactions.NewStore()
 		orch.SetAgentActionBaseURL(agentActionBaseURL(actualAddr))
 		orch.SetAgentActionTokens(actionTokenStore)
+		planSvc.setActionBridge(actionTokenStore, agentActionBaseURL(actualAddr)) // #412: the planner's research grant
 		// v0.2.0 audit P1-3 — periodic janitor for expired action grants.
 		// Validate() opportunistically deletes tokens it sees, but most
 		// grants are issued to workers that never call the action endpoint
@@ -1249,7 +1253,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 			DepsAnalyzer:     depsSvc,
 			Plans:            planSvc,
 			// The research agent action: read-only, off the event loop.
-			Research: newResearchAdapter(cfg, orch, tr, planSvc.store),
+			Research: research,
 			// #204: the guardrail endpoints of agent shims and hooks.
 			Guardrails: wireGuardrails(cfg, orch, sessTmux, actionTokenStore, actualAddr),
 			// gaps_11 G-3 — merge_pr policy is read-only after startup, so it
