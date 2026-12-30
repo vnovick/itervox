@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -50,6 +51,12 @@ func trackerStoreScope(cfg *config.Config) string {
 	if len(cfg.Tracker.Filter) > 0 {
 		// #198: another filter is another set of issues.
 		parts = append(parts, "filter="+cfg.Tracker.Filter.Key())
+	}
+	if p := githubProjectConfig(cfg); p != nil {
+		// A project board's issues and states are not the labels': a store
+		// pulled in label mode, or from another board, is not this one.
+		parts = append(parts, fmt.Sprintf("github_project=%s/%d/%s/%s",
+			strings.ToLower(strings.TrimSpace(p.Owner)), p.Number, strings.ToLower(strings.TrimSpace(p.StatusField)), strings.TrimSpace(p.Query)))
 	}
 	return strings.Join(parts, "|")
 }

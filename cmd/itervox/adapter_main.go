@@ -406,7 +406,13 @@ func (a *orchestratorAdapter) CreateIssue(
 	if issue == nil {
 		return nil, fmt.Errorf("issue %s not found", identifier)
 	}
-	return a.tr.CreateIssue(ctx, issue.ID, in)
+	created, err := a.tr.CreateIssue(ctx, issue.ID, in)
+	if tracker.PartialCreate(created, err) && a.orch != nil {
+		// The agent is told (the action answers with a warning); the
+		// operator sees it with the recent failures.
+		a.orch.RecordPartialCreate(created, err, "agent_create_issue")
+	}
+	return created, err
 }
 
 func (a *orchestratorAdapter) UpdateIssueState(ctx context.Context, identifier, stateName string) error {

@@ -490,3 +490,33 @@ func MutateIntField(key string, n int) Mutator {
 		return nil, fmt.Errorf("workflow mutate: key %q not found in front matter", key)
 	}
 }
+
+// detectBlockIndent scans forward from the block-header line for the first
+// child entry and returns its leading-whitespace prefix (spaces or tabs).
+// Falls back to `defaultBlockIndent` when:
+//   - blockLine is negative (block not present yet),
+//   - the block is empty,
+//   - every child line is blank or a comment.
+//
+// Without this, the Patch* helpers hardcoded a
+// 2-space prefix and silently corrupted any WORKFLOW.md whose front matter
+// used 4-space indent (yaml.v3's default serialisation produces 4-space
+// nested keys on common Go YAML codecs).
+func detectBlockIndent(frontLines []string, blockLine int) string {
+	if blockLine < 0 {
+		return defaultBlockIndent
+	}
+	for j := blockLine + 1; j < len(frontLines); j++ {
+		line := frontLines[j]
+		// Stop at the next top-level key (no leading whitespace).
+		if len(line) > 0 && line[0] != ' ' && line[0] != '\t' {
+			break
+		}
+		trimmed := strings.TrimLeft(line, " \t")
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		return line[:len(line)-len(trimmed)]
+	}
+	return defaultBlockIndent
+}

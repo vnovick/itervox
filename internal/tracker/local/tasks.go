@@ -41,7 +41,7 @@ var _ TaskCreator = (*Tracker)(nil)
 // CreateLocalTask creates an issue file: on a local tracker every issue is
 // local.
 func (t *Tracker) CreateLocalTask(ctx context.Context, title, body, stateName string) (*domain.Issue, error) {
-	return t.CreateIssue(ctx, "", tracker.NewIssue{Title: title, Body: body, State: stateName})
+	return t.CreateIssue(ctx, "", tracker.NewIssue{Title: title, Body: body, State: stateName, OperatorTask: true})
 }
 
 // OwnsLocalTask reports whether issueID can name an issue file.

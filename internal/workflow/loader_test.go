@@ -227,18 +227,13 @@ func TestConcurrentPatchAndProfileSaveNoLostUpdate(t *testing.T) {
 		}
 	}
 	for i := 0; i < rounds; i++ {
-		wg.Add(5)
+		wg.Add(4)
 		go func() { defer wg.Done(); record(workflow.PatchAgentBoolField(f, "verbose", true)) }()
 		go func() { defer wg.Done(); record(workflow.PatchWorkspaceBoolField(f, "auto_clear", true)) }()
 		go func() { defer wg.Done(); record(workflow.PatchAgentStringField(f, "backend", "codex")) }()
 		go func() {
 			defer wg.Done()
 			record(workflow.PatchDependenciesStringField(f, "analysis_mode", "manual"))
-		}()
-		go func() {
-			defer wg.Done()
-			profiles := map[string]workflow.ProfileEntry{"reviewer": {Command: "claude --model opus"}}
-			record(workflow.PatchProfilesBlock(f, profiles))
 		}()
 	}
 	wg.Wait()
@@ -254,8 +249,6 @@ func TestConcurrentPatchAndProfileSaveNoLostUpdate(t *testing.T) {
 	assert.Contains(t, got, "auto_clear: true", "PatchWorkspaceBoolField's edit must survive")
 	assert.Contains(t, got, `backend: "codex"`, "PatchAgentStringField's edit must survive")
 	assert.Contains(t, got, `analysis_mode: "manual"`, "PatchDependenciesStringField's edit must survive")
-	assert.Contains(t, got, "profiles:", "PatchProfilesBlock's edit must survive")
-	assert.Contains(t, got, "reviewer:")
 	assert.Equal(t, 1, strings.Count(got, "\ndependencies:"), "exactly one dependencies: header")
 	assertValidWorkflowYAML(t, got)
 }
@@ -339,11 +332,6 @@ func TestPatchWritersDoNotLoseAnUpdateUnderInterleavedReadModifyWrite(t *testing
 				return workflow.PatchAgentStringMapField(p, "ssh_host_descriptions", map[string]string{"h1": "map-desc-g9"})
 			},
 			[]string{"map-desc-g9"}}, deps},
-		{"PatchProfilesBlock", writer{
-			func(p string) error {
-				return workflow.PatchProfilesBlock(p, map[string]workflow.ProfileEntry{"profile-g9": {Command: "claude --model opus"}})
-			},
-			[]string{"profile-g9:"}}, deps},
 		{"PatchAutomationsBlock", writer{
 			func(p string) error {
 				return workflow.PatchAutomationsBlock(p, []workflow.AutomationEntry{{
@@ -490,204 +478,6 @@ func TestPatchDependenciesStringFieldConcurrent(t *testing.T) {
 	assert.Equal(t, config.DepsAnalysisModeManual, cfg.Dependencies.AnalysisMode, "the patched file must round-trip through config.Load")
 }
 
-func TestPatchProfilesBlock_Create(t *testing.T) {
-	// File with no profiles block — adds one under agent:
-	content := "---\nagent:\n  max_concurrent_agents: 3\n  command: claude\n---\n\nPrompt body.\n"
-	tmp := t.TempDir()
-	f := filepath.Join(tmp, "WORKFLOW.md")
-	require.NoError(t, os.WriteFile(f, []byte(content), 0o644))
-
-	disabled := false
-	profiles := map[string]workflow.ProfileEntry{
-		"fast":     {Command: "claude --model claude-haiku-4-5-20251001", AllowedActions: []string{"comment", "provide_input"}},
-		"thorough": {Command: "claude --model claude-opus-4-6"},
-		"codex":    {Command: "run-codex-wrapper", Backend: "codex", Enabled: &disabled},
-		"triage": {Command: "claude --model claude-sonnet-4-6", AllowedActions: []string{"create_issue"}, CreateIssueState: "Todo",
-			CreateIssueLabels: []string{"repo:web", "needs design"}},
-	}
-	require.NoError(t, workflow.PatchProfilesBlock(f, profiles))
-
-	data, err := os.ReadFile(f)
-	require.NoError(t, err)
-	got := string(data)
-	assert.Contains(t, got, "  profiles:")
-	assert.Contains(t, got, "    fast:")
-	assert.Contains(t, got, "      command: claude --model claude-haiku-4-5-20251001")
-	assert.Contains(t, got, "      allowed_actions:")
-	assert.Contains(t, got, "        - comment")
-	assert.Contains(t, got, "        - provide_input")
-	assert.Contains(t, got, "    codex:")
-	assert.Contains(t, got, "      command: run-codex-wrapper")
-	assert.Contains(t, got, "      backend: codex")
-	assert.Contains(t, got, "      enabled: false")
-	assert.Contains(t, got, "    triage:")
-	assert.Contains(t, got, "      create_issue_state: \"Todo\"")
-	assert.Contains(t, got, "      create_issue_labels:\n        - \"repo:web\"\n        - \"needs design\"\n")
-	assert.Contains(t, got, "    thorough:")
-	assert.Contains(t, got, "      command: claude --model claude-opus-4-6")
-	assert.NotContains(t, got, "    fast:\n      enabled: false")
-	// Other fields preserved
-	assert.Contains(t, got, "max_concurrent_agents: 3")
-	assert.Contains(t, got, "command: claude")
-	// Body preserved
-	assert.Contains(t, got, "Prompt body.")
-}
-
-// TestPatchProfilesBlock_CreateWithoutAgentSection: a front matter with no
-// agent: key gets one, so the profiles block does not land indented in the
-// last section; the model_server, model_server_name and timeout keys are
-// written, a zero timeout is omitted.
-func TestPatchProfilesBlock_CreateWithoutAgentSection(t *testing.T) {
-	content := "---\ntracker:\n  kind: local\n---\n\nPrompt body.\n"
-	f := filepath.Join(t.TempDir(), "WORKFLOW.md")
-	require.NoError(t, os.WriteFile(f, []byte(content), 0o644))
-	require.NoError(t, workflow.PatchProfilesBlock(f, map[string]workflow.ProfileEntry{
-		"local": {Command: "claude", ModelServer: "$LOCAL_MODEL_URL", ModelServerName: "workstation", StallTimeoutMs: 600000},
-	}))
-	data, err := os.ReadFile(f)
-	require.NoError(t, err)
-	got := string(data)
-	assert.Contains(t, got, "tracker:\n  kind: local\nagent:\n  profiles:\n    local:\n      command: claude\n")
-	assert.Contains(t, got, "      model_server: \"$LOCAL_MODEL_URL\"\n      model_server_name: \"workstation\"\n")
-	assert.Contains(t, got, "      stall_timeout_ms: 600000\n")
-	assert.NotContains(t, got, "read_timeout_ms")
-	assert.Contains(t, got, "Prompt body.")
-}
-
-func TestPatchProfilesBlock_Replace(t *testing.T) {
-	// File with existing profiles — replaces them.
-	content := "---\nagent:\n  max_concurrent_agents: 5\n  profiles:\n    old:\n      command: claude --model old\n---\n\nBody.\n"
-	tmp := t.TempDir()
-	f := filepath.Join(tmp, "WORKFLOW.md")
-	require.NoError(t, os.WriteFile(f, []byte(content), 0o644))
-
-	disabled := false
-	profiles := map[string]workflow.ProfileEntry{
-		"fast": {
-			Command:          "run-codex-wrapper",
-			Backend:          "codex",
-			Enabled:          &disabled,
-			AllowedActions:   []string{"move_state", "create_issue"},
-			CreateIssueState: "Todo",
-		},
-	}
-	require.NoError(t, workflow.PatchProfilesBlock(f, profiles))
-
-	data, err := os.ReadFile(f)
-	require.NoError(t, err)
-	got := string(data)
-	assert.Contains(t, got, "    fast:")
-	assert.Contains(t, got, "      command: run-codex-wrapper")
-	assert.Contains(t, got, "      backend: codex")
-	assert.Contains(t, got, "      enabled: false")
-	assert.Contains(t, got, "      allowed_actions:")
-	assert.Contains(t, got, "        - create_issue")
-	assert.Contains(t, got, "        - move_state")
-	assert.Contains(t, got, "      create_issue_state: \"Todo\"")
-	// Old profile gone
-	assert.NotContains(t, got, "old:")
-	// Other fields preserved
-	assert.Contains(t, got, "max_concurrent_agents: 5")
-	assert.Contains(t, got, "Body.")
-}
-
-// TestPatchProfilesBlock_Replace4SpaceNoDuplicate is the regression test for the
-// dashboard "add profile" corruption. A 4-space-indented agent block has an
-// existing profiles: block. The pre-fix MutateProfilesBlock matched only the
-// literal "  profiles:" (2-space), so on a 4-space file it failed to find the
-// block and INSERTED a second one at 2-space — a duplicate `profiles:` key at
-// inconsistent indent that breaks YAML parsing and freezes the daemon on reload
-// (see cmd/itervox/adapter_profiles.go::UpsertProfile).
-func TestPatchProfilesBlock_Replace4SpaceNoDuplicate(t *testing.T) {
-	content := "---\n" +
-		"agent:\n" +
-		"    command: claude\n" +
-		"    max_concurrent_agents: 3\n" +
-		"    profiles:\n" +
-		"        old:\n" +
-		"            command: claude --model old\n" +
-		"            soul_file: .itervox/agents/old/SOUL.md\n" +
-		"server:\n" +
-		"    port: 8090\n" +
-		"---\n\nBody.\n"
-	tmp := t.TempDir()
-	f := filepath.Join(tmp, "WORKFLOW.md")
-	require.NoError(t, os.WriteFile(f, []byte(content), 0o644))
-
-	profiles := map[string]workflow.ProfileEntry{
-		"reviewer": {Command: "claude", SoulFile: ".itervox/agents/reviewer/SOUL.md"},
-		"qa":       {Command: "claude", AllowedActions: []string{"comment"}},
-	}
-	require.NoError(t, workflow.PatchProfilesBlock(f, profiles))
-
-	data, err := os.ReadFile(f)
-	require.NoError(t, err)
-	got := string(data)
-
-	// Must stay valid YAML (the bug produced a duplicate key / bad indent).
-	assertValidWorkflowYAML(t, got)
-	// Exactly one profiles: block — no duplicate.
-	assert.Equal(t, 1, strings.Count(got, "profiles:"), "exactly one profiles block, got:\n%s", got)
-	// Replacement emitted at the file's own 4-space indentation.
-	assert.Contains(t, got, "    profiles:")
-	assert.Contains(t, got, "        qa:")
-	assert.Contains(t, got, "            command: claude")
-	assert.Contains(t, got, "            allowed_actions:")
-	assert.Contains(t, got, "                - comment")
-	// Old profile replaced; sibling top-level keys preserved.
-	assert.NotContains(t, got, "old:")
-	assert.Contains(t, got, "    port: 8090")
-	// And it loads cleanly with the new profiles present.
-	wf, err := workflow.Load(f)
-	require.NoError(t, err)
-	agent, ok := wf.Config["agent"].(map[string]any)
-	require.True(t, ok, "agent should be a map")
-	profs, ok := agent["profiles"].(map[string]any)
-	require.True(t, ok, "agent.profiles should be a map")
-	assert.Contains(t, profs, "qa")
-	assert.Contains(t, profs, "reviewer")
-	assert.NotContains(t, profs, "old")
-}
-
-func TestPatchProfilesBlock_QuotesCreateIssueState(t *testing.T) {
-	content := "---\nagent:\n  command: claude\n---\n\nBody.\n"
-	tmp := t.TempDir()
-	f := filepath.Join(tmp, "WORKFLOW.md")
-	require.NoError(t, os.WriteFile(f, []byte(content), 0o644))
-
-	profiles := map[string]workflow.ProfileEntry{
-		"triage": {
-			Command:          "claude --model claude-sonnet-4-6",
-			AllowedActions:   []string{"create_issue"},
-			CreateIssueState: "Todo: needs clarification #1",
-		},
-	}
-	require.NoError(t, workflow.PatchProfilesBlock(f, profiles))
-
-	data, err := os.ReadFile(f)
-	require.NoError(t, err)
-	assert.Contains(t, string(data), "      create_issue_state: \"Todo: needs clarification #1\"")
-}
-
-func TestPatchProfilesBlock_Delete(t *testing.T) {
-	// Passing nil profiles removes the block.
-	content := "---\nagent:\n  max_concurrent_agents: 2\n  profiles:\n    fast:\n      command: claude --model fast\n---\n\nBody.\n"
-	tmp := t.TempDir()
-	f := filepath.Join(tmp, "WORKFLOW.md")
-	require.NoError(t, os.WriteFile(f, []byte(content), 0o644))
-
-	require.NoError(t, workflow.PatchProfilesBlock(f, nil))
-
-	data, err := os.ReadFile(f)
-	require.NoError(t, err)
-	got := string(data)
-	assert.NotContains(t, got, "profiles:")
-	assert.NotContains(t, got, "fast:")
-	// Other fields preserved
-	assert.Contains(t, got, "max_concurrent_agents: 2")
-	assert.Contains(t, got, "Body.")
-}
-
 func TestPatchAutomationsBlock_Create(t *testing.T) {
 	content := "---\nagent:\n  command: claude\n---\n\nPrompt body.\n"
 	tmp := t.TempDir()
@@ -782,39 +572,6 @@ func TestPatchAutomationsBlock_Create(t *testing.T) {
 	assert.Contains(t, got, `switch_to_backend: "codex"`)
 	assert.Contains(t, got, `cooldown_minutes: 45`)
 	assert.Contains(t, got, "Prompt body.")
-}
-
-func TestPatchProfilesBlock_PreservesOtherKeys(t *testing.T) {
-	// Other agent keys and comments are unchanged.
-	content := "---\n# Top comment\ntracker:\n  kind: linear\nagent:\n  # agent comment\n  max_concurrent_agents: 3\n  max_turns: 60\n  profiles:\n    old:\n      command: claude\nserver:\n  port: 8090\n---\n\nPrompt.\n"
-	tmp := t.TempDir()
-	f := filepath.Join(tmp, "WORKFLOW.md")
-	require.NoError(t, os.WriteFile(f, []byte(content), 0o644))
-
-	profiles := map[string]workflow.ProfileEntry{
-		"fast": {Command: "run-codex-wrapper", Backend: "codex"},
-	}
-	require.NoError(t, workflow.PatchProfilesBlock(f, profiles))
-
-	data, err := os.ReadFile(f)
-	require.NoError(t, err)
-	got := string(data)
-	// New profile present
-	assert.Contains(t, got, "    fast:")
-	assert.Contains(t, got, "      command: run-codex-wrapper")
-	assert.Contains(t, got, "      backend: codex")
-	// Old profile gone
-	assert.NotContains(t, got, "    old:")
-	// Other top-level keys preserved
-	assert.Contains(t, got, "tracker:")
-	assert.Contains(t, got, "  kind: linear")
-	assert.Contains(t, got, "server:")
-	assert.Contains(t, got, "  port: 8090")
-	// Comments preserved
-	assert.Contains(t, got, "# Top comment")
-	assert.Contains(t, got, "# agent comment")
-	// Body preserved
-	assert.Contains(t, got, "Prompt.")
 }
 
 // --- workflow.Error ---
@@ -1230,4 +987,21 @@ func TestPatchAutomationsBlock_PREventFilters(t *testing.T) {
 	assert.Equal(t, []any{"commented"}, filter["review_states"])
 	assert.Equal(t, []any{"greptile-apps[bot]"}, filter["review_authors"])
 	assert.Equal(t, []any{"dirty"}, filter["mergeable_states"])
+}
+
+// TestTrailingBlockScalarKeepsItsNewline: the newline before the closing
+// "---" belongs to the front matter, so a block scalar that ends it reads the
+// same as one in the middle (a move that leaves it last changes nothing).
+func TestTrailingBlockScalarKeepsItsNewline(t *testing.T) {
+	for name, content := range map[string]string{
+		"last":   "---\nagent:\n  reviewer_prompt: |\n    Review it.\n---\nBody.\n",
+		"middle": "---\nagent:\n  reviewer_prompt: |\n    Review it.\n  max_turns: 3\n---\nBody.\n",
+	} {
+		path := filepath.Join(t.TempDir(), "WORKFLOW.md")
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+		wf, err := workflow.Load(path)
+		require.NoError(t, err)
+		agent, _ := wf.Config["agent"].(map[string]any)
+		assert.Equal(t, "Review it.\n", agent["reviewer_prompt"], name)
+	}
 }

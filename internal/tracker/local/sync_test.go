@@ -30,7 +30,7 @@ func TestLocalIssueRewriteKeepsFrontMatterLayout(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(dir, "ITX-1.md"))
 	require.NoError(t, err)
 	assert.Equal(t, "---\n# Owned by the CLI team.\nstate: In Progress # not started\ntitle: \"Report\"\nestimate: 3 # points\n"+
-		"updated: 2026-10-09T12:00:00Z\nremote: '#42'\n---\n\nBody.\n", string(data))
+		"remote: '#42'\n---\n\nBody.\n", string(data), "no write stamps an updated: line")
 	is, err := tr.FetchIssueDetail(ctx, "ITX-1")
 	require.NoError(t, err)
 	assert.Equal(t, "In Progress", is.State)

@@ -50,6 +50,10 @@ type ClientConfig struct {
 	// WorkingState is tracker.working_state, which a filter's states
 	// condition always admits.
 	WorkingState string
+	// Project, with a number, reads and writes the issue states as a
+	// GitHub Projects (v2) board's status instead of state labels
+	// (project.go, tracker.github_project).
+	Project *ProjectConfig
 }
 
 // rateLimitSnapshot holds the most recent X-RateLimit-* values observed.
@@ -129,6 +133,9 @@ type Client struct {
 	// tests (see export_test.go) to exercise blockerStateCacheTTL expiry
 	// without sleeping.
 	now func() time.Time
+
+	// proj is project mode's state (project.go); nil in label mode.
+	proj *projectState
 }
 
 // NewClient creates a new GitHub Client.
@@ -137,7 +144,7 @@ func NewClient(cfg ClientConfig) *Client {
 		cfg.Endpoint = defaultEndpoint
 	}
 	owner, repo, _ := strings.Cut(cfg.ProjectSlug, "/")
-	return &Client{
+	c := &Client{
 		cfg:          cfg,
 		httpClient:   &http.Client{Timeout: httpTimeout},
 		owner:        owner,
@@ -145,6 +152,10 @@ func NewClient(cfg ClientConfig) *Client {
 		blockerCache: make(map[string]blockerCacheEntry),
 		now:          time.Now,
 	}
+	if cfg.Project != nil && cfg.Project.Number > 0 {
+		c.proj = &projectState{}
+	}
+	return c
 }
 
 // lookupBlockerState returns the cached state for blocker id if it was
@@ -172,6 +183,9 @@ func (c *Client) storeBlockerState(id, state, url string) {
 // GitHub's label filter is AND-semantics (issues must have ALL listed labels), so we
 // issue one request per active state and deduplicate by issue ID.
 func (c *Client) FetchCandidateIssues(ctx context.Context) ([]domain.Issue, error) {
+	if c.proj != nil {
+		return c.projectIssues(ctx, c.activeStates())
+	}
 	if f := c.Filter(); len(f) > 0 {
 		return c.fetchFiltered(ctx, f, c.activeStates()) // #198
 	}
@@ -210,6 +224,9 @@ func (c *Client) fetchUnfiltered(ctx context.Context) ([]domain.Issue, error) {
 func (c *Client) FetchIssuesByStates(ctx context.Context, stateNames []string) ([]domain.Issue, error) {
 	if len(stateNames) == 0 {
 		return []domain.Issue{}, nil
+	}
+	if c.proj != nil {
+		return c.projectIssues(ctx, stateNames)
 	}
 	if f := c.Filter(); len(f) > 0 {
 		return c.fetchFiltered(ctx, f, stateNames) // #198
@@ -354,9 +371,9 @@ func (c *Client) FetchIssueDetail(ctx context.Context, issueID string) (*domain.
 	if !ok {
 		return nil, fmt.Errorf("github_fetch_issue_detail: unexpected issue shape")
 	}
-	derived := deriveState(raw, c.activeStates(), c.terminalStates())
-	if derived == "" {
-		derived = matchStateLabel(raw, c.otherStateLabels())
+	derived, err := c.stateOf(ctx, raw)
+	if err != nil {
+		return nil, fmt.Errorf("github_fetch_issue_detail: %w", err)
 	}
 	issue := normalizeIssue(raw, derived)
 	if issue == nil {
@@ -511,9 +528,9 @@ func (c *Client) fetchSingleIssueRaw(ctx context.Context, issueNumber string) (*
 		return nil, nil, fmt.Errorf("github_unknown_payload: unexpected issue shape")
 	}
 
-	derived := deriveState(raw, c.activeStates(), c.terminalStates())
-	if derived == "" {
-		derived = matchStateLabel(raw, c.otherStateLabels())
+	derived, err := c.stateOf(ctx, raw)
+	if err != nil {
+		return nil, nil, err
 	}
 	return normalizeIssue(raw, derived), raw, nil
 }
@@ -615,6 +632,9 @@ func isPullRequest(raw map[string]any) bool {
 // UpdateIssueState manages labels to simulate workflow state transitions.
 // It removes any existing active/terminal state labels and adds the target label.
 func (c *Client) UpdateIssueState(ctx context.Context, issueID, stateName string) error {
+	if c.proj != nil {
+		return c.setProjectStatus(ctx, strings.TrimPrefix(strings.TrimSpace(issueID), "#"), stateName, 0)
+	}
 	u := fmt.Sprintf("%s/repos/%s/%s/issues/%s/labels", c.cfg.Endpoint, c.owner, c.repo, issueID)
 
 	// Remove existing state labels (active + terminal + backlog).
@@ -811,8 +831,8 @@ func (c *Client) CreateIssue(ctx context.Context, sourceIssueID string, in track
 	}
 	stateName := strings.TrimSpace(in.State)
 	var labels []string
-	if stateName != "" {
-		labels = append(labels, stateName)
+	if stateName != "" && c.proj == nil {
+		labels = append(labels, stateName) // project mode sets the board's status instead
 	}
 	for _, l := range in.Labels {
 		if l = strings.TrimSpace(l); l != "" && !slices.ContainsFunc(labels, func(have string) bool { return strings.EqualFold(have, l) }) {
@@ -856,17 +876,28 @@ func (c *Client) CreateIssue(ctx context.Context, sourceIssueID string, in track
 		return nil, fmt.Errorf("github_create_issue: decode body: %w", err)
 	}
 	derived := deriveState(raw, c.activeStates(), c.terminalStates())
-	if derived == "" {
+	if derived == "" || c.proj != nil {
 		derived = stateName
 	}
 	issue := normalizeIssue(raw, derived)
 	if issue == nil {
 		return nil, fmt.Errorf("github_create_issue: missing issue fields in response")
 	}
-	// The blocker line holds the parent; the sub-issue link only shows it.
-	// The line goes first, and both are attempted (#388).
 	var failed []string
 	var errs []error
+	// Project mode: the new issue goes on the board in its state; until it
+	// does, it has none, and LinkIssue redoes it (tracker.FollowUpStatus).
+	if c.proj != nil && stateName != "" {
+		restID, _ := tracker.ToIntVal(raw["id"])
+		if err := c.setProjectStatus(ctx, strings.TrimPrefix(issue.ID, "#"), stateName, restID); err != nil {
+			issue.State = ""
+			failed = append(failed, tracker.FollowUpStatus)
+			errs = append(errs, fmt.Errorf("github_create_issue: %s was created but putting it on project %d as %q failed: %w",
+				issue.Identifier, c.cfg.Project.Number, stateName, err))
+		}
+	}
+	// The blocker line holds the parent; the sub-issue link only shows it.
+	// The line goes first, and both are attempted (#388).
 	if blocks := strings.TrimPrefix(strings.TrimSpace(in.BlocksID), "#"); blocks != "" {
 		if err := c.addManagedBlocker(ctx, blocks, issue.ID); err != nil {
 			failed = append(failed, tracker.FollowUpBlocks)
@@ -920,6 +951,16 @@ func (c *Client) LinkIssue(ctx context.Context, issueID, sourceIssueID string, i
 		case tracker.FollowUpParent:
 			if parent := strings.TrimPrefix(strings.TrimSpace(in.ParentID), "#"); parent != "" {
 				err = c.ensureSubIssue(ctx, parent, number)
+			}
+		case tracker.FollowUpStatus:
+			switch state := strings.TrimSpace(in.State); {
+			case state == "":
+			case c.proj != nil:
+				err = c.setProjectStatus(ctx, number, state, 0)
+			default:
+				// Owed by a project-mode create, and the board is no longer
+				// configured: the state is a label again.
+				err = c.UpdateIssueState(ctx, number, state)
 			}
 		}
 		if err != nil {

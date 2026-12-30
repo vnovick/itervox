@@ -172,10 +172,10 @@ The import never changes how an existing profile runs. A profile that sets no
 `permission_mode` of its own follows `agent.permission_mode`, so before the
 new value is written, each such profile is pinned to the mode it runs with now
 (normally `bypass`): `permission_mode` is written on that profile in
-`WORKFLOW.md`, and the plan (and `--dry-run`) lists every pin:
+`.itervox/settings.jsonc`, and the plan (and `--dry-run`) lists every pin:
 
 ```text
-Existing profiles (pins permission_mode in WORKFLOW.md: agent.permission_mode becomes sandbox, and they set none):
+Existing profiles (pins permission_mode in .itervox/settings.jsonc: agent.permission_mode becomes sandbox, and they set none):
   implementer: permission_mode bypass (pinned so the import doesn't change it)
 ```
 
@@ -292,9 +292,15 @@ What the import writes, and where:
 | `agent.command` | `omp --model <task or default role>`, or `omp` | `.itervox/settings.jsonc` (or `.itervox/settings.local.jsonc` when it already sets the key) |
 | `agent.backend` | `omp` | the same file |
 | `agent.permission_mode` | from `tools.approvalMode`, when it is set | the same file |
-| `agent.profiles.<name>` | one profile per omp agent, `backend: omp` | `WORKFLOW.md` |
-| `guardrails.lanes.human` | `<folder>/**` for each restricted folder in the repository | `WORKFLOW.md` |
+| `agent.profiles.<name>` | one profile per omp agent, `backend: omp` | `.itervox/settings.jsonc` |
+| `guardrails.lanes.human` | `<folder>/**` for each restricted folder in the repository | `.itervox/settings.jsonc` |
 | `.itervox/playbooks/<name>.md` | one playbook per omp command | a file |
+
+Profiles that `WORKFLOW.md`'s front matter already holds move to
+`.itervox/settings.jsonc` with the new ones, comments included (the settings
+file's own value wins for a key both hold, as at load), and so does its
+`guardrails.lanes.human` list when the import adds a folder, so neither is
+split between the two files.
 
 With `--keep-default`, the first three are left alone and an `omp-worker`
 profile is added. The rest is in the [configuration reference](/configuration/).

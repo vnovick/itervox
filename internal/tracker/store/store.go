@@ -619,7 +619,7 @@ func (s *Store) pullOnce(ctx context.Context, onlyIfUnsynced bool, trigger strin
 	}
 	metrics.StorePull(trigger)
 	startGen, startScope := s.gen, s.scope
-	if inc, ok := s.up.(tracker.IncrementalFetcher); ok && s.incrementalDueLocked() {
+	if inc, ok := tracker.IncrementalOn(s.up); ok && s.incrementalDueLocked() {
 		since := s.cursor.Add(-CursorOverlap)
 		s.mu.Unlock()
 		return s.pullChanges(ctx, inc, since, startGen, startScope)
@@ -1190,6 +1190,14 @@ func (s *Store) LinkIssue(ctx context.Context, issueID, sourceIssueID string, in
 		if iss, ok := s.issues[issueID]; ok {
 			s.holdLocked(in.BlocksID, iss)
 		}
+		s.mu.Unlock()
+		s.persist()
+	}
+	// A redone status (a project board's, tracker.FollowUpStatus) is a state
+	// change like UpdateIssueState's: the copy carries it before the next sync.
+	if st := strings.TrimSpace(in.State); st != "" && slices.Contains(parts, tracker.FollowUpStatus) && !followUpFailed(err, tracker.FollowUpStatus) {
+		s.mu.Lock()
+		s.touchLocked(issueID, func(iss *domain.Issue) { iss.State = st })
 		s.mu.Unlock()
 		s.persist()
 	}

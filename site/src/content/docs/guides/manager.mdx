@@ -34,18 +34,23 @@ automations, and turns on [related work](#related-work-in-every-run)
 (`related.enabled: true` in `.itervox/settings.jsonc`). `--template full`
 includes the manager too.
 
-For an existing project, add the profile to `WORKFLOW.md`:
+For an existing project, add the profile to `.itervox/settings.jsonc`:
 
-```yaml
-agent:
-  profiles:
-    manager:
-      command: claude
-      soul_file: .itervox/agents/manager/SOUL.md
-      instructions_file: .itervox/agents/manager/INSTRUCTIONS.md
-      allowed_actions: [comment, suggest_input, create_issue, memory_search, research]
-      create_issue_state: Backlog   # follow-ups wait for a person to promote them
-      push: daemon                  # it can never push
+```jsonc
+{
+  "agent": {
+    "profiles": {
+      "manager": {
+        "command": "claude",
+        "soul_file": ".itervox/agents/manager/SOUL.md",
+        "instructions_file": ".itervox/agents/manager/INSTRUCTIONS.md",
+        "allowed_actions": ["comment", "suggest_input", "create_issue", "memory_search", "research"],
+        "create_issue_state": "Backlog", // follow-ups wait for a person to promote them
+        "push": "daemon"                 // it can never push
+      }
+    }
+  }
+}
 ```
 
 and its three automations:

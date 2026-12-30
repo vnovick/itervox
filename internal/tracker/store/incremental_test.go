@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vnovick/itervox/internal/domain"
+	"github.com/vnovick/itervox/internal/tracker"
 	"github.com/vnovick/itervox/internal/tracker/store"
 )
 
@@ -345,6 +347,56 @@ func TestAdapterWithoutIncrementalAlwaysPullsFull(t *testing.T) {
 	full := up.listCalls()
 	require.NoError(t, st.RequestSyncNowForTest(t.Context()))
 	assert.Equal(t, 2*full, up.listCalls())
+}
+
+// incrementalOff can list changes but says it cannot
+// (tracker.IncrementalAvailability), as the GitHub client does in project
+// mode, where a card moved on the board leaves the issue's update time.
+type incrementalOff struct{ *changesTracker }
+
+func (incrementalOff) IncrementalAvailable() bool { return false }
+
+// TestAdapterThatTurnsIncrementalOffPullsFull: an adapter that has the
+// updated-since listing but reports it unavailable gets full pulls only.
+func TestAdapterThatTurnsIncrementalOffPullsFull(t *testing.T) {
+	up := newChanges(issue("1", "Todo"))
+	tr, st, err := store.Wrap(incrementalOff{up}, storeConfig(t, t.TempDir()))
+	require.NoError(t, err)
+	_, err = tr.FetchCandidateIssues(t.Context())
+	require.NoError(t, err)
+	full := up.listCalls()
+	require.NoError(t, st.RequestSyncNowForTest(t.Context()))
+	assert.Zero(t, up.inc.Load(), "no updated-since request")
+	assert.Equal(t, 2*full, up.listCalls(), "a full pull")
+}
+
+// linkingTracker redoes follow-up writes: a status sets the issue's state.
+type linkingTracker struct{ *changesTracker }
+
+func (l linkingTracker) LinkIssue(ctx context.Context, issueID, _ string, in tracker.NewIssue, parts []string) error {
+	if slices.Contains(parts, tracker.FollowUpStatus) {
+		l.SetIssueState(issueID, in.State)
+	}
+	return nil
+}
+
+// TestARedoneStatusReachesTheStoreCopy: a status a create still owed, redone
+// by LinkIssue (a project board's), is a state change like UpdateIssueState:
+// the store's copy carries it before the next pull, so the issue joins the
+// candidates at once.
+func TestARedoneStatusReachesTheStoreCopy(t *testing.T) {
+	up := newChanges(issue("1", "Backlog"))
+	tr, _, err := store.Wrap(linkingTracker{up}, storeConfig(t, t.TempDir()))
+	require.NoError(t, err)
+	cands, err := tr.FetchCandidateIssues(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, cands)
+	l, ok := tr.(tracker.IssueLinker)
+	require.True(t, ok)
+	require.NoError(t, l.LinkIssue(t.Context(), "1", "", tracker.NewIssue{State: "Todo"}, []string{tracker.FollowUpStatus}))
+	cands, err = tr.FetchCandidateIssues(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ENG-1"}, identifiers(cands), "without waiting for a pull")
 }
 
 // TestRunRetriesAFailedPullWithBackoff: after a failed pull Run tries again

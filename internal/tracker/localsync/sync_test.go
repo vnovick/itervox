@@ -250,6 +250,69 @@ func TestLocalSyncCommentReachesTheOtherSide(t *testing.T) {
 	})
 }
 
+// TestLocalSyncCRLFCommentIsNotCopiedBack: a remote comment written with
+// CRLF line endings (as GitHub keeps text typed in a browser) is pulled into
+// a comment file, which reads back with LF; it is still the same comment,
+// so it is never posted back to the remote as a new local one.
+func TestLocalSyncCRLFCommentIsNotCopiedBack(t *testing.T) {
+	forEachKind(t, func(t *testing.T, e *env) {
+		id := e.linked()
+		e.remote.humanComment(id, "sam", "Two lines:\r\nfirst\r\nsecond", e.now().Add(time.Minute))
+		e.sync()
+		si := e.issue("ITX-1")
+		require.Len(t, si.Comments, 1)
+		assert.Equal(t, "Two lines:\nfirst\nsecond", si.Comments[0].Body)
+
+		e.sync()
+		e.sync()
+		assert.Len(t, e.remote.get(id).comments, 1, "the pulled comment is not posted back")
+		assert.Len(t, e.issue("ITX-1").Comments, 1)
+	})
+}
+
+// TestLocalSyncATouchedHandWrittenCommentIsPostedOnce: a comment file
+// written by hand with no time (timed by its modification time) is posted
+// once; a touch that moves its modification time (an editor's save, a
+// checkout), even across a restart of the tracker, posts nothing more.
+func TestLocalSyncATouchedHandWrittenCommentIsPostedOnce(t *testing.T) {
+	forEachKind(t, func(t *testing.T, e *env) {
+		id := e.linked()
+		note := filepath.Join(e.dir, "ITX-1.comments", "note.md")
+		require.NoError(t, os.MkdirAll(filepath.Dir(note), 0o755))
+		require.NoError(t, os.WriteFile(note, []byte("Please also cover CSV.\n"), 0o644))
+		e.sync()
+		require.Len(t, e.remote.get(id).comments, 1)
+
+		later := time.Now().Add(time.Hour)
+		require.NoError(t, os.Chtimes(note, later, later))
+		e.sync()
+		// A restart: a new tracker (no time remembered) and syncer (the ledger
+		// read back from its file).
+		e.local = local.New(local.Config{Dir: e.dir, Prefix: "ITX", ActiveStates: []string{"Todo", "In Progress"}, TerminalStates: []string{"Done"}})
+		e.s = e.newSyncer()
+		later = later.Add(time.Hour)
+		require.NoError(t, os.Chtimes(note, later, later))
+		e.sync()
+		assert.Len(t, e.remote.get(id).comments, 1, "the touched comment is not posted again")
+	})
+}
+
+// TestLocalSyncTwoHandWrittenCommentsWithTheSameTextAreBothPosted: two
+// comment files with no time and the same text, written a cycle apart, are
+// two comments (each is identified by its file name).
+func TestLocalSyncTwoHandWrittenCommentsWithTheSameTextAreBothPosted(t *testing.T) {
+	forEachKind(t, func(t *testing.T, e *env) {
+		id := e.linked()
+		folder := filepath.Join(e.dir, "ITX-1.comments")
+		require.NoError(t, os.MkdirAll(folder, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(folder, "a.md"), []byte("LGTM\n"), 0o644))
+		e.sync()
+		require.NoError(t, os.WriteFile(filepath.Join(folder, "b.md"), []byte("LGTM\n"), 0o644))
+		e.sync()
+		assert.Len(t, e.remote.get(id).comments, 2)
+	})
+}
+
 // TestLocalSyncConcurrentEditKeepsNewerAndRecordsConflict (#118): when the
 // same field was edited on both sides since the last sync, the more recent
 // edit wins on both sides and the conflict is recorded as a comment in the
@@ -422,19 +485,36 @@ func (e *env) remoteFor(localID string) fakeIssue {
 func (e *env) assertSettled() {
 	e.t.Helper()
 	writes := e.remote.writeCount()
-	files := map[string]string{}
-	entries, _ := os.ReadDir(e.dir)
-	for _, de := range entries {
-		files[de.Name()] = e.read(strings.TrimSuffix(de.Name(), ".md"))
-	}
+	before := e.snapshot()
 	e.timeSkew += 2 * time.Minute // past every edit time a test used
 	for range 3 {
 		e.sync()
 	}
 	assert.Equal(e.t, writes, e.remote.writeCount(), "no remote write after the sync settled")
-	for name, content := range files {
-		assert.Equal(e.t, content, e.read(strings.TrimSuffix(name, ".md")), "no local write after the sync settled: %s", name)
+	assert.Equal(e.t, before, e.snapshot(), "no local write after the sync settled: no issue or comment file added, changed or removed")
+}
+
+// snapshot is every file under the issues directory, issue files and comment
+// files alike, by path relative to it.
+func (e *env) snapshot() map[string]string {
+	e.t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(e.dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(e.dir, path)
+		files[rel] = string(b)
+		return nil
+	})
+	if !os.IsNotExist(err) {
+		require.NoError(e.t, err)
 	}
+	return files
 }
 
 // TestLocalSyncDeletedFileIsNotPulledBack (#118): deleting a linked file

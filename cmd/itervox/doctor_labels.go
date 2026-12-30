@@ -119,8 +119,8 @@ type LabelCheck struct {
 // checkGitHubLabels lists the repository's labels and diffs them against the
 // configured state labels. GitHub label names are case-insensitive.
 func checkGitHubLabels(ctx context.Context, cfg *config.Config) LabelCheck {
-	if cfg == nil || cfg.Tracker.Kind != "github" {
-		return LabelCheck{}
+	if cfg == nil || cfg.Tracker.Kind != "github" || githubProjectConfig(cfg) != nil {
+		return LabelCheck{} // project mode: the states are the board's statuses, not labels
 	}
 	lc := LabelCheck{Repo: cfg.Tracker.ProjectSlug, Checked: githubStateLabels(cfg.Tracker)}
 	if len(lc.Checked) == 0 {

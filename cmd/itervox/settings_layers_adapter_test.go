@@ -163,8 +163,9 @@ func TestSettingsLayerSaveRefusesStaleOrInvalid(t *testing.T) {
 		"missing reviewer": {map[string]any{"baseVersion": version, "values": map[string]any{"agent.reviewer_profile": "ghost"}}, http.StatusBadRequest},
 		"profiles page":    {map[string]any{"baseVersion": version, "values": map[string]any{"agent.profiles": map[string]any{}}}, http.StatusBadRequest},
 		"raw not jsonc":    {map[string]any{"baseVersion": version, "raw": "{ nope"}, http.StatusBadRequest},
-		// #239: tracker is a settings section now; guardrails is not.
-		"raw wrong section": {map[string]any{"baseVersion": version, "raw": `{"guardrails": {"enabled": false}}`}, http.StatusBadRequest},
+		// #239: tracker is a settings section now, and so is every section;
+		// the schema line stays in WORKFLOW.md.
+		"raw wrong section": {map[string]any{"baseVersion": version, "raw": `{"itervox_schema_version": 2}`}, http.StatusBadRequest},
 		"both":              {map[string]any{"baseVersion": version, "raw": "{}", "values": map[string]any{}}, http.StatusBadRequest},
 		"unknown layer":     {map[string]any{"baseVersion": "", "values": map[string]any{"agent.max_turns": 2}}, http.StatusNotFound},
 	} {

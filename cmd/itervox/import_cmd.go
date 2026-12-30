@@ -124,15 +124,22 @@ func importWorkflow(path string, force bool, now time.Time) (importResult, error
 	}
 
 	front := wf.Config
+	projectData, err := config.ReadSettingsFile(config.ProjectSettingsPath(path))
+	if err != nil {
+		return res, err
+	}
 	var assignments []config.SettingAssignment
 	var remove []string
 	for _, f := range config.SettingFields {
 		v, ok := lookupSetting(front, f.Key)
 		if !ok || config.KeptInFrontMatter(f.Key) {
-			continue // profiles and models stay where their editors write them
+			continue // agent.reviewer_prompt stays in WORKFLOW.md
 		}
 		if f.Key == "tracker.filter" {
 			v = filterAsList(v) // a single group may be written as a map
+		}
+		if slices.Contains(importMergedKeys, f.Key) {
+			v = mergedWithSettingsFile(f.Key, v, projectData)
 		}
 		if err := config.ValidateSettingValue(f.Key, normalizeYAMLValue(v)); err != nil {
 			res.unmapped = append(res.unmapped, fmt.Sprintf("%s: %v (left in WORKFLOW.md)", f.Key, err))
@@ -169,9 +176,11 @@ func importWorkflow(path string, force bool, now time.Time) (importResult, error
 	if len(assignments) == 0 {
 		write = func(string) error { return nil }
 	}
+	// Empty blocks go before the schema line is stamped, so a comment that
+	// opens the front matter still opens it when dropEmptyBlocks looks.
 	extra := []workflow.Mutator{dropEmptyBlocks(append(slices.Clone(config.LayeredSections), "codex")...)}
 	if symphony {
-		extra = append([]workflow.Mutator{stampSchemaVersion}, extra...)
+		extra = append(extra, stampSchemaVersion)
 	}
 	if err := persistLayer(path, jsonc, write, nil, remove, extra...); err != nil {
 		return res, err
@@ -180,6 +189,32 @@ func importWorkflow(path string, force bool, now time.Time) (importResult, error
 		res.warnings = append(res.warnings, fmt.Sprintf("the imported workflow does not load yet: %v", err))
 	}
 	return res, nil
+}
+
+// importMergedKeys are the map settings an import merges with the project
+// settings file's value instead of replacing it: the profiles and the model
+// lists, which used to stay in WORKFLOW.md and so may be split between the
+// two files. The file's entries win key by key, as at load, so the import
+// changes neither's effective value.
+var importMergedKeys = []string{"agent.profiles", "agent.available_models"}
+
+// mergedWithSettingsFile is the front-matter value v of key merged under the
+// value the settings data sets for it (none: v), as Load merges them.
+func mergedWithSettingsFile(key string, v any, data map[string]any) any {
+	if _, set := lookupSetting(data, key); !set {
+		return v
+	}
+	nest := func(value any) map[string]any {
+		parts := strings.Split(key, ".")
+		out := map[string]any{parts[len(parts)-1]: value}
+		for i := len(parts) - 2; i >= 0; i-- {
+			out = map[string]any{parts[i]: out}
+		}
+		return out
+	}
+	fileValue, _ := lookupSetting(data, key)
+	merged, _ := lookupSetting(config.MergeFrontMatterAndSettings(nest(normalizeYAMLValue(v)), nest(fileValue)), key)
+	return merged
 }
 
 // isSymphonyWorkflow reports whether front matter is a Symphony workflow: no
@@ -311,6 +346,16 @@ func dropEmptyBlocks(names ...string) workflow.Mutator {
 		for i, l := range front {
 			name, _, _ := strings.Cut(l, ":")
 			if slices.Contains(names, name) && strings.TrimSpace(strings.TrimPrefix(l, name+":")) == "" && !blockHasEntries(front, i) {
+				// Its head comment (the column-0 comment lines right above
+				// it) goes with it, as in the settings move; a comment that
+				// opens the front matter is the file's header and stays.
+				k := len(out)
+				for k > 0 && strings.HasPrefix(out[k-1], "#") {
+					k--
+				}
+				if k > 0 {
+					out = out[:k]
+				}
 				continue
 			}
 			out = append(out, l)

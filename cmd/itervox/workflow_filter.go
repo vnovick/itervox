@@ -21,6 +21,12 @@ import (
 // checkFilter refuses a filter the tracker cannot read: a malformed group
 // or a condition the tracker has no equivalent for.
 func checkFilter(fm tracker.FilterManager, f issuefilter.Filter) error {
+	if len(f) > 0 && len(fm.FilterConditions()) == 0 {
+		// A tracker whose reads take no filter (a GitHub project board) would
+		// ignore it, and the saved tracker.filter would fail the next start.
+		return fmt.Errorf("%w: this tracker takes no filter (for a GitHub project board, set tracker.github_project.query)",
+			server.ErrFilterInvalid)
+	}
 	if err := f.Validate("filter"); err != nil {
 		return fmt.Errorf("%w: %w", server.ErrFilterInvalid, err)
 	}

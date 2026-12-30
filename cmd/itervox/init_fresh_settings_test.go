@@ -28,12 +28,13 @@ func explainValues(t *testing.T, path string) map[string]any {
 
 // TestFreshInitHasNoDeprecatedFrontMatter (#239): `itervox init` — the
 // standard scaffold, every --template, the cross-review preset, and the same
-// scaffold `itervox quickstart` writes — puts the layered sections in
-// .itervox/settings.jsonc and leaves WORKFLOW.md with the schema marker, the
-// non-layered sections, the profiles and the prompt. The new project loads
-// with no deprecated front-matter key and no conflict, its secrets are $VAR
-// references, and its effective configuration is the one the old init (all
-// in the front matter) produced.
+// scaffold `itervox quickstart` writes — puts the layered sections, the
+// profiles and the models list included, in .itervox/settings.jsonc and
+// leaves WORKFLOW.md with the schema marker, agent.reviewer_prompt (the one
+// key config.FrontMatterKeptKeys keeps there) and the prompt. The new
+// project loads with no deprecated front-matter key and no conflict, its
+// secrets are $VAR references, and its effective configuration is the one
+// the old init (all in the front matter) produced.
 func TestFreshInitHasNoDeprecatedFrontMatter(t *testing.T) {
 	t.Setenv(config.UserSettingsEnv, "off")
 	origClaude, origCodex := listClaudeModels, listCodexModels
@@ -62,7 +63,7 @@ func TestFreshInitHasNoDeprecatedFrontMatter(t *testing.T) {
 				assert.Empty(t, cfg.FrontMatter.Conflicts)
 				front, body := splitWorkflowText(t, readString(t, path))
 				for key := range front {
-					assert.Contains(t, []string{"itervox_schema_version", "agent", "guardrails", "memory", "sessions", "pr_events"}, key, "WORKFLOW.md keeps no layered section but the profiles")
+					assert.Contains(t, []string{"itervox_schema_version", "agent"}, key, "WORKFLOW.md keeps no layered section but agent.reviewer_prompt")
 				}
 				if a, ok := front["agent"].(map[string]any); ok {
 					for key := range a {
@@ -72,6 +73,8 @@ func TestFreshInitHasNoDeprecatedFrontMatter(t *testing.T) {
 				assert.NotEmpty(t, body, "the prompt stays the body")
 				settings := readString(t, config.ProjectSettingsPath(path))
 				assert.Contains(t, settings, `"tracker"`)
+				assert.NotEmpty(t, settingsProfiles(t, path), "the profiles are in the settings file")
+				assert.Equal(t, []agent.ModelOption{{ID: "model-a", Label: "A"}}, settingsAvailableModels(t, path)["claude"], "so is the models list")
 				if tracker != "local" {
 					assert.Regexp(t, `"api_key":\s+"\$[A-Z_]+"`, settings, "the tracker key is a $VAR reference")
 				}

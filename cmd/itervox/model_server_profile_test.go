@@ -70,8 +70,7 @@ func TestUpsertProfileModelServer(t *testing.T) {
 	assert.Equal(t, "$ITERVOX_TEST_LOCAL_URL", p.ModelServer, "kept as written when the save does not carry it")
 	assert.Equal(t, "http://127.0.0.1:8100", p.ModelServerURL)
 	assert.Equal(t, 1200000, p.StallTimeoutMs, "per-profile timeouts are carried over")
-	raw, _ := os.ReadFile(workflowPath)
-	assert.NotContains(t, string(raw), "pool:", "the derived pool is never written")
+	assert.NotContains(t, settingsProfile(t, workflowPath, "local"), "pool", "the derived pool is never written")
 
 	require.NoError(t, adapter.UpsertProfile("local", server.ProfileDef{
 		Command: "claude --model m", Enabled: true, ModelServer: "http://127.0.0.1:9000", ModelServerSet: true,
@@ -93,8 +92,7 @@ func TestUpsertProfileModelServer(t *testing.T) {
 	require.NoError(t, adapter.DeleteProfile("another"))
 	assert.Equal(t, "model-local", adapter.orch.ProfilesCfg()["local"].Pool)
 	assert.Equal(t, "model-local", reload().Pool)
-	raw, _ = os.ReadFile(workflowPath)
-	assert.NotContains(t, string(raw), "pool:", "the derived pool is never written")
+	assert.NotContains(t, settingsProfile(t, workflowPath, "local"), "pool", "the derived pool is never written")
 
 	require.NoError(t, adapter.UpsertProfile("local", server.ProfileDef{
 		Command: "claude --model m", Enabled: true, ModelServer: "", ModelServerSet: true,
@@ -187,9 +185,14 @@ func TestUpsertProfileKeepsModelServerName(t *testing.T) {
 	workflowPath, adapter := modelServerWorkflow(t, "http://127.0.0.1:9000\"\n      model_server_name: \"workstation")
 	require.Equal(t, "workstation", adapter.orch.ProfilesCfg()["local"].Pool)
 	require.NoError(t, adapter.UpsertProfile("local", server.ProfileDef{Command: "claude --model m", Enabled: true}, "local"))
+	// agent.profiles is a settings key: the save writes the profile to the
+	// project settings file, model_server_name and all but the derived pool.
+	local := settingsProfile(t, workflowPath, "local")
+	assert.Equal(t, "workstation", local["model_server_name"])
+	assert.NotContains(t, local, "pool")
 	raw, err := os.ReadFile(workflowPath)
 	require.NoError(t, err)
-	assert.Contains(t, string(raw), "model_server_name: \"workstation\"")
+	assert.NotContains(t, string(raw), "model_server", "the profile left WORKFLOW.md")
 	assert.NotContains(t, string(raw), "pool:")
 	cfg, err := config.Load(workflowPath)
 	require.NoError(t, err)

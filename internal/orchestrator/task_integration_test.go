@@ -2,6 +2,7 @@ package orchestrator_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -275,4 +276,64 @@ func TestPlannedTaskWithoutABacklogStateWaitsInAnActiveState(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, cfg.Tracker.ActiveStates[0], res.Issue.State)
 	assert.True(t, orch.TaskWaitsForPlan(res.Issue.Identifier))
+}
+
+// TestNewTaskOnAScopedLocalTrackerIsTheOperators: with tracker.assignee on
+// a local tracker, New task as a tracker issue (and as a local one) is the
+// operator's, so it is listed and started; an agent's issue is not.
+func TestNewTaskOnAScopedLocalTrackerIsTheOperators(t *testing.T) {
+	cfg, project := taskTestConfig(t)
+	lt := local.New(local.Config{Dir: filepath.Join(project, ".itervox", "issues"),
+		ActiveStates: cfg.Tracker.ActiveStates, TerminalStates: cfg.Tracker.TerminalStates, Assignee: "alex"})
+	orch := orchestrator.New(cfg, lt, &evidenceRunner{}, &recordingWorkspaceProvider{path: t.TempDir()})
+	ctx := t.Context()
+	for _, onTracker := range []bool{true, false} {
+		res, err := orch.CreateTask(ctx, orchestrator.TaskRequest{Title: "Colour the diff output", OnTracker: onTracker})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"alex"}, res.Issue.Assignees, "on the tracker: %v", onTracker)
+	}
+	cands, err := lt.FetchCandidateIssues(ctx)
+	require.NoError(t, err)
+	assert.Len(t, cands, 2, "both are listed for the daemon that made them")
+}
+
+// partialCreateTracker creates the issue, then reports its follow-up status
+// write as failed (as a project board's client does).
+type partialCreateTracker struct{ *tracker.MemoryTracker }
+
+func (p partialCreateTracker) CreateIssue(ctx context.Context, sourceID string, in tracker.NewIssue) (*domain.Issue, error) {
+	is, err := p.MemoryTracker.CreateIssue(ctx, sourceID, in)
+	if err != nil {
+		return nil, err
+	}
+	return is, &tracker.FollowUpError{Identifier: is.Identifier, Failed: []string{tracker.FollowUpStatus}, Err: errors.New("board write refused")}
+}
+
+// TestNewTaskKeepsAnIssueWhoseFollowUpFailed: a task created on the tracker
+// whose follow-up write failed is still the task (a retry would create it
+// twice); the failure is shown with the recent failures.
+func TestNewTaskKeepsAnIssueWhoseFollowUpFailed(t *testing.T) {
+	cfg, _ := taskTestConfig(t)
+	seed := makeIssue("id-seed", "ENG-1", "Backlog", nil, nil)
+	mt := partialCreateTracker{tracker.NewMemoryTracker([]domain.Issue{seed}, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates)}
+	orch := orchestrator.New(cfg, mt, &evidenceRunner{}, &recordingWorkspaceProvider{path: t.TempDir()})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	go orch.Run(ctx) //nolint:errcheck
+	waitFirstPoll(t, orch)
+
+	res, err := orch.CreateTask(ctx, orchestrator.TaskRequest{Title: "Add parser tests", OnTracker: true})
+	require.NoError(t, err, "the issue exists: the create succeeded")
+	require.NotEmpty(t, res.Issue.Identifier)
+	assert.Contains(t, res.FollowUpError, "board write refused", "and the caller is told")
+	_, err = mt.FetchIssueByIdentifier(ctx, res.Issue.Identifier)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		for _, f := range orch.Snapshot().RecentFailures {
+			if f.Identifier == res.Issue.Identifier && strings.Contains(f.Message, "board write refused") {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 10*time.Millisecond, "the failed follow-up is shown")
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -90,4 +91,39 @@ func TestCreateIssueLabelsMustBeAllowed(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, "no labels needs no allow-list")
 	require.Len(t, calls, 2)
 	assert.Equal(t, tracker.NewIssue{Title: "Plain follow-up", State: "Todo"}, calls[1])
+}
+
+// TestCreateIssueKeepsAPartialCreate: when the issue was created but a
+// follow-up write failed (a project board's status), the action answers 200
+// with the issue and a warning: an error would make the agent create it again.
+func TestCreateIssueKeepsAPartialCreate(t *testing.T) {
+	store := agentactions.NewStore()
+	token, err := store.IssueWithScope("ENG-1", "run-1", []string{config.AgentActionCreateIssue},
+		agentactions.Scope{CreateIssueState: "Todo"}, time.Minute)
+	require.NoError(t, err)
+	cfg := makeTestConfig(baseSnap())
+	cfg.ActionTokenStore = store
+	cfg.Client = &server.FuncClient{
+		CreateIssueFn: func(_ context.Context, _ string, in tracker.NewIssue) (*domain.Issue, error) {
+			return &domain.Issue{Identifier: "ENG-2", Title: in.Title}, &tracker.FollowUpError{
+				Identifier: "ENG-2", Failed: []string{tracker.FollowUpStatus}, Err: errors.New("board write refused")}
+		},
+	}
+	srv := server.New(cfg)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent-actions/ENG-1/create-issue", bytes.NewBufferString(`{"title":"Follow-up"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var resp struct {
+		OK      bool          `json:"ok"`
+		Issue   *domain.Issue `json:"issue"`
+		Warning string        `json:"warning"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.True(t, resp.OK)
+	require.NotNil(t, resp.Issue)
+	assert.Equal(t, "ENG-2", resp.Issue.Identifier)
+	assert.Contains(t, resp.Warning, "board write refused")
 }

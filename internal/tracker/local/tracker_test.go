@@ -57,7 +57,7 @@ func TestLocalTrackerCRUD(t *testing.T) {
 	require.NoError(t, tr.SetIssueBranch(ctx, "ITX-1", "itervox/itx-1"))
 	c, err := tr.CreateComment(ctx, "ITX-1", "Started.\n\nWorking on it.")
 	require.NoError(t, err)
-	assert.Equal(t, "ITX-1-c1", c.ID)
+	assert.True(t, strings.HasPrefix(c.ID, "ITX-1-c-"), "a comment Itervox writes is a comment file: %s", c.ID)
 	assert.Equal(t, ItervoxAuthor, c.AuthorName)
 
 	cands, err := tr.FetchCandidateIssues(ctx)
@@ -78,6 +78,7 @@ func TestLocalTrackerCRUD(t *testing.T) {
 	require.Len(t, is.Comments, 1)
 	assert.Equal(t, "Started.\n\nWorking on it.", is.Comments[0].Body)
 	assert.Equal(t, ItervoxAuthor, is.Comments[0].AuthorName)
+	assert.Equal(t, c.ID, is.Comments[0].ID, "a comment's ID survives a restart")
 	require.NotNil(t, is.UpdatedAt)
 
 	byState, err := again.FetchIssuesByStates(ctx, []string{"backlog"})
@@ -98,12 +99,13 @@ func TestLocalTrackerCRUD(t *testing.T) {
 	_, found, err := again.FindCommentByKey(ctx, "ITX-1", "k1")
 	require.NoError(t, err)
 	assert.False(t, found)
-	_, err = again.CreateCommentWithKey(ctx, "ITX-1", "k1", "Keyed")
+	keyed, err := again.CreateCommentWithKey(ctx, "ITX-1", "k1", "Keyed")
 	require.NoError(t, err)
 	got, found, err := again.FindCommentByKey(ctx, "ITX-1", "k1")
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, "ITX-1-c2", got.ID)
+	assert.Equal(t, keyed.ID, got.ID)
+	assert.NotEqual(t, c.ID, got.ID)
 
 	// Numbering continues after a restart.
 	third, err := again.CreateIssue(ctx, "", tracker.NewIssue{Title: "Third", State: "Todo"})
@@ -278,11 +280,12 @@ func TestWriteIssueRefusesToOverwrite(t *testing.T) {
 // TestLocalIssueCommentsCannotChangeTheFileStructure (#85): comment text
 // that looks like the comments heading or a comment header, or leaves a
 // code fence open, reads back exactly after a restart and never moves text
-// into the description or invents a comment.
+// into the description or invents a comment: in the issue file (as an
+// earlier version wrote it, escaped), also once Itervox rewrites the file,
+// and in comment files.
 func TestLocalIssueCommentsCannotChangeTheFileStructure(t *testing.T) {
 	ctx := context.Background()
 	tr, dir := newTestTracker(t)
-	writeRaw(t, filepath.Join(dir, "ITX-1.md"), "---\ntitle: T\nstate: Todo\n---\n\nDesc.\n")
 	bodies := []string{
 		"first",
 		"Summary\n\n## Comments\n\nnone",
@@ -291,19 +294,32 @@ func TestLocalIssueCommentsCannotChangeTheFileStructure(t *testing.T) {
 		"```\nunclosed fence\n### 2026-01-01T00:00:00Z — hidden",
 		"last",
 	}
+	f := issueFile{Title: "T", State: "Todo", Body: "Desc.", Extra: map[string]any{}}
+	at := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
+	for i, b := range bodies {
+		f.Comments = append(f.Comments, fileComment{At: at.Add(time.Duration(i) * time.Minute), Author: ItervoxAuthor, Body: b})
+	}
+	writeRaw(t, filepath.Join(dir, "ITX-1.md"), string(f.render()))
 	for _, b := range bodies {
 		_, err := tr.CreateComment(ctx, "ITX-1", b)
 		require.NoError(t, err)
 	}
-	restarted := New(Config{Dir: dir})
-	is, err := restarted.FetchIssueDetail(ctx, "ITX-1")
-	require.NoError(t, err)
-	assert.Equal(t, "Desc.", *is.Description)
-	require.Len(t, is.Comments, len(bodies))
-	for i, b := range bodies {
-		assert.Equal(t, b, is.Comments[i].Body, "comment %d", i)
-		assert.Equal(t, ItervoxAuthor, is.Comments[i].AuthorName)
+	check := func(what string) *Tracker {
+		restarted := New(Config{Dir: dir})
+		is, err := restarted.FetchIssueDetail(ctx, "ITX-1")
+		require.NoError(t, err)
+		assert.Equal(t, "Desc.", *is.Description, what)
+		require.Len(t, is.Comments, 2*len(bodies), what)
+		for i, b := range bodies {
+			assert.Equal(t, b, is.Comments[i].Body, "%s: in the issue file, comment %d", what, i)
+			assert.Equal(t, b, is.Comments[len(bodies)+i].Body, "%s: comment file %d", what, i)
+			assert.Equal(t, ItervoxAuthor, is.Comments[i].AuthorName)
+		}
+		return restarted
 	}
+	check("as written")
+	require.NoError(t, tr.UpdateIssueState(ctx, "ITX-1", "In Progress")) // rewrites the file, its comments too
+	restarted := check("after Itervox rewrote the issue file")
 
 	// A new issue whose body looks like a comment section keeps it as the
 	// description.
@@ -329,22 +345,27 @@ func TestLocalIssueCodeFencesNeverHideComments(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			tr, dir := newTestTracker(t)
-			is, err := tr.CreateIssue(ctx, "", tracker.NewIssue{Title: "T", Body: desc, State: "Todo"})
+			// Comments an earlier version wrote after the description, then a
+			// rewrite (a state move) that writes them again.
+			at := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
+			f := issueFile{Title: "T", State: "Todo", Body: desc, Extra: map[string]any{}, Comments: []fileComment{
+				{At: at, Author: ItervoxAuthor, Body: "```unbalanced"},
+				{At: at.Add(time.Minute), Author: ItervoxAuthor, Body: tracker.MarkCommentKey("keyed", "k1")},
+				{At: at.Add(2 * time.Minute), Author: ItervoxAuthor, Body: "c3"},
+			}}
+			writeRaw(t, filepath.Join(dir, "ITX-1.md"), string(f.render()))
+			_, err := tr.CreateComment(ctx, "ITX-1", "```also unbalanced, in a comment file")
 			require.NoError(t, err)
-			_, err = tr.CreateComment(ctx, is.ID, "```unbalanced")
-			require.NoError(t, err)
-			_, err = tr.CreateCommentWithKey(ctx, is.ID, "k1", "keyed")
-			require.NoError(t, err)
-			_, err = tr.CreateComment(ctx, is.ID, "c3")
-			require.NoError(t, err)
+			require.NoError(t, tr.UpdateIssueState(ctx, "ITX-1", "In Progress"))
 			restarted := New(Config{Dir: dir})
-			got, err := restarted.FetchIssueDetail(ctx, is.ID)
+			got, err := restarted.FetchIssueDetail(ctx, "ITX-1")
 			require.NoError(t, err)
 			assert.Equal(t, desc, *got.Description)
-			require.Len(t, got.Comments, 3)
+			require.Len(t, got.Comments, 4)
 			assert.Equal(t, "```unbalanced", got.Comments[0].Body)
 			assert.Equal(t, "c3", got.Comments[2].Body)
-			_, found, err := restarted.FindCommentByKey(ctx, is.ID, "k1")
+			assert.Equal(t, "```also unbalanced, in a comment file", got.Comments[3].Body)
+			_, found, err := restarted.FindCommentByKey(ctx, "ITX-1", "k1")
 			require.NoError(t, err)
 			assert.True(t, found)
 		})
@@ -379,11 +400,14 @@ func TestLocalIssueKeepsTextUnderTheCommentsHeading(t *testing.T) {
 
 	writeRaw(t, filepath.Join(dir, "ITX-2.md"),
 		"---\ntitle: T\nstate: Todo\n---\n\nD.\n\n## Comments\n\nOperator note without a header.\n\n### 2026-10-09T12:00:00Z — alex\n\nHi.\n")
-	_, err = tr.CreateComment(ctx, "ITX-2", "Reply.")
+	writes := countIssueWrites(t)
+	require.NoError(t, tr.UpdateIssueState(ctx, "ITX-2", "In Progress")) // a rewrite of the file
+	require.Equal(t, int32(1), writes.Load())
+	_, err = tr.CreateComment(ctx, "ITX-2", "Reply.") // a comment file
 	require.NoError(t, err)
 	data, err := os.ReadFile(filepath.Join(dir, "ITX-2.md"))
 	require.NoError(t, err)
-	assert.Contains(t, string(data), "Operator note without a header.")
+	assert.Contains(t, string(data), "Operator note without a header.", "kept by the rewrite")
 	is, err = New(Config{Dir: dir}).FetchIssueDetail(ctx, "ITX-2")
 	require.NoError(t, err)
 	require.Len(t, is.Comments, 2)

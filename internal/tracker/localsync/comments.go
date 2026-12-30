@@ -10,10 +10,24 @@ import (
 )
 
 // localCommentHash identifies a file comment by what the file keeps of it:
-// its time to the second, its author and its text.
+// its time to the second, its author and its text, with LF line endings
+// (the local readers turn CRLF into LF, so a pulled comment from a remote
+// that sent CRLF must hash the same once read back). An untimed comment
+// file's time is its modification time, which a touch (an editor's save, a
+// checkout) moves, so it is identified by its file name instead, which a
+// touch keeps (and two files with the same text still differ).
 func localCommentHash(c local.SyncComment) string {
 	author := strings.TrimSpace(strings.ReplaceAll(c.Author, "\n", " "))
-	return hashText(c.At.UTC().Truncate(time.Second).Format(time.RFC3339) + "\x00" + author + "\x00" + strings.TrimSpace(c.Body))
+	at := c.At.UTC().Truncate(time.Second).Format(time.RFC3339)
+	if c.Untimed {
+		at = "file:" + c.File
+	}
+	return hashText(at + "\x00" + author + "\x00" + lfText(c.Body))
+}
+
+// lfText is s trimmed, with LF line endings.
+func lfText(s string) string {
+	return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
 }
 
 // isEcho reports whether a remote comment is one the sync posted itself:
@@ -47,7 +61,7 @@ func pulledComment(c domain.Comment, now time.Time) local.SyncComment {
 	if author == "" {
 		author = strings.TrimSpace(c.AuthorID)
 	}
-	return local.SyncComment{At: timeOr(c.CreatedAt, now).UTC().Truncate(time.Second), Author: author, Body: strings.TrimSpace(c.Body)}
+	return local.SyncComment{At: timeOr(c.CreatedAt, now).UTC().Truncate(time.Second), Author: author, Body: lfText(c.Body)}
 }
 
 // pushedCommentBody is a file comment as posted to the remote: the file's
