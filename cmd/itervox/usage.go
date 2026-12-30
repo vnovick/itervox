@@ -272,6 +272,16 @@ Commands:
              --template NAME  start from .itervox/tasks/NAME.md
              --var key=value  fill a template placeholder (repeatable)
              --templates      list the saved templates
+  plan     show|draft|answer|approve|split <issue>
+                           drive an issue's plan from a script or another
+                           agent CLI (the Plan tab's routes)
+             --json          print the API's answer as it returns it
+             --answer Q1=2   answer with an option, as show numbers them
+             --other Q2=text answer in your own words
+             --note-file / --message-file PATH|-  guidance or a reply
+             --attach PATH   a file for the planner (draft, answer)
+             --move-to-active=false  approve without dispatching
+             --dispatch=false  split into backlog sub-issues
 
   --version  Print version information
 
