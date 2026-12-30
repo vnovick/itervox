@@ -10,6 +10,8 @@ export const KIND_LABELS: Record<string, string> = {
   input_required: 'Input required',
   guardrail_approval: 'Guardrail approval',
   input_suggested: 'Drafted answer',
+  // #409 — a plan draft waiting on answers (urgent, on by default).
+  plan_questions: 'Plan questions',
   needs_person: 'Needs a person',
   run_failed: 'Run failed',
   review_verdict: 'Review verdict',

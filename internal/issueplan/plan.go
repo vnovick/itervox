@@ -180,7 +180,16 @@ type Round struct {
 	Message     string          `json:"message,omitempty"`
 	Attachments []AttachmentRef `json:"attachments,omitempty"`
 	At          time.Time       `json:"at"`
+	// Via is where the operator answered (#409): ViaSlack, ViaTracker, or
+	// "" for the dashboard, the CLI and the API.
+	Via string `json:"via,omitempty"`
 }
+
+// Where a round's answers were written (Round.Via).
+const (
+	ViaSlack   = "slack"
+	ViaTracker = "tracker"
+)
 
 // Tokens is what drafting the plan cost.
 type Tokens struct {
@@ -225,6 +234,17 @@ type Plan struct {
 	// Error is why drafting failed (status failed), redacted.
 	Error  string  `json:"error,omitempty"`
 	Tokens *Tokens `json:"tokens,omitempty"`
+	// QuestionsPost is the tracker comment that asked this revision's open
+	// questions (#409): a person's reply to it continues the plan.
+	QuestionsPost *QuestionsPost `json:"questionsPost,omitempty"`
+}
+
+// QuestionsPost is where a revision's open questions were asked outside
+// the dashboard: the tracker comment and when it was posted.
+type QuestionsPost struct {
+	Revision  int       `json:"revision"`
+	CommentID string    `json:"commentId,omitempty"`
+	PostedAt  time.Time `json:"postedAt"`
 }
 
 // Content is the part of a plan the planner writes.

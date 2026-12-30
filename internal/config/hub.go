@@ -82,7 +82,7 @@ type HubSlackConfig struct {
 
 // DefaultHubSlackReplyBroadcast is hub.slack.reply_broadcast when unset:
 // the requests that wait on a person are never hidden in a thread.
-var DefaultHubSlackReplyBroadcast = []string{"input_required", "guardrail_approval"}
+var DefaultHubSlackReplyBroadcast = []string{"input_required", "guardrail_approval", "plan_questions"}
 
 // slackMentionIDRe is a Slack user (U…, W…) or user group (S…) ID: the
 // only values hub.slack.mentions and topic_mentions take.
@@ -96,7 +96,7 @@ var slackKeyRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 // hub.NotificationKinds, which this package cannot import (pinned by
 // cmd/itervox's TestHubSlackKindsMatchTheHub).
 var HubNotificationKinds = []string{
-	"input_required", "guardrail_approval", "input_suggested", "needs_person", "run_failed", "review_verdict",
+	"input_required", "guardrail_approval", "input_suggested", "plan_questions", "needs_person", "run_failed", "review_verdict",
 	"pr_merged", "lesson_proposed", "brief_proposed", "dispatch_paused", "halted", "issue_stopped", "systemic_fault",
 }
 

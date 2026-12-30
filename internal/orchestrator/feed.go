@@ -71,6 +71,10 @@ const (
 	// destination host:port as reason. Never a URL, path or header. One
 	// event per destination per run.
 	FeedEgressRefused = "egress_refused"
+	// #409: a plan draft waits on the operator's answers; count is how
+	// many questions it asks. The hub posts them in the issue's Slack
+	// thread, reading the plan over the member's API. Never the text.
+	FeedPlanQuestions = "plan_questions"
 )
 
 // FeedCap and FeedMaxAge bound the feed: the newest FeedCap events, none

@@ -101,6 +101,9 @@ func (c *Channel) handleInteractive(ctx context.Context, raw json.RawMessage) {
 		case actionStop:
 			c.stopButton(ctx, p, a.Value)
 			return
+		case actionPlanReply:
+			c.planReply(ctx, p, a.BlockID, strings.TrimSpace(a.Value))
+			return
 		default:
 			continue // the dashboard link, or something not ours
 		}
@@ -219,7 +222,7 @@ func (c *Channel) markDone(ctx context.Context, p interactivePayload, a action, 
 	if channel == "" || p.Container.MessageTS == "" {
 		return
 	}
-	verb := map[string]string{"approve": "Approved", "reject": "Rejected", "reply": "Answered", "stop": "Stopped"}[name]
+	verb := map[string]string{"approve": "Approved", "reject": "Rejected", "reply": "Answered", "stop": "Stopped", "plan_reply": "Answered"}[name]
 	msg := c.answeredMessage(a.Project, a.Identifier, verb, user)
 	if err := c.updateMessage(ctx, channel, p.Container.MessageTS, msg); err != nil {
 		c.log.Debug("hub: slack: could not update the answered message", "error", err)

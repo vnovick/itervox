@@ -92,6 +92,15 @@ type PlanContinueRequest struct {
 	Message     string            `json:"message,omitempty"`
 	Attachments []string          `json:"attachments,omitempty"`
 	Retry       bool              `json:"retry,omitempty"`
+	// Revision, when set, is the revision whose questions this round
+	// answers: a plan that has moved on since refuses it
+	// (issueplan.ErrRevisionChanged, a 409), so a late answer from Slack
+	// or the tracker never lands on the next round (#409).
+	Revision int `json:"revision,omitempty"`
+	// Via is where the answer was written: "" (the dashboard, the CLI,
+	// the API) or issueplan.ViaSlack (the hub). The daemon's own tracker
+	// reply watcher sets issueplan.ViaTracker. Recorded on the round.
+	Via string `json:"via,omitempty"`
 }
 
 // PlanApproveRequest is POST /api/v1/issues/{identifier}/plan/approve.
@@ -191,6 +200,14 @@ func (s *Server) handleContinuePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !validPlanAnswers(w, req.Answers) {
+		return
+	}
+	if req.Via != "" && req.Via != issueplan.ViaSlack {
+		writeErrorWithField(w, http.StatusBadRequest, "bad_request", `via must be "slack" or left out`, "via")
+		return
+	}
+	if req.Revision < 0 {
+		writeErrorWithField(w, http.StatusBadRequest, "bad_request", "revision must be a plan revision", "revision")
 		return
 	}
 	if len(req.Attachments) > issueplan.MaxAttachmentsPerRound {
@@ -361,6 +378,8 @@ func planErrorInfo(id string, err error) (int, string, string) {
 		return http.StatusConflict, "plan_drafting", "a plan is already being drafted"
 	case errors.Is(err, issueplan.ErrNotDraft):
 		return http.StatusConflict, "plan_not_draft", "only a finished draft can be approved"
+	case errors.Is(err, issueplan.ErrRevisionChanged):
+		return http.StatusConflict, "plan_changed", "the plan changed meanwhile: reload it"
 	case errors.Is(err, issueplan.ErrRunLive):
 		return http.StatusConflict, "run_live", "the issue has a live run"
 	case errors.Is(err, issueplan.ErrNoPlanner):

@@ -147,6 +147,38 @@ A conversation holds up to 20 rounds; past that, approve the plan or
 [New task](/guides/new-task/#plan-first-then-start) opens here, and waits
 for your approval without needing a label.
 
+### Answer from Slack or the tracker
+
+A draft's open questions do not wait only in the dashboard:
+
+- **Slack**, through the [hub](/guides/slack/): the issue's Slack thread
+  gets the questions, numbered, with their options lettered and the
+  planner's pick marked, and a reply box. The box has one line, so
+  separate your answers with `;` and press Enter:
+  `Q1: B; Q2: other — the slow lane; keep it small`. The notification
+  kind is `plan_questions`, on by default.
+- **The tracker**, with [`agent.inline_input`](/configuration/#agent) on:
+  the questions are posted as a comment on the issue. Reply with a line
+  per question (or use `;` there too).
+
+Both read a reply the same way. `Q1: B` picks option B of the first
+question; the option's number or its text works too. `Q2: other — your
+own words`, or just `Q2: your own words`, answers in your words. Anything
+else goes to the planner as a message. The reply continues the plan
+exactly like **Continue planning**: a new round, then the next version.
+It never approves the plan. Approving stays on the Plan tab, the
+companion window, `itervox plan approve` and `POST .../plan/approve`.
+
+Each set of questions is answered once. The Slack post is marked
+answered, and the tracker gets a reply saying the next version is being
+drafted. If you answer somewhere else, or approve, split, redraft or
+discard the plan, the tracker comment gets a note that replies there are no longer
+read, and the Slack box answers that the plan has moved on. An answer is
+bound to the version that asked, so a late reply never lands on a later
+version. While the issue waits on a worker's question in the tracker, its
+plan questions are not posted there (a reply would be the worker's); they
+still reach Slack and the dashboard.
+
 ### Where earlier agent runs went wrong
 
 A step that touches files where agent work went wrong before gets a line
@@ -420,6 +452,7 @@ could still reach your remotes. Branch protection is the real control.
 | `agent.planner_profile` | empty | The profile that drafts plans; empty uses `agent.reviewer_profile`, else `agent.command`. |
 | `agent.plan_required_labels` | none | Issues with one of these labels wait for an approved plan. |
 | `agent.plan_auto_draft` | `true` | Drafts a plan for a held issue the first time Itervox sees it. |
+| `agent.inline_input` | `false` | Also asks a draft's open questions in a tracker comment and reads the replies ([Answer from Slack or the tracker](#answer-from-slack-or-the-tracker)). |
 | `agent.plan_split.labels` | `dispatch` | Which of the parent's labels each sub-issue gets: the ones the tracker filter needs, `all`, or `none`. |
 | `agent.plan_split.assignee` | `parent` | `parent`: each sub-issue gets the parent's assignee. `none`: unassigned. |
 | `agent.plan_split.parent` | unset | `link`: sub-issues are created under the parent (Linear, GitHub). `none`: not linked. Unset: `link` with `hold`, `none` with `run`. |

@@ -19,6 +19,7 @@ import (
 	"github.com/vnovick/itervox/internal/issueplan"
 	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/orchestrator"
+	"github.com/vnovick/itervox/internal/planreply"
 	"github.com/vnovick/itervox/internal/server"
 	"github.com/vnovick/itervox/internal/tracker"
 )
@@ -59,6 +60,14 @@ type planService struct {
 	holdDecided func(identifier string, held bool)
 	// closed is set by Close: the plan gate's hook starts nothing after.
 	closed bool
+	// stopReplies ends the reply watcher (plan_questions.go); nil when it
+	// is not running. repliesWg joins it: it runs until Close, so it is
+	// not in wg, which joins the drafts.
+	stopReplies context.CancelFunc
+	repliesWg   sync.WaitGroup
+	// workerQuestion, when set (tests), replaces the snapshot's answer to
+	// "does the issue wait on a worker's question?" (plan_questions.go).
+	workerQuestion func(identifier string) bool
 	// research, actionTokens and actionBaseURL are the planner's read-only
 	// research (#412, plan_research.go), set once wired; guarded by mu.
 	research      server.WorkResearcher
@@ -223,6 +232,9 @@ func (s *planService) planRequest(issue *domain.Issue, p issueplan.Plan) issuepl
 		req.Description = *issue.Description
 	}
 	for _, c := range issue.Comments {
+		if strings.Contains(c.Body, planreply.Marker) {
+			continue // the plan's own questions (#409)
+		}
 		req.Comments = append(req.Comments, c.Body)
 	}
 	if s.orch != nil {
@@ -324,10 +336,12 @@ func (s *planService) StartPlan(ctx context.Context, identifier string, in serve
 		return abort(err)
 	}
 	now := time.Now().UTC()
+	var asked issueplan.Plan // the plan redrafted, for closeQuestions
 	p, err := s.store.Update(identifier, func(cur *issueplan.Plan, exists bool) error {
 		if exists && cur.Status == issueplan.StatusSplit {
 			return issueplan.ErrAlreadySplit
 		}
+		asked = *cur
 		rev := cur.Revision + 1
 		created := cur.CreatedAt
 		if !exists || created.IsZero() {
@@ -341,6 +355,7 @@ func (s *planService) StartPlan(ctx context.Context, identifier string, in serve
 		return abort(err)
 	}
 	s.syncPlanApproval(p) // a redraft takes an approval back
+	s.closeQuestions(asked, issue, "The plan was redrafted, so replies here are no longer read.")
 	s.launch(jctx, cancel, p, pl, issue)
 	return p, nil
 }
@@ -358,7 +373,7 @@ func (s *planService) ContinuePlan(ctx context.Context, identifier string, in se
 	// Refuse a plan that cannot take a round before claiming any file.
 	if cur, ok, err := s.store.Load(identifier); err != nil {
 		return issueplan.Plan{}, err
-	} else if err := canContinue(cur, ok, in.Retry); err != nil {
+	} else if err := canContinue(cur, ok, in.Retry, in.Revision); err != nil {
 		return issueplan.Plan{}, err
 	}
 	jctx, cancel, err := s.beginJob(identifier)
@@ -377,22 +392,28 @@ func (s *planService) ContinuePlan(ctx context.Context, identifier string, in se
 		}
 	}
 	now := time.Now().UTC()
+	var asked issueplan.Plan // the revision answered, for closeQuestions
 	p, err := s.store.Update(identifier, func(cur *issueplan.Plan, exists bool) error {
-		if err := canContinue(*cur, exists, in.Retry); err != nil {
+		if err := canContinue(*cur, exists, in.Retry, in.Revision); err != nil {
 			return err
 		}
+		asked = *cur
 		if !in.Retry {
 			cur.Rounds = append(cur.Rounds, issueplan.Round{Revision: cur.Revision, Reply: cur.Reply, Summary: cur.Summary,
 				Questions: cur.Questions, Answers: issueplan.NormalizeAnswers(*cur, in.Answers),
-				Message: issueplan.CleanMessage(in.Message), Attachments: refs, At: now})
+				Message: issueplan.CleanMessage(in.Message), Attachments: refs, At: now, Via: in.Via})
 		}
 		cur.Revision++
 		cur.Status, cur.Error, cur.Answers, cur.UpdatedAt = issueplan.StatusDrafting, "", nil, now
+		cur.QuestionsPost = nil // asked of the revision before
 		cur.DraftedBy = pl.draftedBy()
 		return nil
 	})
 	if err != nil {
 		return abort(err)
+	}
+	if in.Via != issueplan.ViaTracker { // a tracker reply is acknowledged where it was written
+		s.closeQuestions(asked, issue, answeredNote(in.Via))
 	}
 	s.launch(jctx, cancel, p, pl, issue)
 	return p, nil
@@ -400,10 +421,12 @@ func (s *planService) ContinuePlan(ctx context.Context, identifier string, in se
 
 // canContinue reports whether p can take the conversation's next round: a
 // draft below MaxRounds, or, to retry, a plan whose last round failed.
-func canContinue(p issueplan.Plan, exists, retry bool) error {
+func canContinue(p issueplan.Plan, exists, retry bool, revision int) error {
 	switch {
 	case !exists:
 		return issueplan.ErrNoPlan
+	case revision != 0 && revision != p.Revision:
+		return issueplan.ErrRevisionChanged // answers to questions it no longer asks (#409)
 	case p.Status == issueplan.StatusSplit:
 		return issueplan.ErrAlreadySplit
 	case retry:
@@ -485,7 +508,7 @@ func (s *planService) runDraft(ctx context.Context, p issueplan.Plan, pl planner
 		}
 		return
 	}
-	_, err = s.store.Update(p.Identifier, func(cur *issueplan.Plan, exists bool) error {
+	saved, err := s.store.Update(p.Identifier, func(cur *issueplan.Plan, exists bool) error {
 		if !exists || cur.Revision != p.Revision || cur.Status != issueplan.StatusDrafting {
 			return issueplan.ErrRevisionChanged
 		}
@@ -506,6 +529,7 @@ func (s *planService) runDraft(ctx context.Context, p issueplan.Plan, pl planner
 		s.logger.Info("planner: plan drafted", "issue_identifier", p.Identifier, "revision", p.Revision,
 			"steps", len(content.Steps), "input_tokens", tokens.Input, "output_tokens", tokens.Output)
 		s.orch.NoteRelatedWorkChanged() // related work reads the plan's steps and files
+		s.announcePlanQuestions(saved, issue)
 	}
 }
 
@@ -526,6 +550,7 @@ func (s *planService) fail(identifier string, revision int, reason string) {
 
 // ApprovePlan implements server.PlanService.
 func (s *planService) ApprovePlan(identifier string, answers map[string]string) (issueplan.Plan, error) {
+	var asked issueplan.Plan
 	p, err := s.store.Update(identifier, func(cur *issueplan.Plan, exists bool) error {
 		if !exists {
 			return issueplan.ErrNoPlan
@@ -533,13 +558,16 @@ func (s *planService) ApprovePlan(identifier string, answers map[string]string) 
 		if cur.Status != issueplan.StatusDraft {
 			return issueplan.ErrNotDraft
 		}
+		asked = *cur
 		now := time.Now().UTC()
 		cur.Status, cur.ApprovedAt, cur.UpdatedAt = issueplan.StatusApproved, &now, now
 		cur.Answers = issueplan.NormalizeAnswers(*cur, answers)
+		cur.QuestionsPost = nil // its replies are no longer read (#409)
 		return nil
 	})
 	if err == nil {
 		s.syncPlanApproval(p)
+		s.closeQuestions(asked, nil, "The plan was approved, so replies here are no longer read.")
 	}
 	return p, err
 }
@@ -574,11 +602,15 @@ func (s *planService) Close() {
 	for _, cancel := range s.jobs {
 		cancel()
 	}
+	if s.stopReplies != nil {
+		s.stopReplies()
+	}
 	s.mu.Unlock()
 	done := make(chan struct{})
 	go func() {
 		defer orchestrator.RecoverGoroutine("planner-close", "", nil)
 		s.wg.Wait()
+		s.repliesWg.Wait()
 		close(done)
 	}()
 	select {
@@ -598,9 +630,11 @@ func (s *planService) DiscardPlan(identifier string) error {
 		cancel()
 	}
 	s.mu.Unlock()
+	asked, _, _ := s.store.Load(identifier)
 	if err := s.store.Delete(identifier); err != nil {
 		return err
 	}
+	s.closeQuestions(asked, nil, "The plan was discarded, so replies here are no longer read.")
 	s.setHoldWriteFailed(identifier, false) // the operator dropped the plan and its split
 	s.syncPlanApproval(issueplan.Plan{Identifier: identifier})
 	s.orch.NoteRelatedWorkChanged()
@@ -695,6 +729,7 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 	// refuse it from here, and a retry resumes it. The parent is already
 	// held under parent_after_split: hold (above); the deferred
 	// refreshSplitHold releases it when the split ends owing no hold write.
+	var asked issueplan.Plan
 	p, err := s.store.Update(identifier, func(cur *issueplan.Plan, exists bool) error {
 		if !exists {
 			return issueplan.ErrNoPlan
@@ -704,9 +739,11 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 			if len(cur.Steps) < 2 {
 				return issueplan.ErrNothingToSplit
 			}
+			asked = *cur
 			now := time.Now().UTC()
 			cur.Status, cur.ApprovedAt, cur.UpdatedAt = issueplan.StatusSplit, &now, now
 			cur.Answers = issueplan.NormalizeAnswers(*cur, answers)
+			cur.QuestionsPost = nil // its replies are no longer read (#409)
 		case cur.Status == issueplan.StatusSplit && (len(cur.Children) < len(cur.Steps) || cur.Error != "" || issueplan.ChildrenPending(*cur)):
 			// Resume a split that stopped part way; the answers stay.
 		default:
@@ -718,6 +755,7 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 		return issueplan.Plan{}, err
 	}
 	s.syncPlanApproval(p)
+	s.closeQuestions(asked, parent, "The plan was split into sub-issues, so replies here are no longer read.")
 
 	children := map[string]issueplan.Child{}
 	for _, c := range p.Children {

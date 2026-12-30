@@ -108,7 +108,7 @@ func TestNotificationSettingsRouteKindsToChannels(t *testing.T) {
 	assert.Equal(t, KindInputRequired, NotificationKindOf(feedEv("p", "input_required", "A-1", `{"runKind":"worker"}`)))
 	assert.Equal(t, KindGuardrailApproval, NotificationKindOf(feedEv("p", "input_required", "A-1", `{"kind":"guardrail_approval"}`)))
 	for feed, want := range map[string]string{
-		"input_suggested": KindInputSuggested, "needs_person": KindNeedsPerson,
+		"input_suggested": KindInputSuggested, "plan_questions": KindPlanQuestions, "needs_person": KindNeedsPerson,
 		"run_failed": KindRunFailed, "review_verdict": KindReviewVerdict, "pr_merged": KindPRMerged,
 		"lesson_proposed": KindLessonProposed, "brief_proposed": KindBriefProposed, "dispatch_paused": KindDispatchPaused,
 		"run_started": "", "run_finished": "", "input_answered": "", "pr_opened": "", "dispatch_resumed": "",
@@ -119,9 +119,14 @@ func TestNotificationSettingsRouteKindsToChannels(t *testing.T) {
 	now := time.Now()
 	s := DefaultNotificationSettings()
 	all := []string{ChannelPush, ChannelSlack, ChannelDesktop}
-	for _, k := range []string{KindInputRequired, KindGuardrailApproval, KindNeedsPerson, KindRunFailed} {
+	for _, k := range []string{KindInputRequired, KindGuardrailApproval, KindPlanQuestions, KindNeedsPerson, KindRunFailed} {
 		assert.Equal(t, all, s.Route("any", k, now), "%s defaults to every channel", k)
 	}
+	// #409: a plan's questions reach every channel at once, never batched
+	// into a digest (where no reply box goes).
+	assert.True(t, IsUrgentKind(KindPlanQuestions))
+	assert.Equal(t, "ENG-1 plan needs answers",
+		eventNotification(ChannelSlack, KindPlanQuestions, feedEv("p", "plan_questions", "ENG-1", `{"count":2}`)).Title)
 	for _, k := range []string{KindReviewVerdict, KindPRMerged, KindLessonProposed, KindBriefProposed, KindDispatchPaused} {
 		assert.Empty(t, s.Route("any", k, now), "%s is off by default", k)
 	}

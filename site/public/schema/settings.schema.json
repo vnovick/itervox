@@ -1139,7 +1139,8 @@
             "reply_broadcast": {
               "default": [
                 "input_required",
-                "guardrail_approval"
+                "guardrail_approval",
+                "plan_questions"
               ],
               "description": "With thread_per_issue, the notification kinds whose thread replies are also shown in the channel, so a request that waits on a person is never hidden in a thread. [] sends none. Read at startup.",
               "items": {

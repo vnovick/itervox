@@ -412,7 +412,7 @@ var SettingFields = []SettingField{
 	{Key: "hub.slack.mentions", Type: TypeObject, Group: "Hub", Default: map[string]any{},
 		Label:       "Slack: mentions by notification kind",
 		Description: "Notification kind to the Slack user (U…, W…) or user group (S…) IDs its posts mention: {\"input_required\": [\"U0123ABCD\"], \"run_failed\": [\"S0456EFGH\"]}. Only IDs of that form are taken; anything else is refused at load. Read at startup."},
-	{Key: "hub.slack.reply_broadcast", Type: TypeArray, Items: TypeString, Group: "Hub", Default: []any{"input_required", "guardrail_approval"},
+	{Key: "hub.slack.reply_broadcast", Type: TypeArray, Items: TypeString, Group: "Hub", Default: []any{"input_required", "guardrail_approval", "plan_questions"},
 		Label:       "Slack: thread replies also sent to the channel",
 		Description: "With thread_per_issue, the notification kinds whose thread replies are also shown in the channel, so a request that waits on a person is never hidden in a thread. [] sends none. Read at startup."},
 	{Key: "hub.slack.thread_per_issue", Type: TypeBoolean, Group: "Hub", Default: false,
