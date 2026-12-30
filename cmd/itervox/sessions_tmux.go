@@ -72,6 +72,9 @@ type tmuxSessions struct {
 	// sandboxed session may start in a folder that holds a git repository
 	// Itervox's own git may use (otherwise agent.PrepareIsolation refuses).
 	allowWritableRepository bool
+	// promptFile is agent.prompt_file: protected in a sandboxed session
+	// like WORKFLOW.md (the prompt the daemon's runs get).
+	promptFile string
 	// permissionMode is agent.permission_mode, the mode for a session
 	// whose profile sets none when it is set; empty keeps the interactive
 	// default (sandbox).
@@ -358,6 +361,7 @@ func (t *tmuxSessions) sessionIsolation(profile config.AgentProfile, cwd string)
 	}
 	in := agent.RunIsolationInputs(cwd, t.workspaceRoot, t.projectRoot, profile)
 	in.AllowWritableRepository = t.allowWritableRepository
+	in.PromptFile = t.promptFile
 	return agent.PrepareIsolation(mode, in, t.isolationDetect)
 }
 

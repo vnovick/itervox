@@ -619,7 +619,7 @@ func (s *Store) pullOnce(ctx context.Context, onlyIfUnsynced bool, trigger strin
 	}
 	metrics.StorePull(trigger)
 	startGen, startScope := s.gen, s.scope
-	if inc, ok := s.up.(tracker.IncrementalFetcher); ok && s.incrementalDueLocked() {
+	if inc, ok := tracker.IncrementalOn(s.up); ok && s.incrementalDueLocked() {
 		since := s.cursor.Add(-CursorOverlap)
 		s.mu.Unlock()
 		return s.pullChanges(ctx, inc, since, startGen, startScope)
@@ -1193,6 +1193,14 @@ func (s *Store) LinkIssue(ctx context.Context, issueID, sourceIssueID string, in
 		s.mu.Unlock()
 		s.persist()
 	}
+	// A redone status (a project board's, tracker.FollowUpStatus) is a state
+	// change like UpdateIssueState's: the copy carries it before the next sync.
+	if st := strings.TrimSpace(in.State); st != "" && slices.Contains(parts, tracker.FollowUpStatus) && !followUpFailed(err, tracker.FollowUpStatus) {
+		s.mu.Lock()
+		s.touchLocked(issueID, func(iss *domain.Issue) { iss.State = st })
+		s.mu.Unlock()
+		s.persist()
+	}
 	return err
 }
 
@@ -1362,4 +1370,32 @@ func (l *linearStore) FetchGoalChain(ctx context.Context, issueID string) (domai
 		return domain.GoalChain{}, tracker.ErrProjectContextUnsupported
 	}
 	return r.FetchGoalChain(ctx, issueID)
+}
+
+var _ tracker.FamilyReader = (*Store)(nil)
+
+// FetchIssueFamily implements tracker.FamilyReader by forwarding to the
+// tracker: merge_pr's same_parent decides on the tracker's answer now,
+// never on the stored copy. tracker.ErrFamilyUnsupported when the tracker
+// cannot read parents.
+func (s *Store) FetchIssueFamily(ctx context.Context, identifier string) (domain.IssueFamily, error) {
+	fr, ok := s.up.(tracker.FamilyReader)
+	if !ok {
+		return domain.IssueFamily{}, tracker.ErrFamilyUnsupported
+	}
+	return fr.FetchIssueFamily(ctx, identifier)
+}
+
+var _ tracker.BlockerReader = (*Store)(nil)
+
+// FetchIssueBlockers implements tracker.BlockerReader by forwarding to the
+// tracker: never the stored copy, whose relation lists may be partial.
+// tracker.ErrBlockersUnsupported when the tracker cannot read them
+// completely.
+func (s *Store) FetchIssueBlockers(ctx context.Context, identifier string) ([]domain.BlockerRef, error) {
+	br, ok := s.up.(tracker.BlockerReader)
+	if !ok {
+		return nil, tracker.ErrBlockersUnsupported
+	}
+	return br.FetchIssueBlockers(ctx, identifier)
 }

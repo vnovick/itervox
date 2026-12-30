@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -273,6 +274,50 @@ func ValidateGuardrailApprovals(g GuardrailsConfig) error {
 		}
 	}
 	return nil
+}
+
+// DefaultHumanLaneFor is guardrails.lanes.human when the key is not set,
+// for the workflow at workflowPath whose agent.prompt_file resolves to
+// promptFile ("" when there is none): DefaultGuardrailHumanLane, plus the
+// prompt file's path when it lies inside the project folder. The prompt
+// tells every agent what to do, as WORKFLOW.md's body does, so a push that
+// changes it waits for a person the same way. A path a lane pattern cannot
+// name literally (glob characters, a leading ! or #) is not added.
+func DefaultHumanLaneFor(workflowPath, promptFile string) []string {
+	if promptFile == "" {
+		return DefaultGuardrailHumanLane
+	}
+	base, err := filepath.Abs(filepath.Dir(workflowPath))
+	if err != nil {
+		return DefaultGuardrailHumanLane
+	}
+	abs, err := filepath.Abs(promptFile)
+	if err != nil {
+		return DefaultGuardrailHumanLane
+	}
+	rel, err := filepath.Rel(base, abs)
+	if err != nil || !filepath.IsLocal(rel) {
+		return DefaultGuardrailHumanLane
+	}
+	pattern := filepath.ToSlash(rel)
+	if strings.ContainsAny(pattern, "*?[]\\") || strings.HasPrefix(pattern, "!") || strings.HasPrefix(pattern, "#") {
+		return DefaultGuardrailHumanLane
+	}
+	if !strings.Contains(pattern, "/") {
+		pattern = "/" + pattern // a bare name would match at any depth
+	}
+	if slices.Contains(DefaultGuardrailHumanLane, pattern) {
+		return DefaultGuardrailHumanLane
+	}
+	return append(slices.Clone(DefaultGuardrailHumanLane), pattern)
+}
+
+// humanLaneUnset reports whether a guardrails section leaves
+// guardrails.lanes.human to its default (absent or null).
+func humanLaneUnset(guardrails map[string]any) bool {
+	lanes, _ := guardrails["lanes"].(map[string]any)
+	v, set := lanes["human"]
+	return !set || v == nil
 }
 
 // parseGuardrailLanes reads guardrails.lanes. An absent or null list is

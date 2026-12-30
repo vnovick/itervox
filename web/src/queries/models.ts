@@ -1,5 +1,5 @@
 // POST /api/v1/settings/models/refresh (admin): re-reads the backends' model
-// lists and rewrites agent.available_models in WORKFLOW.md. Shared by the
+// lists and rewrites agent.available_models in the settings file. Shared by the
 // Agents page's Models card and the command palette. Toasts the outcome; a
 // 401 is left to the AuthGate.
 
@@ -26,7 +26,7 @@ export async function refreshModels(backend: ModelsBackend): Promise<void> {
     useToastStore
       .getState()
       .addToast(
-        `Refreshed ${backend === 'all' ? 'all backends' : backend} — WORKFLOW.md updated`,
+        `Refreshed ${backend === 'all' ? 'all backends' : backend} — settings updated`,
         'success',
       );
   } catch (err) {

@@ -192,9 +192,14 @@ func TestQuickstartLocalModelNonInteractive(t *testing.T) {
 	assert.Contains(t, out.String(), "added the `local` profile (claude, model_server "+url+", pool model-local)")
 	assert.NotContains(t, out.String(), "Model servers answering", "no detection without a prompt")
 
+	// agent.profiles is a settings key: the profile is written to the
+	// project settings file, not to WORKFLOW.md.
+	saved := settingsProfile(t, wf, "local")
+	assert.Equal(t, url, saved["model_server"])
+	assert.NotContains(t, saved, "pool", "the derived pool is not written")
 	raw, err := os.ReadFile(wf)
 	require.NoError(t, err)
-	assert.Contains(t, string(raw), "model_server: \""+url+"\"")
+	assert.NotContains(t, string(raw), "model_server")
 	assert.NotContains(t, string(raw), "pool:", "the derived pool is not written")
 
 	cfg, err := config.Load(wf)

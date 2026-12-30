@@ -210,7 +210,11 @@ func taskCommand(ctx context.Context, args []string, out, errOut io.Writer) int 
 	if !res.Local {
 		where = "a tracker issue"
 	}
-	_, _ = fmt.Fprintf(out, "Created %s (%s) in %s: %s\n", res.Identifier, where, res.State, res.Title)
+	if res.State != "" {
+		_, _ = fmt.Fprintf(out, "Created %s (%s) in %s: %s\n", res.Identifier, where, res.State, res.Title)
+	} else { // a partial create in project mode has no state yet
+		_, _ = fmt.Fprintf(out, "Created %s (%s): %s\n", res.Identifier, where, res.Title)
+	}
 	if res.Attachments > 0 {
 		_, _ = fmt.Fprintf(out, "Attached %d file(s).\n", res.Attachments)
 	}
@@ -221,8 +225,13 @@ func taskCommand(ctx context.Context, args []string, out, errOut io.Writer) int 
 		_, _ = fmt.Fprintf(out, "It waits for a plan, but drafting did not start: %s. Draft it from the issue's Plan tab.\n", res.PlanError)
 	case res.Started:
 		_, _ = fmt.Fprintln(out, "Dispatch requested; it starts when a slot is free.")
-	default:
+	case res.Warning == "":
 		_, _ = fmt.Fprintln(out, "It is picked up by the next poll.")
+	}
+	if res.Warning != "" {
+		// Created, but a write after the create failed (a project board's
+		// status): it is not picked up until that is fixed.
+		_, _ = fmt.Fprintf(out, "A step after creating it failed: %s. It is not picked up until that is fixed.\n", res.Warning)
 	}
 	return 0
 }

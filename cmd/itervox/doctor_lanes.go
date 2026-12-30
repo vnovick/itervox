@@ -75,7 +75,7 @@ func checkLanes(cfg *config.Config) LanesCheck {
 		Loaded:               true,
 		GuardrailsOff:        !cfg.Guardrails.Enabled,
 		Human:                l.Human,
-		HumanDefault:         slices.Equal(l.Human, config.DefaultGuardrailHumanLane),
+		HumanDefault:         slices.Equal(l.Human, config.DefaultHumanLaneFor(cfg.WorkflowPath, cfg.PromptFile)),
 		SecondOpinion:        l.SecondOpinion,
 		SecondOpinionDefault: slices.Equal(l.SecondOpinion, config.DefaultGuardrailSecondOpinionLane),
 	}

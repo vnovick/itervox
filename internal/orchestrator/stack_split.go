@@ -81,10 +81,10 @@ func isStackSplitLowerBranch(branch, issueBranch string) bool {
 }
 
 // detectIssuePR is the open pull request a run of issue continues
-// (best-effort, prdetector.Detect): never the lower branch of a stack split
+// (best-effort, prdetector.DetectInRepo): never the lower branch of a stack split
 // of issueBranch, even when the split's top is gone.
-func detectIssuePR(ctx context.Context, issue domain.Issue, issueBranch string) *prdetector.PRContext {
-	pr, _ := prdetector.Detect(ctx, issue, func(b string) bool { return isStackSplitLowerBranch(b, issueBranch) })
+func detectIssuePR(ctx context.Context, issue domain.Issue, issueBranch, repo string) *prdetector.PRContext {
+	pr, _ := prdetector.DetectInRepo(ctx, issue, repo, func(b string) bool { return isStackSplitLowerBranch(b, issueBranch) })
 	return pr
 }
 

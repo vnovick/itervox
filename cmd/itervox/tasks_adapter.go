@@ -129,6 +129,7 @@ func (a tasksAdapter) CreateTask(ctx context.Context, req server.TaskCreateReque
 	if res.AttachmentsError != "" {
 		slog.Warn("tasks: the task was created without its attachments", "identifier", out.Identifier, "error", res.AttachmentsError)
 	}
+	out.Warning = res.FollowUpError
 	// A planned task's draft is started by the create route (Plan), in the
 	// same request.
 	return out, nil

@@ -289,12 +289,14 @@ type capturingRunner struct {
 	done    chan struct{}
 	command string
 	prompt  string
+	logDir  string
 }
 
 func (r *capturingRunner) RunTurn(ctx context.Context, log agent.Logger, onProgress func(agent.TurnResult), sessionID *string, prompt, workspacePath, command, workerHost string, logDir string, readTimeoutMs, turnTimeoutMs int, _ agent.PermissionMode) (agent.TurnResult, error) {
 	r.mu.Lock()
 	r.command = command
 	r.prompt = prompt
+	r.logDir = logDir
 	r.mu.Unlock()
 	r.once.Do(func() { close(r.done) })
 	return r.Runner.RunTurn(ctx, log, onProgress, sessionID, prompt, workspacePath, command, workerHost, logDir, readTimeoutMs, turnTimeoutMs, agent.PermissionBypass)

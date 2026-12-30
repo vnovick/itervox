@@ -99,9 +99,41 @@ export async function checkWorktree(
 
 // --- Which issue a worktree window is -------------------------------------------
 
-/** A daemon's workspace folder name for an identifier (workspace.SanitizeKey). */
-export const sanitizeKey = (identifier: string): string =>
-  identifier.replace(/[^A-Za-z0-9._-]/g, '_');
+const SAFE_NAME = /^[A-Za-z0-9._-]*$/;
+
+/**
+ * A daemon's workspace folder name for an identifier (workspace.DirName,
+ * #400): the identifier itself when it is made of [A-Za-z0-9._-] and does
+ * not start with "_"; "#12" → "_12"; else "__", the name with each other
+ * character as "_", ".", and those characters' codes.
+ */
+export function dirName(identifier: string): string {
+  if (
+    identifier !== '' &&
+    identifier !== '.' &&
+    identifier !== '..' &&
+    !identifier.startsWith('_') &&
+    SAFE_NAME.test(identifier)
+  )
+    return identifier;
+  const rest = identifier.startsWith('#') ? identifier.slice(1) : undefined;
+  if (rest !== undefined && !rest.startsWith('_') && SAFE_NAME.test(rest)) return `_${rest}`;
+  let name = '';
+  let codes = '';
+  for (const ch of identifier) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (ch !== '_' && cp < 0x80 && SAFE_NAME.test(ch)) {
+      name += ch;
+      continue;
+    }
+    name += '_';
+    codes +=
+      cp < 0x80
+        ? cp.toString(16).toUpperCase().padStart(2, '0')
+        : `U${cp.toString(16).toUpperCase().padStart(6, '0')}`;
+  }
+  return `__${name}.${codes}`;
+}
 
 export interface WorktreeIdentity {
   identifier: string;
@@ -136,9 +168,10 @@ export class WorktreeUnknown extends Error {
 /**
  * Which issue's worktree the window's folder is: the first candidate whose
  * worktreePath, as the daemon says, is the folder or holds it. Candidates:
- * the issue handed over; for <root>/worktrees/<identifier>/…, the names
- * after "worktrees"; for <root>/<key>/…, the listed issues whose
- * workspace key is <key>, and <key> itself. Undefined when the daemon said
+ * the issue handed over; for <root>/worktrees/<name>/…, the listed issues
+ * whose folder name is <name> (when it is not an identifier's own name),
+ * then the names after "worktrees"; for <root>/<key>/…, the listed issues
+ * whose folder name is <key>, and <key> itself. Undefined when the daemon said
  * for each and none is; rejects (WorktreeUnknown) when it did not say for
  * one and none was.
  */
@@ -147,11 +180,17 @@ export async function identifyWorktree(deps: IdentifyDeps): Promise<WorktreeIden
   const names: string[] = [];
   if (deps.handedOver) names.push(deps.handedOver);
   if (segs[0] === 'worktrees') {
+    const key = segs[1];
+    if (key !== undefined && dirName(key) !== key) {
+      const listed = await deps.identifiers().catch(() => [] as string[]);
+      names.push(...listed.filter((id) => dirName(id) === key));
+    }
+    // An earlier daemon's folder is the identifier as is ("#12", "owner/repo#12").
     for (let n = 2; n <= Math.min(segs.length, 4); n++) names.push(segs.slice(1, n).join('/'));
   } else if (segs.length > 0) {
     const key = segs[0];
     const listed = await deps.identifiers().catch(() => [] as string[]);
-    names.push(...listed.filter((id) => sanitizeKey(id) === key), key);
+    names.push(...listed.filter((id) => dirName(id) === key), key);
   }
   const tried = new Set<string>();
   let unsaid = false;

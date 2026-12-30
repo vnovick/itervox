@@ -33,7 +33,7 @@ func TestWorkspacePath(t *testing.T) {
 
 func TestWorkspacePathSanitizesKey(t *testing.T) {
 	got := workspace.WorkspacePath("/tmp/root", "ENG 1/foo")
-	assert.Equal(t, "/tmp/root/ENG_1_foo", got)
+	assert.Equal(t, "/tmp/root/__ENG_1_foo.202F", got)
 }
 
 func TestAssertContainedHappyPath(t *testing.T) {

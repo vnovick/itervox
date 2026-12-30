@@ -140,6 +140,10 @@ type TaskResult struct {
 	// says why they could not be (the task exists either way).
 	Attachments      []attachments.Attachment
 	AttachmentsError string
+	// FollowUpError says which write after the create failed (a project
+	// board's status: the task exists, but is not dispatched until it is
+	// on the board). Recorded with the recent failures too.
+	FollowUpError string
 }
 
 // taskBook holds the task specs and the creates in flight.
@@ -424,12 +428,18 @@ func (o *Orchestrator) CreateTask(ctx context.Context, req TaskRequest) (TaskRes
 	end := o.beginTaskCreate(title)
 	var created *domain.Issue
 	var err error
+	followUpErr := ""
 	if req.OnTracker {
 		owns := func(string) bool { return false }
 		if canLocal {
 			owns = lc.OwnsLocalTask
 		}
-		created, err = o.tracker.CreateIssue(ctx, o.trackerSourceID(ctx, owns), tracker.NewIssue{Title: title, Body: taskIssueBody, State: state})
+		created, err = o.tracker.CreateIssue(ctx, o.trackerSourceID(ctx, owns), tracker.NewIssue{Title: title, Body: taskIssueBody, State: state,
+			OperatorTask: true})
+		if tracker.PartialCreate(created, err) {
+			o.RecordPartialCreate(created, err, "task")
+			followUpErr, err = err.Error(), nil
+		}
 	} else {
 		created, err = lc.CreateLocalTask(ctx, title, "", state)
 	}
@@ -484,7 +494,8 @@ func (o *Orchestrator) CreateTask(ctx context.Context, req TaskRequest) (TaskRes
 	if o.OnStateChange != nil {
 		o.OnStateChange()
 	}
-	return TaskResult{Issue: *created, Local: local, StartRequested: req.Start, Attachments: files, AttachmentsError: filesErr}, nil
+	return TaskResult{Issue: *created, Local: local, StartRequested: req.Start, Attachments: files, AttachmentsError: filesErr,
+		FollowUpError: followUpErr}, nil
 }
 
 // resolveRunTask returns the task spec of the run startRun is starting and

@@ -41,7 +41,7 @@ func TestRewriteServerPortSerializesWithLockedPatchers(t *testing.T) {
 	holding, release := make(chan struct{}), make(chan struct{})
 	partnerDone := make(chan error, 1)
 	go func() {
-		partnerDone <- workflow.ApplyAndWriteFrontMatter(path,
+		partnerDone <- workflow.RemoveFrontMatterKeys(path, nil,
 			func(front []string) ([]string, error) {
 				close(holding)
 				<-release

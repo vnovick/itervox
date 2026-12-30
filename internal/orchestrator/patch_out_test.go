@@ -63,6 +63,8 @@ type patchOutOpts struct {
 	cloneURL bool
 	// setup runs on the clone and its bare remote before the daemon starts.
 	setup func(ws, remote string)
+	// branch is the branch the agent commits on ("eng-1-fix" when empty).
+	branch string
 }
 
 func newPatchOutRig(t *testing.T, o patchOutOpts) *patchOutRig {
@@ -86,11 +88,15 @@ func newPatchOutRig(t *testing.T, o patchOutOpts) *patchOutRig {
 	laneGit(t, r.ws, "fetch", "-q", "origin")
 
 	script := filepath.Join(root, "agent.sh")
-	body := "set -e\ngit checkout -q -b eng-1-fix\n"
+	branch := o.branch
+	if branch == "" {
+		branch = "eng-1-fix"
+	}
+	body := "set -e\ngit checkout -q -b " + branch + "\n"
 	content := "echo 'change'"
 	if o.rerun {
 		count := filepath.Join(root, "agent.count")
-		body = "set -e\ngit checkout -q eng-1-fix 2>/dev/null || git checkout -q -b eng-1-fix\n" +
+		body = "set -e\ngit checkout -q " + branch + " 2>/dev/null || git checkout -q -b " + branch + "\n" +
 			"n=$(cat " + count + " 2>/dev/null || echo 0); n=$((n+1)); echo $n > " + count + "\n"
 		content = "echo \"change $n\""
 	}

@@ -11,7 +11,6 @@ import (
 
 	"github.com/vnovick/itervox/internal/agent"
 	"github.com/vnovick/itervox/internal/config"
-	"github.com/vnovick/itervox/internal/workflow"
 	"gopkg.in/yaml.v3"
 )
 
@@ -126,7 +125,7 @@ func readAvailableModels(workflowPath string) (map[string][]agent.ModelOption, e
 		return nil, fmt.Errorf("parse front matter: %w", err)
 	}
 	// #239: a settings file may set agent.available_models, and wins.
-	if merged, _, err := config.MergedFrontMatter(workflowPath); err == nil {
+	if merged, err := config.MergedSettings(workflowPath); err == nil {
 		doc = merged
 	}
 	out := map[string][]agent.ModelOption{}
@@ -163,95 +162,51 @@ func readAvailableModels(workflowPath string) (map[string][]agent.ModelOption, e
 	return out, nil
 }
 
-// mergeAvailableModelsIntoWorkflow rewrites agent.available_models in
-// WORKFLOW.md from the discovered map. For each backend present in
-// `discovered`, the new list replaces the old; other backends keep their
-// previous entries. Atomic write.
+// mergeAvailableModelsIntoWorkflow writes the discovered models into
+// agent.available_models. For each backend present in `discovered`, the new
+// list replaces the old; other backends keep their previous entries. Atomic
+// write.
 //
-// The read-modify-write holds the same per-path lock as every settings
-// patcher; a bare read + atomicfs.WriteFile could overwrite a concurrent
-// locked edit with stale bytes (M0-close G3, CORE-006). It is a self-write
-// (CORE-160): the dashboard refresh applies the merged list in memory through
-// Orchestrator.SetAvailableModelsCfg, so it needs no reload. The CLI
-// (`itervox models refresh`) runs in its own process, whose self-write
-// registry the daemon never sees, so a running daemon still reloads for it.
+// agent.available_models is a settings key: the refresh merges into the
+// settings file that sets it, or else writes the project settings file,
+// carrying over what WORKFLOW.md's front matter held and removing it there
+// (persistSettings). The writes hold the same per-path lock as every
+// settings patcher. It is a self-write (CORE-160): the dashboard refresh
+// applies the merged list in memory through Orchestrator.SetAvailableModelsCfg,
+// so it needs no reload. The CLI (`itervox models refresh`) runs in its own
+// process, whose self-write registry the daemon never sees, so a running
+// daemon still reloads for it.
 func mergeAvailableModelsIntoWorkflow(workflowPath string, discovered map[string][]agent.ModelOption) (map[string][]agent.ModelOption, error) {
-	// #239: a settings file wins over WORKFLOW.md, so when one sets
-	// agent.available_models (the dashboard's Settings page saves it there)
-	// the refresh merges into that file; a WORKFLOW.md write would be
-	// shadowed by it.
 	if layer := availableModelsLayer(workflowPath); layer != "" {
 		return mergeAvailableModelsIntoSettings(layer, discovered)
 	}
-	var merged map[string][]agent.ModelOption
-	err := workflow.ApplyAndWriteFrontMatter(workflowPath, func(frontLines []string) ([]string, error) {
-		var err error
-		merged, frontLines, err = mergeAvailableModelsFront(frontLines, discovered)
-		return frontLines, err
-	})
+	merged, err := readAvailableModels(workflowPath)
 	if err != nil {
-		return nil, fmt.Errorf("models: update %s: %w", workflowPath, err)
+		return nil, fmt.Errorf("models: %w", err)
+	}
+	maps.Copy(merged, discovered)
+	if err := persistSettings(workflowPath, []setting{{Key: "agent.available_models", Value: availableModelsValue(merged)}}); err != nil {
+		return nil, fmt.Errorf("models: update %s: %w", config.ProjectSettingsPath(workflowPath), err)
 	}
 	return merged, nil
 }
 
-// mergeAvailableModelsFront is the pure front-matter transform behind
-// mergeAvailableModelsIntoWorkflow: it re-encodes the front matter with the
-// merged agent.available_models map.
-func mergeAvailableModelsFront(frontLines []string, discovered map[string][]agent.ModelOption) (map[string][]agent.ModelOption, []string, error) {
-	var doc map[string]any
-	if err := yaml.Unmarshal([]byte(strings.Join(frontLines, "\n")), &doc); err != nil {
-		return nil, nil, fmt.Errorf("parse front matter: %w", err)
-	}
-	if doc == nil {
-		doc = map[string]any{}
-	}
-
-	a, _ := doc["agent"].(map[string]any)
-	if a == nil {
-		a = map[string]any{}
-	}
-	merged := map[string][]agent.ModelOption{}
-	existing, _ := a["available_models"].(map[string]any)
-	for backend, raw := range existing {
-		list, _ := raw.([]any)
-		for _, entry := range list {
-			m, _ := entry.(map[string]any)
-			if m == nil {
-				continue
-			}
-			id, _ := m["id"].(string)
-			label, _ := m["label"].(string)
-			if id == "" {
-				continue
-			}
-			merged[backend] = append(merged[backend], agent.ModelOption{ID: id, Label: label})
-		}
-	}
-	// Refreshed backends overwrite their slot entirely; untouched backends
-	// keep their existing entries.
-	maps.Copy(merged, discovered)
-
-	yamlMap := map[string][]map[string]string{}
+// availableModelsValue is merged as the value of agent.available_models in a
+// settings file.
+func availableModelsValue(merged map[string][]agent.ModelOption) map[string]any {
+	value := map[string]any{}
 	for backend, opts := range merged {
-		entries := make([]map[string]string, 0, len(opts))
+		entries := make([]any, 0, len(opts))
 		for _, m := range opts {
-			entry := map[string]string{"id": m.ID}
+			entry := map[string]any{"id": m.ID}
 			if m.Label != "" {
 				entry["label"] = m.Label
 			}
 			entries = append(entries, entry)
 		}
-		yamlMap[backend] = entries
+		value[backend] = entries
 	}
-	a["available_models"] = yamlMap
-	doc["agent"] = a
-
-	encoded, err := yaml.Marshal(doc)
-	if err != nil {
-		return nil, nil, fmt.Errorf("encode front matter: %w", err)
-	}
-	return merged, strings.Split(strings.TrimSuffix(string(encoded), "\n"), "\n"), nil
+	return value
 }
 
 // modelBackendsAccepted returns the set of backends `itervox models refresh`
@@ -346,19 +301,7 @@ func mergeAvailableModelsIntoSettings(path string, discovered map[string][]agent
 		}
 	}
 	maps.Copy(merged, discovered)
-	value := map[string]any{}
-	for backend, opts := range merged {
-		entries := make([]any, 0, len(opts))
-		for _, m := range opts {
-			entry := map[string]any{"id": m.ID}
-			if m.Label != "" {
-				entry["label"] = m.Label
-			}
-			entries = append(entries, entry)
-		}
-		value[backend] = entries
-	}
-	if err := config.SetSetting(path, "agent.available_models", value); err != nil {
+	if err := config.SetSetting(path, "agent.available_models", availableModelsValue(merged)); err != nil {
 		return nil, fmt.Errorf("models: update %s: %w", path, err)
 	}
 	return merged, nil

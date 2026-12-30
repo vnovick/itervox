@@ -194,3 +194,36 @@ func TestTaskCLIPlansFirstAndAttachesFiles(t *testing.T) {
 	assert.Equal(t, 1, code)
 	assert.Contains(t, errOut, "attach")
 }
+
+// TestTaskCLISaysWhenAStepAfterCreatingFailed: a task created whose
+// follow-up write failed (a project board's status) is reported with the
+// warning, not as picked up by the next poll.
+func TestTaskCLISaysWhenAStepAfterCreatingFailed(t *testing.T) {
+	var d *fakeDaemon
+	d = newFakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/task-templates":
+			writeJSONBody(w, server.TaskTemplatesResponse{})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/tasks":
+			var req server.TaskCreateRequest // the recorder already read the body
+			calls := d.recorded()
+			_ = json.Unmarshal([]byte(calls[len(calls)-1].body), &req)
+			w.WriteHeader(http.StatusCreated)
+			writeJSONBody(w, server.TaskCreateResult{Identifier: "#21", Title: "Add parser tests", Started: req.Start,
+				Warning: "#21 exists but its status write failed: board write refused"})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	code, out, errOut := runTaskCLI(t, d, "--tracker", "Add parser tests")
+	require.Equal(t, 0, code, errOut)
+	assert.Contains(t, out, "Created #21 (a tracker issue): Add parser tests")
+	assert.Contains(t, out, "A step after creating it failed: #21 exists but its status write failed: board write refused")
+	assert.NotContains(t, out, "picked up by the next poll")
+
+	// With --start, the dispatch line and the warning both show.
+	code, out, errOut = runTaskCLI(t, d, "--tracker", "--start", "Add parser tests")
+	require.Equal(t, 0, code, errOut)
+	assert.Contains(t, out, "Dispatch requested")
+	assert.Contains(t, out, "A step after creating it failed:")
+}

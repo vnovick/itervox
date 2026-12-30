@@ -22,6 +22,8 @@ import (
 //	priority: 2
 //	labels: [cli]
 //	blocked_by: [ITX-3]
+//	parent: ITX-2
+//	assignee: alex
 //	branch: itervox/itx-4
 //	created: 2026-10-09T12:00:00Z
 //	updated: 2026-10-09T12:30:00Z
@@ -58,6 +60,13 @@ type issueFile struct {
 	Priority  *int
 	Labels    []string
 	BlockedBy []string
+	// Parent is the identifier of the issue this one is a sub-issue of
+	// (`parent: ITX-2`): a link only, never a blocker of either issue.
+	Parent string
+	// Assignees are the people the issue is assigned to (`assignee: alex`,
+	// or a list): free-form names, matched ignoring case by
+	// tracker.assignee.
+	Assignees []string
 	Branch    string
 	Created   *time.Time
 	Updated   *time.Time
@@ -78,29 +87,56 @@ type fileComment struct {
 	At     time.Time
 	Author string
 	Body   string
+	// follows (a comment file Itervox wrote at the time, hasFollows set) is
+	// how many comments the issue file had then: it is shown after those
+	// and before any added to the file later, whatever time they are given
+	// (commentOrder). Unset for a hand-written comment file, one the sync
+	// pulled (shown by its remote time) and a comment in the issue file.
+	follows    int
+	hasFollows bool
+	// untimed: a comment file with no `created:` and no time at the start of
+	// its name, timed by its modification time.
+	untimed bool
 }
 
 // knownKeys are the front matter keys issueFile reads.
 var knownKeys = map[string]bool{"title": true, "state": true, "priority": true, "labels": true,
-	"blocked_by": true, "branch": true, "created": true, "updated": true, "remote": true}
+	"blocked_by": true, "parent": true, "assignee": true, "branch": true, "created": true, "updated": true, "remote": true}
+
+// splitFrontMatter splits text (LF line endings) into its YAML front matter
+// and the body after it. ok is false when text does not start with a ---
+// line; an empty block (a --- line right after the first) is front matter
+// with nothing in it. Issue files and comment files both use it.
+func splitFrontMatter(text string) (front, body string, ok bool, err error) {
+	if !strings.HasPrefix(text, "---\n") {
+		return "", text, false, nil
+	}
+	rest := text[len("---\n"):]
+	switch {
+	case strings.HasPrefix(rest, "---\n"):
+		return "", rest[len("---\n"):], true, nil
+	case rest == "---":
+		return "", "", true, nil
+	}
+	if end := strings.Index(rest, "\n---\n"); end >= 0 {
+		return rest[:end], rest[end+len("\n---\n"):], true, nil
+	}
+	if strings.HasSuffix(rest, "\n---") {
+		return strings.TrimSuffix(rest, "\n---"), "", true, nil
+	}
+	return "", "", true, errors.New("front matter is not closed (no --- line after it)")
+}
 
 // parseIssueFile parses an issue file. Any problem is an error naming it;
 // the caller keeps the last good version.
 func parseIssueFile(data []byte) (issueFile, error) {
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
-	if !strings.HasPrefix(text, "---\n") {
+	front, body, ok, err := splitFrontMatter(text)
+	if !ok {
 		return issueFile{}, errors.New("missing front matter (the file must start with a --- line)")
 	}
-	rest := text[len("---\n"):]
-	end := strings.Index(rest, "\n---\n")
-	var front, body string
-	switch {
-	case end >= 0:
-		front, body = rest[:end], rest[end+len("\n---\n"):]
-	case strings.HasSuffix(rest, "\n---"):
-		front, body = strings.TrimSuffix(rest, "\n---"), ""
-	default:
-		return issueFile{}, errors.New("front matter is not closed (no --- line after it)")
+	if err != nil {
+		return issueFile{}, err
 	}
 	raw := map[string]any{}
 	if err := yaml.Unmarshal([]byte(front), &raw); err != nil {
@@ -112,7 +148,6 @@ func parseIssueFile(data []byte) (issueFile, error) {
 			f.Extra[k] = v
 		}
 	}
-	var ok bool
 	if f.Title, ok = stringKey(raw, "title"); !ok || strings.TrimSpace(f.Title) == "" {
 		return issueFile{}, errors.New("front matter needs a title")
 	}
@@ -126,11 +161,19 @@ func parseIssueFile(data []byte) (issueFile, error) {
 		}
 		f.Priority = &p
 	}
-	var err error
 	if f.Labels, err = listKey(raw, "labels"); err != nil {
 		return issueFile{}, err
 	}
 	if f.BlockedBy, err = listKey(raw, "blocked_by"); err != nil {
+		return issueFile{}, err
+	}
+	if v, has := raw["parent"]; has && v != nil {
+		if f.Parent, ok = stringKey(raw, "parent"); !ok {
+			return issueFile{}, fmt.Errorf("parent must be one identifier, got %v", v)
+		}
+	}
+	f.Parent = strings.TrimSpace(f.Parent)
+	if f.Assignees, err = listKey(raw, "assignee"); err != nil {
 		return issueFile{}, err
 	}
 	f.Branch, _ = stringKey(raw, "branch")
@@ -200,10 +243,11 @@ func timeKey(m map[string]any, key string) (*time.Time, error) {
 	return nil, fmt.Errorf("%s must be an RFC 3339 time, got %v", key, v)
 }
 
-// isStructural reports whether line would read as the comments heading or
-// a comment header.
+// isStructural reports whether line would read as the comments heading, a
+// comment header, or the start of a git merge conflict (which would make
+// the file read as conflicted; see hasConflictMarkers).
 func isStructural(line string) bool {
-	if strings.TrimRight(line, " ") == commentsHeading {
+	if strings.TrimRight(line, " ") == commentsHeading || isConflictStart(line) {
 		return true
 	}
 	_, ok := commentHeaderAt(line)
@@ -302,13 +346,14 @@ func splitComments(body string) (desc, preamble string, comments []fileComment) 
 }
 
 // descriptionText is the description as written to the file. It is escaped
-// when it would otherwise read as a comment section, or when it has
-// escaped lines of its own (so reading it back removes exactly one level).
+// when it would otherwise read as a comment section or hold the start of a
+// merge conflict, or when it has escaped lines of its own (so reading it
+// back removes exactly one level).
 func descriptionText(body string, hasComments bool) string {
 	lines := strings.Split(body, "\n")
 	needs := commentSectionStart(lines) >= 0 && !hasComments
 	for _, l := range lines {
-		if strings.HasPrefix(l, `\`) && isStructural(strings.TrimLeft(l, `\`)) {
+		if isConflictStart(l) || strings.HasPrefix(l, `\`) && isStructural(strings.TrimLeft(l, `\`)) {
 			needs = true
 		}
 	}
@@ -351,6 +396,16 @@ func (f issueFile) renderFront(b *bytes.Buffer) {
 	if len(f.BlockedBy) > 0 {
 		b.Write(flowList("blocked_by", f.BlockedBy))
 	}
+	if f.Parent != "" {
+		writeKV("parent", f.Parent)
+	}
+	switch len(f.Assignees) {
+	case 0:
+	case 1:
+		writeKV("assignee", f.Assignees[0])
+	default:
+		b.Write(flowList("assignee", f.Assignees))
+	}
 	if f.Branch != "" {
 		writeKV("branch", f.Branch)
 	}
@@ -373,22 +428,27 @@ func (f issueFile) renderFront(b *bytes.Buffer) {
 	}
 }
 
-// renderBody writes the description and the comments.
+// renderBody writes the description and the comments, with LF line endings
+// (as the reader turns CRLF into LF): what is escaped is then exactly what
+// is read back (a `<<<<<<<` line before a CR is still a conflict's start).
 func (f issueFile) renderBody(b *bytes.Buffer) {
-	if f.Body != "" {
-		b.WriteString("\n" + descriptionText(f.Body, len(f.Comments) > 0) + "\n")
+	if body := lfLines(f.Body); body != "" {
+		b.WriteString("\n" + descriptionText(body, len(f.Comments) > 0) + "\n")
 	}
 	if len(f.Comments) > 0 {
 		b.WriteString("\n" + commentsHeading + "\n")
-		if f.CommentsPreamble != "" {
-			b.WriteString("\n" + escapeStructure(f.CommentsPreamble) + "\n")
+		if preamble := lfLines(f.CommentsPreamble); preamble != "" {
+			b.WriteString("\n" + escapeStructure(preamble) + "\n")
 		}
 		for _, c := range f.Comments {
 			author := strings.TrimSpace(strings.ReplaceAll(c.Author, "\n", " "))
-			fmt.Fprintf(b, "\n### %s — %s\n\n%s\n", c.At.UTC().Format(time.RFC3339), author, escapeStructure(c.Body))
+			fmt.Fprintf(b, "\n### %s — %s\n\n%s\n", c.At.UTC().Format(time.RFC3339), author, escapeStructure(lfLines(c.Body)))
 		}
 	}
 }
+
+// lfLines is s with CRLF line endings turned into LF.
+func lfLines(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") }
 
 // flowList renders `key: ["a", "b"]`. The sequence is marshalled whole,
 // each item double-quoted, so commas, quotes and line breaks in an item
@@ -421,6 +481,9 @@ func (f issueFile) toIssue(identifier string) domain.Issue {
 		for i, l := range f.Labels {
 			is.Labels[i] = strings.ToLower(l)
 		}
+	}
+	if len(f.Assignees) > 0 {
+		is.Assignees = append([]string{}, f.Assignees...)
 	}
 	for i, c := range f.Comments {
 		at := c.At

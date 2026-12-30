@@ -116,7 +116,7 @@ func (p *CheckoutProvider) ResolvePath(identifier string) string {
 	if !p.Worktree {
 		return p.Dir
 	}
-	return filepath.Join(p.Dir, filepath.FromSlash(RunDirRel), "worktrees", SanitizeKey(identifier))
+	return filepath.Join(p.Dir, filepath.FromSlash(RunDirRel), "worktrees", DirName(identifier))
 }
 
 // fetchBranch refreshes origin's copy of branch, so a branch a previous run

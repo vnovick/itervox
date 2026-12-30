@@ -1257,6 +1257,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 			MergeStrategy:       cfg.Agent.MergeStrategy,
 			MergeBlockLabels:    cfg.Agent.MergeBlockLabels,
 			AllowUncheckedMerge: cfg.Agent.AllowUncheckedMerge,
+			MergePR:             cfg.Agent.MergePR,
 			// CORE-162 — DNS-rebinding Host guard inputs (unauthenticated
 			// mode only); read-only after startup.
 			BindHost:     cfg.Server.Host,
@@ -1634,6 +1635,7 @@ func buildTracker(cfg *config.Config) (tracker.Tracker, error) {
 			Endpoint:        cfg.Tracker.Endpoint,
 			Filter:          cfg.Tracker.Filter, // #198
 			WorkingState:    cfg.Tracker.WorkingState,
+			Project:         githubProjectConfig(cfg), // tracker.github_project
 		}), nil
 	case "local":
 		// #85: one Markdown file per issue under .itervox/issues/; the
@@ -1643,87 +1645,13 @@ func buildTracker(cfg *config.Config) (tracker.Tracker, error) {
 			Prefix:         cfg.Tracker.ProjectSlug,
 			ActiveStates:   cfg.Tracker.ActiveStates,
 			TerminalStates: cfg.Tracker.TerminalStates,
+			Assignee:       cfg.Tracker.Assignee, // only this person's issue files
 		}), nil
 	case "memory":
 		issues := tracker.GenerateDemoIssues(10)
 		return tracker.NewMemoryTracker(issues, cfg.Tracker.ActiveStates, cfg.Tracker.TerminalStates), nil
 	default:
 		return nil, fmt.Errorf("unknown tracker kind %q (supported: linear, github, local, memory)", cfg.Tracker.Kind)
-	}
-}
-
-// runClear removes workspace directories for one or more issues, or all workspaces
-// under workspace.root when no identifiers are given.
-//
-// Usage:
-//
-//	itervox clear [--workflow WORKFLOW.md] [identifier ...]
-//
-// With no identifiers, all subdirectories under workspace.root are removed.
-// With identifiers, only those specific workspace directories are removed.
-func runClear(args []string) {
-	fs := flag.NewFlagSet("clear", flag.ExitOnError)
-	workflowPath := fs.String("workflow", "WORKFLOW.md", "path to WORKFLOW.md (to read workspace.root)")
-	_ = fs.Parse(args)
-	identifiers := fs.Args()
-
-	cfg, err := config.Load(*workflowPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "itervox clear: load config %s: %v\n", *workflowPath, err)
-		fatalExit(1)
-	}
-
-	root := cfg.Workspace.Root
-
-	// T-43 (05.G-12): refuse to delete from a workspace.root that resolves to
-	// a system or user-home directory. A misconfigured WORKFLOW.md (e.g.
-	// `workspace.root: /` or `workspace.root: ~`) would otherwise let
-	// `itervox clear` recursively remove everything in the user's home dir.
-	// Belt-and-suspenders: the WORKFLOW.md schema doesn't currently validate
-	// this either.
-	if reason := unsafeWorkspaceRoot(root); reason != "" {
-		fmt.Fprintf(os.Stderr, "itervox clear: refusing to clear %q (%s) — set workspace.root to a project-specific path\n", root, reason)
-		fatalExit(1)
-	}
-
-	if len(identifiers) == 0 {
-		// Remove all entries under workspace.root.
-		entries, err := os.ReadDir(root)
-		if err != nil {
-			if os.IsNotExist(err) {
-				fmt.Printf("itervox clear: workspace root %s does not exist — nothing to clear\n", root)
-				return
-			}
-			fmt.Fprintf(os.Stderr, "itervox clear: read dir %s: %v\n", root, err)
-			fatalExit(1)
-		}
-		removed := 0
-		for _, e := range entries {
-			path := filepath.Join(root, e.Name())
-			if err := os.RemoveAll(path); err != nil {
-				fmt.Fprintf(os.Stderr, "itervox clear: remove %s: %v\n", path, err)
-			} else {
-				fmt.Printf("  removed %s\n", path)
-				removed++
-			}
-		}
-		fmt.Printf("itervox clear: removed %d workspace(s) from %s\n", removed, root)
-		return
-	}
-
-	// Remove only the specified identifiers.
-	wm := workspace.NewManager(cfg)
-	for _, id := range identifiers {
-		path := workspace.WorkspacePath(root, id)
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			fmt.Printf("  skip %s (not found)\n", path)
-			continue
-		}
-		if err := wm.RemoveWorkspace(context.Background(), id, ""); err != nil {
-			fmt.Fprintf(os.Stderr, "itervox clear: remove %s: %v\n", path, err)
-		} else {
-			fmt.Printf("  removed %s\n", path)
-		}
 	}
 }
 
@@ -1913,7 +1841,24 @@ func runAction(args []string) {
 		fmt.Println(strings.TrimSpace(string(resp)))
 		return
 	}
+	if w := actionWarning(resp); w != "" {
+		fmt.Println("ok, but: " + w)
+		return
+	}
 	fmt.Println("ok")
+}
+
+// actionWarning is the warning an action's answer carries, or "": a
+// create-issue whose follow-up write failed (the issue exists, so the
+// agent must not create it again).
+func actionWarning(resp []byte) string {
+	var r struct {
+		Warning string `json:"warning"`
+	}
+	if json.Unmarshal(resp, &r) != nil {
+		return ""
+	}
+	return strings.TrimSpace(r.Warning)
 }
 
 // memorySearchActionArgs parses `itervox action memory-search` flags:

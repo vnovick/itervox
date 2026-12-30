@@ -2,9 +2,7 @@ package local
 
 import (
 	"context"
-	"os"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,15 +27,11 @@ func TestLocalEditIssueLabels(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"cli", "itervox-built"}, iss.Labels, "the file carries the edit")
 
-	path := tr.entries[created.ID].path
-	// A later clock: a write would change the file's updated stamp.
-	tr.now = func() time.Time { return time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC) }
-	before, err := os.ReadFile(path)
-	require.NoError(t, err)
+	writes := countIssueWrites(t)
 	require.NoError(t, le.EditIssueLabels(ctx, created.ID, []string{"itervox-built"}, []string{"itervox-compatible"}))
-	after, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, string(before), string(after), "an edit with nothing to change does not write")
+	assert.Zero(t, writes.Load(), "an edit with nothing to change does not write")
+	require.NoError(t, le.EditIssueLabels(ctx, created.ID, []string{"extra"}, nil))
+	assert.Equal(t, int32(1), writes.Load(), "the counter sees a write")
 
 	assert.Error(t, le.EditIssueLabels(ctx, "ITX-99", []string{"x"}, nil))
 }

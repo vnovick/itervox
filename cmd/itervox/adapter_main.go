@@ -167,7 +167,7 @@ func (a *orchestratorAdapter) ClearIssueSubLogs(identifier string) error {
 	if logDir == "" {
 		return nil
 	}
-	issueDir := filepath.Join(logDir, workspace.SanitizeKey(identifier))
+	issueDir := workspace.IssueLogDir(logDir, identifier)
 	if err := workspace.AssertContained(logDir, issueDir); err != nil {
 		return fmt.Errorf("clear sublogs: %w", err)
 	}
@@ -193,9 +193,8 @@ func (a *orchestratorAdapter) ClearSessionSublog(identifier, sessionID string) e
 		return nil
 	}
 	// Sanitize both path components to prevent directory traversal.
-	safeID := workspace.SanitizeKey(identifier)
 	safeSess := workspace.SanitizeKey(sessionID)
-	p := filepath.Join(logDir, safeID, safeSess+".jsonl")
+	p := filepath.Join(workspace.IssueLogDir(logDir, identifier), safeSess+".jsonl")
 	if err := workspace.AssertContained(logDir, p); err != nil {
 		return fmt.Errorf("clear session sublog: %w", err)
 	}
@@ -215,7 +214,7 @@ func (a *orchestratorAdapter) FetchSubLogs(ctx context.Context, identifier strin
 	if logDir == "" {
 		return nil, nil
 	}
-	issueLogDir := filepath.Join(logDir, workspace.SanitizeKey(identifier))
+	issueLogDir := workspace.IssueLogDir(logDir, identifier)
 	return a.sublogFetcher(identifier).FetchSubLogs(ctx, issueLogDir)
 }
 
@@ -407,7 +406,13 @@ func (a *orchestratorAdapter) CreateIssue(
 	if issue == nil {
 		return nil, fmt.Errorf("issue %s not found", identifier)
 	}
-	return a.tr.CreateIssue(ctx, issue.ID, in)
+	created, err := a.tr.CreateIssue(ctx, issue.ID, in)
+	if tracker.PartialCreate(created, err) && a.orch != nil {
+		// The agent is told (the action answers with a warning); the
+		// operator sees it with the recent failures.
+		a.orch.RecordPartialCreate(created, err, "agent_create_issue")
+	}
+	return created, err
 }
 
 func (a *orchestratorAdapter) UpdateIssueState(ctx context.Context, identifier, stateName string) error {

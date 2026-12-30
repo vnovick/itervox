@@ -1681,6 +1681,10 @@ type Config struct {
 	// (agent.allow_unchecked_merge) — SRV-1 unarmed-gate opt-out for the
 	// merge_pr agent action. Read-only after startup.
 	AllowUncheckedMerge bool
+	// MergePR mirrors config.AgentConfig.MergePR (agent.merge_pr, #398):
+	// allowed bases, blockers first, same parent and named checks for the
+	// merge_pr agent action. Read-only after startup.
+	MergePR config.MergePRPolicy
 	// BindHost is server.host. In server.allow_unauthenticated mode (no
 	// APIToken) it is one of the names the DNS-rebinding Host guard accepts
 	// (CORE-162, see hostGuard). IP literals need no listing.
@@ -1825,6 +1829,8 @@ type Server struct {
 	// allowUncheckedMerge mirrors Config.AllowUncheckedMerge — SRV-1
 	// unarmed-gate opt-out, startup-fixed.
 	allowUncheckedMerge bool
+	// mergePolicy mirrors Config.MergePR (#398).
+	mergePolicy config.MergePRPolicy
 	// ghRun invokes the gh CLI for PR-surface handlers (merge_pr, comment_pr).
 	// Nil falls back to runGH; tests inject a fake.
 	ghRun func(ctx context.Context, args ...string) ([]byte, error)
@@ -1927,6 +1933,7 @@ func New(cfg Config) *Server {
 		mergeStrategy:       cfg.MergeStrategy,
 		mergeBlockLabels:    cfg.MergeBlockLabels,
 		allowUncheckedMerge: cfg.AllowUncheckedMerge,
+		mergePolicy:         cfg.MergePR,
 		readiness:           cfg.Readiness,
 		metrics:             cfg.Metrics,
 		reportClientError:   cfg.ReportClientError,

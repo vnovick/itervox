@@ -144,15 +144,9 @@ func checkBranchFree(ctx context.Context, gitDir, root, wtPath, branch string) e
 }
 
 // holderIdentifier returns the issue identifier of the itervox worktree at
-// path (<root>/worktrees/<identifier>), or "".
+// path (identifierFromWorktreePath), or "".
 func holderIdentifier(root, path string) string {
-	if root == "" || path == "" {
-		return ""
-	}
-	if samePath(filepath.Dir(path), filepath.Join(root, "worktrees")) {
-		return filepath.Base(path)
-	}
-	return ""
+	return identifierFromWorktreePath(root, path)
 }
 
 // samePath compares two paths after resolving symlinks, so a root under a

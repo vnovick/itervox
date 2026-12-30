@@ -37,6 +37,7 @@ describe('flattenSettingsSchema (#158)', () => {
         'agent',
         'automations',
         'dependencies',
+        'guardrails',
         'hooks',
         'hub',
         'knowledge',
@@ -44,9 +45,11 @@ describe('flattenSettingsSchema (#158)', () => {
         'needs_person',
         'packs',
         'polling',
+        'pr_events',
         'pr_lanes',
         'related',
         'server',
+        'sessions',
         'tracker',
         'workspace',
       ]),
@@ -144,12 +147,19 @@ describe('parseSettingsText (#158 JSON view validation)', () => {
         fields,
       ),
     ).toEqual({ ok: true, keys: 3 });
+    // guardrails, sessions and pr_events are settings sections too.
+    expect(
+      parseSettingsText(
+        '{"guardrails": {"enabled": true}, "sessions": {"tmux_control": false}, "pr_events": {"webhook_secret": "$PR_SECRET"}}',
+        fields,
+      ),
+    ).toEqual({ ok: true, keys: 3 });
   });
 
   it.each([
     ['{"agent": ', 'JSON'],
     ['[]', 'one JSON object'],
-    ['{"guardrails": {}}', 'cannot be set here'],
+    ['{"schedules": []}', 'cannot be set here'],
     ['{"automations": {"id": "x"}}', 'automations must be a json'],
     ['{"agent": 3}', 'must be an object'],
     ['{"agent": {"max_turns": "x"}}', 'agent.max_turns must be a integer'],

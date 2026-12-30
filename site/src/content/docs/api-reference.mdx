@@ -2983,7 +2983,7 @@ field derived from `instructions`; new clients should use the file-backed fields
 | `GET` | `/settings/reviewer` | `{"profile":"reviewer","auto_review":true}` |
 | `PUT` | `/settings/reviewer` | `{"ok":true}` |
 | `GET` | `/settings/models` | `{ "<backend>": [ModelOption] }` |
-| `POST` | `/settings/models/refresh` | `{"ok":true,"models":{ "<backend>": [ModelOption] }}` — body `{"backend":"claude" \| "codex" \| "opencode" \| "omp" \| "all"}` (default `all`; `opencode` lists `opencode models` and is left out of `all` when that finds none); rewrites `agent.available_models` in `WORKFLOW.md` and the live model list, without a reload. `503 settings_reloading` like the other settings writes |
+| `POST` | `/settings/models/refresh` | `{"ok":true,"models":{ "<backend>": [ModelOption] }}` — body `{"backend":"claude" \| "codex" \| "opencode" \| "omp" \| "all"}` (default `all`; `opencode` lists `opencode models` and is left out of `all` when that finds none); rewrites `agent.available_models` (in the settings file that sets it, else `.itervox/settings.jsonc`, and out of `WORKFLOW.md`) and the live model list, without a reload. `503 settings_reloading` like the other settings writes |
 
 `PUT /settings/reviewer` request body:
 
@@ -3277,7 +3277,7 @@ Denials on these routes use codes such as:
 }
 ```
 
-`soulFile` and `instructionsFile` mirror the `WORKFLOW.md` profile references.
+`soulFile` and `instructionsFile` mirror the profile's `soul_file` and `instructions_file`.
 The dashboard profile editor uses `soul` and `instructions` as the authoritative
 editable text for schema `2` profiles.
 

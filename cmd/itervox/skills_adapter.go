@@ -202,7 +202,8 @@ func (a *orchestratorAdapter) AnalyticsRecommendations() []skills.Recommendation
 //
 // Phase-1 supports a focused subset:
 //   - "edit-yaml" with target "agent.profiles.<name>.enabled" → disables the
-//     profile in WORKFLOW.md by calling UpsertProfile with Enabled=false.
+//     profile by calling UpsertProfile with Enabled=false (which saves the
+//     profiles to the settings file, like the Agents page).
 //     Used by UNUSED_PROFILE (T-96).
 //
 // "remove-mcp" (DUPLICATE_MCP) is intentionally rejected here for stale

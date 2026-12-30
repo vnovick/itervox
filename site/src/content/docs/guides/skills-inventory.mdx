@@ -56,7 +56,7 @@ The **Commands** tile lists every slash command the inventory carries, per provi
 
 </Steps>
 
-**Disable profile** is non-destructive: it sets the profile's `enabled: false` in `WORKFLOW.md` and queues a re-scan. See [One-click fixes](#one-click-fixes) for why the other recommendations are advisory.
+**Disable profile** is non-destructive: it sets the profile's `enabled: false` (saved like the Agents page saves a profile, to `.itervox/settings.jsonc`) and queues a re-scan. See [One-click fixes](#one-click-fixes) for why the other recommendations are advisory.
 
 ## See what runs actually used
 
@@ -148,7 +148,7 @@ Eleven rules run against the inventory the moment a scan completes:
 |---|---|---|
 | `DUPLICATE_SKILL` | info | Same skill name in multiple scopes (e.g. project AND user) |
 | `DUPLICATE_MCP` | warn | Same MCP server `command` or `url` registered in multiple settings files |
-| `UNUSED_PROFILE` | info | Profile defined in `WORKFLOW.md` but absent from recent dispatch history |
+| `UNUSED_PROFILE` | info | Profile defined in the config but absent from recent dispatch history |
 | `BLOATED_PROFILE` | warn | Inventory carries more than 20 MCP servers or more than 15 skills, and every profile inherits that surface |
 | `LARGE_CONTEXT` | warn | Estimated profile context cost exceeds the default 50K-token threshold |
 | `INSTRUCTION_SHADOWING` | info | Same instruction filename for the same provider in multiple scopes |
@@ -203,7 +203,7 @@ The Recommendations panel shows a fix button when the analyzer attaches a `Fix` 
 
 | Rule | Fix label | Status |
 |---|---|---|
-| `UNUSED_PROFILE` | **Disable profile** | **Working.** Non-destructive: it calls `UpsertProfile` with `Enabled: false` in `WORKFLOW.md` and queues a re-scan. Covered by backend and UI mutation tests. |
+| `UNUSED_PROFILE` | **Disable profile** | **Working.** Non-destructive: it calls `UpsertProfile` with `Enabled: false`, which saves the profiles to `.itervox/settings.jsonc`, and queues a re-scan. Covered by backend and UI mutation tests. |
 | `DUPLICATE_MCP` | — | Advisory only. The analyzer emits no `Fix`, because the backend rejects `remove-mcp` until four safety guards exist (flock, backup, structured edit, per-call confirm). Editing your `~/.claude/settings.json` from a long-running daemon is high-risk. |
 | `DUPLICATE_SKILL`, `BLOATED_PROFILE`, `LARGE_CONTEXT`, `INSTRUCTION_SHADOWING`, `ORPHAN_MCP` | — | Advisory only. The recommendation explains the issue and points at the file; the edit is yours. |
 | All runtime recommendations | — | Advisory only: `HIGH_COST_LOW_USAGE`, `HOOK_STORM`, `CONFIGURED_NOT_LOADED` and `LOADED_NOT_CONFIGURED` have no `Fix`. |

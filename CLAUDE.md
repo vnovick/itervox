@@ -8,11 +8,14 @@ It polls Linear, GitHub Issues or local Markdown issue files (`tracker.kind: loc
 provides a live Kanban web dashboard (React/Vite) and terminal client commands
 (`itervox watch`, a read-only live panel, and the quick actions) over its API.
 
-Config lives in one `WORKFLOW.md` file per project (YAML front matter +
-Liquid prompt template). Since #129 the `agent`, `polling`, `workspace` and
-`server` sections can also come from JSONC settings layers
-(`~/.itervox/settings.jsonc` < `.itervox/settings.jsonc` < `WORKFLOW.md`),
-merged in `config.Load` (`internal/config/layers.go`); `itervox config show`
+Config lives in JSONC settings layers (`~/.itervox/settings.jsonc` <
+`WORKFLOW.md` front matter < `.itervox/settings.jsonc` <
+`.itervox/settings.local.jsonc`), merged in `config.Load`
+(`internal/config/layers.go`), plus a Liquid prompt template: `WORKFLOW.md`'s
+body, or the Markdown file `agent.prompt_file` names. Every section is a
+settings section; `WORKFLOW.md` (the format Itervox started from, OpenAI
+Symphony's) still holds the schema line and is read when present
+(docs/design/settings-only.md plans making it optional). `itervox config show`
 explains where each value came from. The binary is a single static Go
 executable.
 
@@ -293,6 +296,22 @@ only the event loop mutates them.
   `tracker.assignee`/`team`/`labels` are load-time fields, and the dashboard
   scope card changes the client's runtime scope
   (`SetScope`/`SetProjectFilter`), so there is no new `cfgMu` field.
+- **GitHub project mode** (`tracker.github_project`, load-time, NOT in the
+  cfgMu allowlist) is tracker adapter state, not `State`: the GitHub client
+  (`internal/tracker/github/project.go`) reads and writes states as a
+  Projects v2 board's single-select status through the REST projectsV2
+  endpoints, keeps the board's field, issue→item map and last listing under
+  its own lock (the listing is reused 15 s by list reads, dropped by its own
+  writes, and one listing in flight is shared; reads by ID ask the item
+  now), reports an issue's UpdatedAt as the later of the issue's and its
+  item's updated_at (a card move is an update: the outbox's
+  superseded_by_tracker rule and the store compare it), offers no filter
+  conditions (a saved filter is refused) and refuses CreateScopedIssue,
+  treats a closed issue as terminal whatever its card says, never
+  returns tracker.ErrNotFound for a 404 from the project's own endpoints
+  (that reads as the issue being deleted), and reports
+  `tracker.IncrementalAvailability` false, so the tracker store and the
+  local issue sync (`tracker.IncrementalOn`) do full reads.
 - `CronCursors` (#176) is the per-cron-rule `filter.limit` rotation cursor
   (automation ID → last identifier served). A limited cron tick is handed to
   the loop whole (`EventDispatchCronBatch`); the loop selects, skips issues
@@ -622,8 +641,8 @@ only the event loop mutates them.
 - **Policy fingerprint / policy changes** (approval integrity,
   `internal/orchestrator/policy_fingerprint.go`, `policy_alert.go`):
   `startRun` records on the run handle hashes of the governing files
-  (WORKFLOW.md, settings and rules layers, playbooks, `.itervox/agents/**`,
-  the profile's SOUL/INSTRUCTIONS, `.referee.yml`) and of the profile's
+  (WORKFLOW.md, `agent.prompt_file`, settings and rules layers, playbooks,
+  `.itervox/agents/**`, the profile's SOUL/INSTRUCTIONS, `.referee.yml`) and of the profile's
   push/isolation/permission/actions/command/guardrails/lanes (hashes only);
   the worker recomputes it in `deliverExit` (off the loop) and the exit
   carries the changed names (`RunEntry.PolicyChanged` →
@@ -913,7 +932,7 @@ self-merge (PATH shims for `git`, `gh`, `glab`), and a human approval for
   its head is `LowerSHA` (then merged with `--match-head-commit`);
   everything else keeps the issue's `PushLanes` record (a split's pipeline
   files when the issue has none: fail closed). PR detection
-  (`prdetector.Detect` with a skip) never continues a lower branch as the issue's
+  (`prdetector.DetectInRepo` with a skip) never continues a lower branch as the issue's
   PR. An agent's own pushes are never split
   (`config.StackSplitIgnoredReason` → startup warning).
 - **Lane reasons and the Lanes view.** The audit rules (`referee audit`'s
@@ -1016,16 +1035,48 @@ front-matter key is reported as a conflict.
 
 - **Layered sections** (`config.LayeredSections`): `agent`, `automations`
   (a list section, `config.ListSections`: a file sets the whole list),
-  `dependencies`, `hooks`, `hub`, `knowledge`, `memory`, `needs_person`
-  (#387), `packs` and `pr_lanes` (#389; list sections too), `polling`,
-  `related`, `server`, `tracker`, `workspace`.
+  `dependencies`, `guardrails`, `hooks`, `hub`, `knowledge`, `memory`,
+  `needs_person` (#387), `packs` and `pr_lanes` (#389; list sections too),
+  `polling`, `pr_events`, `related`, `server`, `sessions`, `tracker`,
+  `workspace`. `config.projectOnlyKeys` (`guardrails`,
+  `sessions.terminal_write`, `sessions.tmux_control`) are refused in the user
+  layer (`checkProjectOnlyKeys`, in Load and Explain, and
+  `config.CheckUserSettings` after `itervox config set --user`, which has no
+  project load outside a project): its values reach every project.
   Every key the loader reads in them has a `config.SettingFields` entry (the
   published schema and the Settings page come from it; the schema tests fail
   otherwise — regenerate with `make settings-schema`).
-- **WORKFLOW.md holds the prompt** (its body), the schema marker, the
-  non-layered sections, and `config.FrontMatterKeptKeys` (`agent.profiles`,
-  `agent.available_models`, `agent.reviewer_prompt`), which their editors write
-  there. Front-matter keys still apply; `config.Load` reports them in
+- **WORKFLOW.md holds the prompt** (its body, unless `agent.prompt_file`
+  names a Markdown file: `config.loadPromptFile`, watched by the config
+  watcher, in the policy fingerprint, `IsolationInputs.PromptFile` and the
+  default human lane, `config.DefaultHumanLaneFor`), the
+  schema marker, and `config.FrontMatterKeptKeys` (only the legacy
+  `agent.reviewer_prompt`). `agent.profiles` and `agent.available_models` are
+  settings keys. The profile save/delete and quickstart's `local` profile
+  write `agent.profiles` to the PROJECT file only (`persistProjectAndLocal`,
+  cmd/itervox/profiles_project.go): the map comes from WORKFLOW.md and the
+  project file (`projectProfileSet`), never the running config; only the
+  form fields whose normalized value changed are applied, a built-in
+  profile's filled-in defaults are written out (`profileEntryFor`), and the
+  automations, reviewer and deps analyzer that name the profile are
+  rewritten in each project-level file's own value (`profileRefSettings`: a
+  reference to a profile that is gone or disabled is removed, the team file
+  never changes because of the local or user file, and the prompt files are
+  written only after every check). Refused, never overwritten: a profile the
+  local or user file declares, a changed field one of them sets, a profile
+  no file holds, a reference only the user file makes, a legacy `schedules`
+  section or an `agent.reviewer_profiles` list (load-time, not a cfgMu field)
+  naming the profile; a user-file value a removed reference uncovers, naming
+  a profile the project lacks, is hidden by the local file (the reviewer as
+  config.Load reads it, a reviewer_profiles list's first entry included:
+  `effectiveReviewer`). The running
+  reviewer, auto_review and deps analyzer are then read back from the files
+  (`followSavedReferences`; by name where the files do not load: a written
+  save never fails). `itervox models refresh` writes the
+  layer holding the list. `workflow.ProfilesSetting` is a profile's settings
+  form; there is no WORKFLOW.md profiles writer. Readers that need only the
+  merged settings use `config.MergedSettings` (no prompt file read;
+  `MergedFrontMatter` adds the prompt for export). Front-matter keys still apply; `config.Load` reports them in
   `cfg.FrontMatter` (deprecated keys, and conflicts with a settings file), which
   `itervox doctor` and the startup log (`logFrontMatterReport`, once per process)
   print. Do not add a new layered key that only WORKFLOW.md can hold.
@@ -1142,7 +1193,8 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   `instructions_file`, typically `.itervox/agents/<name>/SOUL.md` and
   `.itervox/agents/<name>/INSTRUCTIONS.md`.
 - **Prompt assembly order** at dispatch time: the per-issue Liquid prompt
-  template (WORKFLOW.md body, or `agent.reviewer_prompt` for a reviewer) and
+  template (WORKFLOW.md body or `agent.prompt_file`'s content, or
+  `agent.reviewer_prompt` for a reviewer) and
   the daemon's blocks (reply envelope, handoffs, run context), then the
   profile tail `profilePromptTail` shares with the eval composer: `## Rules`
   → `## Memory` (#202) → SOUL.md → INSTRUCTIONS.md → `## Playbook: <name>`
@@ -1296,7 +1348,50 @@ Profile content does NOT live in `WORKFLOW.md`. As of v0.2.0:
   like `agents/` (`itervox init` adds the `!.itervox/issues/` carve-out). The
   directory is the source of truth: `internal/tracker/local` rescans it on
   every call, serves a malformed file's last good version and never writes
-  to it until it parses.
+  to it until it parses (a file with a git conflict that starts outside a
+  code fence counts as malformed, even when it parses — erring toward a
+  conflict; Itervox escapes a
+  `<<<<<<<` line in text it writes, like the comment structure, so its own
+  writes never do). Written so git merges it:
+  a comment Itervox writes (CreateComment, the sync) is a file of its own in
+  `<identifier>.comments/` (one per comment, never rewritten; read only as a
+  regular file, ≤ 1 MiB; written through an `os.Root` of the folder, never
+  into a comment folder that is a symlink or a file), never an edit of the
+  issue file; comments are ordered by `commentOrder` (the file's in file
+  order, each comment file after the file comments it follows: CreateComment
+  records how many there were, `follows:`, so a reply added below a question
+  in the file comes after it; any other comment file by time), the same for
+  the issue and the sync; a sync apply is all or nothing (comments first,
+  then fields; a failure removes, by name, only the comment files it wrote),
+  and a pulled issue's file is written after its comments (its comment folder
+  holds the number meanwhile, and no read serves it half made); a comment
+  file that names no time keeps its first modification time while running,
+  and the sync identifies it by its file name; text is written with LF
+  line endings, as it is read; no write stamps `updated:`
+  (one left by an earlier version is dropped at the next write; UpdatedAt is
+  the newest of the file's mtime and its comments); a new identifier is past
+  every number any comment folder or any ref git knows has (`git log --all`
+  over the folder through gitexec, run before taking the tracker's lock,
+  cached 30 s, never for a caller that gave up; a failure keeps the last
+  good answer). Watch watches each comment folder on Linux only (kqueue
+  holds a descriptor per file in a watched folder; on Windows fsnotify's
+  Add waits for its reader goroutine, which can be blocked handing the
+  watch goroutine an event), and drops a folder's watch on its
+  Remove/Rename event (a checkout makes it again, maybe with the same
+  inode number); elsewhere the safety-net rescan finds outside comment
+  files. A batch of comment writes releases the tracker's lock between
+  files (each costs a sync to disk). Comments under the file's
+  `## Comments` heading are still read and kept.
+  `parent:` is a sub-issue link (never a blocker) the local tracker writes
+  from NewIssue.ParentID / FollowUpParent and reads in FetchIssueFamily
+  (fails closed on a missing parent or any file that does not parse; a
+  parent and a blocker reference resolve through one case-insensitive
+  lookup, `lookupLocked`);
+  `assignee:` carries domain.Issue.Assignees, and `tracker.assignee`
+  (load-time, NOT in the cfgMu allowlist) narrows the local lists, never a
+  read by ID, and is the assignee of New task's task (either choice:
+  tracker.NewIssue.OperatorTask) and of an issue the sync pulls
+  (`ownAssignees`); an agent's issue and a split's stay unassigned (#182).
 
 When editing migration or schema-validation code, expect tests under
 `cmd/itervox/init_migrate.go`/`init.go` and `internal/config/validate*.go` to

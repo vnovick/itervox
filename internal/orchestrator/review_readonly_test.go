@@ -394,12 +394,13 @@ func TestOrchestratorNeverPushesForAReviewer(t *testing.T) {
 	ghDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(ghDir, "gh"), []byte(`#!/bin/sh
 case "$*" in
-  "pr view `+prURL+` --json state,headRefName,body,isDraft,title") echo '{"state":"OPEN","headRefName":"itervox/eng-1","body":"","isDraft":false}' ;;
+  "pr view `+prURL+` --json state,headRefName,body,isDraft,title,isCrossRepository") echo '{"state":"OPEN","headRefName":"itervox/eng-1","body":"","isDraft":false}' ;;
 esac
 `), 0o755))
 	t.Setenv("PATH", ghDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	cfg := baseConfig()
+	cfg.WorkflowPath = githubWorkflowPath(t, "o/r") // the PR links are this repository's (#398)
 	cfg.Polling.IntervalMs = 50
 	cfg.Tracker.WorkingState = "In Progress"
 	cfg.Tracker.CompletionState = "In Review"

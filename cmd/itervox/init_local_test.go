@@ -60,6 +60,30 @@ func TestInitLocalTrackerWorkflow(t *testing.T) {
 	assert.Equal(t, "Todo", is.State, "a second init never overwrites the issue")
 }
 
+// TestLocalAssigneeReachesTheDaemonsTracker: tracker.assignee in the config
+// is the local tracker the daemon builds narrowing its lists to that
+// person's issue files.
+func TestLocalAssigneeReachesTheDaemonsTracker(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "WORKFLOW.md")
+	require.NoError(t, os.WriteFile(path, []byte("---\nitervox_schema_version: 2\ntracker:\n  kind: local\n  assignee: alex\n"+
+		"  active_states: [Todo]\n  terminal_states: [Done]\n---\n\nPrompt.\n"), 0o644))
+	issues := filepath.Join(dir, ".itervox", "issues")
+	require.NoError(t, os.MkdirAll(issues, 0o755))
+	for name, who := range map[string]string{"ITX-1.md": "alex", "ITX-2.md": "bo"} {
+		require.NoError(t, os.WriteFile(filepath.Join(issues, name), []byte("---\ntitle: T\nstate: Todo\nassignee: "+who+"\n---\n"), 0o644))
+	}
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	require.NoError(t, config.ValidateDispatch(cfg))
+	tr, err := buildTracker(cfg)
+	require.NoError(t, err)
+	got, err := tr.FetchCandidateIssues(context.Background())
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "ITX-1", got[0].Identifier)
+}
+
 // TestLocalTrackerConfigValidation (#85): local needs no api_key, and a set
 // project_slug must be a usable identifier prefix.
 func TestLocalTrackerConfigValidation(t *testing.T) {
@@ -103,6 +127,8 @@ func TestLocalIssuesAreCommittable(t *testing.T) {
 	seedLocalIssues(filepath.Join(dir, ".itervox", "issues"), &bytes.Buffer{})
 	require.NoError(t, finalizeItervoxGitignore(filepath.Join(dir, ".itervox")))
 	assert.False(t, gitPathIgnored(t, dir, ".itervox/issues/ITX-1.md"))
+	assert.False(t, gitPathIgnored(t, dir, ".itervox/issues/ITX-1.comments/20261009T120500.000Z-itervox-3f9a1c.md"),
+		"comment files are committed with their issue")
 	assert.True(t, gitPathIgnored(t, dir, ".itervox/.env"), "runtime files stay ignored")
 }
 

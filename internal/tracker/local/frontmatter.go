@@ -66,6 +66,17 @@ func (f issueFile) patchFront() (string, bool) {
 	}
 	setList("labels", f.Labels, old.Labels)
 	setList("blocked_by", f.BlockedBy, old.BlockedBy)
+	setStr("parent", f.Parent, old.Parent)
+	if !slices.Equal(f.Assignees, old.Assignees) {
+		switch len(f.Assignees) {
+		case 0:
+			removeKey(m, "assignee")
+		case 1:
+			setKey(m, "assignee", encodeNode(f.Assignees[0]))
+		default:
+			setKey(m, "assignee", flowSeq(f.Assignees))
+		}
+	}
 	setStr("branch", f.Branch, old.Branch)
 	setTime := func(key string, want, was *time.Time) {
 		if timesEqual(want, was) {
@@ -134,6 +145,9 @@ func parseFrontValues(front string) (issueFile, error) {
 	}
 	f.Labels, _ = listKey(raw, "labels")
 	f.BlockedBy, _ = listKey(raw, "blocked_by")
+	f.Parent, _ = stringKey(raw, "parent")
+	f.Parent = strings.TrimSpace(f.Parent)
+	f.Assignees, _ = listKey(raw, "assignee")
 	f.Branch, _ = stringKey(raw, "branch")
 	f.Remote, _ = stringKey(raw, "remote")
 	f.Remote = strings.TrimSpace(f.Remote)

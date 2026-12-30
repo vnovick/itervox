@@ -14,10 +14,10 @@ func SanitizeKey(identifier string) string {
 	return unsafeRe.ReplaceAllString(identifier, "_")
 }
 
-// WorkspacePath returns the absolute path for the given identifier under root.
-// The identifier is sanitized before joining.
+// WorkspacePath returns the absolute path for the given identifier under
+// root: <root>/<DirName(identifier)>.
 func WorkspacePath(root, identifier string) string { //nolint:revive
-	return filepath.Join(root, SanitizeKey(identifier))
+	return filepath.Join(root, DirName(identifier))
 }
 
 // AssertContained verifies that path is strictly contained within root using

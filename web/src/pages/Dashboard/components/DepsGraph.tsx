@@ -525,7 +525,7 @@ function DepsToolbar({
 
   let disabledReason = '';
   if (profileMissing) {
-    disabledReason = 'Set agent.deps_analyzer_profile in WORKFLOW.md to enable.';
+    disabledReason = 'Set agent.deps_analyzer_profile in your settings to enable.';
   } else if (profileUnknown) {
     disabledReason = `Profile "${selectedProfile}" is not defined in agent.profiles.`;
   } else if (profileDisabled) {

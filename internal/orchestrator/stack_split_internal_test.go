@@ -195,7 +195,7 @@ func TestDetectIssuePRSkipsStackSplitLowerBranch(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o755))
 			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			desc := "Continue " + prURL
-			pr := detectIssuePR(context.Background(), domain.Issue{ID: "id1", Identifier: "ENG-1", Description: &desc}, "eng-1-fix")
+			pr := detectIssuePR(context.Background(), domain.Issue{ID: "id1", Identifier: "ENG-1", Description: &desc}, "eng-1-fix", "o/r")
 			if !tc.want {
 				assert.Nil(t, pr, "the split's lower PR is never the issue's working PR")
 				return

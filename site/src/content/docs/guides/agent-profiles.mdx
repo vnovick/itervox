@@ -19,7 +19,7 @@ A *profile* is a named agent setup: the CLI and model it runs, its prompt files,
 />
 
 <Aside type="tip" title="In short">
-- **You need** a project with a `WORKFLOW.md` (`itervox init` writes one). Profiles live under `agent.profiles` in it, and each profile's text lives in `.itervox/agents/<name>/SOUL.md` and `INSTRUCTIONS.md`.
+- **You need** a project with a `WORKFLOW.md` (`itervox init` writes one). Profiles live under `agent.profiles` in `.itervox/settings.jsonc` (a copy in `WORKFLOW.md`'s front matter still works), and each profile's text lives in `.itervox/agents/<name>/SOUL.md` and `INSTRUCTIONS.md`.
 - **Find it** on the dashboard's **Agents** page, or edit the files by hand.
 - **Remember:** a profile's files are always added to its runs' prompts, and its agent can only use the daemon actions you allow.
 </Aside>
@@ -56,35 +56,40 @@ A *profile* is a named agent setup: the CLI and model it runs, its prompt files,
 To change a profile later, click **Edit** on its row, then **Save Changes**. **Deactivate** and **Activate** switch it off and on. **Delete** asks **Delete?** first; click **Yes** to remove it.
 
 </TabItem>
-<TabItem label="WORKFLOW.md">
+<TabItem label="Settings file">
 
 <Steps>
 
-1. Add the profile under `agent.profiles` in `WORKFLOW.md`'s front matter:
+1. Add the profile under `agent.profiles` in `.itervox/settings.jsonc`:
 
-   ```yaml
-   agent:
-     command: claude
-     max_concurrent_agents: 5
-     max_turns: 20
+   ```jsonc
+   {
+     "agent": {
+       "command": "claude",
+       "max_concurrent_agents": 5,
+       "max_turns": 20,
 
-     profiles:
-       backend:
-         command: claude --model claude-opus-4-6
-         soul_file: .itervox/agents/backend/SOUL.md
-         instructions_file: .itervox/agents/backend/INSTRUCTIONS.md
-
-       frontend:
-         command: claude --model claude-sonnet-4-6
-         soul_file: .itervox/agents/frontend/SOUL.md
-         instructions_file: .itervox/agents/frontend/INSTRUCTIONS.md
-
-       qa:
-         command: claude --model claude-sonnet-4-6
-         enabled: true
-         allowed_actions: [comment, move_state]
-         soul_file: .itervox/agents/qa/SOUL.md
-         instructions_file: .itervox/agents/qa/INSTRUCTIONS.md
+       "profiles": {
+         "backend": {
+           "command": "claude --model claude-opus-4-6",
+           "soul_file": ".itervox/agents/backend/SOUL.md",
+           "instructions_file": ".itervox/agents/backend/INSTRUCTIONS.md"
+         },
+         "frontend": {
+           "command": "claude --model claude-sonnet-4-6",
+           "soul_file": ".itervox/agents/frontend/SOUL.md",
+           "instructions_file": ".itervox/agents/frontend/INSTRUCTIONS.md"
+         },
+         "qa": {
+           "command": "claude --model claude-sonnet-4-6",
+           "enabled": true,
+           "allowed_actions": ["comment", "move_state"],
+           "soul_file": ".itervox/agents/qa/SOUL.md",
+           "instructions_file": ".itervox/agents/qa/INSTRUCTIONS.md"
+         }
+       }
+     }
+   }
    ```
 
 2. Write the two files the profile points at:
@@ -109,18 +114,18 @@ To change a profile later, click **Edit** on its row, then **Save Changes**. **D
    - Focus on Go, APIs, database code, and regression tests.
    ```
 
-3. Save. A running daemon reloads when `WORKFLOW.md` changes.
+3. Save. A running daemon reloads when the settings file changes.
 
 </Steps>
 
-Every field is in [Settings](#settings) below. Profiles stay in `WORKFLOW.md`; the other `agent` keys in this example (`command`, `max_concurrent_agents`, `max_turns`) still apply there but belong in `.itervox/settings.jsonc` (see [Move your settings](/guides/settings-migration/)).
+Every field is in [Settings](#settings) below. The same keys still work under `agent` in `WORKFLOW.md`'s front matter; `itervox init --update` moves them to the settings file (see [Move your settings](/guides/settings-migration/)).
 
 </TabItem>
 </Tabs>
 
 <GuideVideo name="agent-profiles/create-an-agent-profile" title="Create an agent profile" caption="Add a profile on the Agents page: backend, model, the daemon actions it may use, and its SOUL.md and INSTRUCTIONS.md." />
 
-Saving a profile from the dashboard needs an admin token. Editing a schema `2` profile writes its `SOUL.md` and `INSTRUCTIONS.md` files separately; the old inline `prompt` field is compatibility-only. A profile that comes from an enabled [pack](/guides/packs/) cannot be edited or deleted there: override it with a project profile of the same name in `WORKFLOW.md`, or disable the pack.
+Saving a profile from the dashboard needs an admin token. It writes `agent.profiles` to `.itervox/settings.jsonc` (never the gitignored local file: profiles are the team's), changing only the fields you edited, and takes it out of `WORKFLOW.md`. A rename, delete or disable updates the reviewer, the dependency analyzer and the automations that name the profile in each settings file that names it; a reference to a profile that is gone or disabled is removed. A profile an `agent.reviewer_profiles` list names is removed from the list by hand first. What another file decides is edited there: the page refuses to delete, rename or edit a profile the local or user settings file declares, or to change a field one of them sets for it. Editing a schema `2` profile writes its `SOUL.md` and `INSTRUCTIONS.md` files separately; the old inline `prompt` field is compatibility-only. A profile that comes from an enabled [pack](/guides/packs/) cannot be edited or deleted there: override it with a project profile of the same name in `.itervox/settings.jsonc`, or disable the pack.
 
 ### What a profile row shows
 
@@ -262,24 +267,29 @@ The actions, as `allowed_actions` names them:
 - `research` (**Research related work**): search and read this project's other issues, plans, handoffs, pull requests, memory and answered questions mid-run (read-only; see [Research other issues mid-run](#research-other-issues-mid-run)).
 - `suggest_input` (**Draft an answer**): attach a drafted answer, with the items it relied on, to the issue's waiting question for a person to send, edit or replace. It never answers the question or resumes the run (see [The manager](/guides/manager/)).
 
-In `WORKFLOW.md`:
+In `.itervox/settings.jsonc`:
 
-```yaml
-agent:
-  profiles:
-    input-responder:
-      command: claude --model claude-sonnet-4-6
-      soul_file: .itervox/agents/input-responder/SOUL.md
-      instructions_file: .itervox/agents/input-responder/INSTRUCTIONS.md
-      allowed_actions: [comment, provide_input]
-
-    qa:
-      command: claude --model claude-sonnet-4-6
-      soul_file: .itervox/agents/qa/SOUL.md
-      instructions_file: .itervox/agents/qa/INSTRUCTIONS.md
-      allowed_actions: [comment, create_issue, move_state]
-      create_issue_state: Todo
-      create_issue_labels: [repo:web]
+```jsonc
+{
+  "agent": {
+    "profiles": {
+      "input-responder": {
+        "command": "claude --model claude-sonnet-4-6",
+        "soul_file": ".itervox/agents/input-responder/SOUL.md",
+        "instructions_file": ".itervox/agents/input-responder/INSTRUCTIONS.md",
+        "allowed_actions": ["comment", "provide_input"]
+      },
+      "qa": {
+        "command": "claude --model claude-sonnet-4-6",
+        "soul_file": ".itervox/agents/qa/SOUL.md",
+        "instructions_file": ".itervox/agents/qa/INSTRUCTIONS.md",
+        "allowed_actions": ["comment", "create_issue", "move_state"],
+        "create_issue_state": "Todo",
+        "create_issue_labels": ["repo:web"]
+      }
+    }
+  }
+}
 ```
 
 These permissions do **not** give the agent arbitrary shell or tracker access. They only let the daemon mint short-lived per-run bearer grants for the matching `/api/v1/agent-actions/*` routes. This is what powers automation helpers that comment on the issue, move it back to `Todo`, create a follow-up issue, or resume a blocked run with `provide_input`.
@@ -311,6 +321,32 @@ Granting `merge_pr` does not mean "the agent can merge anything". Every merge re
 4. **All required CI checks pass.** `gh pr checks --required` must exit clean; failing or pending required checks refuse with `checks_failed:<excerpt>`. A repository with no required checks is refused too (`unarmed_gate`), unless you set `agent.allow_unchecked_merge: true`, which merges anyway and logs a warning.
 5. **Valid strategy.** One of `squash` (default), `rebase`, or `merge`, taken from the request or `agent.merge_strategy`. The merge runs with `--delete-branch`.
 6. **Lanes allow it.** This is checked first, before any `gh` call. If the issue's agent pushes changed files in [`guardrails.lanes.human`](/guides/guardrails/#lanes) (CI workflows and config), the merge refuses with `lane_human:`, because merging a pipeline change is a human's job. If they changed `guardrails.lanes.second_opinion` files, it refuses with `lane_second_opinion:` until a reviewer on a different backend than the writer's has approved, after the last such push.
+
+### Stacked pull requests into a stack root
+
+With [`dependencies.stacked_prs`](/configuration/#dependencies), a parent split into a chain of sub-issues gives a chain of pull requests, each based on its blocker's branch. A common way to land such a chain is a **stack root**: the first sub-issue's pull request targets the default branch and a person reviews it once; every later layer merges into the root's branch, in order, and only the root ever reaches the default branch. `agent.merge_pr` lets a merge profile do the layers' part, and only that:
+
+```jsonc
+"agent": {
+  "merge_pr": {
+    "allowed_bases": ["stack/*"],     // never merge into any other base
+    "blockers_first": true,           // a layer waits for the layer below it
+    "same_parent": true,              // only into a branch of this stack
+    "required_checks": ["build", "lint"] // stack branches have no required checks
+  }
+}
+```
+
+Each key adds one condition to [the gate](#what-gates-a-merge_pr-merge); none set, `merge_pr` behaves exactly as before.
+
+- **`allowed_bases`**: globs over the base branch name (`*` stops at `/`, so `stack/*` matches `stack/eng-12` but not `stack/a/b`). A pull request whose base matches none is refused with `base_not_allowed:<base>`, asked before anything else, so the daemon's login merging past the default branch's rules is never a way in. The base is read once more right before `gh pr merge`, and a pull request retargeted in between is refused; `gh pr merge` cannot pin a base, so only a retarget during the merge call itself is not caught. Empty: any base.
+- **`blockers_first`**: the issue's blockers are read from the tracker when the merge is asked for, with a read that returns every blocker or fails (a relation list with another page, any error in the answer, a blocker without a state: refused with `blocker_unknown`; so is a GitHub blocker in another repository, whose state cannot be read). A tracker without that read refuses every such merge. A blocker with an open pull request refuses the merge with `blocker_open:<identifier> #<pr>`; its pull requests are the ones open on its branch on the forge (under any name the tracker or the daemon gives it) and the ones its runs recorded; a merged one counts only from this repository (never a fork's pull request from a branch of the same name) on `itervox/<identifier>`, or when the daemon itself opened it for that blocker on `itervox/<identifier>`, still on that head, and gh reports it is this repository's and not a fork's (otherwise `blocker_unknown`). A pull request link found in an issue's text is followed only when it is this project's repository's (read from `workspace.clone_url`, the origin remote of the repository at `workspace.root` or beside WORKFLOW.md, else the URL `gh repo view` reports, which must be on github.com: a GitHub Enterprise repository counts as unknown); while the repository cannot be read, no such link is followed (the daemon logs why once and reads again after a minute). Other names for its branch and pull requests merely found in agent output or issue text can only refuse. A blocker with no merged pull request counts as open unless it is in a terminal state. Once the blocker's pull request is merged, the layer merges.
+- **`same_parent`**: the base must be the branch of the issue's parent or of another sub-issue of that parent (Linear sub-issues, GitHub sub-issues, a local issue file's `parent:`), read from the tracker when the merge is asked for; a branch is the one its worktree uses (the tracker's branch name, else `itervox/<identifier>`). Any other base is refused with `base_outside_parent:<base>`, and so is an issue with no parent. With local issue files, a parent whose file is missing, or any issue file in the folder that does not parse, refuses with `parent_unknown`.
+- **`required_checks`**: a stack branch usually has no required checks (a ruleset with them would also refuse the agents' own pushes), so `gh pr checks --required` reports none and `merge_pr` would refuse with `unarmed_gate`. With names listed, the gate reads the check runs and commit statuses of the pull request's current head commit from GitHub's API instead, and refuses while a named check is pending or missing (`checks_pending`) or did not succeed (`checks_failed`; `neutral` and `skipped` are not success). The merge then insists on that head (`gh pr merge --match-head-commit`), so a push after the checks were read is refused by GitHub, not merged unchecked. `agent.allow_unchecked_merge` is not needed. A base with branch-protection checks keeps the usual check; an empty list keeps `unarmed_gate`.
+
+With `blockers_first` or `same_parent` on, the pull request must also be the asking issue's own. Its head must be in this repository (gh reports it is not a fork), and either the daemon itself opened it for this issue (`itervox run`, `push: daemon`, a stack split) on `itervox/<identifier>` and its head is still that branch, or its head is the branch the daemon names for the issue, `itervox/<identifier>`, or a [stack split](/guides/lanes/#stack-split-code-and-pipeline-as-two-pull-requests)'s `-code` / `-pipeline` branch of it. A branch name read from the tracker (on GitHub a comment anyone can write; on Linear the issue's branch name), a branch a run recorded, and a pull request merely found in agent output or the issue's text never count: a layer worked on its Linear branch name passes only if the daemon opened its pull request. Any other pull request is refused with `pr_not_issue:<head>`, since the issue's blockers and parent say nothing about it.
+
+Every condition fails closed: a tracker or forge read that fails, a blocker with no identifier or state, a parent with more sub-issues than one read returns (250), or a check answer that is incomplete or about another commit refuses the merge with `blocker_unknown`, `parent_unknown`, `pr_not_issue` or `checks_unknown` and the reason; it never lets the merge through. The settings are read at startup, from WORKFLOW.md or the settings files, never from anything an agent writes; a malformed value (a string where a list belongs, a bad glob) fails the load. `itervox doctor` warns when `dependencies.stacked_prs` is on and a profile may call `merge_pr` while `allowed_bases` is empty.
 
 ### Research other issues mid-run
 
@@ -384,18 +420,23 @@ Itervox can dispatch a reviewer agent to check PRs before marking issues complet
 
 </Steps>
 
-Or by hand. The profile stays in `WORKFLOW.md`; `reviewer_profile` and `auto_review` belong in `.itervox/settings.jsonc` but still work in the front matter:
+Or by hand, in `.itervox/settings.jsonc` (the same keys still work in `WORKFLOW.md`'s front matter):
 
-```yaml
-agent:
-  reviewer_profile: code-reviewer
-  auto_review: true
-  profiles:
-    code-reviewer:
-      command: claude --model claude-opus-4-6
-      soul_file: .itervox/agents/code-reviewer/SOUL.md
-      instructions_file: .itervox/agents/code-reviewer/INSTRUCTIONS.md
-      allowed_actions: [comment, move_state]
+```jsonc
+{
+  "agent": {
+    "reviewer_profile": "code-reviewer",
+    "auto_review": true,
+    "profiles": {
+      "code-reviewer": {
+        "command": "claude --model claude-opus-4-6",
+        "soul_file": ".itervox/agents/code-reviewer/SOUL.md",
+        "instructions_file": ".itervox/agents/code-reviewer/INSTRUCTIONS.md",
+        "allowed_actions": ["comment", "move_state"]
+      }
+    }
+  }
+}
 ```
 
 Reviewers are **read-only**. A reviewer records a verdict (approve or block, with reasons and line comments) that Itervox posts on the issue, and never commits or pushes. A reviewer that changes the branch is flagged, and its verdict counts as a block. A line comment may carry a `priority` from `P0` (must fix) to `P3` (nit); an approve that holds a `P0` comment counts as a block. For two reviewers on different backends, and the priority scale, see the [cross-review preset](/guides/cross-review/).
@@ -475,7 +516,7 @@ itervox models list
 </TabItem>
 </Tabs>
 
-The refresh queries `/v1/models` with the API keys loaded from `.itervox/.env` (OpenCode and omp models come from `opencode models` and `omp models --json` when those CLIs are installed). It merges the result into `agent.available_models` and writes `WORKFLOW.md` atomically; when a settings file sets `agent.available_models`, it writes that file instead, since it wins. Refreshed backends have their list replaced entirely; backends you did not name keep their entries.
+The refresh queries `/v1/models` with the API keys loaded from `.itervox/.env` (OpenCode and omp models come from `opencode models` and `omp models --json` when those CLIs are installed). It merges the result into `agent.available_models` and writes it atomically to the settings file that already sets the list, else to `.itervox/settings.jsonc`, taking the list out of `WORKFLOW.md`. Refreshed backends have their list replaced entirely; backends you did not name keep their entries.
 
 When to refresh:
 
@@ -559,12 +600,17 @@ It needs `guardrails.enabled` and is refused with `agent.ssh_hosts`. `push` is n
 
 Itervox ships one built-in profile embedded in the binary: **`merge-bot`**. It is the final step of an automated pipeline: it checks that a reviewed PR is safe to land and calls the guarded `merge_pr` action, without you writing its SOUL and INSTRUCTIONS files.
 
-Reference it from `WORKFLOW.md` like any other profile:
+Add it to `agent.profiles` like any other profile:
 
-```yaml
-agent:
-  profiles:
-    merge-bot: {}
+```jsonc
+// .itervox/settings.jsonc
+{
+  "agent": {
+    "profiles": {
+      "merge-bot": {}
+    }
+  }
+}
 ```
 
 When the profile's `soul_file` / `instructions_file` are unset, the daemon uses the embedded `SOUL.md` / `INSTRUCTIONS.md` content. Built-in defaults, applied only when the field is unset:
@@ -734,7 +780,7 @@ Itervox sets `ANTHROPIC_BASE_URL` (Claude Code) or `OPENAI_BASE_URL` (Codex) for
 
 ## Settings
 
-Profiles live in `WORKFLOW.md` under `agent.profiles`, next to `agent.available_models` and `agent.reviewer_prompt`. The other `agent` keys go in `.itervox/settings.jsonc`; set in the `WORKFLOW.md` front matter they still apply but are deprecated. The rest is in the [configuration reference](/configuration/#agent).
+Profiles live in `.itervox/settings.jsonc` under `agent.profiles`, with `agent.available_models` and the other `agent` keys; set in the `WORKFLOW.md` front matter they still apply but are deprecated. Only `agent.reviewer_prompt` stays in `WORKFLOW.md`. The rest is in the [configuration reference](/configuration/#agent).
 
 | Field | Default | Description |
 |---|---|---|
@@ -760,6 +806,7 @@ Profiles live in `WORKFLOW.md` under `agent.profiles`, next to `agent.available_
 | `merge_block_labels` | `["needs-human", "migration", "auth", "feature-flag", "breaking"]` | A PR with any of these labels is never merged by `merge_pr` |
 | `merge_strategy` | `"squash"` | How `merge_pr` merges: `squash`, `rebase` or `merge` |
 | `allow_unchecked_merge` | `false` | `true` lets `merge_pr` merge on a repository with no required checks (a warning is logged) |
+| `merge_pr` | absent | Stack-root conditions for `merge_pr`: `allowed_bases`, `blockers_first`, `same_parent`, `required_checks`. See [Stacked pull requests into a stack root](#stacked-pull-requests-into-a-stack-root) |
 | `push` | `"agent"` | Default push mode for profiles that set none: `agent` or `daemon` (patches only) |
 | `permission_mode` | `""` (bypass) | Default [permission mode](/guides/agent-permissions/) for runs without a profile and profiles that set none: `bypass` or `sandbox` |
 
@@ -814,7 +861,7 @@ Daemon actions work on local workers only. Run that profile locally, or do the s
 
 ### `create-issue --label` is refused with `agent_action_denied`
 
-The label is not in the profile's `create_issue_labels`. Add it there in `WORKFLOW.md`; the dashboard does not edit that list.
+The label is not in the profile's `create_issue_labels`. Add it there in `.itervox/settings.jsonc`; the dashboard does not edit that list.
 
 ## Related
 

@@ -225,7 +225,9 @@ disk; `itervox doctor` enumerates the shipped built-in profile list.
 ### SOUL.md / INSTRUCTIONS.md prompt assembly
 
 Profile content lives in `.itervox/agents/<name>/` and is referenced from
-`WORKFLOW.md` via `agent.profiles.<name>.soul_file` and `instructions_file`.
+the profile (`agent.profiles` in `.itervox/settings.jsonc`, or in
+`WORKFLOW.md`'s front matter) via `agent.profiles.<name>.soul_file` and
+`instructions_file`.
 
 Assembly order at dispatch time (from `internal/orchestrator/worker.go`):
 

@@ -10,9 +10,10 @@ import (
 )
 
 // TestWorkspacePathWindows: workspace paths are joined with Windows
-// separators under a drive-letter root, the identifier sanitized as on Unix.
+// separators under a drive-letter root, the identifier named as on Unix
+// (DirName, #400).
 func TestWorkspacePathWindows(t *testing.T) {
-	if got, want := WorkspacePath(`C:\itervox\ws`, "ENG 1/foo"), `C:\itervox\ws\ENG_1_foo`; got != want {
+	if got, want := WorkspacePath(`C:\itervox\ws`, "ENG 1/foo"), `C:\itervox\ws\__ENG_1_foo.202F`; got != want {
 		t.Fatalf("WorkspacePath = %q, want %q", got, want)
 	}
 	if got, want := BarePath(`C:\itervox\ws`), `C:\itervox\ws\.bare`; got != want {
