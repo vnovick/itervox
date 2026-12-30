@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/vnovick/itervox/internal/agent"
+	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/workflow"
 )
 
@@ -20,8 +21,9 @@ import (
 // its write overwrites that patcher's edit with stale bytes.
 //
 // The overlap is forced, not hoped for. The locked partner is a real
-// workflow.ApplyAndWriteFrontMatter call whose first mutator signals "I
-// hold the lock and have read the file" and then blocks. Only then does the
+// workflow.RemoveFrontMatterKeys call (no keys, the extra mutators only)
+// whose first mutator signals "I hold the lock and have read the file" and
+// then blocks. Only then does the
 // writer under test run. A writer that bypasses the lock completes while
 // the partner is parked and the partner then clobbers it; a writer that
 // takes the lock waits, reads the partner's result, and both edits survive.
@@ -36,6 +38,10 @@ func TestCmdWorkflowWritersSerializeWithLockedPatchers(t *testing.T) {
 		write func(path string) error
 		want  string
 	}{
+		// agent.available_models is a settings key: the refresh writes the
+		// settings file, then takes the key out of WORKFLOW.md under its
+		// lock, so it must still wait for a locked patcher (want is looked
+		// for in both files).
 		{"mergeAvailableModelsIntoWorkflow", func(p string) error {
 			_, err := mergeAvailableModelsIntoWorkflow(p, map[string][]agent.ModelOption{
 				"claude": {{ID: "model-g3", Label: "Model G3"}},
@@ -48,9 +54,8 @@ func TestCmdWorkflowWritersSerializeWithLockedPatchers(t *testing.T) {
 	const trials = 3
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
-			dir := t.TempDir()
 			for i := range trials {
-				f := filepath.Join(dir, fmt.Sprintf("WORKFLOW-%d.md", i))
+				f := filepath.Join(t.TempDir(), fmt.Sprintf("WORKFLOW-%d.md", i))
 				if err := os.WriteFile(f, []byte(fixture), 0o644); err != nil {
 					t.Fatal(err)
 				}
@@ -64,7 +69,7 @@ func TestCmdWorkflowWritersSerializeWithLockedPatchers(t *testing.T) {
 					return front, nil
 				}
 				go func() { // locked partner: read, park, then write
-					partnerDone <- workflow.ApplyAndWriteFrontMatter(f, park,
+					partnerDone <- workflow.RemoveFrontMatterKeys(f, nil, park,
 						replaceFrontLine("  max_concurrent_agents: 1", "  max_concurrent_agents: 7"))
 				}()
 				<-holding
@@ -95,7 +100,8 @@ func TestCmdWorkflowWritersSerializeWithLockedPatchers(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				got := string(data)
+				settingsData, _ := os.ReadFile(config.ProjectSettingsPath(f))
+				got := string(data) + string(settingsData)
 				for _, want := range []string{row.want, "max_concurrent_agents: 7", "Body."} {
 					if !strings.Contains(got, want) {
 						t.Fatalf("trial %d: %q lost — %s did not serialize with the locked patcher (finished while it held the lock: %v)\n%s",

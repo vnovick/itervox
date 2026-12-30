@@ -21,13 +21,13 @@ import (
 // WORKFLOW.md.
 const FrontMatterMovesTo = ".itervox/settings.jsonc"
 
-// FrontMatterKeptKeys are the layered keys that stay in WORKFLOW.md: their
-// editors write them there (the profile editor writes agent.profiles, `itervox
-// models refresh` agent.available_models), and agent.reviewer_prompt is the
-// legacy reviewer template `itervox init --update --force` moves into the
-// reviewer profile's INSTRUCTIONS.md from there. They are neither deprecated
-// nor moved by `itervox init --update` or `itervox import`.
-var FrontMatterKeptKeys = []string{"agent.available_models", "agent.profiles", "agent.reviewer_prompt"}
+// FrontMatterKeptKeys are the layered keys that stay in WORKFLOW.md:
+// agent.reviewer_prompt, the legacy reviewer template `itervox init --update
+// --force` moves into the reviewer profile's INSTRUCTIONS.md from there. It
+// is neither deprecated nor moved by `itervox init --update` or `itervox
+// import`. The profiles and available models are settings like the rest:
+// their editors write the settings file.
+var FrontMatterKeptKeys = []string{"agent.reviewer_prompt"}
 
 // FrontMatterReport is what the loader found in WORKFLOW.md's front matter
 // about the layered sections. Read-only after load.

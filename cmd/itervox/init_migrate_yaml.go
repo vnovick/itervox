@@ -30,7 +30,10 @@ const defaultFrontMatterIndent = 2
 // yields an empty mapping so callers can populate it.
 func parseFrontMatterNode(front string) (doc *yaml.Node, root *yaml.Node, err error) {
 	doc = &yaml.Node{}
-	if err := yaml.Unmarshal([]byte(front), doc); err != nil {
+	// With the newline before the closing "---", as the loader reads it
+	// (workflow.parseFrontMatter): a block scalar that ends the front matter
+	// keeps its final newline, so a rewrite never changes its value.
+	if err := yaml.Unmarshal([]byte(front+"\n"), doc); err != nil {
 		return nil, nil, err
 	}
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {

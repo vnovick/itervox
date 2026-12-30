@@ -11,11 +11,11 @@ interface ModelsCardProps {
 type Backend = ModelsBackend;
 
 /**
- * ModelsCard surfaces the agent.available_models block from WORKFLOW.md and
+ * ModelsCard surfaces the agent.available_models setting and
  * lets the operator refresh it from the Anthropic / OpenAI APIs without
  * leaving the dashboard. Backed by:
  *   GET  /api/v1/settings/models           (read; populated by snapshot)
- *   POST /api/v1/settings/models/refresh   (write; rewrites WORKFLOW.md)
+ *   POST /api/v1/settings/models/refresh   (write; rewrites the settings file)
  *
  * Recommended cadence: after a new Claude/Codex release ships, click
  * Refresh once. The CLI equivalent is `itervox models refresh`.
@@ -59,7 +59,7 @@ export function ModelsCard({
         </Button>
       </div>
       <p className="text-theme-text-secondary text-[13px]">
-        Populated from WORKFLOW.md. Refresh to discover new releases via the Anthropic / OpenAI
+        Populated from your settings. Refresh to discover new releases via the Anthropic / OpenAI
         model APIs and, when installed, <code>opencode models</code> and <code>omp models</code>.
       </p>
 

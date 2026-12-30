@@ -19,7 +19,7 @@ A *profile* is a named agent setup: the CLI and model it runs, its prompt files,
 />
 
 <Aside type="tip" title="In short">
-- **You need** a project with a `WORKFLOW.md` (`itervox init` writes one). Profiles live under `agent.profiles` in it, and each profile's text lives in `.itervox/agents/<name>/SOUL.md` and `INSTRUCTIONS.md`.
+- **You need** a project with a `WORKFLOW.md` (`itervox init` writes one). Profiles live under `agent.profiles` in `.itervox/settings.jsonc` (a copy in `WORKFLOW.md`'s front matter still works), and each profile's text lives in `.itervox/agents/<name>/SOUL.md` and `INSTRUCTIONS.md`.
 - **Find it** on the dashboard's **Agents** page, or edit the files by hand.
 - **Remember:** a profile's files are always added to its runs' prompts, and its agent can only use the daemon actions you allow.
 </Aside>
@@ -56,35 +56,40 @@ A *profile* is a named agent setup: the CLI and model it runs, its prompt files,
 To change a profile later, click **Edit** on its row, then **Save Changes**. **Deactivate** and **Activate** switch it off and on. **Delete** asks **Delete?** first; click **Yes** to remove it.
 
 </TabItem>
-<TabItem label="WORKFLOW.md">
+<TabItem label="Settings file">
 
 <Steps>
 
-1. Add the profile under `agent.profiles` in `WORKFLOW.md`'s front matter:
+1. Add the profile under `agent.profiles` in `.itervox/settings.jsonc`:
 
-   ```yaml
-   agent:
-     command: claude
-     max_concurrent_agents: 5
-     max_turns: 20
+   ```jsonc
+   {
+     "agent": {
+       "command": "claude",
+       "max_concurrent_agents": 5,
+       "max_turns": 20,
 
-     profiles:
-       backend:
-         command: claude --model claude-opus-4-6
-         soul_file: .itervox/agents/backend/SOUL.md
-         instructions_file: .itervox/agents/backend/INSTRUCTIONS.md
-
-       frontend:
-         command: claude --model claude-sonnet-4-6
-         soul_file: .itervox/agents/frontend/SOUL.md
-         instructions_file: .itervox/agents/frontend/INSTRUCTIONS.md
-
-       qa:
-         command: claude --model claude-sonnet-4-6
-         enabled: true
-         allowed_actions: [comment, move_state]
-         soul_file: .itervox/agents/qa/SOUL.md
-         instructions_file: .itervox/agents/qa/INSTRUCTIONS.md
+       "profiles": {
+         "backend": {
+           "command": "claude --model claude-opus-4-6",
+           "soul_file": ".itervox/agents/backend/SOUL.md",
+           "instructions_file": ".itervox/agents/backend/INSTRUCTIONS.md"
+         },
+         "frontend": {
+           "command": "claude --model claude-sonnet-4-6",
+           "soul_file": ".itervox/agents/frontend/SOUL.md",
+           "instructions_file": ".itervox/agents/frontend/INSTRUCTIONS.md"
+         },
+         "qa": {
+           "command": "claude --model claude-sonnet-4-6",
+           "enabled": true,
+           "allowed_actions": ["comment", "move_state"],
+           "soul_file": ".itervox/agents/qa/SOUL.md",
+           "instructions_file": ".itervox/agents/qa/INSTRUCTIONS.md"
+         }
+       }
+     }
+   }
    ```
 
 2. Write the two files the profile points at:
@@ -109,18 +114,18 @@ To change a profile later, click **Edit** on its row, then **Save Changes**. **D
    - Focus on Go, APIs, database code, and regression tests.
    ```
 
-3. Save. A running daemon reloads when `WORKFLOW.md` changes.
+3. Save. A running daemon reloads when the settings file changes.
 
 </Steps>
 
-Every field is in [Settings](#settings) below. Profiles stay in `WORKFLOW.md`; the other `agent` keys in this example (`command`, `max_concurrent_agents`, `max_turns`) still apply there but belong in `.itervox/settings.jsonc` (see [Move your settings](/guides/settings-migration/)).
+Every field is in [Settings](#settings) below. The same keys still work under `agent` in `WORKFLOW.md`'s front matter; `itervox init --update` moves them to the settings file (see [Move your settings](/guides/settings-migration/)).
 
 </TabItem>
 </Tabs>
 
 <GuideVideo name="agent-profiles/create-an-agent-profile" title="Create an agent profile" caption="Add a profile on the Agents page: backend, model, the daemon actions it may use, and its SOUL.md and INSTRUCTIONS.md." />
 
-Saving a profile from the dashboard needs an admin token. Editing a schema `2` profile writes its `SOUL.md` and `INSTRUCTIONS.md` files separately; the old inline `prompt` field is compatibility-only. A profile that comes from an enabled [pack](/guides/packs/) cannot be edited or deleted there: override it with a project profile of the same name in `WORKFLOW.md`, or disable the pack.
+Saving a profile from the dashboard needs an admin token. It writes `agent.profiles` to `.itervox/settings.jsonc` (never the gitignored local file: profiles are the team's), changing only the fields you edited, and takes it out of `WORKFLOW.md`. A rename, delete or disable updates the reviewer, the dependency analyzer and the automations that name the profile in each settings file that names it; a reference to a profile that is gone or disabled is removed. A profile an `agent.reviewer_profiles` list names is removed from the list by hand first. What another file decides is edited there: the page refuses to delete, rename or edit a profile the local or user settings file declares, or to change a field one of them sets for it. Editing a schema `2` profile writes its `SOUL.md` and `INSTRUCTIONS.md` files separately; the old inline `prompt` field is compatibility-only. A profile that comes from an enabled [pack](/guides/packs/) cannot be edited or deleted there: override it with a project profile of the same name in `.itervox/settings.jsonc`, or disable the pack.
 
 ### What a profile row shows
 
@@ -262,24 +267,29 @@ The actions, as `allowed_actions` names them:
 - `research` (**Research related work**): search and read this project's other issues, plans, handoffs, pull requests, memory and answered questions mid-run (read-only; see [Research other issues mid-run](#research-other-issues-mid-run)).
 - `suggest_input` (**Draft an answer**): attach a drafted answer, with the items it relied on, to the issue's waiting question for a person to send, edit or replace. It never answers the question or resumes the run (see [The manager](/guides/manager/)).
 
-In `WORKFLOW.md`:
+In `.itervox/settings.jsonc`:
 
-```yaml
-agent:
-  profiles:
-    input-responder:
-      command: claude --model claude-sonnet-4-6
-      soul_file: .itervox/agents/input-responder/SOUL.md
-      instructions_file: .itervox/agents/input-responder/INSTRUCTIONS.md
-      allowed_actions: [comment, provide_input]
-
-    qa:
-      command: claude --model claude-sonnet-4-6
-      soul_file: .itervox/agents/qa/SOUL.md
-      instructions_file: .itervox/agents/qa/INSTRUCTIONS.md
-      allowed_actions: [comment, create_issue, move_state]
-      create_issue_state: Todo
-      create_issue_labels: [repo:web]
+```jsonc
+{
+  "agent": {
+    "profiles": {
+      "input-responder": {
+        "command": "claude --model claude-sonnet-4-6",
+        "soul_file": ".itervox/agents/input-responder/SOUL.md",
+        "instructions_file": ".itervox/agents/input-responder/INSTRUCTIONS.md",
+        "allowed_actions": ["comment", "provide_input"]
+      },
+      "qa": {
+        "command": "claude --model claude-sonnet-4-6",
+        "soul_file": ".itervox/agents/qa/SOUL.md",
+        "instructions_file": ".itervox/agents/qa/INSTRUCTIONS.md",
+        "allowed_actions": ["comment", "create_issue", "move_state"],
+        "create_issue_state": "Todo",
+        "create_issue_labels": ["repo:web"]
+      }
+    }
+  }
+}
 ```
 
 These permissions do **not** give the agent arbitrary shell or tracker access. They only let the daemon mint short-lived per-run bearer grants for the matching `/api/v1/agent-actions/*` routes. This is what powers automation helpers that comment on the issue, move it back to `Todo`, create a follow-up issue, or resume a blocked run with `provide_input`.
@@ -410,18 +420,23 @@ Itervox can dispatch a reviewer agent to check PRs before marking issues complet
 
 </Steps>
 
-Or by hand. The profile stays in `WORKFLOW.md`; `reviewer_profile` and `auto_review` belong in `.itervox/settings.jsonc` but still work in the front matter:
+Or by hand, in `.itervox/settings.jsonc` (the same keys still work in `WORKFLOW.md`'s front matter):
 
-```yaml
-agent:
-  reviewer_profile: code-reviewer
-  auto_review: true
-  profiles:
-    code-reviewer:
-      command: claude --model claude-opus-4-6
-      soul_file: .itervox/agents/code-reviewer/SOUL.md
-      instructions_file: .itervox/agents/code-reviewer/INSTRUCTIONS.md
-      allowed_actions: [comment, move_state]
+```jsonc
+{
+  "agent": {
+    "reviewer_profile": "code-reviewer",
+    "auto_review": true,
+    "profiles": {
+      "code-reviewer": {
+        "command": "claude --model claude-opus-4-6",
+        "soul_file": ".itervox/agents/code-reviewer/SOUL.md",
+        "instructions_file": ".itervox/agents/code-reviewer/INSTRUCTIONS.md",
+        "allowed_actions": ["comment", "move_state"]
+      }
+    }
+  }
+}
 ```
 
 Reviewers are **read-only**. A reviewer records a verdict (approve or block, with reasons and line comments) that Itervox posts on the issue, and never commits or pushes. A reviewer that changes the branch is flagged, and its verdict counts as a block. A line comment may carry a `priority` from `P0` (must fix) to `P3` (nit); an approve that holds a `P0` comment counts as a block. For two reviewers on different backends, and the priority scale, see the [cross-review preset](/guides/cross-review/).
@@ -501,7 +516,7 @@ itervox models list
 </TabItem>
 </Tabs>
 
-The refresh queries `/v1/models` with the API keys loaded from `.itervox/.env` (OpenCode and omp models come from `opencode models` and `omp models --json` when those CLIs are installed). It merges the result into `agent.available_models` and writes `WORKFLOW.md` atomically; when a settings file sets `agent.available_models`, it writes that file instead, since it wins. Refreshed backends have their list replaced entirely; backends you did not name keep their entries.
+The refresh queries `/v1/models` with the API keys loaded from `.itervox/.env` (OpenCode and omp models come from `opencode models` and `omp models --json` when those CLIs are installed). It merges the result into `agent.available_models` and writes it atomically to the settings file that already sets the list, else to `.itervox/settings.jsonc`, taking the list out of `WORKFLOW.md`. Refreshed backends have their list replaced entirely; backends you did not name keep their entries.
 
 When to refresh:
 
@@ -585,12 +600,17 @@ It needs `guardrails.enabled` and is refused with `agent.ssh_hosts`. `push` is n
 
 Itervox ships one built-in profile embedded in the binary: **`merge-bot`**. It is the final step of an automated pipeline: it checks that a reviewed PR is safe to land and calls the guarded `merge_pr` action, without you writing its SOUL and INSTRUCTIONS files.
 
-Reference it from `WORKFLOW.md` like any other profile:
+Add it to `agent.profiles` like any other profile:
 
-```yaml
-agent:
-  profiles:
-    merge-bot: {}
+```jsonc
+// .itervox/settings.jsonc
+{
+  "agent": {
+    "profiles": {
+      "merge-bot": {}
+    }
+  }
+}
 ```
 
 When the profile's `soul_file` / `instructions_file` are unset, the daemon uses the embedded `SOUL.md` / `INSTRUCTIONS.md` content. Built-in defaults, applied only when the field is unset:
@@ -760,7 +780,7 @@ Itervox sets `ANTHROPIC_BASE_URL` (Claude Code) or `OPENAI_BASE_URL` (Codex) for
 
 ## Settings
 
-Profiles live in `WORKFLOW.md` under `agent.profiles`, next to `agent.available_models` and `agent.reviewer_prompt`. The other `agent` keys go in `.itervox/settings.jsonc`; set in the `WORKFLOW.md` front matter they still apply but are deprecated. The rest is in the [configuration reference](/configuration/#agent).
+Profiles live in `.itervox/settings.jsonc` under `agent.profiles`, with `agent.available_models` and the other `agent` keys; set in the `WORKFLOW.md` front matter they still apply but are deprecated. Only `agent.reviewer_prompt` stays in `WORKFLOW.md`. The rest is in the [configuration reference](/configuration/#agent).
 
 | Field | Default | Description |
 |---|---|---|
@@ -841,7 +861,7 @@ Daemon actions work on local workers only. Run that profile locally, or do the s
 
 ### `create-issue --label` is refused with `agent_action_denied`
 
-The label is not in the profile's `create_issue_labels`. Add it there in `WORKFLOW.md`; the dashboard does not edit that list.
+The label is not in the profile's `create_issue_labels`. Add it there in `.itervox/settings.jsonc`; the dashboard does not edit that list.
 
 ## Related
 

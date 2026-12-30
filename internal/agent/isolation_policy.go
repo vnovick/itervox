@@ -91,6 +91,9 @@ type IsolationInputs struct {
 	// WorkflowFile is the daemon's WORKFLOW.md (protected like
 	// IsolationProjectProtect); empty means ProjectDir/WORKFLOW.md.
 	WorkflowFile string
+	// PromptFile is agent.prompt_file, the prompt in place of WORKFLOW.md's
+	// body (protected like it); empty when unset.
+	PromptFile string
 	// Egress, when set, closes the network but for its allowlist
 	// (agent.egress: allowlist); PrepareIsolation starts the proxy.
 	Egress *EgressInputs
@@ -249,7 +252,7 @@ func nearestExistingDir(dir string) string {
 }
 
 // livePolicyFiles are the daemon's live policy files for in (they may not
-// exist): the workflow file, IsolationProjectProtect and
+// exist): the workflow file, the prompt file, IsolationProjectProtect and
 // IsolationHomeProtect.
 func livePolicyFiles(in IsolationInputs) []string {
 	var out []string
@@ -259,6 +262,9 @@ func livePolicyFiles(in IsolationInputs) []string {
 	}
 	if wf != "" {
 		out = append(out, absOrEmpty(wf))
+	}
+	if in.PromptFile != "" {
+		out = append(out, absOrEmpty(in.PromptFile))
 	}
 	out = append(out, joinAll(in.ProjectDir, IsolationProjectProtect)...)
 	return append(out, joinAll(in.Home, IsolationHomeProtect)...)

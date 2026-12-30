@@ -210,14 +210,45 @@ func configSet(workflow, layer string, key string, value any, out, errOut io.Wri
 		return 1
 	}
 	alreadyRefused := isolationAlreadyRefused(workflow)
+	// An unset only takes a key away: in a workflow that already does not
+	// load (a user file holding two project-only keys, say), it is kept even
+	// if the workflow still does not load afterwards, so a broken file can be
+	// repaired one key at a time.
+	_, statErr := os.Stat(workflow)
+	brokenBefore := false
+	if value == nil && statErr == nil {
+		_, loadErr := loadAfterChange(workflow, alreadyRefused)
+		brokenBefore = loadErr != nil
+	}
 	if err := config.SetSetting(path, key, value); err != nil {
 		_, _ = fmt.Fprintf(errOut, "itervox config %s: %v\n", verb, err)
 		return 1
 	}
+	// The user file reaches every project, and outside a project there is
+	// no load below to refuse a project-only key in it: check it here.
+	if layer == config.LayerUser && value != nil { // an unset adds nothing
+		data, err := config.ReadSettingsFile(path)
+		if err == nil {
+			err = config.CheckUserSettings(path, data)
+		}
+		if err != nil {
+			if rerr := restoreSettingsFile(path, before, readErr == nil); rerr != nil {
+				_, _ = fmt.Fprintf(errOut, "itervox config %s: %v, and restoring %s failed: %v; the file still holds the change\n", verb, err, path, rerr)
+				return 1
+			}
+			_, _ = fmt.Fprintf(errOut, "itervox config %s: %v; nothing was changed\n", verb, err)
+			return 1
+		}
+	}
 	var effective *config.Setting
 	var shadowsFront bool
-	if _, statErr := os.Stat(workflow); statErr == nil {
+	if statErr == nil {
 		cfg, err := loadAfterChange(workflow, alreadyRefused)
+		if err != nil && brokenBefore {
+			_, _ = fmt.Fprintf(out, "Removed %s from %s.\n", key, path)
+			_, _ = fmt.Fprintf(errOut, "itervox config unset: %s still does not load: %v\n", workflow, err)
+			return 0
+		}
 		if err != nil {
 			if rerr := restoreSettingsFile(path, before, readErr == nil); rerr != nil {
 				_, _ = fmt.Fprintf(errOut, "itervox config %s: %s does not load with this change (%v), and restoring %s failed: %v; the file still holds the change\n", verb, workflow, err, path, rerr)

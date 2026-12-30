@@ -3,6 +3,7 @@ package config_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -98,17 +99,77 @@ func TestTrackerHooksDepsAutomationsLoadFromSettingsLayers(t *testing.T) {
 }
 
 // TestFrontMatterKeysAreReportedOncePerKey (#239): Load names each layered
-// key the front matter still sets as deprecated (the keys WORKFLOW.md keeps
-// for its editors are not), and each one a settings file also sets as one
-// conflict naming the highest layer that sets it.
+// key the front matter still sets as deprecated (agent.available_models too:
+// only agent.reviewer_prompt stays in WORKFLOW.md, which is not), and each
+// one a settings file also sets as one conflict naming the highest layer that
+// sets it.
 func TestFrontMatterKeysAreReportedOncePerKey(t *testing.T) {
-	wf := layeredProject(t, "agent:\n  max_turns: 2\n  available_models: {claude: []}\nhooks:\n  timeout_ms: 5\n",
+	wf := layeredProject(t, "agent:\n  max_turns: 2\n  available_models: {claude: []}\n  reviewer_prompt: \"Review {{ issue.identifier }}.\"\nhooks:\n  timeout_ms: 5\n",
 		`{"agent": {"max_turns": 3}}`, `{"agent": {"max_turns": 4}}`)
 	cfg, err := config.Load(wf)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"agent.max_turns", "hooks.timeout_ms", "tracker.api_key", "tracker.kind", "tracker.project_slug"}, cfg.FrontMatter.Deprecated, "agent.available_models stays in WORKFLOW.md")
+	assert.Equal(t, []string{"agent.available_models", "agent.max_turns", "hooks.timeout_ms", "tracker.api_key", "tracker.kind", "tracker.project_slug"}, cfg.FrontMatter.Deprecated, "agent.reviewer_prompt stays in WORKFLOW.md")
 	assert.Equal(t, []config.SettingsConflict{{Key: "agent.max_turns", Layer: config.LayerProject, Path: config.ProjectSettingsPath(wf)}},
 		cfg.FrontMatter.Conflicts, "one conflict per key, naming the layer in effect")
 	assert.Equal(t, 4, cfg.Agent.MaxTurns)
 	assert.Contains(t, config.DeprecationMessage("hooks.timeout_ms"), "moves to "+config.FrontMatterMovesTo)
+}
+
+// The last front-matter-only sections load from the settings files like the
+// rest: guardrails, sessions and pr_events, with the project file winning
+// over the front matter.
+func TestGuardrailsSessionsAndPREventsLoadFromSettingsLayers(t *testing.T) {
+	secret := strings.Repeat("s", 32)
+	t.Setenv("ITERVOX_TEST_PR_WEBHOOK_SECRET", secret)
+	wf := layeredProject(t, "guardrails:\n  allow_force_push: false\n", "",
+		`{
+  "guardrails": {"allow_force_push": true, "approval_commands": ["make deploy"], "lanes": {"human": ["deploy/**"]}},
+  "sessions": {"tmux_control": true, "external_window_hours": 6},
+  "pr_events": {"webhook_secret": "$ITERVOX_TEST_PR_WEBHOOK_SECRET"}
+}`)
+	cfg, err := config.Load(wf)
+	require.NoError(t, err)
+	assert.True(t, cfg.Guardrails.AllowForcePush, "the project file wins over the front matter")
+	assert.Equal(t, []string{"make deploy"}, cfg.Guardrails.ApprovalCommands)
+	assert.Equal(t, []string{"deploy/**"}, cfg.Guardrails.Lanes.Human)
+	assert.True(t, cfg.Guardrails.Enabled, "a key no layer sets keeps its default")
+	assert.True(t, cfg.Sessions.TmuxControl)
+	assert.Equal(t, 6, cfg.Sessions.ExternalWindowHours)
+	assert.Equal(t, secret, cfg.PREvents.WebhookSecret)
+}
+
+// guardrails and the two terminal switches are each project's own: the user
+// settings file, whose values reach every project, may not set them, while
+// the project file may. Other session settings are personal defaults.
+func TestProjectOnlySettingsAreRefusedInTheUserFile(t *testing.T) {
+	for _, user := range []string{
+		`{"guardrails": {"allow_force_push": true}}`,
+		`{"guardrails": {"lanes": {"split": false}}}`,
+		`{"sessions": {"terminal_write": true}}`,
+		`{"sessions": {"tmux_control": false}}`,
+	} {
+		wf := layeredProject(t, "", user, "")
+		_, err := config.Load(wf)
+		require.Error(t, err, user)
+		assert.Contains(t, err.Error(), "cannot be set in the user settings file", user)
+		_, err = config.Explain(wf)
+		require.Error(t, err, user)
+	}
+	wf := layeredProject(t, "", `{"sessions": {"external_window_hours": 3}}`, "")
+	cfg, err := config.Load(wf)
+	require.NoError(t, err)
+	assert.Equal(t, 3, cfg.Sessions.ExternalWindowHours)
+
+	wf = layeredProject(t, "", "", `{"guardrails": {"allow_force_push": true}, "sessions": {"terminal_write": true}}`)
+	cfg, err = config.Load(wf)
+	require.NoError(t, err)
+	assert.True(t, cfg.Guardrails.AllowForcePush)
+	assert.True(t, cfg.Sessions.TerminalWrite)
+}
+
+// A settings file holds the PR webhook secret only as a $VAR reference.
+func TestPREventsWebhookSecretIsASecretSetting(t *testing.T) {
+	require.True(t, config.IsSecretKey("pr_events.webhook_secret"))
+	require.Error(t, config.ValidateSettingValue("pr_events.webhook_secret", strings.Repeat("x", 32)))
+	require.NoError(t, config.ValidateSettingValue("pr_events.webhook_secret", "$ITERVOX_PR_WEBHOOK_SECRET"))
 }

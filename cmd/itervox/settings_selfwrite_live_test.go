@@ -208,5 +208,8 @@ func TestSettingsSavesDuringTurnDoNotReload(t *testing.T) {
 	data, err := os.ReadFile(p.Workflow)
 	require.NoError(t, err)
 	assert.Contains(t, readString(t, config.ProjectSettingsPath(p.Workflow)), "Doing", "#239: the states are saved to the settings file")
-	assert.Contains(t, string(data), "available_models")
+	// agent.available_models is a settings key too: the refreshed list is
+	// saved to the settings file, not to WORKFLOW.md.
+	assert.NotEmpty(t, settingsAvailableModels(t, p.Workflow)["claude"], "the refreshed models are saved to the settings file")
+	assert.NotContains(t, string(data), "available_models")
 }

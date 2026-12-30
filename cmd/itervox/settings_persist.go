@@ -48,17 +48,75 @@ type setting = config.SettingAssignment
 // The caller holds beginSettingsSave, which serializes it against every
 // other save and fences it against a reload.
 func persistSettings(workflowPath string, settings []setting, extra ...workflow.Mutator) error {
-	remove := make([]string, 0, len(settings))
+	return persistLayer(workflowPath, settingsSaveLayer(workflowPath, settings),
+		func(path string) error { return config.SetSettings(path, settings...) }, nil, settingsRemoveKeys(settings), extra...)
+}
+
+// settingsRemoveKeys are the WORKFLOW.md keys a save of settings takes out
+// of the front matter: each key, and for automations the legacy schedules
+// spelling they replace.
+func settingsRemoveKeys(settings []setting) []string {
+	remove := make([]string, 0, len(settings)+1)
 	for _, s := range settings {
 		remove = append(remove, s.Key)
 	}
 	for _, s := range settings {
 		if s.Key == "automations" {
-			remove = append(remove, "schedules") // the legacy spelling; automations replace it
+			remove = append(remove, "schedules")
 		}
 	}
-	return persistLayer(workflowPath, settingsSaveLayer(workflowPath, settings),
-		func(path string) error { return config.SetSettings(path, settings...) }, nil, remove, extra...)
+	return remove
+}
+
+// persistProjectAndLocal writes project to the project settings file and
+// local to the project-local one: a profile save, whose profiles are the
+// team's (never the gitignored local file's, whatever it sets) and whose
+// references are rewritten in each file's own value. The local file, when
+// written, goes first and is put back if the project file or the
+// WORKFLOW.md step fails; WORKFLOW.md loses the keys the project file now
+// holds, in one write.
+func persistProjectAndLocal(workflowPath string, project, local []setting) error {
+	projectPath := config.ProjectSettingsPath(workflowPath)
+	writeProject := func(path string) error { return config.SetSettings(path, project...) }
+	if len(local) == 0 {
+		return persistLayer(workflowPath, projectPath, writeProject, nil, settingsRemoveKeys(project))
+	}
+	localPath := config.LocalSettingsPath(workflowPath)
+	state, err := captureSettingsFile(localPath)
+	if err != nil {
+		return err
+	}
+	if err := config.SetSettings(localPath, local...); err != nil {
+		return err // written once, atomically: nothing changed
+	}
+	if err := persistLayer(workflowPath, projectPath, writeProject, nil, settingsRemoveKeys(project)); err != nil {
+		if rbErr := state.restore(); rbErr != nil {
+			return fmt.Errorf("%w; restoring %s also failed: %w", err, localPath, rbErr)
+		}
+		return err
+	}
+	return nil
+}
+
+// settingsFileState is a settings layer file as a save found it, so the
+// save can put it back (restoreProjectSettings) when a later step fails.
+type settingsFileState struct {
+	path                string
+	before              []byte
+	existed, dirExisted bool
+}
+
+func captureSettingsFile(path string) (settingsFileState, error) {
+	_, statErr := os.Stat(filepath.Dir(path))
+	before, readErr := os.ReadFile(path)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return settingsFileState{}, fmt.Errorf("settings: read %s: %w", path, readErr)
+	}
+	return settingsFileState{path: path, before: before, existed: readErr == nil, dirExisted: statErr == nil}, nil
+}
+
+func (s settingsFileState) restore() error {
+	return restoreProjectSettings(s.path, s.before, s.existed, s.dirExisted)
 }
 
 // settingsSaveLayer is the file a dashboard/TUI save of settings writes: the
@@ -85,21 +143,16 @@ func settingsSaveLayer(workflowPath string, settings []setting) string {
 // nil remove with no extra mutators leaves WORKFLOW.md alone (a user-layer
 // save never edits the project's workflow).
 func persistLayer(workflowPath, jsonc string, write func(path string) error, check func() error, remove []string, extra ...workflow.Mutator) error {
-	dir := filepath.Dir(jsonc)
-	_, statErr := os.Stat(dir)
-	dirExisted := statErr == nil
-	before, readErr := os.ReadFile(jsonc)
-	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return fmt.Errorf("settings: read %s: %w", jsonc, readErr)
+	state, err := captureSettingsFile(jsonc)
+	if err != nil {
+		return err
 	}
-	existed := readErr == nil
-
 	if err := write(jsonc); err != nil {
 		return err // both writers write once, atomically: nothing changed
 	}
 	if check != nil {
 		if err := check(); err != nil {
-			if rbErr := restoreProjectSettings(jsonc, before, existed, dirExisted); rbErr != nil {
+			if rbErr := state.restore(); rbErr != nil {
 				return fmt.Errorf("%w; restoring %s also failed: %w", err, jsonc, rbErr)
 			}
 			return err
@@ -123,7 +176,7 @@ func persistLayer(workflowPath, jsonc string, write func(path string) error, che
 	if wfErr == nil {
 		return nil
 	}
-	if rbErr := restoreProjectSettings(jsonc, before, existed, dirExisted); rbErr != nil {
+	if rbErr := state.restore(); rbErr != nil {
 		slog.Error("settings: WORKFLOW.md write failed and restoring the settings file also failed; "+
 			"the settings file holds a value the running config does not until the next reload",
 			"path", jsonc, "workflow_error", wfErr, "restore_error", rbErr)

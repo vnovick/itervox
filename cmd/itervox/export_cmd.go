@@ -132,7 +132,7 @@ func exportSymphony(workflowPath string) (exportResult, error) {
 		return res, err
 	}
 	doc := &yaml.Node{Kind: yaml.MappingNode}
-	used := map[string]bool{}
+	used := map[string]bool{"agent.prompt_file": true} // its content is the exported body
 	for _, k := range symphonyCoreKeys {
 		v, ok := lookupSetting(merged, k.itervox)
 		if !ok {
