@@ -78,7 +78,7 @@ The pack's profiles appear as `<packname>.<profile>` (`secfix.fixer`), its playb
 
 </Steps>
 
-The dashboard cannot edit or delete a pack's profile: its files live in the installed pack, which the lock pins. To change one, add a project profile with the same name in `WORKFLOW.md` (it wins), or disable the pack.
+The dashboard cannot edit or delete a pack's profile: its files live in the installed pack, which the lock pins. To change one, add a project profile with the same name under `agent.profiles` in `.itervox/settings.jsonc` (it wins), or disable the pack.
 
 ## Write a pack
 
@@ -248,7 +248,7 @@ It is outside the range you enabled. Widen it with `itervox pack enable acme/sec
 
 ### I cannot edit a pack profile on the dashboard
 
-That is by design. Add a project profile with the same name in `WORKFLOW.md`, or disable the pack.
+That is by design. Add a project profile with the same name in `.itervox/settings.jsonc`, or disable the pack.
 
 ## Not yet
 

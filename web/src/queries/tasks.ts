@@ -58,7 +58,10 @@ export function useCreateTask() {
     onSuccess: (res, req) => {
       useToastStore
         .getState()
-        .addToast(createdText(res, req.plan === true), res.planError ? 'info' : 'success');
+        .addToast(
+          createdText(res, req.plan === true),
+          res.planError || res.warning ? 'info' : 'success',
+        );
       void useItervoxStore.getState().refreshSnapshot();
       void queryClient.invalidateQueries({ queryKey: ISSUES_KEY });
     },
@@ -67,13 +70,21 @@ export function useCreateTask() {
 
 /** The toast a created task gets. */
 export function createdText(res: TaskCreateResult, plan: boolean): string {
+  const text = createdTextOf(res, plan);
+  // The task exists, but a write after the create failed (a project
+  // board's status), so it is not dispatched until that is fixed.
+  return res.warning ? `${text} A step after creating it failed: ${res.warning}` : text;
+}
+
+function createdTextOf(res: TaskCreateResult, plan: boolean): string {
   if (plan && res.planning)
     return `Created ${res.identifier}; planning started. Answer the planner on its Plan tab.`;
   if (plan) {
     return `Created ${res.identifier}; it waits for a plan, but drafting did not start${res.planError ? `: ${res.planError}` : ''}. Draft it from its Plan tab.`;
   }
   if (res.started) return `Created ${res.identifier}; dispatch requested.`;
-  return `Created ${res.identifier} in ${res.state}.`;
+  // A partial create in project mode has no state yet.
+  return res.state ? `Created ${res.identifier} in ${res.state}.` : `Created ${res.identifier}.`;
 }
 
 /**

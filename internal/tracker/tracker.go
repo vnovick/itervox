@@ -2,6 +2,7 @@ package tracker
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -69,6 +70,27 @@ type ScopedFetcher interface {
 // repository); the store's periodic full pull catches those.
 type IncrementalFetcher interface {
 	FetchIssuesUpdatedSince(ctx context.Context, since time.Time) (changed []domain.Issue, gone []string, err error)
+}
+
+// IncrementalAvailability is optional for an IncrementalFetcher whose
+// incremental read depends on its configuration: when IncrementalAvailable
+// reports false (a GitHub tracker in project mode, where a status change
+// leaves the issue's update time alone), callers do full reads instead.
+type IncrementalAvailability interface {
+	IncrementalAvailable() bool
+}
+
+// IncrementalOn returns tr as an IncrementalFetcher when it implements one
+// that is available now.
+func IncrementalOn(tr any) (IncrementalFetcher, bool) {
+	inc, ok := tr.(IncrementalFetcher)
+	if !ok {
+		return nil, false
+	}
+	if av, ok := tr.(IncrementalAvailability); ok && !av.IncrementalAvailable() {
+		return nil, false
+	}
+	return inc, true
 }
 
 // IdempotentCommenter is an optional interface implemented by tracker
@@ -171,6 +193,10 @@ const (
 	FollowUpParent = "parent"
 	// FollowUpBlocks is NewIssue.BlocksID.
 	FollowUpBlocks = "blocks"
+	// FollowUpStatus is NewIssue.State where it is a write of its own: a
+	// GitHub tracker in project mode puts a new issue on the board in that
+	// status after creating it.
+	FollowUpStatus = "status"
 )
 
 // FollowUps lists the follow-up writes in asks for.
@@ -203,6 +229,16 @@ func (e *FollowUpError) Error() string {
 }
 
 func (e *FollowUpError) Unwrap() error { return e.Err }
+
+// PartialCreate reports whether CreateIssue's err is a partial success: the
+// issue exists (issue is non-nil) and only follow-up writes failed (a
+// *FollowUpError: a blocker or parent link, a project board's status). A
+// caller that does not redo follow-ups keeps the issue and reports err as a
+// warning: dropping it would make a retry create the issue twice.
+func PartialCreate(issue *domain.Issue, err error) bool {
+	var fe *FollowUpError
+	return issue != nil && errors.As(err, &fe)
+}
 
 // IssueLinker is an optional interface implemented by adapters that can
 // redo CreateIssue's follow-up writes for an issue that already exists, so

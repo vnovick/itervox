@@ -3389,6 +3389,9 @@ export const TaskCreateResultSchema = z.object({
   planning: z.boolean().optional(),
   planError: z.string().optional(),
   attachments: z.number().optional(),
+  // A write after the create failed (a project board's status): the task
+  // exists, but it is not dispatched until that is fixed.
+  warning: z.string().optional(),
 });
 export type TaskCreateResult = z.infer<typeof TaskCreateResultSchema>;
 

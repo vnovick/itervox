@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -37,6 +38,30 @@ func validateTrackerScope(t TrackerConfig) error {
 	}
 	if assignee != "" && strings.ContainsAny(assignee, " \t,") {
 		return fmt.Errorf("tracker.assignee %q is not a user: use me, a user id or an email", assignee)
+	}
+	return nil
+}
+
+// validateGitHubProject checks tracker.github_project when it is on (a
+// project number other than 0): GitHub only, a positive number, an owner
+// that is one login, and no tracker.filter (whose state conditions are
+// labels, which project mode does not read).
+func validateGitHubProject(t TrackerConfig) error {
+	p := t.GitHubProject
+	if p == nil {
+		return nil
+	}
+	if t.Kind != "github" {
+		return fmt.Errorf("tracker.github_project is only supported with tracker.kind: github (got %q)", t.Kind)
+	}
+	if p.Number < 0 {
+		return errors.New("tracker.github_project.number must be the project's number (github.com/users/<owner>/projects/<number>)")
+	}
+	if strings.ContainsAny(p.Owner, " \t/") {
+		return fmt.Errorf("tracker.github_project.owner %q is not a GitHub login", p.Owner)
+	}
+	if len(t.Filter) > 0 {
+		return errors.New("tracker.github_project cannot be combined with tracker.filter: the project's status field holds the states")
 	}
 	return nil
 }

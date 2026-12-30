@@ -45,14 +45,6 @@ func PatchAgentStringMapField(path, key string, values map[string]string) error 
 	return ApplyAndWriteFrontMatter(path, MutateAgentStringMapField(key, values))
 }
 
-// PatchProfilesBlock replaces (or inserts) the agent.profiles block in the YAML
-// front matter of the file at path. profiles maps profile name → ProfileEntry.
-// Passing nil or an empty map removes the profiles block entirely.
-// The rest of the file (other keys, comments, prompt body) is preserved byte-for-byte.
-func PatchProfilesBlock(path string, profiles map[string]ProfileEntry) error {
-	return ApplyAndWriteFrontMatter(path, MutateProfilesBlock(profiles))
-}
-
 // WriteAndReload is ApplyAndWriteFrontMatter for a value the running daemon
 // can only pick up by reloading WORKFLOW.md (a consumer built once per run
 // generation, e.g. the tracker client's active/terminal state lists). The

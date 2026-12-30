@@ -96,8 +96,9 @@ func TestConfigSetRefusesAWrongTypeAndChangesNothing(t *testing.T) {
 	assert.Equal(t, original, string(got))
 
 	errOut.Reset()
-	// #239: tracker is layered now; guardrails is not.
-	assert.Equal(t, 1, configCmd([]string{"set", "guardrails.enabled", "false", "--workflow", wf}, &out, &errOut))
+	// #239: tracker is layered now, and so is every section; a key outside
+	// them is not.
+	assert.Equal(t, 1, configCmd([]string{"set", "schedules.enabled", "false", "--workflow", wf}, &out, &errOut))
 	assert.Contains(t, errOut.String(), "cannot be set in a settings file")
 
 	errOut.Reset()

@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -24,6 +25,11 @@ import (
 // show it until the next full pull. Pull requests are skipped. A deleted or
 // transferred issue does not appear: the store's full pull catches those.
 func (c *Client) FetchIssuesUpdatedSince(ctx context.Context, since time.Time) ([]domain.Issue, []string, error) {
+	if c.proj != nil {
+		// IncrementalAvailable reports false in project mode: callers that
+		// honour it never get here.
+		return nil, nil, errors.New("github: no incremental reads in project mode (a status change leaves the issue's update time alone)")
+	}
 	q := url.Values{}
 	q.Set("state", "all")
 	q.Set("since", since.UTC().Format(time.RFC3339))

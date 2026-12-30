@@ -2,6 +2,9 @@ package tracker_test
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/vnovick/itervox/internal/domain"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -264,4 +267,16 @@ func TestLinkIssueLocal(t *testing.T) {
 	raw, err := os.ReadFile(parentFile)
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), `blocked_by: ["ITX-2"]`)
+}
+
+// TestPartialCreate: only an issue that exists beside a FollowUpError is a
+// partial success; any other error, or no issue, is a failed create.
+func TestPartialCreate(t *testing.T) {
+	is := &domain.Issue{Identifier: "ENG-2"}
+	fe := &tracker.FollowUpError{Identifier: "ENG-2", Failed: []string{tracker.FollowUpStatus}, Err: errors.New("boom")}
+	assert.True(t, tracker.PartialCreate(is, fe))
+	assert.True(t, tracker.PartialCreate(is, fmt.Errorf("wrapped: %w", fe)))
+	assert.False(t, tracker.PartialCreate(nil, fe), "no issue: nothing was created")
+	assert.False(t, tracker.PartialCreate(is, errors.New("boom")))
+	assert.False(t, tracker.PartialCreate(is, nil))
 }

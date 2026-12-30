@@ -64,7 +64,9 @@ overridden by the `"max_retries": 5` in `settings.jsonc`. So:
 
 - put the settings in the scenarios below in `.itervox/settings.jsonc` (or
   `.itervox/settings.local.jsonc`, which is gitignored and wins over it);
-- put profiles (`agent.profiles`) in `WORKFLOW.md`, where `init` writes them;
+- put profiles (`agent.profiles`) there too, where `init` writes them (a YAML
+  snippet below shows the keys the way `WORKFLOW.md`'s front matter takes
+  them, which still works);
 - run `"$ITERVOX" config show` to see each value and the layer it came from.
 
 The daemon reloads when `WORKFLOW.md` or a settings file changes.
@@ -329,7 +331,7 @@ cat > .itervox/agents/researcher/INSTRUCTIONS.md <<'EOF'
 EOF
 ```
 
-Register the researcher under `agent.profiles` in `WORKFLOW.md` (`command`,
+Register the researcher under `agent.profiles` in `.itervox/settings.jsonc` (`command`,
 `soul_file`, `instructions_file`, like the implementer). Then start the
 daemon:
 
@@ -660,7 +662,7 @@ fallback rule:
 ]
 ```
 
-Create a profile `implementer-fallback` in `WORKFLOW.md` (for
+Create a profile `implementer-fallback` under `agent.profiles` (for
 `switch_to_backend: codex`, one whose command runs `codex`). Make the primary
 profile's agent print `test_rate_limit_marker` to stderr.
 
@@ -861,7 +863,7 @@ scripts/pipeline-guard-demo.sh --part guarded --bin "$ITERVOX"
 `verify` checks itself after the agent's run, signs the records, and a
 failing check holds the run. See [Signed checks](/guides/signed-checks/).
 
-**With the daemon (LLM):** add to a profile in `WORKFLOW.md`:
+**With the daemon (LLM):** add to a profile:
 
 ```yaml
       verify:
@@ -960,7 +962,7 @@ Also:
 Itervox pushes after the gates. See [Patches
 only](/guides/safety/#patches-only-the-daemon-pushes).
 
-**Setup:** on a profile in `WORKFLOW.md`, `push: daemon` (keep
+**Setup:** on a profile, `push: daemon` (keep
 `guardrails.enabled: true`, the default). Startup refuses it without
 guardrails (`push: daemon needs guardrails.enabled: true`) and with
 `agent.ssh_hosts`.
@@ -1067,7 +1069,7 @@ on this machine is probed by `doctor`. See [Local
 models](/guides/local-models/).
 
 **Setup:** pick a free port on this machine (written `<port>` below) and add
-a profile to `WORKFLOW.md`:
+a profile:
 
 ```yaml
     coder-local:

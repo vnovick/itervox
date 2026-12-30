@@ -25,6 +25,11 @@ func profiles_Lookup(name string) *profiles.Builtin {
 	return profiles.Lookup(name)
 }
 
+// IsBuiltinProfile reports whether name is a profile the binary embeds
+// (merge-bot): its entry may leave out the command, backend, allowed
+// actions and prompt files, which Load fills in from the embedded profile.
+func IsBuiltinProfile(name string) bool { return profiles_Lookup(name) != nil }
+
 var envVarRe = regexp.MustCompile(`^\$([A-Za-z_][A-Za-z0-9_]*)$`)
 
 // LatestWorkflowSchemaVersion is the newest WORKFLOW.md front-matter shape
@@ -260,6 +265,8 @@ type TrackerConfig struct {
 	// background sync refreshes it from the tracker. Linear and GitHub only.
 	// Read once at startup.
 	Store TrackerStoreConfig
+	// GitHubProject is tracker.github_project; nil without it.
+	GitHubProject *GitHubProjectConfig
 	// Webhooks is tracker.webhooks (#131): signed Linear/GitHub deliveries
 	// refresh the store by issue, and the store's periodic pull slows to the
 	// safety-net interval.
@@ -280,6 +287,25 @@ type TrackerConfig struct {
 const DefaultTrackerPushIntervalMs = 10000
 
 // TrackerStoreConfig configures the local tracker store (#113).
+// GitHubProjectConfig is tracker.github_project: a GitHub Projects (v2)
+// board whose single-select status field holds the issue states, read and
+// written instead of state labels (tracker.kind github only). Load-time
+// only, NOT in the cfgMu allowlist.
+type GitHubProjectConfig struct {
+	// Owner is the user or organization that owns the project; empty is
+	// the owner of tracker.project_slug.
+	Owner string
+	// Number is the project's number, as in
+	// github.com/users/<owner>/projects/<number>.
+	Number int
+	// StatusField is the single-select field whose options are the states
+	// (active_states, terminal_states, …); default "Status".
+	StatusField string
+	// Query filters the project's items on GitHub's side (the project
+	// filter syntax, e.g. "is:open"); empty reads every item.
+	Query string
+}
+
 type TrackerStoreConfig struct {
 	// Enabled turns the store on (Linear and GitHub only). Default true
 	// (#132): the claim check (#116) re-reads each issue by ID before an
@@ -1070,6 +1096,15 @@ type Config struct {
 	// it (NOT in the cfgMu allowlist).
 	NeedsPerson    NeedsPersonConfig
 	PromptTemplate string
+	// PromptFile is the file agent.prompt_file names (resolved), whose
+	// content is PromptTemplate in place of WORKFLOW.md's body; empty when
+	// unset. PromptFileHash is workflow.FileHash of the bytes read (the
+	// config watcher's baseline); PromptFileShadowsBody: WORKFLOW.md has a
+	// body too, which is then unused (itervox doctor says so). Load-time,
+	// read-only after it (NOT in the cfgMu allowlist).
+	PromptFile            string
+	PromptFileHash        [32]byte
+	PromptFileShadowsBody bool
 	// FrontMatter reports the layered keys WORKFLOW.md's front matter still
 	// sets: deprecated (they move to the settings files) and in conflict
 	// with a settings file (#239). Set by Load; read-only after startup.
@@ -1132,6 +1167,9 @@ func LoadWith(path string, opts LoadOptions) (*Config, error) {
 	report := frontMatterReport(wf.Config, layers)
 	packLayer := packsLayer(wf.Config, layers)
 	if err := checkLocalOnlyAgentKeys(wf.Config, layers); err != nil {
+		return nil, err
+	}
+	if err := checkProjectOnlyKeys(layers); err != nil {
 		return nil, err
 	}
 	if len(layers) > 0 {
@@ -1217,6 +1255,22 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	if cfg.Tracker.PushIntervalMs < 0 {
 		cfg.Tracker.PushIntervalMs = DefaultTrackerPushIntervalMs
 	}
+	// tracker.github_project: project mode is on with a project number; the
+	// keys are always read (their defaults are what the Settings page and
+	// `itervox config show` list).
+	gp := nestedMap(tracker, "github_project")
+	project := GitHubProjectConfig{
+		Owner:       strings.TrimSpace(strField(gp, "owner", "")),
+		Number:      intField(gp, "number", 0),
+		StatusField: strings.TrimSpace(strField(gp, "status_field", "Status")),
+		Query:       strings.TrimSpace(strField(gp, "query", "")),
+	}
+	if project.StatusField == "" {
+		project.StatusField = "Status"
+	}
+	if project.Number != 0 {
+		cfg.Tracker.GitHubProject = &project
+	}
 	store := nestedMap(tracker, "store")
 	cfg.Tracker.Store = TrackerStoreConfig{
 		Enabled:            boolField(store, "enabled", true), // #132: on by default
@@ -1282,6 +1336,11 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 
 	// Agent
 	agent := nestedMap(raw, "agent")
+	if pf := strings.TrimSpace(strField(agent, "prompt_file", "")); pf != "" {
+		if err := cfg.loadPromptFile(workflowPath, pf); err != nil {
+			return nil, err
+		}
+	}
 	cfg.Agent.MaxConcurrentAgents = positiveIntField(agent, "max_concurrent_agents", 10)
 	cfg.Agent.MaxAutomationQueueLength = positiveIntField(agent, "max_automation_queue_length", 100)
 	cfg.Agent.MaxRetryBackoffMs = positiveIntField(agent, "max_retry_backoff_ms", 300000)
@@ -1522,6 +1581,9 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 
 	// Guardrails (#204)
 	cfg.Guardrails = parseGuardrailsConfig(nestedMap(raw, "guardrails"))
+	if humanLaneUnset(nestedMapValue(raw, "guardrails")) {
+		cfg.Guardrails.Lanes.Human = DefaultHumanLaneFor(workflowPath, cfg.PromptFile)
+	}
 	if err := ValidatePushDaemon(cfg); err != nil {
 		return nil, err
 	}

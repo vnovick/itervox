@@ -3,10 +3,12 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/vnovick/itervox/internal/agent"
+	"github.com/vnovick/itervox/internal/config"
 )
 
 func TestReadAvailableModels_ReturnsEmptyForMissingBlock(t *testing.T) {
@@ -91,13 +93,42 @@ body
 	if len(merged["claude"]) != 1 {
 		t.Errorf("merged claude count = %d", len(merged["claude"]))
 	}
+	// agent.available_models is a settings key: the block is added to the
+	// project settings file, not to WORKFLOW.md.
+	want := []agent.ModelOption{{ID: "claude-sonnet-4-7", Label: "Sonnet 4.7"}}
+	if got := settingsAvailableModels(t, wf); !reflect.DeepEqual(got, map[string][]agent.ModelOption{"claude": want}) {
+		t.Errorf("settings file agent.available_models = %v, want claude: %v", got, want)
+	}
 	data, _ := os.ReadFile(wf)
-	if !strings.Contains(string(data), "claude-sonnet-4-7") {
-		t.Errorf("WORKFLOW.md missing new model id; got:\n%s", string(data))
+	if strings.Contains(string(data), "available_models") || strings.Contains(string(data), "claude-sonnet-4-7") {
+		t.Errorf("WORKFLOW.md got the models block; got:\n%s", string(data))
 	}
 	if !strings.Contains(string(data), "body") {
 		t.Errorf("body lost; got:\n%s", string(data))
 	}
+}
+
+// settingsAvailableModels is agent.available_models in the project settings
+// file of wf, where the refresh writes it.
+func settingsAvailableModels(t *testing.T, wf string) map[string][]agent.ModelOption {
+	t.Helper()
+	data, err := config.ReadSettingsFile(config.ProjectSettingsPath(wf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentSection, _ := data["agent"].(map[string]any)
+	models, _ := agentSection["available_models"].(map[string]any)
+	out := map[string][]agent.ModelOption{}
+	for backend, raw := range models {
+		list, _ := raw.([]any)
+		for _, entry := range list {
+			m, _ := entry.(map[string]any)
+			id, _ := m["id"].(string)
+			label, _ := m["label"].(string)
+			out[backend] = append(out[backend], agent.ModelOption{ID: id, Label: label})
+		}
+	}
+	return out
 }
 
 func TestMergeAvailableModelsIntoWorkflow_PreservesOtherBackends(t *testing.T) {

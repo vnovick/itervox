@@ -558,11 +558,18 @@
         },
         "profiles": {
           "default": {},
-          "description": "Named agent profiles. Edited on the Agents page, which writes WORKFLOW.md and the profile files.",
+          "description": "Named agent profiles. Edited on the Agents page, which writes the settings file and the profile files.",
           "title": "Agent profiles",
           "type": "object",
           "x-itervox-editor": "profiles",
           "x-itervox-group": "Profiles"
+        },
+        "prompt_file": {
+          "default": "",
+          "description": "Markdown file with the task prompt (a Liquid template) every worker run gets, relative to the project folder. Set, it replaces WORKFLOW.md's body. Read at load time; an edit to the file reloads the daemon.",
+          "title": "Prompt file",
+          "type": "string",
+          "x-itervox-group": "Core"
         },
         "provider_error_patterns": {
           "default": [
@@ -882,6 +889,111 @@
         }
       },
       "title": "Dependencies",
+      "type": "object"
+    },
+    "guardrails": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_force_push": {
+          "default": false,
+          "description": "Let agents force-push or delete their issue branch (never a tag push). Not in the user settings file. Read at load time.",
+          "title": "Allow force push",
+          "type": "boolean",
+          "x-itervox-group": "Guardrails"
+        },
+        "allow_unguarded_ssh": {
+          "default": false,
+          "description": "Start a run on an SSH worker host even when the guardrails could not be installed there. Not in the user settings file. Read at load time.",
+          "title": "Allow unguarded SSH runs",
+          "type": "boolean",
+          "x-itervox-group": "Guardrails"
+        },
+        "approval_commands": {
+          "default": [
+            "vercel --prod",
+            "fly deploy",
+            "kubectl apply",
+            "terraform apply",
+            "gcloud deploy",
+            "npm publish",
+            "cargo publish"
+          ],
+          "description": "Commands an agent may run only after a person approves that one request: a pattern, or {\"match\", \"when_env\"}. Unset: the built-in list; an empty list asks for none. Not in the user settings file. Read at load time.",
+          "title": "Commands that need approval",
+          "type": "array",
+          "x-itervox-group": "Guardrails"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Limit what the agents Itervox starts may do with git, gh and glab: pushes only to the issue branch, no tag push, no self-merge. Guidance, not a sandbox: branch protection on the remote is the real control. Not in the user settings file. Read at load time.",
+          "title": "Guardrails",
+          "type": "boolean",
+          "x-itervox-group": "Guardrails"
+        },
+        "lanes": {
+          "additionalProperties": false,
+          "properties": {
+            "human": {
+              "default": [
+                ".github/**",
+                ".gitlab-ci.yml",
+                ".circleci/**",
+                ".itervox/**",
+                "!.itervox/handoff/**",
+                "WORKFLOW.md",
+                "CODEOWNERS",
+                ".github/CODEOWNERS",
+                "jest.config.*",
+                "vitest.config.*",
+                "pytest.ini",
+                ".coveragerc",
+                "codecov.yml",
+                ".golangci.yml",
+                "Makefile"
+              ],
+              "description": "Path patterns a push may change only after a person approves it (CI pipelines, deploy config). Unset: the built-in list, plus agent.prompt_file's path when it is inside the project folder; a list, even [], replaces it. Not in the user settings file. Read at load time.",
+              "items": {
+                "type": "string"
+              },
+              "title": "Human lane",
+              "type": "array",
+              "x-itervox-group": "Guardrails"
+            },
+            "second_opinion": {
+              "default": [
+                "go.sum",
+                "package-lock.json",
+                "npm-shrinkwrap.json",
+                "pnpm-lock.yaml",
+                "yarn.lock",
+                "bun.lock",
+                "bun.lockb",
+                "Cargo.lock",
+                "poetry.lock",
+                "uv.lock",
+                "Pipfile.lock",
+                "Gemfile.lock",
+                "composer.lock"
+              ],
+              "description": "Path patterns whose changes need a review by a second backend before merge_pr merges. Unset: the built-in list; a list, even [], replaces it. Not in the user settings file. Read at load time.",
+              "items": {
+                "type": "string"
+              },
+              "title": "Second-opinion lane",
+              "type": "array",
+              "x-itervox-group": "Guardrails"
+            },
+            "split": {
+              "default": false,
+              "description": "With push: daemon, push a run's code and its pipeline changes as two stacked pull requests. Not in the user settings file. Read at load time.",
+              "title": "Split pipeline changes",
+              "type": "boolean",
+              "x-itervox-group": "Guardrails"
+            }
+          },
+          "type": "object"
+        }
+      },
       "type": "object"
     },
     "hooks": {
@@ -1377,6 +1489,19 @@
       "title": "Polling",
       "type": "object"
     },
+    "pr_events": {
+      "additionalProperties": false,
+      "properties": {
+        "webhook_secret": {
+          "default": "",
+          "description": "Secret GitHub signs pull request webhooks with; when set, the daemon serves POST /api/v1/webhooks/pr-events. In a settings file only as a $VAR reference. Read at load time.",
+          "title": "PR webhook secret",
+          "type": "string",
+          "x-itervox-group": "Pull request events"
+        }
+      },
+      "type": "object"
+    },
     "pr_lanes": {
       "description": "Groups of automations that share a pull request (#389): one run per pull request at a time, events coalesced into one run, rounds counted per kind and capped. Each lane: id and automations (required; rules with a pr_check_completed, pr_synchronized, pr_review_submitted, pr_mergeable_changed, cron or tracker_comment_added trigger), concurrency (per_pr), coalesce (true), coalesce_window_seconds (60), once_per_head (true), max_rounds (a number, or {\"default\": n, \"per_kind\": {\"<kind>\": n}}; 0 is unlimited) and on_cap (needs_person). Read at load time.",
       "items": {
@@ -1498,6 +1623,62 @@
       "title": "Server",
       "type": "object"
     },
+    "sessions": {
+      "additionalProperties": false,
+      "properties": {
+        "external": {
+          "default": true,
+          "description": "List agent sessions started by hand (read-only) on the Sessions page. Read at load time.",
+          "title": "Sessions started by hand",
+          "type": "boolean",
+          "x-itervox-group": "Sessions"
+        },
+        "external_roots": {
+          "default": [],
+          "description": "Extra directories (absolute, ~, $VAR, or relative to the project) whose hand-started sessions the project scope lists. Read at load time.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Extra session folders",
+          "type": "array",
+          "x-itervox-group": "Sessions"
+        },
+        "external_scope": {
+          "default": "project",
+          "description": "project: only sessions whose folder is in the project or an extra session folder. all: every recent session on the machine. Read at load time.",
+          "enum": [
+            "project",
+            "all"
+          ],
+          "title": "Session scope",
+          "type": "string",
+          "x-itervox-group": "Sessions"
+        },
+        "external_window_hours": {
+          "default": 24,
+          "description": "List only sessions written to within this many hours. Read at load time.",
+          "minimum": 1,
+          "title": "Session window (hours)",
+          "type": "integer",
+          "x-itervox-group": "Sessions"
+        },
+        "terminal_write": {
+          "default": false,
+          "description": "Let an admin token type into the live terminal: effectively a remote shell on the daemon's host. Not in the user settings file. Read at load time.",
+          "title": "Live terminal write mode",
+          "type": "boolean",
+          "x-itervox-group": "Sessions"
+        },
+        "tmux_control": {
+          "default": false,
+          "description": "Let the Sessions page show and type into a hand-started session in a tmux pane. Not in the user settings file. Read at load time.",
+          "title": "Control tmux sessions started by hand",
+          "type": "boolean",
+          "x-itervox-group": "Sessions"
+        }
+      },
+      "type": "object"
+    },
     "tracker": {
       "additionalProperties": false,
       "description": "The issue tracker: connection, states, scope, store and webhooks (#239). Secrets are $VAR references only.",
@@ -1607,6 +1788,41 @@
           "type": "array",
           "x-itervox-editor": "tracker scope",
           "x-itervox-group": "Tracker scope"
+        },
+        "github_project": {
+          "additionalProperties": false,
+          "properties": {
+            "number": {
+              "default": 0,
+              "description": "GitHub only: read and write issue states as this GitHub Projects board's status (its number in the project's URL) instead of state labels. 0 uses labels.",
+              "minimum": 0,
+              "title": "Project number",
+              "type": "integer",
+              "x-itervox-group": "GitHub project"
+            },
+            "owner": {
+              "default": "",
+              "description": "The user or organization that owns the project. Empty: the owner of project_slug.",
+              "title": "Project owner",
+              "type": "string",
+              "x-itervox-group": "GitHub project"
+            },
+            "query": {
+              "default": "",
+              "description": "Filters the project's items on GitHub, in the project filter syntax (e.g. is:open). Empty reads every item.",
+              "title": "Item filter",
+              "type": "string",
+              "x-itervox-group": "GitHub project"
+            },
+            "status_field": {
+              "default": "Status",
+              "description": "The project's single-select field whose options are the states (active_states, terminal_states, completion_state, …).",
+              "title": "Status field",
+              "type": "string",
+              "x-itervox-group": "GitHub project"
+            }
+          },
+          "type": "object"
         },
         "kind": {
           "description": "linear, github, local or memory. Required. Read at startup.",

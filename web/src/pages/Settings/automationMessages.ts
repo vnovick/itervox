@@ -7,7 +7,7 @@
 export const MSG_AUTOMATIONS_DUPLICATE_ID = 'Automation IDs must be unique.';
 
 export const MSG_AUTOMATIONS_SAVE_SUCCESS =
-  'Saved to WORKFLOW.md. The daemon will reload automations shortly.';
+  'Saved to the settings file. The daemon will reload automations shortly.';
 
 export function MSG_AUTOMATIONS_TEMPLATE_REQUIRES_PROFILE(label: string, profile: string): string {
   return `Template "${label}" requires the "${profile}" profile.`;

@@ -43,6 +43,10 @@ func (o *Orchestrator) CreateVerifySkillIssue(ctx context.Context) (*domain.Issu
 	created, err := o.tracker.CreateIssue(ctx, o.anyTrackedIssueID(ctx), tracker.NewIssue{
 		Title: VerifySkillIssueTitle, Body: verifySkillIssueBody, State: o.enforceIssueState(),
 	})
+	if tracker.PartialCreate(created, err) {
+		o.RecordPartialCreate(created, err, "verify_skill_issue")
+		err = nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("orchestrator: create the verify-skill issue: %w", err)
 	}

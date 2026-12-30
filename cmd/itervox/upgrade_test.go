@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/orchestrator"
@@ -160,21 +161,20 @@ func TestUpgradeFromV021(t *testing.T) {
 	require.NoError(t, err)
 	// A v0.2.1 workflow needs no schema rewrite: the guardrails: block (#204)
 	// is appended to the front matter. Then (#239) its layered settings move
-	// to .itervox/settings.jsonc: WORKFLOW.md keeps the prompt (the body,
-	// byte for byte), the schema marker, config.FrontMatterKeptKeys (the
-	// profiles, the models list, the legacy reviewer_prompt),
-	// and the guardrails block. The original is in WORKFLOW.md.bak.
+	// to .itervox/settings.jsonc — the profiles, the models list and the
+	// guardrails block (with its comment) included: WORKFLOW.md keeps the
+	// prompt (the body, byte for byte), the schema marker and
+	// config.FrontMatterKeptKeys (the legacy reviewer_prompt). The original
+	// is in WORKFLOW.md.bak.
 	_, body, ok := splitWorkflowFrontMatter(string(original))
 	require.True(t, ok)
 	newFront, newBody, ok := splitWorkflowFrontMatter(string(migrated))
 	require.True(t, ok)
 	assert.Equal(t, body, newBody, "the prompt is unchanged")
-	var block strings.Builder
-	writeGuardrailsBlock(&block)
-	assert.Contains(t, newFront, strings.TrimSpace(block.String()))
+	assert.NotContains(t, newFront, "guardrails:")
 	frontKeys, _ := splitWorkflowText(t, string(migrated))
-	assert.ElementsMatch(t, []string{"itervox_schema_version", "agent", "guardrails"}, keysOf(frontKeys))
-	assert.ElementsMatch(t, []string{"profiles", "available_models", "reviewer_prompt"}, keysOf(frontKeys["agent"].(map[string]any)), "the keys WORKFLOW.md keeps (config.FrontMatterKeptKeys)")
+	assert.ElementsMatch(t, []string{"itervox_schema_version", "agent"}, keysOf(frontKeys))
+	assert.ElementsMatch(t, []string{"reviewer_prompt"}, keysOf(frontKeys["agent"].(map[string]any)), "the keys WORKFLOW.md keeps (config.FrontMatterKeptKeys)")
 	bak, err := os.ReadFile(p.Workflow + ".bak")
 	require.NoError(t, err)
 	assert.Equal(t, string(original), string(bak))
@@ -183,6 +183,19 @@ func TestUpgradeFromV021(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(settingsText), `"$GITHUB_TOKEN"`, "the key moves as its $VAR reference")
 	assert.Contains(t, string(settingsText), "// GitHub uses labels to map states.", "the comments move with the keys")
+	var block strings.Builder
+	writeGuardrailsBlock(&block)
+	var wantGuardrails map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(block.String()), &wantGuardrails))
+	settingsData, err := config.ReadSettingsFile(config.ProjectSettingsPath(p.Workflow))
+	require.NoError(t, err)
+	assert.Equal(t, wantGuardrails["guardrails"], settingsData["guardrails"], "the guardrails block is in the settings file, with its defaults")
+	for _, line := range strings.Split(guardrailsHeadComment, "\n") {
+		assert.Contains(t, string(settingsText), "// "+line, "the guardrails block's comment moves with it")
+	}
+	movedAgent := settingsData["agent"].(map[string]any)
+	assert.ElementsMatch(t, []string{"implementer", "reviewer", "input-responder", "deps-analyzer"}, keysOf(movedAgent["profiles"].(map[string]any)), "the profiles are in the settings file")
+	assert.ElementsMatch(t, []string{"claude", "codex"}, keysOf(movedAgent["available_models"].(map[string]any)), "so is the models list")
 	// v0.2.1 wrote the agents and handoff carve-outs; the update adds the
 	// local tracker's issues carve-out (v0.2.2) and the rules layers' lines
 	// (v0.2.5: the project layer committed, the local one ignored), the

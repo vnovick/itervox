@@ -3021,7 +3021,7 @@ fields.
 | `GET` | `/settings/reviewer` | `{"profile":"reviewer","auto_review":true}` |
 | `PUT` | `/settings/reviewer` | `{"ok":true}` |
 | `GET` | `/settings/models` | `{ "<backend>": [ModelOption] }` |
-| `POST` | `/settings/models/refresh` | `{"ok":true,"models":{ "<backend>": [ModelOption] }}` — body `{"backend":"claude" \| "codex" \| "opencode" \| "all"}` (default `all`; `opencode` lists `opencode models` and is left out of `all` when that finds none); rewrites `agent.available_models` in `WORKFLOW.md` and the live model list, without a reload. `503 settings_reloading` like the other settings writes |
+| `POST` | `/settings/models/refresh` | `{"ok":true,"models":{ "<backend>": [ModelOption] }}` — body `{"backend":"claude" \| "codex" \| "opencode" \| "all"}` (default `all`; `opencode` lists `opencode models` and is left out of `all` when that finds none); rewrites `agent.available_models` (in the settings file that sets it, else `.itervox/settings.jsonc`, and out of `WORKFLOW.md`) and the live model list, without a reload. `503 settings_reloading` like the other settings writes |
 
 `PUT /settings/reviewer` request body:
 

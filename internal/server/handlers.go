@@ -848,11 +848,17 @@ func (s *Server) handleAgentCreateIssue(w http.ResponseWriter, r *http.Request) 
 		Labels:          labels,
 		BlockedBySource: body.BlockedBySource,
 	})
-	if err != nil {
+	if err != nil && !tracker.PartialCreate(issue, err) {
 		writeClientError(w, "create_issue_failed", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "issue": issue})
+	resp := map[string]any{"ok": true, "issue": issue}
+	if err != nil {
+		// Created, but a follow-up write (a project board's status) failed:
+		// the issue exists, so a retry must not create it again.
+		resp["warning"] = err.Error()
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // allowedCreateIssueLabels checks each requested label against the grant's

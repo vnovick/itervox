@@ -20,7 +20,7 @@ Most agent CLIs can talk to a model server other than their vendor's. Point a [p
 
 <Aside type="tip" title="In short">
 - **You need** a model server on this machine with an Anthropic-compatible `/v1/messages` (for Claude Code) or an OpenAI-compatible API (for Codex).
-- **Find it** in the profile editor's **Model server** field, as `model_server` in `WORKFLOW.md`, or let `itervox quickstart` add a `local` profile.
+- **Find it** in the profile editor's **Model server** field, as the profile's `model_server` key in `.itervox/settings.jsonc`, or let `itervox quickstart` add a `local` profile.
 - **Remember:** local models are slow. Start with small jobs and measure before you move your main coding profile.
 </Aside>
 
@@ -87,9 +87,9 @@ It asks each port a common local server listens on, unless told otherwise (`1143
 The field edits the profile's `model_server` key (`modelServer` on `PUT /api/v1/settings/profiles/{name}`: left out keeps it, `""` clears it).
 
 </TabItem>
-<TabItem label="WORKFLOW.md">
+<TabItem label="By hand">
 
-Give the profile a `model_server`:
+Give the profile a `model_server`. The examples on this page are YAML, the way `WORKFLOW.md`'s front matter takes them; the same keys go under `agent.profiles` in `.itervox/settings.jsonc`, where the profile editor writes them (front matter still works, but is deprecated for profiles):
 
 ```yaml
 agent:
@@ -190,7 +190,7 @@ Profiles on the same server share one pool. The server is its host and port: the
 - Without one, it is `model-<profile>`, after the first of the server's profiles by name (`coder-local` gives `model-coder-local`). Adding or renaming a profile that sorts earlier on the same server renames the pool, so set `model_server_name` when the chain or a `profile_map` refers to it.
 - `pool:` on a profile still wins, for that profile. A pool is one quota, so the config load stops when one pool name, explicit or derived, would cover profiles on two different servers, or a server and hosted profiles (say a hosted profile's `pool: local` and a server named `local`).
 
-The derived pool is computed each time the config loads and is not written to `WORKFLOW.md`. Add it as a step in the chain:
+The derived pool is computed each time the config loads and is never written to a file. Add it as a step in the chain:
 
 ```yaml
 agent:
@@ -207,7 +207,7 @@ agent:
       coder: { "claude/workstation": coder-local }
 ```
 
-Here `backend_fallback` sits next to the profiles for one-file reading. It belongs in `.itervox/settings.jsonc`, as [Backend fallback](/guides/backend-health/#fall-back-to-another-backend) shows; in the `WORKFLOW.md` front matter it still applies but is deprecated.
+`backend_fallback` and the profiles both go under `agent` in `.itervox/settings.jsonc`, as [Backend fallback](/guides/backend-health/#fall-back-to-another-backend) shows.
 
 A profile that puts the URL in its command gets no pool of its own; give it `pool: local` (and use `claude/local` in the chain).
 

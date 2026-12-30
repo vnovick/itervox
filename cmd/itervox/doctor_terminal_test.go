@@ -29,5 +29,5 @@ func TestDoctorWarnsTerminalWriteOnWindows(t *testing.T) {
 
 	doctorGOOS = "linux"
 	report, _ = collectDoctorReport(on)
-	assert.NotContains(t, renderDoctorReport(report), "sessions.terminal_write")
+	assert.NotContains(t, renderDoctorReport(report), line)
 }

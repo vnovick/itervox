@@ -356,7 +356,7 @@ func readQuickstartFrontMatter(workflowPath string) (quickstartFrontMatter, erro
 	}
 	// #239: tracker.kind may live in a settings file, which wins. The
 	// merge reads raw maps, so it works before the workflow is valid.
-	if merged, _, err := config.MergedFrontMatter(workflowPath); err == nil {
+	if merged, err := config.MergedSettings(workflowPath); err == nil {
 		if tr, ok := merged["tracker"].(map[string]any); ok {
 			if kind, ok := tr["kind"].(string); ok {
 				doc.Tracker.Kind = kind

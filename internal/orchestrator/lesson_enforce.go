@@ -163,6 +163,10 @@ func (o *Orchestrator) AcceptLessonEnforcement(ctx context.Context, id string) (
 		created, err = o.tracker.CreateIssue(ctx, sourceID, tracker.NewIssue{
 			Title: memory.EnforcementIssueTitle(e), Body: memory.EnforcementIssueBody(e), State: o.enforceIssueState(),
 		})
+		if tracker.PartialCreate(created, err) {
+			o.RecordPartialCreate(created, err, "enforcement_issue")
+			err = nil
+		}
 		if err != nil {
 			return memory.Entry{}, nil, fmt.Errorf("orchestrator: create the enforcement issue: %w", err)
 		}
