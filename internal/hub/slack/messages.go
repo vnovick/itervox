@@ -24,6 +24,8 @@ const (
 	actionReject  = "itervox_reject"
 	actionOpen    = "itervox_open"
 	actionStop    = "itervox_stop"
+	// actionPlanReply is a plan's reply box (#409, plan.go).
+	actionPlanReply = "itervox_plan_reply"
 )
 
 // Slack limits the rendering respects (lengths in characters, as Slack
@@ -304,6 +306,8 @@ func (c *Channel) render(ctx context.Context, n hub.Notification, channel string
 		return c.renderDigest(n), true, nil
 	case hub.KindInputSuggested:
 		return c.renderDraft(ctx, n, channel)
+	case hub.KindPlanQuestions:
+		return c.renderPlanQuestions(ctx, n), true, nil
 	}
 	msg := message{Text: n.Title}
 	head := "*" + escape(n.Title) + "*"

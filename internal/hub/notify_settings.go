@@ -37,6 +37,11 @@ const (
 	// (suggest_input, docs/design/manager.md §4.5): Slack posts it in the
 	// question's thread, ready to send.
 	KindInputSuggested = "input_suggested"
+	// KindPlanQuestions is a plan draft waiting on a person's answers
+	// (#409): Slack posts its questions in the issue's thread with a reply
+	// box that continues the plan (never approves it). Urgent, so it is
+	// never batched into a digest, where no reply box goes; on by default.
+	KindPlanQuestions  = "plan_questions"
 	KindRunFailed      = "run_failed"
 	KindReviewVerdict  = "review_verdict"
 	KindPRMerged       = "pr_merged"
@@ -66,12 +71,13 @@ const (
 
 // NotificationKinds lists every notification kind, in display order.
 var NotificationKinds = []string{
-	KindInputRequired, KindGuardrailApproval, KindInputSuggested, KindNeedsPerson, KindRunFailed, KindReviewVerdict,
+	KindInputRequired, KindGuardrailApproval, KindInputSuggested, KindPlanQuestions, KindNeedsPerson, KindRunFailed, KindReviewVerdict,
 	KindPRMerged, KindLessonProposed, KindBriefProposed, KindDispatchPaused, KindHalted, KindIssueStopped, KindSystemicFault,
 }
 
 // urgentKinds are delivered at once and never batched into a digest.
-var urgentKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindInputSuggested: true, KindHalted: true, KindSystemicFault: true}
+var urgentKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindInputSuggested: true, KindPlanQuestions: true,
+	KindHalted: true, KindSystemicFault: true}
 
 // defaultRoutes are kinds whose built-in route is a few channels, not all
 // or none: a drafted answer goes to Slack, where it arrives ready to send;
@@ -80,8 +86,8 @@ var defaultRoutes = map[string][]string{KindInputSuggested: {ChannelSlack}}
 
 // defaultOnKinds go to every enabled channel unless a project says
 // otherwise; every other kind is off by default.
-var defaultOnKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindNeedsPerson: true, KindRunFailed: true,
-	KindHalted: true, KindIssueStopped: true, KindSystemicFault: true}
+var defaultOnKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindPlanQuestions: true, KindNeedsPerson: true,
+	KindRunFailed: true, KindHalted: true, KindIssueStopped: true, KindSystemicFault: true}
 
 // IsUrgentKind reports whether kind is delivered at once, never batched.
 func IsUrgentKind(kind string) bool { return urgentKinds[kind] }
@@ -334,6 +340,8 @@ func NotificationKindOf(ev Event) string {
 		return KindInputRequired
 	case "input_suggested":
 		return KindInputSuggested
+	case "plan_questions":
+		return KindPlanQuestions
 	case "run_failed":
 		return KindRunFailed
 	case "review_verdict":

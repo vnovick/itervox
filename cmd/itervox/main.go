@@ -1005,6 +1005,7 @@ func run(ctx context.Context, cfg *config.Config, workflowPath string, logFile s
 	planSvc.setResearcher(research)
 	// Labelled issues and "Create and plan" tasks both reach the hook.
 	orch.SetPlanRequiredHook(planSvc.planRequired)
+	planSvc.resumeReplyWatch() // #409: plans whose questions wait on a tracker reply
 
 	// System visibility: the run monitor (sysmon_wire.go).
 	runMon, removeRunMon := startRunMonitor(ctx, cfg, workflowPath, orch)

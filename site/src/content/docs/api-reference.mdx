@@ -666,6 +666,7 @@ endpoint.
 | `input_required` | An agent asked a question, or a guardrail approval waits (`kind: "guardrail_approval"`) | run fields; `faultClass: "exogenous"`, `faultCause: "base_red"` for a run held as blocked on its base (#390) |
 | `input_answered` | A question was answered (`via`: `dashboard`, `slack`, `tracker`, `agent`) or dismissed (`via: "dismiss"`) | `via`, `outcome`, `actor` |
 | `input_suggested` | A drafted answer (`suggest_input`) was attached to a waiting question; the draft itself stays on the question | `profile` (who drafted it) |
+| `plan_questions` | A plan draft waits on the operator's answers (#409); the hub posts the questions in the issue's Slack thread, reading the plan | `count` (how many questions; never their text) |
 | `review_verdict` | A reviewer finished | `profile`, `verdict`, `outcome` (`passed` / `blocked`, once the review is complete) |
 | `pr_opened` | A run recorded a PR itervox did not manage yet | `prUrl`, `runId` |
 | `pr_merged` | The `merge_pr` action merged a PR | `prUrl` |
@@ -1755,7 +1756,11 @@ the `issue_plan` capability. `GET` is viewer; the rest are operator.
   the next `revision` with the plan so far and every round; its answer to
   the message is the plan's `reply`. The plan keeps its content while it
   drafts. `{"retry": true}` drafts a round that failed again, adding no
-  round. Answers `202` with the plan; refusals as for a draft, and
+  round. `"revision": n` binds the answers to revision `n`'s questions: a
+  plan that has moved on refuses them with `409 plan_changed`.
+  `"via": "slack"` (the hub's plan reply box) is recorded on the round
+  (`rounds[].via`; the daemon's tracker reply watcher records `tracker`).
+  Answers `202` with the plan; refusals as for a draft, and
   `409 plan_not_draft`, `409 plan_rounds` (20 rounds: approve or
   redraft), `409 plan_not_failed` (a retry without a failed round),
   `400 attachment_unknown`.

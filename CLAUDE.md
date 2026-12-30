@@ -143,7 +143,12 @@ route table (viewer/operator routes only — fail closed). Every Slack action
 needs an allow-listed Slack user (`hub.slack.allowed_users`, empty = nobody),
 a value the hub signed (HMAC binding project, member, issue, run, kind), a
 still-pending request and a first use; a reply is provide-input with
-`via: "slack"`, never `fromAgent`. `/itervox stop` and `/itervox halt`
+`via: "slack"`, never `fromAgent`. A plan's questions (`plan_questions`,
+#409, `internal/hub/slack/plan.go`) get a reply box signed as `kindPlan`
+for the plan's revision; its reply is read by `internal/planreply` and
+sent to the member's `POST .../plan/continue` with that `revision` and
+`via: "slack"` after the same checks and a re-read of the plan
+(`GET .../plan`) — never approve or split, which stay on the Plan tab. `/itervox stop` and `/itervox halt`
 (#375) need only the allow-listed user (no signed value: like `steer`, the
 target resolves to a current member) and reach the member's operator
 cancel and halt routes with `hub.WithCaller` naming the Slack user, which
@@ -284,7 +289,19 @@ only the event loop mutates them.
   worker run starts. A plan is a conversation (`Plan.Rounds`, the plan
   file is the record): `ContinuePlan` appends the operator's answers,
   message and files as a round and drafts the next revision off the loop
-  with the plan so far and every round; nothing of it is `State`.
+  with the plan so far and every round; nothing of it is `State`. Plan
+  questions outside the dashboard (#409, `cmd/itervox/plan_questions.go`):
+  a draft with open questions sends `plan_questions` through
+  `RecordFeedEvent` (count only) and, with `agent.inline_input` (read with
+  `InlineInputCfg`, under cfgMu), asks them in a managed tracker comment
+  carrying `planreply.Marker` (never the worker question prefix; the
+  planner never reads it back), recorded on the plan as `QuestionsPost`.
+  The plan service's own watcher goroutine (`repliesWg`, started when a
+  comment is posted or at startup for a saved one) continues the plan with
+  the first person's reply through `ContinuePlan` (`Revision` bound, `Via:
+  tracker`), never while the issue waits on a worker's question, and
+  answers it in the tracker; answering elsewhere, approve, split,
+  redraft and discard close it with a note. A reply never approves.
 - `StackOnReviewState` (tick snapshot of `tracker.completion_state` when
   `dependencies.stacked_prs` is on) and `StackUnavailable` are event-loop
   state. An issue whose only unresolved blocker is in review is admitted
@@ -1452,6 +1469,11 @@ metrics (stdlib only — process-wide counters + hand-written Prometheus text
          internal package: the View is injected by cmd/itervox from
          Snapshot(), never cfgMu)
 
+planreply (stdlib only — a plan's open questions rendered for a tracker
+           comment or a Slack post, and a person's reply ("Q1: B; Q2:
+           other — …") read back into answers and a message, bounded to
+           the plan's limits; imported by cmd/itervox and hub/slack, #409)
+
 logging (stdlib only — RedactingHandler / RedactString; OneLine / WebLink,
          the cleaners of another source's titles and links that related
          work and research share; and DefuseUntrustedTags, the one defuser
@@ -1603,8 +1625,8 @@ hub (the itervox hub, #228 — election, member set, scoped proxy, merged feed,
      never orchestrator, server or config: it reaches every member, its own
      project included, over HTTP. Its tests import server for real members)
      └── hub/slack (#230 Slack channel over Socket Mode — imports hub,
-         atomicfs, metrics, golang.org/x/net/websocket and yaml.v3; used by
-         cmd/itervox only)
+         atomicfs, metrics, planreply, golang.org/x/net/websocket and
+         yaml.v3; used by cmd/itervox only)
 
 templates (WORKFLOW.md scaffolding)
 

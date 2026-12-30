@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +41,9 @@ const (
 	// kindStop is a Stop button's value (#375): it names the live run to
 	// stop, not a request.
 	kindStop = "s"
+	// kindPlan is a plan's reply box (#409): its run field holds the plan
+	// revision whose questions it answers.
+	kindPlan = "p"
 )
 
 // action is a verified signed value.
@@ -99,7 +103,7 @@ func (c *Channel) verify(value string) (action, error) {
 		return action{}, errBadValue
 	}
 	a := action{Kind: f[0], Project: f[1], MemberKey: f[2], Identifier: f[3], RunID: f[4], Expires: time.Unix(exp, 0)}
-	if (a.Kind != kindReply && a.Kind != kindApproval && a.Kind != kindStop) || a.Project == "" || a.Identifier == "" || !c.now().Before(a.Expires) {
+	if !slices.Contains([]string{kindReply, kindApproval, kindStop, kindPlan}, a.Kind) || a.Project == "" || a.Identifier == "" || !c.now().Before(a.Expires) {
 		return action{}, errBadValue
 	}
 	return a, nil

@@ -239,16 +239,19 @@ type fakeProject struct {
 	ref     hub.MemberRef
 	mu      sync.Mutex
 	calls   []memberCall
-	pending map[string]string   // identifier → question
-	approve map[string]bool     // identifier → the pending request is an approval
-	live    map[string]bool     // identifier → a live run
-	reasons map[string][]string // identifier → why a held push needs a person
-	drafts  map[string]any      // identifier → the question's drafted answer (suggest_input)
-	runIDs  map[string]string   // identifier → the run the context names (default "run-"+identifier)
-	asked   map[string]string   // identifier → its pendingRunId (default "run-"+identifier; "" leaves it out, as an older member does)
-	down    atomic.Bool         // the member does not answer
-	refuse  atomic.Bool         // the hub refuses the call (hub.ErrMemberActionRefused)
-	status  atomic.Int32        // the status GET context answers with (0: as usual)
+	pending map[string]string         // identifier → question
+	approve map[string]bool           // identifier → the pending request is an approval
+	live    map[string]bool           // identifier → a live run
+	reasons map[string][]string       // identifier → why a held push needs a person
+	drafts  map[string]any            // identifier → the question's drafted answer (suggest_input)
+	runIDs  map[string]string         // identifier → the run the context names (default "run-"+identifier)
+	asked   map[string]string         // identifier → its pendingRunId (default "run-"+identifier; "" leaves it out, as an older member does)
+	plans   map[string]map[string]any // identifier → its plan as GET .../plan answers it (#409)
+	// planStatus is the status plan/continue answers with (0: as usual).
+	planStatus atomic.Int32
+	down       atomic.Bool  // the member does not answer
+	refuse     atomic.Bool  // the hub refuses the call (hub.ErrMemberActionRefused)
+	status     atomic.Int32 // the status GET context answers with (0: as usual)
 	// cancelStatus is the status the cancel route answers with (0: as usual).
 	cancelStatus atomic.Int32
 	badBody      atomic.Bool // GET context answers 200 with a body that does not parse
@@ -279,7 +282,7 @@ func newFakeMembers(names ...string) *fakeMembers {
 			ref:     hub.MemberRef{Project: n, Workflow: "/work/" + n + "/WORKFLOW.md"},
 			pending: map[string]string{}, approve: map[string]bool{}, live: map[string]bool{},
 			reasons: map[string][]string{}, drafts: map[string]any{},
-			runIDs: map[string]string{}, asked: map[string]string{},
+			runIDs: map[string]string{}, asked: map[string]string{}, plans: map[string]map[string]any{},
 		}
 	}
 	return m
@@ -365,6 +368,28 @@ func (m *fakeMembers) Call(ctx context.Context, ref hub.MemberRef, method, path 
 		delete(p.pending, parts[4])
 		delete(p.drafts, parts[4])
 		return http.StatusAccepted, []byte(`{"ok":true}`), nil
+	case method == http.MethodGet && len(parts) == 6 && parts[3] == "issues" && parts[5] == "plan":
+		plan, ok := p.plans[parts[4]]
+		if !ok {
+			return http.StatusNotFound, []byte(`{"error":{"code":"no_plan"}}`), nil
+		}
+		resp, _ := json.Marshal(plan)
+		return http.StatusOK, resp, nil
+	case method == http.MethodPost && len(parts) == 7 && parts[3] == "issues" && parts[5] == "plan" && parts[6] == "continue":
+		if s := p.planStatus.Load(); s != 0 {
+			return int(s), []byte(`{"error":{"code":"refused"}}`), nil
+		}
+		plan, ok := p.plans[parts[4]]
+		var req struct {
+			Revision int `json:"revision"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		if !ok || plan["status"] != "draft" || req.Revision != int(plan["revision"].(float64)) {
+			return http.StatusConflict, []byte(`{"error":{"code":"plan_changed"}}`), nil
+		}
+		plan["revision"], plan["status"] = plan["revision"].(float64)+1, "drafting"
+		resp, _ := json.Marshal(plan)
+		return http.StatusAccepted, resp, nil
 	case method == http.MethodPost && len(parts) == 6 && parts[3] == "sessions" && parts[5] == "message":
 		return http.StatusAccepted, []byte(`{"message":{}}`), nil
 	case method == http.MethodPost && len(parts) == 6 && parts[3] == "issues" && parts[5] == "cancel":

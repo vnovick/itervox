@@ -53,6 +53,7 @@ describe('hubNotifications', () => {
       'input_required',
       'guardrail_approval',
       'input_suggested',
+      'plan_questions',
       'needs_person',
       'run_failed',
       'review_verdict',
@@ -65,6 +66,8 @@ describe('hubNotifications', () => {
       'systemic_fault',
     ]);
     expect(KIND_LABELS.brief_proposed).toBe('Brief proposal');
+    // #409
+    expect(KIND_LABELS.plan_questions).toBe('Plan questions');
     expect(KIND_LABELS.needs_person).toBe('Needs a person');
     // #375
     expect(KIND_LABELS.halted).toBe('Daemon halted');

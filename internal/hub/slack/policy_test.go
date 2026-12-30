@@ -11,9 +11,11 @@ import (
 )
 
 // answerRoute is every write a Slack action may make on a member: a human
-// answer (provide-input, via "slack") or an operator message to a live
-// session. No settings, rules, profile or token route.
-var answerRoute = regexp.MustCompile(`^/api/v1/(issues/[^/]+/provide-input|sessions/[^/]+/message)$`)
+// answer (provide-input, via "slack"), an operator message to a live
+// session, or answers to a plan's questions (plan/continue, via "slack",
+// #409). No settings, rules, profile or token route, and never a plan's
+// approve or split.
+var answerRoute = regexp.MustCompile(`^/api/v1/(issues/[^/]+/provide-input|sessions/[^/]+/message|issues/[^/]+/plan/continue)$`)
 
 // TestSlackAnswersOnlyAnswer: approve, reject, a typed reply, /itervox
 // steer and (drafts: personal) a drafted answer placed in a person's own
@@ -62,9 +64,14 @@ func TestSlackAnswersOnlyAnswer(t *testing.T) {
 	drafts, _, _, _ := mcp.snapshot()
 	require.Len(t, drafts, 1, "the draft went to the person's own box")
 	r.event("e5", threadEvent("C0OPS", "U0ALLOWED", m5.TS, drafts[0].Text))
-	writes := r.waitWrites(alpha, 5)
+	r.waitWrites(alpha, 5)
+	alpha.set(func() { alpha.plans["ENG-6"] = testPlan(2) })
+	r.send(planNotification("alpha", "ENG-6"))
+	m6 := r.lastPost()
+	r.click("e6", "U0ALLOWED", actionPlanReply, control(t, m6, actionPlanReply), "Q1: A; approve it please", m6)
+	writes := r.waitWrites(alpha, 6)
 
-	require.Len(t, writes, 5, "one write per answer; the second approve click sent nothing")
+	require.Len(t, writes, 6, "one write per answer; the second approve click sent nothing")
 	for _, w := range writes {
 		assert.Equal(t, http.MethodPost, w.Method)
 		assert.Regexp(t, answerRoute, w.Path, "a Slack action only answers")

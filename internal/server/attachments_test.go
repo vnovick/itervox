@@ -157,11 +157,21 @@ func TestContinuePlanRoute(t *testing.T) {
 	var p issueplan.Plan
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
 	assert.Len(t, p.Rounds, 1)
+	assert.Zero(t, got.Revision)
+	assert.Empty(t, got.Via)
+
+	// #409: the hub binds a Slack answer to the revision it answers.
+	rec = doJSON(t, rig.srv, http.MethodPost, path, op, map[string]any{"message": "x", "revision": 2, "via": "slack"})
+	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
+	assert.Equal(t, 2, rig.plans.continues[1].Revision)
+	assert.Equal(t, issueplan.ViaSlack, rig.plans.continues[1].Via)
 
 	for name, body := range map[string]map[string]any{
 		"message":     {"message": strings.Repeat("m", issueplan.MaxNoteBytes+1)},
 		"answers":     {"answers": map[string]string{"q1": strings.Repeat("a", issueplan.MaxAnswerBytes+1)}},
 		"attachments": {"attachments": make([]string, issueplan.MaxAttachmentsPerRound+1)},
+		"via":         {"via": issueplan.ViaTracker}, // only the daemon's own watcher says tracker
+		"revision":    {"revision": -1},
 	} {
 		rec = doJSON(t, rig.srv, http.MethodPost, path, op, body)
 		assert.Equal(t, http.StatusBadRequest, rec.Code, name)
@@ -169,11 +179,12 @@ func TestContinuePlanRoute(t *testing.T) {
 	}
 
 	for err, code := range map[error]string{
-		issueplan.ErrTooManyRounds:  "plan_rounds",
-		issueplan.ErrNothingToRetry: "plan_not_failed",
-		issueplan.ErrNotDraft:       "plan_not_draft",
-		attachments.ErrUnknown:      "attachment_unknown",
-		attachments.ErrIssueFull:    "attachments_full",
+		issueplan.ErrTooManyRounds:   "plan_rounds",
+		issueplan.ErrNothingToRetry:  "plan_not_failed",
+		issueplan.ErrNotDraft:        "plan_not_draft",
+		attachments.ErrUnknown:       "attachment_unknown",
+		attachments.ErrIssueFull:     "attachments_full",
+		issueplan.ErrRevisionChanged: "plan_changed", // #409: a late answer to an older revision
 	} {
 		rig.plans.contErr = err
 		rec = doJSON(t, rig.srv, http.MethodPost, path, op, map[string]any{"message": "x"})
