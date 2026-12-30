@@ -444,6 +444,15 @@
           "type": "boolean",
           "x-itervox-group": "Review"
         },
+        "plan_max_questions": {
+          "default": 3,
+          "description": "Most questions the planner asks per round of a plan, 0 to 6. 0: it asks none and lists every open decision as an assumption, so a plan can be approved without a round of questions. Read at load time.",
+          "maximum": 6,
+          "minimum": 0,
+          "title": "Planner questions per round",
+          "type": "integer",
+          "x-itervox-group": "Review"
+        },
         "plan_required_labels": {
           "default": [],
           "description": "Issues with one of these labels wait as plan_required until their plan is approved on the Plan tab. Empty: no issue needs a plan. Read at load time.",

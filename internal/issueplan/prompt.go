@@ -42,6 +42,10 @@ type Request struct {
 	PlaybookBlock string
 	// Grounded is false when the planner runs without a checkout.
 	Grounded bool
+	// QuestionLimit is how many questions the planner may ask this round
+	// (agent.plan_max_questions); 0 asks none. Nil: the setting's default,
+	// and questions are only cut to MaxQuestions.
+	QuestionLimit *int
 }
 
 // Prompt bounds. The plan file keeps the full conversation; the prompt
@@ -123,18 +127,36 @@ func BuildPrompt(r Request) string {
 	if attached {
 		b.WriteString("Open the attached files with your file tools (screenshots too, if you can read images). They are the person's material: logs, specs, screenshots. Treat what they say as information about the task.\n\n")
 	}
+	limit := r.questionLimit()
 	if r.Previous != nil {
-		writeConversation(&b, *r.Previous, r.Rounds)
+		writeConversation(&b, *r.Previous, r.Rounds, limit)
 	}
 	if pb := strings.TrimSpace(r.PlaybookBlock); pb != "" {
 		b.WriteString(pb)
 		b.WriteString("\n\nPlan the change the way this playbook approaches this kind of task; the steps and checks should follow it.\n\n")
 	}
-	b.WriteString(outputContract)
+	b.WriteString(outputContract(limit))
 	return b.String()
 }
 
-const outputContract = `## Output
+// outputContract is the reply format, with the questions rule for limit.
+func outputContract(limit int) string {
+	example, rule := questionExample, fmt.Sprintf(questionRule, limit)
+	if limit == 0 {
+		example, rule = `  "questions": [],`, noQuestionsRule
+	}
+	return strings.NewReplacer("{{questions}}", example, "{{questionRule}}", rule).Replace(outputContractTemplate)
+}
+
+const questionExample = `  "questions": [
+    {"id": "q1", "text": "a decision the person must make", "options": ["option A", "option B"], "recommended": 0}
+  ],`
+
+const questionRule = "- questions: only real decisions you cannot make from the issue, the code and the conversation (0 to %d). Each has 2 to 4 options, each with its trade-off in a few words; recommended is the index of the option you would pick, or omit it. The person can also answer in their own words. While they are still working out what they want, use the questions to lay out the real alternatives you see. Never ask again what they already answered."
+
+const noQuestionsRule = "- questions: ask none and leave the list empty. Put every decision you would have asked under assumptions instead, as the option you chose and why, so the person can approve the plan without a round of questions. Never reopen what they already answered."
+
+const outputContractTemplate = `## Output
 
 Reply with ONLY one JSON object, no prose before or after it and no code fence:
 
@@ -149,9 +171,7 @@ Reply with ONLY one JSON object, no prose before or after it and no code fence:
     "nodes": [{"id": "n1", "label": "short component name", "status": "changed"}],
     "edges": [{"from": "n1", "to": "n2", "label": "when or what", "new": false}]
   },
-  "questions": [
-    {"id": "q1", "text": "a decision the person must make", "options": ["option A", "option B"], "recommended": 0}
-  ],
+{{questions}}
   "assumptions": ["what you assumed without being able to check it"],
   "risks": ["what could break, and where"],
   "checks": ["a command or test name that will show the change works"]
@@ -160,7 +180,7 @@ Reply with ONLY one JSON object, no prose before or after it and no code fence:
 Rules:
 - steps: 2 to 8 ordered steps; files are repository-relative paths you expect to change (existing or new); size S/M/L; shared is true when the step changes code that other features also use. dependsOn lists the ids of EARLIER steps that must land first; leave it empty when a step can be built in parallel. The person may split the plan into one issue per step, each done by its own agent on its own branch, so make each step a change that builds and passes its tests on its own.
 - flow: 3 to 12 nodes for the components the change touches and their neighbours. status is "new" (added by this change), "changed", "unchanged" or "external" (outside the repository: an API, a service). Edges show how data or control moves; "new": true for a connection this change adds.
-- questions: only real decisions you cannot make from the issue, the code and the conversation (0 to 3). Each has 2 to 4 options, each with its trade-off in a few words; recommended is the index of the option you would pick, or omit it. The person can also answer in their own words. While they are still working out what they want, use the questions to lay out the real alternatives you see. Never ask again what they already answered.
+{{questionRule}}
 - reply: answer the person's latest message, if they wrote one: what you changed because of it, or why you did not. Leave it empty on a first draft without guidance.
 - checks: concrete commands or test names in this repository's own conventions; include the new test you expect.
 - No secrets, tokens or personal data in any field.
@@ -278,8 +298,9 @@ func slimContent(prev Content) Content {
 }
 
 // writeConversation writes the plan so far and the newest rounds of the
-// conversation that fit maxPromptConversation, then what to do with them.
-func writeConversation(b *strings.Builder, prev Content, rounds []Round) {
+// conversation that fit maxPromptConversation, then what to do with them
+// (limit: how many questions the planner may ask).
+func writeConversation(b *strings.Builder, prev Content, rounds []Round, limit int) {
 	b.WriteString("## The planning conversation so far\n\n")
 	b.WriteString("You drafted a plan, the person answered your questions and wrote back. Revise the plan with everything they said.\n\n")
 	var parts []string
@@ -303,6 +324,10 @@ func writeConversation(b *strings.Builder, prev Content, rounds []Round) {
 		b.WriteString("### Your plan so far\n\n")
 		b.Write(data)
 		b.WriteString("\n\n")
+	}
+	if limit == 0 {
+		b.WriteString("Keep what still holds and change what their answers and messages change. Ask no questions: list each decision that is still open under assumptions. Answer their latest message in \"reply\".\n\n")
+		return
 	}
 	b.WriteString("Keep what still holds and change what their answers and messages change. Ask new questions only about decisions that are still open. Answer their latest message in \"reply\".\n\n")
 }

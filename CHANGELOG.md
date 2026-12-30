@@ -9,6 +9,10 @@ Each release has its own section, newest first. Changes merged since the last ta
 
 ## [Unreleased]
 
+### Added
+
+- **A setting for how many questions the planner asks: `agent.plan_max_questions`** (#411). `0` to `6`, default `3` (the 0 to 3 the planner was asked for before). The draft and continue prompts ask for at most that many; with `0` they ask for none, and every open decision goes under assumptions with the option the planner chose, so a plan can be approved without a round of questions. A question past the limit is moved to the assumptions with the planner's pick, whatever the planner wrote. Any other value stops the load, and `itervox doctor` reports it. It is in the published settings schema and on the Settings page.
+
 ## [0.3.5] — 2026-12-26
 
 ### Added

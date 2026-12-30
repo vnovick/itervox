@@ -71,14 +71,23 @@ func Draft(ctx context.Context, in DraftInput) (Content, Tokens, error) {
 		return Content{}, tokens, fmt.Errorf("%w: %s", ErrPlannerFailed, Cut(strings.TrimSpace(firstNonEmpty(res.FailureText, res.ResultText)), 300))
 	}
 	parts := append(append([]string{}, res.AllTextBlocks...), res.LastText, res.ResultText)
+	limit := func(c Content) Content {
+		if in.Request.QuestionLimit == nil {
+			return c
+		}
+		return LimitQuestions(c, in.Request.questionLimit())
+	}
 	// The reply is usually the last block: try it first.
 	for i := len(parts) - 1; i >= 0; i-- {
 		if c, err := ParseOutput(parts[i]); err == nil {
-			return c, tokens, nil
+			return limit(c), tokens, nil
 		}
 	}
 	c, err := ParseOutput(strings.Join(parts, "\n"))
-	return c, tokens, err
+	if err != nil {
+		return c, tokens, err
+	}
+	return limit(c), tokens, nil
 }
 
 func firstNonEmpty(ss ...string) string {

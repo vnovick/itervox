@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/vnovick/itervox/internal/config"
 	"github.com/vnovick/itervox/internal/logging"
 )
 
@@ -50,7 +51,7 @@ const (
 	MaxStepFiles = 20
 	MaxNodes     = 24
 	MaxEdges     = 40
-	MaxQuestions = 6
+	MaxQuestions = config.MaxPlanQuestions
 	MaxOptions   = 4
 	MaxListItems = 10
 	// MaxNoteBytes bounds the operator's guidance for a draft and each

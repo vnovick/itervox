@@ -82,7 +82,10 @@ opening it again brings you back to the plan. You can switch modes yourself.
    - **Done means**: the commands and tests the worker will run.
 
 3. Answer the open questions. Each has options; the planner's pick is
-   marked. **Other…** answers in your own words.
+   marked. **Other…** answers in your own words. The planner asks at most
+   three per round; [`agent.plan_max_questions`](/configuration/) sets how
+   many, from `0` (it asks nothing and lists every open decision as an
+   assumption) to `6`.
 
 4. Not right yet? Write in **Reply to the planner** and click **Continue
    planning** (see [Talk it through](#talk-it-through)).
