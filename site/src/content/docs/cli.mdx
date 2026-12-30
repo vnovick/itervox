@@ -775,6 +775,26 @@ Creates a [New task](/guides/new-task/) on the running daemon (`POST /api/v1/tas
 
 It prints the created identifier, or the daemon's reason for refusing (exit `1`); a usage error is exit `2`.
 
+### Plans
+
+```bash
+itervox plan show ENG-1 [--json]
+itervox plan draft ENG-1 --note-file guidance.md --attach spec.pdf
+itervox plan answer ENG-1 --answer Q1=2 --other "Q2=keep the old flag" --message-file reply.md
+itervox plan approve ENG-1 [--move-to-active=false]
+itervox plan split ENG-1 [--dispatch=false]
+```
+
+Drives an issue's [plan](/guides/plan-and-review/) from a script or another agent CLI, over the routes the Plan tab uses (operator scope; `show` is viewer), with the same `--url`, `--workflow` and `--project` as the commands above.
+
+- `show` prints the status, the steps, the open questions with their options numbered (the planner's pick marked) and the checks. With `--json` it prints the plan as the API returns it, for tools to use as is.
+- `draft` starts or redoes a draft, with an optional guidance note (`--note-file`, `-` for stdin) and files (`--attach`, repeatable).
+- `answer` continues the conversation: `--answer Q1=2` picks option 2 of question `q1`, `--other Q2=<text>` answers in your own words, and `--message-file` is what you write to the planner.
+- `approve` approves the draft and dispatches the issue (`--move-to-active=false` leaves its state alone).
+- `split` turns the plan into one sub-issue per step (`--dispatch=false` creates them in the first backlog state).
+
+`answer`, `approve` and `split` send every question's answer as the dashboard does: yours, else the answer saved on the plan, else the planner's pick. An answer the plan cannot take (an unknown question, an option out of range, a text with no question to answer) is a usage error (exit `2`), and nothing is sent. A refusal prints the daemon's own message and exits `1`, for example `the plan is not a draft (409)`. With `--json`, `draft`, `answer`, `approve` and `split` print the API's answer too.
+
 ### Pause and resume all dispatch
 
 ```bash

@@ -386,6 +386,9 @@ func main() {
 		case "task": // #251
 			runTask(os.Args[2:])
 			return
+		case "plan": // #410
+			runPlan(os.Args[2:])
+			return
 		case "knowledge": // the project brief
 			runKnowledge(os.Args[2:])
 			return
