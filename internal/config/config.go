@@ -742,6 +742,11 @@ type AgentConfig struct {
 	// PlanAutoDraft drafts a plan for an issue the plan gate holds that
 	// has none yet (default true). Load-time only.
 	PlanAutoDraft bool
+	// PlanMaxQuestions is how many questions the planner may ask the
+	// person per round (agent.plan_max_questions, 0 to MaxPlanQuestions,
+	// default DefaultPlanMaxQuestions; #411). 0: it asks none and lists
+	// every open decision under assumptions. Load-time only.
+	PlanMaxQuestions int
 	// NewTaskPlanFirst makes "Create and plan" New task's main action, and
 	// `itervox task` plan first unless --start or --no-plan (default
 	// false). Load-time only.
@@ -1397,6 +1402,9 @@ func fromWorkflow(wf *workflow.Workflow, workflowPath, packLayer string) (*Confi
 	cfg.Agent.PlanRequiredLabels = cleanLabelList(strSliceField(agent, "plan_required_labels", nil))
 	cfg.Agent.PlanAutoDraft = boolField(agent, "plan_auto_draft", true)
 	cfg.Agent.NewTaskPlanFirst = boolField(agent, "new_task_plan_first", false)
+	if cfg.Agent.PlanMaxQuestions, err = parsePlanMaxQuestions(agent); err != nil { // #411
+		return nil, err
+	}
 	if cfg.Agent.PlanSplit, err = parsePlanSplitConfig(nestedMap(agent, "plan_split")); err != nil { // #388
 		return nil, err
 	}

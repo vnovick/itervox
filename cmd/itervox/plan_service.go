@@ -230,6 +230,8 @@ func (s *planService) planRequest(issue *domain.Issue, p issueplan.Plan) issuepl
 		prev := p.Content()
 		req.Previous, req.Rounds = &prev, p.Rounds
 	}
+	limit := s.cfg.Agent.PlanMaxQuestions // load-time
+	req.QuestionLimit = &limit
 	return req
 }
 

@@ -244,7 +244,9 @@ only the event loop mutates them.
   `.itervox/plans/` (`issueplan.Store`, its own mutex), drafted by
   `cmd/itervox/plan_service.go` on its own goroutine in a throwaway detached
   checkout (`issueplan.TempCheckout`), never in an issue's workspace.
-  `agent.planner_profile` is load-time config, NOT in the cfgMu allowlist.
+  `agent.planner_profile` and `agent.plan_max_questions` (#411, the
+  planner's questions per round, 0 to 6) are load-time config, NOT in the
+  cfgMu allowlist.
   The plan gate (`agent.plan_required_labels`, `agent.plan_auto_draft`,
   load-time) is event-loop state: `State.PlanApprovals` (approved/split
   plans and a split's sub-issues; seeded before Run from the plan files by
