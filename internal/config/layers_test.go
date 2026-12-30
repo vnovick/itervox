@@ -93,12 +93,13 @@ func TestUserSettingsLayerIsOffUnderTestsUnlessNamed(t *testing.T) {
 
 // TestSettingsFileCannotSetAnUnlayeredSectionOrBreakTheLoad (#239, was
 // TestSettingsFileCannotSetTheTrackerOrBreakTheLoad: tracker is a layered
-// section now; guardrails is not).
+// section now, and so is guardrails since the settings files hold every
+// section; the schema line stays in WORKFLOW.md).
 func TestSettingsFileCannotSetAnUnlayeredSectionOrBreakTheLoad(t *testing.T) {
-	wf := layeredProject(t, "", `{"guardrails": {"enabled": false}}`, "")
+	wf := layeredProject(t, "", `{"itervox_schema_version": 2}`, "")
 	_, err := config.Load(wf)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), `"guardrails" cannot be set here`)
+	assert.Contains(t, err.Error(), `"itervox_schema_version" cannot be set here`)
 
 	wf = layeredProject(t, "", "", `{"agent": {"max_turns": }`)
 	_, err = config.Load(wf)
@@ -137,7 +138,7 @@ func TestSetSettingKeepsComments(t *testing.T) {
 	got, _ = os.ReadFile(path)
 	assert.Contains(t, string(got), "// team defaults")
 
-	err = config.SetSetting(path, "guardrails.enabled", false)
+	err = config.SetSetting(path, "schedules.enabled", false) // not a settings section
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot be set in a settings file")
 }
@@ -181,7 +182,7 @@ func TestSetSettingsWritesSeveralKeysInOneWrite(t *testing.T) {
 
 	err = config.SetSettings(path,
 		config.SettingAssignment{Key: "agent.max_turns", Value: 4},
-		config.SettingAssignment{Key: "guardrails.enabled", Value: false},
+		config.SettingAssignment{Key: "itervox_schema_version", Value: 3},
 	)
 	require.Error(t, err)
 	after, _ := os.ReadFile(path)

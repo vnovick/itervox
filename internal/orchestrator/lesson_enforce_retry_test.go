@@ -72,3 +72,29 @@ func TestAcceptLessonEnforcementRetryDoesNotDuplicateIssue(t *testing.T) {
 	require.ErrorIs(t, err, memory.ErrConflict)
 	assert.Equal(t, 1, ct.creates)
 }
+
+// TestAcceptLessonEnforcementKeepsAPartialCreate: an "Enforce:" issue whose
+// follow-up write failed exists, so the decision is recorded on it and a
+// second accept is a conflict, never a second issue.
+func TestAcceptLessonEnforcementKeepsAPartialCreate(t *testing.T) {
+	f := newLessonFixture(t, nil)
+	c := memory.Candidate{Trigger: memory.TriggerInputReply, Issue: "ENG-1", Corrections: []string{"Use the csv helper, not a new dependency."}, RunIDs: []string{"run-1"}}
+	res, err := f.store.ProposeLesson(memory.NewLessonEntry(c, memory.TemplateDraft(c)), memory.ProposeOptions{Scope: memory.ScopeProject})
+	require.NoError(t, err)
+	id := res.Entry.ID
+	_, ok, err := f.store.SuggestEnforcement(id, memory.Enforcement{Kind: memory.EnforceLint, Title: "Ban CSV deps", Draft: "Add a lint rule."})
+	require.NoError(t, err)
+	require.True(t, ok)
+	ct := &countingCreateTracker{Tracker: followUpFailingTracker{f.o.tracker}}
+	f.o.tracker = ct
+
+	out, created, err := f.o.AcceptLessonEnforcement(t.Context(), id)
+	require.NoError(t, err)
+	require.NotNil(t, created)
+	require.NotNil(t, out.Lesson)
+	require.NotNil(t, out.Lesson.Enforcement)
+	assert.Equal(t, created.Identifier, out.Lesson.Enforcement.Issue, "recorded on the lesson")
+	_, _, err = f.o.AcceptLessonEnforcement(t.Context(), id)
+	require.ErrorIs(t, err, memory.ErrConflict)
+	assert.Equal(t, 1, ct.creates)
+}

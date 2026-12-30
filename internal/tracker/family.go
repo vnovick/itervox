@@ -17,8 +17,8 @@ const FamilyMaxChildren = 250
 
 // FamilyReader is an optional interface implemented by tracker adapters
 // that can read an issue's parent and the parent's sub-issues (#398:
-// merge_pr's agent.merge_pr.same_parent). Linear and GitHub implement it;
-// a local issue has no parent.
+// merge_pr's agent.merge_pr.same_parent). Linear, GitHub and the local
+// tracker (an issue file's parent) implement it.
 //
 // FetchIssueFamily is a network read: call it off the event loop. It
 // reads the tracker now (never a cached copy) and returns every

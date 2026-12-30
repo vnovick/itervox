@@ -2,6 +2,7 @@ package local_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -212,7 +213,8 @@ func TestWithTasksForwardsIssueFamily(t *testing.T) {
 			require.NoError(t, err)
 			tr = ls
 		}
-		tasks := local.New(local.Config{Dir: t.TempDir(), Prefix: local.TaskPrefix, ActiveStates: []string{"Todo"}, TerminalStates: []string{"Done"}})
+		tasksDir := t.TempDir()
+		tasks := local.New(local.Config{Dir: tasksDir, Prefix: local.TaskPrefix, ActiveStates: []string{"Todo"}, TerminalStates: []string{"Done"}})
 		joined := local.WithTasks(tr, tasks)
 		fr, ok := joined.(tracker.FamilyReader)
 		require.True(t, ok, "stored=%v", stored)
@@ -225,8 +227,20 @@ func TestWithTasksForwardsIssueFamily(t *testing.T) {
 		require.NoError(t, err)
 		fam, err = fr.FetchIssueFamily(ctx, task.Identifier)
 		require.NoError(t, err)
-		assert.Nil(t, fam.Parent, "stored=%v: a local task has no parent", stored)
+		assert.Nil(t, fam.Parent, "stored=%v: a local task without a parent: line has none", stored)
 		assert.Len(t, fl.asked, 1, "stored=%v: and costs no tracker read", stored)
+
+		// A task whose parent is another task: its family comes from the task
+		// files, again without a tracker read.
+		sub := filepath.Join(tasksDir, "TASK-9.md")
+		require.NoError(t, os.WriteFile(sub, []byte("---\ntitle: Sub-task\nstate: Todo\nparent: "+task.Identifier+"\n---\n"), 0o644))
+		fam, err = fr.FetchIssueFamily(ctx, "TASK-9")
+		require.NoError(t, err)
+		require.NotNil(t, fam.Parent, "stored=%v", stored)
+		assert.Equal(t, task.Identifier, fam.Parent.Identifier, "stored=%v", stored)
+		require.Len(t, fam.Children, 1, "stored=%v", stored)
+		assert.Equal(t, "TASK-9", fam.Children[0].Identifier, "stored=%v", stored)
+		assert.Len(t, fl.asked, 1, "stored=%v: a task family costs no tracker read", stored)
 	}
 
 	// Over an adapter without the reads (bare, and under the store), the

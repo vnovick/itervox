@@ -58,10 +58,10 @@ export const RECOMMENDATION_HELP: Partial<Record<string, RecommendationHelp>> = 
     ],
   },
   UNUSED_PROFILE: {
-    what: 'An agent profile is defined in WORKFLOW.md but no run in the recent-history sample used it. Either it is a leftover from a past experiment or it gets dispatched only by edge-case automations.',
+    what: 'An agent profile is defined in your settings but no run in the recent-history sample used it. Either it is a leftover from a past experiment or it gets dispatched only by edge-case automations.',
     howToFix: [
-      'Click "Disable profile" to set `enabled: false` in WORKFLOW.md (non-destructive — the file persists and you can re-enable later).',
-      'If you want to remove it entirely, edit WORKFLOW.md::agent.profiles directly.',
+      'Click "Disable profile" to set `enabled: false` on it in .itervox/settings.jsonc (non-destructive — the profile stays and you can re-enable it later).',
+      'If you want to remove it entirely, delete it on the Agents page or from agent.profiles in .itervox/settings.jsonc.',
       'Verify automations do not reference it (they will error at dispatch time if they do).',
     ],
   },

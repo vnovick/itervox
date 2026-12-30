@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/vnovick/itervox/internal/domain"
 	"github.com/vnovick/itervox/internal/logging"
 	"github.com/vnovick/itervox/internal/metrics"
 )
@@ -188,6 +189,16 @@ func sanitizeFailureField(s string) string {
 		cut--
 	}
 	return s[:cut]
+}
+
+// RecordPartialCreate records an issue CreateIssue made whose follow-up
+// writes failed (tracker.PartialCreate): the caller keeps the issue, so a
+// retry does not create it twice, and the failure is logged and shown with
+// the recent failures (in project mode the issue is on GitHub but not yet
+// on the board, so it is not dispatched). Safe from any goroutine.
+func (o *Orchestrator) RecordPartialCreate(created *domain.Issue, err error, source string) {
+	slog.Warn("orchestrator: issue created, but a follow-up write failed", "issue_identifier", created.Identifier, "source", source, "error", err)
+	o.RecordFailure(FailureRecord{Kind: FailureKindTrackerWrite, Identifier: created.Identifier, Source: source, Message: err.Error()})
 }
 
 // RecordFailure hands f to the event loop without blocking. Safe from any

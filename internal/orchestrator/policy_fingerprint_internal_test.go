@@ -118,3 +118,20 @@ func TestPolicyNamesMatchFingerprintForRelativeWorkflow(t *testing.T) {
 	}
 	assert.Equal(t, []string{"WORKFLOW.md"}, o.policyNames([]string{filepath.Join(cwd, "proj", "WORKFLOW.md")}), "an absolute path too")
 }
+
+// agent.prompt_file is the prompt in place of WORKFLOW.md's body, so an edit
+// to it is a policy change like an edit to WORKFLOW.md.
+func TestPolicyFingerprintCoversThePromptFile(t *testing.T) {
+	dir := t.TempDir()
+	wf := filepath.Join(dir, "WORKFLOW.md")
+	require.NoError(t, os.WriteFile(wf, []byte("---\n---\n"), 0o644))
+	prompt := filepath.Join(dir, ".itervox", "prompt.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(prompt), 0o755))
+	require.NoError(t, os.WriteFile(prompt, []byte("Work on it."), 0o644))
+	cfg := &config.Config{WorkflowPath: wf, PromptFile: prompt}
+	cfg.Agent.Profiles = map[string]config.AgentProfile{"coder": {Command: "claude"}}
+	o := &Orchestrator{cfg: cfg}
+	start := o.runPolicyFingerprint("coder")
+	require.NoError(t, os.WriteFile(prompt, []byte("Work on it now."), 0o644))
+	assert.Equal(t, []string{".itervox/prompt.md"}, policyChanges(start, o.runPolicyFingerprint("coder")))
+}

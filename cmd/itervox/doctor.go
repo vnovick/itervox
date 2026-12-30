@@ -191,6 +191,9 @@ type DoctorReport struct {
 	// Labels is the GitHub state-label check (#75). Zero value when the
 	// tracker is not GitHub.
 	Labels LabelCheck
+	// GitHubProject is the tracker.github_project board check: zero value
+	// in label mode.
+	GitHubProject GitHubProjectCheck
 	// LabelTransitions is the tracker.label_transitions check (#368): the
 	// transitions and the labels they name that the tracker lacks. A
 	// warning only.
@@ -273,6 +276,9 @@ type DoctorReport struct {
 	// which has no live terminal, so the setting does nothing. Never
 	// changes the exit code.
 	TerminalWriteWarning string
+	// PromptFileWarning: agent.prompt_file and WORKFLOW.md's body are both
+	// set, so the body is unused. Never changes the exit code.
+	PromptFileWarning string
 }
 
 // doctorGOOS is the platform doctor reports for; a variable so tests can
@@ -510,6 +516,7 @@ func collectDoctorReport(workflowPath string) (DoctorReport, *config.Config) {
 	if cfg != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), labelCheckTimeout)
 		report.Labels = checkGitHubLabels(ctx, cfg)
+		report.GitHubProject = checkGitHubProject(ctx, cfg)
 		cancel()
 	}
 
@@ -557,6 +564,7 @@ func collectDoctorReport(workflowPath string) (DoctorReport, *config.Config) {
 	report.Packs, report.packsCfg = checkPacks(workflowPath, cfg), cfg
 	if cfg != nil {
 		report.TerminalWriteWarning = config.TerminalWriteIgnored(cfg.Sessions, doctorGOOS)
+		report.PromptFileWarning = config.PromptFileShadowsBodyMessage(cfg)
 	}
 
 	// Repo readiness (#200): the rows GET /api/v1/repo/readiness serves,
@@ -595,6 +603,9 @@ func doctorExitCode(report DoctorReport) int {
 	case len(report.Labels.Missing) > 0:
 		// A missing state label means issues in that state are never
 		// dispatched or moved, with no error anywhere else.
+		exitCode = 1
+	case len(report.GitHubProject.Check.Missing) > 0:
+		// The same for a state the project board has no option for.
 		exitCode = 1
 	case report.LabelFixError != "":
 		exitCode = 1
@@ -702,6 +713,7 @@ func renderDoctorReport(r DoctorReport) string {
 	renderDoctorSync(&b, r.Sync, r.SyncLagWarning)
 	renderBareFetchCheck(&b, r.BareFetch)
 	renderLabelCheck(&b, r.Labels)
+	renderGitHubProjectCheck(&b, r.GitHubProject)
 	renderLabelTransitionCheck(&b, r.LabelTransitions)
 	renderAssigneeCheck(&b, r.Assignee)
 	renderFilterCheck(&b, r.Filter)
@@ -725,6 +737,9 @@ func renderDoctorReport(r DoctorReport) string {
 	renderPacksCheck(&b, r.Packs, r.packsCfg)
 	if r.TerminalWriteWarning != "" {
 		fmt.Fprintf(&b, "WARNING: %s\n", r.TerminalWriteWarning)
+	}
+	if r.PromptFileWarning != "" {
+		fmt.Fprintf(&b, "WARNING: %s\n", r.PromptFileWarning)
 	}
 	for _, s := range r.StaleKnowledgeBriefs {
 		fmt.Fprintf(&b, "WARNING: project brief is stale: %s — review the proposal with `itervox knowledge status`\n", s)

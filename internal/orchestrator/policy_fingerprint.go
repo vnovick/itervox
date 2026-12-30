@@ -92,6 +92,7 @@ func policySources(cfg *config.Config, profile string) []policySource {
 	for _, f := range cfg.SettingsFiles {
 		add(f.Path, false, false)
 	}
+	add(cfg.PromptFile, false, false) // agent.prompt_file: the prompt in place of WORKFLOW.md's body
 	add(rules.UserPath(), false, false)
 	add(rules.ProjectPath(wf), false, false)
 	add(rules.LocalPath(wf), false, false)

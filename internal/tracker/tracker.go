@@ -2,6 +2,7 @@ package tracker
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -71,6 +72,27 @@ type IncrementalFetcher interface {
 	FetchIssuesUpdatedSince(ctx context.Context, since time.Time) (changed []domain.Issue, gone []string, err error)
 }
 
+// IncrementalAvailability is optional for an IncrementalFetcher whose
+// incremental read depends on its configuration: when IncrementalAvailable
+// reports false (a GitHub tracker in project mode, where a status change
+// leaves the issue's update time alone), callers do full reads instead.
+type IncrementalAvailability interface {
+	IncrementalAvailable() bool
+}
+
+// IncrementalOn returns tr as an IncrementalFetcher when it implements one
+// that is available now.
+func IncrementalOn(tr any) (IncrementalFetcher, bool) {
+	inc, ok := tr.(IncrementalFetcher)
+	if !ok {
+		return nil, false
+	}
+	if av, ok := tr.(IncrementalAvailability); ok && !av.IncrementalAvailable() {
+		return nil, false
+	}
+	return inc, true
+}
+
 // IdempotentCommenter is an optional interface implemented by tracker
 // adapters that can post a comment under a caller-supplied idempotency key
 // and later answer whether a comment with that key exists. Callers should
@@ -137,15 +159,22 @@ type NewIssue struct {
 	BlockedBySource bool
 	// Assignees are set on the new issue, as the adapter reports them in
 	// domain.Issue.Assignees: Linear sets the first as its assignee (a user
-	// id), GitHub sends them as assignees (logins); the local tracker has
-	// no assignee and ignores them. Only an operator's plan split sets them
-	// (#388), to the parent's own assignees; a write made on an agent's
+	// id), GitHub sends them as assignees (logins), the local tracker writes
+	// them to the issue file's assignee. Only an operator's plan split sets
+	// them (#388), to the parent's own assignees; a write made on an agent's
 	// behalf never does (#182).
 	Assignees []string
+	// OperatorTask marks the operator's own task (New task, on either of
+	// its choices): a tracker narrowed to one person (the local tracker's
+	// tracker.assignee) gives it that person when it has no assignee, so
+	// the daemon that made it lists and starts it. Never set on an agent's
+	// behalf or for a plan split (#182); other adapters ignore it.
+	OperatorTask bool
 	// ParentID makes the new issue a sub-issue of that issue (a tracker
-	// ID): Linear's parentId, a GitHub sub-issue. The local tracker has no
-	// sub-issues and ignores it. Linear holds a parent until its sub-issues
-	// are done; GitHub does not.
+	// ID): Linear's parentId, a GitHub sub-issue, the local issue file's
+	// parent. Linear holds a parent until its sub-issues are done; GitHub
+	// and the local tracker do not (a plan split holds it through
+	// BlocksID).
 	ParentID string
 	// BlocksID records the new issue as a blocker of that issue (a tracker
 	// ID), so the dispatch gate holds it until the new one is done: a Linear
@@ -164,6 +193,10 @@ const (
 	FollowUpParent = "parent"
 	// FollowUpBlocks is NewIssue.BlocksID.
 	FollowUpBlocks = "blocks"
+	// FollowUpStatus is NewIssue.State where it is a write of its own: a
+	// GitHub tracker in project mode puts a new issue on the board in that
+	// status after creating it.
+	FollowUpStatus = "status"
 )
 
 // FollowUps lists the follow-up writes in asks for.
@@ -196,6 +229,16 @@ func (e *FollowUpError) Error() string {
 }
 
 func (e *FollowUpError) Unwrap() error { return e.Err }
+
+// PartialCreate reports whether CreateIssue's err is a partial success: the
+// issue exists (issue is non-nil) and only follow-up writes failed (a
+// *FollowUpError: a blocker or parent link, a project board's status). A
+// caller that does not redo follow-ups keeps the issue and reports err as a
+// warning: dropping it would make a retry create the issue twice.
+func PartialCreate(issue *domain.Issue, err error) bool {
+	var fe *FollowUpError
+	return issue != nil && errors.As(err, &fe)
+}
 
 // IssueLinker is an optional interface implemented by adapters that can
 // redo CreateIssue's follow-up writes for an issue that already exists, so

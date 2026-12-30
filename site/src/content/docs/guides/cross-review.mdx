@@ -44,7 +44,7 @@ the issue before you open the diff.
   <TabItem label="Existing project">
     <Steps>
 
-    1. Copy the two reviewer profiles (below) into `agent.profiles` in `WORKFLOW.md`,
+    1. Copy the two reviewer profiles (below) into `agent.profiles` in `.itervox/settings.jsonc`,
        and copy their profile directories, `.itervox/agents/reviewer/` and
        `.itervox/agents/reviewer-codex/`. Both get the read-only reviewer
        `SOUL.md` and `INSTRUCTIONS.md`.
@@ -59,39 +59,37 @@ the issue before you open the diff.
 
 ### What the preset writes
 
-The profiles go in `WORKFLOW.md` (an excerpt, with Claude as the writer):
-
-```yaml
-agent:
-  command: claude
-  profiles:
-    implementer:
-      command: claude
-      soul_file: .itervox/agents/implementer/SOUL.md
-      instructions_file: .itervox/agents/implementer/INSTRUCTIONS.md
-    reviewer:
-      command: claude
-      soul_file: .itervox/agents/reviewer/SOUL.md
-      instructions_file: .itervox/agents/reviewer/INSTRUCTIONS.md
-      allowed_actions: [comment, comment_pr]
-    reviewer-codex:
-      command: codex
-      backend: codex
-      soul_file: .itervox/agents/reviewer-codex/SOUL.md
-      instructions_file: .itervox/agents/reviewer-codex/INSTRUCTIONS.md
-      allowed_actions: [comment, comment_pr]
-```
-
-The review settings go in `.itervox/settings.jsonc`, where `itervox init` puts
-every layered setting:
+The profiles and the review settings go in `.itervox/settings.jsonc`, where
+`itervox init` puts every setting (an excerpt, with Claude as the writer):
 
 ```jsonc
 {
   "agent": {
+    "command": "claude",
     "reviewer_profile": "reviewer-codex", // needed for auto-review and the Review button
     "reviewer_profiles": ["reviewer-codex", "reviewer"], // each reviewer is a separate agent run
     "review_quorum": "any_block", // changes are requested if either reviewer blocks
     "auto_review": true,
+    "profiles": {
+      "implementer": {
+        "command": "claude",
+        "soul_file": ".itervox/agents/implementer/SOUL.md",
+        "instructions_file": ".itervox/agents/implementer/INSTRUCTIONS.md",
+      },
+      "reviewer": {
+        "command": "claude",
+        "soul_file": ".itervox/agents/reviewer/SOUL.md",
+        "instructions_file": ".itervox/agents/reviewer/INSTRUCTIONS.md",
+        "allowed_actions": ["comment", "comment_pr"],
+      },
+      "reviewer-codex": {
+        "command": "codex",
+        "backend": "codex",
+        "soul_file": ".itervox/agents/reviewer-codex/SOUL.md",
+        "instructions_file": ".itervox/agents/reviewer-codex/INSTRUCTIONS.md",
+        "allowed_actions": ["comment", "comment_pr"],
+      },
+    },
   },
 }
 ```

@@ -157,8 +157,9 @@ func TestCreateIssueSplitFieldsGitHub(t *testing.T) {
 }
 
 // TestCreateIssueSplitFieldsLocal: BlocksID adds the new issue to that
-// issue's blocked_by on disk, so its next read is blocked by it; a local
-// issue has no assignee or parent, so those are not written.
+// issue's blocked_by on disk, so its next read is blocked by it; the
+// assignee and the parent go to the new issue's assignee and parent (a
+// link, never a blocker).
 func TestCreateIssueSplitFieldsLocal(t *testing.T) {
 	dir := t.TempDir()
 	cfg := local.Config{Dir: dir, Prefix: "ITX", ActiveStates: []string{"Todo"}, TerminalStates: []string{"Done"}}
@@ -175,8 +176,8 @@ func TestCreateIssueSplitFieldsLocal(t *testing.T) {
 	assert.Contains(t, string(raw), `blocked_by: ["ITX-2"]`)
 	childRaw, err := os.ReadFile(filepath.Join(dir, "ITX-2.md"))
 	require.NoError(t, err)
-	assert.NotContains(t, string(childRaw), "ada")
-	assert.NotContains(t, string(childRaw), "parent")
+	assert.Contains(t, string(childRaw), "\nparent: ITX-1\nassignee: ada\n")
+	assert.NotContains(t, string(childRaw), "blocked_by", "the parent link does not block the sub-issue")
 
 	again, err := local.New(cfg).FetchIssueDetail(t.Context(), "ITX-1")
 	require.NoError(t, err)

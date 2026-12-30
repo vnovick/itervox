@@ -62,6 +62,9 @@ func configWatchSet(workflowPath string, cfg *config.Config) []workflow.WatchedF
 	for _, f := range cfg.SettingsFiles {
 		files = append(files, workflow.WatchedFile{Path: f.Path, Loaded: f.Hash, Optional: true})
 	}
+	if cfg.PromptFile != "" {
+		files = append(files, workflow.WatchedFile{Path: cfg.PromptFile, Loaded: cfg.PromptFileHash})
+	}
 	return files
 }
 

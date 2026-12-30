@@ -208,8 +208,8 @@ func renderQuickstartPlan(out io.Writer, f quickstartFindings, workflowPath stri
 
 	itervoxDir := filepath.Join(filepath.Dir(workflowPath), ".itervox")
 	p("\nHere's what I'll write:\n")
-	p("  %s — schema 2, tracker %s, agent %s, the prompt and the profiles\n", workflowPath, f.Tracker, f.Runner)
-	p("  %s — tracker, agent, workspace and server settings\n", filepath.Join(itervoxDir, "settings.jsonc"))
+	p("  %s — schema 2 and the prompt\n", workflowPath)
+	p("  %s — tracker %s, agent %s, the profiles, workspace and server settings\n", filepath.Join(itervoxDir, "settings.jsonc"), f.Tracker, f.Runner)
 	p("  %s — the implementer, reviewer and other profiles' SOUL.md and INSTRUCTIONS.md\n", filepath.Join(itervoxDir, "agents")+string(filepath.Separator))
 	p("  %s — placeholders for credentials (gitignored)\n", filepath.Join(itervoxDir, ".env"))
 	if f.Tracker == "local" {
