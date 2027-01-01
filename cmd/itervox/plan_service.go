@@ -356,6 +356,7 @@ func (s *planService) StartPlan(ctx context.Context, identifier string, in serve
 	}
 	s.syncPlanApproval(p) // a redraft takes an approval back
 	s.closeQuestions(asked, issue, "The plan was redrafted, so replies here are no longer read.")
+	s.announcePlanClosed(asked, planRedrafted, "")
 	s.launch(jctx, cancel, p, pl, issue)
 	return p, nil
 }
@@ -414,6 +415,9 @@ func (s *planService) ContinuePlan(ctx context.Context, identifier string, in se
 	}
 	if in.Via != issueplan.ViaTracker { // a tracker reply is acknowledged where it was written
 		s.closeQuestions(asked, issue, answeredNote(in.Via))
+	}
+	if !in.Retry {
+		s.announcePlanClosed(asked, planAnswered, cmp.Or(in.Via, "dashboard"))
 	}
 	s.launch(jctx, cancel, p, pl, issue)
 	return p, nil
@@ -568,6 +572,7 @@ func (s *planService) ApprovePlan(identifier string, answers map[string]string) 
 	if err == nil {
 		s.syncPlanApproval(p)
 		s.closeQuestions(asked, nil, "The plan was approved, so replies here are no longer read.")
+		s.announcePlanClosed(asked, planApproved, "")
 	}
 	return p, err
 }
@@ -635,6 +640,7 @@ func (s *planService) DiscardPlan(identifier string) error {
 		return err
 	}
 	s.closeQuestions(asked, nil, "The plan was discarded, so replies here are no longer read.")
+	s.announcePlanClosed(asked, planDiscarded, "")
 	s.setHoldWriteFailed(identifier, false) // the operator dropped the plan and its split
 	s.syncPlanApproval(issueplan.Plan{Identifier: identifier})
 	s.orch.NoteRelatedWorkChanged()
@@ -756,6 +762,7 @@ func (s *planService) SplitPlan(ctx context.Context, identifier string, answers 
 	}
 	s.syncPlanApproval(p)
 	s.closeQuestions(asked, parent, "The plan was split into sub-issues, so replies here are no longer read.")
+	s.announcePlanClosed(asked, planSplit, "")
 
 	children := map[string]issueplan.Child{}
 	for _, c := range p.Children {

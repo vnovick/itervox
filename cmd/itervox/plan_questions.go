@@ -162,6 +162,27 @@ func (s *planService) closeQuestions(p issueplan.Plan, issue *domain.Issue, note
 	}()
 }
 
+// How a plan's open questions were closed (the plan_answered outcome).
+const (
+	planAnswered  = "answered"
+	planApproved  = "approved"
+	planSplit     = "split"
+	planDiscarded = "discarded"
+	planRedrafted = "redrafted"
+)
+
+// announcePlanClosed tells the hub that p's open questions were closed
+// (outcome; via for an answer), so it marks its Slack posts of them. Only
+// when p was a draft that asked something: a plan with no open questions
+// has no post to mark.
+func (s *planService) announcePlanClosed(p issueplan.Plan, outcome, via string) {
+	if s.orch == nil || p.Status != issueplan.StatusDraft || len(p.Questions) == 0 {
+		return
+	}
+	s.orch.RecordFeedEvent(orchestrator.FeedEvent{Kind: orchestrator.FeedPlanAnswered, Identifier: p.Identifier,
+		Payload: orchestrator.FeedPayload{Outcome: outcome, Via: via}})
+}
+
 // ensureReplyWatcher starts the watcher of plan replies in the tracker
 // once; it runs until Close (joined by repliesWg).
 func (s *planService) ensureReplyWatcher() {

@@ -113,6 +113,22 @@ describe('Plan conversation', () => {
     expect(screen.getByText('refunds').tagName).toBe('STRONG');
   });
 
+  it('says where a round was answered when it was not the dashboard (#409)', () => {
+    const answered = [
+      { ...rounds[0], revision: 1, via: 'slack' },
+      { ...rounds[0], revision: 2, via: 'tracker' },
+      { ...rounds[0], revision: 3 },
+    ];
+    render(<PlanConversation identifier="ITV-412" plan={makePlan({ rounds: answered })} />);
+    expect(
+      within(screen.getByTestId('plan-round-1')).getByText('You · in Slack'),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('plan-round-2')).getByText('You · in the tracker'),
+    ).toBeInTheDocument();
+    expect(within(screen.getByTestId('plan-round-3')).getByText('You')).toBeInTheDocument();
+  });
+
   it('keeps the latest rounds in view and shows the earlier ones on request', () => {
     const many = Array.from({ length: 5 }, (_, i) => ({
       ...rounds[0],

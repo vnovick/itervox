@@ -148,7 +148,15 @@ still-pending request and a first use; a reply is provide-input with
 for the plan's revision; its reply is read by `internal/planreply` and
 sent to the member's `POST .../plan/continue` with that `revision` and
 `via: "slack"` after the same checks and a re-read of the plan
-(`GET .../plan`) — never approve or split, which stay on the Plan tab. `/itervox stop` and `/itervox halt`
+(`GET .../plan`) — never approve or split, which stay on the Plan tab.
+The channel remembers each plan post (`planRef`, hub-side like the request
+refs: bounded, expiring with the action TTL, a newer post of the issue in
+the same thread replacing the older): with `drafts: personal` the first
+allowed person's message in its thread answers the plan the same way
+(`planFromThread`; a thread holding a waiting question too is refused as
+ambiguous), and a `plan_answered` notification (Slack-only by default)
+marks the posts whose revision the re-read plan no longer asks and posts
+nothing (`closePlanPosts`). `/itervox stop` and `/itervox halt`
 (#375) need only the allow-listed user (no signed value: like `steer`, the
 target resolves to a current member) and reach the member's operator
 cancel and halt routes with `hub.WithCaller` naming the Slack user, which
@@ -301,7 +309,10 @@ only the event loop mutates them.
   the first person's reply through `ContinuePlan` (`Revision` bound, `Via:
   tracker`), never while the issue waits on a worker's question, and
   answers it in the tracker; answering elsewhere, approve, split,
-  redraft and discard close it with a note. A reply never approves.
+  redraft and discard close it with a note. A reply never approves. Each
+  of those closings of a draft that asked something also sends
+  `plan_answered` through `RecordFeedEvent` (outcome and via only), which
+  the hub uses to mark its Slack posts.
 - `StackOnReviewState` (tick snapshot of `tracker.completion_state` when
   `dependencies.stacked_prs` is on) and `StackUnavailable` are event-loop
   state. An issue whose only unresolved blocker is in review is admitted

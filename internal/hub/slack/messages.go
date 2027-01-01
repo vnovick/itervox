@@ -54,6 +54,9 @@ type message struct {
 	draft   bool
 	drafted bool
 	digest  string
+	// plan names the plan questions the message shows (plan.go): Send
+	// remembers where it was posted.
+	plan *planRef
 }
 
 // runContext is the part of a member's GET /api/v1/issues/{id}/context
@@ -158,6 +161,12 @@ func (c *Channel) Send(ctx context.Context, n hub.Notification) error {
 		return nil
 	}
 	for _, g := range groups {
+		if g.n.Kind == hub.KindPlanAnswered { // marks earlier posts; posts nothing
+			if err := c.closePlanPosts(ctx, g.n); err != nil {
+				return err
+			}
+			continue
+		}
 		if g.n.Kind == hub.KindInputSuggested && c.personal() {
 			if err := c.sendPersonalDraft(ctx, g.n, g.channel); err != nil {
 				return err

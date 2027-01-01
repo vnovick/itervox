@@ -12,6 +12,8 @@ export const KIND_LABELS: Record<string, string> = {
   input_suggested: 'Drafted answer',
   // #409 — a plan draft waiting on answers (urgent, on by default).
   plan_questions: 'Plan questions',
+  // A plan's questions closed: Slack marks its posts (Slack only by default).
+  plan_answered: 'Plan answered',
   needs_person: 'Needs a person',
   run_failed: 'Run failed',
   review_verdict: 'Review verdict',

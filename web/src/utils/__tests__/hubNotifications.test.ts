@@ -54,6 +54,7 @@ describe('hubNotifications', () => {
       'guardrail_approval',
       'input_suggested',
       'plan_questions',
+      'plan_answered',
       'needs_person',
       'run_failed',
       'review_verdict',

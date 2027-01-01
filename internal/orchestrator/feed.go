@@ -75,6 +75,11 @@ const (
 	// many questions it asks. The hub posts them in the issue's Slack
 	// thread, reading the plan over the member's API. Never the text.
 	FeedPlanQuestions = "plan_questions"
+	// A plan's open questions were closed (#409 follow-up): outcome is
+	// "answered" (via "dashboard", "slack" or "tracker"), "approved",
+	// "split", "discarded" or "redrafted". The hub marks its Slack posts
+	// of those questions. Never the answers.
+	FeedPlanAnswered = "plan_answered"
 )
 
 // FeedCap and FeedMaxAge bound the feed: the newest FeedCap events, none
