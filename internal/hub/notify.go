@@ -202,6 +202,8 @@ func eventNotification(channel, kind string, ev Event) Notification {
 		n.Title = who + " has a drafted answer"
 	case KindPlanQuestions:
 		n.Title = who + " plan needs answers"
+	case KindPlanAnswered:
+		n.Title = who + " plan " + planClosedWords(payloadWord(ev.Payload, "outcome"), payloadWord(ev.Payload, "via"))
 	case KindRunFailed:
 		n.Title = who + " run failed"
 	case KindReviewVerdict:
@@ -241,6 +243,31 @@ func eventNotification(channel, kind string, ev Event) Notification {
 	}
 	n.Title = strings.TrimSpace(n.Title)
 	return n
+}
+
+// planClosedWords says how a plan's questions were closed (plan_answered):
+// "answered on the dashboard", "approved", ... An outcome the hub does not
+// know reads "questions closed".
+func planClosedWords(outcome, via string) string {
+	switch outcome {
+	case "answered":
+		switch via {
+		case "slack":
+			return "answered in Slack"
+		case "tracker":
+			return "answered in the tracker"
+		}
+		return "answered on the dashboard"
+	case "approved":
+		return "approved"
+	case "split":
+		return "split into sub-issues"
+	case "discarded":
+		return "discarded"
+	case "redrafted":
+		return "redrafted"
+	}
+	return "questions closed"
 }
 
 // digestNotification batches items into one notification.

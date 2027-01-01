@@ -348,3 +348,75 @@ func TestPlanReplyBoundsAreThePlans(t *testing.T) {
 	assert.Equal(t, issueplan.MaxAnswerBytes, planreply.MaxAnswerBytes)
 	assert.Equal(t, issueplan.MaxNoteBytes, planreply.MaxMessageBytes)
 }
+
+// planAnsweredEvents are ENG-1's plan_answered feed events as
+// "outcome/via".
+func planAnsweredEvents(orch *orchestrator.Orchestrator) []string {
+	var out []string
+	for _, ev := range orch.Feed(0, 500).Events {
+		if ev.Kind == orchestrator.FeedPlanAnswered && ev.Identifier == "ENG-1" {
+			out = append(out, ev.Payload.Outcome+"/"+ev.Payload.Via)
+		}
+	}
+	return out
+}
+
+// TestPlanAnsweredTellsTheHubHowQuestionsClosed (#409 follow-up): each way
+// a plan's open questions close sends one plan_answered feed event (the
+// outcome, and where an answer came from; never the answers), so the hub
+// marks its Slack posts of them; a plan that asked nothing sends none.
+func TestPlanAnsweredTellsTheHubHowQuestionsClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		act  func(*planService, *tracker.MemoryTracker) error
+		want string
+	}{
+		{"dashboard", func(s *planService, _ *tracker.MemoryTracker) error {
+			_, err := s.ContinuePlan(context.Background(), "ENG-1", server.PlanContinueRequest{Message: "go"})
+			return err
+		}, "answered/dashboard"},
+		{"slack", func(s *planService, _ *tracker.MemoryTracker) error {
+			_, err := s.ContinuePlan(context.Background(), "ENG-1", server.PlanContinueRequest{Message: "go", Via: issueplan.ViaSlack, Revision: 1})
+			return err
+		}, "answered/slack"},
+		{"tracker", func(s *planService, tr *tracker.MemoryTracker) error {
+			tr.AddHumanComment("id-1", "Q1: A")
+			s.checkPlanReplies(context.Background())
+			return nil
+		}, "answered/tracker"},
+		{"approve", func(s *planService, _ *tracker.MemoryTracker) error {
+			_, err := s.ApprovePlan("ENG-1", nil)
+			return err
+		}, "approved/"},
+		{"split", func(s *planService, _ *tracker.MemoryTracker) error {
+			_, err := s.SplitPlan(context.Background(), "ENG-1", nil, true)
+			return err
+		}, "split/"},
+		{"discard", func(s *planService, _ *tracker.MemoryTracker) error { return s.DiscardPlan("ENG-1") }, "discarded/"},
+		{"redraft", func(s *planService, _ *tracker.MemoryTracker) error {
+			_, err := s.StartPlan(context.Background(), "ENG-1", server.PlanDraftRequest{})
+			return err
+		}, "redrafted/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, orch, tr := newQuestionsService(t, &questionsFake{noneFrom: 2}, true)
+			draftWithQuestions(t, s)
+			require.NoError(t, tc.act(s, tr))
+			s.wg.Wait()
+			require.Eventually(t, func() bool { return len(planAnsweredEvents(orch)) > 0 }, 5*time.Second, 10*time.Millisecond)
+			time.Sleep(30 * time.Millisecond) // a second event would have arrived by now
+			assert.Equal(t, []string{tc.want}, planAnsweredEvents(orch))
+		})
+	}
+
+	// Revision 2 asks nothing: closing it tells nobody.
+	s, orch, _ := newQuestionsService(t, &questionsFake{noneFrom: 2}, true)
+	draftWithQuestions(t, s)
+	_, err := s.ContinuePlan(context.Background(), "ENG-1", server.PlanContinueRequest{Message: "go"})
+	require.NoError(t, err)
+	waitDraft(t, s, 2)
+	_, err = s.ApprovePlan("ENG-1", nil)
+	require.NoError(t, err)
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, []string{"answered/dashboard"}, planAnsweredEvents(orch), "approving a plan that asked nothing sends no event")
+}

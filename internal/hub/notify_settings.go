@@ -41,7 +41,13 @@ const (
 	// (#409): Slack posts its questions in the issue's thread with a reply
 	// box that continues the plan (never approves it). Urgent, so it is
 	// never batched into a digest, where no reply box goes; on by default.
-	KindPlanQuestions  = "plan_questions"
+	KindPlanQuestions = "plan_questions"
+	// KindPlanAnswered is a plan's questions closed: answered somewhere
+	// (the dashboard, Slack, the tracker), or the plan approved, split,
+	// discarded or redrafted. Slack marks its posts of those questions
+	// instead of posting anything; it goes to Slack only by default and is
+	// urgent, so it is never batched into a digest.
+	KindPlanAnswered   = "plan_answered"
 	KindRunFailed      = "run_failed"
 	KindReviewVerdict  = "review_verdict"
 	KindPRMerged       = "pr_merged"
@@ -71,18 +77,18 @@ const (
 
 // NotificationKinds lists every notification kind, in display order.
 var NotificationKinds = []string{
-	KindInputRequired, KindGuardrailApproval, KindInputSuggested, KindPlanQuestions, KindNeedsPerson, KindRunFailed, KindReviewVerdict,
+	KindInputRequired, KindGuardrailApproval, KindInputSuggested, KindPlanQuestions, KindPlanAnswered, KindNeedsPerson, KindRunFailed, KindReviewVerdict,
 	KindPRMerged, KindLessonProposed, KindBriefProposed, KindDispatchPaused, KindHalted, KindIssueStopped, KindSystemicFault,
 }
 
 // urgentKinds are delivered at once and never batched into a digest.
 var urgentKinds = map[string]bool{KindInputRequired: true, KindGuardrailApproval: true, KindInputSuggested: true, KindPlanQuestions: true,
-	KindHalted: true, KindSystemicFault: true}
+	KindPlanAnswered: true, KindHalted: true, KindSystemicFault: true}
 
 // defaultRoutes are kinds whose built-in route is a few channels, not all
 // or none: a drafted answer goes to Slack, where it arrives ready to send;
 // the question itself already reached every channel.
-var defaultRoutes = map[string][]string{KindInputSuggested: {ChannelSlack}}
+var defaultRoutes = map[string][]string{KindInputSuggested: {ChannelSlack}, KindPlanAnswered: {ChannelSlack}}
 
 // defaultOnKinds go to every enabled channel unless a project says
 // otherwise; every other kind is off by default.
@@ -342,6 +348,8 @@ func NotificationKindOf(ev Event) string {
 		return KindInputSuggested
 	case "plan_questions":
 		return KindPlanQuestions
+	case "plan_answered":
+		return KindPlanAnswered
 	case "run_failed":
 		return KindRunFailed
 	case "review_verdict":

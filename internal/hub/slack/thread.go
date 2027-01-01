@@ -50,28 +50,44 @@ type eventsPayload struct {
 // files (its text only).
 var answerSubtypes = map[string]bool{"": true, "thread_broadcast": true, "file_share": true}
 
-// threadAnswer reads an events_api payload: the message, its request's
-// key and ref, when it is a reply in a question's thread that may answer.
-// It runs on the Socket Mode reader before any goroutine is taken, so it
-// only parses and looks the thread up in memory.
-func (c *Channel) threadAnswer(raw json.RawMessage) (eventMessage, string, requestRef, bool) {
+// threadTarget is what a thread message may answer: a waiting question
+// (key and ref) or a plan's questions (plan, #409). key is "" and plan
+// nil when the thread holds more than one of them: the message is refused,
+// never guessed.
+type threadTarget struct {
+	key  string
+	ref  requestRef
+	plan *planRef
+}
+
+// threadAnswer reads an events_api payload: the message and what it
+// answers, when it is a reply in a question's or plan's thread that may
+// answer. It runs on the Socket Mode reader before any goroutine is taken,
+// so it only parses and looks the thread up in memory.
+func (c *Channel) threadAnswer(raw json.RawMessage) (eventMessage, threadTarget, bool) {
 	if !c.personal() {
-		return eventMessage{}, "", requestRef{}, false
+		return eventMessage{}, threadTarget{}, false
 	}
 	var p eventsPayload
 	if json.Unmarshal(raw, &p) != nil || p.Type != "event_callback" {
-		return eventMessage{}, "", requestRef{}, false
+		return eventMessage{}, threadTarget{}, false
 	}
 	ev := p.Event
 	if ev.Type != "message" || !answerSubtypes[ev.Subtype] || ev.BotID != "" || ev.User == "" ||
 		ev.ThreadTS == "" || ev.ThreadTS == ev.TS {
-		return eventMessage{}, "", requestRef{}, false
+		return eventMessage{}, threadTarget{}, false
 	}
 	key, ref, n := c.requestByThread(ev.Channel, ev.ThreadTS)
-	if n > 1 {
-		key = "" // ambiguous: answerFromThread refuses it
+	plan, pn := c.planByThread(ev.Channel, ev.ThreadTS)
+	switch {
+	case n+pn == 0:
+		return eventMessage{}, threadTarget{}, false
+	case n+pn > 1:
+		return ev, threadTarget{}, true // ambiguous: answerFromThread refuses it
+	case pn == 1:
+		return ev, threadTarget{plan: &plan}, true
 	}
-	return ev, key, ref, n > 0
+	return ev, threadTarget{key: key, ref: ref}, true
 }
 
 // splitRequestKey is requestKey's parts.

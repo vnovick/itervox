@@ -209,6 +209,8 @@ type Channel struct {
 	handled map[string]time.Time // signed values already acted on → expiry
 	// refs are where each waiting request's messages are (drafts.go).
 	refs map[string]requestRef
+	// plans are where plan questions were posted (plan.go).
+	plans map[string]planRef
 	// sem bounds concurrent action handlers.
 	sem chan struct{}
 	// threads are the issues' threads (nil: thread_per_issue off).
@@ -264,7 +266,7 @@ func New(cfg Config) (*Channel, error) {
 	}
 	c := &Channel{
 		cfg: cfg, key: key, apiBase: base, http: cfg.HTTPClient, log: cfg.Logger, now: time.Now,
-		handled: map[string]time.Time{}, refs: map[string]requestRef{}, sem: make(chan struct{}, 8),
+		handled: map[string]time.Time{}, refs: map[string]requestRef{}, plans: map[string]planRef{}, sem: make(chan struct{}, 8),
 	}
 	if c.http == nil {
 		c.http = &http.Client{Timeout: 15 * time.Second}

@@ -80,6 +80,10 @@ func questionDigest(question string) string {
 // remember records where a request's message was posted to channel: the
 // question's (m.draft false) or the draft's thread reply (m.draft true).
 func (c *Channel) remember(channel string, m message, posted postedMessage) {
+	if m.plan != nil {
+		c.rememberPlan(channel, m, posted)
+		return
+	}
 	if m.request == "" || posted.TS == "" {
 		return
 	}

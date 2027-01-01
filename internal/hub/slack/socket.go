@@ -149,11 +149,10 @@ func (c *Channel) session(ctx context.Context) error {
 // channels, and those must not crowd out button clicks.
 func (c *Channel) dispatch(ctx context.Context, env envelope) {
 	var thread eventMessage
-	var threadKey string
-	var threadRef requestRef
+	var target threadTarget
 	if env.Type == "events_api" {
 		var ok bool
-		if thread, threadKey, threadRef, ok = c.threadAnswer(env.Payload); !ok {
+		if thread, target, ok = c.threadAnswer(env.Payload); !ok {
 			return
 		}
 	}
@@ -174,7 +173,11 @@ func (c *Channel) dispatch(ctx context.Context, env envelope) {
 		case "slash_commands":
 			c.handleSlashCommand(actCtx, env.Payload)
 		case "events_api":
-			c.answerFromThread(actCtx, thread, threadKey, threadRef)
+			if target.plan != nil {
+				c.planFromThread(actCtx, thread, *target.plan)
+			} else {
+				c.answerFromThread(actCtx, thread, target.key, target.ref)
+			}
 		}
 	}()
 }

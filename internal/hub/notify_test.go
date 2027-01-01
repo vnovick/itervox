@@ -108,8 +108,9 @@ func TestNotificationSettingsRouteKindsToChannels(t *testing.T) {
 	assert.Equal(t, KindInputRequired, NotificationKindOf(feedEv("p", "input_required", "A-1", `{"runKind":"worker"}`)))
 	assert.Equal(t, KindGuardrailApproval, NotificationKindOf(feedEv("p", "input_required", "A-1", `{"kind":"guardrail_approval"}`)))
 	for feed, want := range map[string]string{
-		"input_suggested": KindInputSuggested, "plan_questions": KindPlanQuestions, "needs_person": KindNeedsPerson,
-		"run_failed": KindRunFailed, "review_verdict": KindReviewVerdict, "pr_merged": KindPRMerged,
+		"input_suggested": KindInputSuggested, "plan_questions": KindPlanQuestions, "plan_answered": KindPlanAnswered,
+		"needs_person": KindNeedsPerson,
+		"run_failed":   KindRunFailed, "review_verdict": KindReviewVerdict, "pr_merged": KindPRMerged,
 		"lesson_proposed": KindLessonProposed, "brief_proposed": KindBriefProposed, "dispatch_paused": KindDispatchPaused,
 		"run_started": "", "run_finished": "", "input_answered": "", "pr_opened": "", "dispatch_resumed": "",
 	} {
@@ -127,6 +128,22 @@ func TestNotificationSettingsRouteKindsToChannels(t *testing.T) {
 	assert.True(t, IsUrgentKind(KindPlanQuestions))
 	assert.Equal(t, "ENG-1 plan needs answers",
 		eventNotification(ChannelSlack, KindPlanQuestions, feedEv("p", "plan_questions", "ENG-1", `{"count":2}`)).Title)
+	// A plan's questions closed: Slack marks its posts; Slack only by
+	// default, never batched, and the title says how they closed.
+	assert.Equal(t, []string{ChannelSlack}, s.Route("any", KindPlanAnswered, now))
+	assert.True(t, IsUrgentKind(KindPlanAnswered))
+	for payload, want := range map[string]string{
+		`{"outcome":"answered","via":"dashboard"}`: "ENG-1 plan answered on the dashboard",
+		`{"outcome":"answered","via":"slack"}`:     "ENG-1 plan answered in Slack",
+		`{"outcome":"answered","via":"tracker"}`:   "ENG-1 plan answered in the tracker",
+		`{"outcome":"approved"}`:                   "ENG-1 plan approved",
+		`{"outcome":"split"}`:                      "ENG-1 plan split into sub-issues",
+		`{"outcome":"discarded"}`:                  "ENG-1 plan discarded",
+		`{"outcome":"redrafted"}`:                  "ENG-1 plan redrafted",
+		`{"outcome":"eaten"}`:                      "ENG-1 plan questions closed",
+	} {
+		assert.Equal(t, want, eventNotification(ChannelSlack, KindPlanAnswered, feedEv("p", "plan_answered", "ENG-1", payload)).Title, payload)
+	}
 	for _, k := range []string{KindReviewVerdict, KindPRMerged, KindLessonProposed, KindBriefProposed, KindDispatchPaused} {
 		assert.Empty(t, s.Route("any", k, now), "%s is off by default", k)
 	}

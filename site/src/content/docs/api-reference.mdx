@@ -667,6 +667,7 @@ endpoint.
 | `input_answered` | A question was answered (`via`: `dashboard`, `slack`, `tracker`, `agent`) or dismissed (`via: "dismiss"`) | `via`, `outcome`, `actor` |
 | `input_suggested` | A drafted answer (`suggest_input`) was attached to a waiting question; the draft itself stays on the question | `profile` (who drafted it) |
 | `plan_questions` | A plan draft waits on the operator's answers (#409); the hub posts the questions in the issue's Slack thread, reading the plan | `count` (how many questions; never their text) |
+| `plan_answered` | A plan's open questions closed; the hub marks its Slack posts of them | `outcome` (`answered`, `approved`, `split`, `discarded`, `redrafted`) and, for an answer, `via` (`dashboard`, `slack`, `tracker`); never the answers |
 | `review_verdict` | A reviewer finished | `profile`, `verdict`, `outcome` (`passed` / `blocked`, once the review is complete) |
 | `pr_opened` | A run recorded a PR itervox did not manage yet | `prUrl`, `runId` |
 | `pr_merged` | The `merge_pr` action merged a PR | `prUrl` |

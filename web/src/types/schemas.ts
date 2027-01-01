@@ -3513,6 +3513,9 @@ export const PlanRoundSchema = z.object({
   message: z.string().optional(),
   attachments: planList(PlanAttachmentRefSchema),
   at: z.string().optional(),
+  // Where the operator answered (#409): "slack" or "tracker"; absent for
+  // the dashboard, the CLI and the API.
+  via: z.string().optional(),
 });
 export type PlanRound = z.infer<typeof PlanRoundSchema>;
 

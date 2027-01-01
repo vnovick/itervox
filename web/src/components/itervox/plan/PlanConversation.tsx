@@ -10,6 +10,13 @@ function Who({ children }: { children: string }) {
   return <p className="eyebrow text-theme-muted mb-1">{children}</p>;
 }
 
+/** Who answered a round, and where when it was not the dashboard (#409). */
+function answeredBy(via: string | undefined): string {
+  if (via === 'slack') return 'You · in Slack';
+  if (via === 'tracker') return 'You · in the tracker';
+  return 'You';
+}
+
 function Round({ identifier, round, n }: { identifier: string; round: PlanRound; n: number }) {
   const answered = round.questions.filter((q) => (round.answers?.[q.id] ?? '').trim() !== '');
   return (
@@ -35,7 +42,7 @@ function Round({ identifier, round, n }: { identifier: string; round: PlanRound;
       </div>
       {(round.message || round.attachments.length > 0 || answered.length > 0) && (
         <div className="bg-theme-accent-soft ml-6 rounded-xl px-3 py-2">
-          <Who>You</Who>
+          <Who>{answeredBy(round.via)}</Who>
           {round.message ? (
             <MarkdownPanel>{round.message}</MarkdownPanel>
           ) : (

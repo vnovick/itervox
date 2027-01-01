@@ -169,15 +169,24 @@ exactly like **Continue planning**: a new round, then the next version.
 It never approves the plan. Approving stays on the Plan tab, the
 companion window, `itervox plan approve` and `POST .../plan/approve`.
 
+With [`drafts: personal`](/guides/slack/#drafts-in-your-own-message-box-opt-in),
+you can also answer by writing in the Slack post's thread: your first
+message there is the answer, read the same way. A thread that also holds a
+worker's waiting question takes no message as an answer; use the reply
+box under the questions you are answering.
+
 Each set of questions is answered once. The Slack post is marked
 answered, and the tracker gets a reply saying the next version is being
 drafted. If you answer somewhere else, or approve, split, redraft or
-discard the plan, the tracker comment gets a note that replies there are no longer
-read, and the Slack box answers that the plan has moved on. An answer is
-bound to the version that asked, so a late reply never lands on a later
-version. While the issue waits on a worker's question in the tracker, its
-plan questions are not posted there (a reply would be the worker's); they
-still reach Slack and the dashboard.
+discard the plan, the tracker comment gets a note that replies there are
+no longer read, and the Slack post says what happened ("plan answered on
+the dashboard", "plan approved"), so nobody answers it late; a box used
+anyway answers that the plan has moved on. An answer is bound to the
+version that asked, so a late reply never lands on a later version. Under
+**Conversation**, a round answered in Slack or the tracker says so
+("You · in Slack"). While the issue waits on a worker's question in the
+tracker, its plan questions are not posted there (a reply would be the
+worker's); they still reach Slack and the dashboard.
 
 ### Where earlier agent runs went wrong
 
