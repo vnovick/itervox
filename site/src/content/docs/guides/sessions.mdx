@@ -443,6 +443,12 @@ terminal, and **Stop session** / **Force stop** (see
 tmux session ends and the tab goes away. They survive a `WORKFLOW.md` reload
 and a daemon restart.
 
+A daemon started inside tmux keeps its sessions on that tmux server. When
+that server has a socket of its own (`tmux -L <name>` or `tmux -S <path>`),
+the attach command names it, `tmux -S '<socket>' attach -t itervox-<id>`,
+since a new terminal would otherwise ask the default server; the live
+terminal attaches to the same server.
+
 In the [desktop app's Sessions window](/guides/desktop-app/#sessions-window),
 **New session…** under a daemon opens its dashboard at this form. In the
 desktop app, a session started from the form also opens in its own

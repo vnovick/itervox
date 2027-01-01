@@ -22,11 +22,34 @@ func (c Client) ServerSocket() string {
 			return sock
 		}
 	}
+	return defaultSocket()
+}
+
+// defaultSocket is the socket of the default server: $TMUX_TMPDIR
+// (default /tmp)/tmux-<uid>/default.
+func defaultSocket() string {
 	dir := os.Getenv("TMUX_TMPDIR")
 	if dir == "" {
 		dir = "/tmp"
 	}
 	return filepath.Join(dir, "tmux-"+strconv.Itoa(os.Getuid()), "default")
+}
+
+// PrivateSocket is the socket a tmux client without this process's $TMUX
+// must name (tmux -S) to reach the server this client's commands reach:
+// Client.Socket, or the server of the tmux session the daemon runs in
+// when that is not the default server (a daemon started inside tmux -L or
+// -S). "" = the default server, which needs no -S. The live terminal's
+// attach client drops $TMUX (attachEnv), and a person's terminal never had
+// it, so both name this socket.
+func (c Client) PrivateSocket() string {
+	if c.Socket != "" {
+		return c.Socket
+	}
+	if sock := c.ServerSocket(); sock != defaultSocket() {
+		return sock
+	}
+	return ""
 }
 
 // ServerMayRun reports whether a tmux server may be listening: false only

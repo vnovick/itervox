@@ -75,9 +75,10 @@ type AttachMode struct {
 
 // AttachArgs is the argv after "tmux" of an attach to target: exactly
 // `attach-session [-r [-f ignore-size]] -t <target>`, preceded by
-// `-S <socket>` for a private server. Nothing else: no shell, no other
-// command, no -d (which would detach the operator's own terminal from the
-// session).
+// `-S <socket>` for a private server (PrivateSocket: a configured socket,
+// or the server the daemon runs in, which the attach client's environment
+// no longer names). Nothing else: no shell, no other command, no -d (which
+// would detach the operator's own terminal from the session).
 func (c Client) AttachArgs(target string, mode AttachMode) ([]string, error) {
 	if !validAttachTarget(target) {
 		return nil, ErrBadTarget
@@ -90,8 +91,8 @@ func (c Client) AttachArgs(target string, mode AttachMode) ([]string, error) {
 		}
 	}
 	args = append(args, "-t", target)
-	if c.Socket != "" {
-		args = append([]string{"-S", c.Socket}, args...)
+	if sock := c.PrivateSocket(); sock != "" {
+		args = append([]string{"-S", sock}, args...)
 	}
 	return args, nil
 }

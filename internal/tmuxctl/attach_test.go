@@ -11,6 +11,7 @@ import (
 // command or flag. ignore-size goes only with -r: a read-write client
 // sizes the window like any other.
 func TestAttachArgsAreExactlyAttachSession(t *testing.T) {
+	t.Setenv("TMUX", "") // not run inside a tmux of the tester's own
 	ro := AttachMode{ReadOnly: true}
 	roIgnore := AttachMode{ReadOnly: true, IgnoreSize: true}
 	cases := []struct {
@@ -47,6 +48,20 @@ func TestAttachArgsAreExactlyAttachSession(t *testing.T) {
 
 // -f (client flags) exists from tmux 3.2 (OpenBSD 6.9); an older or
 // unreadable version gets plain -r, since -f would end the attach.
+// A daemon started inside tmux -S /run/work.sock: the attach names that
+// server, since the attach client's environment drops $TMUX.
+func TestAttachArgsNameTheServerTheDaemonRunsIn(t *testing.T) {
+	t.Setenv("TMUX_TMPDIR", t.TempDir())
+	t.Setenv("TMUX", "/run/work.sock,1,0")
+	got, err := (Client{}).AttachArgs("=itervox-abc123", AttachMode{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"-S", "/run/work.sock", "attach-session", "-t", "=itervox-abc123"}; !slices.Equal(got, want) {
+		t.Fatalf("AttachArgs = %q, want %q", got, want)
+	}
+}
+
 func TestClientFlagsSupported(t *testing.T) {
 	for v, want := range map[string]bool{
 		"tmux 3.4": true, "tmux 3.2": true, "tmux 3.2a": true, "tmux 3.10": true, "tmux 4.0": true,

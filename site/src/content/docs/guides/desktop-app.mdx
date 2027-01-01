@@ -632,7 +632,10 @@ showing it, and closing the terminal detaches without ending it.
 The action is absent for a session the app may not attach to: a dispatched
 run (it has no tmux session), a hand-started session without
 `sessions.tmux_control`, and a session whose tmux name is not a plain one
-(letters, digits, `-`, `_`). A daemon reached through a plain IAP port tunnel
+(letters, digits, `-`, `_`), or of a daemon whose sessions are on a tmux
+server with a socket of its own (a daemon started inside `tmux -L` or
+`tmux -S`: copy the attach command from the dashboard, or use Live
+terminal). A daemon reached through a plain IAP port tunnel
 has no SSH to attach over, and a local daemon on Windows has no tmux; the
 window says so under the daemon instead. On Windows, run itervox in WSL and
 add it as an SSH remote. The command is passed to the terminal as separate

@@ -107,9 +107,11 @@ func (t *tmuxSessions) status() server.TmuxStatusRow {
 		Terminal: tmuxctl.AttachSupported, TerminalWrite: tmuxctl.AttachSupported && t.terminalWrite}
 }
 
-// attachCommand is what a terminal runs to attach to itervox's session id.
+// attachCommand is what a terminal runs to attach to itervox's session id:
+// it names the server when the sessions are not on the default one (a
+// configured socket, or the tmux server the daemon itself runs in).
 func (t *tmuxSessions) attachCommand(id string) string {
-	if s := t.tmux().Socket; s != "" {
+	if s := t.tmux().PrivateSocket(); s != "" {
 		return "tmux -S " + shellQuote(s) + " attach -t " + id
 	}
 	return "tmux attach -t " + id

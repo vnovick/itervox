@@ -214,3 +214,27 @@ func TestServerSocketResolvesLikeTmux(t *testing.T) {
 		t.Fatalf("explicit socket = %q", got)
 	}
 }
+
+// PrivateSocket is the server a client outside the daemon's environment
+// must name: a configured socket, or the server of the tmux session the
+// daemon runs in when that is not the default server; "" otherwise.
+func TestPrivateSocketNamesOnlyANonDefaultServer(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMUX_TMPDIR", dir)
+	def := filepath.Join(dir, "tmux-"+strconv.Itoa(os.Getuid()), "default")
+	t.Setenv("TMUX", "")
+	if got := (Client{}).PrivateSocket(); got != "" {
+		t.Fatalf("outside tmux: %q, want the default server", got)
+	}
+	t.Setenv("TMUX", def+",1,0")
+	if got := (Client{}).PrivateSocket(); got != "" {
+		t.Fatalf("inside the default server: %q, want the default server", got)
+	}
+	t.Setenv("TMUX", "/run/work.sock,1,0")
+	if got := (Client{}).PrivateSocket(); got != "/run/work.sock" {
+		t.Fatalf("inside tmux -S /run/work.sock: %q", got)
+	}
+	if got := (Client{Socket: def}).PrivateSocket(); got != def {
+		t.Fatalf("a configured socket is always named: %q", got)
+	}
+}

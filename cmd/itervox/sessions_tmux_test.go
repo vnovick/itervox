@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -590,4 +591,21 @@ func TestKillSessionOnlyForItervoxStarted(t *testing.T) {
 	_, alive = sessionPane(panes, created.Session.ID)
 	assert.False(t, alive)
 	require.Eventually(t, func() bool { _, ok := r.row(created.Session.ID); return !ok }, 5*time.Second, 20*time.Millisecond)
+}
+
+// TestAttachCommandNamesTheServerTheDaemonRunsIn: a daemon started inside
+// tmux on a socket of its own (tmux -L or -S) keeps its sessions on that
+// server, so the attach command it hands out names it (a person's terminal
+// has no $TMUX); on the default server the command stays plain, the form
+// the desktop app's Open in Terminal accepts.
+func TestAttachCommandNamesTheServerTheDaemonRunsIn(t *testing.T) {
+	ts := &tmuxSessions{detect: &tmuxDetector{}}
+	dir := t.TempDir()
+	t.Setenv("TMUX_TMPDIR", dir)
+	t.Setenv("TMUX", "")
+	assert.Equal(t, "tmux attach -t itervox-abc123", ts.attachCommand("itervox-abc123"))
+	t.Setenv("TMUX", filepath.Join(dir, "tmux-"+strconv.Itoa(os.Getuid()), "default")+",1,0")
+	assert.Equal(t, "tmux attach -t itervox-abc123", ts.attachCommand("itervox-abc123"), "inside the default server")
+	t.Setenv("TMUX", "/run/work dir/s,1,0")
+	assert.Equal(t, "tmux -S "+shellQuote("/run/work dir/s")+" attach -t itervox-abc123", ts.attachCommand("itervox-abc123"))
 }
