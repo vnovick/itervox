@@ -474,7 +474,10 @@ only the event loop mutates them.
   (`send-keys`, `paste-buffer`, `load-buffer`, `attach-session`) or import
   the PTY package (`creack/pty`); tmuxctl runs nothing but a literal `tmux`,
   names `attach-session` exactly once (`AttachArgs`: exactly
-  `attach-session [-r] -t <target>`) and starts exactly one PTY, on its own
+  `attach-session [-r] -t <target>`, preceded by `-S <socket>` for a
+  private server: `PrivateSocket`, a configured socket or the daemon's own
+  `$TMUX` server when it is not the default one, since the attach client
+  drops `$TMUX`) and starts exactly one PTY, on its own
   `tmux` command. `os.Pipe` is allowed only for the live-steering stdin
   (the test's `osPipeAllowed`): `internal/agent/steer.go` (Claude) and
   `internal/agent/omp_rpc.go` (omp RPC), each a pipe to a process itervox

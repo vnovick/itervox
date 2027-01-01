@@ -263,3 +263,37 @@ func TestReadOnlyAttachDoesNotShrinkTheWindow(t *testing.T) {
 	readAll(rw).waitFor(t, "ready")
 	waitWindow(t, c, pane, "40x9 clients=2")
 }
+
+// A daemon started inside a tmux server on a socket of its own (tmux -L
+// or -S: $TMUX names it) creates its sessions there, because its tmux
+// commands keep $TMUX. The live terminal's attach client drops $TMUX
+// (attachEnv), so it must name that server, or it asks the default server
+// for a session that is not there.
+func TestAttachReachesTheServerTheDaemonRunsIn(t *testing.T) {
+	dir, script := fakeAgent(t)
+	outer := privateServer(t, "outer", dir, script)
+	t.Setenv("TMUX_TMPDIR", t.TempDir()) // the default server: never a real one
+	t.Setenv("TMUX", outer.Socket+",4242,0")
+	daemon := Client{} // no socket configured: the daemon's own client
+	ctx := context.Background()
+	if err := daemon.NewSession(ctx, "itervox-tmx1", dir, script); err != nil {
+		t.Fatalf("new-session: %v", err)
+	}
+	if ok, err := outer.HasSession(ctx, "itervox-tmx1"); err != nil || !ok {
+		t.Fatalf("the session is not on the server the daemon runs in: %v, %v", ok, err)
+	}
+
+	target, err := AttachTarget("itervox-tmx1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := daemon.Attach(ctx, target, AttachMode{}, 100, 30)
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	r := readAll(a)
+	r.waitFor(t, "ready")
+	if err := a.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+}
