@@ -312,6 +312,9 @@ func main() {
 		case "run": // #252: one issue, then exit (CI)
 			runIssueCLI(os.Args[2:])
 			return
+		case "review": // the reviewers on one pull request, then exit (CI)
+			runReviewCLI(os.Args[2:])
+			return
 		case "clear":
 			runClear(os.Args[2:])
 			return

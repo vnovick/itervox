@@ -110,6 +110,23 @@ check "member comment on a fork PR" issue_comment \
 check "comment on an unreadable PR" issue_comment \
 	"$(comment alice OWNER ',"pull_request":{"url":"https://api.github.com/repos/acme/widgets/pulls/9"}' | sed 's/"number":4/"number":9/')" 1 "cannot read pull request #9"
 
+# Review mode (the review Action): a new comment on a same-repo pull
+# request by someone with write access, never a bot; the association does
+# not count.
+review() { # review <name> <payload json> <want exit> <want output substring>
+	ITERVOX_TRUST_MODE=review check "review: $1" issue_comment "$2" "$3" "$4"
+}
+prcomment() { # prcomment <login> <association> <pr number> [<action> [<user type>]]
+	printf '{"action":"%s","comment":{"body":"/itervox review","user":{"login":"%s","type":"%s"},"author_association":"%s"},"issue":{"number":%s,"pull_request":{"url":"https://api.github.com/repos/acme/widgets/pulls/%s"}}}' \
+		"${4:-created}" "$1" "${5:-User}" "$2" "$3" "$3"
+}
+review "by a user with write access" "$(prcomment maintainer MEMBER 5)" 0 "trusted: review asked by maintainer (write access)"
+review "by an owner whose permission is read" "$(prcomment reader OWNER 5)" 1 "reader, who asked for the review, has no write access"
+review "by a bot" "$(prcomment maintainer MEMBER 5 created Bot)" 1 "comment by a bot (maintainer)"
+review "an edited comment" "$(prcomment maintainer MEMBER 5 edited)" 1 "issue_comment.edited is not a new comment"
+review "on a fork's pull request" "$(prcomment owner OWNER 6)" 1 "pull request #6 comes from a fork (mallory/widgets)"
+review "on an issue" "$(comment maintainer MEMBER)" 1 "the comment is not on a pull request"
+
 # Other events.
 check "workflow_dispatch" workflow_dispatch '{}' 0 "trusted: workflow_dispatch"
 check "schedule" schedule '{}' 0 "trusted: schedule"

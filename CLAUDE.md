@@ -1212,6 +1212,27 @@ by the event loop on the first dispatch), the question footer, and
 fail-closed guardrail approvals. No HTTP listener, hub, heartbeat or
 automation is started — `TestRunHasNoServerOrHub` pins that.
 
+### `itervox review` is the same orchestrator in review-only mode
+
+`itervox review --pr <n>` (`cmd/itervox/review_cmd*.go`) dispatches only the
+reviewer chain (`DispatchReviewer`) over an in-memory copy of the pull request
+(or of `--issue`, read once) held in the completion state, so the real
+tracker is never written and no implementer is dispatched. Its workspace is
+`workspace.ReviewCheckout`: a detached worktree at the head commit under
+`.itervox/run/worktrees/` (pinned like `itervox run`'s, recreated each review),
+and it never fetches. It takes every GitHub token out of the environment
+before any reviewer starts, clears the hooks (they would run the pull
+request's code outside any sandbox), refuses a fork's pull request and a
+checkout whose git configuration holds credentials (`reviewCredentialKeys`:
+an `http.*.extraheader` or a remote URL with a password; names only, the
+worktree shares that configuration), posts
+nothing for a reviewer that left no verdict, and posts a COMMENT unless
+`--request-changes` (never APPROVE) through `prwatch.Client.CreateReview`. The
+review Action (`action/review`, `action/review.sh`) fetches the head with the
+token through `GIT_CONFIG_COUNT` only; `trust-check.sh` with
+`ITERVOX_TRUST_MODE=review` takes only a new same-repository pull request
+comment by a user with write permission who is not a bot.
+
 ### Snapshot access
 
 `Snapshot()` acquires `snapMu.RLock` and returns a copy of `lastSnap`.

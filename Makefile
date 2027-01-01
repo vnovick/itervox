@@ -351,6 +351,7 @@ deploy-test:
 	bash action/trust-check_test.sh
 	bash action/pipeline-check_test.sh
 	bash action/run_test.sh
+	bash action/review_test.sh
 
 # Deploy lint (CORE-105). Same targets as .github/workflows/deploy-lint.yml;
 # each tool runs from a pinned image, so only docker is needed.

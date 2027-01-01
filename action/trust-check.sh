@@ -15,6 +15,12 @@
 # is code the repository's maintainers have not accepted. Every lookup that
 # fails refuses (fail closed).
 #
+# With ITERVOX_TRUST_MODE=review (the review Action) an issue_comment must be
+# a new comment (action "created") on a pull request whose head is in this
+# repository, by someone with write access to it (the permission lookup,
+# not the author association) who is not a bot; the other events are
+# judged as above.
+#
 # Inputs (the runner sets the first three): GITHUB_EVENT_NAME,
 # GITHUB_EVENT_PATH, GITHUB_REPOSITORY; GH_TOKEN for the permission lookups
 # (`gh api`). Prints "trusted: <reason>" and exits 0, or
@@ -79,6 +85,18 @@ pull_request | pull_request_target)
 	[ "$head" = "$repo" ] || verdict false "pull request from a fork (${head:-unknown head})"
 	;;
 esac
+
+if [ "${ITERVOX_TRUST_MODE:-run}" = review ] && [ "$event" = issue_comment ]; then
+	action=$(field .action)
+	[ "$action" = created ] || verdict false "issue_comment.$action is not a new comment"
+	[ -n "$(field '.issue.pull_request.url')" ] || verdict false "the comment is not on a pull request"
+	refuse_fork_pr "$(field .issue.number)"
+	login=$(field .comment.user.login)
+	[ -n "$login" ] || verdict false "the comment names no author"
+	[ "$(field .comment.user.type)" != Bot ] || verdict false "comment by a bot ($login)"
+	has_write "$login" || verdict false "$login, who asked for the review, has no write access to $repo"
+	verdict true "review asked by $login (write access)"
+fi
 
 case $event in
 issues | pull_request | pull_request_target)

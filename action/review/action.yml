@@ -1,0 +1,167 @@
+name: Itervox review
+description: >-
+  Run the project's Itervox reviewers on one pull request and post their verdict as a
+  GitHub review: for a workflow on "/itervox review" comments. Reviews only: no
+  implementer, no push, no tracker write, and it never approves.
+author: vnovick
+branding:
+  icon: eye
+  color: purple
+
+inputs:
+  pr:
+    description: The pull request to review (its number). Defaults to the one the triggering comment or event is on.
+    required: false
+    default: ${{ github.event.issue.number || github.event.pull_request.number }}
+  agent:
+    description: The agent CLI to install, claude, codex or none (already on the runner).
+    required: false
+    default: claude
+  version:
+    description: The itervox release to install ("latest", or a version such as 0.3.6). Pin it.
+    required: false
+    default: latest
+  timeout:
+    description: Cap on the whole review (a Go duration such as 20m); the agent turn timeout stays below it.
+    required: false
+    default: 30m
+  workflow:
+    description: Path to WORKFLOW.md in the checkout.
+    required: false
+    default: WORKFLOW.md
+  log-dir:
+    description: Directory for redacted logs (upload it as an artifact); empty to keep logs on the job output only.
+    required: false
+    default: ''
+  request-changes:
+    description: >-
+      Post a blocking verdict as "request changes", which can gate a merge. Default: every verdict is
+      a comment.
+    required: false
+    default: 'false'
+  fail-on-block:
+    description: Fail the step when the reviewers' verdict is a block.
+    required: false
+    default: 'false'
+  github-token:
+    description: >-
+      Token for the trust check, reading and fetching the pull request and posting the review
+      (needs pull-requests write). It never reaches the reviewers.
+    required: false
+    default: ${{ github.token }}
+  dry-run:
+    description: Install and check only (trust and pipeline checks reported, not enforced); no agent runs.
+    required: false
+    default: 'false'
+  safe-mode:
+    description: >-
+      Refuse the review (exit 5) when the pipeline is within the agent's reach (see the itervox run
+      Action's safe-mode). 'false' turns each refusal into a warning.
+    required: false
+    default: 'true'
+  policy-ref:
+    description: >-
+      The branch or ref the review's policy comes from: WORKFLOW.md, .itervox/settings.jsonc and
+      .itervox/agents/ in the checkout must match it. Empty: the repository's default branch.
+    required: false
+    default: ''
+  allow-env:
+    description: >-
+      Environment variable names the deploy-secrets check lets through, separated by spaces or
+      commas. Names only; the other checks still run.
+    required: false
+    default: ''
+  policy-sha256:
+    description: When set, the SHA-256 that WORKFLOW.md must have.
+    required: false
+    default: ''
+
+outputs:
+  status:
+    description: reviewed, nothing_to_do, refused, failed, budget_exceeded, config_error (or dry_run).
+    value: ${{ steps.review.outputs.status }}
+  exit-code:
+    description: The exit code of itervox review (0, 2, 4 or 5).
+    value: ${{ steps.review.outputs.exit-code }}
+  verdict:
+    description: The reviewers' verdict, approve or block (empty when there is none).
+    value: ${{ steps.review.outputs.verdict }}
+  review-url:
+    description: The posted review.
+    value: ${{ steps.review.outputs.review-url }}
+  summary:
+    description: The review's Markdown summary (also in the job summary).
+    value: ${{ steps.review.outputs.summary }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the trigger is trusted
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        ITERVOX_TRUST_MODE: review
+      run: |
+        if [ "$DRY_RUN" = true ]; then
+          sh "$GITHUB_ACTION_PATH/../trust-check.sh" || echo "dry run: the trigger would be refused"
+        else
+          sh "$GITHUB_ACTION_PATH/../trust-check.sh"
+        fi
+
+    - name: Check the pipeline is out of the agent's reach
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        SAFE_MODE: ${{ inputs.safe-mode }}
+        POLICY_REF: ${{ inputs.policy-ref || github.event.repository.default_branch }}
+        POLICY_SHA256: ${{ inputs.policy-sha256 }}
+        ALLOW_ENV: ${{ inputs.allow-env }}
+        ITERVOX_WORKFLOW: ${{ inputs.workflow }}
+      run: |
+        if [ "$DRY_RUN" = true ]; then
+          sh "$GITHUB_ACTION_PATH/../pipeline-check.sh" || echo "dry run: the pipeline check would refuse this job"
+        else
+          sh "$GITHUB_ACTION_PATH/../pipeline-check.sh"
+        fi
+
+    - name: Install itervox
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        ITERVOX_VERSION: ${{ inputs.version }}
+      run: sh "$GITHUB_ACTION_PATH/../install.sh"
+
+    - name: Install the agent CLI
+      if: inputs.dry-run != 'true'
+      shell: bash
+      env:
+        AGENT: ${{ inputs.agent }}
+      run: |
+        case "$AGENT" in
+          claude) npm install --global --no-fund --no-audit @anthropic-ai/claude-code ;;
+          codex) npm install --global --no-fund --no-audit @openai/codex ;;
+          none) echo "using the agent CLI already on the runner" ;;
+          *) echo "itervox review action: agent must be claude, codex or none (got '$AGENT')" >&2; exit 5 ;;
+        esac
+
+    - name: Review the pull request
+      id: review
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        ITERVOX_PR: ${{ inputs.pr }}
+        ITERVOX_TIMEOUT: ${{ inputs.timeout }}
+        ITERVOX_WORKFLOW: ${{ inputs.workflow }}
+        ITERVOX_LOG_DIR: ${{ inputs.log-dir }}
+        ITERVOX_REQUEST_CHANGES: ${{ inputs.request-changes }}
+        ITERVOX_FAIL_ON_BLOCK: ${{ inputs.fail-on-block }}
+      run: |
+        if [ "$DRY_RUN" = true ]; then
+          echo "dry run: would run itervox review --pr \"$ITERVOX_PR\""
+          { echo "status=dry_run"; echo "exit-code=0"; echo "verdict="; echo "review-url="; echo "summary="; } >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        sh "$GITHUB_ACTION_PATH/../review.sh"
