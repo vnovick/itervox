@@ -43,6 +43,8 @@ jobs:
         run: bash action/trust-check_test.sh
       - name: pipeline-check test
         run: bash action/pipeline-check_test.sh
+      - name: review action test
+        run: bash action/review_test.sh
       - name: referee action test
         run: bash referee/run_test.sh
 
@@ -63,6 +65,16 @@ jobs:
       - name: outputs
         env:
           STATUS: ${{ steps.itervox.outputs.status }}
+        run: test "$STATUS" = dry_run
+      - id: review
+        uses: ./action/review
+        with:
+          pr: '1'
+          agent: none
+          dry-run: 'true'
+      - name: review outputs
+        env:
+          STATUS: ${{ steps.review.outputs.status }}
         run: test "$STATUS" = dry_run
 
   # Runs referee/action.yml itself (setup-go, go install, run.sh, the real

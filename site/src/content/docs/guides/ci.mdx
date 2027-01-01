@@ -1,6 +1,6 @@
 ---
 title: Run Itervox in GitHub Actions
-description: Run one issue per CI job, then exit — when a label is added, when someone answers in a comment, or every night.
+description: Run one issue per CI job, then exit — when a label is added, when someone answers in a comment, or every night — and review a pull request when someone comments /itervox review.
 sidebar:
   label: GitHub Actions
 ---
@@ -12,7 +12,9 @@ Add a label to an issue, and a GitHub workflow runs an agent on it, opens a
 pull request and comments the link on the issue. There is no machine to keep
 running: `itervox run` works on one issue in one CI job, then exits. It reads
 your repository's `WORKFLOW.md`, so the agent works exactly as it would under
-the daemon.
+the daemon. Comment `/itervox review` on a pull request and your reviewer
+profiles review it the same way ([Review a pull request on a
+comment](#review-a-pull-request-on-a-comment)).
 
 This is what the job leaves on the workflow run's page (a sample run; a
 scripted agent stood in for the model):
@@ -568,6 +570,83 @@ jobs:
 
 The action's trust check refuses comments from anyone who is not an owner,
 member or collaborator, so a drive-by `/itervox approve` does nothing.
+
+### Review a pull request on a comment
+
+Comment `/itervox review` on a pull request and the project's reviewers review
+it: the review Action runs [`itervox review`](/cli/#itervox-review--review-one-pull-request-then-exit-ci),
+which runs the reviewers configured in `agent.reviewer_profile` (or the
+`agent.reviewer_profiles` chain) at the pull request's head commit and posts
+their verdict as one review, with their line comments on the lines. It only
+reviews: no implementer runs, nothing is pushed, and it never approves.
+
+```yaml
+# .github/workflows/itervox-review.yml
+name: itervox review
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    if: >-
+      github.event.issue.pull_request &&
+      (startsWith(github.event.comment.body, '/itervox review') ||
+       startsWith(github.event.comment.body, 'itervox review'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    concurrency:
+      group: itervox-review-${{ github.event.issue.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: vnovick/itervox/action/review@v0.3.6
+        with:
+          version: 0.3.6
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+What keeps it safe:
+
+- **Who may ask.** The trust check takes only a new comment (not an edit) on
+  a pull request, by someone with write access to the repository (checked
+  with GitHub, not the comment's author association) who is not a bot.
+- **Forks are refused.** The head must be a branch of this repository.
+- **Policy from the default branch.** The job checks out the default branch,
+  so `WORKFLOW.md`, the settings and the reviewer profiles come from there,
+  never from the pull request. The pull request's head is fetched into the
+  checkout and reviewed in a separate worktree.
+- **The token stays out of reach.** Check out with `persist-credentials:
+  false`: a checkout that kept the token in its git configuration is refused,
+  because the reviewers' worktree shares that configuration. The Action
+  fetches the head with the token once, through the environment, before any
+  agent starts; `itervox review` takes it out of the environment before its
+  reviewers start and uses it only to read the pull request and post the
+  review. Hooks do not run.
+- **It never gates a merge by default.** The review is a comment. Set
+  `request-changes: 'true'` to post a blocking verdict as "request changes",
+  and `fail-on-block: 'true'` to fail the step on one.
+
+The pull request's files are the reviewer's input, agent settings included
+(`.claude/`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md`): a pull request can try to
+steer its reviewer. Run the reviewer profile sandboxed (`isolation: process`,
+see [Sandboxing](/guides/isolation/)) and keep its CLI from loading project
+settings or tools from the checkout where the CLI allows it. Treat the review
+as a second opinion, not a gate.
+
+Review Action inputs: `pr` (default: the commented pull request), `agent`,
+`version`, `timeout` (`30m`), `workflow`, `log-dir`, `request-changes`,
+`fail-on-block`, `github-token`, `dry-run`, `safe-mode`, `policy-ref`,
+`allow-env` and `policy-sha256`, as for the run Action. Outputs: `status`,
+`exit-code`, `verdict` (`approve` or `block`), `review-url` and `summary`.
 
 ### Nightly sweep of labelled issues
 

@@ -92,18 +92,37 @@ type PullRequest struct {
 	ClosedAt *time.Time `json:"closed_at"`
 	HTMLURL  string     `json:"html_url"`
 	Number   int        `json:"number"`
-	Head     struct {
+	// Title, Body and Draft are read by itervox review.
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	Draft bool   `json:"draft"`
+	Head  struct {
 		SHA string `json:"sha"`
 		Ref string `json:"ref"`
+		// Repo is where the head branch lives: a fork when it is not
+		// Base.Repo (nil when GitHub no longer knows it).
+		Repo *PRRepo `json:"repo"`
 	} `json:"head"`
 	// Base and Labels are read by change review (#238).
 	Base struct {
-		SHA string `json:"sha"`
-		Ref string `json:"ref"`
+		SHA  string  `json:"sha"`
+		Ref  string  `json:"ref"`
+		Repo *PRRepo `json:"repo"`
 	} `json:"base"`
 	Labels []struct {
 		Name string `json:"name"`
 	} `json:"labels"`
+}
+
+// PRRepo is a pull request side's repository.
+type PRRepo struct {
+	FullName string `json:"full_name"` // owner/name
+}
+
+// FromFork reports whether the pull request's head is in another
+// repository than its base, or in one GitHub no longer knows.
+func (pr PullRequest) FromFork() bool {
+	return pr.Head.Repo == nil || pr.Base.Repo == nil || !strings.EqualFold(pr.Head.Repo.FullName, pr.Base.Repo.FullName)
 }
 
 // CheckRun is one check run.

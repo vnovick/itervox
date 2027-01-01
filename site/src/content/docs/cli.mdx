@@ -13,7 +13,8 @@ itervox <command> [flags]
 ```
 
 When no command is given, `itervox` starts the daemon. To run a single issue
-and exit (CI), use [`itervox run --issue`](#itervox-run--one-issue-then-exit-ci).
+and exit (CI), use [`itervox run --issue`](#itervox-run--one-issue-then-exit-ci);
+to review one pull request and exit, [`itervox review --pr`](#itervox-review--review-one-pull-request-then-exit-ci).
 
 
 ---
@@ -106,6 +107,54 @@ itervox run --issue 12 --answer "Use Postgres"
 itervox run --issue 12 --approve "vercel --prod"
 itervox run --issue 12 --json | jq -r .pr_url
 ```
+
+---
+
+## `itervox review` — Review one pull request, then exit (CI)
+
+```bash
+itervox review --pr <number|url> [--repo OWNER/NAME] [--head-sha SHA] [--issue ID]
+               [--post=false] [--request-changes] [--workflow WORKFLOW.md]
+               [--timeout 20m] [--json] [--log-dir DIR] [--verbose]
+```
+
+Runs the project's reviewers (`agent.reviewer_profile`, or the
+`agent.reviewer_profiles` chain and `agent.review_quorum`) on one pull request
+and posts their verdict as one GitHub review on its head commit, then exits.
+It is the daemon's orchestrator in a review-only mode, like `itervox run`:
+
+- **Reviewers only.** No implementer runs, nothing is pushed, no pull request
+  is opened and the tracker is never written: the reviewers read an in-memory
+  copy of the pull request (or of `--issue`, read once).
+- **At the pull request's head.** The reviewers work in a detached worktree
+  under `.itervox/run/worktrees/` at the head commit, which must already be in
+  the checkout (`git fetch origin pull/<n>/head`; the review Action fetches it);
+  their diff is taken against `origin/<base>`.
+- **No token, no hooks.** The GitHub token (`GH_TOKEN` or `GITHUB_TOKEN`) is
+  taken out of the environment before any reviewer starts, and hooks do not
+  run: they would run the pull request's own code outside any sandbox. A
+  checkout whose git configuration holds credentials (an
+  `http.<url>.extraheader`, which `actions/checkout` keeps unless
+  `persist-credentials: false`, or a remote URL with a password) is refused
+  (exit `5`): the reviewers' worktree shares that configuration.
+- **It comments; it never approves.** Every verdict is posted as a comment
+  unless `--request-changes` lets a blocking one request changes. Line comments
+  go on their lines; ones GitHub cannot place go in the review's body. A
+  reviewer that leaves no verdict fails the review and nothing is posted.
+- **Same repository only.** A pull request whose head is in another repository
+  (a fork) is refused (exit `5`); a closed one has nothing to review.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Reviewed (and posted, unless `--post=false`), or nothing to review |
+| `2` | Failed: the pull request could not be read, its head is not in the checkout, no reviewer verdict, or the post failed |
+| `4` | Budget exceeded (`agent.budget`) |
+| `5` | Configuration error, no reviewer configured, no token to post with, a fork's pull request, or a checkout holding credentials |
+
+The summary (pull request, commit, verdict, each reviewer's verdict and
+reasons, the review's link) goes to stdout and `$GITHUB_STEP_SUMMARY`; `--json`
+prints one object. Guide: [Review a pull request on a
+comment](/guides/ci/#review-a-pull-request-on-a-comment).
 
 ---
 

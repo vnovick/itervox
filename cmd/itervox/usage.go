@@ -59,6 +59,19 @@ Commands:
           Exit codes: 0 PR opened or nothing to do, 2 failed,
           3 needs input, 4 budget exceeded, 5 configuration error.
 
+  review  Run the project's reviewers on one pull request and post their
+          verdict as a GitHub review (CI). Never approves or pushes.
+             --pr       the pull request, a number or its URL (required)
+             --repo     OWNER/NAME (default: $GITHUB_REPOSITORY)
+             --head-sha review this commit (it must be in the checkout)
+             --issue    review against this issue's description
+             --post=false  print the review instead of posting it
+             --request-changes  post a blocking verdict as "request changes"
+             --timeout, --json, --log-dir, --workflow, --verbose as for run
+          Exit codes: 0 reviewed or nothing to review, 2 failed,
+          4 budget exceeded, 5 configuration error, a fork's PR or a
+          checkout whose git configuration holds credentials.
+
   clear   Remove workspace directories created by itervox
              --workflow path to WORKFLOW.md (default: WORKFLOW.md)
              [identifier ...]  specific issues to clear; omit for all
